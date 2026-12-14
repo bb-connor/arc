@@ -1187,6 +1187,3 @@ mod real_kernel_approval_adapter_rejects_projection_mutations_before_store_chang
 
 #[path = "real_adapter/committed_admission_without_dispatch_survives_cold_recovery.rs"]
 mod committed_admission_without_dispatch_survives_cold_recovery;
-
-#[path = "real_adapter/authority_artifact_draft_validator_rederives_all_static_bindings.rs"]
-mod authority_artifact_draft_validator_rederives_all_static_bindings;

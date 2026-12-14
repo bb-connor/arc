@@ -9,10 +9,6 @@ pub use response_simulation::{
     ActiveResponseExecutionProfile, ProductionResponseSimulator,
     ResponseSimulationReconciliationError, SqliteResponseSimulationSource,
 };
-#[cfg(unix)]
-mod active_response_authority;
-#[cfg(all(unix, feature = "fuzz"))]
-pub use active_response_authority::fuzz::response_authority_protocol;
 mod active_response_validation;
 pub mod adapters;
 mod correlation;
@@ -26,26 +22,6 @@ mod scheduler_worker;
 pub use active_response::{
     DurableActiveResponseExecutor, DurableActiveResponseExecutorConfigError,
     MAX_ACTIVE_RESPONSE_LEASE_DURATION_MS,
-};
-#[cfg(unix)]
-pub use active_response_authority::{
-    active_response_authority_request_signing_body,
-    active_response_authority_response_signing_body, validate_active_response_artifacts_draft,
-    validate_active_response_policy_selection, ActiveResponseAdmissionArtifactsDraftWire,
-    ActiveResponseAdmissionArtifactsWire, ActiveResponseAffectedIds, ActiveResponseApprovalTokens,
-    ActiveResponseAuthorityHandler, ActiveResponseAuthorityHandlerError,
-    ActiveResponseAuthorityHandlerResult, ActiveResponseAuthorityOperation,
-    ActiveResponseAuthorityProtocolServer, ActiveResponseAuthorityProtocolServerConfig,
-    ActiveResponseAuthorityRejection, ActiveResponseAuthorityRejectionClass,
-    ActiveResponseAuthorityRequestBody, ActiveResponseAuthorityResponseBody,
-    ActiveResponseAuthorityResult, ActiveResponseAuthorityServeOutcome, ActiveResponseEffects,
-    ActiveResponsePolicySelectionWire, ProductionActiveResponseAuthorityClient,
-    ProductionActiveResponseAuthorityFileConfig, SignedActiveResponseAuthorityRequest,
-    SignedActiveResponseAuthorityResponse, ACTIVE_RESPONSE_AUTHORITY_PROTOCOL,
-    ACTIVE_RESPONSE_AUTHORITY_REJECTION_KIND, ACTIVE_RESPONSE_AUTHORITY_REQUEST_SCHEMA,
-    ACTIVE_RESPONSE_AUTHORITY_RESPONSE_SCHEMA, ACTIVE_RESPONSE_AUTHORITY_TRANSIENT_REJECTION_KIND,
-    MAX_ACTIVE_RESPONSE_AFFECTED_IDS, MAX_ACTIVE_RESPONSE_AUTHORITY_CLOCK_SKEW_SECONDS,
-    MAX_ACTIVE_RESPONSE_AUTHORITY_SOCKET_PATH_BYTES, MAX_ACTIVE_RESPONSE_AUTHORITY_WIRE_BYTES,
 };
 pub use adapters::{
     AlertDispatchReport, AlertOutboxBacklog, AlertOutboxConfig, DeclassificationCompactionReport,

@@ -166,7 +166,7 @@ transport policy, listener limits, and drain support. Ureq implements the
 synchronous trust client with a fixed timeout and redirects disabled. The economic
 and fiscal anchor transports dispatch through the `BlockingContractAgent` of
 `chio-egress-contract`. `subtle` supplies secret
-comparison. The `fuzz` feature exposes the Unix response-authority protocol fuzz boundary.
+comparison.
 
 ## Verification
 

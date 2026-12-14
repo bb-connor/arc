@@ -11,7 +11,7 @@ fn decode<T: DeserializeOwned>(raw: &str) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-const ENUMS: [(&str, &str, &str, Decode); 13] = [
+const ENUMS: [(&str, &str, &str, Decode); 11] = [
     (
         "kind",
         "bound_tool_invocation",
@@ -77,18 +77,6 @@ const ENUMS: [(&str, &str, &str, Decode); 13] = [
         "observed",
         "unix_ms",
         decode::<chio_kernel::stop::DecisionTime>,
-    ),
-    (
-        "operation",
-        "health",
-        "input",
-        decode::<chio_control_plane::security::ActiveResponseAuthorityOperation>,
-    ),
-    (
-        "result",
-        "ready",
-        "output",
-        decode::<chio_control_plane::security::ActiveResponseAuthorityResult>,
     ),
 ];
 
