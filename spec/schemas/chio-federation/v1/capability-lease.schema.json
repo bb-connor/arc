@@ -33,7 +33,7 @@
       }
     },
     "signer": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-    "signature": { "$ref": "#/$defs/hex" }
+    "signature": { "type": "string", "minLength": 6175, "maxLength": 6175, "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$" }
   },
   "$defs": {
     "hex": { "type": "string", "pattern": "^[0-9a-f]+$" },
