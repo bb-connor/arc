@@ -3,8 +3,7 @@ use super::*;
 /// Operator-supplied predeclared roster policy for liability adjudication.
 ///
 /// `roster_anchor` is the id or hash of the signed roster artifact that
-/// `roster` was drawn from (for example a `chio-trust-market-context`
-/// `AdjudicationJurisdictionReceipt`). It is recorded on the adjudication so
+/// `roster` was drawn from. It is recorded on the adjudication so
 /// the audit trail shows which ex-ante roster was applied and the check is not
 /// per-adjudication fabricable.
 #[derive(Debug, Clone, Deserialize)]

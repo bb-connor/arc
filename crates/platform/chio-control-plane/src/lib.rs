@@ -17,7 +17,6 @@
     clippy::too_many_arguments,
     reason = "Preserve the typed rejection and its source without allocating a box on the failure path. Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules."
 )]
-pub use chio_agent_web_interop as agent_web;
 use chio_core::capability::threshold_approval::ThresholdApprovalRequirement;
 use chio_core::crypto::Keypair;
 use chio_kernel::receipt_store::{ReceiptTrustError, ReceiptTrustSource};
@@ -42,7 +41,6 @@ mod error;
 mod integer;
 mod json_input;
 mod signed_input;
-pub use chio_enterprise_export as enterprise_export;
 #[cfg(test)]
 use durable_admission::create_private_directory;
 pub use durable_admission::*;
@@ -70,14 +68,11 @@ pub mod passport_verifier;
 pub mod policy;
 pub mod reputation;
 pub mod revocation_partner;
-pub use chio_risk_comptroller as risk_comptroller;
 pub mod scim_lifecycle;
 pub mod security;
-pub use chio_commerce_order as commerce_order;
 pub use chio_transaction_passport as transaction_passport;
 pub mod transaction_passport_risk;
 pub mod trust_control;
-pub use chio_trust_market_context as trust_market;
 pub use keyring_runtime::{
     key_log_verification_migration_posture_digest, load_keyring_runtime_composition,
     load_keyring_runtime_composition_with_clock, load_keyring_runtime_from_authority_seed,
