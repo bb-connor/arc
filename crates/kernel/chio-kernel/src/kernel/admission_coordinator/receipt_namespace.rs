@@ -104,18 +104,6 @@ impl ChioKernel {
         AuthenticatedRequestNamespace::for_local_system(self.receipt_namespace_authority(snapshot)?)
             .map_err(Into::into)
     }
-
-    pub(in crate::kernel) fn receipt_request_namespace_digest(
-        &self,
-        snapshot: &KernelAuthoritySnapshot,
-        authenticated_tenant: Option<&str>,
-    ) -> Result<String, KernelError> {
-        Ok(self
-            .authenticated_receipt_namespace(snapshot, authenticated_tenant)?
-            .digest()
-            .as_str()
-            .to_owned())
-    }
 }
 
 #[cfg(test)]
