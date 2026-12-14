@@ -122,17 +122,8 @@ pub(crate) use types_cli::{
 #[path = "cli/chio/types.rs"]
 mod chio_types;
 use chio_types::{
-    ChioAuthorityCommands, ChioPheromoneCommands, ChioPheromoneRelayAlertAssuranceArchiveCommands,
-    ChioPheromoneRelayAlertAssuranceArchivePackageCommands,
-    ChioPheromoneRelayAlertAssuranceArchiveRestoreDrillCommands,
-    ChioPheromoneRelayAlertAssuranceCloseoutCommands, ChioPheromoneRelayAlertAssuranceCommands,
-    ChioPheromoneRelayAlertAssurancePhysicalDrillCommands,
-    ChioPheromoneRelayAlertAssuranceRetentionCommands,
-    ChioPheromoneRelayAlertAssuranceRetentionHandoffCommands, ChioPheromoneRelayAlertCommands,
-    ChioPheromoneRelayAlertDeliveryCommands, ChioPheromoneRelayCommands,
-    ChioPheromoneRelayDirectoryCommands, ChioPheromoneRelaySupervisorCommands, ChioRuntimeCommands,
-    ChioRuntimeOpsCommands, ChioRuntimeOpsRetentionCommands, ChioRuntimeOrchestrateCommands,
-    ChioRuntimePeerWeightsCommands, ChioRuntimePheromoneCommands, ChioRuntimePolicyCommands,
+    ChioAuthorityCommands, ChioRuntimeCommands, ChioRuntimeOpsCommands,
+    ChioRuntimeOpsRetentionCommands, ChioRuntimeOrchestrateCommands,
     ChioTreatyCommands, ChioTrustBundleCommands,
 };
 #[path = "cli/doctor.rs"]

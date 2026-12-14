@@ -1,6 +1,7 @@
 use std::str::FromStr;
 
 use alloy_primitives::Address;
+use chio_core::crypto::KeyId;
 use reqwest::Url;
 
 use crate::AnchorError;
@@ -10,18 +11,19 @@ use super::types::{EvmAnchorTarget, ValidatedEvmAnchorTarget};
 pub(crate) fn parse_validated_evm_anchor_target(
     target: &EvmAnchorTarget,
 ) -> Result<ValidatedEvmAnchorTarget, AnchorError> {
-    validate_evm_chain_id(&target.chain_id)?;
+    let chain_id = validate_evm_chain_id(&target.chain_id)?;
     validate_evm_rpc_url(&target.rpc_url)?;
-    let _contract = parse_nonzero_evm_address("contract address", &target.contract_address)?;
-    let operator = parse_nonzero_evm_address("operator address", &target.operator_address)?;
-    let publisher = parse_nonzero_evm_address("publisher address", &target.publisher_address)?;
-    Ok(ValidatedEvmAnchorTarget {
-        operator,
-        publisher,
-    })
+    let contract = parse_nonzero_evm_address("contract address", &target.contract_address)?;
+    parse_nonzero_evm_address("publisher address", &target.publisher_address)?;
+    if target.operator_key_id == KeyId::from_bytes([0; 32]) {
+        return Err(AnchorError::InvalidInput(
+            "EVM anchor operator_key_id must not be zero".to_string(),
+        ));
+    }
+    Ok(ValidatedEvmAnchorTarget { chain_id, contract })
 }
 
-fn validate_evm_chain_id(chain_id: &str) -> Result<(), AnchorError> {
+fn validate_evm_chain_id(chain_id: &str) -> Result<u64, AnchorError> {
     let suffix = chain_id.strip_prefix("eip155:").ok_or_else(|| {
         AnchorError::InvalidInput(
             "EVM anchor chain_id must use the eip155:<decimal-chain-id> format".to_string(),
@@ -37,7 +39,9 @@ fn validate_evm_chain_id(chain_id: &str) -> Result<(), AnchorError> {
             "EVM anchor chain_id must be canonical and omit leading zeroes".to_string(),
         ));
     }
-    Ok(())
+    suffix
+        .parse::<u64>()
+        .map_err(|_| AnchorError::InvalidInput("EVM anchor chain_id does not fit u64".to_string()))
 }
 
 fn validate_evm_rpc_url(rpc_url: &str) -> Result<(), AnchorError> {

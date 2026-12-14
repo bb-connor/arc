@@ -827,12 +827,6 @@ pub(crate) enum Commands {
         command: SecurityCommands,
     },
 
-    /// Receive, query, and relay pheromone artifacts.
-    Pheromone {
-        #[command(subcommand)]
-        command: ChioPheromoneCommands,
-    },
-
     /// Publish, discover, verify, and purchase cognition-market findings.
     Finding {
         #[command(subcommand)]

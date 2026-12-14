@@ -360,6 +360,7 @@ fn verify_buyer_attestation_review_package_internal(
         trust_bundle_sha256: &trust_bundle_sha256,
         verification_context_sha256: &verification_context_sha256,
         artifact_refs: &package.artifacts,
+        trusted_receipt_keys: trust_context.trusted_receipt_keys,
     }) {
         Ok(step) => step,
         Err(code) => return Ok(buyer_review_rejection_report(package, code, checks)),
@@ -397,6 +398,7 @@ fn verify_buyer_attestation_review_package_internal(
         proof_package: &proof_package,
         runtime_step: &runtime_step,
         signer_public_keys: &signer_public_keys,
+        trusted_receipt_keys: trust_context.trusted_receipt_keys,
         generated_at_unix_ms: package.generated_at_unix_ms,
     };
     if let Err(code) = verify_buyer_review_strict_dsse(&bilateral_dsse, &strict_dsse_context) {

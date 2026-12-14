@@ -127,7 +127,7 @@ fn certificate_time_and_sequence_fail_closed() {
         entry_seq: None,
     }];
     let config = ComplianceConfig {
-        trusted_kernel_keys: std::collections::BTreeSet::from([key.public_key().to_hex()]),
+        trusted_kernel_keys: crate::test_trusted_receipt_keys(&[key.public_key()]),
         ..ComplianceConfig::default()
     };
     let source = AuditTestClock(Arc::new(Mutex::new(Ok(audit_reading(3, 2)))));

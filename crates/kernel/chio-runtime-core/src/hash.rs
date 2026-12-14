@@ -49,22 +49,6 @@ pub fn runtime_verifier_trust_bundle_sha256(
     Ok(sha256_hex(&bytes))
 }
 
-pub fn runtime_pheromone_policy_sha256(
-    policy: &RuntimePheromonePolicy,
-) -> Result<String, ChioRuntimeError> {
-    let bytes = canonical_json_bytes(policy)
-        .map_err(|error| ChioRuntimeError::Canonical(error.to_string()))?;
-    Ok(sha256_hex(&bytes))
-}
-
-pub fn runtime_peer_weights_sha256(
-    weights: &RuntimePeerWeights,
-) -> Result<String, ChioRuntimeError> {
-    let bytes = canonical_json_bytes(weights)
-        .map_err(|error| ChioRuntimeError::Canonical(error.to_string()))?;
-    Ok(sha256_hex(&bytes))
-}
-
 pub fn tool_args_sha256(arguments: &serde_json::Value) -> Result<String, ChioRuntimeError> {
     let bytes = canonical_json_bytes(arguments)
         .map_err(|error| ChioRuntimeError::Canonical(error.to_string()))?;

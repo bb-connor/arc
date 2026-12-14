@@ -1,6 +1,6 @@
 // Kernel-backed ReceiptSigner implementation.
 //
-// Signs ACP audit entries into Chio receipts using an Ed25519 keypair,
+// Signs ACP audit entries into Chio receipts using the Receipt keypair,
 // then stores them in the kernel's ReceiptStore and triggers Merkle
 // checkpoints at the configured batch size.
 
@@ -31,7 +31,7 @@ pub struct KernelSignerCheckpointHealth {
 
 /// Kernel-backed receipt signer.
 ///
-/// Holds the Ed25519 keypair and a mutable reference to the receipt
+/// Holds the Receipt keypair and a mutable reference to the receipt
 /// store. Each signed receipt is appended to the store and, when the
 /// batch threshold is reached, a Merkle checkpoint is produced.
 ///
@@ -210,8 +210,16 @@ impl KernelReceiptSigner {
                 ReceiptAuthorizationError::Mismatch(ReceiptBinding::Receipt),
             ));
         }
+        // The live authorization receipt must come from this local Receipt
+        // signer. Match the signer id before any signature check.
+        let local_receipt_key = self.keypair.public_key();
+        if authorization_receipt.signer != local_receipt_key.id() {
+            return Err(ReceiptSignError::Authorization(
+                ReceiptAuthorizationError::Mismatch(ReceiptBinding::Signer),
+            ));
+        }
         if !authorization_receipt
-            .verify_integrity_embedded_key()
+            .verify_signature(&local_receipt_key)
             .map_err(ReceiptSignError::Canonical)?
         {
             return Err(ReceiptSignError::Authorization(
@@ -222,11 +230,6 @@ impl KernelReceiptSigner {
             return Err(
                 AcpAuditError::Clock(chio_security_types::clock::ClockError::NotYetValid).into(),
             );
-        }
-        if authorization_receipt.kernel_key != self.keypair.public_key() {
-            return Err(ReceiptSignError::Authorization(
-                ReceiptAuthorizationError::Mismatch(ReceiptBinding::Signer),
-            ));
         }
         if !authorization_receipt
             .action
@@ -544,8 +547,8 @@ impl ReceiptSigner for KernelReceiptSigner {
             tenant_id: authorization_context
                 .as_ref()
                 .and_then(|context| context.tenant_id.clone()),
-            kernel_key: self.keypair.public_key(),
-            bbs_projection_version: None,
+            signer: self.keypair.public_key().id(),
+            subject: None,
         };
 
         let receipt =

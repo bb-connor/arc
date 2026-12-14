@@ -1025,11 +1025,11 @@ fn channel_snapshot_rejects_resource_clocks_ahead_of_signed_view() -> Result<(),
 
 #[test]
 fn reservation_payer_and_authority_signatures_cannot_be_swapped() -> Result<(), ChannelError> {
-    let fixture = verified_channel_fixture()?;
+    // One build: hedged signatures make a second fixture derive another channel.
     let terminal = terminal_advance_fixture()?;
-    let payer_key = fixture.payer_key;
-    let trust = fixture.trust;
-    let open = fixture.open;
+    let payer_key = Keypair::from_seed(&[31; 32]);
+    let trust = terminal.open_trust.clone();
+    let open = terminal.open.clone();
     let prior = open.initial_state();
     let authority = terminal.reservation_authority.clone();
     let authority_key = Keypair::from_seed(&[33; 32]);
