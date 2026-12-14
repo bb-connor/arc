@@ -209,14 +209,6 @@ pub(super) fn request_value(call: &PreparedEvmCall) -> Value {
     value
 }
 
-pub(super) fn parse_eip155_chain_id(chain_id: &str) -> Result<u64, SettlementError> {
-    let raw = chain_id
-        .strip_prefix("eip155:")
-        .ok_or_else(|| SettlementError::Unsupported(format!("unsupported chain id {chain_id}")))?;
-    raw.parse::<u64>()
-        .map_err(|error| SettlementError::InvalidInput(error.to_string()))
-}
-
 pub(super) fn encode_call<C: SolCall>(call: C) -> String {
     format!("0x{}", hex::encode(call.abi_encode()))
 }

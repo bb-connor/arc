@@ -790,46 +790,25 @@ pub async fn confirm_transaction(
 
 struct EvmBlockHeader {
     number: u64,
-    hash: String,
     timestamp: u64,
 }
 
 async fn latest_block_header(
     config: &SettlementChainConfig,
 ) -> Result<EvmBlockHeader, SettlementError> {
-    block_header_by_tag(config, "latest").await
-}
-
-async fn block_header_by_tag(
-    config: &SettlementChainConfig,
-    block_tag: &str,
-) -> Result<EvmBlockHeader, SettlementError> {
-    let block = rpc_call(config, "eth_getBlockByNumber", json!([block_tag, false])).await?;
-    let number = parse_hex_u64(
+    let block = rpc_call(config, "eth_getBlockByNumber", json!(["latest", false])).await?;
+    let field = |name: &str| {
         block
-            .get("number")
+            .get(name)
             .and_then(Value::as_str)
-            .ok_or_else(|| SettlementError::Rpc(format!("{block_tag} block missing number")))?,
-    )?;
-    let hash = block
-        .get("hash")
-        .and_then(Value::as_str)
-        .ok_or_else(|| SettlementError::Rpc(format!("{block_tag} block missing hash")))?
-        .to_string();
-    parse_b256_hex(&hash, "block.hash")?;
-    let timestamp = parse_hex_u64(
-        block
-            .get("timestamp")
-            .and_then(Value::as_str)
-            .ok_or_else(|| SettlementError::Rpc(format!("{block_tag} block missing timestamp")))?,
-    )?;
+            .ok_or_else(|| SettlementError::Rpc(format!("latest block missing {name}")))
+            .and_then(parse_hex_u64)
+    };
     Ok(EvmBlockHeader {
-        number,
-        hash,
-        timestamp,
+        number: field("number")?,
+        timestamp: field("timestamp")?,
     })
 }
-
 
 async fn read_escrow_state(
     config: &SettlementChainConfig,

@@ -8,7 +8,7 @@ use std::time::Duration;
 use std::thread;
 
 use alloy_primitives::{keccak256, Address, FixedBytes, B256, U256};
-use alloy_sol_types::{sol, SolCall, SolValue};
+use alloy_sol_types::{sol, SolCall};
 use chio_core::canonical::canonical_json_bytes;
 use chio_core::capability::scope::MonetaryAmount;
 use chio_core::credit::{
@@ -21,8 +21,7 @@ use chio_core::web3::identity::{
     verify_web3_identity_binding, SignedWeb3IdentityBinding, Web3KeyBindingPurpose,
 };
 use chio_core::web3::settlement::{
-    settlement_anchor_receipt_content_hash_parts, validate_web3_settlement_dispatch,
-    validate_web3_settlement_execution_receipt, Web3SettlementDispatchArtifact,
+    validate_web3_settlement_dispatch, validate_web3_settlement_execution_receipt, Web3SettlementDispatchArtifact,
     Web3SettlementExecutionReceiptArtifact, Web3SettlementLifecycleState,
     Web3SettlementSupportBoundary, CHIO_WEB3_SETTLEMENT_DISPATCH_SCHEMA,
     CHIO_WEB3_SETTLEMENT_RECEIPT_SCHEMA,
