@@ -4,7 +4,7 @@
   "title": "Chio Outcome Eligibility V1",
   "type": "object",
   "additionalProperties": false,
-  "required": ["body", "signerKey", "signature"],
+  "required": ["body", "signer", "signature"],
   "properties": {
     "body": {
       "type": "object",
@@ -73,7 +73,7 @@
         "kernelKeyEpoch": { "$ref": "#/$defs/positiveInteger" }
       }
     },
-    "signerKey": { "$ref": "#/$defs/cryptoMaterial" },
+    "signer": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "signature": { "$ref": "#/$defs/cryptoMaterial" }
   },
   "$defs": {
