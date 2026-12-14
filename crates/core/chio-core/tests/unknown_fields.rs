@@ -10,7 +10,7 @@ use chio_core::crypto::sha256_hex;
 use chio_core::session::{OperationKind, OperationTerminalState, RequestId, SessionId};
 use chio_core::{
     capability::{
-        attenuation::{DelegationLink, DelegationLinkBody},
+        attenuation::{scope_hash, DelegationLink, DelegationLinkBody},
         scope::{ChioScope, Operation, ToolGrant},
         token::{CapabilityToken, CapabilityTokenBody},
     },
@@ -21,19 +21,25 @@ use chio_core::{
     receipt::lineage::ChildRequestReceipt,
     receipt::lineage::ChildRequestReceiptBody,
     receipt::metadata::GuardEvidence,
-    Keypair, ToolAnnotations, ToolDefinition,
+    AuthorityRole, KeyId, KeySet, Keypair, PublicKey, RoleSigner, ToolAnnotations, ToolDefinition,
 };
+use std::sync::Arc;
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
-fn make_token_body(issuer_kp: &Keypair) -> CapabilityTokenBody {
-    let subject_kp = Keypair::generate();
+fn signing_key(role: AuthorityRole) -> (RoleSigner, PublicKey) {
+    let key = Keypair::generate();
+    let pin = key.public_key();
+    (RoleSigner::new(role, Arc::new(key)), pin)
+}
+
+fn make_token_body(issuer: KeyId) -> CapabilityTokenBody {
     CapabilityTokenBody {
         id: "cap-fwd-001".to_string(),
-        issuer: issuer_kp.public_key(),
-        subject: subject_kp.public_key(),
+        issuer,
+        subject: Keypair::generate().public_key().id(),
         scope: ChioScope {
             grants: vec![ToolGrant {
                 server_id: "srv-files".to_string(),
@@ -55,7 +61,7 @@ fn make_token_body(issuer_kp: &Keypair) -> CapabilityTokenBody {
     }
 }
 
-fn make_receipt_body(kp: &Keypair) -> ChioReceiptBody {
+fn make_receipt_body(signer: KeyId) -> ChioReceiptBody {
     let action = ToolCallAction::from_parameters(serde_json::json!({
         "path": "/app/src/main.rs"
     }))
@@ -84,8 +90,8 @@ fn make_receipt_body(kp: &Keypair) -> ChioReceiptBody {
         metadata: None,
         trust_level: chio_core::receipt::kinds::TrustLevel::default(),
         tenant_id: None,
-        kernel_key: kp.public_key(),
-        bbs_projection_version: None,
+        signer,
+        subject: None,
     }
 }
 
@@ -113,21 +119,25 @@ fn make_tool_definition() -> ToolDefinition {
     }
 }
 
-fn make_delegation_link(delegator_kp: &Keypair, delegatee_kp: &Keypair) -> DelegationLink {
+fn make_delegation_link(
+    delegator: KeyId,
+    signer: &RoleSigner,
+    child: &CapabilityTokenBody,
+) -> DelegationLink {
     let body = DelegationLinkBody {
         capability_id: "cap-fwd-001".to_string(),
-        delegator: delegator_kp.public_key(),
-        delegatee: delegatee_kp.public_key(),
+        delegator,
+        delegatee: child.subject,
         attenuations: vec![],
-        timestamp: 1_000_100,
-        scope_hash: None,
+        timestamp: child.issued_at,
+        scope_hash: scope_hash(&child.scope).unwrap(),
         aggregate_budget: None,
         cumulative_approval: None,
     };
-    DelegationLink::sign(body, delegator_kp).unwrap()
+    DelegationLink::sign(body, signer).unwrap()
 }
 
-fn make_child_receipt_body(kp: &Keypair) -> ChildRequestReceiptBody {
+fn make_child_receipt_body(kernel_key: PublicKey) -> ChildRequestReceiptBody {
     ChildRequestReceiptBody {
         id: "child-fwd-001".to_string(),
         timestamp: 1_710_000_001,
@@ -139,15 +149,14 @@ fn make_child_receipt_body(kp: &Keypair) -> ChildRequestReceiptBody {
         outcome_hash: sha256_hex(br#"{"message":"sampled"}"#),
         policy_hash: "aabbccddaabbccdd".to_string(),
         metadata: None,
-        kernel_key: kp.public_key(),
+        kernel_key,
     }
 }
 
 #[test]
 fn token_round_trips() {
-    let kp = Keypair::generate();
-    let body = make_token_body(&kp);
-    let token = CapabilityToken::sign(body, &kp).unwrap();
+    let (issuer, pin) = signing_key(AuthorityRole::Capability);
+    let token = CapabilityToken::sign(make_token_body(pin.id()), &issuer).unwrap();
 
     let json = serde_json::to_string(&token).unwrap();
     let restored: CapabilityToken = serde_json::from_str(&json).unwrap();
@@ -156,14 +165,15 @@ fn token_round_trips() {
     assert_eq!(token.issuer, restored.issuer);
     assert_eq!(token.issued_at, restored.issued_at);
     assert_eq!(token.expires_at, restored.expires_at);
-    assert_eq!(token.signature.to_hex(), restored.signature.to_hex());
-    assert!(restored.verify_integrity_embedded_key().unwrap());
+    assert_eq!(token.signature, restored.signature);
+    assert!(restored.verify_signature(&pin).unwrap());
 }
 
 #[test]
 fn token_refuses_unknown_members() {
-    let kp = Keypair::generate();
-    let token = CapabilityToken::sign(make_token_body(&kp), &kp).unwrap();
+    let (issuer, pin) = signing_key(AuthorityRole::Capability);
+    let token = CapabilityToken::sign(make_token_body(pin.id()), &issuer).unwrap();
+    assert!(token.verify_signature(&pin).unwrap());
     let value = serde_json::to_value(&token).unwrap();
 
     let mut envelope = value.clone();
@@ -181,8 +191,9 @@ fn token_refuses_unknown_members() {
 
 #[test]
 fn receipt_refuses_unknown_members() {
-    let kp = Keypair::generate();
-    let receipt = ChioReceipt::sign(make_receipt_body(&kp), &kp).unwrap();
+    let (signer, pin) = signing_key(AuthorityRole::Receipt);
+    let receipt = ChioReceipt::sign(make_receipt_body(pin.id()), &signer).unwrap();
+    assert!(receipt.verify_signature(&pin).unwrap());
     let value = serde_json::to_value(&receipt).unwrap();
 
     let mut envelope = value.clone();
@@ -220,25 +231,26 @@ fn tool_definition_refuses_unknown_members_at_every_policy_layer() {
 
 #[test]
 fn delegation_link_refuses_unknown_members() {
-    let delegator_kp = Keypair::generate();
-    let delegatee_kp = Keypair::generate();
-    let link = make_delegation_link(&delegator_kp, &delegatee_kp);
+    let (issuer, issuer_pin) = signing_key(AuthorityRole::Capability);
+    let (delegator, delegator_pin) = signing_key(AuthorityRole::Subject);
+    let mut child = CapabilityTokenBody {
+        id: "cap-fwd-002".to_string(),
+        issued_at: 1_000_100,
+        ..make_token_body(issuer_pin.id())
+    };
+    child.scope.grants[0].operations.push(Operation::Delegate);
+    let link = make_delegation_link(delegator_pin.id(), &delegator, &child);
+    assert!(link.verify_signature(&delegator_pin).unwrap());
 
     let mut value = serde_json::to_value(&link).unwrap();
     value["expiry_override"] = serde_json::json!(1_999_999);
     assert_unknown_field_refused::<DelegationLink>(value.clone(), "expiry_override");
 
-    let mut token_value = serde_json::to_value(
-        CapabilityToken::sign(
-            CapabilityTokenBody {
-                delegation_chain: vec![link],
-                ..make_token_body(&delegator_kp)
-            },
-            &delegator_kp,
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    child.delegation_chain.push(link);
+    let keys = KeySet::from_untrusted_keys([delegator_pin]).unwrap();
+    let token = CapabilityToken::sign_with_keys(child, keys, &issuer).unwrap();
+    assert!(token.verify_signature(&issuer_pin).unwrap());
+    let mut token_value = serde_json::to_value(&token).unwrap();
     token_value["delegation_chain"][0] = value;
     assert_unknown_field_refused::<CapabilityToken>(token_value, "expiry_override");
 }
@@ -257,8 +269,9 @@ fn assert_unknown_field_refused<T: serde::de::DeserializeOwned>(
 
 #[test]
 fn child_receipt_refuses_unknown_members() {
-    let kp = Keypair::generate();
-    let receipt = ChildRequestReceipt::sign(make_child_receipt_body(&kp), &kp).unwrap();
+    let (signer, pin) = signing_key(AuthorityRole::Receipt);
+    let receipt = ChildRequestReceipt::sign(make_child_receipt_body(pin.clone()), &signer).unwrap();
+    assert!(receipt.verify_signature(&pin).unwrap());
 
     let mut value = serde_json::to_value(&receipt).unwrap();
     value["sampling_cost"] = serde_json::json!({"tokens": 512});

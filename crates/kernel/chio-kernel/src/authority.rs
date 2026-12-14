@@ -1772,16 +1772,16 @@ pub struct AuthorityStatus {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AuthorityTrustedKeySnapshot {
-    pub public_key_hex: String,
+    pub key_id: KeyId,
     pub generation: u64,
     pub activated_at: u64,
     pub lifecycle: lifecycle::AuthorityKeyLifecycle,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AuthoritySnapshot {
-    pub public_key_hex: String,
+    pub key_id: KeyId,
     pub generation: u64,
     pub rotated_at: u64,
     pub trusted_keys: Vec<AuthorityTrustedKeySnapshot>,
@@ -1799,7 +1799,7 @@ pub enum AuthorityStoreError {
     #[error("failed to prepare authority store directory: {0}")]
     Io(#[from] std::io::Error),
 
-    #[error("invalid authority seed: {0}")]
+    #[error("authority core operation failed")]
     Core(#[from] chio_core::error::Error),
 
     #[error("authority fence rejected mutation: {0}")]

@@ -276,6 +276,7 @@ impl Exporter for SumoLogicExporter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::event::test_receipts as receipts;
     use chio_test_support::prelude::*;
 
     #[test]
@@ -346,15 +347,16 @@ mod tests {
                 metadata: None,
                 trust_level: chio_core::receipt::kinds::TrustLevel::Verified,
                 tenant_id: None,
-                kernel_key: keypair.public_key(),
-                bbs_projection_version: None,
+                signer: keypair.public_key().id(),
+                subject: None,
             },
-            &keypair,
+            &receipts::signer(&keypair),
         )
         .test_expect("sign receipt");
-        let formatted = exporter
-            .format_event(&SiemEvent::from_receipt(receipt))
-            .test_expect("format event");
+        let event = SiemEvent::from_receipt(receipt);
+        assert!(!event.authoritative);
+        assert!(!event.signature_valid);
+        let formatted = exporter.format_event(&event).test_expect("format event");
 
         assert!(formatted.contains("receipt_kind=trace_observation"));
         assert!(formatted.contains("authorized=false"));

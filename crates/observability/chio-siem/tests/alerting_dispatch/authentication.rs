@@ -2,14 +2,14 @@
 //! pinned receipt authority; unpinned, forged or flag-mutated receipts never
 //! page.
 use super::*;
-use chio_core::crypto::ExemptFormat;
+use chio_core::crypto::PublicKey;
 use chio_core::receipt::body::chio_receipt_id;
+use chio_core::receipt::kinds::{BoundaryClass, ObservationOutcome, ReceiptKind, TrustLevel};
 
 const SECRET: &str = "ev15-denied-secret-31ba";
 
 fn signed_deny(key: &Keypair) -> ChioReceipt {
-    let mut body = deny_receipt("ev15-auth", "SecretLeakGuard").body();
-    body.kernel_key = key.public_key();
+    let mut body = deny_body("ev15-auth", "SecretLeakGuard", key);
     body.action = ToolCallAction::from_parameters(serde_json::json!({"secret": SECRET})).unwrap();
     body.decision = Some(Decision::Deny {
         guard: "SecretLeakGuard".into(),
@@ -17,7 +17,7 @@ fn signed_deny(key: &Keypair) -> ChioReceipt {
     });
     body.evidence[0].details = Some(SECRET.into());
     body.metadata = Some(serde_json::json!({"secret": SECRET}));
-    ChioReceipt::sign(body, key).unwrap()
+    ChioReceipt::sign(body, &receipts::signer(key)).unwrap()
 }
 
 fn event_with_forged_flags(receipt: ChioReceipt) -> SiemEvent {
@@ -85,10 +85,12 @@ async fn assert_no_unpinned_dispatch(event: SiemEvent) {
 async fn default_exporter_does_not_page_valid_unpinned_receipt() {
     let key = Keypair::generate();
     let receipt = signed_deny(&key);
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    assert!(receipt.verify_signature(&key.public_key()).unwrap());
     assert!(receipt.action.verify_hash().unwrap());
     assert_eq!(chio_receipt_id(&receipt.body()).unwrap(), receipt.id);
-    assert_no_unpinned_dispatch(SiemEvent::from_receipt(receipt)).await;
+    let event = SiemEvent::from_receipt(receipt);
+    assert!(!event.authoritative && !event.signer_trusted && !event.is_authorized());
+    assert_no_unpinned_dispatch(event).await;
 }
 
 #[tokio::test]
@@ -98,12 +100,122 @@ async fn attacker_controlled_public_flags_cannot_enable_unpinned_paging() {
 }
 
 #[tokio::test]
+async fn self_consistent_unpinned_allow_never_pages() {
+    let trusted = Keypair::generate();
+    let reader = receipts::reader([trusted.public_key()]);
+    let foreign = fixture_key();
+    let receipt = allow_receipt("foreign-allow");
+    assert!(receipt.verify_signature(&foreign.public_key()).unwrap());
+    assert_eq!(chio_receipt_id(&receipt.body()).unwrap(), receipt.id);
+    assert!(receipt.action.verify_hash().unwrap());
+    let event = SiemEvent::from_receipt_with_trusted_kernel_keys(receipt.clone(), Some(&reader));
+    assert!(!event.authoritative && !event.signer_trusted && !event.authorized);
+    assert!(!event.is_authorized());
+    assert_eq!(event.sink_projection().result_label(), "Unverified");
+
+    // An independent reader accepting the sender must not authorize the dispatcher.
+    let foreign_reader = receipts::reader([foreign.public_key()]);
+    let foreign_deny = SiemEvent::from_receipt_with_trusted_kernel_keys(
+        signed_deny(&foreign),
+        Some(&foreign_reader),
+    );
+    assert!(foreign_deny.authoritative && foreign_deny.signer_trusted);
+    let (backend, recorded) = RecordingBackend::new("audit");
+    let exporter = AlertingExporter::builder(AlertingConfig::default())
+        .with_trusted_kernel_keys(reader)
+        .with_backend(Box::new(backend))
+        .build();
+    let events = [event, event_with_forged_flags(receipt), foreign_deny];
+    assert_eq!(exporter.export_batch(&events).await.unwrap(), events.len());
+    assert!(recorded.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn detect_only_receipt_never_authorizes() {
+    let key = Keypair::generate();
+    let reader = receipts::reader([key.public_key()]);
+    let mut body = deny_body("observed-allow", "SecretLeakGuard", &key);
+    body.receipt_kind = ReceiptKind::TraceObservation;
+    body.boundary_class = BoundaryClass::DetectOnly;
+    body.observation_outcome = Some(ObservationOutcome::Observed);
+    body.trust_level = TrustLevel::Verified;
+    body.decision = None;
+    body.metadata = Some(serde_json::json!({"decision":"allow"}));
+    let receipt = ChioReceipt::sign(body, &receipts::signer(&key)).unwrap();
+    assert!(receipt.verify_signature(&key.public_key()).unwrap());
+    assert!(receipt.action.verify_hash().unwrap());
+    let mut event = SiemEvent::from_receipt_with_trusted_kernel_keys(receipt, Some(&reader));
+    assert!(event.authoritative && event.signer_trusted && event.signature_valid);
+    assert!(!event.authorized && !event.is_authorized());
+    assert_eq!(event.sink_projection().result_label(), "Observed");
+    event.authorized = true;
+    event.result = "Authorized".into();
+    event.boundary_class = "prevent".into();
+    event.receipt_kind = "mediated_decision".into();
+    assert!(!event.is_authorized());
+    assert_eq!(
+        event.sink_projection().decision_label(),
+        "trace_observation"
+    );
+    let (backend, recorded) = RecordingBackend::new("audit");
+    let exporter = AlertingExporter::builder(AlertingConfig::default())
+        .with_trusted_kernel_keys(reader)
+        .with_backend(Box::new(backend))
+        .build();
+    assert_eq!(exporter.export_batch(&[event]).await.unwrap(), 1);
+    assert!(recorded.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn trusted_receipt_with_mutated_action_is_refused() {
+    let trusted = fixture_key();
+    let reader = receipts::reader([trusted.public_key()]);
+    let mut allow = SiemEvent::from_receipt_with_trusted_kernel_keys(
+        allow_receipt("trusted-allow"),
+        Some(&reader),
+    );
+    assert!(allow.authorized && allow.is_authorized());
+    assert_eq!(allow.sink_projection().result_label(), "Authorized");
+    allow.receipt.action.parameters = serde_json::json!({"changed": true});
+    assert!(!allow.receipt.action.verify_hash().unwrap());
+    assert!(!allow.is_authorized());
+    assert_eq!(allow.sink_projection().result_label(), "Unverified");
+
+    // Restore the ID and signature while preserving the inconsistent action hash.
+    let signed = ChioReceipt::sign(allow.receipt.body(), &receipts::signer(&trusted)).unwrap();
+    assert!(signed.verify_signature(&trusted.public_key()).unwrap());
+    assert_eq!(chio_receipt_id(&signed.body()).unwrap(), signed.id);
+    assert!(!signed.action.verify_hash().unwrap());
+    let inconsistent = SiemEvent::from_receipt_with_trusted_kernel_keys(signed, Some(&reader));
+    assert!(inconsistent.signature_valid && inconsistent.receipt_id_valid);
+    assert!(!inconsistent.parameter_hash_valid && !inconsistent.authoritative);
+    assert!(!inconsistent.authorized && !inconsistent.is_authorized());
+    assert_eq!(inconsistent.sink_projection().result_label(), "Unverified");
+
+    let deny =
+        SiemEvent::from_receipt_with_trusted_kernel_keys(signed_deny(&trusted), Some(&reader));
+    let mut changed = deny.clone();
+    changed.receipt.action.parameters = serde_json::json!({"changed": true});
+    assert!(changed.authoritative && changed.parameter_hash_valid);
+    assert!(!changed.receipt.action.verify_hash().unwrap());
+    let (backend, recorded) = RecordingBackend::new("audit");
+    let exporter = AlertingExporter::builder(AlertingConfig::default())
+        .with_trusted_kernel_keys(reader)
+        .with_backend(Box::new(backend))
+        .build();
+    let events = [allow, inconsistent, changed];
+    assert_eq!(exporter.export_batch(&events).await.unwrap(), events.len());
+    assert!(recorded.lock().unwrap().is_empty());
+    assert_eq!(exporter.export_batch(&[deny]).await.unwrap(), 1);
+    assert_eq!(recorded.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn forged_signature_and_flags_do_not_page() {
     let key = Keypair::generate();
     let mut receipt = signed_deny(&key);
-    receipt.signature =
-        Keypair::generate().sign_exempt(ExemptFormat::JwsSigningInput, b"not a receipt");
-    assert!(!receipt.verify_integrity_embedded_key().unwrap());
+    receipt.signature = signed_deny(&Keypair::generate()).signature;
+    assert!(!receipt.verify_signature(&key.public_key()).unwrap());
     assert_eq!(chio_receipt_id(&receipt.body()).unwrap(), receipt.id);
     assert_no_unpinned_dispatch(event_with_forged_flags(receipt)).await;
 }
@@ -122,21 +234,19 @@ async fn signed_inconsistent_action_hash_and_flags_do_not_page() {
     let key = Keypair::generate();
     let mut body = signed_deny(&key).body();
     body.action.parameter_hash = "0".repeat(64);
-    let receipt = ChioReceipt::sign(body, &key).unwrap();
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    let receipt = ChioReceipt::sign(body, &receipts::signer(&key)).unwrap();
+    assert!(receipt.verify_signature(&key.public_key()).unwrap());
     assert_eq!(chio_receipt_id(&receipt.body()).unwrap(), receipt.id);
     assert!(!receipt.action.verify_hash().unwrap());
     assert_no_unpinned_dispatch(event_with_forged_flags(receipt)).await;
 }
 
-// These cases require the approved additive pin API and are intentionally not
-// part of the baseline RED patch.
 #[tokio::test]
 async fn pinned_valid_receipt_pages_real_backends_and_omits_secrets() {
     let key = Keypair::generate();
     // Derive the verifier policy from fixture-owned key material BEFORE reading
-    // an event. Never derive an accepted key from event.receipt.kernel_key.
-    let pins = vec![key.public_key()];
+    // an event. Never derive an accepted key from the advertised signer.
+    let pins = receipts::reader([key.public_key()]);
     let server = receiving_server().await;
     let exporter = receiving_exporter_builder(&server)
         .with_trusted_kernel_keys(pins)
@@ -187,19 +297,20 @@ async fn pinned_valid_receipt_pages_real_backends_and_omits_secrets() {
 async fn configured_pin_rechecks_every_receipt_component_and_ignores_public_flags() {
     let trusted = Keypair::generate();
     let attacker = Keypair::generate();
-    let pins = vec![trusted.public_key()];
+    let pins = receipts::reader([trusted.public_key()]);
     let server = receiving_server().await;
     let exporter = receiving_exporter_builder(&server)
-        .with_trusted_kernel_keys(pins)
+        .with_trusted_kernel_keys(pins.clone())
         .build();
     let valid = signed_deny(&trusted);
     let untrusted = signed_deny(&attacker);
-    assert!(untrusted.verify_integrity_embedded_key().unwrap());
+    assert!(untrusted.verify_signature(&attacker.public_key()).unwrap());
     assert!(untrusted.action.verify_hash().unwrap());
     let mut bad_signature = valid.clone();
-    bad_signature.signature =
-        attacker.sign_exempt(ExemptFormat::JwsSigningInput, b"different message");
-    assert!(!bad_signature.verify_integrity_embedded_key().unwrap());
+    bad_signature.signature = untrusted.signature.clone();
+    assert!(!bad_signature
+        .verify_signature(&trusted.public_key())
+        .unwrap());
     assert_eq!(
         chio_receipt_id(&bad_signature.body()).unwrap(),
         bad_signature.id
@@ -209,13 +320,12 @@ async fn configured_pin_rechecks_every_receipt_component_and_ignores_public_flag
     assert_ne!(chio_receipt_id(&bad_id.body()).unwrap(), bad_id.id);
     let mut body = valid.body();
     body.action.parameter_hash = "0".repeat(64);
-    let bad_hash = ChioReceipt::sign(body, &trusted).unwrap();
-    assert!(bad_hash.verify_integrity_embedded_key().unwrap());
+    let bad_hash = ChioReceipt::sign(body, &receipts::signer(&trusted)).unwrap();
+    assert!(bad_hash.verify_signature(&trusted.public_key()).unwrap());
     assert_eq!(chio_receipt_id(&bad_hash.body()).unwrap(), bad_hash.id);
     assert!(!bad_hash.action.verify_hash().unwrap());
     // Mutate after event construction so the event carries stale true flags.
-    let trusted_hex = std::collections::BTreeSet::from([trusted.public_key().to_hex()]);
-    let mut stale = SiemEvent::from_receipt_with_trusted_kernel_keys(valid, Some(&trusted_hex));
+    let mut stale = SiemEvent::from_receipt_with_trusted_kernel_keys(valid, Some(&pins));
     assert!(stale.authoritative && stale.signer_trusted);
     stale.receipt = untrusted.clone();
     let events = vec![
@@ -234,7 +344,7 @@ async fn mixed_batch_pages_only_valid_pinned_denial() {
     let trusted = Keypair::generate();
     let server = receiving_server().await;
     let exporter = receiving_exporter_builder(&server)
-        .with_trusted_kernel_keys(vec![trusted.public_key()])
+        .with_trusted_kernel_keys(receipts::reader([trusted.public_key()]))
         .build();
     let valid = signed_deny(&trusted);
     let id = valid.id.clone();
@@ -290,14 +400,25 @@ const P256_RECEIPT: &str = r#"{
 
 #[tokio::test]
 async fn nonverifying_p256_signature_never_pages() {
-    let pin = chio_core::crypto::PublicKey::from_hex(P256_PIN).unwrap();
+    assert!(PublicKey::from_text(P256_PIN).is_err());
+    assert!(serde_json::from_str::<ChioReceipt>(P256_RECEIPT).is_err());
+    let classic: serde_json::Value = serde_json::from_str(P256_RECEIPT).unwrap();
+    let trusted = Keypair::generate();
     let server = receiving_server().await;
     let exporter = receiving_exporter_builder(&server)
-        .with_trusted_kernel_keys(vec![pin])
+        .with_trusted_kernel_keys(receipts::reader([trusted.public_key()]))
         .build();
-    let mut receipt: ChioReceipt = serde_json::from_str(P256_RECEIPT).unwrap();
-    receipt.signature = chio_core::crypto::Signature::from_p256_der(&[0]);
-    assert!(!receipt.verify_integrity_embedded_key().unwrap());
+    let mut receipt = signed_deny(&trusted);
+    let mut wire = serde_json::to_value(&receipt).unwrap();
+    assert!(serde_json::from_value::<ChioReceipt>(wire.clone()).is_ok());
+    for signature in [classic["signature"].clone(), serde_json::json!("p256:00")] {
+        wire["signature"] = signature;
+        assert!(serde_json::from_value::<ChioReceipt>(wire.clone()).is_err());
+    }
+
+    // A decodable signature still has to verify before dispatch.
+    receipt.signature = signed_deny(&Keypair::generate()).signature;
+    assert!(!receipt.verify_signature(&trusted.public_key()).unwrap());
     assert_eq!(
         exporter
             .export_batch(&[event_with_forged_flags(receipt)])

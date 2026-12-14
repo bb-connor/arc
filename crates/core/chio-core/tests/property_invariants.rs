@@ -1,15 +1,24 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use std::sync::Arc;
+
 use chio_core::{
     capability::{
         attenuation::validate_attenuation,
         scope::{ChioScope, Constraint, MonetaryAmount, Operation, ToolGrant},
         token::{CapabilityToken, CapabilityTokenBody},
     },
-    Keypair,
+    AuthorityRole, Keypair, PublicKey, RoleSigner,
 };
 use proptest::prelude::*;
 use proptest::test_runner::Config as ProptestConfig;
+
+fn capability_issuer(seed: &[u8; 32]) -> (RoleSigner, PublicKey) {
+    let issuer = Keypair::from_seed(seed);
+    let pinned = issuer.public_key();
+    let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer));
+    (signer, pinned)
+}
 
 fn usd(units: u64) -> MonetaryAmount {
     MonetaryAmount {
@@ -104,12 +113,12 @@ proptest! {
         max_total_cost in proptest::option::of(0u16..50_000),
         dpop_required in any::<bool>(),
     ) {
-        let issuer = Keypair::from_seed(&issuer_seed);
+        let (issuer, pinned) = capability_issuer(&issuer_seed);
         let subject = Keypair::from_seed(&subject_seed);
         let body = CapabilityTokenBody {
             id: format!("cap-{id_suffix}"),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: pinned.id(),
+            subject: subject.public_key().id(),
             scope: make_scope(make_grant(
                 vec![Operation::Invoke, Operation::ReadResult],
                 vec![Constraint::PathPrefix("/billing".to_string())],
@@ -125,7 +134,7 @@ proptest! {
         };
 
         let token = CapabilityToken::sign(body, &issuer).unwrap();
-        prop_assert!(token.verify_integrity_embedded_key().unwrap());
+        prop_assert!(token.verify_signature(&pinned).unwrap());
 
         let encoded = serde_json::to_vec(&token).unwrap();
         let restored: CapabilityToken = serde_json::from_slice(&encoded).unwrap();
@@ -133,8 +142,8 @@ proptest! {
         prop_assert_eq!(&token.id, &restored.id);
         prop_assert_eq!(&token.issuer, &restored.issuer);
         prop_assert_eq!(&token.subject, &restored.subject);
-        prop_assert_eq!(token.signature.to_hex(), restored.signature.to_hex());
-        prop_assert!(restored.verify_integrity_embedded_key().unwrap());
+        prop_assert_eq!(&token.signature, &restored.signature);
+        prop_assert!(restored.verify_signature(&pinned).unwrap());
     }
 
     #[test]
@@ -145,13 +154,13 @@ proptest! {
         issued_at in 0u64..10_000_000,
         ttl in 1u64..10_000,
     ) {
-        let issuer = Keypair::from_seed(&issuer_seed);
+        let (issuer, pinned) = capability_issuer(&issuer_seed);
         let subject = Keypair::from_seed(&subject_seed);
         let token = CapabilityToken::sign(
             CapabilityTokenBody {
                 id: format!("cap-{id_suffix}"),
-                issuer: issuer.public_key(),
-                subject: subject.public_key(),
+                issuer: pinned.id(),
+                subject: subject.public_key().id(),
                 scope: make_scope(make_grant(
                     vec![Operation::Invoke],
                     Vec::new(),
@@ -171,8 +180,8 @@ proptest! {
         let mut tampered = token.clone();
         tampered.expires_at += 1;
 
-        prop_assert!(token.verify_integrity_embedded_key().unwrap());
-        prop_assert!(!tampered.verify_integrity_embedded_key().unwrap());
+        prop_assert!(token.verify_signature(&pinned).unwrap());
+        prop_assert!(matches!(tampered.verify_signature(&pinned), Ok(false)));
     }
 
     #[test]

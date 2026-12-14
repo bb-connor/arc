@@ -1,17 +1,20 @@
 use std::sync::Arc;
 
 use chio_core::canonical::CanonicalBytes;
+use chio_core::crypto::DisjointRoleKeys;
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::ToolCallAction, kinds::BoundaryClass,
     kinds::ObservationOutcome, kinds::ReceiptKind, kinds::RedactionMode, kinds::ToolOrigin,
     kinds::TrustLevel,
 };
-use chio_core::{sha256_hex, Keypair};
+use chio_core::{sha256_hex, AuthorityRole, KeyId, PublicKey, RoleKeyResolver, RoleSigner, Signer};
 use chio_kernel::otel::{
     ATTR_CHIO_AGENT_ID, ATTR_CHIO_KERNEL_ID, ATTR_CHIO_RECEIPT_ID, ATTR_CHIO_SERVER_ID,
     ATTR_GEN_AI_TOOL_NAME,
 };
-use chio_kernel::receipt_store::{ReceiptStore, ReceiptStoreError};
+use chio_kernel::receipt_store::{
+    ReceiptStore, ReceiptStoreError, ReceiptTrustSource, TrustedKernelKeys,
+};
 use uuid::Uuid;
 
 use crate::denylist::strip_denied_attributes;
@@ -21,9 +24,70 @@ pub const RECEIPT_EXPORT_MAX_RESOURCE_SPANS: usize = 4_096;
 pub const RECEIPT_EXPORT_MAX_SPANS: usize = 65_536;
 pub const RECEIPT_EXPORT_MAX_ESTIMATED_BYTES: usize = 64 * 1024 * 1024;
 
+/// Immutable operator selection. The decision snapshot excludes the independently
+/// enrolled observation key even though both signers have the Receipt role.
+struct IngressSelection {
+    pin: PublicKey,
+    decisions: ReceiptTrustSource,
+    selected: Arc<TrustedKernelKeys>,
+}
+
+impl IngressSelection {
+    fn require_current(&self) -> Result<(), OTelReceiptExportError> {
+        self.decisions
+            .require_current(&self.selected)
+            .map_err(|_| OTelReceiptExportError::IngressAuthority)
+    }
+
+    fn check_signer(&self, signer: &RoleSigner) -> Result<(), OTelReceiptExportError> {
+        self.require_current()?;
+        let key = signer
+            .public_key()
+            .map_err(|_| OTelReceiptExportError::IngressAuthority)?;
+        if key.id() != self.pin.id() || key.as_bytes() != self.pin.as_bytes() {
+            return Err(OTelReceiptExportError::IngressAuthority);
+        }
+        self.require_current()
+    }
+}
+
+/// Read-only verifier for one trace ingress, its tenant and its policy.
+/// A withdrawn or replaced decision enrollment requires a new selection.
+#[derive(Clone)]
+pub struct TraceIngressVerifier {
+    selection: Arc<IngressSelection>,
+    tenant_id: Option<String>,
+    policy_hash: String,
+}
+
+impl TraceIngressVerifier {
+    /// Authenticate the complete observation before using any lookup attributes.
+    pub fn verify(&self, receipt: &ChioReceipt) -> Result<(), OTelReceiptExportError> {
+        self.selection.require_current()?;
+        if receipt.signer != self.selection.pin.id()
+            || receipt.tenant_id != self.tenant_id
+            || receipt.policy_hash != self.policy_hash
+            || receipt.receipt_kind != ReceiptKind::TraceObservation
+            || receipt.boundary_class != BoundaryClass::DetectOnly
+            || receipt.observation_outcome != Some(ObservationOutcome::Observed)
+            || receipt.decision.is_some()
+            || receipt.subject.is_some()
+            || receipt.tool_origin != ToolOrigin::HostExecutedProviderReported
+            || receipt.redaction_mode != RedactionMode::Summary
+            || receipt.trust_level != TrustLevel::Verified
+            || !matches!(receipt.verify_signature(&self.selection.pin), Ok(true))
+            || !matches!(receipt.action.verify_hash(), Ok(true))
+        {
+            return Err(OTelReceiptExportError::IngressAuthority);
+        }
+        self.selection.require_current()
+    }
+}
+
 #[derive(Clone)]
 pub struct ReceiptStoreSinkConfig {
-    pub signing_keypair: Keypair,
+    signer: Arc<RoleSigner>,
+    selection: Arc<IngressSelection>,
     pub policy_hash: String,
     pub default_capability_id: String,
     pub default_tool_server: String,
@@ -32,14 +96,52 @@ pub struct ReceiptStoreSinkConfig {
 }
 
 impl ReceiptStoreSinkConfig {
-    pub fn new(signing_keypair: Keypair) -> Self {
-        Self {
-            signing_keypair,
+    /// The host supplies a dedicated observation signer and its independent
+    /// enrollment. The decision trust source must be the one the host uses
+    /// for kernel decisions. Never enroll the observation key there.
+    pub fn new(
+        signer: RoleSigner,
+        ingress_id: KeyId,
+        enrolled: &DisjointRoleKeys,
+        decisions: ReceiptTrustSource,
+    ) -> Result<Self, OTelReceiptExportError> {
+        if signer.role() != AuthorityRole::Receipt {
+            return Err(OTelReceiptExportError::IngressAuthority);
+        }
+        let pin = enrolled
+            .resolve(AuthorityRole::Receipt, &ingress_id)
+            .filter(|key| key.id() == ingress_id)
+            .ok_or(OTelReceiptExportError::IngressAuthority)?;
+        let selected = decisions
+            .snapshot()
+            .map_err(|_| OTelReceiptExportError::IngressAuthority)?;
+        if selected.ids().any(|id| *id == ingress_id) {
+            return Err(OTelReceiptExportError::IngressAuthority);
+        }
+        let selection = Arc::new(IngressSelection {
+            pin,
+            decisions,
+            selected,
+        });
+        selection.check_signer(&signer)?;
+        Ok(Self {
+            signer: Arc::new(signer),
+            selection,
             policy_hash: "otel-receipt-exporter".to_string(),
             default_capability_id: "otel-ingress".to_string(),
             default_tool_server: "otel-collector".to_string(),
             default_tool_name: "gen_ai.tool.call".to_string(),
             tenant_id: None,
+        })
+    }
+
+    /// Capture the configured tenant and policy without handing out the signer.
+    #[must_use]
+    pub fn verifier(&self) -> TraceIngressVerifier {
+        TraceIngressVerifier {
+            selection: Arc::clone(&self.selection),
+            tenant_id: self.tenant_id.clone(),
+            policy_hash: self.policy_hash.clone(),
         }
     }
 }
@@ -54,15 +156,25 @@ pub struct ReceiptStoreSinkSummary {
 pub struct CanonicalChioReceipt {
     receipt: ChioReceipt,
     canonical: Arc<CanonicalBytes>,
+    // Process-local binding only. A retry cannot silently cross a withdrawal
+    // and re-enrollment, including publication of the same decision keys.
+    decisions: std::sync::Weak<TrustedKernelKeys>,
 }
 
 impl CanonicalChioReceipt {
-    fn from_receipt(receipt: ChioReceipt) -> Result<Self, OTelReceiptExportError> {
+    fn from_receipt(
+        receipt: ChioReceipt,
+        decisions: &Arc<TrustedKernelKeys>,
+    ) -> Result<Self, OTelReceiptExportError> {
         let canonical = Arc::new(
             CanonicalBytes::from_serializable(&receipt)
                 .map_err(|error| OTelReceiptExportError::Canonical(error.to_string()))?,
         );
-        Ok(Self { receipt, canonical })
+        Ok(Self {
+            receipt,
+            canonical,
+            decisions: Arc::downgrade(decisions),
+        })
     }
 
     #[must_use]
@@ -126,6 +238,8 @@ impl CanonicalReceiptSink for ReceiptStoreCanonicalAdapter {
 
 #[derive(Debug, thiserror::Error)]
 pub enum OTelReceiptExportError {
+    #[error("OTEL trace ingress authority unavailable or mismatched")]
+    IngressAuthority,
     #[error("invalid OTLP span provenance: {0}")]
     InvalidSpan(String),
     #[error("failed to canonicalize OTLP span: {0}")]
@@ -150,6 +264,7 @@ impl OTelReceiptExportError {
 pub struct ReceiptStoreSink {
     sink: Arc<dyn CanonicalReceiptSink>,
     config: ReceiptStoreSinkConfig,
+    verifier: TraceIngressVerifier,
 }
 
 impl ReceiptStoreSink {
@@ -157,6 +272,9 @@ impl ReceiptStoreSink {
         Self::from_receipt_store(store, config)
     }
 
+    /// Use a store that accepts independently verified trace observations.
+    /// A decision-only store rejects this signer. Never add the ingress key
+    /// to its kernel trust set to make an append succeed.
     pub fn from_receipt_store(
         store: Arc<dyn ReceiptStore>,
         config: ReceiptStoreSinkConfig,
@@ -168,7 +286,11 @@ impl ReceiptStoreSink {
         sink: Arc<dyn CanonicalReceiptSink>,
         config: ReceiptStoreSinkConfig,
     ) -> Self {
-        Self { sink, config }
+        Self {
+            sink,
+            verifier: config.verifier(),
+            config,
+        }
     }
 
     /// Generate the signed receipts for a batch once (pure, no store append).
@@ -179,6 +301,7 @@ impl ReceiptStoreSink {
         export: &OtlpGrpcTraceExport,
     ) -> Result<Vec<CanonicalChioReceipt>, OTelReceiptExportError> {
         validate_export_batch_limits(export)?;
+        self.config.selection.require_current()?;
         export
             .spans()
             .map(|span| self.canonical_receipt_for_span(span))
@@ -194,9 +317,20 @@ impl ReceiptStoreSink {
         receipts: &[CanonicalChioReceipt],
         appended: &mut usize,
     ) -> Result<(), OTelReceiptExportError> {
+        let selection = &self.config.selection;
+        selection.require_current()?;
+        if *appended > receipts.len() {
+            return Err(OTelReceiptExportError::IngressAuthority);
+        }
+        let decisions = Arc::downgrade(&selection.selected);
         while *appended < receipts.len() {
-            self.sink
-                .append_chio_receipt_canonical(receipts[*appended].clone())?;
+            let prepared = &receipts[*appended];
+            if !prepared.decisions.ptr_eq(&decisions) {
+                return Err(OTelReceiptExportError::IngressAuthority);
+            }
+            selection.check_signer(&self.config.signer)?;
+            self.verifier.verify(prepared.receipt())?;
+            self.sink.append_chio_receipt_canonical(prepared.clone())?;
             *appended += 1;
         }
         Ok(())
@@ -253,6 +387,8 @@ impl ReceiptStoreSink {
         let tool_name = optional_routing_attribute(span, ATTR_GEN_AI_TOOL_NAME)?
             .unwrap_or_else(|| self.config.default_tool_name.clone());
 
+        let selection = &self.config.selection;
+        selection.check_signer(&self.config.signer)?;
         let body = ChioReceiptBody {
             id: next_receipt_id(),
             timestamp: timestamp_from_span(span),
@@ -277,13 +413,14 @@ impl ReceiptStoreSink {
             )),
             trust_level: TrustLevel::Verified,
             tenant_id: self.config.tenant_id.clone(),
-            kernel_key: self.config.signing_keypair.public_key(),
-            bbs_projection_version: None,
+            signer: selection.pin.id(),
+            subject: None,
         };
 
-        let receipt = ChioReceipt::sign(body, &self.config.signing_keypair)
+        let receipt = ChioReceipt::sign(body, self.config.signer.as_ref())
             .map_err(OTelReceiptExportError::Sign)?;
-        CanonicalChioReceipt::from_receipt(receipt)
+        self.verifier.verify(&receipt)?;
+        CanonicalChioReceipt::from_receipt(receipt, &selection.selected)
     }
 }
 
@@ -469,7 +606,9 @@ fn is_nonzero_lower_hex(value: &str, expected_len: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use chio_core::Keypair;
     use std::error::Error;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
 
     use super::*;
@@ -503,13 +642,114 @@ mod tests {
         }
     }
 
+    struct RotatingSigner {
+        original: Keypair,
+        replacement: Keypair,
+        rotate_on_sign: AtomicBool,
+        rotated: AtomicBool,
+    }
+
+    impl Signer for RotatingSigner {
+        fn public_key(&self) -> Result<PublicKey, chio_core::Error> {
+            if self.rotated.load(Ordering::SeqCst) {
+                Ok(self.replacement.public_key())
+            } else {
+                Ok(self.original.public_key())
+            }
+        }
+
+        fn sign(
+            &self,
+            message: chio_core::SigningMessage<'_>,
+        ) -> Result<chio_core::crypto::SigningOutcome, chio_core::Error> {
+            if self.rotate_on_sign.load(Ordering::SeqCst) {
+                self.rotated.store(true, Ordering::SeqCst);
+            }
+            if self.rotated.load(Ordering::SeqCst) {
+                Signer::sign(&self.replacement, message)
+            } else {
+                Signer::sign(&self.original, message)
+            }
+        }
+    }
+
+    #[test]
+    fn rotating_backend_cannot_substitute_another_enrolled_ingress() -> Result<(), Box<dyn Error>> {
+        let backend = Arc::new(RotatingSigner {
+            original: Keypair::generate(),
+            replacement: Keypair::generate(),
+            rotate_on_sign: AtomicBool::new(false),
+            rotated: AtomicBool::new(false),
+        });
+        let pin = backend.public_key()?;
+        let decision = Keypair::generate().public_key();
+        let enrolled = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Receipt, pin.clone()),
+            (AuthorityRole::Receipt, backend.replacement.public_key()),
+            (AuthorityRole::Receipt, decision.clone()),
+        ])?;
+        let decisions = ReceiptTrustSource::fixed(TrustedKernelKeys::new([decision], &enrolled)?);
+        let config = ReceiptStoreSinkConfig::new(
+            RoleSigner::new(AuthorityRole::Receipt, backend.clone()),
+            pin.id(),
+            &enrolled,
+            decisions,
+        )?;
+        let store = Arc::new(RecordingCanonicalSink::default());
+        let sink = ReceiptStoreSink::new_canonical(store.clone(), config);
+        let span = OtlpSpan::new(
+            "0123456789abcdef0123456789abcdef",
+            "0123456789abcdef",
+            "gen_ai.tool.call",
+        )
+        .with_attribute("chio.verdict", serde_json::json!("allow"));
+        let batch = OtlpGrpcTraceExport::from_spans(vec![span]);
+        let prepared = sink.prepare_receipts(&batch)?;
+        assert_eq!(prepared.len(), 1);
+        assert!(prepared[0].receipt().verify_signature(&pin)?);
+
+        // The replacement signs correctly and reports its own key. It is
+        // enrolled for Receipt but was not the configured ingress.
+        backend.rotate_on_sign.store(true, Ordering::SeqCst);
+        assert!(matches!(
+            sink.export_traces(&batch),
+            Err(OTelReceiptExportError::Sign(
+                chio_core::Error::InvalidSignature(_)
+            ))
+        ));
+        assert!(backend.rotated.load(Ordering::SeqCst));
+        assert!(matches!(
+            sink.prepare_receipts(&batch),
+            Err(OTelReceiptExportError::IngressAuthority)
+        ));
+        let mut cursor = 0;
+        assert!(matches!(
+            sink.append_from(&prepared, &mut cursor),
+            Err(OTelReceiptExportError::IngressAuthority)
+        ));
+        assert_eq!(cursor, 0);
+        assert!(store.receipts()?.is_empty());
+        Ok(())
+    }
+
     #[test]
     fn export_traces_passes_canonical_receipt_bytes_to_sink() -> Result<(), Box<dyn Error>> {
         let canonical_sink = Arc::new(RecordingCanonicalSink::default());
-        let sink = ReceiptStoreSink::new_canonical(
-            canonical_sink.clone(),
-            ReceiptStoreSinkConfig::new(Keypair::generate()),
-        );
+        let key = Keypair::generate();
+        let pin = key.public_key();
+        let decision = Keypair::generate().public_key();
+        let enrolled = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Receipt, pin.clone()),
+            (AuthorityRole::Receipt, decision.clone()),
+        ])?;
+        let decisions = ReceiptTrustSource::fixed(TrustedKernelKeys::new([decision], &enrolled)?);
+        let config = ReceiptStoreSinkConfig::new(
+            RoleSigner::new(AuthorityRole::Receipt, Arc::new(key)),
+            pin.id(),
+            &enrolled,
+            decisions,
+        )?;
+        let sink = ReceiptStoreSink::new_canonical(canonical_sink.clone(), config);
         let span = OtlpSpan::new(
             "0123456789abcdef0123456789abcdef",
             "0123456789abcdef",
@@ -526,7 +766,9 @@ mod tests {
 
         assert_eq!(summary.appended_receipts, 1);
         assert_eq!(receipt.canonical_bytes(), expected.as_bytes());
-        assert!(receipt.receipt().verify_integrity_embedded_key()?);
+        assert_eq!(receipt.receipt().signer, pin.id());
+        assert!(receipt.receipt().verify_signature(&pin)?);
+        assert!(receipt.receipt().action.verify_hash()?);
 
         Ok(())
     }

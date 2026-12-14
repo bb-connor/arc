@@ -174,6 +174,7 @@ fn escape_extension(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::event::test_receipts as receipts;
     use chio_core::crypto::Keypair;
     use chio_core::receipt::{
         body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
@@ -194,9 +195,12 @@ mod tests {
     #[test]
     fn trace_observation_allow_formats_as_trace_not_authorization_allow() {
         let event = SiemEvent::from_receipt(test_receipt_with_semantics(
+            &Keypair::generate(),
             Decision::Allow,
             ReceiptSemanticFields::trace_detect_only(),
         ));
+        assert!(!event.authoritative);
+        assert!(!event.signature_valid);
         let cef = CefExporter::default()
             .format_event(&event)
             .test_expect("format trace CEF");
@@ -211,25 +215,37 @@ mod tests {
 
     #[test]
     fn metadata_tenant_id_does_not_drive_authoritative_cef_tenant() {
-        let mut receipt =
-            test_receipt_with_semantics(Decision::Allow, ReceiptSemanticFields::mediated_prevent());
+        let key = Keypair::generate();
+        let reader = receipts::reader([key.public_key()]);
+        let mut receipt = test_receipt_with_semantics(
+            &key,
+            Decision::Allow,
+            ReceiptSemanticFields::mediated_prevent(),
+        );
         receipt.metadata = Some(serde_json::json!({
             "tenant_id": "metadata-tenant"
         }));
+        let signed = ChioReceipt::sign(receipt.body(), &receipts::signer(&key))
+            .test_expect("sign metadata without a canonical tenant");
+        let trusted = SiemEvent::from_receipt_with_trusted_kernel_keys(signed, Some(&reader));
+        assert!(trusted.is_authorized());
         let event = SiemEvent::from_receipt(receipt);
-        let cef = CefExporter::default()
-            .format_event(&event)
-            .test_expect("format CEF");
+        assert!(!event.is_authorized());
+        for event in [event, trusted] {
+            let cef = CefExporter::default()
+                .format_event(&event)
+                .test_expect("format CEF");
 
-        assert!(cef.contains("cs5=single-tenant"));
-        assert!(!cef.contains("metadata-tenant"));
+            assert!(cef.contains("cs5=single-tenant"));
+            assert!(!cef.contains("metadata-tenant"));
+        }
     }
 
     fn test_receipt_with_semantics(
+        kp: &Keypair,
         decision: Decision,
         semantics: ReceiptSemanticFields,
     ) -> ChioReceipt {
-        let kp = Keypair::generate();
         let action = ToolCallAction::from_parameters(serde_json::json!({
             "path": "/etc/passwd"
         }))
@@ -261,10 +277,10 @@ mod tests {
                 metadata: None,
                 trust_level: semantics.trust_level,
                 tenant_id: None,
-                kernel_key: kp.public_key(),
-                bbs_projection_version: None,
+                signer: kp.public_key().id(),
+                subject: None,
             },
-            &kp,
+            &receipts::signer(kp),
         )
         .test_expect("sign test receipt")
     }

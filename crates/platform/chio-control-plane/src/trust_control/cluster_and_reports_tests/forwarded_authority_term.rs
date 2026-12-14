@@ -86,6 +86,15 @@ fn queued_mutation(operation: Operation, change_term: bool) {
             .test_unwrap()
             .status()
             .test_unwrap();
+        let issuer = match operation {
+            Operation::Issue if !change_term => {
+                let head = EnrolledIssueHead::select(state);
+                assert_eq!(head.generation, before.generation);
+                assert_eq!(head.issuer.as_bytes(), before.public_key.as_bytes());
+                Some(head)
+            }
+            _ => None,
+        };
         let (release, held) = std::sync::mpsc::channel::<()>();
         let (entered, entered_rx) = tokio::sync::oneshot::channel();
         let worker = tokio::task::spawn_blocking(move || {
@@ -139,11 +148,11 @@ fn queued_mutation(operation: Operation, change_term: bool) {
                 Operation::Issue => {
                     let issued: IssueCapabilityResponse =
                         serde_json::from_value(body).test_unwrap();
-                    assert!(issued
-                        .capability
-                        .verify_integrity_embedded_key()
-                        .test_unwrap());
-                    assert_eq!(issued.capability.issuer, before.public_key);
+                    issuer
+                        .test_unwrap()
+                        .assert_issued(state, &issued.capability);
+                    assert_eq!(issued.capability.issuer, before.public_key.id());
+                    assert_eq!(after.public_key.as_bytes(), before.public_key.as_bytes());
                     assert_eq!(after.generation, before.generation);
                 }
                 Operation::Rotate => {

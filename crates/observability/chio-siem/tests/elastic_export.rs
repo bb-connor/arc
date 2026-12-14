@@ -1,6 +1,9 @@
 // Integration tests for ElasticsearchExporter against a wiremock mock server.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "support/receipts.rs"]
+pub mod receipts;
+
 use chio_core::crypto::Keypair;
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
@@ -40,10 +43,10 @@ fn sample_receipt(id: &str) -> ChioReceipt {
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &receipts::signer(&keypair),
     )
     .expect("ChioReceipt::sign must succeed in tests")
 }
@@ -89,10 +92,10 @@ fn sample_receipt_with_financial(id: &str) -> ChioReceipt {
             metadata: Some(metadata),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &receipts::signer(&keypair),
     )
     .expect("ChioReceipt::sign must succeed in tests")
 }
@@ -122,10 +125,10 @@ fn trace_allow_receipt(id: &str) -> ChioReceipt {
             metadata: None,
             trust_level: TrustLevel::Verified,
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        &keypair,
+        &receipts::signer(&keypair),
     )
     .expect("ChioReceipt::sign must succeed in tests")
 }

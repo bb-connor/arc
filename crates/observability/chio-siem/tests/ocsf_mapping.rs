@@ -6,6 +6,9 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "support/receipts.rs"]
+mod receipts;
+
 use chio_core::crypto::{sha256_hex, Keypair};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
@@ -19,19 +22,18 @@ use chio_siem::ocsf::{
 use chio_siem::Exporter;
 use chio_siem::{OcsfExporter, OcsfExporterConfig, OcsfPayloadFormat};
 use serde_json::Value;
-use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 fn receipt_with(
+    keypair: &Keypair,
     id: &str,
     decision: Decision,
     trust_level: TrustLevel,
     evidence: Vec<GuardEvidence>,
     metadata: Option<serde_json::Value>,
 ) -> ChioReceipt {
-    let keypair = Keypair::generate();
     let semantics = match trust_level {
         TrustLevel::Advisory => {
             chio_core::receipt::metadata::ReceiptSemanticFields::advisory_only()
@@ -70,14 +72,15 @@ fn receipt_with(
         metadata,
         trust_level,
         tenant_id: None,
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     };
-    ChioReceipt::sign(body, &keypair).unwrap()
+    ChioReceipt::sign(body, &receipts::signer(keypair)).unwrap()
 }
 
-fn allow_receipt() -> ChioReceipt {
+fn allow_receipt(keypair: &Keypair) -> ChioReceipt {
     receipt_with(
+        keypair,
         "rc-allow-1",
         Decision::Allow,
         TrustLevel::Mediated,
@@ -86,8 +89,9 @@ fn allow_receipt() -> ChioReceipt {
     )
 }
 
-fn deny_receipt() -> ChioReceipt {
+fn deny_receipt(keypair: &Keypair) -> ChioReceipt {
     receipt_with(
+        keypair,
         "rc-deny-1",
         Decision::Deny {
             reason: "forbidden path".to_string(),
@@ -103,8 +107,10 @@ fn deny_receipt() -> ChioReceipt {
     )
 }
 
-fn trusted_event(receipt: ChioReceipt) -> SiemEvent {
-    let trusted_kernel_keys = BTreeSet::from([receipt.kernel_key.to_hex()]);
+fn trusted_event(make_receipt: fn(&Keypair) -> ChioReceipt) -> SiemEvent {
+    let keypair = Keypair::generate();
+    let trusted_kernel_keys = receipts::reader([keypair.public_key()]);
+    let receipt = make_receipt(&keypair);
     SiemEvent::from_receipt_with_trusted_kernel_keys(receipt, Some(&trusted_kernel_keys))
 }
 
@@ -112,7 +118,7 @@ fn trusted_event(receipt: ChioReceipt) -> SiemEvent {
 
 #[test]
 fn trusted_allow_receipt_maps_to_success_event() {
-    let ev = siem_event_to_ocsf(&trusted_event(allow_receipt()));
+    let ev = siem_event_to_ocsf(&trusted_event(allow_receipt));
 
     assert_eq!(ev["class_uid"], OCSF_CLASS_UID);
     assert_eq!(ev["category_uid"], OCSF_CATEGORY_UID);
@@ -130,6 +136,7 @@ fn trusted_allow_receipt_maps_to_success_event() {
 #[test]
 fn every_decision_maps_to_the_api_activity_class_and_never_to_authentication() {
     let cancelled = receipt_with(
+        &Keypair::generate(),
         "rc-cancel-class",
         Decision::Cancelled {
             reason: "user cancelled".to_string(),
@@ -139,9 +146,9 @@ fn every_decision_maps_to_the_api_activity_class_and_never_to_authentication() {
         None,
     );
     let events = [
-        siem_event_to_ocsf(&trusted_event(allow_receipt())),
-        receipt_to_ocsf(&allow_receipt()),
-        receipt_to_ocsf(&deny_receipt()),
+        siem_event_to_ocsf(&trusted_event(allow_receipt)),
+        receipt_to_ocsf(&allow_receipt(&Keypair::generate())),
+        receipt_to_ocsf(&deny_receipt(&Keypair::generate())),
         receipt_to_ocsf(&cancelled),
     ];
     for ev in events {
@@ -171,7 +178,7 @@ fn every_decision_maps_to_the_api_activity_class_and_never_to_authentication() {
 
 #[test]
 fn invalid_receipt_id_never_exports_as_authorized() {
-    let mut receipt = allow_receipt();
+    let mut receipt = allow_receipt(&Keypair::generate());
     receipt.id = "0000000000000000000000000000000000000000000000000000000000000000".to_string();
     let ev = receipt_to_ocsf(&receipt);
 
@@ -186,7 +193,7 @@ fn invalid_receipt_id_never_exports_as_authorized() {
 
 #[test]
 fn deny_receipt_maps_to_failure_event() {
-    let ev = receipt_to_ocsf(&deny_receipt());
+    let ev = receipt_to_ocsf(&deny_receipt(&Keypair::generate()));
 
     assert_eq!(ev["class_uid"], OCSF_CLASS_UID);
     assert_eq!(ev["status_id"], 2, "Deny -> Failure");
@@ -203,6 +210,7 @@ fn deny_receipt_maps_to_failure_event() {
 #[test]
 fn cancelled_receipt_fails_with_low_severity() {
     let receipt = receipt_with(
+        &Keypair::generate(),
         "rc-cancel-1",
         Decision::Cancelled {
             reason: "user cancelled".to_string(),
@@ -224,6 +232,7 @@ fn cancelled_receipt_fails_with_low_severity() {
 #[test]
 fn receipt_with_trust_level_populates_enrichment() {
     let receipt = receipt_with(
+        &Keypair::generate(),
         "rc-trust-1",
         Decision::Incomplete {
             reason: "advisory observation".to_string(),
@@ -246,7 +255,7 @@ fn receipt_with_trust_level_populates_enrichment() {
 
 #[test]
 fn receipt_observables_contain_tool_and_capability() {
-    let ev = receipt_to_ocsf(&allow_receipt());
+    let ev = receipt_to_ocsf(&allow_receipt(&Keypair::generate()));
     let observables = ev["observables"].as_array().expect("observables array");
 
     let names: Vec<&str> = observables
@@ -278,7 +287,7 @@ fn receipt_observables_contain_tool_and_capability() {
 
 #[test]
 fn deny_receipt_observables_include_guard() {
-    let ev = receipt_to_ocsf(&deny_receipt());
+    let ev = receipt_to_ocsf(&deny_receipt(&Keypair::generate()));
     let observables = ev["observables"].as_array().expect("observables array");
     let guard = observables
         .iter()
@@ -290,6 +299,7 @@ fn deny_receipt_observables_include_guard() {
 #[test]
 fn tenant_id_surfaces_only_from_top_level_receipt_field() {
     let mut receipt = receipt_with(
+        &Keypair::generate(),
         "rc-tenant-1",
         Decision::Allow,
         TrustLevel::Mediated,
@@ -316,6 +326,7 @@ fn tenant_id_surfaces_only_from_top_level_receipt_field() {
 fn metadata_tenant_id_is_not_authoritative() {
     let metadata = serde_json::json!({"tenant_id": "metadata-tenant"});
     let receipt = receipt_with(
+        &Keypair::generate(),
         "rc-tenant-metadata-only",
         Decision::Allow,
         TrustLevel::Mediated,
@@ -336,7 +347,7 @@ fn metadata_tenant_id_is_not_authoritative() {
 
 #[test]
 fn guard_evidence_details_stay_out_of_enrichments() {
-    let ev = receipt_to_ocsf(&deny_receipt());
+    let ev = receipt_to_ocsf(&deny_receipt(&Keypair::generate()));
     let enrichments = ev["enrichments"].as_array().expect("enrichments array");
     assert!(!enrichments
         .iter()
@@ -348,7 +359,7 @@ fn guard_evidence_details_stay_out_of_enrichments() {
 
 #[test]
 fn original_payload_requires_separate_authorized_retrieval() {
-    let receipt = allow_receipt();
+    let receipt = allow_receipt(&Keypair::generate());
     let ev = receipt_to_ocsf(&receipt);
 
     assert!(ev.get("raw_data").is_none());
@@ -365,7 +376,7 @@ fn original_payload_requires_separate_authorized_retrieval() {
 
 #[test]
 fn time_is_emitted_in_milliseconds() {
-    let receipt = allow_receipt();
+    let receipt = allow_receipt(&Keypair::generate());
     let ev = receipt_to_ocsf(&receipt);
 
     let expected_ms = (receipt.timestamp as u128) * 1_000;
@@ -389,7 +400,14 @@ fn unknown_decision_yields_non_panicking_event_with_defined_status() {
             reason: "i".to_string(),
         },
     ] {
-        let receipt = receipt_with("rc-variant", decision, TrustLevel::Mediated, vec![], None);
+        let receipt = receipt_with(
+            &Keypair::generate(),
+            "rc-variant",
+            decision,
+            TrustLevel::Mediated,
+            vec![],
+            None,
+        );
         let ev = receipt_to_ocsf(&receipt);
         assert_eq!(ev["class_uid"], OCSF_CLASS_UID);
         assert!(
@@ -403,10 +421,7 @@ fn unknown_decision_yields_non_panicking_event_with_defined_status() {
 
 #[test]
 fn ocsf_exporter_emits_one_json_object_per_receipt() {
-    let events = vec![
-        trusted_event(allow_receipt()),
-        trusted_event(deny_receipt()),
-    ];
+    let events = vec![trusted_event(allow_receipt), trusted_event(deny_receipt)];
     let mapped = OcsfExporter::format_events(&events);
     assert_eq!(mapped.len(), 2);
     assert!(mapped.iter().all(|v| v.is_object()));
@@ -416,9 +431,9 @@ fn ocsf_exporter_emits_one_json_object_per_receipt() {
 
 #[test]
 fn ocsf_exporter_preserves_untrusted_signer_state() {
-    let trusted_kernel_keys = BTreeSet::new();
+    let trusted_kernel_keys = receipts::reader([Keypair::generate().public_key()]);
     let events = vec![SiemEvent::from_receipt_with_trusted_kernel_keys(
-        allow_receipt(),
+        allow_receipt(&Keypair::generate()),
         Some(&trusted_kernel_keys),
     )];
 
@@ -443,8 +458,8 @@ fn ocsf_exporter_ndjson_body_contains_one_line_per_receipt() {
     };
     let exporter = OcsfExporter::new(cfg).expect("build exporter");
     let events = vec![
-        SiemEvent::from_receipt(allow_receipt()),
-        SiemEvent::from_receipt(deny_receipt()),
+        SiemEvent::from_receipt(allow_receipt(&Keypair::generate())),
+        SiemEvent::from_receipt(deny_receipt(&Keypair::generate())),
     ];
 
     // Formatter-only export path: empty endpoint short-circuits network I/O
@@ -511,7 +526,7 @@ async fn ocsf_exporter_honors_configured_request_timeout() {
         ..OcsfExporterConfig::default()
     };
     let exporter = OcsfExporter::new_plaintext_for_tests(cfg).expect("build exporter");
-    let events = vec![SiemEvent::from_receipt(allow_receipt())];
+    let events = vec![SiemEvent::from_receipt(allow_receipt(&Keypair::generate()))];
 
     let started = Instant::now();
     let err = exporter

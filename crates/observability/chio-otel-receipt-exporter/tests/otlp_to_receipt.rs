@@ -1,13 +1,20 @@
 use std::error::Error;
 use std::sync::{Arc, Mutex};
 
-use chio_core::crypto::Keypair;
-use chio_core::receipt::{body::ChioReceipt, lineage::ChildRequestReceipt};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner};
+use chio_core::receipt::{
+    body::ChioReceipt,
+    kinds::{BoundaryClass, ObservationOutcome, ReceiptKind},
+    lineage::ChildRequestReceipt,
+};
 use chio_kernel::otel::{
     ATTR_CHIO_AGENT_ID, ATTR_CHIO_RECEIPT_ID, ATTR_CHIO_SERVER_ID, ATTR_GEN_AI_TOOL_CALL_ID,
     ATTR_GEN_AI_TOOL_NAME,
 };
-use chio_kernel::receipt_store::{ReceiptStore, ReceiptStoreError};
+use chio_kernel::receipt_store::{
+    ReceiptStore, ReceiptStoreError, ReceiptTrustController, ReceiptTrustError, ReceiptTrustSource,
+    TrustedKernelKeys,
+};
 use chio_otel_receipt_exporter::{
     OTelReceiptExportError, OtlpGrpcIngress, OtlpGrpcTraceExport, OtlpSpan, ReceiptStoreSink,
     ReceiptStoreSinkConfig, RECEIPT_EXPORT_MAX_SPANS,
@@ -76,20 +83,191 @@ impl ReceiptStore for MemoryReceiptStore {
     }
 }
 
+struct IngressKeys {
+    key: Arc<Keypair>,
+    pin: PublicKey,
+    enrolled: DisjointRoleKeys,
+    decisions: TrustedKernelKeys,
+}
+
+impl IngressKeys {
+    fn new() -> Result<Self, Box<dyn Error>> {
+        let key = Arc::new(Keypair::generate());
+        let pin = key.public_key();
+        let decision_pin = Keypair::generate().public_key();
+        let enrolled = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Receipt, pin.clone()),
+            (AuthorityRole::Receipt, decision_pin.clone()),
+        ])?;
+        let decisions = TrustedKernelKeys::new([decision_pin], &enrolled)?;
+        Ok(Self {
+            key,
+            pin,
+            enrolled,
+            decisions,
+        })
+    }
+
+    fn signer(&self) -> RoleSigner {
+        RoleSigner::new(AuthorityRole::Receipt, self.key.clone())
+    }
+
+    fn config(&self) -> Result<ReceiptStoreSinkConfig, OTelReceiptExportError> {
+        ReceiptStoreSinkConfig::new(
+            self.signer(),
+            self.pin.id(),
+            &self.enrolled,
+            ReceiptTrustSource::fixed(self.decisions.clone()),
+        )
+    }
+}
+
+fn test_config() -> Result<ReceiptStoreSinkConfig, Box<dyn Error>> {
+    Ok(IngressKeys::new()?.config()?)
+}
+
+fn allow_export() -> OtlpGrpcTraceExport {
+    let span = OtlpSpan::new(
+        "0123456789abcdef0123456789abcdef",
+        "0123456789abcdef",
+        "gen_ai.tool.call",
+    )
+    .with_attribute("chio.verdict", serde_json::json!("allow"));
+    OtlpGrpcTraceExport::from_spans(vec![span])
+}
+
+#[test]
+fn wrong_role_refused_before_append() -> Result<(), Box<dyn Error>> {
+    let keys = IngressKeys::new()?;
+    let store = Arc::new(MemoryReceiptStore::default());
+    let export = allow_export();
+    let configure = |signer, decisions| {
+        ReceiptStoreSinkConfig::new(signer, keys.pin.id(), &keys.enrolled, decisions)
+    };
+    let decisions = ReceiptTrustSource::fixed(keys.decisions.clone());
+    let wrong_role = RoleSigner::new(AuthorityRole::Capability, keys.key.clone());
+    let wrong_key = RoleSigner::new(AuthorityRole::Receipt, Arc::new(Keypair::generate()));
+    let overlap = TrustedKernelKeys::new([keys.pin.clone()], &keys.enrolled)?;
+    let unassigned = DisjointRoleKeys::from_pins([])?;
+    let different_role =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Capability, keys.pin.clone())])?;
+    let (controller, withdrawn) = ReceiptTrustController::new(keys.decisions.clone());
+    controller.withdraw()?;
+    for rejected in [
+        ReceiptStoreSinkConfig::new(keys.signer(), keys.pin.id(), &unassigned, decisions.clone()),
+        ReceiptStoreSinkConfig::new(
+            keys.signer(),
+            keys.pin.id(),
+            &different_role,
+            decisions.clone(),
+        ),
+        configure(wrong_role, decisions.clone()),
+        configure(wrong_key, decisions.clone()),
+        configure(keys.signer(), ReceiptTrustSource::fixed(overlap)),
+        configure(keys.signer(), withdrawn),
+    ] {
+        assert!(matches!(
+            rejected,
+            Err(OTelReceiptExportError::IngressAuthority)
+        ));
+    }
+    assert!(store.receipts()?.is_empty());
+    let sink = ReceiptStoreSink::new(store.clone(), configure(keys.signer(), decisions)?);
+    assert_eq!(sink.export_traces(&export)?.appended_receipts, 1);
+    assert_eq!(store.receipts()?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn trace_ingress_cannot_issue_kernel_decisions() -> Result<(), Box<dyn Error>> {
+    let keys = IngressKeys::new()?;
+    let config = keys.config()?;
+    let verifier = config.verifier();
+    let store = Arc::new(MemoryReceiptStore::default());
+    let sink = ReceiptStoreSink::new(store.clone(), config);
+    let summary = sink.export_traces(&allow_export())?;
+    assert_eq!(summary.appended_receipts, 1);
+    let receipts = store.receipts()?;
+    let receipt = receipts
+        .first()
+        .ok_or_else(|| std::io::Error::other("missing trace"))?;
+    assert_eq!(receipt.signer, keys.pin.id());
+    assert_eq!(receipt.receipt_kind, ReceiptKind::TraceObservation);
+    assert_eq!(receipt.boundary_class, BoundaryClass::DetectOnly);
+    assert_eq!(
+        receipt.observation_outcome,
+        Some(ObservationOutcome::Observed)
+    );
+    assert!(receipt.subject.is_none());
+    assert!(receipt.decision.is_none());
+    assert!(!receipt.is_allowed());
+    assert!(receipt.verify_signature(&keys.pin)?);
+    assert!(receipt.action.verify_hash()?);
+    verifier.verify(receipt)?;
+    assert!(matches!(
+        keys.decisions.verify_tool_receipt(receipt),
+        Err(ReceiptTrustError::UnenrolledKernelKey { receipt_id }) if receipt_id == receipt.id
+    ));
+
+    // Separate signature verification from the action hash check.
+    let mut changed = receipt.body();
+    changed.action.parameters["span_name"] = serde_json::json!("other.call");
+    let inconsistent = ChioReceipt::sign(changed, &keys.signer())?;
+    assert!(inconsistent.verify_signature(&keys.pin)?);
+    assert!(!inconsistent.action.verify_hash()?);
+    assert!(matches!(
+        verifier.verify(&inconsistent),
+        Err(OTelReceiptExportError::IngressAuthority)
+    ));
+    let mut substituted = receipt.clone();
+    substituted.signature = inconsistent.signature;
+    assert!(substituted.action.verify_hash()?);
+    assert!(matches!(
+        verifier.verify(&substituted),
+        Err(OTelReceiptExportError::IngressAuthority)
+    ));
+    Ok(())
+}
+
+#[test]
+fn withdrawn_decision_trust_stops_prepared_trace_before_append() -> Result<(), Box<dyn Error>> {
+    let keys = IngressKeys::new()?;
+    let (controller, decisions) = ReceiptTrustController::new(keys.decisions.clone());
+    let config =
+        ReceiptStoreSinkConfig::new(keys.signer(), keys.pin.id(), &keys.enrolled, decisions)?;
+    let verifier = config.verifier();
+    let store = Arc::new(MemoryReceiptStore::default());
+    let sink = ReceiptStoreSink::new(store.clone(), config);
+    let prepared = sink.prepare_receipts(&allow_export())?;
+    assert_eq!(prepared.len(), 1);
+    verifier.verify(prepared[0].receipt())?;
+    controller.withdraw()?;
+    let mut appended = 0;
+    assert!(matches!(
+        sink.append_from(&prepared, &mut appended),
+        Err(OTelReceiptExportError::IngressAuthority)
+    ));
+    assert_eq!(appended, 0);
+    assert!(store.receipts()?.is_empty());
+    assert!(matches!(
+        verifier.verify(prepared[0].receipt()),
+        Err(OTelReceiptExportError::IngressAuthority)
+    ));
+    Ok(())
+}
+
 #[test]
 fn otlp_trace_span_is_signed_and_appended_to_receipt_store() -> Result<(), Box<dyn Error>> {
     let store = Arc::new(MemoryReceiptStore::default());
-    let sink = ReceiptStoreSink::new(
-        store.clone(),
-        ReceiptStoreSinkConfig {
-            signing_keypair: Keypair::generate(),
-            policy_hash: "policy-otel-test".to_string(),
-            default_capability_id: "cap-default".to_string(),
-            default_tool_server: "srv-default".to_string(),
-            default_tool_name: "tool-default".to_string(),
-            tenant_id: Some("tenant-authenticated".to_string()),
-        },
-    );
+    let keys = IngressKeys::new()?;
+    let mut config = keys.config()?;
+    config.policy_hash = "policy-otel-test".to_string();
+    config.default_capability_id = "cap-default".to_string();
+    config.default_tool_server = "srv-default".to_string();
+    config.default_tool_name = "tool-default".to_string();
+    config.tenant_id = Some("tenant-authenticated".to_string());
+    let verifier = config.verifier();
+    let sink = ReceiptStoreSink::new(store.clone(), config);
     let trace_id = "0123456789abcdef0123456789abcdef";
     let span_id = "0123456789abcdef";
     let span = OtlpSpan::new(trace_id, span_id, "gen_ai.tool.call")
@@ -119,7 +297,9 @@ fn otlp_trace_span_is_signed_and_appended_to_receipt_store() -> Result<(), Box<d
     assert_eq!(receipt.tool_server, "srv-otel");
     assert_eq!(receipt.tool_name, "search_web");
     assert_eq!(receipt.tenant_id.as_deref(), Some("tenant-authenticated"));
-    assert!(receipt.verify_integrity_embedded_key()?);
+    verifier.verify(receipt)?;
+    assert!(receipt.verify_signature(&keys.pin)?);
+    assert!(receipt.action.verify_hash()?);
     assert!(!receipt.is_allowed());
 
     let semantics = receipt.semantic_fields();
@@ -151,10 +331,7 @@ fn otlp_trace_span_is_signed_and_appended_to_receipt_store() -> Result<(), Box<d
 #[test]
 fn malformed_correlation_receipt_id_prevents_receipt_append() -> Result<(), Box<dyn Error>> {
     let store = Arc::new(MemoryReceiptStore::default());
-    let sink = ReceiptStoreSink::new(
-        store.clone(),
-        ReceiptStoreSinkConfig::new(Keypair::generate()),
-    );
+    let sink = ReceiptStoreSink::new(store.clone(), test_config()?);
     let span = OtlpSpan::new(
         "0123456789abcdef0123456789abcdef",
         "0123456789abcdef",
@@ -186,10 +363,7 @@ fn malformed_correlation_receipt_id_prevents_receipt_append() -> Result<(), Box<
 #[test]
 fn span_tenant_attribute_does_not_set_receipt_tenant() -> Result<(), Box<dyn Error>> {
     let store = Arc::new(MemoryReceiptStore::default());
-    let sink = ReceiptStoreSink::new(
-        store.clone(),
-        ReceiptStoreSinkConfig::new(Keypair::generate()),
-    );
+    let sink = ReceiptStoreSink::new(store.clone(), test_config()?);
     let span = OtlpSpan::new(
         "0123456789abcdef0123456789abcdef",
         "0123456789abcdef",
@@ -222,10 +396,7 @@ fn span_tenant_attribute_does_not_set_receipt_tenant() -> Result<(), Box<dyn Err
 #[test]
 fn invalid_span_prevents_partial_batch_append() -> Result<(), Box<dyn Error>> {
     let store = Arc::new(MemoryReceiptStore::default());
-    let sink = ReceiptStoreSink::new(
-        store.clone(),
-        ReceiptStoreSinkConfig::new(Keypair::generate()),
-    );
+    let sink = ReceiptStoreSink::new(store.clone(), test_config()?);
     let valid = OtlpSpan::new(
         "0123456789abcdef0123456789abcdef",
         "0123456789abcdef",
@@ -258,10 +429,7 @@ fn invalid_span_prevents_partial_batch_append() -> Result<(), Box<dyn Error>> {
 #[test]
 fn export_traces_rejects_span_count_over_cap_before_processing() -> Result<(), Box<dyn Error>> {
     let store = Arc::new(MemoryReceiptStore::default());
-    let sink = ReceiptStoreSink::new(
-        store.clone(),
-        ReceiptStoreSinkConfig::new(Keypair::generate()),
-    );
+    let sink = ReceiptStoreSink::new(store.clone(), test_config()?);
     let invalid = OtlpSpan::new("not-a-trace-id", "0123456789abcdef", "gen_ai.tool.call")
         .with_attribute("chio.verdict", serde_json::json!("allow"));
     let over_cap_span_count = RECEIPT_EXPORT_MAX_SPANS + 1;
@@ -287,10 +455,7 @@ fn export_traces_rejects_span_count_over_cap_before_processing() -> Result<(), B
 #[test]
 fn missing_verdict_prevents_receipt_append() -> Result<(), Box<dyn Error>> {
     let store = Arc::new(MemoryReceiptStore::default());
-    let sink = ReceiptStoreSink::new(
-        store.clone(),
-        ReceiptStoreSinkConfig::new(Keypair::generate()),
-    );
+    let sink = ReceiptStoreSink::new(store.clone(), test_config()?);
     let span = OtlpSpan::new(
         "0123456789abcdef0123456789abcdef",
         "0123456789abcdef",
@@ -321,10 +486,7 @@ fn unknown_or_malformed_verdict_prevents_receipt_append() -> Result<(), Box<dyn 
         ("non-string", serde_json::json!(false)),
     ] {
         let store = Arc::new(MemoryReceiptStore::default());
-        let sink = ReceiptStoreSink::new(
-            store.clone(),
-            ReceiptStoreSinkConfig::new(Keypair::generate()),
-        );
+        let sink = ReceiptStoreSink::new(store.clone(), test_config()?);
         let span = OtlpSpan::new(
             "0123456789abcdef0123456789abcdef",
             "0123456789abcdef",
@@ -354,10 +516,7 @@ fn unknown_or_malformed_verdict_prevents_receipt_append() -> Result<(), Box<dyn 
 #[test]
 fn explicit_allow_verdict_maps_to_trace_observation() -> Result<(), Box<dyn Error>> {
     let store = Arc::new(MemoryReceiptStore::default());
-    let sink = ReceiptStoreSink::new(
-        store.clone(),
-        ReceiptStoreSinkConfig::new(Keypair::generate()),
-    );
+    let sink = ReceiptStoreSink::new(store.clone(), test_config()?);
     let span = OtlpSpan::new(
         "0123456789abcdef0123456789abcdef",
         "0123456789abcdef",
@@ -383,10 +542,7 @@ fn explicit_allow_verdict_maps_to_trace_observation() -> Result<(), Box<dyn Erro
 fn explicit_deny_and_incomplete_verdicts_map_to_trace_observations() -> Result<(), Box<dyn Error>> {
     for verdict in ["deny", "incomplete"] {
         let store = Arc::new(MemoryReceiptStore::default());
-        let sink = ReceiptStoreSink::new(
-            store.clone(),
-            ReceiptStoreSinkConfig::new(Keypair::generate()),
-        );
+        let sink = ReceiptStoreSink::new(store.clone(), test_config()?);
         let span = OtlpSpan::new(
             "0123456789abcdef0123456789abcdef",
             "0123456789abcdef",
@@ -421,10 +577,7 @@ fn explicit_deny_and_incomplete_verdicts_map_to_trace_observations() -> Result<(
 #[test]
 fn invalid_otel_ids_fail_before_receipt_append() -> Result<(), Box<dyn Error>> {
     let store = Arc::new(MemoryReceiptStore::default());
-    let sink = ReceiptStoreSink::new(
-        store.clone(),
-        ReceiptStoreSinkConfig::new(Keypair::generate()),
-    );
+    let sink = ReceiptStoreSink::new(store.clone(), test_config()?);
     let span = OtlpSpan::new(
         "0123456789ABCDEF0123456789ABCDEF",
         "0123456789abcdef",
@@ -455,10 +608,7 @@ fn malformed_routing_attributes_prevent_receipt_append() -> Result<(), Box<dyn E
         (ATTR_GEN_AI_TOOL_NAME, serde_json::json!(false)),
     ] {
         let store = Arc::new(MemoryReceiptStore::default());
-        let sink = ReceiptStoreSink::new(
-            store.clone(),
-            ReceiptStoreSinkConfig::new(Keypair::generate()),
-        );
+        let sink = ReceiptStoreSink::new(store.clone(), test_config()?);
         let span = OtlpSpan::new(
             "0123456789abcdef0123456789abcdef",
             "0123456789abcdef",

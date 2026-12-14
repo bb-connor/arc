@@ -24,23 +24,43 @@ pub(super) fn authority_generation(value: u64) -> Result<i64, AuthorityStoreErro
     authority_sqlite_integer(value, "generation")
 }
 
+/// Every write belongs to the caller's transaction. SQLite can report
+/// success even if a stale predicate or an ignored write changed no rows.
+pub(super) fn write_authority_row(
+    connection: &Connection,
+    sql: &str,
+    parameters: impl rusqlite::Params,
+) -> Result<(), AuthorityStoreError> {
+    if connection.is_autocommit() {
+        return Err(AuthorityStoreError::Fence(
+            "authority mutation requires a transaction".into(),
+        ));
+    }
+    let affected = connection.execute(sql, parameters)?;
+    if affected != 1 {
+        return Err(AuthorityStoreError::Fence(
+            "authority mutation must affect exactly one row".into(),
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn persist_trusted_key(
     connection: &Connection,
-    public_key: &str,
+    key_id: KeyId,
     generation: u64,
     activated_at: u64,
     lifecycle: &AuthorityKeyLifecycle,
-) -> Result<PublicKey, AuthorityStoreError> {
-    let key = PublicKey::from_hex(public_key.trim())?;
-    connection.execute(
-        "INSERT INTO authority_trusted_keys (public_key_hex, generation, activated_at, lifecycle_json)
+) -> Result<(), AuthorityStoreError> {
+    write_authority_row(
+        connection,
+        "INSERT INTO authority_trusted_keys (key_id, generation, activated_at, lifecycle_json)
          VALUES (?1, ?2, ?3, ?4)",
         params![
-            key.to_hex(),
+            key_id.to_hex(),
             authority_generation(generation)?,
             authority_sqlite_integer(activated_at, "activation time")?,
             replication::encode_lifecycle(lifecycle)?
         ],
-    )?;
-    Ok(key)
+    )
 }

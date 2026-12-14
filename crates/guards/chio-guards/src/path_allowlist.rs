@@ -238,7 +238,15 @@ impl chio_kernel::Guard for PathAllowlistGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chio_core::capability::{
+        scope::ChioScope,
+        token::{CapabilityToken, CapabilityTokenBody},
+    };
+    use chio_core::crypto::{
+        AuthorityRole, DisjointRoleKeys, Keypair, RoleKeyResolver, RoleSigner,
+    };
     use chio_kernel::Guard;
+    use std::sync::Arc;
 
     fn enabled_config(
         file_access: Vec<&str>,
@@ -290,21 +298,36 @@ mod tests {
         }
     }
 
-    fn make_test_capability(
-        kp: &chio_core::crypto::Keypair,
-        scope: &chio_core::capability::scope::ChioScope,
-    ) -> chio_core::capability::token::CapabilityToken {
-        let cap_body = chio_core::capability::token::CapabilityTokenBody {
+    fn make_test_capability(scope: &ChioScope) -> (CapabilityToken, String) {
+        let issuer = Keypair::generate();
+        let subject = Keypair::generate().public_key();
+        let cap_body = CapabilityTokenBody {
             id: "cap-test".to_string(),
-            issuer: kp.public_key(),
-            subject: kp.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.id(),
             scope: scope.clone(),
             issued_at: 0,
             expires_at: u64::MAX,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         };
-        chio_core::capability::token::CapabilityToken::sign(cap_body, kp).expect("sign cap")
+        let pins = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Capability, issuer.public_key()),
+            (AuthorityRole::Subject, subject),
+        ])
+        .expect("distinct issuer and subject");
+        let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer));
+        let cap = CapabilityToken::sign(cap_body, &signer).expect("sign cap");
+        let issuer_pin = pins
+            .resolve(AuthorityRole::Capability, &cap.issuer)
+            .expect("pinned capability issuer");
+        assert!(cap
+            .verify_signature(&issuer_pin)
+            .expect("verify capability"));
+        let subject = pins
+            .resolve(AuthorityRole::Subject, &cap.subject)
+            .expect("pinned capability subject");
+        (cap, subject.id().to_hex())
     }
 
     #[test]
@@ -368,11 +391,9 @@ mod tests {
     #[test]
     fn disabled_guard_without_session_roots_allows_malformed_filesystem_actions() {
         let guard = PathAllowlistGuard::new();
-        let kp = chio_core::crypto::Keypair::generate();
-        let scope = chio_core::capability::scope::ChioScope::default();
-        let agent_id = kp.public_key().to_hex();
+        let scope = ChioScope::default();
+        let (cap, agent_id) = make_test_capability(&scope);
         let server_id = "srv-test".to_string();
-        let cap = make_test_capability(&kp, &scope);
         let ctx = make_guard_context(
             "read_file",
             serde_json::json!({}),
@@ -390,11 +411,9 @@ mod tests {
     #[test]
     fn disabled_guard_with_session_roots_denies_malformed_filesystem_actions() {
         let guard = PathAllowlistGuard::new();
-        let kp = chio_core::crypto::Keypair::generate();
-        let scope = chio_core::capability::scope::ChioScope::default();
-        let agent_id = kp.public_key().to_hex();
+        let scope = ChioScope::default();
+        let (cap, agent_id) = make_test_capability(&scope);
         let server_id = "srv-test".to_string();
-        let cap = make_test_capability(&kp, &scope);
         let session_roots = vec!["/workspace/project".to_string()];
         let ctx = make_guard_context(
             "read_file",
@@ -418,23 +437,9 @@ mod tests {
             vec![],
         ));
 
-        let kp = chio_core::crypto::Keypair::generate();
-        let scope = chio_core::capability::scope::ChioScope::default();
-        let agent_id = kp.public_key().to_hex();
+        let scope = ChioScope::default();
+        let (cap, agent_id) = make_test_capability(&scope);
         let server_id = "srv-test".to_string();
-
-        let cap_body = chio_core::capability::token::CapabilityTokenBody {
-            id: "cap-test".to_string(),
-            issuer: kp.public_key(),
-            subject: kp.public_key(),
-            scope: scope.clone(),
-            issued_at: 0,
-            expires_at: u64::MAX,
-            delegation_chain: vec![],
-            aggregate_invocation_budget: None,
-        };
-        let cap =
-            chio_core::capability::token::CapabilityToken::sign(cap_body, &kp).expect("sign cap");
 
         let request = chio_kernel::ToolCallRequest {
             request_id: "req-test".to_string(),
@@ -474,23 +479,9 @@ mod tests {
             vec![],
         ));
 
-        let kp = chio_core::crypto::Keypair::generate();
-        let scope = chio_core::capability::scope::ChioScope::default();
-        let agent_id = kp.public_key().to_hex();
+        let scope = ChioScope::default();
+        let (cap, agent_id) = make_test_capability(&scope);
         let server_id = "srv-test".to_string();
-
-        let cap_body = chio_core::capability::token::CapabilityTokenBody {
-            id: "cap-test".to_string(),
-            issuer: kp.public_key(),
-            subject: kp.public_key(),
-            scope: scope.clone(),
-            issued_at: 0,
-            expires_at: u64::MAX,
-            delegation_chain: vec![],
-            aggregate_invocation_budget: None,
-        };
-        let cap =
-            chio_core::capability::token::CapabilityToken::sign(cap_body, &kp).expect("sign cap");
 
         let request = chio_kernel::ToolCallRequest {
             request_id: "req-test".to_string(),
@@ -560,22 +551,9 @@ mod tests {
     #[test]
     fn session_roots_deny_out_of_root_access_even_when_allowlist_matches() {
         let guard = PathAllowlistGuard::with_config(enabled_config(vec!["**"], vec!["**"], vec![]));
-        let kp = chio_core::crypto::Keypair::generate();
-        let scope = chio_core::capability::scope::ChioScope::default();
-        let agent_id = kp.public_key().to_hex();
+        let scope = ChioScope::default();
+        let (cap, agent_id) = make_test_capability(&scope);
         let server_id = "srv-test".to_string();
-        let cap_body = chio_core::capability::token::CapabilityTokenBody {
-            id: "cap-test".to_string(),
-            issuer: kp.public_key(),
-            subject: kp.public_key(),
-            scope: scope.clone(),
-            issued_at: 0,
-            expires_at: u64::MAX,
-            delegation_chain: vec![],
-            aggregate_invocation_budget: None,
-        };
-        let cap =
-            chio_core::capability::token::CapabilityToken::sign(cap_body, &kp).expect("sign cap");
         let session_roots = vec!["/workspace/project".to_string()];
         let ctx = make_guard_context(
             "filesystem",
@@ -594,22 +572,9 @@ mod tests {
     #[test]
     fn session_roots_fail_closed_when_root_set_is_empty() {
         let guard = PathAllowlistGuard::new();
-        let kp = chio_core::crypto::Keypair::generate();
-        let scope = chio_core::capability::scope::ChioScope::default();
-        let agent_id = kp.public_key().to_hex();
+        let scope = ChioScope::default();
+        let (cap, agent_id) = make_test_capability(&scope);
         let server_id = "srv-test".to_string();
-        let cap_body = chio_core::capability::token::CapabilityTokenBody {
-            id: "cap-test".to_string(),
-            issuer: kp.public_key(),
-            subject: kp.public_key(),
-            scope: scope.clone(),
-            issued_at: 0,
-            expires_at: u64::MAX,
-            delegation_chain: vec![],
-            aggregate_invocation_budget: None,
-        };
-        let cap =
-            chio_core::capability::token::CapabilityToken::sign(cap_body, &kp).expect("sign cap");
         let session_roots: Vec<String> = Vec::new();
         let ctx = make_guard_context(
             "filesystem",
@@ -640,22 +605,9 @@ mod tests {
     #[test]
     fn session_roots_allow_in_root_access_when_other_checks_pass() {
         let guard = PathAllowlistGuard::new();
-        let kp = chio_core::crypto::Keypair::generate();
-        let scope = chio_core::capability::scope::ChioScope::default();
-        let agent_id = kp.public_key().to_hex();
+        let scope = ChioScope::default();
+        let (cap, agent_id) = make_test_capability(&scope);
         let server_id = "srv-test".to_string();
-        let cap_body = chio_core::capability::token::CapabilityTokenBody {
-            id: "cap-test".to_string(),
-            issuer: kp.public_key(),
-            subject: kp.public_key(),
-            scope: scope.clone(),
-            issued_at: 0,
-            expires_at: u64::MAX,
-            delegation_chain: vec![],
-            aggregate_invocation_budget: None,
-        };
-        let cap =
-            chio_core::capability::token::CapabilityToken::sign(cap_body, &kp).expect("sign cap");
         let session_roots = vec!["/workspace/project".to_string()];
         let ctx = make_guard_context(
             "filesystem",

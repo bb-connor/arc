@@ -84,6 +84,7 @@ fn majority_cluster() -> MajorityCluster {
 }
 
 async fn assert_admitted_read_and_issue(state: &TrustServiceState) {
+    let head = EnrolledIssueHead::select(state);
     let read = handle_authority_status(State(state.clone()), workload_headers()).await;
     let read_status = read.status();
     let read_body: Value =
@@ -110,17 +111,9 @@ async fn assert_admitted_read_and_issue(state: &TrustServiceState) {
     );
     assert_eq!(issue_status, StatusCode::OK);
     let issued: IssueCapabilityResponse = serde_json::from_slice(&issue_bytes).test_unwrap();
-    assert_eq!(
-        Some(issued.capability.issuer.to_hex()),
-        read_body
-            .get("publicKey")
-            .and_then(Value::as_str)
-            .map(str::to_string)
-    );
-    assert!(issued
-        .capability
-        .verify_integrity_embedded_key()
-        .test_unwrap());
+    let published: TrustAuthorityStatus = serde_json::from_value(read_body).test_unwrap();
+    head.assert_published(&published);
+    head.assert_issued(state, &issued.capability);
 }
 
 fn retire_old_issuer(
@@ -400,7 +393,7 @@ async fn final_f11_majority_known_newer_survives_replay_refusal_and_transport_lo
         )
         .test_unwrap()
         .public_key,
-        Some(old.public_key.to_hex())
+        Some(old.public_key.to_text())
     );
     drop(cluster.minority.take());
     let unavailable = sync_peer(&cluster.leader.state, &cluster.minority_url).test_unwrap_err();

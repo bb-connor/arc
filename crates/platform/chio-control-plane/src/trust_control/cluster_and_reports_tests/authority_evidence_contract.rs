@@ -300,6 +300,41 @@ async fn final_f11_repair_plain_seed_missing_after_startup_is_not_recreated() {
     assert_seed_absent(&seed);
 }
 
+/// The host selects the expected issuer independently of the status response,
+/// replicated snapshot, and token. Only the public head crosses the operation.
+struct EnrolledIssueHead {
+    issuer: PublicKey,
+    generation: u64,
+}
+
+impl EnrolledIssueHead {
+    fn select(state: &TrustServiceState) -> Self {
+        state
+            .config
+            .capability_issuance
+            .as_ref()
+            .test_expect("issuance requires an independently enrolled Capability host")
+            .with_current_head(|generation, issuer| Self {
+                issuer: issuer.clone(),
+                generation: generation.get(),
+            })
+            .test_unwrap()
+    }
+
+    fn assert_published(&self, status: &TrustAuthorityStatus) {
+        assert_eq!(status.public_key, Some(self.issuer.to_text()));
+        assert_eq!(status.generation, Some(self.generation));
+    }
+
+    fn assert_issued(&self, state: &TrustServiceState, token: &CapabilityToken) {
+        assert_eq!(token.issuer, self.issuer.id());
+        assert!(token.verify_signature(&self.issuer).test_unwrap());
+        let current = Self::select(state);
+        assert_eq!(current.generation, self.generation);
+        assert_eq!(current.issuer.as_bytes(), self.issuer.as_bytes());
+    }
+}
+
 /// Three nodes: leader L (signing custodian, lowest URL), followers F and G.
 /// Every successful round preserves F's leader-confirmed trust when G relays
 /// either a newer or an older envelope; a nonleader cannot replace it.
@@ -371,14 +406,16 @@ async fn assert_relays_preserve_admission(force_snapshot: bool) {
         public_authority_status(&state.config, &state.finding_challenge_clock).test_unwrap();
     assert_eq!(
         converged.public_key,
-        Some(custodian.status().test_unwrap().public_key.to_hex())
+        Some(custodian.status().test_unwrap().public_key.to_text())
     );
     assert_unresolved(handle_authority_status(State(state.clone()), workload_headers()).await)
         .await;
     // L authenticates F's signed chain through its independent internal export.
     sync_peer(&leader.state, &served_follower.url).test_unwrap();
+    let head = EnrolledIssueHead::select(&leader.state);
     let leader_status = load_authority_status_for_state(&leader.state).test_unwrap();
     assert_eq!(leader_status.generation, Some(1));
+    head.assert_published(&leader_status);
     let issued = handle_issue_capability(
         State(leader.state.clone()),
         workload_headers(),
@@ -399,13 +436,10 @@ async fn assert_relays_preserve_admission(force_snapshot: bool) {
         serde_json::from_slice(&to_bytes(issued.into_body(), 64 * 1024).await.test_unwrap())
             .test_unwrap();
     assert_eq!(
-        issued.capability.issuer,
-        custodian.status().test_unwrap().public_key
+        head.issuer.as_bytes(),
+        custodian.status().test_unwrap().public_key.as_bytes()
     );
-    assert!(issued
-        .capability
-        .verify_integrity_embedded_key()
-        .test_unwrap());
+    head.assert_issued(&leader.state, &issued.capability);
     // F now confirms the same elected source's admitted state.
     sync_peer(&state, &leader.url).test_unwrap();
     assert_eq!(
@@ -610,12 +644,11 @@ async fn final_f11_repair_read_rechecks_term_after_inspection() {
 fn final_f11_repair_loaded_signer_rechecks_quorum_before_issuance() {
     let pair = replication_pair(AuthorityFault::LaggingImporterClock);
     let state = &pair.exporter.state;
+    let head = EnrolledIssueHead::select(state);
     let admitted = load_authority_status_for_state(state).test_unwrap();
+    head.assert_published(&admitted);
     let authority = load_capability_authority(state).test_unwrap();
-    assert_eq!(
-        Some(authority.authority_public_key().test_unwrap().to_hex()),
-        admitted.public_key
-    );
+    assert_eq!(authority.authority_key_id().test_unwrap(), head.issuer.id());
     update_peer_state(
         state,
         &cluster_self_url(&pair.importer).test_unwrap(),
@@ -714,10 +747,10 @@ async fn final_f11_repair_revoked_local_seed_cannot_sign_discovery() {
     sync_peer(&fixture._exporter.state, &served_follower.url).test_unwrap();
     sync_peer(&follower, &fixture._exporter.url).test_unwrap();
     let admitted = load_authority_status_for_state(&follower).test_unwrap();
-    assert_eq!(admitted.public_key, Some(fixture.new_issuer.to_hex()));
+    assert_eq!(admitted.public_key, Some(fixture.new_issuer.to_text()));
     assert!(!admitted
         .trusted_public_keys
-        .contains(&fixture.old_issuer.to_hex()));
+        .contains(&fixture.old_issuer.to_text()));
     assert_eq!(
         resolve_public_registry_signing_key(&follower.config, &follower.finding_challenge_clock)
             .test_unwrap()
@@ -782,7 +815,7 @@ async fn final_f11_repair_mutation_fence_uses_configured_clock_and_skew() {
     assert!(
         !reopened
             .trusted_public_keys
-            .contains(&source.status().test_unwrap().public_key.to_hex()),
+            .contains(&source.status().test_unwrap().public_key.to_text()),
         "skew activated the successor early"
     );
 }
@@ -836,7 +869,7 @@ async fn final_f11_repair_follower_cannot_publish_refused_leader_state() {
     }
     let converged =
         public_authority_status(&follower.config, &follower.finding_challenge_clock).test_unwrap();
-    assert_eq!(converged.public_key, Some(fixture.old_issuer.to_hex()));
+    assert_eq!(converged.public_key, Some(fixture.old_issuer.to_text()));
     assert_unresolved(handle_passport_issuer_jwks(State(follower)).await).await;
 }
 
@@ -876,7 +909,7 @@ async fn final_f11_repair_peer_identity_alias_cannot_grant_elected_serving_or_is
         public_authority_status(&state.config, &state.finding_challenge_clock).test_unwrap();
     assert_eq!(
         local.public_key,
-        Some(authority.status().test_unwrap().public_key.to_hex())
+        Some(authority.status().test_unwrap().public_key.to_text())
     );
     assert_eq!(current_leader_url(&state), None);
     let read = handle_authority_status(State(state.clone()), workload_headers()).await;
@@ -950,13 +983,14 @@ async fn final_f11_repair_peer_identity_distinct_node_establishes_signed_quorum(
     .test_unwrap()
     .test_unwrap();
     assert_eq!(agreement.leader_url, source_url);
+    let head = EnrolledIssueHead::select(&source.state);
     let admitted = load_authority_status_for_state(&source.state).test_unwrap();
+    head.assert_published(&admitted);
     let authority = load_capability_authority(&source.state).test_unwrap();
     let issued = authority
         .issue_capability(&Keypair::generate().public_key(), ChioScope::default(), 60)
         .test_unwrap();
-    assert_eq!(Some(issued.issuer.to_hex()), admitted.public_key);
-    assert!(issued.verify_integrity_embedded_key().test_unwrap());
+    head.assert_issued(&source.state, &issued);
     follower
         .state
         .cluster
@@ -992,14 +1026,15 @@ async fn final_f11_repair_peer_identity_distinct_node_establishes_signed_quorum(
         .test_unwrap()
         .self_url = follower_url.clone();
     sync_peer(&source.state, &follower.url).test_unwrap();
+    let recovered_head = EnrolledIssueHead::select(&source.state);
     let recovered = load_authority_status_for_state(&source.state).test_unwrap();
     assert_eq!(recovered.public_key, admitted.public_key);
+    recovered_head.assert_published(&recovered);
     let issued = load_capability_authority(&source.state)
         .test_unwrap()
         .issue_capability(&Keypair::generate().public_key(), ChioScope::default(), 60)
         .test_unwrap();
-    assert_eq!(Some(issued.issuer.to_hex()), recovered.public_key);
-    assert!(issued.verify_integrity_embedded_key().test_unwrap());
+    recovered_head.assert_issued(&source.state, &issued);
 }
 
 #[tokio::test]
@@ -1062,7 +1097,7 @@ async fn final_f11_repair_peer_identity_mismatch_preserves_newer_signed_converge
     )
     .test_unwrap();
     assert_eq!(converged.generation, Some(2));
-    assert_eq!(converged.public_key, Some(newer.public_key.to_hex()));
+    assert_eq!(converged.public_key, Some(newer.public_key.to_text()));
     assert!(with_peer_state(&pair.exporter.state, &peer.url, |peer| peer
         .authority_agreement_confirmation
         .is_none())

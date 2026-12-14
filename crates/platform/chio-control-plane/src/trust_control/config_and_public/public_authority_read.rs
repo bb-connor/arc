@@ -58,6 +58,17 @@ pub(crate) fn public_replicated_authority_verification_status(
         .map_err(inspection_error)
 }
 
+/// Require a live envelope when the local seed does not own the head.
+/// The verification view filters issuer keys at the supplied clock.
+pub(super) fn sqlite_authority_status(
+    path: &Path,
+    config: &TrustServiceConfig,
+    clock: &Arc<dyn Clock>,
+) -> Result<TrustAuthorityStatus, CliError> {
+    let status = public_authority_verification_status(path, config, clock)?.status;
+    Ok(authority_status_response("sqlite".to_string(), status))
+}
+
 /// Authority status as `authority_status_for_config` reports it, read from
 /// existing storage only.
 pub(crate) fn public_authority_status(
@@ -65,10 +76,7 @@ pub(crate) fn public_authority_status(
     clock: &Arc<dyn Clock>,
 ) -> Result<TrustAuthorityStatus, CliError> {
     match config.authority_db_path.as_deref() {
-        Some(path) => {
-            let status = public_authority_verification_status(path, config, clock)?.status;
-            Ok(authority_status_response("sqlite".to_string(), status))
-        }
+        Some(path) => sqlite_authority_status(path, config, clock),
         // Without a database the shared status reader only reads an existing seed.
         None => authority_status_for_config(config),
     }

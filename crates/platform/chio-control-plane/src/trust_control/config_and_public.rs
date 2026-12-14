@@ -883,8 +883,11 @@ pub(crate) fn authority_status_for_config(
     config: &TrustServiceConfig,
 ) -> Result<TrustAuthorityStatus, CliError> {
     if let Some(path) = config.authority_db_path.as_deref() {
-        let status = SqliteCapabilityAuthority::open(path)?.status()?;
-        return Ok(authority_status_response("sqlite".to_string(), status));
+        return public_authority_read::sqlite_authority_status(
+            path,
+            config,
+            &config.authority_clock(),
+        );
     }
 
     let Some(path) = config.authority_seed_path.as_deref() else {
@@ -1699,6 +1702,77 @@ mod config_and_public_tests {
             "https://trust.example.com/v1/public/passport/oid4vp/launch/request%2Falpha?request_uri="
         ));
         assert!(cross_device.ends_with(&encoded_request_uri));
+    }
+
+    #[test]
+    fn configured_authority_status_never_provisions_a_missing_db_or_parent() {
+        let directory = chio_test_support::private_tempdir().test_unwrap();
+        let mut config = base_config();
+        for parent in [
+            directory.path().to_path_buf(),
+            directory.path().join("absent"),
+        ] {
+            let path = parent.join("authority.sqlite3");
+            config.authority_db_path = Some(path.clone());
+            let error = authority_status_for_config(&config)
+                .test_expect_err("a status read cannot bootstrap an authority");
+            assert!(!path.try_exists().test_unwrap());
+            assert_eq!(std::fs::read_dir(directory.path()).test_unwrap().count(), 0);
+            let public_error = public_authority_status(&config, &config.authority_clock())
+                .test_expect_err("public read should also refuse uninitialized storage");
+            assert_eq!(error.to_string(), public_error.to_string());
+            assert_eq!(std::fs::read_dir(directory.path()).test_unwrap().count(), 0);
+        }
+    }
+
+    #[test]
+    fn configured_authority_status_checks_replication_policy_before_reading() {
+        let directory = chio_test_support::private_tempdir().test_unwrap();
+        let mut config = base_config();
+        config.authority_db_path = Some(directory.path().join("authority.sqlite3"));
+        config.authority_replication_max_future_skew_seconds = 61;
+        let expected = config
+            .authority_replication_clock_policy()
+            .test_unwrap_err();
+        let error = authority_status_for_config(&config).test_unwrap_err();
+        assert_eq!(error.to_string(), expected.to_string());
+        assert_eq!(std::fs::read_dir(directory.path()).test_unwrap().count(), 0);
+    }
+
+    #[test]
+    fn configured_authority_status_never_provisions_a_missing_seed() {
+        let directory = chio_test_support::private_tempdir().test_unwrap();
+        let mut config = base_config();
+        config.authority_seed_path = Some(directory.path().join("absent").join("authority.seed"));
+        let error = authority_status_for_config(&config).test_unwrap_err();
+        let public_error =
+            public_authority_status(&config, &config.authority_clock()).test_unwrap_err();
+        assert_eq!(error.to_string(), public_error.to_string());
+        assert_eq!(std::fs::read_dir(directory.path()).test_unwrap().count(), 0);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn configured_authority_status_matches_the_existing_owner_and_live_keys() {
+        let directory = chio_test_support::private_tempdir().test_unwrap();
+        let mut config = base_config();
+        let path = directory.path().join("authority.sqlite3");
+        let owner = SqliteCapabilityAuthority::open_with_clock(&path, config.authority_clock())
+            .test_expect("provision the test owner before inspection");
+        let expected = owner.status().test_unwrap();
+        config.authority_db_path = Some(path);
+        let status = authority_status_for_config(&config).test_unwrap();
+        assert!(status.configured);
+        assert_eq!(status.backend.as_deref(), Some("sqlite"));
+        assert_eq!(status.public_key, Some(expected.public_key.to_text()));
+        assert_eq!(status.generation, Some(expected.generation));
+        assert_eq!(status.rotated_at, Some(expected.rotated_at));
+        assert_eq!(status.issuer_state.as_ref(), Some(&expected.issuer_state));
+        assert!(!status.applies_to_future_sessions_only);
+        assert_eq!(
+            trusted_public_keys_from_status(&status).test_unwrap(),
+            expected.trusted_public_keys
+        );
     }
 
     #[test]

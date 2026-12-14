@@ -1,16 +1,25 @@
 CREATE TABLE IF NOT EXISTS authority_state (
                 singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
-                seed_hex TEXT NOT NULL,
-                public_key_hex TEXT NOT NULL,
-                generation INTEGER NOT NULL,
-                rotated_at INTEGER NOT NULL,
-                observed_ms INTEGER NOT NULL DEFAULT 0
+                signer_key_id TEXT NOT NULL
+                    CHECK (typeof(signer_key_id) = 'text'
+                       AND length(signer_key_id) = 64
+                       AND length(CAST(signer_key_id AS BLOB)) = 64
+                       AND instr(signer_key_id, char(0)) = 0
+                       AND signer_key_id NOT GLOB '*[^0-9a-f]*'),
+                generation INTEGER NOT NULL CHECK (typeof(generation) = 'integer' AND generation > 0),
+                rotated_at INTEGER NOT NULL CHECK (typeof(rotated_at) = 'integer' AND rotated_at >= 0),
+                observed_ms INTEGER NOT NULL CHECK (typeof(observed_ms) = 'integer' AND observed_ms >= 0) DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS authority_trusted_keys (
-                public_key_hex TEXT PRIMARY KEY,
-                generation INTEGER NOT NULL,
-                activated_at INTEGER NOT NULL,
+                key_id TEXT NOT NULL PRIMARY KEY
+                    CHECK (typeof(key_id) = 'text'
+                       AND length(key_id) = 64
+                       AND length(CAST(key_id AS BLOB)) = 64
+                       AND instr(key_id, char(0)) = 0
+                       AND key_id NOT GLOB '*[^0-9a-f]*'),
+                generation INTEGER NOT NULL CHECK (typeof(generation) = 'integer' AND generation > 0),
+                activated_at INTEGER NOT NULL CHECK (typeof(activated_at) = 'integer' AND activated_at >= 0),
                 lifecycle_json TEXT NOT NULL
             );
 
@@ -32,8 +41,20 @@ CREATE TABLE IF NOT EXISTS authority_state (
                 leader_url TEXT NOT NULL CHECK (leader_url <> ''),
                 election_term INTEGER NOT NULL CHECK (election_term > 0),
                 committed_at INTEGER NOT NULL CHECK (committed_at >= 0),
-                signer_public_key TEXT NOT NULL CHECK (signer_public_key <> ''),
-                signature TEXT NOT NULL CHECK (signature <> '')
+                signer_key_id TEXT NOT NULL
+                    CHECK (typeof(signer_key_id) = 'text'
+                       AND length(signer_key_id) = 64
+                       AND length(CAST(signer_key_id AS BLOB)) = 64
+                       AND instr(signer_key_id, char(0)) = 0
+                       AND signer_key_id NOT GLOB '*[^0-9a-f]*'),
+                signature TEXT NOT NULL
+                    CHECK (typeof(signature) = 'text'
+                       AND length(signature) = 6175
+                       AND length(CAST(signature AS BLOB)) = 6175
+                       AND instr(signature, char(0)) = 0
+                       AND substr(signature, 1, 5) = 'sig1.'
+                       AND substr(signature, 6) NOT GLOB '*[^A-Za-z0-9_-]*'
+                       AND substr(signature, -1) IN ('A', 'Q', 'g', 'w'))
             );
 
             CREATE TRIGGER IF NOT EXISTS authority_budget_anchor_commits_immutable

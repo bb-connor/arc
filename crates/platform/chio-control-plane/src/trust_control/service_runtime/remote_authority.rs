@@ -78,7 +78,7 @@ pub fn build_pinned_remote_capability_authority_with_clock(
     let client = build_client(control_url, workload_token)?;
     let status = client.authority_status()?;
     let cache = AuthorityKeyCache::from_status(&status)?;
-    pins.validate(&cache)?;
+    pins.validate(&cache, clock.unix_millis()?.as_secs())?;
     Ok(Box::new(RemoteCapabilityAuthority {
         clock,
         client,
@@ -149,7 +149,7 @@ impl<'a> CapabilityPins<'a> {
             .ok_or(KernelError::UntrustedIssuer)
     }
 
-    fn validate(&self, cache: &AuthorityKeyCache) -> Result<(), CliError> {
+    fn validate(&self, cache: &AuthorityKeyCache, now: u64) -> Result<(), CliError> {
         if !cache
             .current
             .as_ref()
@@ -159,12 +159,13 @@ impl<'a> CapabilityPins<'a> {
                 "remote capability authority current key does not match the operator pin",
             ));
         }
-        if cache.trusted.len() != self.trusted.len()
+        let mut live = self.live_issuer_ids(cache, now)?;
+        if !live.contains(&self.current.id())
+            || live.len() != cache.trusted.len()
             || !cache
                 .trusted
                 .iter()
-                .zip(self.trusted)
-                .all(|(key, pin)| same_key(key, pin))
+                .all(|key| live.remove(&key.id()) && self.resolve(key).is_some())
         {
             return Err(CliError::cli_other_error(
                 "remote capability authority trusted key set does not match the operator pins",
@@ -236,7 +237,7 @@ impl RemoteCapabilityAuthority {
         let pins = self.operator_pins()?;
         let status = self.client.authority_status()?;
         let cache = AuthorityKeyCache::from_status(&status)?;
-        pins.validate(&cache)?;
+        pins.validate(&cache, self.clock.unix_millis()?.as_secs())?;
         Ok(cache)
     }
 
@@ -248,12 +249,13 @@ impl RemoteCapabilityAuthority {
     }
 
     fn install_status_cache(&self, cache: AuthorityKeyCache) -> Result<(), CliError> {
-        self.operator_pins()?.validate(&cache)?;
+        let pins = self.operator_pins()?;
         let mut guard = self
             .cache
             .lock()
             .map_err(|_| CliError::cli_other_error(AUTHORITY_CACHE_UNAVAILABLE))?;
         cache.ensure_not_older_than(&guard)?;
+        pins.validate(&cache, self.clock.unix_millis()?.as_secs())?;
         *guard = cache;
         Ok(())
     }
@@ -311,9 +313,9 @@ impl RemoteCapabilityAuthority {
                 NO_CURRENT_AUTHORITY_KEY.to_string(),
             ));
         }
-        pins.validate(cache)
-            .map_err(|_| KernelError::UntrustedIssuer)?;
         let now = observed.max(self.clock.unix_millis()?);
+        pins.validate(cache, now.as_secs())
+            .map_err(|_| KernelError::UntrustedIssuer)?;
         if cache.refreshed_at.elapsed() >= AUTHORITY_CACHE_TTL
             || !cache.permits(pins.current, None, now.as_secs())
         {
@@ -359,10 +361,10 @@ impl RemoteCapabilityAuthority {
         }
         let mut installed = self.issuance_cache()?;
         before.verify_and_install(&mut installed, |cache, observed| {
-            pins.validate(cache)
+            let now = observed.max(self.clock.unix_millis()?);
+            pins.validate(cache, now.as_secs())
                 .map_err(|_| KernelError::UntrustedIssuer)?;
             let current = pins.signing_key(capability.issuer)?;
-            let now = observed.max(self.clock.unix_millis()?);
             chio_kernel::validate_issued_capability_response(
                 capability,
                 requested_subject,
@@ -402,18 +404,18 @@ impl CapabilityAuthority for RemoteCapabilityAuthority {
         let Ok(cache) = self.cache.lock() else {
             return Vec::new();
         };
-        if pins.validate(&cache).is_err() {
-            return Vec::new();
-        }
         // Both refresh and a fresh-cache lock wait may outlive an issuer.
         let Ok(after_refresh) = self.clock.unix_millis() else {
             return Vec::new();
         };
-        if cache.refreshed_at.elapsed() >= AUTHORITY_CACHE_TTL {
+        let now = now.as_secs().max(after_refresh.as_secs());
+        if pins.validate(&cache, now).is_err()
+            || cache.refreshed_at.elapsed() >= AUTHORITY_CACHE_TTL
+        {
             return Vec::new();
         }
         cache
-            .live_keys(now.as_secs().max(after_refresh.as_secs()))
+            .live_keys(now)
             .iter()
             .map(|key| pins.resolve(key).map(|pin| pin.id()))
             .collect::<Option<Vec<_>>>()
@@ -480,12 +482,12 @@ impl AuthorityKeyCache {
             .public_key
             .as_deref()
             .map(PublicKey::from_text)
-            .transpose()?;
-        if current.is_none() {
-            return Err(CliError::cli_other_error(
-                "trust control service returned no current authority public key".to_string(),
-            ));
-        }
+            .transpose()?
+            .ok_or_else(|| {
+                CliError::cli_other_error(
+                    "trust control service returned no current authority public key".to_string(),
+                )
+            })?;
         check_key_count(status.trusted_public_keys.len())?;
         let mut trusted = status
             .trusted_public_keys
@@ -501,18 +503,15 @@ impl AuthorityKeyCache {
                 "authority status repeats a trusted public key",
             ));
         }
-        if !current
-            .as_ref()
-            .is_some_and(|key| trusted.iter().any(|pin| same_key(key, pin)))
-        {
+        if !trusted.iter().any(|pin| same_key(&current, pin)) {
             return Err(CliError::cli_other_error(
                 "authority status omits its current key from live trust",
             ));
         }
-        lifecycle::validate_status_lifecycle(status)?;
+        lifecycle::validate_status_lifecycle(status, current.id(), &ids)?;
         trusted.sort_by_cached_key(PublicKey::to_text);
         Ok(Self {
-            current,
+            current: Some(current),
             trusted,
             generation: status.generation,
             rotated_at: status.rotated_at,
@@ -568,6 +567,9 @@ impl AuthorityKeyCache {
                 Err(CliError::cli_other_error(format!(
                     "remote authority cache generation {candidate_generation} moved rotated_at backward from {current_rotated_at} to {candidate_rotated_at}"
                 )))
+            }
+            (Some(generation), Some(_), Some(previous), Some(_)) if generation > previous => {
+                self.ensure_history_not_rewritten(installed)
             }
             (None, None, Some(current_generation), Some(_)) => {
                 Err(CliError::cli_other_error(format!(

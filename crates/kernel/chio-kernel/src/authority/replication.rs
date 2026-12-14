@@ -6,7 +6,10 @@ use super::lifecycle::{
 };
 use super::{AuthoritySnapshot, AuthorityStoreError};
 use chio_core::canonical::CanonicalBytes;
-use chio_core::crypto::{sha256_hex, verify_wrapped, Keypair, PublicKey, Signature};
+use chio_core::crypto::{
+    ensure_schema_role, sha256_hex, sign_wrapped_for_identity, AuthorityRole, DisjointRoleKeys,
+    KeyId, PublicKey, RoleKeyResolver, RoleSigner, Signature, Signer,
+};
 use chio_security_types::clock::{validate_future_skew, UnixMillis};
 use serde::{Deserialize, Serialize};
 
@@ -50,7 +53,11 @@ impl AuthorityEnvelopeClockPolicy {
 }
 const ANCHOR_SCHEMA: &str = "chio.authority-replication-anchor.v1";
 const TRANSITION_SCHEMA: &str = "chio.authority-lifecycle.v1";
+const RECOVERY_SCHEMA: &str = "chio.authority-recovery.v1";
 const ENVELOPE_SCHEMA: &str = "chio.authority-snapshot.v1";
+const TRANSITION_DOMAIN: &[u8] = b"chio.authority-transition-commitment.v2\0";
+const ENVELOPE_DOMAIN: &[u8] = b"chio.authority-envelope-digest.v2\0";
+const RECOVERY_PENDING: &str = "authority recovery requires the CR-7 body and trust freeze";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -59,7 +66,7 @@ pub struct AuthorityReplicationAnchor {
     pub stream_id: String,
     pub snapshot: AuthoritySnapshot,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recovery_public_key_hex: Option<String>,
+    pub recovery_key_id: Option<KeyId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,7 +77,8 @@ pub struct AuthorityTransitionBody {
     pub anchor_digest: String,
     pub previous_commitment: String,
     pub generation: u64,
-    pub public_key_hex: String,
+    pub key_id: KeyId,
+    pub signer: KeyId,
     pub rotated_at: u64,
     pub issuer_set_digest: String,
     pub change: AuthorityLifecycleChange,
@@ -87,6 +95,7 @@ pub struct SignedAuthorityTransition {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AuthoritySnapshotProof {
     pub schema: String,
+    pub signer: KeyId,
     pub stream_id: String,
     pub anchor_digest: String,
     pub chain_commitment: String,
@@ -97,7 +106,7 @@ pub struct AuthoritySnapshotProof {
 }
 
 /// Unsigned wire input can decode, but can never pass `verify`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SignedAuthoritySnapshot {
     #[serde(flatten)]
@@ -106,10 +115,37 @@ pub struct SignedAuthoritySnapshot {
     pub proof: Option<AuthoritySnapshotProof>,
 }
 
+// Decode a closed, flat object. Flattening on input can silently discard
+// legacy key fields alongside the required key ID.
+impl<'de> Deserialize<'de> for SignedAuthoritySnapshot {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Wire {
+            key_id: KeyId,
+            generation: u64,
+            rotated_at: u64,
+            trusted_keys: Vec<super::AuthorityTrustedKeySnapshot>,
+            proof: Option<AuthoritySnapshotProof>,
+        }
+        let wire = Wire::deserialize(deserializer)?;
+        Ok(Self {
+            snapshot: AuthoritySnapshot {
+                key_id: wire.key_id,
+                generation: wire.generation,
+                rotated_at: wire.rotated_at,
+                trusted_keys: wire.trusted_keys,
+            },
+            proof: wire.proof,
+        })
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct EnvelopeBody<'a> {
     schema: &'a str,
+    signer: KeyId,
     stream_id: &'a str,
     anchor_digest: &'a str,
     chain_commitment: &'a str,
@@ -127,7 +163,7 @@ impl AuthorityReplicationAnchor {
             schema: ANCHOR_SCHEMA.into(),
             stream_id,
             snapshot,
-            recovery_public_key_hex: None,
+            recovery_key_id: None,
         };
         anchor.validate()?;
         Ok(anchor)
@@ -144,18 +180,19 @@ impl AuthorityReplicationAnchor {
         {
             return Err(refused("invalid replication anchor domain"));
         }
-        if let Some(recovery) = &self.recovery_public_key_hex {
-            canonical_key(recovery)?;
-            if self
-                .snapshot
-                .trusted_keys
-                .iter()
-                .any(|key| &key.public_key_hex == recovery)
-            {
-                return Err(refused("recovery root must be independently pinned"));
-            }
+        validate_state(&self.snapshot)?;
+        for key in &self.snapshot.trusted_keys {
+            require_distinct_recovery_root(self, key.key_id)?;
         }
-        validate_state(&self.snapshot)
+        Ok(())
+    }
+
+    fn require_enrollment(&self, policy: &DisjointRoleKeys) -> Result<(), AuthorityStoreError> {
+        validate_enrolled_state(&self.snapshot, policy)?;
+        if let Some(id) = self.recovery_key_id {
+            enrolled_key(policy, AuthorityRole::AuthorityRecovery, id)?;
+        }
+        Ok(())
     }
 
     pub fn commitment(&self) -> Result<String, AuthorityStoreError> {
@@ -171,7 +208,8 @@ impl SignedAuthorityTransition {
         previous_commitment: &str,
         next_key: &PublicKey,
         rotated_at: u64,
-        signer: &Keypair,
+        signer: &RoleSigner,
+        policy: &DisjointRoleKeys,
     ) -> Result<Self, AuthorityStoreError> {
         let verify_until = rotated_at
             .checked_add(DEFAULT_ISSUER_VERIFICATION_GRACE_SECONDS)
@@ -184,9 +222,16 @@ impl SignedAuthorityTransition {
             next_key,
             rotated_at,
             signer,
+            policy,
         )
     }
 
+    /// The caller authenticates the previous state and commitment against
+    /// the retained chain in the same transaction before signing.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep the predecessor, enrolled successor and independent policy explicit."
+    )]
     pub fn sign_change(
         anchor: &AuthorityReplicationAnchor,
         previous: &AuthoritySnapshot,
@@ -194,44 +239,58 @@ impl SignedAuthorityTransition {
         change: AuthorityLifecycleChange,
         next_key: &PublicKey,
         at: u64,
-        signer: &Keypair,
+        signer: &RoleSigner,
+        policy: &DisjointRoleKeys,
     ) -> Result<Self, AuthorityStoreError> {
-        let expected = if matches!(change, AuthorityLifecycleChange::Recover) {
-            anchor
-                .recovery_public_key_hex
-                .as_deref()
-                .ok_or_else(|| refused("no independent recovery root is pinned"))?
-        } else {
-            previous.public_key_hex.as_str()
-        };
-        if signer.public_key().to_text() != expected {
-            return Err(refused(
-                "lifecycle signer does not own the required authority",
-            ));
+        // No backend lookup or signing for Recover before both freezes.
+        if matches!(change, AuthorityLifecycleChange::Recover) {
+            return Err(refused(RECOVERY_PENDING));
         }
-        let next_key_text = next_key.to_text();
-        require_distinct_recovery_root(anchor, &next_key_text)?;
-        let next = apply_lifecycle_change(previous, &change, &next_key_text, at)?;
+        let anchor_digest = anchor.commitment()?;
+        anchor.require_enrollment(policy)?;
+        validate_enrolled_state(previous, policy)?;
+        let depth = previous
+            .generation
+            .checked_sub(anchor.snapshot.generation)
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| refused("authority transition precedes the anchor"))?;
+        if depth >= MAX_AUTHORITY_CHAIN
+            || previous.rotated_at < anchor.snapshot.rotated_at
+            || previous_commitment.len() != 64
+            || !previous_commitment
+                .bytes()
+                .all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+            || (depth == 0
+                && (previous != &anchor.snapshot || previous_commitment != anchor_digest))
+            || (depth != 0 && previous_commitment == anchor_digest)
+        {
+            return Err(refused("invalid authority transition predecessor"));
+        }
+        require_distinct_recovery_root(anchor, next_key.id())?;
+        let successor = enrolled_key(policy, AuthorityRole::Capability, next_key.id())?;
+        if successor.as_bytes() != next_key.as_bytes() {
+            return Err(refused("authority successor differs from enrollment"));
+        }
+        let next = apply_lifecycle_change(previous, &change, successor.id(), at)?;
         let body = AuthorityTransitionBody {
             schema: TRANSITION_SCHEMA.into(),
             stream_id: anchor.stream_id.clone(),
-            anchor_digest: anchor.commitment()?,
+            anchor_digest,
             previous_commitment: previous_commitment.into(),
             generation: next.generation,
-            public_key_hex: next.public_key_hex.clone(),
+            key_id: next.key_id,
+            signer: previous.key_id,
             rotated_at: at,
             issuer_set_digest: digest(&next.trusted_keys)?,
             change,
         };
-        let signature = signer.sign_wrapped(
-            TRANSITION_SCHEMA,
-            &CanonicalBytes::from_serializable(&body)?,
-        )?;
+        let signature = sign_capability(signer, policy, previous.key_id, TRANSITION_SCHEMA, &body)?;
         Ok(Self { body, signature })
     }
 
+    /// A stable chain link. Authenticate the signed transition separately.
     pub fn commitment(&self) -> Result<String, AuthorityStoreError> {
-        digest(self)
+        body_digest(TRANSITION_DOMAIN, &self.body)
     }
 }
 
@@ -240,16 +299,33 @@ impl SignedAuthorityTransition {
 pub fn verify_authority_chain(
     anchor: &AuthorityReplicationAnchor,
     chain: &[SignedAuthorityTransition],
+    policy: &DisjointRoleKeys,
 ) -> Result<(AuthoritySnapshot, String), AuthorityStoreError> {
     let anchor_digest = anchor.commitment()?;
     if chain.len() > MAX_AUTHORITY_CHAIN {
         return Err(refused("authority chain limit exceeded"));
     }
+    anchor.require_enrollment(policy)?;
     let mut state = anchor.snapshot.clone();
     let mut commitment = anchor_digest.clone();
     for transition in chain {
         let body = &transition.body;
-        if body.schema != TRANSITION_SCHEMA
+        let (role, schema, signer) = match &body.change {
+            AuthorityLifecycleChange::Recover => (
+                AuthorityRole::AuthorityRecovery,
+                RECOVERY_SCHEMA,
+                anchor
+                    .recovery_key_id
+                    .ok_or_else(|| refused("no independent recovery root is pinned"))?,
+            ),
+            AuthorityLifecycleChange::Rotate { .. }
+            | AuthorityLifecycleChange::Retire { .. }
+            | AuthorityLifecycleChange::Revoke { .. } => {
+                (AuthorityRole::Capability, TRANSITION_SCHEMA, state.key_id)
+            }
+        };
+        if body.schema != schema
+            || body.signer != signer
             || body.stream_id != anchor.stream_id
             || body.anchor_digest != anchor_digest
             || body.previous_commitment != commitment
@@ -259,21 +335,18 @@ pub fn verify_authority_chain(
                 "authority transition predecessor or domain mismatch",
             ));
         }
-        let signer = if matches!(body.change, AuthorityLifecycleChange::Recover) {
-            anchor
-                .recovery_public_key_hex
-                .as_deref()
-                .ok_or_else(|| refused("no independent recovery root is pinned"))?
-        } else {
-            state.public_key_hex.as_str()
-        };
-        let key = canonical_key(signer)?;
-        if verify_wrapped(&key, TRANSITION_SCHEMA, body, &transition.signature).is_err() {
-            return Err(refused("authority transition signature invalid"));
+        let pinned = enrolled_key(policy, role, signer)?;
+        policy
+            .verify_single_role(role, &pinned, schema, body, &transition.signature)
+            .map_err(|_| refused("authority transition signature invalid"))?;
+        // A well-formed offline proof still cannot change live state until
+        // both the CR-7 body and its trust checks are frozen.
+        if matches!(body.change, AuthorityLifecycleChange::Recover) {
+            return Err(refused(RECOVERY_PENDING));
         }
-        require_distinct_recovery_root(anchor, &body.public_key_hex)?;
-        state =
-            apply_lifecycle_change(&state, &body.change, &body.public_key_hex, body.rotated_at)?;
+        require_distinct_recovery_root(anchor, body.key_id)?;
+        enrolled_key(policy, AuthorityRole::Capability, body.key_id)?;
+        state = apply_lifecycle_change(&state, &body.change, body.key_id, body.rotated_at)?;
         if digest(&state.trusted_keys)? != body.issuer_set_digest {
             return Err(refused("authority issuer-set digest mismatch"));
         }
@@ -284,9 +357,9 @@ pub fn verify_authority_chain(
 
 fn require_distinct_recovery_root(
     anchor: &AuthorityReplicationAnchor,
-    issuer: &str,
+    issuer: KeyId,
 ) -> Result<(), AuthorityStoreError> {
-    if anchor.recovery_public_key_hex.as_deref() == Some(issuer) {
+    if anchor.recovery_key_id == Some(issuer) {
         return Err(refused("recovery root cannot be a capability issuer"));
     }
     Ok(())
@@ -297,10 +370,11 @@ impl SignedAuthoritySnapshot {
         anchor: &AuthorityReplicationAnchor,
         chain: Vec<SignedAuthorityTransition>,
         now: u64,
-        signer: &Keypair,
+        signer: &RoleSigner,
+        policy: &DisjointRoleKeys,
     ) -> Result<Self, AuthorityStoreError> {
-        let (snapshot, commitment) = verify_authority_chain(anchor, &chain)?;
-        if signer.public_key().to_text() != snapshot.public_key_hex || now < snapshot.rotated_at {
+        let (snapshot, commitment) = verify_authority_chain(anchor, &chain, policy)?;
+        if now < snapshot.rotated_at {
             return Err(refused(
                 "snapshot signing requires current head custody and time",
             ));
@@ -311,6 +385,7 @@ impl SignedAuthoritySnapshot {
         let anchor_digest = anchor.commitment()?;
         let body = EnvelopeBody {
             schema: ENVELOPE_SCHEMA,
+            signer: snapshot.key_id,
             stream_id: &anchor.stream_id,
             anchor_digest: &anchor_digest,
             chain_commitment: &commitment,
@@ -318,12 +393,13 @@ impl SignedAuthoritySnapshot {
             expires_at,
             snapshot: &snapshot,
         };
-        let signature =
-            signer.sign_wrapped(ENVELOPE_SCHEMA, &CanonicalBytes::from_serializable(&body)?)?;
+        let signer_id = snapshot.key_id;
+        let signature = sign_capability(signer, policy, signer_id, ENVELOPE_SCHEMA, &body)?;
         Ok(Self {
             snapshot,
             proof: Some(AuthoritySnapshotProof {
                 schema: ENVELOPE_SCHEMA.into(),
+                signer: signer_id,
                 stream_id: anchor.stream_id.clone(),
                 anchor_digest,
                 chain_commitment: commitment,
@@ -335,10 +411,23 @@ impl SignedAuthoritySnapshot {
         })
     }
 
-    /// Canonical identity of the complete typed envelope, including freshness
-    /// times, transition proofs and signature. Callers authenticate it first.
+    /// Stable identity of the authenticated snapshot, history and time window.
+    /// Verify every signature before using this identity to accept an envelope.
     pub fn envelope_digest(&self) -> Result<String, AuthorityStoreError> {
-        digest(self)
+        let proof = self
+            .proof
+            .as_ref()
+            .ok_or_else(|| refused("unsigned authority snapshot"))?;
+        body_digest(
+            ENVELOPE_DOMAIN,
+            &(
+                &proof.anchor_digest,
+                &proof.chain_commitment,
+                proof.issued_at,
+                proof.expires_at,
+                &self.snapshot,
+            ),
+        )
     }
 
     /// The expected state and commitment come from the receiver's transaction.
@@ -349,6 +438,7 @@ impl SignedAuthoritySnapshot {
         current: &AuthoritySnapshot,
         current_commitment: &str,
         now: u64,
+        policy: &DisjointRoleKeys,
     ) -> Result<&AuthoritySnapshotProof, AuthorityStoreError> {
         self.verify_with_clock_policy(
             anchor,
@@ -356,6 +446,7 @@ impl SignedAuthoritySnapshot {
             current_commitment,
             now,
             AuthorityEnvelopeClockPolicy::default(),
+            policy,
         )
     }
 
@@ -368,6 +459,7 @@ impl SignedAuthoritySnapshot {
         current_commitment: &str,
         now: u64,
         clock_policy: AuthorityEnvelopeClockPolicy,
+        policy: &DisjointRoleKeys,
     ) -> Result<&AuthoritySnapshotProof, AuthorityStoreError> {
         let proof = self
             .proof
@@ -387,8 +479,11 @@ impl SignedAuthoritySnapshot {
         {
             return Err(refused("authority envelope outside freshness window"));
         }
-        let (derived, commitment) = verify_authority_chain(anchor, &proof.transitions)?;
-        if derived != self.snapshot || commitment != proof.chain_commitment {
+        let (derived, commitment) = verify_authority_chain(anchor, &proof.transitions, policy)?;
+        if derived != self.snapshot
+            || commitment != proof.chain_commitment
+            || proof.signer != derived.key_id
+        {
             return Err(refused(
                 "authority snapshot differs from authenticated chain",
             ));
@@ -402,12 +497,13 @@ impl SignedAuthoritySnapshot {
             .transitions
             .get(..prefix_len)
             .ok_or_else(|| refused("authority replay regression"))?;
-        let (prefix_state, prefix_commitment) = verify_authority_chain(anchor, prefix)?;
+        let (prefix_state, prefix_commitment) = verify_authority_chain(anchor, prefix, policy)?;
         if &prefix_state != current || prefix_commitment != current_commitment {
             return Err(refused("authority history conflict"));
         }
         let body = EnvelopeBody {
             schema: &proof.schema,
+            signer: proof.signer,
             stream_id: &proof.stream_id,
             anchor_digest: &proof.anchor_digest,
             chain_commitment: &proof.chain_commitment,
@@ -415,25 +511,28 @@ impl SignedAuthoritySnapshot {
             expires_at: proof.expires_at,
             snapshot: &self.snapshot,
         };
-        if verify_wrapped(
-            &canonical_key(&self.snapshot.public_key_hex)?,
-            ENVELOPE_SCHEMA,
-            &body,
-            &proof.signature,
-        )
-        .is_err()
-        {
-            return Err(refused("authority envelope signature invalid"));
-        }
+        let pinned = enrolled_key(policy, AuthorityRole::Capability, derived.key_id)?;
+        policy
+            .verify_single_role(
+                AuthorityRole::Capability,
+                &pinned,
+                ENVELOPE_SCHEMA,
+                &body,
+                &proof.signature,
+            )
+            .map_err(|_| refused("authority envelope signature invalid"))?;
         Ok(proof)
     }
 }
 
 #[cfg(test)]
 mod clock_policy_tests;
+#[cfg(test)]
+mod role_tests;
 
+/// Check the shape and lifecycle of a snapshot. Structural validation alone
+/// does not authenticate its issuer IDs.
 pub fn validate_state(state: &AuthoritySnapshot) -> Result<(), AuthorityStoreError> {
-    canonical_key(&state.public_key_hex)?;
     if state.generation == 0
         || state.generation > i64::MAX.unsigned_abs()
         || state.rotated_at > i64::MAX.unsigned_abs()
@@ -446,12 +545,11 @@ pub fn validate_state(state: &AuthoritySnapshot) -> Result<(), AuthorityStoreErr
     let mut last_time = 0;
     let mut keys = std::collections::BTreeSet::new();
     for key in &state.trusted_keys {
-        canonical_key(&key.public_key_hex)?;
         if key.generation <= last_generation
             || key.generation > state.generation
             || key.activated_at < last_time
             || key.activated_at > state.rotated_at
-            || !keys.insert(&key.public_key_hex)
+            || !keys.insert(key.key_id)
         {
             return Err(refused("invalid authority history"));
         }
@@ -459,7 +557,7 @@ pub fn validate_state(state: &AuthoritySnapshot) -> Result<(), AuthorityStoreErr
         last_time = key.activated_at;
     }
     if !state.trusted_keys.last().is_some_and(|key| {
-        key.public_key_hex == state.public_key_hex
+        key.key_id == state.key_id
             && key.generation <= state.generation
             && key.activated_at <= state.rotated_at
     }) {
@@ -468,13 +566,62 @@ pub fn validate_state(state: &AuthoritySnapshot) -> Result<(), AuthorityStoreErr
     super::lifecycle::validate_lifecycle(state)
 }
 
-fn canonical_key(encoded: &str) -> Result<PublicKey, AuthorityStoreError> {
-    let key = PublicKey::from_text(encoded)?;
-    if key.to_text() != encoded {
-        return Err(refused("authority key must be in canonical text form"));
+/// Check every retained Capability identity against the local role policy.
+/// Chain verification separately binds this state to the pinned anchor.
+pub fn validate_enrolled_state(
+    state: &AuthoritySnapshot,
+    policy: &DisjointRoleKeys,
+) -> Result<(), AuthorityStoreError> {
+    validate_state(state)?;
+    for key in &state.trusted_keys {
+        enrolled_key(policy, AuthorityRole::Capability, key.key_id)?;
     }
+    Ok(())
+}
 
-    Ok(key)
+fn enrolled_key(
+    policy: &DisjointRoleKeys,
+    role: AuthorityRole,
+    id: KeyId,
+) -> Result<PublicKey, AuthorityStoreError> {
+    policy
+        .resolve(role, &id)
+        .filter(|key| key.id() == id)
+        .ok_or_else(|| refused("authority key is not enrolled for the required role"))
+}
+
+fn sign_capability(
+    signer: &RoleSigner,
+    policy: &DisjointRoleKeys,
+    id: KeyId,
+    schema: &str,
+    body: &impl Serialize,
+) -> Result<Signature, AuthorityStoreError> {
+    if signer.role() != AuthorityRole::Capability {
+        return Err(refused("authority signing requires the Capability role"));
+    }
+    ensure_schema_role(schema, AuthorityRole::Capability)?;
+    let pinned = enrolled_key(policy, AuthorityRole::Capability, id)?;
+    if signer.public_key()?.as_bytes() != pinned.as_bytes() {
+        return Err(refused("authority signer differs from the current head"));
+    }
+    let (outcome, _) = sign_wrapped_for_identity(signer, &pinned, schema, body)?;
+    if outcome.public_key.as_bytes() != pinned.as_bytes() {
+        return Err(refused("authority signing identity changed"));
+    }
+    policy.verify_single_role(
+        AuthorityRole::Capability,
+        &pinned,
+        schema,
+        body,
+        &outcome.signature,
+    )?;
+    Ok(outcome.signature)
+}
+
+fn body_digest(domain: &[u8], value: &impl Serialize) -> Result<String, AuthorityStoreError> {
+    let canonical = CanonicalBytes::from_serializable(value)?;
+    Ok(sha256_hex(&[domain, canonical.as_bytes()].concat()))
 }
 
 fn digest(value: &impl Serialize) -> Result<String, AuthorityStoreError> {

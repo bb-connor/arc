@@ -1,7 +1,7 @@
 //! Closed ordinary sink payload. Signatures and sensitive source data stay in
 //! the original receipt, retrieved separately through authorized evidence reads.
 
-use chio_core::crypto::{sha256_hex, PublicKey};
+use chio_core::crypto::sha256_hex;
 use chio_core::receipt::{
     body::ChioReceipt,
     decision::Decision,
@@ -9,9 +9,10 @@ use chio_core::receipt::{
         BoundaryClass, ObservationOutcome, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel,
     },
 };
+use chio_kernel::receipt_store::ReceiptTrustSource;
 use serde::Serialize;
 
-use crate::alerting::{severity_for_guard, AlertSeverity};
+use crate::alerting::{descriptive_severity, AlertSeverity};
 use crate::event::SourceVerification;
 
 /// An unsigned, bounded reference to an original receipt for ordinary sinks.
@@ -144,8 +145,12 @@ fn optional_amount(value: Option<&serde_json::Value>) -> Option<Option<u64>> {
 }
 
 impl SiemSinkProjection {
-    pub(crate) fn from_receipt(receipt: &ChioReceipt, trusted_pin: Option<&PublicKey>) -> Self {
-        let verified = SourceVerification::new(receipt, trusted_pin);
+    pub(crate) fn from_receipt(receipt: &ChioReceipt, reader: Option<&ReceiptTrustSource>) -> Self {
+        Self::from_verification(&SourceVerification::read(receipt, reader))
+    }
+
+    pub(crate) fn from_verification(verified: &SourceVerification<'_>) -> Self {
+        let receipt = verified.receipt();
         let decision = match receipt.receipt_kind {
             ReceiptKind::TraceObservation => SinkDecision::TraceObservation,
             ReceiptKind::AdvisoryEvaluation => SinkDecision::AdvisoryEvaluation,
@@ -168,15 +173,7 @@ impl SiemSinkProjection {
             SinkDecision::Unverified => (7, SinkResult::Unverified),
             SinkDecision::Invalid => (0, SinkResult::Invalid),
         };
-        let alert_severity = match &receipt.decision {
-            Some(Decision::Allow)
-                if verified.authorized && receipt.evidence.iter().all(|e| e.verdict) =>
-            {
-                AlertSeverity::Info
-            }
-            Some(Decision::Deny { guard, .. }) => severity_for_guard(guard, &receipt.evidence),
-            _ => AlertSeverity::Low,
-        };
+        let alert_severity = descriptive_severity(verified);
         let severity_id = match alert_severity {
             AlertSeverity::Info => 1,
             AlertSeverity::Low => 2,
@@ -208,7 +205,7 @@ impl SiemSinkProjection {
                 Some(Decision::Deny { guard, .. }) => Some(SinkDigest::reference(guard)),
                 _ => None,
             },
-            kernel_key_sha256: SinkDigest::reference(&receipt.kernel_key.to_hex()),
+            kernel_key_sha256: SinkDigest::reference(&receipt.signer.to_hex()),
             receipt_kind: receipt.receipt_kind,
             boundary_class: receipt.boundary_class,
             observation_outcome: receipt.observation_outcome,

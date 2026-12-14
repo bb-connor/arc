@@ -55,7 +55,10 @@ fn with_receipts(directory: &Path) -> Result<TrustServiceState, Box<dyn std::err
     );
     let receipts = directory.join("receipts.sqlite3");
     state.config.receipt_db_path = Some(receipts.clone());
-    state.receipt_store = Some(Arc::new(SqliteReceiptStore::open(&receipts)?));
+    state.receipt_store = Some(Arc::new(SqliteReceiptStore::open(
+        &receipts,
+        state.config.receipt_trust.clone(),
+    )?));
     Ok(state)
 }
 

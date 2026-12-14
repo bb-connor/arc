@@ -1,18 +1,23 @@
 //! Exercise the manager and actual payload encoders against sensitive receipts.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::BTreeSet;
+#[path = "support/receipts.rs"]
+mod receipts;
+
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use chio_core::capability::attenuation::scope_hash;
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
-use chio_core::crypto::{sha256_hex, Keypair};
+use chio_core::crypto::{sha256_hex, AuthorityRole, Keypair, RoleSigner};
 use chio_core::receipt::{body::ChioReceipt, decision::Decision, metadata::GuardEvidence};
 use chio_egress_contract::HttpEgressContract;
 use chio_kernel::{
-    BlockingToolServerAdapter, BlockingToolServerConnection, ChioKernel, Guard, GuardContext,
-    GuardDecision, GuardEvidenceDeclaration, KernelConfig, KernelError, ReceiptReadContext,
-    ReceiptStore, ReceiptStoreError, ToolCallRequest, Verdict,
+    AuthorityProfile, BlockingToolServerAdapter, BlockingToolServerConnection, ChioKernel, Guard,
+    GuardContext, GuardDecision, GuardEvidenceDeclaration, KernelAuthorities,
+    KernelAuthoritiesSpec, KernelConfig, KernelError, ReceiptReadContext, ReceiptStore,
+    ReceiptStoreError, ToolCallRequest, Verdict,
 };
 use chio_siem::*;
 use rusqlite::{params, Connection};
@@ -135,9 +140,43 @@ impl Guard for CanaryGuard {
 
 fn kernel_receipt(db: &std::path::Path) -> ChioReceipt {
     let key = Keypair::from_seed(&[91; 32]);
+    let scope = ChioScope {
+        grants: vec![ToolGrant {
+            server_id: CANARIES[5].into(),
+            tool_name: CANARIES[4].into(),
+            operations: vec![Operation::Invoke],
+            constraints: vec![],
+            max_invocations: None,
+            max_cost_per_invocation: None,
+            max_total_cost: None,
+            dpop_required: None,
+        }],
+        ..ChioScope::default()
+    };
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: receipts::signer(&key),
+            dispatch: RoleSigner::new(
+                AuthorityRole::Dispatch,
+                Arc::new(Keypair::from_seed(&[95; 32])),
+            ),
+            capability: RoleSigner::new(
+                AuthorityRole::Capability,
+                Arc::new(Keypair::from_seed(&[96; 32])),
+            ),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Local,
+    )
+    .unwrap();
+    let issuer = authorities.key_id(AuthorityRole::Capability).unwrap();
     let config = KernelConfig {
-        keypair: key.clone(),
-        ca_public_keys: vec![],
+        authorities: Arc::new(authorities),
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: BTreeMap::from([(issuer, scope_hash(&scope).unwrap())]),
         max_delegation_depth: 5,
         policy_hash: sha256_hex(b"ordinary-sink-policy"),
         allow_sampling: false,
@@ -158,7 +197,7 @@ fn kernel_receipt(db: &std::path::Path) -> ChioReceipt {
         "CREATE TABLE chio_tool_receipts(seq INTEGER PRIMARY KEY, raw_json TEXT NOT NULL)",
     )
     .unwrap();
-    let mut kernel = ChioKernel::new(config);
+    let mut kernel = ChioKernel::new(config).unwrap();
     kernel
         .set_receipt_store(Box::new(FixtureReceiptStore(Mutex::new(conn))))
         .unwrap();
@@ -168,30 +207,14 @@ fn kernel_receipt(db: &std::path::Path) -> ChioReceipt {
     ));
     let subject = Keypair::from_seed(&[92; 32]);
     let cap = kernel
-        .issue_capability(
-            &subject.public_key(),
-            ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: CANARIES[5].into(),
-                    tool_name: CANARIES[4].into(),
-                    operations: vec![Operation::Invoke],
-                    constraints: vec![],
-                    max_invocations: None,
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
-                }],
-                ..ChioScope::default()
-            },
-            300,
-        )
+        .issue_capability(&subject.public_key(), scope, 300)
         .unwrap();
     let request = ToolCallRequest {
         request_id: "canary-denial".into(),
         capability: cap,
         tool_name: CANARIES[4].into(),
         server_id: CANARIES[5].into(),
-        agent_id: subject.public_key().to_hex(),
+        agent_id: subject.public_key().id().to_hex(),
         arguments: json!({"token": CANARIES[0]}),
         dpop_proof: None,
         execution_nonce: None,
@@ -244,7 +267,10 @@ fn kernel_receipt(db: &std::path::Path) -> ChioReceipt {
             .any(|e| e.guard_name.contains(CANARIES[6])),
         "kernel evidence must contain the guard canary"
     );
-    assert!(response.receipt.verify_integrity_embedded_key().unwrap());
+    assert!(response
+        .receipt
+        .verify_signature(&key.public_key())
+        .unwrap());
     // Financial metadata is reserved at public invocation ingress. A trusted
     // test producer adds this adversarial signed financial shape to the real
     // guard denial; no production ingress bypass is introduced.
@@ -252,7 +278,7 @@ fn kernel_receipt(db: &std::path::Path) -> ChioReceipt {
     let metadata = body.metadata.as_mut().unwrap().as_object_mut().unwrap();
     let financial = metadata.remove("billing_fixture").unwrap();
     metadata.insert("financial".into(), financial);
-    let receipt = ChioReceipt::sign(body, &key).unwrap();
+    let receipt = ChioReceipt::sign(body, &receipts::signer(&key)).unwrap();
     Connection::open(db)
         .unwrap()
         .execute(
@@ -285,6 +311,8 @@ impl Exporter for CaptureCef {
 async fn manager_to_sink(sink: &str) {
     let temp = tempfile::tempdir().unwrap();
     let db = temp.path().join("receipts.sqlite3");
+    let pin = Keypair::from_seed(&[91; 32]).public_key();
+    let trusted = receipts::reader([pin.clone()]);
     let receipt = kernel_receipt(&db);
     let original = serde_json::to_value(&receipt).unwrap();
     let server = MockServer::start().await;
@@ -387,7 +415,7 @@ async fn manager_to_sink(sink: &str) {
             };
             Box::new(
                 AlertingExporter::builder(AlertingConfig::default())
-                    .with_trusted_kernel_keys(vec![Keypair::from_seed(&[91; 32]).public_key()])
+                    .with_trusted_kernel_keys(trusted.clone())
                     .with_backend(backend)
                     .build(),
             )
@@ -399,7 +427,7 @@ async fn manager_to_sink(sink: &str) {
         cursor_db_path: db.with_extension("cursor.sqlite3"),
         poll_interval: Duration::from_secs(60),
         max_retries: 0,
-        trusted_kernel_keys: BTreeSet::from([Keypair::from_seed(&[91; 32]).public_key().to_hex()]),
+        trusted_kernel_keys: Some(trusted),
         read_context: ReceiptReadContext::local_operator_admin_all(),
         ..SiemConfig::default()
     })
@@ -455,7 +483,7 @@ async fn manager_to_sink(sink: &str) {
         .unwrap();
     let retrieved: ChioReceipt = serde_json::from_str(&raw).unwrap();
     assert_eq!(serde_json::to_value(&retrieved).unwrap(), original);
-    assert!(retrieved.verify_integrity_embedded_key().unwrap());
+    assert!(retrieved.verify_signature(&pin).unwrap());
     assert!(retrieved.action.verify_hash().unwrap());
 }
 
@@ -488,9 +516,13 @@ fn public_cached_authority_flags_cannot_promote_original_receipts() {
     let key = Keypair::from_seed(&[93; 32]);
     let mut body = receipt.body();
     body.decision = Some(Decision::Allow);
-    body.kernel_key = key.public_key();
-    receipt = ChioReceipt::sign(body, &key).unwrap();
+    body.signer = key.public_key().id();
+    receipt = ChioReceipt::sign(body, &receipts::signer(&key)).unwrap();
     let mut event = SiemEvent::from_receipt(receipt);
+    assert!(!event.signature_valid);
+    assert!(!event.signer_trusted);
+    assert!(!event.authoritative);
+    assert!(!event.authorized);
     event.authorized = true;
     event.authoritative = true;
     event.signer_trusted = true;
@@ -513,12 +545,12 @@ fn serialized_event_cannot_supply_independent_signer_trust() {
     let key = Keypair::from_seed(&[91; 32]);
     let mut body = receipt.body();
     body.decision = Some(Decision::Allow);
-    let receipt = ChioReceipt::sign(body, &key).unwrap();
-    let trusted = BTreeSet::from([key.public_key().to_hex()]);
+    let receipt = ChioReceipt::sign(body, &receipts::signer(&key)).unwrap();
+    let trusted = receipts::reader([key.public_key()]);
     let event = SiemEvent::from_receipt_with_trusted_kernel_keys(receipt, Some(&trusted));
     assert!(event.is_authorized());
     let mut wire = serde_json::to_value(event).unwrap();
-    wire["trusted_kernel_keys"] = json!([key.public_key().to_hex()]);
+    wire["trusted_kernel_keys"] = json!([key.public_key().to_text()]);
     wire["trusted_kernel_key"] = serde_json::to_value(key.public_key()).unwrap();
     let replay: SiemEvent = serde_json::from_value(wire).unwrap();
     let mapped = OcsfExporter::format_events(&[replay]);
@@ -533,13 +565,13 @@ fn replacing_receipt_invalidates_cached_pinned_authority() {
     let trusted_key = Keypair::from_seed(&[91; 32]);
     let mut body = receipt.body();
     body.decision = Some(Decision::Allow);
-    let receipt = ChioReceipt::sign(body.clone(), &trusted_key).unwrap();
-    let trusted = BTreeSet::from([trusted_key.public_key().to_hex()]);
+    let receipt = ChioReceipt::sign(body.clone(), &receipts::signer(&trusted_key)).unwrap();
+    let trusted = receipts::reader([trusted_key.public_key()]);
     let mut event = SiemEvent::from_receipt_with_trusted_kernel_keys(receipt, Some(&trusted));
     assert!(event.is_authorized());
     let foreign = Keypair::from_seed(&[94; 32]);
-    body.kernel_key = foreign.public_key();
-    event.receipt = ChioReceipt::sign(body, &foreign).unwrap();
+    body.signer = foreign.public_key().id();
+    event.receipt = ChioReceipt::sign(body, &receipts::signer(&foreign)).unwrap();
     let mapped = OcsfExporter::format_events(&[event]);
     assert_eq!(mapped[0]["unmapped"]["chio"]["authorized"], false);
     assert_eq!(mapped[0]["unmapped"]["chio"]["signer_trusted"], false);
@@ -550,11 +582,11 @@ fn pinned_prevent_allow_and_observations_keep_distinct_semantics() {
     let dir = tempfile::tempdir().unwrap();
     let receipt = kernel_receipt(&dir.path().join("receipt.sqlite"));
     let key = Keypair::from_seed(&[91; 32]);
-    let trusted = BTreeSet::from([key.public_key().to_hex()]);
+    let trusted = receipts::reader([key.public_key()]);
     let mut body = receipt.body();
     body.decision = Some(Decision::Allow);
     let allow = SiemEvent::from_receipt_with_trusted_kernel_keys(
-        ChioReceipt::sign(body.clone(), &key).unwrap(),
+        ChioReceipt::sign(body.clone(), &receipts::signer(&key)).unwrap(),
         Some(&trusted),
     );
     let mapped = OcsfExporter::format_events(&[allow]);
@@ -565,6 +597,7 @@ fn pinned_prevent_allow_and_observations_keep_distinct_semantics() {
         chio_core::receipt::metadata::ReceiptSemanticFields::advisory_only(),
     ] {
         body.decision = None;
+        body.subject = None;
         body.receipt_kind = semantics.receipt_kind;
         body.boundary_class = semantics.boundary_class;
         body.observation_outcome = semantics.observation_outcome;
@@ -576,7 +609,7 @@ fn pinned_prevent_allow_and_observations_keep_distinct_semantics() {
                 chio_core::receipt::kinds::TrustLevel::Advisory
             };
         let event = SiemEvent::from_receipt_with_trusted_kernel_keys(
-            ChioReceipt::sign(body.clone(), &key).unwrap(),
+            ChioReceipt::sign(body.clone(), &receipts::signer(&key)).unwrap(),
             Some(&trusted),
         );
         let mapped = OcsfExporter::format_events(&[event]);
@@ -604,7 +637,7 @@ fn receipt_derived_projection_strings_have_fixed_bounds() {
     body.policy_hash = CANARIES[4].repeat(1000);
     body.content_hash = CANARIES[5].repeat(1000);
     body.action.parameter_hash = CANARIES[7].repeat(1000);
-    let event = SiemEvent::from_receipt(ChioReceipt::sign(body, &key).unwrap());
+    let event = SiemEvent::from_receipt(ChioReceipt::sign(body, &receipts::signer(&key)).unwrap());
     let mapped = OcsfExporter::format_events(&[event]);
     let wire = serde_json::to_string(&mapped).unwrap();
     assert!(

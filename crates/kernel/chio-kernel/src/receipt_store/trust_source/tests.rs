@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, TryLockError};
 
 use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair};
 
@@ -36,7 +36,29 @@ fn reader_clones_share_a_publication_but_an_independent_selection_cannot_substit
             reader.require_current(&foreign),
             Err(ReceiptTrustError::InvalidKernelEnrollment)
         );
+        assert_eq!(
+            reader.hold_current(&foreign).map(drop),
+            Err(ReceiptTrustError::InvalidKernelEnrollment)
+        );
     }
+    Ok(())
+}
+
+#[test]
+fn commit_hold_excludes_the_publisher_until_drop() -> TestResult {
+    let (controller, source) = ReceiptTrustController::new(enrollment(44)?);
+    let reader = source.clone();
+    let selected = source.snapshot()?;
+    reader.require_current(&selected)?;
+    assert!(controller.source.current.try_write().is_ok());
+
+    let hold = reader.hold_current(&selected)?;
+    assert!(matches!(
+        controller.source.current.try_write(),
+        Err(TryLockError::WouldBlock)
+    ));
+    drop(hold);
+    assert!(controller.source.current.try_write().is_ok());
     Ok(())
 }
 
@@ -55,6 +77,11 @@ fn replacement_rejects_prior_selections_even_for_equal_or_reinstated_keys() -> T
         reader.require_current(&first),
         Err(ReceiptTrustError::InvalidKernelEnrollment)
     );
+    assert_eq!(
+        reader.hold_current(&first).map(drop),
+        Err(ReceiptTrustError::InvalidKernelEnrollment)
+    );
+    assert!(controller.source.current.try_write().is_ok());
     source.require_current(&second)?;
 
     controller.replace(rotated.clone())?;
@@ -100,6 +127,11 @@ fn withdrawal_refuses_new_and_in_flight_reads_until_explicit_replacement() -> Te
         reader.require_current(&selected),
         Err(ReceiptTrustError::TrustedKernelSetEmpty)
     );
+    assert_eq!(
+        reader.hold_current(&selected).map(drop),
+        Err(ReceiptTrustError::TrustedKernelSetEmpty)
+    );
+    assert!(controller.source.current.try_write().is_ok());
     controller.replace(initial)?;
     assert_eq!(
         reader.require_current(&selected),
@@ -127,6 +159,7 @@ fn poisoned_publication_refuses_reads_and_writes() -> TestResult {
     );
     for result in [
         source.require_current(&selected),
+        source.hold_current(&selected).map(drop),
         controller.replace(keys),
         controller.withdraw(),
     ] {

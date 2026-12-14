@@ -132,7 +132,13 @@ fn an_unopenable_receipt_database_refuses_before_any_cluster_snapshot_apply() {
 
     // The service opens its one receipt store before serving or syncing, so a
     // snapshot is never applied without durable receipt persistence.
-    let error_text = match service_runtime::open_service_receipt_store(Some(&authority_db_path)) {
+    let receipt_trust = TrustServiceConfig::test_receipt_trust();
+    let selected = receipt_trust.snapshot().test_unwrap();
+    let error_text = match service_runtime::open_service_receipt_store(
+        Some(&authority_db_path),
+        receipt_trust,
+        &selected,
+    ) {
         Ok(_) => panic!("an unopenable receipt database must refuse the service store"),
         Err(error) => error.to_string(),
     };

@@ -1,13 +1,15 @@
 //! Operator publication of validated Receipt keys for store operations.
 
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, RwLockReadGuard};
 
 use super::{ReceiptTrustError, TrustedKernelKeys};
+
+type Publication = Option<Arc<TrustedKernelKeys>>;
 
 /// Read-only access to the host's current Receipt enrollment.
 #[derive(Clone)]
 pub struct ReceiptTrustSource {
-    current: Arc<RwLock<Option<Arc<TrustedKernelKeys>>>>,
+    current: Arc<RwLock<Publication>>,
 }
 
 /// The host retains this handle and supplies the reader to the store.
@@ -36,7 +38,7 @@ impl ReceiptTrustController {
         self.publish(None)
     }
 
-    fn publish(&self, next: Option<Arc<TrustedKernelKeys>>) -> Result<(), ReceiptTrustError> {
+    fn publish(&self, next: Publication) -> Result<(), ReceiptTrustError> {
         let mut current = self
             .source
             .current
@@ -58,7 +60,10 @@ impl ReceiptTrustSource {
 
     /// Select once before reading. Use this same snapshot to filter and verify.
     pub fn snapshot(&self) -> Result<Arc<TrustedKernelKeys>, ReceiptTrustError> {
-        self.inspect(Arc::clone)
+        self.read()?
+            .as_ref()
+            .cloned()
+            .ok_or(ReceiptTrustError::TrustedKernelSetEmpty)
     }
 
     /// Check the exact selection at this instant. This does not prevent a
@@ -67,25 +72,37 @@ impl ReceiptTrustSource {
         &self,
         selected: &Arc<TrustedKernelKeys>,
     ) -> Result<(), ReceiptTrustError> {
-        if self.inspect(|current| Arc::ptr_eq(current, selected))? {
-            Ok(())
-        } else {
-            Err(ReceiptTrustError::InvalidKernelEnrollment)
-        }
+        self.hold_current(selected).map(drop)
     }
 
-    fn inspect<T>(
+    /// Hold the exact selected publication through a synchronous commit.
+    ///
+    /// Acquire only after all validation, immediately before committing. Bind
+    /// the guard to a local and drop it as soon as the commit finishes. While
+    /// held, do not await, invoke callbacks or reenter this source through any
+    /// reader or controller. Reentry can deadlock a waiting publisher.
+    ///
+    /// # Errors
+    /// Withdrawal leaves the trusted set empty. A poisoned lock or a different
+    /// publication, even one with identical keys, invalidates the selection.
+    pub fn hold_current(
         &self,
-        read: impl FnOnce(&Arc<TrustedKernelKeys>) -> T,
-    ) -> Result<T, ReceiptTrustError> {
-        let current = self
-            .current
-            .read()
-            .map_err(|_| ReceiptTrustError::InvalidKernelEnrollment)?;
-        current
+        selected: &Arc<TrustedKernelKeys>,
+    ) -> Result<impl Drop + '_, ReceiptTrustError> {
+        let publication = self.read()?;
+        let current = publication
             .as_ref()
-            .map(read)
-            .ok_or(ReceiptTrustError::TrustedKernelSetEmpty)
+            .ok_or(ReceiptTrustError::TrustedKernelSetEmpty)?;
+        if !Arc::ptr_eq(current, selected) {
+            return Err(ReceiptTrustError::InvalidKernelEnrollment);
+        }
+        Ok(publication)
+    }
+
+    fn read(&self) -> Result<RwLockReadGuard<'_, Publication>, ReceiptTrustError> {
+        self.current
+            .read()
+            .map_err(|_| ReceiptTrustError::InvalidKernelEnrollment)
     }
 }
 

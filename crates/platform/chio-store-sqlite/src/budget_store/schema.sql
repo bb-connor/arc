@@ -453,7 +453,12 @@ CREATE TABLE budget_snapshot_anchor_provenance (
         AND anchor_set_digest NOT GLOB '*[^0-9a-f]*'
     ),
     election_term INTEGER NOT NULL CHECK (election_term > 0),
-    signer_public_key TEXT NOT NULL CHECK (signer_public_key <> ''),
+    signer_key_id TEXT NOT NULL CHECK (
+        typeof(signer_key_id) = 'text'
+        AND length(CAST(signer_key_id AS BLOB)) = 64
+        AND instr(signer_key_id, char(0)) = 0
+        AND signer_key_id NOT GLOB '*[^0-9a-f]*'
+    ),
     committed_at INTEGER NOT NULL CHECK (committed_at >= 0)
 );
 

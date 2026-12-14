@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chio_core::crypto::{KeyId, PublicKey};
+use chio_core::crypto::KeyId;
 use chio_kernel::authority::lifecycle::issuer_is_live;
 use chio_kernel::authority::replication::{validate_state, AuthorityEnvelopeClockPolicy};
 use chio_kernel::{AuthoritySnapshot, AuthorityStoreError};
@@ -13,8 +13,10 @@ use chio_security_types::clock::{Clock, ClockError, UnixMillis};
 use rusqlite::TransactionBehavior;
 
 use super::custody::AuthorityCustody;
+use super::read_only::HeadPublication;
 use super::{
-    lifecycle, read_only, replication, AuthorityInspectionError, SqliteCapabilityAuthority,
+    lifecycle, read_only, replication, AuthorityEnrollment, AuthorityInspectionError,
+    SqliteCapabilityAuthority,
 };
 use crate::store_clock::StoreClock;
 
@@ -32,9 +34,12 @@ impl SqliteCapabilityAuthority {
         clock: Arc<dyn Clock>,
         policy: AuthorityEnvelopeClockPolicy,
         expected_head: Option<(NonZeroU64, KeyId)>,
+        enrollment: Arc<AuthorityEnrollment>,
     ) -> Result<(), AuthorityStoreError> {
         let custody = AuthorityCustody::inspect_existing(path)?
             .ok_or(AuthorityStoreError::MissingIdentity)?;
+        let local = enrollment.observe_head()?;
+        require_startup_mode(expected_head, local.is_some())?;
         let mut connection = custody.open_connection()?;
         connection.busy_timeout(Duration::from_secs(5))?;
         connection.pragma_update(None, "synchronous", "FULL")?;
@@ -45,15 +50,31 @@ impl SqliteCapabilityAuthority {
         })?;
         let snapshot = replication::read_snapshot(&transaction)?;
         let head = startup_head(&snapshot, expected_head)?;
-        // The local history, if present, must derive this exact persisted state.
-        let _ = replication::authenticated_chain_commitments(&transaction, &snapshot)?;
+        let publication = HeadPublication::capture(local.as_ref(), &snapshot)?;
         let floor = lifecycle::persisted_time_floor(&transaction)?;
         let now = StoreClock::new(clock).unix_millis()?;
+        // Authenticate the complete pinned history even when the head is not
+        // in the future. This also checks the replication clock floor.
+        let proof = replication::authenticated_read(
+            &transaction,
+            &snapshot,
+            now,
+            policy,
+            &enrollment,
+            local.as_ref(),
+            false,
+        )?;
         head.check_time(&snapshot, now, floor, || {
-            replication::verify_live_envelope(&transaction, &snapshot, now, policy).map(|_| ())
+            if proof.envelope.is_none() {
+                return Err(AuthorityStoreError::Fence(
+                    "future authority head requires a live envelope".into(),
+                ));
+            }
+            Ok(())
         })?;
 
         custody.validate(&transaction)?;
+        publication.require_current(local.as_ref(), &snapshot)?;
         lifecycle::persist_observed_time(&transaction, now)?;
         if lifecycle::persisted_time_floor(&transaction)? != (now.get(), snapshot.rotated_at) {
             return Err(AuthorityStoreError::Fence(
@@ -61,9 +82,23 @@ impl SqliteCapabilityAuthority {
             ));
         }
         custody.validate(&transaction)?;
+        publication.require_current(local.as_ref(), &snapshot)?;
         transaction.commit()?;
+        publication.require_current(local.as_ref(), &snapshot)?;
         Ok(())
     }
+}
+
+fn require_startup_mode(
+    expected: Option<(NonZeroU64, KeyId)>,
+    has_lease: bool,
+) -> Result<(), AuthorityStoreError> {
+    if expected.is_some() != has_lease {
+        return Err(AuthorityStoreError::Fence(
+            "authority startup mode differs from enrollment".into(),
+        ));
+    }
+    Ok(())
 }
 
 enum StartupHead {
@@ -78,15 +113,13 @@ fn startup_head(
     let (head, history) = snapshot
         .trusted_keys
         .split_last()
-        .filter(|(key, _)| key.public_key_hex == snapshot.public_key_hex)
+        .filter(|(key, _)| key.key_id == snapshot.key_id)
         .ok_or(AuthorityStoreError::MissingIssuerHistory)?;
     validate_state(snapshot)?;
     let Some((generation, id)) = expected else {
         return Ok(StartupHead::Observer);
     };
-    if generation.get() != snapshot.generation
-        || id != PublicKey::from_text(&head.public_key_hex)?.id()
-    {
+    if generation.get() != snapshot.generation || id != head.key_id {
         return Err(AuthorityStoreError::Fence(
             "authority head differs from the enrolled issuer".into(),
         ));
@@ -132,24 +165,41 @@ impl StartupHead {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chio_core::crypto::PUBLIC_KEY_LEN;
+    use chio_core::crypto::{PublicKey, PUBLIC_KEY_LEN};
     use chio_kernel::authority::lifecycle::AuthorityKeyLifecycle;
     use chio_kernel::AuthorityTrustedKeySnapshot;
 
     fn head() -> Result<(AuthoritySnapshot, KeyId), AuthorityStoreError> {
         let public = PublicKey::from_bytes(&[1; PUBLIC_KEY_LEN])?;
         let snapshot = AuthoritySnapshot {
-            public_key_hex: public.to_text(),
+            key_id: public.id(),
             generation: 1,
             rotated_at: 10,
             trusted_keys: vec![AuthorityTrustedKeySnapshot {
-                public_key_hex: public.to_text(),
+                key_id: public.id(),
                 generation: 1,
                 activated_at: 10,
                 lifecycle: AuthorityKeyLifecycle::Active,
             }],
         };
         Ok((snapshot, public.id()))
+    }
+
+    #[test]
+    fn startup_rejects_an_implicit_change_of_authority_mode() -> Result<(), AuthorityStoreError> {
+        let (_, id) = head()?;
+        let expected = Some((NonZeroU64::MIN, id));
+        require_startup_mode(None, false)?;
+        require_startup_mode(expected, true)?;
+        assert!(matches!(
+            require_startup_mode(None, true),
+            Err(AuthorityStoreError::Fence(_))
+        ));
+        assert!(matches!(
+            require_startup_mode(expected, false),
+            Err(AuthorityStoreError::Fence(_))
+        ));
+        Ok(())
     }
 
     #[test]

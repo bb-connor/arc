@@ -5,6 +5,8 @@ pub(super) fn base_config() -> TrustServiceConfig {
         transport: Default::default(),
         listen: "127.0.0.1:0".parse().test_unwrap(),
         access: crate::trust_control::caller_credentials::tests::test_access("token"),
+        receipt_trust: TrustServiceConfig::test_receipt_trust(),
+        capability_issuance: None,
         receipt_db_path: None,
         receipt_query_snapshot_quota_bytes: 2_147_483_648,
         revocation_db_path: None,

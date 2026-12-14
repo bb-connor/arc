@@ -679,8 +679,8 @@ mod tests {
     use std::error::Error;
     use std::sync::{Arc, Mutex};
 
-    use chio_core::crypto::Keypair;
-    use chio_kernel::receipt_store::ReceiptStoreError;
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
+    use chio_kernel::receipt_store::{ReceiptStoreError, ReceiptTrustSource, TrustedKernelKeys};
 
     use crate::sink::{CanonicalChioReceipt, CanonicalReceiptSink, ReceiptStoreSinkConfig};
 
@@ -690,6 +690,23 @@ mod tests {
     /// `chio_otel_sink_drop_total` counter, so before/after deltas are
     /// deterministic under the parallel test harness.
     static SINK_DROP_COUNTER_LOCK: Mutex<()> = Mutex::new(());
+
+    fn sink_config() -> Result<ReceiptStoreSinkConfig, Box<dyn Error>> {
+        let ingress = Keypair::generate();
+        let ingress_pin = ingress.public_key();
+        let ingress_id = ingress_pin.id();
+        let decision_pin = Keypair::generate().public_key();
+        let enrolled = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Receipt, ingress_pin),
+            (AuthorityRole::Receipt, decision_pin.clone()),
+        ])?;
+        let decisions =
+            ReceiptTrustSource::fixed(TrustedKernelKeys::new([decision_pin], &enrolled)?);
+        let signer = RoleSigner::new(AuthorityRole::Receipt, Arc::new(ingress));
+        Ok(ReceiptStoreSinkConfig::new(
+            signer, ingress_id, &enrolled, decisions,
+        )?)
+    }
 
     /// Read the current process-global sink-drop counter value.
     fn sink_drop_count() -> u64 {
@@ -756,10 +773,7 @@ mod tests {
     #[test]
     fn ingress_facade_crosses_bounded_queue() -> Result<(), Box<dyn Error>> {
         let recorder = Arc::new(RecordingCanonicalSink::default());
-        let sink = ReceiptStoreSink::new_canonical(
-            recorder.clone(),
-            ReceiptStoreSinkConfig::new(Keypair::generate()),
-        );
+        let sink = ReceiptStoreSink::new_canonical(recorder.clone(), sink_config()?);
         let ingress = OtlpGrpcIngress::new(sink);
 
         let delivered = ingress.export(&export_with_span("span-1"))?;
@@ -777,7 +791,7 @@ mod tests {
     #[test]
     fn bounded_ingress_delivers_queued_batch() -> Result<(), Box<dyn Error>> {
         let recorder = Arc::new(RecordingCanonicalSink::default());
-        let ingress = bounded_ingress(recorder.clone(), OtlpExporterQueueConfig::default());
+        let ingress = bounded_ingress(recorder.clone(), OtlpExporterQueueConfig::default())?;
 
         let enqueue = ingress.enqueue(export_with_span("span-1"))?;
         let delivered = ingress.drain()?;
@@ -808,7 +822,7 @@ mod tests {
             max_queued_bytes: 8192,
             drain_limit: 8,
         };
-        let ingress = bounded_ingress(recorder, config);
+        let ingress = bounded_ingress(recorder, config)?;
         let _ = ingress.enqueue(export_with_span("drop-span-1"))?;
         let _ = ingress.enqueue(export_with_span("drop-span-2"))?;
         let third = ingress.enqueue(export_with_span("drop-span-3"))?;
@@ -833,7 +847,7 @@ mod tests {
             max_queued_bytes: 8192,
             drain_limit: 8,
         };
-        let ingress = bounded_ingress(recorder.clone(), config);
+        let ingress = bounded_ingress(recorder.clone(), config)?;
 
         assert_eq!(
             ingress
@@ -867,10 +881,7 @@ mod tests {
     #[test]
     fn ingress_facade_reports_queue_admission_drops() -> Result<(), Box<dyn Error>> {
         let recorder = Arc::new(RecordingCanonicalSink::default());
-        let sink = ReceiptStoreSink::new_canonical(
-            recorder,
-            ReceiptStoreSinkConfig::new(Keypair::generate()),
-        );
+        let sink = ReceiptStoreSink::new_canonical(recorder, sink_config()?);
         let ingress = OtlpGrpcIngress::with_queue_config(
             sink,
             OtlpExporterQueueConfig {
@@ -899,10 +910,7 @@ mod tests {
 
     #[test]
     fn bounded_ingress_keeps_failed_append_queued() -> Result<(), Box<dyn Error>> {
-        let sink = ReceiptStoreSink::new_canonical(
-            Arc::new(FailingCanonicalSink),
-            ReceiptStoreSinkConfig::new(Keypair::generate()),
-        );
+        let sink = ReceiptStoreSink::new_canonical(Arc::new(FailingCanonicalSink), sink_config()?);
         let ingress = BoundedOtlpGrpcIngress::new(sink, OtlpExporterQueueConfig::default());
 
         let enqueue = ingress.enqueue(export_with_span("span-1"))?;
@@ -928,7 +936,7 @@ mod tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let recorder = Arc::new(RecordingCanonicalSink::default());
-        let ingress = bounded_ingress(recorder, OtlpExporterQueueConfig::default());
+        let ingress = bounded_ingress(recorder, OtlpExporterQueueConfig::default())?;
         let invalid = OtlpGrpcTraceExport::from_spans(vec![OtlpSpan::new(
             "not-a-trace-id",
             "0123456789abcdef",
@@ -960,10 +968,7 @@ mod tests {
         let _guard = SINK_DROP_COUNTER_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let sink = ReceiptStoreSink::new_canonical(
-            Arc::new(FailingCanonicalSink),
-            ReceiptStoreSinkConfig::new(Keypair::generate()),
-        );
+        let sink = ReceiptStoreSink::new_canonical(Arc::new(FailingCanonicalSink), sink_config()?);
         let ingress = BoundedOtlpGrpcIngress::new(sink, OtlpExporterQueueConfig::default());
         ingress.enqueue(export_with_span("span-retry"))?;
 
@@ -993,7 +998,7 @@ mod tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let recorder = Arc::new(RecordingCanonicalSink::default());
-        let ingress = bounded_ingress(recorder, OtlpExporterQueueConfig::default());
+        let ingress = bounded_ingress(recorder, OtlpExporterQueueConfig::default())?;
         let invalid = OtlpGrpcTraceExport::from_spans(vec![OtlpSpan::new(
             "not-a-trace-id",
             "0123456789abcdef",
@@ -1062,7 +1067,7 @@ mod tests {
                 fail_after: 1,
                 failed_once: Mutex::new(false),
             }),
-            ReceiptStoreSinkConfig::new(Keypair::generate()),
+            sink_config()?,
         );
         let ingress = BoundedOtlpGrpcIngress::new(sink, OtlpExporterQueueConfig::default());
         ingress.enqueue(export_with_two_spans("span-a", "span-b"))?;
@@ -1106,7 +1111,7 @@ mod tests {
                 fail_after: 1,
                 failed_once: Mutex::new(false),
             }),
-            ReceiptStoreSinkConfig::new(Keypair::generate()),
+            sink_config()?,
         );
         let ingress = BoundedOtlpGrpcIngress::new(sink, OtlpExporterQueueConfig::default());
         ingress.enqueue(export_with_two_spans("span-a", "span-b"))?;
@@ -1149,10 +1154,7 @@ mod tests {
     #[test]
     fn retained_batch_accounts_cached_receipt_bytes_in_queue_budget() -> Result<(), Box<dyn Error>>
     {
-        let sink = ReceiptStoreSink::new_canonical(
-            Arc::new(FailingCanonicalSink),
-            ReceiptStoreSinkConfig::new(Keypair::generate()),
-        );
+        let sink = ReceiptStoreSink::new_canonical(Arc::new(FailingCanonicalSink), sink_config()?);
         let ingress = BoundedOtlpGrpcIngress::new(sink, OtlpExporterQueueConfig::default());
 
         ingress.enqueue(export_with_span("span-1"))?;
@@ -1179,12 +1181,9 @@ mod tests {
     fn bounded_ingress(
         recorder: Arc<RecordingCanonicalSink>,
         config: OtlpExporterQueueConfig,
-    ) -> BoundedOtlpGrpcIngress {
-        let sink = ReceiptStoreSink::new_canonical(
-            recorder,
-            ReceiptStoreSinkConfig::new(Keypair::generate()),
-        );
-        BoundedOtlpGrpcIngress::new(sink, config)
+    ) -> Result<BoundedOtlpGrpcIngress, Box<dyn Error>> {
+        let sink = ReceiptStoreSink::new_canonical(recorder, sink_config()?);
+        Ok(BoundedOtlpGrpcIngress::new(sink, config))
     }
 
     fn export_with_span(name: &str) -> OtlpGrpcTraceExport {

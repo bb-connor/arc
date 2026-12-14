@@ -1497,7 +1497,7 @@ impl ChioKernel {
             .unwrap_or(now_unix_ms);
         let final_dispatch_admission = match readiness_result {
             Ok(readiness_waited) => revalidation_time.map_err(KernelError::from).and_then(|_| {
-                self.revalidate_immediately_before_dispatch(
+                let admission = self.revalidate_immediately_before_dispatch(
                     snapshot,
                     &initial,
                     request,
@@ -1516,7 +1516,12 @@ impl ChioKernel {
                     readiness_waited || force_dispatch_revalidation,
                     revalidation_now_unix_ms / 1000,
                     revalidation_now_unix_ms,
-                )
+                )?;
+                crate::kernel::effect_obligation::require_dispatch_receipt_path(
+                    &dispatch_mode,
+                    durable_admission.as_ref(),
+                )?;
+                Ok(admission)
             }),
             Err(error) => Err(error),
         };

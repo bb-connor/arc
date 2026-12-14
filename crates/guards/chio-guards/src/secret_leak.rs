@@ -368,7 +368,47 @@ impl chio_kernel::Guard for SecretLeakGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chio_core::capability::{
+        scope::ChioScope,
+        token::{CapabilityToken, CapabilityTokenBody},
+    };
+    use chio_core::crypto::{
+        AuthorityRole, DisjointRoleKeys, Keypair, RoleKeyResolver, RoleSigner,
+    };
     use chio_kernel::Guard;
+    use std::sync::Arc;
+
+    fn make_test_capability(scope: &ChioScope) -> (CapabilityToken, String) {
+        let issuer = Keypair::generate();
+        let subject = Keypair::generate().public_key();
+        let cap_body = CapabilityTokenBody {
+            id: "cap-test".to_string(),
+            issuer: issuer.public_key().id(),
+            subject: subject.id(),
+            scope: scope.clone(),
+            issued_at: 0,
+            expires_at: u64::MAX,
+            delegation_chain: vec![],
+            aggregate_invocation_budget: None,
+        };
+        let pins = DisjointRoleKeys::from_pins([
+            (AuthorityRole::Capability, issuer.public_key()),
+            (AuthorityRole::Subject, subject),
+        ])
+        .expect("distinct issuer and subject");
+        let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer));
+        let cap = CapabilityToken::sign(cap_body, &signer).expect("sign cap");
+        let issuer_pin = pins
+            .resolve(AuthorityRole::Capability, &cap.issuer)
+            .expect("pinned capability issuer");
+        assert!(cap
+            .verify_signature(&issuer_pin)
+            .expect("verify capability"));
+        let subject = pins
+            .resolve(AuthorityRole::Subject, &cap.subject)
+            .expect("pinned capability subject");
+        (cap, subject.id().to_hex())
+    }
 
     #[test]
     fn detects_aws_access_key() {
@@ -476,23 +516,9 @@ mod tests {
     fn evaluate_blocks_file_write_with_secret() {
         let guard = SecretLeakGuard::new();
 
-        let kp = chio_core::crypto::Keypair::generate();
-        let scope = chio_core::capability::scope::ChioScope::default();
-        let agent_id = kp.public_key().to_hex();
+        let scope = ChioScope::default();
+        let (cap, agent_id) = make_test_capability(&scope);
         let server_id = "srv-test".to_string();
-
-        let cap_body = chio_core::capability::token::CapabilityTokenBody {
-            id: "cap-test".to_string(),
-            issuer: kp.public_key(),
-            subject: kp.public_key(),
-            scope: scope.clone(),
-            issued_at: 0,
-            expires_at: u64::MAX,
-            delegation_chain: vec![],
-            aggregate_invocation_budget: None,
-        };
-        let cap =
-            chio_core::capability::token::CapabilityToken::sign(cap_body, &kp).expect("sign cap");
 
         // File write containing an OpenAI key.
         let secret_content = format!("api_key = sk-{}", "x".repeat(48));
@@ -566,23 +592,9 @@ mod tests {
     fn evaluate_allows_write_to_test_path() {
         let guard = SecretLeakGuard::new();
 
-        let kp = chio_core::crypto::Keypair::generate();
-        let scope = chio_core::capability::scope::ChioScope::default();
-        let agent_id = kp.public_key().to_hex();
+        let scope = ChioScope::default();
+        let (cap, agent_id) = make_test_capability(&scope);
         let server_id = "srv-test".to_string();
-
-        let cap_body = chio_core::capability::token::CapabilityTokenBody {
-            id: "cap-test".to_string(),
-            issuer: kp.public_key(),
-            subject: kp.public_key(),
-            scope: scope.clone(),
-            issued_at: 0,
-            expires_at: u64::MAX,
-            delegation_chain: vec![],
-            aggregate_invocation_budget: None,
-        };
-        let cap =
-            chio_core::capability::token::CapabilityToken::sign(cap_body, &kp).expect("sign cap");
 
         // Even though content contains a secret, test paths are skipped.
         let secret_content = format!("api_key = sk-{}", "x".repeat(48));

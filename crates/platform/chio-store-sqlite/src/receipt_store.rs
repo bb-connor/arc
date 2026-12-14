@@ -2851,9 +2851,12 @@ fn append_receipt_batch(
     }
     let next_claim_count = checked_claim_count(head.claim_log_count, &[pre_delta, delta_count])?;
     // A duplicate can still mutate lineage, so anchor every successful write.
-    if let Err(error) = trust.require_current(trusted) {
-        return Ok(receipt_batch_error_results(requests.len(), error.into()));
-    }
+    // Keep this exact enrollment through both commit and anchor finalization.
+    // All policy reads and caller code must precede the hold.
+    let enrollment = match trust.hold_current(trusted) {
+        Ok(hold) => hold,
+        Err(error) => return Ok(receipt_batch_error_results(requests.len(), error.into())),
+    };
     match (rollback_anchor, rollback_generation, database_mutated) {
         (Some(anchor), Some(generation), true) => {
             let next = generation.checked_add(1).ok_or_else(|| {
@@ -2882,6 +2885,7 @@ fn append_receipt_batch(
         }
         _ => tx.commit().map_err(ReceiptStoreError::Sqlite)?,
     }
+    drop(enrollment);
     head.claim_log_count = next_claim_count;
     head.claim_log_max_seq = post_max.max(baseline_max);
     Ok(results)
@@ -2969,9 +2973,12 @@ fn execute_anchored_receipt_write(
     if !succeeded {
         return (respond, ReceiptWriterJobState::Failed);
     }
-    if let Err(error) = trust.require_current(trusted) {
-        return (respond, ReceiptWriterJobState::CommitFailed(error.into()));
-    }
+    // The job is finished. No caller code runs while we hold the publication
+    // across the generation update, SQLite commit and anchor finalization.
+    let enrollment = match trust.hold_current(trusted) {
+        Ok(hold) => hold,
+        Err(error) => return (respond, ReceiptWriterJobState::CommitFailed(error.into())),
+    };
     let commit = match (rollback_anchor, generation) {
         (Some(anchor), Some(generation)) => {
             let next = match generation.checked_add(1) {
@@ -3008,6 +3015,7 @@ fn execute_anchored_receipt_write(
         }
         _ => tx.commit().map_err(ReceiptStoreError::Sqlite),
     };
+    drop(enrollment);
     match commit {
         Ok(()) => (respond, ReceiptWriterJobState::Committed),
         Err(error) => (respond, ReceiptWriterJobState::CommitFailed(error)),

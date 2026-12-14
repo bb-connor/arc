@@ -4,6 +4,7 @@ use chio_kernel::authority::lifecycle::{
     apply_lifecycle_change, issuer_is_live, AuthorityLifecycleChange,
     DEFAULT_ISSUER_VERIFICATION_GRACE_SECONDS,
 };
+use chio_kernel::authority::replication::{validate_enrolled_state, validate_state};
 use chio_security_types::clock::{ClockError, UnixMillis};
 
 pub(super) fn observe_time(
@@ -18,18 +19,18 @@ pub(super) fn persist_observed_time(
     connection: &Connection,
     now: UnixMillis,
 ) -> Result<(), AuthorityStoreError> {
-    connection.execute(
+    write_authority_row(
+        connection,
         "UPDATE authority_state SET observed_ms = ?1 WHERE singleton_id = 1",
         [authority_sqlite_integer(
             now.get(),
             "authority clock floor",
         )?],
-    )?;
-    Ok(())
+    )
 }
 
 /// Refuse a reading below the persisted clock floor or the latest authority
-/// transition. Only `observe_time` advances the floor.
+/// transition. This check never advances the floor.
 pub(super) fn validate_time_floor(
     connection: &Connection,
     now: UnixMillis,
@@ -58,73 +59,149 @@ pub(super) fn persisted_time_floor(
 pub(super) fn live_public_keys(
     snapshot: &AuthoritySnapshot,
     now: u64,
+    enrollment: &AuthorityEnrollment,
 ) -> Result<Vec<PublicKey>, AuthorityStoreError> {
-    chio_kernel::authority::replication::validate_state(snapshot)?;
+    validate_enrolled_state(snapshot, enrollment.keys())?;
     let mut keys = Vec::new();
     for (index, key) in snapshot.trusted_keys.iter().enumerate() {
         if issuer_is_live(snapshot, index, None, now)? {
-            keys.push(PublicKey::from_text(&key.public_key_hex)?);
+            keys.push(enrollment.issuer(&key.key_id)?);
         }
     }
     Ok(keys)
 }
 
+fn recovery_disabled() -> AuthorityStoreError {
+    AuthorityStoreError::Fence("authority recovery is disabled".into())
+}
+
+fn required_successor(
+    change: Option<&AuthorityLifecycleChange>,
+    successor: Option<AuthoritySigningLease>,
+) -> Result<AuthoritySigningLease, AuthorityStoreError> {
+    if matches!(change, Some(AuthorityLifecycleChange::Recover)) {
+        return Err(recovery_disabled());
+    }
+    successor.ok_or_else(|| {
+        AuthorityStoreError::Fence("a separately enrolled successor is required".into())
+    })
+}
+
+fn derive_successor(
+    current: &AuthoritySnapshot,
+    change: &AuthorityLifecycleChange,
+    next_key: KeyId,
+    generation: u64,
+    at: u64,
+) -> Result<AuthoritySnapshot, AuthorityStoreError> {
+    if matches!(change, AuthorityLifecycleChange::Recover) {
+        return Err(recovery_disabled());
+    }
+    let expected = current
+        .generation
+        .checked_add(1)
+        .ok_or_else(|| AuthorityStoreError::Fence("authority generation exhausted".into()))?;
+    if expected != generation {
+        return Err(AuthorityStoreError::Fence(
+            "stale successor generation".into(),
+        ));
+    }
+    authority_generation(generation)?;
+    // The kernel derives the entire next history. A retirement or revocation
+    // advances the generation while keeping the exact same active issuer.
+    apply_lifecycle_change(current, change, next_key, at)
+}
+
+/// Apply the lifetime veto only after authenticating the entire issuer history.
+/// A key outside this authority still needs independent kernel authorization.
+fn issuer_permitted_at(
+    snapshot: &AuthoritySnapshot,
+    issuer: &KeyId,
+    issued_at: u64,
+    now: u64,
+    envelope_expiry: Option<u64>,
+) -> Result<bool, AuthorityStoreError> {
+    validate_state(snapshot)?;
+    if envelope_expiry.is_some_and(|expiry| now >= expiry) {
+        return Err(AuthorityStoreError::Fence(
+            "authority envelope expired during issuer check".into(),
+        ));
+    }
+    match snapshot
+        .trusted_keys
+        .iter()
+        .position(|key| &key.key_id == issuer)
+    {
+        Some(index) => issuer_is_live(snapshot, index, Some(issued_at), now),
+        None => Ok(true),
+    }
+}
+
 impl SqliteCapabilityAuthority {
+    /// Rotate to a separately enrolled issuer for the next generation.
     pub fn rotate_with_verification_deadline(
         &self,
         verify_until: u64,
+        successor: AuthoritySigningLease,
     ) -> Result<AuthorityStatus, AuthorityStoreError> {
         self.mutate_lifecycle(
             Some(AuthorityLifecycleChange::Rotate { verify_until }),
-            None,
+            Some(successor),
         )
     }
 
-    /// Sign an irreversible retirement of a historical issuer in a pinned stream.
+    /// Retire a historical issuer under a new lease for the unchanged active key.
     pub fn retire_issuer(
         &self,
-        issuer: &PublicKey,
+        issuer: &KeyId,
+        successor: AuthoritySigningLease,
     ) -> Result<AuthorityStatus, AuthorityStoreError> {
         self.mutate_lifecycle(
-            Some(AuthorityLifecycleChange::Retire {
-                public_key_hex: issuer.to_hex(),
-            }),
-            None,
+            Some(AuthorityLifecycleChange::Retire { key_id: *issuer }),
+            Some(successor),
         )
     }
 
-    /// Sign an irreversible compromise decision, retaining public audit history.
+    /// Revoke a historical issuer under a new lease for the unchanged active key.
     pub fn revoke_issuer(
         &self,
-        issuer: &PublicKey,
+        issuer: &KeyId,
+        successor: AuthoritySigningLease,
     ) -> Result<AuthorityStatus, AuthorityStoreError> {
         self.mutate_lifecycle(
-            Some(AuthorityLifecycleChange::Revoke {
-                public_key_hex: issuer.to_hex(),
-            }),
-            None,
+            Some(AuthorityLifecycleChange::Revoke { key_id: *issuer }),
+            Some(successor),
         )
     }
 
-    /// Recovery requires the independent root already pinned in this stream.
-    /// The fresh private successor remains in this store; old keys all lose authority.
-    pub fn recover_authority(
-        &self,
-        recovery: &Keypair,
-    ) -> Result<AuthorityStatus, AuthorityStoreError> {
-        self.mutate_lifecycle(Some(AuthorityLifecycleChange::Recover), Some(recovery))
+    /// Offline AuthorityRecovery evidence has no authorized signing path here.
+    pub fn recover_authority(&self) -> Result<AuthorityStatus, AuthorityStoreError> {
+        Err(recovery_disabled())
     }
 
     pub(super) fn mutate_lifecycle(
         &self,
         requested: Option<AuthorityLifecycleChange>,
-        recovery: Option<&Keypair>,
+        successor: Option<AuthoritySigningLease>,
     ) -> Result<AuthorityStatus, AuthorityStoreError> {
+        let successor = required_successor(requested.as_ref(), successor)?;
+        let selected = self.select_signer()?;
+        for lease in [&selected, &successor] {
+            lease.head().require_enrolled(&self.enrollment)?;
+            lease.check_backend()?;
+        }
+
         let mut connection = Self::open_connection(&self.custody)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         self.custody.validate(&transaction)?;
         let now = self.clock.unix_millis()?;
-        observe_time(&transaction, now)?;
+        replication::validate_replication_time_floor(
+            &transaction,
+            now,
+            self.replication_clock_policy,
+            &self.enrollment,
+            Some(selected.head()),
+        )?;
         let current = replication::read_snapshot(&transaction)?;
         let change = match requested {
             Some(change) => change,
@@ -135,76 +212,140 @@ impl SqliteCapabilityAuthority {
                     .ok_or_else(|| AuthorityStoreError::Fence("issuer deadline overflow".into()))?,
             },
         };
-        let local = Self::read_keypair_from_connection(&transaction)?;
-        let signer = match (&change, recovery) {
-            (AuthorityLifecycleChange::Recover, Some(signer)) => signer,
-            (AuthorityLifecycleChange::Recover, None) => {
-                return Err(AuthorityStoreError::Fence(
-                    "recovery signer is required".into(),
-                ))
-            }
-            _ if local.public_key().to_hex() == current.public_key_hex => &local,
-            _ => {
-                return Err(AuthorityStoreError::Fence(
-                    "rotation requires custody of the current head".into(),
-                ))
-            }
+        let next = derive_successor(
+            &current,
+            &change,
+            successor.key_id(),
+            successor.generation().get(),
+            now.as_secs(),
+        )?;
+        validate_enrolled_state(&next, self.enrollment.keys())?;
+        let issuer = successor.head().issuer();
+        // Each selection owns its own generation fence through commit. Refresh
+        // only these guards here, without reacquiring a lock or asking a signer.
+        let require_both = || {
+            selected.require_current(&current)?;
+            successor.require_current(&next)
         };
-        let next_private = matches!(
+        require_both()?;
+        replication::record_lifecycle_change(
+            &transaction,
+            selected.signer(),
+            issuer,
             change,
-            AuthorityLifecycleChange::Rotate { .. } | AuthorityLifecycleChange::Recover
-        )
-        .then(Keypair::generate);
-        let next_public = match &next_private {
-            Some(key) => key.public_key(),
-            None => PublicKey::from_hex(&current.public_key_hex)?,
-        };
-        let next = apply_lifecycle_change(&current, &change, &next_public.to_hex(), now.as_secs())?;
-        replication::record_lifecycle_change(&transaction, signer, &next_public, change, now)?;
+            now,
+            &self.enrollment,
+        )?;
+        require_both()?;
         replication::persist_snapshot(&transaction, &next)?;
-        if let Some(key) = next_private {
-            self.custody.validate(&transaction)?;
-            transaction.execute(
-                "UPDATE authority_state SET seed_hex = ?1 WHERE singleton_id = 1",
-                [key.seed_hex()],
-            )?;
+        let observed = self.clock.unix_millis()?;
+        observe_time(&transaction, observed)?;
+        let mut status = Self::read_status_from_connection(&transaction, &self.enrollment)?;
+        if persisted_time_floor(&transaction)? != (observed.get(), next.rotated_at)
+            || status.issuer_state != next
+            || status.generation != next.generation
+            || status.rotated_at != next.rotated_at
+            || status.public_key.id() != next.key_id
+            || status.public_key.as_bytes() != issuer.as_bytes()
+        {
+            return Err(AuthorityStoreError::Fence(
+                "authority transition readback mismatch".into(),
+            ));
         }
-        let mut status = Self::read_status_from_connection(&transaction)?;
-        status.trusted_public_keys = live_public_keys(&next, now.as_secs())?;
+        replication::validate_replication_time_floor(
+            &transaction,
+            observed,
+            self.replication_clock_policy,
+            &self.enrollment,
+            Some(successor.head()),
+        )?;
+        self.custody.validate(&transaction)?;
+        require_both()?;
         transaction.commit()?;
-        Ok(status)
+
+        // A post-commit refusal suppresses publication. It cannot roll back a
+        // durable change. The caller must reopen and authenticate the new head.
+        let publish = || -> Result<AuthorityStatus, AuthorityStoreError> {
+            self.custody.validate(&connection)?;
+            let at = self.clock.unix_millis()?.as_secs();
+            status.trusted_public_keys = live_public_keys(&next, at, &self.enrollment)?;
+            require_both()?;
+            Ok(status)
+        };
+        publish().map_err(|_| {
+            AuthorityStoreError::Fence(
+                "authority transition committed but status unavailable, reopen the authority"
+                    .into(),
+            )
+        })
     }
 
     pub(super) fn check_managed_issuer(
         &self,
-        issuer: &PublicKey,
+        issuer: &KeyId,
         issued_at: u64,
         now: u64,
     ) -> Result<(), KernelError> {
         let check = || -> Result<bool, AuthorityStoreError> {
+            let local = self.enrollment.observe_head()?;
+            if self.signers.is_some() && local.is_none() {
+                return Err(AuthorityStoreError::Fence(
+                    "authority signing owner has no live head lease".into(),
+                ));
+            }
             let mut connection = Self::open_connection(&self.custody)?;
             let transaction =
                 connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            self.custody.validate(&transaction)?;
             let observed = self.clock.unix_millis()?;
-            observe_time(&transaction, observed)?;
             let snapshot = replication::read_snapshot(&transaction)?;
-            chio_kernel::authority::replication::validate_state(&snapshot)?;
-            let issuer_text = issuer.to_text();
-            let permitted = match snapshot
-                .trusted_keys
-                .iter()
-                .position(|key| key.public_key_hex == issuer_text)
-            {
-                Some(index) => issuer_is_live(
-                    &snapshot,
-                    index,
-                    Some(issued_at),
-                    now.max(observed.as_secs()),
-                )?,
-                None => true, // Membership remains the kernel's independent required check.
+            let proof = replication::authenticated_read(
+                &transaction,
+                &snapshot,
+                observed,
+                self.replication_clock_policy,
+                &self.enrollment,
+                local.as_ref(),
+                local.is_none(),
+            )?;
+            let expiry = match &local {
+                Some(lease) => {
+                    lease.require_enrolled(&self.enrollment)?;
+                    lease.require_current(&snapshot)?;
+                    None
+                }
+                None => Some(
+                    proof
+                        .envelope
+                        .ok_or_else(|| {
+                            AuthorityStoreError::Fence(
+                                "issuer verification requires a live envelope".into(),
+                            )
+                        })?
+                        .1,
+                ),
             };
+            let permits = |at: UnixMillis| {
+                issuer_permitted_at(&snapshot, issuer, issued_at, now.max(at.as_secs()), expiry)
+            };
+            let permitted = permits(observed)?;
+            persist_observed_time(&transaction, observed)?;
+            if persisted_time_floor(&transaction)? != (observed.get(), snapshot.rotated_at) {
+                return Err(AuthorityStoreError::Fence(
+                    "issuer clock readback mismatch".into(),
+                ));
+            }
+            self.custody.validate(&transaction)?;
+            if let Some(lease) = &local {
+                lease.require_current(&snapshot)?;
+            }
             transaction.commit()?;
-            Ok(permitted)
+            self.custody.validate(&connection)?;
+            let still_permitted = permits(self.clock.unix_millis()?)?;
+            if let Some(lease) = &local {
+                lease.require_current(&snapshot)?;
+            }
+            Ok(permitted && still_permitted)
         };
         if check().map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))? {
             Ok(())
@@ -213,3 +354,6 @@ impl SqliteCapabilityAuthority {
         }
     }
 }
+
+#[cfg(test)]
+mod issuer_tests;
