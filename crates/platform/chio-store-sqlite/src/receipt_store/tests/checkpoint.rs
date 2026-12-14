@@ -271,7 +271,7 @@ fn create_next_receipt_checkpoint_respects_max_batch() {
     let report = <SqliteReceiptStore as ReceiptStore>::create_next_receipt_checkpoint(
         &store,
         2,
-        &receipt_test_keypair(),
+        checkpoint_signer(&checkpoint_role_signer()),
     )
     .test_unwrap();
 

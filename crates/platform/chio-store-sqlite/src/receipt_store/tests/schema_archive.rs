@@ -23,6 +23,7 @@ fn archive_schema_rejects_substituted_security_identity_guards(
 }
 
 use chio_test_support::temp_sqlite_path;
+use super::support::*;
 
 #[test]
 fn archive_schema_is_stamped_with_the_current_version() -> Result<(), Box<dyn std::error::Error>> {

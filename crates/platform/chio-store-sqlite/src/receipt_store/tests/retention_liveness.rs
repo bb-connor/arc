@@ -4,6 +4,7 @@ use std::time::Duration;
 use chio_kernel::ReceiptWriterLiveness;
 
 use crate::SqliteReceiptStore;
+use super::support::*;
 
 #[test]
 fn retention_repair_revalidates_integrity_before_reopening_either_mode(

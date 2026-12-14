@@ -9,6 +9,7 @@ use super::support::{
     receipt_test_keypair, sample_child_receipt_with_keypair_and_timestamp, signer,
 };
 use crate::SqliteReceiptStore;
+use super::support::*;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

@@ -4,6 +4,8 @@ use chio_kernel::{ReceiptStore, ReceiptStoreError};
 
 use crate::SqliteReceiptStore;
 
+use super::support::*;
+
 use chio_test_support::temp_sqlite_path;
 
 #[test]

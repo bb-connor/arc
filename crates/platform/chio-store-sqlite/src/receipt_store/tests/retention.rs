@@ -7,6 +7,8 @@ use chio_kernel::{ReceiptStoreError, RetentionConfig};
 
 use crate::SqliteReceiptStore;
 
+use super::support::*;
+
 use chio_test_support::temp_sqlite_path;
 
 fn copy_checkpoint_prefix_to_attached_archive(

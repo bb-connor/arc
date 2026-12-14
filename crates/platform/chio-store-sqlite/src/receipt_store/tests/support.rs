@@ -760,8 +760,9 @@ pub(super) fn sample_risk_package(
                 lifecycle_state: chio_kernel::CreditFacilityLifecycleState::Active,
                 credit_limit: Some(usd(4_000)),
                 supersedes_facility_id: None,
-                signer: export_signer::<chio_kernel::CreditProviderRiskPackage>()
-                    .public_key()
+                signer: chio_core::crypto::Signer::public_key(&export_signer::<
+                    chio_kernel::CreditProviderRiskPackage,
+                >())
                     .test_unwrap()
                     .id(),
             }),
