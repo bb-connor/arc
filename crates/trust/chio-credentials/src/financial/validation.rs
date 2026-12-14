@@ -383,10 +383,6 @@ fn validate_financial_committed_leaf_proof(
         "sourceLeaf.queryKey.artifactId",
         &committed.leaf.query_key.artifact_id,
     )?;
-    validate_digest(
-        "sourceLeaf.sourceArtifactDigest",
-        &committed.leaf.source_artifact_digest,
-    )?;
     if committed.index_proof.tree_size != index_size
         || committed.index_proof.leaf_index != committed.leaf.index
         || committed.index_proof.audit_path.len() > 64
