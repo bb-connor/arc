@@ -11,25 +11,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use chio_core_types::crypto::RoleKeyResolver;
 use chio_core_types::receipt::checkpoint::{CheckpointTransparencySummary, KernelCheckpoint};
 use chio_finding::{
     verify_signed_authority_status, FindingAuthorityKeyPolicy, FindingChallengeVerifierProfile,
 };
 use chio_kernel_core::evidence_verify::{
-    checkpoint_log_id, validate_checkpoint, verify_checkpoint_transparency_records,
+    checkpoint_log_id, validate_checkpoint, verify_checkpoint_transparency_records, CheckpointError,
 };
 
 use crate::verify::{policy_covers, FindingCheckpointSignerStatusTrust, ResolvedReceiptEvidence};
-
-fn has_strict_checkpoint_signature(checkpoint: &KernelCheckpoint) -> bool {
-    chio_core_types::crypto::verify_wrapped(
-        &checkpoint.body.kernel_key,
-        chio_core_types::receipt::checkpoint::CHECKPOINT_SCHEMA,
-        &checkpoint.body,
-        &checkpoint.signature,
-    )
-    .is_ok()
-}
 
 /// Membership failures. Every variant is a rejection.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -94,15 +85,19 @@ pub enum CheckpointMembershipError {
 
 /// Verify that every resolved receipt is a member of a profile-pinned,
 /// signature-valid checkpoint. The canonical leaf is the full canonical
-/// receipt envelope bytes supplied in the resolved evidence.
+/// receipt envelope bytes supplied in the resolved evidence. Checkpoint
+/// keys resolve for the Checkpoint role from caller configuration, and the
+/// resolved signer must be the one the profile pins for the exact log.
 pub fn verify_checkpoint_membership(
     receipts: &[ResolvedReceiptEvidence],
     checkpoints: &[KernelCheckpoint],
     transparency: &CheckpointTransparencySummary,
     profile: &FindingChallengeVerifierProfile,
     evidence_checkpoint_ref: &str,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), CheckpointMembershipError> {
     verify_checkpoint_membership_inner(
+        keys,
         receipts,
         checkpoints,
         transparency,
@@ -124,8 +119,10 @@ pub(crate) fn verify_production_checkpoint_membership(
     evidence_checkpoint_ref: &str,
     finding_issued_at: u64,
     status_context: (u64, Option<&FindingCheckpointSignerStatusTrust>),
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), CheckpointMembershipError> {
     verify_checkpoint_membership_inner(
+        keys,
         receipts,
         checkpoints,
         transparency,
@@ -146,8 +143,10 @@ pub(crate) fn verify_post_finding_checkpoint_membership(
     profile: &FindingChallengeVerifierProfile,
     evaluation_time: u64,
     signer_status: Option<&FindingCheckpointSignerStatusTrust>,
+    keys: &dyn RoleKeyResolver,
 ) -> Result<(), CheckpointMembershipError> {
     verify_checkpoint_membership_inner(
+        keys,
         receipts,
         checkpoints,
         transparency,
@@ -159,6 +158,7 @@ pub(crate) fn verify_post_finding_checkpoint_membership(
 }
 
 fn verify_checkpoint_membership_inner(
+    keys: &dyn RoleKeyResolver,
     receipts: &[ResolvedReceiptEvidence],
     checkpoints: &[KernelCheckpoint],
     transparency: &CheckpointTransparencySummary,
@@ -170,12 +170,9 @@ fn verify_checkpoint_membership_inner(
     if checkpoints.is_empty() {
         return Err(CheckpointMembershipError::NoCheckpoints);
     }
-    let pinned_signer_keys = profile
-        .checkpoint_logs
-        .iter()
-        .map(|log| log.signer.key.clone())
-        .collect::<Vec<_>>();
-    verify_checkpoint_transparency_records(checkpoints, transparency, &pinned_signer_keys)
+    // Every checkpoint below must also carry the signer its log pins, so
+    // the records verify only under profile-pinned Checkpoint keys.
+    verify_checkpoint_transparency_records(checkpoints, transparency, keys)
         .map_err(|_| CheckpointMembershipError::TransparencyInvalid)?;
     let pinned_logs: BTreeMap<&str, _> = profile
         .checkpoint_logs
@@ -185,11 +182,13 @@ fn verify_checkpoint_membership_inner(
     let mut by_seq = BTreeMap::new();
     for checkpoint in checkpoints {
         let seq = checkpoint.body.checkpoint_seq;
-        let checkpoint = validate_checkpoint(checkpoint, &pinned_signer_keys)
-            .map_err(|_| CheckpointMembershipError::CheckpointInvalid(seq))?;
-        if !has_strict_checkpoint_signature(&checkpoint) {
-            return Err(CheckpointMembershipError::CheckpointSignatureInvalid(seq));
-        }
+        let checkpoint = validate_checkpoint(checkpoint, keys).map_err(|error| match error {
+            CheckpointError::UntrustedSigner => CheckpointMembershipError::SignerNotPinned(seq),
+            CheckpointError::InvalidSignature => {
+                CheckpointMembershipError::CheckpointSignatureInvalid(seq)
+            }
+            _ => CheckpointMembershipError::CheckpointInvalid(seq),
+        })?;
         let log_id = checkpoint_log_id(&checkpoint);
         // Checkpoint-reference grammar: `<log_id>#<checkpoint_seq>`. Every
         // supplied checkpoint identity must equal the finding's single
@@ -202,7 +201,7 @@ fn verify_checkpoint_membership_inner(
         let Some(pinned_signer) = pinned_logs.get(log_id.as_str()) else {
             return Err(CheckpointMembershipError::LogNotPinned(seq));
         };
-        if checkpoint.body.kernel_key != pinned_signer.key {
+        if checkpoint.body.kernel_key.id() != pinned_signer.key {
             return Err(CheckpointMembershipError::SignerNotPinned(seq));
         }
         if !policy_covers(pinned_signer, checkpoint.body.issued_at) {
@@ -222,6 +221,7 @@ fn verify_checkpoint_membership_inner(
         }
         if let Some((trusted_time, signer_status)) = status_context {
             verify_checkpoint_signer_status(
+                keys,
                 pinned_signer,
                 seq,
                 checkpoint.body.issued_at,
@@ -293,6 +293,7 @@ enum CheckpointIssuanceCeiling {
 }
 
 fn verify_checkpoint_signer_status(
+    keys: &dyn RoleKeyResolver,
     signer: &FindingAuthorityKeyPolicy,
     checkpoint_seq: u64,
     checkpoint_issued_at: u64,
@@ -347,7 +348,7 @@ fn verify_checkpoint_signer_status(
             checkpoint_seq,
         ));
     }
-    verify_signed_authority_status(signed_status, &trust.status_authority.key)
+    verify_signed_authority_status(signed_status, &trust.status_authority.key, keys)
         .map_err(|_| CheckpointMembershipError::SignerStatusSignatureInvalid(checkpoint_seq))?;
     let status = &signed_status.body;
     if status.observed_at < trust.status_authority.valid_from
@@ -376,41 +377,39 @@ fn verify_checkpoint_signer_status(
 mod tests {
     use std::error::Error;
 
-    use chio_core_types::crypto::{Keypair, PublicKey, Signature};
+    use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
     use chio_core_types::receipt::lineage::SignedExportEnvelope;
     use chio_finding::{
         FindingAuthorityKeyPolicy, FindingAuthorityStatus, FINDING_AUTHORITY_STATUS_SCHEMA_V1,
     };
     use chio_kernel::checkpoint::build_checkpoint;
-    use chio_kernel_core::evidence_verify::verify_checkpoint_signature;
+    use chio_kernel_core::evidence_verify::{validate_checkpoint, CheckpointError};
 
     use crate::verify::FindingCheckpointSignerStatusTrust;
 
-    use super::{
-        has_strict_checkpoint_signature, verify_checkpoint_signer_status, CheckpointMembershipError,
-    };
+    use super::{verify_checkpoint_signer_status, CheckpointMembershipError};
 
     #[test]
-    fn strict_checkpoint_signature_rejects_a_weak_ed25519_key() -> Result<(), Box<dyn Error>> {
-        let weak_key = PublicKey::from_hex(
-            "0100000000000000000000000000000000000000000000000000000000000000",
-        )?;
-        let forged_signature = Signature::from_hex(
-            "0100000000000000000000000000000000000000000000000000000000000000\
-             0000000000000000000000000000000000000000000000000000000000000000",
-        )?;
+    fn checkpoint_signature_requires_an_enrolled_checkpoint_key() -> Result<(), Box<dyn Error>> {
         let signer = Keypair::from_seed(&[7; 32]);
-        let mut checkpoint = build_checkpoint(1, 1, 1, &[b"receipt".to_vec()], &signer)?;
-        verify_checkpoint_signature(&checkpoint, &[signer.public_key()])?;
-        assert!(has_strict_checkpoint_signature(&checkpoint));
-        checkpoint.body.kernel_key = weak_key.clone();
-        checkpoint.signature = forged_signature;
+        let checkpoint = build_checkpoint(1, 1, 1, &[b"receipt".to_vec()], &signer)?;
+        let enrolled =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Checkpoint, signer.public_key())])?;
+        assert!(validate_checkpoint(&checkpoint, &enrolled).is_ok());
 
+        // The same key enrolled under another role cannot sign checkpoints,
+        // and the lookup fails before any signature check.
+        let wrong_role =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, signer.public_key())])?;
         assert!(matches!(
-            verify_checkpoint_signature(&checkpoint, &[weak_key]),
-            Err(chio_kernel_core::evidence_verify::CheckpointError::InvalidSignature)
+            validate_checkpoint(&checkpoint, &wrong_role),
+            Err(CheckpointError::UntrustedSigner)
         ));
-        assert!(!has_strict_checkpoint_signature(&checkpoint));
+        let empty = DisjointRoleKeys::from_pins([])?;
+        assert!(matches!(
+            validate_checkpoint(&checkpoint, &empty),
+            Err(CheckpointError::UntrustedSigner)
+        ));
         Ok(())
     }
 
@@ -418,32 +417,38 @@ mod tests {
     fn checkpoint_status_authority_must_differ_from_signer() -> Result<(), Box<dyn Error>> {
         let signer = Keypair::from_seed(&[31; 32]);
         let signer_key = signer.public_key();
+        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, signer_key.clone())])?;
         let policy = FindingAuthorityKeyPolicy {
             authority_id: "checkpoint-signer".to_owned(),
-            key: signer_key.clone(),
+            key: signer_key.id(),
             key_epoch: 1,
             valid_from: 1,
             valid_until: 200,
             rotation_policy_ref: "rotation/checkpoint-signer".to_owned(),
             revocation_status_ref: "revocations/checkpoint-signer".to_owned(),
         };
+        let role = chio_core_types::crypto::registered_wrapper_schema_role(
+            FINDING_AUTHORITY_STATUS_SCHEMA_V1,
+        )
+        .ok_or("authority status schema has no role")?;
+        let status_signer = RoleSigner::new(role, std::sync::Arc::new(signer));
         let signed_status = SignedExportEnvelope::sign(
             FindingAuthorityStatus {
                 schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_owned(),
                 status_ref: policy.revocation_status_ref.clone(),
                 authority_id: policy.authority_id.clone(),
-                key: signer_key.clone(),
+                key: signer_key.id(),
                 key_epoch: policy.key_epoch,
                 revoked_from: None,
                 observed_at: 105,
             },
-            &signer,
+            &status_signer,
         )?;
         let trust = FindingCheckpointSignerStatusTrust {
             signed_statuses: vec![signed_status],
             status_authority: FindingAuthorityKeyPolicy {
                 authority_id: "checkpoint-status".to_owned(),
-                key: signer_key,
+                key: signer_key.id(),
                 key_epoch: 1,
                 valid_from: 1,
                 valid_until: 200,
@@ -454,7 +459,7 @@ mod tests {
         };
 
         assert_eq!(
-            verify_checkpoint_signer_status(&policy, 7, 100, 110, Some(&trust)),
+            verify_checkpoint_signer_status(&keys, &policy, 7, 100, 110, Some(&trust)),
             Err(CheckpointMembershipError::SignerStatusTrustInvalid(7))
         );
         Ok(())
