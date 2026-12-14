@@ -5,11 +5,12 @@
 
 use std::collections::HashMap;
 
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{AuthorityRole, RoleSigner};
 use chio_core_types::receipt::metadata::GuardEvidence;
 use chio_http_core::{
     CallerIdentity, HttpAuthority, HttpAuthorityError, HttpAuthorityInput, HttpAuthorityPolicy,
-    HttpMethod, HttpReceipt, PreparedHttpEvaluation, TransportDenyInput, Verdict,
+    HttpAuthoritySigners, HttpMethod, HttpReceipt, PreparedHttpEvaluation, TransportDenyInput,
+    Verdict,
 };
 
 use crate::error::ChioTowerError;
@@ -52,11 +53,11 @@ fn default_route_resolver(_method: &str, path: &str) -> String {
 /// configured store, but the HTTP decision and final-response receipts are signed
 /// at the tower edge and would otherwise live only in the response extensions.
 /// When the evaluator is built with a durable receipt store, those HTTP receipts
-/// are converted to core receipts (re-signed with the kernel keypair) and
+/// are converted to core receipts (signed by the kernel's Receipt signer) and
 /// appended here so the HTTP audit trail survives a restart.
 #[derive(Clone)]
 struct HttpReceiptSink {
-    keypair: std::sync::Arc<Keypair>,
+    signer: std::sync::Arc<RoleSigner>,
     store: std::sync::Arc<dyn chio_kernel::ReceiptStore>,
 }
 
@@ -80,42 +81,49 @@ pub struct ChioEvaluator {
 }
 
 impl ChioEvaluator {
-    /// Create a fail-closed evaluator with the given keypair and policy hash.
+    /// Create a fail-closed evaluator with the given role signers and policy
+    /// hash.
     ///
     /// No durable store is attached, so the first mediated call denies until a
     /// durable store is wired through [`ChioEvaluator::builder`]. Use
     /// [`ChioEvaluator::new_ephemeral`] for a local scaffold that intends
     /// in-memory persistence.
-    pub fn new(keypair: Keypair, policy_hash: String) -> Self {
-        Self {
-            authority: HttpAuthority::new(keypair, policy_hash),
+    pub fn new(signers: HttpAuthoritySigners, policy_hash: String) -> Result<Self, ChioTowerError> {
+        Ok(Self {
+            authority: HttpAuthority::builder().build(signers, policy_hash)?,
             identity_extractor: crate::identity::extract_identity,
             route_resolver: default_route_resolver,
             fail_open: false,
             receipt_sink: None,
             allow_ephemeral: false,
-        }
+        })
     }
 
     /// Create an explicitly ephemeral evaluator (in-memory receipt log and
     /// revocation store) for local scaffolds and tests.
-    pub fn new_ephemeral(keypair: Keypair, policy_hash: String) -> Self {
-        Self {
-            authority: HttpAuthority::new_ephemeral(keypair, policy_hash),
+    pub fn new_ephemeral(
+        signers: HttpAuthoritySigners,
+        policy_hash: String,
+    ) -> Result<Self, ChioTowerError> {
+        Ok(Self {
+            authority: HttpAuthority::builder()
+                .allow_ephemeral_receipt_log(true)
+                .allow_ephemeral_revocation_store(true)
+                .build(signers, policy_hash)?,
             identity_extractor: crate::identity::extract_identity,
             route_resolver: default_route_resolver,
             fail_open: false,
             receipt_sink: None,
             allow_ephemeral: true,
-        }
+        })
     }
 
     /// Start building an evaluator backed by durable receipt and revocation
     /// stores.
     #[must_use]
-    pub fn builder(keypair: Keypair, policy_hash: String) -> ChioEvaluatorBuilder {
+    pub fn builder(signers: HttpAuthoritySigners, policy_hash: String) -> ChioEvaluatorBuilder {
         ChioEvaluatorBuilder {
-            keypair,
+            signers,
             policy_hash,
             receipt_store: None,
             revocation_store: None,
@@ -293,13 +301,11 @@ impl ChioEvaluator {
         };
         // The receipt has no committed identity on either failure path. Keep
         // identifiers and arbitrary backend error text out of the response.
-        let chio_receipt = receipt
-            .to_chio_receipt_with_keypair(&sink.keypair)
-            .map_err(|_| {
-                ChioTowerError::ReceiptPersist(
-                    "failed to convert HTTP receipt for durable storage".into(),
-                )
-            })?;
+        let chio_receipt = receipt.to_chio_receipt(&sink.signer).map_err(|_| {
+            ChioTowerError::ReceiptPersist(
+                "failed to convert HTTP receipt for durable storage".into(),
+            )
+        })?;
         sink.store.append_chio_receipt(&chio_receipt).map_err(|_| {
             ChioTowerError::ReceiptPersist(
                 "failed to append HTTP receipt to durable receipt store".into(),
@@ -310,12 +316,43 @@ impl ChioEvaluator {
 
 #[cfg(test)]
 impl ChioEvaluator {
-    pub(crate) fn replace_receipt_sink_key_for_test(&mut self, keypair: Keypair) {
+    pub(crate) fn replace_receipt_sink_key_for_test(&mut self, signer: RoleSigner) {
         let Some(sink) = &mut self.receipt_sink else {
             panic!("test requires a durable receipt sink");
         };
-        sink.keypair = std::sync::Arc::new(keypair);
+        sink.signer = std::sync::Arc::new(signer);
     }
+}
+
+#[cfg(test)]
+fn test_receipt_key() -> chio_core_types::crypto::Keypair {
+    chio_core_types::crypto::Keypair::from_seed(&[0x5a; 32])
+}
+
+/// Signers for a test authority: the shared test Receipt key, a fresh
+/// Dispatch key, and `capability` in the Capability slot, so tokens it signs
+/// are the authority's own.
+#[cfg(test)]
+pub(crate) fn test_signers(capability: &chio_core_types::crypto::Keypair) -> HttpAuthoritySigners {
+    use chio_core_types::crypto::Keypair;
+    let signer =
+        |role, keypair: &Keypair| RoleSigner::new(role, std::sync::Arc::new(keypair.clone()));
+    HttpAuthoritySigners {
+        receipt: signer(AuthorityRole::Receipt, &test_receipt_key()),
+        dispatch: signer(AuthorityRole::Dispatch, &Keypair::generate()),
+        capability: signer(AuthorityRole::Capability, capability),
+    }
+}
+
+/// Verifies `receipt` under the pinned test Receipt key, never the key the
+/// receipt carries.
+#[cfg(test)]
+pub(crate) fn test_receipt_verifies(receipt: &HttpReceipt) -> bool {
+    chio_core_types::DisjointRoleKeys::from_pins([(
+        AuthorityRole::Receipt,
+        test_receipt_key().public_key(),
+    )])
+    .is_ok_and(|keys| chio_http_core::verify_http_receipt(receipt, &keys).is_ok())
 }
 
 fn extract_presented_capability<'a>(
@@ -341,7 +378,7 @@ fn policy_mode(method: HttpMethod) -> HttpAuthorityPolicy {
 /// fallible because attaching a durable receipt store hydrates checkpoint
 /// counters and can fail. `allow_ephemeral` defaults to `false` (fail-closed).
 pub struct ChioEvaluatorBuilder {
-    keypair: Keypair,
+    signers: HttpAuthoritySigners,
     policy_hash: String,
     receipt_store: Option<std::sync::Arc<dyn chio_kernel::ReceiptStore>>,
     revocation_store: Option<std::sync::Arc<dyn chio_kernel::RevocationStore>>,
@@ -419,10 +456,29 @@ impl ChioEvaluatorBuilder {
             .allow_ephemeral_revocation_store(self.allow_ephemeral);
         // A configured durable receipt store backs both the embedded kernel and
         // the tower edge: the store handle moves into the authority builder, and
-        // a clone (with the kernel keypair) stays on the evaluator so the outer
-        // HTTP receipts the service signs are appended to the same store.
+        // a clone (with the kernel's Receipt signer) stays on the evaluator so
+        // the outer HTTP receipts the service signs are appended to the same
+        // store.
+        let HttpAuthoritySigners {
+            receipt,
+            dispatch,
+            capability,
+        } = self.signers;
+        if receipt.role() != AuthorityRole::Receipt {
+            return Err(HttpAuthorityError::Kernel(format!(
+                "HTTP authority Receipt slot received a {} signer",
+                receipt.role()
+            ))
+            .into());
+        }
+        let receipt = std::sync::Arc::new(receipt);
+        let signers = HttpAuthoritySigners {
+            receipt: RoleSigner::new(AuthorityRole::Receipt, receipt.clone()),
+            dispatch,
+            capability,
+        };
         let receipt_sink = self.receipt_store.as_ref().map(|store| HttpReceiptSink {
-            keypair: std::sync::Arc::new(self.keypair.clone()),
+            signer: std::sync::Arc::clone(&receipt),
             store: std::sync::Arc::clone(store),
         });
         if let Some(store) = self.receipt_store {
@@ -439,7 +495,7 @@ impl ChioEvaluatorBuilder {
             );
         }
         let authority = builder
-            .build(self.keypair, self.policy_hash)
+            .build(signers, self.policy_hash)
             .map_err(ChioTowerError::from)?;
         Ok(ChioEvaluator {
             authority,
@@ -517,6 +573,7 @@ mod tests {
         scope::ChioScope,
         token::{CapabilityToken, CapabilityTokenBody},
     };
+    use chio_core_types::crypto::Keypair;
     use chio_http_core::{
         http_authority_tool_grant, http_status_scope, CHIO_HTTP_STATUS_SCOPE_DECISION,
         CHIO_HTTP_STATUS_SCOPE_FINAL,
@@ -547,8 +604,8 @@ mod tests {
         let token = CapabilityToken::sign(
             CapabilityTokenBody {
                 id: id.to_string(),
-                issuer: issuer.public_key(),
-                subject: issuer.public_key(),
+                issuer: issuer.public_key().id(),
+                subject: issuer.public_key().id(),
                 scope: ChioScope {
                     grants: vec![http_authority_tool_grant()],
                     ..ChioScope::default()
@@ -558,7 +615,10 @@ mod tests {
                 delegation_chain: Vec::new(),
                 aggregate_invocation_budget: None,
             },
-            issuer,
+            &RoleSigner::new(
+                AuthorityRole::Capability,
+                std::sync::Arc::new(issuer.clone()),
+            ),
         )
         .unwrap_or_else(|e| panic!("token sign failed: {e}"));
         serde_json::to_string(&token).unwrap_or_else(|e| panic!("token serialize failed: {e}"))
@@ -586,7 +646,9 @@ mod tests {
     #[test]
     fn evaluate_safe_method_allowed() {
         let keypair = Keypair::generate();
-        let evaluator = ChioEvaluator::new_ephemeral(keypair, "test-policy".to_string());
+        let evaluator =
+            ChioEvaluator::new_ephemeral(test_signers(&keypair), "test-policy".to_string())
+                .unwrap_or_else(|e| panic!("evaluator build failed: {e}"));
         let caller = CallerIdentity::anonymous();
         let headers = http::HeaderMap::new();
 
@@ -601,10 +663,7 @@ mod tests {
         .unwrap_or_else(|e| panic!("evaluation failed: {e}"));
 
         assert!(result.verdict.is_allowed());
-        assert!(result
-            .receipt
-            .verify_integrity_embedded_key()
-            .unwrap_or_else(|e| panic!("verify failed: {e}")));
+        assert!(test_receipt_verifies(&result.receipt));
         assert_eq!(
             http_status_scope(result.receipt.metadata.as_ref()),
             Some(CHIO_HTTP_STATUS_SCOPE_DECISION)
@@ -633,7 +692,7 @@ mod tests {
         let admission_store = std::sync::Arc::new(authority_store.admission_operation_store());
         let outcome_store = std::sync::Arc::new(authority_store.tool_outcome_store());
         let evaluator = ChioEvaluator::builder(
-            Keypair::generate(),
+            test_signers(&Keypair::generate()),
             chio_core_types::crypto::sha256_hex(b"test-policy"),
         )
         .receipt_store(receipt_store)
@@ -735,10 +794,11 @@ mod tests {
         let store: std::sync::Arc<dyn chio_kernel::ReceiptStore> = std::sync::Arc::new(
             chio_store_sqlite::SqliteReceiptStore::open(dir.path().join("receipts.db"))?,
         );
-        let evaluator = ChioEvaluator::builder(keypair, "durable-policy".to_string())
-            .receipt_store(store)
-            .allow_ephemeral(true)
-            .build()?;
+        let evaluator =
+            ChioEvaluator::builder(test_signers(&keypair), "durable-policy".to_string())
+                .receipt_store(store)
+                .allow_ephemeral(true)
+                .build()?;
 
         let result = evaluate(
             &evaluator,
@@ -760,16 +820,25 @@ mod tests {
         // Explicit ephemeral opt-in cannot override a configured durable sink.
         let store = std::sync::Arc::new(CountingReceiptStore::default());
         let sink_store: std::sync::Arc<dyn chio_kernel::ReceiptStore> = store.clone();
-        let evaluator = ChioEvaluator::builder(Keypair::generate(), "durable-policy".to_string())
-            .receipt_store(sink_store)
-            .allow_ephemeral(true)
-            .build()?;
+        let evaluator = ChioEvaluator::builder(
+            test_signers(&Keypair::generate()),
+            "durable-policy".to_string(),
+        )
+        .receipt_store(sink_store)
+        .allow_ephemeral(true)
+        .build()?;
 
-        // A receipt signed by a different kernel keypair carries a foreign
-        // kernel_key, so converting it under the sink keypair cannot produce a
+        // A receipt signed by a different kernel Receipt key carries a foreign
+        // kernel_key, so converting it under the sink signer cannot produce a
         // signed core receipt.
+        let mut foreign_signers = test_signers(&Keypair::generate());
+        foreign_signers.receipt = RoleSigner::new(
+            AuthorityRole::Receipt,
+            std::sync::Arc::new(Keypair::generate()),
+        );
         let foreign_evaluator =
-            ChioEvaluator::new_ephemeral(Keypair::generate(), "foreign-policy".to_string());
+            ChioEvaluator::new_ephemeral(foreign_signers, "foreign-policy".to_string())
+                .unwrap_or_else(|e| panic!("evaluator build failed: {e}"));
         let foreign = evaluate(
             &foreign_evaluator,
             "GET",
@@ -796,7 +865,9 @@ mod tests {
     #[test]
     fn evaluate_unsafe_method_denied_without_capability() {
         let keypair = Keypair::generate();
-        let evaluator = ChioEvaluator::new_ephemeral(keypair, "test-policy".to_string());
+        let evaluator =
+            ChioEvaluator::new_ephemeral(test_signers(&keypair), "test-policy".to_string())
+                .unwrap_or_else(|e| panic!("evaluator build failed: {e}"));
         let caller = CallerIdentity::anonymous();
         let headers = http::HeaderMap::new();
 
@@ -812,10 +883,7 @@ mod tests {
 
         assert!(result.verdict.is_denied());
         assert_eq!(result.receipt.response_status, 403);
-        assert!(result
-            .receipt
-            .verify_integrity_embedded_key()
-            .unwrap_or_else(|e| panic!("verify failed: {e}")));
+        assert!(test_receipt_verifies(&result.receipt));
         assert_eq!(
             http_status_scope(result.receipt.metadata.as_ref()),
             Some(CHIO_HTTP_STATUS_SCOPE_DECISION)
@@ -825,7 +893,9 @@ mod tests {
     #[test]
     fn evaluate_unsafe_method_allowed_with_capability() {
         let keypair = Keypair::generate();
-        let evaluator = ChioEvaluator::new_ephemeral(keypair.clone(), "test-policy".to_string());
+        let evaluator =
+            ChioEvaluator::new_ephemeral(test_signers(&keypair), "test-policy".to_string())
+                .unwrap_or_else(|e| panic!("evaluator build failed: {e}"));
         let caller = CallerIdentity::anonymous();
         let mut headers = http::HeaderMap::new();
         headers.insert(
@@ -855,7 +925,9 @@ mod tests {
     #[test]
     fn evaluate_invalid_method() {
         let keypair = Keypair::generate();
-        let evaluator = ChioEvaluator::new_ephemeral(keypair, "test-policy".to_string());
+        let evaluator =
+            ChioEvaluator::new_ephemeral(test_signers(&keypair), "test-policy".to_string())
+                .unwrap_or_else(|e| panic!("evaluator build failed: {e}"));
         let caller = CallerIdentity::anonymous();
         let headers = http::HeaderMap::new();
 
@@ -873,7 +945,9 @@ mod tests {
     #[test]
     fn evaluate_all_safe_methods() {
         let keypair = Keypair::generate();
-        let evaluator = ChioEvaluator::new_ephemeral(keypair, "test-policy".to_string());
+        let evaluator =
+            ChioEvaluator::new_ephemeral(test_signers(&keypair), "test-policy".to_string())
+                .unwrap_or_else(|e| panic!("evaluator build failed: {e}"));
         let headers = http::HeaderMap::new();
 
         for method in &["GET", "HEAD", "OPTIONS"] {
@@ -894,7 +968,9 @@ mod tests {
     #[test]
     fn evaluate_all_unsafe_methods_denied() {
         let keypair = Keypair::generate();
-        let evaluator = ChioEvaluator::new_ephemeral(keypair, "test-policy".to_string());
+        let evaluator =
+            ChioEvaluator::new_ephemeral(test_signers(&keypair), "test-policy".to_string())
+                .unwrap_or_else(|e| panic!("evaluator build failed: {e}"));
         let headers = http::HeaderMap::new();
 
         for method in &["POST", "PUT", "PATCH", "DELETE"] {
@@ -919,7 +995,9 @@ mod tests {
     fn fail_open_mode() {
         let keypair = Keypair::generate();
         let evaluator =
-            ChioEvaluator::new_ephemeral(keypair, "test-policy".to_string()).with_fail_open(true);
+            ChioEvaluator::new_ephemeral(test_signers(&keypair), "test-policy".to_string())
+                .unwrap_or_else(|e| panic!("evaluator build failed: {e}"))
+                .with_fail_open(true);
         assert!(evaluator.is_fail_open());
     }
 
@@ -930,8 +1008,10 @@ mod tests {
             path.trim_end_matches('/').to_string()
         }
         let keypair = Keypair::generate();
-        let evaluator = ChioEvaluator::new_ephemeral(keypair, "test-policy".to_string())
-            .with_route_resolver(resolver);
+        let evaluator =
+            ChioEvaluator::new_ephemeral(test_signers(&keypair), "test-policy".to_string())
+                .unwrap_or_else(|e| panic!("evaluator build failed: {e}"))
+                .with_route_resolver(resolver);
 
         let caller = CallerIdentity::anonymous();
         let headers = http::HeaderMap::new();
@@ -960,7 +1040,9 @@ mod tests {
     #[test]
     fn evaluator_clone() {
         let keypair = Keypair::generate();
-        let evaluator = ChioEvaluator::new_ephemeral(keypair, "test-policy".to_string());
+        let evaluator =
+            ChioEvaluator::new_ephemeral(test_signers(&keypair), "test-policy".to_string())
+                .unwrap_or_else(|e| panic!("evaluator build failed: {e}"));
         let cloned = evaluator.clone();
 
         let caller = CallerIdentity::anonymous();
@@ -987,7 +1069,9 @@ mod tests {
     #[test]
     fn evaluate_invalid_capability_is_denied() {
         let keypair = Keypair::generate();
-        let evaluator = ChioEvaluator::new_ephemeral(keypair, "test-policy".to_string());
+        let evaluator =
+            ChioEvaluator::new_ephemeral(test_signers(&keypair), "test-policy".to_string())
+                .unwrap_or_else(|e| panic!("evaluator build failed: {e}"));
         let caller = CallerIdentity::anonymous();
         let mut headers = http::HeaderMap::new();
         headers.insert(
@@ -1016,7 +1100,9 @@ mod tests {
     #[test]
     fn evaluate_query_parameters_affect_content_hash() {
         let keypair = Keypair::generate();
-        let evaluator = ChioEvaluator::new_ephemeral(keypair, "test-policy".to_string());
+        let evaluator =
+            ChioEvaluator::new_ephemeral(test_signers(&keypair), "test-policy".to_string())
+                .unwrap_or_else(|e| panic!("evaluator build failed: {e}"));
         let caller = CallerIdentity::anonymous();
         let headers = http::HeaderMap::new();
         let mut query_a = HashMap::new();
@@ -1042,7 +1128,9 @@ mod tests {
     #[test]
     fn finalize_receipt_marks_final_scope() {
         let keypair = Keypair::generate();
-        let evaluator = ChioEvaluator::new_ephemeral(keypair, "test-policy".to_string());
+        let evaluator =
+            ChioEvaluator::new_ephemeral(test_signers(&keypair), "test-policy".to_string())
+                .unwrap_or_else(|e| panic!("evaluator build failed: {e}"));
         let caller = CallerIdentity::anonymous();
         let headers = http::HeaderMap::new();
         let query = HashMap::new();
@@ -1067,8 +1155,6 @@ mod tests {
             http_status_scope(receipt.metadata.as_ref()),
             Some(CHIO_HTTP_STATUS_SCOPE_FINAL)
         );
-        assert!(receipt
-            .verify_integrity_embedded_key()
-            .unwrap_or_else(|e| panic!("verify failed: {e}")));
+        assert!(test_receipt_verifies(&receipt));
     }
 }

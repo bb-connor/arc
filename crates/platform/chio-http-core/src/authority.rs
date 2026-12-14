@@ -5,17 +5,18 @@ use chio_core_types::capability::{
     scope::{ChioScope, ModelMetadata, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core_types::crypto::{Keypair, PublicKey};
+use chio_core_types::crypto::{AuthorityRole, KeySet, Keypair, PublicKey, RoleSigner, Signer};
 use chio_core_types::receipt::decision::Decision;
 use chio_core_types::receipt::metadata::GuardEvidence;
 use chio_cross_protocol::discovery::{DiscoveryProtocol, TargetProtocolRegistry};
 use chio_cross_protocol::routing::{plan_authoritative_route, route_selection_metadata};
 use chio_kernel::{
-    ApprovalStore, ChioKernel, ExecutionNonceConfig, ExecutionNonceStore, Guard, GuardContext,
-    GuardDecision, GuardEvidenceDeclaration, InMemoryApprovalStore, KernelConfig, KernelError,
-    ReceiptStore, RevocationStore, SignedExecutionNonce, ToolCallRequest, ToolCallResponse,
-    ToolServerConnection, Verdict as KernelVerdict, DEFAULT_CHECKPOINT_BATCH_SIZE,
-    DEFAULT_MAX_STREAM_DURATION_SECS, DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    ApprovalStore, AuthorityProfile, ChioKernel, ExecutionNonceConfig, ExecutionNonceStore, Guard,
+    GuardContext, GuardDecision, GuardEvidenceDeclaration, InMemoryApprovalStore,
+    KernelAuthorities, KernelAuthoritiesSpec, KernelConfig, KernelError, ReceiptStore,
+    RevocationStore, SignedExecutionNonce, ToolCallRequest, ToolCallResponse, ToolServerConnection,
+    Verdict as KernelVerdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
+    DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -78,7 +79,8 @@ pub enum HttpAuthorityPolicy {
 
 #[derive(Clone)]
 pub struct HttpAuthority {
-    keypair: Arc<Keypair>,
+    receipt_signer: Arc<RoleSigner>,
+    capability_signer: Arc<RoleSigner>,
     policy_hash: String,
     kernel: Arc<ChioKernel>,
     kernel_subject: PublicKey,
@@ -294,6 +296,17 @@ struct DurableAdmissionStores {
     fence: chio_kernel::admission_operation::StoreMutationFence,
 }
 
+/// Role-disjoint signers of an HTTP authority and its embedded kernel. The
+/// Receipt signer signs HTTP and kernel receipts, the Capability signer issues
+/// the per-request kernel capability, and the Dispatch signer signs execution
+/// nonces. Installation refuses a signer in the wrong slot and one key in two
+/// slots.
+pub struct HttpAuthoritySigners {
+    pub receipt: RoleSigner,
+    pub dispatch: RoleSigner,
+    pub capability: RoleSigner,
+}
+
 #[derive(Default)]
 pub struct HttpAuthorityBuilder {
     clock: Option<Arc<dyn chio_security_types::clock::Clock>>,
@@ -386,32 +399,76 @@ impl HttpAuthorityBuilder {
 
     pub fn build(
         self,
-        keypair: Keypair,
+        signers: HttpAuthoritySigners,
         policy_hash: String,
     ) -> Result<HttpAuthority, HttpAuthorityError> {
         let approval_store = self
             .approval_store
             .unwrap_or_else(|| Arc::new(InMemoryApprovalStore::new()));
-        let keypair = Arc::new(keypair);
-        let signer_public_key = keypair.public_key();
-        let mut trusted = self.trusted_capability_issuers;
-        if !trusted.contains(&signer_public_key) {
-            trusted.push(signer_public_key.clone());
+        let HttpAuthoritySigners {
+            receipt,
+            dispatch,
+            capability,
+        } = signers;
+        for (role, signer) in [
+            (AuthorityRole::Receipt, &receipt),
+            (AuthorityRole::Dispatch, &dispatch),
+            (AuthorityRole::Capability, &capability),
+        ] {
+            if signer.role() != role {
+                return Err(HttpAuthorityError::Kernel(format!(
+                    "HTTP authority {role} slot received a {} signer",
+                    signer.role()
+                )));
+            }
         }
+        let receipt_signer = Arc::new(receipt);
+        let capability_signer = Arc::new(capability);
+        let own_capability_key = capability_signer
+            .public_key()
+            .map_err(|error| HttpAuthorityError::Kernel(error.to_string()))?;
+        // The kernel trusts its own Capability slot; its issuer set holds only
+        // the operator-pinned issuers.
+        let pinned_issuers = KeySet::from_untrusted_keys(
+            self.trusted_capability_issuers
+                .iter()
+                .filter(|key| key.id() != own_capability_key.id())
+                .cloned(),
+        )
+        .map_err(|error| HttpAuthorityError::Kernel(error.to_string()))?;
+        let mut trusted = self.trusted_capability_issuers;
+        if !trusted.contains(&own_capability_key) {
+            trusted.push(own_capability_key);
+        }
+        let authorities = KernelAuthorities::new(
+            KernelAuthoritiesSpec {
+                receipt: RoleSigner::new(AuthorityRole::Receipt, receipt_signer.clone()),
+                dispatch,
+                capability: RoleSigner::new(AuthorityRole::Capability, capability_signer.clone()),
+                checkpoint: None,
+                finding_pool: None,
+                exempt_dsse: None,
+            },
+            AuthorityProfile::Local,
+        )
+        .map_err(|error| HttpAuthorityError::Kernel(error.to_string()))?;
+        // A local subject for the per-request kernel capability. It signs
+        // nothing; only its id binds the capability to the projected call.
         let kernel_subject = Keypair::generate().public_key();
-        let kernel_agent_id = kernel_subject.to_hex();
+        let kernel_agent_id = kernel_subject.id().to_hex();
 
         let mut kernel = ChioKernel::new_with_clock(
             HttpAuthority::kernel_config(
-                keypair.as_ref().clone(),
-                trusted.clone(),
+                Arc::new(authorities),
+                pinned_issuers,
                 policy_hash.clone(),
                 self.allow_ephemeral_receipt_log,
                 self.allow_ephemeral_revocation_store,
             ),
             self.clock
                 .unwrap_or_else(|| Arc::new(chio_security_types::clock::SystemClock)),
-        );
+        )
+        .map_err(|error| HttpAuthorityError::Kernel(error.to_string()))?;
         if let Some(control) = self.stop_control {
             kernel.set_stop_control(control);
         }
@@ -437,7 +494,8 @@ impl HttpAuthorityBuilder {
         kernel.add_guard(Box::new(HttpProjectionGuard));
 
         Ok(HttpAuthority {
-            keypair,
+            receipt_signer,
+            capability_signer,
             policy_hash,
             kernel: Arc::new(kernel),
             kernel_subject,
@@ -457,156 +515,21 @@ impl HttpAuthority {
         HttpAuthorityBuilder::default()
     }
 
-    /// Fail-closed constructor: no receipt or revocation store is attached and
-    /// both ephemeral opt-ins are off. Mediated calls deny with a
-    /// durable-persistence error until durable receipt and revocation stores
-    /// are wired through [`HttpAuthority::builder`].
-    #[must_use]
-    pub fn new(keypair: Keypair, policy_hash: String) -> Self {
-        Self::assemble(
-            keypair,
-            policy_hash,
-            Arc::new(InMemoryApprovalStore::new()),
-            Vec::new(),
-            false,
-            false,
-        )
-    }
-
-    /// Explicitly ephemeral constructor (in-memory receipt log and revocation
-    /// store) for local scaffolds and tests that intend ephemerality.
-    #[must_use]
-    pub fn new_ephemeral(keypair: Keypair, policy_hash: String) -> Self {
-        Self::assemble(
-            keypair,
-            policy_hash,
-            Arc::new(InMemoryApprovalStore::new()),
-            Vec::new(),
-            true,
-            true,
-        )
-    }
-
-    /// Fail-closed constructor with a caller-provided approval store. Like
-    /// [`HttpAuthority::new`], no receipt or revocation store is attached and both
-    /// ephemeral opt-ins stay off, so a mediated side-effect call denies with a
-    /// durable-persistence error until durable stores are wired through
-    /// [`HttpAuthority::builder`]. Reach for
-    /// [`HttpAuthority::new_ephemeral_with_approval_store_and_trusted_issuers`]
-    /// when in-memory receipts and revocations are intended.
-    #[must_use]
-    pub fn new_with_approval_store(
-        keypair: Keypair,
-        policy_hash: String,
-        approval_store: Arc<dyn ApprovalStore>,
-    ) -> Self {
-        Self::assemble(
-            keypair,
-            policy_hash,
-            approval_store,
-            Vec::new(),
-            false,
-            false,
-        )
-    }
-
-    /// Fail-closed constructor with a caller-provided approval store and trusted
-    /// issuers. Side-effect calls deny until durable stores are attached; see
-    /// [`HttpAuthority::new_with_approval_store`].
-    #[must_use]
-    pub fn new_with_approval_store_and_trusted_issuers(
-        keypair: Keypair,
-        policy_hash: String,
-        approval_store: Arc<dyn ApprovalStore>,
-        trusted_capability_issuers: Vec<PublicKey>,
-    ) -> Self {
-        Self::assemble(
-            keypair,
-            policy_hash,
-            approval_store,
-            trusted_capability_issuers,
-            false,
-            false,
-        )
-    }
-
-    /// Explicitly ephemeral constructor with a caller-provided approval store and
-    /// trusted issuers: the embedded kernel keeps its receipt log and revocation
-    /// state in memory, and both are lost on restart. Ephemerality is opted into
-    /// through the constructor name (unlike the fail-closed
-    /// [`HttpAuthority::new_with_approval_store_and_trusted_issuers`]) for local
-    /// scaffolds and tests that intend it.
-    #[must_use]
-    pub fn new_ephemeral_with_approval_store_and_trusted_issuers(
-        keypair: Keypair,
-        policy_hash: String,
-        approval_store: Arc<dyn ApprovalStore>,
-        trusted_capability_issuers: Vec<PublicKey>,
-    ) -> Self {
-        Self::assemble(
-            keypair,
-            policy_hash,
-            approval_store,
-            trusted_capability_issuers,
-            true,
-            true,
-        )
-    }
-
-    /// Infallible assembly shared by every `-> Self` constructor: build the
-    /// kernel config, register the tool server and projection guard, and
-    /// Arc-wrap. No receipt store is attached here (attaching one is fallible
-    /// and lives in the builder), so these constructors keep their signatures.
-    fn assemble(
-        keypair: Keypair,
-        policy_hash: String,
-        approval_store: Arc<dyn ApprovalStore>,
-        mut trusted_capability_issuers: Vec<PublicKey>,
-        allow_ephemeral_receipt_log: bool,
-        allow_ephemeral_revocation_store: bool,
-    ) -> Self {
-        let keypair = Arc::new(keypair);
-        let signer_public_key = keypair.public_key();
-        if !trusted_capability_issuers.contains(&signer_public_key) {
-            trusted_capability_issuers.push(signer_public_key.clone());
-        }
-        let kernel_subject = Keypair::generate().public_key();
-        let kernel_agent_id = kernel_subject.to_hex();
-
-        let mut kernel = ChioKernel::new(Self::kernel_config(
-            keypair.as_ref().clone(),
-            trusted_capability_issuers.clone(),
-            policy_hash.clone(),
-            allow_ephemeral_receipt_log,
-            allow_ephemeral_revocation_store,
-        ));
-        kernel.register_tool_server(Box::new(HttpAuthorizationServer));
-        kernel.add_guard(Box::new(HttpProjectionGuard));
-
-        Self {
-            keypair,
-            policy_hash,
-            kernel: Arc::new(kernel),
-            kernel_subject,
-            kernel_agent_id,
-            approval_store,
-            trusted_capability_issuers,
-        }
-    }
-
     /// The embedded kernel configuration for the HTTP mediation lane. The two
     /// ephemeral flags are the only durability knobs a caller varies; every
     /// other field is fixed for this lane.
     fn kernel_config(
-        keypair: Keypair,
-        ca_public_keys: Vec<PublicKey>,
+        authorities: Arc<KernelAuthorities>,
+        capability_issuers: KeySet,
         policy_hash: String,
         allow_ephemeral_receipt_log: bool,
         allow_ephemeral_revocation_store: bool,
     ) -> KernelConfig {
         KernelConfig {
-            keypair,
-            ca_public_keys,
+            authorities,
+            verify_only_keys: BTreeMap::new(),
+            capability_issuers,
+            capability_trust_roots: BTreeMap::new(),
             max_delegation_depth: 8,
             policy_hash,
             allow_sampling: false,
@@ -648,6 +571,12 @@ impl HttpAuthority {
         };
         kernel.set_execution_nonce_store(config, store);
         Ok(())
+    }
+
+    fn receipt_key(&self) -> Result<PublicKey, HttpAuthorityError> {
+        self.receipt_signer
+            .public_key()
+            .map_err(|error| HttpAuthorityError::ReceiptSign(error.to_string()))
     }
 
     fn trusted_capability_issuers(&self) -> &[PublicKey] {
@@ -964,9 +893,9 @@ impl HttpAuthority {
             trust_level: chio_core_types::receipt::kinds::TrustLevel::Mediated,
             capability_id: None,
             metadata: Some(http_status_metadata_final(None)),
-            kernel_key: self.keypair.public_key(),
+            kernel_key: self.receipt_key()?,
         };
-        HttpReceipt::sign(body, self.keypair.as_ref())
+        HttpReceipt::sign(body, &self.receipt_signer)
             .map_err(|e| HttpAuthorityError::ReceiptSign(e.to_string()))
     }
 
@@ -992,7 +921,7 @@ impl HttpAuthority {
             kernel_receipt_id.as_deref(),
             route_selection.as_ref(),
         );
-        HttpReceipt::sign(body, self.keypair.as_ref())
+        HttpReceipt::sign(body, &self.receipt_signer)
             .map_err(|e| HttpAuthorityError::ReceiptSign(e.to_string()))
     }
 
@@ -1083,8 +1012,12 @@ impl HttpAuthority {
             .as_secs();
         let body = CapabilityTokenBody {
             id: nonce.nonce.bound_to.capability_id.clone(),
-            issuer: self.keypair.public_key(),
-            subject: self.kernel_subject.clone(),
+            issuer: self
+                .capability_signer
+                .public_key()
+                .map_err(|error| HttpAuthorityError::Kernel(error.to_string()))?
+                .id(),
+            subject: self.kernel_subject.id(),
             scope: kernel_scope(),
             issued_at,
             expires_at: issued_at
@@ -1093,7 +1026,7 @@ impl HttpAuthority {
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         };
-        CapabilityToken::sign(body, self.keypair.as_ref())
+        CapabilityToken::sign(body, &self.capability_signer)
             .map_err(|error| HttpAuthorityError::Kernel(error.to_string()))
     }
 
@@ -1129,10 +1062,10 @@ impl HttpAuthority {
             trust_level: chio_core_types::receipt::kinds::TrustLevel::Mediated,
             capability_id: prepared.capability_id.clone(),
             metadata,
-            kernel_key: self.keypair.public_key(),
+            kernel_key: self.receipt_key()?,
         };
 
-        HttpReceipt::sign(body, self.keypair.as_ref())
+        HttpReceipt::sign(body, &self.receipt_signer)
             .map_err(|e| HttpAuthorityError::ReceiptSign(e.to_string()))
     }
 }
@@ -1366,13 +1299,13 @@ fn validate_capability_token(
     let token: CapabilityToken =
         crate::input::decode(raw.as_bytes(), crate::input::MAX_CAPABILITY_BYTES)
             .map_err(CapabilityRejection::Input)?;
-    if !trusted_issuers.contains(&token.issuer) {
+    let Some(pinned) = trusted_issuers.iter().find(|key| key.id() == token.issuer) else {
         return Err("capability issuer is not trusted".to_string().into());
-    }
-    let signature_valid = token
-        .verify_integrity_embedded_key()
+    };
+    let verified = token
+        .verify_signature(pinned)
         .map_err(|e| format!("capability signature verification failed: {e}"))?;
-    if !signature_valid {
+    if !verified {
         return Err("capability signature verification failed"
             .to_string()
             .into());

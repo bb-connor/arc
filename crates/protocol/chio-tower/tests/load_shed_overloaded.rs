@@ -6,7 +6,7 @@ use chio_core_types::capability::{
     scope::ChioScope,
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_kernel::ToolCallRequest;
 use chio_tower::{KernelRequest, KernelServiceError, TenantConcurrencyLimitLayer};
 use tokio::sync::Notify;
@@ -47,22 +47,25 @@ fn make_request(request_id: &str, tenant_id: &str) -> KernelRequest {
     let subject_keypair = Keypair::generate();
     let body = CapabilityTokenBody {
         id: format!("cap-{request_id}"),
-        issuer: issuer_keypair.public_key(),
-        subject: subject_keypair.public_key(),
+        issuer: issuer_keypair.public_key().id(),
+        subject: subject_keypair.public_key().id(),
         scope: ChioScope::default(),
         issued_at: 1,
         expires_at: 4_102_444_800,
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    let capability = CapabilityToken::sign(body, &issuer_keypair)
-        .unwrap_or_else(|error| panic!("capability signing failed: {error}"));
+    let capability = CapabilityToken::sign(
+        body,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer_keypair.clone())),
+    )
+    .unwrap_or_else(|error| panic!("capability signing failed: {error}"));
     let call = ToolCallRequest {
         request_id: request_id.to_string(),
         capability,
         tool_name: "echo".to_string(),
         server_id: "srv-a".to_string(),
-        agent_id: subject_keypair.public_key().to_hex(),
+        agent_id: subject_keypair.public_key().id().to_hex(),
         arguments: serde_json::json!({}),
         dpop_proof: None,
         execution_nonce: None,
