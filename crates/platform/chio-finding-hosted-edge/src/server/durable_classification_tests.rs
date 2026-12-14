@@ -1,18 +1,15 @@
-//! Real auth-router failures and the nonexposed lifecycle producer's HTTP projection.
+//! Real auth-router failures and their HTTP projection.
 use super::*;
 use async_trait::async_trait;
 use chio_finding_market_port::{
     HostedApiKeyRecord, HostedAuthPort, HostedCapabilityAdmission,
-    HostedCapabilityAdmissionOutcome, HostedMarketPortError, HostedPortWriteOutcome,
-    HostedPrincipal, HostedTenantId,
+    HostedCapabilityAdmissionOutcome, HostedMarketPortError, HostedPrincipal, HostedTenantId,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt as _;
 
 use crate::{
-    ApiKeyPepper, HostedApiKeyIssueRequest, HostedApiKeyLifecycleRepository, HostedApiKeyManager,
-    HostedApiKeySecret, HostedAuthMethod, HostedAuthenticatorConfig, HostedTenantAuthPolicy,
-    StaticApiKeyPepper,
+    HostedAuthMethod, HostedAuthenticatorConfig, HostedTenantAuthPolicy, StaticApiKeyPepper,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -324,211 +321,11 @@ auth_test!(
     false
 );
 
-struct FailingLifecycleRepository {
-    failure: HostedMarketPortError,
-    calls: AtomicUsize,
-}
-#[async_trait]
-impl HostedApiKeyLifecycleRepository for FailingLifecycleRepository {
-    async fn issue_with_event(
-        &self,
-        _: &HostedTenantId,
-        _: &str,
-        _: &str,
-        _: &str,
-        _: &BTreeSet<String>,
-        _: u64,
-        _: u64,
-        _: Option<&str>,
-        _: &str,
-        _: &[u8],
-        _: u64,
-    ) -> Result<HostedPortWriteOutcome, HostedMarketPortError> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        Err(self.failure.clone())
-    }
-    async fn revoke_with_event(
-        &self,
-        _: &HostedTenantId,
-        _: &str,
-        _: u64,
-        _: &str,
-        _: &[u8],
-    ) -> Result<HostedPortWriteOutcome, HostedMarketPortError> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        Err(self.failure.clone())
-    }
-}
-
-async fn lifecycle_case(
-    node: &str,
-    revoke: bool,
-    failure: HostedMarketPortError,
-    status: u16,
-    code: &str,
-    retryable: bool,
-    malformed: bool,
-) -> TestResult {
-    let source = match &failure {
-        HostedMarketPortError::CorruptInput(source)
-        | HostedMarketPortError::InvalidInput(source)
-            if !malformed =>
-        {
-            Some(source.clone())
-        }
-        _ => None,
-    };
-    if std::env::var_os(CHILD).is_none() {
-        return run_child(node, code, status, retryable, source.is_some());
-    }
-    let repository = Arc::new(FailingLifecycleRepository {
-        failure,
-        calls: AtomicUsize::new(0),
-    });
-    let manager = HostedApiKeyManager::new(
-        repository.clone(),
-        Arc::new(StaticApiKeyPepper::new(vec![9; 32])?),
-        Arc::new(chio_core_types::Ed25519Backend::generate()),
-    )?;
-    let tenant = HostedTenantId::new("tenant:test")?;
-    let error = if revoke {
-        manager
-            .revoke(
-                tenant,
-                if malformed {
-                    "".into()
-                } else {
-                    "key-test".into()
-                },
-                100,
-            )
-            .await
-            .err()
-    } else {
-        manager
-            .issue(HostedApiKeyIssueRequest {
-                tenant_id: tenant,
-                key_id: if malformed {
-                    "".into()
-                } else {
-                    "key-test".into()
-                },
-                principal_id: "buyer-test".into(),
-                allowed_actions: ["finding.read".into()].into_iter().collect(),
-                active_from: 101,
-                expires_at: 1000,
-                rotated_from_key_id: None,
-                issued_at: 100,
-                secret: HostedApiKeySecret::generate(),
-            })
-            .await
-            .err()
-    }
-    .ok_or("failing repository produced lifecycle success")?;
-    assert_eq!(
-        repository.calls.load(Ordering::SeqCst),
-        if malformed { 0 } else { 1 }
-    );
-    if let Some(source) = source {
-        let retained = std::error::Error::source(&error)
-            .and_then(|source| {
-                source.downcast_ref::<chio_core_types::canonical::SharedUntrustedJsonError>()
-            })
-            .ok_or("typed lifecycle cause lost")?;
-        assert_eq!(retained, &source);
-        assert!(!format!("{error} {error:?}").contains(MARKER));
-    }
-    // No production lifecycle route exists. Qualify the real library producer
-    // and the existing HTTP converter without inventing an exposed endpoint.
-    check_response(
-        error_response(error, "classification-test"),
-        status,
-        code,
-        retryable,
-    )
-    .await
-}
-macro_rules! lifecycle_test {
-    ($name:ident, $revoke:expr, $failure:expr, $status:expr, $code:expr, $retryable:expr) => {
-        #[tokio::test]
-        async fn $name() -> TestResult {
-            lifecycle_case(
-                concat!("server::durable_classification_tests::", stringify!($name)),
-                $revoke,
-                $failure,
-                $status,
-                $code,
-                $retryable,
-                false,
-            )
-            .await
-        }
-    };
-}
-lifecycle_test!(
-    hosted_durable_classification_issue_corruption,
-    false,
-    HostedMarketPortError::CorruptInput(corrupt_source()?),
-    503,
-    "integrity_failure",
-    false
-);
-lifecycle_test!(
-    hosted_durable_classification_revoke_corruption,
-    true,
-    HostedMarketPortError::CorruptInput(corrupt_source()?),
-    503,
-    "integrity_failure",
-    false
-);
-lifecycle_test!(
-    hosted_durable_classification_issue_integrity,
-    false,
-    HostedMarketPortError::Integrity,
-    503,
-    "integrity_failure",
-    false
-);
-lifecycle_test!(
-    hosted_durable_classification_issue_conflict,
-    false,
-    HostedMarketPortError::Conflict,
-    409,
-    "conflict",
-    false
-);
-lifecycle_test!(
-    hosted_durable_classification_issue_lease_loss,
-    false,
-    HostedMarketPortError::LeaseLost,
-    503,
-    "authentication_dependency_unavailable",
-    true
-);
-lifecycle_test!(
-    hosted_durable_classification_invalid_request_control,
-    false,
-    HostedMarketPortError::InvalidInput(corrupt_source()?),
-    400,
-    "invalid_request",
-    false
-);
+// #2054: the hosted API key lifecycle producer (signer, verifier and
+// manager) was removed under D1 (f2-commerce-finding 5.2), so its HTTP
+// projection cases were removed with it. Auth-router cases stay.
 
 #[tokio::test]
 async fn hosted_durable_classification_malformed_credential_control() -> TestResult {
     auth_case("server::durable_classification_tests::hosted_durable_classification_malformed_credential_control", Lookup::Key, HostedMarketPortError::CorruptInput(corrupt_source()?), 401, "authentication_failed", false, true).await
-}
-
-lifecycle_test!(
-    hosted_durable_classification_revoke_not_found,
-    true,
-    HostedMarketPortError::NotFound,
-    404,
-    "not_found",
-    false
-);
-
-#[tokio::test]
-async fn hosted_durable_classification_malformed_request_control() -> TestResult {
-    lifecycle_case("server::durable_classification_tests::hosted_durable_classification_malformed_request_control", true, HostedMarketPortError::CorruptInput(corrupt_source()?), 400, "invalid_request", false, true).await
 }

@@ -59,8 +59,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "CloudEvents projection is digest-bound event evidence, not Chio capability authority."
-        ],
-        "signature": "sig-agent-web-cloudevents-envelope"
+        ]
     }));
     push_artifact(
         &mut builder.artifacts,
@@ -95,8 +94,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "GraphQL over HTTP projection is digest-bound HTTP evidence, not Chio capability authority."
-        ],
-        "signature": "sig-agent-web-graphql-http-envelope"
+        ]
     }));
     push_artifact(
         &mut builder.artifacts,
@@ -141,8 +139,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "MCP tool-call projection does not make MCP authority equivalent to Chio receipts."
-        ],
-        "signature": "sig-agent-web-mcp-envelope"
+        ]
     }));
     push_artifact(
         &mut builder.artifacts,
@@ -187,8 +184,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "A2A task projection does not make task state equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-a2a-envelope"
+        ]
     }));
     push_artifact(
         &mut builder.artifacts,
@@ -223,8 +219,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "OpenAPI projection does not make the HTTP operation equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-openapi-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -280,8 +275,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "ACP-Client projection does not make client permission prompts equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-acp-client-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -334,8 +328,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "ACP-Commerce projection does not make payment protocol evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-acp-commerce-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -391,8 +384,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "AG-UI projection does not make UI event evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-ag-ui-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -445,8 +437,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "Browser automation projection does not make browser command evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-browser-automation-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -500,8 +491,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "RPA projection does not make desktop automation evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-rpa-envelope"
+        ]
     }));
     if matches!(case, AgentWebCase::RpaProjection) {
         push_artifact(
@@ -551,8 +541,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "Gmail projection does not make provider email evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-gmail-api-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -605,8 +594,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "Google Calendar projection does not make provider calendar evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-google-calendar-api-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -661,8 +649,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "Slack projection does not make provider action evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-slack-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -715,8 +702,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "OAuth2 projection does not make bearer admission evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-oauth2-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -771,8 +757,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "OpenID Connect projection does not make identity evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-openid-connect-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -827,8 +812,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "SCIM projection does not make lifecycle evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-scim-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -881,8 +865,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "SPIFFE projection does not make workload identity evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-spiffe-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -937,8 +920,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "Kubernetes admission projection does not make cluster admission evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-kubernetes-admission-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -991,8 +973,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "OCI projection does not make artifact reference evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-oci-ref-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -1045,8 +1026,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "VC projection does not make credential signature evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-vc-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -1099,8 +1079,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "SD-JWT VC projection does not make credential presentation evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-sd-jwt-vc-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -1153,8 +1132,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "BBS projection does not make disclosure proof evidence equivalent to Chio authority or generic VC-DI-BBS interoperability."
-        ],
-        "signature": "sig-agent-web-bbs-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -1209,8 +1187,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "Sigstore projection does not make supply-chain signature evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-sigstore-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -1263,8 +1240,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "in-toto and DSSE projection does not make supply-chain statement evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-in-toto-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -1317,8 +1293,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "DSSE projection does not make signed envelope evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-dsse-envelope"
+        ]
     }));
     if matches!(case, AgentWebCase::DsseProjection) {
         push_artifact(
@@ -1368,8 +1343,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "SLSA provenance projection does not make build provenance evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-slsa-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -1422,8 +1396,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "AsyncAPI projection does not make message broker evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-asyncapi-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -1478,8 +1451,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "AP2 projection does not make mandate evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-ap2-envelope"
+        ]
     }));
     if matches!(
         case,
@@ -1535,8 +1507,7 @@ pub(crate) fn add_projection_envelopes(builder: &mut AgentWebBundleBuilder) {
         "risk_refs": [],
         "limitations": [
             "x402 projection does not make payment protocol evidence equivalent to Chio authority."
-        ],
-        "signature": "sig-agent-web-x402-envelope"
+        ]
     }));
     if matches!(
         case,

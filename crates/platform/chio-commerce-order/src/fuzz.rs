@@ -9,7 +9,7 @@
 //! `[slot, mode, receipt_bytes @ ..]`. `slot` selects which authority receipt
 //! of the offline PSP fixture order is replaced (modulo the receipt count).
 //! When bit 0 of `mode` is set, the receipt bytes are decoded and re-signed
-//! with the fixture kernel key, with `kernel_key` and `content_hash` pinned to
+//! with the fixture kernel key, with `signer` and `content_hash` pinned to
 //! the replaced receipt, so mutated actions reach the action hash check behind
 //! a valid signature. Otherwise the bytes are routed unchanged.
 //!
@@ -171,7 +171,7 @@ impl Fixture {
     fn resign(&self, bytes: &[u8], original: &ChioReceipt) -> Option<Vec<u8>> {
         let receipt: ChioReceipt = crate::input::decode(bytes).ok()?;
         let mut body = receipt.body();
-        body.kernel_key = self.trusted_key();
+        body.signer = self.trusted_key().id();
         body.content_hash.clone_from(&original.content_hash);
         let signed = ChioReceipt::sign(body, &self.signer).ok()?;
         serde_json::to_vec(&signed).ok()
@@ -277,8 +277,7 @@ fn same_receipt(left: &ChioReceipt, right: &ChioReceipt) -> bool {
 }
 
 fn passes_key_and_signature(fixture: &Fixture, receipt: &ChioReceipt) -> bool {
-    receipt.kernel_key == fixture.trusted_key()
-        && matches!(receipt.verify_integrity_embedded_key(), Ok(true))
+    matches!(receipt.verify_signature(&fixture.trusted_key()), Ok(true))
 }
 
 fn check_replay(

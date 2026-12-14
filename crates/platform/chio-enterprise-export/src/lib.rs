@@ -26,7 +26,7 @@ use claims::{
     CLAIM_RISK_COMPTROLLER_REPORT_BOUND, CLAIM_TELEMETRY_PROJECTION_BOUND,
 };
 use evidence::{
-    find_node, find_nodes, parse_artifact, parse_graph, parse_signed_risk_comptroller_report,
+    find_node, find_nodes, parse_artifact, parse_graph, parse_risk_comptroller_report,
     require_node, EnterpriseEvidenceRole,
 };
 use policy::parse_policy;
@@ -39,9 +39,8 @@ pub struct EnterpriseExportBundle {
     pub verifier_policy_bytes: Vec<u8>,
     pub artifacts: BTreeMap<String, Vec<u8>>,
     pub trusted_passport_signer_keys: Vec<PublicKey>,
+    /// Pinned `Receipt` role keys for telemetry receipts.
     pub trusted_receipt_kernel_keys: Vec<PublicKey>,
-    pub trusted_approval_signer_keys: Vec<PublicKey>,
-    pub trusted_risk_comptroller_signer_keys: Vec<PublicKey>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -100,13 +99,7 @@ pub fn verify_enterprise_export(
     let policy = parse_policy(&bundle.verifier_policy_bytes)?;
 
     let risk_reports = find_nodes(&graph, EnterpriseEvidenceRole::RiskComptrollerReport)
-        .map(|node| {
-            parse_signed_risk_comptroller_report(
-                bundle,
-                node,
-                &bundle.trusted_risk_comptroller_signer_keys,
-            )
-        })
+        .map(|node| parse_risk_comptroller_report(bundle, node))
         .collect::<Result<Vec<RiskComptrollerReport>, TransactionPassportError>>()?;
     let data_governance_node = require_node(&graph, EnterpriseEvidenceRole::DataGovernanceReport)?;
     let export_bundle_node = require_node(&graph, EnterpriseEvidenceRole::EvidenceExportBundle)?;
@@ -179,7 +172,6 @@ pub fn verify_enterprise_export(
         risk_report,
         &export_bundle,
         &approval,
-        &bundle.trusted_approval_signer_keys,
     )?;
     push_claim_once(&mut verified_claims, CLAIM_EXPORT_APPROVAL_BOUND);
 

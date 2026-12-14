@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 
 use chio_core_types::canonical_json_bytes;
 use chio_core_types::crypto::{sha256_hex, Keypair};
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_core_types::crypto::RoleSigner;
+use chio_core_types::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
+use chio_core_types::registered_wrapper_schema_role;
 use chio_finding::{
     build_status_inclusion_proof_input, build_status_non_inclusion_proof_input, compute_finding_id,
     compute_profile_id, compute_report_id, compute_status_epoch_id, sign_finding,
@@ -33,6 +35,17 @@ use chio_transaction_passport::{
 use serde_json::{json, Value};
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
+
+/// Sign an export under the role the registry assigns to its schema.
+fn sign_export<T: SignedExportPayload + Clone>(
+    body: T,
+    keypair: &Keypair,
+) -> chio_core_types::Result<SignedExportEnvelope<T>> {
+    let role = registered_wrapper_schema_role(T::SCHEMA_ID).ok_or_else(|| {
+        chio_core_types::Error::InvalidSignature(format!("unregistered schema {}", T::SCHEMA_ID))
+    })?;
+    SignedExportEnvelope::sign(body, &RoleSigner::new(role, Arc::new(keypair.clone())))
+}
 
 const FINDING_ID: &str = "2a4390a50f8f23ad44ccc89296d4bfeeeee3326ebfd004f80933ecfcce02b250";
 const STATUS_FEED_ID: &str = "finding-status/test";
@@ -243,7 +256,7 @@ fn status_proof_bytes_for_finding(inclusion: bool, finding_id: &str) -> TestResu
         valid_until: GENERATED_AT + 600,
     };
     epoch.status_epoch_id = compute_status_epoch_id(&epoch)?;
-    let signed = SignedExportEnvelope::sign(epoch, &keypair)?;
+    let signed = sign_export(epoch, &keypair)?;
     let proof = if inclusion {
         build_status_inclusion_proof_input(
             &signed,
@@ -304,7 +317,7 @@ fn report_bytes_for_profile(
     report.status_proof_input_sha256 = Some(sha256_hex(status));
     report.report_id = compute_report_id(&report)?;
     report.validate()?;
-    let signed = SignedExportEnvelope::sign(report, &verifier_keypair())?;
+    let signed = sign_export(report, &verifier_keypair())?;
     Ok(canonical_json_bytes(&signed)?)
 }
 
@@ -350,7 +363,7 @@ fn build_bundle() -> TestResult<QualifiedBundle> {
         signed_envelope_sha256(&trusted_verifier_profile)?;
     let verifier_status_authority = Keypair::from_seed(&[10_u8; 32]);
     let profile_governance_authority = profile_key_policy(8, "profile-governance");
-    let profile_governance_authority_status = SignedExportEnvelope::sign(
+    let profile_governance_authority_status = sign_export(
         FindingAuthorityStatus {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_owned(),
             status_ref: profile_governance_authority.revocation_status_ref.clone(),
@@ -363,7 +376,7 @@ fn build_bundle() -> TestResult<QualifiedBundle> {
         &verifier_status_authority,
     )?;
     let verifier_signer_policy = &trusted_verifier_profile.body.verifier_report_signer;
-    let verifier_authority_status = SignedExportEnvelope::sign(
+    let verifier_authority_status = sign_export(
         FindingAuthorityStatus {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_owned(),
             status_ref: verifier_signer_policy.revocation_status_ref.clone(),
@@ -378,13 +391,13 @@ fn build_bundle() -> TestResult<QualifiedBundle> {
     let purchase_authority_status =
         purchase_authority_status(&trusted_verifier_profile, &verifier_status_authority)?;
     let status_operator_authorization = status_authorization(&status_keypair);
-    let signed_status_operator_authorization = SignedExportEnvelope::sign(
+    let signed_status_operator_authorization = sign_export(
         status_operator_authorization.clone(),
         &Keypair::from_seed(&[8_u8; 32]),
     )?;
     let status_operator_authorization_sha256 =
         signed_envelope_sha256(&signed_status_operator_authorization)?;
-    let status_operator_authority_status = SignedExportEnvelope::sign(
+    let status_operator_authority_status = sign_export(
         FindingAuthorityStatus {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_owned(),
             status_ref: status_operator_authorization
@@ -488,7 +501,7 @@ fn replace_trusted_profile(
     let mut profile = bundle.trust.trusted_verifier_profile.body.clone();
     mutate(&mut profile);
     profile.profile_id = compute_profile_id(&profile)?;
-    let signed = SignedExportEnvelope::sign(profile, &Keypair::from_seed(&[8_u8; 32]))?;
+    let signed = sign_export(profile, &Keypair::from_seed(&[8_u8; 32]))?;
     bundle.trust.trusted_verifier_profile_envelope_sha256 = signed_envelope_sha256(&signed)?;
     bundle.trust.trusted_verifier_profile = signed;
     Ok(())
@@ -577,28 +590,13 @@ fn add_transparency_anchor(bundle: &mut QualifiedBundle) -> TestResult {
     bundle.passport.verifier_policy_sha256 =
         replace_graph_artifact(bundle, "verifier-policy.json", policy_bytes)?;
 
-    let receipt_key = Keypair::from_seed(&[86_u8; 32]);
-    let receipt_body = json!({
-        "schema": "chio.proof-room.receipt-evidence.v1",
-        "receipt_id": "receipt-cognition-market-anchor",
-        "capability_id": "cap-cognition-market-verify",
-        "guard_decision_id": "guard-cognition-market-verify",
-        "policy_digest": "87".repeat(32),
-        "request_digest": "88".repeat(32),
-        "response_digest": "89".repeat(32),
-        "terminal_status": "allowed_executed",
-        "kernel_key": receipt_key.public_key().to_hex()
-    });
-    let mut receipt: Value = receipt_body.clone();
-    receipt["signature"] = Value::String(
-        receipt_key
-            .sign_wrapped(
-                chio_core_types::signed_artifact::CHIO_PROOF_ROOM_RECEIPT_EVIDENCE_V1_SCHEMA,
-                &chio_core_types::CanonicalBytes::from_serializable(&receipt_body)?,
-            )?
-            .to_hex(),
-    );
-    let receipt_bytes = canonical_json_bytes(&receipt)?;
+    // The anchored subject is an opaque receipt node; the anchor binds only
+    // its digest and RFC 6962 leaf. The signed proof-room receipt-evidence
+    // body was retired (#2054, role-table-ruled section 8).
+    let receipt_bytes = canonical_json_bytes(&json!({
+        "schema": "chio.receipt.v1",
+        "id": "receipt-cognition-market-anchor"
+    }))?;
     let receipt_digest = sha256_hex(&receipt_bytes);
     bundle
         .artifacts
@@ -609,7 +607,7 @@ fn add_transparency_anchor(bundle: &mut QualifiedBundle) -> TestResult {
         .push(node(
             "anchor-receipt.json",
             "receipt",
-            "chio.proof-room.receipt-evidence.v1",
+            "chio.receipt.v1",
             &receipt_bytes,
         ));
     bundle.evidence_graph["edges"]
@@ -641,7 +639,7 @@ fn add_transparency_anchor(bundle: &mut QualifiedBundle) -> TestResult {
         "tree_size": 1,
         "merkle_root": leaf_hex,
         "issued_at": CHECKED_AT,
-        "kernel_key": checkpoint_key.public_key().to_hex(),
+        "kernel_key": checkpoint_key.public_key().to_text(),
         "chain_root": format!("0x{}", chain_root.to_hex())
     });
     let statement_signature = checkpoint_key
@@ -649,11 +647,8 @@ fn add_transparency_anchor(bundle: &mut QualifiedBundle) -> TestResult {
             "chio.checkpoint_statement.v1",
             &chio_core_types::CanonicalBytes::from_serializable(&statement_body)?,
         )?
-        .to_hex();
-    let log_id = format!(
-        "local-log-{}",
-        sha256_hex(&checkpoint_key.public_key_bytes())
-    );
+        .to_text();
+    let log_id = format!("local-log-{}", checkpoint_key.public_key().id().to_hex());
     let inclusion = json!({
         "schema": "chio.transparency.receipt-inclusion-proof.v1",
         "proof_id": "transparency-proof-cognition-market",
@@ -734,7 +729,7 @@ fn cognition_market_qualified_profile_rejects_an_unselected_failed_facet() -> Te
     unrelated.outcome = FindingFacetOutcome::Failed;
     unrelated.reason = "contradicted by malformed optional evidence".to_string();
     report.report_id = compute_report_id(&report)?;
-    let replacement = SignedExportEnvelope::sign(report, &verifier_keypair())?;
+    let replacement = sign_export(report, &verifier_keypair())?;
     replace_graph_artifact(
         &mut bundle,
         "report.json",
@@ -793,7 +788,7 @@ fn cognition_market_every_claim_requires_artifact_integrity() -> TestResult {
         artifact_integrity.outcome = FindingFacetOutcome::Unavailable;
         artifact_integrity.reason = "artifact integrity was not evaluated".to_owned();
         report.report_id = compute_report_id(&report)?;
-        let replacement = SignedExportEnvelope::sign(report, &verifier_keypair())?;
+        let replacement = sign_export(report, &verifier_keypair())?;
         replace_graph_artifact(
             &mut bundle,
             "report.json",
@@ -1325,7 +1320,7 @@ fn cognition_market_qualified_profile_rejects_mismatched_profile_id() -> TestRes
     let mut report = signed.body;
     report.verifier_profile_id = "ff".repeat(32);
     report.report_id = compute_report_id(&report)?;
-    let replacement = SignedExportEnvelope::sign(report, &verifier_keypair())?;
+    let replacement = sign_export(report, &verifier_keypair())?;
     replace_graph_artifact(
         &mut bundle,
         "report.json",
@@ -1414,7 +1409,7 @@ fn cognition_market_qualified_profile_enforces_required_facet_floor() -> TestRes
     required.outcome = FindingFacetOutcome::Unavailable;
     required.reason = "trusted profile floor was not evaluated".to_string();
     report.report_id = compute_report_id(&report)?;
-    let replacement = SignedExportEnvelope::sign(report, &verifier_keypair())?;
+    let replacement = sign_export(report, &verifier_keypair())?;
     replace_graph_artifact(
         &mut bundle,
         "report.json",
@@ -1576,7 +1571,7 @@ fn cognition_market_qualified_profile_rejects_revoked_verifier_signer() -> TestR
         .clone();
     status.revoked_from = Some(CHECKED_AT);
     bundle.trust.verifier_authority_status.signed_status =
-        SignedExportEnvelope::sign(status, &Keypair::from_seed(&[10_u8; 32]))?;
+        sign_export(status, &Keypair::from_seed(&[10_u8; 32]))?;
 
     let error = verify(&bundle)
         .err()
@@ -1600,7 +1595,7 @@ fn cognition_market_qualified_profile_rejects_self_signed_verifier_status() -> T
         .body
         .clone();
     bundle.trust.verifier_authority_status.signed_status =
-        SignedExportEnvelope::sign(status, &verifier)?;
+        sign_export(status, &verifier)?;
     bundle.trust.verifier_authority_status.status_authority.key = verifier.public_key();
 
     let error = verify(&bundle)
@@ -1668,7 +1663,7 @@ fn cognition_market_qualified_profile_rejects_revoked_status_operator_standing()
         .clone();
     standing.revoked_from = Some(CHECKED_AT);
     status_trust.operator_authority_status.signed_status =
-        SignedExportEnvelope::sign(standing, &Keypair::from_seed(&[10_u8; 32]))?;
+        sign_export(standing, &Keypair::from_seed(&[10_u8; 32]))?;
 
     let error = verify(&bundle)
         .err()
@@ -1713,7 +1708,7 @@ fn cognition_market_qualified_profile_rejects_backdated_report_after_revocation(
     status.revoked_from = Some(CHECKED_AT + 1);
     status.observed_at = CHECKED_AT + 2;
     bundle.trust.verifier_authority_status.signed_status =
-        SignedExportEnvelope::sign(status, &Keypair::from_seed(&[10_u8; 32]))?;
+        sign_export(status, &Keypair::from_seed(&[10_u8; 32]))?;
     set_authority_status_checked_at(&mut bundle, CHECKED_AT + 2);
 
     let error = verify(&bundle)
@@ -1741,7 +1736,7 @@ fn cognition_market_qualified_profile_rejects_backdated_report_after_key_expiry(
         .clone();
     status.observed_at = CHECKED_AT + 2;
     bundle.trust.verifier_authority_status.signed_status =
-        SignedExportEnvelope::sign(status, &Keypair::from_seed(&[10_u8; 32]))?;
+        sign_export(status, &Keypair::from_seed(&[10_u8; 32]))?;
     set_authority_status_checked_at(&mut bundle, CHECKED_AT + 2);
 
     let error = verify(&bundle)
