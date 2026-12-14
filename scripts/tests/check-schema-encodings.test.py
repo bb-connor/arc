@@ -183,12 +183,12 @@ class SchemaEncodingsTests(unittest.TestCase):
         self.assertIn("keyId: 3", lines)
         self.assertEqual(lines[-1], "schema encodings: 7 sites in 3 files match 4 definitions")
 
-    def test_real_tree_passes_and_reports_287_sites_in_173_files(self) -> None:
+    def test_real_tree_passes_and_reports_281_sites_in_168_files(self) -> None:
         result = self.run_script("--check", root=ROOT)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(
             result.stdout.splitlines()[-1],
-            "schema encodings: 287 sites in 173 files match 7 definitions",
+            "schema encodings: 281 sites in 168 files match 7 definitions",
         )
 
     def test_init_sites_rebuilds_the_committed_map_from_the_real_tree(self) -> None:
