@@ -27,7 +27,7 @@ fn aggregate_invocation_budget_exhausts_across_grants_atomically(
     let budget = std::sync::Arc::new(authority.budget_store());
     let keypair = Keypair::generate();
     let mut kernel = ChioKernel::new_with_clock(
-        kernel_config(keypair.clone()),
+        kernel_config(keypair.clone())?,
         chio_test_support::clock::clock(),
     );
     kernel.set_durable_admission_store(

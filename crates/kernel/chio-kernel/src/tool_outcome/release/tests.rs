@@ -4,7 +4,6 @@ use crate::admission_operation::{
     AdmissionOperationBindingInputV1, AdmissionOperationBindingV1, AdmissionOperationError,
     AdmissionOperationKind, AdmissionParticipantRequirements, AdmissionProjectionCapabilities,
     AdmissionRequestBindingV1, AuthenticatedRequestNamespace, SideEffectClass,
-    SignedAdmissionTerminalProjectionV1,
 };
 use crate::dispatch_status::{
     qualify_dispatch_status_provider_for_test, resolve_dispatch_status,
@@ -575,7 +574,8 @@ fn external_effect_cancellation_constructs_bound_transport_no_acceptance() {
     )
     .unwrap();
     assert!(projection.requires_anchored_economic_commit());
-    let envelope = SignedAdmissionTerminalProjectionV1::from_verified(
+    let verified = sign_and_verify(
+        0x52,
         &operation,
         &projection,
         &AdmissionProjectionCapabilities {
@@ -583,10 +583,7 @@ fn external_effect_cancellation_constructs_bound_transport_no_acceptance() {
             incident_terminal: true,
             ..AdmissionProjectionCapabilities::default()
         },
-        &Keypair::from_seed(&[0x52; 32]),
-    )
-    .unwrap();
-    let verified = envelope.verify_integrity_embedded_key().unwrap();
+    );
     assert!(verified.requires_anchored_economic_commit());
     assert_eq!(
         verify_economic_cancellation_terminal_advance(
@@ -663,7 +660,8 @@ fn external_effect_cancellation_constructs_bound_permanently_not_applied_result(
         &cancellation,
     )
     .unwrap();
-    let envelope = SignedAdmissionTerminalProjectionV1::from_verified(
+    let verified = sign_and_verify(
+        0x53,
         &operation,
         &projection,
         &AdmissionProjectionCapabilities {
@@ -672,13 +670,11 @@ fn external_effect_cancellation_constructs_bound_permanently_not_applied_result(
             execution_nonce_participant: false,
             ..AdmissionProjectionCapabilities::default()
         },
-        &Keypair::from_seed(&[0x53; 32]),
-    )
-    .unwrap();
+    );
     assert!(verify_economic_cancellation_terminal_advance(
         cancellation.state_advance().current().view(),
         cancellation.batch(),
-        &envelope.verify_integrity_embedded_key().unwrap(),
+        &verified,
     )
     .is_ok());
     assert!(matches!(
@@ -1350,4 +1346,18 @@ fn transport_release_binds_registered_broker_attempt() {
             .unwrap_err(),
         ToolOutcomeError::Binding("transport_not_accepted.artifacts")
     );
+}
+
+fn sign_and_verify(
+    seed: u8,
+    operation: &AdmissionOperationV1,
+    projection: &crate::admission_operation::AdmissionTerminalProjection,
+    capabilities: &AdmissionProjectionCapabilities,
+) -> crate::admission_operation::VerifiedAdmissionTerminalProjectionV1 {
+    let signed = crate::admission_operation::test_signing::TestOriginalReceipt::from_seed(seed)
+        .and_then(|original| original.sign_and_verify(operation, projection, capabilities));
+    match signed {
+        Ok(verified) => verified,
+        Err(error) => panic!("sign and verify the terminal projection: {error}"),
+    }
 }

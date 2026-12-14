@@ -261,8 +261,8 @@ fn signed_projection_receipt_with_decision(
             .map(|value| serde_json::json!({ ADMISSION_RECEIPT_METADATA_KEY: value })),
         trust_level: Default::default(),
         tenant_id,
-        kernel_key: keypair.public_key(),
-        bbs_projection_version: None,
+        signer: keypair.public_key().id(),
+        subject: None,
     };
     ChioReceipt::sign(body, keypair).expect("test receipt must sign")
 }

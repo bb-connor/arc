@@ -229,7 +229,7 @@ impl ChioKernel {
             let _pre = scope_pre_invocation_guard_output(PreInvocationGuardOutput::default());
             let _post = scope_post_invocation_guard_evidence(Vec::new());
             self.build_deny_response_with_metadata(
-                ResponseAuthority::unverified(authority.snapshot.as_ref()),
+                ResponseAuthority::unverified(authority.snapshot.as_ref(), authority.tenant),
                 request,
                 denial,
                 self.read_authority_time()?.as_secs(),
