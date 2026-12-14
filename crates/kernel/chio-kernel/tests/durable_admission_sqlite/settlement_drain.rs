@@ -81,8 +81,8 @@ fn settlement_drain_completes_257_persisted_claims() -> Result<(), Box<dyn Error
             }})),
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         };
         let receipt = ChioReceipt::sign(body, &keypair)?;
         assert!(receipt.verify_integrity_embedded_key()?);
