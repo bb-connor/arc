@@ -75,7 +75,7 @@ fn advance(
     fixture.authority.work_graph_store().advance(
         &canonical_test_hash(prior)?,
         next,
-        &trusted_swarm_witness_keys(),
+        &swarm_witness_pins()?,
         &fixture.authority.mutation_fence(),
         NOW,
     )?;

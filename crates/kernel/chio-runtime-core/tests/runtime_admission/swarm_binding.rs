@@ -40,7 +40,7 @@ impl BindingFixture {
     ) -> TestResult<Self> {
         chio_swarm_authority::verify_swarm_authority_for_admission(
             &swarm,
-            &trusted_swarm_witness_keys(),
+            &swarm_witness_pins()?,
         )?;
         let inner = operation_owned::Fixture::with_request(true, |source, authority| {
             let args = serde_json::json!({"record": "vendor-ledger-7", "value": "closed"});
