@@ -1940,6 +1940,9 @@ fn oid4vp_request_and_direct_post_roundtrip_verifies() {
         &jws_signer(&holder_jws),
         &envelope.compact,
         &request,
+        &binding,
+        &jws_keys(&[&issuer_jws]),
+        &keys,
         1_710_000_200,
     )
     .expect("respond to oid4vp request");
@@ -1948,6 +1951,9 @@ fn oid4vp_request_and_direct_post_roundtrip_verifies() {
         &jws_signer(&subject),
         &envelope.compact,
         &request,
+        &binding,
+        &jws_keys(&[&issuer_jws]),
+        &keys,
         1_710_000_200,
     )
     .is_err());
