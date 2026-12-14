@@ -22,17 +22,10 @@ pub(super) fn live_admission_epoch(
     if now >= snapshot.expires_at || snapshot.allocation_state != FindingAllocationState::Consumed {
         return None;
     }
-    let terms_bytes = store
-        .get_recipe_blob(&admission.body.terms_ref.to_hex())
+    let terms: SignedFindingMarketTerms = store
+        .get_signed_artifact(&admission.body.terms_ref)
         .ok()
         .flatten()?;
-    let terms: SignedFindingMarketTerms =
-        chio_core::canonical::UntrustedJsonText::from_wire(&terms_bytes, 64 * 1024 * 1024)
-            .and_then(|input| input.decode_signed())
-            .ok()?;
-    if terms.body_ref().ok()? != admission.body.terms_ref {
-        return None;
-    }
     let epoch_length = terms.body.audit_epoch_length_secs.max(1);
     Some(now.saturating_sub(snapshot.activated_at) / epoch_length)
 }
@@ -155,21 +148,12 @@ pub(super) fn verify_current_admission_authorities(
             now,
         )?;
     }
-    let authorization_bytes = store
-        .get_recipe_blob(&admission.body.seller_authorization_ref.to_hex())
+    // The store re-derives the ref on read, so the envelope returned is
+    // the admission-bound statement.
+    let authorization: SignedFindingSellerAuthorization = store
+        .get_signed_artifact(&admission.body.seller_authorization_ref)
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "admission-bound seller authorization is not retained".to_owned())?;
-    let authorization: SignedFindingSellerAuthorization =
-        chio_core::canonical::UntrustedJsonText::from_wire(&authorization_bytes, 64 * 1024 * 1024)
-            .and_then(|input| input.decode_signed())
-            .map_err(|error| error.code().to_owned())?;
-    if authorization
-        .body_ref()
-        .map_err(|error| error.to_string())?
-        != admission.body.seller_authorization_ref
-    {
-        return Err("retained seller authorization is not the admission-bound statement".to_owned());
-    }
     // The seller is a market party. Its key resolves only through the market
     // resolver (the listing pin or `partyKeys`), so an unenrolled seller
     // refuses here.

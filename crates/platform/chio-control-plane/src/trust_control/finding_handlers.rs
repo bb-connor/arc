@@ -765,11 +765,25 @@ pub(crate) async fn handle_register_finding_profile(
     {
         return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string());
     }
-    let digest = chio_core::sha256_hex(&profile_bytes);
-    match store.put_recipe_blob(&digest, &profile_bytes, now) {
+    let _ = profile_bytes;
+    let profile_ref = match request.profile.body_ref() {
+        Ok(profile_ref) => profile_ref,
+        Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    };
+    let envelope_bytes = match chio_core::canonical_json_bytes(&request.profile) {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return plain_http_error(StatusCode::BAD_REQUEST, "profile failed canonicalization")
+        }
+    };
+    match store.put_signed_artifact::<chio_finding::profile::FindingChallengeVerifierProfile>(
+        &profile_ref,
+        &envelope_bytes,
+        now,
+    ) {
         Ok(_) => Json(serde_json::json!({
             "profileId": request.profile.body.profile_id,
-            "envelopeSha256": digest,
+            "profileRef": profile_ref.to_hex(),
         }))
         .into_response(),
         Err(error) => plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
@@ -875,6 +889,24 @@ fn seller_capability_binding(
             .map_err(|error| error.to_string())?
             .id(),
     })
+}
+
+/// Retain a signed artifact under its body ref. The store re-derives the
+/// ref and refuses a different envelope for a ref it already holds.
+fn retain_signed_artifact<T>(
+    store: &SqliteFindingMarketStore,
+    envelope: &chio_core::receipt::lineage::SignedExportEnvelope<T>,
+    now: u64,
+) -> Result<(), String>
+where
+    T: chio_core::receipt::lineage::SignedExportPayload + serde::Serialize,
+{
+    let body_ref = envelope.body_ref().map_err(|error| error.to_string())?;
+    let bytes = chio_core::canonical_json_bytes(envelope).map_err(|error| error.to_string())?;
+    store
+        .put_signed_artifact::<T>(&body_ref, &bytes, now)
+        .map(|_| ())
+        .map_err(|error| format!("{} retention failed: {error}", T::SCHEMA_ID))
 }
 
 fn verify_seller_authorization_lifecycle(
@@ -1659,8 +1691,11 @@ pub(crate) async fn handle_activate_finding(
     // activation. Digest-addressed storage proves only byte identity, so
     // re-run its body validation, governance signature, and liveness
     // checks before any profile field influences admission.
-    let profile_bytes = match store.get_recipe_blob(&admission.profile_ref.to_hex()) {
-        Ok(Some(bytes)) => bytes,
+    let profile = match store
+        .get_signed_artifact::<chio_finding::profile::FindingChallengeVerifierProfile>(
+            &admission.profile_ref,
+        ) {
+        Ok(Some(profile)) => profile,
         Ok(None) => {
             return plain_http_error(
                 StatusCode::BAD_REQUEST,
@@ -1669,18 +1704,6 @@ pub(crate) async fn handle_activate_finding(
         }
         Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
     };
-    let profile: SignedFindingChallengeVerifierProfile =
-        match chio_core::canonical::UntrustedJsonText::from_wire(&profile_bytes, 64 * 1024 * 1024)
-            .and_then(|input| input.decode_signed())
-        {
-            Ok(profile) => profile,
-            Err(_) => {
-                return plain_http_error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "retained profile failed deserialization",
-                )
-            }
-        };
     if let Err(error) = verify_profile_for_activation(
         &profile,
         &admission.profile_ref,
@@ -1907,38 +1930,13 @@ pub(crate) async fn handle_activate_finding(
         }
     }
 
-    // Terms binding for later epoch computation: retain the exact terms
-    // envelope digest-addressed, since the admission binds it.
-    let terms_json = match chio_core::canonical_json_bytes(&request.terms) {
-        Ok(bytes) => bytes,
-        Err(_) => {
-            return plain_http_error(StatusCode::BAD_REQUEST, "terms failed canonicalization")
-        }
-    };
-    let terms_digest = chio_core::sha256_hex(&terms_json);
-    if store
-        .put_recipe_blob(&terms_digest, &terms_json, now)
-        .is_err()
-    {
-        return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, "terms retention failed");
+    // Retain the terms and seller authorization by body ref, since the
+    // admission binds both by ref.
+    if let Err(error) = retain_signed_artifact(&store, &request.terms, now) {
+        return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error);
     }
-    let authorization_json = match chio_core::canonical_json_bytes(&request.seller_authorization) {
-        Ok(bytes) => bytes,
-        Err(_) => {
-            return plain_http_error(
-                StatusCode::BAD_REQUEST,
-                "seller authorization failed canonicalization",
-            )
-        }
-    };
-    if store
-        .put_recipe_blob(&authorization_digest, &authorization_json, now)
-        .is_err()
-    {
-        return plain_http_error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "seller authorization retention failed",
-        );
+    if let Err(error) = retain_signed_artifact(&store, &request.seller_authorization, now) {
+        return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error);
     }
 
     // Validate every fee terminal and install every idempotency fence

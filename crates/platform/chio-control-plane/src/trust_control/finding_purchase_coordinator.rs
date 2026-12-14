@@ -1142,19 +1142,15 @@ impl FindingPurchaseCoordinator {
                     "reservation clock predates admission activation".to_owned(),
                 ));
             }
-            let terms_bytes = self
+            let terms: SignedFindingMarketTerms = self
                 .admissions
-                .get_recipe_blob(&admission.body.terms_ref.to_hex())
+                .get_signed_artifact(&admission.body.terms_ref)
                 .map_err(|error| PurchaseCoordinatorError::Store(error.to_string()))?
                 .ok_or_else(|| {
                     PurchaseCoordinatorError::ParticipationBinding(
                         "admission-bound terms are not retained".to_owned(),
                     )
                 })?;
-            let terms: SignedFindingMarketTerms =
-                chio_core::canonical::UntrustedJsonText::from_wire(&terms_bytes, 64 * 1024 * 1024)
-                    .and_then(|input| input.decode_signed())
-                    .map_err(PurchaseCoordinatorError::from)?;
             terms.body.validate().map_err(|error| {
                 PurchaseCoordinatorError::ParticipationBinding(error.to_string())
             })?;
