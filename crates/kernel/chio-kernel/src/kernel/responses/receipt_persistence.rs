@@ -6,6 +6,7 @@ use crate::kernel::effect_obligation::publication::{ReceiptAppendFailure, Receip
 use crate::kernel::signing_task::sign_one;
 use chio_core::receipt::metadata::{ReceiptSessionAnchorV1, SESSION_ANCHOR_METADATA_KEY};
 use chio_core_types::crypto::{AuthorityRole, KeyId};
+use chio_core_types::receipt::signing::ReceiptSigningHandle;
 use chio_kernel_core::VerifiedCapability;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -88,25 +89,28 @@ impl ChioKernel {
             .parse::<u64>()
             .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?
             / 1_000;
-        let authority = self
-            .finding_pool_receipt_authority
-            .as_ref()
-            .ok_or_else(|| {
-                KernelError::ReceiptSigningFailed(
-                    crate::finding_pool::FindingPoolLedgerError::ReceiptAuthorityMissing
-                        .to_string(),
-                )
-            })?;
-        self.build_and_sign_receipt_with_authority(
+        let snapshot = self.authority_snapshot();
+        let authorities = snapshot.authorities();
+        let missing = || {
+            KernelError::ReceiptSigningFailed(
+                crate::finding_pool::FindingPoolLedgerError::ReceiptAuthorityMissing.to_string(),
+            )
+        };
+        let signer = authorities.finding_pool().ok_or_else(missing)?;
+        let key_id = authorities
+            .key_id(AuthorityRole::FindingPool)
+            .ok_or_else(missing)?;
+        let body = self.prepare_receipt_body(
             ReceiptParams {
                 request_id: None,
                 capability_id: &mutation.allocation_envelope_sha256,
+                subject: None,
                 tool_name: "finding_pool_mutation",
                 server_id: "chio-kernel",
                 decision: Decision::Allow,
                 action,
                 content_hash,
-                canonical_content,
+                canonical_content: Vec::new(),
                 metadata: Some(serde_json::json!({
                     "finding_pool_mutation": parameters,
                 })),
@@ -114,9 +118,16 @@ impl ChioKernel {
                 trust_level: chio_core::receipt::kinds::TrustLevel::Mediated,
                 tenant_id: mutation.tenant_id.clone(),
             },
-            Arc::new(authority.clone()),
+            key_id,
             None,
-        )
+        )?;
+        // CR-6: only the FindingPool slot signs a pool mutation receipt.
+        // ChioReceipt signs under chio.receipt.v1, which this role refuses,
+        // so issuance fails closed until core signs this body under
+        // chio.finding.pool-mutation-receipt.v1.
+        let handle = ReceiptSigningHandle::from_content_preimage(canonical_content);
+        ChioReceipt::sign_with_handle(body, signer, handle)
+            .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))
     }
 
     /// Use the selection retained at request entry. Only verified admission

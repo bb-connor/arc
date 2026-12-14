@@ -279,6 +279,7 @@ impl ChioKernel {
                                     .rejection_metadata(runtime_admission_metadata),
                                 validated_governed_admission: validated_governed_admission.as_ref(),
                                 original_signing: (snapshot, verified),
+                                tenant: authority.tenant,
                                 budget_lease_acquired: false,
                             })
                             .map(ControlFlow::Break);
