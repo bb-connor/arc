@@ -239,7 +239,7 @@ fn participant_acceptances_bind_every_affected_statement_after_the_dispute_windo
     ));
 
     let mut expired_finalization_trust = finalization_trust.clone();
-    expired_finalization_trust.trusted_time_unix_ms = 600;
+    expired_finalization_trust.trusted_time_unix_ms = 250_000;
     assert!(matches!(
         prepare_clearing_round_finalization(
             finalizing_head,
@@ -839,4 +839,5 @@ fn signed_abort_releases_only_after_complete_zero_dispatch_and_the_winning_fence
     Ok(())
 }
 
+#[path = "clearing/netting_edge_cases.rs"]
 mod netting_edge_cases;

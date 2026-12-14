@@ -26,7 +26,7 @@ fn zero_intent_round_requires_typed_reconciliation_before_satisfaction() -> Test
         .ok_or("finalized projection omitted the round head")?;
     let finalized_obligations =
         advance_anchored_obligations(&request.obligations, &finalized_heads)?;
-    authority_trust.trusted_time_unix_ms = 564;
+    authority_trust.trusted_time_unix_ms = at(4);
     let body = prepare_clearing_zero_intent_reconciliation(
         finalized_head,
         &finalized_obligations,
@@ -34,7 +34,7 @@ fn zero_intent_round_requires_typed_reconciliation_before_satisfaction() -> Test
         signed_output,
         &authority_trust,
         digest("zero-intent-reconciliation-authority"),
-        564,
+        at(4),
     )?;
     let signed =
         SignedClearingZeroIntentReconciliationV1::sign(body, &subject(obligation_authority))?;
@@ -71,7 +71,7 @@ fn zero_intent_round_requires_typed_reconciliation_before_satisfaction() -> Test
         verify_clearing_lifecycle_replay_authority(finalized_head, &replay, &pins, None, None,)?,
         ClearingReplayResultV1::Direct
     );
-    let view = signed_anchor_view(finalized_heads.clone(), 564)?;
+    let view = signed_anchor_view(finalized_heads.clone(), at(4))?;
     let verified_view = verify_economic_state_view(view.clone(), &state_anchor_pins()?)?;
     let batch = signed_projection_batch(&projection, &view)?;
     let verifier = ClearingLifecycleReplayBatchVerifier::new(replay, pins, None, None)?;

@@ -230,7 +230,7 @@ pub fn signed_request(
             key_epoch: 7,
             algorithm_version: CLEARING_ALGORITHM_V1.to_owned(),
             valid_from_unix_ms: 50,
-            expires_at_unix_ms: 1_000,
+            expires_at_unix_ms: 300_000,
             participants: ["A", "B", "C"]
                 .into_iter()
                 .map(|participant| ClearingParticipantBindingV1 {
@@ -256,7 +256,7 @@ pub fn signed_request(
                     algorithm_version: CLEARING_ALGORITHM_V1.to_owned(),
                     key_epoch: 1,
                     accepted_at_unix_ms: 90,
-                    expires_at_unix_ms: 600,
+                    expires_at_unix_ms: 250_000,
                 },
                 &subject(&participant_key(participant)),
             )
@@ -281,7 +281,7 @@ pub fn signed_request(
             has_more: false,
             next_cursor: None,
             issued_at_unix_ms: 80,
-            expires_at_unix_ms: 200,
+            expires_at_unix_ms: 250_000,
         },
         &subject(obligation_authority),
     )?;
@@ -367,7 +367,7 @@ pub fn signed_acceptances(
                     participant_id: statement.participant_id.clone(),
                     key_epoch: 1,
                     accepted_at_unix_ms: 510,
-                    expires_at_unix_ms: 600,
+                    expires_at_unix_ms: 250_000,
                 },
                 &subject(&participant_key(&statement.participant_id)),
             )?)

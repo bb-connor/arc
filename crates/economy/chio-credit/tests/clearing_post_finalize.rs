@@ -8,7 +8,11 @@
 //! and chio-credit's dev-dependency on chio-federation enables its
 //! `test-support` feature.
 //!
-//! L8 API this file uses (as sketched in the T5 blocker report):
+//! L8 API this file uses. One fixture per quorum action: the first issue for
+//! an (action, scope) seals the log and any other pair is refused. Accessors
+//! return `Result<_, QuorumFixtureError>`. Quorum times are whole seconds from
+//! the `QUORUM_FIXTURE_*` consts; the round finalizes at or before issuance
+//! and is written at `QUORUM_FIXTURE_NOW`.
 //! - `QuorumFixture::new(domain: QuorumAuthorizationDomain) -> Result<QuorumFixture, _>`
 //! - `QuorumFixture::verified_authorization(&self, action: &QuorumActionPreimageV1,
 //!   scope_id: &str) -> Result<VerifiedQuorumAuthorization, _>`
@@ -35,8 +39,28 @@ use chio_credit::clearing::{
     SignedClearingSettlementIntentV1,
 };
 use chio_federation::quorum_cert::QuorumAuthorizationDomain;
-use chio_federation::test_support::QuorumFixture;
+use chio_federation::test_support::{
+    QuorumFixture, QUORUM_FIXTURE_COMPLETED_AT, QUORUM_FIXTURE_NOW,
+};
 use flow_support::*;
+
+/// The finalization write clock: the fixture's verification second, in ms.
+/// Every later step is offset from it.
+pub fn at(offset_ms: u64) -> u64 {
+    QUORUM_FIXTURE_NOW * 1_000 + offset_ms
+}
+
+/// Replay pins after finalization, with the fixture's quorum completion.
+pub fn post_pins(
+    round: &FinalizingRound,
+    trusted_time_unix_ms: u64,
+) -> ClearingLifecycleAuthorityPinsV1 {
+    ClearingLifecycleAuthorityPinsV1 {
+        trusted_time_unix_ms,
+        quorum_completion_time_unix_ms: Some(QUORUM_FIXTURE_COMPLETED_AT * 1_000),
+        ..round.replay_pins.clone()
+    }
+}
 
 /// Finalize `round` through the live composer with a fixture quorum, and
 /// return the finalized projection and its replay.
@@ -57,7 +81,7 @@ pub fn finalize(
         &round.signed_finalization,
         quorum.verified_authorization(&action, scope_id)?,
         &ClearingAuthorityTrustV1 {
-            trusted_time_unix_ms: 560,
+            trusted_time_unix_ms: at(0),
             ..round.finalization_trust.clone()
         },
     )?;
@@ -105,8 +129,8 @@ fn accepted_round_finalizes_dispatches_reconciles_and_satisfies() -> TestResult 
         verify_clearing_lifecycle_replay_authority(
             finalizing_head,
             &finalization_replay,
-            &round.pins_at(560),
-            Some(&quorum.history()),
+            &post_pins(&round, at(0)),
+            Some(&quorum.history()?),
             Some(closed_dispute_window),
         )?,
         ClearingReplayResultV1::HistoricalFinalization {
@@ -118,7 +142,7 @@ fn accepted_round_finalizes_dispatches_reconciles_and_satisfies() -> TestResult 
         verify_clearing_lifecycle_replay_authority(
             finalizing_head,
             &finalization_replay,
-            &round.pins_at(560),
+            &post_pins(&round, at(0)),
             None,
             Some(closed_dispute_window),
         )
@@ -182,7 +206,7 @@ fn accepted_round_finalizes_dispatches_reconciles_and_satisfies() -> TestResult 
         signed_intent,
         effect_slot.clone(),
         &ClearingAuthorityTrustV1 {
-            trusted_time_unix_ms: 561,
+            trusted_time_unix_ms: at(1),
             ..finalization_trust.clone()
         },
     )?;
@@ -202,7 +226,7 @@ fn accepted_round_finalizes_dispatches_reconciles_and_satisfies() -> TestResult 
         verify_clearing_lifecycle_replay_authority(
             finalized_head,
             &dispatch_replay,
-            &round.pins_at(561),
+            &post_pins(&round, at(1)),
             None,
             None,
         )?,
@@ -223,7 +247,7 @@ fn accepted_round_finalizes_dispatches_reconciles_and_satisfies() -> TestResult 
         verify_clearing_lifecycle_replay_authority(
             finalized_head,
             &wrong_source,
-            &round.pins_at(561),
+            &post_pins(&round, at(1)),
             None,
             None,
         )
@@ -241,7 +265,7 @@ fn accepted_round_finalizes_dispatches_reconciles_and_satisfies() -> TestResult 
         verify_clearing_lifecycle_replay_authority(
             finalized_head,
             &wrong_intent,
-            &round.pins_at(561),
+            &post_pins(&round, at(1)),
             None,
             None,
         )
@@ -260,7 +284,7 @@ fn accepted_round_finalizes_dispatches_reconciles_and_satisfies() -> TestResult 
         verify_clearing_lifecycle_replay_authority(
             finalized_head,
             &wrong_idempotency,
-            &round.pins_at(561),
+            &post_pins(&round, at(1)),
             None,
             None,
         )
@@ -285,8 +309,8 @@ fn accepted_round_finalizes_dispatches_reconciles_and_satisfies() -> TestResult 
         advance_anchored_obligations(&request.obligations, &dispatch_heads)?;
     let mut committed_slot = effect_slot.clone();
     committed_slot.state = EconomicEffectStateV1::DispatchCommitted;
-    let committed_slot_head = effect_slot_successor(ready_slot_head, &committed_slot, 562)?;
-    finalization_trust.trusted_time_unix_ms = 562;
+    let committed_slot_head = effect_slot_successor(ready_slot_head, &committed_slot, at(2))?;
+    finalization_trust.trusted_time_unix_ms = at(2);
     let reconciliation = SignedClearingSettlementReconciliationV1::sign(
         ClearingSettlementReconciliationBodyV1 {
             schema: CLEARING_SETTLEMENT_RECONCILIATION_SCHEMA.to_owned(),
@@ -309,7 +333,7 @@ fn accepted_round_finalizes_dispatches_reconciles_and_satisfies() -> TestResult 
             authority_digest: digest("settlement-reconciliation-authority"),
             disposition_authority_id: finalization_trust.obligation_authority_id.clone(),
             disposition_authority_key_epoch: finalization_trust.obligation_key_epoch,
-            observed_at_unix_ms: 562,
+            observed_at_unix_ms: at(2),
         },
         &subject(&obligation_authority),
     )?;
@@ -339,7 +363,7 @@ fn accepted_round_finalizes_dispatches_reconciles_and_satisfies() -> TestResult 
         verify_clearing_lifecycle_replay_authority_with_outcome(
             dispatching_head,
             &reconciliation_replay,
-            &round.pins_at(562),
+            &post_pins(&round, at(2)),
             None,
             None,
             Some(&ReplaySettledOutcome),
@@ -352,14 +376,14 @@ fn accepted_round_finalizes_dispatches_reconciles_and_satisfies() -> TestResult 
             .iter()
             .map(|obligation| obligation.head.clone()),
     );
-    let reconciliation_view = signed_anchor_view(reconciliation_heads, 562)?;
+    let reconciliation_view = signed_anchor_view(reconciliation_heads, at(2))?;
     let verified_reconciliation_view =
         verify_economic_state_view(reconciliation_view.clone(), &state_anchor_pins()?)?;
     let reconciliation_batch =
         signed_projection_batch(&reconciliation_projection, &reconciliation_view)?;
     let replay_verifier = ClearingLifecycleReplayBatchVerifier::new(
         reconciliation_replay.clone(),
-        round.pins_at(562),
+        post_pins(&round, at(2)),
         None,
         None,
     )?
@@ -420,7 +444,7 @@ fn accepted_round_finalizes_dispatches_reconciles_and_satisfies() -> TestResult 
     let reconciled_obligations =
         advance_anchored_obligations(&request.obligations, &reconciled_heads)?;
     let mut satisfaction_trust = finalization_trust.clone();
-    satisfaction_trust.trusted_time_unix_ms = 563;
+    satisfaction_trust.trusted_time_unix_ms = at(3);
     let satisfaction_body = prepare_clearing_round_satisfaction(
         reconciled_round_head,
         &reconciled_obligations,
@@ -428,7 +452,7 @@ fn accepted_round_finalizes_dispatches_reconciles_and_satisfies() -> TestResult 
         &signed_output,
         &satisfaction_trust,
         digest("round-satisfaction-authority"),
-        563,
+        at(3),
     )?;
     let signed_satisfaction = SignedClearingRoundSatisfactionV1::sign(
         satisfaction_body,
@@ -480,19 +504,19 @@ fn accepted_round_finalizes_dispatches_reconciles_and_satisfies() -> TestResult 
         verify_clearing_lifecycle_replay_authority(
             reconciled_round_head,
             &satisfaction_replay,
-            &round.pins_at(563),
+            &post_pins(&round, at(3)),
             None,
             None,
         )?,
         ClearingReplayResultV1::Direct
     );
-    let satisfaction_view = signed_anchor_view(reconciled_heads.clone(), 563)?;
+    let satisfaction_view = signed_anchor_view(reconciled_heads.clone(), at(3))?;
     let verified_satisfaction_view =
         verify_economic_state_view(satisfaction_view.clone(), &state_anchor_pins()?)?;
     let satisfaction_batch = signed_projection_batch(&satisfaction_projection, &satisfaction_view)?;
     let satisfaction_verifier = ClearingLifecycleReplayBatchVerifier::new(
         satisfaction_replay,
-        round.pins_at(563),
+        post_pins(&round, at(3)),
         None,
         None,
     )?;
@@ -530,7 +554,7 @@ fn accepted_round_finalizes_dispatches_reconciles_and_satisfies() -> TestResult 
         verify_clearing_lifecycle_replay_authority_with_outcome(
             dispatching_head,
             &substituted_reconciliation,
-            &round.pins_at(562),
+            &post_pins(&round, at(2)),
             None,
             None,
             Some(&ReplaySettledOutcome),
@@ -559,8 +583,8 @@ fn accepted_round_finalizes_dispatches_reconciles_and_satisfies() -> TestResult 
         verify_clearing_lifecycle_replay_authority(
             finalizing_head,
             &substituted_lineage,
-            &round.pins_at(560),
-            Some(&quorum.history()),
+            &post_pins(&round, at(0)),
+            Some(&quorum.history()?),
             Some(closed_dispute_window),
         )
         .err(),
@@ -619,12 +643,12 @@ impl FinalizedRound {
             .ok_or("round has no such intent")?)
     }
 
-    pub fn quorum_history(&self) -> ClearingQuorumHistory {
-        ClearingQuorumHistory {
-            resolver: self.quorum.roster_resolver(),
-            log: self.quorum.sealed_log(),
-            trust: self.quorum.trust_store(),
-        }
+    pub fn quorum_history(&self) -> FixtureResult<ClearingQuorumHistory> {
+        Ok(ClearingQuorumHistory {
+            resolver: self.quorum.roster_resolver()?,
+            log: self.quorum.sealed_log()?,
+            trust: self.quorum.trust_store()?,
+        })
     }
 
     pub fn dispatch_replay(
@@ -762,20 +786,20 @@ fn finalized_round_admits_only_live_quorum_and_dispatch_is_effect_fenced() -> Te
                 authority_digest: digest("abort-authority"),
                 quorum_burn_checkpoint_digest: Some(digest("burned-slot")),
             },
-            561,
+            at(1),
         ),
         Err(ClearingError::IllegalLifecycleTransition)
     ));
 
     // A replayed completion is history, never authority for a new write;
     // only the live quorum check advances the anchor.
-    let current_view = signed_anchor_view(next_heads_of(&round.finalizing), 560)?;
+    let current_view = signed_anchor_view(next_heads_of(&round.finalizing), at(0))?;
     let verified_current = verify_economic_state_view(current_view.clone(), &state_anchor_pins()?)?;
     let finalized_batch = signed_projection_batch(&fixture.finalized, &current_view)?;
     let verifier = ClearingLifecycleReplayBatchVerifier::new(
         fixture.finalization_replay.clone(),
-        round.pins_at(560),
-        Some(Arc::new(fixture.quorum_history())),
+        post_pins(&round, at(0)),
+        Some(Arc::new(fixture.quorum_history()?)),
         Some(Arc::new(DisputeWindow {
             unresolved_dispute_count: 0,
         })),
@@ -796,9 +820,9 @@ fn finalized_round_admits_only_live_quorum_and_dispatch_is_effect_fenced() -> Te
         &verified_current,
         finalized_batch,
         &state_anchor_pins()?,
-        &fixture.quorum.expected(&action, scope_id),
-        &fixture.quorum.execution(560),
-        560,
+        &fixture.quorum.expected(&action, scope_id)?,
+        &fixture.quorum.execution(QUORUM_FIXTURE_NOW)?,
+        at(0),
     )?;
 
     let first_intent = fixture.intent(0)?;
@@ -808,7 +832,7 @@ fn finalized_round_admits_only_live_quorum_and_dispatch_is_effect_fenced() -> Te
         &fixture.obligations,
         first_intent,
         first_slot.clone(),
-        &fixture.trust_at(561),
+        &fixture.trust_at(at(1)),
     )?;
     validate_schema(
         "clearing-round-transition-proof.v1.json",
@@ -826,7 +850,7 @@ fn finalized_round_admits_only_live_quorum_and_dispatch_is_effect_fenced() -> Te
         first_dispatch.operation_id(),
         Some(first_slot.operation_id.as_str())
     );
-    let mut dispatch_view = signed_anchor_view(fixture.heads.clone(), 561)?;
+    let mut dispatch_view = signed_anchor_view(fixture.heads.clone(), at(1))?;
     dispatch_view.absent_resource_keys = vec![first_slot.resource_head_key()];
     dispatch_view.absent_request_keys = vec![first_slot.request.key()];
     dispatch_view.seal(&state_anchor_signer(), &state_anchor_pins()?)?;
@@ -835,7 +859,7 @@ fn finalized_round_admits_only_live_quorum_and_dispatch_is_effect_fenced() -> Te
     let dispatch_batch = signed_projection_batch(&first_dispatch, &dispatch_view)?;
     let dispatch_verifier = ClearingLifecycleReplayBatchVerifier::new(
         fixture.dispatch_replay(first_dispatch.proof(), first_intent, &first_slot),
-        round.pins_at(561),
+        post_pins(&round, at(1)),
         None,
         None,
     )?;
@@ -906,7 +930,7 @@ fn finalized_round_admits_only_live_quorum_and_dispatch_is_effect_fenced() -> Te
         &dispatching_obligations,
         second_intent,
         second_slot,
-        &fixture.trust_at(562),
+        &fixture.trust_at(at(2)),
     )?;
     let second_round_head = round_head_of(&second_dispatch)?;
     let EconomicContentV1::Inline { value } = &second_round_head.state else {
@@ -926,7 +950,7 @@ fn finalized_round_admits_only_live_quorum_and_dispatch_is_effect_fenced() -> Te
             &dispatching_obligations,
             second_intent,
             reused_operation,
-            &fixture.trust_at(562),
+            &fixture.trust_at(at(2)),
         ),
         Err(ClearingError::AuthorityVerification)
     ));
@@ -953,7 +977,7 @@ fn dispatched() -> FixtureResult<Dispatched> {
         &fixture.obligations,
         &intent,
         slot.clone(),
-        &fixture.trust_at(561),
+        &fixture.trust_at(at(1)),
     )?;
     let heads = next_heads_of(&dispatch);
     let round_head = round_head_in(&heads)?.clone();
@@ -964,7 +988,7 @@ fn dispatched() -> FixtureResult<Dispatched> {
     let obligations = advance_anchored_obligations(&fixture.round.request.obligations, &heads)?;
     let mut committed_slot = slot.clone();
     committed_slot.state = EconomicEffectStateV1::DispatchCommitted;
-    let committed_slot_head = effect_slot_successor(ready_slot_head, &committed_slot, 562)?;
+    let committed_slot_head = effect_slot_successor(ready_slot_head, &committed_slot, at(2))?;
     Ok(Dispatched {
         fixture,
         round_head,
@@ -1002,7 +1026,7 @@ fn terminal_clearing_transitions_require_a_dedicated_projection() -> TestResult 
                 &dispatched.round_head,
                 &dispatched.obligations,
                 transition,
-                562,
+                at(2),
             ),
             Err(ClearingError::IllegalLifecycleTransition)
         ));
@@ -1037,7 +1061,7 @@ fn settled_reconciliation_terminalizes_the_slot_and_round_attempt_together() -> 
         &committed_slot_head,
         intent,
         &reconciliation,
-        &fixture.trust_at(563),
+        &fixture.trust_at(at(3)),
         &projection_support::SettledOutcome,
     )?;
     assert_eq!(
@@ -1084,7 +1108,7 @@ fn settled_reconciliation_terminalizes_the_slot_and_round_attempt_together() -> 
 
     let mut current_heads = vec![round_head.clone(), committed_slot_head.clone()];
     current_heads.extend(obligations.iter().map(|obligation| obligation.head.clone()));
-    let current_view = signed_anchor_view(current_heads, 563)?;
+    let current_view = signed_anchor_view(current_heads, at(3))?;
     let verified_current = verify_economic_state_view(current_view.clone(), &state_anchor_pins()?)?;
     let batch = signed_projection_batch(&projection, &current_view)?;
     let replay = ClearingLifecycleReplayV1 {
@@ -1103,7 +1127,7 @@ fn settled_reconciliation_terminalizes_the_slot_and_round_attempt_together() -> 
     // The terminal slot needs the settlement outcome verifier.
     let without_outcome = ClearingLifecycleReplayBatchVerifier::new(
         replay.clone(),
-        fixture.round.pins_at(563),
+        post_pins(&fixture.round, at(3)),
         None,
         None,
     )?;
@@ -1113,9 +1137,13 @@ fn settled_reconciliation_terminalizes_the_slot_and_round_attempt_together() -> 
         &state_anchor_pins()?,
         &without_outcome,
     ));
-    let with_outcome =
-        ClearingLifecycleReplayBatchVerifier::new(replay, fixture.round.pins_at(563), None, None)?
-            .with_settlement_outcome_verifier(Arc::new(projection_support::SettledOutcome));
+    let with_outcome = ClearingLifecycleReplayBatchVerifier::new(
+        replay,
+        post_pins(&fixture.round, at(3)),
+        None,
+        None,
+    )?
+    .with_settlement_outcome_verifier(Arc::new(projection_support::SettledOutcome));
     verify_economic_state_batch_advance(
         &verified_current,
         batch,
@@ -1149,7 +1177,7 @@ fn no_effect_retries_and_unknown_outcomes_remain_effect_slot_fenced() -> TestRes
         &committed_slot_head,
         intent,
         &no_effect_reconciliation,
-        &fixture.trust_at(563),
+        &fixture.trust_at(at(3)),
         &projection_support::PermanentNoEffectOutcome,
     )?;
     let no_effect_heads = next_heads_of(&no_effect);
@@ -1161,7 +1189,7 @@ fn no_effect_retries_and_unknown_outcomes_remain_effect_slot_fenced() -> TestRes
         &no_effect_obligations,
         intent,
         retry_slot.clone(),
-        &fixture.trust_at(564),
+        &fixture.trust_at(at(4)),
     )?;
     let retry_round = round_head_of(&retry)?;
     let EconomicContentV1::Inline { value: retry_state } = retry_round.state else {
@@ -1186,7 +1214,7 @@ fn no_effect_retries_and_unknown_outcomes_remain_effect_slot_fenced() -> TestRes
         &committed_slot_head,
         intent,
         &unknown_reconciliation,
-        &fixture.trust_at(563),
+        &fixture.trust_at(at(3)),
         &projection_support::UnknownOutcome,
     )?;
     let unknown_heads = next_heads_of(&unknown);
@@ -1204,7 +1232,7 @@ fn no_effect_retries_and_unknown_outcomes_remain_effect_slot_fenced() -> TestRes
             &unknown_obligations,
             intent,
             blocked_retry_slot,
-            &fixture.trust_at(564),
+            &fixture.trust_at(at(4)),
         ),
         Err(ClearingError::IllegalLifecycleTransition)
     ));
@@ -1215,7 +1243,7 @@ fn no_effect_retries_and_unknown_outcomes_remain_effect_slot_fenced() -> TestRes
         &unknown_obligations,
         remaining_intent,
         remaining_slot,
-        &fixture.trust_at(564),
+        &fixture.trust_at(at(4)),
     )?;
 
     let settled_reconciliation = fixture.reconciliation(
@@ -1230,7 +1258,7 @@ fn no_effect_retries_and_unknown_outcomes_remain_effect_slot_fenced() -> TestRes
         unknown_slot_head,
         intent,
         &settled_reconciliation,
-        &fixture.trust_at(565),
+        &fixture.trust_at(at(5)),
         &projection_support::SettledOutcome,
     )?;
     let resolved_round = round_head_of(&resolved)?;
