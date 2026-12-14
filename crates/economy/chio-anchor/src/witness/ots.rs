@@ -102,9 +102,9 @@ impl AnchorWitnessClient for OtsClient {
         // Hash the witness-state-excluded BatchHashInput view, not the full
         // body. Hashing the full body creates a circular reference
         // through `witness_state` (the receipt embeds the body_hash
-        // and the body embeds the receipt). The Rekor lane already
-        // routes through `batch_body_hash`; OTS must do the same so
-        // both lanes commit to the same canonical pre-witness view.
+        // and the body embeds the receipt). Every witness lane routes
+        // through `batch_body_hash` so all of them commit to the same
+        // canonical pre-witness view.
         let body_hash = batch_body_hash(batch)?;
         let body_hash_bytes = body_hash.as_bytes().to_vec();
 
