@@ -60,9 +60,17 @@ fn a_policy_requiring_a_retired_claim_family_is_refused() -> Result<(), CliError
     ] {
         let policy = serde_json::to_vec(&serde_json::json!({ "required_claims": [claim] }))?;
         let requirements = verifier_policy_claim_requirements(&policy)?;
+        let retired = requirements
+            .retired_family()
+            .ok_or_else(|| CliError::Other(format!("{claim} was not refused")))?;
         assert_eq!(
-            requirements.retired_family(),
-            Some(format!("proof verify: {family} claims are no longer verifiable").as_str()),
+            retired.message,
+            format!("proof verify: {family} claims are no longer verifiable"),
+            "{claim}"
+        );
+        assert_eq!(
+            retired.code.urn,
+            format!("urn:chio:error:transaction:{family}-claims-removed"),
             "{claim}"
         );
     }

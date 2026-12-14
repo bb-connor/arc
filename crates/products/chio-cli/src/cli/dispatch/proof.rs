@@ -77,36 +77,53 @@ const VERIFIER_CLAIM_PREFIXES: [&str; 12] = [
 /// runtime-security family went with its verifier (#2054); the D2 families
 /// had no production signer. `claim.market.` was proved only through
 /// trust-market context.
-const RETIRED_CLAIM_FAMILIES: &[(&str, &str)] = &[
-    (
-        CLAIM_PREFIX_RUNTIME,
-        "proof verify: runtime-security claims are no longer verifiable",
-    ),
-    (
-        CLAIM_PREFIX_TRUST_MARKET,
-        "proof verify: trust-market claims are no longer verifiable",
-    ),
-    (
-        CLAIM_PREFIX_MARKET,
-        "proof verify: trust-market claims are no longer verifiable",
-    ),
-    (
-        CLAIM_PREFIX_COMMERCE,
-        "proof verify: commerce-order claims are no longer verifiable",
-    ),
-    (
-        CLAIM_PREFIX_ENTERPRISE,
-        "proof verify: enterprise-export claims are no longer verifiable",
-    ),
-    (
-        CLAIM_PREFIX_AGENT_WEB,
-        "proof verify: agent-web claims are no longer verifiable",
-    ),
-    (
-        CLAIM_PREFIX_RISK,
-        "proof verify: risk claims are no longer verifiable",
-    ),
+const RETIRED_CLAIM_FAMILIES: &[(&str, RetiredClaimFamily)] = &[
+    (CLAIM_PREFIX_RUNTIME, RETIRED_RUNTIME_SECURITY),
+    (CLAIM_PREFIX_TRUST_MARKET, RETIRED_TRUST_MARKET),
+    (CLAIM_PREFIX_MARKET, RETIRED_TRUST_MARKET),
+    (CLAIM_PREFIX_COMMERCE, RETIRED_COMMERCE_ORDER),
+    (CLAIM_PREFIX_ENTERPRISE, RETIRED_ENTERPRISE_EXPORT),
+    (CLAIM_PREFIX_AGENT_WEB, RETIRED_AGENT_WEB),
+    (CLAIM_PREFIX_RISK, RETIRED_RISK),
 ];
+
+/// A removed claim family: its registered refusal code and message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RetiredClaimFamily {
+    code: &'static chio_errors::ErrorCodeSpec,
+    message: &'static str,
+}
+
+impl RetiredClaimFamily {
+    fn refusal(self) -> CliError {
+        CliError::registry_error(self.code, self.message)
+    }
+}
+
+const RETIRED_RUNTIME_SECURITY: RetiredClaimFamily = RetiredClaimFamily {
+    code: &chio_errors::_generated::error_codes::TRANSACTION_RUNTIME_SECURITY_CLAIMS_REMOVED,
+    message: "proof verify: runtime-security claims are no longer verifiable",
+};
+const RETIRED_TRUST_MARKET: RetiredClaimFamily = RetiredClaimFamily {
+    code: &chio_errors::_generated::error_codes::TRANSACTION_TRUST_MARKET_CLAIMS_REMOVED,
+    message: "proof verify: trust-market claims are no longer verifiable",
+};
+const RETIRED_COMMERCE_ORDER: RetiredClaimFamily = RetiredClaimFamily {
+    code: &chio_errors::_generated::error_codes::TRANSACTION_COMMERCE_ORDER_CLAIMS_REMOVED,
+    message: "proof verify: commerce-order claims are no longer verifiable",
+};
+const RETIRED_ENTERPRISE_EXPORT: RetiredClaimFamily = RetiredClaimFamily {
+    code: &chio_errors::_generated::error_codes::TRANSACTION_ENTERPRISE_EXPORT_CLAIMS_REMOVED,
+    message: "proof verify: enterprise-export claims are no longer verifiable",
+};
+const RETIRED_AGENT_WEB: RetiredClaimFamily = RetiredClaimFamily {
+    code: &chio_errors::_generated::error_codes::TRANSACTION_AGENT_WEB_CLAIMS_REMOVED,
+    message: "proof verify: agent-web claims are no longer verifiable",
+};
+const RETIRED_RISK: RetiredClaimFamily = RetiredClaimFamily {
+    code: &chio_errors::_generated::error_codes::TRANSACTION_RISK_CLAIMS_REMOVED,
+    message: "proof verify: risk claims are no longer verifiable",
+};
 
 #[derive(Clone, Copy)]
 enum LocalProofFamilyRoute {
@@ -821,8 +838,8 @@ pub(super) fn verify_transaction_passport_file(path: &Path) -> Result<serde_json
     .map_err(map_proof_error)?;
 
     let claim_requirements = verifier_policy_claim_requirements(&verifier_policy_bytes)?;
-    if let Some(refusal) = claim_requirements.retired_family() {
-        return Err(verifier_feature_unsupported(refusal));
+    if let Some(retired) = claim_requirements.retired_family() {
+        return Err(retired.refusal());
     }
     chio_control_plane::transaction_passport::validate_transaction_evidence_graph(
         &evidence_graph_bytes,
@@ -1531,16 +1548,16 @@ impl VerifierPolicyClaimRequirements {
 
     /// The refusal for a removed family this policy needs: a claim of a
     /// retired family or the public settlement trust-market claim.
-    fn retired_family(&self) -> Option<&'static str> {
-        for (prefix, refusal) in RETIRED_CLAIM_FAMILIES {
+    fn retired_family(&self) -> Option<RetiredClaimFamily> {
+        for (prefix, retired) in RETIRED_CLAIM_FAMILIES {
             if self.requires(prefix) {
-                return Some(refusal);
+                return Some(*retired);
             }
         }
         if self.requires_claim(
             chio_web3::settlement_proof::CLAIM_PUBLIC_SETTLEMENT_TRUST_MARKET_REFS_BOUND,
         ) {
-            return Some("proof verify: trust-market claims are no longer verifiable");
+            return Some(RETIRED_TRUST_MARKET);
         }
         None
     }

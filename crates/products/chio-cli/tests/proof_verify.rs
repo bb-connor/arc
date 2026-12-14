@@ -1722,6 +1722,10 @@ fn assert_removed_family_claim_refused(claim: &str, family: &str) {
         )),
         "{stderr}"
     );
+    assert!(
+        stderr.contains(&format!("urn:chio:error:transaction:{family}-claims-removed")),
+        "{stderr}"
+    );
 }
 
 #[test]
