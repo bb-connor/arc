@@ -168,10 +168,15 @@ pub fn first_run_trust_roots_body_digest(
 
 /// Parse `bytes` once into the closed type and verify it under the
 /// `ProofBundleIssuer` key its `signer` names in `trusted_root_signer_keys`.
+/// `expected_trust_domain` is the caller's pinned domain: a body naming any
+/// other domain is refused even when its signature verifies.
 pub fn verify_first_run_trust_roots(
     bytes: &[u8],
     trusted_root_signer_keys: &[PublicKey],
+    expected_trust_domain: &str,
 ) -> Result<FirstRunTrustRoots, TransactionPassportError> {
+    validate_trust_domain(expected_trust_domain)
+        .map_err(|_| invalid("expected trust domain is malformed"))?;
     let trust_roots: FirstRunTrustRoots = crate::decode_evidence_json(bytes)?;
     trust_roots.validate()?;
     if trusted_root_signer_keys.is_empty() {
@@ -190,6 +195,11 @@ pub fn verify_first_run_trust_roots(
         &trust_roots.signature,
     )
     .map_err(|_| signature_error("trust roots signature invalid"))?;
+    if trust_roots.trust_domain != expected_trust_domain {
+        return Err(invalid(
+            "trust roots trust domain does not match the pinned trust domain",
+        ));
+    }
     Ok(trust_roots)
 }
 
