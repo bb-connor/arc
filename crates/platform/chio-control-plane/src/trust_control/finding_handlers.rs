@@ -22,13 +22,13 @@ use chio_finding::{
     SignedFindingMarketTerms, SignedFindingSellerAuthorization, SignedFindingVerifierReport,
     FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1, FINDING_SELLER_AUTHORIZATION_KEY_EPOCH_V1,
 };
+use chio_core::receipt::lineage::SignedBodyRef;
 use chio_open_market::fee_schedule::SignedOpenMarketFeeSchedule;
 use chio_open_market::finding_admission::{
     verify_finding_admission_for_activation, FindingAdmissionContext, FindingAdmissionPenaltyGate,
     FindingAllocationSnapshot as AdmissionAllocationSnapshot, FindingAllocationStatus,
     FindingConstituentExpiryBounds, FindingFeeScheduleGate,
 };
-use chio_open_market::fiscal_adapter::signed_fee_schedule_digest;
 use chio_open_market::listing::{normalize_namespace, GenericListingStatus, SignedGenericListing};
 use chio_store_sqlite::finding_market_store::{
     finding_fee_idempotency_key, FindingActivationAttemptState, FindingActivationOutcome,
@@ -862,6 +862,13 @@ pub(crate) struct FindingActivateRequest {
     pub pricing_hint: chio_open_market::listing::SignedListingPricingHint,
 }
 
+/// Deployment policy must designate the Capability key that issues offers
+/// for the seller. The finding market configuration pins none, so activation
+/// refuses rather than derive the binding from request data.
+fn seller_capability_binding() -> Result<chio_open_market::bidding::SellerCapabilityBinding, String> {
+    Err("finding market configuration designates no seller capability issuer".to_owned())
+}
+
 fn verify_seller_authorization_lifecycle(
     authorization: &SignedFindingSellerAuthorization,
     authority_status: &SignedFindingAuthorityStatus,
@@ -1038,7 +1045,7 @@ pub(crate) fn verify_venue_authority_lifecycle(
 
 pub(crate) fn verify_profile_for_activation(
     profile: &SignedFindingChallengeVerifierProfile,
-    expected_envelope_sha256: &str,
+    expected_ref: &SignedBodyRef,
     governance_authority_status: &SignedFindingAuthorityStatus,
     config: &FindingMarketConfig,
     now: u64,
@@ -1046,9 +1053,8 @@ pub(crate) fn verify_profile_for_activation(
     profile.body.validate().map_err(|error| error.to_string())?;
     chio_finding_verifier::validate_supported_finding_verifier_profile(&profile.body)
         .map_err(|error| error.to_string())?;
-    let digest = canonical_digest_of(profile)?;
-    if digest != expected_envelope_sha256 {
-        return Err("retained profile digest does not match the admission".to_string());
+    if profile.body_ref().map_err(|error| error.to_string())? != *expected_ref {
+        return Err("retained profile reference does not match the admission".to_string());
     }
     let governance_key = config
         .governance_root
@@ -1411,8 +1417,11 @@ pub(crate) async fn handle_activate_finding(
             return response;
         }
     }
-    let artifact_sha256 = chio_core::sha256_hex(artifact_json.as_bytes());
-    if admission.finding_artifact_sha256 != artifact_sha256 {
+    let finding_ref = match chio_finding::verify_finding(&finding, &finding.issuer, &config) {
+        Ok(reference) => reference,
+        Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    };
+    if admission.finding_artifact_ref != finding_ref {
         return plain_http_error(
             StatusCode::BAD_REQUEST,
             "admission binds a different finding artifact",
@@ -1421,11 +1430,11 @@ pub(crate) async fn handle_activate_finding(
 
     // Listing and pricing-hint exact bindings: a mismatched hint or
     // metadata binding is rejected.
-    let listing_digest = match canonical_digest_of(&request.listing) {
-        Ok(digest) => digest,
-        Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error),
+    let listing_ref = match request.listing.body_ref() {
+        Ok(reference) => reference,
+        Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
     };
-    if listing_digest != admission.listing_envelope_sha256 {
+    if listing_ref != admission.listing_ref {
         return plain_http_error(StatusCode::BAD_REQUEST, "listing envelope digest mismatch");
     }
     let listing_authority = match config.listing.key() {
@@ -1469,11 +1478,11 @@ pub(crate) async fn handle_activate_finding(
     if request.listing.body.status != GenericListingStatus::Active {
         return plain_http_error(StatusCode::BAD_REQUEST, "finding listing is not active");
     }
-    let hint_digest = match canonical_digest_of(&request.pricing_hint) {
-        Ok(digest) => digest,
-        Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error),
+    let hint_ref = match request.pricing_hint.body_ref() {
+        Ok(reference) => reference,
+        Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
     };
-    if hint_digest != admission.pricing_hint_envelope_sha256 {
+    if hint_ref != admission.pricing_hint_ref {
         return plain_http_error(
             StatusCode::BAD_REQUEST,
             "pricing hint envelope digest mismatch",
@@ -1549,7 +1558,11 @@ pub(crate) async fn handle_activate_finding(
         Ok(digest) => digest,
         Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error),
     };
-    if authorization_digest != admission.seller_authorization_envelope_sha256 {
+    let authorization_ref = match request.seller_authorization.body_ref() {
+        Ok(reference) => reference,
+        Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    };
+    if authorization_ref != admission.seller_authorization_ref {
         return plain_http_error(
             StatusCode::BAD_REQUEST,
             "seller authorization envelope digest mismatch",
@@ -1576,7 +1589,7 @@ pub(crate) async fn handle_activate_finding(
         );
     }
     if authorization.finding_id != finding_id
-        || authorization.finding_artifact_sha256 != artifact_sha256
+        || authorization.finding_artifact_ref != finding_ref
     {
         return plain_http_error(
             StatusCode::BAD_REQUEST,
@@ -1638,7 +1651,7 @@ pub(crate) async fn handle_activate_finding(
     // activation. Digest-addressed storage proves only byte identity, so
     // re-run its body validation, governance signature, and liveness
     // checks before any profile field influences admission.
-    let profile_bytes = match store.get_recipe_blob(&admission.profile_envelope_sha256) {
+    let profile_bytes = match store.get_recipe_blob(&admission.profile_ref.to_hex()) {
         Ok(Some(bytes)) => bytes,
         Ok(None) => {
             return plain_http_error(
@@ -1662,7 +1675,7 @@ pub(crate) async fn handle_activate_finding(
         };
     if let Err(error) = verify_profile_for_activation(
         &profile,
-        &admission.profile_envelope_sha256,
+        &admission.profile_ref,
         &request.profile_governance_authority_status,
         &config,
         authorization_now,
@@ -1746,19 +1759,55 @@ pub(crate) async fn handle_activate_finding(
     let bond_backing_observed_at = (report.facet_outcome(FindingFacetKind::BondBacking)
         == Some(FindingFacetOutcome::Verified))
     .then_some(report.evaluation_time);
+    // The schedule signer must be one of the configured fee-schedule operators.
+    let fee_schedule_signer = request.fee_schedule.signer;
+    if !trusted_signers
+        .iter()
+        .any(|key| key.id() == fee_schedule_signer)
+    {
+        return plain_http_error(
+            StatusCode::BAD_REQUEST,
+            "fee schedule signer is not a configured fee-schedule operator",
+        );
+    }
+    let (governance_key, penalty_key) =
+        match (config.governance_authority.key(), config.market_penalty.key()) {
+            (Ok(governance), Ok(penalty)) => (governance, penalty),
+            _ => {
+                return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, "pinned keys invalid")
+            }
+        };
+    let open_market_authority = chio_open_market::OpenMarketAuthority {
+        keys: &config,
+        listing: listing_authority.id(),
+        activation: governance_key.id(),
+        charter: governance_key.id(),
+        case: governance_key.id(),
+        fee_schedule: fee_schedule_signer,
+        penalty: penalty_key.id(),
+        prior_penalty: None,
+    };
+    let seller_capability = match seller_capability_binding() {
+        Ok(binding) => binding,
+        Err(error) => return plain_http_error(StatusCode::CONFLICT, &error),
+    };
+    let venue_key_id = venue_key.id();
+    let collateral_key_id = collateral_key.id();
     let admission_context = FindingAdmissionContext {
-        venue_authority: &venue_key,
+        venue_authority: &venue_key_id,
+        finding_issuer: &finding.issuer,
+        seller_capability,
         venue_id: &config.venue_id,
         now: authorization_now,
         fee_schedule: &request.fee_schedule,
         fee_schedule_gate: gate,
-        trusted_local_operator_signers: &trusted_signers,
+        authority: &open_market_authority,
         seller_authorization: &request.seller_authorization,
         terms: &request.terms,
         backing: &request.backing,
         allocation_snapshot: AdmissionAllocationSnapshot {
             allocation_id: allocation.backing.allocation_id.clone(),
-            backing_envelope_sha256: allocation.backing_envelope_sha256.clone(),
+            backing_ref: allocation.backing_ref,
             expires_at: allocation.backing.expires_at,
             status: match allocation.state {
                 FindingAllocationState::Live => FindingAllocationStatus::Available,
@@ -1774,7 +1823,7 @@ pub(crate) async fn handle_activate_finding(
         // The HTTP surface gates on the durable sales block above. It
         // never accepts a caller-supplied penalty evaluation.
         penalty_gate: FindingAdmissionPenaltyGate::Ungoverned,
-        collateral_authority: &collateral_key,
+        collateral_authority: &collateral_key_id,
         constituent_expiry_bounds: FindingConstituentExpiryBounds {
             finding: finding.expires_at,
             listing: request.listing.body.expires_at.unwrap_or(u64::MAX),
@@ -1793,22 +1842,22 @@ pub(crate) async fn handle_activate_finding(
     // above before the report influenced admission sizing. Continue with its
     // exact bindings and required-facet policy against the retained profile.
     let report = &request.verifier_report.body;
-    let report_digest = match canonical_digest_of(&request.verifier_report) {
-        Ok(digest) => digest,
-        Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error),
+    let report_ref = match request.verifier_report.body_ref() {
+        Ok(reference) => reference,
+        Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
     };
-    if report_digest != admission.verifier_report_envelope_sha256
+    if report_ref != admission.verifier_report_ref
         || report.report_id != admission.verifier_report_id
     {
         return plain_http_error(StatusCode::BAD_REQUEST, "verifier report binding mismatch");
     }
-    if report.finding_id != finding_id || report.finding_artifact_sha256 != artifact_sha256 {
+    if report.finding_id != finding_id || report.finding_artifact_ref != finding_ref {
         return plain_http_error(
             StatusCode::BAD_REQUEST,
             "verifier report binds a different finding",
         );
     }
-    if report.verifier_profile_envelope_sha256 != admission.profile_envelope_sha256 {
+    if report.verifier_profile_ref != admission.profile_ref {
         return plain_http_error(StatusCode::BAD_REQUEST, "verifier profile binding mismatch");
     }
     if report.verifier_profile_id != profile.body.profile_id {
@@ -1893,13 +1942,14 @@ pub(crate) async fn handle_activate_finding(
             "no evidenced rail observer is configured",
         );
     };
-    let schedule_digest = match signed_fee_schedule_digest(&request.fee_schedule) {
-        Ok(digest) => digest,
+    let schedule_ref = match request.fee_schedule.body_ref() {
+        Ok(reference) => reference,
         Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
     };
+    let schedule_digest = schedule_ref.to_hex();
     let mut charges = Vec::with_capacity(admission.fee_terminals.len());
     for terminal in &admission.fee_terminals {
-        if terminal.fee_schedule_envelope_sha256 != schedule_digest {
+        if terminal.fee_schedule_ref != schedule_ref {
             return plain_http_error(StatusCode::BAD_REQUEST, "fee terminal schedule mismatch");
         }
         // Both fee event kinds restrict to the governance-pinned audit pool.
@@ -2117,10 +2167,11 @@ pub(crate) async fn handle_finding_participation(
         Ok(context) => context,
         Err(response) => return response,
     };
-    let schedule_digest = match signed_fee_schedule_digest(&request.fee_schedule) {
-        Ok(digest) => digest,
+    let schedule_ref = match request.fee_schedule.body_ref() {
+        Ok(reference) => reference,
         Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
     };
+    let schedule_digest = schedule_ref.to_hex();
     let pending = match store.get_pending_participation_fee_intent(&finding_id, &schedule_digest) {
         Ok(pending) => pending,
         Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
@@ -2190,7 +2241,7 @@ pub(crate) async fn handle_finding_participation(
             )
         }
     };
-    if schedule_digest != admission.body.fee_schedule_envelope_sha256 {
+    if schedule_ref != admission.body.fee_schedule_ref {
         return plain_http_error(
             StatusCode::BAD_REQUEST,
             "fee schedule does not match the admitted binding",
@@ -2199,7 +2250,7 @@ pub(crate) async fn handle_finding_participation(
     let paid_through = match store.paid_through_epoch(
         &finding_id,
         &snapshot.listing_id,
-        &admission.body.fee_schedule_envelope_sha256,
+        &admission.body.fee_schedule_ref.to_hex(),
     ) {
         Ok(Some(epoch)) => epoch,
         Ok(None) => {

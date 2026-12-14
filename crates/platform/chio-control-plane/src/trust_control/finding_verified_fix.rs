@@ -9,7 +9,7 @@ use chio_core::capability::scope::MonetaryAmount;
 use std::sync::Arc;
 
 use chio_core::crypto::{
-    sign_wrapped, AuthorityRole, KeyId, Keypair, PublicKey, RoleSigner, Signer,
+    sign_wrapped, AuthorityRole, KeyId, Keypair, PublicKey, RoleKeyResolver, RoleSigner, Signer,
 };
 use chio_core::merkle::MerkleTree;
 use chio_core::message::{
@@ -20,7 +20,7 @@ use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::checkpoint::{KernelCheckpoint, ReceiptInclusionProof};
 use chio_core::receipt::decision::{Decision, ToolCallAction};
 use chio_core::receipt::kinds::TrustLevel;
-use chio_core::receipt::lineage::SignedExportEnvelope;
+use chio_core::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use chio_core::{canonical_json_bytes, sha256_hex};
 use chio_finding::{
     compute_admission_id, compute_allocation_id, compute_authorization_id, compute_finding_id,
@@ -56,7 +56,6 @@ use chio_open_market::fee_schedule::{
     OpenMarketCollateralReferenceKind, OpenMarketEconomicsScope, OpenMarketFeeScheduleIssueRequest,
     SignedOpenMarketFeeSchedule,
 };
-use chio_open_market::fiscal_adapter::signed_fee_schedule_digest;
 use chio_open_market::listing::{
     GenericListingActorKind, GenericListingArtifact, GenericListingBoundary,
     GenericListingCompatibilityReference, GenericListingFreshnessState,
@@ -243,9 +242,9 @@ impl FindingVerifiedFixDraft {
             input.issued_at,
             expires_at,
         )?;
-        let profile_sha256 = digest(&verifier_profile)?;
+        let profile_ref = verifier_profile.body_ref().map_err(string_error)?;
         let recipe = build_recipe(
-            &profile_sha256,
+            &profile_ref,
             &context_sha256,
             &payload_sha256,
             &dependencies,
@@ -306,40 +305,41 @@ impl FindingVerifiedFixDraft {
             finding_issued_at,
             expires_at,
         )?;
-        let finding_sha256 = digest(&finding)?;
+        let finding_ref = chio_finding::verify_finding(&finding, &finding.issuer, &profile.role_keys()?)
+            .map_err(string_error)?;
         let listing_id = format!("finding-{}", &finding.finding_id[..24]);
         let fee_schedule =
             build_fee_schedule(profile, &keys.fee_schedule_operator, finding_issued_at)?;
-        let schedule_sha256 = signed_fee_schedule_digest(&fee_schedule).map_err(string_error)?;
+        let schedule_ref = fee_schedule.body_ref().map_err(string_error)?;
         let market_terms = build_terms(
             seller,
             &finding,
-            &finding_sha256,
+            &finding_ref,
             &listing_id,
-            &profile_sha256,
+            &profile_ref,
             finding_issued_at,
             expires_at,
         )?;
-        let terms_sha256 = digest(&market_terms)?;
+        let terms_ref = market_terms.body_ref().map_err(string_error)?;
         let seller_authorization = build_seller_authorization(
             seller,
             &finding,
-            &finding_sha256,
+            &finding_ref,
             &listing_id,
             finding_issued_at,
             expires_at,
         )?;
-        let authorization_sha256 = digest(&seller_authorization)?;
+        let authorization_ref = seller_authorization.body_ref().map_err(string_error)?;
         let bond_backing = build_backing(
             seller,
             &keys.collateral,
             &finding,
             &listing_id,
             &fee_schedule,
-            &authorization_sha256,
-            &terms_sha256,
-            &profile_sha256,
-            &schedule_sha256,
+            &authorization_ref,
+            &terms_ref,
+            &profile_ref,
+            &schedule_ref,
             finding_issued_at,
             expires_at,
         )?;
@@ -435,7 +435,7 @@ impl FindingVerifiedFixDraft {
         )
         .map_err(string_error)?;
         verify_listing(&self.namespace, &self.listing, &self.finding, profile)?;
-        self.validate_evidence_shape()
+        self.validate_evidence_shape(&keys)
     }
 
     pub fn finalize(
@@ -486,7 +486,7 @@ impl FindingVerifiedFixDraft {
         Ok(FindingOperatorFinalization { bundle, proof })
     }
 
-    fn validate_evidence_shape(&self) -> Result<(), String> {
+    fn validate_evidence_shape(&self, keys: &dyn RoleKeyResolver) -> Result<(), String> {
         if self.evidence_receipts.is_empty()
             || self.evidence_receipts.len() != self.finding.evidence_receipt_ids.len()
             || self.execution_nonces.len() != self.evidence_receipts.len()
@@ -508,11 +508,12 @@ impl FindingVerifiedFixDraft {
             std::slice::from_ref(&self.evidence_checkpoint),
             &chio_kernel_core::evidence_verify::build_checkpoint_transparency(
                 std::slice::from_ref(&self.evidence_checkpoint),
-                &keys,
+                keys,
             )
             .map_err(string_error)?,
             &self.verifier_profile.body,
             &self.finding.evidence_checkpoint_ref,
+            keys,
         )
         .map_err(string_error)
     }
@@ -573,7 +574,7 @@ impl FindingVerifiedFixDraft {
                 accepted_at,
                 observed_at: evaluation_time,
             },
-            &keys.collateral,
+            &subject_signer(&keys.collateral),
         )
         .map_err(string_error)?;
         let recipe = decode_bounded(&self.replay_recipe_b64, 1024 * 1024, "replay recipe")?;
@@ -648,22 +649,26 @@ impl FindingVerifiedFixDraft {
         .into_iter()
         .min()
         .ok_or_else(|| "finding admission has no constituent expiry".to_owned())?;
-        let schedule_sha256 =
-            signed_fee_schedule_digest(&self.fee_schedule).map_err(string_error)?;
+        let schedule_ref = self.fee_schedule.body_ref().map_err(string_error)?;
         let listing_id = &self.listing.listing.body.listing_id;
         let mut admission = FindingAdmission {
             schema: FINDING_ADMISSION_SCHEMA_V1.to_owned(),
             admission_id: String::new(),
-            venue: keys.venue.public_key(),
+            venue: keys.venue.public_key().id(),
             venue_id: profile.market.venue_id.clone(),
             finding_id: self.finding.finding_id.clone(),
-            finding_artifact_sha256: digest(&self.finding)?,
-            seller_authorization_envelope_sha256: digest(&self.seller_authorization)?,
+            finding_artifact_ref: chio_finding::verify_finding(
+                &self.finding,
+                &self.finding.issuer,
+                &profile.role_keys()?,
+            )
+            .map_err(string_error)?,
+            seller_authorization_ref: self.seller_authorization.body_ref().map_err(string_error)?,
             listing_id: listing_id.clone(),
-            listing_envelope_sha256: digest(&self.listing.listing)?,
+            listing_ref: self.listing.listing.body_ref().map_err(string_error)?,
             server_id: SERVER_ID.to_owned(),
             metadata_url: metadata_url(profile, &self.finding.finding_id),
-            pricing_hint_envelope_sha256: digest(&self.listing.pricing)?,
+            pricing_hint_ref: self.listing.pricing.body_ref().map_err(string_error)?,
             capability_scope: format!("finding:{}", self.finding.finding_id),
             publisher_operator_id: profile.market.listing.authority_id.clone(),
             payee_destination: match &self.seller_authorization.body.payee {
@@ -672,15 +677,15 @@ impl FindingVerifiedFixDraft {
                     return Err("local verified-fix seller must use a direct beneficiary".to_owned())
                 }
             },
-            fee_schedule_envelope_sha256: schedule_sha256.clone(),
+            fee_schedule_ref: schedule_ref,
             verifier_report_id: report.body.report_id.clone(),
-            verifier_report_envelope_sha256: digest(report)?,
-            terms_envelope_sha256: digest(&self.market_terms)?,
-            profile_envelope_sha256: digest(&self.verifier_profile)?,
+            verifier_report_ref: report.body_ref().map_err(string_error)?,
+            terms_ref: self.market_terms.body_ref().map_err(string_error)?,
+            profile_ref: self.verifier_profile.body_ref().map_err(string_error)?,
             fee_terminals: vec![
                 fee_terminal(
                     profile,
-                    &schedule_sha256,
+                    &schedule_ref,
                     FindingFeeEvent::Publication,
                     usd(PUBLICATION_FEE_UNITS),
                     &self.finding.finding_id,
@@ -688,7 +693,7 @@ impl FindingVerifiedFixDraft {
                 )?,
                 fee_terminal(
                     profile,
-                    &schedule_sha256,
+                    &schedule_ref,
                     FindingFeeEvent::ParticipationEpoch { epoch_index: 0 },
                     usd(PARTICIPATION_FEE_UNITS),
                     &self.finding.finding_id,
@@ -703,13 +708,14 @@ impl FindingVerifiedFixDraft {
             ),
             community_fund_destination: profile.market.community_fund_destination.clone(),
             status_feed_operator_ref: profile.market.status_feed_operator.feed_id.clone(),
+            reservation_authority: self.verifier_profile.body.reservation_authority.clone(),
             purchase_authority: pin_policy(&profile.market.purchase)?,
             failed_delivery_authority: pin_policy(&profile.market.failed_delivery)?,
             issued_at,
             expires_at,
         };
         admission.admission_id = compute_admission_id(&admission).map_err(string_error)?;
-        SignedExportEnvelope::sign(admission, &keys.venue).map_err(string_error)
+        SignedExportEnvelope::sign(admission, &subject_signer(&keys.venue)).map_err(string_error)
     }
 }
 
@@ -786,7 +792,13 @@ impl FindingOperatorProofBundle {
             return Err("proof bundle does not satisfy its required verifier facets".to_owned());
         }
         let report = &self.bundle.verifier_report.body;
-        if draft.finding_artifact_sha256() != report.finding_artifact_sha256
+        let finding_ref = chio_finding::verify_finding(
+            &self.bundle.finding,
+            &self.bundle.finding.issuer,
+            &*trust.keys,
+        )
+        .map_err(string_error)?;
+        if finding_ref != report.finding_artifact_ref
             || draft.resolved_evidence_bundle_sha256() != report.resolved_evidence_bundle_sha256
             || draft.replay_recipe_input_sha256() != report.replay_recipe_input_sha256.as_deref()
             || draft.evaluation_time() != report.evaluation_time
@@ -857,7 +869,7 @@ fn recipe_dependencies(
 }
 
 fn build_recipe(
-    profile_sha256: &str,
+    profile_ref: &SignedBodyRef,
     context_sha256: &str,
     payload_sha256: &str,
     dependencies: &RecipeDependencies,
@@ -865,7 +877,7 @@ fn build_recipe(
     FindingReplayRecipeInput {
         schema: FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1.to_owned(),
         decision_rule_ref: "decision/baseline-fails-candidate-passes-v1".to_owned(),
-        verifier_profile_envelope_sha256: profile_sha256.to_owned(),
+        verifier_profile_ref: *profile_ref,
         context_sha256: context_sha256.to_owned(),
         payload_sha256: payload_sha256.to_owned(),
         runner_server: SERVER_ID.to_owned(),
@@ -977,13 +989,14 @@ fn build_profile(
             FindingFacetKind::GuaranteeConsistency,
         ],
         verifier_report_signer: pin_policy(&profile.market.verifier_report)?,
+        reservation_authority: reservation_policy()?,
         purchase_authority: pin_policy(&profile.market.purchase)?,
         failed_delivery_authority: pin_policy(&profile.market.failed_delivery)?,
         issued_at,
         expires_at,
     };
     body.profile_id = compute_profile_id(&body).map_err(string_error)?;
-    SignedExportEnvelope::sign(body, &keys.governance_root).map_err(string_error)
+    SignedExportEnvelope::sign(body, &subject_signer(&keys.governance_root)).map_err(string_error)
 }
 
 #[allow(
@@ -1025,13 +1038,13 @@ fn build_finding(
         status_feed_ref: status_feed_ref.to_owned(),
         license_ref: None,
         price_hint_ref: None,
-        issuer: seller_key.public_key(),
+        issuer: seller_key.public_key().id(),
         issued_at,
         expires_at,
         signature: String::new(),
     };
     finding.finding_id = compute_finding_id(&finding).map_err(string_error)?;
-    sign_finding(finding, &seller_key).map_err(string_error)
+    sign_finding(finding, &subject_signer(&seller_key)).map_err(string_error)
 }
 
 fn build_fee_schedule(
@@ -1077,7 +1090,8 @@ fn build_fee_schedule(
     };
     let artifact = build_open_market_fee_schedule_artifact(&namespace, None, &request, issued_at)
         .map_err(string_error)?;
-    SignedOpenMarketFeeSchedule::sign(artifact, signer).map_err(string_error)
+    let signer = RoleSigner::new(AuthorityRole::OperatorConfig, Arc::new(signer.clone()));
+    SignedOpenMarketFeeSchedule::sign(artifact, &signer).map_err(string_error)
 }
 
 #[allow(
@@ -1087,9 +1101,9 @@ fn build_fee_schedule(
 fn build_terms(
     seller: &FindingOperatorSellerProfile,
     finding: &Finding,
-    finding_sha256: &str,
+    finding_ref: &SignedBodyRef,
     listing_id: &str,
-    profile_sha256: &str,
+    profile_ref: &SignedBodyRef,
     issued_at: u64,
     expires_at: u64,
 ) -> Result<SignedFindingMarketTerms, String> {
@@ -1098,9 +1112,9 @@ fn build_terms(
         schema: FINDING_MARKET_TERMS_SCHEMA_V1.to_owned(),
         terms_id: String::new(),
         finding_id: finding.finding_id.clone(),
-        finding_artifact_sha256: finding_sha256.to_owned(),
+        finding_artifact_ref: *finding_ref,
         listing_id: listing_id.to_owned(),
-        seller: seller_key.public_key(),
+        seller: seller_key.public_key().id(),
         backing_requirement: FindingBackingRequirement {
             base_finding_stake: usd(STAKE_UNITS),
             maximum_sale_exposure: usd(VERIFIED_FIX_MAXIMUM_SALE_EXPOSURE_UNITS),
@@ -1112,7 +1126,7 @@ fn build_terms(
         audit_epoch_length_secs: 86_400,
         audit_eligible: true,
         decision_rule_refs: vec!["decision/baseline-fails-candidate-passes-v1".to_owned()],
-        verifier_profile_envelope_sha256: profile_sha256.to_owned(),
+        verifier_profile_ref: *profile_ref,
         challenge_bond_limits: vec![FindingChallengeBondLimit {
             guarantee_class: FindingGuaranteeClass::DeterministicReplay,
             min_bond: usd(DISPUTE_BOND_UNITS),
@@ -1123,7 +1137,7 @@ fn build_terms(
         expires_at,
     };
     terms.terms_id = compute_terms_id(&terms).map_err(string_error)?;
-    SignedExportEnvelope::sign(terms, &seller_key).map_err(string_error)
+    SignedExportEnvelope::sign(terms, &subject_signer(&seller_key)).map_err(string_error)
 }
 
 #[allow(
@@ -1133,7 +1147,7 @@ fn build_terms(
 fn build_seller_authorization(
     seller: &FindingOperatorSellerProfile,
     finding: &Finding,
-    finding_sha256: &str,
+    finding_ref: &SignedBodyRef,
     listing_id: &str,
     issued_at: u64,
     expires_at: u64,
@@ -1143,10 +1157,10 @@ fn build_seller_authorization(
         schema: FINDING_SELLER_AUTHORIZATION_SCHEMA_V1.to_owned(),
         authorization_id: String::new(),
         finding_id: finding.finding_id.clone(),
-        finding_artifact_sha256: finding_sha256.to_owned(),
+        finding_artifact_ref: *finding_ref,
         listing_id: listing_id.to_owned(),
-        issuer: seller_key.public_key(),
-        seller: seller_key.public_key(),
+        issuer: seller_key.public_key().id(),
+        seller: seller_key.public_key().id(),
         provider_server_id: SERVER_ID.to_owned(),
         provider_tool: super::finding_reveal_server::READ_FINDING_TOOL.to_owned(),
         payee: FindingPayee::Beneficiary {
@@ -1159,7 +1173,7 @@ fn build_seller_authorization(
     };
     authorization.authorization_id =
         compute_authorization_id(&authorization).map_err(string_error)?;
-    SignedExportEnvelope::sign(authorization, &seller_key).map_err(string_error)
+    SignedExportEnvelope::sign(authorization, &subject_signer(&seller_key)).map_err(string_error)
 }
 
 #[allow(
@@ -1172,10 +1186,10 @@ fn build_backing(
     finding: &Finding,
     listing_id: &str,
     schedule: &SignedOpenMarketFeeSchedule,
-    authorization_sha256: &str,
-    terms_sha256: &str,
-    profile_sha256: &str,
-    schedule_sha256: &str,
+    authorization_ref: &SignedBodyRef,
+    terms_ref: &SignedBodyRef,
+    profile_ref: &SignedBodyRef,
+    schedule_ref: &SignedBodyRef,
     issued_at: u64,
     expires_at: u64,
 ) -> Result<SignedFindingBondBacking, String> {
@@ -1189,15 +1203,15 @@ fn build_backing(
     let mut backing = FindingBondBacking {
         schema: FINDING_BOND_BACKING_SCHEMA_V1.to_owned(),
         allocation_id: String::new(),
-        collateral_authority: collateral.public_key(),
-        seller: seller_key.public_key(),
-        authorization_envelope_sha256: authorization_sha256.to_owned(),
+        collateral_authority: collateral.public_key().id(),
+        seller: seller_key.public_key().id(),
+        authorization_ref: *authorization_ref,
         finding_id: finding.finding_id.clone(),
         listing_id: listing_id.to_owned(),
-        terms_envelope_sha256: terms_sha256.to_owned(),
-        profile_envelope_sha256: profile_sha256.to_owned(),
+        terms_ref: *terms_ref,
+        profile_ref: *profile_ref,
         fee_requirement_sha256: digest(requirement)?,
-        fee_schedule_envelope_sha256: schedule_sha256.to_owned(),
+        fee_schedule_ref: *schedule_ref,
         bond_class: FindingBondClass::Listing,
         locked_amount: usd(LOCKED_UNITS),
         maximum_sale_exposure: usd(VERIFIED_FIX_MAXIMUM_SALE_EXPOSURE_UNITS),
@@ -1213,7 +1227,7 @@ fn build_backing(
         expires_at,
     };
     backing.allocation_id = compute_allocation_id(&backing).map_err(string_error)?;
-    SignedExportEnvelope::sign(backing, collateral).map_err(string_error)
+    SignedExportEnvelope::sign(backing, &subject_signer(collateral)).map_err(string_error)
 }
 
 #[allow(
@@ -1510,6 +1524,7 @@ fn signer_status_trust(
     for policy in policies {
         by_key.entry(policy.key.to_hex()).or_insert(policy);
     }
+    let status_signer = subject_signer(signer);
     let signed_statuses = by_key
         .into_values()
         .map(|policy| {
@@ -1523,7 +1538,7 @@ fn signer_status_trust(
                     revoked_from: None,
                     observed_at,
                 },
-                signer,
+                &status_signer,
             )
             .map_err(string_error)
         })
@@ -1577,13 +1592,13 @@ fn verifier_trust(
 
 fn fee_terminal(
     profile: &FindingOperatorProfile,
-    schedule_sha256: &str,
+    schedule_ref: &SignedBodyRef,
     event: FindingFeeEvent,
     amount: MonetaryAmount,
     finding_id: &str,
     listing_id: &str,
 ) -> Result<FindingFeeTerminalBinding, String> {
-    let key = finding_fee_idempotency_key(schedule_sha256, &event, finding_id, listing_id);
+    let key = finding_fee_idempotency_key(&schedule_ref.to_hex(), &event, finding_id, listing_id);
     let pool = &profile.market.audit_pool;
     let instruction = super::FindingRailInstruction {
         idempotency_key: key,
@@ -1602,7 +1617,7 @@ fn fee_terminal(
         rail: "venue-ledger".to_owned(),
     };
     Ok(FindingFeeTerminalBinding {
-        fee_schedule_envelope_sha256: schedule_sha256.to_owned(),
+        fee_schedule_ref: *schedule_ref,
         event,
         payer: profile.market.listing.authority_id.clone(),
         amount,
@@ -1611,6 +1626,18 @@ fn fee_terminal(
         instruction_sha256,
         observation_sha256: digest(&observation)?,
     })
+}
+
+/// Every finding-market body this pipeline signs registers the Subject role.
+fn subject_signer(keypair: &Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Subject, Arc::new(keypair.clone()))
+}
+
+/// The FindingPool reservation signer must differ from the purchase record
+/// signer. The market configuration pins no reservation authority, so
+/// authoring refuses rather than reuse or invent a key.
+fn reservation_policy() -> Result<FindingAuthorityKeyPolicy, String> {
+    Err("finding market configuration pins no reservation authority".to_owned())
 }
 
 fn pin_policy(pin: &FindingAuthorityPin) -> Result<FindingAuthorityKeyPolicy, String> {
