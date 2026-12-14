@@ -2,9 +2,7 @@ use std::sync::Arc;
 
 use chio_arena::{parse_scenario_str, ArenaRuntime, KernelStepRequest, ScenarioVerdict};
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
-use chio_kernel::{
-    ChioKernel, KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection,
-};
+use chio_kernel::{KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection};
 use serde_json::json;
 
 mod support;

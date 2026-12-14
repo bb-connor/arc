@@ -9,9 +9,7 @@ use chio_arena::{
 };
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::crypto::sha256_hex;
-use chio_kernel::{
-    ChioKernel, KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection,
-};
+use chio_kernel::{KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection};
 use chio_replay_corpus::{CHECKPOINT_FILENAME, RECEIPTS_FILENAME, ROOT_FILENAME};
 use serde_json::json;
 
