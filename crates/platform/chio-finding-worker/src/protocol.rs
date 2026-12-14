@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 
 use chio_core_types::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
 use chio_core_types::{
-    canonical_json_bytes, sha256_hex, AuthorityRole, KeyId, PublicKey, RoleKeyResolver, RoleSigner,
-    SigningBackend,
+    canonical_json_bytes, sha256_hex, AuthorityRole, DisjointRoleKeys, KeyId, PublicKey,
+    RoleKeyResolver, RoleSigner,
 };
 use serde::{Deserialize, Serialize};
 
@@ -111,11 +111,10 @@ impl FindingWorkerCapabilityBody {
 
 pub fn sign_job_capability(
     body: FindingWorkerCapabilityBody,
-    signer: &dyn SigningBackend,
+    signer: &RoleSigner,
 ) -> Result<SignedFindingWorkerCapability, &'static str> {
     body.validate()?;
-    SignedExportEnvelope::sign_with_backend(body, signer)
-        .map_err(|_| "worker_capability_signing_failed")
+    SignedExportEnvelope::sign(body, signer).map_err(|_| "worker_capability_signing_failed")
 }
 
 pub fn verify_job_capability(
@@ -124,15 +123,15 @@ pub fn verify_job_capability(
     now: u64,
 ) -> Result<(), &'static str> {
     capability.body.validate()?;
-    if &capability.signer_key != expected_signer {
+    if capability.signer != expected_signer.id() {
         return Err("worker_capability_signer_mismatch");
     }
-    if !capability
-        .verify_signature(expected_signer)
-        .map_err(|_| "worker_capability_signature_invalid")?
-    {
-        return Err("worker_capability_signature_invalid");
-    }
+    let pinned = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, expected_signer.clone())])
+        .map_err(|_| "worker_capability_signature_invalid")?;
+    capability
+        .clone()
+        .verify(&pinned)
+        .map_err(|_| "worker_capability_signature_invalid")?;
     if now < capability.body.not_before_unix_secs || now > capability.body.expires_at_unix_secs {
         return Err("worker_capability_expired");
     }
@@ -829,7 +828,7 @@ fn valid_text(value: &str, maximum: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chio_core_types::Ed25519Backend;
+    use chio_core_types::Keypair;
     use chio_finding_market_store_postgres::{HostedJobState, HostedTenantId};
 
     fn limits() -> FindingWorkerResourceLimits {
@@ -887,8 +886,11 @@ mod tests {
         }
     }
 
-    fn request() -> Option<(FindingWorkerRequest, Ed25519Backend)> {
-        let authority = Ed25519Backend::generate();
+    fn request() -> Option<(FindingWorkerRequest, RoleSigner)> {
+        let authority = RoleSigner::new(
+            AuthorityRole::Subject,
+            std::sync::Arc::new(Keypair::from_seed(&[71; 32])),
+        );
         let job = job_spec();
         let job_spec_sha256 = job.sha256().ok()?;
         let capability = sign_job_capability(

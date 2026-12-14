@@ -11,13 +11,16 @@ Sign and verify a bounded job capability offline. The sample keys and digests
 are illustrative; verification requires the independently expected authority.
 
 ```rust
-use chio_core_types::{Ed25519Backend, SigningBackend};
+use std::sync::Arc;
+
+use chio_core_types::{AuthorityRole, Keypair, RoleSigner};
 use chio_finding_worker::{
     sign_job_capability, verify_job_capability, FindingWorkerCapabilityBody,
     FINDING_WORKER_CAPABILITY_SCHEMA,
 };
 
-let authority = Ed25519Backend::generate();
+let key = Keypair::from_seed(&[7; 32]);
+let authority = RoleSigner::new(AuthorityRole::Subject, Arc::new(key.clone()));
 let capability = sign_job_capability(FindingWorkerCapabilityBody {
     schema: FINDING_WORKER_CAPABILITY_SCHEMA.into(),
     capability_id: "capability-1".into(),
@@ -30,8 +33,8 @@ let capability = sign_job_capability(FindingWorkerCapabilityBody {
     expires_at_unix_secs: 20,
     max_attempts: 3,
 }, &authority)?;
-verify_job_capability(&capability, &authority.public_key(), 10)?;
-assert!(verify_job_capability(&capability, &authority.public_key(), 21).is_err());
+verify_job_capability(&capability, &key.public_key(), 10)?;
+assert!(verify_job_capability(&capability, &key.public_key(), 21).is_err());
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
