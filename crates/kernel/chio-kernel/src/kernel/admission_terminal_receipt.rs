@@ -11,6 +11,7 @@ use crate::security_admission_operation::{
 mod compensation;
 mod executor;
 mod original;
+mod recovery_scan;
 use original::DeliveredTerminal;
 pub(in crate::kernel) mod pending;
 pub(in crate::kernel) use original::OriginalTerminal;
@@ -144,23 +145,42 @@ impl ChioKernel {
                 "governed proof requires a completed operation".into(),
             ));
         }
-        let payload = OriginalTerminal::read_terminal(self, store, current)?;
-        original::require_same_executor(&payload, executor_receipt)?;
+        use pending::TerminalObservation;
         let id = current.operation_id();
         let proofs = &self.pending_terminal_receipts;
-        if proofs.confirmed(id)?.is_none() {
-            let held = OriginalTerminal::lookup(self, store, current)?;
-            if !held.publish(self, store, self.approval_store.as_deref(), current)? {
-                return Err(KernelError::Internal(
-                    "governed receipt publication still pending".into(),
-                ));
+        let delivered = match proofs.observe(id)? {
+            TerminalObservation::Confirmed(proof) => proof,
+            TerminalObservation::Retained(held) => {
+                let payload = held.verify_staged(self, store, current)?;
+                original::require_same_executor(&payload, executor_receipt)?;
+                if !held.publish(self, store, self.approval_store.as_deref(), current)? {
+                    return Err(KernelError::Internal(
+                        "governed receipt publication still pending".into(),
+                    ));
+                }
+                // The FIFO may evict an old delivery and admit a new
+                // operation with the same ID while the publisher returns.
+                proofs
+                    .confirmed(id)?
+                    .filter(|proof| proof.belongs_to(&held))
+                    .ok_or_else(|| {
+                        KernelError::Internal(
+                            "governed receipt acknowledgement is unavailable".into(),
+                        )
+                    })?
             }
-        }
-        let delivered = proofs.confirmed(id)?.ok_or_else(|| {
-            KernelError::Internal("governed receipt acknowledgement is unavailable".into())
-        })?;
+        };
         let confirmed = delivered.verify(self, store, current)?;
-        original::require_same_executor(&confirmed, executor_receipt)
+        original::require_same_executor(&confirmed, executor_receipt)?;
+        if !proofs
+            .confirmed(id)?
+            .is_some_and(|proof| std::sync::Arc::ptr_eq(&delivered, &proof))
+        {
+            return Err(KernelError::Internal(
+                "governed receipt acknowledgement changed during verification".into(),
+            ));
+        }
+        Ok(())
     }
 
     pub(super) fn finalize_active_response_completion_terminal_receipt(
@@ -318,21 +338,24 @@ impl ChioKernel {
     ) -> Result<super::admission_cleanup::ActiveResponseRecoveryProgress, KernelError> {
         self.ensure_receipt_persistence_ready()?;
         let mut progress = super::admission_cleanup::ActiveResponseRecoveryProgress::default();
+        let mut failures = recovery_scan::Failures::default();
         if kind == AdmissionOperationKind::GovernedActiveResponse {
             // Enumerate a bounded snapshot. The table lock never covers I/O.
-            for (_, held) in self.pending_terminal_receipts.retained()? {
-                if held.reconcile_acknowledgement(
+            // A failed retained ACK cannot starve later originals or the
+            // pending-only journal, but still refuses readiness for this pass.
+            for (id, held) in self.pending_terminal_receipts.retained()? {
+                match held.reconcile_acknowledgement(
                     self,
                     store,
                     approval_store,
                     expected_coordinator_authority_id,
-                )? {
-                    progress.record_completed()?;
+                ) {
+                    Ok(true) => progress.record_completed()?,
+                    Ok(false) => {}
+                    Err(error) => failures.record(&id, error)?,
                 }
             }
         }
-        let mut failed = 0usize;
-        let mut first_failure: Option<(String, KernelError)> = None;
         let mut cursor: Option<String> = None;
         loop {
             let mut operation_ids = store.list_operations_with_pending_cleanup_action_page(
@@ -355,13 +378,11 @@ impl ChioKernel {
                     ));
                 }
                 cursor = Some(operation_id.clone());
-                if store.load(&operation_id)?.is_some_and(|operation| {
-                    operation.state() == AdmissionOperationState::CompensationPending
-                }) {
-                    continue;
-                }
+                // A store read fault is fatal. Classify and publish only the
+                // exact row loaded for this cursor, never a second lookup.
+                let loaded = store.load(&operation_id)?;
                 let result = (|| {
-                    let operation = store.load(&operation_id)?.ok_or_else(|| {
+                    let operation = loaded.ok_or_else(|| {
                         KernelError::Internal(format!(
                             "terminal receipt operation {operation_id} disappeared during recovery"
                         ))
@@ -373,6 +394,14 @@ impl ChioKernel {
                             "terminal receipt operation {operation_id} belongs to a different coordinator authority"
                         )));
                     }
+                    if operation.kind() != kind || operation.operation_id() != operation_id {
+                        return Err(KernelError::Internal(
+                            "terminal receipt inventory returned another operation or kind".into(),
+                        ));
+                    }
+                    if operation.state() == AdmissionOperationState::CompensationPending {
+                        return Ok(None);
+                    }
                     let action =
                         terminal_action(store.load_cleanup_actions(&operation_id)?, &operation)?;
                     if action.state() == AdmissionCleanupActionState::Completed {
@@ -380,48 +409,27 @@ impl ChioKernel {
                             "terminal receipt operation {operation_id} has no pending signed outbox"
                         )));
                     }
-                    if operation.kind() != kind {
-                        return Err(KernelError::Internal(
-                            "terminal receipt inventory returned another kind".into(),
-                        ));
-                    }
-                    OriginalTerminal::lookup(self, store, &operation)?.publish(
-                        self,
-                        store,
-                        approval_store,
-                        &operation,
-                    )
+                    OriginalTerminal::lookup(self, store, &operation)?
+                        .publish(self, store, approval_store, &operation)
+                        .map(Some)
                 })();
                 match result {
-                    Ok(true) => progress.record_completed()?,
-                    Ok(false) => progress.record_pending(|| {
+                    Ok(None) => {}
+                    Ok(Some(true)) => progress.record_completed()?,
+                    Ok(Some(false)) => progress.record_pending(|| {
                         KernelError::Internal(
                             "one or more terminal receipt outboxes remain after the paged recovery pass"
                                 .to_string(),
                         )
                     })?,
-                    Err(error) => {
-                        failed = failed.checked_add(1).ok_or_else(|| {
-                            KernelError::Internal(
-                                "terminal receipt recovery failure count overflowed usize"
-                                    .to_string(),
-                            )
-                        })?;
-                        if first_failure.is_none() {
-                            first_failure = Some((operation_id, error));
-                        }
-                    }
+                    Err(error) => failures.record(&operation_id, error)?,
                 }
             }
             if !more_remaining {
                 break;
             }
         }
-        if let Some((operation_id, error)) = first_failure {
-            return Err(KernelError::Internal(format!(
-                "one or more terminal receipt outboxes remain unfinished: {failed} failed, first operation {operation_id}: {error}"
-            )));
-        }
+        failures.finish()?;
         // A count bound, not set equality: no more outboxes may remain than
         // this pass left under another lease. Those stay pending for this
         // whole invocation even if their holders finish meanwhile.

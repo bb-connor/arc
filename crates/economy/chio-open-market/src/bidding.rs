@@ -411,6 +411,9 @@ pub fn bid(
         .map_err(|error| verification_error(error, BiddingError::BidSignatureInvalid))?;
     let request = verified_bid.body();
     request.validate()?;
+    if context.now < request.issued_at {
+        return Err(BiddingError::WindowOutOfBounds);
+    }
     let bid_digest = verified_bid.body_ref();
     let listing = context.listing;
     let verified_listing = listing

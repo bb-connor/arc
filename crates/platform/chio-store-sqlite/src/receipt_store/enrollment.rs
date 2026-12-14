@@ -31,7 +31,11 @@ impl SqliteReceiptStore {
         Ok(self.receipt_trust.snapshot()?)
     }
 
-    pub(crate) fn require_current_receipt_trust(
+    /// Require this store to use the caller's exact enrollment snapshot.
+    /// A different reader with equal keys, a replacement, or withdrawal
+    /// invalidates the selection. Check before the read and again before using
+    /// its result. A successful check does not prevent a subsequent rotation.
+    pub fn require_current_receipt_trust(
         &self,
         selected: &Arc<TrustedKernelKeys>,
     ) -> Result<(), ReceiptStoreError> {

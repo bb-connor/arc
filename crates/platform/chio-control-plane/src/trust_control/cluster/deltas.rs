@@ -1,5 +1,9 @@
 use super::*;
 
+#[path = "receipt_preflight.rs"]
+pub(super) mod receipt_preflight;
+use receipt_preflight::ReceiptSelection;
+
 fn internal_cluster_http_error(context: &'static str, error: &dyn std::fmt::Display) -> Response {
     warn!(error = %error, "{context}");
     plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, context)
@@ -105,14 +109,20 @@ pub(crate) async fn handle_internal_tool_receipts_delta(
         list_limit(query.limit),
     ) {
         Ok(records) => records,
-        Err(error) => {
-            return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        Err(_) => {
+            return plain_http_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "receipt page unavailable",
+            );
         }
     };
     let records = match stored_tool_receipt_views(records) {
         Ok(records) => records,
-        Err(error) => {
-            return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        Err(_) => {
+            return plain_http_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "receipt page unavailable",
+            );
         }
     };
     Json(ReceiptDeltaResponse { records }).into_response()
@@ -137,14 +147,20 @@ pub(crate) async fn handle_internal_child_receipts_delta(
         list_limit(query.limit),
     ) {
         Ok(records) => records,
-        Err(error) => {
-            return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        Err(_) => {
+            return plain_http_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "receipt page unavailable",
+            );
         }
     };
     let records = match stored_child_receipt_views(records) {
         Ok(records) => records,
-        Err(error) => {
-            return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+        Err(_) => {
+            return plain_http_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "receipt page unavailable",
+            );
         }
     };
     Json(ReceiptDeltaResponse { records }).into_response()
@@ -403,7 +419,8 @@ pub(crate) fn sync_peer(state: &TrustServiceState, peer_url: &str) -> Result<(),
         let authority_context = super::authority_evidence::authority_sync_context(state);
         let snapshot = match client.cluster_snapshot() {
             Ok(snapshot) => snapshot,
-            Err(error) => {
+            Err(_) => {
+                let error = CliError::cli_other_error("peer cluster snapshot unavailable");
                 // Status proved transport reachability, but this failed round
                 // cannot renew issuer trust from an earlier authority import.
                 // Keep independent quorum eligibility and clear that trust.
@@ -757,10 +774,11 @@ fn sync_peer_tool_receipts(
             break;
         }
         let after_seq = peer_tool_seq(state, peer_url);
-        let response = client.tool_receipt_deltas(&ReceiptDeltaQuery {
+        let selection = ReceiptSelection::new(state, store)?;
+        let response = selection.received(client.tool_receipt_deltas(&ReceiptDeltaQuery {
             after_seq: Some(after_seq),
             limit: Some(MAX_LIST_LIMIT),
-        })?;
+        }))?;
         if response.records.is_empty() {
             break;
         }
@@ -783,17 +801,11 @@ fn sync_peer_tool_receipts(
             .iter()
             .map(|record| record.seq)
             .collect::<Vec<_>>();
-        require_forward_progress(after_seq, &seqs)?;
-        let mut last_seq = after_seq;
-        for record in response.records {
-            let receipt: ChioReceipt =
-                serde_json::from_value(record.receipt).map_err(CliError::from)?;
-            store
-                .append_chio_receipt(&receipt)
-                .map_err(CliError::from)?;
-            last_seq = last_seq.max(record.seq);
-            applied = applied.saturating_add(1);
-        }
+        selection.checked(require_forward_progress(after_seq, &seqs))?;
+        let admitted = selection.preflight(response.records, Vec::new())?;
+        admitted.append()?;
+        let last_seq = seqs.iter().copied().max().unwrap_or(after_seq);
+        applied = applied.saturating_add(crate::integer::count(seqs.len()));
         update_peer_tool_seq(state, peer_url, last_seq);
     }
     Ok(applied)
@@ -814,10 +826,11 @@ fn sync_peer_child_receipts(
             break;
         }
         let after_seq = peer_child_seq(state, peer_url);
-        let response = client.child_receipt_deltas(&ReceiptDeltaQuery {
+        let selection = ReceiptSelection::new(state, store)?;
+        let response = selection.received(client.child_receipt_deltas(&ReceiptDeltaQuery {
             after_seq: Some(after_seq),
             limit: Some(MAX_LIST_LIMIT),
-        })?;
+        }))?;
         if response.records.is_empty() {
             break;
         }
@@ -838,17 +851,11 @@ fn sync_peer_child_receipts(
             .iter()
             .map(|record| record.seq)
             .collect::<Vec<_>>();
-        require_forward_progress(after_seq, &seqs)?;
-        let mut last_seq = after_seq;
-        for record in response.records {
-            let receipt: ChildRequestReceipt =
-                serde_json::from_value(record.receipt).map_err(CliError::from)?;
-            store
-                .append_child_receipt(&receipt)
-                .map_err(CliError::from)?;
-            last_seq = last_seq.max(record.seq);
-            applied = applied.saturating_add(1);
-        }
+        selection.checked(require_forward_progress(after_seq, &seqs))?;
+        let admitted = selection.preflight(Vec::new(), response.records)?;
+        admitted.append()?;
+        let last_seq = seqs.iter().copied().max().unwrap_or(after_seq);
+        applied = applied.saturating_add(crate::integer::count(seqs.len()));
         update_peer_child_seq(state, peer_url, last_seq);
     }
     Ok(applied)

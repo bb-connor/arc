@@ -2,8 +2,9 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::authority::OpenMarketAuthority;
 use crate::authority::{
-    verify_signed_activation, verify_signed_case, verify_signed_charter,
-    verify_signed_fee_schedule, verify_signed_listing,
+    activation_matches_listing, verify_signed_activation, verify_signed_case,
+    verify_signed_charter, verify_signed_fee_schedule, verify_signed_listing, AuthorityError,
+    ACTIVATION_LISTING_MISMATCH,
 };
 use crate::canonical_json_bytes;
 use crate::capability::scope::MonetaryAmount;
@@ -190,7 +191,13 @@ impl OpenMarketPenaltyIssueRequest {
             .activation
             .as_ref()
             .map(|value| {
-                verify_signed_activation(value, authority).map(|verified| verified.into_body())
+                let verified = verify_signed_activation(value, authority)?;
+                if !activation_matches_listing(verified.body(), &listing)? {
+                    return Err(AuthorityError::InvalidBody(
+                        ACTIVATION_LISTING_MISMATCH.into(),
+                    ));
+                }
+                Ok(verified.into_body())
             })
             .transpose()
             .map_err(|e| e.to_string())?;

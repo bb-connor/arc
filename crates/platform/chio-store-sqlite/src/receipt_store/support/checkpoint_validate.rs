@@ -291,7 +291,9 @@ pub(crate) fn parse_checkpoint_signed_columns(
     row: &PersistedCheckpointRow,
 ) -> Result<KernelCheckpoint, ReceiptStoreError> {
     let body: KernelCheckpointBody = serde_json::from_str(&row.statement_json)?;
-    let signature = Signature::from_hex(&row.signature_hex)
+    // The row fields retain their internal names. The body decoder accepts
+    // canonical pk1. text, and the separate signature column uses sig1. text.
+    let signature = Signature::from_text(&row.signature_hex)
         .map_err(|error| ReceiptStoreError::CryptoDecode(error.to_string()))?;
     let checkpoint = KernelCheckpoint { body, signature };
 
@@ -333,18 +335,18 @@ pub(crate) fn parse_checkpoint_signed_columns(
             row.checkpoint_seq, row.issued_at, checkpoint.body.issued_at
         )));
     }
-    if checkpoint.signature.to_hex() != row.signature_hex {
+    if checkpoint.signature.to_text() != row.signature_hex {
         return Err(ReceiptStoreError::Conflict(format!(
             "checkpoint {} signature column does not match parsed signature",
             row.checkpoint_seq
         )));
     }
-    if checkpoint.body.kernel_key.to_hex() != row.kernel_key_hex {
+    if checkpoint.body.kernel_key.to_text() != row.kernel_key_hex {
         return Err(ReceiptStoreError::Conflict(format!(
             "checkpoint {} kernel_key column {} does not match signed body {}",
             row.checkpoint_seq,
             row.kernel_key_hex,
-            checkpoint.body.kernel_key.to_hex()
+            checkpoint.body.kernel_key.to_text()
         )));
     }
 
@@ -360,7 +362,7 @@ pub(crate) fn parse_checkpoint_signed_columns(
 /// and kernel_key as their OWN columns in addition to the signed
 /// `statement_json`, so a column corrupted out of band (immutability trigger
 /// bypassed) while statement_json is untouched must still be caught. Pure O(1)
-/// int/string equality over a single row (no Ed25519 verify), so it is safe on
+/// int/string equality over one row without signature verification is safe on
 /// the incremental hot path. The `signature` column is the
 /// signature OVER the body, not a body field, so each caller checks it
 /// separately. Fail closed on any divergence.
@@ -407,12 +409,12 @@ pub(crate) fn ensure_checkpoint_columns_match_body(
             row.checkpoint_seq, row.issued_at, body.issued_at
         )));
     }
-    if body.kernel_key.to_hex() != row.kernel_key_hex {
+    if body.kernel_key.to_text() != row.kernel_key_hex {
         return Err(ReceiptStoreError::Conflict(format!(
             "checkpoint {} kernel_key column {} does not match signed body {}; run `chio receipt audit`",
             row.checkpoint_seq,
             row.kernel_key_hex,
-            body.kernel_key.to_hex()
+            body.kernel_key.to_text()
         )));
     }
     Ok(())
@@ -1413,8 +1415,8 @@ pub(crate) fn insert_checkpoint_incremental_tx(
             checkpoint.body.merkle_root.to_hex(),
             sqlite_i64(checkpoint.body.issued_at, "issued_at")?,
             statement_json,
-            checkpoint.signature.to_hex(),
-            checkpoint.body.kernel_key.to_hex(),
+            checkpoint.signature.to_text(),
+            checkpoint.body.kernel_key.to_text(),
             checkpoint.body.previous_checkpoint_sha256,
         ],
     )
@@ -1528,7 +1530,7 @@ fn expected_checkpoint_projection_rows(
         publication_schema: publication.schema,
         merkle_root: publication.merkle_root.to_hex(),
         published_at: publication.published_at,
-        kernel_key: publication.kernel_key.to_hex(),
+        kernel_key: publication.kernel_key.to_text(),
         log_tree_size: publication.log_tree_size,
         entry_start_seq: publication.entry_start_seq,
         entry_end_seq: publication.entry_end_seq,

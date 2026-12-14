@@ -4,6 +4,7 @@ use super::*;
 use chio_core_types::{sha256, Hash};
 
 pub(in crate::kernel::admission_terminal_receipt) struct DeliveredTerminal {
+    instance: Weak<()>,
     owner: Weak<KernelAuthoritySnapshot>,
     operations: Weak<dyn AdmissionOperationStore>,
     approvals: Weak<dyn ApprovalStore>,
@@ -64,12 +65,33 @@ fn commitment(
 }
 
 impl DeliveredTerminal {
+    pub(in crate::kernel::admission_terminal_receipt) fn same_delivery(
+        &self,
+        other: &Self,
+    ) -> bool {
+        Weak::ptr_eq(&self.instance, &other.instance)
+            && Weak::ptr_eq(&self.owner, &other.owner)
+            && Weak::ptr_eq(&self.operations, &other.operations)
+            && Weak::ptr_eq(&self.approvals, &other.approvals)
+            && self.ack_version == other.ack_version
+            && self.commitment == other.commitment
+    }
+
+    pub(in crate::kernel::admission_terminal_receipt) fn belongs_to(
+        &self,
+        held: &OriginalTerminal,
+    ) -> bool {
+        Weak::ptr_eq(&self.instance, &Arc::downgrade(&held.delivery_instance))
+            && self.ack_version == held.delivery_ack_version.load(Ordering::Acquire)
+    }
+
     pub(super) fn capture(held: &OriginalTerminal) -> Result<Self, KernelError> {
         let ack_version = held.delivery_ack_version.load(Ordering::Acquire);
         if ack_version < 2 {
             return Err(changed());
         }
         Ok(Self {
+            instance: Arc::downgrade(&held.delivery_instance),
             owner: Arc::downgrade(&held.original),
             operations: held.operations.clone(),
             approvals: held.approvals.clone(),

@@ -1,5 +1,7 @@
+use crate::canonical_json_bytes;
 use crate::crypto::{
-    registered_wrapper_schema_role, AuthorityRole, KeyId, KeySet, PublicKey, RoleKeyResolver,
+    registered_wrapper_schema_role, sha256_hex, AuthorityRole, KeyId, KeySet, PublicKey,
+    RoleKeyResolver,
 };
 use crate::fee_schedule::{OpenMarketFeeScheduleArtifact, SignedOpenMarketFeeSchedule};
 use crate::governance::generic::{
@@ -7,8 +9,8 @@ use crate::governance::generic::{
     SignedGenericGovernanceCharter,
 };
 use crate::listing::{
-    GenericListingArtifact, GenericTrustActivationArtifact, SignedGenericListing,
-    SignedGenericTrustActivation,
+    normalize_namespace, GenericListingArtifact, GenericTrustActivationArtifact,
+    SignedGenericListing, SignedGenericTrustActivation,
 };
 use crate::penalty::{OpenMarketPenaltyArtifact, SignedOpenMarketPenalty};
 use crate::receipt::lineage::{SignedExportEnvelope, SignedExportPayload, VerifiedExport};
@@ -119,6 +121,23 @@ pub(crate) fn verify_signed_activation(
         .validate()
         .map_err(AuthorityError::InvalidBody)?;
     Ok(verified)
+}
+
+pub(crate) const ACTIVATION_LISTING_MISMATCH: &str =
+    "trust activation does not match the current listing";
+
+/// Compare the verified bodies using the same commitment as chio-listing.
+/// The listing body includes the namespace signer and excludes the signature.
+pub(crate) fn activation_matches_listing(
+    activation: &GenericTrustActivationArtifact,
+    listing: &GenericListingArtifact,
+) -> Result<bool, AuthorityError> {
+    let body = canonical_json_bytes(listing)
+        .map_err(|error| AuthorityError::InvalidBody(error.to_string()))?;
+    Ok(activation.listing_id == listing.listing_id
+        && normalize_namespace(&activation.namespace) == normalize_namespace(&listing.namespace)
+        && activation.listing_sha256 == sha256_hex(&body)
+        && activation.listing_published_at == listing.published_at)
 }
 
 pub(crate) fn verify_signed_charter(

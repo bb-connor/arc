@@ -1,4 +1,7 @@
 mod authority;
+#[cfg(test)]
+mod automatic_gate_tests;
+
 use authority::RecoveredDispatchApproval;
 pub(super) use authority::{CommittedAdmissionAuthority, CommittedDispatchAuthority};
 
@@ -15,9 +18,11 @@ use chio_security_types::ports::{
     RESPONSE_DISPATCH_AUTHORIZATION_SCHEMA_VERSION,
 };
 use chio_security_types::{
-    ResponseExecutionDispatchBinding, ResponseMutationRecord, ResponsePlan, ResponseSnapshot,
-    ResponseState, ResponseTransitionCause, RESPONSE_STATE_SCHEMA_VERSION,
+    ResponseApprovalRequirement, ResponseExecutionDispatchBinding, ResponseMutationRecord,
+    ResponsePlan, ResponseSnapshot, ResponseState, ResponseTransitionCause,
+    RESPONSE_STATE_SCHEMA_VERSION,
 };
+use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use super::active_response_coordinator::{
     active_response_denied, build_active_response_execution_request,
@@ -366,6 +371,8 @@ impl ChioKernel {
     /// must then use the ordinary live admission path, including governed
     /// pre-dispatch cleanup. A malformed or mismatched durable record fails
     /// closed and is never reported as missing.
+    /// Automatic recovery may drive a live lease. A busy local executor
+    /// requires a retry, even if the request is identical.
     pub fn recover_committed_active_response(
         &self,
         response_plan: &ResponsePlan,
@@ -376,6 +383,11 @@ impl ChioKernel {
         let installed = self.active_response_executor.as_ref().ok_or_else(|| {
             committed_recovery_internal("active-response executor authority is not installed")
         })?;
+        let automatic_gate = try_automatic_recovery_gate(
+            &response_plan.approval_requirement,
+            &installed.dispatch_gate,
+        )
+        .map_err(committed_recovery_internal)?;
         installed
             .authority
             .ensure_ready()
@@ -404,6 +416,13 @@ impl ChioKernel {
             &installed.identity,
             &committed,
         )?;
+        if automatic_gate.is_some()
+            != matches!(authority.approval(), RecoveredDispatchApproval::Automatic)
+        {
+            return Err(committed_recovery_internal(
+                "verified dispatch approval differs from the recovery plan",
+            ));
+        }
         self.execute_committed_dispatch_authority(authority)
             .map(Some)
     }
@@ -425,9 +444,18 @@ impl ChioKernel {
         let installed = self.active_response_executor.as_ref().ok_or_else(|| {
             committed_resume_internal("active-response executor authority is not installed")
         })?;
-        let _dispatch_gate = installed.dispatch_gate.lock().map_err(|_| {
-            committed_resume_internal("active-response executor dispatch gate is poisoned")
-        })?;
+        // The host probes this entry before public recovery even for automatic plans.
+        let _dispatch_gate = match try_automatic_recovery_gate(
+            &response_plan.approval_requirement,
+            &installed.dispatch_gate,
+        )
+        .map_err(committed_resume_internal)?
+        {
+            Some(guard) => guard,
+            None => installed.dispatch_gate.lock().map_err(|_| {
+                committed_resume_internal("active-response executor dispatch gate is poisoned")
+            })?,
+        };
         installed
             .authority
             .ensure_ready()
@@ -1048,6 +1076,24 @@ impl ChioKernel {
                 recovery: true,
             },
         )))
+    }
+}
+
+// Take the same installation gate as fresh execution before any executor
+// callback. A callback can reenter recovery, so never wait for this gate.
+// Governed resume owns its existing guard and public governed reads stay free.
+fn try_automatic_recovery_gate<'a>(
+    approval: &ResponseApprovalRequirement,
+    gate: &'a Mutex<()>,
+) -> Result<Option<MutexGuard<'a, ()>>, &'static str> {
+    match approval {
+        ResponseApprovalRequirement::Governed { .. } => Ok(None),
+        ResponseApprovalRequirement::Automatic => {
+            gate.try_lock().map(Some).map_err(|error| match error {
+                TryLockError::WouldBlock => "active-response executor dispatch gate is busy",
+                TryLockError::Poisoned(_) => "active-response executor dispatch gate is poisoned",
+            })
+        }
     }
 }
 

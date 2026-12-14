@@ -20,7 +20,20 @@ pub(in crate::kernel) struct PendingTerminals(Table<OriginalTerminal, DeliveredT
 #[must_use = "dropping an unfilled terminal slot releases its reservation"]
 pub(in crate::kernel) struct TerminalSlot(Claim<OriginalTerminal, DeliveredTerminal>);
 
+pub(super) enum Observation<T, D> {
+    Retained(Arc<T>),
+    Confirmed(Arc<D>),
+}
+
+pub(super) type TerminalObservation = Observation<OriginalTerminal, DeliveredTerminal>;
+
 impl PendingTerminals {
+    /// Choose one snapshot of the slot. A concurrent acknowledgement cannot
+    /// leave a reader between the pending and confirmed views.
+    pub(super) fn observe(&self, operation_id: &str) -> Result<TerminalObservation, KernelError> {
+        self.0.observe(operation_id)
+    }
+
     pub(in crate::kernel) fn reserve(
         &self,
         operation_id: &str,
@@ -51,8 +64,13 @@ impl PendingTerminals {
         operation_id: &str,
         original: &Arc<OriginalTerminal>,
         proof: DeliveredTerminal,
-    ) -> Result<(), KernelError> {
-        self.0.confirm(operation_id, original, proof)
+    ) -> Result<bool, KernelError> {
+        self.0.confirm_once(
+            operation_id,
+            original,
+            proof,
+            DeliveredTerminal::same_delivery,
+        )
     }
 
     pub(super) fn confirmed(
@@ -141,9 +159,19 @@ impl<T, D> Table<T, D> {
     }
 
     fn get(&self, operation_id: &str) -> Result<Arc<T>, KernelError> {
+        match self.observe(operation_id)? {
+            Observation::Retained(held) => Ok(held),
+            Observation::Confirmed(_) => Err(KernelError::Internal(
+                "terminal receipt original unavailable".into(),
+            )),
+        }
+    }
+
+    fn observe(&self, operation_id: &str) -> Result<Observation<T, D>, KernelError> {
         let entries = lock(&self.0)?;
         match entries.slots.get(operation_id) {
-            Some(Slot::Retained(held)) => Ok(Arc::clone(held)),
+            Some(Slot::Retained(held)) => Ok(Observation::Retained(Arc::clone(held))),
+            Some(Slot::Confirmed(proof)) => Ok(Observation::Confirmed(Arc::clone(proof))),
             _ => Err(KernelError::Internal(
                 "terminal receipt original unavailable".into(),
             )),
@@ -184,12 +212,36 @@ impl<T, D> Table<T, D> {
         })
     }
 
+    #[cfg(test)]
     fn confirm(&self, operation_id: &str, original: &Arc<T>, proof: D) -> Result<(), KernelError> {
+        self.confirm_once(operation_id, original, proof, |_, _| false)
+            .map(|_| ())
+    }
+
+    // True records the transition. An identical, already recorded delivery
+    // makes no progress and never refreshes the FIFO. Compare outside the lock.
+    fn confirm_once(
+        &self,
+        operation_id: &str,
+        original: &Arc<T>,
+        proof: D,
+        same_delivery: impl FnOnce(&D, &D) -> bool,
+    ) -> Result<bool, KernelError> {
         let proof = Arc::new(proof);
         let retired = {
             let mut entries = lock(&self.0)?;
             let id = match entries.slots.get_key_value(operation_id) {
                 Some((id, Slot::Retained(held))) if Arc::ptr_eq(held, original) => Arc::clone(id),
+                Some((_, Slot::Confirmed(delivered))) => {
+                    let delivered = Arc::clone(delivered);
+                    drop(entries);
+                    if same_delivery(&delivered, &proof) {
+                        return Ok(false);
+                    }
+                    return Err(KernelError::Internal(
+                        "terminal receipt original mismatch".into(),
+                    ));
+                }
                 _ => {
                     return Err(KernelError::Internal(
                         "terminal receipt original mismatch".into(),
@@ -218,7 +270,7 @@ impl<T, D> Table<T, D> {
         };
         // Release both the pending original and any displaced proof outside the lock.
         drop(retired);
-        Ok(())
+        Ok(true)
     }
 
     #[cfg(test)]

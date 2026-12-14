@@ -2,6 +2,8 @@ use super::*;
 use chio_core::crypto::{AuthorityRole, RoleKeyResolver};
 use chio_kernel::receipt_store::TrustedKernelKeys;
 
+#[path = "store_impl/retained_lineage.rs"]
+mod retained_lineage;
 #[path = "store_impl/validation.rs"]
 mod validation;
 use validation::{
@@ -884,12 +886,13 @@ impl ReceiptStore for SqliteReceiptStore {
     }
 
     fn load_latest_checkpoint(&self) -> Result<Option<KernelCheckpoint>, ReceiptStoreError> {
-        let connection = self.connection()?;
+        let trusted = self.trusted_kernel_keys()?;
+        let mut connection = self.connection()?;
         ensure_checkpoint_transparency_guards(&connection)?;
-        verify_checkpoint_chain_integrity(&connection)?;
-        load_latest_persisted_checkpoint_row(&connection)?
-            .map(parse_persisted_checkpoint_row)
-            .transpose()
+        let transaction = connection.transaction()?;
+        let latest = verify_checkpoint_chain_integrity(&transaction, &trusted)?;
+        transaction.commit()?;
+        Ok(latest)
     }
 
     fn supports_kernel_signed_checkpoints(&self) -> bool {
@@ -1087,7 +1090,7 @@ impl ReceiptStore for SqliteReceiptStore {
         &self,
         receipt_id: &str,
     ) -> Result<Option<ReceiptLineageVerification>, ReceiptStoreError> {
-        self.read_receipt_lineage(receipt_id, true, load_receipt_lineage_verification)
+        self.verified_retained_lineage(receipt_id)
     }
 
     fn list_receipt_lineage_statement_links(

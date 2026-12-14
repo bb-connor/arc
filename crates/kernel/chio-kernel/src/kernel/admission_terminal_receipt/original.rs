@@ -48,6 +48,9 @@ pub(in crate::kernel) struct OriginalTerminal {
     // Zero until this instance delivered the signed payload. Each subsequent
     // claim advances the version; a late callback cannot regress it.
     delivery_ack_version: AtomicU64,
+    // A weak reference to this allocation distinguishes retries from another
+    // retention of the same operation, without keeping a signed payload alive.
+    delivery_instance: Arc<()>,
 }
 
 fn changed() -> KernelError {
@@ -130,6 +133,7 @@ impl OriginalTerminal {
             terminal,
             action,
             delivery_ack_version: AtomicU64::new(0),
+            delivery_instance: Arc::new(()),
         });
         held.check_approval(operations.as_ref(), approvals.as_ref(), start)?;
         held.verify_payload(kernel, operations.as_ref())?;
@@ -431,11 +435,7 @@ impl OriginalTerminal {
         if !self.confirmed_ack(&self.exact_row(store, terminal)?) {
             return Err(changed());
         }
-        if !slots.still_retained(id, self)? {
-            return Ok(false);
-        }
-        slots.confirm(id, self, DeliveredTerminal::capture(self)?)?;
-        Ok(true)
+        slots.confirm(id, self, DeliveredTerminal::capture(self)?)
     }
 
     pub(super) fn read_terminal(
@@ -443,13 +443,14 @@ impl OriginalTerminal {
         store: &dyn AdmissionOperationStore,
         operation: &AdmissionOperation,
     ) -> Result<TerminalReceiptOutboxPayload, KernelError> {
-        if let Some(proof) = kernel
+        use super::pending::TerminalObservation;
+        match kernel
             .pending_terminal_receipts
-            .confirmed(operation.operation_id())?
+            .observe(operation.operation_id())?
         {
-            return proof.verify(kernel, store, operation);
+            TerminalObservation::Confirmed(proof) => proof.verify(kernel, store, operation),
+            TerminalObservation::Retained(held) => held.verify_staged(kernel, store, operation),
         }
-        Self::lookup(kernel, store, operation)?.verify_staged(kernel, store, operation)
     }
 
     pub(super) fn verify_staged(
@@ -459,7 +460,9 @@ impl OriginalTerminal {
         operation: &AdmissionOperation,
     ) -> Result<TerminalReceiptOutboxPayload, KernelError> {
         let _permit = self.pin(kernel)?;
-        if operation != &self.terminal && Some(operation) != self.pending.as_ref() {
+        if !same_store(&self.operations, store)
+            || (operation != &self.terminal && Some(operation) != self.pending.as_ref())
+        {
             return Err(changed());
         }
         let action = self.exact_row(store, operation)?;

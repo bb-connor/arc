@@ -435,6 +435,157 @@ fn open_market_evaluation_applies_fee_schedule_and_slash_penalty() {
 }
 
 #[test]
+fn penalty_issue_and_evaluation_require_the_activated_listing_body() {
+    chio_test_support::stack::on_big_stack(|| {
+        use crate::authority::{verify_signed_activation, verify_signed_listing};
+        use crate::crypto::AuthorityRole::{GovernanceAuthority, OperatorConfig, Subject};
+
+        let owner = "https://registry.chio.example";
+        let governance = Keypair::from_seed(&[7; 32]);
+        let replacement = Keypair::from_seed(&[33; 32]);
+        let keys = DisjointRoleKeys::from_pins([
+            (Subject, listing_key().public_key()),
+            (Subject, replacement.public_key()),
+            (GovernanceAuthority, governance.public_key()),
+            (OperatorConfig, schedule_key().public_key()),
+        ])
+        .test_expect("independently enrolled listing owners");
+        let original = authority(&keys, &governance);
+        let rotated = OpenMarketAuthority {
+            listing: replacement.public_key().id(),
+            ..original
+        };
+
+        let listing = sample_listing(owner);
+        let activation = sample_activation(owner, &governance, &listing);
+        let charter = sample_charter(owner, &governance);
+        let case = sample_sanction_case(owner, &governance, &listing, &activation, &charter);
+        let resigned =
+            SignedGenericListing::sign(listing.body.clone(), &role_signer(Subject, &listing_key()))
+                .test_expect("re-sign the activated listing");
+        verify_signed_listing(&resigned, &original).test_expect("original listing owner");
+        verify_signed_activation(&activation, &original).test_expect("valid activation");
+        let mut issue = sample_penalty_issue_request(
+            owner,
+            sample_fee_schedule(owner, &schedule_key()),
+            charter,
+            case,
+            resigned,
+            Some(activation.clone()),
+        );
+        issue
+            .validate(&original)
+            .test_expect("unchanged listing body");
+        let penalty = build_open_market_penalty_artifact(owner, &issue, 204, &original)
+            .test_expect("issue for re-signed listing");
+        let mut request = OpenMarketPenaltyEvaluationRequest {
+            fee_schedule: issue.fee_schedule.clone(),
+            listing: issue.listing.clone(),
+            current_publisher: sample_publisher(owner),
+            activation: issue.activation.clone(),
+            charter: issue.charter.clone(),
+            case: issue.case.clone(),
+            penalty: SignedOpenMarketPenalty::sign(
+                penalty,
+                &role_signer(GovernanceAuthority, &governance),
+            )
+            .test_expect("sign original penalty"),
+            prior_penalty: None,
+            evaluated_at: Some(205),
+        };
+        let accepted = evaluate_open_market_penalty(&request, 205, &original)
+            .test_expect("evaluate re-signed listing");
+        assert!(accepted.findings.is_empty());
+        assert_eq!(
+            accepted.effective_state,
+            OpenMarketPenaltyEffectiveState::BondSlashed
+        );
+        assert!(accepted.blocks_admission);
+
+        // Only the ownership signer changes in the body. The activation and penalty stay fixed.
+        let mut body = listing.body;
+        body.namespace_ownership.signer = replacement.public_key().id();
+        let changed = SignedGenericListing::sign(body, &role_signer(Subject, &replacement))
+            .test_expect("sign as replacement owner");
+        verify_signed_listing(&changed, &rotated).test_expect("independently pinned replacement");
+        verify_signed_activation(&activation, &rotated)
+            .test_expect("original activation still verifies");
+        issue.listing = changed.clone();
+        request.listing = changed;
+
+        let mismatch = "trust activation does not match the current listing";
+        let validation = issue.validate(&rotated);
+        let issuance = build_open_market_penalty_artifact(owner, &issue, 204, &rotated);
+        let rejected = evaluate_open_market_penalty(&request, 205, &rotated)
+            .test_expect("evaluate replacement with stale activation");
+        assert_eq!(
+            validation.test_expect_err("reject stale activation"),
+            mismatch
+        );
+        assert_eq!(
+            issuance.test_expect_err("refuse penalty issuance"),
+            mismatch
+        );
+        assert_eq!(rejected.findings.len(), 1);
+        let finding = rejected.findings.first().test_expect("activation finding");
+        assert_eq!(finding.code, OpenMarketFindingCode::ActivationMismatch);
+        assert_eq!(finding.message, mismatch);
+        assert_eq!(
+            rejected.effective_state,
+            OpenMarketPenaltyEffectiveState::Clear
+        );
+        assert!(!rejected.blocks_admission);
+    });
+}
+
+#[test]
+fn penalty_issue_checks_each_activation_claim_even_with_the_right_listing_hash() {
+    chio_test_support::stack::on_big_stack(|| {
+        let owner = "https://registry.chio.example";
+        let governance = Keypair::from_seed(&[7; 32]);
+        let keys = trusted_keys(&governance);
+        let pins = authority(&keys, &governance);
+        let listing = sample_listing(owner);
+        let activation = sample_activation(owner, &governance, &listing);
+        let charter = sample_charter(owner, &governance);
+        let case = sample_sanction_case(owner, &governance, &listing, &activation, &charter);
+        let mut issue = sample_penalty_issue_request(
+            owner,
+            sample_fee_schedule(owner, &schedule_key()),
+            charter,
+            case,
+            listing,
+            None,
+        );
+        let signer = role_signer(AuthorityRole::GovernanceAuthority, &governance);
+        let mut check = |body| {
+            let signed = SignedGenericTrustActivation::sign(body, &signer)
+                .test_expect("sign activation claim");
+            crate::authority::verify_signed_activation(&signed, &pins)
+                .test_expect("verify activation independently");
+            issue.activation = Some(signed);
+            issue.validate(&pins)
+        };
+        let mut equivalent = activation.body.clone();
+        equivalent.namespace.push('/');
+        check(equivalent).test_expect("normalize namespace trailing slash");
+
+        let mut other_id = activation.body.clone();
+        other_id.listing_id.push_str("-other");
+        let mut other_namespace = activation.body.clone();
+        other_namespace.namespace.push_str("/other");
+        let mut other_time = activation.body;
+        other_time.listing_published_at += 1;
+        for claim in [other_id, other_namespace, other_time] {
+            assert_eq!(
+                check(claim).test_expect_err("reject stale activation claim"),
+                "trust activation does not match the current listing"
+            );
+        }
+    });
+}
+
+#[test]
 fn open_market_penalty_issue_accepts_rotated_trusted_authority_signers() {
     let previous_keypair = Keypair::from_seed(&[7_u8; 32]);
     let current_keypair = Keypair::from_seed(&[8_u8; 32]);

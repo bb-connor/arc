@@ -1,3 +1,4 @@
+use super::deltas::receipt_preflight;
 use super::*;
 
 #[derive(Default)]
@@ -21,7 +22,10 @@ pub(crate) async fn handle_internal_cluster_snapshot(
     }
     match build_cluster_state_snapshot(&state) {
         Ok(snapshot) => Json(snapshot).into_response(),
-        Err(error) => plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(_) => plain_http_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "cluster snapshot unavailable",
+        ),
     }
 }
 
@@ -156,6 +160,14 @@ fn export_signed_authority(
 pub(crate) fn build_cluster_state_snapshot(
     state: &TrustServiceState,
 ) -> Result<ClusterStateSnapshotResponse, CliError> {
+    // Both paged streams read through the store's clone of the service
+    // trust source. Reject a snapshot crossing a change of publication,
+    // even if the same keys are installed again during collection.
+    let selection = state
+        .receipt_store
+        .as_deref()
+        .map(|store| receipt_preflight::ReceiptSelection::new(state, store))
+        .transpose()?;
     let clock_now = unix_timestamp_now()?;
     let generated_at = clock_now;
     let consensus = cluster_consensus_view(state);
@@ -190,6 +202,10 @@ pub(crate) fn build_cluster_state_snapshot(
         } else {
             (Vec::new(), Vec::new(), Vec::new())
         };
+
+    if let Some(selection) = &selection {
+        selection.current()?;
+    }
 
     let (
         budgets,
@@ -300,6 +316,9 @@ pub(crate) fn build_cluster_state_snapshot(
         revocation_stream,
     };
 
+    if let Some(selection) = &selection {
+        selection.current()?;
+    }
     Ok(ClusterStateSnapshotResponse {
         generated_at,
         election_term: consensus
@@ -338,6 +357,22 @@ pub(crate) fn apply_cluster_snapshot(
     recover_cluster_snapshot(state, peer_url, snapshot, context)?
 }
 
+fn snapshot_receipt_failure(
+    state: &TrustServiceState,
+    peer_url: &str,
+    error: PullError,
+) -> CliError {
+    if matches!(error, PullError::Protocol(_)) {
+        let message = PeerProtocolError::RejectedReceiptPage.to_string();
+        update_peer_failure(state, peer_url, message.clone());
+        CliError::cli_other_error(message)
+    } else {
+        let message = "local receipt replication unavailable";
+        update_peer_sync_error(state, peer_url, message.to_owned());
+        CliError::cli_other_error(message)
+    }
+}
+
 /// Recovers every replicated stream in a peer's full snapshot: revocations,
 /// receipts, lineage, budgets, the cluster fence and the peer cursors. The
 /// signed authority envelope is imported after the streams and its outcome is
@@ -369,6 +404,9 @@ pub(super) fn recover_cluster_snapshot(
 
     normalize_cluster_config_url(peer_url, true)?;
     let validated_revocation_cursor = validate_revocation_snapshot(&revocations, &replication)?;
+    let receipt_failure = |error| snapshot_receipt_failure(state, peer_url, error);
+    let admitted = receipt_preflight::snapshot(state, &replication, tool_receipts, child_receipts)
+        .map_err(receipt_failure)?;
 
     if let Some(store) = state
         .optional_revocation_store()
@@ -382,15 +420,12 @@ pub(super) fn recover_cluster_snapshot(
         }
     }
 
+    if let Some(receipts) = &admitted {
+        receipts
+            .append()
+            .map_err(|error| receipt_failure(error.into()))?;
+    }
     if let Some(store) = state.receipt_store.as_deref() {
-        for record in &tool_receipts {
-            let receipt: ChioReceipt = serde_json::from_value(record.receipt.clone())?;
-            store.append_chio_receipt(&receipt)?;
-        }
-        for record in &child_receipts {
-            let receipt: ChildRequestReceipt = serde_json::from_value(record.receipt.clone())?;
-            store.append_child_receipt(&receipt)?;
-        }
         for record in &lineage {
             store
                 .upsert_capability_snapshot(&record.snapshot)
@@ -488,6 +523,11 @@ pub(super) fn recover_cluster_snapshot(
 
     seed_cluster_authority_from_snapshot(state, election_term, authority_lease.as_ref())?;
 
+    if let Some(receipts) = &admitted {
+        receipts
+            .current()
+            .map_err(|error| receipt_failure(error.into()))?;
+    }
     update_peer_state(state, peer_url, |peer| {
         peer.tool_seq = replication.tool_seq;
         peer.child_seq = replication.child_seq;

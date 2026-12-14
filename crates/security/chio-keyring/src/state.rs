@@ -10,6 +10,11 @@ use crate::{
     VerifiedKey, WitnessId, WitnessRosterId, MAX_RECOVERY_AUTHORIZATIONS, MAX_WITNESS_SIGNATURES,
 };
 
+mod mixed;
+
+pub use mixed::KeyLogHistoryLeaf;
+use mixed::{HistoryEntry, KeyEventTip};
+
 #[derive(Clone, Debug)]
 pub struct KeyLogPolicy {
     pub(crate) role: AuthorityRole,
@@ -498,11 +503,20 @@ impl WitnessedActivationSet {
         activation_commits: &[SignedKeyActivationCommit],
         policy: &KeyLogPolicy,
     ) -> Result<Self> {
-        if events.len() != checkpoints.len() || activation_commits.len() > events.len() {
+        Self::verify_history(events, checkpoints, activation_commits, policy)
+    }
+
+    fn verify_history(
+        history: &[impl HistoryEntry],
+        checkpoints: &[SignedKeyLogCheckpoint],
+        activation_commits: &[SignedKeyActivationCommit],
+        policy: &KeyLogPolicy,
+    ) -> Result<Self> {
+        if history.len() != checkpoints.len() || activation_commits.len() > history.len() {
             return Err(KeyringError::InvalidWitnessActivation);
         }
         let configuration_binding = policy.configuration_binding()?;
-        if events.is_empty() {
+        if history.is_empty() {
             // The count check above also excludes commits for an empty log.
             return Ok(Self {
                 configuration_binding,
@@ -513,21 +527,18 @@ impl WitnessedActivationSet {
             });
         }
 
-        let mut leaves = Vec::with_capacity(events.len());
-        let mut previous_event_hash = None;
-        let mut previous_event_time = None;
-        for (index, event) in events.iter().enumerate() {
-            let sequence = u64::try_from(index).map_err(|_| KeyringError::NumericRange)?;
-            event.validate_common(
-                sequence,
-                previous_event_hash.as_ref(),
-                &policy.log_id,
-                &policy.authority_id,
-                previous_event_time,
-            )?;
-            leaves.push(event.merkle_leaf_input()?);
-            previous_event_hash = Some(event.event_hash()?);
-            previous_event_time = Some(event.body.issued_at);
+        let mut leaves = Vec::with_capacity(history.len());
+        let mut candidate = KeyEventTip::default();
+        for (index, entry) in history.iter().enumerate() {
+            let leaf = entry.as_leaf();
+            if let Some(event) = leaf.key_event() {
+                let sequence = u64::try_from(index).map_err(|_| KeyringError::NumericRange)?;
+                candidate.check(event, sequence, policy)?;
+                candidate.advance(event)?;
+            } else if index == 0 {
+                return Err(KeyringError::StateInvariant("genesis must be first"));
+            }
+            leaves.push(leaf.merkle_leaf_input()?);
         }
 
         // One tree over every leaf; each checkpoint's root is a prefix root
@@ -538,7 +549,7 @@ impl WitnessedActivationSet {
         let mut checkpoint_indices = BTreeMap::new();
         for (index, checkpoint) in checkpoints.iter().enumerate() {
             let sequence = u64::try_from(index).map_err(|_| KeyringError::NumericRange)?;
-            let tree_size = sequence.checked_add(1).ok_or(KeyringError::NumericRange)?;
+            let tree_size = LogPosition::including_sequence(sequence)?.tree_size();
             let root = tree.prefix_root(index.checked_add(1).ok_or(KeyringError::NumericRange)?)?;
             checkpoint.validate(crate::KeyLogCheckpointExpectation {
                 log_id: &policy.log_id,
@@ -549,12 +560,13 @@ impl WitnessedActivationSet {
                 last_issued_at: previous_checkpoint_time,
             })?;
             checkpoint.verify_operator(&policy.operator_key)?;
-            if checkpoint.body.issued_at
-                < events
-                    .get(index)
-                    .ok_or(KeyringError::NumericRange)?
-                    .body
-                    .issued_at
+            let leaf = history
+                .get(index)
+                .ok_or(KeyringError::NumericRange)?
+                .as_leaf();
+            if leaf
+                .key_event()
+                .is_some_and(|event| checkpoint.body.issued_at < event.body.issued_at)
             {
                 return Err(KeyringError::InvalidTimeOrdering);
             }
@@ -587,9 +599,12 @@ impl WitnessedActivationSet {
             if previous_activation_index.is_some_and(|previous| checkpoint_index <= previous) {
                 return Err(KeyringError::InvalidWitnessActivation);
             }
-            let event = events
+            // A commit names an absolute checkpoint. A quorum leaf at that
+            // position can never activate a key, even if a rotation follows it.
+            let event = history
                 .get(checkpoint_index)
-                .ok_or(KeyringError::NumericRange)?;
+                .and_then(|entry| entry.as_leaf().key_event())
+                .ok_or(KeyringError::InvalidWitnessActivation)?;
             if commit.body.event_id != event.body.event_id
                 || !matches!(
                     event.body.operation,
@@ -639,9 +654,9 @@ impl WitnessedActivationSet {
         Ok(Self {
             configuration_binding,
             activations,
-            tree_size: u64::try_from(events.len()).map_err(|_| KeyringError::NumericRange)?,
+            tree_size: u64::try_from(history.len()).map_err(|_| KeyringError::NumericRange)?,
             final_root: Some(final_root),
-            last_event_hash: previous_event_hash,
+            last_event_hash: candidate.body_hash,
         })
     }
 
@@ -707,6 +722,20 @@ impl KeyLogState {
         }
         let events = events.into_iter().collect::<Vec<_>>();
         witnessed_activations.verify_event_binding(&events)?;
+        Self::replay_verified(
+            events.into_iter().map(KeyLogHistoryLeaf::KeyEvent),
+            witnessed_activations,
+            policy,
+        )
+    }
+
+    // Call only with the exact history and policy that produced the
+    // checkpoint and activation evidence. Recheck all event authorizations.
+    fn replay_verified<'a>(
+        leaves: impl IntoIterator<Item = KeyLogHistoryLeaf<'a>>,
+        witnessed_activations: &WitnessedActivationSet,
+        policy: &KeyLogPolicy,
+    ) -> Result<Self> {
         let mut state = Self {
             keys: BTreeMap::new(),
             current_key_id: None,
@@ -721,19 +750,24 @@ impl KeyLogState {
         let mut seen_event_ids = BTreeSet::new();
         let mut introduced_key_ids = BTreeSet::new();
         let mut used_activations = BTreeSet::new();
-        let mut previous_hash = None;
-        let mut last_issued_at = None;
+        let mut authenticated = KeyEventTip::default();
 
-        for (index, event) in events.into_iter().enumerate() {
-            let expected_sequence = u64::try_from(index).map_err(|_| KeyringError::NumericRange)?;
-            event.validate_common(
-                expected_sequence,
-                previous_hash.as_ref(),
-                &policy.log_id,
-                &policy.authority_id,
-                last_issued_at,
-            )?;
+        for leaf in leaves {
+            let expected_sequence = state.tree_size.tree_size();
             let position = LogPosition::including_sequence(expected_sequence)?;
+            let Some(event) = leaf.key_event() else {
+                if state.current_key_id.is_none()
+                    || state.unsealed_recover.is_some()
+                    || state.is_suspended()?
+                {
+                    return Err(KeyringError::StateInvariant(
+                        "quorum leaf requires an active log",
+                    ));
+                }
+                state.tree_size = position;
+                continue;
+            };
+            authenticated.check(event, expected_sequence, policy)?;
             if !seen_event_ids.insert(event.body.event_id.clone()) {
                 return Err(KeyringError::DuplicateIdentifier);
             }
@@ -756,7 +790,7 @@ impl KeyLogState {
             }
             match &event.body.operation {
                 KeyLogOperation::Genesis => {
-                    if index != 0 || state.current_key_id.is_some() {
+                    if expected_sequence != 0 || state.current_key_id.is_some() {
                         return Err(KeyringError::StateInvariant("genesis must be first"));
                     }
                     event.verify_genesis(&policy.bootstrap_key)?;
@@ -940,9 +974,13 @@ impl KeyLogState {
                 }
             }
 
-            previous_hash = Some(event.event_hash()?);
-            last_issued_at = Some(event.body.issued_at);
+            authenticated.advance(event)?;
             state.tree_size = position;
+        }
+        if state.tree_size.tree_size() != witnessed_activations.tree_size
+            || authenticated.body_hash != witnessed_activations.last_event_hash
+        {
+            return Err(KeyringError::InvalidWitnessActivation);
         }
 
         let active_count = state

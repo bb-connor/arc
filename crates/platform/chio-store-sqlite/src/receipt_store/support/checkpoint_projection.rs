@@ -950,7 +950,7 @@ pub(crate) fn validate_checkpoint_transparency_projections(
             publication_schema: publication.schema,
             merkle_root: publication.merkle_root.to_hex(),
             published_at: publication.published_at,
-            kernel_key: publication.kernel_key.to_hex(),
+            kernel_key: publication.kernel_key.to_text(),
             log_tree_size: publication.log_tree_size,
             entry_start_seq: publication.entry_start_seq,
             entry_end_seq: publication.entry_end_seq,

@@ -476,3 +476,57 @@ fn rejected_and_evicted_proofs_drop_after_unlocking() -> Outcome {
     assert!(table.confirmed("0")?.is_none());
     Ok(())
 }
+
+#[test]
+fn identical_delivery_converges_without_a_second_transition() -> Outcome {
+    let table = Table::<u8, u8>::default();
+    let owner = table.reserve("op")?;
+    let original = Arc::new(7);
+    rejected(table.observe("op"), "terminal receipt original unavailable");
+    owner.retain("op", Arc::clone(&original))?;
+    assert!(
+        matches!(table.observe("op")?, Observation::Retained(value) if Arc::ptr_eq(&value, &original))
+    );
+    assert!(table.confirm_once("op", &original, 10, u8::eq)?);
+    let prior = table
+        .confirmed("op")?
+        .ok_or_else(|| KernelError::Internal("missing proof".into()))?;
+    assert!(!table.confirm_once("op", &original, 10, |old, new| {
+        assert!(table.0.try_lock().is_ok());
+        old == new
+    })?);
+
+    rejected(
+        table.confirm_once("op", &original, 11, u8::eq),
+        "terminal receipt original mismatch",
+    );
+    assert!(
+        matches!(table.observe("op")?,Observation::Confirmed(proof) if Arc::ptr_eq(&prior,&proof))
+    );
+    assert_eq!(lock(&table.0)?.order.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn simultaneous_exact_confirmers_count_one_transition() -> Outcome {
+    let table = Table::<u8, u8>::default();
+    let owner = table.reserve("op")?;
+    let original = Arc::new(1);
+    owner.retain("op", Arc::clone(&original))?;
+    let gate = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| -> Outcome {
+        let second = scope.spawn(|| {
+            gate.wait();
+            table.confirm_once("op", &original, 9, u8::eq)
+        });
+        gate.wait();
+        let first = table.confirm_once("op", &original, 9, u8::eq)?;
+        let Ok(other) = second.join() else {
+            panic!("confirmation worker panicked")
+        };
+        assert_ne!(first, other?);
+        Ok(())
+    })?;
+    assert_eq!(table.confirmed("op")?.as_deref(), Some(&9));
+    Ok(())
+}

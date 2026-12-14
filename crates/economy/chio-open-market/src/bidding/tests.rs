@@ -337,6 +337,42 @@ fn bid_happy_path_mints_scoped_capability_token() {
 }
 
 #[test]
+fn bid_refuses_a_future_request_before_capability_signing() {
+    let market = Market::new();
+    let signed_bid = |issued_at| {
+        let mut body = market.request.body.clone();
+        body.issued_at = issued_at;
+        SignedBidRequest::sign(body, &market.buyer).test_expect("sign dated bid")
+    };
+    for issued_at in [119, 120] {
+        let request = signed_bid(issued_at);
+        let ask = bid(&request, market.context()).test_expect("bid has taken effect");
+        assert_eq!(
+            ask.body.bid_digest,
+            request.body_ref().test_expect("bid reference")
+        );
+        assert_eq!(ask.body.issued_at, 120);
+        assert_eq!(ask.body.expires_at, 420);
+        assert_eq!(ask.body.token_offer.issued_at, ask.body.issued_at);
+        assert_eq!(ask.body.token_offer.expires_at, ask.body.expires_at);
+    }
+
+    let counter = Arc::new(CountSigningCalls {
+        public_key: key(&market.issuer),
+        calls: AtomicUsize::new(0),
+    });
+    let issuer = RoleSigner::new(AuthorityRole::Capability, counter.clone());
+    let mut context = market.context();
+    context.issuer = &issuer;
+    let future = signed_bid(121);
+    assert_eq!(
+        bid(&future, context).test_expect_err("future bid"),
+        BiddingError::WindowOutOfBounds
+    );
+    assert_eq!(counter.calls.load(Ordering::Relaxed), 0);
+}
+
+#[test]
 fn bid_reference_binds_the_buyer_and_survives_resigning() {
     let market = Market::new();
     let reference = market.ask().body.bid_digest;

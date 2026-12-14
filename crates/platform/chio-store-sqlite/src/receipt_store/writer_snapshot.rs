@@ -178,10 +178,8 @@ fn verify_persisted_head(
                         .to_string(),
                 ));
             };
-            // Body-only deserialize: parse_persisted_checkpoint_row would run
-            // chio_kernel_core::evidence_verify::validate_checkpoint and re-verify the
-            // signature, putting one Ed25519 verify back on every append. The
-            // cached head was signature-checked at seed time.
+            // Parse only the body. The cached head was signature-checked at
+            // seed time, and we compare the exact signature text below.
             let persisted_body: KernelCheckpointBody = serde_json::from_str(&row.statement_json)?;
             let persisted_digest = chio_kernel_core::evidence_verify::checkpoint_body_sha256(&persisted_body)
                 .map_err(checkpoint_error_to_receipt_store)?;
@@ -202,13 +200,13 @@ fn verify_persisted_head(
             // column diverged. `ensure_checkpoint_columns_match_body` reconciles
             // every such column against the (signature-verified) signed body it
             // is meant to mirror. This is O(1) int/string equality over the one
-            // already-read row, NOT a per-append Ed25519 re-verify.
+            // already-read row without repeating signature verification.
             ensure_checkpoint_columns_match_body(&row, &persisted_body)?;
             // The `signature` column is the signature OVER the body, not a body
             // field, so it is not covered above; compare it against the cached
             // head, which was signature-verified at seed/catch-up time (O(1)
             // string equality, no crypto).
-            if row.signature_hex != cached.signature.to_hex() {
+            if row.signature_hex != cached.signature.to_text() {
                 return Err(ReceiptStoreError::Conflict(
                     "latest checkpoint signature column diverged from verified head; run `chio receipt audit`"
                         .to_string(),

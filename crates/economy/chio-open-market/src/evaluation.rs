@@ -1,9 +1,10 @@
 use serde::{Deserialize, Serialize};
 
 use crate::authority::{
-    verify_signed_activation, verify_signed_case, verify_signed_charter,
-    verify_signed_fee_schedule, verify_signed_listing, verify_signed_penalty,
-    verify_signed_prior_penalty, AuthorityError, OpenMarketAuthority,
+    activation_matches_listing, verify_signed_activation, verify_signed_case,
+    verify_signed_charter, verify_signed_fee_schedule, verify_signed_listing,
+    verify_signed_penalty, verify_signed_prior_penalty, AuthorityError, OpenMarketAuthority,
+    ACTIVATION_LISTING_MISMATCH,
 };
 use crate::capability::scope::MonetaryAmount;
 
@@ -165,6 +166,19 @@ pub fn evaluate_open_market_penalty(
                 evaluated_at,
                 OpenMarketFindingCode::ActivationMismatch,
                 "open-market penalties require a trust activation issued by the governing operator",
+                Some(fee_schedule),
+            ));
+        }
+        if !verified!(
+            activation_matches_listing(activation.body(), listing),
+            ActivationUnverifiable,
+            Some(fee_schedule)
+        ) {
+            return Ok(open_market_failure(
+                request,
+                evaluated_at,
+                OpenMarketFindingCode::ActivationMismatch,
+                ACTIVATION_LISTING_MISMATCH,
                 Some(fee_schedule),
             ));
         }

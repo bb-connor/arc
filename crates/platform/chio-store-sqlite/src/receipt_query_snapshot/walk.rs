@@ -7,7 +7,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use chio_core::crypto::{AuthorityRole, RoleKeyResolver};
+use chio_core::crypto::{AuthorityRole, RoleKeyResolver, PUBLIC_KEY_TEXT_LEN};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::checkpoint::KernelCheckpoint;
 use chio_core::receipt::lineage::ChildRequestReceipt;
@@ -458,8 +458,9 @@ fn read_claim_range(
                 bytes: length,
             }));
         }
-        // The source signer is copied only for tool receipts and is bounded
-        // to the 64-byte hexadecimal key ID before allocation.
+        // Every authenticated leaf retains the full public key text. The
+        // tool source also supplies a separate 64-byte hexadecimal key ID.
+        let length = length.saturating_add(crate::integer::count(PUBLIC_KEY_TEXT_LEN));
         let length = if tool {
             length.saturating_add(64)
         } else {
@@ -589,19 +590,20 @@ pub(super) fn authenticate(
                 row.receipt_id
             )));
         }
+        let signer = signer.to_text();
         if let Some(checkpoint) = checkpoint {
-            if signer.to_hex() != checkpoint.kernel_key {
+            if signer != checkpoint.kernel_key {
                 return Err(WalkError::Integrity(format!(
                     "checkpoint {} kernel key {} does not match receipt signer key {} at entry_seq {entry_seq}",
                     checkpoint.seq,
                     checkpoint.kernel_key,
-                    signer.to_hex(),
+                    signer,
                 )));
             }
         }
         entries.push(AuthenticatedEntry {
             leaf_hash: *chio_core::merkle::leaf_hash(&bytes).as_bytes(),
-            signer: signer.to_hex(),
+            signer,
             receipt,
             row,
         });
@@ -679,7 +681,7 @@ fn check_sources_in(
     };
     let mut tools = Vec::new();
     let mut children = Vec::new();
-    // Bytes this step retains: the copied claim rows plus every lineage
+    // Charge the copied claims, their enrolled signer text and every lineage
     // subject a projection keeps. A step that would exceed its budget ends
     // early; the caller resumes after the last checked entry.
     let mut retained = 0_u64;
@@ -689,6 +691,7 @@ fn check_sources_in(
         }
         let row = &entry.row;
         let mut charge = crate::integer::count(row.raw_json.len())
+            .saturating_add(crate::integer::count(entry.signer.len()))
             .saturating_add(crate::integer::count(row.receipt_id.len()))
             .saturating_add(crate::integer::count(row.kind.len()))
             .saturating_add(crate::integer::count(
@@ -1082,7 +1085,7 @@ pub(super) fn owned_checkpoint(
         batch_end: field(checkpoint.body.batch_end_seq)?,
         tree_size: field(crate::integer::count(checkpoint.body.tree_size))?,
         merkle_root: *checkpoint.body.merkle_root.as_bytes(),
-        kernel_key: checkpoint.body.kernel_key.to_hex(),
+        kernel_key: checkpoint.body.kernel_key.to_text(),
         canonical_sha256: super::export::checkpoint_digest(checkpoint)
             .map_err(|error| WalkError::Integrity(error.to_string()))?,
     })

@@ -16,6 +16,7 @@ pub(crate) enum PeerProtocolError {
     MissingRevocationStreamIdentity,
     RevocationStreamIdentityMismatch,
     IncompleteRevocationStreamContract,
+    RejectedReceiptPage,
     NonAdvancingPage {
         after_seq: u64,
         page_max_seq: u64,
@@ -63,6 +64,7 @@ impl std::fmt::Display for PeerProtocolError {
                 f,
                 "peer advertised an incomplete revocation stream contract"
             ),
+            Self::RejectedReceiptPage => f.write_str("peer receipt page failed local admission"),
             Self::NonAdvancingPage { after_seq, page_max_seq } => write!(
                 f,
                 "peer returned a non-empty page whose max seq {page_max_seq} did not advance past cursor {after_seq}"
