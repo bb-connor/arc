@@ -4,11 +4,11 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 
-use crate::cache::{validate_cached_artifact_layout, GuardCache, GuardCacheLayout};
+use crate::cache::{read_validated_cache_entry, GuardCache, GuardCacheLayout};
 use crate::oci::{GuardRegistryError, Sha256Digest};
 use crate::verify::{
-    GuardLoadEvent, GuardLoadEventResult, GuardLoadSource, GuardVerificationKind,
-    GuardVerificationReport, REKOR_INCLUSION_UNVERIFIED_REASON,
+    admit_cache_entry, GuardLoadEvent, GuardLoadSource, GuardModuleAdmission,
+    GuardModuleExpectation,
 };
 
 /// Result type for offline load policy decisions.
@@ -42,12 +42,12 @@ pub struct GuardOfflineLoadRequest<'a> {
     pub digest: &'a Sha256Digest,
     /// Network state for this load attempt.
     pub network: GuardNetworkState,
-    /// Verification mode expected for this load attempt.
-    pub verification: GuardVerificationKind,
+    /// Host expectations: name, version, signer pin and trusted keys.
+    pub expected: GuardModuleExpectation<'a>,
 }
 
 /// Successful fail-closed load decision.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct GuardOfflineLoad {
     /// Pinned digest that was admitted.
     pub digest: Sha256Digest,
@@ -55,8 +55,8 @@ pub struct GuardOfflineLoad {
     pub layout: GuardCacheLayout,
     /// Structured allow event for this load.
     pub event: GuardLoadEvent,
-    /// Verification report that allowed the load.
-    pub verification: GuardVerificationReport,
+    /// The admission, carrying the verified module bytes for the backend.
+    pub admission: GuardModuleAdmission,
 }
 
 /// Fail-closed offline load denials.
@@ -144,28 +144,28 @@ impl GuardOfflineLoadError {
     }
 }
 
-/// Load a cached guard only when cache presence and verification both pass.
+/// Load a cached guard only when cache presence, cache integrity and module
+/// verification all pass.
 ///
-/// This function does not perform network I/O. Online callers should fetch into
-/// cache first, then call this policy gate. Offline callers get a deterministic
-/// deny when the digest is not already complete in the local cache.
-pub fn load_guard_with_policy<VerifyCached>(
+/// Every call reads the cache files once and passes those bytes to the guard
+/// module verifier, including on a cache hit; there is no cached verdict.
+/// The returned admission carries the verified bytes, so the caller never
+/// rereads a cache path. This function does not perform network I/O. Online
+/// callers fetch into cache first, then call this gate. Offline callers get a
+/// deterministic deny when the digest is not already complete in the cache.
+pub fn load_guard_with_policy(
     request: GuardOfflineLoadRequest<'_>,
-    verify_cached: VerifyCached,
-) -> GuardOfflineLoadResult<GuardOfflineLoad>
-where
-    VerifyCached: FnOnce(&GuardCacheLayout) -> Result<GuardVerificationReport, GuardRegistryError>,
-{
+) -> GuardOfflineLoadResult<GuardOfflineLoad> {
     let layout = request.cache.layout(request.digest);
     let digest = request.digest.as_str().to_owned();
     let source = request.network.load_source();
-    let missing = missing_cache_files(&layout, request, source)?;
+    let missing = missing_cache_files(&layout, request.digest, source)?;
     if !missing.is_empty() {
         let reason = match request.network {
             GuardNetworkState::Online => "online-cache-incomplete",
             GuardNetworkState::Offline => "offline-cache-miss",
         };
-        let event = GuardLoadEvent::deny(request.verification, source, digest.clone(), reason);
+        let event = GuardLoadEvent::deny(source, digest.clone(), reason);
         return match request.network {
             GuardNetworkState::Online => Err(GuardOfflineLoadError::OnlineCacheIncomplete {
                 digest,
@@ -180,53 +180,45 @@ where
         };
     }
 
-    if let Err(error) = validate_cached_artifact_layout(request.digest, &layout) {
-        let event = GuardLoadEvent::deny(
-            request.verification,
-            source,
-            digest.clone(),
-            "cache-integrity-failed",
-        );
-        return Err(GuardOfflineLoadError::CacheIntegrityDenied {
-            digest,
-            source: Box::new(error),
-            event: Box::new(event),
-        });
-    }
+    let entry = match read_validated_cache_entry(request.digest, &layout) {
+        Ok(entry) => entry,
+        Err(error) => {
+            let reason = deny_reason(&error, "cache-integrity-failed");
+            let event = GuardLoadEvent::deny(source, digest.clone(), reason);
+            return Err(GuardOfflineLoadError::CacheIntegrityDenied {
+                digest,
+                source: Box::new(error),
+                event: Box::new(event),
+            });
+        }
+    };
 
-    match verify_cached(&layout) {
-        Ok(report) => {
-            if !report.admits_guard_load() {
-                let event = GuardLoadEvent::deny_report(
-                    source,
-                    digest,
-                    &report,
-                    REKOR_INCLUSION_UNVERIFIED_REASON,
-                );
-                return signature_denied(
-                    request.network,
-                    GuardRegistryError::VerifyMissingRekorProof,
-                    event,
-                );
-            }
-
-            let event = GuardLoadEvent::allow_report(source, digest, &report);
+    match admit_cache_entry(entry, &request.expected) {
+        Ok(admission) => {
+            let event = GuardLoadEvent::allow(source, digest, &admission);
             Ok(GuardOfflineLoad {
                 digest: request.digest.clone(),
                 layout,
                 event,
-                verification: report,
+                admission,
             })
         }
         Err(error) => {
-            let event = GuardLoadEvent::deny(
-                request.verification,
-                source,
-                digest,
-                "signature-verification-failed",
-            );
+            let reason = deny_reason(&error, "signature-verification-failed");
+            let event = GuardLoadEvent::deny(source, digest, reason);
             signature_denied(request.network, error, event)
         }
+    }
+}
+
+/// Stable deny reason: a digest mismatch is always reported as
+/// `guard_module_admission_digest_mismatch`, whichever check caught it.
+fn deny_reason(error: &GuardRegistryError, default: &'static str) -> &'static str {
+    match error {
+        GuardRegistryError::GuardModuleAdmissionDigestMismatch { .. } => {
+            "guard_module_admission_digest_mismatch"
+        }
+        _ => default,
     }
 }
 
@@ -249,19 +241,11 @@ fn signature_denied(
 
 fn missing_cache_files(
     layout: &GuardCacheLayout,
-    request: GuardOfflineLoadRequest<'_>,
+    digest: &Sha256Digest,
     source: GuardLoadSource,
 ) -> GuardOfflineLoadResult<Vec<PathBuf>> {
-    let mut paths = layout.artifact_file_paths().to_vec();
-    if matches!(
-        request.verification,
-        GuardVerificationKind::SigstoreOnly | GuardVerificationKind::DualVerified
-    ) {
-        paths.push(layout.sigstore_bundle_json_path());
-    }
-
     let mut missing = Vec::new();
-    for path in paths {
+    for path in layout.file_paths() {
         match path.try_exists() {
             Ok(true) => {}
             Ok(false) => missing.push(path),
@@ -269,17 +253,11 @@ fn missing_cache_files(
                 return Err(GuardOfflineLoadError::CacheStat {
                     path,
                     source: source_error,
-                    event: Box::new(GuardLoadEvent {
-                        event: crate::verify::CHIO_GUARD_VERIFY_EVENT,
-                        result: GuardLoadEventResult::Deny,
-                        verification: request.verification,
+                    event: Box::new(GuardLoadEvent::deny(
                         source,
-                        digest: request.digest.as_str().to_owned(),
-                        subject_digest_sha256: None,
-                        identity: None,
-                        rekor_inclusion_verified: None,
-                        reason: Some("cache-stat-failed".to_owned()),
-                    }),
+                        digest.as_str(),
+                        "cache-stat-failed",
+                    )),
                 });
             }
         }

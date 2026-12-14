@@ -1,11 +1,17 @@
 //! The production OCI reader must bound the actual HTTP body before retaining it.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod common;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use chio_guard_registry::{
-    GuardArtifactConfig, GuardOciRef, GuardPublishArtifact, GuardPublishArtifactInput,
-    GuardRegistryClient, GuardRegistryConfig, GuardRegistryError, RegistryCredentials,
+    GuardArtifactConfig, GuardCache, GuardModuleExpectation, GuardOciRef, GuardPublishArtifact,
+    GuardPublishArtifactInput, GuardPullRequest, GuardRegistryClient, GuardRegistryConfig,
+    GuardRegistryError, RegistryCredentials,
 };
+use common::{Publisher, NAME, PUBLISHER_SEED, VERSION};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -50,18 +56,40 @@ impl Registry {
         Ok(Self { authority, server })
     }
 
+    fn client(&self) -> Result<GuardRegistryClient, GuardRegistryError> {
+        GuardRegistryClient::try_new(GuardRegistryConfig {
+            allow_http_registries: vec![self.authority.clone()],
+            ..Default::default()
+        })
+    }
+
+    fn reference(&self, digest: &str) -> Result<GuardOciRef, GuardRegistryError> {
+        format!("oci://{}/guards/test@{digest}", self.authority).parse()
+    }
+
     async fn pull(
         &self,
         digest: &str,
     ) -> Result<chio_guard_registry::PulledGuardArtifact, GuardRegistryError> {
-        let client = GuardRegistryClient::try_new(GuardRegistryConfig {
-            allow_http_registries: vec![self.authority.clone()],
-            ..Default::default()
-        })?;
-        let reference: GuardOciRef =
-            format!("oci://{}/guards/test@{digest}", self.authority).parse()?;
-        client
-            .pull_guard_artifact(&reference, &RegistryCredentials::Anonymous)
+        self.client()?
+            .pull_guard_artifact(&self.reference(digest)?, &RegistryCredentials::Anonymous)
+            .await
+    }
+
+    async fn pull_to_cache(
+        &self,
+        digest: &str,
+        cache: &GuardCache,
+        expected: GuardModuleExpectation<'_>,
+    ) -> Result<chio_guard_registry::GuardPullResponse, GuardRegistryError> {
+        let reference = self.reference(digest)?;
+        self.client()?
+            .pull_guard_to_cache(GuardPullRequest {
+                reference: &reference,
+                credentials: &RegistryCredentials::Anonymous,
+                cache,
+                expected,
+            })
             .await
     }
 }
@@ -90,13 +118,23 @@ fn response(bytes: &[u8]) -> Vec<u8> {
     response.extend_from_slice(bytes);
     response
 }
+const MODULE: &[u8] = b"wasm";
+
+fn publisher() -> Publisher {
+    Publisher::from_seed(PUBLISHER_SEED)
+}
+
+fn guard_manifest() -> Vec<u8> {
+    common::guard_manifest_yaml(MODULE, &publisher().id)
+}
+
 fn artifact() -> Result<GuardPublishArtifact, GuardRegistryError> {
+    let signed = publisher().sign(MODULE, NAME, VERSION);
     GuardPublishArtifact::build(GuardPublishArtifactInput {
         wit: b"wit".to_vec(),
-        module: b"wasm".to_vec(),
-        manifest: b"{}".to_vec(),
-        config: GuardArtifactConfig::new("ed25519:fixture", 1, 65536, "fixture"),
-        signer_subject: None,
+        module: MODULE.to_vec(),
+        manifest: guard_manifest(),
+        config: GuardArtifactConfig::new(signed, 1, 65536, "fixture"),
     })
 }
 fn routes(artifact: &GuardPublishArtifact) -> TestResult<(String, BTreeMap<String, Vec<u8>>)> {
@@ -121,9 +159,76 @@ async fn downloads_digest_pinned_artifact_through_bounded_transport() -> TestRes
     let (hash, routes) = routes(&artifact)?;
     let registry = Registry::start(routes).await?;
     let pulled = registry.pull(&hash).await?;
-    assert_eq!(pulled.module.data, b"wasm");
+    assert_eq!(pulled.module.data, MODULE);
     assert_eq!(pulled.wit.data, b"wit");
-    assert_eq!(pulled.manifest.data, b"{}");
+    assert_eq!(pulled.manifest.data, guard_manifest());
+    Ok(())
+}
+
+#[tokio::test]
+async fn registry_pull_admits_signed_module_then_offline_cache_reverifies() -> TestResult {
+    let artifact = artifact()?;
+    let (hash, routes) = routes(&artifact)?;
+    let registry = Registry::start(routes).await?;
+    let temp = common::tempdir();
+    let cache = GuardCache::from_cache_home(temp.path());
+    let publisher = publisher();
+    let trusted = publisher.trust();
+    let expected = GuardModuleExpectation {
+        name: NAME,
+        version: VERSION,
+        signer: &publisher.id,
+        trusted: &trusted,
+    };
+
+    let pulled = registry.pull_to_cache(&hash, &cache, expected).await?;
+    assert_eq!(pulled.admission.module().bytes(), MODULE);
+    assert_eq!(pulled.admission.signer(), &publisher.id);
+    assert_eq!(pulled.admission.module_sha256(), common::sha256_hex(MODULE));
+
+    let offline = chio_guard_registry::load_guard_with_policy(
+        chio_guard_registry::GuardOfflineLoadRequest {
+            cache: &cache,
+            digest: &pulled.cached.digest,
+            network: chio_guard_registry::GuardNetworkState::Offline,
+            expected,
+        },
+    )?;
+    assert_eq!(offline.admission.module().bytes(), MODULE);
+    assert_eq!(offline.admission.signer(), &publisher.id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn registry_pull_refuses_untrusted_module_before_cache_write() -> TestResult {
+    let artifact = artifact()?;
+    let (hash, routes) = routes(&artifact)?;
+    let registry = Registry::start(routes).await?;
+    let temp = common::tempdir();
+    let cache = GuardCache::from_cache_home(temp.path());
+    let publisher = publisher();
+    let other_trust = Publisher::from_seed(42).trust();
+
+    let result = registry
+        .pull_to_cache(
+            &hash,
+            &cache,
+            GuardModuleExpectation {
+                name: NAME,
+                version: VERSION,
+                signer: &publisher.id,
+                trusted: &other_trust,
+            },
+        )
+        .await;
+    assert!(
+        matches!(result, Err(GuardRegistryError::GuardModuleRefused(_))),
+        "an untrusted publisher must be refused at pull, got {result:?}"
+    );
+    assert!(
+        !cache.root().exists(),
+        "a refused pull must not write a cache entry"
+    );
     Ok(())
 }
 

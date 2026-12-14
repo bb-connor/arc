@@ -3,6 +3,7 @@ use chio_kernel::Guard;
 use crate::abi::WasmGuardAbi;
 use crate::config::WasmGuardConfig;
 use crate::error::WasmGuardError;
+use crate::manifest::{self, TrustedGuardModuleKeys};
 
 use super::guard::WasmGuard;
 
@@ -26,11 +27,15 @@ impl WasmGuardRuntime {
 
     /// Load a WASM guard from a configuration entry and a backend factory.
     ///
-    /// The `factory` closure receives the raw WASM bytes and fuel limit,
-    /// and must return a loaded `WasmGuardAbi` implementation.
+    /// Reads the module under the configured size bound, then admits it
+    /// under its adjacent manifest and `.wasm.sig` sidecar against the
+    /// host's `trusted` guard module keys. The configured name must equal
+    /// the verified module name. The `factory` closure receives only the
+    /// verified bytes and the fuel limit; it never runs for unverified bytes.
     pub fn load_guard<F>(
         &mut self,
         config: &WasmGuardConfig,
+        trusted: &TrustedGuardModuleKeys,
         factory: F,
     ) -> Result<(), WasmGuardError>
     where
@@ -42,14 +47,26 @@ impl WasmGuardRuntime {
                     path: config.path.clone().into(),
                     source,
                 })?;
+        let guard_manifest = manifest::load_manifest(&config.path)?;
+        manifest::verify_abi_version(&guard_manifest.abi_version)?;
+        manifest::verify_wasm_hash(&wasm_bytes, &guard_manifest.wasm_sha256)?;
+        let module =
+            manifest::verify_guard_signature(&config.path, wasm_bytes, &guard_manifest, trusted)?;
+        if module.name() != config.name {
+            return Err(WasmGuardError::SignatureVerification(format!(
+                "configured guard name {:?} does not match verified module name {:?}",
+                config.name,
+                module.name()
+            )));
+        }
 
-        let backend = factory(&wasm_bytes, config.fuel_limit)?;
+        let backend = factory(module.bytes(), config.fuel_limit)?;
 
         self.guards.push(WasmGuard::new(
             config.name.clone(),
             backend,
             config.advisory,
-            None, // manifest_sha256 is only available on manifest-backed loaders
+            Some(module.module_hash().to_string()),
         ));
 
         Ok(())
