@@ -17,8 +17,11 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 chio-core = { workspace = true }
 chio-manifest = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
+sha2 = { workspace = true }
+chio-core-types = { workspace = true, features = ["kat"] }
 chio-test-support = { workspace = true }
 
 [lints]

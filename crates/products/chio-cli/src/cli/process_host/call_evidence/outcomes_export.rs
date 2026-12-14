@@ -1,7 +1,7 @@
-use chio_core::receipt::decision::ToolCallAction;
 use chio_kernel::budget_store::{BudgetQuotaKey, BudgetQuotaProfile, BudgetStore};
 
-use super::super::super::state::{read_json, write_secret, Host};
+use super::super::super::state::{read_json, Host};
+use super::super::exporting::{observe, publish, sign_observation, ObservationSource};
 use super::*;
 
 pub(crate) fn export(
@@ -11,10 +11,10 @@ pub(crate) fn export(
     receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
 ) -> Result<(), CliError> {
     let host = Host::open(state, false, receipt_trust)?;
+    let signer = host.receipt_signer()?;
     host.checkpoint_receipts()?;
     let directory = host.lease.directory.path();
     let runner = super::super::super::runner::completed_snapshot(&host, plan)?;
-    let bootstrap: ChioReceipt = read_json(&directory.join("swarm-bootstrap.json"))?;
     let authorities = if directory.join("swarm-bundles.json").try_exists()? {
         require(
             !directory.join("swarm-bundle.json").try_exists()?,
@@ -36,6 +36,7 @@ pub(crate) fn export(
         .map_err(error)?
         .unix_millis()
         .get();
+    let source = ObservationSource::load(&host, &signer, now, false)?;
     let planned: Value = read_json(&directory.join("swarm-calls.json"))?;
     require(
         planned["runtime_id"] == host.runtime.runtime_id(),
@@ -55,23 +56,42 @@ pub(crate) fn export(
             "tool_name": call["tool_name"], "arguments": call["arguments"], "known_outcome_only": false,
         });
         let context = json!({"runtime_id": host.runtime.runtime_id(), "process_id": process, "capability_id": retained.capability.id});
-        let observed = super::super::exporting::observe(
-            &host,
+        let observed = observe(
+            &source,
             request,
             context,
             retained.checkpoint.value["response"].clone(),
-            now,
         )?;
         require(
             calls.insert(process.to_owned(), observed).is_none(),
             "duplicate planned process",
         )?;
     }
+    let bootstrap = source.into_bootstrap();
+    let capability = host
+        .kernel
+        .capability_issuer_view()
+        .acquire_for_verification()
+        .map_err(error)?;
+    capability.require_current().map_err(error)?;
     let root = host.runtime.process("root").map_err(error)?;
+    require(
+        bootstrap.action.parameters["capabilities"]["root"]
+            == serde_json::to_value(&root.capability).map_err(error)?,
+        "root capability differs from provisioning",
+    )?;
+    let issuer = capability
+        .current_capability_issuer(&root.capability.issuer)
+        .ok_or_else(|| error("missing live Capability issuer for the family budget"))?;
+    require(
+        issuer.id() == root.capability.issuer && issuer.id() != signer.pin().id(),
+        "family budget issuer is not a distinct Capability authority",
+    )?;
     let family =
-        verify_aggregate_invocation_budget(&root.capability, &[host.kernel.public_key()], None)
+        verify_aggregate_invocation_budget(&root.capability, std::slice::from_ref(&issuer), None)
             .map_err(error)?
             .ok_or_else(|| error("missing family budget"))?;
+    capability.require_current().map_err(error)?;
     let usage = host
         .authority
         .local_budget_store()
@@ -102,34 +122,26 @@ pub(crate) fn export(
         },
     };
     let parameters = serde_json::to_value(&run).map_err(error)?;
-    let mut body = run.bootstrap.body();
-    body.id.clear();
-    body.timestamp = now / 1000;
-    body.tool_name = "attest_worker_outcomes".into();
-    body.action = ToolCallAction::from_parameters(parameters.clone()).map_err(error)?;
-    body.content_hash = hash(&parameters)?;
-    let signed = ChioReceipt::sign(body, &host.authority.kernel_keypair()).map_err(error)?;
+    capability.require_current().map_err(error)?;
+    let signed = sign_observation(
+        &signer,
+        &run.bootstrap,
+        now,
+        "attest_worker_outcomes",
+        parameters,
+    )?;
     verify_outcomes(
         &signed,
         &run,
-        &host.kernel.public_key(),
+        signer.pin(),
         host.runtime.runtime_id(),
         &native.pins,
     )?;
     let bytes = canonical_json_bytes(&signed).map_err(error)?;
     require(bytes.len() as u64 <= LIMIT, "worker outcomes exceed 32 MiB")?;
-    let parent = output
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let destination = chio_control_plane::prepare_private_directory(parent)?;
-    write_secret(
-        &destination,
-        output
-            .file_name()
-            .ok_or_else(|| error("artifact needs a file name"))?,
-        &bytes,
-    )?;
+    capability.require_current().map_err(error)?;
+    publish(&signer, output, &bytes)?;
+    drop(capability);
     println!(
         "{}",
         json!({"artifact": output, "receipt_id": signed.id, "runtime_id": run.runtime_id, "workers": run.calls.len(), "m5_acceptance_complete": false})

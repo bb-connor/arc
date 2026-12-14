@@ -22,6 +22,11 @@ use crate::CliError;
 #[path = "state/enrollment.rs"]
 mod enrollment;
 use enrollment::ReceiptEnrollment;
+#[cfg(target_os = "linux")]
+#[path = "state/evidence_signer.rs"]
+mod evidence_signer;
+#[cfg(target_os = "linux")]
+pub(super) use evidence_signer::HostReceiptSigner;
 
 pub(super) const SCHEMA: &str = "chio.process.host.v1";
 pub(super) const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
@@ -616,7 +621,7 @@ pub(super) struct Host {
     pub record: Record,
     pub runtime: ProcessRuntime,
     pub kernel: Arc<ChioKernel>,
-    receipt_enrollment: ReceiptEnrollment,
+    receipt_enrollment: Arc<ReceiptEnrollment>,
     #[cfg_attr(
         not(target_os = "linux"),
         expect(
@@ -633,7 +638,7 @@ pub(super) struct Host {
     pub lifecycle: Option<Arc<super::lifecycle::Service>>,
     // Fields drop in declaration order. A replacement host cannot acquire the
     // lease while this host still owns a key selector or receipt writer.
-    pub lease: Lease,
+    pub lease: Arc<Lease>,
 }
 
 impl Host {
@@ -776,8 +781,8 @@ impl Host {
         enrollment.require_key(kernel.key_id(chio_core_types::AuthorityRole::Receipt))?;
         lease.require_lock()?;
         Ok(Self {
-            lease,
-            receipt_enrollment: enrollment,
+            lease: Arc::new(lease),
+            receipt_enrollment: Arc::new(enrollment),
             record,
             runtime,
             kernel,

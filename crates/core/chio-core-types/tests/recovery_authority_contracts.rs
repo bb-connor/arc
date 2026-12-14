@@ -345,3 +345,79 @@ fn coverage_digest_binds_signer_and_body() -> Result {
     assert_ne!(digest, digest_for(body, &first)?);
     Ok(())
 }
+
+#[test]
+fn coverage_order_uses_principal_before_issuer() -> Result {
+    use chio_core_types::{AuthorityRole, DisjointRoleKeys, Keypair};
+    use chio_security_types::flow::PrincipalId;
+    use sha2::{Digest, Sha256};
+
+    let alice = Keypair::from_seed(&[144; 32]);
+    let bob = Keypair::from_seed(&[145; 32]);
+    let role = AuthorityRole::FlowRecovery;
+    let pins = DisjointRoleKeys::from_pins([(role, alice.public_key()), (role, bob.public_key())])?;
+    let mut a = coverage_body()?;
+    a.principal = PrincipalId::new("alice")?;
+    a.issuer_id = IssuerId::new("issuer-z")?;
+    let mut b = a.clone();
+    b.principal = PrincipalId::new("bob")?;
+    b.issuer_id = IssuerId::new("issuer-a")?;
+    let first = alice.public_key().id();
+    let second = bob.public_key().id();
+    // Independent of both input orders. Sorting by issuer gives the opposite array.
+    let bytes = canonical_json_bytes(&serde_json::json!([
+        {"body": &a, "signer_id": first.to_hex()},
+        {"body": &b, "signer_id": second.to_hex()}
+    ]))?;
+    let expected: [u8; 32] = Sha256::new()
+        .chain_update(b"chio.recovery.authority-coverage.v2\0")
+        .chain_update(bytes)
+        .finalize()
+        .into();
+    let proofs = [
+        SignedAuthorityCoverageAttestationV1::sign(b, &bob)?,
+        SignedAuthorityCoverageAttestationV1::sign(a, &alice)?,
+    ];
+    let mut refs = [
+        CoverageBodyRef::verify(&proofs[0], second, &pins)?,
+        CoverageBodyRef::verify(&proofs[1], first, &pins)?,
+    ];
+    assert_eq!(
+        authority_coverage_digest(&proofs, &refs)?.as_bytes(),
+        &expected
+    );
+    refs.reverse();
+    assert_eq!(
+        authority_coverage_digest(&proofs, &refs)?.as_bytes(),
+        &expected
+    );
+    assert!(CoverageBodyRef::verify(&proofs[0], first, &pins).is_err());
+    let wrong = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, bob.public_key())])?;
+    assert!(CoverageBodyRef::verify(&proofs[0], second, &wrong).is_err());
+    Ok(())
+}
+
+#[test]
+fn coverage_caps_unique_verified_proofs_at_the_recovery_limit() -> Result {
+    use chio_core_types::{AuthorityRole, DisjointRoleKeys, Keypair};
+    use chio_security_types::flow::PrincipalId;
+
+    let key = Keypair::from_seed(&[146; 32]);
+    let pins = DisjointRoleKeys::from_pins([(AuthorityRole::FlowRecovery, key.public_key())])?;
+    let template = coverage_body()?;
+    let limit = MAX_RECOVERY_APPROVAL_ATTESTATIONS;
+    let mut proofs = Vec::new();
+    for index in 0..=limit {
+        let mut body = template.clone();
+        body.issuer_id = IssuerId::new(&format!("issuer-{index}"))?;
+        body.principal = PrincipalId::new(format!("principal-{index}"))?;
+        proofs.push(SignedAuthorityCoverageAttestationV1::sign(body, &key)?);
+    }
+    let refs = proofs
+        .iter()
+        .map(|proof| CoverageBodyRef::verify(proof, key.public_key().id(), &pins))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    authority_coverage_digest(&proofs[..limit], &refs[..limit])?;
+    assert!(authority_coverage_digest(&proofs, &refs).is_err());
+    Ok(())
+}

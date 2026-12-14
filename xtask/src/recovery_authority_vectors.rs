@@ -222,6 +222,69 @@ impl Corpus {
     }
 }
 
+/// Make a single signature fault. Reject malformed or untrusted positives
+/// before emitting a case that claims to exercise cryptographic rejection.
+fn invalid_signature(contract: &str, base: &Value) -> Result<Value, XtaskError> {
+    use chio_core_types::crypto::{ensure_schema_role, AuthorityRole, PublicKey, Signature};
+    use chio_core_types::recovery::{
+        SignedAuthorityCoverageAttestationV1, CHIO_RECOVERY_AUTHORITY_COVERAGE_SCHEMA,
+        CHIO_RECOVERY_GRANT_SCHEMA, CHIO_RECOVERY_PROVIDER_FINALITY_SCHEMA,
+    };
+
+    fn mutate<T: Serialize + serde::de::DeserializeOwned>(
+        base: &Value,
+        schema: &str,
+        seed: &[u8; 32],
+        verify: fn(&T, &PublicKey) -> chio_core_types::error::Result<bool>,
+    ) -> Result<Value, XtaskError> {
+        ensure_schema_role(schema, AuthorityRole::FlowRecovery).map_err(drift)?;
+        let pinned = Keypair::from_seed(seed).public_key();
+        let positive: T = typed(base)?;
+        if to_value(&positive)? != *base
+            || base["authority_key"] != to_value(&pinned)?
+            || !verify(&positive, &pinned).map_err(drift)?
+        {
+            return Err(drift(format!("invalid positive for {schema}")));
+        }
+
+        // Alter one challenge bit, retaining the label and canonical encoding.
+        let signature: Signature = typed(&base["signature"])?;
+        let mut bytes = *signature.as_bytes();
+        bytes[0] ^= 1;
+        let mut changed = base.clone();
+        changed["signature"] = to_value(&Signature::from_bytes(&bytes).map_err(drift)?)?;
+        let negative: T = typed(&changed)?;
+        // The typed verifier maps only SignatureRejected to Ok(false).
+        // A parse, binding or validation error is not a signature negative.
+        if to_value(&negative)? != changed || verify(&negative, &pinned).map_err(drift)? {
+            return Err(drift(format!("expected signature rejection for {schema}")));
+        }
+        Ok(changed)
+    }
+
+    match contract {
+        "grant" => mutate(
+            base,
+            CHIO_RECOVERY_GRANT_SCHEMA,
+            &AUTHORITY_SEED,
+            SignedRecoveryGrant::verify_signature,
+        ),
+        "coverage" => mutate(
+            base,
+            CHIO_RECOVERY_AUTHORITY_COVERAGE_SCHEMA,
+            &[142; 32],
+            SignedAuthorityCoverageAttestationV1::verify_signature,
+        ),
+        "provider_finality" => mutate(
+            base,
+            CHIO_RECOVERY_PROVIDER_FINALITY_SCHEMA,
+            &AUTHORITY_SEED,
+            SignedRecoveryProviderFinalityV1::verify_signature,
+        ),
+        _ => Err(drift("unknown signed recovery contract")),
+    }
+}
+
 fn corpus(positive: &Value) -> Result<Vec<Value>, XtaskError> {
     let mut corpus = Corpus(Vec::new());
     let canary = Value::String("protected-canary".to_owned());
@@ -267,11 +330,7 @@ fn corpus(positive: &Value) -> Result<Vec<Value>, XtaskError> {
 
     for contract in SIGNED {
         let base = sample(positive, contract)?;
-        let signature = base["signature"]
-            .as_str()
-            .ok_or_else(|| drift(format!("{contract} has no signature")))?;
-        let mut forged = base.clone();
-        forged["signature"] = Value::String("0".repeat(signature.len()));
+        let forged = invalid_signature(contract, &base)?;
         corpus.value(
             &format!("{contract}-invalid-signature"),
             contract,
@@ -703,6 +762,111 @@ mod tests {
             coverage::sign_coverage(&mut positive),
             Err("incorrect action_intent digest".into())
         );
+        Ok(())
+    }
+
+    fn signed_case() -> Check<Value> {
+        let mut positive = authored_case()?;
+        sign_positive(&mut positive).map_err(|e| e.to_string())?;
+        Ok(positive)
+    }
+
+    fn verified_by(contract: &str, value: &Value, authority: &Keypair) -> Check<bool> {
+        let pin = authority.public_key();
+        Ok(match contract {
+            "grant" => serde_json::from_value::<SignedRecoveryGrant>(value.clone())?
+                .verify_signature(&pin)?,
+            "coverage" => serde_json::from_value::<Proof>(value.clone())?.verify_signature(&pin)?,
+            "provider_finality" => {
+                serde_json::from_value::<SignedRecoveryProviderFinalityV1>(value.clone())?
+                    .verify_signature(&pin)?
+            }
+            _ => return Err("unexpected signed contract".into()),
+        })
+    }
+
+    #[test]
+    fn invalid_signature_is_a_single_canonical_signature_fault() -> Check {
+        use chio_core_types::crypto::Signature;
+
+        let positive = signed_case()?;
+        let reviewer = Keypair::from_seed(&[142; 32]);
+        let authority = Keypair::from_seed(&AUTHORITY_SEED);
+        for contract in SIGNED {
+            let signer = if contract == "coverage" {
+                &reviewer
+            } else {
+                &authority
+            };
+            let base = sample(&positive, contract).map_err(|e| e.to_string())?;
+            assert!(verified_by(contract, &base, signer)?);
+            let mut negative = invalid_signature(contract, &base).map_err(|e| e.to_string())?;
+            let text = negative["signature"].as_str().ok_or("missing signature")?;
+            assert!(text.starts_with("sig1."));
+            let changed = Signature::from_text(text)?;
+            assert_eq!(changed.to_text(), text);
+            let original: Signature = serde_json::from_value(base["signature"].clone())?;
+            let mut expected = *original.as_bytes();
+            expected[0] ^= 1;
+            assert!(changed.as_bytes() == &expected);
+            assert!(!verified_by(contract, &negative, signer)?);
+            assert!(matches!(
+                invalid_signature(contract, &negative),
+                Err(XtaskError::Drift(_))
+            ));
+            negative["signature"] = base["signature"].clone();
+            assert_eq!(negative, base);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_signature_refuses_wrong_authority_and_malformed_positives() -> Check {
+        let positive = signed_case()?;
+        for contract in SIGNED {
+            let base = sample(&positive, contract).map_err(|e| e.to_string())?;
+            // Exchange reviewer and authority. Each foreign envelope is valid under its own pin.
+            let other = Keypair::from_seed(if contract == "coverage" {
+                &AUTHORITY_SEED
+            } else {
+                &[142; 32]
+            });
+            let body = base["body"].clone();
+            let foreign = match contract {
+                "grant" => serde_json::to_value(SignedRecoveryGrant::sign(
+                    serde_json::from_value(body)?,
+                    &other,
+                )?)?,
+                "coverage" => {
+                    serde_json::to_value(Proof::sign(serde_json::from_value(body)?, &other)?)?
+                }
+                "provider_finality" => serde_json::to_value(
+                    SignedRecoveryProviderFinalityV1::sign(serde_json::from_value(body)?, &other)?,
+                )?,
+                _ => return Err("unexpected signed contract".into()),
+            };
+            assert!(verified_by(contract, &foreign, &other)?);
+            let refused = |value: &Value| {
+                assert!(matches!(
+                    invalid_signature(contract, value),
+                    Err(XtaskError::Drift(_))
+                ));
+            };
+            refused(&foreign);
+            let text = base["signature"].as_str().ok_or("missing signature")?;
+            for signature in [
+                Value::Null,
+                json!("0".repeat(text.len())),
+                json!(format!("{text}=")),
+            ] {
+                let mut malformed = base.clone();
+                malformed["signature"] = signature;
+                refused(&malformed);
+            }
+            let mut extended = base;
+            extended["algorithm"] = json!("unknown");
+            refused(&extended);
+        }
         Ok(())
     }
 }

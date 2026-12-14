@@ -5,7 +5,7 @@ use super::{error, CliError};
 use chio_core_types::crypto::{AuthorityRole, KeyId, PublicKey, PUBLIC_KEY_TEXT_LEN};
 use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 
-const SEED: &str = "authority.db.kernel.seed";
+pub(super) const SEED: &str = "authority.db.kernel.seed";
 const BINDING: &str = "authority.db.kernel.pub";
 pub(super) const LOCK: &str = "host.lock";
 
@@ -133,6 +133,13 @@ impl ReceiptEnrollment {
         initializing: bool,
     ) -> Result<(), CliError> {
         self.recheck(|| read_identity(directory, initializing))
+    }
+
+    /// The selection made before acquiring the host lock. An owned signer
+    /// must never take a fresh snapshot, even when it contains the same keys.
+    #[cfg(target_os = "linux")]
+    pub(super) fn selected(&self) -> &Arc<TrustedKernelKeys> {
+        &self.selected
     }
 
     pub(in super::super) fn key_id(&self) -> KeyId {

@@ -1419,6 +1419,8 @@ fn coverage_matches_flow_verifier(
     digest: CoverageDigest,
 ) -> Result {
     let (approval, requirements, action, verified, now) = corpus_coverage(fixture)?;
+    // The generator evaluates the same assignment at this fixed instant.
+    assert_eq!(now, 1_791_246_330_024);
     assert_eq!(verified.digest(), digest);
     let (assignments, keys) = corpus_reviewer()?;
     let trust = || RecoveryAuthorityTrust {
