@@ -21,7 +21,31 @@ const NOW: u64 = 1_800_000_001_000;
 /// Kernel signing slots with `receipt` under Receipt and a fresh key for
 /// every other role.
 pub(super) fn test_kernel_authorities(receipt: Keypair) -> TestResult<Arc<KernelAuthorities>> {
+    kernel_authorities(receipt, None)
+}
+
+/// As [`test_kernel_authorities`], with `dsse` under ExemptDsse for
+/// bilateral co-signing.
+pub(super) fn test_federated_kernel_authorities(
+    receipt: Keypair,
+    dsse: Keypair,
+) -> TestResult<Arc<KernelAuthorities>> {
+    kernel_authorities(
+        receipt,
+        Some(RoleSigner::new(AuthorityRole::ExemptDsse, Arc::new(dsse))),
+    )
+}
+
+fn kernel_authorities(
+    receipt: Keypair,
+    exempt_dsse: Option<RoleSigner>,
+) -> TestResult<Arc<KernelAuthorities>> {
     let fresh = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+    let profile = if exempt_dsse.is_some() {
+        AuthorityProfile::CheckpointingFederated
+    } else {
+        AuthorityProfile::Checkpointing
+    };
     Ok(Arc::new(KernelAuthorities::new(
         KernelAuthoritiesSpec {
             receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(receipt)),
@@ -29,9 +53,9 @@ pub(super) fn test_kernel_authorities(receipt: Keypair) -> TestResult<Arc<Kernel
             capability: fresh(AuthorityRole::Capability),
             checkpoint: Some(fresh(AuthorityRole::Checkpoint)),
             finding_pool: None,
-            exempt_dsse: None,
+            exempt_dsse,
         },
-        AuthorityProfile::Checkpointing,
+        profile,
     )?))
 }
 

@@ -165,14 +165,14 @@ impl CombinedFixture {
             &self.origin_key,
         )?;
         let peer = trust.accept_envelope(&envelope, "kernel.buyer", NOW / 1000)?;
+        // The host DSSE key is the treaty's Org B signer; its Receipt key is
+        // independent of both DSSE keys.
+        let receipt_key = Keypair::generate();
+        let authorities =
+            test_federated_kernel_authorities(receipt_key.clone(), self.local_key.clone())?;
         let mut kernel = self
             .inner
-            .kernel_with_authorities(
-                hook,
-                true,
-                false,
-                test_kernel_authorities(self.local_key.clone())?,
-            )?
+            .kernel_with_authorities(hook, true, false, authorities)?
             .with_federation_peers(vec![peer]);
         kernel.require_swarm_admission();
         let receipts =
@@ -181,9 +181,10 @@ impl CombinedFixture {
         kernel.set_receipt_store(Box::new(receipts))?;
         kernel.set_federation_cosigner(Arc::new(InProcessCoSigner::new(
             "kernel.buyer",
-            self.origin_key.clone(),
+            RoleSigner::new(AuthorityRole::ExemptDsse, Arc::new(self.origin_key.clone())),
             self.local_key.public_key(),
-        )));
+            receipt_key.public_key(),
+        )?));
         Ok(kernel)
     }
 

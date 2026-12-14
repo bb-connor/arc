@@ -57,7 +57,7 @@ fn native_swarm_evolution_preserves_treaty_and_original_physical_claim() -> Test
     let fixture = fixture.reopen()?;
     let hook = fixture
         .inner
-        .hook_with_inputs(policy_inputs)?
+        .hook_with_inputs(trust_inputs)?
         .with_swarm_witness_keys(trusted_swarm_witness_keys());
     let (source, intent) = physical_input(&fixture.inner)?;
     hook.revalidate_operation_owned_for_native_capture(
@@ -185,14 +185,19 @@ fn native_runtime_deadline_includes_the_verified_bilateral_capability_lease() ->
         treaty.bilateral_dsse.payload = encoding.encode(&bytes);
         treaty.bilateral_dsse.signatures = [origin, local]
             .into_iter()
-            .map(|key| DsseSignature {
-                keyid: chio_federation::bilateral_dsse::Keyid::from_public_key(&key.public_key()).0,
-                sig: encoding.encode(
-                    key.sign_exempt(chio_core_types::crypto::ExemptFormat::DssePae, &preimage)
-                        .to_bytes(),
-                ),
+            .map(|key| {
+                Ok(DsseSignature {
+                    keyid: key.public_key().id(),
+                    sig: encoding.encode(
+                        key.sign_exempt(
+                            chio_core_types::crypto::ExemptFormat::DssePae,
+                            &preimage,
+                        )?
+                        .as_bytes(),
+                    ),
+                })
             })
-            .collect();
+            .collect::<Result<_, chio_core_types::Error>>()?;
         chio_federation::bilateral_dsse::verify_chio_bilateral_dsse_envelope(
             &treaty.bilateral_dsse,
             &origin.public_key(),
