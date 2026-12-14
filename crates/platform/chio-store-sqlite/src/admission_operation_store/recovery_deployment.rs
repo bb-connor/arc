@@ -128,7 +128,6 @@ pub(super) fn validate_deployment(
         || profile.scope.tenant_id.as_str() != context.tenant_id().as_str()
         || profile.recipient.as_str() != profile.server_id.as_str()
         || profile.effect_cardinality.get() != 1
-        || profile.aggregate_issuer.algorithm() != chio_core::SigningAlgorithm::Ed25519
         || !(1..=MAX_RESPONSE_BYTES).contains(&profile.effect_contract.max_response_bytes.get())
         || !profile
             .effect_contract
@@ -150,7 +149,7 @@ pub(super) fn validate_deployment(
     let mut principals = BTreeSet::new();
     for actor in profile.actors.as_slice() {
         let permissions = actor.permissions.as_slice();
-        if !subjects.insert(actor.subject.to_hex())
+        if !subjects.insert(actor.subject.id())
             || !principals.insert(actor.principal.clone())
             || permissions.is_empty()
             || permissions

@@ -7,7 +7,7 @@ use chio_core::receipt::security::{
     TripwireObservationReceiptBody,
 };
 use chio_core::sha256;
-use chio_core::{canonical_json_bytes, SigningBackend};
+use chio_core::{canonical_json_bytes, Signer};
 use chio_core_types::SignedSecurityEvent;
 use chio_decoy::{
     DecoyDetection, DecoyDetector, DetectionFailure, ObservationClass, TripwireObservation,
@@ -51,7 +51,7 @@ pub trait SecurityEventIngress: Send + Sync {
 pub struct TripwireEventPublisher {
     ingress: Arc<dyn SecurityEventIngress>,
     clock: Arc<dyn Clock>,
-    signer: Arc<dyn SigningBackend>,
+    signer: Arc<dyn Signer>,
     producer_id: ProducerId,
     producer_key_id: RecordId,
     policy_version: RecordId,
@@ -67,7 +67,7 @@ impl TripwireEventPublisher {
     pub fn new(
         ingress: Arc<dyn SecurityEventIngress>,
         clock: Arc<dyn Clock>,
-        signer: Arc<dyn SigningBackend>,
+        signer: Arc<dyn Signer>,
         producer_id: ProducerId,
         producer_key_id: RecordId,
         policy_version: RecordId,
@@ -734,7 +734,7 @@ fn append_security_event(
 ) -> PortResult<EventAppend> {
     let body_bytes = canonical_json_bytes(&body).map_err(|_| PortError::invalid_data())?;
     let body_hash = digest(&body_bytes);
-    let signed = SignedSecurityEvent::sign_with_backend(body, publisher.signer.as_ref())
+    let signed = SignedSecurityEvent::sign(body, publisher.signer.as_ref())
         .map_err(|_| PortError::integrity_failure())?;
     let source_evidence = canonical_json_bytes(&signed).map_err(|_| PortError::invalid_data())?;
     publisher

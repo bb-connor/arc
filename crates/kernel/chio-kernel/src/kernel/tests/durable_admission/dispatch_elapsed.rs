@@ -2,7 +2,7 @@
 use super::*;
 use crate::kernel::admission_coordinator::TestAdmissionEnrollment;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
-use crate::kernel::evaluation::{EvaluationAuthority, OriginalEvaluationAuthority};
+use crate::kernel::evaluation::EvaluationAuthority;
 use crate::kernel::receipt_identity::ReceiptTenant;
 use chio_core_types::crypto::AuthorityRole;
 use chio_security_types::clock::{
@@ -102,7 +102,7 @@ impl ToolServerConnection for TimedServer {
 }
 
 enum Entry<'a> {
-    Ordinary(OriginalEvaluationAuthority<'a>),
+    Ordinary,
     Nested(EvaluationAuthority<'a>),
 }
 
@@ -116,15 +116,6 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn original(&self) -> Result<OriginalEvaluationAuthority<'_>, KernelError> {
-        OriginalEvaluationAuthority::for_test_evaluation(
-            &self.kernel,
-            &self.snapshot,
-            &self.request,
-            ReceiptTenant::LocalSystem,
-        )
-    }
-
     fn entry(&self, nested: bool) -> Result<Entry<'_>, KernelError> {
         if nested {
             Ok(Entry::Nested(EvaluationAuthority {
@@ -132,7 +123,7 @@ impl Fixture {
                 tenant: ReceiptTenant::LocalSystem,
             }))
         } else {
-            self.original().map(Entry::Ordinary)
+            Ok(Entry::Ordinary)
         }
     }
 }
@@ -214,11 +205,7 @@ fn fixture(
 
 fn evaluate(fixture: &Fixture, entry: Entry<'_>) -> Result<ToolCallResponse, KernelError> {
     let authority = match entry {
-        Entry::Ordinary(original) => {
-            return fixture
-                .kernel
-                .evaluate_tool_call_blocking(original, &fixture.request)
-        }
+        Entry::Ordinary => return fixture.kernel.evaluate_tool_call_blocking(&fixture.request),
         Entry::Nested(authority) => authority,
     };
     let session = fixture
@@ -262,7 +249,6 @@ fn assert_completed(fixture: &Fixture, elapsed_millis: u64) -> TestResult {
 /// A clock fault around a committed dispatch never yields a recorded return
 /// and never releases the operation as not executed.
 fn assert_outcome_unknown(
-    replay_owner: OriginalEvaluationAuthority<'_>,
     fixture: &Fixture,
     response: Result<ToolCallResponse, KernelError>,
     effects: u64,
@@ -318,7 +304,7 @@ fn assert_outcome_unknown(
         &fixture.incident,
         fixture
             .kernel
-            .evaluate_tool_call_blocking(replay_owner, &fixture.request),
+            .evaluate_tool_call_blocking(&fixture.request),
         &operation,
         &fixture.store,
     );
@@ -375,10 +361,9 @@ fn start_read_failure_retains_the_committed_operation(nested: bool) -> TestResul
     let clock = Arc::new(ScriptedClock::default());
     let fixture = fixture("elapsed-start-fault", clock.clone(), || {})?;
     let entry = fixture.entry(nested)?;
-    let replay_owner = fixture.original()?;
     clock.fail_read(clock.reads() + start_read_offset);
     let response = evaluate(&fixture, entry);
-    assert_outcome_unknown(replay_owner, &fixture, response, 0, ClockError::Unavailable)
+    assert_outcome_unknown(&fixture, response, 0, ClockError::Unavailable)
 }
 
 fn end_read_failure_retains_the_executed_operation(nested: bool) -> TestResult {
@@ -388,9 +373,8 @@ fn end_read_failure_retains_the_executed_operation(nested: bool) -> TestResult {
         during.fail_read(during.reads() + 1);
     })?;
     let entry = fixture.entry(nested)?;
-    let replay_owner = fixture.original()?;
     let response = evaluate(&fixture, entry);
-    assert_outcome_unknown(replay_owner, &fixture, response, 1, ClockError::Unavailable)
+    assert_outcome_unknown(&fixture, response, 1, ClockError::Unavailable)
 }
 
 fn monotonic_regression_retains_the_executed_operation(nested: bool) -> TestResult {
@@ -401,10 +385,8 @@ fn monotonic_regression_retains_the_executed_operation(nested: bool) -> TestResu
         during.regress_read(during.reads() + 1);
     })?;
     let entry = fixture.entry(nested)?;
-    let replay_owner = fixture.original()?;
     let response = evaluate(&fixture, entry);
     assert_outcome_unknown(
-        replay_owner,
         &fixture,
         response,
         1,
@@ -418,7 +400,6 @@ fn persistent_end_read_failure_withholds_the_terminal_receipt(nested: bool) -> T
     let fixture = fixture("elapsed-persistent-end-fault", clock, move || {
         during.script().unavailable = true;
     })?;
-    let replay_owner = fixture.original()?;
     let result = evaluate(&fixture, fixture.entry(nested)?);
     assert!(
         matches!(result, Err(KernelError::Clock(ClockError::Unavailable))),
@@ -449,7 +430,7 @@ fn persistent_end_read_failure_withholds_the_terminal_receipt(nested: bool) -> T
     );
     let replay = fixture
         .kernel
-        .evaluate_tool_call_blocking(replay_owner, &fixture.request);
+        .evaluate_tool_call_blocking(&fixture.request);
     assert!(
         matches!(replay, Err(KernelError::Clock(ClockError::Unavailable))),
         "{replay:?}"

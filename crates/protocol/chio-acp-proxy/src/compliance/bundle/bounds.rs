@@ -101,11 +101,7 @@ fn receipt_shape(entry: &ComplianceReceiptEntry) -> Result<(), ComplianceBundleE
     ] {
         budget.string(value)?;
     }
-    for value in receipt
-        .tenant_id
-        .iter()
-        .chain(receipt.bbs_projection_version.iter())
-    {
+    for value in receipt.tenant_id.iter() {
         budget.string(value)?;
     }
     budget.nodes(receipt.actor_chain.len())?;

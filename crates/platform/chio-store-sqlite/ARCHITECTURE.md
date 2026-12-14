@@ -41,7 +41,7 @@ and verifies the global commit chain and rollback anchor.
 leases, and terminal projections. `authority/custody` handles signing-seed file
 custody. `security_state` contains flow, declassification, response, scheduler,
 and source-retirement logic. Encrypted blobs, provenance, settlement, finding
-markets, FROST state, and fiscal state have dedicated modules.
+markets, quorum certificate state, and fiscal state have dedicated modules.
 
 ## Creation and reopen
 

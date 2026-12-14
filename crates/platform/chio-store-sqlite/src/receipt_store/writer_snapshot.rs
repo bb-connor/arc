@@ -7,12 +7,13 @@ use super::*;
 pub(super) fn seed_verified_head(
     connection: &Connection,
     trusted: &Arc<TrustedKernelKeys>,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<VerifiedHead, ReceiptStoreError> {
     if !connection.is_autocommit() {
-        return seed_verified_head_in_transaction(connection, trusted);
+        return seed_verified_head_in_transaction(connection, trusted, checkpoints);
     }
     let tx = connection.unchecked_transaction()?;
-    let verified = seed_verified_head_in_transaction(&tx, trusted)?;
+    let verified = seed_verified_head_in_transaction(&tx, trusted, checkpoints)?;
     tx.commit()?;
     Ok(verified)
 }
@@ -20,10 +21,11 @@ pub(super) fn seed_verified_head(
 fn seed_verified_head_in_transaction(
     connection: &Connection,
     trusted: &Arc<TrustedKernelKeys>,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<VerifiedHead, ReceiptStoreError> {
     validate_claim_receipt_log_entries_in_transaction(connection)?;
     let (latest_checkpoint, chain_frontier) =
-        verify_checkpoint_chain_integrity_with_frontier(connection, trusted)?;
+        verify_checkpoint_chain_integrity_with_frontier(connection, trusted, checkpoints)?;
     let (claim_log_count, claim_log_max_seq) = claim_log_delta_count_and_max_seq(connection, 0)?;
     Ok(VerifiedHead {
         verified_under: Arc::downgrade(trusted),
@@ -40,9 +42,10 @@ fn seed_verified_head_in_transaction(
 /// aggregates. This keeps a suspect database openable for A/B verification.
 pub(super) fn seed_head_snapshot(
     connection: &Connection,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<VerifiedHead, ReceiptStoreError> {
     let latest_checkpoint = load_latest_persisted_checkpoint_row(connection)?
-        .map(parse_persisted_checkpoint_row)
+        .map(|row| parse_persisted_checkpoint_row(row, checkpoints))
         .transpose()?;
     let (claim_log_count, claim_log_max_seq) = claim_log_delta_count_and_max_seq(connection, 0)?;
     Ok(VerifiedHead {
@@ -94,6 +97,7 @@ pub(super) fn validate_writer_adopted_claim_log_baseline(
     head: &VerifiedHead,
     appends_receipts: bool,
     trusted: &TrustedKernelKeys,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<(), ReceiptStoreError> {
     if !appends_receipts {
         return Ok(());
@@ -106,6 +110,7 @@ pub(super) fn validate_writer_adopted_claim_log_baseline(
             head.claim_log_max_seq,
             baseline_max,
             trusted,
+            checkpoints,
         )?;
     }
     Ok(())
@@ -120,20 +125,21 @@ pub(super) fn verify_head_against_latest_checkpoint(
     connection: &Connection,
     head: &mut VerifiedHead,
     trusted: &Arc<TrustedKernelKeys>,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<(), ReceiptStoreError> {
     if head.verified_under.ptr_eq(&Arc::downgrade(trusted)) {
-        return verify_persisted_head(connection, head, trusted);
+        return verify_persisted_head(connection, head, trusted, checkpoints);
     }
 
     // Check continuity against the old head before accepting a replacement.
     // Both comparisons and the full audit use one SQLite snapshot.
     if connection.is_autocommit() {
         let tx = connection.unchecked_transaction()?;
-        let replacement = requalify_head(&tx, head, trusted)?;
+        let replacement = requalify_head(&tx, head, trusted, checkpoints)?;
         tx.commit()?;
         *head = replacement;
     } else {
-        *head = requalify_head(connection, head, trusted)?;
+        *head = requalify_head(connection, head, trusted, checkpoints)?;
     }
     Ok(())
 }
@@ -142,10 +148,11 @@ fn requalify_head(
     connection: &Connection,
     head: &VerifiedHead,
     trusted: &Arc<TrustedKernelKeys>,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<VerifiedHead, ReceiptStoreError> {
     let mut prior = head.clone();
-    verify_persisted_head(connection, &mut prior, trusted)?;
-    let fresh = seed_verified_head_in_transaction(connection, trusted)?;
+    verify_persisted_head(connection, &mut prior, trusted, checkpoints)?;
+    let fresh = seed_verified_head_in_transaction(connection, trusted, checkpoints)?;
     if fresh.latest_checkpoint != prior.latest_checkpoint {
         return Err(ReceiptStoreError::Conflict(
             "checkpoint changed during receipt enrollment verification".to_owned(),
@@ -158,6 +165,7 @@ fn verify_persisted_head(
     connection: &Connection,
     head: &mut VerifiedHead,
     trusted: &TrustedKernelKeys,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<(), ReceiptStoreError> {
     let persisted = load_latest_persisted_checkpoint_row(connection)?;
     let cached_seq = head.checkpoint_seq();
@@ -194,7 +202,7 @@ fn verify_persisted_head(
             // Full-column tamper catch: the body digest above covers ONLY what
             // statement_json serializes. The kernel_checkpoints row also stores
             // batch_start_seq/batch_end_seq/tree_size/merkle_root/issued_at/
-            // kernel_key as their own columns; any one of them corrupted out of
+            // the signer key id as their own columns; any one of them corrupted out of
             // band (immutability trigger bypassed) while statement_json is
             // untouched would pass the digest check yet leave a signed-body-bound
             // column diverged. `ensure_checkpoint_columns_match_body` reconciles
@@ -227,10 +235,12 @@ fn verify_persisted_head(
             // O(1) derivation from the already-parsed checkpoint body, NO
             // batch/leaf scan and NO full-history walk), so the incremental
             // hot path stays flat per append. Fail-closed on any divergence.
-            validate_checkpoint_projection_rows(connection, &row, cached)?;
+            validate_checkpoint_projection_rows(connection, &row, cached, checkpoints)?;
             Ok(())
         }
-        Some(row) => catch_up_verified_head_to(connection, head, row.checkpoint_seq, trusted),
+        Some(row) => {
+            catch_up_verified_head_to(connection, head, row.checkpoint_seq, trusted, checkpoints)
+        }
     }
 }
 
@@ -248,6 +258,7 @@ pub(super) fn catch_up_verified_head_to(
     head: &mut VerifiedHead,
     latest_seq: u64,
     trusted: &TrustedKernelKeys,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<(), ReceiptStoreError> {
     let mut cursor = head.checkpoint_seq();
     // A checkpoint fully covered by a trusted archival watermark has had its
@@ -257,7 +268,7 @@ pub(super) fn catch_up_verified_head_to(
     // claim log and fail: a stale writer that had not yet adopted a checkpoint
     // another handle archived could never catch up across the boundary, and its
     // next append would poison the head. Computed once for the caught-up span.
-    let watermark = trusted_retention_watermark(connection, trusted)?;
+    let watermark = trusted_retention_watermark(connection, trusted, checkpoints)?;
     while cursor < latest_seq {
         let next_seq = cursor.checked_add(1).ok_or_else(|| {
             ReceiptStoreError::Conflict("claim-log sequence exhausted".to_owned())
@@ -267,14 +278,10 @@ pub(super) fn catch_up_verified_head_to(
                 "checkpoint chain gap at {next_seq} behind latest {latest_seq}; run `chio receipt audit`"
             )));
         };
-        let checkpoint = parse_persisted_checkpoint_row(row.clone())?;
+        let checkpoint = parse_persisted_checkpoint_row(row.clone(), checkpoints)?;
         match head.latest_checkpoint.as_ref() {
             Some(predecessor) => {
-                chio_kernel_core::evidence_verify::verify_integrity_embedded_key_predecessor(
-                    predecessor,
-                    &checkpoint,
-                )
-                .map_err(checkpoint_error_to_receipt_store)?;
+                verify_trusted_checkpoint_predecessor(predecessor, &checkpoint, checkpoints)?;
             }
             None => validate_checkpoint_base(&checkpoint)?,
         }
@@ -289,7 +296,7 @@ pub(super) fn catch_up_verified_head_to(
         // and let subsequent appends build on an audit-invalid chain. Validate ONLY
         // this adopted checkpoint's projection rows (O(b) for its batch, not full
         // history), fail closed on any divergence.
-        validate_checkpoint_projection_rows(connection, &row, &checkpoint)?;
+        validate_checkpoint_projection_rows(connection, &row, &checkpoint, checkpoints)?;
         // The adopted checkpoint's signed chain root must extend the verified
         // frontier before it becomes the head.
         head.chain_frontier = Some(advance_verified_checkpoint_chain_frontier(
@@ -298,6 +305,7 @@ pub(super) fn catch_up_verified_head_to(
             head.latest_checkpoint.as_ref(),
             &checkpoint,
             trusted,
+            checkpoints,
         )?);
         head.latest_checkpoint = Some(checkpoint);
         cursor = next_seq;
@@ -309,8 +317,9 @@ pub(super) fn verified_next_range(
     connection: &rusqlite::Transaction<'_>,
     max_batch: u64,
     trusted: &TrustedKernelKeys,
+    checkpoints: &CheckpointKeys<'_>,
 ) -> Result<Option<ReceiptCheckpointRange>, ReceiptStoreError> {
-    let range = next_checkpoint_range_for_connection(connection, max_batch, trusted)?;
+    let range = next_checkpoint_range_for_connection(connection, max_batch, trusted, checkpoints)?;
     if let Some(next) = &range {
         verify_reported_claim_range(connection, next.start_seq, next.end_seq, trusted)?;
     }

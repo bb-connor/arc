@@ -96,7 +96,7 @@ pub use error::{
     SettlementRuntimeConfigError, StructuredErrorReport, ToolRefusal,
 };
 pub use evaluation::{
-    CallerExecutionReport, CallerStartCredentials, CallerStartResponse, OriginalEvaluationAuthority,
+    CallerExecutionReport, CallerStartCredentials, CallerStartResponse,
 };
 pub use kernel_struct::{
     ChioKernel, HotPathDeadlineConfig, KernelConfig, MemoryBudgetConfig,
@@ -122,7 +122,7 @@ pub use admission_coordinator::NativeSecurityEgressCheckpointHook;
 pub use admission_coordinator::NativeSecurityOutputJoinAuthority;
 pub use admission_coordinator::{
     AcquiredNativeSecurityEgress, DurableFinalizationCutpoint, NativeSecurityFlowJoinAuthority,
-    NativeSecurityNoncePreflightJoinAuthority, OriginalCallerReconciliation,
+    NativeSecurityNoncePreflightJoinAuthority,
     OriginalToolRecoveries, OriginalToolRecovery, PreparedNativeSecurityEgress,
     RuntimeParticipantClaimAuthority,
 };

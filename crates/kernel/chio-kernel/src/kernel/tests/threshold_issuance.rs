@@ -201,15 +201,6 @@ impl Fixture {
 
     // Issue a fresh one-use borrow for each attempt against the original
     // enrollment, including both replays and attempts that must be refused.
-    fn direct_attempt(&self) -> Result<OriginalEvaluationAuthority<'_>, KernelError> {
-        OriginalEvaluationAuthority::for_test_cumulative_evaluation(
-            &self.kernel,
-            &self.snapshot,
-            &self.request,
-            &self.verified,
-            &self.enrollment,
-        )
-    }
 
     fn verify_proposal(&self, proposal: &ThresholdApprovalProposal) -> TestResult {
         assert_eq!(proposal.body.subject, self.subject);

@@ -8,9 +8,9 @@ fn projection_fixture() -> Result<Connection, rusqlite::Error> {
             CREATE TABLE budget_mutation_events (event_id TEXT PRIMARY KEY);
             CREATE TABLE channel_lifecycle_records (channel_id TEXT PRIMARY KEY);
             CREATE TABLE channel_prepared_admission_plans (operation_id TEXT PRIMARY KEY);
-            CREATE TABLE frost_nonce_commitments (nonce_id TEXT PRIMARY KEY);
             CREATE TABLE payment_journal (operation_id TEXT PRIMARY KEY);
             CREATE TABLE payment_release_evidence (evidence_id TEXT PRIMARY KEY);
+            CREATE TABLE quorum_member_sign_once (slot_id TEXT PRIMARY KEY);
             "#,
     )?;
     Ok(connection)
@@ -33,7 +33,7 @@ fn factor_projection_fixture() -> Result<Connection, rusqlite::Error> {
             capability_id TEXT NOT NULL,
             commit_index INTEGER NOT NULL
         );
-        CREATE TABLE frost_projection_commits (
+        CREATE TABLE quorum_projection_commits (
             projection_key TEXT NOT NULL,
             projection_sequence INTEGER NOT NULL
         );
@@ -140,9 +140,9 @@ fn authority_snapshot_includes_payment_projection() -> Result<(), Box<dyn std::e
             "budget_mutation_events",
             "channel_lifecycle_records",
             "channel_prepared_admission_plans",
-            "frost_nonce_commitments",
             "payment_journal",
             "payment_release_evidence",
+            "quorum_member_sign_once",
         ]
     );
     Ok(())

@@ -28,6 +28,7 @@ use chio_finding::{
 
 use std::sync::Arc;
 
+use chio_core::receipt::lineage::SignedBodyRef;
 use chio_core::{sha256_hex, StoreMutationFence};
 use chio_finding::FindingStatusProofInput;
 use chio_kernel::admission_operation::AdmissionOperationStoreError;
@@ -1576,6 +1577,7 @@ impl CognitionMarketStatusTrustStore for SqliteFindingStatusStore {
             recorded_at: observation.recorded_at,
         };
         let operator_key = epoch.operator_key.to_hex();
+        let operator_authorization_ref = observation.operator_authorization_ref.to_hex();
         let verified_epoch = VerifiedFindingStatusEpochInput {
             feed_id: &epoch.feed_id,
             operator_id: &epoch.operator_id,
@@ -1586,7 +1588,7 @@ impl CognitionMarketStatusTrustStore for SqliteFindingStatusStore {
             signed_epoch_bytes: observation.signed_epoch_bytes,
             operator_key: &operator_key,
             operator_key_epoch: epoch.operator_key_epoch,
-            operator_authorization_sha256: observation.operator_authorization_sha256,
+            operator_authorization_sha256: &operator_authorization_ref,
             generated_at: epoch.generated_at,
             valid_until: epoch.valid_until,
             recorded_at: observation.recorded_at,
@@ -1599,8 +1601,7 @@ impl CognitionMarketStatusTrustStore for SqliteFindingStatusStore {
                 .get_current_epoch(feed_id)
                 .map_err(|error| error.to_string())?;
             if current_epoch.signed_epoch_bytes != observation.signed_epoch_bytes
-                || current_epoch.operator_authorization_sha256
-                    != observation.operator_authorization_sha256
+                || current_epoch.operator_authorization_sha256 != operator_authorization_ref
             {
                 return Err(
                     "imported finding status point proof does not bind the exact durable feed floor"
@@ -1669,10 +1670,17 @@ impl FindingStatusSource for SqliteStatusFacts<'_> {
 
     fn floor(&self) -> Result<Option<FindingStatusFloorFacts>, Self::Error> {
         let record = load_floor_tx(self.transaction, self.feed_id)?;
-        let facts = record.as_ref().map(|floor| FindingStatusFloorFacts {
-            map_epoch: floor.map_epoch,
-            operator_authorization_sha256: floor.operator_authorization_sha256.clone(),
-        });
+        let facts = record
+            .as_ref()
+            .map(|floor| {
+                SignedBodyRef::from_hex(&floor.operator_authorization_sha256)
+                    .map(|operator_authorization_ref| FindingStatusFloorFacts {
+                        map_epoch: floor.map_epoch,
+                        operator_authorization_ref,
+                    })
+                    .map_err(|_| invariant("stored floor operator authorization is not a body ref"))
+            })
+            .transpose()?;
         *self.floor.borrow_mut() = record;
         Ok(facts)
     }
@@ -1723,6 +1731,10 @@ pub(crate) fn status_for_purchase_tx(
     require_positive(trusted_now, "trusted_now")?;
     require_positive(max_epoch_age_secs, "max_epoch_age_secs")?;
     ensure_feed_registered_tx(transaction, feed_id)?;
+    let expected_operator_authorization_ref = expected_operator_authorization_sha256
+        .map(SignedBodyRef::from_hex)
+        .transpose()
+        .map_err(|_| invariant("expected operator authorization is not a body ref"))?;
 
     let facts = SqliteStatusFacts {
         transaction,
@@ -1737,7 +1749,7 @@ pub(crate) fn status_for_purchase_tx(
         &FindingStatusAdmissionRequest {
             trusted_now,
             max_epoch_age_secs,
-            expected_operator_authorization_sha256,
+            expected_operator_authorization_ref: expected_operator_authorization_ref.as_ref(),
             operator_status_observed_at,
         },
     )

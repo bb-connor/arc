@@ -1,13 +1,30 @@
 use super::*;
 
-fn economic_pins() -> EconomicStateAnchorPins {
-    EconomicStateAnchorPins {
-        anchor_id: "anchor-1".to_owned(),
-        namespace: "economy-prod".to_owned(),
-        signer_key_id: "anchor-key-1".to_owned(),
-        signer_key_epoch: 1,
-        signer_public_key: Keypair::from_seed(&[0x41; 32]).public_key(),
-    }
+fn economic_anchor_key() -> Keypair {
+    Keypair::from_seed(&[0x41; 32])
+}
+
+fn economic_anchor_signer() -> chio_core::crypto::RoleSigner {
+    chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::EconomicAnchor,
+        Arc::new(economic_anchor_key()),
+    )
+}
+
+fn economic_pins() -> AnchoredTestResult<EconomicStateAnchorPins> {
+    let key = economic_anchor_key().public_key();
+    let id = key.id();
+    let keys = chio_core::crypto::DisjointRoleKeys::from_pins([(
+        chio_core::crypto::AuthorityRole::EconomicAnchor,
+        key,
+    )])?;
+    Ok(EconomicStateAnchorPins::new(
+        "anchor-1".to_owned(),
+        "economy-prod".to_owned(),
+        id,
+        1,
+        &keys,
+    )?)
 }
 
 fn economic_key(request_id: &str) -> EconomicResourceKeyV1 {
@@ -53,7 +70,7 @@ fn dispatched_effect_slot(
         action_digest: economic_digest("admission-terminal-action"),
         parameters_digest: binding.action_parameter_hash().as_str().to_owned(),
         resource_head_digest: economic_digest("admission-terminal-resource"),
-        frost: None,
+        quorum: None,
         idempotency_key: economic_digest("admission-terminal-idempotency"),
         state: EconomicEffectStateV1::DispatchCommitted,
         terminal: None,
@@ -101,7 +118,7 @@ fn effect_head(
         state,
         operation_id: Some(slot.operation_id.clone()),
         effect_idempotency_key: Some(slot.idempotency_key.clone()),
-        frost: slot.frost.clone(),
+        quorum: slot.quorum.clone(),
         terminal_result,
         trusted_clock_high_water: 100 + version,
         predecessor_digest,
@@ -127,11 +144,11 @@ fn economic_view(
         request_replays: Vec::new(),
         absent_request_keys: Vec::new(),
         observed_at: 100 + checkpoint_sequence,
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: economic_anchor_key().public_key().id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    view.seal(&Keypair::from_seed(&[0x41; 32]))?;
+    view.seal(&economic_anchor_signer(), &economic_pins()?)?;
     Ok(view)
 }
 
@@ -171,7 +188,7 @@ fn economic_advance(
             vec![dispatched_head],
             Vec::new(),
         )?,
-        &economic_pins(),
+        &economic_pins()?,
     )?;
     let mut batch = EconomicStateBatchV1 {
         schema: CHIO_ECONOMIC_STATE_BATCH_SCHEMA.to_owned(),
@@ -194,15 +211,15 @@ fn economic_advance(
         request_replays: Vec::new(),
         operation_id: Some(operation.binding().operation_id().as_str().to_owned()),
         issued_at: 101,
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: economic_anchor_key().public_key().id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    batch.seal(&Keypair::from_seed(&[0x41; 32]))?;
+    batch.seal(&economic_anchor_signer(), &economic_pins()?)?;
     let advance = verify_economic_state_batch_advance(
         &current,
         batch,
-        &economic_pins(),
+        &economic_pins()?,
         &DirectEconomicTransitionVerifier,
     )?;
     let committed = verify_economic_state_view(
@@ -212,7 +229,7 @@ fn economic_advance(
             vec![completed_head],
             Vec::new(),
         )?,
-        &economic_pins(),
+        &economic_pins()?,
     )?;
     Ok((advance, committed))
 }
@@ -323,7 +340,7 @@ fn stage_anchor_advanced_projection(
     cache.record_anchor_advanced(
         &advance,
         &committed,
-        &economic_pins(),
+        &economic_pins()?,
         &fixture.fence,
         at + 1,
     )?;
@@ -459,7 +476,7 @@ fn terminal_stage_cannot_supply_its_own_missing_original() -> AnchoredTestResult
         cache.record_anchor_advanced(
             &advance,
             &committed,
-            &economic_pins(),
+            &economic_pins()?,
             &fixture.fence,
             at + 20_003,
         ),
@@ -495,11 +512,12 @@ fn terminal_cache_rechecks_fresh_authority_at_each_write() -> AnchoredTestResult
             originals.as_ref(),
         )
     };
+    let pins = economic_pins()?;
     let record = || {
         cache.record_anchor_advanced(
             &advance,
             &committed,
-            &economic_pins(),
+            &pins,
             &fixture.fence,
             at + 20_003,
         )
@@ -1070,7 +1088,7 @@ fn anchored_terminal_projection_survives_expiry_and_same_store_owner_takeover() 
     cache.record_anchor_advanced(
         &advance,
         &committed,
-        &economic_pins(),
+        &economic_pins()?,
         &second_fence,
         expired_at + 3,
     )?;

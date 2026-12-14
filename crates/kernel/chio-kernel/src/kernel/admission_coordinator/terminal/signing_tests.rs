@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::evaluation::OriginalEvaluationAuthority;
 use crate::kernel::tests::durable_admission_fixture;
 use std::sync::atomic::Ordering;
 
@@ -13,17 +12,7 @@ fn durable_terminal_uses_the_original_receipt_slot_and_replays_without_dispatch(
         .slot_keys()
         .find_map(|(role, key)| (role == AuthorityRole::Receipt).then_some(key))
         .ok_or("missing original receipt key")?;
-    let evaluation = || {
-        OriginalEvaluationAuthority::for_test_evaluation(
-            &kernel,
-            &snapshot,
-            &request,
-            ReceiptTenant::LocalSystem,
-        )
-    };
-    let first_authority = evaluation()?;
-    let retry_authority = evaluation()?;
-    let first = kernel.evaluate_tool_call_blocking(first_authority, &request)?;
+    let first = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(first.verdict, Verdict::Allow);
     assert_eq!(first.receipt.subject, Some(request.capability.subject));
     assert!(first
@@ -53,7 +42,7 @@ fn durable_terminal_uses_the_original_receipt_slot_and_replays_without_dispatch(
             .and_then(Value::as_u64),
         Some(0)
     );
-    let retry = kernel.evaluate_tool_call_blocking(retry_authority, &request)?;
+    let retry = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(first.receipt.id, retry.receipt.id);
     assert!(retry
         .receipt

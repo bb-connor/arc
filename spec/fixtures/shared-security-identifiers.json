@@ -109,24 +109,6 @@
   },
   {
     "kind": "schema",
-    "identity": "chio.runtime.peer-weights.v1",
-    "canonical_payload": "{\"a\":1,\"z\":\"identity-fixture\"}",
-    "sha256": "2d557075d6c45fc45be103220c82ea7da3ff7f27e899652306dae388be94896d"
-  },
-  {
-    "kind": "schema",
-    "identity": "chio.runtime.pheromone-policy-decision.v1",
-    "canonical_payload": "{\"a\":1,\"z\":\"identity-fixture\"}",
-    "sha256": "a9713954b04a90df3753eadb82dd8574e61e20c853f6a29b34d92c5e15bdf10a"
-  },
-  {
-    "kind": "schema",
-    "identity": "chio.runtime.pheromone-policy.v1",
-    "canonical_payload": "{\"a\":1,\"z\":\"identity-fixture\"}",
-    "sha256": "74cabf5eb5726d86dbd52860866fb7ed6b17fcab3d5009fd8d49557ec2ad0d95"
-  },
-  {
-    "kind": "schema",
     "identity": "chio.runtime.proof-drift-report.v1",
     "canonical_payload": "{\"a\":1,\"z\":\"identity-fixture\"}",
     "sha256": "67dba36c1e3cd598c9655da4407b25ce53dece58110ab0f6d695648fb82a8f6f"

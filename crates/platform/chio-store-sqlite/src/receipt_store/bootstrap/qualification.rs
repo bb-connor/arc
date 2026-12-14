@@ -156,6 +156,7 @@ pub(in crate::receipt_store) struct ReceiptWriterQualification<'a> {
     pub(in crate::receipt_store) rollback_anchor:
         Option<&'a chio_rollback_anchor::RollbackGenerationAnchor>,
     pub(in crate::receipt_store) sink_qualification: Option<&'a ReceiptSinkQualification>,
+    pub(in crate::receipt_store) checkpoint_keys: &'a CheckpointKeySlot,
 }
 
 pub(crate) fn receipt_pool_connection(

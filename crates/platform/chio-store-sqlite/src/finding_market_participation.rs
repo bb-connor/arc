@@ -110,7 +110,7 @@ pub(super) fn require_current_participation_admission_tx(
         || admission.body.finding_id != intent.finding_id
         || admission.body.listing_id != listing_id
         || admission.body.listing_id != intent.listing_id
-        || admission.body.fee_schedule_envelope_sha256 != intent.fee_schedule_envelope_sha256
+        || admission.body.fee_schedule_ref.to_hex() != intent.fee_schedule_envelope_sha256
         || admission.body.publisher_operator_id != intent.payer
     {
         return Err(FindingMarketStoreError::Conflict(

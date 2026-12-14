@@ -781,7 +781,7 @@ mod tests {
         let dir = tempdir().test_expect("temporary directory creates");
         let path = dir.path().join("dead-letter-writer.sqlite3");
         let receipt_store =
-            crate::SqliteReceiptStore::open(&path).test_expect("receipt store opens");
+            crate::evidence_export::tests::open_evidence_store(&path);
         let store = SqliteDeadLetterStore::open_alongside(&receipt_store)
             .test_expect("dead-letter store opens");
         assert!(store.writer.is_some());
@@ -824,8 +824,12 @@ mod tests {
         let path = dir.path().join("qualified-dead-letter.sqlite3");
         let snapshot = dir.path().join("before-dead-letter.sqlite3");
         let receipt_store =
-            crate::SqliteReceiptStore::open_for_finding_pool(&path, anchor_dir.path())
-                .test_expect("qualified receipt store opens");
+            crate::SqliteReceiptStore::open_for_finding_pool(
+                &path,
+                anchor_dir.path(),
+                crate::evidence_export::tests::evidence_receipt_trust(),
+            )
+            .test_expect("qualified receipt store opens");
         let store = SqliteDeadLetterStore::open_alongside(&receipt_store)
             .test_expect("dead-letter store opens alongside qualified receipt store");
         let connection = rusqlite::Connection::open(&path).test_expect("database opens");

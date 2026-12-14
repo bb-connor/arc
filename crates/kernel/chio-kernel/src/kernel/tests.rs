@@ -215,7 +215,8 @@ mod session;
 mod session_sampling_elicitation;
 #[path = "tests/session_security_context.rs"]
 mod session_security_context;
-pub(in crate::kernel) use approval_flow::SingularRefusal;
+#[path = "tests/evaluation_entry.rs"]
+mod evaluation_entry;
 use approval_flow::{hitl_make_request, hitl_sign_token, CoreKeypair, FixedThresholdRequirement};
 #[path = "tests/approval_deadlines.rs"]
 mod approval_deadlines;

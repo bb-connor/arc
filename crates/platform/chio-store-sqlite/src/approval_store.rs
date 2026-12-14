@@ -635,7 +635,7 @@ impl ApprovalStore for SqliteApprovalStore {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Deferred)
             .map_err(|e| ApprovalStoreError::Backend(format!("begin count: {e}")))?;
-        let (artifacts, consumed): (u64, u64) = tx
+        let (artifacts, consumed): (i64, i64) = tx
             .query_row(
                 "SELECT (SELECT count(*) FROM chio_hitl_decision_artifacts),
                     (SELECT count(*) FROM chio_hitl_consumed_tokens)",
@@ -643,6 +643,10 @@ impl ApprovalStore for SqliteApprovalStore {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .map_err(|e| ApprovalStoreError::Backend(format!("count evidence: {e}")))?;
+        let (artifacts, consumed) = u64::try_from(artifacts)
+            .ok()
+            .zip(u64::try_from(consumed).ok())
+            .ok_or_else(|| ApprovalStoreError::Backend("count evidence: negative count".into()))?;
         let mut statement = tx
             .prepare(decision::RESOLUTIONS)
             .map_err(|e| ApprovalStoreError::Backend(format!("prepare count: {e}")))?;

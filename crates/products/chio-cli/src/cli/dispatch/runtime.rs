@@ -7,30 +7,6 @@ pub(crate) fn dispatch_chio_runtime_command(command: ChioRuntimeCommands) -> Res
             signing_seed_file,
             out,
         } => cmd_chio_runtime_sign_trust_input(&body, &signing_seed_file, &out),
-        ChioRuntimeCommands::Policy { command } => match command {
-            ChioRuntimePolicyCommands::Sign {
-                body,
-                signing_seed_file,
-                out,
-            } => cmd_chio_runtime_sign_policy(&body, &signing_seed_file, &out),
-        },
-        ChioRuntimeCommands::PeerWeights { command } => match command {
-            ChioRuntimePeerWeightsCommands::Hash { body, out } => {
-                cmd_chio_runtime_peer_weights_hash(&body, &out)
-            }
-            ChioRuntimePeerWeightsCommands::Sign {
-                body,
-                signing_seed_file,
-                out,
-            } => cmd_chio_runtime_sign_peer_weights(&body, &signing_seed_file, &out),
-        },
-        ChioRuntimeCommands::Pheromone { command } => match command {
-            ChioRuntimePheromoneCommands::SignQueryReport {
-                body,
-                signing_seed_file,
-                out,
-            } => cmd_chio_runtime_sign_pheromone_query_report(&body, &signing_seed_file, &out),
-        },
         ChioRuntimeCommands::Orchestrate { command } => match command {
             ChioRuntimeOrchestrateCommands::Lint { profile, report } => {
                 cmd_chio_runtime_orchestrate_lint(&profile, &report)
@@ -90,7 +66,7 @@ pub(crate) fn dispatch_chio_runtime_command(command: ChioRuntimeCommands) -> Res
                 &profile,
                 &store,
                 &evidence_dir,
-                now_unix_ms.map_or_else(unix_now_ms, Ok)?,
+                now_unix_ms.map_or_else(crate::input::time::millis, Ok)?,
                 &report,
             ),
             ChioRuntimeOrchestrateCommands::Drift {
@@ -182,7 +158,7 @@ pub(crate) fn dispatch_chio_runtime_command(command: ChioRuntimeCommands) -> Res
                 &run_id,
                 &store,
                 &evidence_root,
-                now_unix_ms.map_or_else(unix_now_ms, Ok)?,
+                now_unix_ms.map_or_else(crate::input::time::millis, Ok)?,
                 &report,
             ),
             ChioRuntimeOpsCommands::ProviderHealth {
@@ -193,7 +169,7 @@ pub(crate) fn dispatch_chio_runtime_command(command: ChioRuntimeCommands) -> Res
             } => cmd_chio_runtime_ops_provider_health(
                 &supervisor_profile,
                 &provider_bindings,
-                now_unix_ms.map_or_else(unix_now_ms, Ok)?,
+                now_unix_ms.map_or_else(crate::input::time::millis, Ok)?,
                 &report,
             ),
             ChioRuntimeOpsCommands::Retention { command } => match command {

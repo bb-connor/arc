@@ -18,10 +18,7 @@ mod receipt_action_hash_tests;
 
 pub use error::{CommerceEscrowError, CommerceOrderError};
 pub use escrow::{
-    accept, release, AcceptedEscrow, CommerceEscrowAcceptRequest, CommerceEscrowAcceptance,
-    CommerceEscrowLedger, CommerceEscrowLeg, CommerceEscrowLegKind, CommerceEscrowRelease,
-    CommerceEscrowReleaseRequest, CommerceEscrowStatus, CommerceReservationReceipt,
-    CommerceSettlementDispatch, SignedCommerceEscrowAcceptance, SignedCommerceReservationReceipt,
+    CommerceEscrowLedger, CommerceEscrowLeg, CommerceEscrowLegKind, CommerceEscrowStatus,
     COMMERCE_ESCROW_CUSTODY_ACCOUNT,
 };
 pub use ids::{
@@ -108,7 +105,6 @@ pub fn verify_commerce_order(
     let coverage_decision_bound = verify_coverage_requirement(
         &bundle.order_context,
         bundle.risk_comptroller_report_bytes.as_deref(),
-        &bundle.trusted_risk_comptroller_signer_keys,
     )?;
     let trust_market_context_bound = verify_trust_market_requirement(
         &bundle.order_context,
@@ -144,7 +140,6 @@ pub fn verify_commerce_order(
         &provider_passport,
         &reputation_snapshot,
         &federation_trust_bundle,
-        &bundle.trusted_provider_trust_signer_keys,
     )?;
     validate_mandate_ledger(
         &bundle.order_context,
@@ -152,11 +147,7 @@ pub fn verify_commerce_order(
         &mandate,
         &bundle.mandate_protocol_payloads,
     )?;
-    validate_payment_lifecycle(
-        &bundle.order_context,
-        &payment,
-        &bundle.trusted_payment_signer_keys,
-    )?;
+    validate_payment_lifecycle(&bundle.order_context, &payment)?;
     validate_settlement_packet(
         &bundle.order_context,
         &payment,
@@ -344,7 +335,6 @@ struct CommerceCoverageDecision {
 fn verify_coverage_requirement(
     context: &CommerceOrderContext,
     risk_report_bytes: Option<&[u8]>,
-    trusted_risk_comptroller_signer_keys: &[chio_core_types::PublicKey],
 ) -> Result<bool, CommerceOrderError> {
     let Some(requirement) = &context.coverage_requirement else {
         return Ok(false);
@@ -363,14 +353,20 @@ fn verify_coverage_requirement(
         report_bytes,
     )?;
     let report_value: serde_json::Value = parse_json("risk comptroller report", report_bytes)?;
-    chio_risk_comptroller::validate_risk_report_signature(
-        &report_value,
-        trusted_risk_comptroller_signer_keys,
-    )
-    .map_err(|error| CommerceOrderError::CoverageFailed(error.to_string()))?;
+    refuse_retired_risk_report_evidence()?;
     let report: CommerceCoverageDecisionReport = crate::input::project(report_value)?;
     validate_coverage_decision_report(context, requirement, &report)?;
     Ok(true)
+}
+
+/// `chio.risk.comptroller-report.v1` lost its signed path under D2
+/// (f2-proof-bundles P1). A shape-valid report authenticates nothing, so a
+/// required coverage decision cannot be bound. Profile teardown is held for
+/// lead gate B4.
+fn refuse_retired_risk_report_evidence() -> Result<(), CommerceOrderError> {
+    Err(CommerceOrderError::CoverageFailed(format!(
+        "{RISK_COMPTROLLER_REPORT_SCHEMA_ID} is retired signed evidence (D2)"
+    )))
 }
 
 fn validate_coverage_decision_report(

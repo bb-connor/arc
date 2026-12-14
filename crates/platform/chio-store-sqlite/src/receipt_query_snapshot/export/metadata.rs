@@ -157,6 +157,7 @@ pub(super) fn children(
                                 row.source_seq,
                                 "child source sequence",
                             )?),
+                            &lease.published.trusted,
                         )
                         .map_err(|error| invalid(error.to_string()))?;
                     let canonical = chio_core::canonical::canonical_json_bytes(&receipt)
@@ -294,6 +295,11 @@ pub(super) fn checkpoints(
     if high > limit {
         return Err(refuse(format!("HTTP evidence export requires a genesis checkpoint prefix exceeding {limit} records; narrowing a recent query cannot reduce this prefix; use local operator export until anchored or paginated exports are available")));
     }
+    let checkpoint_resolver = lease.snapshots.inner.store.checkpoint_signer_keys();
+    let checkpoint_keys = crate::receipt_store::support::CheckpointKeys::from_slot(
+        checkpoint_resolver.as_deref(),
+        &lease.published.trusted,
+    );
     let mut checkpoints = Vec::new();
     for seq in 1..=high {
         let authenticated = match lease
@@ -317,8 +323,9 @@ pub(super) fn checkpoints(
                 crate::receipt_store::sqlite_u64(seq, "checkpoint sequence")?,
             )?
             .ok_or_else(|| invalid(format!("authenticated checkpoint {seq} is missing")))?;
-            let checkpoint = crate::receipt_store::support::parse_persisted_checkpoint_row(row)
-                .map_err(|error| invalid(error.to_string()))?;
+            let checkpoint =
+                crate::receipt_store::support::parse_persisted_checkpoint_row(row, &checkpoint_keys)
+                    .map_err(|error| invalid(error.to_string()))?;
             if checkpoint_digest(&checkpoint)? != authenticated.canonical_sha256 {
                 return Err(invalid(format!("checkpoint {seq} no longer holds the signed checkpoint the snapshot authenticated")));
             }
@@ -327,10 +334,7 @@ pub(super) fn checkpoints(
         bytes.charge(&checkpoint)?;
         checkpoints.push(checkpoint);
     }
-    let carried_kernel_keys =
-        chio_kernel_core::evidence_verify::verify_integrity_embedded_key_set(&checkpoints)
-            .map_err(|error| metadata_refusal(error.to_string()))?;
-    let mut summary = validate_checkpoint_transparency(&checkpoints, &carried_kernel_keys)
+    let mut summary = validate_checkpoint_transparency(&checkpoints, &checkpoint_keys)
         .map_err(|error| metadata_refusal(error.to_string()))?;
     for publication in &mut summary.publications {
         let partial = CheckpointTransparencySummary {
@@ -368,6 +372,7 @@ pub(super) fn lineage(
     tools: &[EvidenceToolReceiptRecord],
     bytes: &mut ByteBudget,
 ) -> Result<Vec<CapabilitySnapshot>, ReceiptStoreError> {
+    let capability_keys = lease.snapshots.inner.store.capability_issuer_keys()?;
     // Check every selected capability's captured attribution before any lineage
     // refusal, so unsupported metadata on one capability cannot hide a changed
     // subject on another.
@@ -442,7 +447,12 @@ pub(super) fn lineage(
                         .query_row(
                             &select,
                             params![capability, source.rowid()],
-                            crate::capability_lineage::snapshot_from_row,
+                            |row| {
+                                crate::capability_lineage::snapshot_from_row(
+                                    row,
+                                    &*capability_keys,
+                                )
+                            },
                         )
                         .map(Some)
                         .map_err(|error| {
@@ -457,7 +467,7 @@ pub(super) fn lineage(
                     )
                     .map_err(|error| metadata_row_error(error, INVALID_LINEAGE_METADATA))?;
                 snapshot
-                    .validate()
+                    .validate(&*capability_keys)
                     .map_err(|error| lineage_validation_error(ReceiptStoreError::from(error)))?;
                 Ok(Some(snapshot))
             })?;
