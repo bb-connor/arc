@@ -74,6 +74,7 @@ mod key_id;
 mod key_set;
 mod role;
 mod seal;
+mod seal_delegation;
 mod suite;
 mod wire;
 mod wrapper;
@@ -91,6 +92,11 @@ pub use role::{
     RoleKeyResolver, RoleSigner,
 };
 pub use seal::{verify_seal, verify_sealed, SealPublicKey, SealSignature};
+pub use seal_delegation::{
+    SealDelegationAction, SealDelegationBody, SealKeyClass, SignedSealDelegation,
+    VerifiedSealDelegation, CHECKPOINT_SEAL_SCOPES, CHIO_SEAL_KEY_DELEGATION_SCHEMA,
+    RELEASE_SEAL_SCOPES,
+};
 pub use suite::{
     PUBLIC_KEY_LEN, PUBLIC_KEY_TEXT_LEN, SEAL_PUBLIC_KEY_LEN, SEAL_PUBLIC_KEY_TEXT_LEN,
     SEAL_SIGNATURE_LEN, SEAL_SIGNATURE_TEXT_LEN, SEED_LEN, SIGNATURE_LEN, SIGNATURE_TEXT_LEN,
