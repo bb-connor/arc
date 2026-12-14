@@ -391,6 +391,11 @@ pub const UNSIGNED_BODY_SCHEMAS: &[&str] = &[
     "chio.workflow.preflight-report.v1",
 ];
 
+/// Known schema ids that only the pinned SLH-DSA cold root seals (f1-seal,
+/// MASTER-PLAN 5.1 item 1). No role may sign them: each has no
+/// schema-to-role row, and only a seal verifies one.
+pub const COLD_ROOT_SEAL_SCHEMAS: &[&str] = &[crate::crypto::CHIO_SEAL_KEY_DELEGATION_SCHEMA];
+
 /// Lightweight registry entry for schema-aware verifiers and reports.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
