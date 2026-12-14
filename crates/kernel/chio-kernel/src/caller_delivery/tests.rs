@@ -639,7 +639,7 @@ fn temporal_golden() -> TestResult<String> {
             "content_hash": sha256_hex(b"content"),
             "policy_hash": sha256_hex(b"policy"),
             "trust_level": "mediated",
-            "kernel_key": fixture.kernel.public_key(),
+            "signer": fixture.kernel.public_key().id(),
         }))?;
     let receipt = chio_core::receipt::body::ChioReceipt::sign(body, &fixture.kernel)?;
     let golden = serde_json::json!({

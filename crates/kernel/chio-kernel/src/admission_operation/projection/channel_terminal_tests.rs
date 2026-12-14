@@ -1155,8 +1155,8 @@ fn build_advance_fixture(
             })),
             trust_level: TrustLevel::Mediated,
             tenant_id: Some("channel-tenant".to_owned()),
-            kernel_key: kernel.public_key(),
-            bbs_projection_version: None,
+            signer: kernel.public_key().id(),
+            subject: None,
         },
         &kernel,
     )?;

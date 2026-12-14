@@ -35,6 +35,7 @@ pub struct DispatchAllowFixture {
     request: ToolCallRequest,
     deny_request: ToolCallRequest,
     runtime: Runtime,
+    capability_key: PublicKey,
     receipt_signer: RoleSigner,
     receipt_key: PublicKey,
     receipt_body: ChioReceiptBody,
@@ -62,6 +63,15 @@ impl DispatchAllowFixture {
         };
         kernel.register_tool_server(Box::new(BenchToolServer));
 
+        let capability_key = match kernel
+            .authority_snapshot()
+            .authorities()
+            .slot_keys()
+            .find(|(role, _)| *role == AuthorityRole::Capability)
+        {
+            Some((_, key)) => key.clone(),
+            None => panic!("dispatch_allow benchmark kernel has no Capability slot"),
+        };
         let subject = Keypair::generate();
         let capability = issue_capability(&kernel, &subject);
         let request = make_request(&capability);
@@ -119,6 +129,7 @@ impl DispatchAllowFixture {
             request,
             deny_request,
             runtime,
+            capability_key,
             receipt_signer,
             receipt_key,
             receipt_body,
@@ -148,7 +159,9 @@ impl DispatchAllowFixture {
         );
         assert!(fixture.scope_matches(), "scope fixture must match request");
         assert!(
-            receipt.verify_integrity_embedded_key().unwrap_or(false),
+            receipt
+                .verify_signature(&fixture.receipt_key)
+                .unwrap_or(false),
             "receipt signing fixture must verify"
         );
         assert!(
@@ -170,7 +183,7 @@ impl DispatchAllowFixture {
         assert!(
             fixture
                 .receipt_sign_once()
-                .verify_integrity_embedded_key()
+                .verify_signature(&fixture.receipt_key)
                 .unwrap_or(false),
             "newly signed receipt fixture must verify"
         );
@@ -228,7 +241,11 @@ impl DispatchAllowFixture {
     }
 
     pub fn capability_signature_valid(&self) -> bool {
-        match self.request.capability.verify_integrity_embedded_key() {
+        match self
+            .request
+            .capability
+            .verify_signature(&self.capability_key)
+        {
             Ok(valid) => valid,
             Err(error) => panic!("capability verification benchmark failed: {error}"),
         }
