@@ -5,7 +5,8 @@ use chio_core_types::{CanonicalBytes, Hash};
 
 use super::{KeyLogPolicy, KeyLogState, WitnessedActivationSet};
 use crate::{
-    KeyLogLeafKind, Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint, SignedKeyLogEvent,
+    KeyLogLeafKind, LogPosition, Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint,
+    SignedKeyLogEvent,
 };
 
 /// One leaf in sequence order, starting at genesis. Quorum bodies must be the
@@ -132,12 +133,24 @@ impl KeyLogState {
         activation_commits: &[SignedKeyActivationCommit],
         policy: &KeyLogPolicy,
     ) -> Result<Self> {
+        Self::replay_complete_sealed(leaves, checkpoints, activation_commits, policy, None)
+    }
+
+    /// [`Self::replay_complete`] under `sealed_through`, the highest position
+    /// the caller's verified seals over this same history cover.
+    pub(crate) fn replay_complete_sealed(
+        leaves: &[KeyLogHistoryLeaf<'_>],
+        checkpoints: &[SignedKeyLogCheckpoint],
+        activation_commits: &[SignedKeyActivationCommit],
+        policy: &KeyLogPolicy,
+        sealed_through: Option<LogPosition>,
+    ) -> Result<Self> {
         let verified = WitnessedActivationSet::verify_history(
             leaves,
             checkpoints,
             activation_commits,
             policy,
         )?;
-        Self::replay_verified(leaves.iter().copied(), &verified, policy)
+        Self::replay_verified(leaves.iter().copied(), &verified, policy, sealed_through)
     }
 }

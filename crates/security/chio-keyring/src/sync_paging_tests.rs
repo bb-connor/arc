@@ -264,7 +264,8 @@ fn log_of_4096_mldsa_events_syncs_completely_over_pages() {
     assert!(tail.event_envelopes.is_empty() && tail.checkpoints.is_empty());
 
     let verified =
-        verify_retained_history(&events, &checkpoints, &[], &log.policy, NOW, false).test_unwrap();
+        verify_retained_history(&events, &checkpoints, &[], &log.policy, NOW, false, None)
+            .test_unwrap();
     assert_eq!(
         verified.state.tree_size().tree_size(),
         u64::try_from(LOG_EVENTS).test_unwrap()
