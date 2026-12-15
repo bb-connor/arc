@@ -576,9 +576,11 @@ fn privileged_audit_socket_round_trip_retains_runner_reference_precommitment() {
         fixture.audit_runner.as_ref(),
     )
     .test_expect("sign privileged audit runner authorization");
-    let governed_intent =
-        crate::audit::broker_audit_governed_intent_for_runner_authorization(&runner_authorization)
-            .test_expect("derive privileged audit governed intent");
+    let governed_intent = crate::audit::broker_audit_governed_intent_for_runner_authorization(
+        &runner_authorization,
+        &fixture.audit_runner_key,
+    )
+    .test_expect("derive privileged audit governed intent");
     let admin = governed_audit_authorization(&fixture, &governed_intent);
     let commit = BrokerPrivilegedAuditCommitRequest {
         schema: BROKER_PRIVILEGED_AUDIT_COMMIT_SCHEMA.to_string(),
@@ -587,7 +589,7 @@ fn privileged_audit_socket_round_trip_retains_runner_reference_precommitment() {
         runner_authorization,
         governed_admin_authorization: admin.as_bytes().to_vec(),
     };
-    write_privileged_audit_commit_frame(&mut stream, &commit, &challenge)
+    write_privileged_audit_commit_frame(&mut stream, &commit, &challenge, &trusted_broker)
         .test_expect("write privileged audit commit");
     let evidence = read_privileged_audit_evidence_frame(&mut stream, &trusted_broker)
         .test_expect("read privileged audit evidence");
@@ -747,7 +749,7 @@ fn privileged_audit_socket_propagates_terminal_persistence_failure() {
         runner_authorization,
         governed_admin_authorization: vec![1],
     };
-    write_privileged_audit_commit_frame(&mut stream, &commit, &challenge)
+    write_privileged_audit_commit_frame(&mut stream, &commit, &challenge, &trusted_broker)
         .test_expect("write privileged audit commit");
     let error = server
         .join()
@@ -860,7 +862,7 @@ fn an_authority_outage_fails_only_its_audit_session() {
         runner_authorization,
         governed_admin_authorization: vec![1],
     };
-    write_privileged_audit_commit_frame(&mut stream, &commit, &challenge)
+    write_privileged_audit_commit_frame(&mut stream, &commit, &challenge, &trusted_broker)
         .test_expect("write privileged audit commit");
     let outcome = server
         .join()
@@ -960,9 +962,11 @@ fn a_credential_store_fault_during_an_audit_ends_the_audit_endpoint() {
         fixture.audit_runner.as_ref(),
     )
     .test_expect("sign privileged audit runner authorization");
-    let governed_intent =
-        crate::audit::broker_audit_governed_intent_for_runner_authorization(&runner_authorization)
-            .test_expect("derive privileged audit governed intent");
+    let governed_intent = crate::audit::broker_audit_governed_intent_for_runner_authorization(
+        &runner_authorization,
+        &fixture.audit_runner_key,
+    )
+    .test_expect("derive privileged audit governed intent");
     let admin = governed_audit_authorization(&fixture, &governed_intent);
     let commit = BrokerPrivilegedAuditCommitRequest {
         schema: BROKER_PRIVILEGED_AUDIT_COMMIT_SCHEMA.to_string(),
@@ -971,7 +975,7 @@ fn a_credential_store_fault_during_an_audit_ends_the_audit_endpoint() {
         runner_authorization,
         governed_admin_authorization: admin.as_bytes().to_vec(),
     };
-    write_privileged_audit_commit_frame(&mut stream, &commit, &challenge)
+    write_privileged_audit_commit_frame(&mut stream, &commit, &challenge, &trusted_broker)
         .test_expect("write privileged audit commit");
     let error = match server.join().test_expect("join privileged audit server") {
         Err(error) => error,

@@ -61,7 +61,9 @@ fn runner() -> SignedBrokerAuditRunnerAuthorization {
 }
 
 fn comparison_body(runner: &SignedBrokerAuditRunnerAuthorization) -> BrokerAuditComparisonBody {
-    let runner_sha256 = runner_authorization_digest(runner).test_unwrap();
+    let runner_sha256 =
+        runner_authorization_digest(runner, &backend(RUNNER_SEED).public_key().test_unwrap())
+            .test_unwrap();
     BrokerAuditComparisonBody {
         schema: BROKER_AUDIT_COMPARISON_SCHEMA.to_string(),
         issued_at_unix_seconds: 1_784_160_010,
@@ -190,17 +192,19 @@ fn committed_broker_signed_wire_positives_match_the_signing_paths() {
 #[test]
 #[ignore = "pq-cutover-wave-8: tests/bindings/vectors/security/signed-wire/positive"]
 fn committed_broker_signed_wire_positives_verify_against_the_pinned_keys() {
-    let runner = SignedBrokerAuditRunnerAuthorization::from_canonical_bytes(&canonical_of(
-        "positive/broker-audit-runner-authorization-envelope-v1.json",
-    ))
+    let runner = SignedBrokerAuditRunnerAuthorization::from_canonical_bytes(
+        &canonical_of("positive/broker-audit-runner-authorization-envelope-v1.json"),
+        &backend(RUNNER_SEED).public_key().test_unwrap(),
+    )
     .test_unwrap();
     assert_eq!(
         runner.signer,
         backend(RUNNER_SEED).public_key().test_unwrap()
     );
-    let comparison = SignedBrokerAuditComparison::from_canonical_bytes(&canonical_of(
-        "positive/broker-audit-comparison-envelope-v1.json",
-    ))
+    let comparison = SignedBrokerAuditComparison::from_canonical_bytes(
+        &canonical_of("positive/broker-audit-comparison-envelope-v1.json"),
+        &backend(COMPARISON_SEED).public_key().test_unwrap(),
+    )
     .test_unwrap();
     verify_broker_audit_comparison(
         &comparison,
@@ -237,4 +241,53 @@ fn regenerate_broker_signed_wire_positives() {
     for (relative, bytes) in generated_positives() {
         std::fs::write(vector_root().join(relative), bytes).test_unwrap();
     }
+}
+
+fn denied(result: Result<impl Sized>) -> String {
+    match result {
+        Ok(_) => panic!("an unpinned artifact was accepted"),
+        Err(BrokerError::AuthorizationDenied(message)) => message,
+        Err(other) => panic!("refused for another reason: {other}"),
+    }
+}
+
+#[test]
+fn runner_authorization_self_signed_under_an_unpinned_key_is_refused() {
+    let runner = runner();
+    let bytes = runner.canonical_bytes().test_unwrap();
+    let pinned = backend(RUNNER_SEED).public_key().test_unwrap();
+    let other = backend(COMPARISON_SEED).public_key().test_unwrap();
+    SignedBrokerAuditRunnerAuthorization::from_canonical_bytes(&bytes, &pinned).test_unwrap();
+    let expected = "broker audit runner authorization is not signed by the pinned runner";
+    assert_eq!(
+        denied(SignedBrokerAuditRunnerAuthorization::from_canonical_bytes(
+            &bytes, &other
+        )),
+        expected
+    );
+    assert_eq!(
+        denied(broker_audit_governed_intent_for_runner_authorization(
+            &runner, &other
+        )),
+        expected
+    );
+    broker_audit_governed_intent_for_runner_authorization(&runner, &pinned).test_unwrap();
+}
+
+#[test]
+fn comparison_self_signed_under_an_unpinned_key_is_refused() {
+    let comparison = comparison(&runner());
+    let bytes = comparison.canonical_bytes().test_unwrap();
+    SignedBrokerAuditComparison::from_canonical_bytes(
+        &bytes,
+        &backend(COMPARISON_SEED).public_key().test_unwrap(),
+    )
+    .test_unwrap();
+    assert_eq!(
+        denied(SignedBrokerAuditComparison::from_canonical_bytes(
+            &bytes,
+            &backend(RUNNER_SEED).public_key().test_unwrap(),
+        )),
+        "broker audit comparison signer is invalid"
+    );
 }

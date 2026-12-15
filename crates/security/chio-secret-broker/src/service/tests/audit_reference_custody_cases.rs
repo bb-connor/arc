@@ -319,8 +319,10 @@ fn audit_reference_open_preserves_auth_phase_order_and_healthy_comparison() -> T
         challenge.body.runner_authorization_body.clone(),
         fixture.audit_runner.as_ref(),
     )?;
-    let intent =
-        crate::audit::broker_audit_governed_intent_for_runner_authorization(&authorization)?;
+    let intent = crate::audit::broker_audit_governed_intent_for_runner_authorization(
+        &authorization,
+        &fixture.audit_runner_key,
+    )?;
     let admin = governed_audit_authorization(&fixture, &intent);
     let commit = BrokerPrivilegedAuditCommitRequest {
         schema: BROKER_PRIVILEGED_AUDIT_COMMIT_SCHEMA.to_owned(),
@@ -329,7 +331,7 @@ fn audit_reference_open_preserves_auth_phase_order_and_healthy_comparison() -> T
         runner_authorization: authorization,
         governed_admin_authorization: admin.as_bytes().to_vec(),
     };
-    write_privileged_audit_commit_frame(&mut stream, &commit, &challenge)?;
+    write_privileged_audit_commit_frame(&mut stream, &commit, &challenge, &trusted)?;
     let evidence = read_privileged_audit_evidence_frame(&mut stream, &trusted)?;
     assert_eq!(evidence.challenge.body, challenge.body);
     let outcome = server

@@ -304,7 +304,7 @@ impl SignedBrokerAuditRunnerAuthorization {
     }
 
     pub fn canonical_bytes(&self) -> Result<Vec<u8>> {
-        self.verify_integrity_embedded_key()?;
+        self.body.validate()?;
         canonical_json_bytes(self).map_err(|error| {
             BrokerError::Invariant(format!(
                 "broker audit runner authorization encoding failed: {error}"
@@ -312,7 +312,9 @@ impl SignedBrokerAuditRunnerAuthorization {
         })
     }
 
-    pub fn from_canonical_bytes(bytes: &[u8]) -> Result<Self> {
+    /// Decode a runner authorization and verify it under the pinned runner
+    /// key. An authorization signed by any other key is refused.
+    pub fn from_canonical_bytes(bytes: &[u8], trusted_runner: &PublicKey) -> Result<Self> {
         if bytes.is_empty() || bytes.len() > MAX_WIRE_BYTES {
             return Err(BrokerError::InvalidRequest(
                 "broker audit runner authorization is empty or oversized".to_string(),
@@ -322,16 +324,21 @@ impl SignedBrokerAuditRunnerAuthorization {
             chio_core_types::canonical::UntrustedJsonText::from_wire(bytes, MAX_WIRE_BYTES)
                 .and_then(|text| text.decode_canonical())
                 .map_err(BrokerError::UntrustedInput)?;
-        authorization.verify_integrity_embedded_key()?;
+        authorization.verify_under(trusted_runner)?;
         Ok(authorization)
     }
 
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    fn verify_integrity_embedded_key(&self) -> Result<()> {
+    /// Verify under the pinned runner key, never the key the authorization
+    /// carries: a signer other than `trusted_runner` is refused first.
+    fn verify_under(&self, trusted_runner: &PublicKey) -> Result<()> {
         self.body.validate()?;
+        if &self.signer != trusted_runner {
+            return Err(BrokerError::AuthorizationDenied(
+                "broker audit runner authorization is not signed by the pinned runner".to_string(),
+            ));
+        }
         if verify_wrapped_bytes(
-            &self.signer,
+            trusted_runner,
             BROKER_AUDIT_RUNNER_AUTHORIZATION_SCHEMA,
             &runner_authorization_signing_body(&self.body)?,
             &self.signature,
@@ -429,7 +436,7 @@ pub fn verify_broker_audit_runner_authorization(
     trust: BrokerAuditRunnerTrust<'_>,
     now_unix_seconds: u64,
 ) -> Result<VerifiedBrokerAuditRunnerAuthorization> {
-    authorization.verify_integrity_embedded_key()?;
+    authorization.verify_under(trust.trusted_runner)?;
     reference.validate()?;
     for (value, label) in [
         (trust.deployment_id, "trusted audit deployment identifier"),
@@ -440,8 +447,7 @@ pub fn verify_broker_audit_runner_authorization(
         validate_identifier(value, label, 512)?;
     }
     let body = &authorization.body;
-    if &authorization.signer != trust.trusted_runner
-        || now_unix_seconds < body.issued_at_unix_seconds
+    if now_unix_seconds < body.issued_at_unix_seconds
         || now_unix_seconds >= body.expires_at_unix_seconds
         || body.deployment_id != trust.deployment_id
         || body.broker_instance_id != trust.broker_instance_id
@@ -459,7 +465,8 @@ pub fn verify_broker_audit_runner_authorization(
             "broker audit runner authorization is stale, untrusted, or rebound".to_string(),
         ));
     }
-    let runner_authorization_sha256 = runner_authorization_digest(authorization)?;
+    let runner_authorization_sha256 =
+        runner_authorization_digest(authorization, trust.trusted_runner)?;
     let governed_intent_sha256 =
         broker_audit_governed_intent_digest(body, &runner_authorization_sha256)?;
     Ok(VerifiedBrokerAuditRunnerAuthorization {
@@ -607,8 +614,9 @@ fn runner_authorization_signing_body(
 
 fn runner_authorization_digest(
     authorization: &SignedBrokerAuditRunnerAuthorization,
+    trusted_runner: &PublicKey,
 ) -> Result<String> {
-    authorization.verify_integrity_embedded_key()?;
+    authorization.verify_under(trusted_runner)?;
     crate::body_identity(
         BROKER_AUDIT_RUNNER_AUTHORIZATION_DIGEST_DOMAIN,
         &authorization.body,
@@ -616,11 +624,12 @@ fn runner_authorization_digest(
 }
 
 /// Compute the exact governed intent that threshold operators must approve for
-/// one self-signed runner authorization.
+/// one runner authorization signed by the pinned runner.
 pub fn broker_audit_governed_intent_for_runner_authorization(
     authorization: &SignedBrokerAuditRunnerAuthorization,
+    trusted_runner: &PublicKey,
 ) -> Result<String> {
-    let runner_authorization_sha256 = runner_authorization_digest(authorization)?;
+    let runner_authorization_sha256 = runner_authorization_digest(authorization, trusted_runner)?;
     broker_audit_governed_intent_digest(&authorization.body, &runner_authorization_sha256)
 }
 
@@ -721,7 +730,7 @@ pub struct SignedBrokerAuditComparison {
 
 impl SignedBrokerAuditComparison {
     pub fn canonical_bytes(&self) -> Result<Vec<u8>> {
-        self.verify_integrity_embedded_key()?;
+        self.body.validate()?;
         let canonical = canonical_json_bytes(self).map_err(|error| {
             BrokerError::Invariant(format!(
                 "broker audit comparison canonical encoding failed: {error}"
@@ -735,7 +744,9 @@ impl SignedBrokerAuditComparison {
         Ok(canonical)
     }
 
-    pub fn from_canonical_bytes(bytes: &[u8]) -> Result<Self> {
+    /// Decode a comparison and verify it under the pinned broker key. A
+    /// comparison signed by any other key is refused.
+    pub fn from_canonical_bytes(bytes: &[u8], trusted_signer: &PublicKey) -> Result<Self> {
         if bytes.is_empty() || bytes.len() > MAX_AUDIT_COMPARISON_BYTES {
             return Err(BrokerError::InvalidRequest(
                 "broker audit comparison is empty or oversized".to_string(),
@@ -747,14 +758,8 @@ impl SignedBrokerAuditComparison {
         )
         .and_then(|text| text.decode_canonical())
         .map_err(BrokerError::UntrustedInput)?;
-        comparison.verify_integrity_embedded_key()?;
+        verify_broker_audit_comparison(&comparison, trusted_signer)?;
         Ok(comparison)
-    }
-
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    fn verify_integrity_embedded_key(&self) -> Result<()> {
-        verify_broker_audit_comparison(self, &self.signer)
     }
 }
 
@@ -1041,9 +1046,8 @@ pub fn verify_broker_audit_evidence(
     let runner_body = &bundle.runner_authorization.body;
     bundle
         .runner_authorization
-        .verify_integrity_embedded_key()?;
-    if &bundle.runner_authorization.signer != expected.trust.trusted_runner
-        || runner_body.audit_id != expected.audit_id
+        .verify_under(expected.trust.trusted_runner)?;
+    if runner_body.audit_id != expected.audit_id
         || runner_body.deployment_id != expected.trust.deployment_id
         || runner_body.broker_instance_id != expected.trust.broker_instance_id
         || runner_body.tenant_scope != expected.trust.tenant_scope
@@ -1067,7 +1071,8 @@ pub fn verify_broker_audit_evidence(
         ));
     }
 
-    let runner_authorization_sha256 = runner_authorization_digest(bundle.runner_authorization)?;
+    let runner_authorization_sha256 =
+        runner_authorization_digest(bundle.runner_authorization, expected.trust.trusted_runner)?;
     let governed_audit_intent_sha256 =
         broker_audit_governed_intent_digest(runner_body, &runner_authorization_sha256)?;
     let audit_authorization_sha256 = verify_governed_admin_authorization_evidence(
@@ -1436,12 +1441,22 @@ mod tests {
             .strip_suffix(b"\n")
             .unwrap_or(comparison_bytes);
         let runner_canonical = runner_bytes.strip_suffix(b"\n").unwrap_or(runner_bytes);
-        let comparison = SignedBrokerAuditComparison::from_canonical_bytes(comparison_canonical)
-            .test_expect("canonical signed audit comparison vector");
-        let runner = SignedBrokerAuditRunnerAuthorization::from_canonical_bytes(runner_canonical)
-            .test_expect("canonical signed audit runner vector");
-        let runner_sha256 =
-            runner_authorization_digest(&runner).test_expect("runner authorization digest");
+        // The signed-wire vectors are signed by the fixture runner and
+        // comparison seeds; the decoders verify under those pinned keys.
+        let runner_key = chio_core_types::Keypair::from_seed(&[161; 32]).public_key();
+        let comparison_key = chio_core_types::Keypair::from_seed(&[162; 32]).public_key();
+        let comparison = SignedBrokerAuditComparison::from_canonical_bytes(
+            comparison_canonical,
+            &comparison_key,
+        )
+        .test_expect("canonical signed audit comparison vector");
+        let runner = SignedBrokerAuditRunnerAuthorization::from_canonical_bytes(
+            runner_canonical,
+            &runner_key,
+        )
+        .test_expect("canonical signed audit runner vector");
+        let runner_sha256 = runner_authorization_digest(&runner, &runner_key)
+            .test_expect("runner authorization digest");
         assert_eq!(comparison.body.runner_authorization_sha256, runner_sha256);
         assert_eq!(
             comparison.body.governed_audit_intent_sha256,
@@ -1468,20 +1483,22 @@ mod tests {
             "../../../../tests/bindings/vectors/security/signed-wire/positive/broker-audit-comparison-envelope-v1.json"
         );
         let canonical = fixture.strip_suffix(b"\n").unwrap_or(fixture);
+        let pinned = chio_core_types::Keypair::from_seed(&[162; 32]).public_key();
         let mut noncanonical = canonical.to_vec();
         noncanonical.push(b'\n');
-        assert!(SignedBrokerAuditComparison::from_canonical_bytes(&noncanonical).is_err());
+        assert!(SignedBrokerAuditComparison::from_canonical_bytes(&noncanonical, &pinned).is_err());
 
         let mut tampered: SignedBrokerAuditComparison =
             serde_json::from_slice(canonical).test_expect("decode audit comparison for tampering");
         tampered.body.audit_id_sha256 = "0".repeat(64);
-        assert!(tampered.canonical_bytes().is_err());
         let tampered_bytes =
             canonical_json_bytes(&tampered).test_expect("encode tampered audit comparison");
-        assert!(SignedBrokerAuditComparison::from_canonical_bytes(&tampered_bytes).is_err());
+        assert!(
+            SignedBrokerAuditComparison::from_canonical_bytes(&tampered_bytes, &pinned).is_err()
+        );
 
         let oversized = vec![b' '; MAX_AUDIT_COMPARISON_BYTES + 1];
-        assert!(SignedBrokerAuditComparison::from_canonical_bytes(&oversized).is_err());
+        assert!(SignedBrokerAuditComparison::from_canonical_bytes(&oversized, &pinned).is_err());
     }
 }
 

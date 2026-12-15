@@ -276,7 +276,7 @@ pub struct SignedBrokerPrivilegedAuditChallenge {
 
 impl SignedBrokerPrivilegedAuditChallenge {
     pub fn canonical_bytes(&self) -> Result<Vec<u8>> {
-        verify_broker_privileged_audit_challenge(self, &self.signer)?;
+        self.body.validate()?;
         canonical_json_bytes(self).map_err(|error| {
             BrokerError::Invariant(format!(
                 "privileged audit challenge encoding failed: {error}"
@@ -389,7 +389,13 @@ pub struct BrokerPrivilegedAuditCommitRequest {
 }
 
 impl BrokerPrivilegedAuditCommitRequest {
-    pub fn validate_for(&self, challenge: &SignedBrokerPrivilegedAuditChallenge) -> Result<()> {
+    /// Bind the commit to `challenge`, which must verify under the pinned
+    /// broker key.
+    pub fn validate_for(
+        &self,
+        challenge: &SignedBrokerPrivilegedAuditChallenge,
+        trusted_broker: &PublicKey,
+    ) -> Result<()> {
         if self.schema != BROKER_PRIVILEGED_AUDIT_COMMIT_SCHEMA
             || self.session_nonce != challenge.body.session_nonce
             || self.session_commitment_sha256 != challenge.body.session_commitment_sha256
@@ -401,7 +407,7 @@ impl BrokerPrivilegedAuditCommitRequest {
                 "privileged audit commit is missing, replayed, or rebound".to_string(),
             ));
         }
-        verify_broker_privileged_audit_challenge(challenge, &challenge.signer)
+        verify_broker_privileged_audit_challenge(challenge, trusted_broker)
     }
 }
 
@@ -504,7 +510,11 @@ impl BrokerPrivilegedAuditAuthorityExchange {
 }
 
 impl BrokerPrivilegedAuditEvidenceBundle {
-    fn validate(&self) -> Result<()> {
+    /// Check the bundle is consistent and that its challenge and comparison
+    /// verify under the pinned broker key. The runner authorization body is
+    /// bound to the broker-signed challenge; its signer is pinned by
+    /// `verify_broker_audit_evidence`.
+    fn validate(&self, trusted_broker: &PublicKey) -> Result<()> {
         if self.schema != BROKER_PRIVILEGED_AUDIT_EVIDENCE_SCHEMA
             || self.runner_authorization.body != self.challenge.body.runner_authorization_body
             || self.governed_admin_authorization.is_empty()
@@ -514,8 +524,8 @@ impl BrokerPrivilegedAuditEvidenceBundle {
                 "privileged audit evidence bundle is internally inconsistent".to_string(),
             ));
         }
-        let _runner_canonical = self.runner_authorization.canonical_bytes()?;
-        verify_broker_audit_comparison(&self.comparison, &self.challenge.signer)?;
+        self.runner_authorization.body.validate()?;
+        verify_broker_audit_comparison(&self.comparison, trusted_broker)?;
         let _liveness = self.liveness_authority_exchange.verify()?;
         let _revocation = self.revocation_authority_exchange.verify()?;
         if self.liveness_authority_exchange.trusted_authority
@@ -525,11 +535,11 @@ impl BrokerPrivilegedAuditEvidenceBundle {
                 "privileged audit authority exchanges use different trust roots".to_string(),
             ));
         }
-        verify_broker_privileged_audit_challenge(&self.challenge, &self.challenge.signer)
+        verify_broker_privileged_audit_challenge(&self.challenge, trusted_broker)
     }
 
-    pub fn canonical_bytes(&self) -> Result<Vec<u8>> {
-        self.validate()?;
+    pub fn canonical_bytes(&self, trusted_broker: &PublicKey) -> Result<Vec<u8>> {
+        self.validate(trusted_broker)?;
         canonical_json_bytes(self).map_err(|error| {
             BrokerError::Invariant(format!(
                 "privileged audit evidence encoding failed: {error}"
@@ -549,9 +559,7 @@ impl BrokerPrivilegedAuditEvidenceBundle {
         )
         .and_then(|text| text.decode_canonical())
         .map_err(BrokerError::UntrustedInput)?;
-        bundle.validate()?;
-        verify_broker_privileged_audit_challenge(&bundle.challenge, trusted_broker)?;
-        verify_broker_audit_comparison(&bundle.comparison, trusted_broker)?;
+        bundle.validate(trusted_broker)?;
         Ok(bundle)
     }
 
@@ -836,7 +844,12 @@ impl BrokerPrivilegedAuditEndpoint {
         )?;
         let mut commit: BrokerPrivilegedAuditCommitRequest =
             read_canonical_frame(&mut stream, MAX_AUDIT_CONTROL_FRAME_BYTES)?;
-        commit.validate_for(&challenge)?;
+        let own_key = self.challenge_signer.public_key().map_err(|error| {
+            BrokerError::AuthorityUnavailable(format!(
+                "privileged audit broker key is unavailable: {error}"
+            ))
+        })?;
+        commit.validate_for(&challenge, &own_key)?;
         if self.handler.now_unix_seconds()? >= challenge.body.expires_at_unix_seconds {
             return Err(BrokerError::AuthorizationDenied(
                 "privileged audit session expired before commit".to_string(),
@@ -866,7 +879,7 @@ impl BrokerPrivilegedAuditEndpoint {
             revocation_authority_exchange,
             comparison: completed.comparison,
         };
-        bundle.validate()?;
+        bundle.validate(&own_key)?;
         write_canonical_frame(
             &mut stream,
             &bundle,
@@ -1162,8 +1175,9 @@ pub fn write_privileged_audit_commit_frame(
     writer: &mut impl Write,
     commit: &BrokerPrivilegedAuditCommitRequest,
     challenge: &SignedBrokerPrivilegedAuditChallenge,
+    trusted_broker: &PublicKey,
 ) -> Result<()> {
-    commit.validate_for(challenge)?;
+    commit.validate_for(challenge, trusted_broker)?;
     let encoded = encode_audit_frame(commit).map_err(|error| {
         BrokerError::InvalidRequest(format!("privileged audit commit encoding failed: {error}"))
     })?;
@@ -1572,8 +1586,14 @@ mod tests {
             governed_admin_authorization: b"opaque-governed-authorization".to_vec(),
         };
         valid_commit
-            .validate_for(&challenge)
+            .validate_for(&challenge, &signer.public_key())
             .test_expect("exact commit");
+        // A challenge self-signed by any other key is refused at commit.
+        assert!(matches!(
+            valid_commit.validate_for(&challenge, &runner.public_key()),
+            Err(BrokerError::AuthorizationDenied(message))
+                if message == "privileged audit challenge signer is invalid"
+        ));
         let replayed_commit = BrokerPrivilegedAuditCommitRequest {
             schema: BROKER_PRIVILEGED_AUDIT_COMMIT_SCHEMA.to_string(),
             session_nonce: "8".repeat(64),
@@ -1582,7 +1602,7 @@ mod tests {
             governed_admin_authorization: b"opaque-governed-authorization".to_vec(),
         };
         replayed_commit
-            .validate_for(&challenge)
+            .validate_for(&challenge, &signer.public_key())
             .test_expect_err("session replay must fail");
 
         let mut rebound = challenge.clone();
