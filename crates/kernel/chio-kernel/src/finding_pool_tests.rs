@@ -93,12 +93,25 @@ impl LiveMutation {
             || serde_json::from_value::<FindingPoolMutation>(metadata.clone())
                 .map_err(|_| mismatch())?
                 != self.mutation
-            || !matches!(receipt.verify_signature(&self.pin), Ok(true))
+            || !pool_mutation_signature_verifies(receipt, &self.pin)
         {
             return Err(mismatch());
         }
         Ok(())
     }
+}
+
+/// Pool mutation receipts are signed under their own wrapper schema, never
+/// the ordinary receipt schema that `ChioReceipt::verify_signature` checks.
+fn pool_mutation_signature_verifies(receipt: &ChioReceipt, pin: &PublicKey) -> bool {
+    receipt.signer == pin.id()
+        && chio_core::crypto::verify_wrapped(
+            pin,
+            chio_core::receipt::body::CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA,
+            &chio_core::receipt::signing::ChioReceiptSigningBody::from(&receipt.body()),
+            &receipt.signature,
+        )
+        .is_ok()
 }
 
 impl RecordingLedger {
@@ -1177,7 +1190,7 @@ fn pool_mutation_from_receipt(kernel: &ChioKernel, receipt: &ChioReceipt) -> Fin
         .authority_snapshot()
         .resolve(AuthorityRole::FindingPool, &receipt.signer)
         .unwrap_or_else(|| panic!("pool mutation receipt must name the FindingPool slot"));
-    assert!(matches!(receipt.verify_signature(&pin), Ok(true)));
+    assert!(pool_mutation_signature_verifies(receipt, &pin));
     serde_json::from_value(
         receipt
             .metadata
