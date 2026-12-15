@@ -9,7 +9,7 @@ directly.
 ## Layout
 
 ```
-tools/vcpkg-overlay/
+sdks/cpp/vcpkg-overlay/
   ports/
     chio-cpp/         # vcpkg.json + portfile.cmake
     chio-cpp-kernel/

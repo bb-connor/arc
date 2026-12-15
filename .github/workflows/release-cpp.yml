@@ -239,7 +239,7 @@ jobs:
             --source-repository "$SOURCE_REPOSITORY" \
             --source-sha "$SOURCE_SHA" \
             --archive-sha512 "$SHA512" \
-            --ports chio/tools/vcpkg-overlay/ports \
+            --ports chio/sdks/cpp/vcpkg-overlay/ports \
             --registry registry
 
       - name: Stage port files and update versions index

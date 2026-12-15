@@ -96,7 +96,7 @@ chio_cpp_packager_smoke() {
     # resolve those deps from local port files. The same port files are
     # later mirrored to backbay-labs/chio-vcpkg-registry by the publish
     # workflow, so the dry-run shape matches what consumers see.
-    local overlay_ports_dir="${repo_root}/tools/vcpkg-overlay/ports"
+    local overlay_ports_dir="${repo_root}/sdks/cpp/vcpkg-overlay/ports"
     local vcpkg_args=(install "--x-manifest-root=${sdk_dir}" --dry-run)
     if [[ -d "${overlay_ports_dir}" ]]; then
       vcpkg_args+=("--overlay-ports=${overlay_ports_dir}")

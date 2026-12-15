@@ -16,7 +16,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BROAD_DIFF_FILE_COUNT = 200
 BROAD_DIFF_MIN_SLICES = 5
-COGNITION_COMPONENTS = REPO_ROOT / "config/cognition-market-components.json"
+COGNITION_COMPONENTS = REPO_ROOT / ".github/cognition-market-components.json"
 COGNITION_WORKFLOW = REPO_ROOT / ".github/workflows/cognition-market-hosted.yml"
 SPEC_DRIFT_WORKFLOW = REPO_ROOT / ".github/workflows/spec-drift.yml"
 # Regenerated output that `make codegen-check` compares byte for byte. These
@@ -218,7 +218,6 @@ SLICES: tuple[ReviewSlice, ...] = (
             "crates/tooling/chio-profile-probe/**",
             ".dst/**",
             ".loom/**",
-            "arena/**",
             "formal/**",
             "fuzz/**",
             "fixtures/proof-room/**",
@@ -278,7 +277,7 @@ SLICES: tuple[ReviewSlice, ...] = (
             ".tooling/**",
             "scripts/**",
             "ci-gates/**",
-            "config/cognition-market-components.json",
+            ".github/cognition-market-components.json",
             "tools/**",
             "xtask/**",
             ".cargo/**",

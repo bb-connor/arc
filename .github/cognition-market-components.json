@@ -10,7 +10,7 @@
     "Cargo.toml",
     "Makefile",
     "audits/**",
-    "config/cognition-market-components.json",
+    ".github/cognition-market-components.json",
     "crates/core/chio-bounded/**",
     "crates/core/chio-core-types/**",
     "crates/core/chio-core/**",

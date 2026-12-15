@@ -131,7 +131,7 @@ Optional parameter overrides per class are documented on the corresponding
 Rust modules under `crates/core/chio-arena/src/adversary/` (for example,
 `patterns` for `prompt-injection` and `replay-attempt`, `variants` for
 `capability-overrequest`, and `escalations` for `scope-escape`). Reference
-TOML examples for every class live under `arena/scenarios/adversary/`.
+TOML examples for every class live under `crates/core/chio-arena/scenarios/adversary/`.
 
 Inline secret markers (api keys, bearer tokens, private key blobs) are
 forbidden inside `params`; the parser fails closed on any match against the

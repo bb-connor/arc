@@ -88,7 +88,7 @@ conan upload chio-drogon/0.1.0 -r=chio-private --confirm
 The four SDKs are exposed to vcpkg consumers through a separate private git
 repo, `backbay-labs/chio-vcpkg-registry`, which holds one `ports/<sdk>/` tree
 per SDK and a `versions/` index. Port file sources live in this repo under
-`tools/vcpkg-overlay/`; the release CI mirrors them to the registry repo on
+`sdks/cpp/vcpkg-overlay/`; the release CI mirrors them to the registry repo on
 tag push.
 
 Consumers point vcpkg at both upstream and the chio overlay through a

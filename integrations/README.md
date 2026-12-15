@@ -7,14 +7,12 @@ platform can load.
 
 ## Contents
 
-- `mcp-adapter/` (`chio-mcp-adapter-integration`, a Cargo workspace member):
-  the distribution packaging for Chio's registry-listed MCP server. It extends
-  the core MCP edge transport with Streamable HTTP, OAuth 2.1 + PKCE, and
-  RFC 9728 Protected Resource Metadata. The core MCP edge transport lives in
-  `crates/protocol/chio-mcp-edge`.
 - `editors/`: editor extensions. `editors/zed-chio` is a workspace member.
 - `required-agents/`: qualification harnesses for the host agents Chio must
   govern.
+
+The registry-listed MCP server packaging (`chio-mcp-adapter-integration`) lives
+with the other protocol crates in `crates/protocol/chio-mcp-adapter-integration`.
 
 ## Conventions
 

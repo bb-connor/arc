@@ -151,7 +151,7 @@ members = [
     "crates/platform/chio-transaction-passport",
     "crates/platform/chio-workflow",
     "crates/platform/chio-workflow-preflight",
-    "integrations/mcp-adapter",
+    "crates/protocol/chio-mcp-adapter-integration",
     #
     # HTTP & session
     "crates/protocol/chio-hosted-mcp",
