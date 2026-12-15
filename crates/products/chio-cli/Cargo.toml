@@ -133,6 +133,7 @@ chio-file-custody = { workspace = true }
 
 [dev-dependencies]
 chio-credit = { workspace = true }
+chio-keyring = { workspace = true, features = ["test-support"] }
 chio-open-market = { workspace = true }
 chio-test-support = { workspace = true }
 insta = { version = "1.42", features = ["json", "redactions"] }
