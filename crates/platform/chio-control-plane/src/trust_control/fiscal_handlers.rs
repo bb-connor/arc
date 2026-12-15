@@ -52,7 +52,7 @@ pub(crate) async fn handle_fiscal_proposal_preview(
         Ok(proposal) => Json(json!({
             "schema": "chio.fiscal.proposal-preview.v1",
             "proposal": proposal.signed(),
-            "proposalDigest": proposal.digest(),
+            "proposalRef": proposal.body_ref(),
         }))
         .into_response(),
         Err(error) => fiscal_operation_error(error),
@@ -79,7 +79,7 @@ pub(crate) async fn handle_fiscal_proposal_persist(
         Ok(proposal) => Json(json!({
             "schema": "chio.fiscal.proposal-persisted.v1",
             "proposal": proposal.signed(),
-            "proposalDigest": proposal.digest(),
+            "proposalRef": proposal.body_ref(),
         }))
         .into_response(),
         Err(error) => fiscal_operation_error(error),
@@ -106,7 +106,7 @@ pub(crate) async fn handle_fiscal_proposal_admit(
         Ok(admission) => Json(json!({
             "schema": "chio.fiscal.proposal-admitted.v1",
             "admission": admission.signed(),
-            "admissionDigest": admission.digest(),
+            "admissionRef": admission.body_ref(),
         }))
         .into_response(),
         Err(error) => fiscal_operation_error(error),
@@ -141,7 +141,7 @@ pub(crate) async fn handle_fiscal_approval_persist(
         Ok(approval) => Json(json!({
             "schema": "chio.fiscal.approval-persisted.v1",
             "approval": approval.signed(),
-            "approvalDigest": approval.digest(),
+            "approvalRef": approval.body_ref(),
         }))
         .into_response(),
         Err(error) => fiscal_operation_error(error),
@@ -182,7 +182,7 @@ pub(crate) async fn handle_fiscal_activation_commit(
         Ok(checkpoint) => Json(json!({
             "schema": "chio.fiscal.activation-committed.v1",
             "checkpoint": checkpoint.signed(),
-            "checkpointDigest": checkpoint.digest(),
+            "checkpointRef": checkpoint.body_ref(),
         }))
         .into_response(),
         Err(error) => fiscal_operation_error(error),

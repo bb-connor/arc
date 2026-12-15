@@ -715,7 +715,7 @@ fn invalid_provider_registration_failure_can_be_durably_tombstoned() {
     let (mut request, trusted) = execution(&fixture, 92, 1);
     let mut body = request.capability.body.clone();
     body.provider_adapter_id = "unselected-provider".to_string();
-    request.capability = issue_capability(body, &Ed25519Backend::new(fixture.issuer.clone()), true)
+    request.capability = issue_capability(body, &fixture.issuer.clone(), true)
         .test_expect("issue unsupported-provider capability");
     request.proof = issue_request_proof(
         &request.capability,

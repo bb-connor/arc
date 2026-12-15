@@ -112,7 +112,11 @@ async fn public_building_snapshot_health_ignores_exhausted_receipt_admission() -
     let path = directory.path().join("receipts.db");
     let (entered, entered_rx) = tokio::sync::oneshot::channel();
     let clock = Arc::new(BuildingClock::new(entered));
-    let store = Arc::new(SqliteReceiptStore::open_with_clock(&path, clock.clone())?);
+    let store = Arc::new(SqliteReceiptStore::open_with_clock(
+        &path,
+        clock.clone(),
+        TrustServiceConfig::test_receipt_trust(),
+    )?);
     store.wait_for_writer_ready(HANG)?;
     let snapshots = Arc::new(ReceiptQuerySnapshots::start(
         Arc::clone(&store),

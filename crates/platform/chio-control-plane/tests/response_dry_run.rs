@@ -1,7 +1,7 @@
 #[path = "../../../security/chio-quarantine/tests/response_support/simulation.rs"]
 mod support;
 
-use chio_core::{receipt::body::ChioReceipt, Ed25519Backend, Keypair, SigningBackend};
+use chio_core::{receipt::body::ChioReceipt, Keypair, Signer};
 use chio_kernel::response_simulation_report::{
     verify_response_simulation_receipt, ResponseSimulationReport,
 };
@@ -27,9 +27,8 @@ fn signed_report() -> TestResult<(ResponseSimulationReport, ChioReceipt, chio_co
         plan,
         snapshot,
     };
-    let signer = Ed25519Backend::new(Keypair::from_seed(&[71; 32]));
-    let receipt =
-        ChioReceipt::sign_with_backend(report.receipt_body(signer.public_key()?)?, &signer)?;
+    let signer = Keypair::from_seed(&[71; 32]);
+    let receipt = ChioReceipt::sign(report.receipt_body(signer.public_key()?)?, &signer)?;
     Ok((report, receipt, signer.public_key()?))
 }
 
@@ -63,7 +62,7 @@ fn response_dry_run_signed_report_round_trips_real_receipt_store_and_restart() -
 fn response_dry_run_verification_refuses_tampering_wrong_trust_and_configuration() -> TestResult {
     let (report, mut receipt, signer) = signed_report()?;
     let id = report.evidence_id()?;
-    let backend = Ed25519Backend::new(Keypair::from_seed(&[71; 32]));
+    let backend = Keypair::from_seed(&[71; 32]);
     for substitution in ["receipt_kind", "model_result", "execution_mode"] {
         let mut body = receipt.body();
         // Re-sign with a freshly derived id, without adding a signing nonce
@@ -82,7 +81,7 @@ fn response_dry_run_verification_refuses_tampering_wrong_trust_and_configuration
             }
             _ => unreachable!(),
         }
-        let rebound = ChioReceipt::sign_with_backend(body, &backend)?;
+        let rebound = ChioReceipt::sign(body, &backend)?;
         assert!(rebound.verify_integrity_embedded_key()?);
         let error =
             verify_response_simulation_receipt(&rebound, &id, &signer, report.configuration_digest)

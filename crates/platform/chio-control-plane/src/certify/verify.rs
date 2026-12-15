@@ -1,53 +1,97 @@
-use chio_core::crypto::verify_wrapped;
-use chio_core::{canonical_json_bytes, sha256_hex};
+use std::path::Path;
+
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleKeyResolver};
+use chio_core::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
 
 use crate::CliError;
 
 use super::schema::CERTIFICATION_SCHEMA;
 use super::types::{
-    CertificationRegistryEntry, CertificationRegistryState, SignedCertificationCheck,
+    CertificationCheckBody, CertificationRegistryEntry, CertificationRegistryState,
+    SignedCertificationCheck,
 };
 use super::validators::validate_certification_artifact_body;
 
+/// Refusal code for a check whose signer is not a pinned certifier.
+pub const CERTIFIER_NOT_PINNED: &str = "CERTIFIER_NOT_PINNED";
+
+/// Refusal code for a publish on a service with no certifier pin file.
+pub const CERTIFIER_PINS_UNCONFIGURED: &str = "CERTIFIER_PINS_UNCONFIGURED";
+
+/// Read the operator's certifier pin file and enroll each key under the
+/// `Subject` role through the core pin parser. An unreadable, malformed or
+/// empty file refuses.
+pub fn load_certifier_pins(path: &Path) -> Result<DisjointRoleKeys, CliError> {
+    crate::load_pinned_key_file(path, AuthorityRole::Subject)
+}
+
+/// Verify a check against the operator's pinned certifiers. The key comes
+/// only from `pins`; a signer that is not pinned under `Subject` refuses
+/// with `CERTIFIER_NOT_PINNED`.
 pub(crate) fn verify_signed_certification_check(
     artifact: &SignedCertificationCheck,
+    pins: &DisjointRoleKeys,
+) -> Result<(), CliError> {
+    verify_check_under_schema(artifact, pins, CERTIFICATION_SCHEMA)
+}
+
+/// The core role-bound verification under `schema_id`: the schema must be
+/// registered to `Subject` and the signer must be a pinned `Subject` key.
+pub(super) fn verify_check_under_schema(
+    artifact: &SignedCertificationCheck,
+    pins: &DisjointRoleKeys,
+    schema_id: &str,
 ) -> Result<(), CliError> {
     validate_certification_artifact_body(&artifact.body)?;
-    if verify_wrapped(
-        &artifact.signer_public_key,
-        CERTIFICATION_SCHEMA,
+    let Some(pinned) = pins.resolve(AuthorityRole::Subject, &artifact.signer) else {
+        return Err(CliError::attest_error(format!(
+            "{CERTIFIER_NOT_PINNED}: certification signer {} is not a pinned certifier",
+            artifact.signer
+        )));
+    };
+    pins.verify_single_role(
+        AuthorityRole::Subject,
+        &pinned,
+        schema_id,
         &artifact.body,
         &artifact.signature,
     )
-    .is_err()
-    {
-        return Err(CliError::attest_error(
-            "certification artifact signature is invalid".to_string(),
-        ));
-    }
-    Ok(())
+    .map_err(|error| {
+        CliError::attest_error(format!(
+            "certification artifact signature is invalid: {error}"
+        ))
+    })
 }
 
+impl SignedExportPayload for CertificationCheckBody {
+    const SCHEMA_ID: &'static str = CERTIFICATION_SCHEMA;
+}
+
+/// The check's `SignedBodyRef` in lowercase hex: its schema id, its signer's
+/// `KeyId` and its canonical body. Signature bytes play no part, so signing
+/// one body again with the same key keeps the id.
 pub(crate) fn certification_artifact_id(
     artifact: &SignedCertificationCheck,
 ) -> Result<String, CliError> {
-    Ok(sha256_hex(&canonical_json_bytes(artifact)?))
+    let statement = SignedExportEnvelope {
+        body: artifact.body.clone(),
+        signer: artifact.signer,
+        signature: artifact.signature.clone(),
+    };
+    Ok(statement.body_ref()?.to_hex())
 }
 
+/// Check an entry's body and its artifact id and field bindings. Signatures
+/// are verified against the certifier pins where entries enter: publish and
+/// network consume.
 pub(crate) fn verify_certification_registry_entry(
     entry: &CertificationRegistryEntry,
 ) -> Result<(), CliError> {
-    verify_signed_certification_check(&entry.artifact)?;
+    validate_certification_artifact_body(&entry.artifact.body)?;
     let expected_artifact_id = certification_artifact_id(&entry.artifact)?;
     if entry.artifact_id != expected_artifact_id {
         return Err(CliError::attest_error(format!(
             "certification registry entry `{}` has mismatched artifact_id",
-            entry.artifact_id
-        )));
-    }
-    if entry.artifact_sha256 != expected_artifact_id {
-        return Err(CliError::attest_error(format!(
-            "certification registry entry `{}` has mismatched artifact digest",
             entry.artifact_id
         )));
     }

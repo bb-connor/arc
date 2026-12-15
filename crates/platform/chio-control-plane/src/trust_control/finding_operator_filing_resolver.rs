@@ -1,10 +1,11 @@
 //! Digest-addressed filing artifacts retained by the single-operator runtime.
 
 use chio_finding::{
-    audit_epoch_precommitment_sha256, signed_envelope_sha256, verify_signed_admission,
+    audit_epoch_precommitment_sha256, verify_signed_admission,
     verify_signed_audit_epoch, verify_signed_audit_round_authorization, verify_signed_profile,
     SignedFindingAdmission, SignedFindingMarketTerms,
 };
+use chio_core::receipt::lineage::SignedBodyRef;
 use chio_open_market::fee_schedule::SignedOpenMarketFeeSchedule;
 use chio_open_market::finding_audit::select_audit_targets;
 use chio_store_sqlite::{
@@ -42,9 +43,9 @@ impl FindingOperatorFilingResolver {
     fn indexed_bundle(
         &self,
         kind: FindingOperatorBundleArtifactKind,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<IndexedOperatorBundle>, String> {
-        let record = match self.bundles.get_by_artifact(kind, envelope_sha256) {
+        let record = match self.bundles.get_by_artifact(kind, &reference.to_hex()) {
             Ok(record) => record,
             Err(FindingOperatorBundleStoreError::NotFound) => return Ok(None),
             Err(error) => return Err(error.to_string()),
@@ -55,7 +56,7 @@ impl FindingOperatorFilingResolver {
         )
         .and_then(|input| input.decode_signed())
         .map_err(|error| error.code().to_owned())?;
-        if artifact_envelope_sha256(&bundle, kind)? != envelope_sha256 {
+        if artifact_ref(&bundle, kind)? != *reference {
             return Err("retained operator bundle artifact index is inconsistent".to_owned());
         }
         Ok(Some(IndexedOperatorBundle {
@@ -67,12 +68,12 @@ impl FindingOperatorFilingResolver {
     fn retained_policy(
         &self,
         artifact_kind: FindingOperatorRetainedPolicyArtifactKind,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
         policy_role: FindingOperatorRetainedPolicyRole,
     ) -> Result<Option<FindingAuthorityPin>, String> {
         let record = match self.bundles.get_retained_challenge_policy(
             artifact_kind,
-            envelope_sha256,
+            &reference.to_hex(),
             policy_role,
         ) {
             Ok(record) => record,
@@ -94,7 +95,7 @@ impl FindingOperatorFilingResolver {
     fn retain_policy(
         &self,
         artifact_kind: FindingOperatorRetainedPolicyArtifactKind,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
         policy_role: FindingOperatorRetainedPolicyRole,
         policy: &FindingAuthorityPin,
         expected: &FindingAuthorityPin,
@@ -110,7 +111,7 @@ impl FindingOperatorFilingResolver {
         self.bundles
             .put_retained_challenge_policy(
                 artifact_kind,
-                envelope_sha256,
+                &reference.to_hex(),
                 policy_role,
                 &policy_json,
             )
@@ -120,48 +121,48 @@ impl FindingOperatorFilingResolver {
 
     pub fn retain_governance_case_policy(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
         policy: &FindingAuthorityPin,
     ) -> Result<(), String> {
         self.retain_policy(
             FindingOperatorRetainedPolicyArtifactKind::GovernanceCase,
-            envelope_sha256,
+            reference,
             FindingOperatorRetainedPolicyRole::Governance,
             policy,
-            &self.market.governance_root,
+            &self.market.governance_authority,
         )
     }
 
     pub fn retain_governance_activation_policy(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
         policy: &FindingAuthorityPin,
     ) -> Result<(), String> {
         self.retain_policy(
             FindingOperatorRetainedPolicyArtifactKind::TrustActivation,
-            envelope_sha256,
+            reference,
             FindingOperatorRetainedPolicyRole::Governance,
             policy,
-            &self.market.governance_root,
+            &self.market.governance_authority,
         )
     }
 
     pub fn retain_audit_epoch_policies(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
         audit_policy: &FindingAuthorityPin,
         randomness_policy: &FindingAuthorityPin,
     ) -> Result<(), String> {
         self.retain_policy(
             FindingOperatorRetainedPolicyArtifactKind::AuditEpoch,
-            envelope_sha256,
+            reference,
             FindingOperatorRetainedPolicyRole::AuditAuthority,
             audit_policy,
             &self.market.audit_authority,
         )?;
         self.retain_policy(
             FindingOperatorRetainedPolicyArtifactKind::AuditEpoch,
-            envelope_sha256,
+            reference,
             FindingOperatorRetainedPolicyRole::RandomnessWitness,
             randomness_policy,
             &self.market.audit_randomness_witness,
@@ -170,12 +171,12 @@ impl FindingOperatorFilingResolver {
 
     pub fn retain_audit_authorization_policy(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
         policy: &FindingAuthorityPin,
     ) -> Result<(), String> {
         self.retain_policy(
             FindingOperatorRetainedPolicyArtifactKind::AuditAuthorization,
-            envelope_sha256,
+            reference,
             FindingOperatorRetainedPolicyRole::Governance,
             policy,
             &self.market.governance_root,
@@ -184,22 +185,27 @@ impl FindingOperatorFilingResolver {
 
     /// Validate and retain one fully published audit round and every
     /// historical authority policy needed to replay it after rotation.
-    pub fn retain_audit_round(&self, round: &FindingAuditRound) -> Result<String, String> {
-        let epoch_digest =
-            signed_envelope_sha256(&round.epoch).map_err(|error| error.to_string())?;
-        let authorization_digest =
-            signed_envelope_sha256(&round.authorization).map_err(|error| error.to_string())?;
-        if round.epoch.body.authorization_digest != authorization_digest {
+    pub fn retain_audit_round(&self, round: &FindingAuditRound) -> Result<SignedBodyRef, String> {
+        let epoch_ref = round
+            .epoch
+            .statement
+            .body_ref()
+            .map_err(|error| error.to_string())?;
+        let authorization_ref = round
+            .authorization
+            .body_ref()
+            .map_err(|error| error.to_string())?;
+        if round.epoch.statement.body.authorization_ref != authorization_ref {
             return Err("audit round does not bind its authorization envelope".to_owned());
         }
         if round.authorization.body.epoch_precommitment_sha256
-            != audit_epoch_precommitment_sha256(&round.epoch.body)
+            != audit_epoch_precommitment_sha256(&round.epoch.statement.body)
                 .map_err(|error| error.to_string())?
         {
             return Err("audit round authorization does not bind its epoch".to_owned());
         }
-        if round.authorization.body.authorized_at > round.epoch.body.committed_at
-            || round.authorization.body.expires_at <= round.epoch.body.committed_at
+        if round.authorization.body.authorized_at > round.epoch.statement.body.committed_at
+            || round.authorization.body.expires_at <= round.epoch.statement.body.committed_at
         {
             return Err("audit round authorization does not cover commitment time".to_owned());
         }
@@ -207,12 +213,12 @@ impl FindingOperatorFilingResolver {
             (
                 "audit authority",
                 &self.market.audit_authority,
-                round.epoch.body.committed_at,
+                round.epoch.statement.body.committed_at,
             ),
             (
                 "audit randomness witness",
                 &self.market.audit_randomness_witness,
-                round.epoch.body.seed_witnessed_at,
+                round.epoch.statement.body.seed_witnessed_at,
             ),
             (
                 "audit governance",
@@ -240,13 +246,24 @@ impl FindingOperatorFilingResolver {
             .governance_root
             .key()
             .map_err(|error| error.to_string())?;
-        verify_signed_audit_epoch(&round.epoch, &audit_key, &witness_key)
-            .map_err(|_| "audit round epoch signature is invalid".to_owned())?;
-        verify_signed_audit_round_authorization(&round.authorization, &governance_key)
-            .map_err(|_| "audit round authorization signature is invalid".to_owned())?;
+        verify_signed_audit_epoch(
+            &round.epoch,
+            &audit_key.id(),
+            &witness_key.id(),
+            &self.market,
+        )
+        .map_err(|_| "audit round epoch signature is invalid".to_owned())?;
+        verify_signed_audit_round_authorization(
+            &round.authorization,
+            &governance_key.id(),
+            &self.market,
+        )
+        .map_err(|_| "audit round authorization signature is invalid".to_owned())?;
         select_audit_targets(
-            &round.epoch.body,
-            &witness_key,
+            &round.epoch,
+            &audit_key.id(),
+            &witness_key.id(),
+            &self.market,
             &round.revealed_seed,
             &round.eligible,
         )
@@ -255,18 +272,18 @@ impl FindingOperatorFilingResolver {
             chio_core::canonical_json_bytes(round).map_err(|error| error.to_string())?;
 
         self.retain_audit_epoch_policies(
-            &epoch_digest,
+            &epoch_ref,
             &self.market.audit_authority,
             &self.market.audit_randomness_witness,
         )?;
         self.retain_audit_authorization_policy(
-            &authorization_digest,
+            &authorization_ref,
             &self.market.governance_root,
         )?;
         self.bundles
-            .put_audit_round(&epoch_digest, &round_json)
+            .put_audit_round(&epoch_ref.to_hex(), &round_json)
             .map_err(|error| error.to_string())?;
-        Ok(epoch_digest)
+        Ok(epoch_ref)
     }
 }
 
@@ -280,7 +297,8 @@ pub fn finding_operator_bundle_artifact_indexes(
     market.validate().map_err(|error| error.to_string())?;
     let venue = market.venue.key().map_err(|error| error.to_string())?;
     if !market.venue.covers(bundle.admission.body.issued_at)
-        || verify_signed_admission(&bundle.admission, &venue, &market.venue_id).is_err()
+        || verify_signed_admission(&bundle.admission, &venue.id(), &market.venue_id, market)
+            .is_err()
     {
         return Err("venue policy does not authenticate the indexed admission".to_owned());
     }
@@ -291,7 +309,7 @@ pub fn finding_operator_bundle_artifact_indexes(
     if !market
         .governance_root
         .covers(bundle.verifier_profile.body.issued_at)
-        || verify_signed_profile(&bundle.verifier_profile, &governance).is_err()
+        || verify_signed_profile(&bundle.verifier_profile, &governance.id(), market).is_err()
     {
         return Err(
             "governance policy does not authenticate the indexed verifier profile".to_owned(),
@@ -304,7 +322,7 @@ pub fn finding_operator_bundle_artifact_indexes(
     let index = |kind, authority_policy_json| -> Result<_, String> {
         Ok(FindingOperatorBundleArtifactIndex {
             kind,
-            envelope_sha256: artifact_envelope_sha256(bundle, kind)?,
+            envelope_sha256: artifact_ref(bundle, kind)?.to_hex(),
             authority_policy_json,
         })
     };
@@ -322,21 +340,15 @@ pub fn finding_operator_bundle_artifact_indexes(
     ])
 }
 
-fn artifact_envelope_sha256(
+fn artifact_ref(
     bundle: &FindingOperatorBundle,
     kind: FindingOperatorBundleArtifactKind,
-) -> Result<String, String> {
+) -> Result<SignedBodyRef, String> {
     match kind {
-        FindingOperatorBundleArtifactKind::FeeSchedule => {
-            signed_envelope_sha256(&bundle.fee_schedule)
-        }
-        FindingOperatorBundleArtifactKind::Admission => signed_envelope_sha256(&bundle.admission),
-        FindingOperatorBundleArtifactKind::VerifierProfile => {
-            signed_envelope_sha256(&bundle.verifier_profile)
-        }
-        FindingOperatorBundleArtifactKind::MarketTerms => {
-            signed_envelope_sha256(&bundle.market_terms)
-        }
+        FindingOperatorBundleArtifactKind::FeeSchedule => bundle.fee_schedule.body_ref(),
+        FindingOperatorBundleArtifactKind::Admission => bundle.admission.body_ref(),
+        FindingOperatorBundleArtifactKind::VerifierProfile => bundle.verifier_profile.body_ref(),
+        FindingOperatorBundleArtifactKind::MarketTerms => bundle.market_terms.body_ref(),
     }
     .map_err(|error| error.to_string())
 }
@@ -344,21 +356,21 @@ fn artifact_envelope_sha256(
 impl FindingFilingResolver for FindingOperatorFilingResolver {
     fn fee_schedule(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<SignedOpenMarketFeeSchedule>, String> {
         Ok(self
             .indexed_bundle(
                 FindingOperatorBundleArtifactKind::FeeSchedule,
-                envelope_sha256,
+                reference,
             )?
             .map(|indexed| indexed.bundle.fee_schedule))
     }
 
     fn audit_round(
         &self,
-        epoch_envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<FindingAuditRound>, String> {
-        let record = match self.bundles.get_audit_round(epoch_envelope_sha256) {
+        let record = match self.bundles.get_audit_round(&reference.to_hex()) {
             Ok(record) => record,
             Err(FindingOperatorBundleStoreError::NotFound) => return Ok(None),
             Err(error) => return Err(error.to_string()),
@@ -369,8 +381,12 @@ impl FindingFilingResolver for FindingOperatorFilingResolver {
         )
         .and_then(|input| input.decode_signed())
         .map_err(|error| error.code().to_owned())?;
-        if signed_envelope_sha256(&round.epoch).map_err(|error| error.to_string())?
-            != epoch_envelope_sha256
+        if round
+            .epoch
+            .statement
+            .body_ref()
+            .map_err(|error| error.to_string())?
+            != *reference
         {
             return Err("retained audit round does not match its epoch digest".to_owned());
         }
@@ -381,7 +397,7 @@ impl FindingFilingResolver for FindingOperatorFilingResolver {
         &self,
         finding_id: &str,
         listing_id: &str,
-        backing_envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<SignedFindingAdmission>, String> {
         let record = match self.bundles.get(finding_id) {
             Ok(record) => record,
@@ -397,29 +413,29 @@ impl FindingFilingResolver for FindingOperatorFilingResolver {
         let admission = bundle.admission;
         Ok((admission.body.finding_id == finding_id
             && admission.body.listing_id == listing_id
-            && admission.body.backing_envelope_sha256 == backing_envelope_sha256)
+            && admission.body.backing_ref == *reference)
             .then_some(admission))
     }
 
-    fn admission_by_envelope_sha256(
+    fn admission_by_ref(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<SignedFindingAdmission>, String> {
         Ok(self
             .indexed_bundle(
                 FindingOperatorBundleArtifactKind::Admission,
-                envelope_sha256,
+                reference,
             )?
             .map(|indexed| indexed.bundle.admission))
     }
 
     fn venue_policy_for_admission(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String> {
         let Some(indexed) = self.indexed_bundle(
             FindingOperatorBundleArtifactKind::Admission,
-            envelope_sha256,
+            reference,
         )?
         else {
             return Ok(None);
@@ -437,8 +453,9 @@ impl FindingFilingResolver for FindingOperatorFilingResolver {
         if !policy.covers(indexed.bundle.admission.body.issued_at)
             || verify_signed_admission(
                 &indexed.bundle.admission,
-                &key,
+                &key.id(),
                 &indexed.bundle.admission.body.venue_id,
+                &self.market,
             )
             .is_err()
         {
@@ -449,11 +466,11 @@ impl FindingFilingResolver for FindingOperatorFilingResolver {
 
     fn governance_policy_for_profile(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String> {
         let Some(indexed) = self.indexed_bundle(
             FindingOperatorBundleArtifactKind::VerifierProfile,
-            envelope_sha256,
+            reference,
         )?
         else {
             return Ok(None);
@@ -469,7 +486,8 @@ impl FindingFilingResolver for FindingOperatorFilingResolver {
             .validate("retained governance")
             .map_err(|error| error.to_string())?;
         if !policy.covers(indexed.bundle.verifier_profile.body.issued_at)
-            || verify_signed_profile(&indexed.bundle.verifier_profile, &key).is_err()
+            || verify_signed_profile(&indexed.bundle.verifier_profile, &key.id(), &self.market)
+                .is_err()
         {
             return Err(
                 "retained governance policy does not authenticate its verifier profile".to_owned(),
@@ -480,45 +498,45 @@ impl FindingFilingResolver for FindingOperatorFilingResolver {
 
     fn governance_policy_for_case(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String> {
         self.retained_policy(
             FindingOperatorRetainedPolicyArtifactKind::GovernanceCase,
-            envelope_sha256,
+            reference,
             FindingOperatorRetainedPolicyRole::Governance,
         )
     }
 
     fn governance_policy_for_activation(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String> {
         self.retained_policy(
             FindingOperatorRetainedPolicyArtifactKind::TrustActivation,
-            envelope_sha256,
+            reference,
             FindingOperatorRetainedPolicyRole::Governance,
         )
     }
 
     fn penalty_policy_for_penalty(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String> {
         self.retained_policy(
             FindingOperatorRetainedPolicyArtifactKind::Penalty,
-            envelope_sha256,
+            reference,
             FindingOperatorRetainedPolicyRole::PenaltyAuthority,
         )
     }
 
     fn retain_penalty_policy(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
         policy: &FindingAuthorityPin,
     ) -> Result<(), String> {
         self.retain_policy(
             FindingOperatorRetainedPolicyArtifactKind::Penalty,
-            envelope_sha256,
+            reference,
             FindingOperatorRetainedPolicyRole::PenaltyAuthority,
             policy,
             &self.market.market_penalty,
@@ -527,23 +545,23 @@ impl FindingFilingResolver for FindingOperatorFilingResolver {
 
     fn evaluator_policy_for_outcome(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String> {
         self.retained_policy(
             FindingOperatorRetainedPolicyArtifactKind::ChallengeOutcome,
-            envelope_sha256,
+            reference,
             FindingOperatorRetainedPolicyRole::Evaluator,
         )
     }
 
     fn retain_evaluator_policy(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
         policy: &FindingAuthorityPin,
     ) -> Result<(), String> {
         self.retain_policy(
             FindingOperatorRetainedPolicyArtifactKind::ChallengeOutcome,
-            envelope_sha256,
+            reference,
             FindingOperatorRetainedPolicyRole::Evaluator,
             policy,
             &self.market.challenge_evaluator,
@@ -552,45 +570,45 @@ impl FindingFilingResolver for FindingOperatorFilingResolver {
 
     fn audit_policy_for_epoch(
         &self,
-        epoch_envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String> {
         self.retained_policy(
             FindingOperatorRetainedPolicyArtifactKind::AuditEpoch,
-            epoch_envelope_sha256,
+            reference,
             FindingOperatorRetainedPolicyRole::AuditAuthority,
         )
     }
 
     fn randomness_witness_policy_for_epoch(
         &self,
-        epoch_envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String> {
         self.retained_policy(
             FindingOperatorRetainedPolicyArtifactKind::AuditEpoch,
-            epoch_envelope_sha256,
+            reference,
             FindingOperatorRetainedPolicyRole::RandomnessWitness,
         )
     }
 
     fn governance_policy_for_audit_authorization(
         &self,
-        authorization_envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String> {
         self.retained_policy(
             FindingOperatorRetainedPolicyArtifactKind::AuditAuthorization,
-            authorization_envelope_sha256,
+            reference,
             FindingOperatorRetainedPolicyRole::Governance,
         )
     }
 
     fn market_terms(
         &self,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<Option<SignedFindingMarketTerms>, String> {
         Ok(self
             .indexed_bundle(
                 FindingOperatorBundleArtifactKind::MarketTerms,
-                envelope_sha256,
+                reference,
             )?
             .map(|indexed| indexed.bundle.market_terms))
     }

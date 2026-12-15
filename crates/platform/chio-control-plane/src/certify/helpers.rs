@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::Path;
 
+use chio_core::crypto::DisjointRoleKeys;
+
 use crate::CliError;
 
 use super::types::SignedCertificationCheck;
@@ -47,10 +49,22 @@ pub(crate) fn ensure_parent_dir(path: &Path) -> Result<(), CliError> {
     Ok(())
 }
 
+/// The certifier pin file a local network consume verifies remote entries
+/// under. Without one it refuses with `CERTIFIER_PINS_UNCONFIGURED`.
+pub(crate) fn require_certifier_keys_file(path: Option<&Path>) -> Result<&Path, CliError> {
+    path.ok_or_else(|| {
+        CliError::attest_error(format!(
+            "{}: certification consume requires --trusted-certifier-keys-file when not using --control-url",
+            super::verify::CERTIFIER_PINS_UNCONFIGURED
+        ))
+    })
+}
+
 pub(crate) fn load_signed_certification_check(
     path: &Path,
+    pins: &DisjointRoleKeys,
 ) -> Result<SignedCertificationCheck, CliError> {
     let artifact: SignedCertificationCheck = crate::signed_input::read(path)?;
-    verify_signed_certification_check(&artifact)?;
+    verify_signed_certification_check(&artifact, pins)?;
     Ok(artifact)
 }

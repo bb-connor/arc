@@ -46,7 +46,6 @@ struct ProofFields<'a> {
     map_epoch: u64,
     finding_id: &'a str,
     status_epoch_id: &'a str,
-    status_epoch_sha256: &'a str,
     signed_status_epoch_b64: &'a str,
     root_hash: &'a str,
     checked_at: u64,
@@ -61,7 +60,6 @@ fn proof_fields(proof: &FindingStatusProofInput) -> ProofFields<'_> {
             map_epoch: value.map_epoch,
             finding_id: &value.finding_id,
             status_epoch_id: &value.status_epoch_id,
-            status_epoch_sha256: &value.status_epoch_sha256,
             signed_status_epoch_b64: &value.signed_status_epoch_b64,
             root_hash: &value.root_hash,
             checked_at: value.checked_at,
@@ -73,7 +71,6 @@ fn proof_fields(proof: &FindingStatusProofInput) -> ProofFields<'_> {
             map_epoch: value.map_epoch,
             finding_id: &value.finding_id,
             status_epoch_id: &value.status_epoch_id,
-            status_epoch_sha256: &value.status_epoch_sha256,
             signed_status_epoch_b64: &value.signed_status_epoch_b64,
             root_hash: &value.root_hash,
             checked_at: value.checked_at,
@@ -94,7 +91,7 @@ pub(crate) fn authorization(
         feed_id: operator.feed_id.clone(),
         operator: FindingAuthorityKeyPolicy {
             authority_id: operator.authority.authority_id.clone(),
-            key,
+            key: key.id(),
             key_epoch: operator.authority.key_epoch,
             valid_from: operator.authority.valid_from,
             valid_until: operator.authority.valid_until,
@@ -181,6 +178,9 @@ fn verify_portable_at(
         ));
     }
     let authorization = authorization(operator).map_err(FindingDenial::authority_invalid)?;
+    let keys = operator
+        .role_keys()
+        .map_err(|error| FindingDenial::authority_invalid(error.to_string()))?;
     let signed_epoch = verify_status_proof_input(
         &proof,
         &authorization,
@@ -188,6 +188,7 @@ fn verify_portable_at(
             now,
             max_epoch_age_secs,
         },
+        &keys,
     )
     .map_err(|error| FindingDenial::authority_invalid(error.to_string()))?;
     if require_non_inclusion && fields.kind != FindingStatusProofKind::NonInclusion {
@@ -212,7 +213,7 @@ fn verify_portable_at(
         key_domain_nonce: fields.key_domain_nonce,
         map_epoch: fields.map_epoch,
         status_epoch_id: fields.status_epoch_id.to_owned(),
-        status_epoch_artifact_sha256: fields.status_epoch_sha256.to_owned(),
+        status_epoch_artifact_sha256: chio_core::sha256_hex(&signed_epoch_bytes),
         proof_sha256: chio_core::sha256_hex(&proof_bytes),
         root_hash: fields.root_hash.to_owned(),
         non_inclusion_checked_at: fields.checked_at,
@@ -545,6 +546,9 @@ pub(crate) fn verify_epoch_record(
     verify_signed_status_epoch(
         &signed,
         &authorization(operator).map_err(FindingDenial::authority_invalid)?,
+        &operator
+            .role_keys()
+            .map_err(|error| FindingDenial::authority_invalid(error.to_string()))?,
     )
     .map_err(|error| FindingDenial::authority_invalid(error.to_string()))?;
     verify_epoch_freshness(&signed, now, max_epoch_age_secs)?;

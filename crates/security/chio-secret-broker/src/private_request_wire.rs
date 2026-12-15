@@ -1,8 +1,8 @@
 //! Direct canonical bytes for the private fields on the audit request path.
 use crate::proof::RequestProof;
 use crate::protocol::{
-    BrokerDestination, BrokerExecuteRequest, BrokerRequest, CallerOptions, HeaderField,
-    SignedBrokerCapability,
+    BrokerDestination, BrokerRequest, CallerOptions, HeaderField, SignedBrokerCapability,
+    SubjectKey,
 };
 use crate::{BrokerError, Result};
 use serde::Serialize;
@@ -59,6 +59,7 @@ pub(crate) struct RequestRef<'a> {
     pub(crate) invocation: &'a str,
     pub(crate) capability: &'a SignedBrokerCapability,
     pub(crate) proof: &'a RequestProof,
+    pub(crate) keys: &'a SubjectKey,
     pub(crate) destination: &'a BrokerDestination,
     pub(crate) options: &'a CallerOptions,
     pub(crate) body: &'a [u8],
@@ -96,6 +97,7 @@ pub(crate) fn canonical_open_bytes(
     } = open;
     let capability = public_bytes(request.capability)?;
     let proof = public_bytes(request.proof)?;
+    let keys = public_bytes(request.keys)?;
     let destination = public_bytes(request.destination)?;
     let options = public_bytes(request.options)?;
     use Segment::{Bytes as B, Canonical as C, Literal as L, String as S};
@@ -116,6 +118,8 @@ pub(crate) fn canonical_open_bytes(
         C(&capability),
         L(b",\"invocationId\":"),
         S(request.invocation),
+        L(b",\"keys\":"),
+        C(&keys),
         L(b",\"proof\":"),
         C(&proof),
         L(b",\"request\":"),
@@ -174,12 +178,14 @@ fn append_request<'a>(
     parts.extend([L(b",\"options\":"), C(options), L(b"}")]);
 }
 
-fn execute_ref(request: &BrokerExecuteRequest) -> RequestRef<'_> {
+#[cfg(test)]
+fn execute_ref(request: &crate::protocol::BrokerExecuteRequest) -> RequestRef<'_> {
     RequestRef {
         schema: &request.schema,
         invocation: &request.invocation_id,
         capability: &request.capability,
         proof: &request.proof,
+        keys: &request.keys,
         destination: &request.request.destination,
         options: &request.request.options,
         body: &request.request.body,
@@ -193,12 +199,14 @@ fn execute_ref(request: &BrokerExecuteRequest) -> RequestRef<'_> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn canonical_execute_bytes(
-    request: &BrokerExecuteRequest,
+    request: &crate::protocol::BrokerExecuteRequest,
 ) -> Result<Zeroizing<Vec<u8>>> {
     let request = execute_ref(request);
     let capability = public_bytes(request.capability)?;
     let proof = public_bytes(request.proof)?;
+    let keys = public_bytes(request.keys)?;
     let destination = public_bytes(request.destination)?;
     let options = public_bytes(request.options)?;
     use Segment::{Canonical as C, Literal as L, String as S};
@@ -207,6 +215,8 @@ pub(crate) fn canonical_execute_bytes(
         C(&capability),
         L(b",\"invocationId\":"),
         S(request.invocation),
+        L(b",\"keys\":"),
+        C(&keys),
         L(b",\"proof\":"),
         C(&proof),
         L(b",\"request\":"),

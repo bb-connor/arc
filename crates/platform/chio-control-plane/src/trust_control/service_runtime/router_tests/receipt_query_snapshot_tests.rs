@@ -9,10 +9,11 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 async fn fixture() -> Result<(tempfile::TempDir, TrustServiceState), Box<dyn std::error::Error>> {
     let directory = chio_test_support::private_tempdir()?;
+    let mut state = metrics_state("snapshot-secret");
     let store = Arc::new(SqliteReceiptStore::open(
         directory.path().join("receipts.db"),
+        state.config.receipt_trust.clone(),
     )?);
-    let mut state = metrics_state("snapshot-secret");
     state.config.receipt_db_path = Some(directory.path().join("receipts.db"));
     use chio_store_sqlite::receipt_query_snapshot::{
         ReceiptQuerySnapshotConfig, ReceiptQuerySnapshotState, ReceiptQuerySnapshots,
@@ -303,19 +304,16 @@ async fn cancelled_response_finalization_keeps_the_export_lane_occupied() -> Tes
 /// an unreturned row cannot change a pinned answer, while selecting it refuses.
 #[tokio::test]
 async fn http_pages_use_the_pinned_projection_and_refuse_a_changed_returned_leaf() -> TestResult {
-    use chio_core::crypto::Keypair;
     use chio_core::receipt::body::ChioReceipt;
     use chio_store_sqlite::receipt_query_snapshot::{
         ReceiptQuerySnapshotConfig, ReceiptQuerySnapshotState, ReceiptQuerySnapshots,
     };
     let directory = chio_test_support::private_tempdir()?;
     let path = directory.path().join("receipts.db");
-    let store = Arc::new(SqliteReceiptStore::open(&path)?);
-    let signer = Arc::new(Keypair::from_seed(&[43; 32]));
-    store.enable_background_checkpoints(chio_store_sqlite::BackgroundCheckpointSigner {
-        keypair: Arc::clone(&signer),
-        max_batch: 10,
-    })?;
+    let store = Arc::new(super::receipt_store_ownership_tests::checkpointed_store(
+        &path, 43, 10,
+    )?);
+    let signer = super::receipt_store_ownership_tests::receipt_signer();
     let template = super::receipt_store_ownership_tests::signed_receipt(&signer)?.body();
     let mut appended = Vec::new();
     for index in 0..400 {

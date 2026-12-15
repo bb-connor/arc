@@ -1,15 +1,17 @@
 #![cfg(test)]
 
-use chio_core::crypto::Keypair;
+use std::sync::Arc;
+
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use chio_core::message::{ExecutionNonce, NonceBinding, SignedExecutionNonce};
 use chio_core::receipt::authoritative_spend::BudgetAuthorityReceiptRef;
 use chio_core::receipt::body::ChioReceipt;
+use chio_core::receipt::checkpoint::CheckpointTransparencySummary;
 use chio_core::receipt::checkpoint::KernelCheckpoint;
 use chio_core::receipt::lineage::SignedExportEnvelope;
 use chio_core::receipt::metadata::{
     DeliveryContract, DeliveryResult, DELIVERY_CONTRACT_METADATA_KEY, DELIVERY_CONTRACT_SCHEMA,
 };
-use chio_core::{canonical_json_bytes, sha256_hex};
 use chio_finding::{
     Finding, FindingAuthorityKeyPolicy, FindingAuthorityStatus, SignedFindingBondBacking,
     SignedFindingChallengeVerifierProfile, SignedFindingMarketTerms, SignedFindingVerifierReport,
@@ -21,8 +23,11 @@ use chio_finding_verifier::{
     FindingNonceResolver, FindingVerifierTrustRoots, ResolvedReceiptEvidence,
     FINDING_BOND_STORE_SNAPSHOT_SCHEMA_V1,
 };
-use chio_kernel_core::evidence_verify::build_checkpoint_transparency;
+use chio_kernel::checkpoint::build_checkpoint;
+use chio_kernel_core::evidence_verify::{build_checkpoint_transparency, CheckpointSigner};
 use chio_open_market::fee_schedule::SignedOpenMarketFeeSchedule;
+
+use crate::test_keys::{keypair, role_signer};
 
 pub(super) struct FindingReportInputs<'a> {
     pub(super) governance: &'a Keypair,
@@ -37,16 +42,30 @@ pub(super) struct FindingReportInputs<'a> {
     pub(super) terms: &'a SignedFindingMarketTerms,
     pub(super) fee_schedule: &'a SignedOpenMarketFeeSchedule,
     pub(super) collateral: &'a Keypair,
+    pub(super) fee_schedule_operator: &'a Keypair,
+    pub(super) checkpoint_signer: &'a Keypair,
+}
+
+/// Verifier report signer, execution-nonce dispatch authority and evidence
+/// status authority seeds private to the report fixture.
+const VERIFIER_REPORT_SEED: u8 = 15;
+const DISPATCH_SEED: u8 = 97;
+const EVIDENCE_STATUS_SEED: u8 = 98;
+
+/// A Subject signer over a fixture keypair the caller supplies.
+fn subject_signer(key: &Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Subject, Arc::new(key.clone()))
 }
 
 pub(super) fn make_signed_finding_report(
     inputs: &FindingReportInputs<'_>,
     trusted_time: u64,
 ) -> Result<SignedFindingVerifierReport, Box<dyn std::error::Error>> {
-    let evidence_status_authority = Keypair::from_seed(&[98_u8; 32]);
+    let evidence_status_authority = keypair(EVIDENCE_STATUS_SEED);
+    let evidence_status_signer = role_signer(EVIDENCE_STATUS_SEED, AuthorityRole::Subject);
     let governance_authority_policy = FindingAuthorityKeyPolicy {
         authority_id: "profile-governance".to_owned(),
-        key: inputs.governance.public_key(),
+        key: inputs.governance.public_key().id(),
         key_epoch: 1,
         valid_from: inputs.profile.body.issued_at,
         valid_until: inputs.profile.body.expires_at,
@@ -55,7 +74,7 @@ pub(super) fn make_signed_finding_report(
     };
     let collateral_authority = FindingAuthorityKeyPolicy {
         authority_id: "authority-collateral".to_owned(),
-        key: inputs.collateral.public_key(),
+        key: inputs.collateral.public_key().id(),
         key_epoch: 1,
         valid_from: inputs.backing.body.issued_at,
         valid_until: inputs.backing.body.expires_at,
@@ -76,7 +95,7 @@ pub(super) fn make_signed_finding_report(
                 revoked_from: None,
                 observed_at: trusted_time,
             },
-            &evidence_status_authority,
+            &evidence_status_signer,
         )?);
     signer_status
         .signed_statuses
@@ -90,15 +109,37 @@ pub(super) fn make_signed_finding_report(
                 revoked_from: None,
                 observed_at: trusted_time,
             },
-            &evidence_status_authority,
+            &evidence_status_signer,
         )?);
+    let verifier_report = keypair(VERIFIER_REPORT_SEED);
+    let dispatch = keypair(DISPATCH_SEED);
+    let keys = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Subject, inputs.governance.public_key()),
+        (AuthorityRole::Subject, inputs.collateral.public_key()),
+        (AuthorityRole::Subject, verifier_report.public_key()),
+        (
+            AuthorityRole::Subject,
+            evidence_status_authority.public_key(),
+        ),
+        (
+            AuthorityRole::OperatorConfig,
+            inputs.fee_schedule_operator.public_key(),
+        ),
+        (AuthorityRole::Receipt, inputs.kernel.public_key()),
+        (AuthorityRole::Dispatch, dispatch.public_key()),
+        (
+            AuthorityRole::Checkpoint,
+            inputs.checkpoint_signer.public_key(),
+        ),
+    ])?;
     let trust = FindingVerifierTrustRoots {
-        governance_authority: inputs.governance.public_key(),
+        keys: Arc::new(keys),
+        governance_authority: inputs.governance.public_key().id(),
         governance_authority_policy,
         profile: inputs.profile.clone(),
-        admitted_kernel_keys: vec![inputs.kernel.public_key()],
+        dispatch_authority: dispatch.public_key().id(),
         collateral_authority,
-        fee_schedule_authorities: vec![inputs.fee_schedule.signer_key.clone()],
+        fee_schedule_authorities: vec![inputs.fee_schedule_operator.public_key().id()],
         runtime_attestation_authority: None,
         appraisal_authority: None,
         attestation_trust_policy: None,
@@ -110,7 +151,7 @@ pub(super) fn make_signed_finding_report(
         resolver_policy_sha256: hex64(),
         trusted_time_input_sha256: hex64(),
     };
-    let nonce_resolver = signed_nonce_resolver(inputs.receipts, inputs.kernel)?;
+    let nonce_resolver = signed_nonce_resolver(inputs.receipts, &dispatch)?;
     let bundle = FindingEvidenceBundle {
         receipts: inputs
             .receipts
@@ -124,7 +165,7 @@ pub(super) fn make_signed_finding_report(
         checkpoints: vec![inputs.checkpoint.clone()],
         checkpoint_transparency: build_checkpoint_transparency(
             std::slice::from_ref(inputs.checkpoint),
-            std::slice::from_ref(&inputs.checkpoint.body.kernel_key),
+            &*trust.keys,
         )?,
         finding_delivery: None,
         recipe_preimage: Some(inputs.recipe_bytes),
@@ -141,12 +182,12 @@ pub(super) fn make_signed_finding_report(
                     finding_id: inputs.backing.body.finding_id.clone(),
                     bond_ref: inputs.finding.bond_ref.clone(),
                     allocation_id: inputs.backing.body.allocation_id.clone(),
-                    backing_envelope_sha256: sha256_hex(&canonical_json_bytes(inputs.backing)?),
+                    backing_ref: inputs.backing.body_ref()?,
                     live: true,
                     accepted_at: trusted_time.saturating_sub(7_200),
                     observed_at: trusted_time,
                 },
-                inputs.collateral,
+                &subject_signer(inputs.collateral),
             )?,
         }),
         nonce_resolver: &nonce_resolver,
@@ -163,7 +204,7 @@ pub(super) fn make_signed_finding_report(
         &draft,
         &trust,
         "chio-finding-verifier/0.1",
-        &Keypair::from_seed(&[15; 32]),
+        &role_signer(VERIFIER_REPORT_SEED, AuthorityRole::Subject),
     )?)
 }
 
@@ -202,6 +243,7 @@ pub(super) fn checkpoint_status_trust(
             .iter()
             .map(|signer| &signer.policy),
     );
+    let status_signer = subject_signer(status_authority);
     let mut signed_statuses = Vec::new();
     for policy in policies {
         let already_present =
@@ -226,14 +268,14 @@ pub(super) fn checkpoint_status_trust(
                 revoked_from: None,
                 observed_at,
             },
-            status_authority,
+            &status_signer,
         )?);
     }
     Ok(FindingCheckpointSignerStatusTrust {
         signed_statuses,
         status_authority: FindingAuthorityKeyPolicy {
             authority_id: "checkpoint-status-authority".to_owned(),
-            key: status_authority.public_key(),
+            key: status_authority.public_key().id(),
             key_epoch: 1,
             valid_from: observed_at.saturating_sub(86_400),
             valid_until: observed_at.saturating_add(86_400),
@@ -319,18 +361,18 @@ impl FindingNonceResolver for TestFindingNonceResolver {
 
 pub(super) fn signed_nonce_resolver(
     receipts: &[ResolvedReceiptEvidence],
-    kernel: &Keypair,
+    dispatch: &Keypair,
 ) -> Result<TestFindingNonceResolver, Box<dyn std::error::Error>> {
     let nonces = receipts
         .iter()
-        .map(|evidence| signed_nonce(&evidence.receipt, kernel))
+        .map(|evidence| signed_nonce(&evidence.receipt, dispatch))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(TestFindingNonceResolver { nonces })
 }
 
 fn signed_nonce(
     receipt: &ChioReceipt,
-    kernel: &Keypair,
+    dispatch: &Keypair,
 ) -> Result<SignedExecutionNonce, Box<dyn std::error::Error>> {
     let budget = BudgetAuthorityReceiptRef::from_receipt(receipt)
         .ok_or("receipt budget authority missing")?;
@@ -352,9 +394,39 @@ fn signed_nonce(
         reserved_hold_id: Some(budget.hold_id),
         reserving_request_id: None,
     };
-    let signature = kernel.sign_wrapped(
+    let signature = dispatch.sign_wrapped(
         chio_core::message::CHIO_EXECUTION_NONCE_SCHEMA,
         &chio_core::CanonicalBytes::from_serializable(&nonce)?,
     )?;
     Ok(SignedExecutionNonce { nonce, signature })
+}
+
+/// Builds a checkpoint signed by `signer` under the Checkpoint role.
+pub(super) fn log_checkpoint(
+    checkpoint_seq: u64,
+    batch_start_seq: u64,
+    batch_end_seq: u64,
+    leaves: &[Vec<u8>],
+    signer: &Keypair,
+) -> Result<KernelCheckpoint, Box<dyn std::error::Error>> {
+    let role = RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(signer.clone()));
+    Ok(build_checkpoint(
+        checkpoint_seq,
+        batch_start_seq,
+        batch_end_seq,
+        leaves,
+        CheckpointSigner::new(&role)?,
+    )?)
+}
+
+/// Transparency summary for one checkpoint with `signer` pinned as Checkpoint.
+pub(super) fn log_transparency(
+    checkpoint: &KernelCheckpoint,
+    signer: &Keypair,
+) -> Result<CheckpointTransparencySummary, Box<dyn std::error::Error>> {
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Checkpoint, signer.public_key())])?;
+    Ok(build_checkpoint_transparency(
+        std::slice::from_ref(checkpoint),
+        &keys,
+    )?)
 }

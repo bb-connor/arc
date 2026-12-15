@@ -76,12 +76,17 @@ fn queued_mutation(operation: Operation, change_term: bool) {
         let lease = cluster_authority_lease_view(state).test_unwrap();
         assert!(lease.lease_valid);
         let headers = forwarded_headers(lease.term);
+        let authority = state
+            .config
+            .sqlite_authority_for(state.config.authority_db_path.as_deref().test_unwrap())
+            .test_unwrap();
         let authenticated = validate_authority_mutation_auth(&headers, state).test_unwrap();
         assert_eq!(authenticated, Some(lease.term));
         let before =
             chio_store_sqlite::authority::SqliteAuthorityInspection::open_existing_with_clock(
-                state.config.authority_db_path.as_deref().test_unwrap(),
+                authority.path(),
                 Arc::clone(&state.finding_challenge_clock),
+                authority.enrollment(),
             )
             .test_unwrap()
             .status()
@@ -123,8 +128,9 @@ fn queued_mutation(operation: Operation, change_term: bool) {
         .test_unwrap();
         let after =
             chio_store_sqlite::authority::SqliteAuthorityInspection::open_existing_with_clock(
-                state.config.authority_db_path.as_deref().test_unwrap(),
+                authority.path(),
                 Arc::clone(&state.finding_challenge_clock),
+                authority.enrollment(),
             )
             .test_unwrap()
             .status()

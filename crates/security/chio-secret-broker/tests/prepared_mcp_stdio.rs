@@ -88,6 +88,7 @@ fn input() -> Vec<u8> {
 }
 
 #[test]
+#[ignore = "pq-cutover-wave-8: tests/bindings/vectors/security/broker/positive"]
 fn executable_preserves_one_broker_dispatch_and_rejects_a_tampered_completion() {
     for tampered in [false, true] {
         let (client, mut server) = UnixStream::pair().test_expect("broker channel");

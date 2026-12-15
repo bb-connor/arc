@@ -10,7 +10,7 @@ conversion, blocking/advisory behavior, module epochs, and evaluation metadata.
 The kernel retains capability-token validation, dispatch, and receipt signing.
 
 `create_backend` routes core modules and components by binary format.
-`load_signed_guard` adds manifest checks and detached Ed25519 signature policy.
+`load_signed_guard` adds manifest checks and the detached ML-DSA-87 module signature.
 `load_guards_from_policy` is a separate core-module loading path with declared
 host-function capabilities and an operator allowlist. Callers select the loading
 surface and supply trust configuration explicitly.
@@ -71,8 +71,9 @@ fuel to 10,000,000 units. Fuel measures Wasmtime consumption rather than elapsed
 time. `with_limits` changes backend byte limits; the host traps failed memory
 growth and bounds logs and bundle reads.
 
-Signature verification defaults to requiring a pinned signer. Explicit unsigned
-loading is available when no signer pin exists. A signature authenticates bytes
+Every module needs a `GuardModule` signature by its pinned signer, resolved in
+the host's trusted guard module keys. There is no unsigned loading. Backends
+take their bytes from a `VerifiedModule`. A signature authenticates bytes
 and identity; the guest still runs under execution limits. Blocking guards deny
 guest errors and deny verdicts. Advisory guards allow those outcomes. Malformed
 host action extraction denies before guest evaluation even in advisory mode.
@@ -80,7 +81,8 @@ host action extraction denies before guest evaluation even in advisory mode.
 ## Dependencies
 
 Wasmtime and wasmparser provide execution, format handling, and generated WIT
-bindings. Ed25519, SHA-256, and hex implement module authentication.
+bindings. ML-DSA-87 (through `chio-core`), SHA-256, and hex implement module
+authentication.
 `chio-kernel` supplies guard interfaces; `chio-guards` extracts native actions.
 `arc-swap` supports snapshot replacement, `notify` supports file reload triggers,
 and Chio metrics plus tracing expose evaluation and reload observations.

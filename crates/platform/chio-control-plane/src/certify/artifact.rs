@@ -289,7 +289,7 @@ pub(crate) fn sign_artifact(
     )?;
     Ok(SignedCertificationCheck {
         body,
-        signer_public_key: keypair.public_key(),
+        signer: keypair.public_key().id(),
         signature,
     })
 }
@@ -401,8 +401,9 @@ mod tests {
         let keypair = Keypair::generate();
         let artifact = sign_artifact(body, &keypair).test_expect("sign artifact");
 
+        assert_eq!(artifact.signer, keypair.public_key().id());
         chio_core::crypto::verify_wrapped(
-            &artifact.signer_public_key,
+            &keypair.public_key(),
             CERTIFICATION_SCHEMA,
             &artifact.body,
             &artifact.signature,
