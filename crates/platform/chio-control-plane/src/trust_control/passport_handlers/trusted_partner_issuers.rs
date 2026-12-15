@@ -9,7 +9,8 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use chio_core::crypto::{KeyId, PublicKey};
+use chio_core::crypto::{AuthorityRole, KeyId, PublicKey, RoleKeyResolver};
+use chio_kernel::CapabilityIssuerLease;
 use serde::Deserialize;
 
 use super::{CliError, TrustServiceConfig};
@@ -50,16 +51,16 @@ pub(crate) enum TrustedPartnerIssuersError {
 }
 
 /// Reads the pinned partner issuer keys at `path`. A key repeated anywhere in
-/// the file, or equal to one of `own_authority_keys`, refuses the file.
+/// the file, or one the own Capability lineage `own` resolves (current head
+/// or a key retained after rotation), refuses the file.
 pub(crate) fn load_trusted_partner_issuer_keys(
     path: &Path,
-    own_authority_keys: &[PublicKey],
+    own: &dyn RoleKeyResolver,
 ) -> Result<Vec<PublicKey>, TrustedPartnerIssuersError> {
     let text = std::fs::read_to_string(path)
         .map_err(|error| TrustedPartnerIssuersError::Unreadable(error.to_string()))?;
     let file: TrustedPartnerIssuersFile = serde_json::from_str(&text)
         .map_err(|error| TrustedPartnerIssuersError::Malformed(error.to_string()))?;
-    let own: BTreeSet<KeyId> = own_authority_keys.iter().map(PublicKey::id).collect();
     let mut partners = BTreeSet::new();
     let mut seen = BTreeSet::new();
     let mut keys = Vec::new();
@@ -81,7 +82,7 @@ pub(crate) fn load_trusted_partner_issuer_keys(
                 }
             })?;
             let key_id = key.id();
-            if own.contains(&key_id) {
+            if own.resolve(AuthorityRole::Capability, &key_id).is_some() {
                 return Err(TrustedPartnerIssuersError::OwnAuthorityKey {
                     partner_id: entry.partner_id.clone(),
                     key_id,
@@ -104,23 +105,66 @@ pub(crate) fn load_trusted_partner_issuer_keys(
 pub(crate) const PARTNER_PINS_WITHOUT_ISSUANCE_AUTHORITY: &str =
     "trusted partner issuer pins require the trust service's Capability issuance authority";
 
+/// Refusal when the Capability lineage cannot be pinned for verification.
+pub(crate) const CAPABILITY_AUTHORITY_UNAVAILABLE: &str =
+    "trust-control Capability authority is unavailable for verification";
+
+/// The own Capability key set: the issuance source's verification lease,
+/// covering the current head and every key retained after rotation.
+pub(crate) fn own_capability_lineage(
+    config: &TrustServiceConfig,
+) -> Result<Option<CapabilityIssuerLease>, &'static str> {
+    let Some(source) = config.capability_issuance.as_ref() else {
+        return Ok(None);
+    };
+    source
+        .verification_keys()
+        .map(Some)
+        .map_err(|_| CAPABILITY_AUTHORITY_UNAVAILABLE)
+}
+
 /// Loads and validates `config.trusted_partner_issuers_file` once at
-/// trust-service startup. The own key the pins must stay disjoint from is the
-/// enrolled head of the Capability issuance authority the service signs
-/// with; no seed or database is read here. Absent pins mean no partner key;
-/// any loader error, or pins without an issuance authority, refuses to start.
+/// trust-service startup, disjoint from the own Capability lineage the
+/// service signs and verifies with. Absent pins mean no partner key; any
+/// loader error, pins without an issuance authority, or an unavailable
+/// lineage refuses to start.
 pub(crate) fn load_trusted_partner_issuers(
     config: &TrustServiceConfig,
 ) -> Result<Arc<[PublicKey]>, CliError> {
     let Some(path) = config.trusted_partner_issuers_file.as_deref() else {
         return Ok(Arc::from(Vec::new()));
     };
-    let source = config
-        .capability_issuance
-        .as_ref()
+    let own = own_capability_lineage(config)
+        .map_err(CliError::cli_other_error)?
         .ok_or_else(|| CliError::cli_other_error(PARTNER_PINS_WITHOUT_ISSUANCE_AUTHORITY))?;
-    let own_head = source.with_current_head(|_, issuer| issuer.clone())?;
-    let keys = load_trusted_partner_issuer_keys(path, &[own_head])
+    let keys = load_trusted_partner_issuer_keys(path, &own)
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
     Ok(Arc::from(keys))
+}
+
+/// The one Capability resolver a passport presentation verifies under: the
+/// pinned partner issuer keys, then the own Capability lineage. Every other
+/// role resolves to nothing.
+pub(crate) struct PresentationIssuerKeys {
+    partners: Arc<[PublicKey]>,
+    own: CapabilityIssuerLease,
+}
+
+impl PresentationIssuerKeys {
+    pub(crate) fn new(partners: Arc<[PublicKey]>, own: CapabilityIssuerLease) -> Self {
+        Self { partners, own }
+    }
+}
+
+impl RoleKeyResolver for PresentationIssuerKeys {
+    fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+        if role != AuthorityRole::Capability {
+            return None;
+        }
+        self.partners
+            .iter()
+            .find(|key| key.id() == *id)
+            .cloned()
+            .or_else(|| self.own.resolve(role, id))
+    }
 }

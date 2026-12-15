@@ -10,7 +10,7 @@ use super::report_validation::{
     load_capability_authority_with_deferred_lineage, validate_caller,
 };
 use super::*;
-use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeySet};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeySet, RoleKeyResolver};
 use chio_credentials::{
     verify_oid4vp_direct_post_response, verify_passport_presentation_response,
     verify_signed_oid4vp_request_object,
@@ -710,33 +710,41 @@ const PASSPORT_VERIFICATION_MISSING_POLICY: &str =
 const PASSPORT_FOREIGN_ISSUER: &str =
     "passport credential issuer is neither a trust-control authority key nor a pinned partner issuer key";
 
-/// The resolver a presentation verifies under: this service's own authority
-/// keys and the partner issuer keys validated at startup, each pinned for
-/// `Capability`. A credential whose issuer is any other key is refused with
-/// a named 400 before verification.
+/// Refusal for a presentation door on a service with no Capability issuance
+/// authority: it has no own Capability lineage to verify under.
+const PASSPORT_VERIFICATION_WITHOUT_ISSUANCE_AUTHORITY: &str =
+    "passport verification requires the trust service's Capability issuance authority";
+
+/// The one resolver a presentation verifies under: the partner issuer keys
+/// validated at startup, then the own Capability lineage (current head and
+/// retained keys). A credential whose issuer does not resolve under
+/// Capability is refused with a named 400 before verification.
 fn presentation_issuer_keys(
     state: &TrustServiceState,
     presentation: &PassportPresentationResponse,
-) -> Result<DisjointRoleKeys, Response> {
-    let mut issuer_keys = resolve_public_oid4vp_verifier_trusted_public_keys(
-        &state.config,
-        &state.config.authority_clock(),
-    )
-    .map_err(|error| plain_http_error(StatusCode::CONFLICT, &error.to_string()))?;
-    issuer_keys.extend(state.trusted_partner_issuer_keys.iter().cloned());
+) -> Result<PresentationIssuerKeys, Response> {
+    let own = match own_capability_lineage(&state.config) {
+        Ok(Some(own)) => own,
+        Ok(None) => {
+            return Err(plain_http_error(
+                StatusCode::CONFLICT,
+                PASSPORT_VERIFICATION_WITHOUT_ISSUANCE_AUTHORITY,
+            ));
+        }
+        Err(reason) => return Err(plain_http_error(StatusCode::SERVICE_UNAVAILABLE, reason)),
+    };
+    let keys = PresentationIssuerKeys::new(Arc::clone(&state.trusted_partner_issuer_keys), own);
     for credential in &presentation.passport.credentials {
         let issuer = DidChio::from_str(&credential.unsigned.issuer)
             .map_err(|_| plain_http_error(StatusCode::BAD_REQUEST, PASSPORT_FOREIGN_ISSUER))?;
-        if !issuer_keys.iter().any(|key| &key.id() == issuer.key_id()) {
+        if keys
+            .resolve(AuthorityRole::Capability, issuer.key_id())
+            .is_none()
+        {
             return Err(plain_http_error(StatusCode::BAD_REQUEST, PASSPORT_FOREIGN_ISSUER));
         }
     }
-    DisjointRoleKeys::from_pins(
-        issuer_keys
-            .into_iter()
-            .map(|key| (AuthorityRole::Capability, key)),
-    )
-    .map_err(|error| plain_http_error(StatusCode::CONFLICT, &error.to_string()))
+    Ok(keys)
 }
 
 /// Verifies a challenge presentation at `now`. With an `admission`, the
@@ -2036,6 +2044,7 @@ mod issuer_authority;
 #[path = "passport_handlers/trusted_partner_issuers.rs"]
 mod trusted_partner_issuers;
 pub(crate) use trusted_partner_issuers::load_trusted_partner_issuers;
+use trusted_partner_issuers::{own_capability_lineage, PresentationIssuerKeys};
 
 #[cfg(test)]
 pub(crate) use issuer_authority::provisional_test_observer::observe_provisional_issuer_once;
