@@ -179,30 +179,24 @@ pub(crate) const STEPS: &[Step] = &[
     },
     Step {
         name: "signing wrapper and committed receipt vectors",
-        regenerate: Invocation::Program {
-            program: "uv",
-            args: &[
-                "run",
-                "--with-requirements",
-                "scripts/gen-signing-wrapper-vectors.requirements.txt",
-                "python3",
-                "-I",
-                "scripts/gen-signing-wrapper-vectors.py",
-                "write",
-            ],
-        },
-        check: Invocation::Program {
-            program: "uv",
-            args: &[
-                "run",
-                "--with-requirements",
-                "scripts/gen-signing-wrapper-vectors.requirements.txt",
-                "python3",
-                "-I",
-                "scripts/gen-signing-wrapper-vectors.py",
-                "check",
-            ],
-        },
+        regenerate: cargo(&[
+            "test",
+            "-p",
+            "chio-core-types",
+            "--test",
+            "signing_wrapper_vectors",
+            "--",
+            "--ignored",
+            "--exact",
+            "regenerate_signing_wrapper_vectors",
+        ]),
+        check: cargo(&[
+            "test",
+            "-p",
+            "chio-core-types",
+            "--test",
+            "signing_wrapper_vectors",
+        ]),
         owns: &[
             "tests/bindings/vectors/signing/wrapper/v1.json",
             "tests/bindings/vectors/receipt/committed/v1.json",
