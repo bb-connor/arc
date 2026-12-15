@@ -1,4 +1,5 @@
 use super::*;
+use chio_test_support::ctx::TestUnwrap as _;
 use p256::ecdsa::signature::Signer as _;
 use rsa::pkcs1v15::SigningKey as RsaPkcs1v15SigningKey;
 use rsa::pss::BlindedSigningKey as RsaPssSigningKey;
@@ -241,7 +242,7 @@ fn jwt_bearer_verifier_authenticates_rs256_jwks_token() {
             keys_by_kid: HashMap::from([(
                 "rsa-key-1".to_string(),
                 JwtResolvedJwkPublicKey {
-                    key: JwsVerifyingKey::rsa(public_key).expect("3072-bit RSA key"),
+                    key: JwsVerifyingKey::rsa(public_key).test_unwrap("3072-bit RSA key"),
                     alg_hint: Some(JwsAlgorithm::Rs256),
                 },
             )]),
@@ -297,7 +298,7 @@ fn jwt_bearer_verifier_authenticates_ps256_jwks_token() {
             keys_by_kid: HashMap::from([(
                 "pss-key-1".to_string(),
                 JwtResolvedJwkPublicKey {
-                    key: JwsVerifyingKey::rsa(public_key).expect("3072-bit RSA key"),
+                    key: JwsVerifyingKey::rsa(public_key).test_unwrap("3072-bit RSA key"),
                     alg_hint: Some(JwsAlgorithm::Ps256),
                 },
             )]),
@@ -528,8 +529,8 @@ fn sign_jwt(signer: &dyn chio_core::crypto::Signer, claims: &serde_json::Value) 
         chio_core::crypto::ExemptFormat::JwsSigningInput,
         signing_input.as_bytes(),
     )
-    .expect("JWS signing input");
-    let outcome = signer.sign(message).expect("sign JWT");
+    .test_unwrap("JWS signing input");
+    let outcome = signer.sign(message).test_unwrap("sign JWT");
     let signature = URL_SAFE_NO_PAD.encode(outcome.signature.as_bytes());
     format!("{signing_input}.{signature}")
 }

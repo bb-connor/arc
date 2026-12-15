@@ -1,6 +1,7 @@
 #![cfg(test)]
 #![allow(clippy::expect_used, clippy::unwrap_used, dead_code)]
 
+use chio_test_support::ctx::TestUnwrap as _;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::net::{SocketAddr, TcpListener};
@@ -154,7 +155,7 @@ pub fn sign_jwt(keypair: &Keypair, claims: &Value) -> String {
                 chio_core::crypto::ExemptFormat::JwsSigningInput,
                 signing_input.as_bytes(),
             )
-            .expect("sign JWT")
+            .test_unwrap("sign JWT")
             .as_bytes(),
     );
     format!("{signing_input}.{signature}")
@@ -703,7 +704,7 @@ pub fn base_remote_config(dir: &Path, listen: SocketAddr) -> RemoteServeHttpConf
         receipt_db_path: Some(dir.join("remote-receipts.sqlite3")),
         receipt_trust: Some(chio_kernel::receipt_store::ReceiptTrustSource::fixed(
             chio_kernel::test_support::edge::receipt_trust(kernel_receipt_keypair().public_key())
-                .expect("hosted kernel Receipt trust"),
+                .test_unwrap("hosted kernel Receipt trust"),
         )),
         revocation_db_path: None,
         kernel_receipt_seed_file: Some(write_kernel_receipt_seed(dir)),

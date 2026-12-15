@@ -2,6 +2,7 @@
 //! rules, and every kind reaching the same preparation.
 
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
+use chio_test_support::ctx::TestUnwrap as _;
 
 use super::*;
 use crate::root_exchange::kinds::local_as::{
@@ -258,7 +259,7 @@ fn local_token(claims: &Value) -> String {
         |input| {
             local_keypair()
                 .sign_exempt(chio_core::crypto::ExemptFormat::JwsSigningInput, input)
-                .expect("sign JWS")
+                .test_unwrap("sign JWS")
                 .as_bytes()
                 .to_vec()
         },
@@ -664,7 +665,7 @@ async fn oidc_jwt_refusals() {
     let unsigned = compact(&idp_header(), &oidc_claims(), |input| {
         Keypair::from_seed(&[99; 32])
             .sign_exempt(chio_core::crypto::ExemptFormat::JwsSigningInput, input)
-            .expect("sign JWS")
+            .test_unwrap("sign JWS")
             .as_bytes()
             .to_vec()
     });
@@ -895,7 +896,7 @@ fn local_token_confirmation_is_read_strictly() {
                 chio_core::crypto::ExemptFormat::JwsSigningInput,
                 input.as_bytes(),
             )
-            .expect("sign JWS")
+            .test_unwrap("sign JWS")
             .as_bytes())
     );
     let verify = |token: &str| {

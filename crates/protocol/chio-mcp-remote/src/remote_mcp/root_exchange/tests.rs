@@ -5,6 +5,7 @@
 
 mod kinds;
 
+use chio_test_support::ctx::TestUnwrap as _;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -98,7 +99,7 @@ fn compact(header: &Value, claims: &Value, sign: impl Fn(&[u8]) -> Vec<u8>) -> S
 fn idp_sign(input: &[u8]) -> Vec<u8> {
     idp_keypair()
         .sign_exempt(chio_core::crypto::ExemptFormat::JwsSigningInput, input)
-        .expect("sign JWS")
+        .test_unwrap("sign JWS")
         .as_bytes()
         .to_vec()
 }
@@ -225,7 +226,7 @@ fn loaded_policy(identity_digest: Sha256Digest, edit: impl FnOnce(&mut Value)) -
         "signature": chio_core::crypto::Signature::from_bytes(
             &[0; chio_core::crypto::SIGNATURE_LEN]
         )
-        .unwrap()
+        .test_unwrap("placeholder signature")
         .to_text()
     });
     edit(&mut value);
@@ -1012,7 +1013,7 @@ async fn forged_id_jag_signature_is_refused() {
     let forged = compact(&id_jag_header(), &id_jag_claims(), |input| {
         Keypair::from_seed(&[12; 32])
             .sign_exempt(chio_core::crypto::ExemptFormat::JwsSigningInput, input)
-            .expect("sign JWS")
+            .test_unwrap("sign JWS")
             .as_bytes()
             .to_vec()
     });

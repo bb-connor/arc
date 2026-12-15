@@ -4,6 +4,7 @@
 
 use super::*;
 use chio_control_plane::enterprise_federation::EnterpriseProviderRegistry;
+use chio_test_support::ctx::TestUnwrap as _;
 
 pub(super) const ISSUER: &str = "https://issuer.enterprise.example";
 
@@ -82,7 +83,7 @@ pub(super) fn signed_token(keypair: &Keypair) -> String {
                 chio_core::crypto::ExemptFormat::JwsSigningInput,
                 signing_input.as_bytes(),
             )
-            .expect("sign JWT")
+            .test_unwrap("sign JWT")
             .as_bytes(),
     );
     format!("{signing_input}.{signature}")

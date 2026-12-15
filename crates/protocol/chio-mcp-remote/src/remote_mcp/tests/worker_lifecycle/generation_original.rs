@@ -1,6 +1,7 @@
 //! Request origin survives loss of its HTTP body until the actor is finished.
 
 use super::*;
+use chio_test_support::ctx::TestUnwrap as _;
 
 #[tokio::test]
 async fn mcp_generation_original_same_id_after_disconnect_waits_for_its_actual_actor_result() {
@@ -63,7 +64,7 @@ async fn mcp_generation_original_same_id_after_disconnect_waits_for_its_actual_a
         chio_core::crypto::AuthorityRole::Receipt,
         &receipt.signer,
     )
-    .expect("receipt signer is the enrolled Receipt key");
+    .test_unwrap("receipt signer is the enrolled Receipt key");
     assert!(receipt.verify_signature(&receipt_key).unwrap());
     assert_eq!(
         receipt.action.parameter_hash,
