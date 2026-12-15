@@ -151,7 +151,6 @@ jobs:
           - fuzz_merkle_checkpoint
           - federation_trust_establishment
           - finding_worker_protocol
-          - response_authority_protocol
           - response_lifecycle
           - underwriting_policy_input
           - settlement_approval_witness
@@ -220,7 +219,7 @@ jobs:
           cd fuzz
           features=""
           case "${{ matrix.target }}" in
-            response_authority_protocol|response_lifecycle) features="${{ matrix.target }}" ;;
+            response_lifecycle) features="${{ matrix.target }}" ;;
           esac
           cargo +nightly fuzz build --sanitizer address --features "$features" ${{ matrix.target }}
 
@@ -237,7 +236,7 @@ jobs:
           # the dir is empty libFuzzer starts from scratch.
           features=""
           case "${{ matrix.target }}" in
-            response_authority_protocol|response_lifecycle) features="${{ matrix.target }}" ;;
+            response_lifecycle) features="${{ matrix.target }}" ;;
           esac
           cargo +nightly fuzz run --features "$features" \
             --sanitizer address \

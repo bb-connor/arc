@@ -3,11 +3,12 @@ use super::export_release_readiness;
 
 pub(in crate::commands) fn export_controlled_adoption(
     output: &Path,
+    authorities: &MercuryAuthorities,
 ) -> Result<MercuryControlledAdoptionExportSummary, CliError> {
     ensure_empty_directory(output)?;
 
     let release_readiness_dir = output.join("release-readiness");
-    let release_readiness = export_release_readiness(&release_readiness_dir)?;
+    let release_readiness = export_release_readiness(&release_readiness_dir, authorities)?;
     let workflow_id = release_readiness.workflow_id.clone();
 
     let profile = build_controlled_adoption_profile(&workflow_id)?;

@@ -39,11 +39,7 @@ fn ap23_session_bound_threshold_artifact_cannot_cross_sessions() -> TestResult {
     );
     fixture.approve(proposal)?;
     fixture.request.governed_intent = Some(bound_intent);
-    let other_id = fixture.kernel.open_session(
-        fixture.request.agent_id.clone(),
-        vec![fixture.request.capability.clone()],
-    )?;
-    fixture.kernel.activate_session(&other_id)?;
+    let other_id = fixture.open_tenant_session("threshold-tenant")?;
     let other_context = OperationContext::new(
         other_id,
         context.request_id.clone(),
@@ -140,11 +136,7 @@ fn ap23_session_below_threshold_needs_no_approval_resolver() -> TestResult {
                 Ok(None)
             },
         ));
-    let session_id = fixture.kernel.open_session(
-        fixture.request.agent_id.clone(),
-        vec![fixture.request.capability.clone()],
-    )?;
-    fixture.kernel.activate_session(&session_id)?;
+    let session_id = fixture.open_tenant_session("threshold-tenant")?;
     let context = OperationContext::new(
         session_id,
         RequestId::new(fixture.request.request_id.clone()),
@@ -158,15 +150,7 @@ fn ap23_session_below_threshold_needs_no_approval_resolver() -> TestResult {
 }
 
 fn oauth_session_context(fixture: &Fixture, tenant: &str) -> TestResult<OperationContext> {
-    let session_id = fixture.kernel.open_session(
-        fixture.request.agent_id.clone(),
-        vec![fixture.request.capability.clone()],
-    )?;
-    fixture.kernel.set_session_auth_context(
-        &session_id,
-        crate::kernel::tests::multi_tenant_receipt::oauth_auth_with_enterprise_tenant(tenant),
-    )?;
-    fixture.kernel.activate_session(&session_id)?;
+    let session_id = fixture.open_tenant_session(tenant)?;
     Ok(OperationContext::new(
         session_id,
         RequestId::new(fixture.request.request_id.clone()),

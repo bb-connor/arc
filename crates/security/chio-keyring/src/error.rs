@@ -41,6 +41,11 @@ pub enum KeyringError {
     InvalidWitnessActivation,
     #[error("durable checkpoint equivocation detected")]
     EquivocationDetected,
+    /// A sealed head's branch leaves the retained log before the sealed
+    /// sequence. Dropping only the suffix would keep part of the other
+    /// branch, so the verifier halts as for an equivocation.
+    #[error("a sealed head diverges from the retained key log before its own sequence")]
+    SealedBranchDivergesEarlier,
     #[error("witness storage identity or retained pin contradicts the auditor's durable record")]
     WitnessIdentityChanged,
     #[error("checkpoint validation failed: {0}")]
