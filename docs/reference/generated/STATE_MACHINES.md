@@ -5,34 +5,6 @@
 
 These tables are derived reference material. Their cited protocol documents remain authoritative. Each scope statement limits what its transition relation describes.
 
-## Anchor witness metadata
-
-**Machine:** `anchor_witness_state`
-
-**Scope:** Producer-carried AnchorBatch WitnessState metadata changes only. This relation does not encode verifier routing, witness admission policy, or a transport protocol.
-
-**Sources:** `spec/PROTOCOL.md#anchor-batch-public-witness-lane-w23`
-
-### States
-
-| State | Initial | Terminal |
-|---|---:|---:|
-| `Pending` | yes | no |
-| `Witnessed` | no | no |
-| `Stale` | no | no |
-
-### Transitions
-
-| From | Message | To | Runtime guards |
-|---|---|---|---|
-| `Pending` | `record_verified_receipt` | `Witnessed` | `receipt_matches_batch` |
-| `Witnessed` | `record_verified_receipt` | `Witnessed` | `receipt_matches_batch` |
-| `Witnessed` | `record_verification_failure` | `Stale` | `prior_verification_exists` |
-| `Stale` | `record_verified_receipt` | `Witnessed` | `receipt_matches_batch` |
-| `Stale` | `record_verification_failure` | `Stale` | `prior_verification_exists` |
-
-The generated conformance relation records 1 non-edges across 3 states and 2 messages.
-
 ## Bilateral DSSE producer
 
 **Machine:** `bilateral_dsse_producer`

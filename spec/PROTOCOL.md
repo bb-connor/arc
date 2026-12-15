@@ -585,7 +585,6 @@ unsupported schema IDs fail closed before a peer can use a negotiated feature.
 
 Initial feature names are:
 
-- `accepts_anchor_batch_v1`
 - `accepts_hybrid_signatures`
 - `delegation_chain_binding`
 
