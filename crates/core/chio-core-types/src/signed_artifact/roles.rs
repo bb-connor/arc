@@ -454,6 +454,10 @@ const OTHER_ROLE_ROWS: &[(&str, AuthorityRole)] = &[
 
 const ROW_COUNT: usize = CAPABILITY_ROWS.len() + OTHER_ROLE_ROWS.len();
 
+#[allow(
+    clippy::indexing_slicing,
+    reason = "Evaluated only at compile time: each loop is bounded by its source slice length, the array length is their sum, and an out-of-bounds index fails the build."
+)]
 const fn join_rows() -> [(&'static str, AuthorityRole); ROW_COUNT] {
     let mut rows = [("", Receipt); ROW_COUNT];
     let mut index = 0;
