@@ -6,19 +6,18 @@ The crate verifies the publisher's signature against independently pinned
 keys. The consumer must then check the exact bytes it will use and enforce
 the card's restrictions.
 
-**Migration status.** Verification is blocked until the body freeze registers
-`chio.weights.model-card.v1` for `OperatorConfig`. The staged verifier returns
-`WeightsError::SchemaUnavailable` when registration is absent. Policy, CLI
-and kernel integration remain pending. This path is unreleased.
+**Status.** `chio.weights.model-card.v1` is registered under `OperatorConfig`,
+so verification is live. Policy and CLI integration of the publisher pin file
+remain pending. This path is unreleased.
 
 ## Verify a card and its weights
 
 Collect full publisher keys from trusted operator configuration before opening
 the card. The input is a single canonical JSON `SignedExportEnvelope<ModelCard>`
 with `body`, `signer` and `signature`. The signed `issuer` text conveys no
-authority. A separate cosign bundle cannot make an unsigned card acceptable.
+authority.
 
-The following example shows the call order once the schema is registered.
+The following example shows the call order.
 It reads at most one byte beyond the 1 MiB envelope limit so that the decoder
 can reject an oversized file. Use the returned weights for the model.
 
@@ -67,6 +66,6 @@ checks. `verified.signer()` identifies the pinned publisher key.
 
 ## Related
 
-- [Architecture, refusal cases and legacy lineage](ARCHITECTURE.md)
+- [Architecture and refusal cases](ARCHITECTURE.md)
 - [Canonical JSON](../../../spec/PROTOCOL.md#41-canonical-json)
 - [License](../../../LICENSE)
