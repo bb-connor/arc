@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Arc;
 
 #[cfg(not(target_arch = "wasm32"))]
 use async_trait::async_trait;
@@ -8,13 +10,14 @@ use async_trait::async_trait;
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::crypto::sha256_hex;
 #[cfg(not(target_arch = "wasm32"))]
-use chio_core::crypto::{canonical_json_bytes, Keypair};
+use chio_core::crypto::{canonical_json_bytes, AuthorityRole, Keypair, RoleSigner};
 #[cfg(not(target_arch = "wasm32"))]
 use chio_core::receipt::decision::Decision;
 #[cfg(not(target_arch = "wasm32"))]
 use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection,
-    Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
+    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
+    KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection, Verdict,
+    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
 use serde::Deserialize;
@@ -162,9 +165,30 @@ pub fn replay_receipt_before_allow(
         return Err(invalid("generated replay witness changed"));
     }
 
+    // Fixed replay seeds: one distinct ML-DSA key per kernel authority role.
+    let receipt_key = Keypair::from_seed(&[0x71; 32]);
+    let receipt_public_key = receipt_key.public_key();
+    let signer = |role, keypair: Keypair| RoleSigner::new(role, Arc::new(keypair));
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: signer(AuthorityRole::Receipt, receipt_key),
+            dispatch: signer(AuthorityRole::Dispatch, Keypair::from_seed(&[0x72; 32])),
+            capability: signer(AuthorityRole::Capability, Keypair::from_seed(&[0x73; 32])),
+            checkpoint: Some(signer(
+                AuthorityRole::Checkpoint,
+                Keypair::from_seed(&[0x74; 32]),
+            )),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )
+    .map_err(|error| invalid(format!("replay authorities rejected: {error}")))?;
     let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: Vec::new(),
+        authorities: Arc::new(authorities),
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: Default::default(),
         max_delegation_depth: 5,
         policy_hash: "0".repeat(64),
         allow_sampling: false,
@@ -179,10 +203,11 @@ pub fn replay_receipt_before_allow(
         retention_config: None,
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    })
+    .map_err(|error| invalid(format!("replay kernel build failed: {error}")))?;
     kernel.register_tool_server(Box::new(ReplayServer));
 
-    let subject = Keypair::generate();
+    let subject = Keypair::from_seed(&[0x75; 32]);
     let capability = kernel.issue_capability(
         &subject.public_key(),
         ChioScope {
@@ -208,7 +233,7 @@ pub fn replay_receipt_before_allow(
         capability: capability.clone(),
         tool_name: "trace-tool".to_string(),
         server_id: "trace-server".to_string(),
-        agent_id: subject.public_key().to_hex(),
+        agent_id: subject.public_key().id().to_hex(),
         arguments: serde_json::json!({
             "authority": witness.authority,
             "model_capability": witness.capability,
@@ -236,7 +261,7 @@ pub fn replay_receipt_before_allow(
     }
     let response_signature_valid = response
         .receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&receipt_public_key)
         .map_err(|error| invalid(format!("response receipt signature failed: {error}")))?;
     if !response_signature_valid {
         return Err(invalid("response receipt signature is invalid"));
@@ -256,7 +281,7 @@ pub fn replay_receipt_before_allow(
         ));
     }
     let signature_valid = persisted
-        .verify_integrity_embedded_key()
+        .verify_signature(&receipt_public_key)
         .map_err(|error| invalid(format!("persisted receipt signature failed: {error}")))?;
     if !signature_valid {
         return Err(invalid("persisted receipt signature is invalid"));

@@ -144,8 +144,8 @@ fn default_guardrail() -> ComputerUseMode {
     ComputerUseMode::Guardrail
 }
 
-fn default_imbalance_ratio() -> f64 {
-    10.0
+fn default_imbalance_ratio_millis() -> u32 {
+    10_000
 }
 
 fn default_true() -> bool {
@@ -156,8 +156,8 @@ fn default_velocity_window_secs() -> u64 {
     60
 }
 
-fn default_burst_factor() -> f64 {
-    1.0
+fn default_burst_factor_millis() -> u32 {
+    1_000
 }
 
 #[cfg(test)]

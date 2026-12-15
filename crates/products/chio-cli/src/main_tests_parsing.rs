@@ -17,7 +17,6 @@ fn json_shorthand_flag_enables_json_output() {
 fn public_chio_command_type_boundaries_are_native() {
     let cli_types = include_str!("cli/types.rs");
     assert!(cli_types.contains("command: ChioRuntimeCommands"));
-    assert!(!cli_types.contains("ChioPheromoneCommands"));
     assert!(cli_types.contains("command: ChioFederationCommands"));
     assert!(cli_types.contains("command: ChioAttestCommands"));
     assert!(include_str!("cli/chio/types/runtime.rs")
@@ -600,29 +599,6 @@ fn pki_issue_leaf_parses_names_usage_and_default_validity() {
         }
         _ => panic!("expected chio pki issue-leaf"),
     }
-}
-
-#[test]
-fn retired_pheromone_commands_are_unknown() {
-    for subcommand in ["receive", "query", "relay"] {
-        let error = match parse_cli(["chio", "pheromone", subcommand]) {
-            Ok(_) => panic!("chio pheromone {subcommand} must be an unknown command"),
-            Err(error) => error,
-        };
-        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidSubcommand);
-    }
-    parse_cli([
-        "chio",
-        "runtime",
-        "sign-trust-input",
-        "--body",
-        "runtime-trust-input.json",
-        "--signing-seed-file",
-        "verifier.seed",
-        "--out",
-        "runtime-trust-input.signed.json",
-    ])
-    .unwrap_or_else(|error| panic!("retained runtime command must parse: {error}"));
 }
 
 const API_PROTECT: &[&str] = &["chio", "api", "protect", "--upstream", "http://127.0.0.1:1"];

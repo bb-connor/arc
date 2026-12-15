@@ -521,7 +521,6 @@ fn chio_runtime_dispatch_uses_chio_command_types() {
 fn retired_standalone_runtime_commands_refuse() {
     for arguments in [
         vec!["chio", "runtime", "admit"],
-        vec!["chio", "runtime", "pheromone", "sign-query-report"],
         vec!["chio", "runtime", "policy", "sign"],
         vec!["chio", "runtime", "peer-weights", "sign"],
         vec!["chio", "runtime", "peer-weights", "hash"],

@@ -157,15 +157,12 @@ fn patch_stats(content: &str) -> PatchStats {
     }
 }
 
-fn imbalance_ratio(additions: usize, deletions: usize) -> f64 {
-    match (additions, deletions) {
-        (0, 0) => 0.0,
-        (0, _) => deletions as f64,
-        (_, 0) => additions as f64,
-        _ => {
-            let larger = additions.max(deletions) as f64;
-            let smaller = additions.min(deletions) as f64;
-            larger / smaller
-        }
-    }
+/// True when the ratio of the larger to the smaller of `additions` and
+/// `deletions` exceeds `max_millis` thousandths. A side of zero counts as one,
+/// so a one-sided patch has the ratio of its line count. Integer arithmetic
+/// throughout, so the decision never depends on float rounding.
+fn imbalance_exceeds(additions: usize, deletions: usize, max_millis: u32) -> bool {
+    let larger = u128::try_from(additions.max(deletions)).unwrap_or(u128::MAX);
+    let smaller = u128::try_from(additions.min(deletions).max(1)).unwrap_or(u128::MAX);
+    larger.saturating_mul(1_000) > u128::from(max_millis).saturating_mul(smaller)
 }
