@@ -402,8 +402,7 @@ async fn public_direct_post_refuses_untrusted_issuer_before_any_fetch() {
 
     // The verifier request carries an EMPTY issuer allowlist.
     let request = register_request(&config, Vec::new(), now);
-    let response_jwt =
-        portable_response(&passport, &issuer_url, &attacker, &holder, &request, now);
+    let response_jwt = portable_response(&passport, &issuer_url, &attacker, &holder, &request, now);
 
     let response = handle_public_submit_oid4vp_response(
         State(state_with(config, Arc::new(FixedClock::new(now)))),
@@ -438,7 +437,10 @@ async fn oid4vp_request_creation_is_refused_without_an_exempt_jws_signer() {
         axum::http::HeaderValue::from_static("Bearer token"),
     );
     let response = handle_create_oid4vp_request(
-        State(state_with(config, Arc::new(FixedClock::new(BASE_UNIX_SECS)))),
+        State(state_with(
+            config,
+            Arc::new(FixedClock::new(BASE_UNIX_SECS)),
+        )),
         headers,
         axum::Json(CreateOid4vpRequest {
             disclosure_claims: Vec::new(),
@@ -557,8 +559,14 @@ async fn public_direct_post_refuses_acceptance_past_request_expiry() {
     let passport = build_passport(&subject, base);
     let holder = portable_holder_keys(&subject, &passport, advertise_url, base);
     let request = register_request(&config, Vec::new(), base);
-    let response_jwt =
-        portable_response(&passport, advertise_url, &authority, &holder, &request, base);
+    let response_jwt = portable_response(
+        &passport,
+        advertise_url,
+        &authority,
+        &holder,
+        &request,
+        base,
+    );
 
     let clock = Arc::new(SteppingClock {
         base_secs: base,
@@ -616,8 +624,14 @@ async fn public_direct_post_refuses_credential_expired_during_the_wait() {
     let passport = build_passport_until(&subject, base, credential_valid_until);
     let holder = portable_holder_keys(&subject, &passport, advertise_url, base);
     let request = register_request(&config, Vec::new(), base);
-    let response_jwt =
-        portable_response(&passport, advertise_url, &authority, &holder, &request, base);
+    let response_jwt = portable_response(
+        &passport,
+        advertise_url,
+        &authority,
+        &holder,
+        &request,
+        base,
+    );
 
     let clock = Arc::new(SteppingClock {
         base_secs: base,
@@ -723,4 +737,71 @@ async fn public_direct_post_reads_the_local_authority_database_without_writing()
         floor,
         "the public direct post advanced the authority clock floor"
     );
+}
+
+/// A direct post's holder inputs go through the bounded original-byte reader:
+/// a member given twice is refused even when its last value is valid, and an
+/// input over its bound is refused before parsing.
+#[test]
+fn direct_post_holder_inputs_refuse_duplicate_members_and_oversized_inputs() {
+    let now = BASE_UNIX_SECS;
+    let subject = Keypair::generate();
+    let passport = build_passport(&subject, now);
+    let holder = portable_holder_keys(&subject, &passport, "https://verifier.example", now);
+    let form = direct_post_form(String::new(), &holder);
+    assert!(direct_post_holder_inputs(&form).is_ok());
+
+    let duplicated = |text: &str| -> String {
+        let value: serde_json::Value = serde_json::from_str(text).test_unwrap();
+        let (name, member) = value.as_object().test_unwrap().iter().next().test_unwrap();
+        format!(
+            "{{{}:{},{}",
+            serde_json::to_string(name).test_unwrap(),
+            member,
+            &text[1..]
+        )
+    };
+    let padded = |text: &str, bound: usize| format!("{text}{}", " ".repeat(bound));
+    let binding = form.holder_key_binding.clone().test_unwrap();
+    let keys = form.holder_keys.clone().test_unwrap();
+    let cases = [
+        (
+            "binding duplicate member",
+            Some(duplicated(&binding)),
+            None,
+            "OID4VP holder_key_binding is not valid: urn:chio:error:attest:signed-json-invalid-input",
+        ),
+        (
+            "binding oversized",
+            Some(padded(&binding, DIRECT_POST_BINDING_MAX_BYTES)),
+            None,
+            "OID4VP holder_key_binding is not valid: urn:chio:error:attest:signed-json-too-large",
+        ),
+        (
+            "holder keys duplicate member",
+            None,
+            Some(duplicated(&keys)),
+            "OID4VP holder_keys is not valid: urn:chio:error:attest:signed-json-invalid-input",
+        ),
+        (
+            "holder keys oversized",
+            None,
+            Some(padded(&keys, DIRECT_POST_HOLDER_KEYS_MAX_BYTES)),
+            "OID4VP holder_keys is not valid: urn:chio:error:attest:signed-json-too-large",
+        ),
+    ];
+    for (case, binding, keys, expected) in cases {
+        let mut bad = direct_post_form(String::new(), &holder);
+        if let Some(binding) = binding {
+            bad.holder_key_binding = Some(binding);
+        }
+        if let Some(keys) = keys {
+            bad.holder_keys = Some(keys);
+        }
+        assert_eq!(
+            direct_post_holder_inputs(&bad).err().as_deref(),
+            Some(expected),
+            "{case}"
+        );
+    }
 }

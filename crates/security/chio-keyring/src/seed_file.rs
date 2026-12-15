@@ -9,6 +9,9 @@ pub const SEED_FILE_MAX_BYTES: usize = 128;
 const PREFIX: &[u8] = b"chio-seed.v1 ";
 const BOOTSTRAP: &str = "key_log_bootstrap";
 
+mod derivation;
+pub use derivation::SUBJECT_DERIVATION_VERSION;
+
 /// The complete set of destinations a seed may be provisioned for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SeedBinding {

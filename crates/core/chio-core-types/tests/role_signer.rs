@@ -1428,7 +1428,7 @@ fn role_table_matches_the_card() {
         (GovernanceAuthority, 7),
         (OperatorConfig, 9),
         (SecretBroker, 7),
-        (AttestationAuthority, 3),
+        (AttestationAuthority, 2),
         (ProofBundleIssuer, 2),
         (AuditRunner, 1),
         (TrustServiceAttestation, 25),
@@ -1447,7 +1447,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 290);
+    assert_eq!(schema_role_rows().len(), 289);
 }
 
 #[test]
@@ -1728,7 +1728,7 @@ fn role_rows_and_lists_partition_the_registry() {
             unsigned.len(),
             sealed.len()
         ),
-        (290, 2, 0, 63, 49, 2)
+        (289, 2, 0, 64, 49, 2)
     );
     assert_eq!(registry.len(), 406);
 }
@@ -1986,10 +1986,6 @@ fn migration_transition_key_is_refused_for_key_log_events() {
 #[test]
 fn freeze_tranche_two_finding_ids_leave_subject() {
     for (schema_id, role) in [
-        (
-            "chio.finding.hosted-replication-check.v1",
-            AuthorityRole::AttestationAuthority,
-        ),
         (
             "chio.finding.worker-attested-result.v1",
             AuthorityRole::AttestationAuthority,

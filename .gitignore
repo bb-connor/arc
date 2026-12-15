@@ -151,3 +151,6 @@ spec/ietf/*.v3.xml
 
 # Per-run ClusterFuzzLite target selection written by cflite workflows.
 /.clusterfuzzlite/selected-targets
+
+# Built by scripts/build-ios-framework.sh --install; never committed.
+/sdks/swift/Frameworks/
