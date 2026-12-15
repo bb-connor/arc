@@ -41,8 +41,8 @@ use chio_settle::{
 };
 use chio_test_support::prelude::*;
 use chio_web3_release::{
-    issue_bond_offer, issue_escrow_offer, verify_bond_offer, verify_escrow_offer,
-    BondOfferRequest, EscrowOfferRequest, VerifiedBondOffer, VerifiedEscrowOffer,
+    issue_bond_offer, issue_escrow_offer, verify_bond_offer, verify_escrow_offer, BondOfferRequest,
+    EscrowOfferRequest, VerifiedBondOffer, VerifiedEscrowOffer,
 };
 use reqwest::Client;
 use serde_json::{json, Value};
@@ -58,25 +58,29 @@ pub fn repo_root() -> PathBuf {
         .test_expect("repo root")
 }
 
-/// True when Node can load the devnet's ethers and ganache packages.
-pub fn runtime_devnet_prereqs_available() -> bool {
+/// Why the local devnet cannot run here, or `None` when Node can load the
+/// devnet's ethers and ganache packages. Callers print the cause as a named
+/// skip; the devnet flows are a known gap left to CI.
+pub fn devnet_unavailable_cause() -> Option<String> {
     let contracts_dir = repo_root().join("contracts");
-    if !contracts_dir.join("node_modules/ethers").exists()
-        || !contracts_dir.join("node_modules/ganache").exists()
-    {
-        return false;
+    for package in ["ethers", "ganache"] {
+        if !contracts_dir.join("node_modules").join(package).exists() {
+            return Some(format!("contracts/node_modules/{package} is not installed"));
+        }
     }
-    matches!(
-        Command::new("node")
-            .arg("--input-type=module")
-            .arg("-e")
-            .arg("await import('ethers'); await import('ganache');")
-            .current_dir(&contracts_dir)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status(),
-        Ok(status) if status.success()
-    )
+    match Command::new("node")
+        .arg("--input-type=module")
+        .arg("-e")
+        .arg("await import('ethers'); await import('ganache');")
+        .current_dir(&contracts_dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+    {
+        Ok(status) if status.success() => None,
+        Ok(status) => Some(format!("node cannot load ethers and ganache ({status})")),
+        Err(error) => Some(format!("node is not runnable ({error})")),
+    }
 }
 
 pub struct DevnetGuard {
@@ -412,7 +416,11 @@ impl Devnet {
         label: &str,
         amount_units: u64,
         lifetime_secs: u64,
-    ) -> TestResult<(PreparedEscrowCreate, VerifiedEscrowOffer, EvmTransactionReceipt)> {
+    ) -> TestResult<(
+        PreparedEscrowCreate,
+        VerifiedEscrowOffer,
+        EvmTransactionReceipt,
+    )> {
         let now = self.now().await?;
         let request = self.escrow_request(label, amount_units, now, lifetime_secs)?;
         let offer = self.escrow_offer(&request, now)?;
