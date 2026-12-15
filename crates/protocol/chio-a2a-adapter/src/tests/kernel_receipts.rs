@@ -145,7 +145,7 @@ async fn kernel_e2e_a2a_invocation_produces_allow_receipt() {
         .await
         .expect("evaluate A2A tool call");
 
-    assert_eq!(response.verdict, Verdict::Allow);
+    assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     assert_eq!(response.receipt.body().decision, Some(Decision::Allow));
     assert_eq!(response.receipt.body().tool_name, "research");
     assert_eq!(response.receipt.body().tool_server, expected_server_id);
@@ -262,7 +262,7 @@ async fn kernel_e2e_a2a_query_api_key_invocation_produces_allow_receipt() {
         .await
         .expect("evaluate query-auth A2A tool call");
 
-    assert_eq!(response.verdict, Verdict::Allow);
+    assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     assert_eq!(response.receipt.body().decision, Some(Decision::Allow));
     assert_eq!(
         response.output.expect("tool output").into_value()["task"]["artifacts"][0]["parts"][0]
@@ -319,7 +319,7 @@ async fn kernel_e2e_a2a_basic_auth_invocation_produces_allow_receipt() {
         .await
         .expect("evaluate basic-auth A2A tool call");
 
-    assert_eq!(response.verdict, Verdict::Allow);
+    assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     assert_eq!(response.receipt.body().decision, Some(Decision::Allow));
     assert_eq!(
         response.output.expect("tool output").into_value()["task"]["artifacts"][0]["parts"][0]
@@ -384,7 +384,7 @@ async fn kernel_e2e_a2a_mtls_invocation_produces_allow_receipt() {
         .await
         .expect("evaluate mTLS A2A tool call");
 
-    assert_eq!(response.verdict, Verdict::Allow);
+    assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     assert_eq!(response.receipt.body().decision, Some(Decision::Allow));
     assert_eq!(response.receipt.body().tool_server, expected_server_id);
     assert_eq!(
@@ -678,7 +678,7 @@ async fn kernel_e2e_a2a_cancel_task_produces_allow_receipt() {
         .await
         .expect("evaluate cancel-task A2A tool call");
 
-    assert_eq!(response.verdict, Verdict::Allow);
+    assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     assert_eq!(response.receipt.body().decision, Some(Decision::Allow));
     assert_eq!(
         response.output.expect("cancel task output").into_value()["task"]["status"]["state"],
@@ -734,7 +734,7 @@ async fn kernel_e2e_a2a_streaming_invocation_produces_allow_receipt() {
         .await
         .expect("evaluate streaming A2A tool call");
 
-    assert_eq!(response.verdict, Verdict::Allow);
+    assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     assert_eq!(response.receipt.body().decision, Some(Decision::Allow));
     let stream = response.output.expect("stream output").into_stream();
     assert_eq!(stream.chunk_count(), 3);
@@ -848,7 +848,7 @@ async fn kernel_e2e_a2a_subscribe_task_produces_allow_receipt() {
         .await
         .expect("evaluate subscribe-to-task A2A tool call");
 
-    assert_eq!(response.verdict, Verdict::Allow);
+    assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     assert_eq!(response.receipt.body().decision, Some(Decision::Allow));
     let stream = response.output.expect("stream output").into_stream();
     assert_eq!(stream.chunk_count(), 3);
@@ -1020,7 +1020,7 @@ async fn kernel_e2e_oauth_client_credentials_allows_request() {
         .await
         .expect("evaluate OAuth-backed A2A tool call");
 
-    assert_eq!(response.verdict, Verdict::Allow);
+    assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     assert_eq!(response.receipt.body().decision, Some(Decision::Allow));
     assert_eq!(
         response.output.expect("tool output").into_value()["message"]["parts"][0]["text"],
@@ -1029,6 +1029,9 @@ async fn kernel_e2e_oauth_client_credentials_allows_request() {
     let requests = server.requests();
     assert_eq!(requests.len(), 3);
     assert!(requests[1].starts_with("POST /oauth/token HTTP/1.1"));
-    assert!(requests[2].contains("Authorization: Bearer oauth-access-token"));
+    assert!(has_header(
+        &requests[2],
+        "Authorization: Bearer oauth-access-token"
+    ));
     server.join();
 }

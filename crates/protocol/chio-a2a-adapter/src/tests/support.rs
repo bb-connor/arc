@@ -539,7 +539,7 @@ impl FakeMtlsA2aServer {
                 } else if first_line.starts_with("POST /rpc") {
                     assert!(request.contains("\"method\":\"SendMessage\""));
                     assert!(request.contains("\"targetSkillId\":\"research\""));
-                    assert!(!request.contains("Authorization: Bearer"));
+                    assert!(!has_header(&request, "Authorization: Bearer"));
                     json!({
                         "jsonrpc": "2.0",
                         "id": 1,
@@ -773,6 +773,24 @@ pub(super) fn write_http_event_stream_response<W: Write>(stream: &mut W, status:
         .expect("write response");
 }
 
+/// True when `request` carries a header line `Name: value...`. Header
+/// names compare case-insensitively (ureq 3 sends them in lower case); the
+/// value must start with the given text.
+pub(super) fn has_header(request: &str, line: &str) -> bool {
+    let Some((name, value)) = line.split_once(": ") else {
+        return false;
+    };
+    let head = request.split("\r\n\r\n").next().unwrap_or(request);
+    head.lines().skip(1).any(|header| {
+        header
+            .split_once(':')
+            .is_some_and(|(header_name, header_value)| {
+                header_name.eq_ignore_ascii_case(name)
+                    && header_value.trim_start().starts_with(value)
+            })
+    })
+}
+
 pub(super) fn find_header_end(request: &[u8]) -> Option<usize> {
     request
         .windows(4)
@@ -808,7 +826,7 @@ pub(super) fn response_for_jsonrpc(request: &str, scenario: TestScenario) -> Tes
         match scenario {
             TestScenario::BlockingMessage | TestScenario::BearerRequired => {
                 if matches!(scenario, TestScenario::BearerRequired) {
-                    assert!(request.contains("Authorization: Bearer secret-token"));
+                    assert!(has_header(&request, "Authorization: Bearer secret-token"));
                 }
                 json!({
                 "jsonrpc": "2.0",
@@ -835,7 +853,10 @@ pub(super) fn response_for_jsonrpc(request: &str, scenario: TestScenario) -> Tes
             .into(),
             TestScenario::OAuthClientCredentialsRequired
             | TestScenario::OAuthClientCredentialsSingleInvoke => {
-                assert!(request.contains("Authorization: Bearer oauth-access-token"));
+                assert!(has_header(
+                    &request,
+                    "Authorization: Bearer oauth-access-token"
+                ));
                 json!({
                     "jsonrpc": "2.0",
                     "id": 1,
@@ -855,7 +876,10 @@ pub(super) fn response_for_jsonrpc(request: &str, scenario: TestScenario) -> Tes
                 .into()
             }
             TestScenario::OpenIdClientCredentialsRequired => {
-                assert!(request.contains("Authorization: Bearer oidc-access-token"));
+                assert!(has_header(
+                    &request,
+                    "Authorization: Bearer oidc-access-token"
+                ));
                 json!({
                     "jsonrpc": "2.0",
                     "id": 1,
@@ -997,29 +1021,29 @@ pub(super) fn response_for_http_send(request: &str, scenario: TestScenario) -> T
             "task": task_payload("TASK_STATE_COMPLETED", true)
         }),
         TestScenario::BasicRequired => {
-            assert!(request.contains("Authorization: Basic "));
-            assert!(!request.contains("Authorization: Bearer"));
+            assert!(has_header(&request, "Authorization: Basic "));
+            assert!(!has_header(&request, "Authorization: Bearer"));
             json!({
                 "task": task_payload("TASK_STATE_COMPLETED", true)
             })
         }
         TestScenario::ApiKeyRequired => {
-            assert!(request.contains("X-A2A-Key: secret-key"));
-            assert!(!request.contains("Authorization: Bearer"));
+            assert!(has_header(&request, "X-A2A-Key: secret-key"));
+            assert!(!has_header(&request, "Authorization: Bearer"));
             json!({
                 "task": task_payload("TASK_STATE_COMPLETED", true)
             })
         }
         TestScenario::ApiKeyQueryRequired => {
             assert!(request.starts_with("POST /message:send?a2a_key=secret-key "));
-            assert!(!request.contains("Authorization: Bearer"));
+            assert!(!has_header(&request, "Authorization: Bearer"));
             json!({
                 "task": task_payload("TASK_STATE_COMPLETED", true)
             })
         }
         TestScenario::ApiKeyCookieRequired => {
-            assert!(request.contains("Cookie: a2a_session=secret-cookie"));
-            assert!(!request.contains("Authorization: Bearer"));
+            assert!(has_header(&request, "Cookie: a2a_session=secret-cookie"));
+            assert!(!has_header(&request, "Authorization: Bearer"));
             json!({
                 "task": task_payload("TASK_STATE_COMPLETED", true)
             })
@@ -1153,7 +1177,7 @@ pub(super) fn response_for_oauth_token(request: &str, scenario: TestScenario) ->
     assert!(request.starts_with("POST /oauth/token"));
     assert!(request.contains("grant_type=client_credentials"));
     assert!(
-        request.contains("Authorization: Basic")
+        has_header(&request, "Authorization: Basic")
             || (request.contains("client_id=client-id")
                 && request.contains("client_secret=client-secret"))
     );

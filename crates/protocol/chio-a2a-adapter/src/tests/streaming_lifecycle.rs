@@ -81,7 +81,7 @@ async fn adapter_jsonrpc_streaming_invocation_returns_complete_stream() {
     let requests = server.requests();
     assert_eq!(requests.len(), 2);
     assert!(requests[1].contains("\"method\":\"SendStreamingMessage\""));
-    assert!(requests[1].contains("Accept: text/event-stream"));
+    assert!(has_header(&requests[1], "Accept: text/event-stream"));
     server.join();
 }
 
@@ -276,7 +276,7 @@ async fn adapter_http_json_streaming_invocation_returns_complete_stream() {
     let requests = server.requests();
     assert_eq!(requests.len(), 2);
     assert!(requests[1].contains("POST /message:stream HTTP/1.1"));
-    assert!(requests[1].contains("Accept: text/event-stream"));
+    assert!(has_header(&requests[1], "Accept: text/event-stream"));
     server.join();
 }
 
@@ -352,7 +352,7 @@ async fn adapter_jsonrpc_subscribe_task_returns_complete_stream() {
     let requests = server.requests();
     assert_eq!(requests.len(), 2);
     assert!(requests[1].contains("\"method\":\"SubscribeToTask\""));
-    assert!(requests[1].contains("Accept: text/event-stream"));
+    assert!(has_header(&requests[1], "Accept: text/event-stream"));
     server.join();
 }
 
@@ -395,7 +395,7 @@ async fn adapter_http_json_subscribe_task_returns_complete_stream() {
     let requests = server.requests();
     assert_eq!(requests.len(), 2);
     assert!(requests[1].starts_with("GET /tasks/task-1:subscribe HTTP/1.1"));
-    assert!(requests[1].contains("Accept: text/event-stream"));
+    assert!(has_header(&requests[1], "Accept: text/event-stream"));
     server.join();
 }
 
