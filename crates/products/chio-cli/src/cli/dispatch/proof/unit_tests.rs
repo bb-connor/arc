@@ -172,15 +172,15 @@ const STATUS_OPERATOR_SEED: u8 = 42;
 const STATUS_AUTHORITY_SEED: u8 = 102;
 
 fn fixture_key(seed: u8) -> chio_core_types::Keypair {
-    chio_core_types::Keypair::from_seed(&[seed; 32])
+    chio_control_plane::test_keys::keypair(seed)
 }
 
 /// Fixture key `seed` as the role signer the schema table gives `schema`.
 fn test_schema_signer(schema: &str, seed: u8) -> chio_core_types::crypto::RoleSigner {
-    let Some(role) = chio_core_types::crypto::registered_wrapper_schema_role(schema) else {
-        panic!("{schema} has no registered signing role");
-    };
-    chio_core_types::crypto::RoleSigner::new(role, std::sync::Arc::new(fixture_key(seed)))
+    use chio_test_support::prelude::TestResultOk;
+    let role = chio_core_types::crypto::registered_wrapper_schema_role(schema)
+        .test_expect("the fixture schema has a registered signing role");
+    chio_control_plane::test_keys::role_signer(seed, role)
 }
 
 /// Writes the Finding signer enrollment file: each schema id to the pk1 keys

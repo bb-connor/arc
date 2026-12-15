@@ -24,10 +24,8 @@ fn status_operator_key() -> chio_core_types::crypto::PublicKey {
 
 /// The resolver a status projection verifies the operator's epoch under.
 fn status_operator_keys() -> DisjointRoleKeys {
-    match DisjointRoleKeys::from_pins([(AuthorityRole::Subject, status_operator_key())]) {
-        Ok(keys) => keys,
-        Err(error) => panic!("status operator enrollment refused: {error}"),
-    }
+    DisjointRoleKeys::from_pins([(AuthorityRole::Subject, status_operator_key())])
+        .test_expect("status operator enrollment")
 }
 
 fn response(proof_kind: &str) -> FindingStatusProofResponse {

@@ -31,6 +31,7 @@ use chio_finding_verifier::FindingNonceResolver;
 use chio_open_market::purchase_verification::{
     derive_payment_operation_id, derive_purchase_intent_id,
 };
+use chio_test_support::prelude::TestResultOk;
 use wiremock::matchers::{body_string, header, method, path as path_matcher, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -993,10 +994,7 @@ const CHALLENGE_BUNDLE_DIGEST: &str =
 
 /// A fixed body reference from a 64-hex test digest.
 fn body_ref(hex: &str) -> SignedBodyRef {
-    match SignedBodyRef::from_hex(hex) {
-        Ok(reference) => reference,
-        Err(error) => panic!("test body reference {hex}: {error}"),
-    }
+    SignedBodyRef::from_hex(hex).test_expect("fixture digest is a body reference")
 }
 
 /// The issuer key the verified-fix finding golden is signed by.
@@ -1836,11 +1834,8 @@ fn challenge_signs_under_the_challenger_the_document_names() {
     assert_eq!(signed.signer, challenger_id);
     // The pinned audit authority is irrelevant to a buyer submission, which
     // the artifact authorizes by the challenger its body names.
-    let keys =
-        match DisjointRoleKeys::from_pins([(AuthorityRole::Subject, challenger.public_key())]) {
-            Ok(keys) => keys,
-            Err(error) => panic!("challenger enrollment refused: {error}"),
-        };
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, challenger.public_key())])
+        .test_expect("challenger enrollment");
     verify_signed_challenge(signed, &test_keys::key_id(9), Some(&challenger_id), &keys).unwrap();
 }
 
@@ -1896,11 +1891,8 @@ fn challenge_dry_run_digests_match_an_independent_computation() {
     );
 
     let issuer = golden_finding_issuer_key();
-    let issuer_keys = match DisjointRoleKeys::from_pins([(AuthorityRole::Subject, issuer.clone())])
-    {
-        Ok(keys) => keys,
-        Err(error) => panic!("issuer enrollment refused: {error}"),
-    };
+    let issuer_keys = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, issuer.clone())])
+        .test_expect("issuer enrollment");
     assert_eq!(
         prepared.challenge.finding_artifact_ref,
         chio_finding::verify_finding(&accepted.finding, &issuer.id(), &issuer_keys).unwrap(),

@@ -1132,6 +1132,7 @@ mod rpc_tests;
 mod finding_role_key_tests {
     use super::*;
     use chio_core_types::crypto::{registered_wrapper_schema_role, Keypair, RoleKeyResolver};
+    use chio_test_support::prelude::{TestResultErr, TestResultOk};
 
     const POOL_ALLOCATION_SCHEMA: &str = "chio.finding.pool-allocation.v1";
 
@@ -1155,12 +1156,10 @@ mod finding_role_key_tests {
             issuer.to_text()
         ))?;
         let keys = finding_role_keys(&enrollment, &[])?;
-        let (Some(role), Some(other_role)) = (
-            registered_wrapper_schema_role(chio_finding::FINDING_SCHEMA_V1),
-            registered_wrapper_schema_role(POOL_ALLOCATION_SCHEMA),
-        ) else {
-            panic!("the test schemas have registered roles");
-        };
+        let role = registered_wrapper_schema_role(chio_finding::FINDING_SCHEMA_V1)
+            .test_expect("the finding schema has a registered role");
+        let other_role = registered_wrapper_schema_role(POOL_ALLOCATION_SCHEMA)
+            .test_expect("the pool allocation schema has a registered role");
         assert_ne!(role, other_role);
         assert_eq!(keys.resolve(role, &issuer.id()), Some(issuer.clone()));
         assert_eq!(keys.resolve(other_role, &issuer.id()), None);
@@ -1213,9 +1212,8 @@ mod finding_role_key_tests {
         let enrollment = document(&format!(
             r#"{{"schemaKeys":{{"{schema}":["{issuer}","{issuer}"]}}}}"#
         ))?;
-        let Err(error) = finding_role_keys(&enrollment, &[]) else {
-            panic!("a key repeated under one role must be refused");
-        };
+        let error = finding_role_keys(&enrollment, &[])
+            .test_expect_err("a key repeated under one role must be refused");
         assert!(error.to_string().contains(&format!(
             "{FINDING_ROLE_KEYS_PATH_ENV} repeats one key under one role"
         )));
