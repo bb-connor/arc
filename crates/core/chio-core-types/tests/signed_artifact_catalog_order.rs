@@ -125,11 +125,11 @@ fn built_in_catalog_matches_pinned_rows_in_order() -> Result<(), serde_json::Err
     );
     assert_eq!(
         chio_core_types::KNOWN_SIGNED_ARTIFACT_SCHEMAS.len(),
-        CATALOG_ROWS - RETIRED.len() + 9,
+        CATALOG_ROWS - RETIRED.len() + 10,
         "catalog row count changed"
     );
     // Preserve the original catalog digest and pin the CR-7, B3, CR-4,
-    // f1-seal, CR-1, CR-6 and B2 appends.
+    // f1-seal, CR-1, CR-6, B2 and model-card appends.
     let Some(current) = serialized.strip_suffix(concat!(
         "chio.authority-recovery.v1\t\t\n",
         "chio.channel.reservation-payer.v1\t\t\n",
@@ -138,12 +138,11 @@ fn built_in_catalog_matches_pinned_rows_in_order() -> Result<(), serde_json::Err
         "chio.web3-bond-release-key-offer.v1\t\t\n",
         "chio.seal.key-delegation.v1\t\t\n",
         "chio.holder-key-binding.v1\t\t\n",
-        "chio.finding.pool-mutation-receipt.v1		
-",
-        "chio.seal.operator-enrolment.v1		
-",
+        "chio.finding.pool-mutation-receipt.v1\t\t\n",
+        "chio.seal.operator-enrolment.v1\t\t\n",
+        "chio.weights.model-card.v1\t\t\n",
     )) else {
-        panic!("expected the pending CR-7, B3, CR-4, f1-seal, CR-1, CR-6 and B2 rows last");
+        panic!("expected the pending CR-7, B3, CR-4, f1-seal, CR-1, CR-6, B2 and model-card rows last");
     };
     assert_eq!(
         current,

@@ -24,4 +24,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     ("chio.finding.pool-mutation-receipt.v1", None),
     // Cold-root seal statement, no role (f1-seal 5.3, w2a B2).
     ("chio.seal.operator-enrolment.v1", None),
+    // Model-card publisher statement under OperatorConfig (lead ruling).
+    ("chio.weights.model-card.v1", None),
 ];

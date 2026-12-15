@@ -37,8 +37,8 @@ const PAE: &[u8] = b"DSSEv1 4 type 2 {}";
 const TREATY_EPOCH: &str = "chio.treaty-epoch.v1";
 
 /// `chio.bedrock.iam-principals.v1` joins this list in the change after
-/// main registers it, and `chio.weights.model-card.v1` at the body freeze.
-const OPERATOR_CONFIG_SCHEMAS: [&str; 7] = [
+/// main registers it.
+const OPERATOR_CONFIG_SCHEMAS: [&str; 8] = [
     "chio.runtime.verifier-trust-bundle.v1",
     "chio.mcp.cage-launch-policy.v1",
     "chio.root-policy.v1",
@@ -46,6 +46,7 @@ const OPERATOR_CONFIG_SCHEMAS: [&str; 7] = [
     "chio.process.swarm-profile.v1",
     "chio.registry.market-fee-schedule.v1",
     MIGRATION_TRANSITION,
+    "chio.weights.model-card.v1",
 ];
 
 const MIGRATION_TRANSITION: &str = "chio.enterprise-migration-transition.v1";
@@ -1727,9 +1728,9 @@ fn role_rows_and_lists_partition_the_registry() {
             unsigned.len(),
             sealed.len()
         ),
-        (287, 2, 0, 67, 49, 2)
+        (288, 2, 0, 67, 49, 2)
     );
-    assert_eq!(registry.len(), 407);
+    assert_eq!(registry.len(), 408);
 }
 
 #[test]

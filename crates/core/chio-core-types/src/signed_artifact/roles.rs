@@ -348,6 +348,9 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.registry.market-fee-schedule.v1", OperatorConfig),
     // Lead rulings, freeze tranche 2 (2026-12-12).
     ("chio.enterprise-migration-transition.v1", OperatorConfig),
+    // Lead ruling: the chio-weights model card verifies against operator-pinned
+    // publisher keys.
+    ("chio.weights.model-card.v1", OperatorConfig),
     // SecretBroker: The `chio-secret-brokerd` sealed identity key, which must equal
     // the pinned `broker_identity`.
     ("chio.broker-admin-control-receipt.v1", SecretBroker),
