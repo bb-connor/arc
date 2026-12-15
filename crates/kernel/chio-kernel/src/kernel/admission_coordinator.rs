@@ -612,7 +612,10 @@ fn cumulative_matching_grant_count(matching_grants: &[MatchingGrant<'_>]) -> usi
         .iter()
         .filter(|matching| {
             matching.grant.constraints.iter().any(|constraint| {
-                matches!(constraint, Constraint::RequireCumulativeApprovalAbove { .. })
+                matches!(
+                    constraint,
+                    Constraint::RequireCumulativeApprovalAbove { .. }
+                )
             })
         })
         .count()
