@@ -625,6 +625,7 @@ fn market_state(
         partner_revocation_door: Arc::new(crate::trust_control::PartnerRevocationDoor::strict()),
         trusted_partner_issuer_keys: Default::default(),
         runtime_attestation_import_keys: None,
+        trust_service_attestation: None,
         receipt_store: None,
         receipt_query_snapshots: None,
         receipt_query_lane: Arc::new(tokio::sync::Semaphore::new(4)),

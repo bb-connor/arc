@@ -33,6 +33,10 @@ pub(crate) struct TrustServiceState {
     /// once at startup. `None` refuses every appraisal import.
     pub(crate) runtime_attestation_import_keys:
         Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
+    /// The TrustServiceAttestation signer from its role seed, loaded once at
+    /// startup. Verifiers read its key here instead of reloading the seed.
+    pub(crate) trust_service_attestation:
+        Option<Arc<crate::trust_control::attestation_import_signers::TrustServiceAttestation>>,
     /// The single receipt store for `config.receipt_db_path`, opened before
     /// serving. Handlers share it and its one writer instead of opening a store
     /// (and seeding a writer) per request.
@@ -240,6 +244,13 @@ pub(crate) struct CachedBudgetUsage {
 }
 
 impl TrustServiceState {
+    /// The loaded TrustServiceAttestation signer and key, if provisioned.
+    pub(crate) fn trust_service_attestation(
+        &self,
+    ) -> Option<&crate::trust_control::attestation_import_signers::TrustServiceAttestation> {
+        self.trust_service_attestation.as_deref()
+    }
+
     pub(crate) fn optional_budget_store(&self) -> Result<Option<SqliteBudgetStore>, &'static str> {
         if let Some(authority_store) = self.joint_authority_store.as_ref() {
             if self.cluster.is_some() {

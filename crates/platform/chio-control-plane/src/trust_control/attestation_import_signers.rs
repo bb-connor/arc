@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
-use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleKeyResolver, Signer};
+use chio_core::crypto::{
+    AuthorityRole, DisjointRoleKeys, KeyId, PublicKey, RoleKeyResolver, RoleSigner, Signer,
+};
 
 use super::{CliError, TrustServiceConfig};
 
@@ -32,13 +34,38 @@ pub(crate) fn load(
         .transpose()
 }
 
-/// Refuse to start when the TrustServiceAttestation seed resolves to a key
-/// that also signs Capability: the own lineage or the authority seed.
-pub(crate) fn refuse_shared_attestation_key(config: &TrustServiceConfig) -> Result<(), CliError> {
-    if config.trust_service_attestation_seed_path.is_none() {
-        return Ok(());
+/// The TrustServiceAttestation signer, loaded once at startup, with the
+/// public key it resolves to.
+pub(crate) struct TrustServiceAttestation {
+    signer: Arc<RoleSigner>,
+    public_key: PublicKey,
+}
+
+impl TrustServiceAttestation {
+    pub(crate) fn signer(&self) -> &RoleSigner {
+        &self.signer
     }
-    let attestation = config.trust_service_attestation_signer()?.public_key()?;
+
+    pub(crate) fn key_id(&self) -> KeyId {
+        self.public_key.id()
+    }
+
+    pub(crate) fn public_key(&self) -> &PublicKey {
+        &self.public_key
+    }
+}
+
+/// Load the TrustServiceAttestation seed once. Refuse to start when it
+/// resolves to a key that also signs Capability: the own lineage or the
+/// authority seed. Absent means no attestation signer.
+pub(crate) fn load_attestation_signer(
+    config: &TrustServiceConfig,
+) -> Result<Option<Arc<TrustServiceAttestation>>, CliError> {
+    if config.trust_service_attestation_seed_path.is_none() {
+        return Ok(None);
+    }
+    let signer = config.trust_service_attestation_signer()?;
+    let attestation = signer.public_key()?;
     let shared = || {
         CliError::cli_other_error(
             "the TrustServiceAttestation key must differ from the Capability authority key"
@@ -63,5 +90,8 @@ pub(crate) fn refuse_shared_attestation_key(config: &TrustServiceConfig) -> Resu
             return Err(shared());
         }
     }
-    Ok(())
+    Ok(Some(Arc::new(TrustServiceAttestation {
+        signer: Arc::new(signer),
+        public_key: attestation,
+    })))
 }
