@@ -12,10 +12,10 @@ pub fn cmd_mercury_proof_export(
     json_output: bool,
 ) -> Result<(), CliError> {
     let trust = chio_bundle_verify::read_trust_file(trust)?;
-    let keys = trusted_kernel_key_set(&trust)?;
-    let package = build_proof_package(input, bundle_manifest_paths, &trust)?;
+    let keys = MercuryPins::from_trust(&trust)?;
+    let package = build_proof_package(input, bundle_manifest_paths, &trust, &keys)?;
     package
-        .verify_with_trusted_kernel_keys(unix_now(), &keys)
+        .verify_with_trusted_kernel_keys(unix_now(), &keys.receipts, &keys.checkpoints)
         .map_err(mercury_verify_error)?;
     write_json_file(output, &package)?;
 
@@ -42,10 +42,10 @@ pub fn cmd_mercury_inquiry_export(
     verifier_equivalent: bool,
     json_output: bool,
 ) -> Result<(), CliError> {
-    let keys = trusted_kernel_key_set(&chio_bundle_verify::read_trust_file(trust)?)?;
+    let keys = MercuryPins::from_trust(&chio_bundle_verify::read_trust_file(trust)?)?;
     let proof_package: MercuryProofPackage = read_json_file(input)?;
     proof_package
-        .verify_with_trusted_kernel_keys(unix_now(), &keys)
+        .verify_with_trusted_kernel_keys(unix_now(), &keys.receipts, &keys.checkpoints)
         .map_err(mercury_verify_error)?;
     let package = build_inquiry_package(
         proof_package,
@@ -54,7 +54,7 @@ pub fn cmd_mercury_inquiry_export(
         verifier_equivalent,
     )?;
     let report = package
-        .verify_with_trusted_kernel_keys(unix_now(), &keys)
+        .verify_with_trusted_kernel_keys(unix_now(), &keys.receipts, &keys.checkpoints)
         .map_err(mercury_verify_error)?;
     write_json_file(output, &package)?;
 
@@ -78,7 +78,7 @@ pub fn cmd_mercury_verify(
     json_output: bool,
     explain: bool,
 ) -> Result<(), CliError> {
-    let keys = trusted_kernel_key_set(&chio_bundle_verify::read_trust_file(trust)?)?;
+    let keys = MercuryPins::from_trust(&chio_bundle_verify::read_trust_file(trust)?)?;
     let value: serde_json::Value = read_json_file(input)?;
     let schema = value
         .get("schema")
@@ -88,13 +88,13 @@ pub fn cmd_mercury_verify(
         MERCURY_PROOF_PACKAGE_SCHEMA => {
             let package: MercuryProofPackage = serde_json::from_value(value)?;
             package
-                .verify_with_trusted_kernel_keys(unix_now(), &keys)
+                .verify_with_trusted_kernel_keys(unix_now(), &keys.receipts, &keys.checkpoints)
                 .map_err(mercury_verify_error)?
         }
         MERCURY_INQUIRY_PACKAGE_SCHEMA => {
             let package: MercuryInquiryPackage = serde_json::from_value(value)?;
             package
-                .verify_with_trusted_kernel_keys(unix_now(), &keys)
+                .verify_with_trusted_kernel_keys(unix_now(), &keys.receipts, &keys.checkpoints)
                 .map_err(mercury_verify_error)?
         }
         _ => {
@@ -136,10 +136,18 @@ pub fn cmd_mercury_verify(
     Ok(())
 }
 
-pub fn cmd_mercury_pilot_export(output: &Path, json_output: bool) -> Result<(), CliError> {
+pub fn cmd_mercury_pilot_export(
+    output: &Path,
+    json_output: bool,
+    authorities: &MercuryAuthorities,
+) -> Result<(), CliError> {
     ensure_empty_directory(output)?;
 
-    let summary = export_pilot_scenario(output, MercuryPilotScenario::gold_release_control())?;
+    let summary = export_pilot_scenario(
+        output,
+        MercuryPilotScenario::gold_release_control(),
+        authorities,
+    )?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -170,11 +178,12 @@ pub fn cmd_mercury_supervised_live_export(
     input: &Path,
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
     ensure_empty_directory(output)?;
 
     let capture: MercurySupervisedLiveCapture = read_json_file(input)?;
-    let summary = export_supervised_live_capture(output, capture)?;
+    let summary = export_supervised_live_capture(output, capture, authorities)?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -209,8 +218,9 @@ pub fn cmd_mercury_supervised_live_export(
 pub fn cmd_mercury_supervised_live_qualify(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
-    let (_, reviewer_package) = export_supervised_live_qualification(output)?;
+    let (_, reviewer_package) = export_supervised_live_qualification(output, authorities)?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&reviewer_package)?);
@@ -246,8 +256,9 @@ pub fn cmd_mercury_supervised_live_qualify(
 pub fn cmd_mercury_downstream_review_export(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
-    let summary = export_downstream_review(output)?;
+    let summary = export_downstream_review(output, authorities)?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -285,11 +296,12 @@ pub fn cmd_mercury_downstream_review_export(
 pub fn cmd_mercury_downstream_review_validate(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
     ensure_empty_directory(output)?;
 
     let downstream_review_dir = output.join("downstream-review");
-    let summary = export_downstream_review(&downstream_review_dir)?;
+    let summary = export_downstream_review(&downstream_review_dir, authorities)?;
     let validation_report_file = output.join("validation-report.json");
     let decision_record = MercuryDownstreamReviewDecisionRecord {
         workflow_id: summary.workflow_id.clone(),
@@ -350,8 +362,9 @@ pub fn cmd_mercury_downstream_review_validate(
 pub fn cmd_mercury_governance_workbench_export(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
-    let summary = export_governance_workbench(output)?;
+    let summary = export_governance_workbench(output, authorities)?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -382,11 +395,12 @@ pub fn cmd_mercury_governance_workbench_export(
 pub fn cmd_mercury_governance_workbench_validate(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
     ensure_empty_directory(output)?;
 
     let governance_dir = output.join("governance-workbench");
-    let summary = export_governance_workbench(&governance_dir)?;
+    let summary = export_governance_workbench(&governance_dir, authorities)?;
     let validation_report_file = output.join("validation-report.json");
     let decision_record = MercuryGovernanceWorkbenchDecisionRecord {
         workflow_id: summary.workflow_id.clone(),

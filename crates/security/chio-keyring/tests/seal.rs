@@ -82,7 +82,7 @@ impl SealedLog {
     fn assert_refused(&self, seal: &SealEvidence, reason: &str) {
         for result in [
             self.store.attach_seal(seal.clone()),
-            self.verifier.import_seal(seal),
+            self.verifier.import_seal(seal).map(|_| ()),
         ] {
             match result {
                 Err(KeyringError::SealRejected(got)) => assert_eq!(got, reason),
@@ -152,7 +152,7 @@ fn stored_seal_is_verified_again_after_reopen() {
     );
     drop(reopened);
 
-    // A stored seal that no longer verifies refuses the state: it is never
+    // A stored seal that no longer verifies refuses the store: it is never
     // skipped.
     let updated = rusqlite::Connection::open(&path)
         .test_unwrap()
@@ -162,9 +162,10 @@ fn stored_seal_is_verified_again_after_reopen() {
         )
         .test_unwrap();
     assert_eq!(updated, 1);
-    let reopened = SqliteKeyLogStore::open(&path, fixture.policy()).test_unwrap();
+    // Opening replays the retained history under its seals, so the store
+    // refuses to open.
     assert!(matches!(
-        reopened.load_state(),
+        SqliteKeyLogStore::open(&path, fixture.policy()),
         Err(KeyringError::SealRejected(
             "seal does not verify under the delegated key"
         ))
@@ -396,7 +397,7 @@ fn other_evidence_for_a_sealed_checkpoint_is_refused() {
     };
     for result in [
         log.store.attach_seal(second.clone()),
-        log.verifier.import_seal(&second),
+        log.verifier.import_seal(&second).map(|_| ()),
     ] {
         assert!(matches!(
             result,

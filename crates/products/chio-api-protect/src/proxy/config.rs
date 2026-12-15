@@ -7,6 +7,24 @@ use std::time::Duration;
 /// connection.
 pub const DEFAULT_UPSTREAM_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// Operator custody of the sidecar's role signers: a directory holding
+/// `receipt.seed`, `dispatch.seed` and `capability.seed`, and the key enrolled
+/// for each role. The enrolled keys come from the operator, never from the
+/// seed files; startup refuses a missing file, a key reused across roles and
+/// a seed whose key differs from its enrollment.
+#[derive(Clone, Debug)]
+pub struct ProtectRoleCustody {
+    /// Directory of canonical `<role>.seed` files. Holds secrets; only its
+    /// path is ever logged.
+    pub seed_dir: std::path::PathBuf,
+    /// Enrolled Receipt key. Signs `chio.http-receipt.v1` and `chio.receipt.v1`.
+    pub receipt: PublicKey,
+    /// Enrolled Dispatch key. Signs execution nonces.
+    pub dispatch: PublicKey,
+    /// Enrolled Capability key. Signs capabilities the sidecar mints.
+    pub capability: PublicKey,
+}
+
 /// Configuration for the protect proxy.
 pub struct ProtectConfig {
     /// Upstream URL to proxy to.
@@ -42,11 +60,11 @@ pub struct ProtectConfig {
     pub sidecar_control_token: Option<String>,
     /// Explicit archive policy. Disabled when absent.
     pub receipt_retention: Option<super::ProtectRetentionConfig>,
-    /// Existing private signing custody, required with a durable receipt store.
-    pub signer_seed_file: Option<std::path::PathBuf>,
-    /// Inline seed for explicit ephemeral embedding only; conflicts with a file.
-    pub signer_seed_hex: Option<String>,
-    /// Explicit capability issuers trusted by the HTTP authority.
+    /// Operator custody of the sidecar's role signers. Required in every mode:
+    /// startup refuses when it is absent, never generating a key.
+    pub role_custody: Option<ProtectRoleCustody>,
+    /// Explicit capability issuers trusted by the HTTP authority and the
+    /// mediation kernel. The sidecar's own Capability key is not added.
     pub trusted_capability_issuers: Vec<PublicKey>,
     /// Independently trusted DPoP domain, already activated in the durable
     /// admission authority. Absent configuration refuses DPoP-required calls.
@@ -98,15 +116,11 @@ impl std::fmt::Debug for ProtectConfig {
             .field("listen_addr", &self.listen_addr)
             .field("receipt_db", &self.receipt_db)
             .field("receipt_retention", &self.receipt_retention)
-            .field("signer_seed_file", &self.signer_seed_file)
+            .field("role_custody", &self.role_custody)
             .field("allow_ephemeral_receipts", &self.allow_ephemeral_receipts)
             .field(
                 "sidecar_control_token",
                 &self.sidecar_control_token.as_ref().map(|_| "<redacted>"),
-            )
-            .field(
-                "signer_seed_hex",
-                &self.signer_seed_hex.as_ref().map(|_| "<redacted>"),
             )
             .field(
                 "trusted_capability_issuers",

@@ -149,20 +149,22 @@ impl KeyLogPolicy {
     /// log id, and no known revocation ends it. Every revocation must be
     /// a cold-root revocation of this same pair, whatever its order.
     fn verify_bootstrap_enrolment(&self) -> Result<()> {
-        let enrolment = self
+        let enrolment = &self
             .bootstrap_enrolment
             .as_ref()
             .ok_or(KeyringError::SealRejected(
                 "the bootstrap key has no cold-root enrolment",
             ))?
-            .verify(&self.cold_root)
-            .map_err(|_| KeyringError::SealRejected("enrolment is not sealed by the cold root"))?;
+            .body;
+        if !self.bootstrap_enrolment_sealed {
+            return Err(KeyringError::SealRejected(
+                "enrolment is not sealed by the cold root",
+            ));
+        }
         let names_this_pair = |body: &OperatorEnrolmentBody| {
             body.log_id == self.log_id.as_str() && body.operator_key == self.bootstrap_key
         };
-        if enrolment.body().action != OperatorEnrolmentAction::Enrol
-            || !names_this_pair(enrolment.body())
-        {
+        if enrolment.action != OperatorEnrolmentAction::Enrol || !names_this_pair(enrolment) {
             return Err(KeyringError::SealRejected(
                 "enrolment does not enrol this log's bootstrap key",
             ));
@@ -171,11 +173,13 @@ impl KeyLogPolicy {
             return Err(KeyringError::DuplicateIdentifier);
         }
         if let Some(revocation) = self.bootstrap_enrolment_revocations.first() {
-            let revocation = revocation.verify(&self.cold_root).map_err(|_| {
-                KeyringError::SealRejected("revocation is not sealed by the cold root")
-            })?;
-            if revocation.body().action != OperatorEnrolmentAction::Revoke
-                || !names_this_pair(revocation.body())
+            if self.bootstrap_revocations_sealed.first() != Some(&true) {
+                return Err(KeyringError::SealRejected(
+                    "revocation is not sealed by the cold root",
+                ));
+            }
+            if revocation.body.action != OperatorEnrolmentAction::Revoke
+                || !names_this_pair(&revocation.body)
             {
                 return Err(KeyringError::SealRejected(
                     "revocation evidence names another enrolment",

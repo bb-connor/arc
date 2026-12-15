@@ -1,16 +1,11 @@
 use std::sync::Arc;
 
 use chio_arena::{parse_scenario_str, ArenaRuntime, KernelStepRequest, ScenarioVerdict};
-use chio_core::{
-    capability::scope::{ChioScope, Operation, ToolGrant},
-    Keypair,
-};
-use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection,
-    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-    DEFAULT_MAX_STREAM_TOTAL_BYTES,
-};
+use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
+use chio_kernel::{KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection};
 use serde_json::json;
+
+mod support;
 
 fn scenario_toml() -> &'static str {
     r#"
@@ -73,13 +68,13 @@ impl ToolServerConnection for EchoServer {
 async fn runs_single_agent_scenario_and_collects_signed_receipt(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let scenario = parse_scenario_str(scenario_toml())?;
-    let subject = Keypair::generate();
-    let mut kernel = ChioKernel::new(kernel_config());
+    let subject = support::subject();
+    let mut kernel = support::kernel()?;
     kernel.register_tool_server(Box::new(EchoServer {
         id: "filesystem".to_string(),
     }));
     let capability = kernel.issue_capability(
-        &subject.public_key(),
+        &subject,
         ChioScope {
             grants: vec![ToolGrant {
                 server_id: "filesystem".to_string(),
@@ -135,25 +130,4 @@ async fn runs_single_agent_scenario_and_collects_signed_receipt(
     assert_eq!(receipt.receipt.tool_name, "read_file");
     assert!(!receipt.receipt.id.is_empty());
     Ok(())
-}
-
-fn kernel_config() -> KernelConfig {
-    KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 5,
-        policy_hash: "arena-test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    }
 }

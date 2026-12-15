@@ -3,8 +3,9 @@ use super::*;
 pub fn cmd_mercury_selective_account_activation_export(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
-    let summary = export_selective_account_activation(output)?;
+    let summary = export_selective_account_activation(output, authorities)?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -51,11 +52,13 @@ pub fn cmd_mercury_selective_account_activation_export(
 pub fn cmd_mercury_selective_account_activation_validate(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
     ensure_empty_directory(output)?;
 
     let selective_account_activation_dir = output.join("selective-account-activation");
-    let summary = export_selective_account_activation(&selective_account_activation_dir)?;
+    let summary =
+        export_selective_account_activation(&selective_account_activation_dir, authorities)?;
     let validation_report_file = output.join("validation-report.json");
     let decision_record = MercurySelectiveAccountActivationDecisionRecord {
         workflow_id: summary.workflow_id.clone(),
@@ -142,8 +145,9 @@ pub fn cmd_mercury_selective_account_activation_validate(
 pub fn cmd_mercury_delivery_continuity_export(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
-    let summary = export_delivery_continuity(output)?;
+    let summary = export_delivery_continuity(output, authorities)?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -190,11 +194,12 @@ pub fn cmd_mercury_delivery_continuity_export(
 pub fn cmd_mercury_delivery_continuity_validate(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
     ensure_empty_directory(output)?;
 
     let delivery_continuity_dir = output.join("delivery-continuity");
-    let summary = export_delivery_continuity(&delivery_continuity_dir)?;
+    let summary = export_delivery_continuity(&delivery_continuity_dir, authorities)?;
     let validation_report_file = output.join("validation-report.json");
     let decision_record = MercuryDeliveryContinuityDecisionRecord {
         workflow_id: summary.workflow_id.clone(),

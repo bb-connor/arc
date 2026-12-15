@@ -184,11 +184,12 @@ fn build_program_family_profile(
 
 pub(super) fn export_program_family(
     output: &Path,
+    authorities: &MercuryAuthorities,
 ) -> Result<MercuryProgramFamilyExportSummary, CliError> {
     ensure_empty_directory(output)?;
 
     let third_program_stage_dir = unique_temp_dir("chio-mercury-program-family-stage");
-    let third_program = export_third_program(&third_program_stage_dir)?;
+    let third_program = export_third_program(&third_program_stage_dir, authorities)?;
     let workflow_id = third_program.workflow_id.clone();
 
     let third_program_dir = output.join("third-program");
@@ -568,8 +569,12 @@ pub(super) fn export_program_family(
     Ok(summary)
 }
 
-pub fn cmd_mercury_program_family_export(output: &Path, json_output: bool) -> Result<(), CliError> {
-    let summary = export_program_family(output)?;
+pub fn cmd_mercury_program_family_export(
+    output: &Path,
+    json_output: bool,
+    authorities: &MercuryAuthorities,
+) -> Result<(), CliError> {
+    let summary = export_program_family(output, authorities)?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -616,11 +621,12 @@ pub fn cmd_mercury_program_family_export(output: &Path, json_output: bool) -> Re
 pub fn cmd_mercury_program_family_validate(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
     ensure_empty_directory(output)?;
 
     let program_family_dir = output.join("program-family");
-    let summary = export_program_family(&program_family_dir)?;
+    let summary = export_program_family(&program_family_dir, authorities)?;
     let validation_report_file = output.join("validation-report.json");
     let decision_record = MercuryProgramFamilyDecisionRecord {
         workflow_id: summary.workflow_id.clone(),

@@ -34,15 +34,15 @@ async fn submitted_observation_verifies_without_authorizing_execution() {
     let bytes = to_bytes(response.into_body(), 1024 * 1024)
         .await
         .test_unwrap();
-    let verification: VerifyReceiptResponse = serde_json::from_slice(&bytes).test_unwrap();
-    assert!(
-        !verification.authorized,
+    let verification: serde_json::Value = serde_json::from_slice(&bytes).test_unwrap();
+    assert_eq!(verification["level"], "signature-verified");
+    assert_eq!(
+        verification["authorization"], "does-not-authorize",
         "a submitted observation cannot authorize execution"
     );
-    assert!(verification.signature_valid && verification.signer_trusted && verification.ok);
-    assert_eq!(verification.receipt_kind, "advisory_evaluation");
-    assert_eq!(verification.trust_level, "advisory");
-    assert_eq!(verification.result, "observed");
+    assert_eq!(verification["receipt_kind"], "advisory_evaluation");
+    assert_eq!(verification["trust_level"], "advisory");
+    assert_eq!(verification["decision"], "observed");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -51,7 +51,13 @@ async fn evidence_sink_rejects_duplicate_http_receipt_and_exports_original() {
     let directory = tempfile::tempdir().test_unwrap();
     let database = directory.path().join("receipts.db");
     chio_store_sqlite::initialize_receipt_approval_database(&database).test_unwrap();
-    let canonical = chio_store_sqlite::SqliteReceiptStore::open(&database).test_unwrap();
+    let canonical = chio_store_sqlite::SqliteReceiptStore::open(
+        &database,
+        crate::proxy::test_custody::signers()
+            .receipt_trust()
+            .test_unwrap(),
+    )
+    .test_unwrap();
     let _approval = SqliteApprovalStore::open_colocated_with_receipt_store(&database).test_unwrap();
     let state =
         test_state_with_receipt_db(Vec::new(), "http://127.0.0.1:1".into(), database.to_str());
@@ -109,7 +115,13 @@ async fn native_redelivery_recognizes_identical_authenticated_retained_evidence(
     let database = directory.path().join("receipts.db");
     let archive = directory.path().join("archive.db");
     chio_store_sqlite::initialize_receipt_approval_database(&database).test_unwrap();
-    let canonical = chio_store_sqlite::SqliteReceiptStore::open(&database).test_unwrap();
+    let canonical = chio_store_sqlite::SqliteReceiptStore::open(
+        &database,
+        crate::proxy::test_custody::signers()
+            .receipt_trust()
+            .test_unwrap(),
+    )
+    .test_unwrap();
     let _approval = SqliteApprovalStore::open_colocated_with_receipt_store(&database).test_unwrap();
     let state =
         test_state_with_receipt_db(Vec::new(), "http://127.0.0.1:1".into(), database.to_str());
@@ -129,8 +141,9 @@ async fn native_redelivery_recognizes_identical_authenticated_retained_evidence(
         "test",
     )
     .test_unwrap()
-    .to_chio_receipt_with_keypair(&state.signer_keypair)
+    .to_chio_receipt(state.signers.receipt())
     .test_unwrap();
+    let checkpoint_signer = crate::proxy::test_custody::checkpoint_signer();
     record_kernel_receipt(&state, &receipt).await.test_unwrap();
     let bytes = canonical.receipts_canonical_bytes_range(1, 1).test_unwrap();
     let checkpoint = chio_kernel::checkpoint::build_checkpoint(
@@ -141,7 +154,7 @@ async fn native_redelivery_recognizes_identical_authenticated_retained_evidence(
             .into_iter()
             .map(|(_, bytes)| bytes)
             .collect::<Vec<_>>(),
-        &state.signer_keypair,
+        chio_kernel_core::evidence_verify::CheckpointSigner::new(&checkpoint_signer).test_unwrap(),
     )
     .test_unwrap();
     canonical.store_checkpoint(&checkpoint).test_unwrap();

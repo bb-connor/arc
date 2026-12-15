@@ -42,11 +42,12 @@ fn sqlite_kernel(
         .receipt()?
         .public_key()
         .map_err(receipt_signing_message)?;
+    let receipt_store = pin_kernel_checkpoints(
+        SqliteReceiptStore::open(receipts, receipt_trust(pin.clone())?)?,
+        &config.authorities,
+    )?;
     let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())?;
-    kernel.set_receipt_store(Box::new(SqliteReceiptStore::open(
-        receipts,
-        receipt_trust(pin.clone())?,
-    )?))?;
+    kernel.set_receipt_store(Box::new(receipt_store))?;
     kernel.register_tool_server(Box::new(MutationServer {
         invocations: Arc::clone(invocations),
     }));
