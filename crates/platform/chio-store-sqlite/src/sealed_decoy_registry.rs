@@ -15,7 +15,7 @@ use chio_security_types::ports::{
 use chio_security_types::{
     DecoyAeadNonce, DecoyArtifactLookup, DecoyScan, DecoySurface, EncryptedDecoyEnvelope,
     SealedDecoyCasRequest, SealedDecoyPage, SealedDecoyRecord, SealedMarkerLookup,
-    SealedPublicRefLookup, MAX_ENCRYPTED_DECOY_ENVELOPE_BYTES,
+    MAX_ENCRYPTED_DECOY_ENVELOPE_BYTES,
 };
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row, Rows, TransactionBehavior};
 
@@ -75,14 +75,6 @@ impl SealedDecoyRegistryStore for SqliteSealedDecoyRegistryStore {
             lookup.surface,
             &lookup.marker_token,
         )
-    }
-
-    fn load_by_public_ref(
-        &self,
-        lookup: &SealedPublicRefLookup,
-    ) -> PortResult<Option<SealedDecoyRecord>> {
-        let connection = self.connection()?;
-        load_record_by_public_ref(&connection, &lookup.tenant_id, &lookup.public_ref_token)
     }
 
     fn compare_and_swap(&self, request: &SealedDecoyCasRequest) -> PortResult<SealedDecoyRecord> {
@@ -382,11 +374,7 @@ fn verify_runtime_configuration(connection: &Connection) -> PortResult<()> {
         return Err(PortError::unavailable());
     }
 
-    for table in [
-        RECORDS_TABLE,
-        OPERATIONS_TABLE,
-        TRANSITIONS_TABLE,
-    ] {
+    for table in [RECORDS_TABLE, OPERATIONS_TABLE, TRANSITIONS_TABLE] {
         let flags: Option<(i64, i64)> = connection
             .query_row(
                 "SELECT wr, strict FROM pragma_table_list \

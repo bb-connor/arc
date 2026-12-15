@@ -426,10 +426,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         Some(("outcome_contractual_zero", "verified-outcome-pricing-v1")),
     ),
     (
-        CHIO_PARAMETRIC_POLICY_V1_SCHEMA,
-        Some(("parametric_policy", "parametric-insurance-v1")),
-    ),
-    (
         CHIO_SESSION_ANCHOR_SCHEMA,
         Some(("session_anchor", "signing-wrapper-v2")),
     ),
@@ -635,10 +631,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         Some(("policy_activation_receipt", "runtime-security-v1")),
     ),
     (
-        CHIO_RUNTIME_EXECUTION_LEASE_V1_SCHEMA,
-        Some(("runtime_execution_lease", "runtime-security-v1")),
-    ),
-    (
         CHIO_RUNTIME_TOOL_SERVER_ACK_V1_SCHEMA,
         Some(("runtime_tool_server_ack", "runtime-security-v1")),
     ),
@@ -661,22 +653,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     (
         CHIO_RUNTIME_CHAOS_RUN_REPORT_V1_SCHEMA,
         Some(("runtime_chaos_run_report", "runtime-security-v1")),
-    ),
-    (
-        CHIO_RISK_COMPTROLLER_REPORT_V1_SCHEMA,
-        Some(("risk_comptroller_report", "enterprise-export-v1")),
-    ),
-    (
-        CHIO_RISK_COLLATERAL_POSITION_REPORT_V1_SCHEMA,
-        Some(("risk_collateral_position_report", "trust-market-v1")),
-    ),
-    (
-        CHIO_RISK_GUARANTEE_DECISION_V1_SCHEMA,
-        Some(("risk_guarantee_decision", "trust-market-v1")),
-    ),
-    (
-        CHIO_RISK_ADJUDICATION_JURISDICTION_RECEIPT_V1_SCHEMA,
-        Some(("risk_adjudication_jurisdiction_receipt", "trust-market-v1")),
     ),
     (
         CHIO_COMPTROLLER_SURFACE_REPORT_V1_SCHEMA,

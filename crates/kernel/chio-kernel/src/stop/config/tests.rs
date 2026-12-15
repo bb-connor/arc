@@ -61,8 +61,13 @@ fn first_body() -> StopOperatorConfigBodyV1 {
     }
 }
 
+// Signing is hedged: each signing has its own digest. Sign each fixture
+// document once per run so successors and approvals bind the same bytes.
 fn first() -> StopOperatorConfigV1 {
-    StopOperatorConfigV1::sign(first_body(), &root()).unwrap()
+    static FIRST: std::sync::OnceLock<StopOperatorConfigV1> = std::sync::OnceLock::new();
+    FIRST
+        .get_or_init(|| StopOperatorConfigV1::sign(first_body(), &root()).unwrap())
+        .clone()
 }
 
 fn second_body() -> StopOperatorConfigBodyV1 {
@@ -75,7 +80,10 @@ fn second_body() -> StopOperatorConfigBodyV1 {
 }
 
 fn second() -> StopOperatorConfigV1 {
-    StopOperatorConfigV1::sign(second_body(), &root()).unwrap()
+    static SECOND: std::sync::OnceLock<StopOperatorConfigV1> = std::sync::OnceLock::new();
+    SECOND
+        .get_or_init(|| StopOperatorConfigV1::sign(second_body(), &root()).unwrap())
+        .clone()
 }
 
 fn approvals(document: &StopOperatorConfigV1, seeds: &[u8]) -> Vec<StopConfigApprovalV1> {
@@ -102,25 +110,47 @@ fn generated_fixtures() -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
+fn read_fixture(name: &str) -> Vec<u8> {
+    std::fs::read(std::path::Path::new(FIXTURES).join(name)).unwrap()
+}
+
 /// Set `CHIO_WRITE_STOP_CONFIG_FIXTURES=1` to rewrite the committed fixtures
-/// from this generator.
+/// from this generator. Hedged signatures differ on every run, so the check
+/// compares the signed bodies. The successor test verifies the signatures,
+/// the predecessor link and the approvals.
 #[test]
 fn committed_fixtures_are_the_generator_output() {
-    let write = std::env::var_os("CHIO_WRITE_STOP_CONFIG_FIXTURES").is_some();
-    for (name, bytes) in generated_fixtures() {
-        let path = std::path::Path::new(FIXTURES).join(name);
-        if write {
-            std::fs::create_dir_all(FIXTURES).unwrap();
-            std::fs::write(&path, &bytes).unwrap();
+    if std::env::var_os("CHIO_WRITE_STOP_CONFIG_FIXTURES").is_some() {
+        std::fs::create_dir_all(FIXTURES).unwrap();
+        for (name, bytes) in generated_fixtures() {
+            std::fs::write(std::path::Path::new(FIXTURES).join(name), bytes).unwrap();
         }
-        assert_eq!(std::fs::read(&path).unwrap(), bytes, "{name}");
     }
+    let committed = |name| StopOperatorConfigV1::decode(&read_fixture(name)).unwrap();
+    assert_eq!(committed("generation-1.json").body, first_body());
+    let second = committed("generation-2.json").body;
+    assert_eq!(
+        second,
+        StopOperatorConfigBodyV1 {
+            predecessor_digest: second.predecessor_digest.clone(),
+            ..second_body()
+        }
+    );
+    let approvals: Vec<StopConfigApprovalV1> =
+        serde_json::from_slice(&read_fixture("generation-2-approvals.json")).unwrap();
+    let principals: Vec<_> = approvals
+        .into_iter()
+        .map(|approval| approval.principal)
+        .collect();
+    assert_eq!(
+        principals,
+        [11, 12].map(|seed| PrincipalId::from_subject_key(&key(seed).public_key()))
+    );
 }
 
 #[test]
 fn committed_fixtures_verify_as_a_first_document_and_its_successor() {
-    let read = |name: &str| std::fs::read(std::path::Path::new(FIXTURES).join(name)).unwrap();
-    let first = StopOperatorConfigV1::decode(&read("generation-1.json"))
+    let first = StopOperatorConfigV1::decode(&read_fixture("generation-1.json"))
         .unwrap()
         .verify(&pins(), None)
         .unwrap();
@@ -133,8 +163,8 @@ fn committed_fixtures_verify_as_a_first_document_and_its_successor() {
     );
 
     let approvals: Vec<StopConfigApprovalV1> =
-        serde_json::from_slice(&read("generation-2-approvals.json")).unwrap();
-    let second = StopOperatorConfigV1::decode(&read("generation-2.json"))
+        serde_json::from_slice(&read_fixture("generation-2-approvals.json")).unwrap();
+    let second = StopOperatorConfigV1::decode(&read_fixture("generation-2.json"))
         .unwrap()
         .verify(
             &pins(),

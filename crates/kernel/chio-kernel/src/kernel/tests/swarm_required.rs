@@ -10,7 +10,7 @@ fn fixture() -> (ChioKernel, ToolCallRequest, std::sync::Arc<AtomicU64>) {
         vec!["write"],
         invocations.clone(),
     )));
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &make_keypair(),
         make_scope(vec![make_grant("swarm-required", "write")]),
@@ -47,7 +47,9 @@ fn with_context(mut request: ToolCallRequest, context: serde_json::Value) -> Too
 fn assert_denied(kernel: &ChioKernel, request: &ToolCallRequest, code: &str) -> TestResult {
     let response = kernel.evaluate_tool_call_blocking(request)?;
     assert_eq!(response.verdict, Verdict::Deny, "{response:?}");
-    assert!(response.receipt.verify_signature(&kernel_receipt_key(kernel))?);
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(kernel))?);
     let metadata = response
         .receipt
         .metadata

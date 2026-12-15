@@ -183,7 +183,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.fincred.source-completeness-attestation.v1`: `trust/fincred-source-completeness-attestation-body.schema.json`
 - `chio.fincred.source-member.v1`: `trust/fincred-source-member-body.schema.json`
 - `chio.finding-pool.store-identity-proof.v1`: `finding/store-identity-proof.schema.json`
-- `chio.finding-status-operator-authorization.v1`: `finding/status-operator-authorization.schema.json`
 - `chio.finding.admission.v1`: `finding/finding-admission-body.schema.json`
 - `chio.finding.anchor-checkpoint-publication.v1`: `finding/anchor-checkpoint-publication.schema.json`
 - `chio.finding.audit-epoch.v1`: `finding/finding-audit-epoch-body.schema.json`
@@ -289,7 +288,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.parametric.contest.v1`: `parametric/contest.schema.json`
 - `chio.parametric.evidence-source-checkpoint.v1`: `parametric/evidence-source-checkpoint.schema.json`
 - `chio.parametric.payout-intent.v1`: `parametric/payout-intent.schema.json`
-- `chio.parametric.policy.v1`: `parametric/parametric-policy-body.schema.json`
 - `chio.passkey-capability.v1`: `trust/passkey-capability.schema.json`
 - `chio.passport-verifier-policy.v1`: `trust/passport-verifier-policy.schema.json`
 - `chio.policy.activation-receipt-signature.v1`: `policy/activation-receipt-signature.schema.json`
@@ -320,9 +318,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.release-qualification-manifest.v1`: `release/release-qualification-manifest.schema.json`
 - `chio.reputation-credential.v1`: `trust/reputation-credential.schema.json`
 - `chio.revocation-request.v1`: `root_authority/revocation-request-body.schema.json`
-- `chio.risk.adjudication-jurisdiction-receipt.v1`: `risk/risk-adjudication-jurisdiction-receipt-body.schema.json`
-- `chio.risk.collateral-position-report.v1`: `risk/risk-collateral-position-report-body.schema.json`
-- `chio.risk.guarantee-decision.v1`: `risk/risk-guarantee-decision-body.schema.json`
 - `chio.root-policy.v1`: `root_authority/root-policy-body.schema.json`
 - `chio.runtime-attestation-evidence.v1`: `runtime-attestation/evidence.schema.json`
 - `chio.runtime-attestation.appraisal-report.v1`: `runtime-attestation/appraisal-report.schema.json`

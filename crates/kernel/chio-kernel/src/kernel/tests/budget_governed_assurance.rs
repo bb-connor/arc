@@ -12,9 +12,7 @@ fn governed_monetary_denial_without_required_runtime_assurance_consumes_no_budge
         make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50),
         RuntimeAssuranceTier::Attested,
     );
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let request_id = "req-governed-assurance-deny";
     let mut intent = make_governed_intent(
@@ -83,9 +81,7 @@ fn governed_request_denies_unverified_attestation_when_runtime_assurance_is_requ
         make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50),
         RuntimeAssuranceTier::Attested,
     );
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let request_id = "req-governed-assurance-allow";
     let mut intent = make_governed_intent(
@@ -145,9 +141,7 @@ fn governed_monetary_allow_omits_unverified_runtime_assurance_metadata_when_opti
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 75, "USD")));
 
     let grant = make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let request_id = "req-governed-assurance-optional";
     let mut intent = make_governed_intent(
@@ -211,9 +205,7 @@ fn governed_request_denies_conflicting_workload_identity_binding() {
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 75, "USD")));
 
     let grant = make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let request_id = "req-governed-workload-identity-deny";
     let mut intent = make_governed_intent(
@@ -312,9 +304,7 @@ fn governed_monetary_denies_unsigned_matching_attestation_without_effects() {
             make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50),
             RuntimeAssuranceTier::Verified,
         );
-        let cap = kernel
-            .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-            .unwrap();
+        let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
         let request_id = "req-governed-assurance-verified";
         let mut intent = make_governed_intent(
@@ -383,9 +373,7 @@ fn governed_request_denies_untrusted_attestation_when_trust_policy_is_configured
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 75, "USD")));
 
     let grant = make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let request_id = "req-governed-assurance-untrusted";
     let mut intent = make_governed_intent(
@@ -519,9 +507,7 @@ fn governed_autonomy_policy_denies_delegated_autonomy_without_bond_attachment() 
         make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50),
         GovernedAutonomyTier::Delegated,
     );
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let request_id = "req-governed-autonomy-missing-bond";
     let mut intent = make_governed_intent(
@@ -603,9 +589,7 @@ fn governed_autonomy_policy_denies_autonomous_tier_with_weak_runtime_assurance()
         make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50),
         GovernedAutonomyTier::Autonomous,
     );
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let request_id = "req-governed-autonomy-weak-assurance";
     let mut intent = make_governed_intent(
@@ -687,9 +671,7 @@ fn governed_autonomy_policy_denies_delegated_autonomy_with_expired_bond() {
         make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50),
         GovernedAutonomyTier::Delegated,
     );
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
     let bond = make_credit_bond(CreditBondFixture {
         signer: &authorities.credit,
         cap: &cap,
@@ -788,9 +770,7 @@ fn bonded_autonomy_validation(case: BondCase, db_label: &str) -> Result<(), Kern
         make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50),
         GovernedAutonomyTier::Delegated,
     );
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
     let mut bond = make_credit_bond(CreditBondFixture {
         signer: &authorities.credit,
         cap: &cap,
@@ -914,9 +894,7 @@ fn governed_monetary_denial_without_approval_consumes_no_budget_and_records_inte
     kernel.register_tool_server(Box::new(MonetaryCostServer::no_cost("cost-srv")));
 
     let grant = make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let mut intent = make_governed_intent(
         "intent-governed-deny",
@@ -1000,9 +978,7 @@ fn governed_monetary_incomplete_receipt_keeps_financial_and_governed_metadata() 
     }));
 
     let grant = make_governed_monetary_grant("stream", "stream_file", 100, 1000, "USD", 50);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let request_id = "req-governed-incomplete";
     let mut intent = make_governed_intent(
@@ -1154,9 +1130,7 @@ fn governed_x402_without_a_presented_payment_denies_before_any_rail_call() {
 
     let agent_kp = Keypair::generate();
     let grant = make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let request_id = "req-governed-x402-unpaid";
     let mut intent = make_governed_intent(
@@ -1340,9 +1314,7 @@ fn governed_acp_hold_flow_records_commerce_scope_and_payment_metadata() {
         "USD",
         50,
     );
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let request_id = "req-governed-acp";
     let mut intent = make_governed_acp_intent(GovernedAcpIntentFixture {
@@ -1396,7 +1368,10 @@ fn governed_acp_hold_flow_records_commerce_scope_and_payment_metadata() {
 
     let authorize_request = request_rx.recv().expect("request should be captured");
     assert!(authorize_request.starts_with("POST /commerce/authorize HTTP/1.1"));
-    assert!(authorize_request.contains("Authorization: Bearer acp-token"));
+    // HTTP header names are case-insensitive; the client sends lowercase.
+    assert!(authorize_request
+        .lines()
+        .any(|line| line.eq_ignore_ascii_case("authorization: bearer acp-token")));
     assert!(authorize_request.contains("chio.payment.acp-authorize-request.v1"));
     assert!(authorize_request.contains("\"commerce\":{"));
     assert!(authorize_request.contains("\"payee\":\"merchant.example\""));
@@ -1423,7 +1398,10 @@ fn governed_acp_hold_flow_records_commerce_scope_and_payment_metadata() {
         .recv()
         .expect("capture request should be captured");
     assert!(capture_request.starts_with("POST /capture HTTP/1.1"));
-    assert!(capture_request.contains("Authorization: Bearer acp-token"));
+    // HTTP header names are case-insensitive; the client sends lowercase.
+    assert!(capture_request
+        .lines()
+        .any(|line| line.eq_ignore_ascii_case("authorization: bearer acp-token")));
     assert!(capture_request.contains("chio.payment.acp-terminal-operation-request.v1"));
     assert!(capture_request.contains("\"operation\":\"capture\""));
     assert!(capture_request.contains("\"authorizationId\":\"acp_hold_governed\""));
@@ -1518,9 +1496,7 @@ fn governed_acp_seller_mismatch_denies_before_payment_or_tool_execution() {
         "USD",
         50,
     );
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let request_id = "req-governed-acp-seller-mismatch";
     let mut intent = make_governed_acp_intent(GovernedAcpIntentFixture {
@@ -1638,9 +1614,7 @@ fn governed_acp_value_requires_signed_destination_authority() {
             "USD",
             approval_threshold,
         );
-        let cap = kernel
-            .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-            .unwrap();
+        let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
         let mut intent = make_governed_acp_intent(GovernedAcpIntentFixture {
             id: request_id,
             server: "commerce-srv",

@@ -25,6 +25,8 @@ rusqlite = { workspace = true }
 rustix = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# Public-key-only Subject child derivation (seed_file::derivation).
+hkdf = "0.12"
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 zeroize = { workspace = true }
