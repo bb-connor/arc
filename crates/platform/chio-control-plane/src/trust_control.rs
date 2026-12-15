@@ -293,6 +293,8 @@ mod budget_handlers;
 pub mod caller_credentials;
 #[path = "trust_control/capital_and_liability.rs"]
 mod capital_and_liability;
+#[path = "trust_control/attestation_import_signers.rs"]
+mod attestation_import_signers;
 #[path = "trust_control/certification_handlers.rs"]
 mod certification_handlers;
 #[path = "trust_control/cluster.rs"]

@@ -1043,10 +1043,7 @@ pub(crate) fn build_public_issuer_discovery_with_status(
         .map(|profile| profile.passport_status_distribution.clone())
         .unwrap_or_default();
     create_signed_public_issuer_discovery(
-        &discovery_signer(
-            &signing_key,
-            chio_credentials::CHIO_PUBLIC_ISSUER_DISCOVERY_SCHEMA,
-        )?,
+        &config.trust_service_attestation_signer()?,
         chio_credentials::SignedPublicIssuerDiscoveryInput {
             discovery_id: format!("issuer-discovery:{}", metadata.credential_issuer),
             issuer: metadata.credential_issuer.clone(),
@@ -1065,21 +1062,6 @@ pub(crate) fn build_public_issuer_discovery_with_status(
         },
     )
     .map_err(CliError::from)
-}
-
-/// The authority key signs each discovery document under the role its
-/// schema registers.
-fn discovery_signer(
-    signing_key: &Keypair,
-    schema: &str,
-) -> Result<chio_core::crypto::RoleSigner, CliError> {
-    let role = chio_core::crypto::registered_wrapper_schema_role(schema).ok_or_else(|| {
-        CliError::cli_other_error(format!("{schema} has no registered signing role"))
-    })?;
-    Ok(chio_core::crypto::RoleSigner::new(
-        role,
-        Arc::new(signing_key.clone()),
-    ))
 }
 
 pub(crate) fn build_public_verifier_discovery(
@@ -1102,15 +1084,11 @@ pub(crate) fn build_public_verifier_discovery_with_status(
             &loaded
         }
     };
-    let signing_key = resolve_public_authority_signing_key_for_status(config, clock, status)?;
     let metadata = build_oid4vp_verifier_metadata_from_status(config, status)?;
     let now = now_unix_secs()?;
     let metadata_sha256 = sha256_hex(&canonical_json_bytes(&metadata)?);
     create_signed_public_verifier_discovery(
-        &discovery_signer(
-            &signing_key,
-            chio_credentials::CHIO_PUBLIC_VERIFIER_DISCOVERY_SCHEMA,
-        )?,
+        &config.trust_service_attestation_signer()?,
         chio_credentials::SignedPublicVerifierDiscoveryInput {
             discovery_id: format!("verifier-discovery:{}", metadata.verifier_id),
             verifier: metadata.verifier_id.clone(),
@@ -1147,7 +1125,6 @@ pub(crate) fn build_public_discovery_transparency_with_status(
             &loaded
         }
     };
-    let signing_key = resolve_public_authority_signing_key_for_status(config, clock, status)?;
     let issuer = build_public_issuer_discovery_with_status(config, clock, Some(status))?;
     let verifier = build_public_verifier_discovery_with_status(config, clock, Some(status))?;
     let now = now_unix_secs()?;
@@ -1176,10 +1153,7 @@ pub(crate) fn build_public_discovery_transparency_with_status(
         },
     ];
     create_signed_public_discovery_transparency(
-        &discovery_signer(
-            &signing_key,
-            chio_credentials::CHIO_PUBLIC_DISCOVERY_TRANSPARENCY_SCHEMA,
-        )?,
+        &config.trust_service_attestation_signer()?,
         chio_credentials::SignedPublicDiscoveryTransparencyInput {
             transparency_id: format!("public-discovery-transparency:{publisher}"),
             publisher: publisher.to_string(),
@@ -1537,7 +1511,8 @@ mod config_and_public_tests {
             enterprise_providers_file: None,
             federation_policies_file: None,
             federation_identity: None,
-            runtime_attestation_import_signers: None,
+            runtime_attestation_import_signers_file: None,
+            trust_service_attestation_seed_path: None,
             scim_lifecycle_file: None,
             verifier_policies_file: None,
             verifier_challenge_db_path: None,

@@ -61,9 +61,11 @@ pub(crate) async fn handle_runtime_attestation_appraisal_import(
             return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
         }
     };
-    let keys = match state.config.runtime_attestation_import_keys() {
-        Ok(keys) => keys,
-        Err(error) => return plain_http_error(StatusCode::FORBIDDEN, &error.to_string()),
+    let Some(keys) = state.runtime_attestation_import_keys.as_deref() else {
+        return plain_http_error(
+            StatusCode::FORBIDDEN,
+            "runtime attestation appraisal import requires pinned result signers",
+        );
     };
     match build_runtime_attestation_appraisal_import_report(&request, now, keys) {
         Ok(report) => Json::<RuntimeAttestationAppraisalImportReport>(report).into_response(),
