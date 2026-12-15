@@ -35,7 +35,11 @@ impl ExportAuthorities {
 
     fn assemble(
         registration: ExportAuthorityRegistration,
-        mut load: impl FnMut(AuthorityRole, &PublicKey, &DisjointRoleKeys) -> Result<RoleSigner, CliError>,
+        mut load: impl FnMut(
+            AuthorityRole,
+            &PublicKey,
+            &DisjointRoleKeys,
+        ) -> Result<RoleSigner, CliError>,
     ) -> Result<Self, CliError> {
         let enrolled = DisjointRoleKeys::from_pins([
             (AuthorityRole::Capability, registration.capability.clone()),
@@ -48,9 +52,21 @@ impl ExportAuthorities {
                 .map_err(chio_kernel::ReceiptStoreError::from)?,
         );
         Ok(Self {
-            capability: load(AuthorityRole::Capability, &registration.capability, &enrolled)?,
-            receipt: Arc::new(load(AuthorityRole::Receipt, &registration.receipt, &enrolled)?),
-            checkpoint: load(AuthorityRole::Checkpoint, &registration.checkpoint, &enrolled)?,
+            capability: load(
+                AuthorityRole::Capability,
+                &registration.capability,
+                &enrolled,
+            )?,
+            receipt: Arc::new(load(
+                AuthorityRole::Receipt,
+                &registration.receipt,
+                &enrolled,
+            )?),
+            checkpoint: load(
+                AuthorityRole::Checkpoint,
+                &registration.checkpoint,
+                &enrolled,
+            )?,
             subject: registration.subject,
             receipt_pin: registration.receipt,
             checkpoint_pin: registration.checkpoint,
@@ -86,7 +102,8 @@ pub(crate) mod tests {
     // Stands in for seed custody: returns the signer for `seeds[role]`.
     fn custody(
         seeds: [u8; 4],
-    ) -> impl FnMut(AuthorityRole, &PublicKey, &DisjointRoleKeys) -> Result<RoleSigner, CliError> {
+    ) -> impl FnMut(AuthorityRole, &PublicKey, &DisjointRoleKeys) -> Result<RoleSigner, CliError>
+    {
         move |role, expected, enrolled| {
             let seed = match role {
                 AuthorityRole::Capability => seeds[0],
@@ -98,7 +115,10 @@ pub(crate) mod tests {
             if enrolled.resolve(role, &expected.id()).is_none() || &key != expected {
                 return Err(chio_core::Error::SignerKeyMismatch.into());
             }
-            Ok(RoleSigner::new(role, Arc::new(Keypair::from_seed(&[seed; 32]))))
+            Ok(RoleSigner::new(
+                role,
+                Arc::new(Keypair::from_seed(&[seed; 32])),
+            ))
         }
     }
 

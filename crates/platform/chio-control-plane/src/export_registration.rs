@@ -121,7 +121,11 @@ mod tests {
     fn a_bare_hex_key_is_refused() {
         let mut members = complete();
         let key = Keypair::from_seed(&[11; 32]).public_key();
-        members[0].1 = key.as_bytes().iter().map(|byte| format!("{byte:02x}")).collect();
+        members[0].1 = key
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
         assert!(ExportAuthorityRegistration::parse(&document(&members)).is_err());
     }
 
