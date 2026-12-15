@@ -6,7 +6,7 @@ fn capability_budget_report_reads_all_matching_rows_before_display_limit(
     let directory = chio_test_support::private_tempdir()?;
     let receipts = SqliteReceiptStore::open(
         directory.path().join("receipts.db"),
-        crate::test_keys::receipt_trust(&[crate::test_keys::public_key(71)]),
+        crate::test_keys::receipt_trust(&[crate::test_keys::public_key(71)])?,
     )?;
     let budgets = SqliteBudgetStore::open(directory.path().join("budgets.db"))?;
     for (capability, grant) in [("cap-a", 0), ("cap-a", 1), ("cap-b", 0)] {
