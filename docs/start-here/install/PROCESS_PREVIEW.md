@@ -5,9 +5,9 @@ host. It demonstrates a durable mailbox handoff, recovery after the producer
 exits, scoped tool access, and verification of five original signed receipts.
 The result is `{"item_count": 3, "total": 10}`. It requires no model API key.
 
-Build from the current `main` of `https://github.com/bb-connor/arc.git`. No
-release is published (see [Install Chio](README.md)), and the preview carries
-no format compatibility with other revisions (see
+Build from the current `main` of `https://github.com/backbay-labs/chio.git`. The
+process host preview builds from source (see [Install Chio](README.md)) and
+carries no format compatibility with other revisions (see
 [Format Stability](../../release/FORMAT_STABILITY.md)), so build and run the
 starter from the same checkout.
 
@@ -19,7 +19,7 @@ Building the host and packages downloads dependencies. The resulting starter
 installs its included SDK packages offline and runs outside the checkout.
 
 ```bash
-git clone https://github.com/bb-connor/arc.git chio-process-preview
+git clone https://github.com/backbay-labs/chio.git chio-process-preview
 cd chio-process-preview
 cargo build --locked -p chio-cli --bin chio
 python3 scripts/qualify-process-packages.py --chio target/debug/chio \

@@ -1,8 +1,8 @@
 # Verifying Chio Release Artifacts
 
-The release signer policy is **`bb-connor/arc`**, with the GitHub Actions OIDC
-issuer **`https://token.actions.githubusercontent.com`**. This repository and
-owner were confirmed through GitHub's repository API on 2026-10-02. A fork,
+The release signer policy is **`backbay-labs/chio`**, with the GitHub Actions OIDC
+issuer **`https://token.actions.githubusercontent.com`**. Releases are built and
+signed by the release workflow in that repository. A fork,
 renamed repository or future organization transfer requires a reviewed policy
 change. Consumers must not substitute an owner supplied by a download site.
 
@@ -12,10 +12,8 @@ not establish that any historical release ran through that pipeline, or that a
 candidate is published or accepted. An older release without both sidecars fails
 verification; do not install it by bypassing verification.
 
-No signed release is published yet. The first will be a `0.2.0-alpha.N`
-preview, a GitHub prerelease selected by its exact tag. The deprecated `v0.1.0`
-release has no signing sidecars and always fails this policy. Never resolve a
-tag through `releases/latest`, which points at `v0.1.0`.
+The first signed release is `v0.2.0`. Select releases by their exact tag. The
+deprecated `v0.1.0` release has no signing sidecars and always fails this policy.
 
 ## Exact signer policy
 
@@ -28,10 +26,10 @@ consumer**, including prerelease and build metadata when present:
 | PyPI wheel or sdist | `release-pypi.yml` | `py/v<semver>` or `py/<slug>-v<semver>` |
 | npm tarball | `release-npm.yml` | `ts/v<semver>` or `ts/<slug>-v<semver>` |
 
-For example, the native tag `v0.2.0-alpha.1` requires this literal certificate SAN:
+For example, the native tag `v0.2.0` requires this literal certificate SAN:
 
 ```text
-https://github.com/bb-connor/arc/.github/workflows/release-binaries.yml@refs/tags/v0.2.0-alpha.1
+https://github.com/backbay-labs/chio/.github/workflows/release-binaries.yml@refs/tags/v0.2.0
 ```
 
 A certificate for another tag, source commit, branch, owner, repository or
@@ -83,7 +81,7 @@ To inspect the literal identity before verification:
 
 ```bash
 python3 scripts/verify-release-identity.py identity \
-  --channel binaries --tag v0.2.0-alpha.1
+  --channel binaries --tag v0.2.0
 ```
 
 ## Download examples
@@ -98,11 +96,11 @@ before fetching. Each example requires `SOURCE_SHA` to be set to that commit.
 ```bash
 CHIO_CHECKOUT="$PWD"
 CHANNEL=binaries
-TAG=v0.2.0-alpha.1
+TAG=v0.2.0
 : "${SOURCE_SHA:?Set the independently accepted full source commit}"
-ARTIFACT=chio-0.2.0-alpha.1-x86_64-unknown-linux-gnu.tar.gz
+ARTIFACT=chio-0.2.0-x86_64-unknown-linux-gnu.tar.gz
 
-gh release download "$TAG" --repo bb-connor/arc \
+gh release download "$TAG" --repo backbay-labs/chio \
   --pattern "$ARTIFACT" --pattern "${ARTIFACT}.sig" --pattern "${ARTIFACT}.pem"
 python3 "${CHIO_CHECKOUT}/scripts/verify-release-identity.py" verify \
   --channel "$CHANNEL" --tag "$TAG" --source-sha "$SOURCE_SHA" --artifact "$ARTIFACT"
@@ -121,7 +119,7 @@ TAG=py/chio-crewai-v0.2.0
 ARTIFACT=chio_crewai-0.2.0-py3-none-any.whl
 
 pip download --no-deps --dest . 'chio-crewai==0.2.0'
-gh release download "$TAG" --repo bb-connor/arc \
+gh release download "$TAG" --repo backbay-labs/chio \
   --pattern "${ARTIFACT}.sig" --pattern "${ARTIFACT}.pem"
 python3 "${CHIO_CHECKOUT}/scripts/verify-release-identity.py" verify \
   --channel "$CHANNEL" --tag "$TAG" --source-sha "$SOURCE_SHA" --artifact "$ARTIFACT"
@@ -139,7 +137,7 @@ TAG=ts/express-v0.2.0
 : "${SOURCE_SHA:?Set the independently accepted full source commit}"
 ARTIFACT=chio-protocol-express-0.2.0.tgz
 
-gh release download "$TAG" --repo bb-connor/arc \
+gh release download "$TAG" --repo backbay-labs/chio \
   --pattern "$ARTIFACT" --pattern "${ARTIFACT}.sig" --pattern "${ARTIFACT}.pem"
 python3 "${CHIO_CHECKOUT}/scripts/verify-release-identity.py" verify \
   --channel "$CHANNEL" --tag "$TAG" --source-sha "$SOURCE_SHA" --artifact "$ARTIFACT"
