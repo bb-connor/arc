@@ -257,7 +257,9 @@ mod tests {
     use std::sync::{Arc, Mutex, MutexGuard};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-    use chio_core::crypto::{sha256_hex, Keypair};
+    use chio_core::crypto::{
+        sha256_hex, AuthorityRole, DisjointRoleKeys, KeySet, Keypair, RoleSigner,
+    };
     use chio_core::economic_continuity::{
         verify_economic_effect_cancellation_advance, verify_economic_effect_cancellation_commit,
         verify_economic_state_batch_advance, verify_economic_state_view,
@@ -279,11 +281,15 @@ mod tests {
     use chio_kernel::admission_operation::{
         AdmissionDigest, AdmissionIdentifier, AdmissionOperationBindingInputV1,
         AdmissionOperationBindingV1, AdmissionOperationCommand, AdmissionOperationKind,
-        AdmissionOperationState, AdmissionOperationStore, AdmissionOperationV1,
-        AdmissionParticipantRequirements, AdmissionRequestBindingV1, AuthenticatedRequestNamespace,
+        AdmissionOperationState, AdmissionOperationStore, AdmissionOperationStoreError,
+        AdmissionOperationV1, AdmissionParticipantRequirements, AdmissionRequestBindingV1,
+        AuthenticatedRequestNamespace, OriginalAdmissionAuthority,
         QualifiedAdmissionOperationStoreExt, SideEffectClass, StoreMutationFence,
     };
-    use chio_kernel::ReceiptStore;
+    use chio_kernel::{
+        AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec, KernelAuthoritySnapshot,
+        ReceiptStore,
+    };
     use chio_store_sqlite::{
         EconomicStateStageStatus, SqliteAdmissionOperationStore, SqliteAuthorityStore,
         SqliteEconomicStateCache,
@@ -428,13 +434,87 @@ mod tests {
     }
 
     fn pins(keypair: &Keypair) -> EconomicStateAnchorPins {
-        EconomicStateAnchorPins {
-            anchor_id: "anchor-1".to_owned(),
-            namespace: "economy-prod".to_owned(),
-            signer_key_id: "anchor-key-1".to_owned(),
-            signer_key_epoch: 1,
-            signer_public_key: keypair.public_key(),
+        let key = keypair.public_key();
+        let id = key.id();
+        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::EconomicAnchor, key)])
+            .expect("anchor role pin");
+        EconomicStateAnchorPins::new(
+            "anchor-1".to_owned(),
+            "economy-prod".to_owned(),
+            id,
+            1,
+            &keys,
+        )
+        .expect("anchor pins")
+    }
+
+    fn anchor_signer(keypair: &Keypair) -> RoleSigner {
+        RoleSigner::new(AuthorityRole::EconomicAnchor, Arc::new(keypair.clone()))
+    }
+
+    /// One original kernel authority snapshot whose Receipt key the test holds.
+    struct TestOriginal {
+        receipt: Keypair,
+        snapshot: Arc<KernelAuthoritySnapshot>,
+    }
+
+    impl TestOriginal {
+        fn from_seed(seed: u8) -> TestResult<Arc<Self>> {
+            let receipt = Keypair::from_seed(&[seed; 32]);
+            let slot = |role, salt: u8| {
+                let mut bytes = [seed; 32];
+                bytes[0] = salt;
+                RoleSigner::new(role, Arc::new(Keypair::from_seed(&bytes)))
+            };
+            let authorities = KernelAuthorities::new(
+                KernelAuthoritiesSpec {
+                    receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(receipt.clone())),
+                    dispatch: slot(AuthorityRole::Dispatch, seed.wrapping_add(1)),
+                    capability: slot(AuthorityRole::Capability, seed.wrapping_add(2)),
+                    checkpoint: None,
+                    finding_pool: None,
+                    exempt_dsse: None,
+                },
+                AuthorityProfile::Local,
+            )?;
+            let snapshot = Arc::new(KernelAuthoritySnapshot::new(
+                Arc::new(authorities),
+                &Default::default(),
+                &KeySet::default(),
+            )?);
+            Ok(Arc::new(Self { receipt, snapshot }))
         }
+
+        fn receipt_signer(&self) -> RoleSigner {
+            RoleSigner::new(AuthorityRole::Receipt, Arc::new(self.receipt.clone()))
+        }
+    }
+
+    impl OriginalAdmissionAuthorities for TestOriginal {
+        fn resolve(
+            &self,
+            binding: &AdmissionOperationBindingV1,
+            usage: AdmissionAuthorityUse,
+        ) -> Result<OriginalAdmissionAuthority, AdmissionOperationStoreError> {
+            OriginalAdmissionAuthority::for_test(binding, Arc::clone(&self.snapshot), usage)
+        }
+    }
+
+    fn coordinator(
+        anchor: Arc<dyn EconomicStateAnchor>,
+        store: Arc<SqliteAdmissionOperationStore>,
+        fence: StoreMutationFence,
+        original: &Arc<TestOriginal>,
+    ) -> TestResult<EconomicAdmissionCancellationCoordinator> {
+        Ok(EconomicAdmissionCancellationCoordinator::new(
+            anchor,
+            store,
+            pins(&Keypair::from_seed(&[0x63; 32])),
+            fence,
+            original.receipt_signer(),
+            Arc::clone(original) as Arc<dyn OriginalAdmissionAuthorities>,
+            Duration::from_secs(30),
+        )?)
     }
 
     fn signed_view(
@@ -456,11 +536,11 @@ mod tests {
             request_replays: Vec::new(),
             absent_request_keys: Vec::new(),
             observed_at: 100 + sequence,
-            signer_key_id: "anchor-key-1".to_owned(),
+            signer_key_id: keypair.public_key().id(),
             signer_key_epoch: 1,
             anchor_signature: String::new(),
         };
-        view.seal(keypair)?;
+        view.seal(&anchor_signer(keypair), &pins(keypair))?;
         Ok(view)
     }
 
@@ -510,8 +590,8 @@ mod tests {
         let mut slot = EconomicEffectSlotV1 {
             schema: CHIO_ECONOMIC_EFFECT_SLOT_SCHEMA.to_owned(),
             slot_id: String::new(),
-            anchor_id: pins.anchor_id.clone(),
-            namespace: pins.namespace.clone(),
+            anchor_id: pins.anchor_id().to_owned(),
+            namespace: pins.namespace().to_owned(),
             resource_key: EconomicResourceKeyV1 {
                 resource_family: "clearing_round".to_owned(),
                 scope_id: "market-1".to_owned(),
@@ -575,8 +655,8 @@ mod tests {
             schema: CHIO_ECONOMIC_STATE_BATCH_SCHEMA.to_owned(),
             batch_id: String::new(),
             checkpoint_digest: String::new(),
-            anchor_id: pins.anchor_id.clone(),
-            namespace: pins.namespace.clone(),
+            anchor_id: pins.anchor_id().to_owned(),
+            namespace: pins.namespace().to_owned(),
             checkpoint_sequence: 2,
             previous_checkpoint_digest: Some(current.view().checkpoint_digest.clone()),
             expected_heads_root: String::new(),
@@ -592,11 +672,11 @@ mod tests {
             request_replays: Vec::new(),
             operation_id: Some(slot.operation_id.clone()),
             issued_at: 102,
-            signer_key_id: pins.signer_key_id.clone(),
-            signer_key_epoch: pins.signer_key_epoch,
+            signer_key_id: pins.signer_key_id(),
+            signer_key_epoch: pins.signer_key_epoch(),
             anchor_signature: String::new(),
         };
-        batch.seal(&keypair)?;
+        batch.seal(&anchor_signer(&keypair), &pins)?;
         let committed_raw =
             signed_view(&keypair, 2, batch.checkpoint_digest.clone(), cancelled_head)?;
         let coordinator_advance = verify_economic_effect_cancellation_advance(
@@ -729,13 +809,15 @@ mod tests {
         operation: &AdmissionOperationV1,
         advance: &VerifiedEconomicEffectCancellationAdvance,
         fence: &StoreMutationFence,
-        signer: &Keypair,
+        original: &TestOriginal,
         trusted_now_unix_ms: u64,
     ) -> TestResult<String> {
         let claimant = id(
             "claimant_id",
-            chio_kernel::admission_operation::execution_nonce_coordinator_id(&signer.public_key())?
-                .as_str(),
+            chio_kernel::admission_operation::execution_nonce_coordinator_id(
+                &original.receipt.public_key(),
+            )?
+            .as_str(),
         );
         let lease = store.claim_recovery(
             operation.binding().operation_id(),
@@ -755,11 +837,15 @@ mod tests {
             store_fence: fence.clone(),
         };
         let projection = verified_economic_cancellation_projection(operation, context, advance)?;
+        let role_signer = original.receipt_signer();
+        let signer = ReceiptSigner::new(&role_signer)?;
+        let authority = original.resolve(operation.binding(), AdmissionAuthorityUse::Fresh)?;
         let envelope = SignedAdmissionTerminalProjectionV1::from_verified(
             operation,
             &projection,
             &store.admission_projection_capabilities(),
-            signer,
+            &signer,
+            &authority,
         )?;
         store.stage_anchored_terminal_projection(
             advance.state_advance(),
@@ -818,14 +904,8 @@ mod tests {
         let (advance, cancellation) = cancellation_pair(&prepared, &fence, "paid")?;
         let batch_id = advance.batch().batch_id.clone();
         let anchor = cancellation_anchor(&advance, cancellation, cache.clone());
-        let coordinator = EconomicAdmissionCancellationCoordinator::new(
-            anchor.clone(),
-            store,
-            pins(&Keypair::from_seed(&[0x63; 32])),
-            fence,
-            Keypair::from_seed(&[0x64; 32]),
-            Duration::from_secs(30),
-        )?;
+        let original = TestOriginal::from_seed(0x64)?;
+        let coordinator = coordinator(anchor.clone(), store, fence, &original)?;
 
         assert!(matches!(
             coordinator.cancel_after_handoff(advance, now + 1),
@@ -871,14 +951,8 @@ mod tests {
         let batch_id = advance.batch().batch_id.clone();
         let anchor = cancellation_anchor(&advance, cancellation, cache.clone());
         let store = Arc::new(store);
-        let coordinator = EconomicAdmissionCancellationCoordinator::new(
-            anchor.clone(),
-            store.clone(),
-            pins(&Keypair::from_seed(&[0x63; 32])),
-            fence,
-            Keypair::from_seed(&[0x64; 32]),
-            Duration::from_secs(30),
-        )?;
+        let original = TestOriginal::from_seed(0x64)?;
+        let coordinator = coordinator(anchor.clone(), store.clone(), fence, &original)?;
 
         let terminal = coordinator.cancel_after_handoff(advance, now + 2_000)?;
         assert_eq!(
@@ -935,9 +1009,9 @@ mod tests {
         )?;
         let (advance, cancellation) = cancellation_pair(&submitted, &fence, "recovery-before")?;
         let anchor = cancellation_anchor(&advance, cancellation, cache.clone());
-        let signer = Keypair::from_seed(&[0x64; 32]);
+        let original = TestOriginal::from_seed(0x64)?;
         let batch_id =
-            stage_cancellation(&store, &submitted, &advance, &fence, &signer, now + 2_000)?;
+            stage_cancellation(&store, &submitted, &advance, &fence, &original, now + 2_000)?;
 
         let outcome = recovery(cache.clone(), anchor.clone(), store.clone(), fence.clone())?
             .recover_stage(&batch_id, now + 2_001)?;
@@ -989,9 +1063,9 @@ mod tests {
         )?;
         let (advance, cancellation) = cancellation_pair(&submitted, &fence, "recovery-after")?;
         let anchor = cancellation_anchor(&advance, cancellation, cache.clone());
-        let signer = Keypair::from_seed(&[0x64; 32]);
+        let original = TestOriginal::from_seed(0x64)?;
         let batch_id =
-            stage_cancellation(&store, &submitted, &advance, &fence, &signer, now + 2_000)?;
+            stage_cancellation(&store, &submitted, &advance, &fence, &original, now + 2_000)?;
         let _committed = anchor.compare_and_swap_effect_cancellation(advance)?;
 
         let outcome = recovery(cache.clone(), anchor.clone(), store.clone(), fence.clone())?
@@ -1045,14 +1119,8 @@ mod tests {
         let (first_advance, first_cancellation) = cancellation_pair(&submitted, &fence, "1")?;
         let (sibling_advance, _) = cancellation_pair(&submitted, &fence, "2")?;
         let anchor = cancellation_anchor(&first_advance, first_cancellation, cache);
-        let coordinator = EconomicAdmissionCancellationCoordinator::new(
-            anchor,
-            Arc::new(store),
-            pins(&Keypair::from_seed(&[0x63; 32])),
-            fence,
-            Keypair::from_seed(&[0x64; 32]),
-            Duration::from_secs(30),
-        )?;
+        let original = TestOriginal::from_seed(0x64)?;
+        let coordinator = coordinator(anchor, Arc::new(store), fence, &original)?;
 
         coordinator.cancel_after_handoff(first_advance, now + 2_000)?;
         let error = coordinator
