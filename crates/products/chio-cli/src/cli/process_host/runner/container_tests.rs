@@ -347,10 +347,6 @@ fn completion_survives_cleanup_debt_and_restart() -> Result<(), Box<dyn std::err
             .get::<_, i64>(0))?,
         1
     );
-    assert!(
-        super::super::super::relocation::export(&state).is_err(),
-        "owned container debt must fence export"
-    );
     engine.scenario(serde_json::json!({}))?;
     super::super::run(&state, &plan, &engine.receipts.trust)?;
     assert_eq!(

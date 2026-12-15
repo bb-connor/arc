@@ -1,6 +1,11 @@
 //! Lifecycle transitions must change the replicated issuer lifecycle that
-//! admission consults, through both peer import paths.
+//! admission consults, through both peer import paths. A kernel pinned to the
+//! enrolled head never gains trust from replication, and its signed receipt
+//! evidence stays verifiable under its pinned Receipt key.
 use super::*;
+use super::authority_replication::{
+    assert_kernel_denies_untrusted_issuer, kernel_request, pinned_head_kernel,
+};
 use chio_kernel::CapabilityAuthority;
 use chio_security_types::clock::{Clock, ClockError, ClockReading};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -54,6 +59,9 @@ fn kg2_build_kernel_follows_both_import_paths_and_retains_receipt_evidence() -> 
         root.path(),
         "live-admission",
     );
+    // The kernel's Capability slot is the enrolled head; its Receipt key is 41.
+    let kernel = pinned_head_kernel(root.path());
+    let receipt_key = crate::test_keys::public_key(41);
     let follower_path = root.path().join("follower.db");
     let fault = Arc::new(FaultClock {
         failed: AtomicBool::new(false),
@@ -69,7 +77,7 @@ fn kg2_build_kernel_follows_both_import_paths_and_retains_receipt_evidence() -> 
     let template = serde_json::to_value(build_cluster_state_snapshot(&state)?)?;
     let custodian = &pair.source.state;
     let scope: ChioScope = serde_json::from_value(json!({"grants":[{
-        "server_id":"test-server", "tool_name":"echo", "operations":["invoke"], "constraints":[]
+        "server_id":"test-server", "tool_name":"read", "operations":["invoke"], "constraints":[]
     }], "resource_grants":[], "prompt_grants":[]}))?;
     let subject = crate::test_keys::public_key(ISSUED_SUBJECT_SEED);
     let old_issuer = crate::test_keys::public_key(CUSTODY_SEED);
@@ -77,6 +85,16 @@ fn kg2_build_kernel_follows_both_import_paths_and_retains_receipt_evidence() -> 
     let now = chio_test_support::clock::unix_seconds;
     let a = authority_store(custodian).issue_capability(&subject, scope.clone(), 300)?;
     assert_eq!(a.issuer, old_issuer.id());
+    assert!(kernel.capability_issuer_is_trusted(&old_issuer.id()));
+    let evidence = kernel.evaluate_tool_call_blocking(&kernel_request(a.clone(), "enrolled-head"))?;
+    assert!(
+        evidence.reason.as_deref().is_none_or(|reason| {
+            !reason.contains("not found among trusted") && !reason.contains("not a trusted CA")
+        }),
+        "the pinned kernel refused its enrolled head: {:?}",
+        evidence.reason
+    );
+    assert!(evidence.receipt.verify_signature(&receipt_key)?);
     follower.check_issuer_lifecycle(&old_issuer, a.issued_at, now())?;
     pair.authority
         .rotate(custodian, &pair.kernel, SUCCESSOR_SEED, None);
@@ -85,6 +103,9 @@ fn kg2_build_kernel_follows_both_import_paths_and_retains_receipt_evidence() -> 
     follower.check_issuer_lifecycle(&old_issuer, a.issued_at, now())?;
     let b = authority_store(custodian).issue_capability(&subject, scope.clone(), 300)?;
     assert_eq!(b.issuer, new_issuer.id());
+    // The pull import changed the follower's lifecycle, never the kernel's pins.
+    assert!(!kernel.capability_issuer_is_trusted(&new_issuer.id()));
+    assert_kernel_denies_untrusted_issuer(&kernel, b.clone(), "pulled-successor");
     pair.authority.retire(custodian, &a.issuer);
     full_import(
         "retired-issuer",
@@ -97,6 +118,9 @@ fn kg2_build_kernel_follows_both_import_paths_and_retains_receipt_evidence() -> 
         .check_issuer_lifecycle(&old_issuer, a.issued_at, now())
         .is_err());
     follower.check_issuer_lifecycle(&new_issuer, b.issued_at, now())?;
+    // Nor did the full snapshot import.
+    assert!(!kernel.capability_issuer_is_trusted(&new_issuer.id()));
+    assert_kernel_denies_untrusted_issuer(&kernel, b.clone(), "snapshot-successor");
     pair.authority.revoke(custodian, &a.issuer);
     super::authority_replication::pull_snapshot(&state, &signed_envelope(custodian))?;
     for full in [false, true] {
@@ -127,5 +151,7 @@ fn kg2_build_kernel_follows_both_import_paths_and_retains_receipt_evidence() -> 
     assert!(follower
         .check_issuer_lifecycle(&new_issuer, c.issued_at, now())
         .is_err());
+    // The receipt signed before every import still verifies under the pin.
+    assert!(evidence.receipt.verify_signature(&receipt_key)?);
     Ok(())
 }

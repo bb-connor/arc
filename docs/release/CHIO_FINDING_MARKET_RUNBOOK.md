@@ -142,9 +142,10 @@ export CHIO_FINDING_PURCHASE_AUTHORITY_KEY=<purchase-record-public-key>
 export CHIO_FINDING_PURCHASE_AUTHORITY_STATUS_PATH=<canonical-signed-purchase-authority-status.json>
 export CHIO_FINDING_VERIFIER_AUTHORITY_STATUS_PATH=<canonical-signed-authority-status.json>
 export CHIO_FINDING_VERIFIER_STATUS_AUTHORITY_POLICY_PATH=<canonical-authority-status-signer-policy.json>
+export CHIO_FINDING_ROLE_KEYS_PATH=<finding-signer-enrollment.json>
 export CHIO_FINDING_VERIFIER_AUTHORITY_STATUS_CHECKED_AT=<trusted-verification-time>
 export CHIO_FINDING_VERIFIER_AUTHORITY_STATUS_MAX_AGE_SECONDS=<deployment-freshness-limit>
-export CHIO_FINDING_VERIFIER_PROFILE_ENVELOPE_SHA256=<approved-profile-envelope-digest>
+export CHIO_FINDING_VERIFIER_PROFILE_REF=<approved-profile-body-ref>
 export CHIO_FINDING_VERIFIER_PROFILE_PATH=<canonical-signed-verifier-profile.json>
 export CHIO_FINDING_TRUST_ROOT_SNAPSHOT_SHA256=<approved-trust-root-snapshot-digest>
 export CHIO_FINDING_RESOLVER_POLICY_SHA256=<approved-resolver-policy-digest>
@@ -161,9 +162,18 @@ export CHIO_FINDING_STATUS_MAX_AGE_SECONDS=<deployment-freshness-limit>
 The signed profile is the source of the report signer policy and required
 facet floor. Its governance signer must equal both the separately pinned
 profile-governance key and policy, and its report signer must equal the
-separately pinned verifier key. The verifier loads the profile's exact
-canonical bytes, requires their digest to match the out-of-band profile pin,
-and verifies the profile signature and lifecycle. It also requires fresh
+separately pinned verifier key. The verifier loads the profile, requires its
+signed body reference to match the out-of-band `CHIO_FINDING_VERIFIER_PROFILE_REF`
+pin, and verifies the profile signature and lifecycle.
+
+`CHIO_FINDING_ROLE_KEYS_PATH` names the deployment enrollment of the Finding
+signers, such as finding issuers, the authority-status signer and the status
+operator: `{"schemaKeys": {"<signed Finding schema id>": ["pk1..."]}}`. The
+file is read bounded through the strict decoder, so a repeated member or key is
+refused. Each key is enrolled under the role the schema table gives its schema,
+together with the separately pinned governance, verifier and purchase keys. A
+key enrolled under two roles is refused at load, and a signer KeyId the
+enrollment does not hold for the schema's role does not resolve. It also requires fresh
 signed status witnesses for the profile-governance signer, report signer,
 purchase-record signer, and status operator from the separately pinned
 status-authority policy, requires

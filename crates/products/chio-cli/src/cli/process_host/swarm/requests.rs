@@ -15,10 +15,11 @@ use serde_json::json;
 pub(super) fn bootstrap(
     runtime: &ProcessRuntime,
     record: &Record,
-    issuer: &Keypair,
+    issuer: &RoleSigner,
     now: u64,
     role: &str,
 ) -> Result<ChioReceipt, CliError> {
+    let signer = issuer.public_key().map_err(error)?.id();
     let mut capabilities = BTreeMap::new();
     for id in
         std::iter::once("root").chain(record.config.children.iter().map(|child| child.id.as_str()))
@@ -48,8 +49,8 @@ pub(super) fn bootstrap(
             metadata: None,
             trust_level: TrustLevel::Verified,
             tenant_id: None,
-            kernel_key: issuer.public_key(),
-            bbs_projection_version: None,
+            signer,
+            subject: None,
         },
         issuer,
     )

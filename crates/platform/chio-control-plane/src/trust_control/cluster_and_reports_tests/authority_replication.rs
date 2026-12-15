@@ -515,10 +515,9 @@ fn authority_replication_rejects_older_signed_envelope_after_bootstrap_without_m
     }
 }
 
-/// A kernel whose Capability trust is the enrolled head refuses a capability
-/// that the unpinned `attacker` seed issued.
-fn assert_kernel_rejects_issuer(attacker: u8, root: &std::path::Path) {
-    use chio_kernel::ToolCallRequest;
+/// A kernel whose Capability slot is the enrolled generation-1 head
+/// ([`CUSTODY_SEED`]) and whose Receipt key is the pinned seed 41.
+pub(super) fn pinned_head_kernel(root: &std::path::Path) -> chio_kernel::ChioKernel {
     let policy_path = root.join("kernel.yaml");
     std::fs::write(
         &policy_path,
@@ -531,9 +530,62 @@ fn assert_kernel_rejects_issuer(attacker: u8, root: &std::path::Path) {
         crate::test_keys::keypair(CUSTODY_SEED),
     )
     .test_unwrap();
-    let kernel =
-        crate::build_kernel_with_clock(policy, inputs, chio_test_support::clock::clock())
-            .test_unwrap();
+    crate::build_kernel_with_clock(policy, inputs, chio_test_support::clock::clock())
+        .test_unwrap()
+}
+
+/// A `read` call on `test-server` under `capability`.
+pub(super) fn kernel_request(
+    capability: CapabilityToken,
+    request_id: &str,
+) -> chio_kernel::ToolCallRequest {
+    let agent_id = capability.subject.to_hex();
+    chio_kernel::ToolCallRequest {
+        request_id: request_id.into(),
+        capability,
+        tool_name: "read".into(),
+        server_id: "test-server".into(),
+        agent_id,
+        arguments: json!({}),
+        dpop_proof: None,
+        execution_nonce: None,
+        governed_intent: None,
+        approval_token: None,
+        approval_tokens: Vec::new(),
+        threshold_approval_proposal: None,
+        supplemental_authorization: None,
+        model_metadata: None,
+        federated_origin_kernel_id: None,
+        declassification_grant: None,
+    }
+}
+
+/// The kernel denies a capability whose issuer it does not pin, and signs
+/// that denial with its pinned Receipt key.
+pub(super) fn assert_kernel_denies_untrusted_issuer(
+    kernel: &chio_kernel::ChioKernel,
+    capability: CapabilityToken,
+    request_id: &str,
+) {
+    let response = kernel
+        .evaluate_tool_call_blocking(&kernel_request(capability, request_id))
+        .test_unwrap();
+    assert_eq!(response.verdict, chio_kernel::Verdict::Deny);
+    let reason = response.reason.as_deref().test_unwrap();
+    assert!(
+        reason.contains("not found among trusted") || reason.contains("not a trusted CA"),
+        "unexpected rejection: {reason}"
+    );
+    assert!(response
+        .receipt
+        .verify_signature(&crate::test_keys::public_key(41))
+        .test_unwrap());
+}
+
+/// A kernel whose Capability trust is the enrolled head refuses a capability
+/// that the unpinned `attacker` seed issued.
+fn assert_kernel_rejects_issuer(attacker: u8, root: &std::path::Path) {
+    let kernel = pinned_head_kernel(root);
     let subject = crate::test_keys::key_id(ISSUED_SUBJECT_SEED);
     let scope: ChioScope = serde_json::from_value(json!({"grants": [{
         "server_id": "test-server", "tool_name": "read", "operations": ["invoke"], "constraints": []
@@ -554,35 +606,7 @@ fn assert_kernel_rejects_issuer(attacker: u8, root: &std::path::Path) {
         &crate::test_keys::capability_signer(attacker),
     )
     .test_unwrap();
-    let request = ToolCallRequest {
-        request_id: "refused-issuer".into(),
-        capability,
-        tool_name: "read".into(),
-        server_id: "test-server".into(),
-        agent_id: subject.to_hex(),
-        arguments: json!({}),
-        dpop_proof: None,
-        execution_nonce: None,
-        governed_intent: None,
-        approval_token: None,
-        approval_tokens: Vec::new(),
-        threshold_approval_proposal: None,
-        supplemental_authorization: None,
-        model_metadata: None,
-        federated_origin_kernel_id: None,
-        declassification_grant: None,
-    };
-    let response = kernel.evaluate_tool_call_blocking(&request).test_unwrap();
-    assert_eq!(response.verdict, chio_kernel::Verdict::Deny);
-    let reason = response.reason.as_deref().test_unwrap();
-    assert!(
-        reason.contains("not found among trusted") || reason.contains("not a trusted CA"),
-        "unexpected rejection: {reason}"
-    );
-    assert!(response
-        .receipt
-        .verify_signature(&crate::test_keys::public_key(41))
-        .test_unwrap());
+    assert_kernel_denies_untrusted_issuer(&kernel, capability, "refused-issuer");
 }
 
 #[test]

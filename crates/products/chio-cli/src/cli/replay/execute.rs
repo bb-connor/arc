@@ -379,7 +379,7 @@ fn recompute_decision(
     // verdict. This matches the cmd_check pattern in cli::runtime.
     let agent_kp = chio_core::crypto::Keypair::generate();
     let agent_pk = agent_kp.public_key();
-    let session_agent_id = agent_pk.to_hex();
+    let session_agent_id = agent_pk.id().to_hex();
 
     let cap = kernel.issue_capability(&agent_pk, ChioScope::default(), 300)?;
     let session_id = kernel.open_session(session_agent_id.clone(), vec![cap.clone()])?;

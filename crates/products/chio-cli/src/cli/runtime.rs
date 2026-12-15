@@ -276,7 +276,7 @@ pub(crate) fn cmd_run(
         configure_budget_store(&mut kernel, budget_db_path, control_url, control_token)?;
     }
 
-    let session_agent_id = agent_pk.to_hex();
+    let session_agent_id = agent_pk.id().to_hex();
     let initial_caps = issue_default_capabilities(&kernel, &agent_pk, &default_capabilities)?;
     let session_id = kernel.open_session(session_agent_id.clone(), initial_caps.clone())?;
 
@@ -1270,7 +1270,7 @@ pub(crate) fn cmd_mcp_serve(
     }
     kernel.register_tool_server(Box::new(adapted_server));
 
-    let agent_id = agent_pk.to_hex();
+    let agent_id = agent_pk.id().to_hex();
     let capabilities = issue_default_capabilities(&kernel, &agent_pk, &default_capabilities)?;
 
     info!(
@@ -1497,7 +1497,7 @@ pub(crate) fn require_receipt_db_path(receipt_db_path: Option<&Path>) -> Result<
     })
 }
 
-pub(crate) fn load_roster_policy(path: &Path) -> Result<trust_control::RosterPolicy, CliError> {
+fn load_roster_policy(path: &Path) -> Result<trust_control::RosterPolicy, CliError> {
     let bytes = crate::input::read(path).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to read roster policy file `{}`: {error}",
@@ -1512,9 +1512,32 @@ pub(crate) fn load_roster_policy(path: &Path) -> Result<trust_control::RosterPol
     })
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FiscalEnrollmentFile {
+    schema_keys: crate::pinned_keys::SchemaKeyPins,
+    charter_refs: Vec<chio_core::receipt::lineage::SignedBodyRef>,
+}
+
+/// The fiscal enrollment: every fiscal signer resolves under the role the
+/// registry assigns its schema, and only the listed charters are admitted.
+fn load_fiscal_enrollment(path: &Path) -> Result<trust_control::FiscalEnrollment, CliError> {
+    let text = crate::input::read_text_bounded(path, 256 * 1024)?;
+    let file: FiscalEnrollmentFile = serde_json::from_str(&text).map_err(|error| {
+        CliError::cli_other_error(format!("--fiscal-enrollment-file is invalid: {error}"))
+    })?;
+    let keys =
+        crate::pinned_keys::schema_role_keys(&file.schema_keys, &[], "--fiscal-enrollment-file")
+            .map_err(CliError::cli_other_error)?;
+    Ok(trust_control::FiscalEnrollment::new(
+        std::sync::Arc::new(keys),
+        file.charter_refs,
+    ))
+}
+
 /// Parses `--capital-authority-key` values. No keys yields `None`, which
 /// the service treats as unconfigured and refuses capital issuance.
-pub(crate) fn parse_capital_authority_keys(
+fn parse_capital_authority_keys(
     keys: &[String],
 ) -> Result<Option<chio_kernel::TrustedCapitalAuthority>, CliError> {
     if keys.is_empty() {
@@ -1595,6 +1618,7 @@ pub(crate) fn cmd_trust_serve(
     certification_registry_file: Option<&Path>,
     certification_discovery_file: Option<&Path>,
     fiscal_genesis_policy: Option<&Path>,
+    fiscal_enrollment_file: Option<&Path>,
     fiscal_anchor_url: Option<&str>,
     fiscal_anchor_token: Option<&str>,
     fiscal_admission_authority_id: &str,
@@ -1650,6 +1674,11 @@ pub(crate) fn cmd_trust_serve(
         (Some(policy), Some(anchor_url), Some(anchor_token), Some(admission_seed)) => {
             Some(trust_control::TrustFiscalRuntimeConfig::from_policy_file(
                 policy,
+                load_fiscal_enrollment(fiscal_enrollment_file.ok_or_else(|| {
+                    CliError::cli_other_error(
+                        "the fiscal runtime requires --fiscal-enrollment-file".to_owned(),
+                    )
+                })?)?,
                 anchor_url.to_owned(),
                 anchor_token.to_owned(),
                 std::time::Duration::from_secs(fiscal_anchor_timeout_seconds),
@@ -1698,6 +1727,7 @@ pub(crate) fn cmd_trust_serve(
         revocation_partners_file: revocation_partners_file.map(Path::to_path_buf),
         trusted_partner_issuers_file: pin_files.trusted_partner_issuers,
         trusted_certifier_keys_file: pin_files.certifier_pins.trusted_certifier_keys_file,
+        trusted_checkpoint_keys_file: None,
         passport_issuance_offers_file: passport_issuance_offers_file.map(Path::to_path_buf),
         certification_registry_file: certification_registry_file.map(Path::to_path_buf),
         certification_discovery_file: certification_discovery_file.map(Path::to_path_buf),

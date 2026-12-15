@@ -25,6 +25,7 @@ pub(crate) use replay::*;
 mod finding;
 pub(crate) use finding::*;
 
+#[path = "types/key.rs"]
 mod key;
 pub(crate) use key::*;
 

@@ -16,11 +16,12 @@ mod calls;
 pub(super) fn verify(
     signed: &ChioReceipt,
     evidence: &Evidence,
-    key: &PublicKey,
+    keys: &super::super::receipt_evidence::KernelEvidenceKeys,
+    nonce: super::super::nonce_evidence::NonceTrust<'_>,
     runtime_id: &str,
     native_pins: &BTreeMap<String, PublicKey>,
 ) -> Result<(), CliError> {
-    verified_receipt(signed, key)?;
+    verified_receipt(signed, &keys.receipt)?;
     observation(signed, "attest_completed_fanout")?;
     require(
         !runtime_id.is_empty() && evidence.runtime_id == runtime_id && evidence.schema == SCHEMA,
@@ -30,7 +31,7 @@ pub(super) fn verify(
         signed.action.parameters == serde_json::to_value(evidence).map_err(error)?,
         "signed run payload differs",
     )?;
-    verified_receipt(&evidence.bootstrap, key)?;
+    verified_receipt(&evidence.bootstrap, &keys.receipt)?;
     require(
         evidence.bootstrap.action.parameters["record_sha256"] == hash(&evidence.host_record)?
             && evidence.host_record.runtime_policy_hash == evidence.bootstrap.policy_hash,
@@ -58,7 +59,7 @@ pub(super) fn verify(
             && signed.capability_id == evidence.bootstrap.capability_id,
         "run observation policy or capability differs",
     )?;
-    verify_swarm_authority_bundle(bundle, std::slice::from_ref(key)).map_err(error)?;
+    verify_swarm_authority_bundle(bundle, &keys.roles).map_err(error)?;
     let caps = capabilities(evidence)?;
     let root = caps
         .get("root")
@@ -67,9 +68,10 @@ pub(super) fn verify(
         root.id == signed.capability_id && graph.planner_subject == root.subject.to_hex(),
         "root capability identity differs",
     )?;
-    let family = verify_aggregate_invocation_budget(root, std::slice::from_ref(key), None)
-        .map_err(error)?
-        .ok_or_else(|| error("missing root aggregate budget"))?;
+    let family =
+        verify_aggregate_invocation_budget(root, std::slice::from_ref(&keys.capability), None)
+            .map_err(error)?
+            .ok_or_else(|| error("missing root aggregate budget"))?;
     require(
         family.scope == AggregateInvocationScope::DelegationFamily,
         "run requires a shared delegation-family budget",
@@ -117,10 +119,13 @@ pub(super) fn verify(
                 node.parent_task_id.as_deref() == Some("root") && node.depth == 1,
                 "worker is not a direct child",
             )?;
-            let child =
-                verify_aggregate_invocation_budget(cap, std::slice::from_ref(key), Some(root))
-                    .map_err(error)?
-                    .ok_or_else(|| error("missing child aggregate budget"))?;
+            let child = verify_aggregate_invocation_budget(
+                cap,
+                std::slice::from_ref(&keys.capability),
+                Some(root),
+            )
+            .map_err(error)?
+            .ok_or_else(|| error("missing child aggregate budget"))?;
             require(
                 child == family,
                 "worker does not share the root aggregate family",
@@ -163,7 +168,7 @@ pub(super) fn verify(
         bundle.budget_pool.total_units == u64::from(family.max_invocations),
         "allocation authority and aggregate limit differ",
     )?;
-    let parents = calls::verify(evidence, &caps, key)?;
+    let parents = calls::verify(evidence, &caps, keys, nonce)?;
     super::native::verify(evidence, native_pins)?;
     terminal(evidence, &parents, &workers, &tasks)
 }

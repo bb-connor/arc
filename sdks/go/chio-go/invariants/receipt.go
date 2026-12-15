@@ -5,19 +5,15 @@ import (
 	"strconv"
 )
 
+// ReceiptVerification is signature and body integrity evidence only, with no archive,
+// replay or execution authority. It mirrors chio-binding-helpers ReceiptVerification.
 type ReceiptVerification struct {
-	Decision           string `json:"decision"`
-	Authorized         bool   `json:"authorized"`
-	BoundaryClass      string `json:"boundary_class"`
-	Ok                 bool   `json:"ok"`
-	ParameterHashValid bool   `json:"parameter_hash_valid"`
-	ReceiptIDValid     bool   `json:"receipt_id_valid"`
-	ReceiptKind        string `json:"receipt_kind"`
-	Result             string `json:"result"`
-	SignerKeyHex       string `json:"signer_key_hex"`
-	SignerTrusted      bool   `json:"signer_trusted"`
-	SignatureValid     bool   `json:"signature_valid"`
-	TrustLevel         string `json:"trust_level"`
+	Signer        string `json:"signer"`
+	Decision      string `json:"decision"`
+	ReceiptKind   string `json:"receipt_kind"`
+	BoundaryClass string `json:"boundary_class"`
+	TrustLevel    string `json:"trust_level"`
+	Result        string `json:"result"`
 }
 
 // ReceiptSchema is the wrapper id of a Chio receipt signature.
@@ -25,19 +21,14 @@ const ReceiptSchema = "chio.receipt.v1"
 
 var (
 	receiptMembers = memberSet(
-		"action", "actor_chain", "bbs_projection_version", "bbs_signature",
-		"boundary_class", "capability_id", "content_hash", "decision", "evidence", "id",
-		"kernel_key", "metadata", "observation_outcome", "policy_hash", "receipt_kind",
-		"redaction_mode", "signature", "tenant_id", "timestamp", "tool_name", "tool_origin",
-		"tool_server", "trust_level",
+		"action", "actor_chain", "boundary_class", "capability_id", "content_hash", "decision",
+		"evidence", "id", "metadata", "observation_outcome", "policy_hash", "receipt_kind",
+		"redaction_mode", "signature", "signer", "subject", "tenant_id", "timestamp",
+		"tool_name", "tool_origin", "tool_server", "trust_level",
 	)
 	receiptActionMembers   = memberSet("parameters", "parameter_hash")
 	receiptActorMembers    = memberSet("actor_id", "actor_kind")
 	receiptEvidenceMembers = memberSet("guard_name", "verdict", "details")
-	receiptBBSMembers      = memberSet(
-		"schema", "projection_version", "algorithm", "ciphersuite", "issuer_fingerprint",
-		"issuer_public_key_hex", "message_count", "signature_hex",
-	)
 	receiptDecisionMembers = map[string]map[string]struct{}{
 		"allow":      memberSet("verdict"),
 		"deny":       memberSet("verdict", "reason", "guard"),
@@ -78,9 +69,6 @@ func requireClosedReceipt(receipt map[string]any) error {
 		return err
 	}
 	if err := requireMembers(receipt["action"], receiptActionMembers, "/action"); err != nil {
-		return err
-	}
-	if err := requireMembers(receipt["bbs_signature"], receiptBBSMembers, "/bbs_signature"); err != nil {
 		return err
 	}
 	if decision, ok := receipt["decision"].(map[string]any); ok {
@@ -128,17 +116,6 @@ func ParseReceiptJSON(input string) (map[string]any, error) {
 	return receipt, nil
 }
 
-func ReceiptBodyCanonicalJSON(receipt map[string]any) (string, error) {
-	body := make(map[string]any, len(receipt))
-	for key, value := range receipt {
-		if key == "signature" || value == nil {
-			continue
-		}
-		body[key] = value
-	}
-	return CanonicalizeJSON(body)
-}
-
 func ReceiptSigningBodyCanonicalJSON(receipt map[string]any) (string, error) {
 	receiptID, err := stringField(receipt, "id")
 	if err != nil {
@@ -154,22 +131,22 @@ func ReceiptSigningBodyCanonicalJSON(receipt map[string]any) (string, error) {
 	})
 }
 
-func VerifyReceipt(receipt map[string]any) (ReceiptVerification, error) {
-	return VerifyReceiptWithTrustedSigners(receipt, nil)
-}
-
-func VerifyReceiptWithTrustedSigners(
-	receipt map[string]any,
-	trustedSigners []string,
-) (ReceiptVerification, error) {
+// VerifyReceipt verifies a receipt against the caller's trust policy: its signer must be
+// pinned for the receipt role, its signature must verify over the signing body, its body
+// must be semantically signable, and its parameter hash and content-addressed id must hold.
+func VerifyReceipt(receipt map[string]any, trust *TrustedKeys) (ReceiptVerification, error) {
 	if err := requireClosedReceipt(receipt); err != nil {
 		return ReceiptVerification{}, err
 	}
-	body, err := ReceiptSigningBodyCanonicalJSON(receipt)
+	signer, err := stringField(receipt, "signer")
 	if err != nil {
 		return ReceiptVerification{}, err
 	}
-	kernelKey, err := stringField(receipt, "kernel_key")
+	key, err := trust.resolve(RoleReceipt, signer)
+	if err != nil {
+		return ReceiptVerification{}, err
+	}
+	body, err := ReceiptSigningBodyCanonicalJSON(receipt)
 	if err != nil {
 		return ReceiptVerification{}, err
 	}
@@ -177,21 +154,22 @@ func VerifyReceiptWithTrustedSigners(
 	if err != nil {
 		return ReceiptVerification{}, err
 	}
-	signatureValid, err := wrappedSignatureValid(ReceiptSchema, body, kernelKey, signature)
-	if err != nil {
+	if err := verifyWrappedCanonical(ReceiptSchema, body, key, signature); err != nil {
 		return ReceiptVerification{}, err
 	}
-	receiptID, err := stringField(receipt, "id")
-	if err != nil {
-		return ReceiptVerification{}, err
+	verdict := "none"
+	if decision, ok := receipt["decision"]; ok && decision != nil {
+		decisionMap, ok := decision.(map[string]any)
+		if !ok {
+			return ReceiptVerification{}, newInvariantError("receipt", "field decision must be an object")
+		}
+		verdict, err = stringField(decisionMap, "verdict")
+		if err != nil {
+			return ReceiptVerification{}, err
+		}
 	}
-	computedReceiptID, err := contentAddressedReceiptID(receipt)
-	if err != nil {
-		return ReceiptVerification{}, err
-	}
-	receiptIDValid := receiptID == computedReceiptID
-	if !receiptIDValid {
-		signatureValid = false
+	if !semanticallySignable(receipt, verdict) {
+		return ReceiptVerification{}, newInvariantError("canonical_json", "receipt semantics are not signable")
 	}
 	action, err := mapField(receipt, "action")
 	if err != nil {
@@ -205,66 +183,45 @@ func VerifyReceiptWithTrustedSigners(
 	if err != nil {
 		return ReceiptVerification{}, err
 	}
-	expectedParameterHash := SHA256HexUTF8(renderedParameters)
 	actualParameterHash, err := stringField(action, "parameter_hash")
 	if err != nil {
 		return ReceiptVerification{}, err
 	}
-	verdict := "none"
-	if decision, ok := receipt["decision"]; ok && decision != nil {
-		decisionMap, ok := decision.(map[string]any)
-		if !ok {
-			return ReceiptVerification{}, newInvariantError("receipt", "field decision must be an object")
-		}
-		var err error
-		verdict, err = stringField(decisionMap, "verdict")
-		if err != nil {
-			return ReceiptVerification{}, err
-		}
+	receiptID, err := stringField(receipt, "id")
+	if err != nil {
+		return ReceiptVerification{}, err
+	}
+	computedReceiptID, err := contentAddressedReceiptID(receipt)
+	if err != nil {
+		return ReceiptVerification{}, err
+	}
+	if actualParameterHash != SHA256HexUTF8(renderedParameters) || receiptID != computedReceiptID {
+		return ReceiptVerification{}, newInvariantError("signature_verification_failed", "receipt parameter hash or id does not match its body")
 	}
 	receiptKind, boundaryClass := receiptSemantics(receipt)
 	trustLevel, _ := receipt["trust_level"].(string)
-	if !semanticallySignable(receipt, verdict) {
-		signatureValid = false
-	}
 	semanticAuthorized := receiptKind == "mediated_decision" &&
 		boundaryClass == "prevent" &&
 		trustLevel == "mediated" &&
 		receipt["observation_outcome"] == nil &&
 		verdict == "allow"
-	signerTrusted := false
-	if len(trustedSigners) > 0 {
-		for _, signer := range trustedSigners {
-			if PublicKeyHexMatches(signer, kernelKey) {
-				signerTrusted = true
-				break
-			}
-		}
-	}
-	parameterHashValid := actualParameterHash == expectedParameterHash
-	authorized := semanticAuthorized && signatureValid && parameterHashValid && receiptIDValid && signerTrusted
 	return ReceiptVerification{
-		Decision:           verdict,
-		Authorized:         authorized,
-		BoundaryClass:      boundaryClass,
-		Ok:                 signatureValid && parameterHashValid && receiptIDValid && signerTrusted,
-		ParameterHashValid: parameterHashValid,
-		ReceiptIDValid:     receiptIDValid,
-		ReceiptKind:        receiptKind,
-		Result:             resultLabel(semanticAuthorized, receiptKind, verdict),
-		SignerKeyHex:       kernelKey,
-		SignerTrusted:      signerTrusted,
-		SignatureValid:     signatureValid,
-		TrustLevel:         trustLevel,
+		Signer:        signer,
+		Decision:      verdict,
+		ReceiptKind:   receiptKind,
+		BoundaryClass: boundaryClass,
+		TrustLevel:    trustLevel,
+		Result:        resultLabel(semanticAuthorized, receiptKind, verdict),
 	}, nil
 }
 
-func VerifyReceiptJSON(input string) (ReceiptVerification, error) {
+// VerifyReceiptJSON parses input and verifies it as VerifyReceipt does.
+func VerifyReceiptJSON(input string, trust *TrustedKeys) (ReceiptVerification, error) {
 	receipt, err := ParseReceiptJSON(input)
 	if err != nil {
 		return ReceiptVerification{}, err
 	}
-	return VerifyReceipt(receipt)
+	return VerifyReceipt(receipt, trust)
 }
 
 func contentAddressedReceiptID(receipt map[string]any) (string, error) {
@@ -293,7 +250,7 @@ func receiptIDInput(receipt map[string]any) (map[string]any, error) {
 		"redaction_mode",
 		"content_hash",
 		"policy_hash",
-		"kernel_key",
+		"signer",
 	} {
 		value, ok := receipt[key]
 		if !ok {
@@ -323,6 +280,9 @@ func receiptIDInput(receipt map[string]any) (map[string]any, error) {
 	input["trust_level"] = receipt["trust_level"]
 	if tenantID, ok := receipt["tenant_id"]; ok && tenantID != nil {
 		input["tenant_id"] = tenantID
+	}
+	if subject, ok := receipt["subject"]; ok && subject != nil {
+		input["subject"] = subject
 	}
 	return input, nil
 }

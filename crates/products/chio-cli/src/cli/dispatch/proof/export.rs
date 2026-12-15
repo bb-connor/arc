@@ -668,7 +668,7 @@ fn dsse_pre_auth_encoding(payload_type: &str, payload: &[u8]) -> Vec<u8> {
     encoded
 }
 
-fn pretty_json_line(value: &serde_json::Value) -> Result<Vec<u8>, CliError> {
+fn pretty_json_line<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, CliError> {
     let mut bytes = serde_json::to_vec_pretty(value)?;
     bytes.push(b'\n');
     Ok(bytes)
