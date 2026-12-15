@@ -41,6 +41,9 @@ pub(crate) struct TrustServiceState {
     /// loaded once at startup. `None` refuses every registry verifier policy.
     pub(crate) trusted_passport_verifier_policy_keys:
         Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
+    /// Subject certifier keys from `config.trusted_certifier_keys_file`,
+    /// loaded once at startup. `None` refuses every certification publish.
+    pub(crate) trusted_certifier_keys: Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
     /// The single receipt store for `config.receipt_db_path`, opened before
     /// serving. Handlers share it and its one writer instead of opening a store
     /// (and seeding a writer) per request.

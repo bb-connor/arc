@@ -4,6 +4,22 @@
 use super::report_validation::validate_caller;
 use super::*;
 
+/// The operator's pinned certifiers. A service with no certifier pin file
+/// refuses every certification publish and consume with a named 503.
+fn certifier_pins(
+    state: &TrustServiceState,
+) -> Result<Arc<chio_core::crypto::DisjointRoleKeys>, Response> {
+    state.trusted_certifier_keys.clone().ok_or_else(|| {
+        plain_http_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &format!(
+                "{}: no trusted certifier keys file is configured; every certification publish and consume is refused",
+                crate::certify::CERTIFIER_PINS_UNCONFIGURED
+            ),
+        )
+    })
+}
+
 pub(crate) async fn handle_list_certifications(
     State(state): State<TrustServiceState>,
     headers: HeaderMap,
@@ -52,6 +68,10 @@ pub(crate) async fn handle_publish_certification(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::CertificationsWrite) {
         return response;
     }
+    let pins = match certifier_pins(&state) {
+        Ok(pins) => pins,
+        Err(response) => return response,
+    };
     let path = match configured_registry_file(
         state.config.certification_registry_file.as_deref(),
         "--certification-registry-file",
@@ -62,7 +82,7 @@ pub(crate) async fn handle_publish_certification(
     };
     let lane = state.operator_registry_write_lane.clone();
     run_registry_update(&lane, move || {
-        CertificationRegistry::update(&path, |registry| registry.publish(artifact))
+        CertificationRegistry::update(&path, |registry| registry.publish(artifact, &pins))
     })
     .await
 }
@@ -141,6 +161,10 @@ pub(crate) async fn handle_publish_certification_network(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::CertificationsWrite) {
         return response;
     }
+    let pins = match certifier_pins(&state) {
+        Ok(pins) => pins,
+        Err(response) => return response,
+    };
     let (_, network) = match load_certification_discovery_network_for_admin(&state.config) {
         Ok(values) => values,
         Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
@@ -149,6 +173,7 @@ pub(crate) async fn handle_publish_certification_network(
         &network,
         &request.artifact,
         &request.operator_ids,
+        &pins,
     ) {
         Ok(response) => Json(response).into_response(),
         Err(error) => plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
@@ -218,13 +243,17 @@ pub(crate) async fn handle_consume_certification_marketplace(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::CertificationsWrite) {
         return response;
     }
+    let pins = match certifier_pins(&state) {
+        Ok(pins) => pins,
+        Err(response) => return response,
+    };
     let (_, network) = match load_certification_discovery_network_for_admin(&state.config) {
         Ok(values) => values,
         Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
     };
-    certification_result(
-        crate::certify::network::consume_public_certification_across_network(&network, &request),
-    )
+    certification_result(crate::certify::network::consume_public_certification_across_network(
+        &network, &request, &pins,
+    ))
     .into_response()
 }
 

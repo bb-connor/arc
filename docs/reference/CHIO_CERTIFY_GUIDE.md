@@ -9,7 +9,7 @@ The current surface is intentionally narrow but now covers the operator loop:
 
 - it evaluates an explicit conformance scenario/result corpus
 - it applies one fail-closed criteria profile, `conformance-all-pass-v1`
-- it signs the resulting artifact with an operator-controlled Ed25519 key
+- it signs the resulting artifact with an operator-controlled ML-DSA-87 key
 - it can verify a signed artifact locally
 - it can publish, list, get, resolve, and revoke signed artifacts in a local
   or trust-control-backed registry
@@ -36,14 +36,15 @@ chio certify check \
   --report-output target/release-qualification/conformance/mcp_core/certification-report.md \
   --tool-server-id demo-server \
   --tool-server-name "Demo Server" \
-  --signing-seed-file .chio/certify-ed25519.seed
+  --signing-seed-file .chio/certify-mldsa87.seed
 ```
 
 Verify one artifact:
 
 ```bash
 chio certify verify \
-  --input target/release-qualification/conformance/mcp_core/certification.json
+  --input target/release-qualification/conformance/mcp_core/certification.json \
+  --trusted-certifier-keys-file .chio/certifiers.json
 ```
 
 Publish into a local registry:
@@ -51,7 +52,8 @@ Publish into a local registry:
 ```bash
 chio certify registry publish \
   --input target/release-qualification/conformance/mcp_core/certification.json \
-  --certification-registry-file .chio/certifications.json
+  --certification-registry-file .chio/certifications.json \
+  --trusted-certifier-keys-file .chio/certifiers.json
 ```
 
 Resolve the current certification state for one tool server:
@@ -59,7 +61,8 @@ Resolve the current certification state for one tool server:
 ```bash
 chio certify registry resolve \
   --tool-server-id demo-server \
-  --certification-registry-file .chio/certifications.json
+  --certification-registry-file .chio/certifications.json \
+  --trusted-certifier-keys-file .chio/certifiers.json
 ```
 
 Use the trust-control service instead of a local file:
@@ -75,7 +78,8 @@ Publish across a configured discovery network:
 ```bash
 chio certify registry publish-network \
   --input target/release-qualification/conformance/mcp_core/certification.json \
-  --certification-discovery-file .chio/certification-network.json
+  --certification-discovery-file .chio/certification-network.json \
+  --trusted-certifier-keys-file .chio/certifiers.json
 ```
 
 Discover one tool server across multiple operators:
@@ -114,10 +118,21 @@ The generated JSON artifact contains:
 - summary counts across the evaluated corpus
 - explicit findings for partial coverage, unknown scenarios, and non-pass results
 - normalized SHA-256 digests of the loaded scenarios, results, and generated report
-- the signer's public key and the Ed25519 signature over the canonical JSON body
+- the signer's ML-DSA-87 key id as 64 lowercase hex characters (`signer`) and
+  its `sig1.` signature over the signing wrapper of the canonical JSON body
+  under `chio.certify.check.v1`, a schema registered to the `subject` role
 
-The artifact is portable: a verifier only needs the body, signature, and public
-key to validate integrity.
+The artifact carries no public key. A verifier resolves the `signer` key id
+only from its own pinned certifier keys, a pin file of the form
+`{"signerPublicKeys": ["pk1...."]}` enrolled under the `subject` role, and
+verifies the signature with that key. A signer that is not pinned is refused
+with `CERTIFIER_NOT_PINNED`. The same check runs on every remote entry a
+network consume reads. Entries enter a registry only through publish or
+network consume, so a registry load re-checks each entry's body and bindings
+but not its signature. Without a certifier pin file
+(`--trusted-certifier-keys-file`), a trust-control service refuses every
+certification publish and consume with HTTP 503 and
+`CERTIFIER_PINS_UNCONFIGURED`.
 
 ## Registry Model
 

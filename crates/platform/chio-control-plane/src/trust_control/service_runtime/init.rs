@@ -307,6 +307,7 @@ async fn serve_async_inner(
         runtime_attestation_import_keys: None,
         trust_service_attestation: None,
         trusted_passport_verifier_policy_keys: None,
+        trusted_certifier_keys: None,
         receipt_store,
         receipt_query_snapshots,
         receipt_query_lane: Arc::new(tokio::sync::Semaphore::new(4)),
@@ -354,6 +355,12 @@ async fn serve_async_inner(
         crate::passport_verifier::load_trusted_passport_verifier_policy_keys(
             state.config.trusted_passport_verifier_policy_keys_file.as_deref(),
         )?;
+    state.trusted_certifier_keys = state
+        .config
+        .trusted_certifier_keys_file
+        .as_deref()
+        .map(|path| crate::certify::load_certifier_pins(path).map(Arc::new))
+        .transpose()?;
     state.config.require_current_receipt_trust(&selected)?;
     drop(selected);
     let controller = Arc::new(ShutdownController::install());
@@ -682,6 +689,7 @@ mod windows_authority_tests {
             revocation_partners_file: None,
             trusted_partner_issuers_file: None,
             trusted_passport_verifier_policy_keys_file: None,
+            trusted_certifier_keys_file: None,
             passport_issuance_offers_file: None,
             certification_registry_file: None,
             certification_discovery_file: None,
