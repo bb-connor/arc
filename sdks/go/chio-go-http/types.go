@@ -2,7 +2,7 @@
 // or 'cargo xtask codegen --lang go'.
 //
 // Source: spec/schemas/chio-wire/v1/**/*.schema.json
-// Schema content SHA-256: d9c95dff5abe533bceb21922fa574bdf276e3b8ada0e3c5135431c0fe18bdfe6
+// Schema content SHA-256: 89475cef9f2bb44973cd9827a5aff4dad7ce044b33086258b9b030f687382c56
 // Tool:   oapi-codegen v2.4.1 (see xtask/codegen-tools.lock.toml)
 //
 // The Schema content SHA-256 is computed from the lex-sorted schema bytes
@@ -623,11 +623,6 @@ const (
 	FederationBilateralSignatureSliceHashRecordAlgSha256 FederationBilateralSignatureSliceHashRecordAlg = "sha256"
 )
 
-// Defines values for FederationBilateralSignatureSliceKernelIdentityAlg.
-const (
-	FederationBilateralSignatureSliceKernelIdentityAlgEd25519 FederationBilateralSignatureSliceKernelIdentityAlg = "ed25519"
-)
-
 // Defines values for FederationBilateralSignatureSlicePolicyEvaluationSummaryJointDisposition.
 const (
 	FederationBilateralSignatureSlicePolicyEvaluationSummaryJointDispositionAllow FederationBilateralSignatureSlicePolicyEvaluationSummaryJointDisposition = "allow"
@@ -858,11 +853,6 @@ const (
 // Defines values for FindingHostedQuotaAlertSchema.
 const (
 	FindingHostedQuotaAlertSchemaChioFindingHostedQuotaAlertV1 FindingHostedQuotaAlertSchema = "chio.finding.hosted-quota-alert.v1"
-)
-
-// Defines values for FindingHostedReplicationCheckSchema.
-const (
-	FindingHostedReplicationCheckSchemaChioFindingHostedReplicationCheckV1 FindingHostedReplicationCheckSchema = "chio.finding.hosted-replication-check.v1"
 )
 
 // Defines values for FindingHostedReplicationEventSchema.
@@ -1359,6 +1349,11 @@ const (
 // Defines values for ProcessSwarmProfileSchema.
 const (
 	ProcessSwarmProfileSchemaChioProcessSwarmProfileV1 ProcessSwarmProfileSchema = "chio.process.swarm-profile.v1"
+)
+
+// Defines values for ProofRoomProofFirstRunTrustRootsBodySchema.
+const (
+	ProofRoomProofFirstRunTrustRootsBodySchemaChioProofFirstRunTrustRootsV1 ProofRoomProofFirstRunTrustRootsBodySchema = "chio.proof.first-run.trust-roots.v1"
 )
 
 // Defines values for ProvenanceAttestationBundleEvidenceClass.
@@ -10627,13 +10622,9 @@ type FederationBilateralSignatureSliceHashRecordAlg string
 
 // FederationBilateralSignatureSliceKernelIdentity defines model for FederationBilateralSignatureSliceKernelIdentity.
 type FederationBilateralSignatureSliceKernelIdentity struct {
-	Alg                    FederationBilateralSignatureSliceKernelIdentityAlg `json:"alg"`
-	KernelId               string                                             `json:"kernel_id"`
-	PassportKeyFingerprint string                                             `json:"passport_key_fingerprint"`
+	KernelId               string `json:"kernel_id"`
+	PassportKeyFingerprint string `json:"passport_key_fingerprint"`
 }
-
-// FederationBilateralSignatureSliceKernelIdentityAlg defines model for FederationBilateralSignatureSliceKernelIdentity.Alg.
-type FederationBilateralSignatureSliceKernelIdentityAlg string
 
 // FederationBilateralSignatureSlicePolicyEvaluationSummary defines model for FederationBilateralSignatureSlicePolicyEvaluationSummary.
 type FederationBilateralSignatureSlicePolicyEvaluationSummary struct {
@@ -11981,24 +11972,6 @@ type FindingHostedQuotaAlert struct {
 // FindingHostedQuotaAlertSchema defines model for FindingHostedQuotaAlert.Schema.
 type FindingHostedQuotaAlertSchema string
 
-// FindingHostedReplicationCheck defines model for FindingHostedReplicationCheck.
-type FindingHostedReplicationCheck struct {
-	AuthorityEpoch            int64                               `json:"authorityEpoch"`
-	CheckedAt                 int64                               `json:"checkedAt"`
-	LagSeconds                int64                               `json:"lagSeconds"`
-	ProjectionDifferenceCount int64                               `json:"projectionDifferenceCount"`
-	Schema                    FindingHostedReplicationCheckSchema `json:"schema"`
-	SecurityCounterCount      int64                               `json:"securityCounterCount"`
-	SourceAuthority           string                              `json:"sourceAuthority"`
-	SourceProjectionSha256    string                              `json:"sourceProjectionSha256"`
-	TargetProjectionSha256    string                              `json:"targetProjectionSha256"`
-	TenantId                  string                              `json:"tenantId"`
-	ThroughSequence           int64                               `json:"throughSequence"`
-}
-
-// FindingHostedReplicationCheckSchema defines model for FindingHostedReplicationCheck.Schema.
-type FindingHostedReplicationCheckSchema string
-
 // FindingHostedReplicationEvent defines model for FindingHostedReplicationEvent.
 type FindingHostedReplicationEvent struct {
 	AggregateId         string       `json:"aggregateId"`
@@ -13064,9 +13037,11 @@ type KernelCallerDispatchAuthorization struct {
 			// ToolName The kernel additionally bounds UTF-8 bytes and rejects control characters and surrounding whitespace.
 			ToolName KernelCallerDispatchAuthorizationCallerIdentifier `json:"tool_name"`
 		} `json:"invocation"`
-		KernelPublicKey KernelCallerDispatchAuthorizationCallerPublicKey       `json:"kernel_public_key"`
 		NotBeforeUnixMs KernelCallerDispatchAuthorizationCallerPositiveInteger `json:"not_before_unix_ms"`
 		Schema          KernelCallerDispatchAuthorizationAuthorizationSchema   `json:"schema"`
+
+		// Signer KeyId of the kernel signing key, 64 lowercase hex. Executors resolve it from keys they pin independently.
+		Signer KernelCallerDispatchAuthorizationCallerKeyId `json:"signer"`
 	} `json:"authorization"`
 	Signature KernelCallerDispatchAuthorizationCallerSignature `json:"signature"`
 }
@@ -13157,6 +13132,9 @@ type KernelCallerDispatchAuthorizationCallerExecutor struct {
 
 // KernelCallerDispatchAuthorizationCallerIdentifier The kernel additionally bounds UTF-8 bytes and rejects control characters and surrounding whitespace.
 type KernelCallerDispatchAuthorizationCallerIdentifier = string
+
+// KernelCallerDispatchAuthorizationCallerKeyId KeyId of the kernel signing key, 64 lowercase hex. Executors resolve it from keys they pin independently.
+type KernelCallerDispatchAuthorizationCallerKeyId = string
 
 // KernelCallerDispatchAuthorizationCallerPositiveInteger defines model for KernelCallerDispatchAuthorizationCallerPositiveInteger.
 type KernelCallerDispatchAuthorizationCallerPositiveInteger = int64
@@ -22495,17 +22473,19 @@ type ProcessSwarmProfileSchema string
 
 // ProofRoomProofFirstRunTrustRootsBody defines model for ProofRoomProofFirstRunTrustRootsBody.
 type ProofRoomProofFirstRunTrustRootsBody struct {
-	Authority *string `json:"authority,omitempty"`
-	Id        string  `json:"id"`
-	RootId    *string `json:"root_id,omitempty"`
-	Roots     []struct {
-		KeyDigest *string `json:"key_digest,omitempty"`
-		KeyId     *string `json:"key_id,omitempty"`
-		Subject   string  `json:"subject"`
+	DsseSignerIds []string `json:"dsse_signer_ids"`
+	Id            string   `json:"id"`
+	Roots         []struct {
+		KeyId string `json:"key_id"`
+		Label string `json:"label"`
 	} `json:"roots"`
-	Schema      string  `json:"schema"`
-	TrustDomain *string `json:"trust_domain,omitempty"`
+	Schema      ProofRoomProofFirstRunTrustRootsBodySchema `json:"schema"`
+	Signer      string                                     `json:"signer"`
+	TrustDomain string                                     `json:"trust_domain"`
 }
+
+// ProofRoomProofFirstRunTrustRootsBodySchema defines model for ProofRoomProofFirstRunTrustRootsBody.Schema.
+type ProofRoomProofFirstRunTrustRootsBodySchema string
 
 // ProofRoomProofRoomReceiptEvidenceBody defines model for ProofRoomProofRoomReceiptEvidenceBody.
 type ProofRoomProofRoomReceiptEvidenceBody struct {
