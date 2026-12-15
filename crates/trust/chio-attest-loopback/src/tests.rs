@@ -236,6 +236,54 @@ fn fresh_package_verifies() {
 }
 
 #[test]
+fn workflow_receipt_under_the_pinned_buyer_receipt_key_passes_the_kernel_signature_check() {
+    let package = fresh_proof_package(&test_seeds()).expect("fresh package builds");
+    let trust_bundle = trust_bundle_for(&test_seeds(), &package);
+
+    let report = verify_package(&package, &trust_bundle, &verification_context())
+        .expect("fresh package verifies");
+
+    assert!(report
+        .checks
+        .iter()
+        .any(|check| check.code == "workflow.kernel_signature" && check.passed));
+}
+
+#[test]
+fn workflow_receipt_self_signed_under_an_unpinned_key_is_refused() {
+    let mut package = fresh_proof_package(&test_seeds()).expect("fresh package builds");
+    let trust_bundle = trust_bundle_for(&test_seeds(), &package);
+    let forger = Keypair::from_seed(&[0x5f; 32]);
+    let mut body = package.workflow_receipt.body();
+    body.kernel_key = forger.public_key();
+    // Validly signed, but under a key the verifier never pinned.
+    package.workflow_receipt =
+        WorkflowReceipt::sign(body, &role_signer(AuthorityRole::Receipt, &[0x5f; 32]))
+            .expect("forged workflow receipt signs");
+
+    let report = chio_attest_buyer_core::report::verify_package_report(
+        &package,
+        &trust_bundle,
+        &verification_context(),
+    );
+
+    assert!(!report.accepted);
+    assert!(!report
+        .checks
+        .iter()
+        .any(|check| check.code == "workflow.kernel_signature" && check.passed));
+    let failure = report.failure.expect("refusal is reported");
+    assert_eq!(failure.code, "workflow.kernel_signature");
+    assert!(
+        failure
+            .detail
+            .contains("no key is enrolled for role receipt"),
+        "expected an unresolved-signer refusal, got: {}",
+        failure.detail
+    );
+}
+
+#[test]
 fn authority_issuance_request_hashes_signed_receipt_body_for_governance(
 ) -> Result<(), ChioPackageError> {
     let package = fresh_proof_package(&test_seeds())?;

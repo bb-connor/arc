@@ -139,15 +139,16 @@ fn verify_package_inner(
         });
     };
 
-    if !package
+    // The kernel key the receipt names must be a peer Receipt key the
+    // verifier pinned; the package never supplies its own trust.
+    package
         .workflow_receipt
-        .verify_integrity_embedded_key()
-        .map_err(|error| ChioPackageError::Workflow(error.to_string()))?
-    {
-        return Err(ChioPackageError::Workflow(
-            "workflow signature is invalid".to_string(),
-        ));
-    }
+        .verify(&trust_bundle.role_keys()?)
+        .map_err(ChioPackageError::WorkflowKernelSignature)?;
+    trust_bundle.ensure_public_key_not_revoked(
+        &package.workflow_receipt.kernel_key,
+        "workflow kernel key",
+    )?;
     add_check(
         checks,
         "workflow.kernel_signature",
@@ -344,6 +345,7 @@ fn failure_code(error: &ChioPackageError) -> &'static str {
         ChioPackageError::UnsupportedSchema(_) => "package.schema",
         ChioPackageError::UnsupportedClaim(_) => "package.claim",
         ChioPackageError::Workflow(_) => "workflow",
+        ChioPackageError::WorkflowKernelSignature(_) => "workflow.kernel_signature",
         ChioPackageError::Governance(_) => "governance",
         ChioPackageError::Federation(_) => "federation",
         ChioPackageError::TrustBundle(_) => "trust.bundle",
@@ -365,6 +367,7 @@ fn failure_phase(error: &ChioPackageError) -> &'static str {
         | ChioPackageError::Inconsistent(_) => "package",
         ChioPackageError::TrustBundle(_) | ChioPackageError::VerificationContext(_) => "trust",
         ChioPackageError::Workflow(_)
+        | ChioPackageError::WorkflowKernelSignature(_)
         | ChioPackageError::WorkflowIntersection(_)
         | ChioPackageError::LeaseScopeBinding(_) => "workflow",
         ChioPackageError::Governance(_) => "governance",

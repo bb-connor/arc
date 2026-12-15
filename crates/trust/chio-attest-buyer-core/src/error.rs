@@ -10,6 +10,8 @@ pub enum ChioPackageError {
     UnsupportedClaim(String),
     #[error("workflow verification failed: {0}")]
     Workflow(String),
+    #[error("workflow kernel signature failed: {0}")]
+    WorkflowKernelSignature(chio_core_types::Error),
     #[error("governance verification failed: {0}")]
     Governance(String),
     #[error("federation verification failed: {0}")]

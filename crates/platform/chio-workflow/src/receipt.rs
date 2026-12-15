@@ -5,7 +5,10 @@
 //! cost attribution, and the overall outcome.
 
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::{verify_wrapped, Keypair, PublicKey, Signature};
+use chio_core::crypto::{
+    registered_wrapper_schema_role, sign_wrapped_for_identity, verify_wrapped, Keypair, PublicKey,
+    RoleKeyResolver, RoleSigner, Signature,
+};
 use chio_core::CanonicalBytes;
 use serde::{Deserialize, Serialize};
 
@@ -180,12 +183,12 @@ pub enum StepOutcome {
 }
 
 impl WorkflowReceipt {
-    /// Sign a workflow receipt body.
-    pub fn sign(body: WorkflowReceiptBody, keypair: &Keypair) -> Result<Self, chio_core::Error> {
-        let signature = keypair.sign_wrapped(
-            WORKFLOW_RECEIPT_SCHEMA,
-            &CanonicalBytes::from_serializable(&body)?,
-        )?;
+    /// Sign a workflow receipt body with the kernel's Receipt signer, which
+    /// must hold the body's `kernel_key`.
+    pub fn sign(body: WorkflowReceiptBody, signer: &RoleSigner) -> Result<Self, chio_core::Error> {
+        let (outcome, _) =
+            sign_wrapped_for_identity(signer, &body.kernel_key, WORKFLOW_RECEIPT_SCHEMA, &body)?;
+        let signature = outcome.signature;
         Ok(Self {
             id: body.id,
             schema: body.schema,
@@ -227,24 +230,36 @@ impl WorkflowReceipt {
         }
     }
 
-    /// Verify the receipt signature.
+    /// Verify under the key `keys` enrolls, for the role the schema table
+    /// gives [`WORKFLOW_RECEIPT_SCHEMA`], under the receipt's kernel key id.
+    /// The key the receipt carries never selects itself.
     ///
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(&self) -> Result<bool, chio_core::Error> {
+    /// Refuses, before any signature check: a receipt schema other than
+    /// [`WORKFLOW_RECEIPT_SCHEMA`], or a schema id with no wrapper row, with
+    /// [`chio_core::Error::UnregisteredSchemaId`]; a kernel key id `keys` does
+    /// not resolve for that role with [`chio_core::Error::UnresolvedSigner`]; a
+    /// carried key other than the resolved one with
+    /// [`chio_core::Error::SignerKeyMismatch`]. Then a signature that does not
+    /// verify with [`chio_core::Error::SignatureRejected`].
+    pub fn verify(&self, keys: &dyn RoleKeyResolver) -> Result<(), chio_core::Error> {
         if self.schema != WORKFLOW_RECEIPT_SCHEMA {
-            return Ok(false);
+            return Err(chio_core::Error::UnregisteredSchemaId(self.schema.clone()));
         }
-        match verify_wrapped(
-            &self.kernel_key,
+        let role = registered_wrapper_schema_role(WORKFLOW_RECEIPT_SCHEMA).ok_or_else(|| {
+            chio_core::Error::UnregisteredSchemaId(WORKFLOW_RECEIPT_SCHEMA.to_string())
+        })?;
+        let pinned = keys
+            .resolve(role, &self.kernel_key.id())
+            .ok_or(chio_core::Error::UnresolvedSigner { role })?;
+        if self.kernel_key != pinned {
+            return Err(chio_core::Error::SignerKeyMismatch);
+        }
+        verify_wrapped(
+            &pinned,
             WORKFLOW_RECEIPT_SCHEMA,
             &self.body(),
             &self.signature,
-        ) {
-            Ok(()) => Ok(true),
-            Err(chio_core::Error::SignatureRejected) => Ok(false),
-            Err(error) => Err(error),
-        }
+        )
     }
 
     /// Add a detached vendor co-signature over the canonical workflow body.
@@ -321,6 +336,16 @@ impl WorkflowReceipt {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
+    use std::sync::Arc;
+
+    fn kernel_signer(kernel: &Keypair) -> RoleSigner {
+        RoleSigner::new(AuthorityRole::Receipt, Arc::new(kernel.clone()))
+    }
+
+    fn pinned(kernel: &Keypair) -> DisjointRoleKeys {
+        DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, kernel.public_key())]).unwrap()
+    }
 
     fn make_step_record(index: usize, outcome: StepOutcome) -> StepRecord {
         StepRecord {
@@ -367,8 +392,8 @@ mod tests {
             kernel_key: kp.public_key(),
         };
 
-        let receipt = WorkflowReceipt::sign(body, &kp).unwrap();
-        assert!(receipt.verify_integrity_embedded_key().unwrap());
+        let receipt = WorkflowReceipt::sign(body, &kernel_signer(&kp)).unwrap();
+        receipt.verify(&pinned(&kp)).unwrap();
         assert!(receipt.is_complete());
         assert_eq!(receipt.successful_steps(), 2);
     }
@@ -393,9 +418,12 @@ mod tests {
             kernel_key: kp.public_key(),
         };
 
-        let mut receipt = WorkflowReceipt::sign(body, &kp).unwrap();
+        let mut receipt = WorkflowReceipt::sign(body, &kernel_signer(&kp)).unwrap();
         receipt.duration_ms = 999; // tamper
-        assert!(!receipt.verify_integrity_embedded_key().unwrap());
+        assert!(matches!(
+            receipt.verify(&pinned(&kp)),
+            Err(chio_core::Error::SignatureRejected)
+        ));
     }
 
     #[test]
@@ -418,9 +446,12 @@ mod tests {
             kernel_key: kp.public_key(),
         };
 
-        let receipt = WorkflowReceipt::sign(body, &kp).unwrap();
+        let receipt = WorkflowReceipt::sign(body, &kernel_signer(&kp)).unwrap();
 
-        assert!(!receipt.verify_integrity_embedded_key().unwrap());
+        assert!(matches!(
+            receipt.verify(&pinned(&kp)),
+            Err(chio_core::Error::UnregisteredSchemaId(id)) if id == "chio.workflow-receipt.v0"
+        ));
     }
 
     #[test]
@@ -450,7 +481,7 @@ mod tests {
             kernel_key: kp.public_key(),
         };
 
-        let receipt = WorkflowReceipt::sign(body, &kp).unwrap();
+        let receipt = WorkflowReceipt::sign(body, &kernel_signer(&kp)).unwrap();
         assert!(!receipt.is_complete());
         assert_eq!(receipt.successful_steps(), 1);
     }
@@ -505,10 +536,82 @@ mod tests {
             kernel_key: kp.public_key(),
         };
 
-        let mut receipt = WorkflowReceipt::sign(body, &kp).unwrap();
-        assert!(receipt.verify_integrity_embedded_key().unwrap());
+        let mut receipt = WorkflowReceipt::sign(body, &kernel_signer(&kp)).unwrap();
+        receipt.verify(&pinned(&kp)).unwrap();
         receipt.steps[0].parent_receipt_sha256 = Some("c".repeat(64));
-        assert!(!receipt.verify_integrity_embedded_key().unwrap());
+        assert!(matches!(
+            receipt.verify(&pinned(&kp)),
+            Err(chio_core::Error::SignatureRejected)
+        ));
+    }
+
+    fn minimal_body(id: &str, kernel_key: PublicKey) -> WorkflowReceiptBody {
+        WorkflowReceiptBody {
+            id: id.to_string(),
+            schema: WORKFLOW_RECEIPT_SCHEMA.to_string(),
+            started_at: 1000,
+            completed_at: 2000,
+            skill_id: "s".to_string(),
+            skill_version: "1.0".to_string(),
+            agent_id: "a".to_string(),
+            session_id: None,
+            capability_id: "c".to_string(),
+            outcome: WorkflowOutcome::Completed,
+            steps: vec![],
+            total_cost: None,
+            duration_ms: 500,
+            kernel_key,
+        }
+    }
+
+    #[test]
+    fn self_signed_receipt_under_an_unpinned_kernel_key_is_refused() {
+        let forger = Keypair::generate();
+        let trusted_kernel = Keypair::generate();
+        let receipt = WorkflowReceipt::sign(
+            minimal_body("wf-forged", forger.public_key()),
+            &kernel_signer(&forger),
+        )
+        .unwrap();
+
+        assert!(matches!(
+            receipt.verify(&pinned(&trusted_kernel)),
+            Err(chio_core::Error::UnresolvedSigner {
+                role: AuthorityRole::Receipt
+            })
+        ));
+        receipt.verify(&pinned(&forger)).unwrap();
+    }
+
+    #[test]
+    fn kernel_key_pinned_under_another_role_is_refused() {
+        let kernel = Keypair::generate();
+        let receipt = WorkflowReceipt::sign(
+            minimal_body("wf-wrong-role", kernel.public_key()),
+            &kernel_signer(&kernel),
+        )
+        .unwrap();
+        let dispatch_only =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Dispatch, kernel.public_key())]).unwrap();
+
+        assert!(matches!(
+            receipt.verify(&dispatch_only),
+            Err(chio_core::Error::UnresolvedSigner {
+                role: AuthorityRole::Receipt
+            })
+        ));
+    }
+
+    #[test]
+    fn signing_refuses_a_signer_that_does_not_hold_the_named_kernel_key() {
+        let named = Keypair::generate();
+        let other = Keypair::generate();
+
+        assert!(WorkflowReceipt::sign(
+            minimal_body("wf-mismatch", named.public_key()),
+            &kernel_signer(&other)
+        )
+        .is_err());
     }
 
     #[test]
@@ -532,7 +635,7 @@ mod tests {
             duration_ms: 10_000,
             kernel_key: kernel.public_key(),
         };
-        let mut receipt = WorkflowReceipt::sign(body, &kernel).unwrap();
+        let mut receipt = WorkflowReceipt::sign(body, &kernel_signer(&kernel)).unwrap();
         receipt.add_vendor_signature("vendor-a", &vendor_a).unwrap();
 
         let required = vec![VendorSignatureRequirement {

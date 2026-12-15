@@ -9,7 +9,6 @@ pub(super) fn build_proof_package_unchecked(
     seeds: &LoopbackRoleSeeds,
     input: ProofPackageInput,
 ) -> Result<ChioProofPackage, ChioPackageError> {
-    let buyer_key = keypair(&seeds.lease_authority);
     let governance_key = keypair(&seeds.governance_authority).public_key();
     let buyer_dsse = seeds.buyer_dsse_signer();
     let signer_key = |signer: &RoleSigner| {
@@ -273,10 +272,10 @@ pub(super) fn build_proof_package_unchecked(
             currency: "USD".to_string(),
         }),
         duration_ms: 42_000,
-        kernel_key: buyer_key.public_key(),
+        kernel_key: keypair(&seeds.buyer_receipt).public_key(),
     };
 
-    let mut workflow_receipt = WorkflowReceipt::sign(workflow_body, &buyer_key)
+    let mut workflow_receipt = WorkflowReceipt::sign(workflow_body, &seeds.buyer_receipt_signer())
         .map_err(|error| ChioPackageError::Workflow(error.to_string()))?;
     for (index, vendor) in VENDORS.iter().enumerate() {
         let key = keypair(&seeds.vendor(index)?.dsse);
