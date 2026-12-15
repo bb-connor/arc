@@ -1639,6 +1639,95 @@ fn aborted_unsettled_mustprepay_charge_releases_not_refunds(
     let agent_kp = Keypair::generate();
     let grant = make_governed_monetary_grant("cost-srv", "compute", 10, 1000, "USD", 50);
     let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
+    authorize_provisional_hold(&kernel, &cap.id, 10)?;
+
+    let intent = make_mustprepay_intent("intent-abort-release", "cost-srv", "compute", 100, "USD");
+    let request = mustprepay_tool_call("req-abort-release", &cap, &agent_kp, intent, &mut kernel);
+    let charge = make_provisional_charge(10, "USD");
+    let authorization = PaymentAuthorization {
+        authorization_id: "auth-unsettled-abort".to_string(),
+        state: crate::payment::PaymentAuthorizationState::Held,
+        metadata: serde_json::json!({ "adapter": "amount-recording" }),
+    };
+
+    kernel.unwind_pre_dispatch_monetary_invocation(
+        &request,
+        &cap,
+        Some(&charge),
+        Some(&authorization),
+        None,
+    )?;
+
+    assert_eq!(
+        release_calls.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "an unsettled authorization must be released"
+    );
+    assert_eq!(
+        refund_calls.load(std::sync::atomic::Ordering::SeqCst),
+        0,
+        "an unsettled authorization must not be refunded"
+    );
+    Ok(())
+}
+
+// A fabricated provisional monetary budget hold used to drive
+// `authorize_payment_if_needed` directly, modelling the charge a grant with a
+// per-invocation ceiling would produce alongside a MustPrepay quote.
+fn make_provisional_charge(cost_charged: u64, currency: &str) -> BudgetChargeResult {
+    BudgetChargeResult {
+        cleanup_custody: crate::budget_store::BudgetHoldCleanupCustody::Fresh,
+        grant_index: 0,
+        cost_charged,
+        currency: currency.to_string(),
+        budget_total: Some(1000),
+        new_committed_cost_units: cost_charged,
+        budget_hold_id: "hold-provisional".to_string(),
+        authorize_metadata: BudgetCommitMetadata {
+            authority: None,
+            guarantee_level: crate::budget_store::BudgetGuaranteeLevel::SingleNodeAtomic,
+            budget_profile: crate::budget_store::BudgetAuthorityProfile::AuthoritativeHoldEvent,
+            metering_profile:
+                crate::budget_store::BudgetMeteringProfile::MaxCostPreauthorizeThenReconcileActual,
+            budget_commit_index: None,
+            event_id: None,
+            recorded_at_unix_seconds: None,
+        },
+        invocation_capture: None,
+    }
+}
+
+// Exercise the same admission check as dispatch before invoking the payment
+// adapter directly. The quoted amount and the synthetic hold are separate inputs.
+fn admitted_sim_quote(
+    kernel: &mut ChioKernel,
+    grant: ToolGrant,
+    request_id: &str,
+    intent_id: &str,
+) -> Result<(ToolCallRequest, ValidatedGovernedAdmission), Box<dyn std::error::Error>> {
+    admitted_sim_quote_with_lifetimes(kernel, grant, request_id, intent_id, 300, 300)
+}
+
+fn admitted_sim_quote_with_lifetimes(
+    kernel: &mut ChioKernel,
+    grant: ToolGrant,
+    request_id: &str,
+    intent_id: &str,
+    quote_secs: u64,
+    approval_secs: u64,
+) -> Result<(ToolCallRequest, ValidatedGovernedAdmission), Box<dyn std::error::Error>> {
+    use chio_core_types::crypto::{AuthorityRole, RoleSigner};
+    let tenant = "dispatch-fixture-tenant";
+    let agent = Keypair::generate();
+    let subject = agent.public_key();
+    let reviewer = Keypair::generate();
+    let approver = reviewer.public_key();
+    assert_ne!(subject.id(), approver.id());
+    kernel.set_governed_approval_policy(tenant.into(), vec![approver.clone()])?;
+    let policy = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(kernel, &policy);
+    let snapshot = kernel.authority_snapshot();
+    let cap = kernel.issue_capability(&subject, policy, 3600)?;
     let verified = kernel.verify_capability_full_pre_admit(
         &snapshot,
         &cap,
