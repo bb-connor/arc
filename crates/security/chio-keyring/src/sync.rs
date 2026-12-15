@@ -44,9 +44,10 @@ pub struct KeyLogSyncResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub consistency_proof: Option<MerkleConsistencyProof>,
     /// The highest seal over this page's history, with its checkpoint, so
-    /// a reader that lacks it can verify and retain it.
+    /// a reader that lacks it can verify and retain it. Boxed: the
+    /// evidence is large and most pages carry none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub seal: Option<SealEvidence>,
+    pub seal: Option<Box<SealEvidence>>,
 }
 
 fn deserialize_bounded_sync_vec<'de, D, T>(deserializer: D) -> std::result::Result<Vec<T>, D::Error>
@@ -590,7 +591,7 @@ fn page_seal(
     seals: &[SealEvidence],
     checkpoints: &[SignedKeyLogCheckpoint],
     end: usize,
-) -> Result<Option<SealEvidence>> {
+) -> Result<Option<Box<SealEvidence>>> {
     let Some(seal) = seals
         .iter()
         .filter(|seal| {
@@ -601,10 +602,10 @@ fn page_seal(
         return Ok(None);
     };
     let checkpoint = seal.retained_checkpoint(checkpoints)?.clone();
-    Ok(Some(SealEvidence {
+    Ok(Some(Box::new(SealEvidence {
         checkpoint: Some(checkpoint),
         ..seal.clone()
-    }))
+    })))
 }
 
 fn synchronization_shape_is_valid(
