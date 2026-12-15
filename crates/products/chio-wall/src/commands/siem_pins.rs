@@ -1,5 +1,4 @@
 //! Operator-owned signer policy shared by SIEM ingestion and paging dispatch.
-use std::collections::BTreeSet;
 use std::env::VarError;
 use std::path::Path;
 
@@ -23,9 +22,12 @@ pub(super) fn configuration(
 ) -> Result<(SiemConfig, Option<ReceiptTrustSource>), CliError> {
     let trust = parse(value, paging)?
         .map(|keys| {
-            let enrolled =
-                DisjointRoleKeys::from_pins(keys.iter().cloned().map(|key| (AuthorityRole::Receipt, key)))
-                    .map_err(|_| invalid("duplicate kernel signer identity"))?;
+            let enrolled = DisjointRoleKeys::from_pins(
+                keys.iter()
+                    .cloned()
+                    .map(|key| (AuthorityRole::Receipt, key)),
+            )
+            .map_err(|_| invalid("duplicate kernel signer identity"))?;
             TrustedKernelKeys::new(keys, &enrolled)
                 .map(ReceiptTrustSource::fixed)
                 .map_err(|_| invalid("invalid kernel signer enrollment"))
@@ -44,7 +46,10 @@ fn invalid(reason: &str) -> CliError {
     CliError::cli_other_error(format!("{ENV}: {reason}"))
 }
 
-fn parse(value: Result<String, VarError>, paging: bool) -> Result<Option<Vec<PublicKey>>, CliError> {
+fn parse(
+    value: Result<String, VarError>,
+    paging: bool,
+) -> Result<Option<Vec<PublicKey>>, CliError> {
     let value = match value {
         Ok(value) => value,
         Err(VarError::NotPresent) if !paging => return Ok(None),
@@ -63,16 +68,10 @@ fn parse(value: Result<String, VarError>, paging: bool) -> Result<Option<Vec<Pub
     if encoded.is_empty() || encoded.len() > MAX_KEYS {
         return Err(invalid("expected 1 through 64 kernel signer keys"));
     }
-    let mut identities = BTreeSet::new();
-    let mut keys = Vec::with_capacity(encoded.len());
-    for text in encoded {
-        let key = PublicKey::from_text(&text).map_err(|_| invalid("invalid pk1. public key"))?;
-        if !identities.insert(key.id()) {
-            return Err(invalid("duplicate kernel signer identity"));
-        }
-        keys.push(key);
-    }
-    Ok(Some(keys))
+    // The one pk1 list parse: non-pk1 text and repeated keys refuse.
+    chio_core::crypto::parse_pk1_key_list(&encoded)
+        .map(Some)
+        .map_err(|error| invalid(&error.to_string()))
 }
 
 #[cfg(test)]
