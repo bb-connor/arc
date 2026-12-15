@@ -435,14 +435,6 @@ pub fn signed_child(
     scope: ChioScope,
     chain: Vec<DelegationLink>,
 ) -> Result<CapabilityToken> {
-    // The unsigned key table carries exactly the distinct link delegators.
-    let mut delegators: BTreeMap<_, _> = parent
-        .keys
-        .iter()
-        .flat_map(|keys| keys.iter().map(|(id, key)| (*id, key.clone())))
-        .collect();
-    let parent_public = parent_key.public_key();
-    delegators.insert(parent_public.id(), parent_public);
     Ok(CapabilityToken::sign_attenuated_with_keys(
         CapabilityTokenAttenuationBody {
             body: CapabilityTokenBody {
@@ -464,7 +456,63 @@ pub fn signed_child(
             },
             budget_share_bps: Some(parent.budget_share_bps.unwrap_or(10_000).min(1_000)),
         },
-        KeySet::from_untrusted_entries(delegators)?,
+        delegator_keys(parent, parent_key)?,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer())),
+    )?)
+}
+
+/// The unsigned key table: exactly the distinct link delegators, the
+/// parent's plus `parent_key` for the new hop.
+fn delegator_keys(parent: &CapabilityToken, parent_key: &Keypair) -> Result<KeySet> {
+    let mut delegators: BTreeMap<_, _> = parent
+        .keys
+        .iter()
+        .flat_map(|keys| keys.iter().map(|(id, key)| (*id, key.clone())))
+        .collect();
+    let parent_public = parent_key.public_key();
+    delegators.insert(parent_public.id(), parent_public);
+    Ok(KeySet::from_untrusted_entries(delegators)?)
+}
+
+/// A plain delegated child: the parent's exact scope, no attenuation proof
+/// and no link attenuations. Core accepts plain chains at any depth, so
+/// depth, ancestry and cancellation tests use this. Multi-hop narrowing
+/// needs per-hop witnesses, which core refuses by design.
+pub fn plain_child(
+    parent: &CapabilityToken,
+    parent_key: &Keypair,
+    id: &str,
+    child_key: &Keypair,
+) -> Result<CapabilityToken> {
+    let trusted_scope_hash = match parent.delegation_chain.first() {
+        Some(first) => first.scope_hash.clone(),
+        None => scope_hash(&parent.scope)?,
+    };
+    let receipt = delegate(
+        DelegationParent {
+            token: parent,
+            issuer_key: &issuer().public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
+        &parent.scope,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_key.clone())),
+        &child_key.public_key(),
+        ScopeAttenuation::default(),
+        parent.issued_at,
+        [12; 16],
+    )?;
+    Ok(CapabilityToken::sign_with_keys(
+        CapabilityTokenBody {
+            id: id.to_owned(),
+            issuer: issuer().public_key().id(),
+            subject: child_key.public_key().id(),
+            issued_at: parent.issued_at,
+            expires_at: parent.expires_at,
+            delegation_chain: receipt.complete_chain(),
+            aggregate_invocation_budget: parent.aggregate_invocation_budget.clone(),
+            scope: parent.scope.clone(),
+        },
+        delegator_keys(parent, parent_key)?,
         &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer())),
     )?)
 }

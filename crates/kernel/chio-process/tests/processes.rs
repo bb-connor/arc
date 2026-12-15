@@ -504,21 +504,9 @@ fn checkpoints_use_compare_and_swap_and_cancel_covers_descendants() -> Result {
     let runtime = ProcessRuntime::open(dir.path().join("process.db"), kernel.clone())?;
     let parent = root(&runtime, &kernel, 10)?;
     let child_key = Keypair::generate();
-    let cap = child(
-        &parent,
-        &parent_key(),
-        "child",
-        &child_key,
-        scope(&["read"]),
-    )?;
+    let cap = support::plain_child(&parent, &parent_key(), "child", &child_key)?;
     runtime.spawn("root", "child", &cap)?;
-    let grandchild = child(
-        &cap,
-        &child_key,
-        "grandchild",
-        &Keypair::generate(),
-        scope(&["read"]),
-    )?;
+    let grandchild = support::plain_child(&cap, &child_key, "grandchild", &Keypair::generate())?;
     runtime.spawn("child", "grandchild", &grandchild)?;
     let other = ProcessRuntime::open(dir.path().join("process.db"), kernel)?;
     assert_eq!(
@@ -665,15 +653,9 @@ async fn never_invoked_ancestors_are_restored_before_a_grandchild_runs() -> Resu
         let runtime = ProcessRuntime::open(dir.path().join("process.db"), kernel.clone())?;
         let parent = root(&runtime, &kernel, 3)?;
         let key = Keypair::generate();
-        let cap = child(&parent, &parent_key(), "child", &key, scope(&["read"]))?;
+        let cap = support::plain_child(&parent, &parent_key(), "child", &key)?;
         runtime.spawn("root", "child", &cap)?;
-        let grandchild = child(
-            &cap,
-            &key,
-            "grandchild",
-            &Keypair::generate(),
-            scope(&["read"]),
-        )?;
+        let grandchild = support::plain_child(&cap, &key, "grandchild", &Keypair::generate())?;
         runtime.spawn("child", "grandchild", &grandchild)?;
     }
     let kernel = kernel(dir.path(), server(&calls))?;
@@ -769,6 +751,42 @@ fn a_resigned_body_is_idempotent_and_a_different_body_conflicts() -> Result {
     Ok(())
 }
 
+/// Core refuses a delegation chain that narrows scope at more than one
+/// hop: links carry no per-hop child-scope witness.
+#[test]
+fn a_narrowing_grandchild_chain_is_refused_by_core() -> Result {
+    let dir = tempfile::tempdir()?;
+    let kernel = kernel(dir.path(), server(&Arc::new(AtomicUsize::new(0))))?;
+    let runtime = ProcessRuntime::open(dir.path().join("process.db"), kernel.clone())?;
+    let parent = root(&runtime, &kernel, 10)?;
+    let key = Keypair::generate();
+    let narrow = child(&parent, &parent_key(), "child", &key, scope(&["read"]))?;
+    let refused = child(&narrow, &key, "grandchild", &Keypair::generate(), scope(&["read"]))
+        .expect_err("core refuses multi-hop attenuation");
+    assert!(
+        refused.to_string().contains("per-hop child-scope witnesses"),
+        "{refused}"
+    );
+    Ok(())
+}
+
+/// The one gate for per-hop narrowing. It runs when delegation links carry
+/// per-hop child-scope witnesses.
+#[test]
+#[ignore = "multi-hop attenuation needs per-hop witnesses (core refuses by design)"]
+fn a_narrowing_grandchild_spawns_under_its_narrowed_parent() -> Result {
+    let dir = tempfile::tempdir()?;
+    let kernel = kernel(dir.path(), server(&Arc::new(AtomicUsize::new(0))))?;
+    let runtime = ProcessRuntime::open(dir.path().join("process.db"), kernel.clone())?;
+    let parent = root(&runtime, &kernel, 10)?;
+    let key = Keypair::generate();
+    let narrow = child(&parent, &parent_key(), "child", &key, scope(&["append", "read"]))?;
+    runtime.spawn("root", "child", &narrow)?;
+    let grandchild = child(&narrow, &key, "grandchild", &Keypair::generate(), scope(&["read"]))?;
+    runtime.spawn("child", "grandchild", &grandchild)?;
+    Ok(())
+}
+
 #[test]
 fn process_count_depth_and_identity_reuse_are_bounded() -> Result {
     let dir = tempfile::tempdir()?;
@@ -789,26 +807,20 @@ fn process_count_depth_and_identity_reuse_are_bounded() -> Result {
         Err(ProcessError::Conflict)
     ));
     let key = Keypair::generate();
-    let narrow = child(&cap, &parent_key(), "child", &key, scope(&["read"]))?;
-    runtime.spawn("root", "child", &narrow)?;
-    let grandchild = child(
-        &narrow,
-        &key,
-        "grandchild",
-        &Keypair::generate(),
-        scope(&["read"]),
-    )?;
+    let delegated = support::plain_child(&cap, &parent_key(), "child", &key)?;
+    runtime.spawn("root", "child", &delegated)?;
+    let grandchild = support::plain_child(&delegated, &key, "grandchild", &Keypair::generate())?;
     assert!(matches!(
         runtime.spawn("child", "grandchild", &grandchild),
         Err(ProcessError::Limit("depth"))
     ));
     runtime.cancel("child")?;
     assert!(matches!(
-        runtime.spawn("root", "sibling", &narrow),
+        runtime.spawn("root", "sibling", &delegated),
         Err(ProcessError::Limit("process count"))
     ));
     assert!(matches!(
-        runtime.spawn("root", "child", &narrow),
+        runtime.spawn("root", "child", &delegated),
         Err(ProcessError::Cancelled(_))
     ));
     assert_ne!(
