@@ -97,12 +97,18 @@ fn capability_signed_by(authority: &Keypair) -> CapabilityToken {
 }
 
 fn validate(sidecar: &Sidecar, token: &CapabilityToken) -> serde_json::Value {
-    ureq::post(&format!("{}/v1/capabilities/validate", sidecar.base_url))
-        .timeout(REQUEST_TIMEOUT)
-        .set("Authorization", &format!("Bearer {CONTROL_TOKEN}"))
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_global(Some(REQUEST_TIMEOUT))
+            .build(),
+    );
+    agent
+        .post(&format!("{}/v1/capabilities/validate", sidecar.base_url))
+        .header("Authorization", &format!("Bearer {CONTROL_TOKEN}"))
         .send_json(serde_json::to_value(token).expect("serialize capability"))
         .expect("validate capability")
-        .into_json()
+        .body_mut()
+        .read_json()
         .expect("validate response body")
 }
 
