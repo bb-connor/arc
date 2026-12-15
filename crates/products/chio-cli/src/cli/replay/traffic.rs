@@ -246,7 +246,9 @@ pub(crate) fn finish_replay_failure(_code: i32, message: String) -> Result<(), C
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod replay_traffic_tests {
     use super::*;
-    use crate::replay_cli::frame_fixture::{signed_frame, tenant_key, write_capture, write_tenant_pubkey};
+    use crate::replay_cli::frame_fixture::{
+        signed_frame, tenant_key, write_capture, write_tenant_pubkey,
+    };
 
     fn assert_replay_error(err: CliError, expected_message: &str) {
         match err {
@@ -281,6 +283,7 @@ mod replay_traffic_tests {
             json: true,
             against: None,
             run_id: None,
+            kernel_roles: crate::KernelRoleSeedFiles::default(),
         };
         cmd_replay_traffic(&args).unwrap();
     }
@@ -301,6 +304,7 @@ mod replay_traffic_tests {
             json: true,
             against: None,
             run_id: None,
+            kernel_roles: crate::KernelRoleSeedFiles::default(),
         };
         let err = cmd_replay_traffic(&args).unwrap_err();
         assert_replay_error(err, "tenant signature verification failed");
@@ -318,6 +322,7 @@ mod replay_traffic_tests {
             json: true,
             against: None,
             run_id: None,
+            kernel_roles: crate::KernelRoleSeedFiles::default(),
         };
         let err = cmd_replay_traffic(&args).unwrap_err();
         assert_replay_error(err, "requires --tenant-pubkey");
@@ -336,6 +341,7 @@ mod replay_traffic_tests {
             json: true,
             against: None,
             run_id: None,
+            kernel_roles: crate::KernelRoleSeedFiles::default(),
         };
         let err = cmd_replay_traffic(&args).unwrap_err();
         assert_replay_error(err, "ndjson");

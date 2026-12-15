@@ -224,6 +224,7 @@ pub(crate) fn run() {
         }
         Commands::Run {
             receipt_keys,
+            kernel_roles,
             policy,
             command,
             agent_public_key,
@@ -235,7 +236,7 @@ pub(crate) fn run() {
             receipt_db.as_deref(),
             receipt_keys,
             revocation_db.as_deref(),
-            authority_seed_file.as_deref(),
+            &kernel_roles,
             authority_db.as_deref(),
             budget_db.as_deref(),
             session_db.as_deref(),
@@ -245,6 +246,7 @@ pub(crate) fn run() {
         ),
         Commands::Check {
             receipt_keys,
+            kernel_roles,
             policy,
             mode,
             tool,
@@ -262,7 +264,7 @@ pub(crate) fn run() {
             receipt_db.as_deref(),
             receipt_keys,
             revocation_db.as_deref(),
-            authority_seed_file.as_deref(),
+            &kernel_roles,
             authority_db.as_deref(),
             budget_db.as_deref(),
             session_db.as_deref(),

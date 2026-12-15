@@ -61,6 +61,7 @@ fn open_cli_durable_admission_runtime(
     control_url: Option<&str>,
     control_internal_url: Option<&str>,
     control_token: Option<&str>,
+    receipt: &chio_core::PublicKey,
 ) -> Result<Option<DurableAdmissionRuntime>, CliError> {
     let maintenance = chio_control_plane::TerminalPayloadMaintenanceConfig::from_env()?;
     if maintenance.is_some() {
@@ -101,9 +102,10 @@ fn open_cli_durable_admission_runtime(
         (_, Some(identity_path), Some(url)) => {
             let token = require_control_token(control_token)?;
             let internal_url = require_control_internal_url(control_internal_url)?;
-            DurableAdmissionRuntime::open_remote(identity_path, url, internal_url, token).map(Some)
+            DurableAdmissionRuntime::open_remote(identity_path, receipt, url, internal_url, token)
+                .map(Some)
         }
-        _ => open_durable_admission_runtime(mode, admission_db_path),
+        _ => open_durable_admission_runtime(mode, admission_db_path, receipt),
     }?;
     if let Some(runtime) = runtime.as_ref() {
         if let Some(config) = maintenance {
@@ -205,7 +207,7 @@ pub(crate) fn cmd_run(
     receipt_db_path: Option<&Path>,
     receipt_keys: LaunchReceiptKeys,
     revocation_db_path: Option<&Path>,
-    authority_seed_path: Option<&Path>,
+    kernel_roles: &crate::KernelRoleSeedFiles,
     authority_db_path: Option<&Path>,
     budget_db_path: Option<&Path>,
     session_db_path: Option<&Path>,
@@ -232,6 +234,7 @@ pub(crate) fn cmd_run(
         control_url,
         control_internal_url,
         control_token,
+        kernel_roles.receipt_key("chio run")?,
     )?;
 
     info!(
@@ -242,11 +245,7 @@ pub(crate) fn cmd_run(
         "loaded policy"
     );
 
-    let kernel_kp = durable_admission
-        .as_ref()
-        .map(DurableAdmissionRuntime::kernel_keypair)
-        .unwrap_or_else(Keypair::generate);
-    let mut kernel = build_kernel(loaded_policy, &kernel_kp);
+    let mut kernel = kernel_roles.build_kernel("chio run", loaded_policy)?;
     configure_receipt_store(
         &mut kernel,
         receipt_db_path,
@@ -263,18 +262,15 @@ pub(crate) fn cmd_run(
         durable_admission.as_ref(),
         dpop_authority.as_ref(),
     )?;
-    configure_capability_authority(
+    // The kernel's Capability role file is its only issuer; the issuance
+    // gates read local reputation and runtime assurance.
+    configure_capability_issuance_policy(
         &mut kernel,
-        &kernel_kp,
-        authority_seed_path,
-        authority_db_path,
+        issuance_policy,
+        runtime_assurance_policy,
         receipt_db_path,
         receipt_trust,
         budget_db_path,
-        control_url,
-        control_token,
-        issuance_policy,
-        runtime_assurance_policy,
     )?;
     if durable_admission.is_none() {
         configure_budget_store(&mut kernel, budget_db_path, control_url, control_token)?;
@@ -450,8 +446,6 @@ pub(crate) struct McpEdgeStores<'a> {
     pub receipt_db_path: Option<&'a Path>,
     pub receipt_trust: Option<&'a ReceiptTrustSource>,
     pub revocation_db_path: Option<&'a Path>,
-    pub authority_seed_path: Option<&'a Path>,
-    pub authority_db_path: Option<&'a Path>,
     pub budget_db_path: Option<&'a Path>,
     pub durable_admission: Option<&'a DurableAdmissionRuntime>,
     pub control_url: Option<&'a str>,
@@ -471,7 +465,7 @@ pub(crate) struct McpEdgeStores<'a> {
 /// it had already revoked before a restart.
 pub(crate) fn build_mcp_edge_kernel(
     loaded_policy: policy::LoadedPolicy,
-    kernel_kp: &Keypair,
+    kernel_roles: &crate::KernelRoleSeedFiles,
     stores: &McpEdgeStores<'_>,
 ) -> Result<ChioKernel, CliError> {
     if stores.receipt_trust.is_none()
@@ -485,7 +479,7 @@ pub(crate) fn build_mcp_edge_kernel(
     let issuance_policy = loaded_policy.issuance_policy.clone();
     let runtime_assurance_policy = loaded_policy.runtime_assurance_policy.clone();
     let dpop_authority = policy_dpop_replay_authority(&loaded_policy)?;
-    let mut kernel = build_kernel(loaded_policy, kernel_kp);
+    let mut kernel = kernel_roles.build_kernel("chio mcp serve", loaded_policy)?;
     configure_receipt_store(
         &mut kernel,
         stores.receipt_db_path,
@@ -506,18 +500,13 @@ pub(crate) fn build_mcp_edge_kernel(
         stores.durable_admission,
         dpop_authority.as_ref(),
     )?;
-    configure_capability_authority(
+    configure_capability_issuance_policy(
         &mut kernel,
-        kernel_kp,
-        stores.authority_seed_path,
-        stores.authority_db_path,
+        issuance_policy,
+        runtime_assurance_policy,
         stores.receipt_db_path,
         stores.receipt_trust,
         stores.budget_db_path,
-        stores.control_url,
-        stores.control_token,
-        issuance_policy,
-        runtime_assurance_policy,
     )?;
     if stores.durable_admission.is_none() {
         configure_budget_store(
@@ -817,7 +806,7 @@ pub(crate) fn cmd_check(
     receipt_db_path: Option<&Path>,
     receipt_keys: LaunchReceiptKeys,
     revocation_db_path: Option<&Path>,
-    authority_seed_path: Option<&Path>,
+    kernel_roles: &crate::KernelRoleSeedFiles,
     authority_db_path: Option<&Path>,
     budget_db_path: Option<&Path>,
     session_db_path: Option<&Path>,
@@ -844,13 +833,10 @@ pub(crate) fn cmd_check(
         control_url,
         control_internal_url,
         control_token,
+        kernel_roles.receipt_key("chio check")?,
     )?;
 
-    let kernel_kp = durable_admission
-        .as_ref()
-        .map(DurableAdmissionRuntime::kernel_keypair)
-        .unwrap_or_else(Keypair::generate);
-    let mut kernel = build_kernel(loaded_policy, &kernel_kp);
+    let mut kernel = kernel_roles.build_kernel("chio check", loaded_policy)?;
     configure_receipt_store(
         &mut kernel,
         receipt_db_path,
@@ -867,18 +853,15 @@ pub(crate) fn cmd_check(
         durable_admission.as_ref(),
         dpop_authority.as_ref(),
     )?;
-    configure_capability_authority(
+    // The kernel's Capability role file is its only issuer; the issuance
+    // gates read local reputation and runtime assurance.
+    configure_capability_issuance_policy(
         &mut kernel,
-        &kernel_kp,
-        authority_seed_path,
-        authority_db_path,
+        issuance_policy,
+        runtime_assurance_policy,
         receipt_db_path,
         receipt_trust,
         budget_db_path,
-        control_url,
-        control_token,
-        issuance_policy,
-        runtime_assurance_policy,
     )?;
     if durable_admission.is_none() {
         configure_budget_store(&mut kernel, budget_db_path, control_url, control_token)?;
@@ -1128,7 +1111,7 @@ pub(crate) fn cmd_mcp_serve(
     receipt_db_path: Option<&Path>,
     receipt_keys: LaunchReceiptKeys,
     revocation_db_path: Option<&Path>,
-    authority_seed_path: Option<&Path>,
+    kernel_roles: &crate::KernelRoleSeedFiles,
     authority_db_path: Option<&Path>,
     budget_db_path: Option<&Path>,
     session_db_path: Option<&Path>,
@@ -1219,6 +1202,7 @@ pub(crate) fn cmd_mcp_serve(
         control_url,
         control_internal_url,
         control_token,
+        kernel_roles.receipt_key("chio mcp serve")?,
     )?;
 
     info!(
@@ -1231,19 +1215,13 @@ pub(crate) fn cmd_mcp_serve(
         "loaded policy for MCP edge"
     );
 
-    let kernel_kp = durable_admission
-        .as_ref()
-        .map(DurableAdmissionRuntime::kernel_keypair)
-        .unwrap_or_else(Keypair::generate);
     let mut kernel = build_mcp_edge_kernel(
         loaded_policy,
-        &kernel_kp,
+        kernel_roles,
         &McpEdgeStores {
             receipt_db_path,
             receipt_trust,
             revocation_db_path,
-            authority_seed_path,
-            authority_db_path,
             budget_db_path,
             durable_admission: durable_admission.as_ref(),
             control_url,

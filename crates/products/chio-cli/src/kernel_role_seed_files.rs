@@ -163,6 +163,37 @@ impl KernelRoleSeedFiles {
         .map_err(|error| CliError::cli_other_error(format!("kernel authority error: {error}")))
     }
 
+    /// The kernel's enrolled Receipt key: what a durable admission store is
+    /// bound to.
+    pub(crate) fn receipt_key(&self, purpose: &str) -> Result<&PublicKey, CliError> {
+        Ok(self.receipt(purpose)?.key)
+    }
+
+    /// The installation inputs for a local kernel: its three role signers.
+    /// The kernel's own Capability slot is its only issuer, so no further
+    /// issuer or trust root is pinned here.
+    pub(crate) fn kernel_inputs(
+        &self,
+        purpose: &str,
+    ) -> Result<chio_control_plane::KernelAuthorityInputs, CliError> {
+        Ok(chio_control_plane::KernelAuthorityInputs {
+            authorities: std::sync::Arc::new(self.authorities(purpose)?),
+            verify_only_keys: std::collections::BTreeMap::new(),
+            capability_issuers: chio_core::crypto::KeySet::default(),
+            capability_trust_roots: std::collections::BTreeMap::new(),
+        })
+    }
+
+    /// Build the policy kernel from the role seed files.
+    pub(crate) fn build_kernel(
+        &self,
+        purpose: &str,
+        loaded_policy: chio_control_plane::policy::LoadedPolicy,
+    ) -> Result<chio_kernel::ChioKernel, CliError> {
+        chio_control_plane::build_kernel(loaded_policy, self.kernel_inputs(purpose)?)
+            .map_err(|error| CliError::cli_other_error(format!("kernel startup refused: {error}")))
+    }
+
     /// The sidecar's role custody: the three files and their enrolled keys,
     /// all required. The sidecar loads and checks them at startup.
     pub(crate) fn protect_custody(

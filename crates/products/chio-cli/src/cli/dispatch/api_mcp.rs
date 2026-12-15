@@ -71,6 +71,7 @@ pub(crate) fn dispatch_mcp(
         McpCommands::GovernedSim(args) => cmd_mcp_governed_sim(&args),
         McpCommands::Serve {
             receipt_keys,
+            kernel_roles,
             agent_public_key,
             policy,
             preset,
@@ -101,7 +102,7 @@ pub(crate) fn dispatch_mcp(
             receipt_db.as_deref(),
             receipt_keys,
             revocation_db.as_deref(),
-            authority_seed_file.as_deref(),
+            &kernel_roles,
             authority_db.as_deref(),
             budget_db.as_deref(),
             session_db.as_deref(),

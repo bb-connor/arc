@@ -96,6 +96,12 @@ pub struct TrafficArgs {
     #[arg(long, value_name = "POLICY-PATH")]
     pub against: Option<String>,
 
+    /// The replay kernel's role seed files and enrolled keys. Required with
+    /// --against: replay receipts are signed with the operator's kernel
+    /// roles, never a key generated for the run.
+    #[command(flatten)]
+    pub kernel_roles: crate::KernelRoleSeedFiles,
+
     /// Optional caller-supplied replay run-id. When omitted a fresh
     /// random UUID-v4 is generated per invocation. Useful for
     /// deterministic fixture generation in tests; format is

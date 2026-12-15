@@ -143,9 +143,11 @@ pub fn run_traffic_replay(
         .ensure_compatible_with(&StorePartition::Production)
         .is_err());
 
-    // 5. Build the ephemeral kernel.
-    let kernel_kp = chio_core::crypto::Keypair::generate();
-    let mut kernel = build_kernel(loaded_policy, &kernel_kp);
+    // 5. Build the replay kernel from the operator's role seed files.
+    let mut kernel = args
+        .kernel_roles
+        .build_kernel("chio replay traffic --against", loaded_policy)
+        .map_err(|error| ExecuteError::Other(error.to_string()))?;
     // Pre-output replay is admitted only for wildcard server grants, so
     // this target is an internal evaluation handle, not captured evidence.
     kernel.register_tool_server(Box::new(ReplayProbeToolServer {
@@ -444,7 +446,9 @@ fn replay_guard_reason(
     }
 }
 
-fn captured_guard_reason(frame: &chio_tee_frame::UnverifiedFrame) -> (Option<String>, Option<String>) {
+fn captured_guard_reason(
+    frame: &chio_tee_frame::UnverifiedFrame,
+) -> (Option<String>, Option<String>) {
     if matches!(frame.verdict, chio_tee_frame::Verdict::Allow) {
         return (None, None);
     }
@@ -538,7 +542,31 @@ capabilities: {}
         path
     }
 
+    /// Fresh kernel role seed files under `dir`, with their enrolled keys.
+    fn kernel_roles(dir: &std::path::Path) -> crate::KernelRoleSeedFiles {
+        use chio_core::crypto::AuthorityRole;
+        use chio_keyring::seed_file::SeedBinding;
+        let write = |role: AuthorityRole| {
+            let path = dir.join(format!("kernel-{}.seed", role.as_str()));
+            let seed = chio_keyring::write_new_seed_file(&path, SeedBinding::Role(role))
+                .expect("write kernel role seed");
+            (Some(path), Some(seed.public_key()))
+        };
+        let (receipt_seed_file, receipt_key) = write(AuthorityRole::Receipt);
+        let (dispatch_seed_file, dispatch_key) = write(AuthorityRole::Dispatch);
+        let (capability_seed_file, capability_key) = write(AuthorityRole::Capability);
+        crate::KernelRoleSeedFiles {
+            receipt_seed_file,
+            receipt_key,
+            dispatch_seed_file,
+            dispatch_key,
+            capability_seed_file,
+            capability_key,
+        }
+    }
+
     fn traffic_args(ndjson_path: PathBuf, tenant_pubkey: PathBuf) -> TrafficArgs {
+        let kernel_roles = kernel_roles(ndjson_path.parent().expect("capture directory"));
         TrafficArgs {
             from: ndjson_path,
             schema: "chio-tee-frame.v1".to_string(),
@@ -546,6 +574,7 @@ capabilities: {}
             json: false,
             against: None,
             run_id: None,
+            kernel_roles,
         }
     }
 
@@ -661,6 +690,7 @@ capabilities: {}
             json: false,
             against: None,
             run_id: None,
+            kernel_roles: crate::KernelRoleSeedFiles::default(),
         };
         let against = PolicyRef::parse("path:/no/such/policy.yaml").unwrap();
         let err = run_traffic_replay(&args, &against).unwrap_err();

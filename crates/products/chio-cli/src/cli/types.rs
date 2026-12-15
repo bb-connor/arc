@@ -628,6 +628,10 @@ pub(crate) enum Commands {
         #[command(flatten)]
         receipt_keys: crate::runtime_cli::LaunchReceiptKeys,
 
+        /// The kernel's role seed files and enrolled keys.
+        #[command(flatten)]
+        kernel_roles: crate::KernelRoleSeedFiles,
+
         /// Public key held by the agent. Required when policy requires invocation proofs.
         #[arg(long)]
         agent_public_key: Option<String>,
@@ -645,6 +649,10 @@ pub(crate) enum Commands {
     Check {
         #[command(flatten)]
         receipt_keys: crate::runtime_cli::LaunchReceiptKeys,
+
+        /// The kernel's role seed files and enrolled keys.
+        #[command(flatten)]
+        kernel_roles: crate::KernelRoleSeedFiles,
 
         /// Path to the policy YAML file.
         #[arg(long)]
