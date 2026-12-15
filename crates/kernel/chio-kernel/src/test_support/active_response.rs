@@ -72,7 +72,6 @@ pub type FixtureResult<T> = Result<T, FixtureError>;
 pub const OPERATOR_AUTHORITY_SEED: [u8; 32] = [0x81; 32];
 pub const EXECUTOR_SEED: [u8; 32] = [0x82; 32];
 pub const SUBMITTER_SEED: [u8; 32] = [0x83; 32];
-pub const THRESHOLD_POLICY_AUTHORITY_SEED: [u8; 32] = [0x85; 32];
 pub const APPROVER_SEED: [u8; 32] = [0x86; 32];
 
 /// Root of the kernel's own signing slots, distinct from every artifact key.
@@ -732,7 +731,9 @@ pub struct ActiveResponseArtifacts {
     pub operator_authority: Keypair,
     pub executor_signer: Keypair,
     pub submitter: Keypair,
-    pub threshold_policy_authority: Keypair,
+    /// The kernel's active Capability slot key, the only key that may sign
+    /// a threshold proposal for this kernel.
+    pub threshold_policy_authority: PublicKey,
     pub approver: Keypair,
     pub now_unix_seconds: u64,
     pub finding: AuthoritativeCorrelatedFindingEvidence,
@@ -762,7 +763,10 @@ impl ActiveResponseArtifacts {
         let operator_authority = Keypair::from_seed(&OPERATOR_AUTHORITY_SEED);
         let executor_signer = Keypair::from_seed(&EXECUTOR_SEED);
         let submitter = Keypair::from_seed(&SUBMITTER_SEED);
-        let threshold_policy_authority = Keypair::from_seed(&THRESHOLD_POLICY_AUTHORITY_SEED);
+        // A threshold proposal is signed by the kernel's own Capability slot.
+        let kernel_authorities =
+            KernelAuthorities::derive_local(&LocalRootSeed::new(KERNEL_ROOT_SEED))?;
+        let threshold_policy_authority = kernel_authorities.capability().public_key()?;
         let approver = Keypair::from_seed(&APPROVER_SEED);
         let capability = capability(
             &operator_authority,
@@ -889,9 +893,9 @@ impl ActiveResponseArtifacts {
                     capability.expires_at,
                     Some(response_plan.expires_at_unix_ms / 1_000),
                 )?,
-                policy_authority: threshold_policy_authority.public_key().id(),
+                policy_authority: threshold_policy_authority.id(),
             },
-            &role_signer(AuthorityRole::Capability, &threshold_policy_authority),
+            kernel_authorities.capability(),
         )?;
         let approval_token = GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
@@ -983,7 +987,7 @@ impl ActiveResponseArtifacts {
             finding: &self.finding,
             operator_authority: self.operator_authority.public_key(),
             operator_scope: &self.capability.scope,
-            threshold_policy_authority: self.threshold_policy_authority.public_key(),
+            threshold_policy_authority: self.threshold_policy_authority.clone(),
         }
     }
 }
