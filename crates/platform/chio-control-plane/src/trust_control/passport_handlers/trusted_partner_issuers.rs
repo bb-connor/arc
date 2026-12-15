@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use chio_core::canonical::UntrustedJsonText;
 use chio_core::crypto::{AuthorityRole, KeyId, PublicKey, RoleKeyResolver};
+use chio_core_types::crypto::parse_pk1_key_list;
 use chio_kernel::CapabilityIssuerLease;
 use serde::Deserialize;
 
@@ -46,9 +47,7 @@ pub(crate) enum TrustedPartnerIssuersError {
     EmptyPartnerId,
     #[error("trusted partner issuer file repeats partner `{0}`")]
     DuplicatePartner(String),
-    #[error("trusted partner `{0}` pins no issuer key")]
-    NoIssuerKeys(String),
-    #[error("trusted partner `{partner_id}` issuer key is not pk1 text: {reason}")]
+    #[error("trusted partner `{partner_id}` issuer key list is refused: {reason}")]
     InvalidIssuerKey { partner_id: String, reason: String },
     #[error("trusted partner `{partner_id}` repeats issuer key {key_id}")]
     DuplicateIssuerKey { partner_id: String, key_id: KeyId },
@@ -84,16 +83,13 @@ pub(crate) fn load_trusted_partner_issuer_keys(
                 entry.partner_id,
             ));
         }
-        if entry.issuer_public_keys.is_empty() {
-            return Err(TrustedPartnerIssuersError::NoIssuerKeys(entry.partner_id));
-        }
-        for text in &entry.issuer_public_keys {
-            let key = PublicKey::from_text(text).map_err(|error| {
-                TrustedPartnerIssuersError::InvalidIssuerKey {
-                    partner_id: entry.partner_id.clone(),
-                    reason: error.to_string(),
-                }
-            })?;
+        let partner_keys = parse_pk1_key_list(&entry.issuer_public_keys).map_err(|error| {
+            TrustedPartnerIssuersError::InvalidIssuerKey {
+                partner_id: entry.partner_id.clone(),
+                reason: error.to_string(),
+            }
+        })?;
+        for key in partner_keys {
             let key_id = key.id();
             if own.resolve(AuthorityRole::Capability, &key_id).is_some() {
                 return Err(TrustedPartnerIssuersError::OwnAuthorityKey {
