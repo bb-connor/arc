@@ -1,0 +1,13 @@
+{
+  "action": "delegate",
+  "effective_position": 1,
+  "issued_at": 1,
+  "key_class": "checkpoint_seal",
+  "log_id": "0x9d0edbafb2fd45fe4977d3a494294fd0ef63a1d8f87cfa09eb8d459f76cf9f1b",
+  "schema": "chio.seal.key-delegation.v1",
+  "scopes": [
+    "chio.checkpoint_statement.v1",
+    "chio.key-log.checkpoint.v1"
+  ],
+  "seal_key": "rpk1.0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHR0dHkyXjqi-aP1xRa3iRtS7ippoEpFeqyQ73T5YjgcW7ewA"
+}

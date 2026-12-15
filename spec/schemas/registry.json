@@ -2245,74 +2245,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/trust-control/cluster-peer-request-body.schema.json"
     },
     {
-      "schema": "chio.commerce.escrow-acceptance.v1",
-      "artifactKind": "commerce_escrow_acceptance",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-escrow-acceptance-body.schema.json"
-    },
-    {
-      "schema": "chio.commerce.federation-trust-bundle.v1",
-      "artifactKind": "commerce_federation_trust_bundle",
-      "introducedBy": "commerce-payments-v1",
-      "schemaFile": "spec/schemas/chio-commerce/v1/federation-trust-bundle.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-federation-trust-bundle-body.schema.json"
-    },
-    {
-      "schema": "chio.commerce.payment-lifecycle.v1",
-      "artifactKind": "commerce_payment_lifecycle",
-      "introducedBy": "commerce-payments-v1",
-      "schemaFile": "spec/schemas/chio-commerce/v1/payment-lifecycle.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-payment-lifecycle-body.schema.json"
-    },
-    {
-      "schema": "chio.commerce.provider-discovery-snapshot.v1",
-      "artifactKind": "commerce_provider_discovery_snapshot",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-commerce/v1/provider-discovery-snapshot.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-provider-discovery-snapshot-body.schema.json"
-    },
-    {
-      "schema": "chio.commerce.provider-passport.v1",
-      "artifactKind": "commerce_provider_passport",
-      "introducedBy": "commerce-payments-v1",
-      "schemaFile": "spec/schemas/chio-commerce/v1/provider-passport.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-provider-passport-body.schema.json"
-    },
-    {
-      "schema": "chio.commerce.provider-selection-report.v1",
-      "artifactKind": "commerce_provider_selection_report",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-commerce/v1/provider-selection-report.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-provider-selection-report-body.schema.json"
-    },
-    {
-      "schema": "chio.commerce.reputation-snapshot.v1",
-      "artifactKind": "commerce_reputation_snapshot",
-      "introducedBy": "commerce-payments-v1",
-      "schemaFile": "spec/schemas/chio-commerce/v1/reputation-snapshot.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-reputation-snapshot-body.schema.json"
-    },
-    {
-      "schema": "chio.commerce.reservation-receipt.v1",
-      "artifactKind": "commerce_reservation_receipt",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-reservation-receipt-body.schema.json"
-    },
-    {
-      "schema": "chio.commerce.sla-commitment.v1",
-      "artifactKind": "commerce_sla_commitment",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-commerce/v1/sla-commitment.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-sla-commitment-body.schema.json"
-    },
-    {
-      "schema": "chio.commerce.sla-performance-report.v1",
-      "artifactKind": "commerce_sla_performance_report",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-commerce/v1/sla-performance-report.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-sla-performance-report-body.schema.json"
-    },
-    {
       "schema": "chio.compliance.certificate.v1",
       "artifactKind": "compliance_certificate",
       "introducedBy": "signing-wrapper-v1",
@@ -2741,12 +2673,6 @@
       "artifactKind": "hosted_quota_alert",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/finding/hosted-quota-alert.schema.json"
-    },
-    {
-      "schema": "chio.finding.hosted-replication-check.v1",
-      "artifactKind": "hosted_replication_check",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/finding/hosted-replication-check.schema.json"
     },
     {
       "schema": "chio.finding.hosted-replication-event.v1",
@@ -3592,6 +3518,20 @@
       "payloadSchemaFile": "spec/schemas/chio-wire/v1/runtime/runtime-verifier-trust-bundle-body.schema.json"
     },
     {
+      "schema": "chio.seal.key-delegation.v1",
+      "artifactKind": "seal_key_delegation",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/seal/seal-key-delegation.schema.json",
+      "payloadSchemaFile": "spec/schemas/chio-wire/v1/seal/seal-key-delegation-body.schema.json"
+    },
+    {
+      "schema": "chio.seal.operator-enrolment.v1",
+      "artifactKind": "seal_operator_enrolment",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/seal/seal-operator-enrolment.schema.json",
+      "payloadSchemaFile": "spec/schemas/chio-wire/v1/seal/seal-operator-enrolment-body.schema.json"
+    },
+    {
       "schema": "chio.session-compliance-certificate.v1",
       "artifactKind": "session_compliance_certificate",
       "introducedBy": "signing-wrapper-v1",
@@ -3759,6 +3699,18 @@
       "artifactKind": "wasm_module",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/runtime/wasm-module.schema.json"
+    },
+    {
+      "schema": "chio.web3-bond-release-key-offer.v1",
+      "artifactKind": "web3_bond_release_key_offer",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/economy/web3-bond-release-key-offer-body.schema.json"
+    },
+    {
+      "schema": "chio.web3-escrow-release-key-offer.v1",
+      "artifactKind": "web3_escrow_release_key_offer",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/economy/web3-escrow-release-key-offer-body.schema.json"
     },
     {
       "schema": "chio.weights.model-card.v1",

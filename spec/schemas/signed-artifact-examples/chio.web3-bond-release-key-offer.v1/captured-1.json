@@ -1,0 +1,18 @@
+{
+  "bond_id": "0xbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc",
+  "chain_id": "eip155:0",
+  "collateral_amount": "1000",
+  "derivation_nonce": "0xadadadadadadadadadadadadadadadadadadadadadadadadadadadadadadadad",
+  "expires_at": 1800000600,
+  "facility_id": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+  "issued_at": 1800000000,
+  "operator_key_id": "cdada3b426823dbde54150c506a9de6ee9068fc53126c3c1995c82bac81ea021",
+  "principal": "0xdededededededededededededededededededede",
+  "release_key": "0x123c1f05a9f15fd3d04426b4d2c1c519ec0827d1ed06c04b73a43cea1769e4c8",
+  "release_key_identifier": "f55500be6a691ec1e1cfe3345b4bc3ab",
+  "reserve_requirement_amount": "0",
+  "reserve_requirement_ratio_bps": 0,
+  "schema": "chio.web3-bond-release-key-offer.v1",
+  "token": "0xefefefefefefefefefefefefefefefefefefefef",
+  "vault_contract": "0xabababababababababababababababababababab"
+}

@@ -1,0 +1,16 @@
+{
+  "beneficiary": "0xbebebebebebebebebebebebebebebebebebebebe",
+  "capability_id": "0xcacacacacacacacacacacacacacacacacacacacacacacacacacacacacacacaca",
+  "chain_id": "eip155:8453",
+  "deadline": 1750086400,
+  "depositor": "0xdededededededededededededededededededede",
+  "derivation_nonce": "0x0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+  "escrow_contract": "0xecececececececececececececececececececec",
+  "issued_at": 1750000000,
+  "max_amount": "340282366920938463463374607431768211455",
+  "operator_key_id": "da4adf098ab31a3dd6d1e79b32c352ed7b08b6f9fb58ffb1beb20623532e9370",
+  "release_key": "0xb7c1de00c15ce9902a81420118fc72b9d4ab7307e6055e12acb6f75f41730773",
+  "release_key_identifier": "ec65119d5453f70552e151642eb4d19f",
+  "schema": "chio.web3-bond-release-key-offer.v1",
+  "token": "0xcececececececececececececececececececece"
+}

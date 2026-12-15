@@ -482,16 +482,6 @@ PLACEHOLDER_ARRAY_ITEMS: tuple[tuple[str, str], ...] = (
     ),
 )
 
-# Catalog ids registered ahead of their body freeze (the Rust list is
-# crates/core/chio-core-types/tests/support/pending_body_freeze.rs). They have
-# no registry row and no example until a producer test records a body.
-PENDING_WRAPPER_IDS: tuple[str, ...] = (
-    "chio.seal.key-delegation.v1",
-    "chio.seal.operator-enrolment.v1",
-    "chio.web3-bond-release-key-offer.v1",
-    "chio.web3-escrow-release-key-offer.v1",
-)
-
 UNCAPTURED_WRAPPER_IDS: tuple[str, ...] = (
     "chio.agent-web.external-projection-manifest.v1",
     "chio.agent-web.interop-verifier-report.v1",
@@ -1073,11 +1063,7 @@ def plan(root: Path) -> dict[str, bytes]:
     outputs[str(REGISTRY)] = registry_text(root, entries).encode("utf-8")
     registered = {row["schema"] for row in json.loads(outputs[str(REGISTRY)])["artifacts"]}
     wrapper_ids = load_wrapper_ids(root)
-    pending = set(PENDING_WRAPPER_IDS)
-    stale = sorted(pending & (registered | {sid for sid in wrapper_ids if examples_for(root, sid)}))
-    if stale:
-        raise GenerationError(f"PENDING_WRAPPER_IDS names ids with a registry row or an example: {stale}")
-    unregistered = [sid for sid in wrapper_ids if sid not in registered and sid not in pending]
+    unregistered = [sid for sid in wrapper_ids if sid not in registered]
     if unregistered:
         raise GenerationError(f"wrapper ids without a registry row: {unregistered}")
     by_id = {entry["schema"]: entry for entry in entries}
@@ -1112,7 +1098,7 @@ def plan(root: Path) -> dict[str, bytes]:
     controlled = sorted(entry["schema"] for entry in entries if entry["schema"] in uncaptured)
     if controlled:
         raise GenerationError(f"UNCAPTURED_WRAPPER_IDS names ids with a control row: {controlled}")
-    missing = [sid for sid in wrapper_ids if sid not in uncaptured and sid not in pending and not examples_for(root, sid)]
+    missing = [sid for sid in wrapper_ids if sid not in uncaptured and not examples_for(root, sid)]
     if missing:
         raise GenerationError(f"wrapper ids without an example: {missing}")
     escaped = {escape_schema_id(sid) for sid in wrapper_ids}

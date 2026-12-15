@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chio-protocol.dev/schemas/chio-wire/v1/economy/web3-bond-release-key-offer-body.schema.json",
+  "title": "chio.web3-bond-release-key-offer.v1 signed body",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "bond_id",
+    "chain_id",
+    "collateral_amount",
+    "derivation_nonce",
+    "expires_at",
+    "facility_id",
+    "issued_at",
+    "operator_key_id",
+    "principal",
+    "release_key",
+    "release_key_identifier",
+    "reserve_requirement_amount",
+    "reserve_requirement_ratio_bps",
+    "schema",
+    "token",
+    "vault_contract"
+  ],
+  "properties": {
+    "bond_id": {
+      "type": "string"
+    },
+    "chain_id": {
+      "type": "string"
+    },
+    "collateral_amount": {
+      "type": "string"
+    },
+    "derivation_nonce": {
+      "type": "string"
+    },
+    "expires_at": {
+      "type": "integer"
+    },
+    "facility_id": {
+      "type": "string"
+    },
+    "issued_at": {
+      "type": "integer"
+    },
+    "operator_key_id": {
+      "type": "string"
+    },
+    "principal": {
+      "type": "string"
+    },
+    "release_key": {
+      "type": "string"
+    },
+    "release_key_identifier": {
+      "type": "string"
+    },
+    "reserve_requirement_amount": {
+      "type": "string"
+    },
+    "reserve_requirement_ratio_bps": {
+      "type": "integer"
+    },
+    "schema": {
+      "const": "chio.web3-bond-release-key-offer.v1"
+    },
+    "token": {
+      "type": "string"
+    },
+    "vault_contract": {
+      "type": "string"
+    }
+  }
+}

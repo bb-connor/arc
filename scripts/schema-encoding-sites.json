@@ -5,8 +5,6 @@
     {"file": "spec/schemas/chio-trust/v1/passport-revocation-root.schema.json", "pointer": "/properties/signedRoot/properties/signature/properties/signer_id", "reason": "64-hex identifier, not confirmed to be a key id"}
   ],
   "sites": [
-    {"file": "spec/schemas/chio-commerce/v1/payment-lifecycle.schema.json", "pointer": "/properties/issuer", "def": "didChio"},
-    {"file": "spec/schemas/chio-commerce/v1/payment-lifecycle.schema.json", "pointer": "/properties/signature", "def": "signature"},
     {"file": "spec/schemas/chio-economy/anchor-view.v1.json", "pointer": "/properties/anchorSignature", "def": "signature"},
     {"file": "spec/schemas/chio-economy/channel-close.v1.json", "pointer": "/$defs/keyId", "def": "keyId"},
     {"file": "spec/schemas/chio-economy/channel-close.v1.json", "pointer": "/$defs/signature", "def": "signature"},
@@ -184,6 +182,7 @@
     {"file": "spec/schemas/chio-parametric/v1/defs.schema.json", "pointer": "/$defs/publicKey", "def": "publicKey"},
     {"file": "spec/schemas/chio-parametric/v1/defs.schema.json", "pointer": "/$defs/signature", "def": "signature"},
     {"file": "spec/schemas/chio-proof-room/v1/first-run-trust-roots.schema.json", "pointer": "/$defs/keyId", "def": "keyId"},
+    {"file": "spec/schemas/chio-proof-room/v1/first-run-trust-roots.schema.json", "pointer": "/properties/signature", "def": "signature"},
     {"file": "spec/schemas/chio-proof-room/v1/receipt-evidence.schema.json", "pointer": "/$defs/public_key", "def": "publicKey"},
     {"file": "spec/schemas/chio-proof-room/v1/receipt-evidence.schema.json", "pointer": "/$defs/signature", "def": "signature"},
     {"file": "spec/schemas/chio-runtime/v1/attack-simulation-report.schema.json", "pointer": "/properties/signature", "def": "signature"},

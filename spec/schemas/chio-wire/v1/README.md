@@ -125,16 +125,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.clearing.zero-intent-reconciliation.v1`: `economy/clearing-zero-intent-reconciliation-body.schema.json`
 - `chio.cluster-budget-anchor-signature.v1`: `trust-control/cluster-budget-anchor-body.schema.json`
 - `chio.cluster.peer-signature.v1`: `trust-control/cluster-peer-request-body.schema.json`
-- `chio.commerce.escrow-acceptance.v1`: `commerce/commerce-escrow-acceptance-body.schema.json`
-- `chio.commerce.federation-trust-bundle.v1`: `commerce/commerce-federation-trust-bundle-body.schema.json`
-- `chio.commerce.payment-lifecycle.v1`: `commerce/commerce-payment-lifecycle-body.schema.json`
-- `chio.commerce.provider-discovery-snapshot.v1`: `commerce/commerce-provider-discovery-snapshot-body.schema.json`
-- `chio.commerce.provider-passport.v1`: `commerce/commerce-provider-passport-body.schema.json`
-- `chio.commerce.provider-selection-report.v1`: `commerce/commerce-provider-selection-report-body.schema.json`
-- `chio.commerce.reputation-snapshot.v1`: `commerce/commerce-reputation-snapshot-body.schema.json`
-- `chio.commerce.reservation-receipt.v1`: `commerce/commerce-reservation-receipt-body.schema.json`
-- `chio.commerce.sla-commitment.v1`: `commerce/commerce-sla-commitment-body.schema.json`
-- `chio.commerce.sla-performance-report.v1`: `commerce/commerce-sla-performance-report-body.schema.json`
 - `chio.compliance.certificate.v1`: `compliance/certificate.schema.json`
 - `chio.credit.bond.v1`: `credit/bond.schema.json`
 - `chio.credit.capital-allocation.v1`: `credit/capital-allocation.schema.json`
@@ -201,7 +191,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.finding.hosted-principal-lifecycle.v1`: `finding/hosted-principal-lifecycle.schema.json`
 - `chio.finding.hosted-principal-replication-event.v1`: `finding/hosted-principal-replication-event.schema.json`
 - `chio.finding.hosted-quota-alert.v1`: `finding/hosted-quota-alert.schema.json`
-- `chio.finding.hosted-replication-check.v1`: `finding/hosted-replication-check.schema.json`
 - `chio.finding.hosted-replication-event.v1`: `finding/hosted-replication-event.schema.json`
 - `chio.finding.hosted-restore-verification.v1`: `finding/hosted-restore-verification.schema.json`
 - `chio.finding.hosted-sqlite-import-batch.v1`: `finding/hosted-sqlite-import-batch.schema.json`
@@ -334,6 +323,8 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.runtime.tool-server-ack-signature.v1`: `runtime/tool-server-ack-signature.schema.json`
 - `chio.runtime.trusted-time-proof-signature.v1`: `runtime/trusted-time-proof-signature.schema.json`
 - `chio.runtime.verifier-trust-bundle.v1`: `runtime/runtime-verifier-trust-bundle-body.schema.json`
+- `chio.seal.key-delegation.v1`: `seal/seal-key-delegation-body.schema.json`
+- `chio.seal.operator-enrolment.v1`: `seal/seal-operator-enrolment-body.schema.json`
 - `chio.session-compliance-certificate.v1`: `kernel/session-compliance-certificate.schema.json`
 - `chio.session_anchor.v1`: `kernel/session-anchor.schema.json`
 - `chio.settlement-closure.v1`: `receipt/settlement-closure-body.schema.json`
@@ -360,6 +351,8 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.underwriting.decision.v1`: `underwriting/decision.schema.json`
 - `chio.underwriting.policy-input.v1`: `underwriting/policy-input.schema.json`
 - `chio.wasm-module.v1`: `runtime/wasm-module.schema.json`
+- `chio.web3-bond-release-key-offer.v1`: `economy/web3-bond-release-key-offer-body.schema.json`
+- `chio.web3-escrow-release-key-offer.v1`: `economy/web3-escrow-release-key-offer-body.schema.json`
 - `chio.weights.model-card.v1`: `trust/weights-model-card-body.schema.json`
 - `chio.work-dispatch-permit.v1`: `work/work-dispatch-permit.schema.json`
 - `chio.work-offer.v1`: `work/work-offer.schema.json`
