@@ -797,39 +797,32 @@ fn load_sidecar_approval_config(
 
 pub(crate) fn parse_trusted_capability_issuers_from_env(
 ) -> Result<Vec<chio_core::PublicKey>, CliError> {
-    let mut issuers = Vec::new();
-
+    // CHIO_TRUSTED_ISSUER_KEY names one key and CHIO_TRUSTED_ISSUER_KEYS a
+    // comma-separated list; together they are one pk1 key list.
+    let mut entries = Vec::new();
     if let Ok(single_issuer) = std::env::var("CHIO_TRUSTED_ISSUER_KEY") {
         let single_issuer = single_issuer.trim();
         if !single_issuer.is_empty() {
-            issuers.push(
-                chio_core::PublicKey::from_text(single_issuer).map_err(|error| {
-                    CliError::transport_error(format!(
-                        "failed to parse CHIO_TRUSTED_ISSUER_KEY as a pk1. public key: {error}"
-                    ))
-                })?,
-            );
+            entries.push(single_issuer.to_string());
         }
     }
-
     if let Ok(multiple_issuers) = std::env::var("CHIO_TRUSTED_ISSUER_KEYS") {
-        for issuer in multiple_issuers
-            .split(',')
-            .map(str::trim)
-            .filter(|issuer| !issuer.is_empty())
-        {
-            let parsed = chio_core::PublicKey::from_text(issuer).map_err(|error| {
-                CliError::transport_error(format!(
-                    "failed to parse CHIO_TRUSTED_ISSUER_KEYS entry as a pk1. public key: {error}"
-                ))
-            })?;
-            if !issuers.contains(&parsed) {
-                issuers.push(parsed);
-            }
-        }
+        entries.extend(
+            multiple_issuers
+                .split(',')
+                .map(str::trim)
+                .filter(|issuer| !issuer.is_empty())
+                .map(str::to_string),
+        );
     }
-
-    Ok(issuers)
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    chio_core::crypto::parse_pk1_key_list(&entries).map_err(|error| {
+        CliError::transport_error(format!(
+            "CHIO_TRUSTED_ISSUER_KEY and CHIO_TRUSTED_ISSUER_KEYS must be distinct pk1. public keys: {error}"
+        ))
+    })
 }
 
 pub(crate) fn cmd_check(
