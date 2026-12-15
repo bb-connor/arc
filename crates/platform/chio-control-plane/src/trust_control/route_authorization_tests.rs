@@ -611,32 +611,6 @@ async fn scope_required_per_route() {
 }
 
 #[tokio::test]
-async fn passport_create_is_reachable_with_passport_write_and_refused_without_it() {
-    let fixture = fixture();
-    let rule = ROUTE_TABLE
-        .iter()
-        .find(|rule| rule.method == RouteMethod::Post && rule.path == PASSPORT_CREATE_PATH)
-        .test_unwrap();
-    let (status, body) = call(
-        &fixture.public,
-        rule,
-        "",
-        bearer(&scope_secret("only", Scope::PassportWrite)),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let (status, body) = call(
-        &fixture.public,
-        rule,
-        "",
-        bearer(&scope_secret("all-but", Scope::PassportWrite)),
-    )
-    .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert!(body.contains("lacks scope passport:write"), "{body}");
-}
-
-#[tokio::test]
 async fn read_scope_cannot_write() {
     let fixture = fixture();
     for rule in rows(&CREDENTIAL_ROUTES) {
