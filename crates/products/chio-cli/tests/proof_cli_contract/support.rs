@@ -711,15 +711,20 @@ fn sign_transaction_passport_with_seed(
     }
     let keypair = Keypair::from_seed(seed);
     value["issuer"] =
-        serde_json::Value::String(format!("did:chio:{}", keypair.public_key().to_hex()));
-    value["signature"] = serde_json::Value::String(String::new());
+        serde_json::Value::String(format!("did:chio:{}", keypair.public_key().id().to_hex()));
+    value["signature"] = serde_json::to_value(
+        chio_core::Signature::from_bytes(&[0_u8; chio_core::crypto::SIGNATURE_LEN])
+            .test_expect("placeholder signature"),
+    )
+    .test_expect("placeholder signature encodes");
     let passport: chio_control_plane::transaction_passport::TransactionPassport =
         serde_json::from_value(value.clone())
             .test_expect("transaction passport parses for signing");
-    value["signature"] = serde_json::Value::String(
+    value["signature"] = serde_json::to_value(
         chio_control_plane::transaction_passport::sign_transaction_passport(&passport, &keypair)
             .test_expect("transaction passport signs"),
-    );
+    )
+    .test_expect("passport signature encodes");
     value
 }
 
@@ -727,127 +732,6 @@ fn write_collect_signed_transaction_passport(path: &Path, value: serde_json::Val
     let value = sign_transaction_passport_with_seed(value, &COLLECT_SIGNATURE_SEED);
     let bytes = serde_json::to_vec_pretty(&value).test_expect("serialize transaction passport");
     std::fs::write(path, [&bytes[..], b"\n"].concat()).test_expect("write transaction passport");
-}
-
-fn sign_runtime_lease_with_fixture_authority(value: &mut serde_json::Value) {
-    let signing_key = Keypair::from_seed(&[46u8; 32]);
-    value["issuer"] =
-        serde_json::Value::String(format!("did:chio:{}", signing_key.public_key().to_hex()));
-    value["signature"] =
-        serde_json::Value::String(sign_runtime_execution_lease(value, &signing_key));
-}
-
-fn sign_runtime_execution_lease(value: &serde_json::Value, keypair: &Keypair) -> String {
-    let mut body = serde_json::json!({
-        "schema": "chio.runtime.execution-lease-signature.v1",
-        "leaseId": value["lease_id"],
-        "subjectAgent": value["subject_agent"],
-        "toolServerId": value["tool_server_id"],
-        "toolInstanceId": value["tool_instance_id"],
-        "toolManifestDigest": value["tool_manifest_digest"],
-        "sandboxAttestationRef": value["sandbox_attestation_ref"],
-        "capabilityDigest": value["capability_digest"],
-        "requestDigest": value["request_digest"],
-        "responsePolicyDigest": value["response_policy_digest"],
-        "taskGraphDigest": value["task_graph_digest"],
-        "childTaskId": value["child_task_id"],
-        "parentReceiptRef": value["parent_receipt_ref"],
-        "joinReceiptRef": value["join_receipt_ref"],
-        "budgetPoolRef": value["budget_pool_ref"],
-        "budgetAllocationRef": value["budget_allocation_ref"],
-        "subjectCapabilityDigest": value["subject_capability_digest"],
-        "ancestorCapabilityDigest": value["ancestor_capability_digest"],
-        "revocationFreshnessRef": value["revocation_freshness_ref"],
-        "policyDigest": value["policy_digest"],
-        "nonce": value["nonce"],
-        "sideEffectClass": value["side_effect_class"],
-        "issuedAt": value["issued_at"],
-        "expiresAt": value["expires_at"],
-        "issuer": value["issuer"],
-    });
-    if value.get("revocation_epoch_ref").is_some() {
-        body["revocationEpochRef"] = value["revocation_epoch_ref"].clone();
-    }
-    if value.get("route_plan_receipt_ref").is_some() {
-        body["routePlanReceiptRef"] = value["route_plan_receipt_ref"].clone();
-    }
-    if value.get("max_invocations").is_some() {
-        body["maxInvocations"] = value["max_invocations"].clone();
-    }
-    keypair
-        .sign_wrapped(
-            "chio.runtime.execution-lease-signature.v1",
-            &chio_core::canonical::CanonicalBytes::from_serializable(&body)
-                .test_expect("canonical signing body"),
-        )
-        .test_expect("runtime execution lease signs")
-        .to_hex()
-}
-
-fn sign_runtime_route_plan_with_fixture_authority(value: &mut serde_json::Value) {
-    let signing_key = Keypair::from_seed(&[46u8; 32]);
-    value["issuer"] =
-        serde_json::Value::String(format!("did:chio:{}", signing_key.public_key().to_hex()));
-    value["signature"] = serde_json::Value::String(sign_runtime_route_plan(value, &signing_key));
-}
-
-fn sign_runtime_route_plan(value: &serde_json::Value, keypair: &Keypair) -> String {
-    let body = serde_json::json!({
-        "schema": "chio.swarm.route-plan-receipt-signature.v1",
-        "routePlanId": value["routePlanId"],
-        "graphId": value["graphId"],
-        "taskId": value["taskId"],
-        "selectedRoute": value["selectedRoute"],
-        "candidateSetDigest": value["candidateSetDigest"],
-        "registrySnapshotHash": value["registrySnapshotHash"],
-        "bridgeId": value["bridgeId"],
-        "protocolTarget": value["protocolTarget"],
-        "egressContractId": value["egressContractId"],
-        "egressConstraints": value["egressConstraints"],
-        "attenuationDecision": value["attenuationDecision"],
-        "policyDigest": value["policyDigest"],
-        "expiresAtUnixMs": value["expiresAtUnixMs"],
-        "issuer": value["issuer"],
-    });
-    keypair
-        .sign_wrapped(
-            "chio.swarm.route-plan-receipt-signature.v1",
-            &chio_core::canonical::CanonicalBytes::from_serializable(&body)
-                .test_expect("canonical signing body"),
-        )
-        .test_expect("runtime route plan signs")
-        .to_hex()
-}
-
-fn sign_runtime_terminal_receipt_with_fixture_kernel(value: &mut serde_json::Value) {
-    let signing_key = Keypair::from_seed(&[23u8; 32]);
-    value["kernel_key"] = serde_json::Value::String(signing_key.public_key().to_hex());
-    value["signature"] =
-        serde_json::Value::String(sign_runtime_terminal_receipt(value, &signing_key));
-}
-
-fn sign_runtime_terminal_receipt(value: &serde_json::Value, keypair: &Keypair) -> String {
-    let mut body = serde_json::json!({
-        "schema": "chio.runtime.terminal-receipt-signature.v1",
-        "receiptId": value["receipt_id"],
-        "terminalStatus": value["terminal_status"],
-        "policyDigest": value["policy_digest"],
-        "kernelKey": value["kernel_key"],
-    });
-    if value.get("execution_lease_ref").is_some() {
-        body["executionLeaseRef"] = value["execution_lease_ref"].clone();
-    }
-    if value.get("incident_ref").is_some() {
-        body["incidentRef"] = value["incident_ref"].clone();
-    }
-    keypair
-        .sign_wrapped(
-            "chio.runtime.terminal-receipt-signature.v1",
-            &chio_core::canonical::CanonicalBytes::from_serializable(&body)
-                .test_expect("canonical signing body"),
-        )
-        .test_expect("runtime terminal receipt signs")
-        .to_hex()
 }
 
 pub(crate) fn sign_transaction_receipt_artifact(bundle: &Path, artifact_path: &str) {
@@ -904,7 +788,7 @@ fn authorize_transaction_trust_root_subject(bundle: &Path, subject: &str) {
                     .test_expect("canonical signing body"),
             )
             .test_expect("trust root signs");
-        trust_root["signature"] = serde_json::Value::String(signature.to_hex());
+        trust_root["signature"] = serde_json::Value::String(signature.to_text());
         write_json(&trust_root_path, &trust_root);
     }
 }
@@ -1343,39 +1227,41 @@ pub(crate) fn sign_bundle_signature_with_seed(
     let keypair = chio_core::Keypair::from_seed(&seed);
     signature["payloadRef"]["sha256"] =
         serde_json::Value::String(hex::encode(Sha256::digest(&manifest_bytes)));
-    signature["signatures"][0]["keyid"] = serde_json::Value::String(keypair.public_key().to_hex());
+    signature["signatures"][0]["keyid"] =
+        serde_json::Value::String(keypair.public_key().id().to_hex());
     signature["signatures"][0]["sig"] = serde_json::Value::String(
         keypair
             .sign_exempt(chio_core::crypto::ExemptFormat::DssePae, &signed_payload)
-            .to_hex(),
+            .test_expect("manifest DSSE signs")
+            .to_text(),
     );
 }
 
 pub(crate) fn proof_room_trust_roots_for_seed(seed: [u8; 32]) -> serde_json::Value {
+    use chio_control_plane::transaction_passport::{
+        sign_first_run_trust_roots, FirstRunTrustRootEntry, FirstRunTrustRoots,
+    };
     let keypair = chio_core::Keypair::from_seed(&seed);
-    let key_id = keypair.public_key().to_hex();
-    let key_digest = hex::encode(Sha256::digest(key_id.as_bytes()));
-    let mut trust_roots = serde_json::json!({
-        "schema": "chio.proof.first-run.trust-roots.v1",
-        "id": "trust-roots-test-bundle",
-        "trust_domain": "did:chio:proof-room-test",
-        "roots": [
-            {
-                "subject": "did:chio:test-authority",
-                "key_id": key_id,
-                "key_digest": key_digest
-            }
-        ]
-    });
-    let signature = keypair
-        .sign_wrapped(
-            "chio.proof.first-run.trust-roots.v1",
-            &chio_core::canonical::CanonicalBytes::from_serializable(&trust_roots)
-                .test_expect("canonical signing body"),
-        )
-        .test_expect("trust roots sign");
-    trust_roots["signature"] = serde_json::Value::String(signature.to_hex());
-    trust_roots
+    let key_id = keypair.public_key().id();
+    let mut trust_roots = FirstRunTrustRoots {
+        schema: "chio.proof.first-run.trust-roots.v1".to_owned(),
+        id: "trust-roots-test-bundle".to_owned(),
+        trust_domain: "did:chio:proof-room-test".to_owned(),
+        signer: key_id,
+        roots: vec![FirstRunTrustRootEntry {
+            label: "proof-bundle-issuer".to_owned(),
+            key_id,
+        }],
+        dsse_signer_ids: vec![key_id],
+        signature: chio_core::Signature::from_bytes(&[0_u8; chio_core::crypto::SIGNATURE_LEN])
+            .test_expect("placeholder signature"),
+    };
+    let signer = chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::ProofBundleIssuer,
+        std::sync::Arc::new(keypair),
+    );
+    sign_first_run_trust_roots(&mut trust_roots, &signer).test_expect("trust roots sign");
+    serde_json::to_value(trust_roots).test_expect("trust roots encode")
 }
 
 pub(crate) fn refresh_claim_set_for_policy(

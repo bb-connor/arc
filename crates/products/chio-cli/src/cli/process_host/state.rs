@@ -43,6 +43,10 @@ pub(super) struct Config {
     pub servers: Vec<Server>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mailboxes: Vec<MailboxConfig>,
+    /// The existing `manifest` role seed file of the native mailbox and child
+    /// lifecycle servers. Required exactly when either is configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_seed_file: Option<PathBuf>,
     pub limits: ProcessLimits,
     #[serde(default)]
     pub children: Vec<Child>,
@@ -132,7 +136,10 @@ pub(super) struct Child {
     /// This child's existing Subject role seed file. The host never creates it.
     pub subject_seed_file: PathBuf,
     pub tools: Vec<Route>,
-    pub budget_share_bps: u16,
+    /// Omitted, the child takes its parent's whole budget (a plain
+    /// delegation when its tools equal its parent's scope).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_share_bps: Option<u16>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -282,6 +289,12 @@ impl Config {
         if !self.mailboxes.is_empty() {
             servers.insert(MAILBOX_SERVER_ID);
         }
+        let native_servers = !self.mailboxes.is_empty() || !self.spawn_templates.is_empty();
+        if native_servers == self.manifest_seed_file.is_none() {
+            return Err(error(
+                "manifest_seed_file is required exactly when mailboxes or spawn templates are configured",
+            ));
+        }
         let mut channels = BTreeSet::new();
         for channel in &self.mailboxes {
             channel.validate().map_err(error)?;
@@ -371,8 +384,9 @@ impl Config {
                 || !processes.insert(&child.id)
                 || child.tools.is_empty()
                 || child.tools.len() > 1024
-                || child.budget_share_bps == 0
-                || child.budget_share_bps > 10_000
+                || child
+                    .budget_share_bps
+                    .is_some_and(|share| share == 0 || share > 10_000)
             {
                 return Err(error(
                     "children need unique ids, an earlier parent, tools and a valid budget share",
@@ -581,7 +595,7 @@ pub(super) fn kernel_with_clock(
         clock.clone(),
     )?;
     let key = kernel_roles.capability_signer(purpose)?;
-    let capability_key = key.public_key()?;
+    let capability_key = chio_core_types::crypto::Signer::public_key(&key)?;
     let mut kernel = chio_control_plane::build_kernel_with_clock(
         loaded,
         kernel_roles.kernel_inputs(purpose)?,
@@ -613,7 +627,7 @@ pub(super) fn kernel_with_clock(
         .validate_web3_evidence_prerequisites()
         .map_err(error)?;
     if swarm_required && !initializing {
-        super::swarm::install(directory, &authority, &mut kernel)?;
+        super::swarm::install(directory, &authority, &mut kernel, kernel_roles)?;
     }
     authority.attach(&mut kernel, dpop_authority.as_ref())?;
     // The kernel's Capability role file is the only issuer; the reputation
@@ -656,8 +670,8 @@ pub(super) struct Host {
     #[cfg(target_os = "linux")]
     pub lifecycle: Option<Arc<super::lifecycle::Service>>,
     /// The operator's kernel role files: checkpointing and swarm signing
-    /// load their roles from here when they run.
-    #[cfg(target_os = "linux")]
+    /// load their roles from here when they run, and evidence verifies
+    /// under their enrolled keys.
     kernel_roles: crate::KernelRoleSeedFiles,
     // Fields drop in declaration order. A replacement host cannot acquire the
     // lease while this host still owns a key selector or receipt writer.
@@ -670,6 +684,38 @@ impl Host {
         self.receipt_enrollment
             .require_key(self.kernel.key_id(chio_core_types::AuthorityRole::Receipt))?;
         Ok(self.receipt_enrollment.key_id())
+    }
+
+    /// The kernel's enrolled Receipt key, checked against the installed
+    /// Receipt slot.
+    pub(super) fn receipt_public_key(&self) -> Result<chio_core_types::PublicKey, CliError> {
+        let key = self.kernel_roles.receipt_key("chio process host")?.clone();
+        if Some(key.id()) != self.kernel.key_id(chio_core_types::AuthorityRole::Receipt) {
+            return Err(error(
+                "the enrolled Receipt key is not the kernel's Receipt slot",
+            ));
+        }
+        Ok(key)
+    }
+
+    /// Every key the host's own evidence verifies under: the Receipt and
+    /// Capability keys, and Dispatch, Checkpoint and Swarm when configured.
+    pub(super) fn evidence_keys(
+        &self,
+    ) -> Result<super::receipt_evidence::KernelEvidenceKeys, CliError> {
+        let capability = self
+            .kernel_roles
+            .capability_key
+            .clone()
+            .ok_or_else(|| error("host evidence requires --kernel-capability-key"))?;
+        super::receipt_evidence::KernelEvidenceKeys::new(
+            self.receipt_public_key()?,
+            capability,
+            self.kernel_roles.dispatch_key.clone(),
+            self.kernel_roles.checkpoint_key.clone(),
+            self.kernel_roles.swarm_key.clone(),
+            "the host kernel role keys",
+        )
     }
 
     pub(super) fn hold_receipt_publication(&self) -> Result<impl Drop + '_, CliError> {
@@ -761,12 +807,8 @@ impl Host {
                     .register_tool_server(Box::new(super::lifecycle::Connection(service.clone())));
             }
         }
-        let routes = super::swarm::host_routes(
-            lease.directory.path(),
-            &record,
-            &kernel,
-            &authority.kernel_keypair(),
-        )?;
+        let routes =
+            super::swarm::host_routes(lease.directory.path(), &record, &kernel, kernel_roles)?;
         let kernel = Arc::new(kernel);
         let broker_service = if connect {
             record
@@ -822,7 +864,6 @@ impl Host {
             authority,
             #[cfg(target_os = "linux")]
             lifecycle,
-            #[cfg(target_os = "linux")]
             kernel_roles: kernel_roles.clone(),
         })
     }

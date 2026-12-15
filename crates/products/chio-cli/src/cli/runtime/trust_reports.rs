@@ -460,7 +460,7 @@ pub(crate) fn cmd_trust_behavioral_feed_export(
     } else {
         println!("schema:                 {}", feed.body.schema);
         println!("generated_at:           {}", feed.body.generated_at);
-        println!("signer_key:             {}", feed.signer_key.to_hex());
+        println!("signer:                 {}", feed.signer.to_hex());
         println!(
             "matching_receipts:      {}",
             feed.body.privacy.matching_receipts
@@ -516,7 +516,7 @@ pub(crate) fn cmd_trust_exposure_ledger_export(
     } else {
         println!("schema:                 {}", report.body.schema);
         println!("generated_at:           {}", report.body.generated_at);
-        println!("signer_key:             {}", report.signer_key.to_hex());
+        println!("signer:                 {}", report.signer.to_hex());
         println!(
             "matching_receipts:      {}",
             report.body.summary.matching_receipts
@@ -579,11 +579,11 @@ pub(crate) fn cmd_trust_credit_scorecard_export(
     } else {
         println!("schema:                 {}", report.body.schema);
         println!("generated_at:           {}", report.body.generated_at);
-        println!("signer_key:             {}", report.signer_key.to_hex());
+        println!("signer:                 {}", report.signer.to_hex());
         println!("subject_key:            {}", agent_subject);
         println!(
-            "overall_score:          {:.4}",
-            report.body.summary.overall_score
+            "overall_score_ppm:      {}",
+            report.body.summary.overall_score_ppm.get()
         );
         println!(
             "confidence:             {:?}",
@@ -644,7 +644,7 @@ pub(crate) fn cmd_trust_capital_book_export(
         println!("schema:                 {}", report.body.schema);
         println!("generated_at:           {}", report.body.generated_at);
         println!("subject_key:            {}", report.body.subject_key);
-        println!("signer_key:             {}", report.signer_key.to_hex());
+        println!("signer:                 {}", report.signer.to_hex());
         println!(
             "funding_sources:        {}",
             report.body.summary.funding_sources
@@ -716,10 +716,7 @@ pub(crate) fn cmd_trust_capital_instruction_issue(
             "reconciled_state:       {:?}",
             instruction.body.reconciled_state
         );
-        println!(
-            "signer_key:             {}",
-            instruction.signer_key.to_hex()
-        );
+        println!("signer:                 {}", instruction.signer.to_hex());
     }
 
     Ok(())
@@ -762,7 +759,7 @@ pub(crate) fn cmd_trust_capital_allocation_issue(
             "source_id:              {}",
             allocation.body.source_id.as_deref().unwrap_or("<none>")
         );
-        println!("signer_key:             {}", allocation.signer_key.to_hex());
+        println!("signer:                 {}", allocation.signer.to_hex());
     }
 
     Ok(())
@@ -808,8 +805,8 @@ pub(crate) fn cmd_trust_credit_facility_evaluate(
         println!("disposition:            {:?}", report.disposition);
         println!("score_band:             {:?}", report.scorecard.band);
         println!(
-            "overall_score:          {:.4}",
-            report.scorecard.overall_score
+            "overall_score_ppm:      {}",
+            report.scorecard.overall_score_ppm.get()
         );
         println!(
             "runtime_prerequisite:   {:?}",
@@ -856,7 +853,7 @@ pub(crate) fn cmd_trust_credit_facility_issue(
         println!("facility_id:            {}", facility.body.facility_id);
         println!("issued_at:              {}", facility.body.issued_at);
         println!("expires_at:             {}", facility.body.expires_at);
-        println!("signer_key:             {}", facility.signer_key.to_hex());
+        println!("signer:                 {}", facility.signer.to_hex());
         println!(
             "disposition:            {:?}",
             facility.body.report.disposition
@@ -1029,7 +1026,7 @@ pub(crate) fn cmd_trust_credit_bond_issue(
         println!("bond_id:                {}", bond.body.bond_id);
         println!("issued_at:              {}", bond.body.issued_at);
         println!("expires_at:             {}", bond.body.expires_at);
-        println!("signer_key:             {}", bond.signer_key.to_hex());
+        println!("signer:                 {}", bond.signer.to_hex());
         println!("disposition:            {:?}", bond.body.report.disposition);
         println!("lifecycle_state:        {:?}", bond.body.lifecycle_state);
     }

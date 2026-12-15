@@ -243,8 +243,7 @@ pub fn cmd_cert_inspect(certificate_path: &Path, json_output: bool) -> Result<()
                 println!("  - {a}");
             }
         }
-        println!("Signer key:     {}", cert.signer_key.to_hex());
-        println!("Kernel key:     {}", cert.body.kernel_key.to_hex());
+        println!("Signer:         {}", cert.signer.to_hex());
     }
 
     Ok(())

@@ -46,14 +46,13 @@ use crate::settlement_proof::{
     public_settlement_witness_body_hash, verify_public_settlement_proof,
     PublicSettlementBlockSnapshot, PublicSettlementDeploymentProvenance,
     PublicSettlementDisputePosture, PublicSettlementDisputeSnapshot,
-    PublicSettlementIndependentChainHead,
-    PublicSettlementOrderBinding, PublicSettlementProofBundle,
-    PublicSettlementRuntimeCodehashTrust, PublicSettlementTrustMarketContext,
-    PublicSettlementVerifierTrust, PublicSettlementWitnessMode, PublicSettlementWitnessReport,
-    CHIO_PUBLIC_SETTLEMENT_VERIFIER_REPORT_SCHEMA, CHIO_WEB3_SETTLEMENT_DISPUTE_SCHEMA,
-    CHIO_WEB3_SETTLEMENT_PROOF_BUNDLE_SCHEMA, CLAIM_PUBLIC_SETTLEMENT_CHAIN_CONTEXT_VERIFIED,
-    CLAIM_PUBLIC_SETTLEMENT_DISPUTE_POSTURE_BOUND, CLAIM_PUBLIC_SETTLEMENT_FINALITY_VERIFIED,
-    CLAIM_PUBLIC_SETTLEMENT_ORDER_BINDING_VERIFIED,
+    PublicSettlementIndependentChainHead, PublicSettlementOrderBinding,
+    PublicSettlementProofBundle, PublicSettlementRuntimeCodehashTrust,
+    PublicSettlementTrustMarketContext, PublicSettlementVerifierTrust, PublicSettlementWitnessMode,
+    PublicSettlementWitnessReport, CHIO_PUBLIC_SETTLEMENT_VERIFIER_REPORT_SCHEMA,
+    CHIO_WEB3_SETTLEMENT_DISPUTE_SCHEMA, CHIO_WEB3_SETTLEMENT_PROOF_BUNDLE_SCHEMA,
+    CLAIM_PUBLIC_SETTLEMENT_CHAIN_CONTEXT_VERIFIED, CLAIM_PUBLIC_SETTLEMENT_DISPUTE_POSTURE_BOUND,
+    CLAIM_PUBLIC_SETTLEMENT_FINALITY_VERIFIED, CLAIM_PUBLIC_SETTLEMENT_ORDER_BINDING_VERIFIED,
     CLAIM_PUBLIC_SETTLEMENT_PUBLIC_WITNESS_VERIFIED,
     CLAIM_PUBLIC_SETTLEMENT_TRUST_MARKET_REFS_BOUND, PUBLIC_SETTLEMENT_FINALITY_REPORT_STATUSES,
 };
@@ -508,20 +507,12 @@ fn sample_capital_instruction() -> SignedCapitalExecutionInstruction {
                 automatic_dispatch_supported: true,
                 custody_neutral_instruction_supported: false,
             },
-            evidence_refs: vec![
-                CapitalBookEvidenceReference {
-                    kind: CapitalBookEvidenceKind::Receipt,
-                    reference_id: "rcpt-web3-1".to_string(),
-                    observed_at: Some(1_743_292_800),
-                    locator: Some("receipt:rcpt-web3-1".to_string()),
-                },
-                CapitalBookEvidenceReference {
-                    kind: CapitalBookEvidenceKind::CommerceOrder,
-                    reference_id: "order-public-settlement-1".to_string(),
-                    observed_at: Some(1_743_292_800),
-                    locator: Some("commerce-order:order-public-settlement-1".to_string()),
-                },
-            ],
+            evidence_refs: vec![CapitalBookEvidenceReference {
+                kind: CapitalBookEvidenceKind::Receipt,
+                reference_id: "rcpt-web3-1".to_string(),
+                observed_at: Some(1_743_292_800),
+                locator: Some("receipt:rcpt-web3-1".to_string()),
+            }],
             description: "release escrow over the official web3 rail".to_string(),
         },
         &role_signer(AuthorityRole::Capability, &treasury_keypair()),
@@ -683,7 +674,6 @@ pub(super) fn sample_public_settlement_proof_bundle() -> PublicSettlementProofBu
         schema: CHIO_WEB3_SETTLEMENT_PROOF_BUNDLE_SCHEMA.to_string(),
         bundle_id: "public-settlement-proof-web3-1".to_string(),
         transaction_passport_id: "passport-public-settlement-1".to_string(),
-        commerce_order_id: "order-public-settlement-1".to_string(),
         order_binding: sample_public_settlement_order_binding(),
         chain_id: "eip155:8453".to_string(),
         settlement_receipt,
@@ -747,7 +737,6 @@ fn sample_public_settlement_witness_report(
 fn sample_public_settlement_order_binding() -> PublicSettlementOrderBinding {
     PublicSettlementOrderBinding {
         transaction_passport_id: "passport-public-settlement-1".to_string(),
-        commerce_order_id: "order-public-settlement-1".to_string(),
         chain_id: "eip155:8453".to_string(),
         settlement_rail_id: "base-mainnet-usdc".to_string(),
         custody_provider_id: custodian_keypair().public_key().id().to_hex(),
@@ -917,31 +906,6 @@ pub(super) fn sample_public_settlement_proof_bundle_with_chain_snapshot(
     let Ok(bundle) = serde_json::from_value(bundle) else {
         panic!("sample public settlement proof bundle parses");
     };
-    bundle
-}
-
-fn sample_public_settlement_proof_bundle_with_order_ref(
-    order_id: &str,
-) -> PublicSettlementProofBundle {
-    let Ok(mut bundle_value) = serde_json::to_value(sample_public_settlement_proof_bundle()) else {
-        panic!("sample public settlement proof bundle serializes");
-    };
-    let Some(evidence_refs) = bundle_value["settlement_receipt"]["dispatch"]["capital_instruction"]
-        ["body"]["evidenceRefs"]
-        .as_array_mut()
-    else {
-        panic!("sample public settlement proof bundle has evidence refs");
-    };
-    evidence_refs.push(json!({
-        "kind": "commerce_order",
-        "referenceId": order_id,
-        "observedAt": 1_743_292_800,
-        "locator": format!("commerce-order:{order_id}")
-    }));
-    let Ok(mut bundle) = serde_json::from_value::<PublicSettlementProofBundle>(bundle_value) else {
-        panic!("sample public settlement proof bundle parses");
-    };
-    resign_dispatch_capital_instruction(&mut bundle.settlement_receipt.dispatch);
     bundle
 }
 
@@ -2325,30 +2289,6 @@ fn public_settlement_proof_rejects_tampered_bond_signature() {
         verify_sample_public_settlement_proof(&bundle),
         Err(Web3ContractError::SettlementSignatureInvalid(message))
             if message.contains("credit bond signature verification failed")
-    ));
-}
-
-#[test]
-fn public_settlement_proof_rejects_missing_commerce_order_binding() {
-    let mut bundle = sample_public_settlement_proof_bundle();
-    bundle.commerce_order_id.clear();
-
-    assert!(matches!(
-        verify_sample_public_settlement_proof(&bundle),
-        Err(Web3ContractError::MissingField(
-            "public_settlement.commerce_order_id"
-        ))
-    ));
-}
-
-#[test]
-fn public_settlement_proof_rejects_mismatched_commerce_order_evidence_ref() {
-    let bundle = sample_public_settlement_proof_bundle_with_order_ref("order-public-settlement-2");
-
-    assert!(matches!(
-        verify_sample_public_settlement_proof(&bundle),
-        Err(Web3ContractError::InvalidSettlement(message))
-            if message.contains("public settlement commerce order evidence mismatch")
     ));
 }
 

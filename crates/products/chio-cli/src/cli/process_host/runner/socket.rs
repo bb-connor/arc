@@ -227,24 +227,6 @@ fn reconcile(db: &Connection, parent: &File) -> Result<(), CliError> {
     Ok(())
 }
 
-pub(super) fn cleanup_for_export(db: &Connection) -> Result<(), CliError> {
-    let exists: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='run_socket_leases')", [], |row| row.get(0)).map_err(error)?;
-    if exists {
-        reconcile(db, &parent()?)?;
-        if db
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM run_socket_leases)",
-                [],
-                |row| row.get::<_, bool>(0),
-            )
-            .map_err(error)?
-        {
-            return Err(error("worker socket ownership is unresolved; preserve abandoned endpoint records on the original host before export"));
-        }
-    }
-    Ok(())
-}
-
 impl Endpoint {
     pub fn prepare(db: &Connection) -> Result<Self, CliError> {
         db.execute_batch("CREATE TABLE IF NOT EXISTS run_socket_leases(singleton INTEGER PRIMARY KEY CHECK(singleton BETWEEN 1 AND 9), name TEXT NOT NULL UNIQUE, directory_device TEXT, directory_inode TEXT, socket_device TEXT, socket_inode TEXT, CHECK((directory_device IS NULL)=(directory_inode IS NULL)), CHECK((socket_device IS NULL)=(socket_inode IS NULL)))").map_err(error)?;
@@ -374,7 +356,6 @@ mod tests {
                 )?,
                 1
             );
-            assert!(cleanup_for_export(&db).is_err());
             assert!(first.path.parent().ok_or("parent")?.exists());
             second.cleanup(&db)?;
             drop(listener);
@@ -430,31 +411,6 @@ mod tests {
         assert!(record(&db)?.is_some());
         std::fs::remove_file(sibling)?;
         endpoint.cleanup(&db)?;
-        Ok(())
-    }
-
-    #[test]
-    fn replacement_socket_identity_blocks_export_until_original_is_restored() -> TestResult {
-        let db = Connection::open_in_memory()?;
-        let endpoint = Endpoint::prepare(&db)?;
-        let listener = bind(&endpoint, &db)?;
-        let original = endpoint.path.with_extension("original");
-        std::fs::rename(endpoint.path(), &original)?;
-        let replacement = UnixListener::bind(endpoint.path())?;
-        std::fs::set_permissions(endpoint.path(), std::fs::Permissions::from_mode(0o600))?;
-        let replacement_identity = identity(&std::fs::symlink_metadata(endpoint.path())?);
-        assert!(cleanup_for_export(&db).is_err());
-        assert_eq!(
-            identity(&std::fs::symlink_metadata(endpoint.path())?),
-            replacement_identity
-        );
-        drop(replacement);
-        std::fs::remove_file(endpoint.path())?;
-        std::fs::rename(&original, endpoint.path())?;
-        drop(listener);
-        cleanup_for_export(&db)?;
-        assert!(!endpoint.path.parent().ok_or("parent")?.exists());
-        assert!(record(&db)?.is_none());
         Ok(())
     }
 

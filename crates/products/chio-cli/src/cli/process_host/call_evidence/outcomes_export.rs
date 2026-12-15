@@ -105,6 +105,8 @@ pub(crate) fn export(
         .map_err(error)?
         .ok_or_else(|| error("missing retained family usage"))?;
     let native = native::export(&host.record.config, &calls)?;
+    let keys = host.evidence_keys()?;
+    let snapshot = host.kernel.authority_snapshot();
     let run = Outcomes {
         schema: OUTCOMES_SCHEMA.into(),
         runtime_id: host.runtime.runtime_id().into(),
@@ -134,7 +136,8 @@ pub(crate) fn export(
     verify_outcomes(
         &signed,
         &run,
-        signer.pin(),
+        &keys,
+        super::super::super::nonce_evidence::NonceTrust::Live(&snapshot),
         host.runtime.runtime_id(),
         &native.pins,
     )?;

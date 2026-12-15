@@ -739,7 +739,7 @@ pub(crate) fn cmd_trust_federated_delegation_policy_create(
         println!("verifier:            {}", policy.body.verifier);
         println!(
             "signer_public_key:   {}",
-            policy.body.signer_public_key.to_hex()
+            policy.body.signer_public_key.to_text()
         );
         println!("ttl_seconds:         {}", policy.body.ttl_seconds);
         println!("expires_at:          {}", policy.body.expires_at);

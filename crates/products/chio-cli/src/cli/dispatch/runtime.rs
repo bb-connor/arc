@@ -190,6 +190,7 @@ pub(crate) fn dispatch_chio_runtime_command(command: ChioRuntimeCommands) -> Res
         },
         ChioRuntimeCommands::RunLoopback {
             scenario,
+            role_seeds_file,
             static_package,
             static_report,
             store_dir,
@@ -197,6 +198,7 @@ pub(crate) fn dispatch_chio_runtime_command(command: ChioRuntimeCommands) -> Res
             out_dir,
         } => cmd_chio_runtime_run_loopback(
             &scenario,
+            &role_seeds_file,
             static_package.as_deref(),
             static_report.as_deref(),
             &store_dir,

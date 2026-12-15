@@ -11,7 +11,7 @@ use chio_core_types::capability::scope::{ChioScope, Operation};
 use chio_core_types::capability::token::{
     CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody,
 };
-use chio_core_types::crypto::{canonical_json_bytes, sha256_hex, RoleSigner, Signer};
+use chio_core_types::crypto::{canonical_json_bytes, sha256_hex, KeySet, RoleSigner, Signer};
 use chio_core_types::ScopeAttenuation;
 use chio_manifest::ToolManifest;
 use chio_process::worker::WorkerService;
@@ -110,7 +110,98 @@ pub(super) fn install_process_signers(
 /// What a child is granted: its tool routes and its budget share.
 pub(super) struct ChildGrant<'a> {
     pub tools: &'a [Route],
-    pub budget_share_bps: u16,
+    /// `None` takes the parent's whole budget; only an equal-scope plain
+    /// delegation may omit it below depth 1.
+    pub budget_share_bps: Option<u16>,
+}
+
+/// Refusal of a child that would need an attenuated hop below depth 1.
+/// KNOWN GAP: a multi-hop attenuated chain needs per-hop child-scope
+/// witnesses in core, so only plain equal-scope hops go deeper.
+pub(super) const PROCESS_ATTENUATED_CHILD_TOO_DEEP: &str = "PROCESS_ATTENUATED_CHILD_TOO_DEEP";
+
+/// How a child capability is delegated from its parent.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ChildDelegation {
+    /// The parent's scope and budget, unchanged: no attenuation proof.
+    Plain,
+    /// A narrower scope or a budget share, proved against the parent.
+    Attenuated,
+}
+
+/// A child below the depth limit that needs attenuation, with the reason.
+#[derive(Debug)]
+pub(super) struct ChildTooDeep {
+    pub depth: usize,
+    pub reason: &'static str,
+}
+
+impl std::fmt::Display for ChildTooDeep {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "{PROCESS_ATTENUATED_CHILD_TOO_DEEP}: a child at delegation depth {} must be a plain delegation, but {}",
+            self.depth, self.reason
+        )
+    }
+}
+
+/// The one classification provision and spawn share. A child is plain when
+/// its scope equals its parent's, it sets no budget share and the parent
+/// carries nothing a plain hop cannot keep. Depth 1 may attenuate; deeper
+/// children must be plain.
+pub(super) fn classify_child_scope(
+    parent: &CapabilityToken,
+    scope: &ChioScope,
+    budget_share_bps: Option<u16>,
+) -> Result<Result<ChildDelegation, ChildTooDeep>, CliError> {
+    let equal = scope_hash(scope).map_err(error)? == scope_hash(&parent.scope).map_err(error)?;
+    let keeps_parent = parent.caveats.is_empty()
+        && parent
+            .scope_attenuations
+            .as_ref()
+            .is_none_or(|items| items.is_empty());
+    let plain = equal && budget_share_bps.is_none() && keeps_parent;
+    let depth = parent.delegation_chain.len() + 1;
+    if depth == 1 {
+        return Ok(Ok(if plain {
+            ChildDelegation::Plain
+        } else {
+            ChildDelegation::Attenuated
+        }));
+    }
+    let reason = if parent.requires_chain_binding() {
+        Some("its parent holds an attenuated capability")
+    } else if parent.aggregate_invocation_budget.is_some() {
+        Some("an aggregate invocation family has no multi-hop witnesses")
+    } else if !equal {
+        Some("its scope narrows its parent's")
+    } else if budget_share_bps.is_some() {
+        Some("it sets a budget share")
+    } else if !keeps_parent {
+        Some("its parent carries caveats a plain delegation cannot keep")
+    } else {
+        None
+    };
+    Ok(match reason {
+        Some(reason) => Err(ChildTooDeep { depth, reason }),
+        None => Ok(ChildDelegation::Plain),
+    })
+}
+
+/// Why a child capability was not issued.
+pub(super) enum ChildRefusal {
+    TooDeep(ChildTooDeep),
+    Failed(CliError),
+}
+
+impl From<ChildRefusal> for CliError {
+    fn from(refusal: ChildRefusal) -> Self {
+        match refusal {
+            ChildRefusal::TooDeep(too_deep) => error(too_deep.to_string()),
+            ChildRefusal::Failed(error) => error,
+        }
+    }
 }
 
 pub(super) fn child_capability(
@@ -120,47 +211,79 @@ pub(super) fn child_capability(
     subject: &chio_core_types::crypto::PublicKey,
     issuer: &RoleSigner,
     manifests: &[ToolManifest],
-) -> Result<CapabilityToken, CliError> {
-    let scope = select_scope(&parent.scope, child.tools, manifests)?;
-    let subject_key = subject.clone();
-    let delegation = delegate(
-        parent,
-        &scope,
-        parent_key,
-        &subject_key,
-        ScopeAttenuation {
-            budget_share_bps: Some(child.budget_share_bps),
-            ..Default::default()
-        },
-        parent.issued_at,
-        *uuid::Uuid::new_v4().as_bytes(),
-    )
-    .map_err(error)?;
-    CapabilityToken::sign_attenuated(
-        CapabilityTokenAttenuationBody {
-            body: CapabilityTokenBody {
-                id: uuid::Uuid::new_v4().to_string(),
-                issuer: parent.issuer.clone(),
-                subject: subject_key.clone(),
-                issued_at: parent.issued_at,
-                expires_at: parent.expires_at,
-                delegation_chain: delegation.complete_chain(),
-                aggregate_invocation_budget: parent.aggregate_invocation_budget.clone(),
-                scope: scope.clone(),
+) -> Result<CapabilityToken, ChildRefusal> {
+    let failed = ChildRefusal::Failed;
+    let scope = select_scope(&parent.scope, child.tools, manifests).map_err(failed)?;
+    let delegation = classify_child_scope(parent, &scope, child.budget_share_bps)
+        .map_err(failed)?
+        .map_err(ChildRefusal::TooDeep)?;
+    let issue = || -> Result<CapabilityToken, CliError> {
+        let issuer_key = issuer.public_key()?;
+        // A plain root anchors at its own scope; a delegated parent keeps the
+        // anchor its first hop recorded.
+        let trusted_scope_hash = match parent.delegation_chain.first() {
+            Some(first) => first.scope_hash.clone(),
+            None => scope_hash(&parent.scope).map_err(error)?,
+        };
+        let receipt = delegate(
+            chio_core_types::capability::attenuation::DelegationParent {
+                token: parent,
+                issuer_key: &issuer_key,
+                trusted_scope_hash: &trusted_scope_hash,
             },
-            caveats: parent.caveats.clone(),
-            scope_attenuations: parent.scope_attenuations.clone().unwrap_or_default(),
-            attenuation_proof: AttenuationProof {
-                parent_scope_hash: scope_hash(&parent.scope).map_err(error)?,
-                child_scope_hash: scope_hash(&scope).map_err(error)?,
-                normalized_subset_proof: compute_attenuation_witness(&parent.scope, &scope)
-                    .map_err(error)?,
+            &scope,
+            parent_key,
+            subject,
+            ScopeAttenuation {
+                budget_share_bps: child.budget_share_bps,
+                ..Default::default()
             },
-            budget_share_bps: Some(child.budget_share_bps),
-        },
-        issuer,
-    )
-    .map_err(error)
+            parent.issued_at,
+            *uuid::Uuid::new_v4().as_bytes(),
+        )
+        .map_err(error)?;
+        // The child's delegator table: the parent's delegators plus the
+        // parent subject that signed this hop.
+        let keys = KeySet::from_untrusted_keys(
+            parent
+                .keys
+                .iter()
+                .flat_map(|keys| keys.iter().map(|(_, key)| key.clone()))
+                .chain([parent_key.public_key()?]),
+        )
+        .map_err(error)?;
+        let body = CapabilityTokenBody {
+            id: uuid::Uuid::new_v4().to_string(),
+            issuer: parent.issuer.clone(),
+            subject: subject.id(),
+            issued_at: parent.issued_at,
+            expires_at: parent.expires_at,
+            delegation_chain: receipt.complete_chain(),
+            aggregate_invocation_budget: parent.aggregate_invocation_budget.clone(),
+            scope: scope.clone(),
+        };
+        match delegation {
+            ChildDelegation::Plain => CapabilityToken::sign_with_keys(body, keys, issuer),
+            ChildDelegation::Attenuated => CapabilityToken::sign_attenuated_with_keys(
+                CapabilityTokenAttenuationBody {
+                    body,
+                    caveats: parent.caveats.clone(),
+                    scope_attenuations: parent.scope_attenuations.clone().unwrap_or_default(),
+                    attenuation_proof: AttenuationProof {
+                        parent_scope_hash: scope_hash(&parent.scope).map_err(error)?,
+                        child_scope_hash: scope_hash(&scope).map_err(error)?,
+                        normalized_subset_proof: compute_attenuation_witness(&parent.scope, &scope)
+                            .map_err(error)?,
+                    },
+                    budget_share_bps: child.budget_share_bps,
+                },
+                keys,
+                issuer,
+            ),
+        }
+        .map_err(error)
+    };
+    issue().map_err(failed)
 }
 
 pub(super) fn init(
@@ -168,6 +291,7 @@ pub(super) fn init(
     state: &Path,
     aggregate_invocations: Option<u32>,
     swarm_plan: Option<&Path>,
+    operator_config_seed_file: Option<&Path>,
     receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
     kernel_roles: &crate::KernelRoleSeedFiles,
 ) -> Result<(), CliError> {
@@ -202,7 +326,6 @@ pub(super) fn init(
         key: issuer,
         authority,
         receipts: _receipts,
-        keyring,
     } = kernel(
         &lease,
         policy,
@@ -238,9 +361,6 @@ pub(super) fn init(
         }
     }
     .map_err(error)?;
-    if let Some(keyring) = &keyring {
-        keyring.evidence(&root)?;
-    }
     for template in &config.spawn_templates {
         select_scope(&root.scope, &template.tools, &manifests)?;
     }
@@ -288,17 +408,27 @@ pub(super) fn init(
         abi: chio_process::PROCESS_ABI.to_owned(),
         written_by: Some(super::state::code_identity()),
     };
+    let purpose = "chio process init";
+    let (receipt_signer, _) = kernel_roles.receipt_signer(purpose)?;
     if let Some(plan) = plan {
+        let profile_seed = operator_config_seed_file.ok_or_else(|| {
+            error("--swarm-plan requires --operator-config-seed-file to sign the swarm profile")
+        })?;
+        let signers = super::swarm::SwarmSigners {
+            receipt: &receipt_signer,
+            swarm: &kernel_roles.swarm_signer(purpose)?,
+            profile: &crate::load_schema_role_signer(profile_seed, super::swarm::SCHEMA)?,
+        };
         super::swarm::provision(
             &lease.directory,
             &record,
             &runtime,
-            &issuer,
+            &signers,
             &authority,
             plan,
         )?;
     } else {
-        super::swarm::bootstrap_host(&lease.directory, &record, &runtime, &issuer)?;
+        super::swarm::bootstrap_host(&lease.directory, &record, &runtime, &receipt_signer)?;
     }
     let encoded = canonical_json_bytes(&record).map_err(error)?;
     if encoded.len() as u64 > super::state::MAX_CONFIG_BYTES {
@@ -429,3 +559,7 @@ pub(super) fn connection(
         "expires_at": process.capability.expires_at, "kernel_key": host.receipt_key_id()?.to_hex(), "tools": tools}),
     )
 }
+
+#[cfg(test)]
+#[path = "provision_scope_tests.rs"]
+mod scope_tests;
