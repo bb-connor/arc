@@ -80,6 +80,8 @@ const OTHER_ROLE_ROWS: &[(&str, AuthorityRole)] = &[
     ("chio.mcp.session-credential-call.v1", Receipt),
     ("chio.mcp.session-credential.v1", Receipt),
     ("chio.process.container-launch.v1", Receipt),
+    // Kernel receipt evidence the proof room verifies under pinned Receipt keys.
+    ("chio.proof-room.receipt-evidence.v1", Receipt),
     // Ship blocker 3 (lead, 2026-12-15): the kernel-signed workflow receipt.
     ("chio.workflow-receipt.v1", Receipt),
     // Dispatch: Execution nonces and caller dispatch authorization.
