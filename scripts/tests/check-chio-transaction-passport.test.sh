@@ -50,6 +50,7 @@ mkdir -p \
   "$fixture_tree/stub"
 cp "$script" "$fixture_tree/scripts/check-chio-transaction-passport.sh"
 cp "$lib" "$fixture_tree/scripts/lib/chio-proof-trusted-keys.sh"
+cp "$repo_root/fixtures/proof-room/trust-pins.env" "$fixture_tree/fixtures/proof-room/trust-pins.env"
 printf '{}\n' >"$fixture_tree/spec/schemas/chio-transaction/v1/transaction-passport.schema.json"
 cat >"$fixture_tree/spec/schemas/registry.json" <<'JSON'
 {"artifacts": [{"schema": "chio.transaction-passport.v1", "schemaFile": "spec/schemas/chio-transaction/v1/transaction-passport.schema.json"}]}

@@ -48,9 +48,13 @@ const PROOF_FIXTURE_CATALOG_SCHEMA: &str = "chio.proof-room.fixture-root-catalog
 const SINGLE_CALL_AUTHORITY_FIXTURE_ID: &str = "single-call-authority";
 const RECURSIVE_RUNTIME_SWARM_FIXTURE_ID: &str = "recursive-runtime-swarm";
 const RUNTIME_SWARM_LOOPBACK_NOW_UNIX_MS: u64 = 1_800_000_001_000;
-const PUBLIC_SETTLEMENT_BUNDLE_SIGNATURE_SEED: [u8; 32] = [9; 32];
-const PUBLIC_SETTLEMENT_ORACLE_SIGNATURE_SEED: [u8; 32] = [15; 32];
-const PUBLIC_SETTLEMENT_ANCHOR_SIGNATURE_SEED: [u8; 32] = [7; 32];
+/// Fixture web3 operator `Subject` seed: the key its identity binding
+/// certifies and its `operator_key_hash` names.
+const PUBLIC_SETTLEMENT_OPERATOR_SUBJECT_SEED: [u8; 32] = [7; 32];
+/// Fixture web3 operator `Receipt` seed that signs the anchored receipt.
+const PUBLIC_SETTLEMENT_OPERATOR_RECEIPT_SEED: [u8; 32] = [17; 32];
+/// Fixture web3 operator `Checkpoint` seed that signs the anchor checkpoint.
+const PUBLIC_SETTLEMENT_OPERATOR_CHECKPOINT_SEED: [u8; 32] = [19; 32];
 /// Fixture `ProofBundleIssuer` seed of collected bundles and their passports.
 const FIXTURE_BUNDLE_ISSUER_SEED: [u8; 32] = [0x0b; 32];
 /// Fixture `ExemptDsse` seed of collected bundle manifests.
@@ -78,8 +82,6 @@ fn fixture_bundle_signers() -> Result<super::bundle_signers::ProofBundleSigners,
         ),
     )
 }
-const PUBLIC_SETTLEMENT_OPERATOR_KEY_HASH: &str =
-    "0x0791868d8f29ea735f26a17a9aea038cd4255baac26eac5a74e58a07ed2f1975";
 const PUBLIC_SETTLEMENT_INDEPENDENT_CHAIN_HEAD_JSON_ENV: &str =
     "CHIO_PUBLIC_SETTLEMENT_INDEPENDENT_CHAIN_HEAD_JSON";
 const PUBLIC_SETTLEMENT_INDEPENDENT_CHAIN_RPC_URL_ENV: &str =
@@ -1407,11 +1409,17 @@ fn add_public_settlement_deployment_provenance_to_bundle(bundle: &Path) -> Resul
         serde_json::Value::String("chio.web3-settlement-dispatch.v1".to_string());
     settlement_proof["settlement_receipt"]["dispatch"]["settlement_token_address"] =
         serde_json::Value::String(settlement_token_address.clone());
+    let operator_key_hash = format!(
+        "0x{}",
+        Keypair::from_seed(&PUBLIC_SETTLEMENT_OPERATOR_SUBJECT_SEED)
+            .public_key()
+            .id()
+            .to_hex()
+    );
     settlement_proof["settlement_receipt"]["dispatch"]["operator_key_hash"] =
-        serde_json::Value::String(PUBLIC_SETTLEMENT_OPERATOR_KEY_HASH.to_string());
+        serde_json::Value::String(operator_key_hash.clone());
     settlement_proof["settlement_receipt"]["reconciled_anchor_proof"]["chain_anchor"]
-        ["operator_key_hash"] =
-        serde_json::Value::String(PUBLIC_SETTLEMENT_OPERATOR_KEY_HASH.to_string());
+        ["operator_key_hash"] = serde_json::Value::String(operator_key_hash);
     settlement_proof["chain_snapshot"]["root_registry_runtime_codehash"] =
         serde_json::Value::String(root_registry_runtime_codehash.to_string());
     settlement_proof["chain_snapshot"]["identity_registry_address"] =
@@ -1669,8 +1677,9 @@ fn reseal_public_settlement_anchor_receipt(
     let mut receipt_body = receipt.body();
     receipt_body.id = governed_receipt_id.clone();
     receipt_body.content_hash = content_hash;
-    let anchor_keypair = Keypair::from_seed(&PUBLIC_SETTLEMENT_ANCHOR_SIGNATURE_SEED);
-    let signed_receipt = ChioReceipt::sign(receipt_body, &anchor_keypair).map_err(|error| {
+    let receipt_keypair = Keypair::from_seed(&PUBLIC_SETTLEMENT_OPERATOR_RECEIPT_SEED);
+    let checkpoint_keypair = Keypair::from_seed(&PUBLIC_SETTLEMENT_OPERATOR_CHECKPOINT_SEED);
+    let signed_receipt = ChioReceipt::sign(receipt_body, &receipt_keypair).map_err(|error| {
         CliError::cli_other_error(format!(
             "public settlement anchor receipt signing failed: {}: {error}",
             settlement_proof_path.display()
@@ -1723,7 +1732,7 @@ fn reseal_public_settlement_anchor_receipt(
     statement.batch_end_seq = statement.batch_start_seq;
     statement.tree_size = 1;
     statement.merkle_root = merkle_root;
-    statement.kernel_key = anchor_keypair.public_key();
+    statement.kernel_key = checkpoint_keypair.public_key();
     let statement_body = ProofFixtureCheckpointStatementBody {
         schema: statement.schema.clone(),
         checkpoint_seq: statement.checkpoint_seq,
@@ -1737,7 +1746,7 @@ fn reseal_public_settlement_anchor_receipt(
         chain_root: statement.chain_root,
     };
     let signature =
-        fixture_wrapped_signature(&anchor_keypair, &statement_body.schema, &statement_body)
+        fixture_wrapped_signature(&checkpoint_keypair, &statement_body.schema, &statement_body)
             .map_err(|error| {
                 CliError::cli_other_error(format!(
                     "public settlement checkpoint statement signing failed: {}: {error}",

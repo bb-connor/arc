@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
 # Fixture trust configuration for Chio Proof Room verification lanes.
 # Single source of truth for the passport gate and the source quickstart.
-export CHIO_PROOF_ROOM_TRUSTED_RECEIPT_KERNEL_KEYS="${CHIO_PROOF_ROOM_TRUSTED_RECEIPT_KERNEL_KEYS:-31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc,e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa,a6d2455ea3a5771aba9fcb037924114c92f9f325049f6b4269e739d9048bb869}"
-export CHIO_PROOF_ROOM_TRUSTED_BUNDLE_SIGNER_KEYS="${CHIO_PROOF_ROOM_TRUSTED_BUNDLE_SIGNER_KEYS:-ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c,66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a}"
-export CHIO_TRANSACTION_TRUSTED_ROOT_KEYS="${CHIO_TRANSACTION_TRUSTED_ROOT_KEYS:-ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c,68f4b6017d0f876a55c80a82b8388a54aad264d367269e2de8be079c935b5f96,66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a}"
-export CHIO_RUNTIME_TRUSTED_ROOT_KEYS="${CHIO_RUNTIME_TRUSTED_ROOT_KEYS:-5b8649c0cfcdbe78a5ff962edfa48914dfd45af22afe358de1f4dd7e4567d5ca}"
-export CHIO_SWARM_TRUSTED_WITNESS_KEYS="${CHIO_SWARM_TRUSTED_WITNESS_KEYS:-43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de}"
-export CHIO_PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS="${CHIO_PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS:-fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618}"
-export CHIO_PUBLIC_SETTLEMENT_TRUSTED_BUNDLE_SIGNER_KEYS="${CHIO_PUBLIC_SETTLEMENT_TRUSTED_BUNDLE_SIGNER_KEYS:-fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618}"
-export CHIO_PUBLIC_SETTLEMENT_TRUSTED_ANCHOR_KERNEL_KEYS="${CHIO_PUBLIC_SETTLEMENT_TRUSTED_ANCHOR_KERNEL_KEYS:-ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c}"
-export CHIO_PUBLIC_SETTLEMENT_TRUSTED_BENEFICIARY_IDENTITY_KEYS="${CHIO_PUBLIC_SETTLEMENT_TRUSTED_BENEFICIARY_IDENTITY_KEYS:-91a28a0b74381593a4d9469579208926afc8ad82c8839b7644359b9eba9a4b3a}"
-export CHIO_PUBLIC_SETTLEMENT_TRUSTED_ORACLE_KEYS="${CHIO_PUBLIC_SETTLEMENT_TRUSTED_ORACLE_KEYS:-d9bf2148748a85c89da5aad8ee0b0fc2d105fd39d41a4c796536354f0ae2900c}"
+# Key pins are the public keys of the fixed fixture seeds. `chio proof
+# fixture regenerate` writes them to fixtures/proof-room/trust-pins.env; a
+# value already set in the environment wins.
+_chio_proof_trust_pins="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/fixtures/proof-room/trust-pins.env"
+if [[ ! -f "$_chio_proof_trust_pins" ]]; then
+  echo "chio-proof-trusted-keys.sh: missing $_chio_proof_trust_pins; run chio proof fixture regenerate" >&2
+  return 1 2>/dev/null || exit 1
+fi
+while IFS='=' read -r _chio_pin_name _chio_pin_value; do
+  [[ -z "$_chio_pin_name" || "$_chio_pin_name" == \#* ]] && continue
+  if [[ -z "${!_chio_pin_name:-}" ]]; then
+    export "$_chio_pin_name=$_chio_pin_value"
+  fi
+done <"$_chio_proof_trust_pins"
+unset _chio_proof_trust_pins _chio_pin_name _chio_pin_value
 export CHIO_PUBLIC_SETTLEMENT_TRUSTED_CONTRACT_PACKAGE_ID="${CHIO_PUBLIC_SETTLEMENT_TRUSTED_CONTRACT_PACKAGE_ID:-chio.official-web3-contracts}"
 export CHIO_PUBLIC_SETTLEMENT_TRUSTED_REVIEWED_MANIFEST_HASH="${CHIO_PUBLIC_SETTLEMENT_TRUSTED_REVIEWED_MANIFEST_HASH:-0x454a9a92b54a835a2776750196b171501bff6e5c02df1a192616194fc0a095cc}"
 export CHIO_PUBLIC_SETTLEMENT_TRUSTED_ROOT_REGISTRY_RUNTIME_CODEHASH="${CHIO_PUBLIC_SETTLEMENT_TRUSTED_ROOT_REGISTRY_RUNTIME_CODEHASH:-0xfc5d76d87b02096c6ae32ce644a2b98ca0bdf3c56700ad16731fad2062e6bd7f}"

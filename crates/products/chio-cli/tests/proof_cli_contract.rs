@@ -12,6 +12,8 @@ mod regenerate;
 mod serve;
 #[path = "proof_cli_contract/support.rs"]
 mod support;
+#[path = "support/fixture_trust_pins.rs"]
+mod fixture_trust_pins;
 #[path = "proof_cli_contract/verify.rs"]
 mod verify;
 

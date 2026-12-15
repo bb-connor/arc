@@ -1,5 +1,7 @@
 #[path = "proof_verify/support.rs"]
 mod support;
+#[path = "support/fixture_trust_pins.rs"]
+mod fixture_trust_pins;
 
 #[path = "proof_verify/evidence_graph.rs"]
 mod evidence_graph;

@@ -5,6 +5,7 @@ use chio_core_types::{
     receipt::metadata::ActorRef,
     Keypair,
 };
+use crate::fixture_trust_pins::{public_settlement_key_env, seed_keys};
 use chio_test_support::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -16,35 +17,11 @@ use support_public_settlement_env::set_public_settlement_fixture_env;
 const TEST_SIGNATURE_SEED: [u8; 32] = [7; 32];
 const COLLECT_SIGNATURE_SEED: [u8; 32] = [11; 32];
 const PROOF_ROOM_DSSE_PAYLOAD_TYPE: &str = "application/vnd.chio.proof-room.bundle.v1+json";
-const PUBLIC_SETTLEMENT_BUNDLE_SIGNATURE_SEED: [u8; 32] = [9; 32];
-const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &str = concat!(
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c,",
-    "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a"
-);
-const SWARM_FIXTURE_TRUSTED_WITNESS_KEYS: &str =
-    "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de";
-const TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS: &str = concat!(
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c,",
-    "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a,",
-    "68f4b6017d0f876a55c80a82b8388a54aad264d367269e2de8be079c935b5f96"
-);
-const RUNTIME_FIXTURE_TRUSTED_ROOT_KEYS: &str =
-    "5b8649c0cfcdbe78a5ff962edfa48914dfd45af22afe358de1f4dd7e4567d5ca";
-const PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &str = concat!(
-    "31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc,",
-    "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa,",
-    "a6d2455ea3a5771aba9fcb037924114c92f9f325049f6b4269e739d9048bb869"
-);
-const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CAPITAL_SIGNER_KEYS: &str =
-    "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618";
-const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BUNDLE_SIGNER_KEYS: &str =
-    "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618";
-const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ANCHOR_KERNEL_KEYS: &str =
-    "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c";
-const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BENEFICIARY_IDENTITY_KEYS: &str =
-    "91a28a0b74381593a4d9469579208926afc8ad82c8839b7644359b9eba9a4b3a";
-const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ORACLE_KEYS: &str =
-    "d9bf2148748a85c89da5aad8ee0b0fc2d105fd39d41a4c796536354f0ae2900c";
+const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &[u8] = &[12];
+const SWARM_FIXTURE_TRUSTED_WITNESS_KEYS: &[u8] = &[31];
+const TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS: &[u8] = &[7, 11, 54];
+const RUNTIME_FIXTURE_TRUSTED_ROOT_KEYS: &[u8] = &[46];
+const PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &[u8] = &[23, 29, 53];
 const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CONTRACT_PACKAGE_ID: &str = "chio.official-web3-contracts";
 const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_REVIEWED_MANIFEST_HASH: &str =
     "0x454a9a92b54a835a2776750196b171501bff6e5c02df1a192616194fc0a095cc";
@@ -63,23 +40,23 @@ pub(crate) fn chio_with_transaction_fixture_roots() -> std::process::Command {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_chio"));
     command.env(
         "CHIO_PROOF_ROOM_TRUSTED_BUNDLE_SIGNER_KEYS",
-        PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS,
+        seed_keys(PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS),
     );
     command.env(
         "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS",
-        TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS,
+        seed_keys(TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS),
     );
     command.env(
         "CHIO_RUNTIME_TRUSTED_ROOT_KEYS",
-        RUNTIME_FIXTURE_TRUSTED_ROOT_KEYS,
+        seed_keys(RUNTIME_FIXTURE_TRUSTED_ROOT_KEYS),
     );
     command.env(
         "CHIO_PROOF_ROOM_TRUSTED_RECEIPT_KERNEL_KEYS",
-        PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS,
+        seed_keys(PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS),
     );
     command.env(
         "CHIO_SWARM_TRUSTED_WITNESS_KEYS",
-        SWARM_FIXTURE_TRUSTED_WITNESS_KEYS,
+        seed_keys(SWARM_FIXTURE_TRUSTED_WITNESS_KEYS),
     );
     set_public_settlement_fixture_env(&mut command);
     command
@@ -869,7 +846,6 @@ pub(crate) fn mutate_public_settlement_bundle(
     )
     .test_expect("parse settlement proof bundle");
     mutate(&mut settlement_bundle);
-    sign_public_settlement_bundle_value(&mut settlement_bundle);
     let settlement_bundle_bytes =
         serde_json::to_vec(&settlement_bundle).test_expect("serialize settlement proof bundle");
     std::fs::write(&settlement_bundle_path, &settlement_bundle_bytes)
@@ -899,28 +875,6 @@ pub(crate) fn mutate_public_settlement_bundle(
         "evidence_graph_sha256",
         chio_core::sha256_hex(&evidence_graph_bytes),
     );
-}
-
-fn sign_public_settlement_bundle_value(settlement_bundle: &mut serde_json::Value) {
-    settlement_bundle
-        .as_object_mut()
-        .test_expect("settlement proof bundle object")
-        .remove("bundle_signature");
-    let typed_bundle: chio_web3::settlement_proof::PublicSettlementProofBundle =
-        serde_json::from_value(settlement_bundle.clone())
-            .test_expect("typed public settlement proof bundle");
-    let keypair = Keypair::from_seed(&PUBLIC_SETTLEMENT_BUNDLE_SIGNATURE_SEED);
-    let signature = keypair
-        .sign_wrapped(
-            "chio.web3-settlement-proof-bundle.v1",
-            &chio_core::canonical::CanonicalBytes::from_serializable(&typed_bundle)
-                .test_expect("canonical signing body"),
-        )
-        .test_expect("sign public settlement proof bundle");
-    settlement_bundle["bundle_signature"] = serde_json::json!({
-        "signer_key": keypair.public_key().to_hex(),
-        "signature": signature.to_hex()
-    });
 }
 
 pub(crate) fn public_settlement_chain_snapshot_json() -> serde_json::Value {

@@ -20,7 +20,12 @@ pub(crate) const PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &[u8] = &[23, 2
 pub(crate) const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &[u8] = &[12];
 pub(crate) const TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS: &[u8] = &[7, 11, 54];
 pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CAPITAL_SIGNER_KEYS: &[u8] = &[9];
-pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ANCHOR_KERNEL_KEYS: &[u8] = &[7];
+/// Capital instruction authority chain principals: treasury and custodian.
+pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CAPITAL_AUTHORITY_KEYS: &[u8] = &[9, 11];
+/// The operator checkpoint key, the only `Checkpoint` key that signs anchors.
+pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ANCHOR_KERNEL_KEYS: &[u8] = &[19];
+/// The web3 operator `subject;receipt;checkpoint` seeds, one key per role.
+pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_OPERATOR: [u8; 3] = [7, 17, 19];
 pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_BENEFICIARY_IDENTITY_KEYS: &[u8] = &[13];
 pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CONTRACT_PACKAGE_ID: &str =
     "chio.official-web3-contracts";
@@ -71,6 +76,18 @@ pub(crate) fn configure_proof_room_fixture_trust() {
     std::env::set_var(
         "CHIO_PUBLIC_SETTLEMENT_TRUSTED_ANCHOR_KERNEL_KEYS",
         &fixture_keys(PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_ANCHOR_KERNEL_KEYS),
+    );
+    std::env::set_var(
+        "CHIO_PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_AUTHORITY_KEYS",
+        &fixture_keys(PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CAPITAL_AUTHORITY_KEYS),
+    );
+    std::env::set_var(
+        "CHIO_PUBLIC_SETTLEMENT_TRUSTED_OPERATORS",
+        PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_OPERATOR
+            .iter()
+            .map(|&seed| fixture_keys(&[seed]))
+            .collect::<Vec<_>>()
+            .join(";"),
     );
     std::env::set_var(
         "CHIO_PUBLIC_SETTLEMENT_TRUSTED_BENEFICIARY_IDENTITY_KEYS",
