@@ -918,7 +918,7 @@ fn mcp_serve_http_local_auth_server_refuses_dpop_sender_constraint() {
     let redirect_uri = "http://localhost:7777/callback";
     let resource = format!("{base_url}/mcp");
     let challenge = pkce_challenge("chio-auth-verifier");
-    let sender_key_hex = Keypair::generate().public_key().to_hex();
+    let sender_key_pk1 = Keypair::generate().public_key().to_text();
     let refused = client
         .get(format!("{base_url}/oauth/authorize"))
         .query(&[
@@ -928,7 +928,7 @@ fn mcp_serve_http_local_auth_server_refuses_dpop_sender_constraint() {
             ("state", "state-123"),
             ("resource", resource.as_str()),
             ("scope", "mcp:invoke"),
-            ("chio_sender_dpop_public_key", sender_key_hex.as_str()),
+            ("chio_sender_dpop_public_key", sender_key_pk1.as_str()),
             ("code_challenge", challenge.as_str()),
             ("code_challenge_method", "S256"),
         ])

@@ -135,6 +135,9 @@ pub(super) fn spawn_secured_http_command(
                 .test_unwrap("cage policy path"),
             "--cage-policy-signer",
             &security.cage_policy_signer,
+        ])
+        .args(super::kernel_roles::kernel_role_args(dir))
+        .args([
             "--",
             security
                 .target_command
