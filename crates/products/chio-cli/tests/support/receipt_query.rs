@@ -127,6 +127,35 @@ pub(crate) fn test_checkpoint_keypair() -> Keypair {
     Keypair::from_seed(&TEST_CHECKPOINT_SEED)
 }
 
+/// Seed of the test trust service's TrustServiceAttestation key. It signs the
+/// service's attesting exports (feeds, ledgers, scorecards, appraisals) and
+/// differs from the authority and capability keys.
+pub(crate) const TEST_TRUST_SERVICE_ATTESTATION_SEED: [u8; 32] = [0x44; 32];
+
+pub(crate) fn test_trust_service_attestation_keypair() -> Keypair {
+    Keypair::from_seed(&TEST_TRUST_SERVICE_ATTESTATION_SEED)
+}
+
+/// Verify an export the test trust service signed. It must verify under the
+/// pinned TrustServiceAttestation key, which is the only export signer
+/// `trust serve` has in these tests.
+pub(crate) fn verify_test_service_export<T>(
+    envelope: &chio_core::receipt::lineage::SignedExportEnvelope<T>,
+) -> chio_core::receipt::lineage::VerifiedExport<T>
+where
+    T: chio_core::receipt::lineage::SignedExportPayload + Clone,
+{
+    let keys = DisjointRoleKeys::from_pins([(
+        AuthorityRole::TrustServiceAttestation,
+        test_trust_service_attestation_keypair().public_key(),
+    )])
+    .test_expect("test trust service export pins");
+    envelope
+        .clone()
+        .verify(&keys)
+        .test_expect("verify test trust service export")
+}
+
 /// A checkpoint over `receipt_bytes`, signed by the test checkpoint key under
 /// the Checkpoint role.
 pub(crate) fn build_test_checkpoint(
@@ -377,6 +406,20 @@ pub(crate) fn write_trust_service_authority_seed(receipt_db_path: &Path) -> Path
     authority_seed_path
 }
 
+/// The test trust service's attestation seed file beside `receipt_db_path`,
+/// written once and reused when the service restarts over the same store.
+pub(crate) fn trust_service_attestation_seed_file(receipt_db_path: &Path) -> String {
+    let path = receipt_db_path.with_file_name("trust-service-attestation.seed");
+    if path.exists() {
+        return path.to_str().test_expect("seed path is utf8").to_owned();
+    }
+    write_role_seed_file(
+        &path,
+        AuthorityRole::TrustServiceAttestation,
+        &TEST_TRUST_SERVICE_ATTESTATION_SEED,
+    )
+}
+
 pub(crate) fn spawn_trust_service(
     listen: std::net::SocketAddr,
     service_token: &str,
@@ -410,6 +453,8 @@ pub(crate) fn spawn_trust_service(
             &super::trust_access::write_access_config(service_token, &[]),
             "--policy",
             policy_path.to_str().expect("policy path"),
+            "--trust-service-attestation-seed-file",
+            &trust_service_attestation_seed_file(receipt_db_path),
         ])
         .args(capital_authority_key_args())
         .stdin(Stdio::null())
