@@ -33,6 +33,19 @@ mod process_recovery;
 
 pub(super) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+/// Whether `receipt` verifies under the Receipt key `kernel` has installed.
+pub(crate) fn receipt_verifies(
+    kernel: &ChioKernel,
+    receipt: &chio_core::receipt::body::ChioReceipt,
+) -> TestResult<bool> {
+    let key = kernel
+        .authority_snapshot()
+        .authorities()
+        .receipt()?
+        .public_key()?;
+    Ok(receipt.verify_signature(&key)?)
+}
+
 // The approval key stays independent of all four kernel slots on reopen.
 fn native_approval_keypair() -> Keypair {
     Keypair::from_seed(&[211; 32])
@@ -142,7 +155,10 @@ fn open_kernel(
         "native-flow-approval-tenant".into(),
         vec![native_approval_keypair().public_key()],
     )?;
-    let receipts = SqliteReceiptStore::open(directory.join("receipts.db"))?;
+    let receipts = SqliteReceiptStore::open(
+        directory.join("receipts.db"),
+        crate::test_keys::receipt_trust(&[roles.receipt_key()?]),
+    )?;
     receipts.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
     kernel.set_receipt_store_handle(Arc::new(receipts))?;
     kernel.set_durable_admission_store(

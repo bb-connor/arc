@@ -170,7 +170,7 @@ impl ParkedApproval {
             "{:?}",
             parked.reason
         );
-        assert!(parked.receipt.verify_integrity_embedded_key()?);
+        assert!(crate::security::adapters::tests::native_flow::support::receipt_verifies(&fixture.kernel, &parked.receipt)?);
         assert_eq!(fixture.invocations.load(Ordering::SeqCst), 0);
         let Some(chio_kernel::ToolCallOutput::Value(value)) = parked.output else {
             return Err("pending approval proposal".into());
@@ -484,7 +484,7 @@ fn deliver_approved(window: NonceWindow) -> TestResult {
     assert!(
         matches!(&completed.output, Some(chio_kernel::ToolCallOutput::Value(value)) if value == &executed.report.report.output)
     );
-    assert!(completed.receipt.verify_integrity_embedded_key()?);
+    assert!(crate::security::adapters::tests::native_flow::support::receipt_verifies(&parked.fixture.kernel, &completed.receipt)?);
     assert!(completed.execution_nonce.is_none());
     assert_retained_horizon_is_exact(
         &parked, window, &evidence, &operation, &original, &nonce, &frame,
@@ -729,10 +729,13 @@ impl Refusal {
         }
     }
 
-    fn observed(result: &Result<chio_kernel::ToolCallResponse, KernelError>) -> TestResult<Self> {
+    fn observed(
+        kernel: &ChioKernel,
+        result: &Result<chio_kernel::ToolCallResponse, KernelError>,
+    ) -> TestResult<Self> {
         Ok(match result {
             Ok(response) => {
-                if !response.receipt.verify_integrity_embedded_key()? {
+                if !crate::security::adapters::tests::native_flow::support::receipt_verifies(kernel, &response.receipt)? {
                     return Err("refusal receipt signature is invalid".into());
                 }
                 Self::Denied {
@@ -967,7 +970,7 @@ fn native_caller_approval_resume_refuses_substituted_or_missing_original_custody
             .load_by_operation_id(&parked.operation_id)?
             .ok_or("original parked operation")?;
         let expected = substitution.expected(&parked);
-        let observed = (Refusal::observed(&result)?, operation.state());
+        let observed = (Refusal::observed(&parked.fixture.kernel, &result)?, operation.state());
         if observed != expected {
             mismatches.push(format!(
                 "{substitution:?}: expected {expected:?}, observed {observed:?}"

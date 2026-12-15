@@ -75,3 +75,27 @@ pub fn write_pinned_key_file(path: &std::path::Path, seeds: &[u8]) {
     std::fs::write(path, body.to_string())
         .unwrap_or_else(|error| panic!("write pinned key file: {error}"));
 }
+
+/// A fixed Receipt trust source that trusts exactly `keys` as Receipt keys,
+/// for opening a receipt store whose writers sign with them.
+pub fn receipt_trust(keys: &[PublicKey]) -> chio_kernel::receipt_store::ReceiptTrustSource {
+    let pins = DisjointRoleKeys::from_pins(
+        keys.iter()
+            .cloned()
+            .map(|key| (AuthorityRole::Receipt, key)),
+    )
+    .unwrap_or_else(|error| panic!("test Receipt pins are not disjoint: {error}"));
+    let trusted = chio_kernel::receipt_store::TrustedKernelKeys::new(keys.iter().cloned(), &pins)
+        .unwrap_or_else(|error| panic!("test Receipt trust: {error}"));
+    chio_kernel::receipt_store::ReceiptTrustSource::fixed(trusted)
+}
+
+/// A security receipt authority enrolled for `seed`'s Receipt key.
+pub fn security_receipt_authority(seed: u8) -> Arc<crate::security::SecurityReceiptAuthority> {
+    let authority = crate::security::SecurityReceiptAuthority::new(
+        shared_role_signer(seed, AuthorityRole::Receipt),
+        public_key(seed),
+    )
+    .unwrap_or_else(|error| panic!("test Receipt enrollment: {error}"));
+    Arc::new(authority)
+}
