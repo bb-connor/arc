@@ -329,6 +329,15 @@ fn test_receipt_key() -> chio_core_types::crypto::Keypair {
     chio_core_types::crypto::Keypair::from_seed(&[0x5a; 32])
 }
 
+/// Receipt-role trust pinning the shared test Receipt key, for a durable
+/// receipt store behind a test authority.
+#[cfg(test)]
+fn test_receipt_trust(
+) -> Result<chio_kernel::receipt_store::TrustedKernelKeys, Box<dyn std::error::Error>> {
+    chio_kernel::test_support::edge::receipt_trust(test_receipt_key().public_key())
+        .map_err(|error| -> Box<dyn std::error::Error> { error })
+}
+
 /// Signers for a test authority: the shared test Receipt key, a fresh
 /// Dispatch key, and `capability` in the Capability slot, so tokens it signs
 /// are the authority's own.
@@ -688,9 +697,11 @@ mod tests {
     fn builder_with_durable_stores_allows_safe_method() -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
         secure_directory(dir.path())?;
-        let receipt_store: std::sync::Arc<dyn chio_kernel::ReceiptStore> = std::sync::Arc::new(
-            chio_store_sqlite::SqliteReceiptStore::open(dir.path().join("receipts.db"))?,
-        );
+        let receipt_store: std::sync::Arc<dyn chio_kernel::ReceiptStore> =
+            std::sync::Arc::new(chio_store_sqlite::SqliteReceiptStore::open(
+                dir.path().join("receipts.db"),
+                test_receipt_trust()?,
+            )?);
         let revocation_store: std::sync::Arc<dyn chio_kernel::RevocationStore> =
             std::sync::Arc::new(chio_store_sqlite::SqliteRevocationStore::open(
                 dir.path().join("revocations.db"),
@@ -808,9 +819,11 @@ mod tests {
         // persistence.
         let dir = tempfile::tempdir()?;
         let keypair = Keypair::generate();
-        let store: std::sync::Arc<dyn chio_kernel::ReceiptStore> = std::sync::Arc::new(
-            chio_store_sqlite::SqliteReceiptStore::open(dir.path().join("receipts.db"))?,
-        );
+        let store: std::sync::Arc<dyn chio_kernel::ReceiptStore> =
+            std::sync::Arc::new(chio_store_sqlite::SqliteReceiptStore::open(
+                dir.path().join("receipts.db"),
+                test_receipt_trust()?,
+            )?);
         let evaluator =
             ChioEvaluator::builder(test_signers(&keypair), "durable-policy".to_string())
                 .receipt_store(store)

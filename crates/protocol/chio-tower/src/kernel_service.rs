@@ -692,9 +692,13 @@ mod tests {
 
     fn make_kernel_request(kernel: &ChioKernel) -> KernelRequest {
         let agent = Keypair::generate().public_key();
-        let capability = kernel
-            .issue_capability(&agent, make_scope(), 60)
-            .unwrap_or_else(|error| panic!("issue capability failed: {error}"));
+        let capability = chio_kernel::test_support::edge::make_pinned_capability(
+            kernel,
+            &agent,
+            make_scope(),
+            60,
+        )
+        .unwrap_or_else(|error| panic!("issue capability failed: {error}"));
         let call = ToolCallRequest {
             request_id: "req-kernel-service".to_string(),
             capability,
@@ -1017,6 +1021,8 @@ mod tests {
         kernel.set_receipt_store(Box::new(RecoverableReceiptStore {
             inner: chio_store_sqlite::SqliteReceiptStore::open(
                 directory.path().join("receipts.sqlite"),
+                chio_kernel::test_support::edge::kernel_receipt_trust(&kernel)
+                    .map_err(|error| -> Box<dyn std::error::Error> { error })?,
             )?,
             available: Arc::clone(&available),
         }))?;
