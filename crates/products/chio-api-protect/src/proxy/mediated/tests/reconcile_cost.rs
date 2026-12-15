@@ -1,4 +1,5 @@
 use super::*;
+use chio_core_types::crypto::Keypair;
 
 const ARGUMENTS: &str = r#"{"invoice":"inv-cost"}"#;
 const CANONICAL_COST: &str = r#"{"units":30,"currency":"USD"}"#;
@@ -7,12 +8,10 @@ struct CostReportFixture {
     state: Arc<ProxyState>,
     budget: Arc<dyn BudgetStore>,
     nonce: SignedExecutionNonce,
-    signer_pub: PublicKey,
 }
 
 async fn reserve_cost_report() -> CostReportFixture {
     let signer = Keypair::generate();
-    let signer_pub = signer.public_key();
     let agent = Keypair::generate();
     let budget: Arc<dyn BudgetStore> = Arc::new(InMemoryBudgetStore::new());
     let issuer = issuing_kernel(&signer, Arc::clone(&budget), &[]);
@@ -32,13 +31,14 @@ async fn reserve_cost_report() -> CostReportFixture {
     assert_eq!(authorized["status"], "reserved", "{authorized}");
     let nonce: SignedExecutionNonce =
         serde_json::from_value(authorized["execution_nonce"].clone()).test_unwrap();
-    assert!(nonce.verify_signed_by(&signer_pub));
+    assert!(nonce.verify_signed_by(&crate::proxy::test_custody::pin(
+        crate::proxy::test_custody::DISPATCH,
+    )));
     assert_eq!(nonce.nonce.bound_to.capability_id, cap_id);
     CostReportFixture {
         state,
         budget,
         nonce,
-        signer_pub,
     }
 }
 
@@ -77,11 +77,7 @@ async fn reconcile_accepts_original_decimal_breakdown_and_settles_the_signed_hol
         let receipt: ChioReceipt =
             serde_json::from_value(reconciled["receipt"].clone()).test_unwrap();
         assert_eq!(
-            is_authoritative_spend_receipt(
-                &receipt,
-                std::slice::from_ref(&fixture.signer_pub),
-                &fixture.nonce
-            ),
+            crate::proxy::test_custody::authoritative_spend(&receipt, &fixture.nonce),
             Ok(())
         );
         let financial = receipt.financial_metadata().test_unwrap();
@@ -262,11 +258,7 @@ async fn reconcile_cost_document_validation_preserves_authority_and_budget() {
     assert_eq!(reconciled["status"], "reconciled", "{reconciled}");
     let receipt: ChioReceipt = serde_json::from_value(reconciled["receipt"].clone()).test_unwrap();
     assert_eq!(
-        is_authoritative_spend_receipt(
-            &receipt,
-            std::slice::from_ref(&fixture.signer_pub),
-            &fixture.nonce
-        ),
+        crate::proxy::test_custody::authoritative_spend(&receipt, &fixture.nonce),
         Ok(())
     );
     let hold_after = fixture
