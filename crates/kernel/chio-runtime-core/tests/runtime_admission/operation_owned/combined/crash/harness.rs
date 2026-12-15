@@ -58,6 +58,8 @@ impl RestartState {
                 ),
                 request: self.request.clone(),
                 invocations: Arc::new(AtomicU64::new(0)),
+                // Custody is in memory: a worker process starts without it.
+                origins: RetainedTestOrigins::new(),
             },
             origin_key: Keypair::from_seed_hex(&self.origin_seed)?,
             local_key: Keypair::from_seed_hex(&self.local_seed)?,

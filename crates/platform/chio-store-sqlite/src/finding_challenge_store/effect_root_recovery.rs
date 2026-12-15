@@ -6,14 +6,12 @@ pub fn reconcile_anchor_effect_root_binding(
     intent_key: &str,
     liability_key: &str,
     expected_intent_digest: &str,
-    merkle_root: &str,
     evidence_hash: &str,
     now: u64,
 ) -> Result<FindingChallengeWriteOutcome, FindingChallengeStoreError> {
     require_hex64(intent_key, "intent_key")?;
     require_hex64(liability_key, "liability_key")?;
     require_hex64(expected_intent_digest, "expected_intent_digest")?;
-    require_chain_hash(merkle_root, "merkle_root")?;
     require_chain_hash(evidence_hash, "evidence_hash")?;
     require_trusted_time(now, "now")?;
     let mut connection = self.connection()?;
@@ -37,7 +35,6 @@ pub fn reconcile_anchor_effect_root_binding(
     }
     if let Some(existing) = load_effect_root_binding_tx(&transaction, intent_key)? {
         if existing.liability_key == liability_key
-            && existing.merkle_root == merkle_root
             && existing.evidence_hash == evidence_hash
         {
             return Ok(FindingChallengeWriteOutcome::ExistingSame);
@@ -50,13 +47,12 @@ pub fn reconcile_anchor_effect_root_binding(
         .execute(
             r#"
             INSERT INTO effect_root_bindings (
-                intent_key, liability_key, merkle_root, evidence_hash, bound_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5)
+                intent_key, liability_key, evidence_hash, bound_at
+            ) VALUES (?1, ?2, ?3, ?4)
             "#,
             params![
                 intent_key,
                 liability_key,
-                merkle_root,
                 evidence_hash,
                 sqlite_i64(now, "now")?,
             ],
