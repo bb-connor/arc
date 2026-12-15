@@ -55,7 +55,10 @@ fn finding_challenge_an_observer_cannot_weaken_deployment_finality() -> TestResu
     snapshot_body.observed_finality = FindingObservedFinality::Confirmations { depth: 1 };
     snapshot_body.snapshot_id = String::new();
     snapshot_body.snapshot_id = compute_snapshot_id(&snapshot_body)?;
-    let snapshot = SignedExportEnvelope::sign(snapshot_body, &schema_signer(34, FindingFinalizedBondSnapshot::SCHEMA_ID))?;
+    let snapshot = SignedExportEnvelope::sign(
+        snapshot_body,
+        &schema_signer(34, FindingFinalizedBondSnapshot::SCHEMA_ID)?,
+    )?;
 
     let refused = case
         .coordinator
@@ -86,13 +89,19 @@ fn finding_challenge_snapshot_seller_must_match_the_durable_liability() -> TestR
     snapshot_body.seller = substituted_seller.id();
     snapshot_body.snapshot_id = String::new();
     snapshot_body.snapshot_id = compute_snapshot_id(&snapshot_body)?;
-    let snapshot = SignedExportEnvelope::sign(snapshot_body, &schema_signer(34, FindingFinalizedBondSnapshot::SCHEMA_ID))?;
+    let snapshot = SignedExportEnvelope::sign(
+        snapshot_body,
+        &schema_signer(34, FindingFinalizedBondSnapshot::SCHEMA_ID)?,
+    )?;
 
     let mut enforcement_body = case.enforcement.body.clone();
     enforcement_body.bond_snapshot_ref = snapshot.body_ref()?;
     enforcement_body.enforcement_id = String::new();
     enforcement_body.enforcement_id = compute_enforcement_id(&enforcement_body)?;
-    let enforcement = SignedExportEnvelope::sign(enforcement_body, &schema_signer(32, FindingChallengeEnforcement::SCHEMA_ID))?;
+    let enforcement = SignedExportEnvelope::sign(
+        enforcement_body,
+        &schema_signer(32, FindingChallengeEnforcement::SCHEMA_ID)?,
+    )?;
 
     let refused = case
         .coordinator
@@ -129,7 +138,10 @@ fn finding_challenge_finalization_requires_the_retained_enforcement_envelope() -
     community.amount.units -= 1;
     body.enforcement_id.clear();
     body.enforcement_id = compute_enforcement_id(&body)?;
-    let substituted = SignedExportEnvelope::sign(body, &schema_signer(32, FindingChallengeEnforcement::SCHEMA_ID))?;
+    let substituted = SignedExportEnvelope::sign(
+        body,
+        &schema_signer(32, FindingChallengeEnforcement::SCHEMA_ID)?,
+    )?;
 
     let refused = case
         .coordinator
@@ -274,7 +286,10 @@ fn finding_challenge_rotated_snapshot_cannot_replace_a_bound_enforcement_root() 
     body.observed_at = OBSERVED_AT + 1;
     body.snapshot_id = String::new();
     body.snapshot_id = compute_snapshot_id(&body)?;
-    let independently_rotated = SignedExportEnvelope::sign(body, &schema_signer(34, FindingFinalizedBondSnapshot::SCHEMA_ID))?;
+    let independently_rotated = SignedExportEnvelope::sign(
+        body,
+        &schema_signer(34, FindingFinalizedBondSnapshot::SCHEMA_ID)?,
+    )?;
 
     let refused = case
         .coordinator

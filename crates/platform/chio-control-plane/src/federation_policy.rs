@@ -372,7 +372,8 @@ mod federation_policy_error_tests {
 
         let error = verify_federation_admission_policy_record(
             &record,
-            &test_keys::pins(&[(AuthorityRole::FederationIdentity, 61)]),
+            &test_keys::pins(&[(AuthorityRole::FederationIdentity, 61)])
+                .test_expect("test role pins"),
         )
         .test_unwrap_err();
 
@@ -381,7 +382,8 @@ mod federation_policy_error_tests {
 
     #[test]
     fn a_policy_signed_by_an_unenrolled_key_is_refused() {
-        let other = test_keys::pins(&[(AuthorityRole::FederationIdentity, 62)]);
+        let other = test_keys::pins(&[(AuthorityRole::FederationIdentity, 62)])
+            .test_expect("test role pins");
 
         let error =
             verify_federation_admission_policy_record(&signed_record(), &other).test_unwrap_err();
@@ -396,7 +398,8 @@ mod federation_policy_error_tests {
 
         let error = verify_federation_admission_policy_record(
             &record,
-            &test_keys::pins(&[(AuthorityRole::FederationIdentity, 61)]),
+            &test_keys::pins(&[(AuthorityRole::FederationIdentity, 61)])
+                .test_expect("test role pins"),
         )
         .test_unwrap_err();
 
@@ -410,7 +413,8 @@ mod federation_policy_error_tests {
 
         let error = verify_federation_admission_policy_record(
             &record,
-            &test_keys::pins(&[(AuthorityRole::FederationIdentity, 61)]),
+            &test_keys::pins(&[(AuthorityRole::FederationIdentity, 61)])
+                .test_expect("test role pins"),
         )
         .test_unwrap_err();
 
@@ -428,7 +432,8 @@ mod federation_policy_error_tests {
 
         let result = FederationAdmissionPolicyRegistry::load(
             &path,
-            &test_keys::pins(&[(AuthorityRole::FederationIdentity, 61)]),
+            &test_keys::pins(&[(AuthorityRole::FederationIdentity, 61)])
+                .test_expect("test role pins"),
         );
         let _ = fs::remove_file(&path);
         let error = result.test_unwrap_err();

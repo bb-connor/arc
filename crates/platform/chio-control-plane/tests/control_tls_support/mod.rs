@@ -26,7 +26,7 @@ pub fn service() -> TestResult<Service> {
     std::fs::write(&cert, format!("{}{}", fixture.leaf_pem, fixture.root_pem))?;
     chio_pki::write_private_new(&key, fixture.leaf_key_pem.as_bytes())?;
     let listen = TcpListener::bind("127.0.0.1:0")?.local_addr()?;
-    let receipt_pins = test_keys::pins(&[(AuthorityRole::Receipt, 71)]);
+    let receipt_pins = test_keys::pins(&[(AuthorityRole::Receipt, 71)])?;
     let receipt_trust = ReceiptTrustSource::fixed(TrustedKernelKeys::new(
         [test_keys::public_key(71)],
         &receipt_pins,

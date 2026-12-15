@@ -17,7 +17,8 @@ const REGISTRY_LIMIT: usize = 64 * 1024 * 1024;
 /// The federation registry verifies each signed policy against pinned
 /// FederationIdentity keys; the reader bounds hold with any pin set.
 fn load_federation(path: &Path) -> Result<FederationAdmissionPolicyRegistry, CliError> {
-    let keys = test_keys::pins(&[(AuthorityRole::FederationIdentity, 41)]);
+    let keys =
+        test_keys::pins(&[(AuthorityRole::FederationIdentity, 41)]).test_expect("test role pins");
     FederationAdmissionPolicyRegistry::load(path, &keys)
 }
 
@@ -29,6 +30,7 @@ macro_rules! registry_reader_tests {
     ($module:ident, $registry:ty, $load:path) => {
         mod $module {
             use super::*;
+            use chio_test_support::prelude::TestResultOk;
 
             type Registry = $registry;
 

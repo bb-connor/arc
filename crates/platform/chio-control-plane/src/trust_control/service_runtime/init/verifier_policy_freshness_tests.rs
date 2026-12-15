@@ -3,11 +3,13 @@
 //! next challenge and verification without a restart.
 
 use super::*;
+
 use chio_credentials::{
     build_agent_passport, issue_reputation_credential, respond_to_passport_presentation_challenge,
     AttestationWindow, ChioCredentialEvidence, PassportPresentationVerification,
     PassportVerifierPolicy,
 };
+use chio_test_support::prelude::TestResultOk;
 use std::path::PathBuf;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -185,10 +187,8 @@ struct Holder {
 impl Holder {
     fn new() -> Result<Self, Box<dyn std::error::Error>> {
         let now = unix_timestamp_now()?;
-        let signer = crate::test_keys::role_signer(
-            HOLDER_SEED,
-            chio_core::crypto::AuthorityRole::Subject,
-        );
+        let signer =
+            crate::test_keys::role_signer(HOLDER_SEED, chio_core::crypto::AuthorityRole::Subject);
         let scorecard = chio_reputation::compute_local_scorecard(
             &crate::test_keys::key_id(HOLDER_SEED).to_hex(),
             now,
@@ -291,10 +291,13 @@ fn policy_signer_key() -> chio_core::PublicKey {
 
 /// The pin set the service loads from its signer file.
 fn policy_pins() -> std::sync::Arc<chio_core::crypto::DisjointRoleKeys> {
-    std::sync::Arc::new(crate::test_keys::pins(&[(
-        chio_core::crypto::AuthorityRole::Subject,
-        POLICY_SIGNER_SEED,
-    )]))
+    std::sync::Arc::new(
+        crate::test_keys::pins(&[(
+            chio_core::crypto::AuthorityRole::Subject,
+            POLICY_SIGNER_SEED,
+        )])
+        .test_expect("test role pins"),
+    )
 }
 
 /// The Capability pin for the credential issuer, as the holder and the
@@ -304,6 +307,7 @@ fn credential_issuer_pins() -> chio_core::crypto::DisjointRoleKeys {
         chio_core::crypto::AuthorityRole::Capability,
         CREDENTIAL_ISSUER_SEED,
     )])
+    .test_expect("test role pins")
 }
 
 /// Installs the service's own Capability authority: a one-key SQLite

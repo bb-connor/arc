@@ -50,10 +50,13 @@ pub fn shared_role_signer(seed: u8, role: AuthorityRole) -> Arc<RoleSigner> {
 }
 
 /// The role signer for the role a wrapper schema registers.
-pub fn schema_signer(seed: u8, schema: &str) -> RoleSigner {
+///
+/// # Errors
+/// Refuse a schema that registers no signing role.
+pub fn schema_signer(seed: u8, schema: &str) -> Result<RoleSigner, TestKeysError> {
     let role = chio_core::crypto::registered_wrapper_schema_role(schema)
-        .unwrap_or_else(|| panic!("{schema} has no registered signing role"));
-    role_signer(seed, role)
+        .ok_or_else(|| format!("{schema} has no registered signing role"))?;
+    Ok(role_signer(seed, role))
 }
 
 /// The Capability authority signer for `seed`.
@@ -66,23 +69,16 @@ pub fn tsa_signer() -> RoleSigner {
     role_signer(TSA_SEED, AuthorityRole::TrustServiceAttestation)
 }
 
-/// Disjoint role pins over seeded keys. A repeated seed panics, as a test
-/// configuration error.
-pub fn pins(entries: &[(AuthorityRole, u8)]) -> DisjointRoleKeys {
-    DisjointRoleKeys::from_pins(
+/// Disjoint role pins over seeded keys.
+///
+/// # Errors
+/// Refuse a seed repeated across roles.
+pub fn pins(entries: &[(AuthorityRole, u8)]) -> Result<DisjointRoleKeys, TestKeysError> {
+    Ok(DisjointRoleKeys::from_pins(
         entries
             .iter()
             .map(|(role, seed)| (*role, public_key(*seed))),
-    )
-    .unwrap_or_else(|error| panic!("test pins are not disjoint: {error}"))
-}
-
-/// Write a pinned key file (`signerPublicKeys`) for the given seeds.
-pub fn write_pinned_key_file(path: &std::path::Path, seeds: &[u8]) {
-    let keys: Vec<String> = seeds.iter().map(|seed| pk1(*seed)).collect();
-    let body = serde_json::json!({ "signerPublicKeys": keys });
-    std::fs::write(path, body.to_string())
-        .unwrap_or_else(|error| panic!("write pinned key file: {error}"));
+    )?)
 }
 
 /// Kernel installation inputs whose Receipt slot signs with `receipt`
@@ -117,3 +113,7 @@ pub fn kernel_inputs_with_capability(
         capability_trust_roots: std::collections::BTreeMap::new(),
     })
 }
+
+/// The error a fallible test-key fixture returns. Callers in tests decide
+/// how a broken fixture fails; this module never panics on their behalf.
+pub type TestKeysError = Box<dyn std::error::Error + Send + Sync>;

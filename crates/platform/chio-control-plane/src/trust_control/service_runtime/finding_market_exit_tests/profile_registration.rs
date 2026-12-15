@@ -15,7 +15,7 @@ fn profile_registration_raw(
             revoked_from,
             observed_at,
         },
-        &schema_signer(37, FindingAuthorityStatus::SCHEMA_ID),
+        &schema_signer(37, FindingAuthorityStatus::SCHEMA_ID).test_expect("test schema signer"),
     )?;
     canonical_string(&serde_json::json!({
         "profile": serde_json::to_value(profile)?,
@@ -26,11 +26,16 @@ fn profile_registration_raw(
 /// The governance root's profile signer.
 fn governance_profile_signer() -> RoleSigner {
     schema_signer(GOVERNANCE_SEED, FindingChallengeVerifierProfile::SCHEMA_ID)
+        .test_expect("test schema signer")
 }
 
 fn profile_registration_raw_from_profile_bytes(profile_raw: &str) -> Result<String, AnyError> {
     let profile: SignedFindingChallengeVerifierProfile = serde_json::from_str(profile_raw)?;
-    profile_registration_raw(&profile, unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")), None)
+    profile_registration_raw(
+        &profile,
+        unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
+        None,
+    )
 }
 
 #[tokio::test]
@@ -47,7 +52,12 @@ async fn profile_not_signed_by_governance_rejects() -> TestResult {
         &stack.state,
         authed_post(
             "/v1/findings/profiles",
-            profile_registration_raw(&forged_profile, unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")), None)?,
+            profile_registration_raw(
+                &forged_profile,
+                unix_timestamp_now()
+                    .unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
+                None,
+            )?,
         )?,
     )
     .await?;
@@ -224,7 +234,10 @@ async fn collateral_registration_requires_live_unrevoked_authority() -> TestResu
         "{}",
         String::from_utf8_lossy(&body)
     );
-    assert!(stack.store.get_allocation(&stack.web.allocation_id)?.is_none());
+    assert!(stack
+        .store
+        .get_allocation(&stack.web.allocation_id)?
+        .is_none());
     Ok(())
 }
 
@@ -245,7 +258,12 @@ async fn unsupported_profile_rejects_before_registration_or_activation() -> Test
         &stack.state,
         authed_post(
             "/v1/findings/profiles",
-            profile_registration_raw(&unsupported, unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")), None)?,
+            profile_registration_raw(
+                &unsupported,
+                unix_timestamp_now()
+                    .unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
+                None,
+            )?,
         )?,
     )
     .await?;
@@ -259,7 +277,10 @@ async fn unsupported_profile_rejects_before_registration_or_activation() -> Test
     let error = match verify_profile_for_activation(
         &unsupported,
         &unsupported_ref,
-        &signed_governance_authority_status(unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")), None)?,
+        &signed_governance_authority_status(
+            unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
+            None,
+        )?,
         &market_config(),
         unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
     ) {
@@ -280,12 +301,18 @@ async fn profile_body_authority_must_match_governance() -> TestResult {
         checkpoint_id,
         &recipe_dependencies().runner_manifest_sha256,
     )?;
-    let mismatched_profile = SignedExportEnvelope::sign(profile.body, &governance_profile_signer())?;
+    let mismatched_profile =
+        SignedExportEnvelope::sign(profile.body, &governance_profile_signer())?;
     let (status, body) = send(
         &stack.state,
         authed_post(
             "/v1/findings/profiles",
-            profile_registration_raw(&mismatched_profile, unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")), None)?,
+            profile_registration_raw(
+                &mismatched_profile,
+                unix_timestamp_now()
+                    .unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
+                None,
+            )?,
         )?,
     )
     .await?;

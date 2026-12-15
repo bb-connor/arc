@@ -342,7 +342,7 @@ fn fixture_slash_penalty() -> Result<SignedOpenMarketPenalty, AnyError> {
     artifact.validate()?;
     Ok(SignedOpenMarketPenalty::sign(
         artifact,
-        &schema_signer(33, OPEN_MARKET_PENALTY_ARTIFACT_SCHEMA),
+        &schema_signer(33, OPEN_MARKET_PENALTY_ARTIFACT_SCHEMA).test_expect("test schema signer"),
     )?)
 }
 
@@ -410,7 +410,8 @@ fn enforcement_pair_at_vault(
     snapshot.snapshot_id = compute_snapshot_id(&snapshot)?;
     let signed_snapshot = SignedExportEnvelope::sign(
         snapshot,
-        &schema_signer(34, FindingFinalizedBondSnapshot::SCHEMA_ID),
+        &schema_signer(34, FindingFinalizedBondSnapshot::SCHEMA_ID)
+            .test_expect("test schema signer"),
     )?;
     let mut enforcement = FindingChallengeEnforcement {
         schema: FINDING_CHALLENGE_ENFORCEMENT_SCHEMA_V1.to_string(),
@@ -473,7 +474,8 @@ fn enforcement_pair_at_vault(
     Ok((
         SignedExportEnvelope::sign(
             enforcement,
-            &schema_signer(32, FindingChallengeEnforcement::SCHEMA_ID),
+            &schema_signer(32, FindingChallengeEnforcement::SCHEMA_ID)
+                .test_expect("test schema signer"),
         )?,
         signed_snapshot,
     ))

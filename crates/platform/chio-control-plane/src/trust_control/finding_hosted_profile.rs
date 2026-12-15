@@ -1354,6 +1354,7 @@ fn validate_digest(value: &str, label: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chio_test_support::prelude::TestResultOk;
 
     #[test]
     fn hosted_urls_reject_cleartext_credentials_and_private_public_hosts() {
@@ -1608,7 +1609,8 @@ mod tests {
         );
 
         observation.window_ended_at_unix_secs = 1_700_000_000;
-        let signer = crate::test_keys::schema_signer(70, FINDING_HOSTED_CANARY_OBSERVATION_SCHEMA);
+        let signer = crate::test_keys::schema_signer(70, FINDING_HOSTED_CANARY_OBSERVATION_SCHEMA)
+            .test_expect("test schema signer");
         let pinned = crate::test_keys::public_key(70);
         let signed = SignedExportEnvelope::sign(observation.clone(), &signer);
         assert!(signed.is_ok());
@@ -1623,7 +1625,8 @@ mod tests {
                 FindingHostedCanaryDecision::Rollback(FindingHostedRollbackReason::Binding)
             );
             let wrong_signer =
-                crate::test_keys::schema_signer(71, FINDING_HOSTED_CANARY_OBSERVATION_SCHEMA);
+                crate::test_keys::schema_signer(71, FINDING_HOSTED_CANARY_OBSERVATION_SCHEMA)
+                    .test_expect("test schema signer");
             let wrong = SignedExportEnvelope::sign(observation, &wrong_signer)
                 .unwrap_or_else(|_| unreachable!());
             assert_eq!(

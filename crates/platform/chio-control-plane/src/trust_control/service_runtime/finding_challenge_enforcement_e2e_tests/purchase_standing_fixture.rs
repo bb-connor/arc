@@ -2,6 +2,8 @@
 
 use super::*;
 
+use chio_test_support::prelude::TestResultOk;
+
 pub(super) fn clone_resolved(
     evidence: &ResolvedReceiptEvidence,
 ) -> Result<ResolvedReceiptEvidence, AnyError> {
@@ -98,7 +100,7 @@ pub(super) fn settled_delivery_evidence(
             revoked_from: None,
             observed_at: NOW,
         },
-        &schema_signer(37, FindingAuthorityStatus::SCHEMA_ID),
+        &schema_signer(37, FindingAuthorityStatus::SCHEMA_ID).test_expect("test schema signer"),
     )?;
     Ok(SettledDeliveryEvidence {
         receipt,

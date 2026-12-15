@@ -87,7 +87,7 @@ fn peer_enrollment(
     let pins = crate::test_keys::pins(&[
         (AuthorityRole::Capability, ORIGINAL_SEED),
         (AuthorityRole::Capability, SUCCESSOR_SEED),
-    ]);
+    ])?;
     Ok(Arc::new(
         chio_store_sqlite::authority::AuthorityEnrollment::new(anchor, pins)?,
     ))

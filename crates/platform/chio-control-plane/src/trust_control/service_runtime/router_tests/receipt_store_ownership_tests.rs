@@ -30,7 +30,7 @@ pub(super) fn checkpointed_store(
         .with_checkpoint_signer_keys(Arc::new(crate::test_keys::pins(&[(
             AuthorityRole::Checkpoint,
             checkpoint_seed,
-        )])));
+        )])?));
     store.enable_background_checkpoints(chio_store_sqlite::BackgroundCheckpointSigner {
         signer: crate::test_keys::shared_role_signer(checkpoint_seed, AuthorityRole::Checkpoint),
         max_batch,

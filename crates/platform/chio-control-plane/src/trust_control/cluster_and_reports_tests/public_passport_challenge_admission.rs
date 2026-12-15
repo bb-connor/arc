@@ -9,6 +9,7 @@ use chio_credentials::{
     ChioCredentialEvidence, PassportPresentationChallengeArgs, PassportPresentationOptions,
     PassportPresentationVerification,
 };
+use chio_test_support::prelude::TestResultOk;
 use futures_util::FutureExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -94,7 +95,8 @@ impl HolderSubmissions {
             state,
             challenge_db,
             holder,
-            issuer_keys: crate::test_keys::pins(&[(AuthorityRole::Capability, ISSUER_SEED)]),
+            issuer_keys: crate::test_keys::pins(&[(AuthorityRole::Capability, ISSUER_SEED)])
+                .test_expect("test role pins"),
             passport,
             now,
         }

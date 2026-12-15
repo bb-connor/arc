@@ -2,6 +2,7 @@
 use super::*;
 use axum::body::Body;
 use axum::http::Request;
+use chio_test_support::prelude::TestResultOk;
 use tower::ServiceExt;
 
 #[path = "ingress_tests/authentication.rs"]
@@ -55,18 +56,18 @@ const CERTIFIER_SEED: u8 = 74;
 
 /// The pinned Subject certifier that signs `certification()`.
 fn certifier_pins() -> std::sync::Arc<chio_core::crypto::DisjointRoleKeys> {
-    std::sync::Arc::new(crate::test_keys::pins(&[(
-        chio_core::crypto::AuthorityRole::Subject,
-        CERTIFIER_SEED,
-    )]))
+    std::sync::Arc::new(
+        crate::test_keys::pins(&[(chio_core::crypto::AuthorityRole::Subject, CERTIFIER_SEED)])
+            .test_expect("test role pins"),
+    )
 }
 
 /// The pinned Subject signer of every registry policy in these tests.
 fn policy_pins() -> std::sync::Arc<chio_core::crypto::DisjointRoleKeys> {
-    std::sync::Arc::new(crate::test_keys::pins(&[(
-        chio_core::crypto::AuthorityRole::Subject,
-        75,
-    )]))
+    std::sync::Arc::new(
+        crate::test_keys::pins(&[(chio_core::crypto::AuthorityRole::Subject, 75)])
+            .test_expect("test role pins"),
+    )
 }
 
 fn policy() -> Result<SignedPassportVerifierPolicy, Box<dyn std::error::Error>> {

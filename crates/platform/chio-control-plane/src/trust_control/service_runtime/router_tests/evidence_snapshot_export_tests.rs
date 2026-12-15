@@ -11,6 +11,7 @@ use chio_kernel::EvidenceExportReceiptQuery;
 use chio_store_sqlite::receipt_query_snapshot::{
     ReceiptQuerySnapshotConfig, ReceiptQuerySnapshotState, ReceiptQuerySnapshots,
 };
+use chio_test_support::prelude::TestResultOk;
 use tower::ServiceExt;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -47,6 +48,7 @@ fn lineage_store(path: &std::path::Path) -> Result<SqliteReceiptStore, Box<dyn s
 
 fn lineage_issuer_pins() -> chio_core::crypto::DisjointRoleKeys {
     crate::test_keys::pins(&[(AuthorityRole::Capability, LINEAGE_ISSUER_SEED)])
+        .test_expect("test role pins")
 }
 
 /// Records a signed-token lineage row for `id` whose subject is the key for

@@ -965,7 +965,7 @@ mod capability_snapshot_tests {
         anchor.validate(&crate::test_keys::pins(&[(
             chio_core::crypto::AuthorityRole::Capability,
             ISSUER_SEED,
-        )]))?;
+        )])?)?;
         Ok(())
     }
 

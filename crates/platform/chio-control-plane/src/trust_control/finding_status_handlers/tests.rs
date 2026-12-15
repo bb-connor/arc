@@ -65,7 +65,8 @@ fn config() -> (FindingStatusOperatorPin, FindingStatusServiceBond) {
 
 fn submission() -> FindingStatusIntentSubmission {
     let (operator, bond) = config();
-    let seller = schema_signer(SELLER_SEED, FINDING_VOLUNTARY_RETRACTION_RECEIPT_SCHEMA);
+    let seller = schema_signer(SELLER_SEED, FINDING_VOLUNTARY_RETRACTION_RECEIPT_SCHEMA)
+        .test_expect("test schema signer");
     let source_authority_id = key_id(SELLER_SEED).to_hex();
     let finding_id = sha256_hex(b"finding");
     let source_receipt = SignedExportEnvelope::sign(
@@ -222,7 +223,8 @@ fn status_intent_id_binds_the_fixed_domain_and_source_receipt() {
 fn strict_ingress_rejects_noncanonical_signed_bytes() {
     let signed = SignedExportEnvelope::sign(
         submission(),
-        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA),
+        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA)
+            .test_expect("test schema signer"),
     )
     .test_expect("signed status intent");
     let pretty = serde_json::to_string_pretty(&signed).test_expect("pretty status intent");
@@ -238,7 +240,8 @@ fn intent_validation_rejects_unsigned_and_operator_substitution() {
     let (operator, bond) = config();
     let mut signed = SignedExportEnvelope::sign(
         submission(),
-        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA),
+        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA)
+            .test_expect("test schema signer"),
     )
     .test_expect("signed status intent");
     signed.body.source_authority_id = "substituted-seller".to_string();
@@ -248,7 +251,8 @@ fn intent_validation_rejects_unsigned_and_operator_substitution() {
         .test_expect_err("mutated unsigned body must reject");
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
-    let substitute = schema_signer(82, FINDING_STATUS_INTENT_SCHEMA);
+    let substitute =
+        schema_signer(82, FINDING_STATUS_INTENT_SCHEMA).test_expect("test schema signer");
     let signed = SignedExportEnvelope::sign(submission(), &substitute)
         .test_expect("substitute-signed status intent");
     let response = validate_intent_submission(&signed, &operator, &bond, FEED_ID, NOW)
@@ -274,7 +278,8 @@ fn intent_validation_rejects_a_countersigned_forged_source_receipt() {
     body.intent_id = compute_intent_id(&body).test_expect("forged status intent id");
     let signed = SignedExportEnvelope::sign(
         body,
-        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA),
+        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA)
+            .test_expect("test schema signer"),
     )
     .test_expect("operator-countersigned forged source receipt");
 
@@ -292,7 +297,8 @@ fn intent_validation_rejects_stale_intent_and_expired_bond() {
     stale.intent_id = compute_intent_id(&stale).test_expect("stale status intent id");
     let stale = SignedExportEnvelope::sign(
         stale,
-        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA),
+        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA)
+            .test_expect("test schema signer"),
     )
     .test_expect("stale signed status intent");
     let response = validate_intent_submission(&stale, &operator, &bond, FEED_ID, NOW)
@@ -302,7 +308,8 @@ fn intent_validation_rejects_stale_intent_and_expired_bond() {
     bond.valid_until = NOW;
     let signed = SignedExportEnvelope::sign(
         submission(),
-        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA),
+        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA)
+            .test_expect("test schema signer"),
     )
     .test_expect("signed status intent");
     let response = validate_intent_submission(&signed, &operator, &bond, FEED_ID, NOW)
@@ -314,7 +321,8 @@ fn intent_validation_rejects_stale_intent_and_expired_bond() {
     bond.valid_until = NOW + bond.inclusion_sla_secs;
     let signed = SignedExportEnvelope::sign(
         submission(),
-        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA),
+        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA)
+            .test_expect("test schema signer"),
     )
     .test_expect("signed status intent at expiring SLA boundary");
     let response = validate_intent_submission(&signed, &operator, &bond, FEED_ID, NOW)
@@ -327,7 +335,8 @@ fn new_intent_refreshes_liveness_at_persistence() {
     let (operator, bond) = config();
     let signed = SignedExportEnvelope::sign(
         submission(),
-        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA),
+        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA)
+            .test_expect("test schema signer"),
     )
     .test_expect("signed status intent");
     let response = intent_persistence_time(&signed, &operator, &bond, FEED_ID, || {
@@ -343,7 +352,8 @@ fn retained_exact_replay_recovers_without_current_liveness() {
     let store = authority.finding_status_store();
     let signed = SignedExportEnvelope::sign(
         submission(),
-        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA),
+        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA)
+            .test_expect("test schema signer"),
     )
     .test_expect("signed status intent");
     let raw = canonical_json_bytes(&signed).test_expect("canonical signed intent");
@@ -377,7 +387,7 @@ fn retained_finding_rejects_a_self_authorized_voluntary_source(
     );
     let finding: chio_finding::Finding = serde_json::from_str(raw)?;
     // The fixture README names the test-only issuer seed.
-    let issuer_keys = pins(&[(AuthorityRole::Subject, 9)]);
+    let issuer_keys = pins(&[(AuthorityRole::Subject, 9)])?;
     let artifact_ref = chio_finding::verify_finding(&finding, &key_id(9), &issuer_keys)?;
     authority.finding_market_store().put_finding(
         &chio_store_sqlite::FindingRecordInput {
@@ -392,7 +402,7 @@ fn retained_finding_rejects_a_self_authorized_voluntary_source(
         NOW,
     )?;
 
-    let seller = schema_signer(SELLER_SEED, FINDING_VOLUNTARY_RETRACTION_RECEIPT_SCHEMA);
+    let seller = schema_signer(SELLER_SEED, FINDING_VOLUNTARY_RETRACTION_RECEIPT_SCHEMA)?;
     let mut body = submission();
     body.finding_id.clone_from(&finding.finding_id);
     body.feed_id.clone_from(&finding.status_feed_ref);
@@ -412,7 +422,7 @@ fn retained_finding_rejects_a_self_authorized_voluntary_source(
     body.intent_id = compute_intent_id(&body).test_expect("self-authorized intent id");
     let signed = SignedExportEnvelope::sign(
         body,
-        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA),
+        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA)?,
     )?;
     let state = service_state(authority, live_market_config(NOW));
 
@@ -941,7 +951,8 @@ async fn status_handlers_fail_closed_without_live_bond_or_authentication(
     let state = service_state(authority, market);
     let signed = SignedExportEnvelope::sign(
         submission(),
-        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA),
+        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA)
+            .test_expect("test schema signer"),
     )?;
     let raw = String::from_utf8(canonical_json_bytes(&signed)?)?;
     let response = handle_submit_finding_status_intent(
@@ -961,7 +972,8 @@ async fn exact_status_intent_replay_recovers_after_deadline_but_new_stale_intent
     let (_temp, authority) = provision_authority()?;
     let now = unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}"));
     let market = live_market_config(now);
-    let seller = schema_signer(SELLER_SEED, FINDING_VOLUNTARY_RETRACTION_RECEIPT_SCHEMA);
+    let seller = schema_signer(SELLER_SEED, FINDING_VOLUNTARY_RETRACTION_RECEIPT_SCHEMA)
+        .test_expect("test schema signer");
     let issued_at = now.saturating_sub(
         market
             .status_feed_service_bond
@@ -989,7 +1001,8 @@ async fn exact_status_intent_replay_recovers_after_deadline_but_new_stale_intent
     body.intent_id = compute_intent_id(&body).test_expect("expired status intent id");
     let signed = SignedExportEnvelope::sign(
         body,
-        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA),
+        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA)
+            .test_expect("test schema signer"),
     )?;
     let raw = String::from_utf8(canonical_json_bytes(&signed)?)?;
     let store = authority.finding_status_store();
@@ -1054,7 +1067,8 @@ async fn exact_status_intent_replay_recovers_after_deadline_but_new_stale_intent
     stale_new.intent_id = compute_intent_id(&stale_new).test_expect("new stale intent id");
     let stale_new = SignedExportEnvelope::sign(
         stale_new,
-        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA),
+        &schema_signer(OPERATOR_SEED, FINDING_STATUS_INTENT_SCHEMA)
+            .test_expect("test schema signer"),
     )?;
     let stale_raw = String::from_utf8(canonical_json_bytes(&stale_new)?)?;
     let response = handle_submit_finding_status_intent(

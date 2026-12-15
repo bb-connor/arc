@@ -5,10 +5,12 @@
 //! is lost.
 
 use super::*;
+
 use crate::passport_verifier::{
     PassportIssuanceOfferRecord, PassportIssuanceOfferRegistry, PassportIssuanceOfferState,
     RegistryUpdateError,
 };
+use chio_test_support::prelude::TestResultOk;
 
 #[path = "enterprise_provider_races.rs"]
 mod enterprise_provider_races;
@@ -398,10 +400,10 @@ async fn issued_token(
 
 /// The pinned Subject signer of every registry policy in these tests.
 fn policy_pins() -> std::sync::Arc<chio_core::crypto::DisjointRoleKeys> {
-    std::sync::Arc::new(crate::test_keys::pins(&[(
-        chio_core::crypto::AuthorityRole::Subject,
-        41,
-    )]))
+    std::sync::Arc::new(
+        crate::test_keys::pins(&[(chio_core::crypto::AuthorityRole::Subject, 41)])
+            .test_expect("test role pins"),
+    )
 }
 
 fn policy(policy_id: &str) -> Result<SignedPassportVerifierPolicy, Box<dyn std::error::Error>> {
