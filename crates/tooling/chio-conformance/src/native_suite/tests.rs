@@ -63,15 +63,16 @@ fn native_trace_observations_are_unsigned_and_non_vacuous() {
 
 #[test]
 fn runtime_trace_refuses_a_dropped_admission_callback() {
-    let error = capture_runtime_revocation_trace_with_store(
+    let Err(error) = capture_runtime_revocation_trace_with_store(
         Arc::new(Keypair::generate()),
         "native-dropped-admission-calibration",
         false,
         true,
         TraceRevocationTarget::DelegationAncestor,
         RuntimeTraceMutation::None,
-    )
-    .expect_err("dropped admission callback must reject finalization");
+    ) else {
+        panic!("dropped admission callback must reject finalization");
+    };
     assert!(
         error.to_string().contains("no matching admission callback"),
         "unexpected recorder error: {error}"
@@ -117,7 +118,7 @@ fn runtime_trace_mutations_reach_the_formal_projection() {
         ),
     ] {
         let captured = capture_runtime_revocation_trace_with_store(
-        Arc::new(Keypair::generate()),
+            Arc::new(Keypair::generate()),
             context,
             false,
             false,
