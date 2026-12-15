@@ -45,11 +45,12 @@ use chio_credentials::{
     Oid4vciCredentialRequest, Oid4vciCredentialResponse, Oid4vciIssuedCredential,
     Oid4vciTokenRequest, Oid4vciTokenResponse, Oid4vpPresentationVerification, Oid4vpRequestObject,
     Oid4vpVerifierMetadata, PassportPresentationChallenge, PassportPresentationVerification,
-    PortableJwkSet, SignedPublicDiscoveryTransparency, SignedPublicIssuerDiscovery,
-    SignedPublicVerifierDiscovery, CHIO_PASSPORT_JWT_VC_JSON_CREDENTIAL_CONFIGURATION_ID,
-    CHIO_PASSPORT_JWT_VC_JSON_FORMAT, CHIO_PASSPORT_OID4VCI_FORMAT,
-    CHIO_PASSPORT_SD_JWT_VC_CREDENTIAL_CONFIGURATION_ID, CHIO_PASSPORT_SD_JWT_VC_FORMAT,
-    OID4VCI_PRE_AUTHORIZED_GRANT_TYPE, OID4VP_VERIFIER_METADATA_PATH,
+    PortableJwkSet, SignedHolderKeyBinding, SignedPublicDiscoveryTransparency,
+    SignedPublicIssuerDiscovery, SignedPublicVerifierDiscovery,
+    CHIO_PASSPORT_JWT_VC_JSON_CREDENTIAL_CONFIGURATION_ID, CHIO_PASSPORT_JWT_VC_JSON_FORMAT,
+    CHIO_PASSPORT_OID4VCI_FORMAT, CHIO_PASSPORT_SD_JWT_VC_CREDENTIAL_CONFIGURATION_ID,
+    CHIO_PASSPORT_SD_JWT_VC_FORMAT, OID4VCI_PRE_AUTHORIZED_GRANT_TYPE,
+    OID4VP_VERIFIER_METADATA_PATH,
 };
 use chio_did::DidChio;
 use chio_reputation::{LocalReputationScorecard, MetricValue};
