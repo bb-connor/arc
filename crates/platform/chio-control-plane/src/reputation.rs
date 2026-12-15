@@ -389,18 +389,19 @@ pub(crate) fn build_imported_trust_report(
         .list_federated_share_subject_corpora(subject_key, since, until)?
         .into_iter()
         .map(|(share, receipts, capabilities)| {
+            let signer = chio_core::crypto::PublicKey::from_text(&share.signer_public_key)
+                .map_err(|error| {
+                    CliError::cli_other_error(format!(
+                        "federated share {} has an invalid signer key: {error}",
+                        share.share_id
+                    ))
+                })?
+                .id();
             let provenance = ImportedReputationProvenance {
                 share_id: share.share_id,
                 issuer: share.issuer,
                 partner: share.partner,
-                signer: chio_core::crypto::PublicKey::from_text(&share.signer_public_key)
-                    .map_err(|error| {
-                        CliError::cli_other_error(format!(
-                            "federated share {} has an invalid signer key: {error}",
-                            share.share_id
-                        ))
-                    })?
-                    .id(),
+                signer,
                 imported_at: share.imported_at,
                 exported_at: share.exported_at,
                 require_proofs: share.require_proofs,
