@@ -11,8 +11,9 @@ pub(crate) fn export(
     plan: &Path,
     output: &Path,
     receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
+    kernel_roles: &crate::KernelRoleSeedFiles,
 ) -> Result<(), CliError> {
-    let host = Host::open(state, false, receipt_trust)?;
+    let host = Host::open(state, false, receipt_trust, kernel_roles)?;
     host.checkpoint_receipts()?;
     let directory = host.lease.directory.path();
     let runner = super::super::runner::completed_snapshot(&host, plan)?;

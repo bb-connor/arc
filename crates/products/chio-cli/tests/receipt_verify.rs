@@ -51,7 +51,7 @@ fn offline_receipt_verification_requires_every_signature_and_action_hash(
         Command::new(env!("CARGO_BIN_EXE_chio"))
             .args(["--json", "receipt", "verify", "--input"])
             .arg(&input)
-            .arg("--trusted-kernel-pubkey")
+            .arg("--trusted-receipt-key")
             .arg(&key_path)
             .output()
     };

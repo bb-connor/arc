@@ -600,6 +600,47 @@ fn build_client() -> Client {
         .expect("build reqwest client")
 }
 
+/// The hosted kernel's fixed Receipt role seed (the same seed as
+/// chio_control_plane::test_keys::DURABLE_KERNEL_SEED).
+pub const KERNEL_RECEIPT_SEED: u8 = 94;
+
+/// The hosted kernel's Receipt keypair.
+pub fn kernel_receipt_keypair() -> chio_core::crypto::Keypair {
+    chio_core::crypto::Keypair::from_seed(&[KERNEL_RECEIPT_SEED; 32])
+}
+
+/// Fixed Dispatch and Capability seeds of the hosted test kernel.
+const KERNEL_DISPATCH_SEED: u8 = 95;
+const KERNEL_CAPABILITY_SEED: u8 = 96;
+
+fn kernel_role_keypair(seed: u8) -> chio_core::crypto::Keypair {
+    chio_core::crypto::Keypair::from_seed(&[seed; 32])
+}
+
+/// Write the hosted kernel's Receipt role seed file (0600, create_new).
+fn write_kernel_receipt_seed(dir: &Path) -> PathBuf {
+    write_kernel_role_seed(dir, "receipt", KERNEL_RECEIPT_SEED)
+}
+
+/// Write one hosted kernel role seed file (0600, create_new).
+fn write_kernel_role_seed(dir: &Path, role: &str, seed: u8) -> PathBuf {
+    use std::io::Write as _;
+    let path = dir.join(format!("kernel-{role}.seed"));
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let hex: String = std::iter::repeat_n(format!("{seed:02x}"), 32).collect();
+    options
+        .open(&path)
+        .and_then(|mut file| file.write_all(format!("chio-seed.v1 {role} {hex}\n").as_bytes()))
+        .expect("write kernel role seed");
+    path
+}
+
 pub fn base_remote_config(dir: &Path, listen: SocketAddr) -> RemoteServeHttpConfig {
     let policy_path = write_policy(dir);
     let (signed_manifest_path, manifest_public_key) = write_signed_manifest(dir);
@@ -660,6 +701,20 @@ pub fn base_remote_config(dir: &Path, listen: SocketAddr) -> RemoteServeHttpConf
         auth_access_token_ttl_secs: 600,
         receipt_db_path: Some(dir.join("remote-receipts.sqlite3")),
         revocation_db_path: None,
+        kernel_receipt_seed_file: Some(write_kernel_receipt_seed(dir)),
+        kernel_receipt_key: Some(kernel_receipt_keypair().public_key()),
+        kernel_dispatch_seed_file: Some(write_kernel_role_seed(
+            dir,
+            "dispatch",
+            KERNEL_DISPATCH_SEED,
+        )),
+        kernel_dispatch_key: Some(kernel_role_keypair(KERNEL_DISPATCH_SEED).public_key()),
+        kernel_capability_seed_file: Some(write_kernel_role_seed(
+            dir,
+            "capability",
+            KERNEL_CAPABILITY_SEED,
+        )),
+        kernel_capability_key: Some(kernel_role_keypair(KERNEL_CAPABILITY_SEED).public_key()),
         authority_seed_path: Some(dir.join("remote-authority.seed")),
         authority_db_path: None,
         budget_db_path: None,

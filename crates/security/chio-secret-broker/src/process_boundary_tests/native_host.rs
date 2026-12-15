@@ -93,7 +93,8 @@ impl NativeHost {
             confined_router,
         } = keys;
         let database = directory.join("kernel-authority.sqlite3");
-        let runtime = DurableAdmissionRuntime::open(&database)?;
+        let kernel_keypair = chio_core_types::crypto::Keypair::from_seed(&[0x5e; 32]);
+        let runtime = DurableAdmissionRuntime::open(&database, &kernel_keypair.public_key())?;
         let authority = runtime
             .local_authority_store()
             .ok_or("native broker requires the host's local admission authority")?;
@@ -102,7 +103,7 @@ impl NativeHost {
                 || authority_signer.public_key(),
                 |parent| parent.issuer.clone(),
             )],
-            keypair: runtime.kernel_keypair(),
+            keypair: kernel_keypair,
             max_delegation_depth: 5,
             policy_hash: chio_core_types::crypto::sha256_hex(b"native-broker-process-policy"),
             allow_sampling: false,

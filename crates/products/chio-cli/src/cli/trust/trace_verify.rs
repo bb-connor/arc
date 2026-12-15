@@ -13,7 +13,7 @@ pub(crate) fn cmd_trust_trace_verify(
 ) -> Result<(), CliError> {
     let trusted_observer_keys = trusted_keys
         .iter()
-        .map(|key| chio_core::crypto::PublicKey::from_hex(key).map_err(CliError::from))
+        .map(|key| chio_core::crypto::PublicKey::from_text(key).map_err(CliError::from))
         .collect::<Result<Vec<_>, _>>()?;
     let report = chio_trace_validate::validate_file(&chio_trace_validate::ValidationOptions {
         log_path: log.to_path_buf(),

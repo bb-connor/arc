@@ -81,9 +81,10 @@ pub(super) fn run(
     state: &Path,
     plan: &Path,
     receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
+    kernel_roles: &crate::KernelRoleSeedFiles,
 ) -> Result<(), CliError> {
     let plan: Plan = read_json(plan)?;
-    let host = Host::open(state, true, receipt_trust)?;
+    let host = Host::open(state, true, receipt_trust, kernel_roles)?;
     plan.validate(&host)?;
     // Direct workers do not need container custody. Resolve the external
     // Receipt pin before any worker, listener or engine is started.

@@ -360,7 +360,7 @@ async fn mcp_projection_control_valid_v2_nonce_is_preserved_through_delivery_and
         approval: None,
         dpop: None,
     })?;
-    let keypair = runtime.kernel_keypair();
+    let keypair = super::super::support::kernel_receipt_keypair();
     let frozen_receipt_signing_identity = json!({ "public_key": keypair.public_key() });
     let immutable_request_hash = AdmissionDigest::try_new(
         "immutable_request_hash",

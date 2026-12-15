@@ -52,7 +52,8 @@ async fn check(epoch: u64) -> Result {
             Err(ProcessError::NotFound(_))
         ));
         let attempted = AtomicBool::new(false);
-        registry.provision_signers(&[("root".into(), &support::parent_key())])?;
+        let keys = support::capability_keys()?;
+        super::provision(registry, &super::POOL)?;
         let result = registry.submit_child(
             ChildSubmission {
                 context: &context,
@@ -60,6 +61,7 @@ async fn check(epoch: u64) -> Result {
                 input: &json!({}),
                 budget_share_bps: 1000,
                 max_submissions: 2,
+                capability_keys: Some(&keys),
             },
             |_, _, _| {
                 attempted.store(true, Ordering::SeqCst);

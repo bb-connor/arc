@@ -143,9 +143,11 @@ pub fn run_traffic_replay(
         .ensure_compatible_with(&StorePartition::Production)
         .is_err());
 
-    // 5. Build the ephemeral kernel.
-    let kernel_kp = chio_core::crypto::Keypair::generate();
-    let mut kernel = build_kernel(loaded_policy, &kernel_kp);
+    // 5. Build the replay kernel from the operator's role seed files.
+    let mut kernel = args
+        .kernel_roles
+        .build_kernel("chio replay traffic --against", loaded_policy)
+        .map_err(|error| ExecuteError::Other(error.to_string()))?;
     // Pre-output replay is admitted only for wildcard server grants, so
     // this target is an internal evaluation handle, not captured evidence.
     kernel.register_tool_server(Box::new(ReplayProbeToolServer {
@@ -174,24 +176,26 @@ pub fn run_traffic_replay(
                     .map_err(ExecuteError::Partition)?;
                 let captured_verdict = record.frame.verdict;
                 let (captured_guard, captured_reason) = captured_guard_reason(&record.frame);
-                if let Err(err) = validate_frame(&record.frame, &args.schema, Some(&tenant_pubkey))
-                {
-                    errors = errors.saturating_add(1);
-                    outcomes.push(TrafficFrameOutcome {
-                        line: record.line,
-                        frame_id,
-                        replay_receipt_id: replay_id,
-                        captured_verdict,
-                        captured_guard,
-                        captured_reason,
-                        replay_verdict: None,
-                        replay_guard: None,
-                        replay_reason: None,
-                        error: Some(err.to_string()),
-                    });
-                    continue;
-                }
-                let outcome = match recompute_decision(&mut kernel, &record.frame) {
+                let verified = match validate_frame(&record.frame, &args.schema, &tenant_pubkey) {
+                    Ok(verified) => verified,
+                    Err(err) => {
+                        errors = errors.saturating_add(1);
+                        outcomes.push(TrafficFrameOutcome {
+                            line: record.line,
+                            frame_id,
+                            replay_receipt_id: replay_id,
+                            captured_verdict,
+                            captured_guard,
+                            captured_reason,
+                            replay_verdict: None,
+                            replay_guard: None,
+                            replay_reason: None,
+                            error: Some(err.to_string()),
+                        });
+                        continue;
+                    }
+                };
+                let outcome = match recompute_decision(&mut kernel, verified.frame()) {
                     Ok(replay_decision) => {
                         let outcome = TrafficFrameOutcome {
                             line: record.line,
@@ -356,7 +360,7 @@ struct ReplayDecision {
 /// Recompute the kernel decision for a single frame.
 fn recompute_decision(
     kernel: &mut ChioKernel,
-    frame: &chio_tee_frame::Frame,
+    frame: &chio_tee_frame::UnverifiedFrame,
 ) -> Result<ReplayDecision, crate::CliError> {
     use chio_tool_call_fabric::ToolInvocation;
 
@@ -442,7 +446,9 @@ fn replay_guard_reason(
     }
 }
 
-fn captured_guard_reason(frame: &chio_tee_frame::Frame) -> (Option<String>, Option<String>) {
+fn captured_guard_reason(
+    frame: &chio_tee_frame::UnverifiedFrame,
+) -> (Option<String>, Option<String>) {
     if matches!(frame.verdict, chio_tee_frame::Verdict::Allow) {
         return (None, None);
     }
@@ -478,85 +484,9 @@ fn map_kernel_verdict_to_frame(verdict: chio_kernel::Verdict) -> chio_tee_frame:
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod replay_execute_tests {
     use super::*;
-    use base64::Engine;
-    use ed25519_dalek::{Signer, SigningKey};
-
-    fn signing_keypair() -> SigningKey {
-        SigningKey::from_bytes(&[7u8; 32])
-    }
-
-    fn canonical_invocation() -> serde_json::Value {
-        use chio_tool_call_fabric::{Principal, ProvenanceStamp, ProviderId, ToolInvocation};
-        use std::time::SystemTime;
-        let invocation = ToolInvocation {
-            provider: ProviderId::OpenAi,
-            tool_name: "search".to_string(),
-            arguments: br#"{"q":"hello"}"#.to_vec(),
-            provenance: ProvenanceStamp {
-                provider: ProviderId::OpenAi,
-                request_id: "req_abc".to_string(),
-                api_version: "2025-10-01".to_string(),
-                principal: Principal::OpenAiOrg {
-                    org_id: "org_42".to_string(),
-                },
-                received_at: SystemTime::UNIX_EPOCH,
-            },
-            bridge_security: None,
-        };
-        let bytes = chio_core::canonical::canonical_json_bytes(&invocation).unwrap();
-        serde_json::from_slice(&bytes).unwrap()
-    }
-
-    fn signed_frame(kp: &SigningKey, event_id: &str) -> chio_tee_frame::Frame {
-        let mut frame = chio_tee_frame::Frame {
-            schema_version: chio_tee_frame::SCHEMA_VERSION.to_string(),
-            event_id: event_id.to_string(),
-            ts: "2026-04-25T18:02:11.418Z".to_string(),
-            tee_id: "tee-prod-1".to_string(),
-            upstream: chio_tee_frame::Upstream {
-                system: chio_tee_frame::UpstreamSystem::Openai,
-                operation: "responses.create".to_string(),
-                api_version: "2025-10-01".to_string(),
-            },
-            invocation: canonical_invocation(),
-            provenance: chio_tee_frame::Provenance {
-                otel: chio_tee_frame::Otel {
-                    trace_id: "0".repeat(32),
-                    span_id: "0".repeat(16),
-                },
-                supply_chain: None,
-            },
-            request_blob_sha256: "a".repeat(64),
-            response_blob_sha256: "b".repeat(64),
-            redaction_pass_id: chio_replay_corpus::DEFAULT_REDACTION_PASS_ID.to_string(),
-            verdict: chio_tee_frame::Verdict::Allow,
-            deny_reason: None,
-            would_have_blocked: false,
-            tenant_sig: format!("ed25519:{}", "A".repeat(86)),
-        };
-        let payload = signing_payload(&frame).unwrap();
-        let sig = kp.sign(&payload);
-        let encoded = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
-        frame.tenant_sig = format!("ed25519:{encoded}");
-        frame
-    }
-
-    fn write_capture(frames: &[chio_tee_frame::Frame], dir: &std::path::Path) -> PathBuf {
-        let path = dir.join("capture.ndjson");
-        let mut buf = String::new();
-        for f in frames {
-            buf.push_str(&serde_json::to_string(f).unwrap());
-            buf.push('\n');
-        }
-        std::fs::write(&path, buf).unwrap();
-        path
-    }
-
-    fn write_tenant_pubkey(dir: &std::path::Path, kp: &SigningKey) -> PathBuf {
-        let path = dir.join("tenant.pub");
-        std::fs::write(&path, kp.verifying_key().to_bytes()).unwrap();
-        path
-    }
+    use crate::replay_cli::frame_fixture::{
+        signed_frame, tenant_key, write_capture, write_tenant_pubkey,
+    };
 
     fn allow_all_policy(dir: &std::path::Path) -> PathBuf {
         // Minimal Chio YAML policy with permissive defaults. The kernel
@@ -613,6 +543,9 @@ capabilities: {}
     }
 
     fn traffic_args(ndjson_path: PathBuf, tenant_pubkey: PathBuf) -> TrafficArgs {
+        let kernel_roles = crate::KernelRoleSeedFiles::fresh_for_tests(
+            ndjson_path.parent().expect("capture directory"),
+        );
         TrafficArgs {
             from: ndjson_path,
             schema: "chio-tee-frame.v1".to_string(),
@@ -620,6 +553,7 @@ capabilities: {}
             json: false,
             against: None,
             run_id: None,
+            kernel_roles,
         }
     }
 
@@ -627,9 +561,9 @@ capabilities: {}
     fn run_traffic_replay_emits_namespaced_receipt_ids() {
         let dir = tempfile::tempdir().unwrap();
         let policy_path = allow_all_policy(dir.path());
-        let kp = signing_keypair();
+        let kp = tenant_key(7);
         let frame = signed_frame(&kp, "01H7ZZZZZZZZZZZZZZZZZZZZZZ");
-        let ndjson_path = write_capture(&[frame], dir.path());
+        let ndjson_path = write_capture(dir.path(), &[frame]);
         let tenant_pubkey = write_tenant_pubkey(dir.path(), &kp);
 
         let args = traffic_args(ndjson_path, tenant_pubkey);
@@ -657,13 +591,13 @@ capabilities: {}
     fn run_traffic_replay_aggregates_total_and_outcomes() {
         let dir = tempfile::tempdir().unwrap();
         let policy_path = allow_all_policy(dir.path());
-        let kp = signing_keypair();
+        let kp = tenant_key(7);
         let frames = vec![
             signed_frame(&kp, "01H7ZZZZZZZZZZZZZZZZZZZZZA"),
             signed_frame(&kp, "01H7ZZZZZZZZZZZZZZZZZZZZZB"),
             signed_frame(&kp, "01H7ZZZZZZZZZZZZZZZZZZZZZC"),
         ];
-        let ndjson_path = write_capture(&frames, dir.path());
+        let ndjson_path = write_capture(dir.path(), &frames);
         let tenant_pubkey = write_tenant_pubkey(dir.path(), &kp);
 
         let args = traffic_args(ndjson_path, tenant_pubkey);
@@ -686,7 +620,7 @@ capabilities: {}
         let policy_path = allow_all_policy(dir.path());
         let ndjson_path = dir.path().join("capture.ndjson");
         std::fs::write(&ndjson_path, "{not valid json\n").unwrap();
-        let kp = signing_keypair();
+        let kp = tenant_key(7);
         let tenant_pubkey = write_tenant_pubkey(dir.path(), &kp);
 
         let args = traffic_args(ndjson_path, tenant_pubkey);
@@ -707,9 +641,9 @@ capabilities: {}
     #[test]
     fn run_traffic_replay_propagates_workspace_load_error() {
         let dir = tempfile::tempdir().unwrap();
-        let kp = signing_keypair();
+        let kp = tenant_key(7);
         let frame = signed_frame(&kp, "01H7ZZZZZZZZZZZZZZZZZZZZZZ");
-        let ndjson_path = write_capture(&[frame], dir.path());
+        let ndjson_path = write_capture(dir.path(), &[frame]);
         let tenant_pubkey = write_tenant_pubkey(dir.path(), &kp);
 
         let args = traffic_args(ndjson_path, tenant_pubkey);
@@ -724,9 +658,9 @@ capabilities: {}
     #[test]
     fn run_traffic_replay_requires_tenant_key_before_policy_io() {
         let dir = tempfile::tempdir().unwrap();
-        let kp = signing_keypair();
+        let kp = tenant_key(7);
         let frame = signed_frame(&kp, "01H7ZZZZZZZZZZZZZZZZZZZZZZ");
-        let ndjson_path = write_capture(&[frame], dir.path());
+        let ndjson_path = write_capture(dir.path(), &[frame]);
 
         let args = TrafficArgs {
             from: ndjson_path,
@@ -735,6 +669,7 @@ capabilities: {}
             json: false,
             against: None,
             run_id: None,
+            kernel_roles: crate::KernelRoleSeedFiles::default(),
         };
         let against = PolicyRef::parse("path:/no/such/policy.yaml").unwrap();
         let err = run_traffic_replay(&args, &against).unwrap_err();
@@ -745,9 +680,9 @@ capabilities: {}
     fn run_traffic_replay_rejects_server_scoped_policy_in_pre_output_mode() {
         let dir = tempfile::tempdir().unwrap();
         let policy_path = server_scoped_policy(dir.path());
-        let kp = signing_keypair();
+        let kp = tenant_key(7);
         let frame = signed_frame(&kp, "01H7ZZZZZZZZZZZZZZZZZZZZZZ");
-        let ndjson_path = write_capture(&[frame], dir.path());
+        let ndjson_path = write_capture(dir.path(), &[frame]);
         let tenant_pubkey = write_tenant_pubkey(dir.path(), &kp);
 
         let args = traffic_args(ndjson_path, tenant_pubkey);
@@ -762,9 +697,9 @@ capabilities: {}
     fn run_traffic_replay_rejects_post_output_guard_in_pre_output_mode() {
         let dir = tempfile::tempdir().unwrap();
         let policy_path = output_sensitive_policy(dir.path());
-        let kp = signing_keypair();
+        let kp = tenant_key(7);
         let frame = signed_frame(&kp, "01H7ZZZZZZZZZZZZZZZZZZZZZZ");
-        let ndjson_path = write_capture(&[frame], dir.path());
+        let ndjson_path = write_capture(dir.path(), &[frame]);
         let tenant_pubkey = write_tenant_pubkey(dir.path(), &kp);
 
         let args = traffic_args(ndjson_path, tenant_pubkey);

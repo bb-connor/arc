@@ -134,10 +134,18 @@ fn build_kernel_with_admission_db(
     let durable_admission = open_durable_admission_runtime(
         loaded_policy.kernel.durable_admission_mode,
         Some(session_db_path),
+        &chio_control_plane::test_keys::durable_kernel_keypair().public_key(),
     )
     .expect("open durable admission runtime")
     .expect("enabled durable admission runtime");
-    let mut kernel = build_kernel(loaded_policy, &durable_admission.kernel_keypair());
+    let mut kernel = build_kernel(
+        loaded_policy,
+        chio_control_plane::test_keys::kernel_inputs(
+            chio_control_plane::test_keys::durable_kernel_keypair(),
+        )
+        .expect("kernel inputs"),
+    )
+    .expect("build kernel");
     let receipt_db_path = unique_db_path("chio-cli-session-receipts");
     configure_receipt_store(&mut kernel, Some(&receipt_db_path), None, None)
         .expect("configure receipt store for session test");
@@ -200,7 +208,11 @@ capabilities:
 "#;
     let policy = policy::parse_policy(yaml).unwrap();
     let kp = Keypair::generate();
-    let kernel = build_kernel(load_test_policy_runtime(&policy), &kp);
+    let kernel = build_kernel(
+        load_test_policy_runtime(&policy),
+        chio_control_plane::test_keys::kernel_inputs(kp.clone()).expect("kernel inputs"),
+    )
+    .expect("build kernel");
     assert_eq!(kernel.guard_count(), 4); // default profile + configured pipeline
 }
 
@@ -270,154 +282,6 @@ capabilities:
     let _ = std::fs::remove_file(revocation_db_path);
 }
 
-#[test]
-fn authority_seed_file_persists_public_key_across_loads_and_rotation() {
-    let seed_path = unique_seed_path("chio-cli-authority");
-    let original = load_or_create_authority_keypair(&seed_path)
-        .unwrap()
-        .public_key();
-    let reloaded = load_or_create_authority_keypair(&seed_path)
-        .unwrap()
-        .public_key();
-    assert_eq!(original, reloaded);
-
-    let rotated = rotate_authority_keypair(&seed_path).unwrap();
-    assert_ne!(original, rotated);
-    assert_eq!(
-        authority_public_key_from_seed_file(&seed_path).unwrap(),
-        Some(rotated)
-    );
-
-    let _ = std::fs::remove_file(seed_path);
-}
-
-#[test]
-fn configure_capability_authority_changes_issued_capability_issuer() {
-    let seed_path = unique_seed_path("chio-cli-configure-authority");
-    let yaml = r#"
-capabilities:
-  default:
-    tools:
-      - server: "*"
-        tool: "*"
-        operations: [invoke]
-        ttl: 300
-"#;
-    let policy = policy::parse_policy(yaml).unwrap();
-    let default_capabilities =
-        policy::build_default_capabilities(&policy.capabilities, policy.kernel.max_capability_ttl)
-            .unwrap();
-    let kp = Keypair::generate();
-    let mut kernel = build_kernel(load_test_policy_runtime(&policy), &kp);
-    configure_capability_authority(
-        &mut kernel,
-        &kp,
-        Some(&seed_path),
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-    )
-    .unwrap();
-
-    let agent_kp = Keypair::generate();
-    let capability =
-        issue_default_capabilities(&kernel, &agent_kp.public_key(), &default_capabilities)
-            .unwrap()
-            .into_iter()
-            .next()
-            .unwrap();
-
-    assert_eq!(
-        capability.issuer,
-        authority_public_key_from_seed_file(&seed_path)
-            .unwrap()
-            .expect("authority public key")
-    );
-
-    let _ = std::fs::remove_file(seed_path);
-}
-
-#[test]
-fn configure_capability_authority_supports_shared_sqlite_backend() {
-    let authority_db_path = unique_db_path("chio-cli-authority-db");
-    let yaml = r#"
-capabilities:
-  default:
-    tools:
-      - server: "*"
-        tool: "*"
-        operations: [invoke]
-        ttl: 300
-"#;
-    let policy = policy::parse_policy(yaml).unwrap();
-    let default_capabilities =
-        policy::build_default_capabilities(&policy.capabilities, policy.kernel.max_capability_ttl)
-            .unwrap();
-    let first_kp = Keypair::generate();
-    let mut first_kernel = build_kernel(load_test_policy_runtime(&policy), &first_kp);
-    configure_capability_authority(
-        &mut first_kernel,
-        &first_kp,
-        None,
-        Some(&authority_db_path),
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-    )
-    .unwrap();
-
-    let first_capability = issue_default_capabilities(
-        &first_kernel,
-        &Keypair::generate().public_key(),
-        &default_capabilities,
-    )
-    .unwrap()
-    .into_iter()
-    .next()
-    .unwrap();
-    let original_issuer = first_capability.issuer.clone();
-
-    let authority = chio_store_sqlite::SqliteCapabilityAuthority::open(&authority_db_path).unwrap();
-    let rotated = authority.rotate().unwrap();
-
-    let second_kp = Keypair::generate();
-    let mut second_kernel = build_kernel(load_test_policy_runtime(&policy), &second_kp);
-    configure_capability_authority(
-        &mut second_kernel,
-        &second_kp,
-        None,
-        Some(&authority_db_path),
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-    )
-    .unwrap();
-    let second_capability = issue_default_capabilities(
-        &second_kernel,
-        &Keypair::generate().public_key(),
-        &default_capabilities,
-    )
-    .unwrap()
-    .into_iter()
-    .next()
-    .unwrap();
-
-    assert_ne!(original_issuer, second_capability.issuer);
-    assert_eq!(second_capability.issuer, rotated.public_key);
-
-    let _ = std::fs::remove_file(authority_db_path);
-}
-
 #[tokio::test]
 async fn check_command_allow() {
     let yaml = r#"
@@ -485,7 +349,11 @@ capabilities:
 "#;
     let policy = policy::parse_policy(yaml).unwrap();
     let kp = Keypair::generate();
-    let mut kernel = build_kernel(load_test_policy_runtime(&policy), &kp);
+    let mut kernel = build_kernel(
+        load_test_policy_runtime(&policy),
+        chio_control_plane::test_keys::kernel_inputs(kp.clone()).expect("kernel inputs"),
+    )
+    .expect("build kernel");
     kernel.register_tool_server(Box::new(StubToolServer {
         id: "*".to_string(),
     }));
@@ -522,20 +390,44 @@ fn mcp_edge_kernel(policy: &policy::ChioPolicy, _kernel_kp: &Keypair) -> (ChioKe
     let receipt_db_path = unique_db_path("chio-cli-mcp-edge-receipts");
     let loaded_policy = load_test_policy_runtime(policy);
     let admission_db_path = unique_db_path("chio-cli-mcp-edge-admission");
+    // The edge kernel signs with role seed files, like `chio mcp serve`.
+    let roles_dir = unique_db_path("chio-cli-mcp-edge-roles");
+    std::fs::create_dir(&roles_dir).expect("create kernel role directory");
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(&roles_dir, std::fs::Permissions::from_mode(0o700))
+            .expect("secure kernel role directory");
+    }
+    let kernel_roles = crate::KernelRoleSeedFiles::fresh_for_tests(&roles_dir);
+    let receipt_key = kernel_roles
+        .receipt_key("mcp edge test")
+        .expect("receipt key")
+        .clone();
     let durable_admission = open_durable_admission_runtime(
         loaded_policy.kernel.durable_admission_mode,
         Some(&admission_db_path),
+        &receipt_key,
     )
     .expect("open mcp edge admission runtime")
     .expect("enabled mcp edge admission runtime");
+    let receipt_trust = chio_kernel::receipt_store::ReceiptTrustSource::fixed(
+        chio_kernel::receipt_store::TrustedKernelKeys::new(
+            [receipt_key.clone()],
+            &chio_core::crypto::DisjointRoleKeys::from_pins([(
+                chio_core::crypto::AuthorityRole::Receipt,
+                receipt_key,
+            )])
+            .expect("receipt enrollment"),
+        )
+        .expect("trusted receipt keys"),
+    );
     let kernel = crate::runtime_cli::build_mcp_edge_kernel(
         loaded_policy,
-        &durable_admission.kernel_keypair(),
+        &kernel_roles,
         &crate::runtime_cli::McpEdgeStores {
             receipt_db_path: Some(&receipt_db_path),
+            receipt_trust: Some(&receipt_trust),
             revocation_db_path: None,
-            authority_seed_path: None,
-            authority_db_path: None,
             budget_db_path: None,
             durable_admission: Some(&durable_admission),
             control_url: None,
@@ -669,7 +561,11 @@ capabilities:
 "#;
     let policy = policy::parse_policy(yaml).unwrap();
     let kp = Keypair::generate();
-    let mut kernel = build_kernel(load_test_policy_runtime(&policy), &kp);
+    let mut kernel = build_kernel(
+        load_test_policy_runtime(&policy),
+        chio_control_plane::test_keys::kernel_inputs(kp.clone()).expect("kernel inputs"),
+    )
+    .expect("build kernel");
 
     let agent_kp = Keypair::generate();
     let default_capabilities =
@@ -705,7 +601,11 @@ capabilities:
 "#;
     let policy = policy::parse_policy(yaml).unwrap();
     let kp = Keypair::generate();
-    let mut kernel = build_kernel(load_test_policy_runtime(&policy), &kp);
+    let mut kernel = build_kernel(
+        load_test_policy_runtime(&policy),
+        chio_control_plane::test_keys::kernel_inputs(kp.clone()).expect("kernel inputs"),
+    )
+    .expect("build kernel");
 
     let agent_kp = Keypair::generate();
     let default_capabilities =
@@ -814,7 +714,11 @@ capabilities:
 "#;
     let policy = policy::parse_policy(yaml).unwrap();
     let kp = Keypair::generate();
-    let mut kernel = build_kernel(load_test_policy_runtime(&policy), &kp);
+    let mut kernel = build_kernel(
+        load_test_policy_runtime(&policy),
+        chio_control_plane::test_keys::kernel_inputs(kp.clone()).expect("kernel inputs"),
+    )
+    .expect("build kernel");
     kernel.register_tool_server(Box::new(StubToolServer {
         id: "srv-a".to_string(),
     }));
@@ -908,7 +812,11 @@ capabilities:
 "#;
     let policy = policy::parse_policy(yaml).unwrap();
     let kp = Keypair::generate();
-    let mut kernel = build_kernel(load_test_policy_runtime(&policy), &kp);
+    let mut kernel = build_kernel(
+        load_test_policy_runtime(&policy),
+        chio_control_plane::test_keys::kernel_inputs(kp.clone()).expect("kernel inputs"),
+    )
+    .expect("build kernel");
     kernel.register_tool_server(Box::new(StubToolServer {
         id: "srv-a".to_string(),
     }));
@@ -1095,7 +1003,11 @@ extensions:
     let default_capabilities = loaded_policy.default_capabilities.clone();
 
     let kp = Keypair::generate();
-    let mut kernel = build_kernel(loaded_policy, &kp);
+    let mut kernel = build_kernel(
+        loaded_policy,
+        chio_control_plane::test_keys::kernel_inputs(kp.clone()).expect("kernel inputs"),
+    )
+    .expect("build kernel");
     kernel.register_tool_server(Box::new(StubToolServer {
         id: "*".to_string(),
     }));
@@ -1380,7 +1292,11 @@ fn hushspec_policy_compiles_shell_guard_into_runtime_path() {
     let default_capabilities = loaded_policy.default_capabilities.clone();
 
     let kp = Keypair::generate();
-    let mut kernel = build_kernel(loaded_policy, &kp);
+    let mut kernel = build_kernel(
+        loaded_policy,
+        chio_control_plane::test_keys::kernel_inputs(kp.clone()).expect("kernel inputs"),
+    )
+    .expect("build kernel");
     kernel.register_tool_server(Box::new(StubToolServer {
         id: "*".to_string(),
     }));
@@ -1452,7 +1368,11 @@ guards:
     let default_capabilities = policy::build_runtime_default_capabilities(&policy).unwrap();
 
     let kp = Keypair::generate();
-    let mut kernel = build_kernel(load_test_policy_runtime(&policy), &kp);
+    let mut kernel = build_kernel(
+        load_test_policy_runtime(&policy),
+        chio_control_plane::test_keys::kernel_inputs(kp.clone()).expect("kernel inputs"),
+    )
+    .expect("build kernel");
     kernel.register_tool_server(Box::new(StubToolServer {
         id: "*".to_string(),
     }));
@@ -1610,7 +1530,11 @@ guards:
     let default_capabilities = policy::build_runtime_default_capabilities(&policy).unwrap();
 
     let kp = Keypair::generate();
-    let mut kernel = build_kernel(load_test_policy_runtime(&policy), &kp);
+    let mut kernel = build_kernel(
+        load_test_policy_runtime(&policy),
+        chio_control_plane::test_keys::kernel_inputs(kp.clone()).expect("kernel inputs"),
+    )
+    .expect("build kernel");
     kernel.register_tool_server(Box::new(StubToolServer {
         id: "*".to_string(),
     }));
@@ -1708,7 +1632,11 @@ guards:
     let default_capabilities = policy::build_runtime_default_capabilities(&policy).unwrap();
 
     let kp = Keypair::generate();
-    let mut kernel = build_kernel(load_test_policy_runtime(&policy), &kp);
+    let mut kernel = build_kernel(
+        load_test_policy_runtime(&policy),
+        chio_control_plane::test_keys::kernel_inputs(kp.clone()).expect("kernel inputs"),
+    )
+    .expect("build kernel");
     kernel.register_tool_server(Box::new(StubToolServer {
         id: "*".to_string(),
     }));
@@ -1809,7 +1737,11 @@ guards:
     let default_capabilities = policy::build_runtime_default_capabilities(&policy).unwrap();
 
     let kp = Keypair::generate();
-    let mut kernel = build_kernel(load_test_policy_runtime(&policy), &kp);
+    let mut kernel = build_kernel(
+        load_test_policy_runtime(&policy),
+        chio_control_plane::test_keys::kernel_inputs(kp.clone()).expect("kernel inputs"),
+    )
+    .expect("build kernel");
     kernel.register_tool_server(Box::new(StubToolServer {
         id: "*".to_string(),
     }));
@@ -1867,8 +1799,19 @@ fn inbound_authority_native_session_preserves_proof_and_authenticated_subject() 
     let policy =
         policy::parse_policy("kernel:\n  allow_ephemeral_revocation_store: true\n").unwrap();
     let database = unique_db_path("native-dpop-authority");
-    let runtime = chio_control_plane::DurableAdmissionRuntime::open(&database).unwrap();
-    let mut kernel = build_kernel(load_test_policy_runtime(&policy), &runtime.kernel_keypair());
+    let runtime = chio_control_plane::DurableAdmissionRuntime::open(
+        &database,
+        &chio_control_plane::test_keys::durable_kernel_keypair().public_key(),
+    )
+    .unwrap();
+    let mut kernel = build_kernel(
+        load_test_policy_runtime(&policy),
+        chio_control_plane::test_keys::kernel_inputs(
+            chio_control_plane::test_keys::durable_kernel_keypair(),
+        )
+        .expect("kernel inputs"),
+    )
+    .expect("build kernel");
     let domain = chio_control_plane::initialize_local_dpop_authority(
         &runtime.local_authority_store().unwrap(),
         &chio_kernel::admission_operation::AdmissionIdentifier::try_new(
