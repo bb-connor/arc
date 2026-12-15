@@ -38,13 +38,14 @@ pub(crate) async fn handle_local_reputation(
         Ok(mut inspection) => {
             match reputation::build_imported_trust_report(
                 receipt_store,
+                None,
                 &inspection.subject_key,
                 inspection.since,
                 inspection.until,
                 clock_now,
                 &inspection.scoring,
             ) {
-                Ok(report) => inspection.imported_trust = Some(report),
+                Ok(report) => inspection.imported_trust = report,
                 Err(error) => {
                     return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
                 }
@@ -116,13 +117,14 @@ pub(crate) async fn handle_reputation_compare(
     };
     let imported_trust = match reputation::build_imported_trust_report(
         receipt_store,
+        None,
         &local.subject_key,
         local.since,
         local.until,
         clock_now,
         &local.scoring,
     ) {
-        Ok(report) => Some(report),
+        Ok(report) => report,
         Err(error) => {
             return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
         }

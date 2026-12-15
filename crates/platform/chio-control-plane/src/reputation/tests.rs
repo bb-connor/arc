@@ -48,3 +48,28 @@ fn local_cli_refuses_signed_verifier_policy() {
         "unexpected refusal: {error}"
     );
 }
+
+#[test]
+fn imported_trust_without_policy_is_off_and_yields_no_signals() {
+    let directory = chio_test_support::private_tempdir().test_unwrap();
+    let store = SqliteReceiptStore::open(
+        directory.path().join("receipts.db"),
+        trust_control::TrustServiceConfig::test_receipt_trust(),
+    )
+    .test_expect("receipt store");
+
+    let report = build_imported_trust_report(
+        &store,
+        None,
+        "subject",
+        None,
+        None,
+        1_700_000_000,
+        &chio_reputation::ReputationConfig::default(),
+    )
+    .test_expect("imported trust off is not an error");
+    assert!(
+        report.is_none(),
+        "no policy must produce no imported signals"
+    );
+}

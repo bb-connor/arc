@@ -125,14 +125,15 @@ pub fn cmd_reputation_local(command: ReputationLocalCommand<'_>) -> Result<(), C
                 receipt_trust,
             )?;
             store.require_current_receipt_trust(&selected)?;
-            inspection.imported_trust = Some(build_imported_trust_report(
+            inspection.imported_trust = build_imported_trust_report(
                 &store,
+                None,
                 &inspection.subject_key,
                 inspection.since,
                 inspection.until,
                 clock_now,
                 &inspection.scoring,
-            )?);
+            )?;
             store.require_current_receipt_trust(&selected)?;
             inspection
         }
@@ -369,15 +370,21 @@ pub(crate) fn build_reputation_comparison(
     })
 }
 
+/// Imported trust under an operator `policy`. `None` means imported trust is
+/// off: no federated share is read and no report is produced. There is no
+/// default policy, so absent configuration never admits a foreign signal.
 pub(crate) fn build_imported_trust_report(
     store: &SqliteReceiptStore,
+    policy: Option<&ImportedTrustPolicy>,
     subject_key: &str,
     since: Option<u64>,
     until: Option<u64>,
     now: u64,
     scoring: &chio_reputation::ReputationConfig,
-) -> Result<issuance::ImportedTrustReport, CliError> {
-    let policy = ImportedTrustPolicy::default();
+) -> Result<Option<issuance::ImportedTrustReport>, CliError> {
+    let Some(policy) = policy else {
+        return Ok(None);
+    };
     let signals = store
         .list_federated_share_subject_corpora(subject_key, since, until)?
         .into_iter()
@@ -415,17 +422,17 @@ pub(crate) fn build_imported_trust_report(
                 &corpus,
                 now,
                 scoring,
-                &policy,
+                policy,
             ))
         })
         .collect::<Result<Vec<_>, CliError>>()?;
     let accepted_count = signals.iter().filter(|signal| signal.accepted).count();
-    Ok(issuance::ImportedTrustReport {
-        policy,
+    Ok(Some(issuance::ImportedTrustReport {
+        policy: policy.clone(),
         signal_count: signals.len(),
         accepted_count,
         signals,
-    })
+    }))
 }
 
 pub(crate) fn build_behavioral_feed_reputation_summary(
@@ -450,6 +457,7 @@ pub(crate) fn build_behavioral_feed_reputation_summary(
     )?;
     let imported_trust = build_imported_trust_report(
         receipt_store,
+        None,
         &inspection.subject_key,
         inspection.since,
         inspection.until,
@@ -463,8 +471,12 @@ pub(crate) fn build_behavioral_feed_reputation_summary(
         effective_score: inspection.effective_score,
         probationary: inspection.probationary,
         resolved_tier: inspection.resolved_tier.map(|tier| tier.name),
-        imported_signal_count: imported_trust.signal_count,
-        accepted_imported_signal_count: imported_trust.accepted_count,
+        imported_signal_count: imported_trust
+            .as_ref()
+            .map_or(0, |report| report.signal_count),
+        accepted_imported_signal_count: imported_trust
+            .as_ref()
+            .map_or(0, |report| report.accepted_count),
     })
 }
 

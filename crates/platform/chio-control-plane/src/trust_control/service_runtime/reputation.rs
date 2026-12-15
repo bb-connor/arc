@@ -32,6 +32,7 @@ pub fn issue_signed_portable_reputation_summary(
     .map_err(|error| CliError::cli_other_error(error.to_string()))?;
     let imported_trust = crate::reputation::build_imported_trust_report(
         receipt_store,
+        None,
         &inspection.subject_key,
         inspection.since,
         inspection.until,
@@ -52,8 +53,10 @@ pub fn issue_signed_portable_reputation_summary(
             issuer_operator_name: local_operator.operator_name.clone(),
             effective_score_ppm,
             probationary: inspection.probationary,
-            imported_signal_count: Some(imported_trust.signal_count),
-            accepted_imported_signal_count: Some(imported_trust.accepted_count),
+            imported_signal_count: imported_trust.as_ref().map(|report| report.signal_count),
+            accepted_imported_signal_count: imported_trust
+                .as_ref()
+                .map(|report| report.accepted_count),
             issued_at,
         },
     )?;
