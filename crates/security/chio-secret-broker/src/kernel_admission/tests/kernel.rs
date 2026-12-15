@@ -4,7 +4,6 @@ use chio_core_types::capability::{
     attenuation::scope_hash,
     scope::{ChioScope, Operation, ToolGrant},
 };
-use chio_core_types::Signer;
 use chio_kernel::admission_operation::{
     AdmissionDigest, AdmissionIdentifier, DurableAdmissionMode,
 };
@@ -13,9 +12,7 @@ use chio_kernel::supplemental_admission::{
     SupplementalAdmissionAuthorityBindingV1, SupplementalAdmissionParticipant,
     SupplementalAdmissionRegistrationContext,
 };
-use chio_kernel::{
-    BudgetStore, ChioKernel, KernelError, NestedFlowBridge, ToolServerConnection, Verdict,
-};
+use chio_kernel::{BudgetStore, KernelError, NestedFlowBridge, ToolServerConnection, Verdict};
 use chio_security_types::clock::Clock as _;
 use chio_store_sqlite::{SqliteAuthorityStore, SqliteReceiptStore};
 use serde_json::{json, Value};
@@ -143,6 +140,8 @@ fn registered_composite_execution(
         Arc::new(authority.admission_operation_store()),
         Arc::new(authority.tool_outcome_store()),
         authority.mutation_fence(),
+        chio_kernel::test_support::RetainedTestOrigins::new(),
+        chio_kernel::test_support::RetainedTestOrigins::new(),
     )?;
     kernel.configure_durable_admission(DurableAdmissionMode::All, false)?;
     if strict_nonce {

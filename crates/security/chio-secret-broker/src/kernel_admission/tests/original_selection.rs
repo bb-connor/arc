@@ -280,6 +280,8 @@ impl DurableStore {
             Arc::new(authority.admission_operation_store()),
             Arc::new(authority.tool_outcome_store()),
             authority.mutation_fence(),
+            chio_kernel::test_support::RetainedTestOrigins::new(),
+            chio_kernel::test_support::RetainedTestOrigins::new(),
         )?;
         kernel.configure_durable_admission(DurableAdmissionMode::All, false)?;
         Ok(kernel)

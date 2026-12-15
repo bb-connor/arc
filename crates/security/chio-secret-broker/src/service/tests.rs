@@ -8,7 +8,7 @@ use std::thread;
 use chio_core_types::capability::governance::{
     GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
 };
-use chio_core_types::{Error as CoreError, Signature};
+use chio_core_types::Error as CoreError;
 
 use crate::budget::{
     CombinedCaptureCommit, ExecutionAuthorityCapabilities, ExecutionAuthorityProfile,

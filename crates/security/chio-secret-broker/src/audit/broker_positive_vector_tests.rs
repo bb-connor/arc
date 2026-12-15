@@ -250,7 +250,11 @@ fn regenerate_broker_positive_vectors() {
     resign(AUDIT_RUNNER_SEED, &mut runner, true);
     let runner_typed: SignedBrokerAuditRunnerAuthorization =
         serde_json::from_value(runner.clone()).test_unwrap();
-    let runner_sha256 = runner_authorization_digest(&runner_typed).test_unwrap();
+    let runner_sha256 = runner_authorization_digest(
+        &runner_typed,
+        &Keypair::from_seed(&[AUDIT_RUNNER_SEED; 32]).public_key(),
+    )
+    .test_unwrap();
     let governed_intent =
         broker_audit_governed_intent_digest(&runner_typed.body, &runner_sha256).test_unwrap();
 
@@ -583,7 +587,11 @@ fn cross_file_mismatches(files: &BTreeMap<String, Value>) -> Vec<String> {
     );
     let runner: SignedBrokerAuditRunnerAuthorization =
         serde_json::from_value(evidence["runnerAuthorization"].clone()).test_unwrap();
-    let runner_sha256 = runner_authorization_digest(&runner).test_unwrap();
+    let runner_sha256 = runner_authorization_digest(
+        &runner,
+        &Keypair::from_seed(&[AUDIT_RUNNER_SEED; 32]).public_key(),
+    )
+    .test_unwrap();
     expect_equal(
         &mut mismatches,
         "comparison runner authorization digest",

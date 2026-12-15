@@ -2,7 +2,7 @@ use chio_test_support::prelude::*;
 
 use std::path::{Path, PathBuf};
 
-use chio_core_types::{canonical_json_bytes, Keypair, Signer};
+use chio_core_types::{canonical_json_bytes, Keypair};
 
 use super::*;
 use crate::authority_ipc::{

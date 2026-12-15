@@ -8,7 +8,6 @@ use crate::registration::{
 use crate::service::tests::{endpoint_test_handler_method, endpoint_test_request};
 use crate::service::tests::{execution, fixture, test_attempt_registration};
 use crate::service::{read_bounded_frame, write_bounded_frame, IpcResponse};
-use chio_core_types::Signer;
 use chio_test_support::prelude::*;
 use std::path::Path;
 use std::sync::atomic::AtomicU64;
