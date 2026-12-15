@@ -114,3 +114,39 @@ fn only_a_proven_prewrite_failure_is_terminal() -> PortResult<()> {
     );
     Ok(())
 }
+
+#[test]
+fn a_returned_owner_is_held_again_for_exactly_one_next_phase() -> PortResult<()> {
+    let step = Transfer::<_, TestPhase>::new(TestPhase(4));
+    let result: PortResult<()> = step.apply(|phase| {
+        step.restore(phase)?;
+        Err(PortError::unavailable())
+    });
+    assert!(result.is_err());
+    assert!(step.holds_input());
+    assert_eq!(
+        step.restore(TestPhase(5)).err().map(|error| error.kind()),
+        Some(PortErrorKind::IntegrityFailure)
+    );
+    step.apply(|phase| Ok(((), phase)))?;
+    assert!(!step.holds_input());
+    assert_eq!(
+        step.restore(TestPhase(6)).err().map(|error| error.kind()),
+        Some(PortErrorKind::IntegrityFailure)
+    );
+    assert_eq!(step.into_output()?.0, 4);
+    Ok(())
+}
+
+#[test]
+fn a_compensated_denial_is_never_committed_and_keeps_its_cause() {
+    let error = never_committed(KernelError::GovernedTransactionDenied(
+        "private refusal".to_string(),
+    ));
+    assert!(is_definitively_never_committed(&error));
+    assert!(matches!(
+        std::error::Error::source(&error).and_then(|source| source.downcast_ref::<KernelError>()),
+        Some(KernelError::GovernedTransactionDenied(_))
+    ));
+    assert!(!format!("{error:?} {error}").contains("private refusal"));
+}

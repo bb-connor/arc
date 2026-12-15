@@ -176,12 +176,11 @@ fn second_executor_identity_outage_stays_retryable_after_prepared_row_creation()
 #[test]
 fn exact_original_operator_capability_expiry_compensates_reserved_approval() {
     let (_initial_time, fixture) = stable_fixture(true);
-    let request = fixture.native_request();
-    let prepared = fixture
-        .runtime
-        .kernel
-        .prepare_active_response_admission(request)
-        .test_unwrap();
+    let Fresh {
+        request,
+        owner,
+        prepared,
+    } = prepare_fresh(&fixture.runtime.kernel, fixture.native_request());
     let expires_at = request.authorization().operator_capability().expires_at;
     let _expired = chio_test_support::clock::scope_unix_secs(expires_at);
     assert_eq!(
@@ -205,7 +204,8 @@ fn exact_original_operator_capability_expiry_compensates_reserved_approval() {
     let refused = fixture
         .runtime
         .kernel
-        .commit_prepared_active_response_admission(request, &prepared);
+        .commit_fresh_active_response(&request, owner)
+        .test_expect_err("an expired operator capability refuses the commit");
 
     let operation = fixture
         .runtime
@@ -219,8 +219,12 @@ fn exact_original_operator_capability_expiry_compensates_reserved_approval() {
         "the original's authentic capability expiry stranded its reservation: {refused:?}"
     );
     assert!(
-        matches!(refused, Err(KernelError::GovernedTransactionDenied(_))),
+        matches!(refused.error, KernelError::GovernedTransactionDenied(_)),
         "{refused:?}"
+    );
+    assert!(
+        refused.retry.is_none(),
+        "a compensated denial keeps no owner"
     );
     assert_compensated(&fixture, &prepared);
 }
@@ -291,30 +295,45 @@ fn exercise_installed_view_leaf_revocation(governed: bool, commit: bool) {
         .operator_capability()
         .delegation_chain
         .is_empty());
-    let prepared = fixture
-        .runtime
-        .kernel
-        .prepare_active_response_admission(request)
-        .test_unwrap();
+    let fresh = commit.then(|| prepare_fresh(&fixture.runtime.kernel, request));
+    let prepared = match &fresh {
+        Some(fresh) => fresh.prepared.clone(),
+        None => fixture
+            .runtime
+            .kernel
+            .prepare_active_response_admission(request)
+            .test_unwrap(),
+    };
     let binding = prepared
         .durable_dispatch_binding(request.response_plan())
         .test_unwrap();
     revoke_original_leaf_in_installed_view(&fixture);
 
-    let outcome = if commit {
-        fixture
+    let outcome = match fresh {
+        Some(Fresh { request, owner, .. }) => fixture
             .runtime
             .kernel
-            .commit_prepared_active_response_admission(request, &prepared)
-    } else {
-        fixture
+            .commit_fresh_active_response(&request, owner)
+            .map(drop)
+            .map_err(|failure| {
+                assert!(
+                    failure.retry.is_none(),
+                    "a compensated denial keeps no owner"
+                );
+                failure.error
+            }),
+        None if !governed => fixture
+            .runtime
+            .kernel
+            .fence_never_committed_automatic_active_response(request.response_plan(), &binding),
+        None => fixture
             .runtime
             .kernel
             .terminate_never_committed_active_response(
                 request.response_plan(),
                 &binding,
                 Some(request),
-            )
+            ),
     };
 
     if governed {

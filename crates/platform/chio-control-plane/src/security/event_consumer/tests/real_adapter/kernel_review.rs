@@ -143,6 +143,31 @@ fn operation_id(prepared: &chio_kernel::PreparedActiveResponseAdmission) -> &str
     reservation.operation_id()
 }
 
+/// One fresh governed preparation and the request allocation that owns it.
+struct Fresh {
+    request: Arc<chio_kernel::ActiveResponseAdmissionRequest>,
+    owner: chio_kernel::FreshActiveResponsePreparation,
+    prepared: chio_kernel::PreparedActiveResponseAdmission,
+}
+
+fn prepare_fresh(
+    kernel: &Arc<ChioKernel>,
+    request: &chio_kernel::ActiveResponseAdmissionRequest,
+) -> Fresh {
+    let request = Arc::new(request.clone());
+    let owner = kernel
+        .prepare_fresh_active_response(&request)
+        .test_expect("fresh governed preparation");
+    let prepared = owner
+        .prepared_admission()
+        .test_expect("fresh preparation projection");
+    Fresh {
+        request,
+        owner,
+        prepared,
+    }
+}
+
 fn assert_retry_preserved(
     fixture: &RealAdapterFixture,
     prepared: &chio_kernel::PreparedActiveResponseAdmission,

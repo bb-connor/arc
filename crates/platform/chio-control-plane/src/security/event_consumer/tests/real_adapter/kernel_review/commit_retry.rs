@@ -41,9 +41,11 @@ fn commit_revocation_read_outage_preserves_reserved_approvals_and_exact_retry() 
     Arc::get_mut(&mut kernel)
         .test_expect("exclusive fixture kernel")
         .set_revocation_store_handle(revocations.clone());
-    let prepared = kernel
-        .prepare_active_response_admission(&request)
-        .test_unwrap();
+    let Fresh {
+        request,
+        owner,
+        prepared,
+    } = prepare_fresh(&kernel, &request);
     let id = operation_id(&prepared);
     let operation_before = admission_operations.load(id).test_unwrap().test_unwrap();
     let approval_before = approvals
@@ -63,7 +65,9 @@ fn commit_revocation_read_outage_preserves_reserved_approvals_and_exact_retry() 
     assert_eq!(approval_before.state(), ReplayReservationState::Reserved);
 
     revocations.fail_next.store(true, Ordering::Release);
-    let failed = kernel.commit_prepared_active_response_admission(&request, &prepared);
+    let failed = kernel
+        .commit_fresh_active_response(&request, owner)
+        .test_expect_err("a transient revocation read refuses the commit");
 
     // State is checked first: the Original must expose destructive compensation,
     // rather than passing merely because the authority read failed closed.
@@ -87,14 +91,17 @@ fn commit_revocation_read_outage_preserves_reserved_approvals_and_exact_retry() 
     assert_eq!(executor.calls(), 0);
     assert_eq!(effects.executions(), 0);
     assert!(
-        matches!(failed, Err(KernelError::RevocationStore(RevocationStoreError::Sync(ref reason)))
+        matches!(failed.error, KernelError::RevocationStore(RevocationStoreError::Sync(ref reason))
             if reason == REVOCATION_READ_FAULT),
         "the global authority fault must retain its typed cause: {failed:?}"
     );
+    let retry = failed
+        .retry
+        .test_expect("an unchanged reservation returns its owner for the exact retry");
 
-    kernel
-        .commit_prepared_active_response_admission(&request, &prepared)
-        .test_unwrap();
+    let _committed = kernel
+        .commit_fresh_active_response(&request, retry)
+        .test_expect("the exact retry commits");
     let committed = admission_operations.load(id).test_unwrap().test_unwrap();
     assert!(committed.has_same_prepared_binding(&operation_before));
     assert_eq!(
@@ -121,11 +128,11 @@ fn commit_revocation_read_outage_preserves_reserved_approvals_and_exact_retry() 
 fn commit_actual_operator_revocation_compensates_the_reserved_operation() {
     let fixture = real_adapter_fixture();
     let request = fixture.native_request().clone();
-    let prepared = fixture
-        .runtime
-        .kernel
-        .prepare_active_response_admission(&request)
-        .test_unwrap();
+    let Fresh {
+        request,
+        owner,
+        prepared,
+    } = prepare_fresh(&fixture.runtime.kernel, &request);
     let id = operation_id(&prepared);
     fixture
         .runtime
@@ -136,12 +143,17 @@ fn commit_actual_operator_revocation_compensates_the_reserved_operation() {
     let denied = fixture
         .runtime
         .kernel
-        .commit_prepared_active_response_admission(&request, &prepared);
+        .commit_fresh_active_response(&request, owner)
+        .test_expect_err("a definitive denial refuses the commit");
 
     assert!(
-        matches!(denied, Err(KernelError::CapabilityRevoked(ref revoked_id))
+        matches!(denied.error, KernelError::CapabilityRevoked(ref revoked_id)
         if revoked_id == &request.authorization().operator_capability().id),
         "{denied:?}"
+    );
+    assert!(
+        denied.retry.is_none(),
+        "a compensated denial keeps no owner"
     );
     let operation = fixture
         .runtime
@@ -175,11 +187,11 @@ fn commit_actual_operator_revocation_compensates_the_reserved_operation() {
 fn commit_immutable_plan_expiry_compensates_the_reserved_operation() {
     let fixture = real_adapter_fixture();
     let request = fixture.native_request().clone();
-    let prepared = fixture
-        .runtime
-        .kernel
-        .prepare_active_response_admission(&request)
-        .test_unwrap();
+    let Fresh {
+        request,
+        owner,
+        prepared,
+    } = prepare_fresh(&fixture.runtime.kernel, &request);
     let id = operation_id(&prepared);
     let expired_at = request.response_plan().expires_at_unix_ms;
     let _expired = chio_test_support::clock::scope_unix_secs(expired_at.div_ceil(1_000));
@@ -197,12 +209,17 @@ fn commit_immutable_plan_expiry_compensates_the_reserved_operation() {
     let denied = fixture
         .runtime
         .kernel
-        .commit_prepared_active_response_admission(&request, &prepared);
+        .commit_fresh_active_response(&request, owner)
+        .test_expect_err("a definitive denial refuses the commit");
 
     assert!(
-        matches!(denied, Err(KernelError::GovernedTransactionDenied(ref reason))
+        matches!(denied.error, KernelError::GovernedTransactionDenied(ref reason)
             if reason == "active-response authorization denied: compact response plan is not currently valid"),
         "{denied:?}"
+    );
+    assert!(
+        denied.retry.is_none(),
+        "a compensated denial keeps no owner"
     );
     let operation = fixture
         .runtime

@@ -103,9 +103,8 @@ fn foreign_revoked_request(fixture: &RealAdapterFixture) -> ActiveResponseAdmiss
     request_with(request, foreign, request.approval_tokens().to_vec())
 }
 
-fn exercise_foreign_revoked_termination(governed: bool) {
-    let fixture =
-        real_adapter_fixture_for_mode(chio_security_types::ResponseExecutionMode::Live, governed);
+fn exercise_foreign_revoked_termination() {
+    let fixture = real_adapter_fixture();
     let request = fixture.native_request();
     let prepared = fixture
         .runtime
@@ -141,67 +140,56 @@ fn exercise_foreign_revoked_termination(governed: bool) {
             Some(&foreign_request),
         );
 
-    // The Original fences the automatic dispatch or cancels the governed
-    // reservation before returning Ok. An error-only assertion misses that.
+    // The Original cancels the governed reservation before returning Ok. An
+    // error-only assertion misses that.
     assert_unchanged(&fixture, &prepared, &before);
     assert!(
         matches!(refused, Err(KernelError::GovernedTransactionDenied(_))),
         "{refused:?}"
     );
-    match &prepared {
-        chio_kernel::PreparedActiveResponseAdmission::Automatic(_) => {
-            // A preparation is never rebuilt from retained state. The durable
-            // fence rows are checked above and below.
-            assert_unchanged(&fixture, &prepared, &before);
-        }
-        chio_kernel::PreparedActiveResponseAdmission::Governed(_) => {
-            let retry = fixture
-                .runtime
-                .kernel
-                .prepare_active_response_admission(request)
-                .test_unwrap();
-            assert_eq!(retry, prepared);
-        }
-    }
-}
-
-#[test]
-fn terminate_foreign_revoked_capability_cannot_fence_automatic_preparation() {
-    exercise_foreign_revoked_termination(false);
+    let retry = fixture
+        .runtime
+        .kernel
+        .prepare_active_response_admission(request)
+        .test_unwrap();
+    assert_eq!(retry, prepared);
 }
 
 #[test]
 fn terminate_foreign_revoked_capability_cannot_cancel_governed_approvals() {
-    exercise_foreign_revoked_termination(true);
+    exercise_foreign_revoked_termination();
 }
 
 #[test]
 fn commit_foreign_revoked_capability_cannot_cancel_the_actual_reservation() {
     let fixture = real_adapter_fixture();
-    let request = fixture.native_request();
-    let prepared = fixture
-        .runtime
-        .kernel
-        .prepare_active_response_admission(request)
-        .test_unwrap();
+    let Fresh {
+        request,
+        owner,
+        prepared,
+    } = prepare_fresh(&fixture.runtime.kernel, fixture.native_request());
     let foreign_request = foreign_revoked_request(&fixture);
     let before = snapshot(&fixture, &prepared);
 
     let refused = fixture
         .runtime
         .kernel
-        .commit_prepared_active_response_admission(&foreign_request, &prepared);
+        .commit_fresh_active_response(&foreign_request, owner)
+        .test_expect_err("a foreign request refuses the commit");
 
     assert_unchanged(&fixture, &prepared, &before);
     assert!(
-        matches!(refused, Err(KernelError::GovernedTransactionDenied(_))),
+        matches!(refused.error, KernelError::GovernedTransactionDenied(_)),
         "{refused:?}"
     );
-    fixture
+    let retry = refused
+        .retry
+        .test_expect("a foreign request leaves the owner for the exact retry");
+    let _committed = fixture
         .runtime
         .kernel
-        .commit_prepared_active_response_admission(request, &prepared)
-        .test_unwrap();
+        .commit_fresh_active_response(&request, retry)
+        .test_expect("the owning request commits");
     assert_eq!(
         fixture
             .runtime
@@ -403,15 +391,23 @@ fn terminate_exact_authenticated_submission_expiry_before_plan_expiry_remains_de
             .get();
         assert!(expires_at <= now && now < request.response_plan().expires_at_unix_ms);
 
-        fixture
-            .runtime
-            .kernel
-            .terminate_never_committed_active_response(
-                request.response_plan(),
-                &binding,
-                Some(request),
-            )
-            .test_unwrap();
+        if governed {
+            fixture
+                .runtime
+                .kernel
+                .terminate_never_committed_active_response(
+                    request.response_plan(),
+                    &binding,
+                    Some(request),
+                )
+                .test_unwrap();
+        } else {
+            fixture
+                .runtime
+                .kernel
+                .fence_never_committed_automatic_active_response(request.response_plan(), &binding)
+                .test_unwrap();
+        }
 
         if governed {
             let id = operation_id(&prepared);
