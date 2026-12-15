@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
-use chio_weights::card::{ModelCard, StringSet};
+use chio_weights::bundle::{TrustedModelCardKeys, VerifiedModelCard};
+use chio_weights::card::StringSet;
 use chio_weights::error::WeightsError;
 
 use crate::validation::{validate_non_empty, validate_state_label};
@@ -304,24 +305,22 @@ pub fn generate_runtime_provider_health_report(
     bindings: &RuntimeProviderBindingsDocument,
     now_unix_ms: u64,
 ) -> Result<RuntimeProviderHealthReport, ChioRuntimeError> {
-    generate_runtime_provider_health_report_with_model_cards(
-        profile,
-        bindings,
-        &BTreeMap::new(),
-        now_unix_ms,
-    )
+    provider_health_report(profile, bindings, None, &[], now_unix_ms)
 }
 
+/// Model cards must come from envelope verification under `trusted`. Each
+/// card's publisher is rechecked against the current pins.
 pub fn generate_runtime_provider_health_report_with_model_cards(
     profile: &RuntimeSupervisorProfile,
     bindings: &RuntimeProviderBindingsDocument,
-    model_cards_by_id: &BTreeMap<String, ModelCard>,
+    model_cards_by_id: &BTreeMap<String, VerifiedModelCard>,
+    trusted: &TrustedModelCardKeys,
     now_unix_ms: u64,
 ) -> Result<RuntimeProviderHealthReport, ChioRuntimeError> {
-    generate_runtime_provider_health_report_with_model_card_evidence(
+    provider_health_report(
         profile,
         bindings,
-        model_cards_by_id,
+        Some((model_cards_by_id, trusted)),
         &[],
         now_unix_ms,
     )
@@ -330,7 +329,30 @@ pub fn generate_runtime_provider_health_report_with_model_cards(
 pub fn generate_runtime_provider_health_report_with_model_card_evidence(
     profile: &RuntimeSupervisorProfile,
     bindings: &RuntimeProviderBindingsDocument,
-    model_cards_by_id: &BTreeMap<String, ModelCard>,
+    model_cards_by_id: &BTreeMap<String, VerifiedModelCard>,
+    trusted: &TrustedModelCardKeys,
+    loaded_weights_evidence: &[RuntimeProviderLoadedWeightsEvidence],
+    now_unix_ms: u64,
+) -> Result<RuntimeProviderHealthReport, ChioRuntimeError> {
+    provider_health_report(
+        profile,
+        bindings,
+        Some((model_cards_by_id, trusted)),
+        loaded_weights_evidence,
+        now_unix_ms,
+    )
+}
+
+/// Verified cards and the pins they are rechecked under, or none at all.
+type ModelCardEvidence<'a> = Option<(
+    &'a BTreeMap<String, VerifiedModelCard>,
+    &'a TrustedModelCardKeys,
+)>;
+
+fn provider_health_report(
+    profile: &RuntimeSupervisorProfile,
+    bindings: &RuntimeProviderBindingsDocument,
+    model_cards: ModelCardEvidence<'_>,
     loaded_weights_evidence: &[RuntimeProviderLoadedWeightsEvidence],
     now_unix_ms: u64,
 ) -> Result<RuntimeProviderHealthReport, ChioRuntimeError> {
@@ -346,7 +368,7 @@ pub fn generate_runtime_provider_health_report_with_model_card_evidence(
             evaluate_runtime_provider_binding_health(
                 binding,
                 profile,
-                model_cards_by_id,
+                model_cards,
                 &observed_loaded_weights,
                 now_unix_ms,
             )
@@ -439,7 +461,7 @@ fn validate_observed_loaded_weights_hash(value: &str) -> Result<(), ChioRuntimeE
 fn evaluate_runtime_provider_binding_health(
     binding: &RuntimeProviderBinding,
     profile: &RuntimeSupervisorProfile,
-    model_cards_by_id: &BTreeMap<String, ModelCard>,
+    model_cards: ModelCardEvidence<'_>,
     observed_loaded_weights: &BTreeMap<&str, &str>,
     now_unix_ms: u64,
 ) -> Result<RuntimeProviderHealthCheck, ChioRuntimeError> {
@@ -460,7 +482,7 @@ fn evaluate_runtime_provider_binding_health(
         runtime_provider_model_card_failure_code(
             binding,
             mode,
-            model_cards_by_id,
+            model_cards,
             observed_loaded_weights,
             &binding_id,
             now_unix_ms,
@@ -480,7 +502,7 @@ fn evaluate_runtime_provider_binding_health(
 fn runtime_provider_model_card_failure_code(
     binding: &RuntimeProviderBinding,
     mode: WeightsBindingMode,
-    model_cards_by_id: &BTreeMap<String, ModelCard>,
+    model_cards: ModelCardEvidence<'_>,
     observed_loaded_weights: &BTreeMap<&str, &str>,
     binding_id: &str,
     now_unix_ms: u64,
@@ -498,9 +520,13 @@ fn runtime_provider_model_card_failure_code(
             let Some(loaded_weights_hash) = binding.loaded_weights_hash.as_deref() else {
                 return Ok(Some("runtime_provider_loaded_weights_unavailable"));
             };
-            let Some(model_card) = model_cards_by_id.get(model_card_id) else {
+            let Some((model_cards_by_id, trusted)) = model_cards else {
                 return Ok(Some("runtime_provider_model_card_missing"));
             };
+            let Some(verified) = model_cards_by_id.get(model_card_id) else {
+                return Ok(Some("runtime_provider_model_card_missing"));
+            };
+            let model_card = verified.card();
             let card_expires_at_ms = model_card.expires_at.timestamp_millis();
             if u64::try_from(card_expires_at_ms).map_or(true, |expiry| now_unix_ms >= expiry) {
                 return Ok(Some("runtime_provider_model_card_stale"));
@@ -516,11 +542,19 @@ fn runtime_provider_model_card_failure_code(
             }
             let requested_tool = model_card_tool_identifier(&binding.tool_name);
             let requested = StringSet::new([requested_tool.as_str()]);
+            let Some(now) = i64::try_from(now_unix_ms)
+                .ok()
+                .and_then(chrono::DateTime::from_timestamp_millis)
+            else {
+                return Ok(Some("runtime_provider_model_card_stale"));
+            };
             match chio_kernel::weights_binding::evaluate_weights_binding_with_loaded_hash(
-                model_card,
+                verified,
                 Ok::<&str, &str>(observed_loaded_weights_hash),
                 &requested,
                 &requested,
+                trusted,
+                now,
             ) {
                 Ok(()) => Ok(None),
                 Err(error) => Ok(Some(runtime_provider_weights_error_code(&error))),

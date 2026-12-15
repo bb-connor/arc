@@ -58,5 +58,5 @@ fn classify_not_applied(
     .map_err(factor_error)
     // Upstream refuses to classify from caller observations alone: without
     // independently authenticated obligation state no decision is made.
-    .and_then(|never| match never {})
+    .map(|never| match never {})
 }

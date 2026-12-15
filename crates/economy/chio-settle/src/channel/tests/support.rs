@@ -543,7 +543,7 @@ fn funding_body() -> ChannelFundingEvidenceBodyV1 {
         max_token_base_units: "1500000".to_owned(),
         deadline_unix_secs: 2_000,
         operator: operator.clone(),
-        operator_key_hash: operator_key_hash.clone(),
+        operator_key_hash,
     };
     ChannelFundingEvidenceBodyV1 {
         schema: CHANNEL_FUNDING_EVIDENCE_SCHEMA.to_owned(),
@@ -582,15 +582,7 @@ fn funding_body() -> ChannelFundingEvidenceBodyV1 {
             token_address: terms.token_address.clone(),
             max_token_base_units: terms.max_token_base_units.clone(),
             deadline_unix_secs: terms.deadline_unix_secs,
-            operator: operator.clone(),
-        },
-        identity_observation: ChannelIdentityRegistryObservationV1 {
-            registry_contract: "0x6666666666666666666666666666666666666666".to_owned(),
             operator,
-            active: true,
-            operator_key_hash,
-            block_number: 100,
-            block_hash: block_hash.clone(),
         },
         token_observation: ChannelTokenObservationV1 {
             token_address: terms.token_address.clone(),
@@ -630,7 +622,6 @@ fn funding_authority(
         trusted_time_unix_ms,
         chain_id: body.escrow_reference.chain_id.clone(),
         escrow_contract: body.escrow_reference.escrow_contract.clone(),
-        identity_registry_contract: body.identity_observation.registry_contract.clone(),
         token_address: body.asset_binding.token_address.clone(),
         token_symbol: body.asset_binding.token_symbol.clone(),
         currency: body.asset_binding.currency.clone(),
@@ -847,7 +838,7 @@ struct TerminalAdvanceFixture {
     signed_next: SignedChannelStateV1,
     receipt: VerifiedChannelReceiptBindingV1,
     signed_receipt: ChioReceipt,
-    trusted_kernel_key: chio_core::crypto::PublicKey,
+    trusted_kernel_key: chio_core::crypto::KeyId,
     signed_terminal_outcome: SignedChannelTerminalOutcomeCommitmentV1,
     advance: VerifiedEconomicStateBatchAdvance,
     terminal_lifecycle: ChannelLifecycleViewV1,
@@ -919,7 +910,7 @@ fn terminal_advance_fixture_with_charge(
         prior_state_digest: prior_digest.clone(),
         service_binding_digest: service.digest()?,
         receipt_authority_digest: derive_channel_receipt_authority_digest(
-            &kernel_key.public_key(),
+            &kernel_key.public_key().id(),
         )?,
         maximum_charge: MonetaryAmount {
             units: 40,
@@ -1220,10 +1211,11 @@ fn terminal_advance_fixture_with_charge(
         .transpose()?;
     let receipt = verify_channel_receipt_binding(
         &receipt,
-        &kernel_key.public_key(),
+        &kernel_key.public_key().id(),
         &reservation,
         &fixture.open,
         obligation.as_ref(),
+        &channel_keys(),
     )?;
     let next_body = build_channel_state_transition(&prior, &reservation, &receipt, &fixture.open)?;
     let signed_next = SignedChannelStateV1 {
@@ -1275,7 +1267,7 @@ fn terminal_advance_fixture_with_charge(
         terminal_result.clone(),
         1_599,
         1_600,
-        &kernel_key,
+        &role_signer(AuthorityRole::Receipt, &kernel_key),
     )?;
     let mut completed_effect = dispatch_effect.clone();
     completed_effect.state = EconomicEffectStateV1::Completed;
@@ -1381,7 +1373,7 @@ fn terminal_advance_fixture_with_charge(
         signed_next,
         receipt,
         signed_receipt,
-        trusted_kernel_key: kernel_key.public_key(),
+        trusted_kernel_key: kernel_key.public_key().id(),
         signed_terminal_outcome,
         advance,
         terminal_lifecycle,
@@ -1400,7 +1392,7 @@ struct PreparedReservationFixture {
     funding_acknowledgement: SignedChannelFundingAcknowledgementV1,
     dispute_policy: ChannelDisputePolicyV1,
     reservation_authority: ChannelReservationAuthorityV1,
-    trusted_kernel_key: chio_core::crypto::PublicKey,
+    trusted_kernel_key: chio_core::crypto::KeyId,
     prior: VerifiedChannelStateV1,
     current: VerifiedEconomicStateView,
     ready_view: VerifiedEconomicStateView,
@@ -1461,7 +1453,7 @@ fn prepared_reservation_fixture_from(
         funding_acknowledgement: terminal.funding_acknowledgement.clone(),
         dispute_policy: terminal.dispute_policy.clone(),
         reservation_authority: terminal.reservation_authority.clone(),
-        trusted_kernel_key: terminal.trusted_kernel_key.clone(),
+        trusted_kernel_key: terminal.trusted_kernel_key,
         prior: terminal.prior.clone(),
         current,
         ready_view: terminal.ready_view.clone(),
@@ -1689,6 +1681,7 @@ fn verified_terminal_outcome(
         &fixture.trusted_kernel_key,
         &fixture.reservation,
         &fixture.signed_receipt,
+        &channel_keys(),
     )
 }
 
@@ -2053,11 +2046,12 @@ mod terminal_rejection;
 /// Local policy enrolls every channel party and authority key the tests use
 /// under its registered role. Keys a test treats as foreign stay out.
 fn channel_keys() -> DisjointRoleKeys {
-    let enrolled: [(AuthorityRole, &[u8]); 4] = [
+    let enrolled: [(AuthorityRole, &[u8]); 5] = [
         (AuthorityRole::Subject, &[21, 22, 31, 32, 41]),
         (AuthorityRole::ChannelFunding, &[11, 23, 35]),
         (AuthorityRole::ChannelReservation, &[33]),
         (AuthorityRole::ChannelReleasePublisher, &[19]),
+        (AuthorityRole::Receipt, &[36]),
     ];
     DisjointRoleKeys::from_pins(enrolled.into_iter().flat_map(|(role, seeds)| {
         seeds

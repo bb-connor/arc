@@ -276,8 +276,8 @@ copy_required \
   "target/web3-e2e-qualification/partner-qualification.json" \
   "${dest_root}/e2e/partner-qualification.json"
 copy_required \
-  "target/web3-e2e-qualification/scenarios/fx-dual-sign-settlement.json" \
-  "${dest_root}/e2e/scenarios/fx-dual-sign-settlement.json"
+  "target/web3-e2e-qualification/scenarios/release-authorization-settlement.json" \
+  "${dest_root}/e2e/scenarios/release-authorization-settlement.json"
 copy_required \
   "target/web3-e2e-qualification/scenarios/timeout-refund-recovery.json" \
   "${dest_root}/e2e/scenarios/timeout-refund-recovery.json"
@@ -285,8 +285,8 @@ copy_required \
   "target/web3-e2e-qualification/scenarios/reorg-recovery.json" \
   "${dest_root}/e2e/scenarios/reorg-recovery.json"
 copy_required \
-  "target/web3-e2e-qualification/scenarios/bond-impair-recovery.json" \
-  "${dest_root}/e2e/scenarios/bond-impair-recovery.json"
+  "target/web3-e2e-qualification/scenarios/bond-settlement-recovery.json" \
+  "${dest_root}/e2e/scenarios/bond-settlement-recovery.json"
 copy_required \
   "target/web3-e2e-qualification/scenarios/bond-expiry-recovery.json" \
   "${dest_root}/e2e/scenarios/bond-expiry-recovery.json"

@@ -9,9 +9,10 @@ use chio_credentials::{
     TRUST_TIER_PREMIER_MIN, TRUST_TIER_VERIFIED_MIN,
 };
 use chio_did::DidChio;
+use chio_core::ppm::Ppm;
 use chio_reputation::{
     BoundaryPressureMetrics, DelegationHygieneMetrics, HistoryDepthMetrics,
-    IncidentCorrelationMetrics, LeastPrivilegeMetrics, LocalReputationScorecard, MetricValue, Ppm,
+    IncidentCorrelationMetrics, LeastPrivilegeMetrics, LocalReputationScorecard, MetricValue,
     ReliabilityMetrics, ResourceStewardshipMetrics, SpecializationMetrics,
 };
 
