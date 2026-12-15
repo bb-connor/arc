@@ -29,43 +29,10 @@ pub(crate) enum PassportCommands {
         validity_days: u32,
     },
 
-    /// Create a single-issuer Agent Passport from local receipt and lineage data.
-    Create {
-        /// Subject public key in canonical pk1. text.
-        #[arg(long, value_name = "PK1_PUBLIC_KEY")]
-        subject_public_key: String,
-        /// Trusted receipt signer in canonical pk1. text. Repeat for each kernel key.
-        #[arg(
-            long = "trusted-kernel-key",
-            value_name = "PK1_PUBLIC_KEY",
-            required = true
-        )]
-        trusted_kernel_keys: Vec<String>,
-        /// Output path for the passport JSON.
-        #[arg(long)]
-        output: PathBuf,
-        /// Persistent seed file used to sign the embedded reputation credential.
-        #[arg(long)]
-        signing_seed_file: PathBuf,
-        /// Passport validity period in days.
-        #[arg(long, default_value_t = 30)]
-        validity_days: u32,
-        /// Optional lower bound for the attested receipt window, in Unix seconds.
-        #[arg(long)]
-        since: Option<u64>,
-        /// Optional upper bound for the attested receipt window, in Unix seconds.
-        #[arg(long)]
-        until: Option<u64>,
-        /// Optional receipt log service endpoint(s) to embed in attestation evidence.
-        #[arg(long = "receipt-log-url")]
-        receipt_log_urls: Vec<String>,
-        /// Fail if any selected receipt lacks checkpoint coverage.
-        #[arg(long, default_value_t = false)]
-        require_checkpoints: bool,
-        /// Optional enterprise identity context JSON to embed as portable provenance.
-        #[arg(long)]
-        enterprise_identity: Option<PathBuf>,
-    },
+    /// Create a passport. Refused: its reputation credential is signed only
+    /// by the trust service's Capability authority (passport create over
+    /// --control-url is a KNOWN GAP until the service route lands).
+    Create,
 
     /// Verify a passport and every embedded credential without external glue code.
     Verify {
@@ -330,7 +297,7 @@ pub(crate) enum PassportPolicyCommands {
         /// Relying-party identifier or audience string that owns this policy.
         #[arg(long)]
         verifier: String,
-        /// Persistent seed file used to sign the verifier policy.
+        /// Existing `subject` role seed file of the verifier (`chio key generate --role subject`).
         #[arg(long)]
         signing_seed_file: PathBuf,
         /// YAML or JSON file containing the raw verifier policy body.
@@ -456,21 +423,8 @@ pub(crate) enum PassportStatusCommands {
 
 #[derive(Subcommand)]
 pub(crate) enum PassportIssuanceCommands {
-    /// Render OID4VCI-style issuer metadata for Chio passport issuance.
-    Metadata {
-        /// Local credential issuer base URL when not using --control-url.
-        #[arg(long)]
-        issuer_url: Option<String>,
-        /// Optional local signing seed used to advertise the standards-native portable credential profile.
-        #[arg(long)]
-        signing_seed_file: Option<PathBuf>,
-        /// Optional public passport lifecycle resolve endpoint to advertise in local metadata.
-        #[arg(long)]
-        passport_status_url: Option<String>,
-        /// Optional cache hint paired with --passport-status-url in local metadata.
-        #[arg(long)]
-        passport_status_cache_ttl_secs: Option<u64>,
-    },
+    /// Fetch the trust service's OID4VCI issuer metadata. Requires --control-url.
+    Metadata,
 
     /// Create a pre-authorized credential offer for one Chio passport.
     Offer {
@@ -480,18 +434,6 @@ pub(crate) enum PassportIssuanceCommands {
         /// Optional output path for the credential offer JSON.
         #[arg(long)]
         output: Option<PathBuf>,
-        /// Local credential issuer base URL when not using --control-url.
-        #[arg(long)]
-        issuer_url: Option<String>,
-        /// Local issuance registry file to update when not using --control-url.
-        #[arg(long)]
-        passport_issuance_offers_file: Option<PathBuf>,
-        /// Optional local passport lifecycle registry used to require published active status before portable issuance.
-        #[arg(long)]
-        passport_statuses_file: Option<PathBuf>,
-        /// Optional local signing seed required when offering portable compact credential configurations.
-        #[arg(long)]
-        signing_seed_file: Option<PathBuf>,
         /// Optional credential configuration ID. Defaults to Chio's single passport profile.
         #[arg(long)]
         credential_configuration_id: Option<String>,
@@ -508,9 +450,6 @@ pub(crate) enum PassportIssuanceCommands {
         /// Optional output path for the token response JSON.
         #[arg(long)]
         output: Option<PathBuf>,
-        /// Local issuance registry file to update when not using --control-url.
-        #[arg(long)]
-        passport_issuance_offers_file: Option<PathBuf>,
     },
 
     /// Redeem an issuance access token into the delivered Chio passport.
@@ -524,15 +463,6 @@ pub(crate) enum PassportIssuanceCommands {
         /// Optional output path for the delivered passport JSON.
         #[arg(long)]
         output: Option<PathBuf>,
-        /// Local issuance registry file to update when not using --control-url.
-        #[arg(long)]
-        passport_issuance_offers_file: Option<PathBuf>,
-        /// Optional local passport lifecycle registry used to attach portable lifecycle status references.
-        #[arg(long)]
-        passport_statuses_file: Option<PathBuf>,
-        /// Optional local signing seed required when redeeming portable compact credential configurations without --control-url.
-        #[arg(long)]
-        signing_seed_file: Option<PathBuf>,
         /// Optional credential configuration ID override used for fail-closed validation.
         #[arg(long)]
         credential_configuration_id: Option<String>,
@@ -567,13 +497,13 @@ mod passport_create_tests {
         ];
         let parsed = Passport::try_parse_from(args.into_iter().chain(flags.iter().copied()))?;
         let PassportCommands::Create {
-            trusted_kernel_keys,
+            trusted_receipt_keys,
             ..
         } = parsed.command
         else {
             panic!("expected passport create");
         };
-        Ok(trusted_kernel_keys)
+        Ok(trusted_receipt_keys)
     }
 
     #[test]
@@ -582,21 +512,21 @@ mod passport_create_tests {
             panic!("accepted missing kernel trust");
         };
         assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
-        assert!(error.to_string().contains("--trusted-kernel-key"));
+        assert!(error.to_string().contains("--trusted-receipt-key"));
     }
 
     #[test]
     fn passport_create_forwards_kernel_keys_including_duplicates_in_order(
     ) -> Result<(), clap::Error> {
-        let kernels = parse_create(&["--trusted-kernel-key", "pk1.first"])?;
+        let kernels = parse_create(&["--trusted-receipt-key", "pk1.first"])?;
         assert_eq!(kernels, ["pk1.first"]);
 
         let kernels = parse_create(&[
-            "--trusted-kernel-key",
+            "--trusted-receipt-key",
             "pk1.second",
-            "--trusted-kernel-key",
+            "--trusted-receipt-key",
             "pk1.first",
-            "--trusted-kernel-key",
+            "--trusted-receipt-key",
             "pk1.second",
         ])?;
         assert_eq!(kernels, ["pk1.second", "pk1.first", "pk1.second"]);
@@ -606,7 +536,7 @@ mod passport_create_tests {
     #[test]
     fn passport_create_rejects_unsupported_trust_flags() {
         let Err(error) = parse_create(&[
-            "--trusted-kernel-key",
+            "--trusted-receipt-key",
             "pk1.first",
             "--trusted-signer",
             "pk1.other",

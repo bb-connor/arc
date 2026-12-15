@@ -279,7 +279,7 @@ the consumer's responsibility.
 The [repository review application](../../../examples/repository-review/README.md)
 runs concurrent readers and a publisher through this host. It also exports
 original receipts for `chio receipt verify --input receipts.ndjson
---trusted-kernel-pubkey kernel.pub`, which checks signatures and action hashes
+--trusted-receipt-key kernel.pub`, which checks signatures and action hashes
 without requiring a live service or claiming policy replay.
 
 ## Recovery and administration

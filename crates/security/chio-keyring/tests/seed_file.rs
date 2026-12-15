@@ -164,3 +164,102 @@ fn every_seed_digit_accepts_only_lowercase_hex() {
         bytes[index] = original;
     }
 }
+
+#[cfg(unix)]
+mod write_new_seed_file {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+
+    use chio_core_types::crypto::AuthorityRole;
+    use chio_keyring::seed_file::{RoleSeed, SeedBinding};
+    use chio_keyring::write_new_seed_file;
+
+    type Outcome = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn writes_an_owner_only_seed_that_parses_to_the_returned_key() -> Outcome {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("receipt.seed");
+        let binding = SeedBinding::Role(AuthorityRole::Receipt);
+        let written = write_new_seed_file(&path, binding)?;
+
+        let metadata = std::fs::symlink_metadata(&path)?;
+        assert!(metadata.file_type().is_file());
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+        assert_eq!(metadata.uid(), rustix::process::geteuid().as_raw());
+        let bytes = zeroize::Zeroizing::new(std::fs::read(&path)?);
+        assert_eq!(bytes.iter().filter(|byte| **byte == b'\n').count(), 1);
+        let parsed = RoleSeed::parse(&bytes)?;
+        assert_eq!(parsed.binding(), binding);
+        assert_eq!(parsed.key_id(), written.key_id());
+        assert_eq!(parsed.public_key(), written.public_key());
+        Ok(())
+    }
+
+    #[test]
+    fn writes_the_bootstrap_binding() -> Outcome {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("bootstrap.seed");
+        let written = write_new_seed_file(&path, SeedBinding::KeyLogBootstrap)?;
+        let parsed = RoleSeed::parse(&std::fs::read(&path)?)?;
+        assert_eq!(parsed.binding(), SeedBinding::KeyLogBootstrap);
+        assert_eq!(parsed.key_id(), written.key_id());
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_an_existing_file_and_leaves_it_unchanged() -> Outcome {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("receipt.seed");
+        std::fs::write(&path, b"keep")?;
+        let before = std::fs::metadata(&path)?;
+
+        let error = write_new_seed_file(&path, SeedBinding::Role(AuthorityRole::Receipt))
+            .err()
+            .ok_or("an existing seed file was overwritten")?;
+
+        assert!(
+            matches!(&error, chio_keyring::KeyringError::Io(io) if io.kind() == std::io::ErrorKind::AlreadyExists),
+            "{error}"
+        );
+        assert_eq!(std::fs::read(&path)?, b"keep");
+        let after = std::fs::metadata(&path)?;
+        assert_eq!(before.mtime(), after.mtime());
+        assert_eq!(before.mtime_nsec(), after.mtime_nsec());
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_a_dangling_or_live_symlink_and_leaves_the_target_untouched() -> Outcome {
+        let dir = tempfile::tempdir()?;
+        let target = dir.path().join("target");
+        let link = dir.path().join("receipt.seed");
+        std::os::unix::fs::symlink(&target, &link)?;
+        assert!(write_new_seed_file(&link, SeedBinding::Role(AuthorityRole::Receipt)).is_err());
+        assert!(!target.exists());
+
+        std::fs::write(&target, b"keep")?;
+        assert!(write_new_seed_file(&link, SeedBinding::Role(AuthorityRole::Receipt)).is_err());
+        assert_eq!(std::fs::read(&target)?, b"keep");
+        Ok(())
+    }
+
+    #[test]
+    fn refuses_a_missing_parent_directory_and_creates_nothing() -> Outcome {
+        let dir = tempfile::tempdir()?;
+        let parent = dir.path().join("absent");
+        let path = parent.join("receipt.seed");
+        assert!(write_new_seed_file(&path, SeedBinding::Role(AuthorityRole::Receipt)).is_err());
+        assert!(!parent.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn two_writes_give_distinct_keys() -> Outcome {
+        let dir = tempfile::tempdir()?;
+        let binding = SeedBinding::Role(AuthorityRole::Receipt);
+        let first = write_new_seed_file(&dir.path().join("a.seed"), binding)?;
+        let second = write_new_seed_file(&dir.path().join("b.seed"), binding)?;
+        assert_ne!(first.key_id(), second.key_id());
+        Ok(())
+    }
+}

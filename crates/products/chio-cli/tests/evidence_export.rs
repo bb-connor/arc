@@ -730,6 +730,38 @@ fn evidence_import_roundtrip_surfaces_imported_trust_without_rewriting_local_his
         String::from_utf8_lossy(&export.stderr)
     );
 
+    // A local import without the operator's own Receipt pins is refused.
+    let unpinned_db_path = unique_path("evidence-import-unpinned", ".sqlite3");
+    let unpinned = Command::new(env!("CARGO_BIN_EXE_chio"))
+        .current_dir(workspace_root())
+        .args([
+            "--json",
+            "--receipt-db",
+            unpinned_db_path.to_str().expect("unpinned receipt db path"),
+            "evidence",
+            "import",
+            "--trust",
+            fixture_trust_file().to_str().expect("trust file path"),
+            "--input",
+            output_dir.to_str().expect("evidence output path"),
+        ])
+        .output()
+        .expect("run unpinned chio evidence import");
+    assert!(!unpinned.status.success());
+    assert!(
+        String::from_utf8_lossy(&unpinned.stderr).contains("receipt trust"),
+        "stderr={}",
+        String::from_utf8_lossy(&unpinned.stderr)
+    );
+
+    // The importing operator pins its own Receipt keys for the local store.
+    let receipt_pins_path = unique_path("evidence-import-receipt-pins", ".json");
+    fs::write(
+        &receipt_pins_path,
+        serde_json::json!({ "signerPublicKeys": [fixture_keypair().public_key().to_text()] })
+            .to_string(),
+    )
+    .expect("write receipt pin file");
     let import = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
         .args([
@@ -742,6 +774,8 @@ fn evidence_import_roundtrip_surfaces_imported_trust_without_rewriting_local_his
             "import",
             "--trust",
             fixture_trust_file().to_str().expect("trust file path"),
+            "--trusted-receipt-keys-file",
+            receipt_pins_path.to_str().expect("receipt pin path"),
             "--input",
             output_dir.to_str().expect("evidence output path"),
         ])

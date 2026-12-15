@@ -7,11 +7,13 @@ mod did_passport;
 mod federation;
 #[path = "finding.rs"]
 mod finding_cmd;
+mod key;
 #[path = "lineage.rs"]
 mod lineage_cmd;
 #[path = "market.rs"]
 mod market_cmd;
 mod output;
+mod pki;
 mod policy_analysis;
 mod proof;
 mod receipt_evidence;
@@ -34,9 +36,11 @@ use api_mcp::{dispatch_api, dispatch_mcp};
 use certify_cert::{dispatch_cert, dispatch_certify};
 use did_passport::{dispatch_did, dispatch_passport};
 use finding_cmd::dispatch_finding;
+use key::dispatch_key;
 pub(crate) use output::write_cli_error;
+use pki::dispatch_pki;
 use policy_analysis::dispatch_policy;
-use proof::{dispatch_commerce, dispatch_proof};
+use proof::dispatch_proof;
 use receipt_evidence::{dispatch_evidence, dispatch_receipt};
 use reputation_guard::{dispatch_conformance, dispatch_guard, dispatch_reputation};
 use settle_arena::{dispatch_arena, dispatch_settle};
@@ -198,7 +202,6 @@ pub(crate) fn run() {
     let control_internal_url = cli.control_internal_url.clone();
     let control_token = cli.control_token.clone();
     let control_authority_public_key = cli.control_authority_public_key.clone();
-    let control_authority_trusted_public_keys = cli.control_authority_trusted_public_keys.clone();
     let json_output = cli.json_output();
 
     init_redacted_tracing();
@@ -221,6 +224,7 @@ pub(crate) fn run() {
         }
         Commands::Run {
             receipt_keys,
+            kernel_roles,
             policy,
             command,
             agent_public_key,
@@ -232,7 +236,7 @@ pub(crate) fn run() {
             receipt_db.as_deref(),
             receipt_keys,
             revocation_db.as_deref(),
-            authority_seed_file.as_deref(),
+            &kernel_roles,
             authority_db.as_deref(),
             budget_db.as_deref(),
             session_db.as_deref(),
@@ -242,6 +246,7 @@ pub(crate) fn run() {
         ),
         Commands::Check {
             receipt_keys,
+            kernel_roles,
             policy,
             mode,
             tool,
@@ -259,7 +264,7 @@ pub(crate) fn run() {
             receipt_db.as_deref(),
             receipt_keys,
             revocation_db.as_deref(),
-            authority_seed_file.as_deref(),
+            &kernel_roles,
             authority_db.as_deref(),
             budget_db.as_deref(),
             session_db.as_deref(),
@@ -273,7 +278,6 @@ pub(crate) fn run() {
             command,
             receipt_db,
             revocation_db,
-            authority_seed_file,
             budget_db,
             control_url,
             control_token,
@@ -290,8 +294,6 @@ pub(crate) fn run() {
             control_url,
             control_internal_url,
             control_token,
-            control_authority_public_key,
-            control_authority_trusted_public_keys,
         ),
         Commands::Trust { command } => dispatch_trust(
             command,
@@ -314,6 +316,7 @@ pub(crate) fn run() {
         Commands::Certify { command } => {
             dispatch_certify(command, json_output, control_url, control_token)
         }
+        Commands::Key { command } => dispatch_key(command, json_output),
         Commands::Did { command } => dispatch_did(command, json_output),
         Commands::Passport { command } => dispatch_passport(
             command,
@@ -324,9 +327,9 @@ pub(crate) fn run() {
             control_token,
         ),
         Commands::Proof { command } => dispatch_proof(command, json_output),
-        Commands::Commerce { command } => dispatch_commerce(command, json_output),
         Commands::Workflow { command } => dispatch_workflow(command, json_output),
-        Commands::Cert { command } => dispatch_cert(command, json_output, authority_seed_file),
+        Commands::Cert { command } => dispatch_cert(command, json_output),
+        Commands::Pki { command } => dispatch_pki(command, json_output),
         Commands::Reputation { command } => dispatch_reputation(
             command,
             json_output,
@@ -371,16 +374,12 @@ pub(crate) fn run() {
         Commands::Bind {
             provider,
             card,
-            bundle,
-            issuer_san_regex,
-            issuer_oidc,
+            publisher_keys,
             weights_binding_mode,
         } => commands::bind::cmd_bind(
             &provider,
             &card,
-            bundle.as_deref(),
-            issuer_san_regex.as_deref(),
-            issuer_oidc.as_deref(),
+            &publisher_keys,
             &weights_binding_mode,
             json_output,
         ),
@@ -390,6 +389,7 @@ pub(crate) fn run() {
             receipt_store,
             receipt_retention,
             allow_ephemeral_receipts,
+            kernel_roles,
             print_config,
         } => receipt_retention.into_config().and_then(|policy| {
             cmd_start(
@@ -397,7 +397,7 @@ pub(crate) fn run() {
                 &listen,
                 receipt_store.as_deref().or(receipt_db.as_deref()),
                 policy,
-                authority_seed_file.as_deref(),
+                &kernel_roles,
                 budget_db.as_deref(),
                 revocation_db.as_deref(),
                 control_url.as_deref(),

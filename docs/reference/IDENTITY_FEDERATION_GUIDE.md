@@ -184,8 +184,8 @@ chio --receipt-db receipts.sqlite3 evidence import --input ./upstream-package \
 chio --json --receipt-db receipts.sqlite3 reputation local \
   --subject-public-key <agent-ed25519-hex>
 
-chio --json --receipt-db receipts.sqlite3 reputation compare \
-  --subject-public-key <agent-ed25519-hex> \
+chio --json --control-url <url> --control-token <token> reputation compare \
+  --subject-public-key <agent-pk1> \
   --passport passport.json
 ```
 
@@ -346,9 +346,9 @@ When the enterprise-provider lane is active, allow responses expose
 - matched origin profile and decision reason
 
 Portable-trust issuance can now also project verified enterprise identity into
-passport artifacts. `chio passport create --enterprise-identity <file>` embeds
-typed `enterpriseIdentityProvenance` into the signed credential plus the
-passport bundle, `chio passport verify` / `evaluate` / `challenge verify`
+passport artifacts. The trust service embeds typed
+`enterpriseIdentityProvenance` into the signed credential plus the passport
+bundle (the CLI create route is a KNOWN GAP), `chio passport verify` / `evaluate` / `challenge verify`
 surface the same provenance back out, and `chio trust federated-issue`
 includes a typed `enterpriseIdentityProvenance` object alongside the
 enterprise audit when enterprise context participates in admission.

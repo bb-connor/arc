@@ -25,6 +25,9 @@ pub(crate) use replay::*;
 mod finding;
 pub(crate) use finding::*;
 
+mod key;
+pub(crate) use key::*;
+
 /// Chio -- Chio.
 ///
 /// Runtime security enforcement for AI agents via capability-based
@@ -92,7 +95,7 @@ pub(crate) enum CheckMode {
 }
 
 fn parse_control_authority_public_key(value: &str) -> Result<chio_core::PublicKey, String> {
-    chio_core::PublicKey::from_hex(value)
+    chio_core::PublicKey::from_text(value)
         .map_err(|error| format!("invalid control authority public key: {error}"))
 }
 
@@ -163,7 +166,8 @@ pub(crate) struct Cli {
     )]
     pub(crate) control_token: Option<String>,
 
-    /// Exact current public key expected from a remote capability authority.
+    /// pk1 public key of the trust-control capability issuer that `start` and
+    /// `api protect` sidecars trust.
     #[arg(
         long,
         global = true,
@@ -171,14 +175,6 @@ pub(crate) struct Cli {
         value_parser = parse_control_authority_public_key
     )]
     pub(crate) control_authority_public_key: Option<chio_core::PublicKey>,
-
-    /// Additional historical public key expected in the remote authority trust set.
-    #[arg(
-        long,
-        global = true,
-        value_parser = parse_control_authority_public_key
-    )]
-    pub(crate) control_authority_trusted_public_keys: Vec<chio_core::PublicKey>,
 }
 
 impl Cli {
@@ -319,17 +315,12 @@ mod cli_env_tests {
         let prior_admin = std::env::var_os("CHIO_ADMIN_TOKEN");
         let prior_mcp_auth = std::env::var_os("CHIO_MCP_AUTH_TOKEN");
         let prior_mcp_admin = std::env::var_os("CHIO_MCP_ADMIN_TOKEN");
-        let prior_workload = std::env::var_os("CHIO_REMOTE_AUTHORITY_WORKLOAD_TOKEN");
         let prior_authority_key = std::env::var_os("CHIO_CONTROL_AUTHORITY_PUBLIC_KEY");
         let authority_key = chio_core::Keypair::from_seed(&[0x51; 32])
             .public_key()
-            .to_hex();
+            .to_text();
         std::env::set_var("CHIO_AUTH_TOKEN", "documented-auth-token");
         std::env::set_var("CHIO_ADMIN_TOKEN", "documented-admin-token");
-        std::env::set_var(
-            "CHIO_REMOTE_AUTHORITY_WORKLOAD_TOKEN",
-            "documented-workload-token",
-        );
         std::env::set_var("CHIO_CONTROL_AUTHORITY_PUBLIC_KEY", &authority_key);
         std::env::remove_var("CHIO_MCP_AUTH_TOKEN");
         std::env::remove_var("CHIO_MCP_ADMIN_TOKEN");
@@ -355,7 +346,7 @@ mod cli_env_tests {
             parsed
                 .control_authority_public_key
                 .as_ref()
-                .map(chio_core::PublicKey::to_hex),
+                .map(chio_core::PublicKey::to_text),
             Some(authority_key)
         );
 
@@ -365,17 +356,12 @@ mod cli_env_tests {
                     McpCommands::ServeHttp {
                         auth_token,
                         admin_token,
-                        remote_authority_workload_token,
                         resume_hmac_keyring,
                         ..
                     },
             } => {
                 assert_eq!(auth_token.as_deref(), Some("documented-auth-token"));
                 assert_eq!(admin_token.as_deref(), Some("documented-admin-token"));
-                assert_eq!(
-                    remote_authority_workload_token.as_deref(),
-                    Some("documented-workload-token")
-                );
                 assert_eq!(
                     resume_hmac_keyring.as_deref(),
                     Some(std::path::Path::new("/secure/resume-hmac-keyring.json"))
@@ -388,7 +374,6 @@ mod cli_env_tests {
         restore_env("CHIO_ADMIN_TOKEN", prior_admin);
         restore_env("CHIO_MCP_AUTH_TOKEN", prior_mcp_auth);
         restore_env("CHIO_MCP_ADMIN_TOKEN", prior_mcp_admin);
-        restore_env("CHIO_REMOTE_AUTHORITY_WORKLOAD_TOKEN", prior_workload);
         restore_env("CHIO_CONTROL_AUTHORITY_PUBLIC_KEY", prior_authority_key);
     }
 
@@ -574,6 +559,8 @@ mod cli_env_tests {
             "oci://ghcr.io/chio/tool-gate:v1",
             "--epoch-id-seed",
             "seed-1",
+            "--signing-seed-file",
+            "guard.seed",
             "--username",
             "registry-user",
         ])
@@ -603,6 +590,14 @@ mod cli_env_tests {
             "pull",
             "--ref",
             "oci://ghcr.io/chio/tool-gate@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "--name",
+            "tool-gate",
+            "--version",
+            "1.0.0",
+            "--signer",
+            "1111111111111111111111111111111111111111111111111111111111111111",
+            "--trusted-key",
+            "pk1.placeholder",
             "--username",
             "registry-user",
         ])
@@ -633,6 +628,10 @@ pub(crate) enum Commands {
         #[command(flatten)]
         receipt_keys: crate::runtime_cli::LaunchReceiptKeys,
 
+        /// The kernel's role seed files and enrolled keys.
+        #[command(flatten)]
+        kernel_roles: crate::KernelRoleSeedFiles,
+
         /// Public key held by the agent. Required when policy requires invocation proofs.
         #[arg(long)]
         agent_public_key: Option<String>,
@@ -650,6 +649,10 @@ pub(crate) enum Commands {
     Check {
         #[command(flatten)]
         receipt_keys: crate::runtime_cli::LaunchReceiptKeys,
+
+        /// The kernel's role seed files and enrolled keys.
+        #[command(flatten)]
+        kernel_roles: crate::KernelRoleSeedFiles,
 
         /// Path to the policy YAML file.
         #[arg(long)]
@@ -724,6 +727,12 @@ pub(crate) enum Commands {
         command: CertifyCommands,
     },
 
+    /// Generate role seeds, inspect keys and append key-log events.
+    Key {
+        #[command(subcommand)]
+        command: KeyCommands,
+    },
+
     /// Resolve self-certifying did:chio identifiers into DID Documents.
     Did {
         #[command(subcommand)]
@@ -742,12 +751,6 @@ pub(crate) enum Commands {
         command: ProofCommands,
     },
 
-    /// Verify commerce proof bundles and payment evidence.
-    Commerce {
-        #[command(subcommand)]
-        command: CommerceCommands,
-    },
-
     /// Validate read-only workflow planning evidence before dispatch.
     Workflow {
         #[command(subcommand)]
@@ -764,6 +767,12 @@ pub(crate) enum Commands {
     Cert {
         #[command(subcommand)]
         command: CertCommands,
+    },
+
+    /// Issue certificates for Chio-to-Chio TLS.
+    Pki {
+        #[command(subcommand)]
+        command: PkiCommands,
     },
 
     /// Guard development lifecycle: scaffold, build, and inspect WASM guards.
@@ -857,11 +866,10 @@ pub(crate) enum Commands {
     ///
     /// 1. Toolchain version vs. workspace MSRV / `rust-toolchain.toml`.
     /// 2. OCI guard registry reachability.
-    /// 3. Cosign guard-bundle freshness.
-    /// 4. OTEL exporter endpoint resolution.
-    /// 5. Kernel runtime `/metrics` (asserts the
+    /// 3. OTEL exporter endpoint resolution.
+    /// 4. Kernel runtime `/metrics` (asserts the
     ///    `chio_kernel_dispatch_inflight` gauge is reachable).
-    /// 6. `chio.yaml` schema validity.
+    /// 5. `chio.yaml` schema validity.
     ///
     /// Exit codes follow the worst observed severity: 0 for ok / info /
     /// warning, 1 for error. The optional `--fix` flag
@@ -884,44 +892,28 @@ pub(crate) enum Commands {
 
     /// Bind a provider under a signed model card.
     ///
-    /// `chio bind <provider> --card <path>` loads the model card from
-    /// `<path>` (canonical-JSON encoded per spec/schemas/model-card.v1.json),
-    /// validates its structural shape, and prints the resolved
-    /// `weights_hash` and `allowed_capability_set` so an operator can sanity
-    /// check before promoting to production policy. The cosign bundle
-    /// verify path consumes `chio-attest-verify` when `--bundle` is
-    /// supplied; otherwise the helper prints the card fields without
-    /// attesting authenticity.
+    /// `chio bind <provider> --card <path>` verifies the signed model card
+    /// envelope at `<path>` (`chio.weights.model-card.v1`, ML-DSA-87 under
+    /// the `OperatorConfig` role) against the pinned `--publisher-key` set and
+    /// prints the resolved `weights_hash` and `allowed_capability_set` so an
+    /// operator can sanity check before promoting to production policy. An
+    /// unsigned card, an unpinned publisher or an empty key set is refused.
     Bind {
         /// Provider identifier to bind under the card. Free-form string
         /// surfaced in the resolved-binding summary; not interpreted by
         /// the helper.
         provider: String,
 
-        /// Path to the canonical-JSON encoded model card.
+        /// Path to the canonical-JSON signed model card envelope.
         #[arg(long, value_name = "PATH")]
         card: PathBuf,
 
-        /// Optional path to the cosign bundle for the card. When supplied,
-        /// the helper verifies the bundle through
-        /// `chio_attest_verify::SigstoreVerifier::verify_bundle`
-        /// and refuses to print the binding summary on failure.
-        #[arg(long, value_name = "PATH")]
-        bundle: Option<PathBuf>,
+        /// Trusted model publisher key in `pk1.` text. Repeatable. At
+        /// least one is required.
+        #[arg(long = "publisher-key", value_name = "PK1", required = true)]
+        publisher_keys: Vec<String>,
 
-        /// Cosign certificate identity SAN regex required when `--bundle`
-        /// is supplied. Forwarded verbatim to
-        /// `chio_attest_verify::ExpectedIdentity::certificate_identity_regexp`.
-        #[arg(long, value_name = "REGEX")]
-        issuer_san_regex: Option<String>,
-
-        /// OIDC issuer expected on the cosign certificate. Required with
-        /// `--bundle`.
-        #[arg(long, value_name = "URL")]
-        issuer_oidc: Option<String>,
-
-        /// Runtime weights binding mode. `required` and `required_with_pin`
-        /// require `--bundle` so card verification cannot be silently skipped.
+        /// Runtime weights binding mode.
         #[arg(long, value_name = "MODE", default_value = "not_required")]
         weights_binding_mode: String,
     },
@@ -964,6 +956,10 @@ pub(crate) enum Commands {
         /// development only.
         #[arg(long, default_value_t = false)]
         allow_ephemeral_receipts: bool,
+
+        /// The sidecar kernel's role seed files and enrolled keys.
+        #[command(flatten)]
+        kernel_roles: crate::KernelRoleSeedFiles,
 
         /// Print the chio-hermes config snippet (env vars + slash
         /// commands) on startup so users can copy/paste into their
@@ -1044,12 +1040,11 @@ pub(crate) enum ReputationCommands {
         policy: Option<PathBuf>,
     },
 
-    /// Compare the live local reputation corpus against a portable passport artifact.
+    /// Compare the trust service's reputation corpus against a portable
+    /// passport artifact. Requires --control-url.
     Compare {
-        #[command(flatten)]
-        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
-        /// Subject Ed25519 public key in hex.
-        #[arg(long)]
+        /// Subject public key in canonical pk1. text.
+        #[arg(long, value_name = "PK1_PUBLIC_KEY")]
         subject_public_key: String,
         /// Passport JSON file to compare against live local state.
         #[arg(long)]
@@ -1060,9 +1055,6 @@ pub(crate) enum ReputationCommands {
         /// Optional upper bound for the evaluated local receipt window, in Unix seconds.
         #[arg(long)]
         until: Option<u64>,
-        /// Optional HushSpec policy file whose local reputation scoring config should be applied.
-        #[arg(long)]
-        local_policy: Option<PathBuf>,
         /// Optional YAML or JSON verifier policy used to evaluate the passport during comparison.
         #[arg(long)]
         verifier_policy: Option<PathBuf>,
@@ -1093,6 +1085,14 @@ pub(crate) enum CertCommands {
         /// Output file for the certificate JSON.
         #[arg(long)]
         output: Option<PathBuf>,
+
+        #[command(flatten)]
+        session_keys: crate::cert::CertificateSessionKeys,
+
+        /// The kernel's role seed files; the certificate is signed with its
+        /// Receipt role file.
+        #[command(flatten)]
+        kernel_roles: crate::KernelRoleSeedFiles,
     },
 
     /// Verify a compliance certificate.
@@ -1101,11 +1101,11 @@ pub(crate) enum CertCommands {
         #[arg(long)]
         certificate: PathBuf,
 
-        /// File containing one independently trusted kernel public key for
-        /// certificate verification. Use canonical `pk1.` text without whitespace
-        /// or a trailing newline.
-        #[arg(long, value_name = "PATH")]
-        trusted_kernel_pubkey: PathBuf,
+        #[command(flatten)]
+        receipt_keys: crate::cert::CertificateReceiptKeys,
+
+        #[command(flatten)]
+        session_keys: crate::cert::CertificateSessionKeys,
 
         /// The exact independent compliance profile used during generation.
         #[arg(long)]
@@ -1126,6 +1126,72 @@ pub(crate) enum CertCommands {
         #[arg(long)]
         certificate: PathBuf,
     },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum PkiCommands {
+    /// Create a new ML-DSA-87 root certificate and key.
+    InitRoot {
+        #[arg(long)]
+        common_name: String,
+        #[arg(long, default_value_t = 365)]
+        validity_days: u64,
+        #[arg(long)]
+        out_cert: PathBuf,
+        #[arg(long)]
+        out_key: PathBuf,
+    },
+    /// Issue an ML-DSA-87 leaf certificate that lives at most 7 days.
+    IssueLeaf {
+        #[arg(long)]
+        root_cert: PathBuf,
+        #[arg(long)]
+        root_key: PathBuf,
+        #[arg(long = "dns")]
+        dns_names: Vec<String>,
+        #[arg(long = "ip")]
+        ip_addresses: Vec<std::net::IpAddr>,
+        #[arg(long, value_enum, default_value_t = PkiLeafUsage::Server)]
+        usage: PkiLeafUsage,
+        #[arg(long, default_value_t = 7)]
+        validity_days: u64,
+        #[arg(long)]
+        out_cert: PathBuf,
+        #[arg(long)]
+        out_key: PathBuf,
+    },
+    /// Create a self-signed ML-DSA-87 certificate that a client trusts by SHA-256 pin, and print the pin.
+    PinnedLeaf {
+        #[arg(long = "dns")]
+        dns_names: Vec<String>,
+        #[arg(long = "ip")]
+        ip_addresses: Vec<std::net::IpAddr>,
+        /// 1 to 90.
+        #[arg(long, default_value_t = 30)]
+        validity_days: u64,
+        /// Certificate file, DER.
+        #[arg(long)]
+        out_cert: PathBuf,
+        /// Private key file, PKCS#8 DER, created with mode 0600.
+        #[arg(long)]
+        out_key: PathBuf,
+    },
+    /// Write a P-384 key and a certificate request for a browser-facing listener.
+    PublicCsr {
+        #[arg(long = "dns", required = true)]
+        dns_names: Vec<String>,
+        #[arg(long)]
+        out_key: PathBuf,
+        #[arg(long)]
+        out_csr: PathBuf,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum PkiLeafUsage {
+    Server,
+    Client,
+    Both,
 }
 
 #[derive(clap::Args)]

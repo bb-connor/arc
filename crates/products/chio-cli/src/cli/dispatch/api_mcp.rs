@@ -7,7 +7,6 @@ pub(crate) fn dispatch_api(
     command: ApiCommands,
     receipt_db: Option<PathBuf>,
     revocation_db: Option<PathBuf>,
-    authority_seed_file: Option<PathBuf>,
     budget_db: Option<PathBuf>,
     control_url: Option<String>,
     control_token: Option<String>,
@@ -24,6 +23,7 @@ pub(crate) fn dispatch_api(
             receipt_store,
             receipt_retention,
             allow_ephemeral_receipts,
+            kernel_roles,
             upstream_timeout_secs,
         } => cmd_api_protect(
             transport.into_config(ProfileWhenAbsent::Refuse)?,
@@ -34,7 +34,7 @@ pub(crate) fn dispatch_api(
             &listen,
             receipt_store.as_deref().or(receipt_db.as_deref()),
             receipt_retention.into_config()?,
-            authority_seed_file.as_deref(),
+            &kernel_roles,
             budget_db.as_deref(),
             revocation_db.as_deref(),
             control_url.as_deref(),
@@ -58,8 +58,6 @@ pub(crate) fn dispatch_mcp(
     control_url: Option<String>,
     control_internal_url: Option<String>,
     control_token: Option<String>,
-    control_authority_public_key: Option<chio_core::PublicKey>,
-    control_authority_trusted_public_keys: Vec<chio_core::PublicKey>,
 ) -> Result<(), CliError> {
     match command {
         McpCommands::Wrap(args) => {
@@ -73,6 +71,7 @@ pub(crate) fn dispatch_mcp(
         McpCommands::GovernedSim(args) => cmd_mcp_governed_sim(&args),
         McpCommands::Serve {
             receipt_keys,
+            kernel_roles,
             agent_public_key,
             policy,
             preset,
@@ -103,7 +102,7 @@ pub(crate) fn dispatch_mcp(
             receipt_db.as_deref(),
             receipt_keys,
             revocation_db.as_deref(),
-            authority_seed_file.as_deref(),
+            &kernel_roles,
             authority_db.as_deref(),
             budget_db.as_deref(),
             session_db.as_deref(),
@@ -142,7 +141,6 @@ pub(crate) fn dispatch_mcp(
             auth_jwt_issuer,
             auth_jwt_audience,
             admin_token,
-            remote_authority_workload_token,
             public_base_url,
             auth_servers,
             auth_authorization_endpoint,
@@ -186,7 +184,6 @@ pub(crate) fn dispatch_mcp(
             auth_jwt_issuer.as_deref(),
             auth_jwt_audience.as_deref(),
             admin_token.as_deref(),
-            remote_authority_workload_token.as_deref(),
             public_base_url.as_deref(),
             &auth_servers,
             auth_authorization_endpoint.as_deref(),
@@ -210,8 +207,6 @@ pub(crate) fn dispatch_mcp(
             control_url.as_deref(),
             control_internal_url.as_deref(),
             control_token.as_deref(),
-            control_authority_public_key.as_ref(),
-            &control_authority_trusted_public_keys,
         ),
     }
 }

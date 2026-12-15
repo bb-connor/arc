@@ -17,17 +17,17 @@ pub(crate) enum TrustCommands {
         access_config: PathBuf,
 
         /// Enroll a canonical pk1. Receipt public key. Repeat for each signer.
-        /// Required unless --trusted-kernel-keys-file is supplied.
+        /// Required unless --trusted-receipt-keys-file is supplied.
         #[arg(
-            long = "trusted-kernel-key",
+            long = "trusted-receipt-key",
             value_name = "PK1_PUBLIC_KEY",
-            conflicts_with = "trusted_kernel_keys_file"
+            conflicts_with = "trusted_receipt_keys_file"
         )]
-        trusted_kernel_keys: Vec<String>,
+        trusted_receipt_keys: Vec<String>,
 
-        /// Read Receipt pins at startup from a nonempty JSON list of canonical pk1. public keys.
+        /// pk1 pin file (`{"signerPublicKeys":[...]}`) of the Receipt keys, read at startup.
         #[arg(long, value_name = "PATH")]
-        trusted_kernel_keys_file: Option<PathBuf>,
+        trusted_receipt_keys_file: Option<PathBuf>,
 
         /// Witnessed authority-key transparency runtime configuration.
         ///
@@ -84,6 +84,15 @@ pub(crate) enum TrustCommands {
         /// Optional file-backed permissionless federation policy registry.
         #[arg(long)]
         federation_policies_file: Option<PathBuf>,
+
+        /// Enrolled own-organization FederationIdentity key (`pk1.` text).
+        /// Repeat for each key. Without one every federation admission
+        /// policy is refused.
+        #[arg(long = "federation-identity-key", value_name = "PK1")]
+        federation_identity_keys: Vec<String>,
+
+        #[command(flatten)]
+        pin_files: TrustServicePinFiles,
 
         /// Optional file-backed SCIM lifecycle registry for external IdP provisioning and deprovisioning.
         #[arg(long)]
@@ -220,48 +229,36 @@ pub(crate) enum TrustCommands {
 
     /// Export a signed insurer-facing behavioral feed from canonical trust data.
     BehavioralFeed {
-        #[command(flatten)]
-        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustBehavioralFeedCommands,
     },
 
     /// Export a signed exposure ledger from canonical trust and underwriting data.
     ExposureLedger {
-        #[command(flatten)]
-        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustExposureLedgerCommands,
     },
 
     /// Export a signed subject-scoped credit scorecard from exposure and reputation data.
     CreditScorecard {
-        #[command(flatten)]
-        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustCreditScorecardCommands,
     },
 
     /// Export a signed live capital book with explicit source-of-funds attribution.
     CapitalBook {
-        #[command(flatten)]
-        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustCapitalBookCommands,
     },
 
     /// Issue one custody-neutral escrow or reserve instruction artifact.
     CapitalInstruction {
-        #[command(flatten)]
-        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustCapitalInstructionCommands,
     },
 
     /// Issue one simulation-first capital-allocation decision for a governed action.
     CapitalAllocation {
-        #[command(flatten)]
-        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustCapitalAllocationCommands,
     },
@@ -300,8 +297,6 @@ pub(crate) enum TrustCommands {
 
     /// Export one signed provider-facing risk package over canonical credit truth.
     ProviderRiskPackage {
-        #[command(flatten)]
-        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustProviderRiskPackageCommands,
     },
@@ -324,8 +319,6 @@ pub(crate) enum TrustCommands {
 
     /// Export a signed underwriting policy-input snapshot from canonical trust data.
     UnderwritingInput {
-        #[command(flatten)]
-        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
         #[command(subcommand)]
         command: TrustUnderwritingInputCommands,
     },
@@ -417,7 +410,7 @@ pub(crate) enum TrustCommands {
         #[arg(long)]
         output: PathBuf,
 
-        /// Persistent seed file used to sign the federated delegation policy.
+        /// Existing `federation_identity` role seed file (`chio key generate --role federation_identity`).
         #[arg(long)]
         signing_seed_file: PathBuf,
 
@@ -556,6 +549,12 @@ pub(crate) enum TrustFederationPolicyCommands {
         /// Local registry file to inspect when not using --control-url.
         #[arg(long)]
         federation_policies_file: Option<PathBuf>,
+
+        /// Enrolled own-organization FederationIdentity key (`pk1.` text)
+        /// every local record must verify under. Repeat for each key.
+        /// Required with --federation-policies-file.
+        #[arg(long = "federation-identity-key", value_name = "PK1")]
+        federation_identity_keys: Vec<String>,
     },
 
     /// Read one published permissionless federation policy.
@@ -567,6 +566,12 @@ pub(crate) enum TrustFederationPolicyCommands {
         /// Local registry file to inspect when not using --control-url.
         #[arg(long)]
         federation_policies_file: Option<PathBuf>,
+
+        /// Enrolled own-organization FederationIdentity key (`pk1.` text)
+        /// every local record must verify under. Repeat for each key.
+        /// Required with --federation-policies-file.
+        #[arg(long = "federation-identity-key", value_name = "PK1")]
+        federation_identity_keys: Vec<String>,
     },
 
     /// Create or update one permissionless federation policy record from JSON.
@@ -578,6 +583,12 @@ pub(crate) enum TrustFederationPolicyCommands {
         /// Local registry file to update when not using --control-url.
         #[arg(long)]
         federation_policies_file: Option<PathBuf>,
+
+        /// Enrolled own-organization FederationIdentity key (`pk1.` text)
+        /// every local record must verify under. Repeat for each key.
+        /// Required with --federation-policies-file.
+        #[arg(long = "federation-identity-key", value_name = "PK1")]
+        federation_identity_keys: Vec<String>,
     },
 
     /// Delete one permissionless federation policy record.
@@ -589,6 +600,12 @@ pub(crate) enum TrustFederationPolicyCommands {
         /// Local registry file to update when not using --control-url.
         #[arg(long)]
         federation_policies_file: Option<PathBuf>,
+
+        /// Enrolled own-organization FederationIdentity key (`pk1.` text)
+        /// every local record must verify under. Repeat for each key.
+        /// Required with --federation-policies-file.
+        #[arg(long = "federation-identity-key", value_name = "PK1")]
+        federation_identity_keys: Vec<String>,
     },
 
     /// Evaluate admission for one peer under a published federation policy.
@@ -691,15 +708,11 @@ pub(crate) enum TrustAuthorizationContextCommands {
 
 #[derive(Subcommand)]
 pub(crate) enum TrustRuntimeAttestationAppraisalCommands {
-    /// Export a signed runtime-attestation appraisal report from local input or trust-control.
+    /// Export a signed runtime-attestation appraisal report from trust-control.
     Export {
         /// Input JSON or YAML file containing a RuntimeAttestationEvidence payload.
         #[arg(long)]
         input: PathBuf,
-
-        /// Optional HushSpec policy used to evaluate policy-visible outcomes locally.
-        #[arg(long)]
-        policy_file: Option<PathBuf>,
     },
     /// Export a signed portable runtime-attestation appraisal result artifact.
     ExportResult {
@@ -710,10 +723,6 @@ pub(crate) enum TrustRuntimeAttestationAppraisalCommands {
         /// Input JSON or YAML file containing a RuntimeAttestationEvidence payload.
         #[arg(long)]
         input: PathBuf,
-
-        /// Optional HushSpec policy used to evaluate exporter-visible outcomes locally.
-        #[arg(long)]
-        policy_file: Option<PathBuf>,
     },
     /// Evaluate a signed external runtime-attestation appraisal result against local import policy.
     Import {
@@ -724,6 +733,12 @@ pub(crate) enum TrustRuntimeAttestationAppraisalCommands {
         /// JSON or YAML file containing a RuntimeAttestationImportedAppraisalPolicy payload.
         #[arg(long)]
         policy_file: PathBuf,
+
+        /// pk1 pin file (`{"signerPublicKeys":[...]}`) of the appraisal
+        /// result signers to accept. Required for a local import; with
+        /// `--control-url` the service applies its own pinned signers.
+        #[arg(long, value_name = "PATH")]
+        import_signers_file: Option<PathBuf>,
     },
 }
 
@@ -861,10 +876,6 @@ pub(crate) enum TrustCapitalInstructionCommands {
         /// JSON or YAML capital-instruction input file.
         #[arg(long)]
         input_file: PathBuf,
-        /// Trusted capital execution authority public key (hex). Repeat for
-        /// each key. Local issuance without --control-url refuses when unset.
-        #[arg(long = "capital-authority-key")]
-        capital_authority_keys: Vec<String>,
     },
 }
 
@@ -878,10 +889,6 @@ pub(crate) enum TrustCapitalAllocationCommands {
         /// Optional local certification registry file used when not using --control-url.
         #[arg(long)]
         certification_registry_file: Option<PathBuf>,
-        /// Trusted capital execution authority public key (hex). Repeat for
-        /// each key. Local issuance without --control-url refuses when unset.
-        #[arg(long = "capital-authority-key")]
-        capital_authority_keys: Vec<String>,
     },
 }
 
@@ -1149,10 +1156,6 @@ pub(crate) enum TrustCreditLossLifecycleCommands {
         /// Optional reserve-control description recorded on the lifecycle artifact.
         #[arg(long)]
         description: Option<String>,
-        /// Trusted capital execution authority public key (hex). Repeat for
-        /// each key. Local issuance without --control-url refuses when unset.
-        #[arg(long = "capital-authority-key")]
-        capital_authority_keys: Vec<String>,
     },
 
     /// List persisted bond loss-lifecycle artifacts.
@@ -1388,10 +1391,6 @@ pub(crate) enum TrustLiabilityMarketCommands {
         /// JSON or YAML adjudication input file.
         #[arg(long)]
         input_file: PathBuf,
-        /// JSON file containing the operator roster policy (roster, allowed decision rules,
-        /// roster anchor). Required when --control-url is not set.
-        #[arg(long)]
-        roster_policy_file: Option<PathBuf>,
     },
 
     /// Issue and persist a signed liability claim payout instruction from JSON or YAML input.
@@ -1399,9 +1398,6 @@ pub(crate) enum TrustLiabilityMarketCommands {
         /// JSON or YAML claim payout instruction input file.
         #[arg(long)]
         input_file: PathBuf,
-        /// JSON file containing the operator roster policy. Required when --control-url is not set.
-        #[arg(long)]
-        roster_policy_file: Option<PathBuf>,
     },
 
     /// Issue and persist a signed liability claim payout receipt from JSON or YAML input.
@@ -1416,13 +1412,6 @@ pub(crate) enum TrustLiabilityMarketCommands {
         /// JSON or YAML claim settlement instruction input file.
         #[arg(long)]
         input_file: PathBuf,
-        /// JSON file containing the operator roster policy. Required when --control-url is not set.
-        #[arg(long)]
-        roster_policy_file: Option<PathBuf>,
-        /// Trusted capital execution authority public key (hex). Repeat for
-        /// each key. Local issuance without --control-url refuses when unset.
-        #[arg(long = "capital-authority-key")]
-        capital_authority_keys: Vec<String>,
     },
 
     /// Issue and persist a signed liability claim settlement receipt from JSON or YAML input.
@@ -1713,4 +1702,38 @@ pub(crate) enum TrustConfigCommands {
         #[arg(long)]
         tenant: Option<String>,
     },
+}
+
+/// Pin and seed files `chio trust serve` passes to the service unparsed. The
+/// service loads each once at startup through its own pin-file loader.
+#[derive(clap::Args, Clone, Debug, Default)]
+pub(crate) struct TrustServicePinFiles {
+    /// pk1 pin file (`{"signerPublicKeys":[...]}`) of the signers whose
+    /// runtime-attestation appraisal results the service imports. Without it
+    /// every import is refused.
+    #[arg(long = "runtime-attestation-import-signers-file", value_name = "PATH")]
+    pub(crate) runtime_attestation_import_signers: Option<PathBuf>,
+
+    /// pk1 pin file of the Subject keys that sign registry verifier policies.
+    /// Without it every registry verifier policy is refused.
+    #[arg(
+        long = "trusted-passport-verifier-policy-keys-file",
+        value_name = "PATH"
+    )]
+    pub(crate) trusted_passport_verifier_policy_keys: Option<PathBuf>,
+
+    /// Trusted-partner issuer pins (pk1, Capability role) per partner id. The
+    /// challenge and federated-issue doors also accept these issuers.
+    #[arg(long = "trusted-partner-issuers-file", value_name = "PATH")]
+    pub(crate) trusted_partner_issuers: Option<PathBuf>,
+
+    /// `chio-seed.v1` file bound to the TrustServiceAttestation role. Discovery
+    /// and transparency documents sign with it.
+    #[arg(long = "trust-service-attestation-seed-file", value_name = "PATH")]
+    pub(crate) trust_service_attestation_seed: Option<PathBuf>,
+
+    /// Certifier pins (Subject role). Without them every certification
+    /// publish is refused with CERTIFIER_PINS_UNCONFIGURED.
+    #[command(flatten)]
+    pub(crate) certifier_pins: super::CertifierPinsFile,
 }

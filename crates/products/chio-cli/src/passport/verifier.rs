@@ -16,10 +16,13 @@ pub(crate) fn cmd_passport_policy_create(
         control_token,
     } = args;
     let now = unix_now()?;
-    let keypair = load_or_create_authority_keypair(signing_seed_file)?;
+    let signer = crate::load_schema_role_signer(
+        signing_seed_file,
+        chio_credentials::PASSPORT_VERIFIER_POLICY_SCHEMA,
+    )?;
     let policy = load_passport_verifier_policy(policy_path)?;
     let document = create_signed_passport_verifier_policy(
-        &keypair, policy_id, verifier, now, expires_at, policy,
+        &signer, policy_id, verifier, now, expires_at, policy,
     )?;
 
     ensure_parent_dir(output)?;

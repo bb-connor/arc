@@ -59,6 +59,7 @@ pub mod fiscal_state_anchor;
 pub mod fiscal_state_commit;
 pub mod fiscal_state_recovery;
 pub mod issuance;
+pub mod key_admin;
 mod keyring_runtime;
 pub mod passport_revocation;
 pub mod passport_revocation_feed;
@@ -281,10 +282,11 @@ pub(crate) use pinned_key_file::load_pinned_key_file;
 mod role_seed_source;
 pub mod server_transport;
 pub use chio_keyring::seed_file::SeedBinding;
-pub use role_seed_source::RoleSeedDirectory;
+pub use role_seed_source::{load_pinned_role_seed_file, RoleSeedDirectory};
 mod signing_custody;
 pub use signing_custody::{
-    load_existing_authority_keypair, load_role_seed, read_private_signing_custody,
+    load_existing_authority_keypair, load_role_seed, load_schema_role_signer,
+    read_private_signing_custody,
 };
 
 pub fn issue_default_capabilities(
@@ -564,11 +566,12 @@ mod tests {
             durable_admission_sidecar_path(&session_database).expect("derive admission sidecar");
         assert_ne!(admission_database, session_database);
 
-        let runtime = DurableAdmissionRuntime::open(&admission_database)
+        let receipt = crate::test_keys::keypair(73);
+        let kernel_public_key = receipt.public_key();
+        let runtime = DurableAdmissionRuntime::open(&admission_database, &kernel_public_key)
             .expect("open durable admission runtime");
-        let kernel_public_key = runtime.kernel_keypair().public_key();
-        let mut first = make_kernel_with_key(false, runtime.kernel_keypair());
-        let mut second = make_kernel_with_key(false, runtime.kernel_keypair());
+        let mut first = make_kernel_with_key(false, receipt.clone());
+        let mut second = make_kernel_with_key(false, receipt);
         runtime
             .attach(&mut first, None)
             .expect("attach first durable kernel");
@@ -576,36 +579,34 @@ mod tests {
             .attach(&mut second, None)
             .expect("attach second durable kernel");
 
-        assert!(DurableAdmissionRuntime::open(&admission_database).is_err());
+        assert!(DurableAdmissionRuntime::open(&admission_database, &kernel_public_key).is_err());
 
         drop(first);
         drop(second);
         drop(runtime);
-        let reopened = DurableAdmissionRuntime::open(&admission_database)
+        let reopened = DurableAdmissionRuntime::open(&admission_database, &kernel_public_key)
             .expect("serving owner released after shared runtimes drop");
-        assert_eq!(reopened.kernel_keypair().public_key(), kernel_public_key);
+        assert_eq!(reopened.kernel_receipt_key(), kernel_public_key);
     }
 
     #[test]
-    fn durable_admission_runtime_rejects_a_lost_signing_seed() {
+    fn durable_admission_runtime_rejects_a_different_receipt_key() {
         let directory =
             chio_test_support::private_tempdir().expect("create durable admission test directory");
         create_private_directory(directory.path()).expect("secure test directory");
         let admission_database = directory.path().join("admission.sqlite3");
-        let runtime = DurableAdmissionRuntime::open(&admission_database)
-            .expect("open durable admission runtime");
+        let runtime =
+            DurableAdmissionRuntime::open(&admission_database, &crate::test_keys::public_key(73))
+                .expect("open durable admission runtime");
         drop(runtime);
 
-        let seed_path = durable_admission::durable_admission_kernel_seed_path(&admission_database)
-            .expect("derive durable admission seed path");
-        std::fs::remove_file(seed_path).expect("remove durable admission seed");
-
-        let error = DurableAdmissionRuntime::open(&admission_database)
-            .err()
-            .expect("lost signing seed must not rebind durable admission state");
+        let error =
+            DurableAdmissionRuntime::open(&admission_database, &crate::test_keys::public_key(74))
+                .err()
+                .expect("another Receipt key must not rebind durable admission state");
         assert!(error
             .to_string()
-            .contains("bound to a different kernel signing key"));
+            .contains("bound to a different kernel Receipt key"));
     }
 
     #[test]

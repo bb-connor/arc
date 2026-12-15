@@ -2,8 +2,6 @@ use super::*;
 use std::path::{Path, PathBuf};
 
 pub(super) struct PublicSettlementRuntimeHashes {
-    pub(super) root_registry: String,
-    pub(super) identity_registry: String,
     pub(super) escrow: String,
     pub(super) bond_vault: String,
 }
@@ -26,12 +24,6 @@ pub(super) fn public_settlement_runtime_hashes(
         )));
     }
     Ok(PublicSettlementRuntimeHashes {
-        root_registry: contract_package_runtime_hash(&package, "root_registry", &package_path)?,
-        identity_registry: contract_package_runtime_hash(
-            &package,
-            "identity_registry",
-            &package_path,
-        )?,
         escrow: contract_package_runtime_hash(&package, "escrow", &package_path)?,
         bond_vault: contract_package_runtime_hash(&package, "bond_vault", &package_path)?,
     })

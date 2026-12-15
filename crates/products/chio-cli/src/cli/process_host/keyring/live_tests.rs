@@ -1,8 +1,8 @@
 //! Retained broker authority must follow current authenticated lifecycle state.
 use super::*;
-use chio_core_types::{Ed25519Backend, Keypair, SigningBackend};
+use chio_core_types::{AuthorityRole, Keypair, RoleSigner, Signer as _};
 use chio_kernel::CapabilityAuthority;
-use chio_keyring::*;
+use chio_keyring::{test_support, *};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -32,41 +32,67 @@ struct Fixture {
     _directory: tempfile::TempDir,
     clock: Arc<MutableClock>,
     store: Arc<SqliteKeyLogStore>,
-    operator: Ed25519Backend,
-    old: Ed25519Backend,
-    new: Ed25519Backend,
+    operator: RoleSigner,
+    old: Keypair,
+    new: Keypair,
     genesis: SignedKeyLogEvent,
     rotation: SignedKeyLogEvent,
 }
 
-fn backend(seed: u8) -> Ed25519Backend {
-    Ed25519Backend::new(Keypair::from_seed(&[seed; 32]))
+fn keypair(seed: u8) -> Keypair {
+    Keypair::from_seed(&[seed; 32])
+}
+
+fn role_signer(role: AuthorityRole, seed: u8) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(keypair(seed)))
 }
 
 impl Fixture {
     fn new() -> TestResult<Self> {
         let directory = chio_test_support::private_tempdir()?;
-        let bootstrap = backend(1);
-        let operator = backend(2);
-        let old = backend(3);
-        let new = backend(4);
-        let witness = backend(5);
+        let bootstrap = keypair(1);
+        let operator = role_signer(AuthorityRole::KeyLogOperator, 2);
+        let old = keypair(3);
+        let new = keypair(4);
+        let witness = role_signer(AuthorityRole::KeyLogWitness, 5);
         let witness_id = WitnessId::new("witness.retained-host")?;
-        let policy = KeyLogPolicy::new(KeyLogPolicyConfig {
-            log_id: LogId::new("log.retained-host")?,
+        let mut genesis_body = KeyLogEventBody {
+            schema: KEY_LOG_EVENT_SCHEMA.into(),
+            log_id: LogId::new(test_support::UNDERIVED_LOG_ID)?,
+            sequence: 0,
+            event_id: EventId::new("genesis.0")?,
+            previous_event_hash: None,
             authority_id: AuthorityId::new("authority.retained-host")?,
-            bootstrap_key: bootstrap.public_key()?,
-            operator_key: operator.public_key()?,
-            witness_roster_id: WitnessRosterId::new("roster.retained-host")?,
-            witness_keys: BTreeMap::from([(witness_id.clone(), witness.public_key().unwrap())]),
-            recovery_policy_id: RecoveryPolicyId::new("recovery.retained-host")?,
-            recovery_keys: BTreeMap::new(),
-            recovery_threshold: 0,
-            max_checkpoint_future_skew: 0,
-        })?
+            key_id: old.public_key().id(),
+            public_key: old.public_key(),
+            operation: KeyLogOperation::Genesis {
+                role: AuthorityRole::Capability,
+            },
+            effective_at: 1_000,
+            verify_until: None,
+            reason: None,
+            issued_at: 1_000,
+        };
+        let policy = test_support::enrolled_genesis_policy(
+            KeyLogPolicyConfig {
+                role: AuthorityRole::Capability,
+                cold_root: test_support::test_cold_root()?.public_key().clone(),
+                log_id: genesis_body.log_id.clone(),
+                authority_id: genesis_body.authority_id.clone(),
+                bootstrap_key: bootstrap.public_key(),
+                operator_key: operator.public_key()?,
+                witness_roster_id: WitnessRosterId::new("roster.retained-host")?,
+                witness_keys: BTreeMap::from([(witness_id.clone(), witness.public_key()?)]),
+                recovery_policy_id: RecoveryPolicyId::new("recovery.retained-host")?,
+                recovery_keys: BTreeMap::new(),
+                recovery_threshold: 0,
+                max_checkpoint_future_skew: 0,
+            },
+            &mut genesis_body,
+        )?
         .with_auditor_roots(BTreeMap::from([
-            ("audit.a".into(), backend(6).public_key().unwrap()),
-            ("audit.b".into(), backend(7).public_key().unwrap()),
+            ("audit.a".into(), keypair(6).public_key()),
+            ("audit.b".into(), keypair(7).public_key()),
         ]))?;
         let clock = Arc::new(MutableClock {
             millis: AtomicU64::new(1_000),
@@ -78,27 +104,12 @@ impl Fixture {
             SigningTopology::LocalSingleWriter,
             clock.clone(),
         )?);
-        let body = KeyLogEventBody {
-            schema: KEY_LOG_EVENT_SCHEMA.into(),
-            log_id: policy.log_id().clone(),
-            sequence: 0,
-            event_id: EventId::new("event.genesis")?,
-            previous_event_hash: None,
-            authority_id: policy.authority_id().clone(),
-            key_id: derive_key_id(old.public_key()?.algorithm(), &old.public_key()?)?,
-            algorithm: old.public_key().unwrap().algorithm(),
-            public_key: old.public_key()?,
-            operation: KeyLogOperation::Genesis,
-            effective_at: 1_000,
-            verify_until: None,
-            reason: None,
-            issued_at: 1_000,
-        };
         let genesis = SignedKeyLogEvent {
             authorizations: KeyLogAuthorizations::bootstrap(BootstrapAuthorization::sign(
-                &body, &bootstrap,
+                &genesis_body,
+                &bootstrap,
             )?),
-            body,
+            body: genesis_body,
         };
         store.append_event(&genesis, &operator)?;
         clock.millis.store(2_000, Ordering::SeqCst);
@@ -106,12 +117,11 @@ impl Fixture {
             schema: KEY_LOG_EVENT_SCHEMA.into(),
             log_id: policy.log_id().clone(),
             sequence: 1,
-            event_id: EventId::new("event.rotation")?,
+            event_id: EventId::new("rotate.1")?,
             previous_event_hash: Some(genesis.envelope_hash()?),
             authority_id: policy.authority_id().clone(),
-            key_id: derive_key_id(new.public_key()?.algorithm(), &new.public_key()?)?,
-            algorithm: new.public_key().unwrap().algorithm(),
-            public_key: new.public_key()?,
+            key_id: new.public_key().id(),
+            public_key: new.public_key(),
             operation: KeyLogOperation::Rotate {
                 previous_key_id: genesis.body.key_id,
                 witness_roster_id: policy.witness_roster_id().clone(),
@@ -161,7 +171,7 @@ impl Fixture {
         live_key_log()?;
         Ok(ParentAuthority {
             inner: chio_kernel::GovernedCapabilityAuthority::new(
-                Arc::new(backend(4)),
+                role_signer(AuthorityRole::Capability, 4),
                 self.clock.clone(),
             ),
             live_key_log,
@@ -174,12 +184,11 @@ impl Fixture {
             schema: KEY_LOG_EVENT_SCHEMA.into(),
             log_id: self.genesis.body.log_id.clone(),
             sequence: 2,
-            event_id: EventId::new("event.terminal")?,
+            event_id: EventId::new(format!("{}.2", operation.name()))?,
             previous_event_hash: Some(self.rotation.envelope_hash()?),
             authority_id: self.genesis.body.authority_id.clone(),
             key_id: self.genesis.body.key_id,
-            algorithm: self.old.public_key().unwrap().algorithm(),
-            public_key: self.old.public_key()?,
+            public_key: self.old.public_key(),
             operation,
             effective_at: 4_000,
             verify_until: None,
@@ -187,10 +196,9 @@ impl Fixture {
             issued_at: 4_000,
         };
         let event = SignedKeyLogEvent {
-            authorizations: KeyLogAuthorizations {
-                old_key: Some(OldKeyAuthorization::sign(&body, &self.new)?),
-                ..KeyLogAuthorizations::default()
-            },
+            authorizations: KeyLogAuthorizations::active_key(ActiveKeyAuthorization::sign(
+                &body, &self.new,
+            )?),
             body,
         };
         self.store.append_event(&event, &self.operator)?;
@@ -204,22 +212,22 @@ fn kg2_retained_host_excludes_key_at_owned_clock_deadline() -> TestResult {
     let authority = fixture.authority()?;
     assert!(authority
         .trusted_public_keys()
-        .contains(&fixture.old.public_key().unwrap()));
+        .contains(&fixture.old.public_key()));
     fixture.clock.millis.store(9_000, Ordering::SeqCst);
     let state = fixture.store.load_state()?.ok_or("missing state")?;
     assert!(!state
         .witnessed_verification_keys_at(9_000)
         .iter()
-        .any(|key| key.public_key == fixture.old.public_key().unwrap()));
+        .any(|key| key.public_key == fixture.old.public_key()));
     assert!(
         !authority
             .trusted_public_keys()
-            .contains(&fixture.old.public_key().unwrap()),
+            .contains(&fixture.old.public_key()),
         "retained authority cached the expired issuer"
     );
     assert!(
         authority
-            .check_issuer_lifecycle(&fixture.old.public_key().unwrap(), 1, 2)
+            .check_issuer_lifecycle(&fixture.old.public_key(), 1, 2)
             .is_err(),
         "caller time must not override owned deadline"
     );
@@ -236,15 +244,15 @@ fn kg2_retained_host_excludes_retired_and_revoked_keys() -> TestResult {
         assert!(!state
             .witnessed_verification_keys_at(4_000)
             .iter()
-            .any(|key| key.public_key == fixture.old.public_key().unwrap()));
+            .any(|key| key.public_key == fixture.old.public_key()));
         assert!(
             !authority
                 .trusted_public_keys()
-                .contains(&fixture.old.public_key().unwrap()),
+                .contains(&fixture.old.public_key()),
             "retained authority cached terminal issuer"
         );
         assert!(authority
-            .check_issuer_lifecycle(&fixture.old.public_key().unwrap(), 1, 4)
+            .check_issuer_lifecycle(&fixture.old.public_key(), 1, 4)
             .is_err());
     }
     Ok(())
@@ -254,10 +262,10 @@ fn kg2_retained_host_excludes_retired_and_revoked_keys() -> TestResult {
 fn kg2_retained_host_rejects_issuance_at_or_after_rotation_cutoff() -> TestResult {
     let fixture = Fixture::new()?;
     let authority = fixture.authority()?;
-    authority.check_issuer_lifecycle(&fixture.old.public_key().unwrap(), 1, 2)?;
+    authority.check_issuer_lifecycle(&fixture.old.public_key(), 1, 2)?;
     assert!(
         authority
-            .check_issuer_lifecycle(&fixture.old.public_key().unwrap(), 2, 2)
+            .check_issuer_lifecycle(&fixture.old.public_key(), 2, 2)
             .is_err(),
         "old issuer signed at the deactivation cutoff"
     );
@@ -274,7 +282,7 @@ fn kg2_retained_host_refuses_owned_clock_outage() -> TestResult {
         "clock outage must not use cached keys"
     );
     assert!(authority
-        .check_issuer_lifecycle(&fixture.old.public_key().unwrap(), 1, 2)
+        .check_issuer_lifecycle(&fixture.old.public_key(), 1, 2)
         .is_err());
     Ok(())
 }

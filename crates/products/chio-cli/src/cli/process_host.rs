@@ -60,11 +60,11 @@ mod swarm;
 pub(crate) struct ProcessReceiptKeys {
     /// Trusted Receipt signer in canonical pk1. text. Repeat for each enrolled key.
     #[arg(
-        long = "trusted-kernel-key",
+        long = "trusted-receipt-key",
         value_name = "PK1_PUBLIC_KEY",
         required = true
     )]
-    trusted_kernel_keys: Vec<String>,
+    trusted_receipt_keys: Vec<String>,
 }
 
 #[cfg(unix)]
@@ -75,7 +75,7 @@ impl ProcessReceiptKeys {
     ) -> Result<(), CliError> {
         // Keep the operator's controller alive for the entire host operation.
         let (_controller, source) = crate::runtime_cli::receipt_trust::operator_receipt_trust(
-            &self.trusted_kernel_keys,
+            &self.trusted_receipt_keys,
             None,
         )?;
         run(&source)
@@ -117,7 +117,7 @@ pub(crate) enum ProcessCommands {
         #[arg(long)]
         artifact: PathBuf,
         #[arg(long)]
-        trusted_kernel_pubkey: PathBuf,
+        trusted_receipt_key: PathBuf,
         #[arg(long)]
         runtime_id: String,
         /// External operator pin for each native server, repeated as SERVER=PUBLIC_KEY.
@@ -144,7 +144,7 @@ pub(crate) enum ProcessCommands {
         #[arg(long)]
         artifact: PathBuf,
         #[arg(long)]
-        trusted_kernel_pubkey: PathBuf,
+        trusted_receipt_key: PathBuf,
         #[arg(long)]
         runtime_id: String,
         /// Original caller request, independently retained by the verifier.
@@ -176,7 +176,7 @@ pub(crate) enum ProcessCommands {
         #[arg(long)]
         artifact: PathBuf,
         #[arg(long)]
-        trusted_kernel_pubkey: PathBuf,
+        trusted_receipt_key: PathBuf,
         #[arg(long)]
         runtime_id: String,
         /// External operator pin for each native server, repeated as SERVER=PUBLIC_KEY.
@@ -341,12 +341,12 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
             }
             ProcessCommands::VerifyOutcomes {
                 artifact,
-                trusted_kernel_pubkey,
+                trusted_receipt_key,
                 runtime_id,
                 trusted_launch_policy_signer,
             } => call_evidence::verify_outcomes(
                 &artifact,
-                &trusted_kernel_pubkey,
+                &trusted_receipt_key,
                 &runtime_id,
                 &trusted_launch_policy_signer,
             ),
@@ -379,7 +379,7 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
             }
             ProcessCommands::VerifyCall {
                 artifact,
-                trusted_kernel_pubkey,
+                trusted_receipt_key,
                 runtime_id,
                 request,
                 context,
@@ -387,7 +387,7 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
                 trusted_keylog_verifier,
             } => call_evidence::verify_file(
                 &artifact,
-                &trusted_kernel_pubkey,
+                &trusted_receipt_key,
                 &runtime_id,
                 &request,
                 &context,
@@ -414,12 +414,12 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
             }
             ProcessCommands::VerifyRun {
                 artifact,
-                trusted_kernel_pubkey,
+                trusted_receipt_key,
                 runtime_id,
                 trusted_launch_policy_signer,
             } => run_evidence::verify_file(
                 &artifact,
-                &trusted_kernel_pubkey,
+                &trusted_receipt_key,
                 &runtime_id,
                 &trusted_launch_policy_signer,
             ),
@@ -598,7 +598,7 @@ mod receipt_args_tests {
         let mut args = vec!["process", command, "--state", "host"];
         args.extend_from_slice(options);
         for key in keys {
-            args.extend(["--trusted-kernel-key", *key]);
+            args.extend(["--trusted-receipt-key", *key]);
         }
         use ProcessCommands::*;
         match Process::try_parse_from(args)?.command {
@@ -669,7 +669,7 @@ mod receipt_args_tests {
                 panic!("{command} accepted missing Receipt keys");
             };
             assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
-            assert!(error.to_string().contains("--trusted-kernel-key"));
+            assert!(error.to_string().contains("--trusted-receipt-key"));
             let keys = parse_keys(command, options, &[&first.to_text(), &second.to_text()])?;
             keys.with_source(|source| {
                 let selected = source.snapshot().map_err(super::state::error)?;
@@ -694,7 +694,7 @@ mod receipt_args_tests {
         let key = PublicKey::from_bytes(&[3; PUBLIC_KEY_LEN])?.to_text();
         for keys in [
             ProcessReceiptKeys {
-                trusted_kernel_keys: Vec::new(),
+                trusted_receipt_keys: Vec::new(),
             },
             parse_keys("init", &["--config", "config"], &["invalid"])?,
             parse_keys("serve", &["--socket", "socket"], &[&key, &key])?,
@@ -715,7 +715,7 @@ mod receipt_args_tests {
             "verify-run",
             "--artifact",
             "artifact",
-            "--trusted-kernel-pubkey",
+            "--trusted-receipt-key",
             "pin",
             "--runtime-id",
             "runtime",

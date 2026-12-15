@@ -103,7 +103,7 @@ request above as `request.json`, then invoke it through the installed package:
 
 ```sh
 python -m chio_process.invocation --chio /path/to/chio \
-  --connection operator-connection.json --trusted-kernel-pubkey kernel.pub \
+  --connection operator-connection.json --trusted-receipt-key kernel.pub \
   --request request.json --output operator-attempt-1
 ```
 

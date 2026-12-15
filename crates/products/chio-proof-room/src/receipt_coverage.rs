@@ -1,7 +1,8 @@
 use crate::{input, ProofRoomError};
 use std::{collections::BTreeSet, path::Path};
 
-use chio_core_types::{PublicKey, Signature};
+use chio_core_types::crypto::KeyId;
+use chio_core_types::Signature;
 
 use super::{
     verify_manifest_ref, ProofRoomArtifactRef, ProofRoomReceiptCoverage,
@@ -16,7 +17,7 @@ pub(crate) fn verify(
     bundle_root: &Path,
     coverage: &[ProofRoomReceiptCoverage],
     artifacts: &[ProofRoomArtifactRef],
-    trusted_kernel_keys: &BTreeSet<String>,
+    trusted_kernel_keys: &crate::PinnedKeys,
     require_full_matrix: bool,
 ) -> Result<(), ProofRoomError> {
     if coverage.is_empty() {
@@ -73,7 +74,7 @@ fn verify_covered_category(
     bundle_root: &Path,
     entry: &ProofRoomReceiptCoverage,
     artifacts: &[ProofRoomArtifactRef],
-    trusted_kernel_keys: &BTreeSet<String>,
+    trusted_kernel_keys: &crate::PinnedKeys,
 ) -> Result<(), ProofRoomError> {
     let artifact_path = entry.artifact_path.as_deref().ok_or_else(|| {
         format!(
@@ -159,22 +160,21 @@ fn verify_receipt_signature(
     category: &str,
     receipt_id: &str,
     receipt: &serde_json::Value,
-    trusted_kernel_keys: &BTreeSet<String>,
+    trusted_kernel_keys: &crate::PinnedKeys,
 ) -> Result<(), ProofRoomError> {
     let signature = required_receipt_field(receipt, "signature", category)?;
     let kernel_key = required_receipt_field(receipt, "kernel_key", category)?;
-    let public_key = PublicKey::from_hex(kernel_key).map_err(|error| {
+    let key_id = KeyId::from_hex(kernel_key).map_err(|error| {
         format!("proof-room.receipt-coverage.signature-invalid: {category}: {error}")
     })?;
-    if !trusted_kernel_keys.contains(&public_key.to_hex()) {
+    let Some(public_key) = trusted_kernel_keys.get(&key_id) else {
         return Err((format!("proof-room.receipt-coverage.signer-untrusted: {category}")).into());
-    }
-    let signature = Signature::from_hex(signature).map_err(|error| {
+    };
+    let signature = Signature::from_text(signature).map_err(|error| {
         format!("proof-room.receipt-coverage.signature-invalid: {category}: {error}")
     })?;
     let (schema_id, signed_body) = receipt_signature_body(category, receipt)?;
-    match chio_core_types::crypto::verify_wrapped(&public_key, schema_id, &signed_body, &signature)
-    {
+    match chio_core_types::crypto::verify_wrapped(public_key, schema_id, &signed_body, &signature) {
         Ok(()) => return Ok(()),
         Err(chio_core_types::Error::SignatureRejected) => {}
         Err(error) => {
@@ -293,26 +293,30 @@ mod tests {
 
     fn projection_signed_under(
         schema_id: &str,
-    ) -> Result<(serde_json::Value, BTreeSet<String>), Box<dyn std::error::Error>> {
+    ) -> Result<(serde_json::Value, crate::PinnedKeys), Box<dyn std::error::Error>> {
         projection_with_member_signed_under(PROOF_ROOM_RECEIPT_EVIDENCE_SCHEMA, schema_id)
     }
 
     fn projection_with_member_signed_under(
         member: &str,
         schema_id: &str,
-    ) -> Result<(serde_json::Value, BTreeSet<String>), Box<dyn std::error::Error>> {
+    ) -> Result<(serde_json::Value, crate::PinnedKeys), Box<dyn std::error::Error>> {
         let keypair = Keypair::from_seed(&[41; 32]);
         let mut receipt = serde_json::json!({
             "schema": member,
             "receipt_id": RECEIPT_ID,
             "terminal_status": "allowed_executed",
             "policy_digest": "11".repeat(32),
-            "kernel_key": keypair.public_key().to_hex(),
+            "kernel_key": keypair.public_key().id().to_hex(),
         });
         let signature =
             keypair.sign_wrapped(schema_id, &CanonicalBytes::from_serializable(&receipt)?)?;
-        receipt["signature"] = serde_json::Value::String(signature.to_hex());
-        Ok((receipt, BTreeSet::from([keypair.public_key().to_hex()])))
+        receipt["signature"] = serde_json::Value::String(signature.to_text());
+        let public_key = keypair.public_key();
+        Ok((
+            receipt,
+            crate::PinnedKeys::from([(public_key.id(), public_key)]),
+        ))
     }
 
     #[test]
@@ -353,9 +357,9 @@ mod tests {
 
     #[test]
     fn receipt_evidence_signature_is_rejected_as_chio_receipt() -> TestResult {
-        let (receipt, _) = projection_signed_under(PROOF_ROOM_RECEIPT_EVIDENCE_SCHEMA)?;
-        let signature = Signature::from_hex(receipt["signature"].as_str().ok_or("signature")?)?;
-        let kernel_key = PublicKey::from_hex(receipt["kernel_key"].as_str().ok_or("kernel_key")?)?;
+        let (receipt, keys) = projection_signed_under(PROOF_ROOM_RECEIPT_EVIDENCE_SCHEMA)?;
+        let signature = Signature::from_text(receipt["signature"].as_str().ok_or("signature")?)?;
+        let kernel_key = keys.values().next().ok_or("kernel_key")?.clone();
         let mut body = receipt;
         body.as_object_mut()
             .ok_or("receipt object")?

@@ -4,26 +4,43 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use chio_core::capability::{
     scope::ChioScope,
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner};
 use chio_kernel::{Guard, GuardContext, ToolCallRequest, Verdict};
-use chio_wasm_guards::manifest::{verify_wit_world, REQUIRED_WIT_WORLD};
+use chio_wasm_guards::manifest::{
+    sign_module, verify_signed_module, verify_wit_world, SignedWasmModule, TrustedGuardModuleKeys,
+    VerifiedModule, REQUIRED_WIT_WORLD,
+};
 use chio_wasm_guards::runtime::mock_backend::MockWasmBackend;
 use chio_wasm_guards::{
     Engine, EvalTrace, IncidentWriter, WasmGuard, WasmGuardAbi, WasmGuardError, WatchdogConfig,
 };
 
+const GUARD_NAME: &str = "tool-gate";
+const GUARD_VERSION: &str = "1.4.0";
+
+/// The guard module publisher. Its key reaches the host only through
+/// [`TrustedGuardModuleKeys`], never through the artifact.
+fn guard_module_publisher() -> (RoleSigner, PublicKey) {
+    let keypair = Keypair::generate();
+    let key = keypair.public_key();
+    (
+        RoleSigner::new(AuthorityRole::GuardModule, Arc::new(keypair)),
+        key,
+    )
+}
+
 #[derive(Clone, Debug)]
 struct GuardArtifact {
     digest: String,
     bytes: Vec<u8>,
-    ed25519_verified: bool,
-    sigstore_verified: bool,
+    module_signature: SignedWasmModule,
 }
 
 #[derive(Debug, Default)]
@@ -33,13 +50,13 @@ struct FakeGuardRegistry {
 }
 
 impl FakeGuardRegistry {
-    fn publish(&mut self, name: &str, bytes: &[u8]) -> GuardArtifact {
-        let digest = format!("{name}-{:012x}", bytes.len());
+    fn publish(&mut self, publisher: &RoleSigner, name: &str, bytes: &[u8]) -> GuardArtifact {
+        let module_signature = sign_module(publisher, bytes, name, GUARD_VERSION)
+            .unwrap_or_else(|err| panic!("module signing failed: {err}"));
         let artifact = GuardArtifact {
-            digest: digest.clone(),
+            digest: module_signature.module_hash.clone(),
             bytes: bytes.to_vec(),
-            ed25519_verified: true,
-            sigstore_verified: true,
+            module_signature,
         };
         self.artifacts.insert(name.to_string(), artifact.clone());
         artifact
@@ -54,6 +71,22 @@ impl FakeGuardRegistry {
         let cache_hit = !self.cache_hits.insert(name.to_string());
         Ok((artifact, cache_hit))
     }
+}
+
+/// Admit pulled bytes under the host pin, as every load path must.
+fn admit(
+    artifact: &GuardArtifact,
+    trusted: &TrustedGuardModuleKeys,
+    pin: &PublicKey,
+) -> Result<VerifiedModule, WasmGuardError> {
+    verify_signed_module(
+        artifact.bytes.clone(),
+        &artifact.module_signature,
+        GUARD_NAME,
+        GUARD_VERSION,
+        &pin.id(),
+        trusted,
+    )
 }
 
 #[derive(Debug, Default)]
@@ -154,31 +187,33 @@ fn loaded_allowing_backend(bytes: &[u8]) -> Result<Box<dyn WasmGuardAbi>, WasmGu
 }
 
 fn capability_request() -> (ToolCallRequest, ChioScope, String, String) {
+    // Separate capability issuer and subject keys; the issuer signs under
+    // the Capability role and the subject is named by KeyId only.
     let issuer = Keypair::generate();
-    let subject = Keypair::generate();
-    let signer = Keypair::generate();
+    let subject = Keypair::generate().public_key();
     let scope = ChioScope::default();
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-guard-platform".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.id(),
             scope: scope.clone(),
             issued_at: 0,
             expires_at: u64::MAX,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &signer,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer)),
     )
     .unwrap_or_else(|err| panic!("capability signing failed: {err}"));
+    let agent_id = subject.id().to_hex();
 
     let request = ToolCallRequest {
         request_id: "req-guard-platform".to_string(),
         capability,
         tool_name: "guarded_tool".to_string(),
         server_id: "srv".to_string(),
-        agent_id: "agent-1".to_string(),
+        agent_id: agent_id.clone(),
         arguments: serde_json::json!({"path": "/tmp/example"}),
         dpop_proof: None,
         execution_nonce: None,
@@ -192,7 +227,7 @@ fn capability_request() -> (ToolCallRequest, ChioScope, String, String) {
         declassification_grant: None,
     };
 
-    (request, scope, "agent-1".to_string(), "srv".to_string())
+    (request, scope, agent_id, "srv".to_string())
 }
 
 fn temp_incident_root() -> PathBuf {
@@ -207,10 +242,13 @@ fn publish_pull_verify_swap_rollback_and_metrics_gate() {
         .unwrap_or_else(|err| panic!("WIT world verification failed: {err}"));
     assert!(verify_wit_world(Some("chio:guard/wrong@9.9.9")).is_err());
 
+    let (publisher, publisher_key) = guard_module_publisher();
+    let (_, foreign_key) = guard_module_publisher();
+    let trusted = TrustedGuardModuleKeys::new([publisher_key.clone()])
+        .unwrap_or_else(|err| panic!("host trust failed: {err}"));
+
     let mut registry = FakeGuardRegistry::default();
-    let published = registry.publish("tool-gate", b"module-v1");
-    assert!(published.ed25519_verified);
-    assert!(published.sigstore_verified);
+    let published = registry.publish(&publisher, GUARD_NAME, b"module-v1");
 
     let (pulled_first, first_cache_hit) = registry
         .pull("tool-gate")
@@ -223,11 +261,29 @@ fn publish_pull_verify_swap_rollback_and_metrics_gate() {
     assert_eq!(pulled_first.digest, pulled_second.digest);
     assert_eq!(pulled_first.bytes, pulled_second.bytes);
 
+    // A cache hit is not admission: both pulls verify against the host pin.
+    let verified = admit(&pulled_first, &trusted, &publisher_key)
+        .unwrap_or_else(|err| panic!("first pull admission failed: {err}"));
+    admit(&pulled_second, &trusted, &publisher_key)
+        .unwrap_or_else(|err| panic!("cached pull admission failed: {err}"));
+    assert_eq!(verified.signer(), &publisher_key.id());
+    assert_eq!(verified.module_hash(), published.digest);
+    assert!(matches!(
+        admit(&pulled_first, &trusted, &foreign_key),
+        Err(WasmGuardError::SignatureVerification(_))
+    ));
+    let mut swapped = pulled_second.clone();
+    swapped.bytes = b"module-evil".to_vec();
+    assert!(matches!(
+        admit(&swapped, &trusted, &publisher_key),
+        Err(WasmGuardError::HashMismatch { .. })
+    ));
+
     let engine = Engine::new(|bytes: &[u8]| loaded_allowing_backend(bytes)).without_blocklist();
     let guard = WasmGuard::new_with_metadata(
-        "tool-gate".to_string(),
-        "1.4.0".to_string(),
-        loaded_allowing_backend(&pulled_first.bytes)
+        GUARD_NAME.to_string(),
+        GUARD_VERSION.to_string(),
+        loaded_allowing_backend(verified.bytes())
             .unwrap_or_else(|err| panic!("initial backend failed: {err}")),
         false,
         Some(published.digest.clone()),
@@ -256,10 +312,13 @@ fn publish_pull_verify_swap_rollback_and_metrics_gate() {
 
     let incident_root = temp_incident_root();
     let _ = std::fs::remove_dir_all(&incident_root);
+    let replacement = registry.publish(&publisher, GUARD_NAME, b"module-v2");
+    let replacement = admit(&replacement, &trusted, &publisher_key)
+        .unwrap_or_else(|err| panic!("replacement admission failed: {err}"));
     let mut watchdog = engine
         .reload_with_watchdog(
             "tool-gate",
-            b"module-v2",
+            replacement.bytes(),
             7,
             WatchdogConfig {
                 max_errors: 5,
