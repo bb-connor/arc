@@ -29,6 +29,7 @@ from pathlib import Path
 FORBIDDEN_FEATURES: tuple[tuple[str, str], ...] = (
     ("*", "test-support"),
     ("chio-core-types", "kat"),
+    ("chio-core-types", "wrapper-capture"),
 )
 
 NON_DEV_KINDS = (None, "build")

@@ -142,6 +142,15 @@ class TestOnlyFeatureTests(unittest.TestCase):
         )
         self.assert_refused(workspace, "chio-core-types/kat")
 
+    def test_core_types_wrapper_capture_on_a_normal_edge_is_refused(self) -> None:
+        workspace = (
+            Workspace()
+            .package("chio-core-types", {"default": [], "wrapper-capture": []})
+            .package("chio-harness", {"default": []})
+            .depend("chio-harness", dependency("chio-core-types", features=("wrapper-capture",)))
+        )
+        self.assert_refused(workspace, "chio-core-types/wrapper-capture")
+
     def test_core_types_kat_on_a_dev_edge_is_allowed(self) -> None:
         workspace = kernel_workspace().depend(
             "chio-harness", dependency("chio-core-types", kind="dev", features=("kat",))
@@ -230,6 +239,7 @@ class TestOnlyFeatureTests(unittest.TestCase):
     def test_forbidden_list_is_data(self) -> None:
         self.assertIn(("*", "test-support"), GATE.FORBIDDEN_FEATURES)
         self.assertIn(("chio-core-types", "kat"), GATE.FORBIDDEN_FEATURES)
+        self.assertIn(("chio-core-types", "wrapper-capture"), GATE.FORBIDDEN_FEATURES)
         self.assertTrue(GATE.forbidden("anything", "test-support"))
         self.assertFalse(GATE.forbidden("chio-kernel", "admission-test-support"))
 
