@@ -76,8 +76,9 @@ async fn authenticated_issuance_route_rejects_unsigned_matching_attestation(
     let response = super::super::build_router(state.clone())
         .oneshot(request(&payload))
         .await?;
-    assert_eq!(response.status(), StatusCode::OK);
+    let status = response.status();
     let body = axum::body::to_bytes(response.into_body(), 64 * 1024).await?;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let issued: IssueCapabilityResponse = serde_json::from_slice(&body)?;
     assert_eq!(issued.capability.subject, subject.id());
 
