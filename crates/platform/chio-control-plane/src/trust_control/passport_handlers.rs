@@ -10,7 +10,7 @@ use super::report_validation::{
     load_capability_authority_with_deferred_lineage, validate_caller,
 };
 use super::*;
-use chio_core::crypto::KeySet;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeySet};
 
 #[path = "passport_handlers/public_authority_trust.rs"]
 mod public_authority_trust;
@@ -1223,6 +1223,55 @@ pub(crate) async fn handle_public_launch_oid4vp_request(
     Redirect::temporary(&oid4vp_same_device_url(&request.request_uri)).into_response()
 }
 
+/// Refusal reason for a direct post without its holder key binding.
+const DIRECT_POST_MISSING_BINDING: &str =
+    "OID4VP direct post requires holder_key_binding (CR-1 holder key binding)";
+/// Refusal reason for a direct post without its holder key side table.
+const DIRECT_POST_MISSING_HOLDER_KEYS: &str =
+    "OID4VP direct post requires holder_keys (the subject key and the holder key)";
+
+/// Parse the CR-1 holder inputs of a direct post: the signed holder key
+/// binding and a side table of exactly the subject key and the holder key.
+/// A `KeyId` is the SHA-256 of its key, so the binding's subject DID and
+/// `holderKeyId` fix the only keys that can match; the table cannot add
+/// trust, only supply the bytes. The subject key is pinned for `Subject`
+/// and the holder key for `ExemptJws`.
+fn direct_post_holder_inputs(
+    payload: &Oid4vpDirectPostForm,
+) -> Result<(chio_credentials::SignedHolderKeyBinding, DisjointRoleKeys), String> {
+    let binding_text = payload
+        .holder_key_binding
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+        .ok_or_else(|| DIRECT_POST_MISSING_BINDING.to_string())?;
+    let keys_text = payload
+        .holder_keys
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+        .ok_or_else(|| DIRECT_POST_MISSING_HOLDER_KEYS.to_string())?;
+    let binding: chio_credentials::SignedHolderKeyBinding = serde_json::from_str(binding_text)
+        .map_err(|error| format!("OID4VP holder_key_binding is not valid: {error}"))?;
+    let table: KeySet = serde_json::from_str(keys_text)
+        .map_err(|error| format!("OID4VP holder_keys is not valid: {error}"))?;
+    let subject = DidChio::from_str(&binding.body.subject)
+        .map_err(|error| format!("OID4VP holder_key_binding subject is not did:chio: {error}"))?;
+    if table.len() != 2 {
+        return Err("OID4VP holder_keys must hold exactly the subject key and the holder key".to_string());
+    }
+    let subject_key = table
+        .get(subject.key_id())
+        .ok_or_else(|| "OID4VP holder_keys lacks the binding subject key".to_string())?;
+    let holder_key = table
+        .get(&binding.body.holder_key_id)
+        .ok_or_else(|| "OID4VP holder_keys lacks the binding holder key".to_string())?;
+    let keys = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Subject, subject_key.clone()),
+        (AuthorityRole::ExemptJws, holder_key.clone()),
+    ])
+    .map_err(|error| format!("OID4VP holder_keys are not disjoint role pins: {error}"))?;
+    Ok((binding, keys))
+}
+
 pub(crate) async fn handle_public_submit_oid4vp_response(
     State(state): State<TrustServiceState>,
     Form(payload): Form<Oid4vpDirectPostForm>,
@@ -1235,6 +1284,10 @@ pub(crate) async fn handle_public_submit_oid4vp_response(
     let clock_now = match clock_unix_secs(clock) {
         Ok(now) => now,
         Err(error) => return plain_http_error(StatusCode::SERVICE_UNAVAILABLE, error.code()),
+    };
+    let (holder_binding, holder_keys) = match direct_post_holder_inputs(&payload) {
+        Ok(values) => values,
+        Err(reason) => return plain_http_error(StatusCode::BAD_REQUEST, &reason),
     };
     let unverified_response = match inspect_oid4vp_direct_post_response(&payload.response) {
         Ok(response) => response,
@@ -1312,14 +1365,20 @@ pub(crate) async fn handle_public_submit_oid4vp_response(
     // Refresh trusted time after the issuer-key wait and verify the signed
     // response against it. This yields the passport identity used to plan the
     // lifecycle resolution; it runs before the signed lifecycle URL is fetched.
+    let issuer_keys = match KeySet::from_untrusted_keys(issuer_public_keys) {
+        Ok(keys) => keys,
+        Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    };
     let verify_now = match clock_unix_secs(clock) {
         Ok(now) => now,
         Err(error) => return plain_http_error(StatusCode::SERVICE_UNAVAILABLE, error.code()),
     };
-    let verified = match verify_oid4vp_direct_post_response_with_any_issuer_key(
+    let verified = match verify_oid4vp_direct_post_response(
         &payload.response,
         &request,
-        &issuer_public_keys,
+        &issuer_keys,
+        &holder_binding,
+        &holder_keys,
         verify_now,
     ) {
         Ok(verification) => verification,
@@ -1365,10 +1424,12 @@ pub(crate) async fn handle_public_submit_oid4vp_response(
         Ok(instant) => instant,
         Err(response) => return response,
     };
-    let mut verification = match verify_oid4vp_direct_post_response_with_any_issuer_key(
+    let mut verification = match verify_oid4vp_direct_post_response(
         &payload.response,
         &request,
-        &issuer_public_keys,
+        &issuer_keys,
+        &holder_binding,
+        &holder_keys,
         accept_now,
     ) {
         Ok(verification) => verification,

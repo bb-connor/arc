@@ -69,7 +69,7 @@ use chio_credentials::{
     default_oid4vci_passport_issuer_metadata_with_signing_key,
     ensure_signed_passport_verifier_policy_active, evaluate_portable_reputation,
     inspect_chio_passport_sd_jwt_vc_unverified, inspect_oid4vp_direct_post_response,
-    verify_oid4vp_direct_post_response_with_any_issuer_key,
+    verify_oid4vp_direct_post_response,
     verify_passport_presentation_response_with_policy,
     verify_signed_oid4vp_request_object, verify_signed_passport_verifier_policy,
     AgentPassport, EnterpriseIdentityProvenance, Oid4vciCredentialIssuerMetadata,
