@@ -36,7 +36,7 @@ receipt payloads. Repair or restore an uninspectable store before certification.
 
 Enterprises deploying Chio-governed agent systems must demonstrate to auditors,
 regulators, and internal compliance teams that every agent session operated
-within its authorized boundaries. Chio already produces Ed25519-signed receipts
+within its authorized boundaries. Chio already produces ML-DSA-87-signed receipts
 for every tool call and commits them to Merkle-rooted checkpoint batches. However,
 reconstructing compliance from individual receipts requires tooling that
 understands the full protocol: verifying signatures, replaying scope checks,
@@ -76,7 +76,9 @@ pub const SESSION_COMPLIANCE_CERTIFICATE_SCHEMA: &str =
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionComplianceCertificate {
     pub body: SessionComplianceCertificateBody,
-    /// Ed25519 signature over canonical JSON of `body`.
+    /// Id of the Receipt-role key that signed the certificate.
+    pub signer: KeyId,
+    /// ML-DSA-87 signature over the signing wrapper of the canonical `body`.
     pub signature: Signature,
 }
 
@@ -228,7 +230,10 @@ generate_compliance_certificate(session_id) -> Result<SessionComplianceCertifica
       approval_refs, redaction_profile
 
 3.  For each receipt in sequence order:
-      a. Verify Ed25519 signature against embedded kernel_key.
+      a. Resolve receipt.signer (a key id) among the operator-pinned
+         Receipt-role keys in trusted_kernel_keys.
+         Fail: Err(UntrustedKernelKey { receipt_id, kernel_key }).
+         Verify the ML-DSA-87 signature with the pinned key.
          Fail: Err(InvalidReceiptSignature { receipt_id }).
       b. Verify chain continuity:
          Compute hash = SHA-256(canonical_json_bytes(receipt.body())).
@@ -258,7 +263,8 @@ generate_compliance_certificate(session_id) -> Result<SessionComplianceCertifica
 | Error | Meaning |
 |-------|---------|
 | `EmptySession` | No receipts found for the session |
-| `InvalidReceiptSignature` | A receipt failed Ed25519 verification |
+| `UntrustedKernelKey` | A receipt's signer key id is not among the pinned Receipt-role keys |
+| `InvalidReceiptSignature` | A receipt failed ML-DSA-87 signature verification |
 | `ChainDiscontinuity` | Gap or reordering in the receipt hash chain |
 | `ScopeViolation` | Tool call fell outside its capability's scope |
 | `BudgetExceeded` | Grant invocation or cost limit was exceeded |
@@ -275,8 +281,10 @@ Any error means the session is **non-compliant** and no certificate is issued.
 ```
 verify_compliance_certificate(cert, trusted_kernel_keys) -> Result<()>
 
-1. Verify cert.signature against cert.body using cert.body.issuer_key.
-2. Confirm cert.body.issuer_key is in trusted_kernel_keys.
+1. Resolve cert.signer (a key id) among the pinned Receipt-role keys in
+   trusted_kernel_keys. Verify the ML-DSA-87 cert.signature over cert.body
+   with the pinned key.
+2. Confirm cert.signer equals cert.body.receipt_signer.
 3. Confirm cert.body.schema == "chio.session_compliance_certificate.v1".
 4. Confirm cert.body.guard_summary.failed == 0.
 5. For each budget_summary entry: assert usage <= limit where limits exist.
@@ -296,7 +304,8 @@ verify_compliance_certificate_full(cert, receipt_bundle, trusted_kernel_keys) ->
 2. Confirm receipt_bundle.tool_receipts.len() == cert.body.tool_receipt_count.
 3. Confirm receipt_bundle.child_receipts.len() == cert.body.child_receipt_count.
 4. Confirm total receipt count matches cert.body.total_receipt_count.
-5. Verify each receipt's Ed25519 signature and kernel_key membership.
+5. Resolve each receipt's `signer` key id among trusted_kernel_keys and
+   verify its ML-DSA-87 signature with the pinned key.
 6. Rebuild MerkleTree from canonical_json_bytes of each receipt body in
    canonical session order.
 7. Assert rebuilt root == cert.body.merkle_root.
@@ -321,7 +330,7 @@ computed at creation time. The certificate anchors this chain via `chain_head`
 | **Replay** (duplicate) | Duplicate sequence number or content hash |
 | **Reordering** | Timestamp or sequence inversion during ordered walk |
 | **Truncation** | Tool/child/total receipt count mismatch between certificate and bundle |
-| **Forgery** | Ed25519 signature verification failure |
+| **Forgery** | ML-DSA-87 signature verification failure or untrusted signer key id |
 
 ### 6.3 Merkle Anchoring
 
@@ -365,7 +374,7 @@ A verifier holding the certificate and a single receipt can obtain a
 | Provision | Certificate evidence |
 |-----------|---------------------|
 | 164.312(b) -- Audit controls | Receipt chain via `merkle_root` |
-| 164.312(c) -- Integrity | Ed25519 signatures on certificate and receipts |
+| 164.312(c) -- Integrity | ML-DSA-87 signatures on certificate and receipts |
 | 164.312(d) -- Entity authentication | `agent_id` bound via capability subject |
 
 ### 7.4 SEC Rule 17a-4

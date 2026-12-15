@@ -1298,11 +1298,11 @@ These drift-checked manual mirrors and contract twins are review navigation only
 
 - `ASSUME-CANONICAL-JSON`: required
 - `ASSUME-CHAIN-FINALITY`: required
-- `ASSUME-ED25519`: required
 - `ASSUME-EXTERNAL-REGISTRIES`: required
 - `ASSUME-FINDING-SELLER-TOOL-SERVER`: required
 - `ASSUME-FINDING-STATUS-OPERATOR-COMPLETENESS`: required
 - `ASSUME-GOSSIP-FAIRNESS-PARTITION-BOUND`: required
+- `ASSUME-ML-DSA-87`: required
 - `ASSUME-NETWORK-TRANSPORT`: required
 - `ASSUME-OS-CLOCK`: required
 - `ASSUME-SHA256`: required
@@ -1315,7 +1315,7 @@ These drift-checked manual mirrors and contract twins are review navigation only
 ## Excluded Surfaces
 
 - signed intermediate capability lineage verification and durable agent process lifecycle; their behavioral and crash tests do not extend the listed formal proof symbols
-- concrete Ed25519, SHA-256, canonical JSON, TLS, OS clock, SQLite, chain, and hosted-registry implementations beyond their audited assumptions
+- concrete ML-DSA-87, SLH-DSA, SHA-256, canonical JSON, TLS, OS clock, SQLite, chain, and hosted-registry implementations beyond their audited assumptions
 - async scheduling, network delivery, subprocess effects, and tool-server behavior after the verified decision core allows a call
 - cluster consensus, external settlement rails, and third-party registry availability beyond fail-closed Chio handling
 - Aeneas extraction from async, IO, SQLite, crypto, and string-heavy production modules outside the registered sources in formal/aeneas/production.toml

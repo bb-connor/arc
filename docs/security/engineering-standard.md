@@ -582,7 +582,7 @@ their own acceptance criteria until it is fixed. Look for those first.
 ## 13. Performance and measurement
 
 A security kernel has an unusual cost profile: per-operation time is dominated by
-Ed25519 signing and verification and by `fsync`, both tens to hundreds of
+ML-DSA-87 signing and verification and by `fsync`, both tens to hundreds of
 microseconds, while an avoided allocation is tens of nanoseconds. That makes two
 opposite mistakes equally easy. One is shipping a query whose cost grows with the
 data. The other is spending a week removing allocations that no profile would ever
@@ -591,7 +591,7 @@ show, and calling it optimization.
 **13.1 Cost that scales with data is a defect; cost that is constant per
 operation is a budget.** Rank by growth, not by how inefficient a line looks. A
 full table scan with a per-row JSON parse is a defect at any size because it gets
-worse forever. Two hundred heap allocations behind an Ed25519 verification is a
+worse forever. Two hundred heap allocations behind an ML-DSA-87 verification is a
 rounding error and stays one.
 
 **13.2 Never re-derive at query time what the schema already stores.** Finding P1
