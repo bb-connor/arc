@@ -636,7 +636,7 @@ pub(crate) fn load_certification_discovery_network_for_admin(
 /// Resolves the challenge policy, reading a referenced policy from the
 /// registry file as it is now. One call reads the file once.
 pub(crate) fn resolve_verifier_policy_for_challenge(
-    config: &TrustServiceConfig,
+    state: &TrustServiceState,
     challenge: &PassportPresentationChallenge,
     now: u64,
 ) -> Result<(Option<PassportVerifierPolicy>, Option<String>), CliError> {
@@ -646,12 +646,12 @@ pub(crate) fn resolve_verifier_policy_for_challenge(
     let Some(reference) = challenge.policy_ref.as_ref() else {
         return Ok((None, None));
     };
-    let Some(registry_path) = config.verifier_policies_file.as_deref() else {
+    let Some(registry_path) = state.config.verifier_policies_file.as_deref() else {
         return Err(CliError::cli_other_error(
             "verifier policy reference requires a configured verifier policy registry".to_string(),
         ));
     };
-    let trusted = config.passport_verifier_policy_keys()?;
+    let trusted = state.passport_verifier_policy_keys()?;
     let registry = VerifierPolicyRegistry::load(registry_path)?;
     let document = registry.active_policy(&reference.policy_id, now, trusted.as_ref())?;
     if document.body.verifier != challenge.verifier {
@@ -1524,7 +1524,7 @@ mod config_and_public_tests {
             passport_statuses_file: None,
             revocation_partners_file: None,
             trusted_partner_issuers_file: None,
-            trusted_passport_verifier_policy_keys: None,
+            trusted_passport_verifier_policy_keys_file: None,
             passport_issuance_offers_file: None,
             certification_registry_file: None,
             certification_discovery_file: None,

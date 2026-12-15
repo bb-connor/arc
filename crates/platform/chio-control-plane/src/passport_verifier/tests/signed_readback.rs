@@ -128,3 +128,33 @@ fn stored_challenge_cannot_substitute_another_valid_identifier_after_reopen() ->
     ));
     Ok(())
 }
+
+#[test]
+fn verifier_policy_signer_pins_load_once_as_subject_keys_and_refuse_bad_files() -> TestResult {
+    let directory = chio_test_support::private_tempdir()?;
+    let key = Keypair::from_seed(&[42; 32]).public_key();
+    let write = |name: &str,
+                 keys: serde_json::Value|
+     -> Result<std::path::PathBuf, std::io::Error> {
+        let path = directory.path().join(name);
+        std::fs::write(&path, serde_json::json!({ "signerPublicKeys": keys }).to_string())?;
+        Ok(path)
+    };
+
+    assert!(load_trusted_passport_verifier_policy_keys(None)?.is_none());
+
+    let pinned = write("pinned.json", serde_json::json!([key.to_text()]))?;
+    let pins = load_trusted_passport_verifier_policy_keys(Some(&pinned))?
+        .ok_or("a pinned file yields a pin set")?;
+    assert_eq!(pins.resolve(AuthorityRole::Subject, &key.id()), Some(key.clone()));
+    assert!(pins.resolve(AuthorityRole::Capability, &key.id()).is_none());
+
+    // An empty list, hex text and a missing file each refuse to start.
+    let empty = write("empty.json", serde_json::json!([]))?;
+    assert!(load_trusted_passport_verifier_policy_keys(Some(&empty)).is_err());
+    let hex = write("hex.json", serde_json::json!([hex::encode(key.as_bytes())]))?;
+    assert!(load_trusted_passport_verifier_policy_keys(Some(&hex)).is_err());
+    let missing = directory.path().join("missing.json");
+    assert!(load_trusted_passport_verifier_policy_keys(Some(&missing)).is_err());
+    Ok(())
+}

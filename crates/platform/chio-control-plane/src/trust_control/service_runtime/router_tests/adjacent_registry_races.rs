@@ -433,7 +433,7 @@ async fn an_unrelated_policy_upsert_cannot_restore_a_deleted_policy() -> TestRes
     let bytes = canonical_json_bytes(&initial)?;
     let mut state = metrics_state("service-secret");
     state.config.verifier_policies_file = Some(path.clone());
-    state.config.trusted_passport_verifier_policy_keys = Some(policy_pins());
+    state.trusted_passport_verifier_policy_keys = Some(policy_pins());
     std::fs::write(&path, &bytes)?;
     let (pause, mut opened) =
         crate::signed_input::read_pause::ReadPause::install(&path, HANG_GUARD)?;
@@ -517,7 +517,7 @@ async fn invalid_policy_preserves_the_original_400_body_and_leaves_bytes_unchang
     let path = directory.path().join("policies.json");
     let mut state = metrics_state("service-secret");
     state.config.verifier_policies_file = Some(path.clone());
-    state.config.trusted_passport_verifier_policy_keys = Some(policy_pins());
+    state.trusted_passport_verifier_policy_keys = Some(policy_pins());
     let mut registry = VerifierPolicyRegistry::default();
     registry.upsert(policy("kept")?, policy_pins().as_ref())?;
     std::fs::write(&path, canonical_json_bytes(&registry)?)?;
@@ -589,7 +589,7 @@ async fn public_token_work_cannot_starve_unrelated_operator_mutation() -> TestRe
     let path = directory.path().join("operator-policies.json");
     let mut operator = first.state.clone();
     operator.config.verifier_policies_file = Some(path.clone());
-    operator.config.trusted_passport_verifier_policy_keys = Some(policy_pins());
+    operator.trusted_passport_verifier_policy_keys = Some(policy_pins());
     let document = policy("operator")?;
     let response = handle_upsert_verifier_policy(
         State(operator.clone()),

@@ -565,7 +565,7 @@ pub(crate) async fn handle_upsert_verifier_policy(
         Ok(path) => path,
         Err(response) => return response,
     };
-    let trusted = match state.config.passport_verifier_policy_keys() {
+    let trusted = match state.passport_verifier_policy_keys() {
         Ok(trusted) => trusted,
         Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
     };
@@ -646,7 +646,7 @@ pub(crate) async fn handle_create_passport_challenge(
                 "trust service is missing --verifier-policies-file for policy references",
             );
         };
-        let trusted = match state.config.passport_verifier_policy_keys() {
+        let trusted = match state.passport_verifier_policy_keys() {
             Ok(trusted) => trusted,
             Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
         };
@@ -778,7 +778,7 @@ fn verify_passport_challenge_payload(
     }
     let challenge = expected_challenge.unwrap_or(&payload.presentation.challenge);
     let (resolved_policy, policy_source) = match resolve_verifier_policy_for_challenge(
-        &state.config,
+        state,
         challenge,
         now,
     ) {
@@ -1605,7 +1605,7 @@ pub(crate) async fn execute_federated_issue(
     }
 
     let (resolved_policy, policy_source) = match resolve_verifier_policy_for_challenge(
-        &state.config,
+        state,
         &payload.expected_challenge,
         now,
     ) {

@@ -53,6 +53,18 @@ mod adjacent_registry_transactions;
 
 /// No verifier policy signer is pinned: every registry policy is refused.
 pub const PASSPORT_VERIFIER_POLICY_SIGNERS_UNCONFIGURED: &str = "passport_verifier_policy_trusted_signers_unconfigured: no --trusted-passport-verifier-policy-key is configured; every registry verifier policy is refused";
+/// Loads the pinned Subject signers of registry verifier policies through the
+/// one pk1 key-file loader. `None` is no pin set; a load error refuses to
+/// start.
+pub(crate) fn load_trusted_passport_verifier_policy_keys(
+    path: Option<&Path>,
+) -> Result<Option<std::sync::Arc<chio_core::crypto::DisjointRoleKeys>>, CliError> {
+    path.map(|path| {
+        crate::load_pinned_key_file(path, AuthorityRole::Subject).map(std::sync::Arc::new)
+    })
+    .transpose()
+}
+
 /// Both portable passport formats bind a holder key that an issuance offer
 /// does not carry yet. They are refused until CR-1 adds it.
 pub const PORTABLE_PASSPORT_ISSUANCE_UNAVAILABLE: &str = "portable_passport_issuance_unavailable: sd-jwt vc and jwt_vc_json passport issuance is refused until CR-1 binds the holder key to the offer";

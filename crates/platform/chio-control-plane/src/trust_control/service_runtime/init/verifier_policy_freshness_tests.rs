@@ -34,6 +34,13 @@ impl RunningService {
         if let Some(registry) = initial {
             std::fs::write(&policies, chio_core::canonical_json_bytes(registry)?)?;
         }
+        let policy_signers = directory.path().join("verifier-policy-signers.json");
+        std::fs::write(
+            &policy_signers,
+            serde_json::to_vec(&serde_json::json!({
+                "signerPublicKeys": [policy_signer_key().to_text()],
+            }))?,
+        )?;
         let reservation = std::net::TcpListener::bind("127.0.0.1:0")?;
         let address = reservation.local_addr()?;
         drop(reservation);
@@ -42,6 +49,7 @@ impl RunningService {
             directory.path().join("revocations.db"),
             policies.clone(),
             directory.path().join("verifier-challenges.sqlite3"),
+            policy_signers,
         );
         let server = tokio::spawn(serve_async(config, None, None, None, None, None, None));
         let service = Self {
@@ -198,6 +206,7 @@ fn service_config(
     revocation_db_path: PathBuf,
     verifier_policies_file: PathBuf,
     verifier_challenge_db_path: PathBuf,
+    policy_signers_file: PathBuf,
 ) -> TrustServiceConfig {
     TrustServiceConfig {
         transport: Default::default(),
@@ -228,7 +237,7 @@ fn service_config(
         passport_statuses_file: None,
         revocation_partners_file: None,
         trusted_partner_issuers_file: None,
-        trusted_passport_verifier_policy_keys: Some(policy_pins()),
+        trusted_passport_verifier_policy_keys_file: Some(policy_signers_file),
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         certification_discovery_file: None,
@@ -247,11 +256,16 @@ fn service_config(
 }
 
 /// The pinned Subject signer of every registry policy in these tests.
+fn policy_signer_key() -> chio_core::PublicKey {
+    Keypair::from_seed(&[73; 32]).public_key()
+}
+
+/// The pin set the service loads from its signer file.
 fn policy_pins() -> std::sync::Arc<chio_core::crypto::DisjointRoleKeys> {
     std::sync::Arc::new(
         chio_core::crypto::DisjointRoleKeys::from_pins([(
             chio_core::crypto::AuthorityRole::Subject,
-            Keypair::from_seed(&[73; 32]).public_key(),
+            policy_signer_key(),
         )])
         .test_unwrap(),
     )
