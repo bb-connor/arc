@@ -625,9 +625,11 @@ fn fresh_attempt_rechecks_the_original_signed_vote_and_governed_admission() -> T
         .signature
         .clone();
     let invalid = fixture.with_attempt(Fresh, Some(second))?;
+    // The second vote's body under the first vote's signature fails its own
+    // signature check before any evidence comparison.
     assert_governed_denied(
         invalid.require_original_attempt_fresh(&fixture.binding, &authority),
-        APPROVAL_MISMATCH,
+        "signature verification failed",
     );
     Ok(())
 }
