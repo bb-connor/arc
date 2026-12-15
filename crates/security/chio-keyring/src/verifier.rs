@@ -81,7 +81,8 @@ CREATE TABLE IF NOT EXISTS verifier_witness_identities (
 /// The outcome of a seal import inside a transaction.
 enum SealImport {
     Stored(Option<DroppedCheckpoints>),
-    Halted,
+    /// A conflict was persisted; the caller commits it and refuses.
+    Halted(KeyringError),
 }
 
 /// The retained checkpoint range a sealed head discarded, inclusive.
@@ -184,9 +185,9 @@ impl SqlitePinnedKeyLogVerifier {
         if let Some(seal) = &response.seal {
             if !seal.is_past(&Archive::Verifier.load_checkpoints(&transaction)?)? {
                 match self.import_seal_in(&transaction, seal, now)? {
-                    SealImport::Halted => {
+                    SealImport::Halted(error) => {
                         transaction.commit()?;
-                        return Err(KeyringError::EquivocationDetected);
+                        return Err(error);
                     }
                     SealImport::Stored(Some(_)) => {
                         let pin = Archive::Verifier.load_pin(&transaction)?.ok_or(
@@ -293,13 +294,13 @@ impl SqlitePinnedKeyLogVerifier {
         transaction.commit()?;
         match imported {
             SealImport::Stored(dropped) => Ok(dropped),
-            SealImport::Halted => Err(KeyringError::EquivocationDetected),
+            SealImport::Halted(error) => Err(error),
         }
     }
 
     /// [`Self::import_seal`] inside the caller's transaction. On
     /// [`SealImport::Halted`] the caller commits the persisted conflict and
-    /// refuses.
+    /// refuses with its error.
     fn import_seal_in(
         &self,
         transaction: &rusqlite::Transaction<'_>,
@@ -339,7 +340,22 @@ impl SqlitePinnedKeyLogVerifier {
                     .any(|other| other.head.checkpoint_sequence >= sequence)
                 {
                     Archive::Verifier.persist_conflict(transaction, &self.policy, &conflict)?;
-                    return Ok(SealImport::Halted);
+                    return Ok(SealImport::Halted(KeyringError::EquivocationDetected));
+                }
+                // The sealed branch must extend the retained checkpoint just
+                // before it. Otherwise it left this log earlier, and dropping
+                // the suffix would keep part of the other branch.
+                let kept_head = match sequence.checked_sub(1) {
+                    Some(previous) => usize::try_from(previous)
+                        .ok()
+                        .and_then(|index| checkpoints.get(index))
+                        .map(SignedKeyLogCheckpoint::checkpoint_hash)
+                        .transpose()?,
+                    None => None,
+                };
+                if sealed.body.previous_checkpoint_hash != kept_head {
+                    Archive::Verifier.persist_conflict(transaction, &self.policy, &conflict)?;
+                    return Ok(SealImport::Halted(KeyringError::SealedBranchDivergesEarlier));
                 }
                 Archive::Verifier.persist_dropped_branch(transaction, &self.policy, &conflict)?;
                 let last_sequence = checkpoints

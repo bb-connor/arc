@@ -1177,6 +1177,71 @@ fn sealed_head_dropping_a_provisional_revoke_reports_the_dropped_range() {
         1
     );
     assert!(verifier.witnessed_state().test_unwrap().is_some());
+
+    // The dropped-branch record is durable: a restart reads it back.
+    let recorded = verifier.dropped_branches().test_unwrap();
+    drop(verifier);
+    let reopened = SqlitePinnedKeyLogVerifier::open(
+        trusted_temp_path(&directory, "verifier.sqlite"),
+        log.fixture.policy(),
+        Arc::new(FixedClock(5_050)),
+    )
+    .test_unwrap();
+    assert_eq!(reopened.dropped_branches().test_unwrap(), recorded);
+    assert!(reopened.conflicts().test_unwrap().is_empty());
+    assert_eq!(
+        reopened
+            .pin()
+            .test_unwrap()
+            .test_unwrap()
+            .checkpoint_sequence,
+        1
+    );
+}
+
+#[test]
+fn sealed_head_diverging_before_its_sequence_halts_and_drops_nothing() {
+    // The sealed branch at sequence 2 holds another rotation at sequence 1,
+    // so it leaves the retained log before the sealed sequence. Dropping
+    // only sequence 2 would keep the other branch's rotation: the verifier
+    // halts with the named error, records the conflict and drops nothing.
+    let log = Deactivated::new(KeyLogOperation::Revoke);
+    let directory = private_tempdir().test_unwrap();
+    let store = durable(&log, &trusted_temp_path(&directory, "keylog.sqlite"));
+    let verifier = synced_verifier(&directory, &log, &store);
+    let pin = verifier.pin().test_unwrap();
+    let fixture = LogFixture::new();
+    let genesis = fixture.genesis();
+    let rotation = fixture.rotation(&genesis, 2_100);
+    let deactivation = fixture.deactivation(
+        &rotation,
+        "event.deactivate",
+        &fixture.old.public_key(),
+        KeyLogOperation::Revoke,
+        &fixture.new,
+        4_000,
+    );
+    let other = Deactivated {
+        fixture,
+        genesis,
+        rotation,
+        deactivation,
+    };
+    let diverged = durable(&other, &trusted_temp_path(&directory, "diverged.sqlite"));
+    assert_eq!(head(&diverged, 0), head(&store, 0));
+    assert_ne!(head(&diverged, 1), head(&store, 1));
+    assert!(matches!(
+        verifier.import_seal(&seal_evidence(&head(&diverged, 2))),
+        Err(KeyringError::SealedBranchDivergesEarlier)
+    ));
+    assert_eq!(verifier.pin().test_unwrap(), pin);
+    assert!(verifier.dropped_branches().test_unwrap().is_empty());
+    assert_eq!(verifier.conflicts().test_unwrap().len(), 1);
+    // The persisted conflict halts the next sync.
+    assert!(matches!(
+        verifier.apply_sync(&diverged.synchronization_response(None).test_unwrap()),
+        Err(KeyringError::EquivocationDetected)
+    ));
 }
 
 #[test]
