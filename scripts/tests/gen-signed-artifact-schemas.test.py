@@ -354,6 +354,7 @@ PINNED_UNCAPTURED = (
     "chio.anchor-proof-bundle.v1",
     "chio.attest.selective-disclosure-proof.v1",
     "chio.bbs-projection.manifest.v1",
+    "chio.bedrock.iam-principals.v1",
     "chio.commerce.event-log.v1",
     "chio.commerce.mandate-allowance-ledger.v1",
     "chio.commerce.order-context.v1",

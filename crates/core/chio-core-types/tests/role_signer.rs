@@ -36,9 +36,7 @@ const PAE: &[u8] = b"DSSEv1 4 type 2 {}";
 
 const TREATY_EPOCH: &str = "chio.treaty-epoch.v1";
 
-/// `chio.bedrock.iam-principals.v1` joins this list in the change after
-/// main registers it.
-const OPERATOR_CONFIG_SCHEMAS: [&str; 8] = [
+const OPERATOR_CONFIG_SCHEMAS: [&str; 9] = [
     "chio.runtime.verifier-trust-bundle.v1",
     "chio.mcp.cage-launch-policy.v1",
     "chio.root-policy.v1",
@@ -47,6 +45,7 @@ const OPERATOR_CONFIG_SCHEMAS: [&str; 8] = [
     "chio.registry.market-fee-schedule.v1",
     MIGRATION_TRANSITION,
     "chio.weights.model-card.v1",
+    "chio.bedrock.iam-principals.v1",
 ];
 
 const MIGRATION_TRANSITION: &str = "chio.enterprise-migration-transition.v1";
@@ -1427,7 +1426,7 @@ fn role_table_matches_the_card() {
         (FederationIdentity, 4),
         (ReleaseBuilder, 1),
         (GovernanceAuthority, 7),
-        (OperatorConfig, 8),
+        (OperatorConfig, 9),
         (SecretBroker, 7),
         (AttestationAuthority, 3),
         (ProofBundleIssuer, 2),
@@ -1448,7 +1447,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 289);
+    assert_eq!(schema_role_rows().len(), 290);
 }
 
 #[test]
@@ -1729,9 +1728,9 @@ fn role_rows_and_lists_partition_the_registry() {
             unsigned.len(),
             sealed.len()
         ),
-        (289, 2, 0, 63, 49, 2)
+        (290, 2, 0, 63, 49, 2)
     );
-    assert_eq!(registry.len(), 405);
+    assert_eq!(registry.len(), 406);
 }
 
 #[test]

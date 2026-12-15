@@ -340,7 +340,10 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.registry.trust-activation.v1", GovernanceAuthority),
     // Lead ruling: the federation ladder manifest declares which governance
     // action classes need which quorum.
-    ("chio.federation.governance-ladder-manifest.v1", GovernanceAuthority),
+    (
+        "chio.federation.governance-ladder-manifest.v1",
+        GovernanceAuthority,
+    ),
     // OperatorConfig: Operator configuration that checks other roles' keys.
     ("chio.runtime.verifier-trust-bundle.v1", OperatorConfig),
     ("chio.mcp.cage-launch-policy.v1", OperatorConfig),
@@ -354,6 +357,9 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     // Lead ruling: the chio-weights model card verifies against operator-pinned
     // publisher keys.
     ("chio.weights.model-card.v1", OperatorConfig),
+    // Card a8s Part A: the Bedrock IAM principals file verifies against
+    // operator-pinned keys.
+    ("chio.bedrock.iam-principals.v1", OperatorConfig),
     // SecretBroker: The `chio-secret-brokerd` sealed identity key, which must equal
     // the pinned `broker_identity`.
     ("chio.broker-admin-control-receipt.v1", SecretBroker),

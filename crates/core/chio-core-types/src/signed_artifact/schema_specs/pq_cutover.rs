@@ -35,4 +35,9 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
             "chio-final-architecture/v1",
         )),
     ),
+    // Operator IAM principal mapping under OperatorConfig (card a8s Part A).
+    (
+        "chio.bedrock.iam-principals.v1",
+        Some(("bedrock_iam_principals", "signing-wrapper-v2")),
+    ),
 ];

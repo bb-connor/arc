@@ -140,6 +140,13 @@
       "schemaFile": "spec/schemas/chio-federation/v1/governance-ladder-manifest.schema.json"
     },
     {
+      "schema": "chio.bedrock.iam-principals.v1",
+      "artifactKind": "bedrock_iam_principals",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/security/bedrock-iam-principals-v1.schema.json",
+      "payloadSchemaFile": "spec/schemas/chio-wire/v1/security/bedrock-iam-principals-body-v1.schema.json"
+    },
+    {
       "schema": "chio.federation.issuance-bundle.v1",
       "artifactKind": "chio_federation_issuance_bundle",
       "introducedBy": "chio-final-architecture/v1",

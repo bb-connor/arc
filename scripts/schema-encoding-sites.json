@@ -284,6 +284,8 @@
     {"file": "spec/schemas/chio-wire/v1/seal/seal-key-delegation.schema.json", "pointer": "/properties/seal", "def": "sealSignature"},
     {"file": "spec/schemas/chio-wire/v1/seal/seal-operator-enrolment.schema.json", "pointer": "/properties/body/properties/operator_key", "def": "publicKey"},
     {"file": "spec/schemas/chio-wire/v1/seal/seal-operator-enrolment.schema.json", "pointer": "/properties/seal", "def": "sealSignature"},
+    {"file": "spec/schemas/chio-wire/v1/security/bedrock-iam-principals-v1.schema.json", "pointer": "/properties/signature", "def": "signature"},
+    {"file": "spec/schemas/chio-wire/v1/security/bedrock-iam-principals-v1.schema.json", "pointer": "/properties/signer", "def": "keyId"},
     {"file": "spec/schemas/chio-wire/v1/security/broker-admin-control-receipt-envelope-v1.schema.json", "pointer": "/$defs/publicKey", "def": "publicKey"},
     {"file": "spec/schemas/chio-wire/v1/security/broker-admin-control-receipt-envelope-v1.schema.json", "pointer": "/$defs/signature", "def": "signature"},
     {"file": "spec/schemas/chio-wire/v1/security/broker-admin-mutation-receipt-envelope-v1.schema.json", "pointer": "/$defs/publicKey", "def": "publicKey"},
