@@ -9,7 +9,6 @@ use chio_egress_contract::{
 use super::client::path_with_encoded_param;
 use super::*;
 
-const PUBLIC_REGISTRY: &str = "public registry";
 const PUBLIC_CERTIFICATION_REGISTRY: &str = "public certification registry";
 const MAX_PUBLIC_REGISTRY_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -33,30 +32,6 @@ pub fn resolve_public_certification_metadata(
         registry_url,
         PUBLIC_CERTIFICATION_METADATA_PATH,
         "",
-    )
-}
-
-pub fn resolve_public_generic_namespace(
-    registry_url: &str,
-) -> Result<SignedGenericNamespace, CliError> {
-    registry_get_json(
-        PUBLIC_REGISTRY,
-        registry_url,
-        PUBLIC_GENERIC_NAMESPACE_PATH,
-        "",
-    )
-}
-
-pub fn search_public_generic_listings(
-    registry_url: &str,
-    query: &GenericListingQuery,
-) -> Result<GenericListingReport, CliError> {
-    let query = encode_registry_query(PUBLIC_REGISTRY, query)?;
-    registry_get_json(
-        PUBLIC_REGISTRY,
-        registry_url,
-        PUBLIC_GENERIC_LISTINGS_PATH,
-        &query,
     )
 }
 

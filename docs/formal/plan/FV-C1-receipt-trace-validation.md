@@ -43,7 +43,7 @@ contain any nonzero revocation source. Events lost before the observer receives
 them remain an audited assumption. The assumption does not assert that an
 observed kernel decision is safe.
 
-Observation signatures depend on `ASSUME-ED25519`; trace IDs and artifact
+Observation signatures depend on `ASSUME-ML-DSA-87`; trace IDs and artifact
 bindings depend on `ASSUME-SHA256`; canonical signed bytes depend on
 `ASSUME-CANONICAL-JSON`.
 

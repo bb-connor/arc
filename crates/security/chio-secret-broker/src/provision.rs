@@ -5,7 +5,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use chio_core_types::capability::governance::{GovernedApprovalDecision, GovernedApprovalToken};
 use chio_core_types::crypto::verify_wrapped;
-use chio_core_types::{canonical_json_bytes, CanonicalBytes, PublicKey, Signature, SigningBackend};
+use chio_core_types::{
+    canonical_json_bytes, sign_wrapped_bytes, AuthorityRole, CanonicalBytes, DisjointRoleKeys,
+    PublicKey, Signature, Signer,
+};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -20,8 +23,8 @@ pub const ADMIN_MUTATION_RECEIPT_SCHEMA: &str = "chio.broker-admin-mutation-rece
 pub const ADMIN_CONTROL_RECEIPT_SCHEMA: &str = "chio.broker-admin-control-receipt.v1";
 const GOVERNED_ADMIN_INTENT_SCHEMA: &str = "chio.broker-admin-intent.v1";
 const GOVERNED_ADMIN_INTENT_DOMAIN: &[u8] = b"chio.broker-admin-intent.v1\0";
-const GOVERNED_ADMIN_AUTHORIZATION_DOMAIN: &[u8] = b"chio.broker-admin-authorization.v1\0";
-const GOVERNED_ADMIN_OPERATION_DOMAIN: &[u8] = b"chio.broker-admin-operation.v1\0";
+const GOVERNED_ADMIN_AUTHORIZATION_DOMAIN: &[u8] = b"chio.broker-admin-authorization.v2\0";
+const GOVERNED_ADMIN_OPERATION_DOMAIN: &[u8] = b"chio.broker-admin-operation.v2\0";
 const MAX_GOVERNED_ADMIN_APPROVALS: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,15 +93,14 @@ pub struct SignedAdminMutationReceipt {
 
 pub fn sign_admin_mutation_receipt(
     body: AdminMutationReceiptBody,
-    signer: &dyn SigningBackend,
+    signer: &dyn Signer,
 ) -> Result<SignedAdminMutationReceipt> {
     body.validate()?;
     let canonical = CanonicalBytes::from_serializable(&body).map_err(|error| {
         BrokerError::Invariant(format!("admin mutation receipt encoding failed: {error}"))
     })?;
-    let signed = signer
-        .sign_wrapped(ADMIN_MUTATION_RECEIPT_SCHEMA, &canonical)
-        .map_err(|error| {
+    let signed =
+        sign_wrapped_bytes(signer, ADMIN_MUTATION_RECEIPT_SCHEMA, &canonical).map_err(|error| {
             BrokerError::AuthorityUnavailable(format!(
                 "admin mutation receipt signing failed: {error}"
             ))
@@ -122,11 +124,6 @@ pub fn verify_admin_mutation_receipt(
             "admin mutation receipt signer is not trusted".to_string(),
         ));
     }
-    if receipt.signature.algorithm() != trusted_signer.algorithm() {
-        return Err(BrokerError::AuthorizationDenied(
-            "admin mutation receipt signer or algorithm is invalid".to_string(),
-        ));
-    }
     match verify_wrapped(
         trusted_signer,
         ADMIN_MUTATION_RECEIPT_SCHEMA,
@@ -148,12 +145,14 @@ pub fn verify_admin_mutation_receipt(
     Ok(())
 }
 
-/// Digest of a receipt's canonical bytes; callers verify the receipt first.
+const ADMIN_MUTATION_RECEIPT_BODY_DIGEST_DOMAIN: &[u8] =
+    b"chio.secret-broker.admin-mutation-receipt.body-digest.v1\0";
+const ADMIN_CONTROL_RECEIPT_BODY_DIGEST_DOMAIN: &[u8] =
+    b"chio.secret-broker.admin-control-receipt.body-digest.v1\0";
+
+/// Body identity of the receipt; callers verify the receipt first.
 pub fn admin_mutation_receipt_digest(receipt: &SignedAdminMutationReceipt) -> Result<String> {
-    let canonical = canonical_json_bytes(receipt).map_err(|error| {
-        BrokerError::Invariant(format!("admin mutation receipt digest failed: {error}"))
-    })?;
-    Ok(hex::encode(Sha256::digest(canonical)))
+    crate::body_identity(ADMIN_MUTATION_RECEIPT_BODY_DIGEST_DOMAIN, &receipt.body)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -209,15 +208,14 @@ pub struct SignedAdminControlReceipt {
 
 pub fn sign_admin_control_receipt(
     body: AdminControlReceiptBody,
-    signer: &dyn SigningBackend,
+    signer: &dyn Signer,
 ) -> Result<SignedAdminControlReceipt> {
     body.validate()?;
     let canonical = CanonicalBytes::from_serializable(&body).map_err(|error| {
         BrokerError::Invariant(format!("admin control receipt encoding failed: {error}"))
     })?;
-    let signed = signer
-        .sign_wrapped(ADMIN_CONTROL_RECEIPT_SCHEMA, &canonical)
-        .map_err(|error| {
+    let signed =
+        sign_wrapped_bytes(signer, ADMIN_CONTROL_RECEIPT_SCHEMA, &canonical).map_err(|error| {
             BrokerError::AuthorityUnavailable(format!(
                 "admin control receipt signing failed: {error}"
             ))
@@ -241,11 +239,6 @@ pub fn verify_admin_control_receipt(
             "admin control receipt signer is not trusted".to_string(),
         ));
     }
-    if receipt.signature.algorithm() != trusted_signer.algorithm() {
-        return Err(BrokerError::AuthorizationDenied(
-            "admin control receipt signer or algorithm is invalid".to_string(),
-        ));
-    }
     match verify_wrapped(
         trusted_signer,
         ADMIN_CONTROL_RECEIPT_SCHEMA,
@@ -267,12 +260,9 @@ pub fn verify_admin_control_receipt(
     Ok(())
 }
 
-/// Digest of a receipt's canonical bytes; callers verify the receipt first.
+/// Body identity of the receipt; callers verify the receipt first.
 fn admin_control_receipt_digest(receipt: &SignedAdminControlReceipt) -> Result<String> {
-    let canonical = canonical_json_bytes(receipt).map_err(|error| {
-        BrokerError::Invariant(format!("admin control receipt digest failed: {error}"))
-    })?;
-    Ok(hex::encode(Sha256::digest(canonical)))
+    crate::body_identity(ADMIN_CONTROL_RECEIPT_BODY_DIGEST_DOMAIN, &receipt.body)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -343,7 +333,8 @@ impl GovernedAdminPolicy {
         self.validate().map(|_| ())
     }
 
-    fn validate(&self) -> Result<BTreeSet<String>> {
+    /// The approver pins as the Subject resolver for approval tokens.
+    fn validate(&self) -> Result<DisjointRoleKeys> {
         if self.threshold == 0
             || self.threshold > self.trusted_approvers.len()
             || self.trusted_approvers.len() > MAX_GOVERNED_ADMIN_APPROVALS
@@ -354,17 +345,16 @@ impl GovernedAdminPolicy {
                 "governed admin threshold or token lifetime policy is invalid".to_string(),
             ));
         }
-        let trusted = self
-            .trusted_approvers
-            .iter()
-            .map(PublicKey::to_hex)
-            .collect::<BTreeSet<_>>();
-        if trusted.len() != self.trusted_approvers.len() {
-            return Err(BrokerError::InvalidRequest(
+        DisjointRoleKeys::from_pins(
+            self.trusted_approvers
+                .iter()
+                .map(|key| (AuthorityRole::Subject, key.clone())),
+        )
+        .map_err(|_| {
+            BrokerError::InvalidRequest(
                 "governed admin approver policy contains a duplicate key".to_string(),
-            ));
-        }
-        Ok(trusted)
+            )
+        })
     }
 }
 
@@ -384,8 +374,7 @@ impl GovernedAdminAuthorizationEnvelope {
         }
         approvals.sort_unstable_by(|left, right| {
             left.approver
-                .to_hex()
-                .cmp(&right.approver.to_hex())
+                .cmp(&right.approver)
                 .then_with(|| left.id.cmp(&right.id))
         });
         Ok(Self {
@@ -454,7 +443,7 @@ pub struct GovernedAdminAuthorizer {
     connection: Mutex<Connection>,
     durable_file: DurableBrokerDatabaseFile,
     policy: GovernedAdminPolicy,
-    trusted_approvers: BTreeSet<String>,
+    trusted_approvers: DisjointRoleKeys,
     trusted_mutation_receipt_signer: PublicKey,
     clock: Arc<dyn Clock>,
 }
@@ -676,43 +665,21 @@ impl GovernedAdminAuthorizer {
         Ok(verified.authorization_digest)
     }
 
-    /// Durably begin an exact admin operation. An exact retry returns the
-    /// existing pending or completed operation, including after the original
-    /// approval tokens expire. Any authorization or intent rebinding fails.
+    /// Durably begin an exact admin operation. Every attempt, including a
+    /// retry of an operation that is pending or complete, first reauthorizes
+    /// the presented approvals at current trusted time under the current
+    /// policy. Only then is the durable operation looked up, so an expired,
+    /// revoked, rebound or forged approval set never returns an operation.
     pub fn begin_intent_digest(
         &self,
         authorization: &AdminAuthorization,
         intent_digest: &str,
     ) -> Result<AuthorizedAdminOperation> {
-        validate_digest(intent_digest, "governed admin intent digest")?;
-        let authorization_digest = authorization_digest_for_lookup(authorization)?;
-        let existing = {
-            let connection = self.connection()?;
-            load_admin_operation_by_authorization(
-                &connection,
-                &authorization_digest,
-                &self.trusted_mutation_receipt_signer,
-            )?
-        };
-        if let Some(existing) = existing {
-            if existing.intent_digest != intent_digest {
-                return Err(BrokerError::Conflict(
-                    "admin authorization was rebound to a different intent".to_string(),
-                ));
-            }
-            return Ok(existing);
-        }
-
         let now = self
             .clock
             .unix_millis()
             .map(chio_security_types::clock::UnixMillis::as_secs)?;
         let verified = self.verify_envelope(authorization, intent_digest, now)?;
-        if verified.authorization_digest != authorization_digest {
-            return Err(BrokerError::Invariant(
-                "admin authorization digest changed during verification".to_string(),
-            ));
-        }
         self.consume_and_begin(&verified, now)
     }
 
@@ -737,6 +704,7 @@ impl GovernedAdminAuthorizer {
                     "admin authorization conflicts with a durable operation".to_string(),
                 ));
             }
+            ensure_consumption_belongs_to(&transaction, verified)?;
             transaction.commit().map_err(admin_storage)?;
             return Ok(existing);
         }
@@ -1049,7 +1017,7 @@ fn verify_governed_admin_authorization_inner(
     authorization: &AdminAuthorization,
     intent_digest: &str,
     policy: &GovernedAdminPolicy,
-    trusted_approvers: &BTreeSet<String>,
+    trusted_approvers: &DisjointRoleKeys,
     now: u64,
 ) -> Result<VerifiedGovernedAdminAuthorization> {
     validate_digest(intent_digest, "governed admin intent digest")?;
@@ -1084,14 +1052,12 @@ fn verify_governed_admin_authorization_inner(
             )
         })?;
         validate_digest(proposal, "admin threshold proposal digest")?;
-        if approval.subject != policy.subject
+        if approval.subject != policy.subject.id()
             || approval.governed_intent_hash != intent_digest
             || approval.decision != GovernedApprovalDecision::Approved
-            || !trusted_approvers.contains(&approval.approver.to_hex())
         {
             return Err(BrokerError::AuthorizationDenied(
-                "governed admin approval subject, intent, decision, or approver is invalid"
-                    .to_string(),
+                "governed admin approval subject, intent, or decision is invalid".to_string(),
             ));
         }
         if approval.expires_at <= approval.issued_at
@@ -1102,8 +1068,10 @@ fn verify_governed_admin_authorization_inner(
                 "governed admin approval lifetime exceeds policy".to_string(),
             ));
         }
+        // The resolver holds only the policy's approver pins, so an approver
+        // outside the current policy is unresolved and refused.
         if !approval
-            .verify_integrity_embedded_key_at(now)
+            .verify_signature_at(&approval.approver, now, trusted_approvers)
             .map_err(|error| {
                 BrokerError::AuthorizationDenied(format!(
                     "governed admin approval verification failed: {error}"
@@ -1123,9 +1091,7 @@ fn verify_governed_admin_authorization_inner(
         }
         request_id = Some(&approval.request_id);
         proposal_digest = Some(proposal);
-        if !approvers.insert(approval.approver.to_hex())
-            || !approval_ids.insert(approval.id.clone())
-        {
+        if !approvers.insert(approval.approver) || !approval_ids.insert(approval.id.clone()) {
             return Err(BrokerError::AuthorizationDenied(
                 "governed admin approval set contains a duplicate member".to_string(),
             ));
@@ -1134,10 +1100,7 @@ fn verify_governed_admin_authorization_inner(
             BrokerError::AuthorizationDenied(format!("governed admin token digest failed: {error}"))
         })?);
     }
-    let mut hasher = Sha256::new();
-    hasher.update(GOVERNED_ADMIN_AUTHORIZATION_DOMAIN);
-    hasher.update(authorization.as_bytes());
-    let authorization_digest = hex::encode(hasher.finalize());
+    let authorization_digest = governed_admin_authorization_digest(&token_digests)?;
     Ok(VerifiedGovernedAdminAuthorization {
         request_id: request_id
             .ok_or_else(|| BrokerError::Invariant("missing admin request id".to_string()))?
@@ -1197,19 +1160,60 @@ impl AuthorizedAdminOperation {
     }
 }
 
-fn authorization_digest_for_lookup(authorization: &AdminAuthorization) -> Result<String> {
-    let envelope: GovernedAdminAuthorizationEnvelope =
-        chio_core_types::canonical::UntrustedJsonText::from_wire(
-            authorization.as_bytes(),
-            crate::protocol::MAX_WIRE_BYTES,
+/// A retry reuses the consumption record only when every verified
+/// approval-id and token-digest pair is recorded for this exact request,
+/// intent and authorization, and no other record claims that authorization.
+fn ensure_consumption_belongs_to(
+    connection: &Connection,
+    verified: &VerifiedGovernedAdminAuthorization,
+) -> Result<()> {
+    for (approval_id, token_digest) in verified.approval_ids.iter().zip(&verified.token_digests) {
+        let recorded: Option<(String, String, String, String)> = connection
+            .query_row(
+                r#"
+                SELECT approval_id, request_id, intent_digest, authorization_digest
+                FROM governed_admin_consumptions
+                WHERE token_digest = ?1
+                "#,
+                params![token_digest],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()
+            .map_err(admin_storage)?;
+        let matches = recorded.is_some_and(|(id, request, intent, authorization)| {
+            &id == approval_id
+                && request == verified.request_id
+                && intent == verified.intent_digest
+                && authorization == verified.authorization_digest
+        });
+        if !matches {
+            return Err(BrokerError::Conflict(
+                "admin approval consumption does not belong to this operation".to_string(),
+            ));
+        }
+    }
+    let recorded: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM governed_admin_consumptions WHERE authorization_digest = ?1",
+            params![verified.authorization_digest],
+            |row| row.get(0),
         )
-        .and_then(|text| text.decode_canonical())
-        .map_err(BrokerError::UntrustedInput)?;
-    envelope.validate_shape()?;
-    let mut hasher = Sha256::new();
-    hasher.update(GOVERNED_ADMIN_AUTHORIZATION_DOMAIN);
-    hasher.update(authorization.as_bytes());
-    Ok(hex::encode(hasher.finalize()))
+        .map_err(admin_storage)?;
+    if usize::try_from(recorded).ok() != Some(verified.token_digests.len()) {
+        return Err(BrokerError::Conflict(
+            "admin approval consumption state is ambiguous".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Identity of an approval set: the ascending token body digests under the
+/// v2 domain. Re-signed approvals keep it. Sorts a copy so the caller's
+/// approval-id and token-digest pairs stay matched.
+fn governed_admin_authorization_digest(token_digests: &[String]) -> Result<String> {
+    let mut ascending = token_digests.to_vec();
+    ascending.sort_unstable();
+    crate::body_identity(GOVERNED_ADMIN_AUTHORIZATION_DOMAIN, &ascending)
 }
 
 fn governed_admin_operation_id(authorization_digest: &str, intent_digest: &str) -> String {
@@ -1385,4 +1389,258 @@ fn sqlite_u64(value: u64, label: &str) -> Result<i64> {
 
 fn admin_storage(error: rusqlite::Error) -> BrokerError {
     BrokerError::Storage(format!("governed admin replay store failed: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use chio_test_support::prelude::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use chio_core_types::capability::governance::GovernedApprovalTokenBody;
+    use chio_core_types::{Keypair, RoleSigner};
+
+    use super::*;
+
+    struct SteppedClock(AtomicU64);
+
+    impl Clock for SteppedClock {
+        fn read(
+            &self,
+        ) -> core::result::Result<
+            chio_security_types::clock::ClockReading,
+            chio_security_types::clock::ClockError,
+        > {
+            chio_security_types::clock::FixedClock::new(self.0.load(Ordering::SeqCst)).read()
+        }
+    }
+
+    fn subject_signer(seed: u8) -> RoleSigner {
+        RoleSigner::new(
+            AuthorityRole::Subject,
+            Arc::new(Keypair::from_seed(&[seed; 32])),
+        )
+    }
+
+    fn approval(
+        signer: &RoleSigner,
+        subject: &PublicKey,
+        intent: &str,
+        id: &str,
+    ) -> GovernedApprovalToken {
+        GovernedApprovalToken::sign(
+            GovernedApprovalTokenBody {
+                id: id.to_string(),
+                approver: signer.public_key().test_unwrap().id(),
+                subject: subject.id(),
+                governed_intent_hash: intent.to_string(),
+                threshold_proposal_hash: Some("cc".repeat(32)),
+                request_id: "admin-retry-request".to_string(),
+                issued_at: 90,
+                expires_at: 110,
+                decision: GovernedApprovalDecision::Approved,
+            },
+            signer,
+        )
+        .test_expect("approval")
+    }
+
+    fn envelope(approvals: Vec<GovernedApprovalToken>) -> AdminAuthorization {
+        AdminAuthorization::new(
+            GovernedAdminAuthorizationEnvelope::new(approvals)
+                .test_expect("envelope")
+                .canonical_bytes()
+                .test_expect("canonical envelope"),
+        )
+        .test_expect("authorization")
+    }
+
+    fn policy(approvers: Vec<&RoleSigner>, subject: &PublicKey) -> GovernedAdminPolicy {
+        GovernedAdminPolicy {
+            trusted_approvers: approvers
+                .into_iter()
+                .map(|signer| signer.public_key().test_unwrap())
+                .collect(),
+            subject: subject.clone(),
+            threshold: 2,
+            maximum_token_lifetime_seconds: 60,
+        }
+    }
+
+    fn effects(authorizer: &GovernedAdminAuthorizer) -> (i64, i64) {
+        let connection = authorizer.connection().test_expect("connection");
+        let count = |table: &str| -> i64 {
+            connection
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .test_expect("count")
+        };
+        (
+            count("governed_admin_operations"),
+            count("governed_admin_consumptions"),
+        )
+    }
+
+    #[test]
+    fn retry_authenticates_presented_approvals_before_returning_existing_operation() {
+        let directory = crate::private_tempdir().test_expect("temporary directory");
+        let path = std::fs::canonicalize(directory.path())
+            .test_expect("canonicalize admin directory")
+            .join("admin.sqlite3");
+        let first = subject_signer(41);
+        let second = subject_signer(42);
+        let third = subject_signer(43);
+        let outsider = subject_signer(44);
+        let subject = Keypair::from_seed(&[45; 32]).public_key();
+        let receipt_signer = RoleSigner::new(
+            AuthorityRole::SecretBroker,
+            Arc::new(Keypair::from_seed(&[46; 32])),
+        );
+        let receipt_pin = receipt_signer.public_key().test_unwrap();
+        let clock = Arc::new(SteppedClock(AtomicU64::new(100)));
+        let open = |policy: GovernedAdminPolicy, pin: PublicKey| {
+            GovernedAdminAuthorizer::open(&path, policy, pin, clock.clone())
+                .test_expect("authorizer")
+        };
+        let credential = CredentialRef {
+            provider: "generic-https".to_string(),
+            credential_id: "credential-retry".to_string(),
+            version: 1,
+        };
+        let intent =
+            governed_admin_intent_digest(AdminOperation::Provision, "tenant-retry", &credential)
+                .test_expect("intent");
+        let authorizer = open(
+            policy(vec![&first, &second, &third], &subject),
+            receipt_pin.clone(),
+        );
+
+        let original = authorizer
+            .begin_intent_digest(
+                &envelope(vec![
+                    approval(&first, &subject, &intent, "approval-1"),
+                    approval(&second, &subject, &intent, "approval-2"),
+                ]),
+                &intent,
+            )
+            .test_expect("original operation");
+        assert_eq!(effects(&authorizer), (1, 2));
+
+        // Reordered and re-signed approvals over the same bodies reach the
+        // same operation and consume nothing new.
+        let retried = authorizer
+            .begin_intent_digest(
+                &envelope(vec![
+                    approval(&second, &subject, &intent, "approval-2"),
+                    approval(&first, &subject, &intent, "approval-1"),
+                ]),
+                &intent,
+            )
+            .test_expect("valid retry");
+        assert_eq!(retried.operation_id(), original.operation_id());
+        assert_eq!(effects(&authorizer), (1, 2));
+
+        // An invalid signature over identical bodies has the same
+        // authorization digest but never reaches the stored operation.
+        let mut forged = approval(&first, &subject, &intent, "approval-1");
+        forged.signature = approval(&third, &subject, &intent, "approval-1").signature;
+        assert!(authorizer
+            .begin_intent_digest(
+                &envelope(vec![
+                    forged,
+                    approval(&second, &subject, &intent, "approval-2")
+                ]),
+                &intent,
+            )
+            .is_err());
+
+        // A changed tenant or intent fails against the signed intent.
+        let other_tenant =
+            governed_admin_intent_digest(AdminOperation::Provision, "tenant-other", &credential)
+                .test_expect("other tenant intent");
+        let other_intent =
+            governed_admin_intent_digest(AdminOperation::Delete, "tenant-retry", &credential)
+                .test_expect("other intent");
+        for changed in [&other_tenant, &other_intent] {
+            assert!(authorizer
+                .begin_intent_digest(
+                    &envelope(vec![
+                        approval(&first, &subject, &intent, "approval-1"),
+                        approval(&second, &subject, &intent, "approval-2"),
+                    ]),
+                    changed,
+                )
+                .is_err());
+        }
+
+        // Complete the operation, then show a cache hit still reauthorizes.
+        let receipt = sign_admin_mutation_receipt(
+            AdminMutationReceiptBody {
+                schema: ADMIN_MUTATION_RECEIPT_SCHEMA.to_string(),
+                operation_id: original.operation_id().to_string(),
+                request_id: original.request_id().to_string(),
+                intent_digest: original.intent_digest().to_string(),
+                authorization_digest: original.authorization_digest().to_string(),
+                operation: AdminOperation::Provision,
+                tenant_scope: "tenant-retry".to_string(),
+                credential: credential.clone(),
+                completed_at_unix_seconds: 101,
+                outcome: AdminMutationOutcome::Applied,
+            },
+            &receipt_signer,
+        )
+        .test_expect("receipt");
+        authorizer
+            .complete_operation(&original, &receipt)
+            .test_expect("complete");
+        let valid = || {
+            envelope(vec![
+                approval(&first, &subject, &intent, "approval-1"),
+                approval(&second, &subject, &intent, "approval-2"),
+            ])
+        };
+        let completed = authorizer
+            .begin_intent_digest(&valid(), &intent)
+            .test_expect("completed retry");
+        assert_eq!(completed.operation_id(), original.operation_id());
+        assert!(completed.completed_receipt().is_some());
+        drop(authorizer);
+
+        // Policy mismatch: a different admin subject refuses the retry.
+        let other_subject = Keypair::from_seed(&[47; 32]).public_key();
+        let reopened = open(
+            policy(vec![&first, &second, &third], &other_subject),
+            receipt_pin.clone(),
+        );
+        assert!(reopened.begin_intent_digest(&valid(), &intent).is_err());
+        drop(reopened);
+
+        // Revoked approver: the current policy no longer pins `second`.
+        let reopened = open(
+            policy(vec![&first, &third, &outsider], &subject),
+            receipt_pin.clone(),
+        );
+        assert!(reopened.begin_intent_digest(&valid(), &intent).is_err());
+        drop(reopened);
+
+        // Missing independent pin: the stored completion does not verify
+        // under a receipt pin other than the one that signed it.
+        let reopened = open(
+            policy(vec![&first, &second, &third], &subject),
+            outsider.public_key().test_unwrap(),
+        );
+        assert!(reopened.begin_intent_digest(&valid(), &intent).is_err());
+        drop(reopened);
+
+        // After crash recovery the valid retry still returns the original
+        // operation; once the approvals expire the cache hit is refused.
+        let reopened = open(policy(vec![&first, &second, &third], &subject), receipt_pin);
+        let recovered = reopened
+            .begin_intent_digest(&valid(), &intent)
+            .test_expect("recovered retry");
+        assert_eq!(recovered.operation_id(), original.operation_id());
+        clock.0.store(110, Ordering::SeqCst);
+        assert!(reopened.begin_intent_digest(&valid(), &intent).is_err());
+        assert_eq!(effects(&reopened), (1, 2));
+    }
 }

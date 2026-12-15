@@ -1,4 +1,4 @@
-use chio_core_types::{canonical_json_bytes, PublicKey};
+use chio_core_types::{canonical_json_bytes, KeyId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -13,7 +13,7 @@ const MAX_REVOCATION_MEMBERS: usize = 128;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CapabilityLivenessRequest {
     pub parent_capability_id: String,
-    pub expected_subject: PublicKey,
+    pub expected_subject: KeyId,
     pub expected_audience: String,
     pub now_unix_seconds: u64,
 }
@@ -22,7 +22,7 @@ pub struct CapabilityLivenessRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LiveParentCapability {
     pub capability_id: String,
-    pub subject: PublicKey,
+    pub subject: KeyId,
     pub audience: String,
     pub delegation_ancestor_ids: Vec<String>,
     pub expires_at_unix_seconds: u64,
@@ -243,7 +243,7 @@ mod tests {
 
     #[test]
     fn stale_wrong_subject_wrong_audience_and_expired_parent_fail_closed() {
-        let subject = Keypair::from_seed(&[1; 32]).public_key();
+        let subject = Keypair::from_seed(&[1; 32]).public_key().id();
         let request = CapabilityLivenessRequest {
             parent_capability_id: "parent".to_string(),
             expected_subject: subject.clone(),

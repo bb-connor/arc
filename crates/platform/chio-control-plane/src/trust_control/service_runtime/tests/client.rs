@@ -136,7 +136,7 @@ fn request_json_retries_retryable_status_and_marks_preferred_endpoint() {
                 assert_eq!(token, "secret");
                 agent
                     .get(url)
-                    .set(AUTHORIZATION.as_str(), &format!("Bearer {token}"))
+                    .header(AUTHORIZATION.as_str(), format!("Bearer {token}"))
                     .call()
             },
             "/status",
@@ -673,7 +673,7 @@ fn trust_control_post_wrappers_send_json_bodies_and_encoded_paths() {
         &chio_credentials::PortableNegativeEventIssueRequest {
             subject_key: "subject-post".to_string(),
             kind: chio_credentials::PortableNegativeEventKind::FraudSignal,
-            severity: 0.9,
+            severity_ppm: chio_core::ppm::Ppm::from_const(900_000),
             observed_at: 300,
             published_at: Some(310),
             expires_at: Some(320),
@@ -693,12 +693,14 @@ fn trust_control_post_wrappers_send_json_bodies_and_encoded_paths() {
             negative_events: Vec::new(),
             weighting_profile: chio_credentials::PortableReputationWeightingProfile {
                 profile_id: "profile-1".to_string(),
-                allowed_issuer_operator_ids: vec!["https://issuer.example".to_string()],
-                issuer_weights: BTreeMap::from([("https://issuer.example".to_string(), 1.0)]),
+                allowed_issuers: std::collections::BTreeSet::from([
+                    crate::test_keys::key_id(91),
+                ]),
+                issuer_weights: BTreeMap::from([(crate::test_keys::key_id(91), 1)]),
                 max_summary_age_secs: 3600,
                 max_event_age_secs: 3600,
                 reject_probationary: false,
-                negative_event_weight: 0.5,
+                negative_event_weight_ppm: chio_core::ppm::Ppm::from_const(500_000),
                 blocking_event_kinds: vec![
                     chio_credentials::PortableNegativeEventKind::FraudSignal,
                 ],
@@ -754,7 +756,7 @@ fn trust_control_post_wrappers_send_json_bodies_and_encoded_paths() {
         &[
             "\"subjectKey\":\"subject-post\"",
             "\"referenceId\":\"case-1\"",
-            "\"severity\":0.9",
+            "\"severityPpm\":900000",
         ],
     );
     assert_json_post(
@@ -763,7 +765,7 @@ fn trust_control_post_wrappers_send_json_bodies_and_encoded_paths() {
         &[
             "\"subjectKey\":\"subject-post\"",
             "\"profileId\":\"profile-1\"",
-            "\"negativeEventWeight\":0.5",
+            "\"negativeEventWeightPpm\":500000",
         ],
     );
     assert_bearer_request(
@@ -953,12 +955,11 @@ fn queued_remote_receipt_write_is_skipped_after_its_budget() {
 }
 
 fn sample_capability_token() -> chio_core::capability::token::CapabilityToken {
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
+    let (issuer, subject) = (92, 93);
     let body = chio_core::capability::token::CapabilityTokenBody {
         id: "cap-snapshot-budget".to_string(),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: crate::test_keys::key_id(issuer),
+        subject: crate::test_keys::key_id(subject),
         scope: chio_core::capability::scope::ChioScope {
             grants: Vec::new(),
             resource_grants: Vec::new(),
@@ -969,12 +970,15 @@ fn sample_capability_token() -> chio_core::capability::token::CapabilityToken {
         delegation_chain: Vec::new(),
         aggregate_invocation_budget: None,
     };
-    chio_core::capability::token::CapabilityToken::sign(body, &issuer)
+    chio_core::capability::token::CapabilityToken::sign(
+        body,
+        &crate::test_keys::capability_signer(issuer),
+    )
         .test_expect("sign sample capability")
 }
 
 fn sample_tool_receipt(id: &str) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    let keypair = crate::test_keys::keypair(94);
     ChioReceipt::sign(
         ChioReceiptBody {
             id: id.to_string(),
@@ -997,8 +1001,8 @@ fn sample_tool_receipt(id: &str) -> ChioReceipt {
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
         &keypair,
     )
@@ -1006,7 +1010,7 @@ fn sample_tool_receipt(id: &str) -> ChioReceipt {
 }
 
 fn sample_child_receipt(id: &str) -> ChildRequestReceipt {
-    let keypair = Keypair::generate();
+    let keypair = crate::test_keys::keypair(95);
     ChildRequestReceipt::sign(
         chio_core::receipt::lineage::ChildRequestReceiptBody {
             id: id.to_string(),
@@ -1147,4 +1151,61 @@ fn remote_child_point_load_rejects_mismatched_receipt_id() {
         loaded.is_none(),
         "a child receipt whose id does not match the requested id must be rejected as a miss"
     );
+}
+
+#[test]
+fn control_agent_without_roots_reaches_plain_http() -> Result<(), Box<dyn std::error::Error>> {
+    let agent = control_agent(std::time::Duration::from_secs(2))?;
+    assert!(
+        matches!(agent.config().tls_config().root_certs(), ureq::tls::RootCerts::Specific(roots) if roots.is_empty())
+    );
+    let server = StaticResponseServer::spawn(200, "ready", "text/plain", 1);
+    assert_eq!(
+        agent
+            .get(&server.url)
+            .call()?
+            .into_body()
+            .read_to_string()?,
+        "ready"
+    );
+    Ok(())
+}
+
+#[test]
+fn control_agent_returns_error_statuses_as_responses() -> Result<(), Box<dyn std::error::Error>> {
+    use super::super::client::{answer, Answer};
+    let agent = control_agent(std::time::Duration::from_secs(2))?;
+    let server = StaticResponseServer::spawn(409, "conflict", "text/plain", 1);
+    let Answer::Status(409, response) = answer(agent.get(&server.url).call()) else {
+        return Err("409 must reach the status arm".into());
+    };
+    assert_eq!(response.into_body().read_to_string()?, "conflict");
+    Ok(())
+}
+
+#[test]
+fn control_client_refuses_plain_http_to_a_non_loopback_host() {
+    let message = "control URL must use https unless the host is loopback";
+    for url in [
+        "http://control.invalid",
+        "http://192.0.2.1",
+        "http://localhost.example",
+        "http://[::2]",
+    ] {
+        let error = build_client(url, "secret")
+            .err()
+            .test_expect("reject before dialing");
+        assert!(error.to_string().contains(message));
+        let agent = control_agent(std::time::Duration::from_secs(1)).test_unwrap();
+        assert!(
+            matches!(agent.post(url).send("secret"), Err(ureq::Error::BadUri(reason)) if reason == message)
+        );
+    }
+}
+
+#[test]
+fn control_client_allows_plain_http_to_loopback() {
+    for url in ["http://localhost", "http://127.42.0.1", "http://[::1]"] {
+        assert!(build_client(url, "secret").is_ok());
+    }
 }

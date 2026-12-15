@@ -218,3 +218,53 @@ fn a_term_cannot_move_sideways_or_past_a_stale_generation() -> TestResult {
     }
     Ok(())
 }
+
+fn export_body() -> Result<CanonicalBytes<CanonicalJsonWitness>, Box<dyn std::error::Error>> {
+    Ok(CanonicalBytes::from_serializable(&serde_json::json!({
+        "decision": "approve"
+    }))?)
+}
+
+#[test]
+fn a_capability_export_signs_under_the_enrolled_head_with_issuance_fencing() -> TestResult {
+    let (_dir, path) = chio_test_support::temp_sqlite_path("chio-authority-export");
+    let authority = elected_authority(&path)?;
+    let connection = SqliteCapabilityAuthority::open_connection(&authority.custody)?;
+    let issuer = Keypair::from_seed(&[2; 32]).public_key();
+    let schema = "chio.underwriting.decision.v1";
+    let canonical = export_body()?;
+    let original = replication::read_snapshot(&connection)?;
+    let floor = lifecycle::persisted_time_floor(&connection)?;
+    for (trigger, expected) in AFTER_CLOCK_WRITE {
+        let result = test_fault::during(trigger, || {
+            authority.sign_export_with_lease(schema, &canonical)
+        });
+        assert!(matches!(result, Err(AuthorityStoreError::Fence(message)) if message == expected));
+        assert_eq!(lifecycle::persisted_time_floor(&connection)?, floor);
+        assert_eq!(replication::read_snapshot(&connection)?, original);
+    }
+    let outcome = authority.sign_capability_export(schema, &canonical)?;
+    assert_eq!(outcome.public_key, issuer);
+    chio_core::crypto::verify_wrapped_bytes(&issuer, schema, &canonical, &outcome.signature)?;
+    Ok(())
+}
+
+#[test]
+fn a_non_capability_export_schema_is_refused_before_any_lease() -> TestResult {
+    let (_dir, path) = chio_test_support::temp_sqlite_path("chio-authority-export-refused");
+    let authority = elected_authority(&path)?;
+    let connection = SqliteCapabilityAuthority::open_connection(&authority.custody)?;
+    let floor = lifecycle::persisted_time_floor(&connection)?;
+    for schema in [
+        "chio.credit.facility.v1",
+        chio_core::capability::token::CHIO_CAPABILITY_SCHEMA,
+    ] {
+        let refused = authority.sign_capability_export(schema, &export_body()?);
+        assert!(
+            matches!(refused, Err(KernelError::CapabilityIssuanceDenied(_))),
+            "{schema}"
+        );
+    }
+    assert_eq!(lifecycle::persisted_time_floor(&connection)?, floor);
+    Ok(())
+}

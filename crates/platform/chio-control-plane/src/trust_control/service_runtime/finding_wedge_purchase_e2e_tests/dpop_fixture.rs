@@ -1,11 +1,9 @@
-use super::{unix_timestamp_now, AnyError, SERVER_ID};
+use super::{unix_timestamp_now, AnyError, Buyer, SERVER_ID};
 use chio_core::capability::token::CapabilityToken;
-use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::{canonical_json_bytes, sha256_hex};
 use chio_kernel::dpop::sign_dpop_proof;
 use chio_kernel::{DpopConfig, DpopProof, DpopProofBody, DPOP_SCHEMA};
 use chio_store_sqlite::SqliteAuthorityStore;
-use std::sync::Arc;
 
 pub(super) fn fixture_dpop_authority(
     authority: &SqliteAuthorityStore,
@@ -24,7 +22,7 @@ pub(super) fn fixture_dpop_authority(
 pub(super) fn dpop_proof(
     authority: &SqliteAuthorityStore,
     capability: &CapabilityToken,
-    buyer: &Keypair,
+    buyer: &Buyer,
     tool_name: &str,
     arguments: &serde_json::Value,
     nonce: &str,
@@ -43,13 +41,12 @@ pub(super) fn dpop_proof(
 pub(super) fn dpop_proof_at(
     authority: &SqliteAuthorityStore,
     capability: &CapabilityToken,
-    buyer: &Keypair,
+    buyer: &Buyer,
     tool_name: &str,
     arguments: &serde_json::Value,
     nonce: &str,
     issued_at: u64,
 ) -> Result<DpopProof, AnyError> {
-    let subject_signer = RoleSigner::new(AuthorityRole::Subject, Arc::new(buyer.clone()));
     Ok(sign_dpop_proof(
         DpopProofBody {
             replay_authority: fixture_dpop_authority(authority)?.proof_authority(),
@@ -63,6 +60,6 @@ pub(super) fn dpop_proof_at(
             issued_at,
             agent_key_id: buyer.public_key().id(),
         },
-        &subject_signer,
+        &buyer.subject(),
     )?)
 }

@@ -1,8 +1,10 @@
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use chio_core_types::crypto::{verify_wrapped, verify_wrapped_bytes};
-use chio_core_types::{canonical_json_bytes, CanonicalBytes, PublicKey, Signature, SigningBackend};
+use chio_core_types::crypto::verify_wrapped;
+use chio_core_types::{
+    canonical_json_bytes, sign_wrapped_bytes, CanonicalBytes, KeyId, PublicKey, Signature, Signer,
+};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -178,7 +180,7 @@ pub struct BrokerReceiptBody {
     pub capture_event_id: String,
     pub parent_capability_id: String,
     pub broker_capability_id: String,
-    pub subject: PublicKey,
+    pub subject: KeyId,
     pub credential_reference_hash: String,
     pub credential_version: u64,
     pub normalized_destination: BrokerDestination,
@@ -303,28 +305,14 @@ pub struct SignedBrokerFailureReceipt {
 
 pub fn sign_execution_receipt(
     body: BrokerReceiptBody,
-    signer: &dyn SigningBackend,
+    signer: &dyn Signer,
 ) -> Result<SignedBrokerReceipt> {
     body.validate()?;
     let canonical = CanonicalBytes::from_serializable(&body).map_err(|error| {
         BrokerError::Invariant(format!("receipt signing input encoding failed: {error}"))
     })?;
-    let signed = signer
-        .sign_wrapped(BROKER_RECEIPT_SCHEMA, &canonical)
+    let signed = sign_wrapped_bytes(signer, BROKER_RECEIPT_SCHEMA, &canonical)
         .map_err(|error| BrokerError::Invariant(format!("receipt signing failed: {error}")))?;
-    if signed.public_key.algorithm() != signed.algorithm
-        || verify_wrapped_bytes(
-            &signed.public_key,
-            BROKER_RECEIPT_SCHEMA,
-            &canonical,
-            &signed.signature,
-        )
-        .is_err()
-    {
-        return Err(BrokerError::Invariant(
-            "receipt signing backend returned a mismatched identity or signature".to_string(),
-        ));
-    }
     Ok(SignedBrokerReceipt {
         body,
         signer: signed.public_key,
@@ -336,12 +324,9 @@ pub fn verify_execution_receipt(
     receipt: &SignedBrokerReceipt,
     trusted_signer: &PublicKey,
 ) -> Result<()> {
-    if receipt.body.schema != BROKER_RECEIPT_SCHEMA
-        || &receipt.signer != trusted_signer
-        || receipt.signature.algorithm() != receipt.signer.algorithm()
-    {
+    if receipt.body.schema != BROKER_RECEIPT_SCHEMA || &receipt.signer != trusted_signer {
         return Err(BrokerError::AuthorizationDenied(
-            "broker receipt schema, signer, or algorithm is invalid".to_string(),
+            "broker receipt schema or signer is invalid".to_string(),
         ));
     }
     receipt.body.validate().map_err(|error| {
@@ -370,7 +355,7 @@ pub fn verify_execution_receipt(
 
 pub fn sign_failure_receipt(
     body: BrokerFailureReceiptBody,
-    signer: &dyn SigningBackend,
+    signer: &dyn Signer,
 ) -> Result<SignedBrokerFailureReceipt> {
     body.validate()?;
     let canonical = CanonicalBytes::from_serializable(&body).map_err(|error| {
@@ -378,25 +363,10 @@ pub fn sign_failure_receipt(
             "failure receipt signing input encoding failed: {error}"
         ))
     })?;
-    let signed = signer
-        .sign_wrapped(BROKER_FAILURE_RECEIPT_SCHEMA, &canonical)
-        .map_err(|error| {
+    let signed =
+        sign_wrapped_bytes(signer, BROKER_FAILURE_RECEIPT_SCHEMA, &canonical).map_err(|error| {
             BrokerError::Invariant(format!("failure receipt signing failed: {error}"))
         })?;
-    if signed.public_key.algorithm() != signed.algorithm
-        || verify_wrapped_bytes(
-            &signed.public_key,
-            BROKER_FAILURE_RECEIPT_SCHEMA,
-            &canonical,
-            &signed.signature,
-        )
-        .is_err()
-    {
-        return Err(BrokerError::Invariant(
-            "failure receipt signing backend returned a mismatched identity or signature"
-                .to_string(),
-        ));
-    }
     Ok(SignedBrokerFailureReceipt {
         body,
         signer: signed.public_key,
@@ -408,12 +378,9 @@ pub fn verify_failure_receipt(
     receipt: &SignedBrokerFailureReceipt,
     trusted_signer: &PublicKey,
 ) -> Result<()> {
-    if receipt.body.schema != BROKER_FAILURE_RECEIPT_SCHEMA
-        || &receipt.signer != trusted_signer
-        || receipt.signature.algorithm() != receipt.signer.algorithm()
-    {
+    if receipt.body.schema != BROKER_FAILURE_RECEIPT_SCHEMA || &receipt.signer != trusted_signer {
         return Err(BrokerError::AuthorizationDenied(
-            "broker failure receipt schema, signer, or algorithm is invalid".to_string(),
+            "broker failure receipt schema or signer is invalid".to_string(),
         ));
     }
     receipt.body.validate().map_err(|error| {
@@ -440,17 +407,18 @@ pub fn verify_failure_receipt(
     Ok(())
 }
 
+const RECEIPT_BODY_DIGEST_DOMAIN: &[u8] = b"chio.secret-broker.execution-receipt.body-digest.v1\0";
+const FAILURE_RECEIPT_BODY_DIGEST_DOMAIN: &[u8] =
+    b"chio.secret-broker.execution-failure-receipt.body-digest.v1\0";
+
+/// Body identity of the receipt. A receipt re-signed after a crash keeps it.
 pub fn receipt_digest(receipt: &SignedBrokerReceipt) -> Result<String> {
-    let canonical = canonical_json_bytes(receipt)
-        .map_err(|error| BrokerError::Invariant(format!("receipt digest failed: {error}")))?;
-    Ok(hex::encode(Sha256::digest(canonical)))
+    crate::body_identity(RECEIPT_BODY_DIGEST_DOMAIN, &receipt.body)
 }
 
+/// Body identity of the failure receipt.
 pub fn failure_receipt_digest(receipt: &SignedBrokerFailureReceipt) -> Result<String> {
-    let canonical = canonical_json_bytes(receipt).map_err(|error| {
-        BrokerError::Invariant(format!("failure receipt digest failed: {error}"))
-    })?;
-    Ok(hex::encode(Sha256::digest(canonical)))
+    crate::body_identity(FAILURE_RECEIPT_BODY_DIGEST_DOMAIN, &receipt.body)
 }
 
 pub trait BrokerReceiptSink: Send + Sync {
@@ -721,23 +689,22 @@ impl BrokerReceiptSink for SqliteBrokerReceiptSink {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(receipt_storage)?;
-        let existing: Option<(String, String, Vec<u8>)> = transaction
+        // Identity is the body digest. A receipt re-signed after a crash is
+        // the same receipt: keep the stored original evidence.
+        let existing: Option<(String, String)> = transaction
             .query_row(
                 r#"
-                SELECT receipt_digest, receipt_reference, canonical_receipt
+                SELECT receipt_digest, receipt_reference
                 FROM broker_execution_receipts
                 WHERE receipt_id = ?1
                 "#,
                 params![receipt.body.receipt_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .map_err(receipt_storage)?;
-        if let Some((stored_digest, stored_reference, stored_canonical)) = existing {
-            if stored_digest != digest
-                || stored_reference != reference
-                || stored_canonical != canonical
-            {
+        if let Some((stored_digest, stored_reference)) = existing {
+            if stored_digest != digest || stored_reference != reference {
                 return Err(BrokerError::Conflict(
                     "broker receipt ID was reused with different canonical content".to_string(),
                 ));
@@ -808,25 +775,22 @@ impl BrokerReceiptSink for SqliteBrokerReceiptSink {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(receipt_storage)?;
-        let existing_receipt: Option<(String, String, String, Vec<u8>)> = transaction
+        let existing_receipt: Option<(String, String, String)> = transaction
             .query_row(
                 r#"
-                SELECT receipt_digest, receipt_reference, attempt_id, canonical_receipt
+                SELECT receipt_digest, receipt_reference, attempt_id
                 FROM broker_execution_receipts
                 WHERE receipt_id = ?1
                 "#,
                 params![receipt.body.receipt_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .optional()
             .map_err(receipt_storage)?;
-        if let Some((stored_digest, stored_reference, stored_attempt_id, stored_canonical)) =
-            existing_receipt
-        {
+        if let Some((stored_digest, stored_reference, stored_attempt_id)) = existing_receipt {
             if stored_digest != digest
                 || stored_reference != reference
                 || stored_attempt_id != *attempt_id
-                || stored_canonical != canonical_receipt
             {
                 return Err(BrokerError::Conflict(
                     "broker receipt ID was reused with different canonical content".to_string(),
@@ -961,23 +925,22 @@ impl BrokerReceiptSink for SqliteBrokerReceiptSink {
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(receipt_storage)?;
-        let existing: Option<(String, String, Vec<u8>)> = transaction
+        // Identity is the body digest. A receipt re-signed after a crash is
+        // the same receipt: keep the stored original evidence.
+        let existing: Option<(String, String)> = transaction
             .query_row(
                 r#"
-                SELECT receipt_digest, receipt_reference, canonical_receipt
+                SELECT receipt_digest, receipt_reference
                 FROM broker_failure_receipts
                 WHERE receipt_id = ?1
                 "#,
                 params![receipt.body.receipt_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .map_err(receipt_storage)?;
-        if let Some((stored_digest, stored_reference, stored_canonical)) = existing {
-            if stored_digest != digest
-                || stored_reference != reference
-                || stored_canonical != canonical
-            {
+        if let Some((stored_digest, stored_reference)) = existing {
+            if stored_digest != digest || stored_reference != reference {
                 return Err(BrokerError::Conflict(
                     "broker failure receipt ID was reused with different canonical content"
                         .to_string(),
@@ -1128,10 +1091,7 @@ fn terminal_constraint_or_storage(error: rusqlite::Error) -> BrokerError {
 
 #[cfg(test)]
 mod tests {
-    use chio_core_types::{
-        Ed25519Backend, Error, Keypair, PublicKey, Signature, SigningBackend, SigningMessage,
-        SigningOutcome,
-    };
+    use chio_core_types::Keypair;
     use chio_test_support::prelude::*;
 
     use super::*;
@@ -1159,60 +1119,13 @@ mod tests {
         }
     }
 
-    struct AtomicOnlyBackend {
-        keypair: Keypair,
-    }
-
-    impl SigningBackend for AtomicOnlyBackend {
-        fn public_key(&self) -> chio_core_types::Result<PublicKey> {
-            Ok(self.keypair.public_key())
-        }
-
-        fn sign_bytes(&self, _message: SigningMessage<'_>) -> chio_core_types::Result<Signature> {
-            Err(Error::InvalidSignature(
-                "legacy split signing is disabled".to_string(),
-            ))
-        }
-
-        fn sign_bytes_with_identity(
-            &self,
-            message: SigningMessage<'_>,
-        ) -> chio_core_types::Result<SigningOutcome> {
-            Ok(SigningOutcome {
-                public_key: self.keypair.public_key(),
-                algorithm: self.keypair.public_key().algorithm(),
-                signature: Ed25519Backend::new(self.keypair.clone()).sign_bytes(message)?,
-            })
-        }
-    }
-
-    #[test]
-    fn failure_receipt_uses_one_atomic_signing_outcome() {
-        let signer = Keypair::from_seed(&[210; 32]);
-        let backend = AtomicOnlyBackend {
-            keypair: signer.clone(),
-        };
-
-        let receipt = sign_failure_receipt(
-            failure_body(
-                "broker-failure-event-cccccccccccccccc",
-                "chio.broker.authority_unavailable",
-                10,
-            ),
-            &backend,
-        )
-        .test_expect("failure receipt");
-
-        verify_failure_receipt(&receipt, &signer.public_key()).test_expect("verify receipt");
-    }
-
     #[test]
     fn append_only_failure_log_rejects_a_second_terminal_for_one_attempt() {
         let directory = crate::private_tempdir().test_expect("tempdir");
         let trusted_directory =
             std::fs::canonicalize(directory.path()).test_expect("canonicalize database directory");
         let signer = Keypair::from_seed(&[211; 32]);
-        let backend = Ed25519Backend::new(signer.clone());
+        let backend = signer.clone();
         let sink = SqliteBrokerReceiptSink::open(
             trusted_directory.join("failure-events.sqlite3"),
             signer.public_key(),

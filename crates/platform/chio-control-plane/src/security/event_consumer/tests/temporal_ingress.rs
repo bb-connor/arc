@@ -9,9 +9,8 @@ fn resign_event(
 ) -> UnverifiedSecurityEvent {
     let canonical_body = canonical_json_bytes(&body)
         .unwrap_or_else(|error| panic!("canonical rebound event body: {error}"));
-    let signed =
-        SignedSecurityEvent::sign_with_backend(body.clone(), &Ed25519Backend::new(signer.clone()))
-            .unwrap_or_else(|error| panic!("sign rebound event: {error}"));
+    let signed = SignedSecurityEvent::sign(body.clone(), &signer.clone())
+        .unwrap_or_else(|error| panic!("sign rebound event: {error}"));
     let source_evidence = canonical_json_bytes(&signed)
         .unwrap_or_else(|error| panic!("canonical rebound event envelope: {error}"));
     event.tenant_id = body.tenant_id;

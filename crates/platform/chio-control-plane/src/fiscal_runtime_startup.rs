@@ -1,6 +1,6 @@
 use chio_fiscal::{
-    FiscalCharterRegistry, FiscalGenesisPolicy, FiscalRuntimeAdapterRegistry, FiscalStateAnchor,
-    VerifiedFiscalContinuityCheckpoint, VerifiedFiscalRuntimeReadiness,
+    FiscalCharterRegistry, FiscalEnrollment, FiscalGenesisPolicy, FiscalRuntimeAdapterRegistry,
+    FiscalStateAnchor, VerifiedFiscalContinuityCheckpoint, VerifiedFiscalRuntimeReadiness,
 };
 use chio_kernel::admission_operation::StoreMutationFence;
 use chio_store_sqlite::fiscal_store::{FiscalStoreError, SqliteFiscalStore};
@@ -33,18 +33,20 @@ pub fn reconcile_fiscal_runtime_startup(
     store: &SqliteFiscalStore,
     anchor: &dyn FiscalStateAnchor,
     configured_policy: &FiscalGenesisPolicy,
+    enrollment: &FiscalEnrollment,
     installed_registry: &FiscalRuntimeAdapterRegistry,
     fence: &StoreMutationFence,
 ) -> Result<FiscalRuntimeStartup, FiscalRuntimeStartupError> {
     if store.load_genesis_policy()? != *configured_policy {
         return Err(FiscalRuntimeStartupError::GenesisPolicyMismatch);
     }
-    let stored_charters = store.load_charter_registry()?;
+    let stored_charters = store.load_charter_registry(enrollment)?;
     let recovery =
         reconcile_fiscal_startup(store, anchor, configured_policy, &stored_charters, fence)?;
     let readiness = store.load_runtime_readiness(
-        &recovery.checkpoint.body().runtime_readiness_digest,
+        &recovery.checkpoint.body().runtime_readiness_ref.to_hex(),
         configured_policy,
+        enrollment.keys(),
     )?;
     if readiness.runtime_registry() != installed_registry {
         return Err(FiscalRuntimeStartupError::RuntimeRegistryMismatch);
@@ -58,8 +60,10 @@ pub fn reconcile_fiscal_runtime_startup(
 }
 
 #[cfg(test)]
-mod tests {
-    use chio_core::crypto::Keypair;
+pub(crate) mod tests {
+    use std::sync::Arc;
+
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
     use chio_fiscal::{
         FiscalAuthorityState, FiscalBootstrapState, FiscalContinuityChange,
         FiscalContinuityCheckpointBuilder, FiscalRuntimeAdapter, FiscalStateAnchorError,
@@ -71,7 +75,44 @@ mod tests {
 
     use super::*;
 
-    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+    pub(crate) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    /// Subject pins for the published chio-fiscal fixtures, which the
+    /// chio-fiscal builders sign with seeds 1 to 10.
+    pub(crate) fn fixture_keys() -> TestResult<Arc<DisjointRoleKeys>> {
+        Ok(Arc::new(DisjointRoleKeys::from_pins((1..=10u8).map(
+            |seed| {
+                (
+                    AuthorityRole::Subject,
+                    Keypair::from_seed(&[seed; 32]).public_key(),
+                )
+            },
+        ))?))
+    }
+
+    pub(crate) fn fixture_signer(seed: u8) -> RoleSigner {
+        RoleSigner::new(
+            AuthorityRole::Subject,
+            Arc::new(Keypair::from_seed(&[seed; 32])),
+        )
+    }
+
+    pub(crate) fn fixture_enrollment(
+        charter: &SignedFiscalCharter,
+    ) -> TestResult<FiscalEnrollment> {
+        Ok(FiscalEnrollment::new(
+            fixture_keys()?,
+            [charter.body_ref()?],
+        ))
+    }
+
+    /// Verify the published charter fixture under its own fixture enrollment.
+    pub(crate) fn fixture_charter() -> TestResult<(FiscalEnrollment, VerifiedFiscalCharter)> {
+        let signed = serde_json::from_slice::<SignedFiscalCharter>(&fixture_bytes("charter")?)?;
+        let enrollment = fixture_enrollment(&signed)?;
+        let charter = VerifiedFiscalCharter::verify(signed, &enrollment)?;
+        Ok((enrollment, charter))
+    }
 
     struct FixedAnchor {
         checkpoint: SignedFiscalContinuityCheckpoint,
@@ -89,14 +130,14 @@ mod tests {
 
         fn compare_and_swap(
             &self,
-            _expected_checkpoint_digest: &str,
+            _expected_checkpoint_ref: chio_core::receipt::lineage::SignedBodyRef,
             _advance: &chio_fiscal::VerifiedFiscalContinuityAdvance,
         ) -> Result<SignedFiscalContinuityCheckpoint, FiscalStateAnchorError> {
             Err(FiscalStateAnchorError::Conflict)
         }
     }
 
-    fn fixture_bytes(name: &str) -> TestResult<Vec<u8>> {
+    pub(crate) fn fixture_bytes(name: &str) -> TestResult<Vec<u8>> {
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
             "../../../spec/schemas/chio-fiscal/v1/fixtures/{name}.positive.json"
         ));
@@ -122,6 +163,7 @@ mod tests {
         _temp: tempfile::TempDir,
         authority: SqliteAuthorityStore,
         policy: FiscalGenesisPolicy,
+        enrollment: FiscalEnrollment,
         charter: VerifiedFiscalCharter,
         checkpoint: VerifiedFiscalContinuityCheckpoint,
         authority_state: FiscalAuthorityState,
@@ -132,11 +174,8 @@ mod tests {
         fn new() -> TestResult<Self> {
             let policy: FiscalGenesisPolicy =
                 serde_json::from_slice(&fixture_bytes("genesis-policy")?)?;
-            let charter =
-                VerifiedFiscalCharter::verify(serde_json::from_slice::<SignedFiscalCharter>(
-                    &fixture_bytes("charter")?,
-                )?)?;
-            let charters = FiscalCharterRegistry::new(vec![charter.signed().clone()])?;
+            let (enrollment, charter) = fixture_charter()?;
+            let charters = FiscalCharterRegistry::new(vec![charter.clone()])?;
             let registry = registry("1")?;
             let readiness = VerifiedFiscalRuntimeReadiness::verify(
                 serde_json::from_slice::<SignedFiscalRuntimeReadiness>(&fixture_bytes(
@@ -144,6 +183,7 @@ mod tests {
                 )?)?,
                 &policy,
                 registry.clone(),
+                enrollment.keys(),
             )?;
             let checkpoint = VerifiedFiscalContinuityCheckpoint::verify(
                 serde_json::from_slice(&fixture_bytes("continuity-checkpoint")?)?,
@@ -175,6 +215,7 @@ mod tests {
                 _temp: temp,
                 authority,
                 policy,
+                enrollment,
                 charter,
                 checkpoint,
                 authority_state,
@@ -192,17 +233,17 @@ mod tests {
             let body = self.checkpoint.body();
             let signed = FiscalContinuityCheckpointBuilder {
                 continuity_sequence: body.continuity_sequence + 1,
-                previous_checkpoint_digest: Some(self.checkpoint.digest().to_owned()),
+                previous_checkpoint_ref: Some(self.checkpoint.body_ref()),
                 pinned_charter_id: body.pinned_charter_id.clone(),
-                pinned_charter_digest: body.pinned_charter_digest.clone(),
+                pinned_charter_ref: body.pinned_charter_ref,
                 pinned_charter_sequence: body.pinned_charter_sequence,
-                runtime_readiness_digest: body.runtime_readiness_digest.clone(),
+                runtime_readiness_ref: body.runtime_readiness_ref,
                 domains: body.domains.clone(),
                 trusted_clock_high_water: body.trusted_clock_high_water + 1,
                 staged_transition: body.staged_transition.clone(),
             }
-            .sign(&self.policy, &Keypair::from_seed(&[8; 32]))?;
-            let charters = FiscalCharterRegistry::new(vec![self.charter.signed().clone()])?;
+            .sign(&self.policy, &fixture_signer(8))?;
+            let charters = FiscalCharterRegistry::new(vec![self.charter.clone()])?;
             let advance = VerifiedFiscalContinuityAdvance::verify(
                 &self.checkpoint,
                 signed,
@@ -231,16 +272,15 @@ mod tests {
     fn startup_requires_exact_local_pins_anchor_and_runtime_registry() -> TestResult {
         let policy: FiscalGenesisPolicy =
             serde_json::from_slice(&fixture_bytes("genesis-policy")?)?;
-        let charter = VerifiedFiscalCharter::verify(
-            serde_json::from_slice::<SignedFiscalCharter>(&fixture_bytes("charter")?)?,
-        )?;
-        let charters = FiscalCharterRegistry::new(vec![charter.signed().clone()])?;
+        let (enrollment, charter) = fixture_charter()?;
+        let charters = FiscalCharterRegistry::new(vec![charter.clone()])?;
         let readiness = VerifiedFiscalRuntimeReadiness::verify(
             serde_json::from_slice::<SignedFiscalRuntimeReadiness>(&fixture_bytes(
                 "consumer-readiness",
             )?)?,
             &policy,
             registry("1")?,
+            enrollment.keys(),
         )?;
         let checkpoint = VerifiedFiscalContinuityCheckpoint::verify(
             serde_json::from_slice(&fixture_bytes("continuity-checkpoint")?)?,
@@ -274,14 +314,27 @@ mod tests {
             unavailable: false,
         };
 
-        let ready =
-            reconcile_fiscal_runtime_startup(&store, &anchor, &policy, &registry("1")?, &fence)?;
+        let ready = reconcile_fiscal_runtime_startup(
+            &store,
+            &anchor,
+            &policy,
+            &enrollment,
+            &registry("1")?,
+            &fence,
+        )?;
         assert_eq!(ready.recovery_action, FiscalStartupRecoveryAction::Ready);
-        assert_eq!(ready.checkpoint.digest(), checkpoint.digest());
-        assert_eq!(ready.readiness.digest(), readiness.digest());
+        assert_eq!(ready.checkpoint.body_ref(), checkpoint.body_ref());
+        assert_eq!(ready.readiness.body_ref(), readiness.body_ref());
 
         assert!(matches!(
-            reconcile_fiscal_runtime_startup(&store, &anchor, &policy, &registry("2")?, &fence,),
+            reconcile_fiscal_runtime_startup(
+                &store,
+                &anchor,
+                &policy,
+                &enrollment,
+                &registry("2")?,
+                &fence,
+            ),
             Err(FiscalRuntimeStartupError::RuntimeRegistryMismatch)
         ));
         let unavailable = FixedAnchor {
@@ -293,6 +346,7 @@ mod tests {
                 &store,
                 &unavailable,
                 &policy,
+                &enrollment,
                 &registry("1")?,
                 &fence,
             ),
@@ -307,6 +361,7 @@ mod tests {
                 &store,
                 &anchor,
                 &mismatched_policy,
+                &enrollment,
                 &registry("1")?,
                 &fence,
             ),
@@ -327,6 +382,7 @@ mod tests {
             &store,
             &fixture.anchor(&fixture.checkpoint),
             &fixture.policy,
+            &fixture.enrollment,
             &fixture.registry,
             &fence,
         )?;
@@ -335,7 +391,7 @@ mod tests {
             startup.recovery_action,
             FiscalStartupRecoveryAction::DiscardedUnanchoredStage
         );
-        assert_eq!(startup.checkpoint.digest(), fixture.checkpoint.digest());
+        assert_eq!(startup.checkpoint.body_ref(), fixture.checkpoint.body_ref());
         assert_eq!(store.load_authority_state()?, fixture.authority_state);
         assert!(store.load_open_transition()?.is_none());
         Ok(())
@@ -354,6 +410,7 @@ mod tests {
             &store,
             &anchor,
             &fixture.policy,
+            &fixture.enrollment,
             &fixture.registry,
             &fence,
         )?;
@@ -361,7 +418,7 @@ mod tests {
             startup.recovery_action,
             FiscalStartupRecoveryAction::FinalizedAnchoredStage
         );
-        assert_eq!(startup.checkpoint.digest(), next.digest());
+        assert_eq!(startup.checkpoint.body_ref(), next.body_ref());
         assert_eq!(store.load_authority_state()?, next_authority);
         assert!(store.load_open_transition()?.is_none());
 
@@ -369,6 +426,7 @@ mod tests {
             &store,
             &anchor,
             &fixture.policy,
+            &fixture.enrollment,
             &fixture.registry,
             &fence,
         )?;
@@ -376,7 +434,7 @@ mod tests {
             restarted.recovery_action,
             FiscalStartupRecoveryAction::Ready
         );
-        assert_eq!(restarted.checkpoint.digest(), next.digest());
+        assert_eq!(restarted.checkpoint.body_ref(), next.body_ref());
         Ok(())
     }
 
@@ -393,6 +451,7 @@ mod tests {
             &store,
             &fixture.anchor(&next),
             &fixture.policy,
+            &fixture.enrollment,
             &fixture.registry,
             &fence,
         )?;
@@ -418,6 +477,7 @@ mod tests {
                 &store,
                 &fixture.anchor(&next),
                 &fixture.policy,
+                &fixture.enrollment,
                 &fixture.registry,
                 &fence,
             ),

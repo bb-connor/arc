@@ -166,7 +166,8 @@ chio \
   --receipt-db receipts.sqlite3 \
   --budget-db budgets.sqlite3 \
   passport create \
-  --subject-public-key <agent-ed25519-hex> \
+  --subject-public-key <agent-pk1-public-key> \
+  --trusted-receipt-key <kernel-receipt-pk1-public-key> \
   --output passport.json \
   --signing-seed-file authority-seed.txt \
   --validity-days 30 \
@@ -186,6 +187,11 @@ What this does:
 
 `--require-checkpoints` fails closed if any selected receipt lacks checkpoint
 coverage.
+
+`--subject-public-key` is the agent's ML-DSA-87 public key in `pk1.` text.
+`--trusted-receipt-key` names a kernel Receipt public key in `pk1.` text; repeat
+it for each kernel whose receipts the passport may count. Receipts signed by
+any other key are refused.
 
 ## Verify
 
@@ -407,7 +413,8 @@ remote trust-control admin APIs.
 
 ```text
 chio reputation compare \
-  --subject-public-key <agent-ed25519-hex> \
+  --trusted-receipt-key <kernel-receipt-pk1-public-key> \
+  --subject-public-key <agent-key-id-hex> \
   --passport passport.json
 ```
 
@@ -443,7 +450,8 @@ Example:
 
 ```text
 chio --json --receipt-db receipts.sqlite3 reputation local \
-  --subject-public-key <agent-ed25519-hex>
+  --trusted-receipt-key <kernel-receipt-pk1-public-key> \
+  --subject-public-key <agent-key-id-hex>
 ```
 
 Use this when a verifier or operator needs to inspect imported remote trust

@@ -2,6 +2,7 @@ use super::*;
 
 pub fn issue_signed_portable_reputation_summary(
     config: &TrustServiceConfig,
+    signers: &ExportSigners<'_>,
     receipt_store: Option<&SqliteReceiptStore>,
     request: &PortableReputationSummaryIssueRequest,
 ) -> Result<SignedPortableReputationSummary, CliError> {
@@ -12,10 +13,7 @@ pub fn issue_signed_portable_reputation_summary(
         ));
     };
     let selection = ReportReceiptTrust::select(receipt_store, &config.receipt_trust)?;
-    let signer_keypair = load_behavioral_feed_signing_keypair(
-        config.authority_seed_path.as_deref(),
-        config.authority_db_path.as_deref(),
-    )?;
+    let signer_keypair = signers.signer::<chio_credentials::PortableReputationSummaryArtifact>()?;
     let local_operator = public_generic_registry_publisher(config)?;
     let issued_at = request.issued_at.unwrap_or(now_unix_secs()?);
     let read_context = chio_kernel::ReceiptReadContext::admin_service();
@@ -32,27 +30,36 @@ pub fn issue_signed_portable_reputation_summary(
     .map_err(|error| CliError::cli_other_error(error.to_string()))?;
     let imported_trust = crate::reputation::build_imported_trust_report(
         receipt_store,
+        None,
         &inspection.subject_key,
         inspection.since,
         inspection.until,
         issued_at,
         &inspection.scoring,
     )?;
+    let effective_score_ppm = chio_core_types::Ppm::from_fraction(inspection.effective_score)
+        .ok_or_else(|| {
+            CliError::cli_other_error(
+                "local effective reputation score is not a finite number".to_string(),
+            )
+        })?;
     let artifact = build_portable_reputation_summary_artifact(
         &local_operator.operator_id,
         request,
         &inspection.scorecard,
         chio_credentials::PortableReputationSummaryArtifactContext {
             issuer_operator_name: local_operator.operator_name.clone(),
-            effective_score: inspection.effective_score,
+            effective_score_ppm,
             probationary: inspection.probationary,
-            imported_signal_count: Some(imported_trust.signal_count),
-            accepted_imported_signal_count: Some(imported_trust.accepted_count),
+            imported_signal_count: imported_trust.as_ref().map(|report| report.signal_count),
+            accepted_imported_signal_count: imported_trust
+                .as_ref()
+                .map(|report| report.accepted_count),
             issued_at,
         },
     )?;
     selection.checked(|| {
-        SignedPortableReputationSummary::sign(artifact, &signer_keypair).map_err(|error| {
+        signer_keypair.sign(artifact).map_err(|error| {
             CliError::cli_other_error(format!(
                 "failed to sign portable reputation summary artifact: {error}"
             ))
@@ -62,12 +69,10 @@ pub fn issue_signed_portable_reputation_summary(
 
 pub fn issue_signed_portable_negative_event(
     config: &TrustServiceConfig,
+    signers: &ExportSigners<'_>,
     request: &PortableNegativeEventIssueRequest,
 ) -> Result<SignedPortableNegativeEvent, CliError> {
-    let signer_keypair = load_behavioral_feed_signing_keypair(
-        config.authority_seed_path.as_deref(),
-        config.authority_db_path.as_deref(),
-    )?;
+    let signer_keypair = signers.signer::<chio_credentials::PortableNegativeEventArtifact>()?;
     let local_operator = public_generic_registry_publisher(config)?;
     let issued_at = request.published_at.unwrap_or(now_unix_secs()?);
     let artifact = build_portable_negative_event_artifact(
@@ -76,17 +81,9 @@ pub fn issue_signed_portable_negative_event(
         request,
         issued_at,
     )?;
-    SignedPortableNegativeEvent::sign(artifact, &signer_keypair).map_err(|error| {
+    signer_keypair.sign(artifact).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to sign portable negative event artifact: {error}"
         ))
     })
-}
-
-pub fn evaluate_portable_reputation_request(
-    request: &PortableReputationEvaluationRequest,
-) -> Result<PortableReputationEvaluation, CliError> {
-    let now = request.evaluated_at.unwrap_or(now_unix_secs()?);
-    evaluate_portable_reputation(request, now)
-        .map_err(|error| CliError::cli_other_error(error.to_string()))
 }

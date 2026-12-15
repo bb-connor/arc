@@ -38,7 +38,7 @@ and does not license claim wording.
 
 | Assumption ID | Status | Allowed wording | Evidence |
 | --- | --- | --- | --- |
-| `ASSUME-ED25519` | approved_with_scope | Concrete signature soundness depends on the audited Ed25519 implementation contract. | `audited_assumption` |
+| `ASSUME-ML-DSA-87` | approved_with_scope | Concrete signature soundness depends on the audited ML-DSA-87 implementation contract (SLH-DSA-SHA2-256s for release manifests, the sealed archive and the cold root). | `audited_assumption` |
 | `ASSUME-SHA256` | approved_with_scope | Concrete receipt/checkpoint collision resistance depends on the audited SHA-256 contract. | `audited_assumption` |
 | `ASSUME-CANONICAL-JSON` | approved_with_scope | Signed payload stability depends on byte-for-byte production agreement with the mechanized UTF-8 projection; float rendering and float-bearing compound receipt fields remain outside the modeled domain. | `audited_assumption` |
 | `ASSUME-OS-CLOCK` | approved_with_scope | Time-window proofs rely on the injected deployment clock meeting the operator's accepted tolerance. | `audited_assumption` |
@@ -91,7 +91,7 @@ machine-readably enumerated in `formal/assumptions.toml`.
 | `LEAN-4-VERIFIED` | disallowed | "Lean 4 verified" without boundary text | name the proof manifest and theorem inventory explicitly |
 | `P2-END-TO-END` | disallowed | "runtime revocation is formally verified end to end" | say P2 has bounded Lean coverage for the pure model and runtime revocation-store behavior is separately qualified |
 | `P3-END-TO-END` | disallowed | "all kernel fail-closed behavior is formally verified end to end" | say P3 has bounded Lean coverage for the pure evaluator and shell/runtime behavior is separately qualified |
-| `P4-END-TO-END` | disallowed | "Ed25519 receipts and Merkle log semantics are formally verified end to end" | say the Rust inclusion-proof walk has bounded refinement evidence under ASSUME-SHA256, while concrete hashing and receipt signatures are separately runtime-qualified |
+| `P4-END-TO-END` | disallowed | "signed receipts and Merkle log semantics are formally verified end to end" | say the Rust inclusion-proof walk has bounded refinement evidence under ASSUME-SHA256, while concrete hashing and receipt signatures are separately runtime-qualified |
 | `P5-ACYCLICITY` | downgraded | "delegation graph acyclicity is proven" | say presented delegation-chain structure is proven in the bounded model |
 | `P2-DISTRIBUTED-END-TO-END` | disallowed | "distributed revocation propagation is formally verified end to end" or "every revoke is observed within a finite number of evaluations" | say the bounded model covers named channel and partition behavior, while one-origin scalar production schedules separately exercise signer rejection, queueing, view installation, freshness denial, and catch-up; raw evaluation throughput is unbounded and ASSUME-NETWORK-TRANSPORT remains required |
 

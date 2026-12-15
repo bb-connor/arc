@@ -30,11 +30,11 @@ async fn trust_transport_denies_public_plaintext_before_store_creation(
 async fn trust_transport_serves_authenticated_requests_over_tls(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let directory = chio_test_support::private_tempdir()?;
-    let identity = rcgen::generate_simple_self_signed(vec!["localhost".into()])?;
+    let identity = chio_pki::fixtures::chio_fixture(&["localhost"])?;
     let cert = directory.path().join("cert.pem");
     let key = directory.path().join("key.pem");
-    std::fs::write(&cert, identity.cert.pem())?;
-    std::fs::write(&key, identity.key_pair.serialize_pem())?;
+    std::fs::write(&cert, &identity.leaf_pem)?;
+    std::fs::write(&key, &identity.leaf_key_pem)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -51,15 +51,15 @@ async fn trust_transport_serves_authenticated_requests_over_tls(
         tls_cert: Some(cert),
         tls_key: Some(key),
         allow_plaintext: false,
+        tls_profile: chio_http_serve::ListenerProfile::Chio,
     };
     let server = tokio::spawn(super::serve_async(
         config, None, None, None, None, None, None,
     ));
+    let trust = chio_tls::ChioTrust::from_roots(vec![identity.root_der.clone()])?;
     let client = reqwest::Client::builder()
         .no_proxy()
-        .add_root_certificate(reqwest::Certificate::from_pem(
-            identity.cert.pem().as_bytes(),
-        )?)
+        .tls_backend_preconfigured(chio_tls::chio_client(&trust, None, &[b"http/1.1"])?)
         .build()?;
     let response = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
@@ -108,11 +108,17 @@ fn test_config(joint_authority_db_path: PathBuf) -> TrustServiceConfig {
         fiscal_runtime: None,
         enterprise_providers_file: None,
         federation_policies_file: None,
+        federation_identity: None,
+        runtime_attestation_import_signers_file: None,
+        trust_service_attestation_seed_path: None,
         scim_lifecycle_file: None,
         verifier_policies_file: None,
         verifier_challenge_db_path: None,
         passport_statuses_file: None,
         revocation_partners_file: None,
+        trusted_partner_issuers_file: None,
+        trusted_passport_verifier_policy_keys_file: None,
+        trusted_certifier_keys_file: None,
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         certification_discovery_file: None,
@@ -229,8 +235,12 @@ fn configured_joint_authority_hardens_an_existing_lock_root(
     Ok(())
 }
 
+/// The `Receipt` key `TrustServiceConfig::test_receipt_trust` enrolls.
+const RECEIPT_SEED: u8 = 71;
+/// The `Checkpoint` key of the startup history; never a `Receipt` key.
+const CHECKPOINT_SEED: u8 = 72;
+
 fn signed_receipt(
-    keypair: &chio_core::crypto::Keypair,
     index: usize,
 ) -> Result<chio_core::receipt::body::ChioReceipt, Box<dyn std::error::Error>> {
     use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
@@ -256,24 +266,29 @@ fn signed_receipt(
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: crate::test_keys::key_id(RECEIPT_SEED),
+            subject: None,
         },
-        keypair,
+        &crate::test_keys::role_signer(
+            RECEIPT_SEED,
+            chio_core::crypto::AuthorityRole::Receipt,
+        ),
     )?)
 }
 
 /// Persist `receipts` signed receipts under checkpoints of ten.
 fn checkpointed_history(path: &Path, receipts: usize) -> Result<(), Box<dyn std::error::Error>> {
     use chio_kernel::ReceiptStore;
-    let keypair = std::sync::Arc::new(chio_core::crypto::Keypair::generate());
-    let store = SqliteReceiptStore::open(path)?;
+    let store = SqliteReceiptStore::open(path, TrustServiceConfig::test_receipt_trust())?;
     store.enable_background_checkpoints(chio_store_sqlite::BackgroundCheckpointSigner {
-        keypair: std::sync::Arc::clone(&keypair),
+        signer: crate::test_keys::shared_role_signer(
+            CHECKPOINT_SEED,
+            chio_core::crypto::AuthorityRole::Checkpoint,
+        ),
         max_batch: 10,
     })?;
     for index in 0..receipts {
-        store.append_chio_receipt(&signed_receipt(&keypair, index)?)?;
+        store.append_chio_receipt(&signed_receipt(index)?)?;
     }
     store.flush_receipt_writes()?;
     Ok(())
