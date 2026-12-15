@@ -261,20 +261,29 @@ impl KernelRoleSeedFiles {
         let receipt = self.receipt(purpose)?;
         let dispatch = self.dispatch(purpose)?;
         let capability = self.capability(purpose)?;
-        let checkpointing = self.checkpoint_seed_file.is_some() || self.checkpoint_key.is_some();
-        let checkpoint = checkpointing
-            .then(|| self.checkpoint_signer(purpose))
-            .transpose()?;
+        let checkpoint_slot = match (&self.checkpoint_seed_file, &self.checkpoint_key) {
+            (None, None) => None,
+            (Some(_), Some(_)) => Some(Self::slot(
+                purpose,
+                "checkpoint",
+                self.checkpoint_seed_file.as_ref(),
+                self.checkpoint_key.as_ref(),
+            )?),
+            _ => {
+                return Err(CliError::policy_error(format!(
+                    "{KERNEL_CHECKPOINT_ROLE_REQUIRED}: {purpose} requires --kernel-checkpoint-seed-file and --kernel-checkpoint-key"
+                )))
+            }
+        };
         let mut pins = vec![
             (AuthorityRole::Receipt, receipt.key.clone()),
             (AuthorityRole::Dispatch, dispatch.key.clone()),
             (AuthorityRole::Capability, capability.key.clone()),
         ];
         pins.extend(
-            self.checkpoint_key
-                .clone()
-                .filter(|_| checkpointing)
-                .map(|key| (AuthorityRole::Checkpoint, key)),
+            checkpoint_slot
+                .as_ref()
+                .map(|slot| (AuthorityRole::Checkpoint, slot.key.clone())),
         );
         let enrolled = DisjointRoleKeys::from_pins(pins).map_err(|error| {
             CliError::policy_error(format!(
@@ -289,11 +298,14 @@ impl KernelRoleSeedFiles {
                 receipt: load(&receipt, AuthorityRole::Receipt)?,
                 dispatch: load(&dispatch, AuthorityRole::Dispatch)?,
                 capability: load(&capability, AuthorityRole::Capability)?,
-                checkpoint,
+                checkpoint: checkpoint_slot
+                    .as_ref()
+                    .map(|slot| load(slot, AuthorityRole::Checkpoint))
+                    .transpose()?,
                 finding_pool: None,
                 exempt_dsse: None,
             },
-            if checkpointing {
+            if checkpoint_slot.is_some() {
                 AuthorityProfile::Checkpointing
             } else {
                 AuthorityProfile::Local
