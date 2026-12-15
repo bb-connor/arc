@@ -5525,7 +5525,7 @@
     "crates/core/chio-core-types/src/recovery/disclosure_grant.rs": [
       "present::custom_deserialize"
     ],
-    "crates/core/chio-core-types/src/root_authority/idp_key_snapshot.rs": [
+    "crates/core/chio-core-types/src/root_authority/jwk.rs": [
       "serialize::custom_deserialize"
     ],
     "crates/core/chio-core-types/src/root_authority/revocation_entry.rs": [
@@ -6206,12 +6206,6 @@
       "parse_request_time_authorization_details_from_value::from_value",
       "parse_request_time_transaction_context_from_value::from_value",
       "validate_chio_oauth_authorization_profile_metadata::from_value"
-    ],
-    "crates/protocol/chio-mcp-remote/src/remote_mcp/root_exchange/jws.rs": [
-      "parse::from_value"
-    ],
-    "crates/protocol/chio-mcp-remote/src/remote_mcp/root_exchange/kinds/local_as.rs": [
-      "local_key::from_value"
     ],
     "crates/protocol/chio-mcp-remote/src/remote_mcp/root_exchange/kinds/sender.rs": [
       "confirmation::from_value"
@@ -7167,6 +7161,22 @@
           ],
           "checked": true,
           "instances": 3
+        }
+      ]
+    },
+    "crates/core/chio-core-types/src/root_authority/jwk.rs": {
+      "kind": "typed-field-deserializer",
+      "contract": "Custom field deserialization of JWS algorithm labels after an outer original-byte reader. JwsAlgLabel::new refuses any label outside ^[A-Z0-9-]{1,16}$; no key or authority token is constructed.",
+      "readers": [
+        {
+          "reader": "deserialize",
+          "decoders": [
+            "custom_deserialize"
+          ],
+          "apis": [
+            "serde::Deserializer"
+          ],
+          "checked": true
         }
       ]
     },
@@ -11411,22 +11421,6 @@
         }
       ]
     },
-    "crates/core/chio-core-types/src/root_authority/idp_key_snapshot.rs": {
-      "kind": "typed-field-deserializer",
-      "contract": "Custom field deserialization of root-authority wire values after an outer original-byte reader. Each value is checked against its schema encoding; no authority token is constructed.",
-      "readers": [
-        {
-          "reader": "deserialize",
-          "decoders": [
-            "custom_deserialize"
-          ],
-          "apis": [
-            "serde::Deserializer"
-          ],
-          "checked": true
-        }
-      ]
-    },
     "crates/core/chio-core-types/src/root_authority/revocation_entry.rs": {
       "kind": "typed-field-deserializer",
       "contract": "Custom deserialization of a revocation entry and its entry id after an outer original-byte reader. Unknown members, kinds and reasons reject, and an entry whose id is not derived from its target rejects; no authority token is constructed.",
@@ -11681,44 +11675,12 @@
       "kind": "raw-input-baseline",
       "contract": "Untrusted raw decoding outside the reviewed signed-owner set. Pinned for change detection; caller authentication and signed-input migration remain separate review work."
     },
-    "crates/protocol/chio-mcp-remote/src/remote_mcp/root_exchange/jws.rs": {
-      "kind": "typed-value-conversion",
-      "contract": "Converts the JWS header alg of a JSON value decoded by the bounded original-byte reader in input.rs. The assertion grants nothing until its signature verifies against a pinned key.",
-      "readers": [
-        {
-          "reader": "parse",
-          "decoders": [
-            "from_value"
-          ],
-          "apis": [
-            "serde_json::from_value"
-          ],
-          "checked": true
-        }
-      ]
-    },
     "crates/protocol/chio-mcp-remote/src/remote_mcp/root_exchange/kinds/sender.rs": {
       "kind": "typed-value-conversion",
       "contract": "Converts the cnf member of a token or introspection response whose signature or introspection already verified into the closed confirmation profile. The conversion grants no authority; the sender constraint is enforced on the result, and a member outside the profile refuses.",
       "readers": [
         {
           "reader": "confirmation",
-          "decoders": [
-            "from_value"
-          ],
-          "apis": [
-            "serde_json::from_value"
-          ],
-          "checked": true
-        }
-      ]
-    },
-    "crates/protocol/chio-mcp-remote/src/remote_mcp/root_exchange/kinds/local_as.rs": {
-      "kind": "typed-value-conversion",
-      "contract": "Converts the pinned Ed25519 key of the local authorization server into a JWK. The conversion grants no authority.",
-      "readers": [
-        {
-          "reader": "local_key",
           "decoders": [
             "from_value"
           ],
@@ -20413,11 +20375,9 @@
       "verify::shared-reader::crates/platform/chio-store-sqlite/src/root_exchange_store.rs::decode_blob"
     ],
     "crates/platform/chio-store-sqlite/src/root_exchange_store/reads.rs": [
-      "idp_key_snapshot::shared-reader::crates/platform/chio-store-sqlite/src/root_exchange_store/reads.rs::read_retained",
       "provider_identity::shared-reader::crates/platform/chio-store-sqlite/src/root_exchange_store/reads.rs::read_retained",
       "read_retained::shared-reader::crates/platform/chio-store-sqlite/src/root_exchange_store.rs::decode_blob",
       "root_policy::shared-reader::crates/platform/chio-store-sqlite/src/root_exchange_store/reads.rs::read_retained",
-      "verify_retained_table::shared-reader::crates/platform/chio-store-sqlite/src/root_exchange_store/reads.rs::read_retained",
       "verify_retained_table::shared-reader::crates/platform/chio-store-sqlite/src/root_exchange_store/reads.rs::read_retained",
       "verify_retained_table::shared-reader::crates/platform/chio-store-sqlite/src/root_exchange_store/reads.rs::read_retained"
     ],
