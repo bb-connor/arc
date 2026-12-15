@@ -40,7 +40,7 @@ fn session_tenant_id_is_stamped_on_tool_call_receipt() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     let session_id = kernel
         .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])
@@ -130,15 +130,15 @@ fn request_keyed_tenant_scope_survives_missing_thread_local_scope() {
 }
 
 #[test]
-fn session_without_tenant_id_produces_untagged_receipt() {
+fn anonymous_session_tool_call_is_refused() {
     let mut kernel = make_kernel(make_config());
     kernel.register_tool_server(Box::new(EchoServer::new("srv-a", vec!["read_file"])));
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
-    // Default session auth context is in-process anonymous; no tenant.
+    // The default session auth context is anonymous and names no tenant.
     let session_id = kernel
         .open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])
         .unwrap();
@@ -165,17 +165,11 @@ fn session_without_tenant_id_produces_untagged_receipt() {
         extra_metadata: None,
     }));
 
-    let response = session_tool_call(
-        kernel
-            .evaluate_session_operation(&context, &operation)
-            .unwrap(),
-    )
-    .expect("expected tool call response");
-
-    assert_eq!(response.verdict, Verdict::Allow);
+    let refusal = kernel.evaluate_session_operation(&context, &operation);
     assert!(
-        response.receipt.tenant_id.is_none(),
-        "single-tenant session must produce receipts without a tenant tag"
+        matches!(&refusal, Err(KernelError::GuardDenied(reason))
+            if reason.contains("authenticated session anchor")),
+        "an anonymous session must not run a tool call: {refusal:?}"
     );
 }
 
@@ -188,7 +182,7 @@ fn blocking_evaluate_without_session_leaves_tenant_id_none() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     let request = make_request("req-blocking", &cap, "read_file", "srv-a");
     let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
@@ -210,7 +204,7 @@ fn tenant_id_falls_back_to_oauth_federated_claims() {
 
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     let auth =
         SessionAuthContext::streamable_http_oauth_bearer_with_claims(OAuthBearerSessionAuthInput {

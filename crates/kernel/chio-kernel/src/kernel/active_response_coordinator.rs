@@ -70,7 +70,8 @@ mod prepared_binding;
 mod verification;
 pub use automatic::FreshAutomaticResponsePreparation;
 pub use prepared_binding::{
-    FreshActiveResponseCommit, FreshActiveResponsePreparation, OriginalActiveResponseAuthority,
+    FreshActiveResponseCommit, FreshActiveResponseFailure, FreshActiveResponsePreparation,
+    OriginalActiveResponseAuthority,
 };
 pub(in crate::kernel) use prepared_binding::{
     GovernedCompensationAttempt, GovernedTerminalAttempt, GovernedTerminalOrigin,
@@ -184,12 +185,12 @@ fn require_fresh_transition(
 }
 
 fn require_fresh_approval_creation(
-    outcome: crate::approval::ApprovalReservationCreateOutcome,
+    outcome: crate::approval::ApprovalReservationInsertOutcome,
     operation_id: &str,
     approval_set: &ApprovalSetReservationInput,
 ) -> Result<ApprovalReservation, KernelError> {
     match outcome {
-        crate::approval::ApprovalReservationCreateOutcome::Created(row)
+        crate::approval::ApprovalReservationInsertOutcome::Created(row)
             if row.operation_id() == operation_id
                 && row.approval_set() == approval_set
                 && row.state() == ReplayReservationState::Reserved =>
@@ -441,151 +442,6 @@ impl ChioKernel {
                 })?;
                 self.cancel_active_response_before_dispatch(reservation, reason)
             }
-        }
-    }
-
-    /// The original preparation authenticates the retained binding. Live
-    /// admission must use this request's independent selection.
-    fn commit_active_response_dispatch(
-        &self,
-        original: &OriginalActiveResponseAuthority<'_>,
-        request: &ActiveResponseAdmissionRequest,
-        reservation: &GovernedActiveResponseReservation,
-    ) -> Result<ActiveResponseDispatchPermit, KernelError> {
-        self.require_governed_active_response_plans_enabled()?;
-        self.validate_active_response_coordinator_profiles()?;
-        let prepared = PreparedActiveResponseAdmission::Governed(reservation.clone());
-        let historical = original.require_prepared(self, request, &prepared)?;
-        let binding = prepared.durable_dispatch_binding(request.response_plan())?;
-        // Authenticate the original before reconciliation is allowed to
-        // change a durable row. Live authorization follows the gate and
-        // authoritative store checks, immediately before the transition.
-        self.verify_active_response_prepared_request_binding_at(
-            historical,
-            request,
-            &binding,
-            self.read_authority_time()?.get(),
-        )?;
-        let mut operation = self.load_active_response_operation(reservation.operation_id())?;
-        if !operation.has_same_prepared_binding(&reservation.operation) {
-            return Err(active_response_internal(
-                "persisted active-response operation changed identity",
-            ));
-        }
-        // Check the classified row before reconciliation can mutate it.
-        // Compensation owns a separate state sequence and remains recoverable.
-        if matches!(
-            operation.state(),
-            AdmissionOperationState::ApprovalReserved
-                | AdmissionOperationState::DispatchCommitted
-                | AdmissionOperationState::Completed
-        ) {
-            prepared_binding::require_original_operation(
-                &historical.verified.operation,
-                &operation,
-            )?;
-        }
-        // A committed approval is the dispatch commit point. Reconcile it
-        // before live validation can classify this attempt as uncommitted.
-        if operation.state() == AdmissionOperationState::ApprovalReserved {
-            let operation_store = self.admission_operation_store.as_ref().ok_or_else(|| {
-                active_response_internal("durable active-response operation store is not installed")
-            })?;
-            if let Some(committed) = self.reconcile_governed_active_response_commit(
-                operation_store.as_ref(),
-                self.approval_store.as_deref(),
-                &operation,
-            )? {
-                operation = committed;
-            }
-        }
-        let executor_authority = self.active_response_executor_identity_in(historical.snapshot)?;
-        let expected_anchor =
-            build_active_response_operation_anchor(ActiveResponseOperationAnchorInput {
-                response_plan: request.response_plan(),
-                executor_authority_id: executor_authority.authority_id(),
-                executor_authority_generation: executor_authority.generation(),
-                authorized_at_unix_ms: reservation.authorized_at_unix_ms,
-                authorization_capability_hash: &reservation.authorization_capability_hash,
-                governed_intent_hash: &reservation.governed_intent_hash,
-                policy_decision_hash: &reservation.policy_decision_hash,
-                approval_set_hash: reservation.approval_set.approval_set_hash(),
-                admission_artifact_fingerprint: reservation.admission_artifact_fingerprint,
-            })?;
-        if self.load_active_response_operation_anchor(&operation)? != expected_anchor {
-            return Err(active_response_internal(
-                "persisted active-response operation anchor changed before dispatch",
-            ));
-        }
-        if matches!(
-            operation.state(),
-            AdmissionOperationState::Prepared
-                | AdmissionOperationState::ApprovalReserved
-                | AdmissionOperationState::DispatchCommitted
-                | AdmissionOperationState::Completed
-        ) && active_response_dispatch_operation_version(&operation)?
-            != reservation.dispatch_operation_version
-        {
-            return Err(active_response_internal(
-                "persisted active-response dispatch version changed",
-            ));
-        }
-
-        match operation.state() {
-            // A fresh selection is issued only after the successful reserve
-            // transition. Never re-create it from a regressed prepared row.
-            AdmissionOperationState::Prepared => Err(active_response_denied(
-                "original active-response reservation is no longer present",
-            )),
-            AdmissionOperationState::ApprovalReserved => {
-                let committed = original.commit_reserved(&operation, reservation)?;
-                Ok(ActiveResponseDispatchPermit {
-                    operation: committed,
-                    recovery: false,
-                })
-            }
-            AdmissionOperationState::DispatchCommitted | AdmissionOperationState::Completed => {
-                if operation.state() == AdmissionOperationState::Completed {
-                    let store = self.admission_operation_store.as_ref().ok_or_else(|| {
-                        active_response_internal(
-                            "active-response admission operation store is unavailable",
-                        )
-                    })?;
-                    self.validate_terminal_receipt_binding_with_store(store.as_ref(), &operation)?;
-                }
-                // Irreversible commitments can be recovered only as such.
-                // Neither convergence nor an acknowledgement failure can
-                // produce a fresh permit here.
-                original.check_committed(&operation)?;
-                Ok(ActiveResponseDispatchPermit {
-                    operation,
-                    recovery: true,
-                })
-            }
-            AdmissionOperationState::CompensationPending
-            | AdmissionOperationState::CompensatedBeforeDispatch => {
-                if !self.recover_compensated_admission_operation(operation.operation_id())? {
-                    return Err(active_response_internal(
-                        "active-response cleanup is owned by another recovery worker",
-                    ));
-                }
-                Err(active_response_denied(
-                    "compensated active-response admission cannot dispatch",
-                ))
-            }
-            AdmissionOperationState::OutcomeUnknownAfterDispatch => Err(active_response_denied(
-                "unknown active-response outcome cannot dispatch again",
-            )),
-            AdmissionOperationState::BrokerAttemptRegistered
-            | AdmissionOperationState::BudgetAuthorized
-            | AdmissionOperationState::DelegatedBudgetReserved
-            | AdmissionOperationState::PaymentAuthorized
-            | AdmissionOperationState::ReadyToDispatch
-            | AdmissionOperationState::CapturePending
-            | AdmissionOperationState::CallerReservationCapturePending
-            | AdmissionOperationState::CallerReserved => Err(active_response_internal(
-                "governed active response entered a tool-dispatch-only state",
-            )),
         }
     }
 
@@ -984,7 +840,7 @@ impl ChioKernel {
             active_response_internal("durable active-response approval store is not installed")
         })?;
         let outcome = store.reserve_approval_set(operation_id, approval_set);
-        match outcome.map(crate::approval::ApprovalReservationCreateOutcome::into_reservation) {
+        match outcome.map(crate::approval::ApprovalReservationInsertOutcome::into_reservation) {
             Ok(reservation)
                 if reservation.operation_id() == operation_id
                     && reservation.approval_set() == approval_set

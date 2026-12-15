@@ -9,7 +9,6 @@ fn guard_snapshot(kernel: &ChioKernel, scope: &ChioScope) -> Arc<KernelAuthority
     kernel.authority_snapshot()
 }
 
-
 fn guard_receipt_key(snapshot: &KernelAuthoritySnapshot) -> &PublicKey {
     snapshot
         .authorities()
@@ -43,9 +42,7 @@ fn guard_denies_request() {
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-1", &cap, "dangerous", "srv-a");
 
-    let response = kernel
-        .evaluate_tool_call_blocking(&request)
-        .unwrap();
+    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
     assert_eq!(response.verdict, Verdict::Deny);
     let reason = response.reason.as_deref().unwrap_or("");
     assert!(reason.contains("deny-all"), "reason was: {reason}");
@@ -81,9 +78,7 @@ fn allowing_guard_evidence_is_signed_into_success_receipt() {
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-evidence", &cap, "read_file", "srv-a");
 
-    let response = kernel
-        .evaluate_tool_call_blocking(&request)
-        .unwrap();
+    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
     assert_eq!(
         response.verdict,
         Verdict::Allow,
@@ -206,9 +201,7 @@ fn denying_guard_evidence_is_signed_into_deny_receipt() {
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-deny-evidence", &cap, "dangerous", "srv-a");
 
-    let response = kernel
-        .evaluate_tool_call_blocking(&request)
-        .unwrap();
+    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
     assert_eq!(response.verdict, Verdict::Deny);
     assert!(response
         .receipt
@@ -425,7 +418,7 @@ fn unlimited_grant_guard_denial_does_not_reverse_budget_store() {
     kernel.add_guard(Box::new(DenyAll));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("srv-a", "dangerous")]),
@@ -466,9 +459,7 @@ fn guard_error_treated_as_deny() {
     let cap = make_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-1", &cap, "tool", "srv-a");
 
-    let response = kernel
-        .evaluate_tool_call_blocking(&request)
-        .unwrap();
+    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
     assert_eq!(response.verdict, Verdict::Deny);
     let reason = response.reason.as_deref().unwrap_or("");
     assert!(reason.contains("fail-closed"), "reason was: {reason}");
@@ -554,13 +545,7 @@ fn matched_grant_index_populated_in_guard_context() {
         max_total_cost: None,
         dpop_required: None,
     };
-    let cap = kernel
-        .issue_capability(
-            &agent_kp.public_key(),
-            make_scope(vec![grant0, grant1]),
-            3600,
-        )
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant0, grant1]), 3600);
 
     // Request tool2 -- matched grant should be at index 1.
     let resp = kernel
@@ -744,9 +729,7 @@ fn blocking_evaluate_current_thread_runtime_fails_before_receipt_side_effects() 
             .unwrap();
         let request = make_request("req-blocking-current-thread", &cap, "echo", "srv");
 
-        let error = kernel
-            .evaluate_tool_call_blocking(&request)
-            .unwrap_err();
+        let error = kernel.evaluate_tool_call_blocking(&request).unwrap_err();
 
         assert!(matches!(
             error,
@@ -785,8 +768,7 @@ fn async_tool_server_event_drain_preserves_partial_events_after_error() {
 
     rt.block_on(async {
         let mut kernel =
-            ChioKernel::new_with_clock(make_config(), chio_test_support::clock::clock())
-                .unwrap();
+            ChioKernel::new_with_clock(make_config(), chio_test_support::clock::clock()).unwrap();
         kernel.register_tool_server(Box::new(EventDrainServer::new(
             "events",
             vec![ToolServerEvent::ResourcesListChanged],

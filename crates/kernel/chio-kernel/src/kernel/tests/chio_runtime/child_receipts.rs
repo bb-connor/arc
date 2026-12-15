@@ -16,7 +16,7 @@ fn nested_flow_drop_post_dispatch_records_cancellation_receipt(
     )));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
@@ -102,7 +102,7 @@ fn nested_flow_normal_path_records_child_receipt_exactly_once(
     )));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
@@ -184,7 +184,7 @@ fn nested_flow_unknown_child_append_retains_the_parent_obligation(
     )));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
@@ -267,7 +267,7 @@ fn nested_flow_transient_child_append_timeout_preserves_child_receipt(
     )));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
@@ -361,7 +361,7 @@ fn nested_flow_drop_path_preserves_child_receipts_after_a_first_append_failure(
     )));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
@@ -442,7 +442,7 @@ fn nested_flow_drop_post_dispatch_flushes_buffered_child_receipt(
     )));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),

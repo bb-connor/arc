@@ -68,6 +68,15 @@ pub struct FindingCallerBinding<'a> {
     pub admission: &'a chio_kernel_core::VerifiedCapability,
 }
 
+/// The selected caller evidence together with the buyer key resolved from it.
+#[derive(Clone, Copy)]
+pub struct FindingBuyer<'a> {
+    /// Evidence that selected the original caller.
+    pub binding: &'a FindingCallerBinding<'a>,
+    /// Buyer key independently resolved for that caller.
+    pub key: &'a PublicKey,
+}
+
 /// Inputs to purchase verification for one marked reveal request.
 pub struct FindingPurchaseContextView<'a> {
     /// Independently resolved caller, corroborated against the admitted Subject.
