@@ -38,7 +38,7 @@ fn fixture() -> (
         invocations.clone(),
     )));
     let agent = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_grant("metadata-server", "read")]),
@@ -48,6 +48,12 @@ fn fixture() -> (
     let session = kernel
         .open_session(agent.public_key().id().to_hex(), vec![capability])
         .expect("open metadata session");
+    kernel
+        .set_session_auth_context(
+            &session,
+            super::multi_tenant_receipt::oauth_auth_with_enterprise_tenant("metadata-tenant"),
+        )
+        .expect("authenticate metadata session");
     kernel
         .activate_session(&session)
         .expect("activate metadata session");

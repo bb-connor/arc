@@ -189,11 +189,7 @@ fn dropped_async_retry_restores_the_original_threshold_claim() -> TestResult {
 #[test]
 fn dropped_initial_async_request_completes_session_ownership_as_cancelled() -> TestResult {
     let mut fixture = Fixture::new()?;
-    let session = fixture.kernel.open_session(
-        fixture.request.agent_id.clone(),
-        vec![fixture.request.capability.clone()],
-    )?;
-    fixture.kernel.activate_session(&session)?;
+    let session = fixture.open_tenant_session("threshold-tenant")?;
     let context = OperationContext::new(
         session,
         RequestId::new(&fixture.request.request_id),

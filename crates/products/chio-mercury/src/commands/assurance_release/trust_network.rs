@@ -3,11 +3,12 @@ use super::export_embedded_oem;
 
 pub(in crate::commands) fn export_trust_network(
     output: &Path,
+    authorities: &MercuryAuthorities,
 ) -> Result<MercuryTrustNetworkExportSummary, CliError> {
     ensure_empty_directory(output)?;
 
     let embedded_oem_dir = output.join("embedded-oem");
-    let embedded_summary = export_embedded_oem(&embedded_oem_dir)?;
+    let embedded_summary = export_embedded_oem(&embedded_oem_dir, authorities)?;
     let workflow_id = embedded_summary.workflow_id.clone();
 
     let profile = build_trust_network_profile(&workflow_id)?;
@@ -143,9 +144,9 @@ pub(in crate::commands) fn export_trust_network(
         Some("shared-proof-exchange"),
         false,
     )?;
-    let keys = run_kernel_key_set(&embedded_summary.kernel_public_key);
+    let keys = authorities.pins()?;
     let shared_inquiry_report = shared_inquiry_package
-        .verify_with_trusted_kernel_keys(unix_now(), &keys)
+        .verify_with_trusted_kernel_keys(unix_now(), &keys.receipts, &keys.checkpoints)
         .map_err(mercury_verify_error)?;
     let shared_inquiry_package_path = share_dir.join("inquiry-package.json");
     let shared_inquiry_verification_path = share_dir.join("inquiry-verification.json");

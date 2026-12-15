@@ -112,16 +112,30 @@ fn seal_stripped_head_is_signature_verified_not_archive_verified() {
 }
 
 #[test]
-#[ignore = "w2a B1: the archive-verified result under a retained seal is a later l8b step"]
 fn backdated_anchor_to_a_sealed_position_is_not_artifact_archive_verified() {
     // B1: an anchor names a sealed position for an artifact hash the sealed
     // log does not include. The keyring proves only the key's status
-    // there (`KeyStatusArchiveVerified`); the artifact-level result belongs
-    // to the receipt-log verifier (wave 3), which must also find the
-    // artifact's own inclusion and refuses here.
-    let (_, verification) = genesis_verification();
-    let (key, _sealed_head) = verification
+    // there (`KeyStatusArchiveVerified`, with the sealed head's pin); the
+    // artifact-level result belongs to the receipt-log verifier (wave 3),
+    // which must also find the artifact's own inclusion and refuses here.
+    let fixture = LogFixture::new();
+    let directory = private_tempdir().test_unwrap();
+    let store = fixture.store_with_genesis(&trusted_temp_path(&directory, "keylog.sqlite"), 3_000);
+    let head = store.load_checkpoints().test_unwrap()[0].checkpoint.clone();
+    store.attach_seal(seal_evidence(&head)).test_unwrap();
+    let artifact_hash = sha256(b"artifact the sealed log never included");
+    let evidence = fixture.evidence_at(artifact_hash, 1_500, &head);
+    let verification = store
+        .load_state()
+        .test_unwrap()
+        .test_unwrap()
+        .verification_key_for_artifact(&fixture.old.public_key().id(), &artifact_hash, &evidence)
+        .test_unwrap();
+    let (key, sealed_head) = verification
         .require_key_status_archive_verified()
         .test_unwrap();
     assert_eq!(key.anchor_position(), LogPosition::from_tree_size(1));
+    assert_eq!(key.provisional_after(), None);
+    assert_eq!(sealed_head.checkpoint_hash, head.checkpoint_hash().test_unwrap());
+    assert_eq!(sealed_head.tree_size, 1);
 }

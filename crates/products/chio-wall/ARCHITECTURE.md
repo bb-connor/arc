@@ -11,15 +11,18 @@ local guard evaluation, evidence construction, package files, and SIEM lifecycle
 
 The package path calls `McpToolGuard::is_allowed` directly and signs a receipt
 itself. It does not invoke `ChioKernel` or dispatch the named execution tool.
-Generated issuer, subject, and kernel keys and fixed capability/receipt timestamps
-make this an offline scenario export. A production barrier needs capabilities,
-guards, signed receipts, and custody from its real runtime boundary.
+Operator-provisioned Capability, Receipt and Checkpoint seeds, a registered
+Subject key, and fixed capability/receipt timestamps make this an offline
+scenario export. A production barrier needs capabilities, guards, signed
+receipts, and custody from its real runtime boundary.
 
 ## Structure
 
 - `src/main.rs` defines Clap commands, global `--json`, and dispatch.
 - `src/commands.rs` builds the scenario, validates package joins, writes reports,
   configures SIEM consumers, starts the watchdog, and owns shutdown.
+- `src/commands/authorities.rs` loads one signer per role from
+  `--role-seed-dir` against the independent `--authority-pins` registration.
 - `src/commands/evidence.rs` stages a temporary receipt DB and calls shared
   evidence export. `commands/siem_pins.rs` validates independent signer pins.
 - `src/metrics_server.rs` exposes a minimal HTTP/1.1 scrape listener.
@@ -38,9 +41,11 @@ The guard configuration enables allowlist enforcement with a block default.
 `build_denied_access_record` refuses an allowed outcome.
 
 `write_chio_evidence_package` creates its SQLite staging database in a separate
-`tempfile::tempdir`, keeping it outside the exported package. It generates keys,
-signs a capability and receipt, appends the receipt, builds a checkpoint over
-canonical stored bytes, and invokes `chio-control-plane` evidence export.
+`tempfile::tempdir`, keeping it outside the exported package. It signs the
+capability under Capability and the receipt under Receipt, appends the receipt,
+builds a checkpoint over canonical stored bytes under Checkpoint, and invokes
+`chio-control-plane` evidence export. Export verifies the stored receipts and
+checkpoint against the registered pins and signs its commitment under Receipt.
 The receipt hashes canonical scenario metadata and the policy snapshot, and
 binds parameters through `ToolCallAction::from_parameters`.
 
@@ -89,12 +94,11 @@ an absent receipt database. Scrape bind failure logs and export continues.
 ## Trust and listener invariants
 
 `commands/siem_pins.rs` reads `CHIO_SIEM_TRUSTED_KERNEL_KEYS` as a JSON array of
-1 through 64 unique public-key strings, bounded at 1 MiB. It rejects malformed
-encoding, weak Ed25519 identities, normalized duplicates, and non-Unicode values.
-Paging requires pins supplied independently by the operator. SOC-only mode may
-omit pins; explicit invalid configuration still rejects startup. Algorithm-aware
-wire formats are accepted subject to the verifier's compiled algorithm support.
-The same pins reach ingestion configuration and the alerting exporter.
+1 through 64 unique canonical `pk1.` keys, bounded at 1 MiB. It rejects any
+other spelling, duplicates, and non-Unicode values. Paging requires pins
+supplied independently by the operator. SOC-only mode may omit pins; explicit
+invalid configuration still rejects startup. The pins form one Receipt trust
+source that reaches both ingestion configuration and the alerting exporter.
 
 `build_serve_alerting_exporter` installs both the metric sink and independent
 pins. Alert dispatch validates the original receipt through the SIEM library;
