@@ -1,5 +1,4 @@
 use super::*;
-use crate::proxy::test_custody::VerifiesUnderCustody as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const CLAIMED_SAFE_POST: &str = r#"openapi: 3.1.0
