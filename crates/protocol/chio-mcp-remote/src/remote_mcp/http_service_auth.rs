@@ -565,8 +565,15 @@ fn build_remote_auth_mode(
         });
     }
 
-    let key_source = if let Some(public_key_hex) = config.auth_jwt_public_key.as_deref() {
-        JwtVerificationKeySource::Static(PublicKey::from_hex(public_key_hex)?)
+    let key_source = if let Some(public_key_text) = config.auth_jwt_public_key.as_deref() {
+        // Only a canonical pk1 ML-DSA-87 key is admitted. A static Ed25519
+        // key, hex or any other encoding is refused.
+        JwtVerificationKeySource::Static(PublicKey::from_text(public_key_text).map_err(|_| {
+            CliError::cli_other_error(
+                "--auth-jwt-public-key must be a canonical pk1 ML-DSA-87 public key; Ed25519 and hex keys are refused"
+                    .to_string(),
+            )
+        })?)
     } else if let Some(discovered) = discovered_identity_provider {
         JwtVerificationKeySource::Jwks(discovered.jwks_keys.clone().ok_or_else(|| {
             CliError::cli_other_error(

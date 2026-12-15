@@ -182,10 +182,7 @@ impl IdpKeyLookup for AnyRecordKeys {
         self.0
             .iter()
             .find(|key| key.kid.as_str() == kid)
-            .map(|jwk| IdpKey {
-                jwk: jwk.clone(),
-                snapshot_digest: snapshot_digest(&[idp_jwk(IDP_KID)]),
-            })
+            .map(|jwk| IdpKey { jwk: jwk.clone() })
             .ok_or(RootExchangeError::UnknownKid)
     }
 }

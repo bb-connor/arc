@@ -1,6 +1,8 @@
 //! Claim rules of an Identity Assertion JWT Authorization Grant.
 
-use chio_core::root_authority::{EnterpriseProviderIdentity, Identifier, JwsAlgorithm};
+use chio_core::root_authority::{EnterpriseProviderIdentity, Identifier};
+
+use crate::jws_algorithm::JwsAlgorithm;
 use serde_json::{Map, Value};
 
 use super::claims::{

@@ -8,6 +8,7 @@ use crate::scenario::RuntimeLoopbackStep;
 use crate::RuntimeLoopbackError;
 
 pub fn generate_runtime_loopback_fixture(
+    seeds: &chio_attest_loopback::LoopbackRoleSeeds,
     scenario: &Path,
     store_dir: &Path,
     now_unix_ms: u64,
@@ -25,6 +26,7 @@ pub fn generate_runtime_loopback_fixture(
             RuntimeLoopbackError::message(format!("Chio static verifier report: {error}"))
         })?;
     crate::run_runtime_loopback_scenario_with_static_baseline(
+        seeds,
         scenario,
         store_dir,
         now_unix_ms,
@@ -35,6 +37,7 @@ pub fn generate_runtime_loopback_fixture(
 }
 
 pub(crate) fn assemble_qualified_fixture(
+    seeds: &chio_attest_loopback::LoopbackRoleSeeds,
     run_id: &str,
     steps: &[RuntimeLoopbackStep],
     out_dir: &Path,
@@ -48,6 +51,7 @@ pub(crate) fn assemble_qualified_fixture(
         ));
     }
     let bootstrap = assemble_runtime_loopback_outputs(
+        seeds,
         run_id,
         steps,
         out_dir,
@@ -77,6 +81,7 @@ pub(crate) fn assemble_qualified_fixture(
         fs::copy(out_dir.join(name), first.join(name)).map_err(io_error)?;
     }
     assemble_runtime_loopback_outputs(
+        seeds,
         run_id,
         steps,
         first,
@@ -84,7 +89,15 @@ pub(crate) fn assemble_qualified_fixture(
         admission.clone(),
         baseline.clone(),
     )?;
-    assemble_runtime_loopback_outputs(run_id, steps, out_dir, now_unix_ms, admission, baseline)?;
+    assemble_runtime_loopback_outputs(
+        seeds,
+        run_id,
+        steps,
+        out_dir,
+        now_unix_ms,
+        admission,
+        baseline,
+    )?;
     compare_generated_files(first, out_dir)
 }
 
@@ -156,6 +169,7 @@ mod tests {
             .join("../../../fixtures/proof-room/swarm-authority/valid-recursive-delegation");
         let out = root.join("out");
         generate_runtime_loopback_fixture(
+            &crate::tests::role_seeds()?,
             &scenario,
             &root.join("store"),
             1_800_000_001_000,
