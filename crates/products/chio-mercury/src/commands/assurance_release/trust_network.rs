@@ -73,10 +73,10 @@ pub(in crate::commands) fn export_trust_network(
     let mut shared_proof_package: MercuryProofPackage = read_json_file(&shared_proof_package_src)?;
     let witness_record_ref = relative_display(output, &witness_record_path)?;
     let trust_anchor_ref = relative_display(output, &trust_anchor_record_path)?;
-    let carried_kernel_keys = chio_kernel_core::evidence_verify::verify_integrity_embedded_key_set(
-        &shared_proof_package.chio_bundle.checkpoints,
-    )
-    .map_err(|error| CliError::Other(error.to_string()))?;
+    // Checkpoints verify under the registered Checkpoint pin, never under
+    // keys the package carries.
+    let pins = authorities.pins()?;
+    let checkpoint_keys = &pins.checkpoints;
     let anchored_publications = shared_proof_package
         .chio_bundle
         .checkpoints
@@ -99,7 +99,7 @@ pub(in crate::commands) fn export_trust_network(
             chio_kernel_core::evidence_verify::build_trust_anchored_checkpoint_publication(
                 checkpoint,
                 binding,
-                &carried_kernel_keys,
+                checkpoint_keys,
             )
             .map_err(|error| CliError::Other(error.to_string()))
         })
@@ -108,7 +108,7 @@ pub(in crate::commands) fn export_trust_network(
         Some(summary) => summary,
         None => chio_kernel_core::evidence_verify::validate_checkpoint_transparency(
             &shared_proof_package.chio_bundle.checkpoints,
-            &carried_kernel_keys,
+            checkpoint_keys,
         )
         .map_err(|error| CliError::Other(error.to_string()))?,
     };

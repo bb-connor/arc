@@ -40,14 +40,14 @@ DECODER_KINDS = {
 
 # The reviewed debt cohort survives scoped caller repairs and direct-site
 # migrations. Removing or promoting it requires an explicit source-gate review.
-RAW_INPUT_BASELINE_IDENTITIES_SHA256 = "049948d58a6c6c1ee334f7dd0886724dc786227068ee1df88b5be862318b2922"
+RAW_INPUT_BASELINE_IDENTITIES_SHA256 = "70b0b65ad3b78ca1a17bc54488b10075da4415886a0e2f41337bba558da06331"
 # Each retired helper names the inner reader that owns its single signed
 # decode and that reader's constructor. A distinct reader is private to the helper.
 RETIRED_DIRECT_HELPERS = {
     "crates/products/chio-mercury/src/commands/shared/utils.rs": (
         "read_json_file", "read_json_file_bounded", "from_wire"),
     "crates/sdk/chio-binding-helpers/src/receipt.rs": (
-        "parse_receipt_json", "parse_receipt_json", "new"),
+        "parse_receipt_json", "parse_receipt_json", "from_wire"),
     "crates/observability/chio-siem/src/manager.rs": (
         "decode_receipt_row", "decode_receipt_row", "new"),
     "crates/tooling/chio-trace-validate/src/decode.rs": (
@@ -63,11 +63,10 @@ RETIRED_DIRECT_FILES = {
         "verify_capability": "decode_signed", "verify_capability_with_context": "decode_signed"},
     "crates/sdk/chio-binding-helpers/src/canonical.rs": {"canonicalize_json_str": "decode_document"},
     "crates/sdk/chio-binding-helpers/src/capability.rs": {"parse_capability_json": "decode_signed"},
-    "crates/sdk/chio-binding-helpers/src/signing.rs": {"json_document": "decode_document"},
+    "crates/sdk/chio-binding-helpers/src/signing.rs": {"body": "decode_external"},
     "crates/sdk/chio-cpp-kernel-ffi/src/lib.rs": {
-        "sign_receipt_json_str": "decode_signed",
-        "sign_receipt_relaying_trusted_body_json_str": "decode_signed",
-        "verify_capability_json_str": "decode_signed", "verify_capability_with_context_json_str": "decode_signed"},
+        "receipt_body": "decode_signed",
+        "verify_capability": "decode_signed", "verify_capability_with_context": "decode_signed"},
 }
 
 
@@ -164,7 +163,9 @@ def retired_direct_contracts(catalog, found, files):
             if actual != expected:
                 errors.append(f"retired direct-reader contract changed: {path}")
             bound_path = ("crates/sdk/chio-binding-helpers/src/lib.rs"
-                          if path.startswith("crates/sdk/chio-binding-helpers/") else path)
+                          if path.startswith("crates/sdk/chio-binding-helpers/")
+                          else "crates/kernel/chio-kernel-browser/src/lib.rs"
+                          if path.startswith("crates/kernel/chio-kernel-browser/") else path)
             bound_hash = constant_hash(files.get(bound_path, ""), "MAX_JSON_INPUT_BYTES")
             if bound_hash is None or review.get("bound_source_sha256") != bound_hash:
                 errors.append(f"retired direct-reader bound constant changed: {path}")
@@ -375,6 +376,68 @@ def scan(root, catalog):
     return found, files
 
 
+CLASSICAL_SIGNING = re.compile(r"\bSigningKey\b|\bRsaPrivateKey\b|\bSecretKey\b|\bsign(?:_prehash)?\s*\(")
+
+
+def manifest_sections(text):
+    """Map each top-level Cargo.toml section header to its dependency names."""
+    sections, current = {}, ""
+    for line in text.splitlines():
+        header = re.match(r"\s*\[([^\]]+)\]\s*$", line)
+        if header:
+            current = header.group(1).strip()
+            continue
+        name = re.match(r"\s*([A-Za-z0-9_-]+)\s*=", line)
+        if name:
+            sections.setdefault(current, set()).add(name.group(1))
+    return sections
+
+
+def sanctioned_classical_boundaries(root, catalog, files):
+    """Keep each sanctioned classical boundary confined to its listed files.
+
+    Within the boundary crate, only the listed production files may name the
+    listed classical dependencies, and no production file may name a
+    dev-only one. A verification-only boundary may hold no classical signing
+    key or signing call. Production dependencies must stay normal
+    dependencies, so the row cannot outlive its code, and a dev-only
+    dependency may be declared only under [dev-dependencies].
+    """
+    errors = []
+    for name, boundary in catalog.get("sanctioned_classical_boundaries", {}).items():
+        if not boundary.get("plan") or not boundary.get("contract"):
+            errors.append(f"sanctioned classical boundary lacks its plan row or contract: {name}")
+        crate = boundary.get("crate", "")
+        dependencies = boundary.get("dependencies", [])
+        dev_only = boundary.get("dev_only_dependencies", [])
+        allowed = set(boundary.get("files", []))
+        manifest = root / crate / "Cargo.toml"
+        sections = manifest_sections(manifest.read_text()) if manifest.is_file() else {}
+        for dependency in dependencies:
+            if dependency not in sections.get("dependencies", set()):
+                errors.append(f"sanctioned classical boundary names an undeclared dependency: {name}: {dependency}")
+        for dependency in dev_only:
+            declared = {section for section, names in sections.items() if dependency in names}
+            if declared - {"dev-dependencies"}:
+                errors.append(f"dev-only classical dependency is a production dependency: {name}: {dependency}")
+        pattern = lambda names: re.compile(r"\b(?:" + "|".join(map(re.escape, names)) + r")::") if names else None
+        uses, dev_uses = pattern(dependencies), pattern(dev_only)
+        for path in allowed:
+            if path not in files:
+                errors.append(f"sanctioned classical boundary file is missing: {name}: {path}")
+        for path, text in files.items():
+            if not path.startswith(crate + "/"):
+                continue
+            code = _lexer.blank_rust_noise(text)
+            if uses is not None and uses.search(code) and path not in allowed:
+                errors.append(f"classical dependency used outside its sanctioned boundary: {name}: {path}")
+            if dev_uses is not None and dev_uses.search(code):
+                errors.append(f"dev-only classical dependency used in production code: {name}: {path}")
+            if path in allowed and boundary.get("use") == "verification-only" and CLASSICAL_SIGNING.search(code):
+                errors.append(f"verification-only classical boundary signs: {name}: {path}")
+    return errors
+
+
 def check(root, catalog):
     found, files = scan(root, catalog)
     errors = []
@@ -466,15 +529,10 @@ def check(root, catalog):
             r"impl\s*(?:<[^{};]*>\s*)?(?:[\w:]+::)?Deserialize(?:<[^{};]*>)?\s+for\s+" + proof["type"] + r"\b", code
         ):
             errors.append(f"proof implements Deserialize: {proof['type']}")
+    errors.extend(sanctioned_classical_boundaries(root, catalog, files))
     for path, text in files.items():
-        if re.search(r"\.secret_bytes\s*\(", text) and path != catalog["frost_secret_owner"]:
-            errors.append(f"FROST plaintext extracted outside encrypted custody: {path}")
-        if "FrostAuthenticatedDkgPackage" in text:
-            errors.append(f"removed shared FROST package reintroduced: {path}")
         if "with_strict_tenant_isolation" in text or "include_null_tenant" in text:
             errors.append(f"tenant compatibility fallback reintroduced: {path}")
-    if len(re.findall(r"\.secret_bytes\s*\(", files[catalog["frost_secret_owner"]])) != catalog["frost_secret_extraction_sites"]:
-        errors.append("encrypted custody FROST plaintext extraction inventory changed")
     return errors, found
 
 

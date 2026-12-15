@@ -9,11 +9,18 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
+use chio_core::canonical::UntrustedJsonText;
 use chio_core::crypto::{AuthorityRole, KeyId, PublicKey, RoleKeyResolver};
+use chio_core_types::crypto::parse_pk1_key_list;
 use chio_kernel::CapabilityIssuerLease;
 use serde::Deserialize;
 
 use super::{CliError, TrustServiceConfig, TrustServiceState};
+
+/// One ML-DSA-87 `pk1.` key is 3,460 characters. 1 MiB holds about 280
+/// pinned partner keys with their partner ids and JSON framing; a larger
+/// file is refused before it is parsed.
+pub(crate) const TRUSTED_PARTNER_ISSUERS_MAX_BYTES: usize = 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -40,9 +47,7 @@ pub(crate) enum TrustedPartnerIssuersError {
     EmptyPartnerId,
     #[error("trusted partner issuer file repeats partner `{0}`")]
     DuplicatePartner(String),
-    #[error("trusted partner `{0}` pins no issuer key")]
-    NoIssuerKeys(String),
-    #[error("trusted partner `{partner_id}` issuer key is not pk1 text: {reason}")]
+    #[error("trusted partner `{partner_id}` issuer key list is refused: {reason}")]
     InvalidIssuerKey { partner_id: String, reason: String },
     #[error("trusted partner `{partner_id}` repeats issuer key {key_id}")]
     DuplicateIssuerKey { partner_id: String, key_id: KeyId },
@@ -57,10 +62,15 @@ pub(crate) fn load_trusted_partner_issuer_keys(
     path: &Path,
     own: &dyn RoleKeyResolver,
 ) -> Result<Vec<PublicKey>, TrustedPartnerIssuersError> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|error| TrustedPartnerIssuersError::Unreadable(error.to_string()))?;
-    let file: TrustedPartnerIssuersFile = serde_json::from_str(&text)
-        .map_err(|error| TrustedPartnerIssuersError::Malformed(error.to_string()))?;
+    let bytes =
+        crate::signed_input::read_bounded_with_limit(path, TRUSTED_PARTNER_ISSUERS_MAX_BYTES)
+            .map_err(|error| TrustedPartnerIssuersError::Unreadable(error.to_string()))?;
+    // Original-byte reader: the bound applies first, and a member given
+    // twice is refused rather than resolved to its last value.
+    let file: TrustedPartnerIssuersFile =
+        UntrustedJsonText::from_wire(&bytes, TRUSTED_PARTNER_ISSUERS_MAX_BYTES)
+            .and_then(|input| input.decode_document())
+            .map_err(|error| TrustedPartnerIssuersError::Malformed(error.code().to_owned()))?;
     let mut partners = BTreeSet::new();
     let mut seen = BTreeSet::new();
     let mut keys = Vec::new();
@@ -69,18 +79,17 @@ pub(crate) fn load_trusted_partner_issuer_keys(
             return Err(TrustedPartnerIssuersError::EmptyPartnerId);
         }
         if !partners.insert(entry.partner_id.clone()) {
-            return Err(TrustedPartnerIssuersError::DuplicatePartner(entry.partner_id));
+            return Err(TrustedPartnerIssuersError::DuplicatePartner(
+                entry.partner_id,
+            ));
         }
-        if entry.issuer_public_keys.is_empty() {
-            return Err(TrustedPartnerIssuersError::NoIssuerKeys(entry.partner_id));
-        }
-        for text in &entry.issuer_public_keys {
-            let key = PublicKey::from_text(text).map_err(|error| {
-                TrustedPartnerIssuersError::InvalidIssuerKey {
-                    partner_id: entry.partner_id.clone(),
-                    reason: error.to_string(),
-                }
-            })?;
+        let partner_keys = parse_pk1_key_list(&entry.issuer_public_keys).map_err(|error| {
+            TrustedPartnerIssuersError::InvalidIssuerKey {
+                partner_id: entry.partner_id.clone(),
+                reason: error.to_string(),
+            }
+        })?;
+        for key in partner_keys {
             let key_id = key.id();
             if own.resolve(AuthorityRole::Capability, &key_id).is_some() {
                 return Err(TrustedPartnerIssuersError::OwnAuthorityKey {
