@@ -37,3 +37,6 @@ use chio_test_support::clock::unix_seconds as unix_now;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) mod test_authority_head;
