@@ -421,7 +421,7 @@ pub(crate) async fn handle_publish_passport_status(
     if request.distribution.resolve_urls.is_empty() {
         request.distribution = default_passport_status_distribution(&state.config);
     }
-    let keys = match passport_issuer_keys(&state) {
+    let keys = match issuer_key_set(&state) {
         Ok(keys) => keys,
         Err(reason) => return plain_http_error(StatusCode::SERVICE_UNAVAILABLE, reason),
     };
@@ -730,16 +730,12 @@ const PASSPORT_VERIFICATION_MISSING_POLICY: &str =
 const PASSPORT_FOREIGN_ISSUER: &str =
     "passport credential issuer is neither a trust-control authority key nor a pinned partner issuer key";
 
-/// The one resolver a presentation verifies under: the partner issuer keys
-/// validated at startup, then the own Capability lineage (current head and
-/// retained keys). A credential whose issuer does not resolve under
-/// Capability is refused with a named 400 before verification.
 /// The passport issuer set inside a registry transaction; an unavailable
 /// lineage is the named 503.
 fn passport_issuer_keys_for_registry(
     state: &TrustServiceState,
 ) -> Result<PresentationIssuerKeys, super::registry_write_lane::RegistryOperationError> {
-    passport_issuer_keys(state).map_err(|reason| {
+    issuer_key_set(state).map_err(|reason| {
         super::registry_write_lane::RegistryOperationError::authority(plain_http_error(
             StatusCode::SERVICE_UNAVAILABLE,
             reason,
@@ -747,15 +743,19 @@ fn passport_issuer_keys_for_registry(
     })
 }
 
-fn presentation_issuer_keys(
+/// The one resolver a passport verifies under: the partner issuer keys
+/// validated at startup, then the own Capability lineage (current head and
+/// retained keys). A credential whose issuer does not resolve under
+/// Capability is refused with a named 400 before verification.
+pub(crate) fn passport_issuer_keys(
     state: &TrustServiceState,
-    presentation: &PassportPresentationResponse,
+    passport: &AgentPassport,
 ) -> Result<PresentationIssuerKeys, Response> {
     // No issuance source is server misconfiguration, not client input: the
     // same named 503 as an unavailable lineage.
-    let keys = passport_issuer_keys(state)
+    let keys = issuer_key_set(state)
         .map_err(|reason| plain_http_error(StatusCode::SERVICE_UNAVAILABLE, reason))?;
-    for credential in &presentation.passport.credentials {
+    for credential in &passport.credentials {
         let issuer = DidChio::from_str(&credential.unsigned.issuer)
             .map_err(|_| plain_http_error(StatusCode::BAD_REQUEST, PASSPORT_FOREIGN_ISSUER))?;
         if keys
@@ -807,7 +807,7 @@ fn verify_passport_challenge_payload(
             "passport verifier policy requires active lifecycle enforcement, but the trust-control service is missing --passport-statuses-file",
         ));
     }
-    let issuer_keys = presentation_issuer_keys(state, &payload.presentation)?;
+    let issuer_keys = passport_issuer_keys(state, &payload.presentation.passport)?;
     let mut verification = match verify_passport_presentation_response(
         &payload.presentation,
         challenge,
@@ -1538,7 +1538,7 @@ pub(crate) async fn execute_federated_issue(
         Err(response) => return Err(response),
     };
     // The lineage lease is released before the partner sync below.
-    let verified = presentation_issuer_keys(state, &payload.presentation).and_then(|keys| {
+    let verified = passport_issuer_keys(state, &payload.presentation.passport).and_then(|keys| {
         chio_credentials::verify_agent_passport(&payload.presentation.passport, &keys, first_seen)
             .map_err(|error| plain_http_error(StatusCode::FORBIDDEN, &error.to_string()))
     });
@@ -1635,7 +1635,7 @@ pub(crate) async fn execute_federated_issue(
         ));
     }
 
-    let issuer_keys = presentation_issuer_keys(state, &payload.presentation)?;
+    let issuer_keys = passport_issuer_keys(state, &payload.presentation.passport)?;
     let mut verification = match verify_passport_presentation_response(
         &payload.presentation,
         &payload.expected_challenge,
@@ -2055,8 +2055,9 @@ mod issuer_authority;
 #[path = "passport_handlers/trusted_partner_issuers.rs"]
 mod trusted_partner_issuers;
 pub(crate) use trusted_partner_issuers::load_trusted_partner_issuers;
+pub(crate) use trusted_partner_issuers::PresentationIssuerKeys;
 use trusted_partner_issuers::{
-    own_capability_lineage, passport_issuer_keys, PresentationIssuerKeys,
+    own_capability_lineage, passport_issuer_keys as issuer_key_set,
     CAPABILITY_AUTHORITY_UNAVAILABLE,
 };
 
