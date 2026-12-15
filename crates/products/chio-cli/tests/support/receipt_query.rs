@@ -112,17 +112,30 @@ pub(crate) fn test_capability_authority_keypair() -> Keypair {
     Keypair::from_seed(&TEST_CAPABILITY_AUTHORITY_SEED)
 }
 
+/// Seed of the test checkpoint signer, a key distinct from the test kernel's
+/// Receipt key: a checkpoint signature never carries receipt authority.
+pub(crate) const TEST_CHECKPOINT_SEED: [u8; 32] = [0x33; 32];
+
+pub(crate) fn test_checkpoint_keypair() -> Keypair {
+    Keypair::from_seed(&TEST_CHECKPOINT_SEED)
+}
+
 /// `keypair` as a signer for `role`.
 pub(crate) fn role_signer(role: AuthorityRole, keypair: &Keypair) -> RoleSigner {
     RoleSigner::new(role, Arc::new(keypair.clone()))
 }
 
 /// The role enrollment of a test receipt store: the test kernel signs
-/// receipts, and the test capability authority plus `capability_issuers`
-/// issue capabilities and sign capability-role exports.
+/// receipts, the test checkpoint key signs checkpoints, and the test
+/// capability authority plus `capability_issuers` issue capabilities and sign
+/// capability-role exports.
 pub(crate) fn test_store_role_keys(capability_issuers: &[PublicKey]) -> Arc<DisjointRoleKeys> {
     let mut pins = vec![
         (AuthorityRole::Receipt, test_kernel_keypair().public_key()),
+        (
+            AuthorityRole::Checkpoint,
+            test_checkpoint_keypair().public_key(),
+        ),
         (
             AuthorityRole::Capability,
             test_capability_authority_keypair().public_key(),
@@ -137,8 +150,9 @@ pub(crate) fn test_store_role_keys(capability_issuers: &[PublicKey]) -> Arc<Disj
     Arc::new(DisjointRoleKeys::from_pins(pins).test_expect("test store role enrollment"))
 }
 
-/// A receipt store that trusts receipts signed by the test kernel and
-/// capabilities and exports signed by the enrolled capability issuers.
+/// A receipt store that trusts receipts signed by the test kernel,
+/// checkpoints signed by the test checkpoint key, and capabilities and
+/// exports signed by the enrolled capability issuers.
 pub(crate) fn open_test_receipt_store(
     path: &Path,
     capability_issuers: &[PublicKey],
@@ -148,6 +162,7 @@ pub(crate) fn open_test_receipt_store(
         .test_expect("test kernel receipt trust");
     SqliteReceiptStore::open(path, ReceiptTrustSource::fixed(trusted))
         .test_expect("open test receipt store")
+        .with_checkpoint_signer_keys(roles.clone())
         .with_export_signer_keys(roles)
 }
 
