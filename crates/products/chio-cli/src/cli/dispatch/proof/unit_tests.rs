@@ -77,10 +77,7 @@ fn a_policy_requiring_a_retired_claim_family_is_refused() -> Result<(), CliError
     let policy = serde_json::to_vec(&serde_json::json!({
         "required_claims": ["claim.transaction.passport_root_verified"]
     }))?;
-    assert_eq!(
-        verifier_policy_claim_requirements(&policy)?.retired_family(),
-        None
-    );
+    assert_eq!(verifier_policy_claim_requirements(&policy)?.retired_family(), None);
     Ok(())
 }
 
@@ -116,21 +113,13 @@ fn graph_artifact_rejections_ignore_bundle_supplied_text() {
         10,
     );
     assert_proof_rejection(
-        proof_test_rejection(select_required_graph_node_by_path(
-            &[],
-            steering,
-            "claim set",
-        )),
+        proof_test_rejection(select_required_graph_node_by_path(&[], steering, "claim set")),
         &TRANSACTION_GRAPH_NOT_CLOSED,
         20,
     );
     let twice = [node(steering, None, None), node(steering, None, None)];
     assert_proof_rejection(
-        proof_test_rejection(select_required_graph_node_by_path(
-            &twice,
-            steering,
-            "claim set",
-        )),
+        proof_test_rejection(select_required_graph_node_by_path(&twice, steering, "claim set")),
         &TRANSACTION_ARTIFACT_SCHEMA_INVALID,
         30,
     );
