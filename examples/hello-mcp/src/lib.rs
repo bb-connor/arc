@@ -8,7 +8,8 @@ use chio_core::capability::{
 };
 use chio_core::{AuthorityRole, Keypair, RoleSigner};
 use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, ToolCallOutput, ToolCallRequest, ToolServerConnection,
+    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
+    KernelError, ToolCallOutput, ToolCallRequest, ToolServerConnection,
     DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
@@ -77,10 +78,27 @@ impl HelloMcpDemoState {
     }
 }
 
-fn kernel_config(authority: Keypair) -> KernelConfig {
-    KernelConfig {
-        keypair: authority,
-        ca_public_keys: vec![],
+/// A local demo kernel: one freshly generated ML-DSA-87 key for each
+/// authority role the local profile requires (Receipt, Dispatch and
+/// Capability), and no other trusted issuer.
+fn kernel_config() -> HelloMcpResult<KernelConfig> {
+    let signer = |role| RoleSigner::new(role, std::sync::Arc::new(Keypair::generate()));
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: signer(AuthorityRole::Receipt),
+            dispatch: signer(AuthorityRole::Dispatch),
+            capability: signer(AuthorityRole::Capability),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Local,
+    )?;
+    Ok(KernelConfig {
+        authorities: std::sync::Arc::new(authorities),
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: Default::default(),
         max_delegation_depth: 5,
         policy_hash: "hello-mcp-policy".to_string(),
         allow_sampling: false,
@@ -95,7 +113,7 @@ fn kernel_config(authority: Keypair) -> KernelConfig {
         retention_config: None,
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    }
+    })
 }
 
 fn manifest_signer() -> (RoleSigner, chio_core::PublicKey) {
@@ -160,8 +178,7 @@ fn demo_registry() -> HelloMcpResult<VerifiedManifestRegistry> {
 }
 
 pub fn build_demo_state() -> HelloMcpResult<HelloMcpDemoState> {
-    let authority = Keypair::generate();
-    let mut kernel = ChioKernel::new(kernel_config(authority.clone()));
+    let mut kernel = ChioKernel::new(kernel_config()?)?;
     kernel.register_tool_server(Box::new(HelloServer));
 
     let agent = Keypair::generate();

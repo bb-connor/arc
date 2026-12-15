@@ -6,9 +6,10 @@ use chio_a2a_edge::{A2aEdgeConfig, A2aKernelExecutionContext, ChioA2aEdge};
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::{AuthorityRole, Keypair, RoleSigner};
 use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ToolCallChunk, ToolCallStream,
-    ToolServerConnection, ToolServerStreamResult, DEFAULT_CHECKPOINT_BATCH_SIZE,
-    DEFAULT_MAX_STREAM_DURATION_SECS, DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
+    KernelError, NestedFlowBridge, ToolCallChunk, ToolCallStream, ToolServerConnection,
+    ToolServerStreamResult, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
+    DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
 use chio_manifest::{RuntimeToolTopology, ToolDefinition, ToolManifest, VerifiedManifestRegistry};
 use serde_json::{json, Value};
@@ -89,11 +90,27 @@ pub struct HelloA2aDemoState {
     pub execution: A2aKernelExecutionContext,
 }
 
-fn kernel_config() -> KernelConfig {
-    let keypair = Keypair::generate();
-    KernelConfig {
-        ca_public_keys: vec![keypair.public_key()],
-        keypair,
+/// A local demo kernel: one freshly generated ML-DSA-87 key for each
+/// authority role the local profile requires (Receipt, Dispatch and
+/// Capability), and no other trusted issuer.
+fn kernel_config() -> HelloA2aResult<KernelConfig> {
+    let signer = |role| RoleSigner::new(role, std::sync::Arc::new(Keypair::generate()));
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: signer(AuthorityRole::Receipt),
+            dispatch: signer(AuthorityRole::Dispatch),
+            capability: signer(AuthorityRole::Capability),
+            checkpoint: None,
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Local,
+    )?;
+    Ok(KernelConfig {
+        authorities: std::sync::Arc::new(authorities),
+        verify_only_keys: Default::default(),
+        capability_issuers: Default::default(),
+        capability_trust_roots: Default::default(),
         max_delegation_depth: 8,
         policy_hash: "hello-a2a-policy".to_string(),
         allow_sampling: false,
@@ -108,7 +125,7 @@ fn kernel_config() -> KernelConfig {
         retention_config: None,
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    }
+    })
 }
 
 pub fn demo_manifest(signer: chio_core::KeyId) -> ToolManifest {
@@ -159,7 +176,7 @@ fn register_manifest(
 }
 
 pub fn build_demo_state() -> HelloA2aResult<HelloA2aDemoState> {
-    let mut kernel = ChioKernel::new(kernel_config());
+    let mut kernel = ChioKernel::new(kernel_config()?)?;
     kernel.register_tool_server(Box::new(HelloStreamServer));
 
     let agent = Keypair::generate();
