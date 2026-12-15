@@ -1105,9 +1105,11 @@ impl ChioKernel {
             let retained = retained_request
                 .as_ref()
                 .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
+            // The kernel retains every plain first admission, whatever its
+            // transport: a plain shape carries no one-shot proof. Non-plain
+            // shapes stay with host custody (RULINGS: plain CallerReport).
             let pending = if first_request
                 && !requires_structured_admission
-                && matches!(transport, DispatchTransport::KernelToolServer)
                 && OriginalToolRecovery::supports_plain_enrollment(
                     prepared.binding(),
                     request,
