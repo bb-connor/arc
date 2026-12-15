@@ -372,6 +372,20 @@ impl ChioReceipt {
     /// Verify under a key independently resolved for the Receipt role.
     /// Recompute the id from the stored body without binding another nonce.
     pub fn verify_signature(&self, pinned: &PublicKey) -> Result<bool> {
+        self.verify_signature_under(CHIO_RECEIPT_SCHEMA, pinned)
+    }
+
+    /// Verify under the wrapper schema this receipt was signed with:
+    /// [`CHIO_RECEIPT_SCHEMA`] or [`CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA`].
+    /// The caller resolves `pinned` for that schema's role. Any other schema
+    /// refuses.
+    pub fn verify_signature_under(&self, schema: &str, pinned: &PublicKey) -> Result<bool> {
+        if schema != CHIO_RECEIPT_SCHEMA && schema != CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA {
+            return Err(Error::RoleRefusedSchema {
+                role: crate::registered_wrapper_schema_role(schema)
+                    .unwrap_or(crate::crypto::AuthorityRole::Receipt),
+            });
+        }
         if self.signer != pinned.id() {
             return Err(Error::SignerKeyMismatch);
         }
@@ -385,7 +399,7 @@ impl ChioReceipt {
         let signing_body = ChioReceiptSigningBody::from(&body);
         wrapped_verdict(verify_wrapped(
             pinned,
-            CHIO_RECEIPT_SCHEMA,
+            schema,
             &signing_body,
             &self.signature,
         ))
