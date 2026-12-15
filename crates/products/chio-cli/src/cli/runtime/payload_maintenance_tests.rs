@@ -23,6 +23,7 @@ fn terminal_payload_maintenance_environment_starts_actual_owner_or_reports_missi
             None,
             None,
             None,
+            &chio_control_plane::test_keys::public_key(41),
         )?
         .ok_or("missing fixture runtime")?;
         if scenario == "configured" {
@@ -128,6 +129,7 @@ fn terminal_payload_maintenance_environment_refuses_before_opening_authority(
             remote,
             remote.map(|_| "https://operator.example.test:8941"),
             Some("test-control-token"),
+            &chio_control_plane::test_keys::public_key(41),
         );
         let error = match result {
             Ok(_) => panic!("maintenance configuration must refuse scenario {scenario} before opening authority"),
