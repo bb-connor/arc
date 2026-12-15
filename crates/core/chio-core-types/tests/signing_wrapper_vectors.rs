@@ -21,6 +21,7 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -173,10 +174,11 @@ enum Mode {
 }
 
 /// Signatures for the generator's signing inputs. A committed signature that verifies over
-/// the input under the fixture key is reused; hedged signing never reproduces its bytes.
+/// the input under the fixture key is reused; hedged signing never reproduces its bytes. A
+/// fresh signature joins the pool, so every case with the same signing input shares one.
 struct SignaturePool<'a> {
     key: &'a FixtureKey,
-    committed: Vec<Signature>,
+    committed: RefCell<Vec<Signature>>,
     mode: Mode,
 }
 
@@ -189,13 +191,13 @@ impl<'a> SignaturePool<'a> {
         }
         Self {
             key,
-            committed,
+            committed: RefCell::new(committed),
             mode,
         }
     }
 
     fn sign(&self, schema_id: &str, body: &CanonicalBytes, what: &str) -> String {
-        if let Some(signature) = self.committed.iter().find(|signature| {
+        if let Some(signature) = self.committed.borrow().iter().find(|signature| {
             verify_wrapped_bytes(&self.key.public, schema_id, body, signature).is_ok()
         }) {
             return signature.to_text();
@@ -204,11 +206,14 @@ impl<'a> SignaturePool<'a> {
             self.mode == Mode::Regenerate,
             "{what}: no committed signature verifies over the generator's {schema_id} signing input; run {REGENERATE}"
         );
-        self.key
+        let signature = self
+            .key
             .keypair
             .sign_wrapped(schema_id, body)
-            .expect("fixture key signs a registered wrapper")
-            .to_text()
+            .expect("fixture key signs a registered wrapper");
+        let text = signature.to_text();
+        self.committed.borrow_mut().push(signature);
+        text
     }
 }
 
