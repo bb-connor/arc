@@ -37,6 +37,12 @@ pub const CHIO_RECEIPT_SCHEMA: &str = "chio.receipt.v1";
 pub const CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA: &str =
     "chio.finding.pool-mutation-receipt.v1";
 
+/// `tool_server` of a receipt the kernel itself issues.
+pub const CHIO_KERNEL_TOOL_SERVER: &str = "chio-kernel";
+
+/// `tool_name` of a finding-pool mutation receipt.
+pub const FINDING_POOL_MUTATION_TOOL_NAME: &str = "finding_pool_mutation";
+
 /// A Chio receipt. Signed proof that a tool call was evaluated by the Kernel.
 #[derive(Debug, Clone, Serialize)]
 pub struct ChioReceipt {
@@ -339,6 +345,22 @@ impl ChioReceipt {
     ) -> Result<Self> {
         handle.ensure_body_matches(&body)?;
         Self::sign_under(CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA, body, signer)
+    }
+
+    /// The wrapper schema this receipt is signed under. A kernel-issued
+    /// finding-pool mutation receipt uses
+    /// [`CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA`]; every other receipt uses
+    /// [`CHIO_RECEIPT_SCHEMA`]. The signing domain binds the schema, so a body
+    /// relabelled to pick another schema does not verify.
+    #[must_use]
+    pub fn wrapper_schema(&self) -> &'static str {
+        if self.tool_server == CHIO_KERNEL_TOOL_SERVER
+            && self.tool_name == FINDING_POOL_MUTATION_TOOL_NAME
+        {
+            CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA
+        } else {
+            CHIO_RECEIPT_SCHEMA
+        }
     }
 
     /// Extract the body for re-verification.
