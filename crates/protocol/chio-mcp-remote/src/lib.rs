@@ -18,6 +18,8 @@ mod sender_constraint;
 use enterprise_provider_registry::{
     EnterpriseProviderRegistryFile, EnterpriseProviderRegistryRefusal,
 };
+#[path = "remote_mcp/jws_algorithm.rs"]
+pub mod jws_algorithm;
 #[path = "remote_mcp/root_exchange/mod.rs"]
 pub mod root_exchange;
 mod transport_identity;

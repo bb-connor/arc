@@ -20,7 +20,6 @@ SCHEMAS = {
     "delegation-context": "root_authority/delegation-context.schema.json",
     "root-policy": "root_authority/root-policy.schema.json",
     "enterprise-provider-identity": "root_authority/enterprise-provider-identity.schema.json",
-    "idp-key-snapshot": "root_authority/idp-key-snapshot.schema.json",
     "verifier-trust": "root_authority/verifier-trust.schema.json",
     "revocation-request": "root_authority/revocation-request.schema.json",
     "presentation": "capability/presentation.schema.json",

@@ -14,15 +14,12 @@ impl RemoteSessionFactory {
 
     pub(super) fn new(mut config: RemoteServeHttpConfig) -> Result<Self, CliError> {
         config.validate_receipt_enrollment()?;
-        session_core_authority_mode::validate_remote_authority_config(&config)?;
+        session_core_authority_mode::validate_control_plane_config(&config)?;
         if let Some(proxy) = &config.trusted_proxy {
             proxy.validate_separation(&config)?;
         }
         let loaded_policy = load_policy(&config.policy_path)?;
-        if config.control_url.is_none()
-            && loaded_policy.issuance_policy.is_some()
-            && config.receipt_trust.is_none()
-        {
+        if loaded_policy.issuance_policy.is_some() && config.receipt_trust.is_none() {
             return Err(CliError::policy_error(
                 "local MCP reputation issuance requires explicit Receipt enrollment",
             ));
@@ -252,43 +249,6 @@ impl RemoteSessionFactory {
             chio_control_plane::policy::RuntimeAssuranceIssuancePolicy,
         >,
     ) -> Result<(), CliError> {
-        if session_core_authority_mode::uses_pinned_remote_authority(&self.config) {
-            if issuance_policy.is_some() || runtime_assurance_policy.is_some() {
-                return Err(CliError::cli_other_error(
-                    "policy-gated issuance must be enforced by the remote trust-control service"
-                        .to_string(),
-                ));
-            }
-            let control_url = self.config.control_url.as_deref().ok_or_else(|| {
-                CliError::cli_other_error("remote authority URL is unavailable".to_string())
-            })?;
-            let workload_token = self
-                .config
-                .remote_authority_workload_token
-                .as_deref()
-                .ok_or_else(|| {
-                    CliError::cli_other_error(
-                        "remote authority workload token is unavailable".to_string(),
-                    )
-                })?;
-            let current = self
-                .config
-                .control_authority_public_key
-                .clone()
-                .ok_or_else(|| {
-                    CliError::cli_other_error(
-                        "remote capability-authority key pin is unavailable".to_string(),
-                    )
-                })?;
-            kernel.set_capability_authority(build_pinned_remote_capability_authority_with_clock(
-                control_url,
-                workload_token,
-                current,
-                self.config.control_authority_trusted_public_keys.clone(),
-                kernel.authority_clock(),
-            )?);
-            return Ok(());
-        }
         configure_capability_authority(
             kernel,
             kernel_keypair,

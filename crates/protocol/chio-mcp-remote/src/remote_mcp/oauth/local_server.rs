@@ -439,15 +439,15 @@ impl LocalAuthorizationServer {
             ));
         }
         sender_constraint::validate_sender_constraint(grant.sender_constraint.as_ref(), headers)
-        .map_err(|error| {
-            let mut response = oauth_token_error(
-                StatusCode::BAD_REQUEST,
-                OAuthError::InvalidGrant,
-                &error.to_string(),
-            );
-            response.extensions_mut().insert(Arc::new(error));
-            response
-        })?;
+            .map_err(|error| {
+                let mut response = oauth_token_error(
+                    StatusCode::BAD_REQUEST,
+                    OAuthError::InvalidGrant,
+                    &error.to_string(),
+                );
+                response.extensions_mut().insert(Arc::new(error));
+                response
+            })?;
         let issued_at = reading.unix_millis().as_secs();
         let token_exp = issued_at
             .checked_add(self.access_token_ttl_secs)
@@ -553,16 +553,17 @@ impl LocalAuthorizationServer {
             None,
         )?;
 
-        sender_constraint::validate_sender_constraint(claims.cnf.as_ref(), headers)
-        .map_err(|error| {
-            let mut response = oauth_token_error(
-                StatusCode::BAD_REQUEST,
-                OAuthError::InvalidGrant,
-                &error.to_string(),
-            );
-            response.extensions_mut().insert(Arc::new(error));
-            response
-        })?;
+        sender_constraint::validate_sender_constraint(claims.cnf.as_ref(), headers).map_err(
+            |error| {
+                let mut response = oauth_token_error(
+                    StatusCode::BAD_REQUEST,
+                    OAuthError::InvalidGrant,
+                    &error.to_string(),
+                );
+                response.extensions_mut().insert(Arc::new(error));
+                response
+            },
+        )?;
         let response = self.issue_token_response(TokenResponseInput {
             subject,
             client_id,
@@ -579,10 +580,10 @@ impl LocalAuthorizationServer {
 
     fn validate_subject_token(&self, token: &str) -> Result<(JwtClaims, String), Response> {
         let (header, claims, signed_input, signature) = decode_jwt_parts(token, None)?;
-        let alg = JwtSignatureAlgorithm::from_header(&header, None)?;
-        if alg != JwtSignatureAlgorithm::EdDsa
-            || !verify_ed25519_jwt_signature(
-                &self.signing_key.public_key(),
+        let alg = bearer_jws_algorithm(&header, None)?;
+        if alg != JwsAlgorithm::MlDsa87
+            || !JwsVerifyingKey::ml_dsa_87(self.signing_key.public_key()).verify(
+                alg,
                 signed_input.as_bytes(),
                 &signature,
             )
@@ -693,12 +694,11 @@ impl LocalAuthorizationServer {
     pub(super) fn jwks(&self) -> Value {
         json!({
             "keys": [{
-                "kty": "OKP",
-                "crv": "Ed25519",
-                "alg": "EdDSA",
+                "kty": "AKP",
+                "alg": JwsAlgorithm::MlDsa87.as_str(),
                 "use": "sig",
                 "kid": jwk_key_id(&self.signing_key.public_key()),
-                "x": URL_SAFE_NO_PAD.encode(self.signing_key.public_key_bytes()),
+                "pub": URL_SAFE_NO_PAD.encode(self.signing_key.public_key().as_bytes()),
             }]
         })
     }

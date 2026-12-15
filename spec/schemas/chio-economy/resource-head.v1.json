@@ -30,7 +30,7 @@
     "state": { "$ref": "#/$defs/content" },
     "operationId": { "$ref": "#/$defs/digest" },
     "effectIdempotencyKey": { "$ref": "#/$defs/digest" },
-    "frost": { "$ref": "#/$defs/frost" },
+    "quorum": { "$ref": "#/$defs/quorum" },
     "terminalResult": { "$ref": "#/$defs/terminalResult" },
     "trustedClockHighWater": { "$ref": "#/$defs/positiveInteger" },
     "predecessorDigest": { "$ref": "#/$defs/digest" }
@@ -121,20 +121,20 @@
         }
       ]
     },
-    "frost": {
+    "quorum": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "authorizationSlotId",
         "authorizationId",
         "actionDigest",
-        "signedEnvelopeDigest"
+        "signerSetDigest"
       ],
       "properties": {
         "authorizationSlotId": { "$ref": "#/$defs/digest" },
         "authorizationId": { "$ref": "#/$defs/digest" },
         "actionDigest": { "$ref": "#/$defs/digest" },
-        "signedEnvelopeDigest": { "$ref": "#/$defs/digest" }
+        "signerSetDigest": { "$ref": "#/$defs/digest" }
       }
     },
     "terminalResult": {
