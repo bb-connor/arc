@@ -46,8 +46,9 @@ external services. Applications can pass their own compiled bytes.
   world for both core modules and components, signing policy, and module hash.
   Direct callers must invoke `manifest::verify_abi_version` for ABI validation.
   `load_wasm_guards` performs that ABI check separately when loading configuration.
-  `verify_guard_signature` requires a pinned signer unless unsigned loading is
-  explicitly enabled without a signer pin.
+  `verify_guard_signature` requires a `.wasm.sig` sidecar signed under
+  `GuardModule` by the manifest's pinned `signer`, which must be in the host's
+  `TrustedGuardModuleKeys`. There is no unsigned mode.
 - `WasmtimeBackend` and `ComponentBackend` bound module bytes before compilation,
   meter evaluation fuel, and apply host memory limits. Defaults are 10 MiB of
   module bytes and 16 MiB per linear memory; configuration defaults to

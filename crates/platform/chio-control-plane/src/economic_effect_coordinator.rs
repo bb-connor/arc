@@ -104,7 +104,7 @@ mod tests {
     use crate::economic_state_recovery::{
         qualify_committed_effect_recovery, EconomicEffectRecoveryDecision,
     };
-    use chio_core::crypto::{sha256_hex, Keypair};
+    use chio_core::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
     use chio_core::economic_continuity::{
         qualify_generic_economic_state_batch_advance, verify_economic_state_batch_advance,
         verify_economic_state_batch_commit, verify_economic_state_view,
@@ -131,14 +131,23 @@ mod tests {
         Keypair::from_seed(&[0x41; 32])
     }
 
+    fn anchor_signer() -> RoleSigner {
+        RoleSigner::new(AuthorityRole::EconomicAnchor, Arc::new(keypair()))
+    }
+
     fn pins() -> EconomicStateAnchorPins {
-        EconomicStateAnchorPins {
-            anchor_id: "anchor-1".to_owned(),
-            namespace: "economy-prod".to_owned(),
-            signer_key_id: "anchor-key-1".to_owned(),
-            signer_key_epoch: 1,
-            signer_public_key: keypair().public_key(),
-        }
+        let key = keypair().public_key();
+        let id = key.id();
+        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::EconomicAnchor, key)])
+            .expect("anchor role pin");
+        EconomicStateAnchorPins::new(
+            "anchor-1".to_owned(),
+            "economy-prod".to_owned(),
+            id,
+            1,
+            &keys,
+        )
+        .expect("anchor pins")
     }
 
     fn fence() -> StoreMutationFence {
@@ -181,7 +190,7 @@ mod tests {
             action_digest: digest("action"),
             parameters_digest: digest("parameters"),
             resource_head_digest: digest("resource-head"),
-            frost: None,
+            quorum: None,
             idempotency_key: digest("idempotency-key"),
             state,
             terminal: None,
@@ -217,7 +226,7 @@ mod tests {
             state,
             operation_id: Some(slot.operation_id.clone()),
             effect_idempotency_key: Some(slot.idempotency_key.clone()),
-            frost: None,
+            quorum: None,
             terminal_result: None,
             trusted_clock_high_water: 100 + version,
             predecessor_digest,
@@ -242,11 +251,11 @@ mod tests {
             request_replays: Vec::new(),
             absent_request_keys: Vec::new(),
             observed_at: 100 + sequence,
-            signer_key_id: "anchor-key-1".to_owned(),
+            signer_key_id: keypair().public_key().id(),
             signer_key_epoch: 1,
             anchor_signature: String::new(),
         };
-        view.seal(&keypair())?;
+        view.seal(&anchor_signer(), &pins())?;
         Ok(view)
     }
 
@@ -298,11 +307,11 @@ mod tests {
             request_replays: Vec::new(),
             operation_id: Some(unknown.operation_id.clone()),
             issued_at: 103,
-            signer_key_id: "anchor-key-1".to_owned(),
+            signer_key_id: keypair().public_key().id(),
             signer_key_epoch: 1,
             anchor_signature: String::new(),
         };
-        batch.seal(&keypair())?;
+        batch.seal(&anchor_signer(), &pins())?;
         let advance =
             verify_economic_state_batch_advance(&current, batch, &pins(), &DirectVerifier)?;
         let committed_view =

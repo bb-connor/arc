@@ -22,6 +22,7 @@ async fn finding_challenge_upload_cannot_reuse_entry_time() -> TestResult {
             &FindingRecordInput {
                 finding_id: &finding.finding_id,
                 artifact_json: &raw_finding,
+                artifact_ref: finding_ref(&finding)?,
                 topic: &finding.descriptor.topic,
                 context_sha256: &finding.descriptor.context_sha256,
                 issued_at: finding.issued_at,
@@ -31,7 +32,7 @@ async fn finding_challenge_upload_cannot_reuse_entry_time() -> TestResult {
         )?;
         let terms = market_terms(CLAIM_WINDOW_SECS)?;
         let deadline = terms.body.issued_at + terms.body.filing_window_secs;
-        let challenge = buyer_challenge(&keypair(41))?;
+        let challenge = buyer_challenge(41)?;
         let raw_challenge = canonical_json_string(&challenge)?;
         let coordinator =
             Arc::new(deployment.coordinator(FindingDisputeLockDisposition::Forfeited)?);

@@ -16,6 +16,7 @@ use super::{
 };
 use crate::passport_verifier::test_fixtures::passport_from_issuers;
 use crate::passport_verifier::{PassportStatusRegistry, RegistryUpdateError};
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
@@ -137,7 +138,11 @@ fn a_filtered_view_of_a_revoked_passport_is_refused_by_the_local_oracle() -> Tes
             max_credentials: None,
         },
     )?;
-    let resolution = PassportStatusRegistry::load(&path)?.resolve_for_passport(&filtered, NOW)?;
+    let resolution = PassportStatusRegistry::load(&path)?.resolve_for_passport(
+        &filtered,
+        NOW,
+        &fixture_issuer_keys(),
+    )?;
     assert_eq!(resolution.state, PassportLifecycleState::NotFound);
     assert_ne!(resolution.passport_id, record.passport_id);
 
@@ -167,7 +172,11 @@ fn a_revoked_passport_with_rewritten_proof_metadata_is_refused() -> TestResult {
         credential.proof.created = "2030-01-01T00:00:00Z".to_string();
     }
     verify_agent_passport(&rewritten, NOW)?;
-    let resolution = PassportStatusRegistry::load(&path)?.resolve_for_passport(&rewritten, NOW)?;
+    let resolution = PassportStatusRegistry::load(&path)?.resolve_for_passport(
+        &rewritten,
+        NOW,
+        &fixture_issuer_keys(),
+    )?;
     assert_eq!(resolution.state, PassportLifecycleState::NotFound);
     assert_ne!(resolution.passport_id, record.passport_id);
     assert_eq!(

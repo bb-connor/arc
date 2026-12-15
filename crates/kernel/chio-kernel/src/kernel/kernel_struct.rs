@@ -546,6 +546,7 @@ pub struct ChioKernel {
     pub(super) revocation_store: Arc<dyn RevocationStore>,
     pub(super) capability_issuance_admission_authority:
         Option<Arc<dyn CapabilityIssuanceAdmissionAuthority>>,
+    pub(super) capability_issuance_policy: Option<Arc<dyn CapabilityIssuancePolicy>>,
     pub(super) active_response_requirement_resolver:
         Option<Arc<dyn super::active_response_policy::ActiveResponseRequirementResolver>>,
     pub(super) active_response_finding_authority:

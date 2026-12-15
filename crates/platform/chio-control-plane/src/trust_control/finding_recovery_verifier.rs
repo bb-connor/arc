@@ -201,6 +201,7 @@ pub struct MarketFindingRecoveryVerifier {
 }
 
 impl MarketFindingRecoveryVerifier {
+    #[cfg(test)]
     #[must_use]
     pub(super) fn new(
         authorities: RecoveryVerificationAuthorities,

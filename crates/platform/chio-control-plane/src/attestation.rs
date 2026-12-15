@@ -14,7 +14,7 @@ use chio_core::capability::{
     runtime_attestation::{RuntimeAssuranceTier, RuntimeAttestationEvidence},
     workload_identity::{WorkloadCredentialKind, WorkloadIdentity},
 };
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey};
 use chio_core::receipt::lineage::SignedExportEnvelope;
 use ciborium::de::from_reader as cbor_from_reader;
 use ciborium::ser::into_writer as cbor_into_writer;
