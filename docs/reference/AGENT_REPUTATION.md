@@ -38,7 +38,7 @@ Three properties make this uniquely valuable:
    There is no side channel an agent can use to act without producing a
    receipt. The audit trail is total.
 
-2. **Integrity.** Receipts are Ed25519-signed by the Kernel and stored in
+2. **Integrity.** Receipts are signed with ML-DSA-87 by the kernel Receipt key and stored in
    the configured receipt store; the bundled SQLite-backed store enforces
    append-only semantics through `BEFORE UPDATE` / `BEFORE DELETE` triggers.
    Merkle checkpoints and inclusion proofs are implemented in the pre-release
@@ -495,13 +495,13 @@ A receipt-derived reputation attestation maps to a W3C Verifiable Credential
 |----------|-----------------|
 | `@context` | `["https://www.w3.org/2018/credentials/v1", "https://chio.world/credentials/v1"]` |
 | `type` | `["VerifiableCredential", "ChioReputationAttestation"]` |
-| `issuer` | Kernel or authority key that computed the attestation |
+| `issuer` | `did:chio:{key_id}` of the key that signed the attestation |
 | `issuanceDate` | Attestation issuance time |
-| `credentialSubject.id` | Agent's Ed25519 public key from the capability lineage index |
+| `credentialSubject.id` | `did:chio:{key_id}` of the agent's key, from the capability lineage index |
 | `credentialSubject.metrics` | Aggregated reputation vector for the attested interval |
-| `proof.type` | `Ed25519Signature2020` |
-| `proof.verificationMethod` | `did:chio:{kernel_key_hex}#key-1` |
-| `proof.proofValue` | Attestation signature |
+| `proof.type` | `ChioSignature` |
+| `proof.verificationMethod` | `did:chio:{signer_key_id}#key-1` |
+| `proof.proofValue` | ML-DSA-87 signature in `sig1.` text |
 
 ### 5.2 Agent Passport
 
@@ -512,7 +512,7 @@ cross-organizational bundles and composite attestations.
 
 ```
 AgentPassport {
-    subject:      did:chio:{agent_public_key_hex}
+    subject:      did:chio:{agent_key_id}
     credentials:  Vec<VerifiableCredential>
     merkle_roots: Vec<Hash>  // one per issuing Kernel (MerkleTree::root() returns Hash)
     issued_at:    DateTime
@@ -523,7 +523,8 @@ AgentPassport {
 Each credential in the passport is independently verifiable. A relying
 party can:
 
-1. Verify each VC's Ed25519 signature against the claimed Kernel key
+1. Verify each VC's ML-DSA-87 signature against the signer key it names,
+   resolved through the verifier's own key directory
 2. Verify Merkle inclusion proofs linking VCs back to receipt logs
 3. Compute a cross-organizational composite score by aggregating metrics
 4. Weight credentials by the trust it places in each issuing Kernel
@@ -544,11 +545,11 @@ explicitly out of scope until the multi-issuer model is specified.
 
 ### 5.3 did:chio DID Method
 
-Chio agents already have Ed25519 keypairs. The `did:chio` method provides
-a decentralized identifier scheme:
+A Chio key is an ML-DSA-87 public key, named by its `KeyId`: the SHA-256 of
+the key, 64 lowercase hex characters. `did:chio` names that key id:
 
 ```
-did:chio:{hex-encoded-ed25519-public-key}
+did:chio:{64-lowercase-hex-key-id}
 
 Example:
 did:chio:a1b2c3d4e5f6...  (64 hex characters)
@@ -558,28 +559,29 @@ did:chio:a1b2c3d4e5f6...  (64 hex characters)
 
 ```json
 {
-  "@context": "https://www.w3.org/ns/did/v1",
+  "@context": ["https://www.w3.org/ns/did/v1", "https://www.w3.org/ns/cid/v1"],
   "id": "did:chio:a1b2c3d4e5f6...",
   "verificationMethod": [{
     "id": "did:chio:a1b2c3d4e5f6...#key-1",
-    "type": "Ed25519VerificationKey2020",
+    "type": "JsonWebKey",
     "controller": "did:chio:a1b2c3d4e5f6...",
-    "publicKeyMultibase": "z6Mk..."
+    "publicKeyJwk": { "kty": "AKP", "alg": "ML-DSA-87", "pub": "<base64url>" }
   }],
   "authentication": ["did:chio:a1b2c3d4e5f6...#key-1"],
   "assertionMethod": ["did:chio:a1b2c3d4e5f6...#key-1"]
 }
 ```
 
-Resolution: the DID document is self-certifying. The public key is the
-identifier. No registry lookup is needed for basic resolution. Extended
-resolution (service endpoints, delegation metadata) can be published to
-a Chio receipt log as a special `did:chio:update` receipt type.
+Resolution: the identifier holds no key. A resolver looks the key id up in a
+key directory or in a signed envelope's key table, and the document is built
+only when the key it returns hashes to the DID's key id. Resolution never
+touches the network. Whether the key is current, revoked or suspended is the
+resolver's decision.
 
 This basic resolver now ships in `crates/trust/chio-did` and is exposed via
 `chio did resolve`. The current shipped service type is
 `ChioReceiptLogService`, which allows an operator-local resolver to attach one
-or more receipt-log URLs without changing the self-certifying base identity.
+or more receipt-log URLs without changing the base identity.
 
 ### 5.4 Selective Disclosure
 
@@ -657,7 +659,7 @@ tools; reputation farmers tend to concentrate on the cheapest operation.
 
 ### 6.4 Sybil Resistance
 
-**Capability-gated identity:** An agent's identity is its Ed25519 public key,
+**Capability-gated identity:** An agent's identity is its ML-DSA-87 key id,
 bound to capabilities via the `subject` field on `CapabilityToken`. Creating
 a new identity requires obtaining capabilities from a Capability Authority,
 which is an administratively controlled process.
@@ -675,10 +677,8 @@ using the `delegator` and `delegatee` fields in `DelegationLink`.
 
 ### 6.5 Non-Transferable Reputation
 
-Reputation is bound to the agent's Ed25519 key. There is no mechanism to
-transfer reputation to a new key without re-earning it. Key rotation is
-supported via a `did:chio:update` receipt signed by both the old and new
-keys, which transfers history but requires proof of control over both keys.
+Reputation is bound to the agent's key id. There is no mechanism to
+transfer reputation to a new key without re-earning it.
 
 This prevents reputation markets (buying/selling established identities)
 because the buyer cannot prove they control the original key without the
@@ -1105,7 +1105,7 @@ distribution flows remain open.
 
 **Deliverables:**
 - `did:chio` method specification document
-- `chio-did` crate with self-certifying DID parsing and DID Document resolution
+- `chio-did` crate with `did:chio` parsing and key-checked DID Document resolution
 - `chio-credentials` crate with VC creation, serialization, verification, and single-issuer passport bundling
 - CLI command: `chio did resolve`
 - Agent Passport CLI: `chio passport create`, `chio passport evaluate`, `chio passport verify`, `chio passport present`, `chio passport challenge ...`
@@ -1114,7 +1114,7 @@ distribution flows remain open.
 
 **Dependencies:**
 - The local stage must be stable (reputation metrics are the VC payload)
-- Ed25519 key management must support key rotation (for DID updates)
+- Key management must support key rotation (for DID updates)
 
 ### Cross-Organizational Aggregation (cross-organizational stage)
 

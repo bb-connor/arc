@@ -96,7 +96,7 @@ pub(super) fn verify_file(
     runtime_id: &str,
     native_pins: &[String],
 ) -> Result<(), CliError> {
-    let key = crate::load_trusted_kernel_pubkey(key_path).map_err(error)?;
+    let key = crate::load_trusted_receipt_key(key_path).map_err(error)?;
     let text = crate::input::read_text_bounded(path, MAX_ARTIFACT_BYTES as usize)?;
     let signed = crate::receipt_verify::verify_original_receipt(&text, &key)?;
     let evidence: Evidence =

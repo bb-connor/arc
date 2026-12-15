@@ -57,6 +57,7 @@ pub(super) fn prepare_call(
     request_path: &Path,
     output: &Path,
     receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
+    kernel_roles: &crate::KernelRoleSeedFiles,
 ) -> Result<(), CliError> {
     use chio_secret_broker::protocol::{
         BrokerExecuteRequest, BrokerRequest, SignedBrokerCapability,
@@ -64,7 +65,7 @@ pub(super) fn prepare_call(
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
 
-    let host = super::state::Host::open(state, false, receipt_trust)?;
+    let host = super::state::Host::open(state, false, receipt_trust, kernel_roles)?;
     let config = host
         .record
         .config
@@ -95,7 +96,7 @@ pub(super) fn prepare_call(
         .runtime
         .registry()
         .with_process_signer(process, |parent, signer| {
-            let subject = signer.public_key();
+            let subject = signer.public_key().map_err(error)?;
             if capability.body.parent_capability_id != parent.id
                 || subject.id() != parent.subject
                 || capability.body.subject.id() != parent.subject

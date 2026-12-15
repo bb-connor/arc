@@ -12,7 +12,8 @@ Normative spec: `spec/CONFIGURATION.md`
 > - The nested `adapters.mcp/a2a/acp` schema described here is NOT the
 >   shipped schema. The current loader uses flat Vec sections. See
 >   `crates/platform/chio-config/src/schema.rs` for the actual schema.
-> - `kernel.keypair` is NOT shipped. The current field is `kernel.signing_key`.
+> - `kernel.keypair` is NOT shipped. The shipped field is `kernel.authorities`:
+>   one role-bound seed file and pinned key id per kernel authority slot.
 > - `chio start --config chio.yaml` does NOT exist. The CLI uses per-command
 >   `--config` flags on individual subcommands.
 >
@@ -69,10 +70,21 @@ convention and, in the proposed runtime flow, would be loaded via
 # chio.yaml -- unified Chio configuration
 
 kernel:
-  # Path to an Ed25519 keypair file (PEM or raw 64-byte seed+pubkey).
-  # Used by the kernel for signing receipts and issuing capabilities.
-  # All adapters derive their public_key from this keypair automatically.
-  keypair: ./keys/chio-kernel.ed25519
+  # Role seed files for the kernel's authority slots. Each slot names an
+  # owner-only file holding a 32-byte ML-DSA-87 seed bound to that role,
+  # and the key id (64 lowercase hex) the seed must derive. Receipt,
+  # Dispatch and Capability are required. Checkpoint is required when
+  # receipts are checkpointed.
+  authorities:
+    receipt:
+      seed_path: ./keys/receipt.seed
+      key_id: "<64-hex receipt key id>"
+    dispatch:
+      seed_path: ./keys/dispatch.seed
+      key_id: "<64-hex dispatch key id>"
+    capability:
+      seed_path: ./keys/capability.seed
+      key_id: "<64-hex capability key id>"
 
   # SHA-256 hash of the active guard policy file, or the path to the
   # policy file (the loader computes the hash).
@@ -84,10 +96,6 @@ kernel:
     - shell-command
     - secret-leak
     - velocity
-
-  # Trusted CA public keys (hex-encoded Ed25519). Capabilities signed
-  # by these keys are accepted without further verification.
-  ca_public_keys: []
 
   max_delegation_depth: 5
   allow_sampling: true
@@ -225,16 +233,13 @@ pub struct ChioConfig {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KernelSection {
-    /// Path to the Ed25519 keypair file.
-    pub keypair: PathBuf,
+    /// Role seed files for the kernel's authority slots.
+    pub authorities: KernelAuthoritiesFileConfig,
     /// Path to the policy file (hash computed at load time).
     pub policy: Option<PathBuf>,
     /// Ordered guard names.
     #[serde(default)]
     pub guards: Vec<String>,
-    /// Trusted CA public keys (hex-encoded).
-    #[serde(default)]
-    pub ca_public_keys: Vec<String>,
     #[serde(default = "default_max_delegation_depth")]
     pub max_delegation_depth: u32,
     #[serde(default = "default_true")]
@@ -518,27 +523,32 @@ fields (integers, booleans) cannot contain variable references.
 
 ## 6. Key Management
 
-The `kernel.keypair` path points to a single Ed25519 keypair file. This keypair
-is the kernel's signing identity and is used for:
+The kernel has no single keypair. `kernel.authorities` names one ML-DSA-87
+signing key per authority role:
 
-- Signing receipts
-- Issuing capability tokens
-- Generating the `public_key` field for all adapter manifests
+- `receipt`: signs receipts (Receipt role). Required.
+- `dispatch`: signs execution nonces and dispatch authorization (Dispatch
+  role). Required.
+- `capability`: issues capability tokens (Capability role). Required.
+- `checkpoint`: signs receipt-log checkpoints (Checkpoint role). Required when
+  receipts are checkpointed.
+- `finding_pool`: signs finding-pool allocations (FindingPool role).
+  Optional.
 
-This single-keypair model is the **default local profile**, not the entire Chio
-trust model. Production hosted deployments may separate trust roots, kernel
-signers, capability-authority keys, checkpoint publishers, and verifier trust
-bundles. See `TRUST-MODEL-AND-KEY-MANAGEMENT.md` for the broader model.
+One key never serves two roles. The kernel refuses a configuration that puts
+the same key in two slots. See `TRUST-MODEL-AND-KEY-MANAGEMENT.md` for the
+broader trust model.
 
-### Keypair loading
+### Seed loading
 
-1. Read the file at `kernel.keypair` (resolved relative to the config file's
-   parent directory).
-2. Detect format: PEM (`-----BEGIN PRIVATE KEY-----`) or raw 64-byte
-   seed-plus-public-key.
-3. Validate that the public key derived from the seed matches the trailing 32
-   bytes (for raw format) or the embedded public key (for PEM).
-4. On failure, return `ConfigError::InvalidKeypair` with a descriptive message.
+For each configured slot:
+
+1. Parse `key_id` as a 64-hex key id.
+2. Read `seed_path` as an owner-only file, or on Linux as a verified systemd
+   credential.
+3. Refuse a seed bound to any other role.
+4. Derive the ML-DSA-87 key and refuse it unless its key id equals `key_id`.
+5. On failure, return `ConfigError::Kernel` naming the slot.
 
 ### Per-adapter public key
 
@@ -597,8 +607,7 @@ field declarations on the enum variants).
 
 ### Path existence
 
-The loader checks that `kernel.keypair` and `kernel.policy` (when set) point to
-existing files. Adapter `command` paths are validated only when they are
+The loader checks that `kernel.policy` (when set) points to an existing file. Adapter `command` paths are validated only when they are
 absolute paths or begin with `./`. Bare command names (e.g., `npx`) are assumed
 to be on `$PATH` and are not checked.
 
@@ -625,7 +634,7 @@ trust/receipt commands. This section specifies the intended future entry point.
 
 1. Parse `chio.yaml` and resolve environment variables.
 2. Run validation (Section 7).
-3. Load the keypair from `kernel.keypair`.
+3. Load the kernel authority seeds from `kernel.authorities`.
 4. Initialize the receipt store from `receipts.store`.
 5. Build the guard pipeline from `kernel.guards`.
 6. For each MCP adapter entry: spawn the subprocess, perform the MCP
@@ -650,7 +659,16 @@ A valid config requires only the kernel section and at least one adapter:
 
 ```yaml
 kernel:
-  keypair: ./keys/dev.ed25519
+  authorities:
+    receipt:
+      seed_path: ./keys/receipt.seed
+      key_id: "<64-hex receipt key id>"
+    dispatch:
+      seed_path: ./keys/dispatch.seed
+      key_id: "<64-hex dispatch key id>"
+    capability:
+      seed_path: ./keys/capability.seed
+      key_id: "<64-hex capability key id>"
 
 adapters:
   mcp:

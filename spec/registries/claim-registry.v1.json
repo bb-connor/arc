@@ -166,22 +166,6 @@
       "proof_manifest_ref": "manifest.proof_room.authority_evidence_bound"
     },
     {
-      "id": "claim.runtime.execution_lease_valid",
-      "status": "enforced",
-      "schema_artifact": "spec/schemas/chio-runtime/v1/execution-lease.schema.json",
-      "summary": "Side-effecting runtime execution requires a digest-bound execution lease that matches the verifier policy digest and expires after issuance.",
-      "introduced_in": "runtime-security-v1",
-      "proof_manifest_ref": "manifest.runtime.execution_lease_valid"
-    },
-    {
-      "id": "claim.runtime.nonce_fresh",
-      "status": "enforced",
-      "schema_artifact": "spec/schemas/chio-runtime/v1/execution-lease.schema.json",
-      "summary": "The runtime verifier requires the tool-server acknowledgement nonce to match the execution lease nonce.",
-      "introduced_in": "runtime-security-v1",
-      "proof_manifest_ref": "manifest.runtime.nonce_fresh"
-    },
-    {
       "id": "claim.runtime.revocation_fresh_at_dispatch",
       "status": "enforced",
       "schema_artifact": "spec/schemas/chio-runtime/v1/revocation-freshness-proof.schema.json",
@@ -318,14 +302,6 @@
       "proof_manifest_ref": "manifest.disclosure.leakage_ledger_complete"
     },
     {
-      "id": "claim.risk.comptroller_report_bound",
-      "status": "enforced",
-      "schema_artifact": "spec/schemas/chio-risk/v1/comptroller-report.schema.json",
-      "summary": "The enterprise verifier requires a verified risk comptroller report that binds the same transaction passport and reconciled commerce order context before Enterprise evidence can satisfy public proof claims.",
-      "introduced_in": "enterprise-export-v1",
-      "proof_manifest_ref": "manifest.risk.comptroller_report_bound"
-    },
-    {
       "id": "claim.enterprise.data_governance_bound",
       "status": "enforced",
       "schema_artifact": "spec/schemas/chio-enterprise/v1/data-governance-report.schema.json",
@@ -438,22 +414,6 @@
       "summary": "The Trust-Market verifier requires SLA commitment and performance evidence to bind the same order, provider, measurement policy, and effective window.",
       "introduced_in": "trust-market-v1",
       "proof_manifest_ref": "manifest.trust_market.sla_commitment_bound"
-    },
-    {
-      "id": "claim.trust_market.collateral_guarantee_bound",
-      "status": "enforced",
-      "schema_artifact": "spec/schemas/chio-risk/v1/guarantee-decision.schema.json",
-      "summary": "The Trust-Market verifier requires a backed guarantee decision whose remedy is covered by same-currency collateral locked through the SLA and claim windows.",
-      "introduced_in": "trust-market-v1",
-      "proof_manifest_ref": "manifest.trust_market.collateral_guarantee_bound"
-    },
-    {
-      "id": "claim.trust_market.jurisdiction_bound",
-      "status": "enforced",
-      "schema_artifact": "spec/schemas/chio-risk/v1/adjudication-jurisdiction-receipt.schema.json",
-      "summary": "The Trust-Market verifier requires adjudication jurisdiction to bind remedy limits and slash authority before collateral can support guarantee claims.",
-      "introduced_in": "trust-market-v1",
-      "proof_manifest_ref": "manifest.trust_market.jurisdiction_bound"
     },
     {
       "id": "claim.trust_market.unsupported_market_claims_limited",

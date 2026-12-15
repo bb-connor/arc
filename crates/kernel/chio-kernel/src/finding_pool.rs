@@ -17,7 +17,8 @@ use chio_swarm_authority::SwarmBudgetPool;
 use serde_json::Value;
 
 use crate::finding_purchase::{
-    FindingCallerBinding, FindingPoolFunding, FindingPurchaseContextView, VerifiedFindingPurchase,
+    FindingBuyer, FindingCallerBinding, FindingPoolFunding, FindingPurchaseContextView,
+    VerifiedFindingPurchase,
 };
 use crate::ChioKernel;
 
@@ -1388,12 +1389,14 @@ impl ChioKernel {
     /// lifecycle. This runs only after all immediate dispatch revalidation.
     pub(crate) fn claim_finding_pool_delivery(
         &self,
-        binding: &FindingCallerBinding<'_>,
+        FindingBuyer {
+            binding,
+            key: caller,
+        }: FindingBuyer<'_>,
         purchase: &VerifiedFindingPurchase,
         tenant_id: Option<&str>,
         trusted_now_unix_ms: u64,
         durable_admission_operation_id: Option<&str>,
-        caller: &PublicKey,
         mut require_fresh: impl FnMut() -> Result<(), FindingPoolLedgerError>,
     ) -> Result<(), FindingPoolLedgerError> {
         let durable_admission_operation_id = durable_admission_operation_id
@@ -1601,12 +1604,14 @@ impl ChioKernel {
     /// The ledger must authenticate its own mutation evidence independently.
     pub(crate) fn lookup_finding_pool_delivery_terminal<'a>(
         &'a self,
-        binding: &FindingCallerBinding<'_>,
+        FindingBuyer {
+            binding,
+            key: caller,
+        }: FindingBuyer<'_>,
         operation_id: &'a str,
         tenant_id: Option<&'a str>,
         purchase: &'a VerifiedFindingPurchase,
         disposition: &crate::tool_outcome::SettlementDispositionV1,
-        caller: &PublicKey,
         receipt: &ChioReceipt,
     ) -> Result<FindingPoolDelivery<PreparedFindingPoolTerminal<'a>>, crate::KernelError> {
         if receipt.tenant_id.as_deref() != tenant_id {

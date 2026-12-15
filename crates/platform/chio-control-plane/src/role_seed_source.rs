@@ -64,21 +64,8 @@ impl RoleSeedDirectory {
                 "exempt signing roles cannot use the pinned wrapper loader",
             ));
         }
-        let matches_pin =
-            |key: &PublicKey| key.id() == expected.id() && key.as_bytes() == expected.as_bytes();
-        let pin = enrolled
-            .resolve(role, &expected.id())
-            .ok_or(chio_core::Error::SignerKeyMismatch)?;
-        if !matches_pin(&pin) {
-            return Err(chio_core::Error::SignerKeyMismatch.into());
-        }
-
         let path = self.dir.join(format!("{}.seed", role.as_str()));
-        let signer = read(&path, SeedBinding::Role(role))?.role_signer(role)?;
-        if signer.role() != role || !matches_pin(&signer.public_key()?) {
-            return Err(chio_core::Error::SignerKeyMismatch.into());
-        }
-        Ok(signer)
+        read_pinned_seed_file(&path, role, expected, enrolled, read)
     }
 
     fn read_slot(
@@ -103,6 +90,49 @@ impl RoleSeedDirectory {
             Err(_) => Err(SeedSourceError),
         }
     }
+}
+
+/// Load one preprovisioned role seed FILE as a signer for `role`. The
+/// expected key and its enrollment come from the operator independently of
+/// the file; a file holding any other key, or bound to another role, refuses.
+///
+/// # Errors
+/// Refuse an exempt role, an absent pin or a different key. A missing file
+/// is [`CliError::MissingSeed`], which names `chio key generate`.
+pub fn load_pinned_role_seed_file(
+    path: &Path,
+    role: AuthorityRole,
+    expected: &PublicKey,
+    enrolled: &DisjointRoleKeys,
+) -> Result<RoleSigner, CliError> {
+    if role.is_exempt() {
+        return Err(CliError::cli_other_error(
+            "exempt signing roles cannot use the pinned role seed loader",
+        ));
+    }
+    read_pinned_seed_file(path, role, expected, enrolled, load_role_seed)
+}
+
+fn read_pinned_seed_file(
+    path: &Path,
+    role: AuthorityRole,
+    expected: &PublicKey,
+    enrolled: &DisjointRoleKeys,
+    read: impl FnOnce(&Path, SeedBinding) -> Result<RoleSeed, CliError>,
+) -> Result<RoleSigner, CliError> {
+    let matches_pin =
+        |key: &PublicKey| key.id() == expected.id() && key.as_bytes() == expected.as_bytes();
+    let pin = enrolled
+        .resolve(role, &expected.id())
+        .ok_or(chio_core::Error::SignerKeyMismatch)?;
+    if !matches_pin(&pin) {
+        return Err(chio_core::Error::SignerKeyMismatch.into());
+    }
+    let signer = read(path, SeedBinding::Role(role))?.role_signer(role)?;
+    if signer.role() != role || !matches_pin(&signer.public_key()?) {
+        return Err(chio_core::Error::SignerKeyMismatch.into());
+    }
+    Ok(signer)
 }
 
 impl AuthoritySeedSource<RoleSigner> for RoleSeedDirectory {

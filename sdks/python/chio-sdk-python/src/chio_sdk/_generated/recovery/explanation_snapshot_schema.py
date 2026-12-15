@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: fb0611717f2ad2aeff942f9d1c86a3b150706318d21cab316babc3a8de369b56
+# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -177,7 +177,7 @@ class Target(BaseModel):
     kind: Literal["intent"]
 
 
-class Target11(BaseModel):
+class Target10(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -185,7 +185,7 @@ class Target11(BaseModel):
     kind: Literal["destination"]
 
 
-class Target12(BaseModel):
+class Target11(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -193,7 +193,7 @@ class Target12(BaseModel):
     scope: RecoveryDigest32
 
 
-class Target13(BaseModel):
+class Target12(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -292,7 +292,7 @@ class Observation(BaseModel):
     scope: Scope
     source: Source
     state: State6 | State | State8
-    target: Target | Target11 | Target12 | Target13
+    target: Target | Target10 | Target11 | Target12
 
 
 class RecoveryExplanationSnapshotV1(BaseModel):

@@ -30,26 +30,26 @@ pub(crate) fn dispatch_reputation(
             receipt_trust: receipt_keys.select(control_url.as_deref())?.source(),
         }),
         ReputationCommands::Compare {
-            receipt_keys,
             subject_public_key,
             passport,
             since,
             until,
-            local_policy,
             verifier_policy,
         } => reputation::cmd_reputation_compare(reputation::ReputationCompareCommand {
             subject_public_key: &subject_public_key,
             passport_path: &passport,
             since,
             until,
-            local_policy_path: local_policy.as_deref(),
+            // The trust service applies its own configured local scoring.
+            local_policy_path: None,
             verifier_policy_path: verifier_policy.as_deref(),
             json_output,
             receipt_db_path: receipt_db.as_deref(),
             budget_db_path: budget_db.as_deref(),
             control_url: control_url.as_deref(),
             control_token: control_token.as_deref(),
-            receipt_trust: receipt_keys.select(control_url.as_deref())?.source(),
+            // Compare runs only against the service's enrolled Receipt set.
+            receipt_trust: None,
         }),
     }
 }
@@ -80,8 +80,7 @@ pub(crate) fn dispatch_guard(
             project,
             reference,
             wit,
-            signer_public_key,
-            signer_subject,
+            signing_seed_file,
             fuel_limit,
             memory_limit_bytes,
             epoch_id_seed,
@@ -92,8 +91,7 @@ pub(crate) fn dispatch_guard(
             project_dir: &project,
             reference: &reference,
             wit_path: &wit,
-            signer_public_key: signer_public_key.as_deref(),
-            signer_subject: signer_subject.as_deref(),
+            signing_seed_file: &signing_seed_file,
             fuel_limit,
             memory_limit_bytes,
             epoch_id_seed: &epoch_id_seed,
@@ -103,20 +101,22 @@ pub(crate) fn dispatch_guard(
         }),
         GuardCommands::Pull {
             reference,
+            name,
+            version,
+            signer,
+            trusted_keys,
             username,
             password,
             allow_http_registry,
-            sigstore_bundle,
-            sigstore_identity_regex,
-            sigstore_oidc_issuer,
         } => guard::cmd_guard_pull(guard::GuardPullCommand {
             reference: &reference,
+            name: &name,
+            version: &version,
+            signer: &signer,
+            trusted_keys: &trusted_keys,
             username: username.as_deref(),
             password: password.as_deref(),
             allow_http_registry: allow_http_registry.clone(),
-            sigstore_bundle: sigstore_bundle.as_deref(),
-            sigstore_identity_regex: sigstore_identity_regex.as_deref(),
-            sigstore_oidc_issuer: sigstore_oidc_issuer.as_deref(),
         }),
         GuardCommands::Blocklist { command } => match command {
             GuardBlocklistCommands::Remove { digest } => {
@@ -126,11 +126,13 @@ pub(crate) fn dispatch_guard(
         GuardCommands::Install { path, target_dir } => guard::cmd_guard_install(&path, &target_dir),
         GuardCommands::Sign {
             wasm,
-            key,
+            signing_seed_file,
             name,
             version,
-        } => guards::sign::cmd_guard_sign(&wasm, &key, &name, &version),
-        GuardCommands::Verify { wasm } => guards::sign::cmd_guard_verify(&wasm),
+        } => guards::sign::cmd_guard_sign(&wasm, &signing_seed_file, &name, &version),
+        GuardCommands::Verify { wasm, trusted_keys } => {
+            guards::sign::cmd_guard_verify(&wasm, &trusted_keys)
+        }
         GuardCommands::Market { command } => match command {
             GuardMarketCommands::List {
                 catalog,

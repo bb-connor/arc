@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tower::ServiceExt as _;
 
 use crate::{
-    HostedAuthMethod, HostedAuthenticatorConfig, HostedTenantAuthPolicy, StaticApiKeyPepper,
+    ApiKeyPepper as _, HostedAuthMethod, HostedAuthenticatorConfig, HostedTenantAuthPolicy,
+    StaticApiKeyPepper,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;

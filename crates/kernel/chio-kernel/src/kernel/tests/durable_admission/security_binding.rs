@@ -286,9 +286,7 @@ fn changed_security_identity_is_rejected_before_dispatch_capture() -> TestResult
         .begin_durable_tool_admission_for_transport(
             &snapshot,
             &verified,
-            crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
-                original.as_v1().tenant_id().as_str(),
-            ),
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &matching,
             Some(&original),

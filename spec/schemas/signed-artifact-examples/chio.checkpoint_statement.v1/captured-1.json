@@ -1,11 +1,12 @@
 {
-  "batch_end_seq": 1,
-  "batch_start_seq": 1,
-  "checkpoint_seq": 2,
-  "issued_at": 1793195226,
-  "kernel_key": "d0018757f2010f026267c4587ab0369b4fb9e60a3e4ca6e94aeb5c15850a30b1",
-  "merkle_root": "0x1c4df5ce69350769ed0b1d28f012ab53265a55b2b1a018d25c61e51082167ebe",
-  "previous_checkpoint_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+  "batch_end_seq": 9,
+  "batch_start_seq": 7,
+  "chain_root": "0x567f7181c4f4233b0c9e2b5bb1c827a50ea019b3fda155e2b320164955ddd8b7",
+  "checkpoint_seq": 3,
+  "issued_at": 1792234800,
+  "merkle_root": "0xa6cf01294e6332d36c451b7f71d07a049f575ec289e9a3331df6c87e6cc5bf30",
+  "previous_checkpoint_sha256": "f0af7c2a324b0f18691fbf8b2853fd47f2056f95f2d4043e5b1d33cee11fca12",
   "schema": "chio.checkpoint_statement.v1",
-  "tree_size": 1
+  "signer": "ce1cf90431fac332176b4aaf3b8cb9f64215e1637c021514dd3a2a7cbfaecf8a",
+  "tree_size": 3
 }

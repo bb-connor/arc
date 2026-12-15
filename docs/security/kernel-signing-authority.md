@@ -1,57 +1,58 @@
 # Kernel signing authority
 
-`ChioKernel::with_hybrid_signing_backend` installs one immutable backend and its
-boot signing floor after the existing self-quote gate accepts the configuration.
-Default construction shares one Ed25519 backend. Hybrid construction shares the
-same Ed25519 plus ML-DSA-65 backend across the following paths:
+The kernel signs through `KernelAuthorities`: one `RoleSigner` per authority
+role. The Receipt, Dispatch and Capability slots are mandatory. The Checkpoint,
+FindingPool and ExemptDsse slots are installed when the `AuthorityProfile`
+requires them. Every slot signs with ML-DSA-87 (FIPS 204). There is no single
+shared signing backend.
+
+Installation checks that each supplied signer's role matches its slot, reads
+each signer's public key once and freezes that identity. One key cannot fill
+two roles. A signer whose backend later reports a different key fails with a
+key mismatch instead of signing. Installation never generates a missing key.
 
 | Path | Authority and checks |
 | --- | --- |
-| Cumulative threshold proposal | Boot-selected backend; current proposal policy and capability floor |
-| Ordinary inline decision receipt | Boot-selected backend and boot receipt floor; exact content-preimage verification |
-| Receipt signing queue | Same backend, exact caller-supplied signing identity and content preimage |
-| Queue-count or aggregate-byte fallback | Same backend and signing primitive; no classical fallback |
+| Ordinary inline decision receipt | Receipt slot of the request's authority snapshot; exact content-preimage verification |
+| Receipt signing queue | Same Receipt slot, exact caller-supplied signing identity and content preimage |
+| Queue-count or aggregate-byte fallback | Same Receipt slot and signing primitive |
 | Durable terminal projection and replay | Current receipt authority, retained operation binding and original signed receipt |
+| Capability issuance | Capability slot |
+| Checkpoints | Checkpoint slot current for each batch |
 
-The queue still enforces its count, per-request and aggregate-byte limits. Boot
-reconfiguration preserves those limits and terminal shutdown state. A rejected
-quote or unavailable required key leaves the installed authority, floor and
-signing task unchanged. Configure signing before serving requests. Reconfiguration
-is not a witnessed key-rotation protocol, and it does not revoke a previously
-returned signing handle.
+The queue still enforces its count, per-request and aggregate-byte limits. A
+request selects one `KernelAuthoritySnapshot` at admission and keeps it until
+completion. `reload_authorities` publishes a complete, validated replacement
+only against the snapshot the host read. A rejected candidate leaves the
+current snapshot serving. Old keys verify after a reload only when the host
+lists them as verify-only keys for their role. Reload is not a witnessed
+key-rotation protocol.
 
 ## Identity and compatibility
 
-`receipt_signing_public_key()` exposes the ordinary receipt identity without
-exposing private key material. `public_key()` returns the kernel's classical
-identity, which the default local authority deliberately uses. Configuring a
-different capability authority removes that implicit issuer relationship.
+Each slot exposes its frozen `KeyId` without exposing private key material.
 Installing a receipt signer does not add it to the capability issuer set,
-approver roster or separately configured active-response authorities.
+approver roster or separately configured active-response authorities. A
+snapshot rejects any non-Capability slot key that appears in the capability
+issuer trust set.
 
-`set_capability_crypto_floor` only changes capability and threshold validation.
-It neither constructs a receipt signer nor changes the previously installed boot
-receipt floor. Use the boot configuration to install hybrid receipt signing.
-Setting a capability-only floor is not evidence of an all-artifact PQ runtime.
-
-Classical canonical receipt encoding is unchanged. Hybrid signatures are
-randomized, so fresh signatures over the same canonical body need not be equal.
-Inline and channel signing must preserve the same canonical body and produce
-independently valid signatures. Durable replay returns the original complete
-signed envelope byte-for-byte; it does not mint a fresh equivalent signature.
+ML-DSA-87 signing is randomized, so fresh signatures over the same canonical
+body need not be equal. Inline and channel signing must preserve the same
+canonical body and produce independently valid signatures. Durable replay
+returns the original complete signed envelope byte-for-byte; it does not mint a
+fresh equivalent signature.
 
 Queue callers must construct a body naming the current receipt signing key.
 Stale keys and mismatched content preimages reject, including on the inline
 fallback. The kernel never rewrites a supplied identity to make signing succeed.
 
-The finding-pool mutation signer remains a separately pinned authority. An
-`AllowHybrid` boot does not replace that key. A `PqRequired` boot rejects a
-classical pool signer instead of substituting the ordinary kernel signer.
+The finding-pool mutation signer is the separate FindingPool slot. It is never
+replaced by the Receipt or Capability signer.
 
 ## Recovery and remaining qualification
 
 Durable receipt qualification uses the same authority as receipt construction.
-Replay verifies its signature under the boot receipt floor as well as the exact
+Replay verifies its signature as well as the exact
 retained operation, output, decision, metadata and tenant bindings. Changing the
 signer does not implicitly preserve authority for old receipts or re-sign them.
 Restoring a compatible original authority can resume retained state.
@@ -99,7 +100,8 @@ dispositions against key custody and issuer trust:
 ## Signed cluster authority replication (KG1)
 
 Authority replication uses a named, operator-pinned checkpoint and a canonical
-Ed25519 chain. Each rotation is signed by the previous head and commits to the
+chain of ML-DSA-87 signatures. Each signer resolves only through the
+operator-enrolled keys for its role. Each rotation is signed by the previous head and commits to the
 exact predecessor, next generation, next key and complete issuer set. The final
 head signs a live snapshot envelope with a maximum five-minute lifetime. The
 receiver rejects future-issued and expired envelopes, unsigned input, changed
@@ -121,33 +123,14 @@ permit plaintext elsewhere, and peer snapshot clients do not follow redirects.
 
 ### Provisioning and unsigned-state migration
 
-Provision offline, before starting peer replication. Initialize the source's
-current public state as an explicit checkpoint:
-
-```bash
-chio federation authority replication-init \
-  --database /private/source-authority.db \
-  --stream-id production-cluster-1:capability-authority \
-  --out authority-anchor.json
-```
-
-The command prints the canonical checkpoint digest. Transfer the public anchor
-file and authenticate that digest through an independent operator channel. On a
-follower, pin the checkpoint before enabling cluster traffic:
-
-```bash
-chio federation authority replication-pin \
-  --database /private/follower-authority.db \
-  --anchor authority-anchor.json \
-  --expected-anchor-digest "$AUTHENTICATED_ANCHOR_DIGEST"
-```
-
-The command rejects a mismatched digest before opening the follower database.
-Pinning replaces the follower's public verification set and preserves its private
-seed. Repeating the same checkpoint is idempotent; changing a stored pin rejects.
-Review every issuer in a legacy checkpoint before distributing it. This operation
-asserts operator trust in the current state; it does not manufacture signatures
-for old rotations. Unconfigured databases continue single-node use but refuse
+Provision offline, before starting peer replication. The former
+`chio federation authority replication-init` and `replication-pin` commands are
+removed. The authority store now opens only under an `AuthorityEnrollment` that
+pins the replication anchor, and a signing head needs external custody
+(`SqliteCapabilityAuthority::provision`). The CLI has neither input. Distribute
+the public anchor and its digest through an independent authenticated operator
+channel, and enroll followers with the same anchor. Pinning never manufactures
+signatures for old rotations. Unconfigured databases continue single-node use but refuse
 authority network import and export, and clustered trust control (`--authority-db`
 with `[[cluster.peers]]` in the access configuration) refuses to start on one. Schema revision 3 makes older store
 binaries refuse the upgraded database rather than reopening unsigned or

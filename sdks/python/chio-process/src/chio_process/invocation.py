@@ -113,7 +113,7 @@ def invoke_recorded(chio, connection, public_key, request, output):
             str(output / "request.json"),
             "--context",
             str(output / "verification-context.json"),
-            "--trusted-kernel-pubkey",
+            "--trusted-receipt-key",
             str(output / "kernel.pub"),
         ],
         capture_output=True,
@@ -138,14 +138,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chio", type=Path, required=True)
     parser.add_argument("--connection", type=Path, required=True)
-    parser.add_argument("--trusted-kernel-pubkey", type=Path, required=True)
+    parser.add_argument("--trusted-receipt-key", type=Path, required=True)
     parser.add_argument("--request", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     result = invoke_recorded(
         args.chio,
         json.loads(args.connection.read_text()),
-        args.trusted_kernel_pubkey.read_text(),
+        args.trusted_receipt_key.read_text(),
         json.loads(args.request.read_text()),
         args.output.resolve(),
     )

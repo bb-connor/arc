@@ -53,9 +53,9 @@ async fn authenticated_siblings_share_issued_budget_across_contention_and_restar
     for name in ["reader", "writer"] {
         let child = support::child(
             &root,
-            &support::parent_key(),
+            &support::parent_signer(),
             name,
-            &Keypair::generate(),
+            &Keypair::generate().public_key(),
             support::scope(&["append"]),
         )?;
         runtime.spawn("root", name, &child)?;

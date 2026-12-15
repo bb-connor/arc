@@ -104,7 +104,6 @@ pub(crate) fn cmd_trust_credit_loss_lifecycle_evaluate(
 }
 
 pub(crate) fn cmd_trust_credit_loss_lifecycle_issue(
-    report_trust: ReportReceiptTrust,
     bond_id: &str,
     event_kind: &str,
     amount_units: Option<u64>,
@@ -116,13 +115,14 @@ pub(crate) fn cmd_trust_credit_loss_lifecycle_issue(
     appeal_window_ends_at: Option<u64>,
     description: Option<&str>,
     json_output: bool,
-    receipt_db_path: Option<&Path>,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
     control_url: Option<&str>,
     control_token: Option<&str>,
-    capital_authority_keys: &[String],
 ) -> Result<(), CliError> {
+    let Some(url) = control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "credit loss lifecycle issuance",
+        ));
+    };
     let request = trust_control::CreditLossLifecycleIssueRequest {
         query: build_credit_loss_lifecycle_query(
             bond_id,
@@ -147,32 +147,10 @@ pub(crate) fn cmd_trust_credit_loss_lifecycle_issue(
         description: description.map(ToOwned::to_owned),
     };
 
-    let event = if let Some(url) = control_url {
+    let event = {
         let token = require_control_token(control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .issue_credit_loss_lifecycle(&request)?
-    } else {
-        let receipt_db_path = receipt_db_path.ok_or_else(|| {
-            CliError::cli_other_error(
-                "credit loss lifecycle issuance requires --receipt-db <path> when --control-url is not set"
-                    .to_string(),
-            )
-        })?;
-        let capital_authority = parse_capital_authority_keys(capital_authority_keys)?;
-        let receipt_trust = report_trust.local()?;
-        let receipt_store =
-            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
-        crate::trust_commands_cli::provision_local_issuance_authority(
-            authority_seed_path,
-            authority_db_path,
-        )?;
-        trust_control::issue_signed_credit_loss_lifecycle(
-            &receipt_store,
-            authority_seed_path,
-            authority_db_path,
-            &request,
-            capital_authority.as_ref(),
-        )?
     };
 
     if json_output {
@@ -342,10 +320,14 @@ pub(crate) fn cmd_trust_credit_backtest_export(
 }
 
 pub(crate) fn cmd_trust_provider_risk_package_export(
-    report_trust: ReportReceiptTrust,
     args: ProviderRiskPackageExportArgs<'_>,
     backend: SignedQueryBackend<'_>,
 ) -> Result<(), CliError> {
+    let Some(url) = backend.query.control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "provider risk package export",
+        ));
+    };
     let query = chio_kernel::CreditProviderRiskPackageQuery {
         capability_id: args.capability_id.map(ToOwned::to_owned),
         agent_subject: Some(args.agent_subject.to_string()),
@@ -358,30 +340,10 @@ pub(crate) fn cmd_trust_provider_risk_package_export(
         recent_loss_limit: Some(args.recent_loss_limit),
     };
 
-    let report = if let Some(url) = backend.query.control_url {
+    let report = {
         let token = require_control_token(backend.query.control_token)?;
         trust_control::service_runtime::client::build_client(url, token)?
             .credit_provider_risk_package(&query)?
-    } else {
-        let receipt_db_path = backend.query.receipt_db_path.ok_or_else(|| {
-            CliError::cli_other_error(
-                "provider risk package export requires --receipt-db <path> when --control-url is not set"
-                    .to_string(),
-            )
-        })?;
-        let receipt_trust = report_trust.local()?;
-        let receipt_store =
-            chio_store_sqlite::SqliteReceiptStore::open(receipt_db_path, receipt_trust.clone())?;
-        trust_control::build_signed_credit_provider_risk_package(
-            &receipt_store,
-            backend.budget_db_path,
-            backend.authority_seed_path,
-            backend.authority_db_path,
-            backend.certification_registry_file,
-            None,
-            &query,
-            receipt_trust,
-        )?
     };
 
     if backend.query.json_output {
@@ -390,7 +352,7 @@ pub(crate) fn cmd_trust_provider_risk_package_export(
         println!("schema:                 {}", report.body.schema);
         println!("generated_at:           {}", report.body.generated_at);
         println!("subject_key:            {}", report.body.subject_key);
-        println!("signer_key:             {}", report.signer_key.to_hex());
+        println!("signer:                 {}", report.signer);
         println!(
             "facility_disposition:   {:?}",
             report.body.facility_report.disposition

@@ -478,12 +478,14 @@ fn durable_startup_reconciliation_drains_the_pool_receipt_outbox() {
     funding::install(&mut kernel, funding::Mandate::StartupOutbox);
     kernel
         .claim_finding_pool_delivery(
-            &funding::admitted_caller().bind(None, "operation:startup-outbox"),
+            crate::finding_purchase::FindingBuyer {
+                binding: &funding::admitted_caller().bind(None, "operation:startup-outbox"),
+                key: &funding::buyer(),
+            },
             &purchase(),
             None,
             12_345,
             Some("operation:startup-outbox"),
-            &funding::buyer(),
             funding::renewal(&kernel, funding::Mandate::StartupOutbox),
         )
         .expect("commit a pool mutation with a pending signed receipt");

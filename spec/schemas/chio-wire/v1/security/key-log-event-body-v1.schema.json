@@ -2,38 +2,320 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://chio.world/schemas/chio-wire/v1/security/key-log-event-body-v1.schema.json",
   "title": "Chio key-log event body v1",
+  "description": "A key-log event body. A genesis body omits log_id and previous_event_hash: its log id is derived from the rest of the body. Every other body carries both.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "log_id", "sequence", "event_id", "authority_id", "key_id", "algorithm", "public_key", "operation", "effective_at", "issued_at"],
+  "required": [
+    "schema",
+    "sequence",
+    "event_id",
+    "authority_id",
+    "key_id",
+    "public_key",
+    "operation",
+    "effective_at",
+    "issued_at"
+  ],
   "properties": {
-    "schema": { "const": "chio.key-log.event.v1" },
-    "log_id": { "$ref": "#/$defs/keyLogIdentifier" },
-    "sequence": { "type": "integer", "minimum": 0 },
-    "event_id": { "$ref": "#/$defs/keyLogIdentifier" },
-    "previous_event_hash": { "$ref": "#/$defs/hash" },
-    "authority_id": { "$ref": "#/$defs/keyLogIdentifier" },
-    "key_id": { "$ref": "#/$defs/hash" },
-    "algorithm": { "$ref": "#/$defs/algorithm" },
-    "public_key": { "$ref": "#/$defs/publicKey" },
-    "operation": { "$ref": "#/$defs/operation" },
-    "effective_at": { "type": "integer", "minimum": 0 },
-    "verify_until": { "type": "integer", "minimum": 0 },
-    "reason": { "type": "string", "minLength": 1, "maxLength": 512, "pattern": "^[^\\u0000-\\u001f\\u007f]+$" },
-    "issued_at": { "type": "integer", "minimum": 0 }
+    "schema": {
+      "const": "chio.key-log.event.v1"
+    },
+    "log_id": {
+      "$ref": "#/$defs/keyLogIdentifier"
+    },
+    "sequence": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "event_id": {
+      "$ref": "#/$defs/keyLogIdentifier"
+    },
+    "previous_event_hash": {
+      "$ref": "#/$defs/hash"
+    },
+    "authority_id": {
+      "$ref": "#/$defs/keyLogIdentifier"
+    },
+    "key_id": {
+      "$ref": "#/$defs/keyId"
+    },
+    "public_key": {
+      "$ref": "#/$defs/publicKey"
+    },
+    "operation": {
+      "$ref": "#/$defs/operation"
+    },
+    "effective_at": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "verify_until": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+    },
+    "issued_at": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "if": {
+    "properties": {
+      "operation": {
+        "properties": {
+          "type": {
+            "const": "genesis"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      }
+    },
+    "required": [
+      "operation"
+    ]
+  },
+  "then": {
+    "not": {
+      "anyOf": [
+        {
+          "required": [
+            "log_id"
+          ]
+        },
+        {
+          "required": [
+            "previous_event_hash"
+          ]
+        }
+      ]
+    }
+  },
+  "else": {
+    "required": [
+      "log_id",
+      "previous_event_hash"
+    ]
   },
   "$defs": {
-    "keyLogIdentifier": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:/-]+$" },
-    "hash": { "type": "string", "pattern": "^0x[0-9a-f]{64}$" },
-    "algorithm": { "enum": ["ed25519", "p256", "p384", "hybrid"] },
-    "publicKey": { "type": "string", "minLength": 3460, "maxLength": 3460, "pattern": "^pk1\\.[A-Za-z0-9_-]*$" },
+    "keyLogIdentifier": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._:/-]+$"
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^0x[0-9a-f]{64}$"
+    },
+    "publicKey": {
+      "type": "string",
+      "minLength": 3460,
+      "maxLength": 3460,
+      "pattern": "^pk1\\.[A-Za-z0-9_-]*$"
+    },
     "operation": {
       "oneOf": [
-        { "type": "object", "additionalProperties": false, "required": ["type"], "properties": { "type": { "const": "genesis" } } },
-        { "type": "object", "additionalProperties": false, "required": ["type", "previous_key_id", "witness_roster_id", "witness_roster_binding"], "properties": { "type": { "const": "rotate" }, "previous_key_id": { "$ref": "#/$defs/hash" }, "witness_roster_id": { "$ref": "#/$defs/keyLogIdentifier" }, "witness_roster_binding": { "$ref": "#/$defs/hash" } } },
-        { "type": "object", "additionalProperties": false, "required": ["type", "previous_key_id"], "properties": { "type": { "const": "abort_rotation" }, "previous_key_id": { "$ref": "#/$defs/hash" }, "recovery_policy_id": { "$ref": "#/$defs/keyLogIdentifier" }, "recovery_policy_binding": { "$ref": "#/$defs/hash" } }, "dependentRequired": { "recovery_policy_id": ["recovery_policy_binding"], "recovery_policy_binding": ["recovery_policy_id"] } },
-        { "type": "object", "additionalProperties": false, "required": ["type"], "properties": { "type": { "const": "retire" } } },
-        { "type": "object", "additionalProperties": false, "required": ["type"], "properties": { "type": { "const": "revoke" } } },
-        { "type": "object", "additionalProperties": false, "required": ["type", "previous_key_id", "witness_roster_id", "witness_roster_binding", "recovery_policy_id", "recovery_policy_binding"], "properties": { "type": { "const": "recover" }, "previous_key_id": { "$ref": "#/$defs/hash" }, "witness_roster_id": { "$ref": "#/$defs/keyLogIdentifier" }, "witness_roster_binding": { "$ref": "#/$defs/hash" }, "recovery_policy_id": { "$ref": "#/$defs/keyLogIdentifier" }, "recovery_policy_binding": { "$ref": "#/$defs/hash" } } }
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "role"
+          ],
+          "properties": {
+            "type": {
+              "const": "genesis"
+            },
+            "role": {
+              "$ref": "#/$defs/authorityRole"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "previous_key_id",
+            "witness_roster_id",
+            "witness_roster_binding"
+          ],
+          "properties": {
+            "type": {
+              "const": "rotate"
+            },
+            "previous_key_id": {
+              "$ref": "#/$defs/keyId"
+            },
+            "witness_roster_id": {
+              "$ref": "#/$defs/keyLogIdentifier"
+            },
+            "witness_roster_binding": {
+              "$ref": "#/$defs/hash"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "previous_key_id"
+          ],
+          "properties": {
+            "type": {
+              "const": "abort_rotation"
+            },
+            "previous_key_id": {
+              "$ref": "#/$defs/keyId"
+            },
+            "recovery_policy_id": {
+              "$ref": "#/$defs/keyLogIdentifier"
+            },
+            "recovery_policy_binding": {
+              "$ref": "#/$defs/hash"
+            }
+          },
+          "dependentRequired": {
+            "recovery_policy_id": [
+              "recovery_policy_binding"
+            ],
+            "recovery_policy_binding": [
+              "recovery_policy_id"
+            ]
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "const": "retire"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type"
+          ],
+          "properties": {
+            "type": {
+              "const": "revoke"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "recovery_policy_id",
+            "recovery_policy_binding"
+          ],
+          "properties": {
+            "type": {
+              "const": "suspend"
+            },
+            "recovery_policy_id": {
+              "$ref": "#/$defs/keyLogIdentifier"
+            },
+            "recovery_policy_binding": {
+              "$ref": "#/$defs/hash"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "previous_key_id",
+            "witness_roster_id",
+            "witness_roster_binding",
+            "recovery_policy_id",
+            "recovery_policy_binding"
+          ],
+          "properties": {
+            "type": {
+              "const": "recover"
+            },
+            "previous_key_id": {
+              "$ref": "#/$defs/keyId"
+            },
+            "witness_roster_id": {
+              "$ref": "#/$defs/keyLogIdentifier"
+            },
+            "witness_roster_binding": {
+              "$ref": "#/$defs/hash"
+            },
+            "recovery_policy_id": {
+              "$ref": "#/$defs/keyLogIdentifier"
+            },
+            "recovery_policy_binding": {
+              "$ref": "#/$defs/hash"
+            }
+          }
+        }
+      ]
+    },
+    "keyId": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "authorityRole": {
+      "enum": [
+        "receipt",
+        "dispatch",
+        "capability",
+        "checkpoint",
+        "active_response",
+        "finding_pool",
+        "revocation",
+        "key_log_operator",
+        "key_log_auditor",
+        "key_log_witness",
+        "key_log_time_anchor",
+        "flow_recovery",
+        "key_log_recovery",
+        "semantic_root_recovery",
+        "authority_recovery",
+        "manifest",
+        "guard_module",
+        "capture_frame",
+        "swarm",
+        "stop_root",
+        "cluster_peer",
+        "channel_funding",
+        "channel_reservation",
+        "channel_release_publisher",
+        "subject",
+        "quorum_member",
+        "epoch_anchor",
+        "slot_anchor",
+        "federation_identity",
+        "release_builder",
+        "governance_authority",
+        "operator_config",
+        "secret_broker",
+        "attestation_authority",
+        "proof_bundle_issuer",
+        "audit_runner",
+        "trust_service_attestation",
+        "exempt_jws",
+        "exempt_dsse",
+        "economic_anchor"
       ]
     }
   }

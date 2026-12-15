@@ -5,7 +5,6 @@ use crate::kernel::tests::drop_guard_proptest::{drop_owned_post_effect, issue_dr
 use crate::kernel::tests::evidence_recovery::wait_for_post_effect_evidence;
 use chio_core_types::crypto::AuthorityRole;
 
-
 fn original_drop_receipt_key(
     snapshot: &KernelAuthoritySnapshot,
 ) -> Result<&PublicKey, std::io::Error> {
@@ -362,9 +361,7 @@ async fn drop_non_monetary_post_dispatch_records_cancellation_receipt(
     let kernel = std::sync::Arc::new(kernel);
     let eval = {
         let kernel = std::sync::Arc::clone(&kernel);
-        tokio::spawn(async move {
-            kernel.evaluate_tool_call(&request).await
-        })
+        tokio::spawn(async move { kernel.evaluate_tool_call(&request).await })
     };
 
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
@@ -446,9 +443,7 @@ async fn drop_post_dispatch_retains_and_marks_reservations(
     let kernel = std::sync::Arc::new(kernel);
     let eval = {
         let kernel = std::sync::Arc::clone(&kernel);
-        tokio::spawn(async move {
-            kernel.evaluate_tool_call(&request).await
-        })
+        tokio::spawn(async move { kernel.evaluate_tool_call(&request).await })
     };
 
     tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
@@ -892,7 +887,7 @@ fn dispatch_not_registered_retains_full_budget_state_nested_flow(
     )));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_invocation_limited_grant(
@@ -1035,7 +1030,7 @@ fn non_durable_url_elicitation_retains_full_budget_state_nested_flow(
     }));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_invocation_limited_grant(

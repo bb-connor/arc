@@ -167,7 +167,7 @@ def verify(chio, directory, receipts):
             "verify",
             "--input",
             path,
-            "--trusted-kernel-pubkey",
+            "--trusted-receipt-key",
             directory / "kernel.pub",
         ],
         directory,

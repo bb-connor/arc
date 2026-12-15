@@ -1721,7 +1721,7 @@ pub(in crate::kernel) fn durable_admission_fixture(
     durable_admission_fixture_with_grants(request_id, vec![make_grant("durable-server", "mutate")])
 }
 
-fn durable_admission_fixture_with_grants(
+pub(in crate::kernel) fn durable_admission_fixture_with_grants(
     request_id: &str,
     grants: Vec<ToolGrant>,
 ) -> (
@@ -1808,6 +1808,47 @@ fn finding_pool_durable_fixture(
     .0
 }
 
+/// Install the durable admission store, its fence and both original-provider
+/// slots, then register the checking tool server. Installation never enrolls.
+pub(in crate::kernel) fn install_durable_admission_store<O>(
+    kernel: &mut ChioKernel,
+    origins: &std::sync::Arc<O>,
+    tools: Vec<String>,
+) -> Result<
+    (
+        std::sync::Arc<TestAdmissionOperationStore>,
+        std::sync::Arc<AtomicU64>,
+    ),
+    crate::admission_operation::AdmissionOperationError,
+>
+where
+    O: crate::admission_operation::OriginalAdmissionAuthorities
+        + crate::OriginalToolRecoveries
+        + 'static,
+{
+    let fence = admission_test_fence();
+    let store = std::sync::Arc::new(TestAdmissionOperationStore::new(
+        fence.clone(),
+        origins.clone(),
+    ));
+    kernel.set_durable_admission_store(
+        store.clone(),
+        store.clone(),
+        fence,
+        origins.clone(),
+        origins.clone(),
+    )?;
+    kernel.set_budget_store_handle(store.budget_store());
+    let invocations = std::sync::Arc::new(AtomicU64::new(0));
+    kernel.register_tool_server(Box::new(DurableAdmissionCheckingServer {
+        id: "durable-server".to_string(),
+        tools,
+        invocations: invocations.clone(),
+        store: store.clone(),
+    }));
+    Ok((store, invocations))
+}
+
 fn issued_durable_fixture(
     request_id: &str,
     grants: Vec<ToolGrant>,
@@ -1827,8 +1868,7 @@ fn issued_durable_fixture_from(
     use chio_core_types::crypto::AuthorityRole;
 
     // Decide solely from the test's independent issuance policy. Payment,
-    // constraints, multiple grants and other profiles require their own
-    // fixture. Their registry deliberately stays empty and refuses lookup.
+    // constraints, multiple grants and other profiles are not pre-enrolled.
     let plain = matches!(
         grants.as_slice(),
         [ToolGrant {
@@ -1865,30 +1905,20 @@ fn issued_durable_fixture_from(
         ChioKernel::new_with_clock(config, clock).expect("configured durable admission fixture");
     let snapshot = kernel.authority_snapshot();
     kernel.enable_unsafe_ephemeral_financial_dispatch_for_development();
-    let fence = admission_test_fence();
-    let enrollment = TestAdmissionEnrollment::empty();
-    let store = std::sync::Arc::new(TestAdmissionOperationStore::new(
-        fence.clone(),
-        enrollment.clone(),
-    ));
     before_install(&mut kernel);
-    kernel
-        .set_durable_admission_store(
-            store.clone(),
-            store.clone(),
-            fence,
-            enrollment.clone(),
-            enrollment.clone(),
+    // Only the plain profile is pre-enrolled. Every other profile is admitted
+    // for real, and host custody keeps exactly what the kernel retains.
+    let enrollment = TestAdmissionEnrollment::empty();
+    let (store, invocations) = if plain {
+        install_durable_admission_store(&mut kernel, &enrollment, tools)
+    } else {
+        install_durable_admission_store(
+            &mut kernel,
+            &crate::test_support::RetainedTestOrigins::new(),
+            tools,
         )
-        .expect("qualified admission store");
-    kernel.set_budget_store_handle(store.budget_store());
-    let invocations = std::sync::Arc::new(AtomicU64::new(0));
-    kernel.register_tool_server(Box::new(DurableAdmissionCheckingServer {
-        id: "durable-server".to_string(),
-        tools,
-        invocations: invocations.clone(),
-        store: store.clone(),
-    }));
+    }
+    .expect("qualified admission store");
     let subject = make_keypair().public_key();
     let capability = kernel
         .issue_capability(&subject, policy.clone(), 300)

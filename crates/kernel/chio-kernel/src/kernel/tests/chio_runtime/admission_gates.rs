@@ -62,7 +62,7 @@ fn chio_governed_request_without_runtime_hook_fails_closed(
     )));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
@@ -123,7 +123,7 @@ fn chio_treaty_request_without_runtime_hook_fails_closed() -> Result<(), Box<dyn
     )));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
@@ -213,7 +213,7 @@ fn chio_runtime_admission_hook_denies_federated_call_before_dispatch_or_cosign(
     }));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
@@ -282,7 +282,7 @@ fn federated_origin_without_runtime_hook_or_context_fails_closed(
     let kernel = kernel.with_federation_peers(vec![peer]);
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
@@ -325,7 +325,7 @@ fn chio_swarm_request_without_runtime_hook_fails_closed() -> Result<(), Box<dyn 
     )));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
@@ -392,13 +392,17 @@ fn session_tool_call_preserves_chio_swarm_runtime_context() -> Result<(), Box<dy
     )));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
         300,
     );
     let session_id = kernel.open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])?;
+    kernel.set_session_auth_context(
+        &session_id,
+        oauth_auth_with_enterprise_tenant("session-tenant"),
+    )?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
@@ -545,8 +549,7 @@ fn chio_runtime_admission_hook_receives_route_metadata_before_dispatch(
         }
     });
 
-    let response =
-        kernel.evaluate_tool_call_blocking_with_metadata(&request, Some(metadata))?;
+    let response = kernel.evaluate_tool_call_blocking_with_metadata(&request, Some(metadata))?;
 
     assert_eq!(response.verdict, Verdict::Allow);
     assert_eq!(admission_calls.load(Ordering::SeqCst), 1);
@@ -573,13 +576,17 @@ fn chio_runtime_admission_hook_receives_nested_flow_route_metadata_before_dispat
     ));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("srv-chio-runtime", "destructive_update")]),
         300,
     );
     let session_id = kernel.open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])?;
+    kernel.set_session_auth_context(
+        &session_id,
+        oauth_auth_with_enterprise_tenant("session-tenant"),
+    )?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
         &session_id,
@@ -650,7 +657,7 @@ fn chio_runtime_live_parent_and_vendor_calls_expose_package_valid_receipts(
     ));
 
     let agent_kp = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![

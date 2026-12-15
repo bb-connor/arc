@@ -132,7 +132,7 @@ def main():
             folder / "context.json",
             "--response",
             folder / "response.json",
-            "--trusted-kernel-pubkey",
+            "--trusted-receipt-key",
             key,
         )
         write(folder / "verification.json", verification)
@@ -162,7 +162,7 @@ def main():
         "verify-run",
         "--artifact",
         artifact,
-        "--trusted-kernel-pubkey",
+        "--trusted-receipt-key",
         key,
         "--runtime-id",
         calls["runtime_id"],
