@@ -79,6 +79,8 @@ fn empty_config() -> TrustServiceConfig {
         passport_statuses_file: None,
         revocation_partners_file: None,
         trusted_partner_issuers_file: None,
+        runtime_attestation_import_signers_file: None,
+        trust_service_attestation_seed_path: None,
         trusted_passport_verifier_policy_keys_file: None,
         trusted_certifier_keys_file: None,
         passport_issuance_offers_file: None,
@@ -98,8 +100,8 @@ fn empty_config() -> TrustServiceConfig {
     }
 }
 
-fn jwks_body(issuer: &str, key: &PublicKey) -> String {
-    let jwks = build_portable_jwks(issuer, std::slice::from_ref(key)).test_unwrap();
+fn jwks_body(key: &PublicKey) -> String {
+    let jwks = build_portable_jwks(std::slice::from_ref(key));
     serde_json::to_string(&jwks).test_unwrap()
 }
 
@@ -260,13 +262,7 @@ fn strict_fetch_refuses_a_private_resolution() {
 #[test]
 fn dns_resolution_is_pinned_to_the_checked_addresses_once() {
     let issuer_keypair = Keypair::generate();
-    let server = RecordingServer::start(
-        "200 OK",
-        jwks_body(
-            "https://remote.issuer.example",
-            &issuer_keypair.public_key(),
-        ),
-    );
+    let server = RecordingServer::start("200 OK", jwks_body(&issuer_keypair.public_key()));
     let server_addr = server.addr;
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&calls);
@@ -293,13 +289,7 @@ fn dns_resolution_is_pinned_to_the_checked_addresses_once() {
 #[test]
 fn fetch_returns_only_the_pinned_loopback_keys() {
     let issuer_keypair = Keypair::generate();
-    let server = RecordingServer::start(
-        "200 OK",
-        jwks_body(
-            "https://remote.issuer.example",
-            &issuer_keypair.public_key(),
-        ),
-    );
+    let server = RecordingServer::start("200 OK", jwks_body(&issuer_keypair.public_key()));
     let agent = loopback_fetch_agent(server.addr);
     let keys =
         fetch_portable_issuer_jwks(&agent, "http://remote.issuer.example/.well-known/jwks.json")
@@ -454,13 +444,7 @@ async fn offload_leaves_the_async_worker_free_while_the_remote_stalls() {
 #[test]
 fn healthy_fetch_runs_dns_through_decode_on_a_single_worker() {
     let issuer_keypair = Keypair::generate();
-    let server = RecordingServer::start(
-        "200 OK",
-        jwks_body(
-            "https://remote.issuer.example",
-            &issuer_keypair.public_key(),
-        ),
-    );
+    let server = RecordingServer::start("200 OK", jwks_body(&issuer_keypair.public_key()));
     let server_addr = server.addr;
     let pool = BoundedWorkerPool::new(1, 1);
 
@@ -795,10 +779,7 @@ fn allowlisted_remote_issuer_verifies_end_to_end() {
 
     // The bounded pinned fetch returns the issuer's published key over a
     // loopback listener standing in for the remote JWKS endpoint.
-    let server = RecordingServer::start(
-        "200 OK",
-        jwks_body(issuer_url, &issuer_keypair.public_key()),
-    );
+    let server = RecordingServer::start("200 OK", jwks_body(&issuer_keypair.public_key()));
     let agent = loopback_fetch_agent(server.addr);
     let fetched =
         fetch_portable_issuer_jwks(&agent, "http://remote.issuer.example/.well-known/jwks.json")

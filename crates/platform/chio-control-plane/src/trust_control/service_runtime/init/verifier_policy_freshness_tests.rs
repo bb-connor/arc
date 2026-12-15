@@ -136,9 +136,10 @@ impl RunningService {
         challenge: &chio_credentials::PassportPresentationChallenge,
     ) -> Result<reqwest::Response, Box<dyn std::error::Error>> {
         let presentation = respond_to_passport_presentation_challenge(
-            &holder.keypair,
+            &holder.holder,
             &holder.passport,
             challenge,
+            &crate::test_keys::pins(&[(chio_core::crypto::AuthorityRole::Capability, ISSUER_SEED)]),
             unix_timestamp_now()?,
         )?;
         Ok(self
@@ -161,23 +162,27 @@ impl Drop for RunningService {
     }
 }
 
+const HOLDER_SEED: u8 = 71;
+const ISSUER_SEED: u8 = 72;
+
 struct Holder {
-    keypair: Keypair,
+    holder: chio_core::crypto::RoleSigner,
     passport: AgentPassport,
 }
 
 impl Holder {
     fn new() -> Result<Self, Box<dyn std::error::Error>> {
         let now = unix_timestamp_now()?;
-        let keypair = Keypair::from_seed(&[71; 32]);
+        let holder =
+            crate::test_keys::role_signer(HOLDER_SEED, chio_core::crypto::AuthorityRole::Subject);
         let scorecard = chio_reputation::compute_local_scorecard(
-            &keypair.public_key().id().to_hex(),
+            &crate::test_keys::key_id(HOLDER_SEED).to_hex(),
             now,
             &chio_reputation::LocalReputationCorpus::default(),
             &chio_reputation::ReputationConfig::default(),
         );
         let credential = issue_reputation_credential(
-            &crate::test_keys::capability_signer(72),
+            &crate::test_keys::capability_signer(ISSUER_SEED),
             scorecard,
             ChioCredentialEvidence {
                 query: AttestationWindow {
@@ -197,7 +202,7 @@ impl Holder {
         )?;
         let subject = credential.unsigned.credential_subject.id.clone();
         let passport = build_agent_passport(&subject, vec![credential])?;
-        Ok(Self { keypair, passport })
+        Ok(Self { holder, passport })
     }
 }
 
@@ -375,6 +380,7 @@ async fn a_policy_tightened_after_startup_denies_the_next_verification() -> Test
     assert_eq!(denied.policy_source.as_deref(), Some("registry:admission"));
     let expected = chio_credentials::evaluate_agent_passport(
         &holder.passport,
+        &crate::test_keys::pins(&[(chio_core::crypto::AuthorityRole::Capability, ISSUER_SEED)]),
         denied.verified_at,
         &tightened,
     )?;

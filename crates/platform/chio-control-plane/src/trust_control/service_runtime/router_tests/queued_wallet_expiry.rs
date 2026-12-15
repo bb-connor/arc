@@ -74,12 +74,17 @@ impl Wallet {
         state.finding_challenge_clock = chio_test_support::clock::clock();
         state.config.advertise_url = Some("https://wallet.example.test".to_string());
         if sqlite {
+            // A verification-only SQLite authority on the service clock.
             let database = directory.path().join("authority.sqlite3");
-            chio_store_sqlite::SqliteCapabilityAuthority::open_with_clock(
-                &database,
+            let enrollment = chio_store_sqlite::TestAuthorityHost::new(0x4b, 1)?;
+            let host = crate::issuance::SqliteAuthorityHost::observer(
+                database.clone(),
                 Arc::clone(&state.finding_challenge_clock),
+                state.config.authority_replication_clock_policy()?,
+                enrollment.observer(),
             )?;
             state.config.authority_db_path = Some(database);
+            state.config.sqlite_authority = Some(host);
         } else {
             state.config.authority_seed_path = Some(seed);
         }
