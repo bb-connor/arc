@@ -2131,6 +2131,13 @@
     "crates/core/chio-core-types/src/_generated/chio_wire_v1.rs::try_from::custom_deserialize",
     "crates/core/chio-core-types/src/_generated/chio_wire_v1.rs::try_from::custom_deserialize",
     "crates/core/chio-core-types/src/_generated/chio_wire_v1.rs::try_from::custom_deserialize",
+    "crates/core/chio-core-types/src/_generated/chio_wire_v1.rs::try_from::custom_deserialize",
+    "crates/core/chio-core-types/src/_generated/chio_wire_v1.rs::try_from::custom_deserialize",
+    "crates/core/chio-core-types/src/_generated/chio_wire_v1.rs::try_from::custom_deserialize",
+    "crates/core/chio-core-types/src/_generated/chio_wire_v1.rs::try_from::custom_deserialize",
+    "crates/core/chio-core-types/src/_generated/chio_wire_v1.rs::try_from::custom_deserialize",
+    "crates/core/chio-core-types/src/_generated/chio_wire_v1.rs::try_from::custom_deserialize",
+    "crates/core/chio-core-types/src/_generated/chio_wire_v1.rs::try_from::custom_deserialize",
     "crates/core/chio-core-types/src/canonical.rs::from_str::Deserializer::from_str",
     "crates/core/chio-core-types/src/canonical.rs::schema::custom_deserialize",
     "crates/core/chio-core-types/src/canonical.rs::write_canonical::custom_deserialize",
@@ -5391,6 +5398,13 @@
       "try_from::custom_deserialize",
       "try_from::custom_deserialize",
       "try_from::custom_deserialize",
+      "try_from::custom_deserialize",
+      "try_from::custom_deserialize",
+      "try_from::custom_deserialize",
+      "try_from::custom_deserialize",
+      "try_from::custom_deserialize",
+      "try_from::custom_deserialize",
+      "try_from::custom_deserialize",
       "try_from::custom_deserialize"
     ],
     "crates/core/chio-core-types/src/canonical/signed_json.rs": [
@@ -6078,9 +6092,6 @@
     "crates/products/chio-proof-room/src/input.rs": [
       "project::from_value"
     ],
-    "crates/products/chio-wall/src/commands/siem_pins.rs": [
-      "parse::from_str"
-    ],
     "crates/products/chio-wall/src/commands.rs": [
       "read_json_file::from_slice"
     ],
@@ -6626,7 +6637,7 @@
             "serde::Deserializer"
           ],
           "checked": true,
-          "instances": 572
+          "instances": 579
         }
       ]
     },
@@ -11028,22 +11039,6 @@
           ],
           "checked": true,
           "instances": 2
-        }
-      ]
-    },
-    "crates/products/chio-wall/src/commands/siem_pins.rs": {
-      "kind": "reviewed-bounded-input",
-      "contract": "Operator-owned key list rejects more than 1 MiB before typed string-list decoding; rejects empty or more than 64 keys, weak keys and normalized duplicates before paging configuration. This is not signed-document verification.",
-      "readers": [
-        {
-          "reader": "parse",
-          "decoders": [
-            "from_str"
-          ],
-          "apis": [
-            "bounded_operator_key_list"
-          ],
-          "checked": true
         }
       ]
     },
@@ -21417,7 +21412,8 @@
     "crates/products/chio-cli/src/cli/runtime/receipt_trust.rs": [
       "operator_receipt_keys::shared-reader::crates/products/chio-cli/src/pinned_keys.rs::trusted_receipt_keys_from_file",
       "operator_receipt_trust::shared-reader::crates/products/chio-cli/src/cli/runtime/receipt_trust.rs::operator_receipt_keys",
-      "select::shared-reader::crates/products/chio-cli/src/cli/runtime/receipt_trust.rs::operator_receipt_keys"
+      "select::shared-reader::crates/products/chio-cli/src/cli/runtime/receipt_trust.rs::operator_receipt_keys",
+      "select::shared-reader::crates/products/chio-cli/src/pinned_keys.rs::pinned_role_keys_from_file"
     ],
     "crates/products/chio-cli/src/cli/trust/runtime_attestation.rs": [
       "cmd_trust_runtime_attestation_appraisal_import::shared-reader::crates/products/chio-cli/src/cli/trust/runtime_attestation.rs::local_import_signers",
@@ -21657,10 +21653,8 @@
     "crates/products/chio-wall/src/commands.rs": [
       "cmd_chio_wall_control_path_export::shared-reader::crates/products/chio-wall/src/commands.rs::export_control_path",
       "cmd_chio_wall_control_path_validate::shared-reader::crates/products/chio-wall/src/commands.rs::export_control_path",
-      "cmd_chio_wall_siem_export::shared-reader::crates/products/chio-wall/src/commands.rs::serve_siem_export",
       "export_control_path::shared-reader::crates/products/chio-wall/src/commands.rs::verify_control_path_export",
       "export_control_path::shared-reader::crates/products/chio-wall/src/commands/evidence.rs::write_chio_evidence_package",
-      "serve_siem_export::shared-reader::crates/products/chio-wall/src/commands/siem_pins.rs::configuration",
       "verify_control_path_export::shared-reader::crates/products/chio-wall/src/commands.rs::read_json_file",
       "verify_control_path_export::shared-reader::crates/products/chio-wall/src/commands.rs::read_json_file",
       "verify_control_path_export::shared-reader::crates/products/chio-wall/src/commands.rs::read_json_file",
@@ -21673,13 +21667,9 @@
     "crates/products/chio-wall/src/commands/evidence.rs": [
       "write_chio_evidence_package::shared-reader::crates/platform/chio-control-plane/src/evidence_export.rs::cmd_evidence_export"
     ],
-    "crates/products/chio-wall/src/commands/siem_pins.rs": [
-      "configuration::shared-reader::crates/products/chio-wall/src/commands/siem_pins.rs::parse"
-    ],
     "crates/products/chio-wall/src/main.rs": [
       "main::shared-reader::crates/products/chio-wall/src/commands.rs::cmd_chio_wall_control_path_export",
-      "main::shared-reader::crates/products/chio-wall/src/commands.rs::cmd_chio_wall_control_path_validate",
-      "main::shared-reader::crates/products/chio-wall/src/commands.rs::cmd_chio_wall_siem_export"
+      "main::shared-reader::crates/products/chio-wall/src/commands.rs::cmd_chio_wall_control_path_validate"
     ],
     "crates/protocol/chio-a2a-adapter/src/auth.rs": [
       "fetch_json::shared-reader::crates/protocol/chio-a2a-adapter/src/auth.rs::read_json_response",
@@ -22757,6 +22747,7 @@
       "record_conflict::shared-reader::crates/trust/chio-revocation-oracle/src/sqlite/partner_mirror.rs::decode_conflict_offer"
     ],
     "crates/trust/chio-weights/src/bundle.rs": [
+      "from_pinned_key_file::shared-reader::crates/core/chio-core-types/src/crypto/pinned_keys.rs::parse_pinned_key_file",
       "verify_signed_model_card::shared-reader::crates/trust/chio-weights/src/bundle.rs::verify_signed_model_card_at",
       "verify_signed_model_card_at::original-json-reader::UntrustedJsonText"
     ]
@@ -22787,7 +22778,7 @@
         {
           "path": "crates/products/chio-mercury/src/commands/assurance_release/trust_network.rs",
           "owner": "export_trust_network",
-          "source_sha256": "764c7e041fab8c11bccff0c670ce96143872dadd8df8f3e2d05559505182c3cb"
+          "source_sha256": "5a9798a91696ac9b1ab6ba4a8881f11dd6640f7ff7d284d8da56df99fc355bf7"
         },
         {
           "path": "crates/products/chio-mercury/src/commands/core_cli/commands.rs",
