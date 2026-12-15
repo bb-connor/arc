@@ -207,7 +207,9 @@ fn hosted_aggregate_family_uses_signed_root_lineage_before_enforcement(
     ) {
         Err(error) => error,
         Ok(_) => {
-            return Err(std::io::Error::other("mismatched signed root lineage was accepted").into());
+            return Err(
+                std::io::Error::other("mismatched signed root lineage was accepted").into(),
+            );
         }
     };
     assert!(mismatch_error.contains("does not match requested root"));
@@ -482,7 +484,10 @@ fn hosted_family_config(
     });
     if let Some(federation) = federation {
         for (role, key) in [
-            (AuthorityRole::FederationIdentity, federation.identity.clone()),
+            (
+                AuthorityRole::FederationIdentity,
+                federation.identity.clone(),
+            ),
             (AuthorityRole::ExemptDsse, federation.origin_dsse.clone()),
         ] {
             let keys = KeySet::from_untrusted_keys([key])?;
@@ -683,9 +688,7 @@ fn issue_and_use_capability() {
     let receipt_key = snapshot
         .resolve(AuthorityRole::Receipt, &receipt_id)
         .unwrap();
-    let response = kernel
-        .evaluate_tool_call_blocking(&request)
-        .unwrap();
+    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
     assert_eq!(
         response.verdict,
         Verdict::Allow,
@@ -1989,7 +1992,14 @@ fn dpop_required_grant_allows_when_valid_proof_provided() {
     let (kernel, cap) = make_dpop_kernel_and_cap(&agent_kp, server, tool);
 
     let arguments = serde_json::json!({"action": "read"});
-    let proof = make_dpop_proof(&agent_kp, &cap, server, tool, &arguments, "nonce-abc-001");
+    let proof = make_dpop_proof(
+        &agent_kp,
+        &cap,
+        server,
+        tool,
+        &arguments,
+        "dpop-allow-nonce-001",
+    );
 
     let request = ToolCallRequest {
         request_id: "req-dpop-allow".to_string(),
@@ -2073,7 +2083,7 @@ fn dpop_required_grant_denies_when_proof_has_wrong_tool_name() {
         server,
         "other_tool",
         &arguments,
-        "nonce-bad-001",
+        "dpop-wrong-tool-nonce",
     );
 
     let request = ToolCallRequest {

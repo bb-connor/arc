@@ -79,7 +79,7 @@ fn formal_receipt_totality_allow_persists_one_signed_receipt() {
     let (mut kernel, path) = formal_closure_kernel_with_store("formal-totality-allow");
     kernel.register_tool_server(Box::new(EchoServer::new("srv-a", vec!["read_file"])));
     let subject = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &subject,
         make_scope(vec![make_grant("srv-a", "read_file")]),

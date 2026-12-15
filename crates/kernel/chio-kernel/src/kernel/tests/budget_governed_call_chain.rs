@@ -7,9 +7,7 @@ fn governed_monetary_allow_receipt_contains_approval_metadata() {
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 75, "USD")));
 
     let grant = make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let request_id = "req-governed-allow";
     let mut intent = make_governed_intent(
@@ -165,9 +163,7 @@ fn governed_request_rejects_empty_metered_billing_provider() {
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 75, "USD")));
 
     let grant = make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let request_id = "req-governed-metered-invalid";
     let mut intent = make_governed_intent(
@@ -305,7 +301,7 @@ fn governed_call_chain_receipt_observes_local_parent_receipt_linkage() {
     let agent_kp = make_keypair();
     kernel.register_tool_server(Box::new(EchoServer::new("srv-echo", vec!["delegate"])));
 
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("srv-echo", "delegate")]),
@@ -552,7 +548,7 @@ fn retired_upstream_proof_cannot_downgrade_to_observed_delegation() {
     let mut root_grant = make_grant("srv-echo", "delegate");
     root_grant.operations.push(Operation::Delegate);
     let root_scope = make_scope(vec![root_grant]);
-    let root_capability = make_capability(&kernel, &root_kp, root_scope.clone(), 300);
+    let root_capability = make_pinned_capability(&kernel, &root_kp, root_scope.clone(), 300);
     seed_store
         .record_capability_snapshot(&root_capability, None)
         .unwrap();
@@ -657,7 +653,7 @@ fn governed_call_chain_receipt_follows_asserted_observed_execution_order() {
     let mut asserted_kernel = make_kernel(make_config());
     let asserted_agent_kp = make_keypair();
     asserted_kernel.register_tool_server(Box::new(EchoServer::new("srv-echo", vec!["delegate"])));
-    let asserted_capability = make_capability(
+    let asserted_capability = make_pinned_capability(
         &asserted_kernel,
         &asserted_agent_kp,
         make_scope(vec![make_grant("srv-echo", "delegate")]),
@@ -715,7 +711,7 @@ fn governed_call_chain_receipt_follows_asserted_observed_execution_order() {
     let mut observed_kernel = make_kernel(make_config());
     let observed_agent_kp = make_keypair();
     observed_kernel.register_tool_server(Box::new(EchoServer::new("srv-echo", vec!["delegate"])));
-    let observed_capability = make_capability(
+    let observed_capability = make_pinned_capability(
         &observed_kernel,
         &observed_agent_kp,
         make_scope(vec![make_grant("srv-echo", "delegate")]),
@@ -885,7 +881,7 @@ fn governed_call_chain_receipt_observes_session_parent_request_lineage() {
     let agent_kp = make_keypair();
     kernel.register_tool_server(Box::new(EchoServer::new("srv-echo", vec!["delegate"])));
 
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("srv-echo", "delegate")]),
@@ -994,9 +990,7 @@ fn governed_request_rejects_self_referential_call_chain_parent_request() {
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 75, "USD")));
 
     let grant = make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let request_id = "req-governed-call-chain-invalid";
     let mut intent = make_governed_intent(
@@ -1052,9 +1046,7 @@ fn governed_request_rejects_empty_call_chain_chain_id() {
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 75, "USD")));
 
     let grant = make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let request_id = "req-governed-call-chain-empty";
     let mut intent = make_governed_intent(
@@ -1191,7 +1183,7 @@ fn nested_governed_call_chain_evidence_store_error_consumes_no_budget() {
 
     // An invocation-limited grant proves the denial never creates usage state.
     let grant = make_invocation_limited_grant("srv-echo", "delegate", 5);
-    let capability = make_capability(&kernel, &agent_kp, make_scope(vec![grant]), 300);
+    let capability = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 300);
     let cap_id = capability.id.clone();
     let session_id = kernel
         .open_session(
@@ -1311,7 +1303,7 @@ fn nested_missing_session_roots_lookup_reverses_pre_execution_budget() {
     // An invocation-limited grant so the budget store tracks (and can reverse)
     // an invocation count.
     let grant = make_invocation_limited_grant("srv-echo", "delegate", 5);
-    let capability = make_capability(&kernel, &agent_kp, make_scope(vec![grant]), 300);
+    let capability = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 300);
     let cap_id = capability.id.clone();
 
     // A parent context whose session was never opened (models a session closed
@@ -1405,8 +1397,7 @@ fn missing_approval_replay_store_denies_before_dispatch_and_reverses_monetary_ad
 
     let agent_kp = Keypair::generate();
     let grant = make_governed_monetary_grant("cost-srv", "compute", 100, 1_000, "USD", 50);
-    let capability =
-        kernel.issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3_600)?;
+    let capability = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3_600);
     let request_id = "req-governed-missing-replay-store";
     let mut intent = make_governed_intent(
         "intent-governed-missing-replay-store",

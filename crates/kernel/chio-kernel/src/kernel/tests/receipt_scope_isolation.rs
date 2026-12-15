@@ -45,16 +45,6 @@ impl ToolServerConnection for GatedServer {
     }
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn anonymous_async_receipt_cannot_inherit_a_concurrent_tenant() -> TestResult {
-    concurrent_receipts(false).await
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn anonymous_nested_receipt_cannot_inherit_a_concurrent_tenant() -> TestResult {
-    concurrent_receipts(true).await
-}
-
 fn operation(request: &ToolCallRequest) -> ToolCallOperation {
     ToolCallOperation {
         dpop_proof: None,
@@ -91,12 +81,15 @@ fn client() -> MockNestedFlowClient {
     }
 }
 
-async fn concurrent_receipts(anonymous_nested: bool) -> TestResult {
+// A session tool call needs an authenticated tenant, so the anonymous side
+// is an unscoped evaluation racing a tenant session's nested evaluation.
+#[tokio::test(flavor = "current_thread")]
+async fn anonymous_async_receipt_cannot_inherit_a_concurrent_tenant() -> TestResult {
     let mut kernel = make_kernel(make_config());
     let gates = Arc::new(Gates::default());
     kernel.register_tool_server(Box::new(GatedServer(Arc::clone(&gates))));
     let subject = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &subject,
         make_scope(vec![make_grant("scope-server", "echo")]),
@@ -125,33 +118,12 @@ async fn concurrent_receipts(anonymous_nested: bool) -> TestResult {
         RequestId::new(tenant.request_id.clone()),
         tenant.agent_id.clone(),
     );
-    let anonymous_session =
-        kernel.open_session(subject.public_key().id().to_hex(), vec![cap.clone()])?;
-    kernel.activate_session(&anonymous_session)?;
-    let anonymous_context = OperationContext::new(
-        anonymous_session,
-        RequestId::new(anonymous.request_id.clone()),
-        anonymous.agent_id.clone(),
-    );
-    let anonymous_operation = operation(&anonymous);
     let tenant_operation = operation(&tenant);
-    let mut anonymous_client = client();
     let mut tenant_client = client();
     let (anonymous, tenant) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         tokio::join!(
             async {
-                let result = if anonymous_nested {
-                    Box::pin(
-                        kernel.evaluate_tool_call_operation_with_nested_flow_client_async(
-                            &anonymous_context,
-                            &anonymous_operation,
-                            &mut anonymous_client,
-                        ),
-                    )
-                    .await
-                } else {
-                    Box::pin(kernel.evaluate_tool_call(&anonymous)).await
-                };
+                let result = Box::pin(kernel.evaluate_tool_call(&anonymous)).await;
                 gates.release_tenant.notify_one();
                 result
             },
@@ -171,8 +143,12 @@ async fn concurrent_receipts(anonymous_nested: bool) -> TestResult {
     assert_eq!(tenant.verdict, Verdict::Allow);
     assert_eq!(anonymous.receipt.tenant_id, None);
     assert_eq!(tenant.receipt.tenant_id.as_deref(), Some("tenant-B"));
-    assert!(anonymous.receipt.verify_signature(&kernel_receipt_key(&kernel))?);
-    assert!(tenant.receipt.verify_signature(&kernel_receipt_key(&kernel))?);
+    assert!(anonymous
+        .receipt
+        .verify_signature(&kernel_receipt_key(&kernel))?);
+    assert!(tenant
+        .receipt
+        .verify_signature(&kernel_receipt_key(&kernel))?);
     assert!(kernel.receipt_tenant_ids.is_empty());
     Ok(())
 }
@@ -310,7 +286,7 @@ async fn cancelled_session_evaluation_releases_only_its_receipt_context() -> Tes
     let gates = Arc::new(Gates::default());
     kernel.register_tool_server(Box::new(GatedServer(Arc::clone(&gates))));
     let subject = make_keypair();
-    let cap = make_capability(
+    let cap = make_pinned_capability(
         &kernel,
         &subject,
         make_scope(vec![make_grant("scope-server", "echo")]),
@@ -414,7 +390,7 @@ fn concurrent_resource_denials(second_tenant: Option<&str>) -> TestResult {
     let mut gates = Vec::new();
     let mut controls = Vec::new();
     for tenant in [Some("tenant-a"), second_tenant] {
-        let capability = make_capability(
+        let capability = make_pinned_capability(
             &kernel,
             &subject,
             ChioScope {

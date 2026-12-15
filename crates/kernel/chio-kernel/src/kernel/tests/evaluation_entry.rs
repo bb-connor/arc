@@ -16,7 +16,7 @@ fn entry_kernel() -> (ChioKernel, Keypair, CapabilityToken) {
     kernel.register_tool_server(Box::new(EchoServer::new("srv-a", vec!["read_file"])));
     let agent = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
-    let capability = make_capability(&kernel, &agent, scope, 300);
+    let capability = make_pinned_capability(&kernel, &agent, scope, 300);
     (kernel, agent, capability)
 }
 
@@ -25,7 +25,8 @@ fn tracked_session(
     request: &ToolCallRequest,
     auth: Option<SessionAuthContext>,
 ) -> Result<SessionId, KernelError> {
-    let session = kernel.open_session(request.agent_id.clone(), vec![request.capability.clone()])?;
+    let session =
+        kernel.open_session(request.agent_id.clone(), vec![request.capability.clone()])?;
     if let Some(auth) = auth {
         kernel.set_session_auth_context(&session, auth)?;
     }
@@ -43,16 +44,18 @@ fn security_context(
     fn invalid(error: impl std::fmt::Debug) -> String {
         format!("{error:?}")
     }
-    Ok(SecurityInvocationContext::v1(SecurityInvocationContextV1::new(
-        chio_security_types::ports::TenantId::new(tenant).map_err(invalid)?,
-        chio_security_types::ports::SessionId::new(session.as_str()).map_err(invalid)?,
-        chio_security_types::PrincipalId::new(request.agent_id.as_str()).map_err(invalid)?,
-        chio_security_types::ports::IsolationEpochId::new("isolation-entry-test")
-            .map_err(invalid)?,
-        chio_security_types::ports::LineageId::new(request.capability.id.as_str())
-            .map_err(invalid)?,
-        1,
-    )))
+    Ok(SecurityInvocationContext::v1(
+        SecurityInvocationContextV1::new(
+            chio_security_types::ports::TenantId::new(tenant).map_err(invalid)?,
+            chio_security_types::ports::SessionId::new(session.as_str()).map_err(invalid)?,
+            chio_security_types::PrincipalId::new(request.agent_id.as_str()).map_err(invalid)?,
+            chio_security_types::ports::IsolationEpochId::new("isolation-entry-test")
+                .map_err(invalid)?,
+            chio_security_types::ports::LineageId::new(request.capability.id.as_str())
+                .map_err(invalid)?,
+            1,
+        ),
+    ))
 }
 
 #[test]
@@ -76,8 +79,12 @@ fn evaluation_tenant_comes_only_from_the_authenticated_session() -> TestResult {
         kernel.sync_session_tenant(&request, &session, None)?,
         "tenant-a"
     );
-    let response =
-        kernel.evaluate_tool_call_sync_with_session_context(&request, None, None, Some(&session))?;
+    let response = kernel.evaluate_tool_call_sync_with_session_context(
+        &request,
+        None,
+        None,
+        Some(&session),
+    )?;
     assert_eq!(response.verdict, Verdict::Allow);
     assert_eq!(response.receipt.tenant_id.as_deref(), Some("tenant-a"));
 
@@ -182,7 +189,7 @@ fn evaluation_uses_the_entry_snapshot_after_a_mid_call_rotation() -> TestResult 
     }));
     let agent = make_keypair();
     let scope = make_scope(vec![make_grant("srv-rotate", "read_file")]);
-    let capability = make_capability(&kernel, &agent, scope, 300);
+    let capability = make_pinned_capability(&kernel, &agent, scope, 300);
     let kernel = Arc::new(kernel);
     cell.set(Arc::downgrade(&kernel))
         .map_err(|_| "kernel cell already set")?;

@@ -268,7 +268,7 @@ fn nested_child_before_url_elicitation_is_terminal_and_consumes_nonce(
     );
 
     let agent_keypair = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent_keypair,
         make_scope(vec![make_grant("nested-url-server", "mutate")]),
@@ -374,7 +374,7 @@ fn nested_notification_before_url_elicitation_is_terminal_without_child_receipt(
     kernel.register_tool_server(Box::new(NestedNotificationThenUrlElicitationServer));
 
     let agent_keypair = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent_keypair,
         make_scope(vec![make_grant("nested-notification-server", "notify")]),
@@ -446,7 +446,7 @@ fn nested_url_elicitation_surfaces_cancellation_receipt_failure(
     kernel.register_tool_server(Box::new(NestedNotificationThenUrlElicitationServer));
 
     let agent_keypair = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent_keypair,
         make_scope(vec![make_grant("nested-notification-server", "notify")]),
@@ -513,7 +513,7 @@ fn cancellation_poll_before_url_elicitation_records_ambiguous_dispatch(
     kernel.register_tool_server(Box::new(CancellationPollThenUrlElicitationServer));
 
     let agent_keypair = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent_keypair,
         make_scope(vec![make_grant("nested-cancellation-poll-server", "poll")]),
@@ -599,7 +599,7 @@ fn nested_flow_revalidates_after_credential_reservation() -> Result<(), Box<dyn 
     }));
 
     let agent_keypair = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent_keypair,
         make_scope(vec![make_grant("nested-reservation-server", "mutate")]),
