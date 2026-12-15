@@ -267,7 +267,7 @@ The verifier enforces that:
 
 ## Compliance and product-truth review (October 1, 2026)
 
-The [compliance and product-truth review](../reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. Open findings against the export contract:
+The [compliance and product-truth review](../history/reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. Open findings against the export contract:
 
 - **EV6, Medium.** Packages are unsigned and verify against the keys they embed; archived receipts are
   not exported.

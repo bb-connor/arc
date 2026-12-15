@@ -176,7 +176,7 @@ connector/recovery authority. `evidence` ingests a previously returned statement
 and verifies context/coverage/retention without requiring a new call. This split
 corrects the initial fixtures' overly broad use of the evidence command for both
 operations. Finalization ACK loss requires exact original readback before capture.
-The state and ports are specified in the [lab README](../../../labs/kernel-work-composition/README.md).
+The state and ports are specified in the lab README.
 
 ## Final review clarifications
 

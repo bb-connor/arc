@@ -7,9 +7,6 @@
 # cloning to register the driver locally.
 Cargo.lock merge=cargo-lock-regen
 
-# Release audit reports are binary publication artifacts.
-releases/audit-reports/*.pdf binary
-
 # Preserve the original, hash-pinned vendor license bytes.
 spec/ietf/tools/fonts/*-OFL.txt -whitespace
 

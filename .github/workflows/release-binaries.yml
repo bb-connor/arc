@@ -540,7 +540,7 @@ jobs:
       # from `id-token: write` is exchanged with Fulcio for a short-lived
       # certificate; no long-lived key is held in secrets. `.sig` and `.pem`
       # siblings travel with the archive and allow consumers to run the
-      # `cosign verify-blob` recipe in `docs/install/PUBLISHING.md`.
+      # `cosign verify-blob` recipe in `docs/internal/release/PUBLISHING.md`.
       - name: Install cosign
         uses: sigstore/cosign-installer@1aa8e0f2454b781fbf0fbf306a4c9533a0c57409
         with:
@@ -843,7 +843,7 @@ jobs:
             echo "shasum -a 256 -c SHA256SUMS"
             echo '```'
             echo
-            echo "See \`docs/install/PUBLISHING.md\` (section \"Release-binaries archive signing\") for the full \`cosign verify-blob\` recipe."
+            echo "See \`docs/internal/release/PUBLISHING.md\` (section \"Release-binaries archive signing\") for the full \`cosign verify-blob\` recipe."
             echo
             echo "### Supported targets"
             echo
@@ -877,7 +877,7 @@ jobs:
           fail_on_unmatched_files: true
           # `*.sig` and `*.pem` are the cosign sign-blob siblings; without them
           # consumers could not run the `cosign verify-blob` recipe in
-          # `docs/install/PUBLISHING.md`.
+          # `docs/internal/release/PUBLISHING.md`.
           files: |
             release/*.tar.gz
             release/*.zip
@@ -1112,7 +1112,7 @@ jobs:
         run: |
           echo "Signed checksum materials are staged. An operator must create the checksum review PR."
           echo "Candidate promotion remains blocked until that PR is merged with these exact bytes."
-          echo "See docs/install/PUBLISHING.md and check-release-draft-assets.py --checksum-review-pr."
+          echo "See docs/internal/release/PUBLISHING.md and check-release-draft-assets.py --checksum-review-pr."
 
       - name: Copy signed checksum materials into review checkout
         if: steps.checksum_release.outputs.prerelease != 'true'
@@ -1362,7 +1362,7 @@ jobs:
             - `mutants-nightly` reports a per-crate catch-ratio miss.
             - `mutants-pr` comments switch from advisory to blocking mode.
 
-            See `docs/fuzzing/mutants.md` (section "CI lane") for rationale.
+            See `docs/operations/testing/mutants.md` (section "CI lane") for rationale.
 
             Override path: clear `cycle_end_tag` in a follow-up PR
             whose title includes `mutants-gate-override` with CODEOWNERS approval.

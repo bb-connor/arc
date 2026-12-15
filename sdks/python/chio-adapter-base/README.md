@@ -108,7 +108,7 @@ constrains Q2.
    later.
 
 The chio-hermes precedent is documented in
-`docs/integrations/CHIO-ADAPTER-BASE.md` (this file's
+`docs/guides/integrations/CHIO-ADAPTER-BASE.md` (this file's
 "chio-hermes precedent reconciliation" section); the
 adapter authoring guide is `AUTHORING.md`.
 
@@ -168,7 +168,7 @@ Choose a `chio-adapter-base` floor pin by which helpers an adapter calls:
   `chio-adapter-base>=0.1.0,<0.2` until they touch their wrappers
   next; the call sites are byte-identical across 0.1.x and 0.2.0.
 
-`docs/integrations/CHIO-ADAPTER-BASE.md` Section 4 carries the
+`docs/guides/integrations/CHIO-ADAPTER-BASE.md` Section 4 carries the
 current per-adapter pin table. `AUTHORING.md` is the
 adapter authoring guide.
 

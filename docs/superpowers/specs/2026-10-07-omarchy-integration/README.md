@@ -17,7 +17,7 @@ Related documents:
 
 - [Implementation packets](../../plans/2026-10-07-omarchy-integration/IMPLEMENTATION.md)
 - [Acceptance cases](../2026-10-07-desktop-integration/CASES.md) and [required harness scope](../2026-10-07-desktop-integration/FIRST-CLASS-INTEGRATIONS.md)
-- [Native host contract](../2026-10-07-desktop-integration/HOST-CONTRACT.md), [ADR-0038](../../../adr/ADR-0038-native-host-program.md) and [PROGRAM-MAP](../../../architecture/PROGRAM-MAP.md)
+- [Native host contract](../2026-10-07-desktop-integration/HOST-CONTRACT.md), [ADR-0038](../../../adr/ADR-0038-native-host-program.md) and [PROGRAM-MAP](../../../internal/architecture/PROGRAM-MAP.md)
 - Research: [native Linux findings](research/native-host-services.md), [upstream Omarchy](research/omarchy-upstream.md), [Chio readiness and approval handoff](research/chio-readiness.md), [Linux isolation and distribution](research/linux-platform.md), [desktop ecosystem](research/desktop-ecosystem.md), [source pins](research/source-pins.json)
 - [Historical architecture review](reviews/2026-10-07-architecture-review.md)
 

@@ -69,4 +69,4 @@ fixtures/
 
 - `crates/trust/chio-attest-loopback/` - the fixture library this example wraps
 - `crates/trust/chio-attest-buyer-core/` - buyer-side attestation types
-- `docs/integrations/` - integration guides for the broader attestation flow
+- `docs/guides/integrations/` - integration guides for the broader attestation flow

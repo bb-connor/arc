@@ -59,7 +59,7 @@ pub(super) fn build_coverage(root: &Path) -> Result<CoverageBuild, String> {
     let mutants: MutationConfig = parse_toml(".cargo/mutants.toml", &mutants_raw)?;
     let mutants_baseline_raw = read_input(
         root,
-        "docs/fuzzing/trust-boundary-mutants-baseline.toml",
+        "docs/operations/testing/trust-boundary-mutants-baseline.toml",
         &mut input_hashes,
     )?;
     validate_mutation_baseline(&mutants_baseline_raw)?;
@@ -195,7 +195,7 @@ pub(super) fn build_coverage(root: &Path) -> Result<CoverageBuild, String> {
     )?;
     let mutant_config_paths = files_in_dir(root, "audits/mutation/per-crate-configs", "toml")?;
     unattributed.push(UnattributedArtifact {
-        id: "docs/fuzzing/trust-boundary-mutants-baseline.toml".to_string(),
+        id: "docs/operations/testing/trust-boundary-mutants-baseline.toml".to_string(),
         lane: "mutants".to_string(),
         reason: "aggregate mutation baseline has no per-crate Rust-surface result".to_string(),
         related_properties: Vec::new(),

@@ -7,11 +7,11 @@ on draft [PR #1160](https://github.com/bb-connor/arc/pull/1160).
 Companions: the [security engineering standard](../../security/engineering-standard.md),
 the [engineering excellence addendum](../plans/2026-09-26-security-engineering-excellence.md),
 and the four prior reviews
-([Q](../../reviews/2026-09-26-security-code-quality-review.md),
-[R](../../reviews/2026-09-26-security-code-quality-review-pass-2.md),
-[P](../../reviews/2026-09-26-security-performance-review-pass-3.md),
-[S](../../reviews/2026-09-26-security-review-pass-4.md)). The
-[pass 6 validation](../../reviews/2026-09-26-review-validation-pass-6.md) re-verified
+([Q](../../history/reviews/2026-09-26-security-code-quality-review.md),
+[R](../../history/reviews/2026-09-26-security-code-quality-review-pass-2.md),
+[P](../../history/reviews/2026-09-26-security-performance-review-pass-3.md),
+[S](../../history/reviews/2026-09-26-security-review-pass-4.md)). The
+[pass 6 validation](../../history/reviews/2026-09-26-review-validation-pass-6.md) re-verified
 the numbers this document relies on.
 
 ## The one defect, stated once
@@ -502,7 +502,7 @@ Ordered by what unblocks what, then by blast radius.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [response path review](../../reviews/2026-10-01-execution-review-response-path.md), [signed input and FROST review](../../reviews/2026-10-01-execution-review-signed-input-frost.md), [campaign audit](../../reviews/2026-10-01-execution-review-campaign-audit.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [response path review](../../history/reviews/2026-10-01-execution-review-response-path.md), [signed input and FROST review](../../history/reviews/2026-10-01-execution-review-signed-input-frost.md), [campaign audit](../../history/reviews/2026-10-01-execution-review-campaign-audit.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** Partly met. Mechanism A landed for the response path and the sealed proofs; mechanism B landed as a borrowed wrapper whose permissive method sits on the same type as the strictest one; mechanism C regressed at the kernel seam; mechanism D was never started.
 
@@ -519,7 +519,7 @@ Open findings against this plan:
 
 ## Compliance and product-truth review (October 1, 2026)
 
-The [compliance and product-truth review](../../reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. Two findings fit this design's aim of making defects unrepresentable:
+The [compliance and product-truth review](../../history/reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. Two findings fit this design's aim of making defects unrepresentable:
 
 - **KG4, Medium.** Capability constraints that nothing enforces are accepted at issuance:
   `TableAllowlist` is read by no guard, `OperationClass` only by the vector guard, and

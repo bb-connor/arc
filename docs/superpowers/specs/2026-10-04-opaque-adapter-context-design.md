@@ -116,7 +116,7 @@ Agent processes (`M:crates/kernel/chio-process`) give adapter and framework stat
 - **Per-process checkpoints.** Up to 1 MiB of JSON with compare-and-swap revisions, plus immutable blobs (1 MiB each, quota shared by the root tree). Both are scoped by the worker credential, not by a caller-selected id (`M:crates/kernel/chio-process/README.md:33-35`; `M:.../WORKER_PROTOCOL.md:154-158`).
 - **Correlation.** Request ids derive deterministically from (runtime namespace, process id, operation key), and a changed request under the same key is a conflict (`M:.../README.md:31-32`).
 - **Kernel-to-tool context.** Context is carried as identity digests, not opaque bytes. Durable stdio dispatch forwards `_meta.chioCallerCapabilitySha256`, which is not a credential (`M:docs/architecture/ADAPTIVE_PROCESSES.md:20`).
-- **Process-hosted bridges.** Provider bridges hosted in processes, such as the mini-SWE adapter and the AI SDK bridge, save provider decisions in checkpoints before releasing commands (`M:docs/architecture/AGENT_PROCESS_DIRECTION.md:75-78`). They are `lower_bound` consumers (section 5).
+- **Process-hosted bridges.** Provider bridges hosted in processes, such as the mini-SWE adapter and the AI SDK bridge, save provider decisions in checkpoints before releasing commands (`M:docs/internal/architecture/AGENT_PROCESS_DIRECTION.md:75-78`). They are `lower_bound` consumers (section 5).
 
 A kernel cookie would duplicate the checkpoint for the process surface and the correlation ids for every surface.
 

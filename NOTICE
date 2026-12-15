@@ -1,5 +1,5 @@
 Chio
-Copyright 2026 Backbay Labs
+Copyright 2026 Backbay Industries
 
 This product is licensed under the Apache License, Version 2.0 (the "License").
 You may obtain a copy of the License in the LICENSE file at the root of this
@@ -51,3 +51,93 @@ Chio includes the upstream crate under `third_party/sigstore-verify-chio` with
 fail-closed identity, time, transparency-log, certificate, and content-binding
 patches. The source, license, provenance, and patch description are distributed
 with this source tree. It is not compiled into any Chio artifact.
+
+The components below are patched copies of upstream releases. Each directory
+under `third_party/` carries the upstream license files and a `CHIO-PATCH.md`
+that records the provenance and the exact change. The Rust crates are wired in
+through `[patch.crates-io]` in the root `Cargo.toml` or through the
+`nono-upstream-chio` path dependencies.
+
+aws-lc-rs 1.18.1
+Copyright Amazon.com, Inc. or its affiliates.
+Upstream repository: https://github.com/aws/aws-lc-rs
+Licensed under ISC AND (Apache-2.0 OR ISC).
+Source: `third_party/aws-lc-rs-chio`.
+
+cmpv2 0.2.0
+Copyright (c) 2023 The RustCrypto Project Developers
+Upstream repository: https://github.com/RustCrypto/formats/tree/master/cmpv2
+Licensed under the Apache License, Version 2.0 or the MIT License
+(Apache-2.0 OR MIT).
+Source: `third_party/cmpv2-chio`.
+
+cpp_demangle 0.5.1
+Copyright (c) 2015 The Rust Project Developers
+Upstream repository: https://github.com/gimli-rs/cpp_demangle
+Licensed under the MIT License or the Apache License, Version 2.0
+(MIT OR Apache-2.0).
+Source: `third_party/cpp-demangle-chio`.
+
+crmf 0.2.0
+Copyright (c) 2023 The RustCrypto Project Developers
+Upstream repository: https://github.com/RustCrypto/formats/tree/master/crmf
+Licensed under the Apache License, Version 2.0 or the MIT License
+(Apache-2.0 OR MIT).
+Source: `third_party/crmf-chio`.
+
+enumflags2_derive 0.7.12
+Copyright (c) 2017 Maik Klein
+Upstream repository: https://github.com/meithecatte/enumflags2
+Licensed under the MIT License or the Apache License, Version 2.0
+(MIT OR Apache-2.0).
+Source: `third_party/enumflags2-derive-chio`.
+
+ignore 0.4.32
+Copyright (c) 2015 Andrew Gallant
+Upstream repository: https://github.com/BurntSushi/ripgrep/tree/master/crates/ignore
+Licensed under the Unlicense or the MIT License (Unlicense OR MIT).
+Source: `third_party/ignore-chio`.
+
+regress 0.11.1
+Copyright (c) 2020 ridiculous_fish
+Upstream repository: https://github.com/ridiculousfish/regress
+Licensed under the MIT License or the Apache License, Version 2.0
+(MIT OR Apache-2.0).
+Source: `third_party/regress-chio`.
+
+rusqlite 0.39.0
+Copyright (c) 2014 The rusqlite developers
+Upstream repository: https://github.com/rusqlite/rusqlite
+Licensed under the MIT License.
+Source: `third_party/rusqlite-chio`.
+
+sigstore-crypto 0.6.6
+Upstream repository: https://github.com/prefix-dev/sigstore-rust
+Licensed under the Apache License, Version 2.0.
+Source: `third_party/sigstore-crypto-chio`.
+
+sigstore-merkle 0.6.6
+Upstream repository: https://github.com/prefix-dev/sigstore-rust
+Licensed under the Apache License, Version 2.0.
+Source: `third_party/sigstore-merkle-chio`.
+
+sigstore-trust-root 0.6.3
+Copyright (c) 2025, prefix.dev GmbH.
+Upstream repository: https://github.com/prefix-dev/sigstore-rust
+Licensed under the BSD 3-Clause License.
+Source: `third_party/sigstore-trust-root-chio`.
+
+braces 3.0.3 (patched as 3.0.4-chio.1)
+Copyright (c) 2014-present, Jon Schlinkert.
+Upstream package: https://www.npmjs.com/package/braces
+Licensed under the MIT License.
+Source: `third_party/npm/braces`. Used only by the `sdks/typescript` workspace.
+
+node-forge 1.4.0 (patched as 1.4.1-chio.1)
+Copyright (c) 2010, Digital Bazaar, Inc.
+Upstream package: https://www.npmjs.com/package/node-forge
+Licensed under the BSD 3-Clause License or the GNU General Public License,
+Version 2 (BSD-3-Clause OR GPL-2.0). Chio uses it under the BSD 3-Clause
+License.
+Source: `third_party/npm/node-forge`. Used only by the `sdks/typescript`
+workspace.

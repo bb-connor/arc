@@ -1025,7 +1025,10 @@ pub(super) fn mutation_evidence_is_complete(
 }
 
 pub(super) fn validate_mutation_baseline(raw: &str) -> Result<(), String> {
-    let value: TomlValue = parse_toml("docs/fuzzing/trust-boundary-mutants-baseline.toml", raw)?;
+    let value: TomlValue = parse_toml(
+        "docs/operations/testing/trust-boundary-mutants-baseline.toml",
+        raw,
+    )?;
     let aggregate = value
         .get("aggregate")
         .and_then(TomlValue::as_table)
