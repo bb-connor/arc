@@ -607,10 +607,10 @@ happened:
 
 | Property | Envoy Access Log | Chio Receipt |
 |----------|-----------------|-------------|
-| Signed | No | Ed25519 signature from kernel keypair |
+| Signed | No | ML-DSA-87 signature from the kernel's Receipt-role key |
 | Tamper-evident | No | Merkle tree commitment |
 | Content-bound | No (logs the path) | SHA-256 hash of request body included |
-| Verifiable by third party | No | Yes, with kernel's public key |
+| Verifiable by third party | No | Yes, with the operator-pinned Receipt-role key |
 | Structured evidence | No | Per-guard evidence array |
 
 A receipt is a cryptographic attestation: "at time T, agent X invoked
@@ -944,7 +944,7 @@ ext_authz sits in the critical path of every request. Latency matters.
 | Envoy filter overhead | < 0.1ms | Negligible (in-process) |
 | Network to Chio | < 0.5ms | Localhost (sidecar) or node-local (DaemonSet) |
 | Chio evaluation | < 2ms | Policy match + guard pipeline |
-| Receipt signing | < 0.5ms | Ed25519 signature (fast) |
+| Receipt signing | < 0.5ms | ML-DSA-87 signature |
 | Total ext_authz | < 3ms | P99 target |
 
 ### 11.2 Optimization Strategies
