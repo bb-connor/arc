@@ -190,7 +190,7 @@ fn host(path: &Path) -> Result<(Arc<ChioKernel>, ProcessRuntime)> {
     kernel.set_capability_trust_root(
         support::issuer().public_key(),
         scope_hash(&combined_scope())?,
-    );
+    )?;
     kernel.register_tool_server(Box::new(mailbox));
     let kernel = Arc::new(kernel);
     let runtime = ProcessRuntime::open(path.join("process.db"), kernel.clone())?;

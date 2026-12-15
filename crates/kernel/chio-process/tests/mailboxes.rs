@@ -212,7 +212,7 @@ async fn committed_renewal_with_unknown_kernel_outcome_is_not_redispatched() -> 
         let names = server.tool_names();
         let names: Vec<_> = names.iter().map(String::as_str).collect();
         let grants = scope(&names);
-        kernel.set_capability_trust_root(support::issuer().public_key(), scope_hash(&grants)?);
+        kernel.set_capability_trust_root(support::issuer().public_key(), scope_hash(&grants)?)?;
         kernel.register_tool_server(Box::new(InterruptedRenewal(server)));
         let kernel = Arc::new(kernel);
         let runtime = ProcessRuntime::open(directory.path().join("process.db"), kernel.clone())?;
@@ -314,7 +314,7 @@ fn kernel(path: &Path) -> Result<Arc<ChioKernel>> {
     chio_manifest::validate_manifest(&server.manifest())?;
     let names = server.tool_names();
     let names: Vec<_> = names.iter().map(String::as_str).collect();
-    kernel.set_capability_trust_root(support::issuer().public_key(), scope_hash(&scope(&names))?);
+    kernel.set_capability_trust_root(support::issuer().public_key(), scope_hash(&scope(&names))?)?;
     kernel.register_tool_server(Box::new(server));
     Ok(Arc::new(kernel))
 }
@@ -336,7 +336,7 @@ fn attesting_kernel_with(path: &Path, channels: Vec<MailboxConfig>) -> Result<Ar
     .attest_senders(registry);
     let names = server.tool_names();
     let names: Vec<_> = names.iter().map(String::as_str).collect();
-    kernel.set_capability_trust_root(support::issuer().public_key(), scope_hash(&scope(&names))?);
+    kernel.set_capability_trust_root(support::issuer().public_key(), scope_hash(&scope(&names))?)?;
     kernel.register_tool_server(Box::new(server));
     Ok(Arc::new(kernel))
 }

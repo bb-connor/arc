@@ -215,7 +215,20 @@ fn threshold_recovery(controlled_clock: bool) -> TestResult {
     let response = executor.block_on(process.invoke("root", "read", &request))?;
     assert_eq!(response.verdict, Verdict::Deny, "{:?}", response.reason);
     assert_eq!(response.request_id, process.request_id("root", "read")?);
-    assert!(response.receipt.verify_signature(&support::receipt_key().public_key())?);
+    // The fixture pinned this kernel's Receipt slot; verify under that key.
+    let receipt_key = {
+        use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
+        let id = native
+            .kernel
+            .key_id(AuthorityRole::Receipt)
+            .ok_or("kernel Receipt key id")?;
+        native
+            .kernel
+            .authority_snapshot()
+            .resolve(AuthorityRole::Receipt, &id)
+            .ok_or("kernel Receipt key")?
+    };
+    assert!(response.receipt.verify_signature(&receipt_key)?);
     let metadata = response.receipt.metadata.as_ref().ok_or("metadata")?;
     assert_eq!(metadata["chio_process"]["attempt"], 1);
     assert_eq!(
