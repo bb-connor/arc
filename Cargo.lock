@@ -2455,7 +2455,6 @@ dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
  "arbitrary",
- "async-trait",
  "base64 0.22.1",
  "chio-core",
  "chio-egress-contract",
