@@ -51,10 +51,38 @@ fn host(root: Option<&ChioScope>) -> TestResult<(ChioKernel, Arc<AtomicUsize>)> 
     Ok((kernel, calls))
 }
 
+const INVALID_CALL: &str = "expected a fresh call under the local boot enrollment";
+
+// Assert the exact local-path refusal, not just that one happened.
+#[track_caller]
+fn assert_invalid_call<T>(result: Result<T, KernelError>) {
+    match result {
+        Err(KernelError::InvalidConstraint(reason)) => assert_eq!(reason, INVALID_CALL),
+        Err(error) => panic!("expected {INVALID_CALL:?}, got {error:?}"),
+        Ok(_) => panic!("accepted, expected {INVALID_CALL:?}"),
+    }
+}
+
+#[track_caller]
+fn assert_untrusted<T>(result: Result<T, KernelError>) {
+    match result {
+        Err(KernelError::UntrustedIssuer) => {}
+        Err(error) => panic!("expected UntrustedIssuer, got {error:?}"),
+        Ok(_) => panic!("accepted, expected UntrustedIssuer"),
+    }
+}
+
+fn enrollment(
+    kernel: &mut ChioKernel,
+    subject: &PublicKey,
+) -> Result<CapabilityToken, KernelError> {
+    kernel.enroll_local_tool_calls(subject, policy(), 300, "docs-", 2)
+}
+
 fn enroll(kernel: &mut ChioKernel, subject: &PublicKey) -> TestResult<ToolCallRequest> {
     Ok(ToolCallRequest {
         request_id: "docs-0".into(),
-        capability: kernel.enroll_local_tool_calls(subject, policy(), 300, "docs-", 2)?,
+        capability: enrollment(kernel, subject)?,
         tool_name: "read".into(),
         server_id: "docs".into(),
         agent_id: subject.id().to_hex(),
@@ -78,27 +106,30 @@ fn boot_needs_a_disjoint_subject_and_independent_literal_unbudgeted_root() -> Te
     let other = plain_evaluation_scope("docs", "write", None);
     for root in [None, Some(&other)] {
         let (mut kernel, _) = host(root)?;
-        assert!(enroll(&mut kernel, &subject).is_err());
+        assert_untrusted(enrollment(&mut kernel, &subject));
     }
-    for scope in [
-        plain_evaluation_scope("docs", "read", Some(1)),
-        plain_evaluation_scope("docs", "*", None),
+    // A budgeted root is not the literal unbudgeted root; a wildcard is never
+    // eligible, whatever its root.
+    for (scope, untrusted) in [
+        (plain_evaluation_scope("docs", "read", Some(1)), true),
+        (plain_evaluation_scope("docs", "*", None), false),
     ] {
         let (mut kernel, _) = host(Some(&scope))?;
-        assert!(kernel
-            .enroll_local_tool_calls(&subject, scope, 300, "docs-", 2)
-            .is_err());
+        let refused = kernel.enroll_local_tool_calls(&subject, scope, 300, "docs-", 2);
+        if untrusted {
+            assert_untrusted(refused);
+        } else {
+            assert_invalid_call(refused);
+        }
     }
     let (mut kernel, _) = host(Some(&policy()))?;
     let snapshot = kernel.authority_snapshot();
     for (_, slot) in snapshot.authorities().slot_keys() {
-        assert!(enroll(&mut kernel, slot).is_err());
+        assert_untrusted(enrollment(&mut kernel, slot));
     }
-    assert!(kernel
-        .enroll_local_tool_calls(&subject, policy(), 300, "docs-", 0)
-        .is_err());
+    assert_invalid_call(kernel.enroll_local_tool_calls(&subject, policy(), 300, "docs-", 0));
     enroll(&mut kernel, &subject)?;
-    assert!(enroll(&mut kernel, &subject).is_err());
+    assert_invalid_call(enrollment(&mut kernel, &subject));
     Ok(())
 }
 
@@ -108,7 +139,7 @@ async fn one_dispatch_per_index_with_exact_arguments_and_no_recycling() -> TestR
     let subject = Keypair::generate().public_key();
     let mut request = enroll(&mut kernel, &subject)?;
     request.request_id = "docs-2".into();
-    assert!(kernel.evaluate_local_tool_call(&request).await.is_err());
+    assert_invalid_call(kernel.evaluate_local_tool_call(&request).await);
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     request.request_id = "docs-1".into();
     let (a, b) = tokio::join!(
@@ -128,14 +159,14 @@ async fn one_dispatch_per_index_with_exact_arguments_and_no_recycling() -> TestR
     );
     assert!(response.execution_nonce.is_none());
     request.arguments = serde_json::json!({"page": 4});
-    assert!(kernel.evaluate_local_tool_call(&request).await.is_err());
-    assert!(enroll(&mut kernel, &subject).is_err());
+    assert_invalid_call(kernel.evaluate_local_tool_call(&request).await);
+    assert_invalid_call(enrollment(&mut kernel, &subject));
     request.request_id = "docs-0".into();
     assert_eq!(
         kernel.evaluate_local_tool_call(&request).await?.verdict,
         Verdict::Allow
     );
-    assert!(kernel.evaluate_local_tool_call(&request).await.is_err());
+    assert_invalid_call(kernel.evaluate_local_tool_call(&request).await);
     assert_eq!(calls.load(Ordering::Relaxed), 2);
     Ok(())
 }
@@ -147,12 +178,12 @@ async fn fresh_token_even_at_equal_clocks_and_identical_keys() -> TestResult {
     let (mut first, _) = host(Some(&policy()))?;
     let old = enroll(&mut first, &subject)?;
     let (mut next, calls) = host(Some(&policy()))?;
-    assert!(next.evaluate_local_tool_call(&old).await.is_err());
+    assert_invalid_call(next.evaluate_local_tool_call(&old).await);
     let fresh = enroll(&mut next, &subject)?;
     assert_eq!(old.capability.issued_at, fresh.capability.issued_at);
     assert_eq!(old.capability.issuer, fresh.capability.issuer);
     assert_ne!(old.capability.id, fresh.capability.id);
-    assert!(next.evaluate_local_tool_call(&old).await.is_err());
+    assert_invalid_call(next.evaluate_local_tool_call(&old).await);
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     assert_eq!(
         next.evaluate_local_tool_call(&fresh).await?.verdict,
@@ -170,27 +201,27 @@ async fn wrong_token_subject_target_extensions_or_tenant_do_not_claim_the_id() -
     let other = kernel.issue_capability(&subject, policy(), 300)?;
     let mut changed = request.clone();
     changed.capability.signature = other.signature;
-    assert!(kernel.evaluate_local_tool_call(&changed).await.is_err());
+    assert_invalid_call(kernel.evaluate_local_tool_call(&changed).await);
     let mut changed = request.clone();
     changed.agent_id = Keypair::generate().public_key().id().to_hex();
-    assert!(kernel.evaluate_local_tool_call(&changed).await.is_err());
+    assert_invalid_call(kernel.evaluate_local_tool_call(&changed).await);
     let mut changed = request.clone();
     changed.tool_name = "write".into();
-    assert!(kernel.evaluate_local_tool_call(&changed).await.is_err());
+    assert_invalid_call(kernel.evaluate_local_tool_call(&changed).await);
     let mut changed = request.clone();
     changed.capability.scope_attenuations = Some(Vec::new());
-    assert!(kernel.evaluate_local_tool_call(&changed).await.is_err());
+    assert_invalid_call(kernel.evaluate_local_tool_call(&changed).await);
     let mut changed = request.clone();
     changed.capability.keys = Some(Default::default());
-    assert!(kernel.evaluate_local_tool_call(&changed).await.is_err());
+    assert_invalid_call(kernel.evaluate_local_tool_call(&changed).await);
     let mut changed = request.clone();
     changed.supplemental_authorization = Some(OpaqueSupplementalAuthorization {
         signed_extension: "Zm9v".into(),
     });
-    assert!(kernel.evaluate_local_tool_call(&changed).await.is_err());
+    assert_invalid_call(kernel.evaluate_local_tool_call(&changed).await);
     let mut changed = request.clone();
     changed.federated_origin_kernel_id = Some("remote".into());
-    assert!(kernel.evaluate_local_tool_call(&changed).await.is_err());
+    assert_invalid_call(kernel.evaluate_local_tool_call(&changed).await);
     let mut changed = request.clone();
     changed.execution_nonce = Some(mint_execution_nonce(
         &snapshot,
@@ -206,11 +237,11 @@ async fn wrong_token_subject_target_extensions_or_tenant_do_not_claim_the_id() -
         &ExecutionNonceConfig::default(),
         i64::try_from(request.capability.issued_at)?,
     )?);
-    assert!(kernel.evaluate_local_tool_call(&changed).await.is_err());
+    assert_invalid_call(kernel.evaluate_local_tool_call(&changed).await);
     {
         let _tenant =
             kernel.scope_receipt_tenant_id_for_request(&request.request_id, Some("tenant".into()));
-        assert!(kernel.evaluate_local_tool_call(&request).await.is_err());
+        assert_invalid_call(kernel.evaluate_local_tool_call(&request).await);
     }
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     assert_eq!(
@@ -236,17 +267,17 @@ async fn rotation_server_replacement_and_new_admission_requirements_close_the_pa
         &Default::default(),
         original.capability_trust_roots(),
     )?;
-    assert!(kernel.evaluate_local_tool_call(&request).await.is_err());
+    assert_invalid_call(kernel.evaluate_local_tool_call(&request).await);
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     let (mut kernel, calls) = host(Some(&policy()))?;
     let request = enroll(&mut kernel, &subject)?;
     kernel.register_tool_server(Box::new(Echo(calls.clone())));
-    assert!(kernel.evaluate_local_tool_call(&request).await.is_err());
+    assert_invalid_call(kernel.evaluate_local_tool_call(&request).await);
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     let (mut kernel, calls) = host(Some(&policy()))?;
     let request = enroll(&mut kernel, &subject)?;
     kernel.configure_durable_admission(DurableAdmissionMode::All, false)?;
-    assert!(kernel.evaluate_local_tool_call(&request).await.is_err());
+    assert_invalid_call(kernel.evaluate_local_tool_call(&request).await);
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     let (mut kernel, calls) = host(Some(&policy()))?;
     let request = enroll(&mut kernel, &subject)?;
@@ -254,7 +285,7 @@ async fn rotation_server_replacement_and_new_admission_requirements_close_the_pa
         ExecutionNonceConfig::default(),
         Box::new(InMemoryExecutionNonceStore::new(8)),
     );
-    assert!(kernel.evaluate_local_tool_call(&request).await.is_err());
+    assert_invalid_call(kernel.evaluate_local_tool_call(&request).await);
     assert_eq!(calls.load(Ordering::Relaxed), 0);
     Ok(())
 }
@@ -291,7 +322,7 @@ async fn stop_revocation_and_guards_still_own_denials() -> TestResult {
     );
     assert_eq!(guards.load(Ordering::Relaxed), 0);
     kernel.emergency_resume()?;
-    assert!(kernel.evaluate_local_tool_call(&request).await.is_err());
+    assert_invalid_call(kernel.evaluate_local_tool_call(&request).await);
     request.request_id = "docs-1".into();
     assert_eq!(
         kernel.evaluate_local_tool_call(&request).await?.verdict,
@@ -326,7 +357,7 @@ async fn cancelling_a_polled_evaluation_cannot_reopen_its_id() -> TestResult {
     drop(evaluation);
     let before = calls.load(Ordering::Relaxed);
     request.arguments = serde_json::json!({"page": 5});
-    assert!(kernel.evaluate_local_tool_call(&request).await.is_err());
+    assert_invalid_call(kernel.evaluate_local_tool_call(&request).await);
     assert_eq!(calls.load(Ordering::Relaxed), before);
     Ok(())
 }

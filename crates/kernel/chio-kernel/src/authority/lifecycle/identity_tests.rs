@@ -14,6 +14,27 @@ const ROTATE: Change = Change::Rotate {
     verify_until: DEADLINE,
 };
 
+// Assert the exact lifecycle fence that refused, not just that one did.
+#[track_caller]
+fn assert_refused<T: std::fmt::Debug>(result: Result<T, AuthorityStoreError>, expected: &str) {
+    assert!(
+        matches!(&result, Err(AuthorityStoreError::Fence(message)) if message == expected),
+        "expected fence {expected:?}, got {result:?}"
+    );
+}
+
+// Serde reports its rule only as text; assert that text names the rule.
+#[track_caller]
+fn assert_wire_rejects<T: std::fmt::Debug>(result: Result<T, serde_json::Error>, expected: &str) {
+    match result {
+        Err(error) => assert!(
+            error.to_string().contains(expected),
+            "expected {expected:?}, got {error}"
+        ),
+        Ok(value) => panic!("accepted {value:?}, expected {expected:?}"),
+    }
+}
+
 fn initial() -> AuthoritySnapshot {
     AuthoritySnapshot {
         key_id: FIRST,
@@ -43,10 +64,18 @@ fn snapshot_requires_canonical_ids_at_head_and_in_history() -> Result<(), serde_
         initial()
     );
     for history in [false, true] {
-        for (field, invalid) in [
-            ("publicKeyHex", "da".repeat(32)),
-            ("keyId", "DA".repeat(32)),
-            ("keyId", "da".repeat(31)),
+        for (field, invalid, rule) in [
+            (
+                "publicKeyHex",
+                "da".repeat(32),
+                "unknown field `publicKeyHex`",
+            ),
+            ("keyId", "DA".repeat(32), "key id must be lowercase hex"),
+            (
+                "keyId",
+                "da".repeat(31),
+                "expected 64 lowercase hex characters, got 62",
+            ),
         ] {
             let mut changed = wire.clone();
             let entry = if history {
@@ -55,7 +84,7 @@ fn snapshot_requires_canonical_ids_at_head_and_in_history() -> Result<(), serde_
                 &mut changed
             };
             entry[field] = json!(invalid);
-            assert!(serde_json::from_value::<AuthoritySnapshot>(changed).is_err());
+            assert_wire_rejects(serde_json::from_value::<AuthoritySnapshot>(changed), rule);
         }
     }
     Ok(())
@@ -71,9 +100,15 @@ fn removal_targets_accept_only_key_id() -> Result<(), serde_json::Error> {
         assert_eq!(serde_json::to_value(&change)?, wire);
         assert_eq!(serde_json::from_value::<Change>(wire.clone())?, change);
         wire["publicKeyHex"] = json!("13".repeat(32));
-        assert!(serde_json::from_value::<Change>(wire).is_err());
+        assert_wire_rejects(
+            serde_json::from_value::<Change>(wire),
+            "unknown field `publicKeyHex`",
+        );
         let legacy = json!({"operation": operation, "publicKeyHex": "da".repeat(32)});
-        assert!(serde_json::from_value::<Change>(legacy).is_err());
+        assert_wire_rejects(
+            serde_json::from_value::<Change>(legacy),
+            "unknown field `publicKeyHex`",
+        );
     }
     Ok(())
 }
@@ -95,7 +130,10 @@ fn rotation_preserves_history_and_exact_grace_bounds() -> Result<(), AuthoritySt
     assert!(issuer_is_live(&next, 1, Some(110), DEADLINE)?);
     for verify_until in [109, DEADLINE + 1] {
         let invalid = Change::Rotate { verify_until };
-        assert!(apply_lifecycle_change(&previous, &invalid, SECOND, 110).is_err());
+        assert_refused(
+            apply_lifecycle_change(&previous, &invalid, SECOND, 110),
+            "issuer verification deadline outside grace bound",
+        );
     }
     Ok(())
 }
@@ -103,20 +141,29 @@ fn rotation_preserves_history_and_exact_grace_bounds() -> Result<(), AuthoritySt
 #[test]
 fn only_historical_ids_can_be_retired_or_revoked() -> Result<(), AuthorityStoreError> {
     let rotated = apply_lifecycle_change(&initial(), &ROTATE, SECOND, 110)?;
-    for key_id in [SECOND, THIRD] {
+    for (key_id, rule) in [
+        (SECOND, "head removal requires an atomic successor"),
+        (THIRD, "unknown issuer"),
+    ] {
         for change in [Change::Retire { key_id }, Change::Revoke { key_id }] {
-            assert!(apply_lifecycle_change(&rotated, &change, SECOND, 111).is_err());
+            assert_refused(apply_lifecycle_change(&rotated, &change, SECOND, 111), rule);
         }
     }
     let retire = Change::Retire { key_id: FIRST };
     let revoke = Change::Revoke { key_id: FIRST };
-    assert!(apply_lifecycle_change(&rotated, &retire, THIRD, 111).is_err());
+    assert_refused(
+        apply_lifecycle_change(&rotated, &retire, THIRD, 111),
+        "head removal requires an atomic successor",
+    );
     let retired = apply_lifecycle_change(&rotated, &retire, SECOND, 111)?;
     assert_eq!(
         retired.trusted_keys[0].lifecycle,
         Lifecycle::Retired { at: 111 }
     );
-    assert!(apply_lifecycle_change(&retired, &retire, SECOND, 112).is_err());
+    assert_refused(
+        apply_lifecycle_change(&retired, &retire, SECOND, 112),
+        "issuer lifecycle is already terminal",
+    );
     let revoked = apply_lifecycle_change(&retired, &revoke, SECOND, 112)?;
     assert_eq!(
         revoked.trusted_keys[0].lifecycle,
@@ -125,7 +172,10 @@ fn only_historical_ids_can_be_retired_or_revoked() -> Result<(), AuthorityStoreE
     assert_eq!(revoked.trusted_keys[1], rotated.trusted_keys[1]);
     assert_eq!((revoked.key_id, revoked.generation), (SECOND, 4));
     for change in [retire, revoke] {
-        assert!(apply_lifecycle_change(&revoked, &change, SECOND, 113).is_err());
+        assert_refused(
+            apply_lifecycle_change(&revoked, &change, SECOND, 113),
+            "issuer lifecycle is already terminal",
+        );
     }
     Ok(())
 }
@@ -135,10 +185,16 @@ fn recovery_requires_fresh_identity_and_revokes_all_prior_ids() -> Result<(), Au
     let rotated = apply_lifecycle_change(&initial(), &ROTATE, SECOND, 110)?;
     for key in [FIRST, SECOND] {
         for change in [Change::Recover, ROTATE] {
-            assert!(apply_lifecycle_change(&rotated, &change, key, 110).is_err());
+            assert_refused(
+                apply_lifecycle_change(&rotated, &change, key, 110),
+                "authority rotation reuses a key",
+            );
         }
     }
-    assert!(apply_lifecycle_change(&rotated, &Change::Recover, THIRD, 109).is_err());
+    assert_refused(
+        apply_lifecycle_change(&rotated, &Change::Recover, THIRD, 109),
+        "authority lifecycle regresses time",
+    );
     let recovered = apply_lifecycle_change(&rotated, &Change::Recover, THIRD, 111)?;
     assert_eq!((recovered.key_id, recovered.generation), (THIRD, 3));
     assert_eq!(recovered.trusted_keys.len(), 3);
@@ -161,13 +217,19 @@ fn recovery_checks_previous_history_and_successor_generation_bounds(
     // A recovery overwrites every lifecycle. It must still reject a bad predecessor.
     let mut conflicting = rotated.clone();
     conflicting.trusted_keys[0].lifecycle = Lifecycle::Active;
-    assert!(apply_lifecycle_change(&conflicting, &Change::Recover, THIRD, 111).is_err());
+    assert_refused(
+        apply_lifecycle_change(&conflicting, &Change::Recover, THIRD, 111),
+        "invalid issuer lifecycle",
+    );
 
     let mut exhausted = rotated;
     exhausted.generation = i64::MAX.unsigned_abs() - 1;
     let last = apply_lifecycle_change(&exhausted, &Change::Recover, THIRD, 111)?;
     assert_eq!(last.generation, i64::MAX.unsigned_abs());
     let fresh = KeyId::from_bytes([0xdd; 32]);
-    assert!(apply_lifecycle_change(&last, &Change::Recover, fresh, 112).is_err());
+    assert_refused(
+        apply_lifecycle_change(&last, &Change::Recover, fresh, 112),
+        "invalid authority state bounds",
+    );
     Ok(())
 }
