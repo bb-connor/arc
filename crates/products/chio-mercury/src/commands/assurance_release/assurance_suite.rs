@@ -2,17 +2,18 @@ use super::super::*;
 
 pub(in crate::commands) fn export_assurance_suite(
     output: &Path,
+    authorities: &MercuryAuthorities,
 ) -> Result<MercuryAssuranceSuiteExportSummary, CliError> {
     ensure_empty_directory(output)?;
 
     let governance_dir = output.join("governance-workbench");
-    let governance_summary = export_governance_workbench(&governance_dir)?;
-    let keys = run_kernel_key_set(&governance_summary.kernel_public_key);
+    let governance_summary = export_governance_workbench(&governance_dir, authorities)?;
+    let keys = authorities.pins()?;
     let proof_package_path =
         governance_dir.join("qualification/supervised-live/proof-package.json");
     let proof_package: MercuryProofPackage = read_json_file(&proof_package_path)?;
     proof_package
-        .verify_with_trusted_kernel_keys(unix_now(), &keys)
+        .verify_with_trusted_kernel_keys(unix_now(), &keys.receipts, &keys.checkpoints)
         .map_err(mercury_verify_error)?;
 
     let reviewer_package_path = governance_dir.join("qualification/reviewer-package.json");
@@ -48,7 +49,7 @@ pub(in crate::commands) fn export_assurance_suite(
             config.verifier_equivalent,
         )?;
         let inquiry_report = inquiry_package
-            .verify_with_trusted_kernel_keys(unix_now(), &keys)
+            .verify_with_trusted_kernel_keys(unix_now(), &keys.receipts, &keys.checkpoints)
             .map_err(mercury_verify_error)?;
         let inquiry_package_path = population_dir.join("inquiry-package.json");
         let inquiry_verification_path = population_dir.join("inquiry-verification.json");

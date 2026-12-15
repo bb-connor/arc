@@ -6,6 +6,7 @@ pub(crate) fn build_proof_package(
     input: &Path,
     bundle_manifest_paths: &[PathBuf],
     trust: &chio_core::root_authority::VerifierTrust,
+    pins: &MercuryPins,
 ) -> Result<MercuryProofPackage, CliError> {
     let verified = evidence_export::load_verified_evidence_package(input, trust)?;
     let bundle_manifests = load_bundle_manifests(bundle_manifest_paths)?;
@@ -18,39 +19,9 @@ pub(crate) fn build_proof_package(
         MercuryPublicationProfile::pilot_default(),
         Some(verified.transparency),
         bundle_manifests,
+        &pins.checkpoints,
     )
-    .map_err(|error| CliError::Other(error.to_string()))
-}
-
-/// The kernel keys a Mercury verdict pins. Mercury enforces `kernels[].receipt`
-/// only, so a trust file that sets a member the bundle verifier would also
-/// enforce (`kernels[].checkpoint`, `checkpoint_trust_anchor`, `required_columns`)
-/// is refused: a Mercury verdict never accepts what `chio-verify` refuses
-/// with the same file.
-pub(crate) fn trusted_kernel_key_set(
-    trust: &chio_core::root_authority::VerifierTrust,
-) -> Result<BTreeSet<String>, CliError> {
-    let unenforced = [
-        (
-            "kernels[].checkpoint",
-            trust.checkpoint_keys().next().is_some(),
-        ),
-        (
-            "checkpoint_trust_anchor",
-            trust.checkpoint_trust_anchor.is_some(),
-        ),
-        ("required_columns", !trust.required_columns.is_empty()),
-    ];
-    if let Some((member, _)) = unenforced.into_iter().find(|(_, set)| *set) {
-        return Err(chio_bundle_verify::BundleVerifyError::unsupported(format!(
-            "Mercury enforces only `kernels[].receipt`; the trust file sets `{member}`"
-        ))
-        .into());
-    }
-    Ok(trust
-        .receipt_keys()
-        .map(chio_core::crypto::PublicKey::to_hex)
-        .collect())
+    .map_err(mercury_verify_error)
 }
 
 /// A failed trusted Mercury verification. An unpinned signer carries the
@@ -62,11 +33,6 @@ pub(crate) fn mercury_verify_error(error: chio_mercury_core::MercuryContractErro
         }
         error => CliError::Other(error.to_string()),
     }
-}
-
-/// The single kernel key a pipeline run generated and signed every receipt with.
-pub(crate) fn run_kernel_key_set(kernel_public_key: &str) -> BTreeSet<String> {
-    BTreeSet::from([kernel_public_key.to_string()])
 }
 
 pub(crate) fn build_inquiry_package(
@@ -96,14 +62,14 @@ pub(crate) fn write_verification_report(
 
 pub(crate) fn pilot_capability_with_id(
     id: &str,
-    subject: &Keypair,
-    issuer: &Keypair,
+    subject: &PublicKey,
+    issuer: &RoleSigner,
 ) -> Result<CapabilityToken, CliError> {
     CapabilityToken::sign(
         CapabilityTokenBody {
             id: id.to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key()?.id(),
+            subject: subject.id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "mercury".to_string(),
@@ -131,7 +97,7 @@ pub(crate) fn pilot_receipt(
     step: &MercuryPilotStep,
     capability_id: &str,
     bundle_refs: &[MercuryBundleReference],
-    kernel_keypair: &Keypair,
+    receipt_signer: &RoleSigner,
 ) -> Result<ChioReceipt, CliError> {
     let action = ToolCallAction::from_parameters(serde_json::json!({
         "workflowId": step.metadata.business_ids.workflow_id,
@@ -167,10 +133,10 @@ pub(crate) fn pilot_receipt(
             metadata: Some(metadata),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: kernel_keypair.public_key(),
-            bbs_projection_version: None,
+            signer: receipt_signer.public_key()?.id(),
+            subject: None,
         },
-        kernel_keypair,
+        receipt_signer,
     )
     .map_err(CliError::from)
 }
@@ -180,17 +146,16 @@ pub(crate) fn populate_mercury_receipt_store(
     capability_id: &str,
     steps: &[MercuryPilotStep],
     bundle_manifests: &[MercuryBundleManifest],
-) -> Result<Keypair, CliError> {
+    authorities: &MercuryAuthorities,
+) -> Result<(), CliError> {
     let bundle_refs = bundle_manifests
         .iter()
         .map(MercuryBundleReference::from_manifest)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| CliError::Other(error.to_string()))?;
-    let store = SqliteReceiptStore::open(receipt_db)?;
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
-    let kernel_keypair = Keypair::generate();
-    let capability = pilot_capability_with_id(capability_id, &subject, &issuer)?;
+    let store = SqliteReceiptStore::open(receipt_db, authorities.receipt_trust.clone())?;
+    let capability =
+        pilot_capability_with_id(capability_id, &authorities.subject, &authorities.capability)?;
     store
         .record_capability_snapshot(&capability, None)
         .map_err(|error| CliError::Other(error.to_string()))?;
@@ -198,7 +163,7 @@ pub(crate) fn populate_mercury_receipt_store(
     let mut start_seq = None;
     let mut end_seq = None;
     for step in steps {
-        let receipt = pilot_receipt(step, capability_id, &bundle_refs, &kernel_keypair)?;
+        let receipt = pilot_receipt(step, capability_id, &bundle_refs, &authorities.receipt)?;
         let seq = store.append_chio_receipt_returning_seq(&receipt)?;
         if start_seq.is_none() {
             start_seq = Some(seq);
@@ -219,10 +184,10 @@ pub(crate) fn populate_mercury_receipt_store(
             .into_iter()
             .map(|(_, bytes)| bytes)
             .collect::<Vec<_>>(),
-        &kernel_keypair,
+        CheckpointSigner::new(&authorities.checkpoint)?,
     )?;
     store.store_checkpoint(&checkpoint)?;
-    Ok(kernel_keypair)
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy)]

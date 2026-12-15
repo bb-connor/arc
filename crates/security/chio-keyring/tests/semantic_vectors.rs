@@ -482,6 +482,7 @@ fn verify_sync_page(
         event_envelopes: vec![positive.genesis.clone()],
         activation_commits: Vec::new(),
         consistency_proof: None,
+        seal: None,
     })?;
     let page = KeyLogSyncResponse::from_canonical_bytes(page_bytes)?;
     if canonical_json_bytes(&page)? != page_bytes {

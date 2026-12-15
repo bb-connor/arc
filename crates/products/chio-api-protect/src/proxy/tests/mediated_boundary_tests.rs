@@ -45,8 +45,8 @@ async fn mediated_request_refuses_approval_tokens_outside_the_approval_id_route(
     let approval_token = GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: "approval-mediated".to_string(),
-            approver: approver.public_key(),
-            subject: agent.public_key(),
+            approver: approver.public_key().id(),
+            subject: agent.public_key().id(),
             governed_intent_hash: "a".repeat(64),
             request_id: "mediated-approval-request".to_string(),
             threshold_proposal_hash: Some("b".repeat(64)),
@@ -54,7 +54,10 @@ async fn mediated_request_refuses_approval_tokens_outside_the_approval_id_route(
             expires_at: 2,
             decision: GovernedApprovalDecision::Approved,
         },
-        &approver,
+        &chio_core_types::RoleSigner::new(
+            chio_core_types::AuthorityRole::Subject,
+            Arc::new(approver.clone()),
+        ),
     )
     .unwrap();
     let approval_token = serde_json::to_value(approval_token).unwrap();

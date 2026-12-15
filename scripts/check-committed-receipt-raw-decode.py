@@ -190,8 +190,6 @@ ALLOWED_INFERRED: dict[tuple[str, str, str], str] = {
         "Inferred Option<Sensitivity> and Option<bool> extension members of the Self literal.",
     ("crates/protocol/chio-provider-adapter-core/src/input.rs", "arguments", "json_bounded(text.as_bytes(),MAX_ARGUMENT_BYTES)"):
         "Inferred serde_json::Value from argument_object(value: Value).",
-    ("crates/security/chio-active-response-authority/src/store.rs", "prepare_logical_records", "serde_json::from_slice(&payload)"):
-        "Inferred LogicalRecord.payload, a serde_json::Value.",
     ("crates/tooling/chio-conformance/src/native_suite.rs", "collect_native_scenarios", "serde_json::from_str(&content)"):
         "Inferred NativeScenarioDescriptor pushed into Vec<NativeScenarioDescriptor>; it holds no strict receipt type.",
     ("crates/tooling/chio-conformance/src/runner/restart_probe.rs", "parse_sse", "text.decode_document()"):

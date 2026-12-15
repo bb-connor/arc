@@ -533,5 +533,6 @@ pub fn seal_evidence(checkpoint: &SignedKeyLogCheckpoint) -> SealEvidence {
         head: seal_key_log_head(seal_key(), checkpoint).test_unwrap(),
         delegation: seal_grant().clone(),
         revocations: Vec::new(),
+        checkpoint: Some(checkpoint.clone()),
     }
 }

@@ -282,7 +282,7 @@ async fn invalid_control_configuration_rejects_before_runtime_io() {
         let directory = tempfile::tempdir().test_unwrap();
         let receipt_db = directory.path().join("state/receipts.db");
         let observed = std::sync::atomic::AtomicBool::new(false);
-        let error = ProtectProxy::new(ProtectConfig {
+        let error = crate::proxy::test_custody::proxy(ProtectConfig {
             transport: Default::default(),
             upstream: "http://127.0.0.1:1".into(),
             spec_content: None,
@@ -301,8 +301,7 @@ async fn invalid_control_configuration_rejects_before_runtime_io() {
             sidecar_control_token: Some(token.clone()),
             dpop_replay_authority: None,
             receipt_retention: None,
-            signer_seed_file: None,
-            signer_seed_hex: None,
+            role_custody: Some(crate::proxy::test_custody::shared_custody()),
             trusted_capability_issuers: Vec::new(),
             approval: None,
             control_url: None,
@@ -441,7 +440,7 @@ async fn serving_proxy_rejects_control_headers_without_waiting_for_request_body(
 
     let upstream = Upstream::start().await;
     let (ready, listening) = tokio::sync::oneshot::channel();
-    let proxy = ProtectProxy::new(ProtectConfig {
+    let proxy = crate::proxy::test_custody::proxy(ProtectConfig {
         transport: Default::default(),
         upstream: format!("http://{}", upstream.address),
         spec_content: Some(PETSTORE_YAML.into()),
@@ -454,8 +453,7 @@ async fn serving_proxy_rejects_control_headers_without_waiting_for_request_body(
         sidecar_control_token: Some(SECRET.into()),
         dpop_replay_authority: None,
         receipt_retention: None,
-        signer_seed_file: None,
-        signer_seed_hex: None,
+        role_custody: Some(crate::proxy::test_custody::shared_custody()),
         trusted_capability_issuers: Vec::new(),
         approval: None,
         control_url: None,
