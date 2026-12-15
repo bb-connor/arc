@@ -63,10 +63,6 @@ class ReceiptUnknownMemberTests(unittest.TestCase):
         corpus = _load("tests/bindings/fixtures/protocol-primitives-v1.json")
         case = next(case for case in corpus["cases"] if case["name"] == "receipt-unknown-field")
         self.assertFalse(case["valid"])
-        if "kernel_key" in case["instance"]:
-            # Same rule as WAVE8_PENDING in chio-binding-helpers: this corpus
-            # stays in the pre-PQ wire form until wave 8 regenerates it.
-            self.skipTest("protocol-primitives corpus is pre-PQ until wave 8 regenerates it")
         self.assert_refused(case["instance"])
 
 
