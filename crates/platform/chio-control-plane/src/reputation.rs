@@ -3,9 +3,8 @@ use std::path::Path;
 use chio_core::crypto::RoleKeyResolver;
 use chio_core::receipt::evidence::CapabilitySnapshot;
 use chio_credentials::{
-    evaluate_agent_passport, verify_agent_passport, verify_signed_passport_verifier_policy,
-    AgentPassport, PassportPolicyEvaluation, PassportVerification, PassportVerifierPolicy,
-    ReputationCredential, SignedPassportVerifierPolicy,
+    evaluate_agent_passport, verify_agent_passport, AgentPassport, PassportPolicyEvaluation,
+    PassportVerification, PassportVerifierPolicy, ReputationCredential,
 };
 use chio_did::DidChio;
 use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
@@ -292,6 +291,10 @@ fn require_receipt_db_path(receipt_db_path: Option<&Path>) -> Result<&Path, CliE
     })
 }
 
+/// Refusal for a signed passport verifier policy handed to the CLI.
+pub(crate) const LOCAL_SIGNED_VERIFIER_POLICY_REFUSED: &str =
+    "signed passport verifier policies verify only under the trust service's pinned loader; register the policy with the trust service and compare with --control-url, or pass an unsigned policy file";
+
 fn load_passport_verifier_policy(path: &Path) -> Result<PassportVerifierPolicy, CliError> {
     let bytes = crate::signed_input::read_bounded(path)?;
     let input = chio_core::canonical::UntrustedJsonText::from_wire(
@@ -313,13 +316,14 @@ fn load_passport_verifier_policy(path: &Path) -> Result<PassportVerifierPolicy, 
                 || object.contains_key("signerKey")
         });
         if signed {
-            let document: SignedPassportVerifierPolicy = serde_json::from_value(value)?;
-            verify_signed_passport_verifier_policy(&document)
-                .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-            document.body.policy
-        } else {
-            serde_json::from_value(value)?
+            // Its Subject signer verifies only under the trust service's
+            // pinned loader; the CLI holds no pins and never trusts the
+            // embedded signer key.
+            return Err(CliError::cli_other_error(
+                LOCAL_SIGNED_VERIFIER_POLICY_REFUSED.to_string(),
+            ));
         }
+        serde_json::from_value(value)?
     };
     Ok(policy)
 }

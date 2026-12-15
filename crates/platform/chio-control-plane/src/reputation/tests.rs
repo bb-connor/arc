@@ -27,3 +27,24 @@ fn local_reputation_compare_refuses_without_trust_service() {
         "unexpected refusal: {error}"
     );
 }
+
+#[test]
+fn local_cli_refuses_signed_verifier_policy() {
+    let directory = chio_test_support::private_tempdir().test_unwrap();
+    let path = directory.path().join("verifier-policy.json");
+    let signed = serde_json::json!({
+        "body": { "policy": {} },
+        "signerKey": "pk1-embedded-signer-is-never-trusted",
+        "signature": "sig1-unchecked",
+    });
+    std::fs::write(&path, serde_json::to_vec(&signed).test_unwrap()).test_unwrap();
+
+    let error = load_passport_verifier_policy(&path)
+        .test_expect_err("a signed verifier policy must be refused locally");
+    assert!(
+        error
+            .to_string()
+            .contains(LOCAL_SIGNED_VERIFIER_POLICY_REFUSED),
+        "unexpected refusal: {error}"
+    );
+}
