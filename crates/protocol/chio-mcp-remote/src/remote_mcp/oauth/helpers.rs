@@ -35,7 +35,21 @@ pub(super) fn generate_authorization_code() -> Result<String, Response> {
     Ok(format!("code-{}", sha256_hex(&entropy)))
 }
 
-pub(super) fn sign_jwt(keypair: &Keypair, claims: &serde_json::Value) -> Result<String, Response> {
+pub(super) fn sign_jwt(
+    signer: &dyn chio_core::crypto::Signer,
+    claims: &serde_json::Value,
+) -> Result<String, Response> {
+    let signing_failed = |error: chio_core::error::Error| {
+        crate::input::with_source(
+            oauth_token_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                OAuthError::ServerError,
+                "token signing failed",
+            ),
+            error,
+        )
+    };
+    let public_key = signer.public_key().map_err(signing_failed)?;
     let encode = |value: &Value| {
         canonical_json_bytes(value)
             .map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
@@ -53,25 +67,20 @@ pub(super) fn sign_jwt(keypair: &Keypair, claims: &serde_json::Value) -> Result<
     let header = encode(&json!({
         "alg": JwsAlgorithm::MlDsa87.as_str(),
         "typ": "JWT",
-        "kid": jwk_key_id(&keypair.public_key()),
+        "kid": jwk_key_id(&public_key),
     }))?;
     let payload = encode(claims)?;
     let signing_input = format!("{header}.{payload}");
-    let signature = keypair
-        .sign_exempt(
-            chio_core::crypto::ExemptFormat::JwsSigningInput,
-            signing_input.as_bytes(),
-        )
-        .map_err(|error| {
-            crate::input::with_source(
-                oauth_token_error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    OAuthError::ServerError,
-                    "token signing failed",
-                ),
-                error,
-            )
-        })?;
+    let message = chio_core::crypto::SigningMessage::exempt(
+        chio_core::crypto::ExemptFormat::JwsSigningInput,
+        signing_input.as_bytes(),
+    )
+    .map_err(signing_failed)?;
+    let outcome = signer.sign(message).map_err(signing_failed)?;
+    if outcome.public_key != public_key {
+        return Err(signing_failed(chio_core::error::Error::SignerKeyMismatch));
+    }
+    let signature = outcome.signature;
     let signature = URL_SAFE_NO_PAD.encode(signature.as_bytes());
     Ok(format!("{signing_input}.{signature}"))
 }

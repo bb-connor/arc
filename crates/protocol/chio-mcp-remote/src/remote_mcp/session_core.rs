@@ -73,8 +73,8 @@ use chio_control_plane::trust_control::{
     self, ChildReceiptQuery, RevocationQuery, ToolReceiptQuery,
 };
 use chio_control_plane::{
-    authority_public_key_from_seed_file, configure_budget_store, configure_receipt_store,
-    configure_revocation_store, durable_admission_sidecar_path,
+    configure_budget_store, configure_receipt_store, configure_revocation_store,
+    durable_admission_sidecar_path,
     enterprise_federation::{
         EnterpriseProviderKind, EnterpriseProviderRecord, EnterpriseProviderRegistry,
     },
@@ -911,7 +911,10 @@ struct AuthorizationServerMetadata {
 #[derive(Clone)]
 struct LocalAuthorizationServer {
     clock: RemoteClock,
-    signing_key: Keypair,
+    /// The local authorization server's ExemptJws role signer.
+    signing_key: Arc<chio_core::crypto::RoleSigner>,
+    /// Its public key, which the JWKS and redemption checks publish.
+    signing_public_key: PublicKey,
     issuer: String,
     default_audience: String,
     supported_scopes: Vec<String>,

@@ -343,14 +343,9 @@ fn fingerprint_remote_auth_contract(
             enterprise_provider_registry_hash,
         }
     } else if let Some(seed_path) = config.auth_server_seed_path.as_deref() {
-        let verification_key_identity = authority_public_key_from_seed_file(seed_path)?
-            .map(|public_key| public_key.to_text())
-            .ok_or_else(|| {
-                CliError::cli_other_error(format!(
-                    "auth server seed file `{}` did not yield a public key",
-                    seed_path.display()
-                ))
-            })?;
+        let verification_key_identity = load_local_auth_server_signer(seed_path)?
+            .public_key()?
+            .to_text();
         RemoteAuthContractFingerprint {
             mode: "jwt_bearer",
             issuer: config.auth_jwt_issuer.clone(),

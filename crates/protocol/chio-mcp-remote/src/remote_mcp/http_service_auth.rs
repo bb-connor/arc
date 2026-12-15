@@ -506,7 +506,7 @@ fn build_remote_auth_mode(
             verifier: Arc::new(JwtBearerVerifier {
                 clock: config.clock.clone(),
                 key_source: JwtVerificationKeySource::Static(
-                    load_or_create_authority_keypair(seed_path)?.public_key(),
+                    load_local_auth_server_signer(seed_path)?.public_key()?,
                 ),
                 issuer: Some(expected_bearer_issuer(config, local_addr, None)?),
                 audience: config.auth_jwt_audience.clone(),
@@ -700,6 +700,21 @@ fn build_client_registry(
     Ok(clients)
 }
 
+/// The local authorization server's JWT signer: an existing ExemptJws role
+/// seed file (JWS signing input is an exempt format). Nothing creates it here.
+fn load_local_auth_server_signer(
+    seed_path: &std::path::Path,
+) -> Result<chio_core::crypto::RoleSigner, CliError> {
+    chio_keyring::load_role_seed_signer(seed_path, chio_core::crypto::AuthorityRole::ExemptJws)
+        .map_err(|error| {
+            CliError::cli_other_error(format!(
+                "--auth-server-seed-file {} must be an existing exempt_jws role seed file \
+                 (create it with `chio key generate --role exempt_jws --out <file>`): {error}",
+                seed_path.display()
+            ))
+        })
+}
+
 fn build_local_auth_server(
     config: &RemoteServeHttpConfig,
     local_addr: SocketAddr,
@@ -713,7 +728,8 @@ fn build_local_auth_server(
         return Ok(None);
     };
     let clients = build_client_registry(&config.auth_clients)?;
-    let signing_key = load_or_create_authority_keypair(seed_path)?;
+    let signing_key = Arc::new(load_local_auth_server_signer(seed_path)?);
+    let signing_public_key = signing_key.public_key()?;
     let issuer = resolve_local_auth_issuer(config, local_addr)?.ok_or_else(|| {
         CliError::cli_other_error("failed to resolve local auth issuer".to_string())
     })?;
@@ -722,6 +738,7 @@ fn build_local_auth_server(
     Ok(Some(LocalAuthorizationServer {
         clock: config.clock.clone(),
         signing_key,
+        signing_public_key,
         issuer,
         default_audience,
         supported_scopes: config.auth_scopes.clone(),
