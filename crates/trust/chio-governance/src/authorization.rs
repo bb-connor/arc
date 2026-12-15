@@ -7,7 +7,7 @@ use chio_core_types::{
     receipt::lineage::SignedExportEnvelope,
 };
 
-pub const GOVERNANCE_RECEIPT_SCHEMA_V1: &str = "chio.governance-receipt.v1";
+pub const GOVERNANCE_RECEIPT_SCHEMA_V1: &str = chio_core_types::GOVERNANCE_RECEIPT_SCHEMA_ID;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
