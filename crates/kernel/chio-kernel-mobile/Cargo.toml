@@ -26,7 +26,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 # app process with no IPC boundary. Structured inputs use JSON so the binding
 # need not reproduce the full Chio type graph in UDL.
 [dependencies]
-chio-custody-hw = { version = "=0.1.0", path = "../../trust/chio-custody-hw", default-features = false }
+chio-custody-hw = { version = "=0.2.0", path = "../../trust/chio-custody-hw", default-features = false }
 chio-kernel-core = { workspace = true }
 chio-security-types = { workspace = true, features = ["std"] }
 # chio-core-types is pulled with default features because mobile targets
@@ -58,7 +58,7 @@ uniffi = { version = "0.32", features = ["build"] }
 [dev-dependencies]
 chio-kernel-browser = { workspace = true }
 base64ct = { workspace = true, features = ["alloc"] }
-chio-cpp-kernel-ffi = { version = "=0.1.0", path = "../../sdk/chio-cpp-kernel-ffi" }
+chio-cpp-kernel-ffi = { version = "=0.2.0", path = "../../sdk/chio-cpp-kernel-ffi" }
 # Round-trip helpers for the Rust-side FFI tests. These mirror the types
 # that `uniffi-bindgen`-generated Swift/Kotlin code would marshal over
 # the C ABI, so we can exercise the full surface without spinning up

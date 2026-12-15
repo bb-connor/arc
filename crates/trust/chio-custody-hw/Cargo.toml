@@ -61,7 +61,7 @@ tempfile = { workspace = true }
 # library, so the development-fixture helpers would otherwise be compiled
 # out; this self dev-dependency turns them on under `cargo test` only,
 # without making `dev-fixtures` a default feature of the shipped crate.
-chio-custody-hw = { version = "=0.1.0", path = ".", default-features = false, features = ["dev-fixtures"] }
+chio-custody-hw = { version = "=0.2.0", path = ".", default-features = false, features = ["dev-fixtures"] }
 
 [lints]
 workspace = true

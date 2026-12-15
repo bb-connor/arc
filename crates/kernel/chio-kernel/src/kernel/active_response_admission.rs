@@ -6,7 +6,10 @@ use chio_core::capability::governance::{
 };
 use chio_core::capability::scope::Operation;
 use chio_core::capability::token::CapabilityToken;
-use chio_core::crypto::{sign_wrapped_bytes, verify_wrapped_bytes, KeyId, Signer};
+use chio_core::crypto::{
+    registered_wrapper_schema_role, sign_wrapped_bytes, verify_wrapped_bytes, AuthorityRole, KeyId,
+    RoleKeyResolver, Signer,
+};
 use chio_core::receipt::security::{ActiveDefenseReceiptBody, CorrelatedFindingReceiptBody};
 use chio_core::{canonical_json_bytes, CanonicalBytes, Hash, PublicKey, Signature};
 use chio_kernel_core::VerifiedCapability;
@@ -119,19 +122,76 @@ impl ActiveResponseSubmissionProof {
         })
     }
 
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(
+    /// Verify under the key `keys` enrolls, for the role the schema table
+    /// gives the submission schema, under the proof's submitter id. The key
+    /// the proof carries never selects itself.
+    ///
+    /// # Errors
+    /// Refuses, before any signature check, a schema with no wrapper row, a
+    /// submitter `keys` does not resolve for that role, and a carried key
+    /// other than the resolved one; then a signature that does not verify.
+    pub fn verify(
         &self,
-    ) -> Result<bool, ActiveResponseSubmissionProofError> {
+        keys: &dyn RoleKeyResolver,
+    ) -> Result<(), ActiveResponseSubmissionProofError> {
         self.body.validate()?;
-        Ok(verify_wrapped_bytes(
-            &self.body.submitter,
+        let role = registered_wrapper_schema_role(ACTIVE_RESPONSE_SUBMISSION_SCHEMA)
+            .ok_or(ActiveResponseSubmissionProofError::UnregisteredSchema)?;
+        let pinned = keys
+            .resolve(role, &self.body.submitter.id())
+            .ok_or(ActiveResponseSubmissionProofError::UnresolvedSigner { role })?;
+        if pinned != self.body.submitter {
+            return Err(ActiveResponseSubmissionProofError::SignerKeyMismatch);
+        }
+        verify_wrapped_bytes(
+            &pinned,
             ACTIVE_RESPONSE_SUBMISSION_SCHEMA,
             &active_response_submission_signing_body(&self.body)?,
             &self.signature,
         )
-        .is_ok())
+        .map_err(|_| ActiveResponseSubmissionProofError::SignatureRejected)
+    }
+
+    /// Verify for the submitter a verified plan names by key id. The plan's
+    /// key id commits to one exact key, so only that key resolves, and only
+    /// under the submission role.
+    ///
+    /// # Errors
+    /// As [`Self::verify`]; a proof signed by any other key is unresolved.
+    pub fn verify_for_plan_submitter(
+        &self,
+        plan_submitter: &KeyId,
+    ) -> Result<(), ActiveResponseSubmissionProofError> {
+        self.verify(&PlanSubmitterKey::bind(
+            plan_submitter,
+            &self.body.submitter,
+        ))
+    }
+}
+
+/// The one key a verified plan's submitter id names, under the
+/// `ActiveResponse` role. A carried key whose id differs binds nothing.
+struct PlanSubmitterKey {
+    id: KeyId,
+    key: Option<PublicKey>,
+}
+
+impl PlanSubmitterKey {
+    fn bind(plan_submitter: &KeyId, carried: &PublicKey) -> Self {
+        Self {
+            id: *plan_submitter,
+            key: (carried.id() == *plan_submitter).then(|| carried.clone()),
+        }
+    }
+}
+
+impl RoleKeyResolver for PlanSubmitterKey {
+    fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+        if role == AuthorityRole::ActiveResponse && *id == self.id {
+            self.key.clone()
+        } else {
+            None
+        }
     }
 }
 
@@ -148,6 +208,14 @@ pub enum ActiveResponseSubmissionProofError {
     Invalid(String),
     #[error("active-response submission proof signing failed: {0}")]
     Signing(String),
+    #[error("active-response submission schema has no registered signing role")]
+    UnregisteredSchema,
+    #[error("active-response submitter is not pinned for the {role} role")]
+    UnresolvedSigner { role: AuthorityRole },
+    #[error("active-response submission proof carries a key other than the pinned submitter")]
+    SignerKeyMismatch,
+    #[error("active-response submission proof signature is invalid")]
+    SignatureRejected,
 }
 
 fn validate_submission_digest(
@@ -262,14 +330,11 @@ impl ActiveResponseAuthorizationRequest {
                 "request must carry a governed active-response plan intent",
             ));
         }
-        if !submission_proof
-            .verify_integrity_embedded_key()
-            .map_err(|error| denied(&error.to_string()))?
-        {
-            return Err(denied(
-                "active-response submission proof signature is invalid",
-            ));
-        }
+        let plan_submitter = KeyId::from_hex(plan_body.submitter.as_str())
+            .map_err(|error| denied(&format!("invalid submitter key ID: {error}")))?;
+        submission_proof
+            .verify_for_plan_submitter(&plan_submitter)
+            .map_err(|error| denied(&error.to_string()))?;
         Ok(Self {
             operator_capability,
             plan_body,
@@ -734,15 +799,9 @@ fn validate_active_response_submission(
             "signed submission proof is outside the plan or current validity window",
         ));
     }
-    if !proof
-        .verify_integrity_embedded_key()
-        .map_err(|error| denied(&error.to_string()))?
-    {
-        return Err(denied(
-            "signed submission proof signature verification failed",
-        ));
-    }
-    Ok(())
+    proof
+        .verify_for_plan_submitter(&plan_submitter)
+        .map_err(|error| denied(&error.to_string()))
 }
 
 fn active_policy_digest(policy_hash: &str) -> Result<Digest32, KernelError> {
