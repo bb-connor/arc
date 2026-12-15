@@ -2,6 +2,7 @@ include README.md
 include pyproject.toml
 recursive-include src/chio *.py
 recursive-include src/chio py.typed
+recursive-include src/chio/_lib *
 prune src/chio.egg-info
 prune src/chio_py.egg-info
 global-exclude __pycache__
