@@ -3,6 +3,7 @@
 //! next challenge and verification without a restart.
 
 use super::*;
+use chio_test_support::prelude::*;
 use chio_credentials::{
     build_agent_passport, issue_reputation_credential, respond_to_passport_presentation_challenge,
     AttestationWindow, ChioCredentialEvidence, PassportPresentationVerification,
@@ -226,7 +227,7 @@ fn service_config(
         passport_statuses_file: None,
         revocation_partners_file: None,
         trusted_partner_issuers_file: None,
-        trusted_passport_verifier_policy_keys: None,
+        trusted_passport_verifier_policy_keys: Some(policy_pins()),
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         certification_discovery_file: None,
@@ -244,12 +245,26 @@ fn service_config(
     }
 }
 
+/// The pinned Subject signer of every registry policy in these tests.
+fn policy_pins() -> std::sync::Arc<chio_core::crypto::DisjointRoleKeys> {
+    std::sync::Arc::new(
+        chio_core::crypto::DisjointRoleKeys::from_pins([(
+            chio_core::crypto::AuthorityRole::Subject,
+            Keypair::from_seed(&[73; 32]).public_key(),
+        )])
+        .test_unwrap(),
+    )
+}
+
 fn signed_policy(
     policy: PassportVerifierPolicy,
 ) -> Result<SignedPassportVerifierPolicy, Box<dyn std::error::Error>> {
     let now = unix_timestamp_now()?;
     Ok(chio_credentials::create_signed_passport_verifier_policy(
-        &Keypair::from_seed(&[73; 32]),
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Subject,
+            std::sync::Arc::new(Keypair::from_seed(&[73; 32])),
+        ),
         POLICY_ID,
         VERIFIER,
         now.saturating_sub(60),
@@ -262,7 +277,7 @@ fn registry_with(
     document: SignedPassportVerifierPolicy,
 ) -> Result<VerifierPolicyRegistry, Box<dyn std::error::Error>> {
     let mut registry = VerifierPolicyRegistry::default();
-    registry.upsert(document)?;
+    registry.upsert(document, policy_pins().as_ref())?;
     Ok(registry)
 }
 
@@ -283,7 +298,7 @@ async fn a_policy_deleted_after_startup_refuses_the_next_challenge() -> TestResu
         .await?;
     assert_eq!(deleted.status(), reqwest::StatusCode::OK);
     let expected = VerifierPolicyRegistry::load(&service.policies)?
-        .active_policy(POLICY_ID, unix_timestamp_now()?)
+        .active_policy(POLICY_ID, unix_timestamp_now()?, policy_pins().as_ref())
         .err()
         .ok_or("the deleted policy is still on disk")?;
     let response = service.create_challenge().await?;

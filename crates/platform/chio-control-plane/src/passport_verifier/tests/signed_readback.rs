@@ -8,7 +8,7 @@ fn signed_policy_registry_rejects_exact_record_under_wrong_key() -> TestResult {
     let path = directory.path().join("policies.json");
     let key = chio_core::Keypair::from_seed(&[41; 32]);
     let document = chio_credentials::create_signed_passport_verifier_policy(
-        &key,
+        &chio_core::crypto::RoleSigner::new(AuthorityRole::Subject, std::sync::Arc::new(key)),
         "owned-policy",
         "verifier",
         1,
@@ -31,6 +31,42 @@ fn signed_policy_registry_rejects_exact_record_under_wrong_key() -> TestResult {
         VerifierPolicyRegistry::load(&path),
         Err(CliError::RecordBinding("policy_id"))
     ));
+    Ok(())
+}
+
+#[test]
+fn a_registry_policy_is_stored_and_applied_only_under_a_pinned_subject_signer() -> TestResult {
+    let signer = chio_core::Keypair::from_seed(&[41; 32]);
+    let pin = |key: chio_core::crypto::PublicKey| {
+        chio_core::crypto::DisjointRoleKeys::from_pins([(AuthorityRole::Subject, key)])
+    };
+    let pinned = pin(signer.public_key())?;
+    let other = pin(chio_core::Keypair::from_seed(&[42; 32]).public_key())?;
+    let document = chio_credentials::create_signed_passport_verifier_policy(
+        &chio_core::crypto::RoleSigner::new(AuthorityRole::Subject, std::sync::Arc::new(signer)),
+        "owned-policy",
+        "verifier",
+        1,
+        100,
+        chio_credentials::PassportVerifierPolicy::default(),
+    )?;
+    let mut registry = VerifierPolicyRegistry::default();
+    let Err(refused) = registry.upsert(document.clone(), &other) else {
+        return Err("a policy from an unpinned signer was stored".into());
+    };
+    assert!(refused
+        .to_string()
+        .contains("passport_verifier_policy_signer_untrusted: passport verifier policy signer"));
+    assert!(registry.get("owned-policy").is_none());
+
+    registry.upsert(document.clone(), &pinned)?;
+    assert_eq!(registry.active_policy("owned-policy", 50, &pinned)?, &document);
+    let Err(unapplied) = registry.active_policy("owned-policy", 50, &other) else {
+        return Err("a stored policy applied under an unpinned signer".into());
+    };
+    assert!(unapplied
+        .to_string()
+        .contains("passport_verifier_policy_signer_untrusted"));
     Ok(())
 }
 

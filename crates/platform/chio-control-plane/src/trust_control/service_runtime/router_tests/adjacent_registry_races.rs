@@ -388,10 +388,24 @@ async fn issued_token(
     Ok(serde_json::from_str(&body)?)
 }
 
+/// The pinned Subject signer of every registry policy in these tests.
+fn policy_pins() -> std::sync::Arc<chio_core::crypto::DisjointRoleKeys> {
+    std::sync::Arc::new(
+        chio_core::crypto::DisjointRoleKeys::from_pins([(
+            chio_core::crypto::AuthorityRole::Subject,
+            Keypair::from_seed(&[41; 32]).public_key(),
+        )])
+        .test_unwrap(),
+    )
+}
+
 fn policy(policy_id: &str) -> Result<SignedPassportVerifierPolicy, Box<dyn std::error::Error>> {
     let now = chio_test_support::clock::unix_seconds();
     Ok(chio_credentials::create_signed_passport_verifier_policy(
-        &Keypair::from_seed(&[41; 32]),
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Subject,
+            std::sync::Arc::new(Keypair::from_seed(&[41; 32])),
+        ),
         policy_id,
         "verifier",
         now,
@@ -407,10 +421,11 @@ async fn an_unrelated_policy_upsert_cannot_restore_a_deleted_policy() -> TestRes
     let removed = policy("removed")?;
     let added = policy("unrelated")?;
     let mut initial = VerifierPolicyRegistry::default();
-    initial.upsert(removed)?;
+    initial.upsert(removed, policy_pins().as_ref())?;
     let bytes = canonical_json_bytes(&initial)?;
     let mut state = metrics_state("service-secret");
     state.config.verifier_policies_file = Some(path.clone());
+    state.config.trusted_passport_verifier_policy_keys = Some(policy_pins());
     std::fs::write(&path, &bytes)?;
     let (pause, mut opened) =
         crate::signed_input::read_pause::ReadPause::install(&path, HANG_GUARD)?;
@@ -494,13 +509,18 @@ async fn invalid_policy_preserves_the_original_400_body_and_leaves_bytes_unchang
     let path = directory.path().join("policies.json");
     let mut state = metrics_state("service-secret");
     state.config.verifier_policies_file = Some(path.clone());
+    state.config.trusted_passport_verifier_policy_keys = Some(policy_pins());
     let mut registry = VerifierPolicyRegistry::default();
-    registry.upsert(policy("kept")?)?;
+    registry.upsert(policy("kept")?, policy_pins().as_ref())?;
     std::fs::write(&path, canonical_json_bytes(&registry)?)?;
     let before = std::fs::read(&path)?;
     let mut document = policy("invalid")?;
     document.body.verifier = "substituted-verifier".to_string();
-    let expected = verify_signed_passport_verifier_policy(&document)
+    let expected =
+        crate::passport_verifier::verify_trusted_passport_verifier_policy(
+            &document,
+            policy_pins().as_ref(),
+        )
         .err()
         .ok_or("tampered policy was valid")?;
     let response = handle_upsert_verifier_policy(
@@ -561,6 +581,7 @@ async fn public_token_work_cannot_starve_unrelated_operator_mutation() -> TestRe
     let path = directory.path().join("operator-policies.json");
     let mut operator = first.state.clone();
     operator.config.verifier_policies_file = Some(path.clone());
+    operator.config.trusted_passport_verifier_policy_keys = Some(policy_pins());
     let document = policy("operator")?;
     let response = handle_upsert_verifier_policy(
         State(operator.clone()),

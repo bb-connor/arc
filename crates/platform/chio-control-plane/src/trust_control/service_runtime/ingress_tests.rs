@@ -1,5 +1,6 @@
 //! Exercise the shipped router, including method selection and retained stores.
 use super::*;
+use chio_test_support::prelude::*;
 use axum::body::Body;
 use axum::http::Request;
 use tower::ServiceExt;
@@ -51,9 +52,23 @@ fn certification() -> Result<SignedCertificationCheck, Box<dyn std::error::Error
     })
 }
 
+/// The pinned Subject signer of every registry policy in these tests.
+fn policy_pins() -> std::sync::Arc<chio_core::crypto::DisjointRoleKeys> {
+    std::sync::Arc::new(
+        chio_core::crypto::DisjointRoleKeys::from_pins([(
+            chio_core::crypto::AuthorityRole::Subject,
+            Keypair::from_seed(&[75; 32]).public_key(),
+        )])
+        .test_unwrap(),
+    )
+}
+
 fn policy() -> Result<SignedPassportVerifierPolicy, Box<dyn std::error::Error>> {
     Ok(chio_credentials::create_signed_passport_verifier_policy(
-        &Keypair::from_seed(&[75; 32]),
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Subject,
+            std::sync::Arc::new(Keypair::from_seed(&[75; 32])),
+        ),
         "ingress-policy",
         "https://verifier.example",
         1,
@@ -170,6 +185,7 @@ async fn ingress_verifier_policy_rejects_lossy_numbers_and_invalid_signatures_wi
     let path = temp.path().join("policies.json");
     let mut state = metrics_state("service-secret");
     state.config.verifier_policies_file = Some(path.clone());
+    state.config.trusted_passport_verifier_policy_keys = Some(policy_pins());
     let router = super::super::build_router(state);
     let uri = PASSPORT_VERIFIER_POLICY_PATH.replace("{policy_id}", "ingress-policy");
     let honest = serde_json::to_string(&policy()?)?;

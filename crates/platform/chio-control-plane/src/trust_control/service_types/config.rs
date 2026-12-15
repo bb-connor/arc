@@ -170,11 +170,12 @@ impl TrustServiceConfig {
         })
     }
 
-    /// The one resolver for registry passport verifier policy signers.
+    /// The one resolver for registry passport verifier policy signers. The
+    /// set is shared, so a registry write lane can carry it.
     pub(crate) fn passport_verifier_policy_keys(
         &self,
-    ) -> Result<&chio_core::crypto::DisjointRoleKeys, CliError> {
-        self.trusted_passport_verifier_policy_keys.as_deref().ok_or_else(|| {
+    ) -> Result<Arc<chio_core::crypto::DisjointRoleKeys>, CliError> {
+        self.trusted_passport_verifier_policy_keys.clone().ok_or_else(|| {
             CliError::cli_other_error(
                 crate::passport_verifier::PASSPORT_VERIFIER_POLICY_SIGNERS_UNCONFIGURED
                     .to_string(),

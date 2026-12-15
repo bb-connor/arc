@@ -556,14 +556,16 @@ pub(crate) async fn handle_upsert_verifier_policy(
         Ok(path) => path,
         Err(response) => return response,
     };
+    let trusted = match state.config.passport_verifier_policy_keys() {
+        Ok(trusted) => trusted,
+        Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
+    };
     let lane = state.operator_registry_write_lane.clone();
     run_registry_transaction(&lane, move || {
         VerifierPolicyRegistry::update(&path, |registry| {
             document.body.policy_id = policy_id;
-            verify_signed_passport_verifier_policy(&document)
-                .map_err(RegistryOperationError::bad_request)?;
             registry
-                .upsert(document.clone())
+                .upsert(document.clone(), trusted.as_ref())
                 .map_err(RegistryOperationError::bad_request)?;
             Ok(document)
         })
@@ -635,11 +637,15 @@ pub(crate) async fn handle_create_passport_challenge(
                 "trust service is missing --verifier-policies-file for policy references",
             );
         };
+        let trusted = match state.config.passport_verifier_policy_keys() {
+            Ok(trusted) => trusted,
+            Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
+        };
         let registry = match VerifierPolicyRegistry::load(registry_path) {
             Ok(registry) => registry,
             Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
         };
-        let document = match registry.active_policy(policy_id, now) {
+        let document = match registry.active_policy(policy_id, now, trusted.as_ref()) {
             Ok(document) => document,
             Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
         };
@@ -759,7 +765,7 @@ fn verify_passport_challenge_payload(
     }
     let challenge = expected_challenge.unwrap_or(&payload.presentation.challenge);
     let (resolved_policy, policy_source) = match resolve_verifier_policy_for_challenge(
-        state.config.verifier_policies_file.as_deref(),
+        &state.config,
         challenge,
         now,
     ) {
@@ -1624,7 +1630,7 @@ pub(crate) async fn execute_federated_issue(
     }
 
     let (resolved_policy, policy_source) = match resolve_verifier_policy_for_challenge(
-        state.config.verifier_policies_file.as_deref(),
+        &state.config,
         &payload.expected_challenge,
         now,
     ) {

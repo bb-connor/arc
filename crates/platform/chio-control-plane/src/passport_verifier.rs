@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use chio_core::crypto::{AuthorityRole, RoleKeyResolver};
 use chio_core::{canonical_json_bytes, sha256_hex, Keypair};
 use chio_credentials::{
     build_oid4vci_passport_offer, ensure_signed_passport_verifier_policy_active,
@@ -107,12 +108,12 @@ impl VerifierPolicyRegistry {
                         registry.version
                     )));
                 }
+                // Integrity only: a stored policy from an unpinned signer stays
+                // listable and deletable, but is never stored or applied.
                 for (key, document) in &registry.policies {
                     if key != &document.body.policy_id {
                         return Err(CliError::RecordBinding("policy_id"));
                     }
-                    verify_signed_passport_verifier_policy(document)
-                        .map_err(|error| CliError::policy_error(error.to_string()))?;
                 }
                 Ok(registry)
             }
@@ -152,26 +153,32 @@ impl VerifierPolicyRegistry {
         self.policies.get(policy_id)
     }
 
+    /// The stored policy `policy_id`, signed by a `trusted` Subject key and
+    /// active at `now`.
     pub fn active_policy(
         &self,
         policy_id: &str,
         now: u64,
+        trusted: &dyn RoleKeyResolver,
     ) -> Result<&SignedPassportVerifierPolicy, CliError> {
         let Some(document) = self.get(policy_id) else {
             return Err(CliError::policy_error(format!(
                 "verifier policy `{policy_id}` was not found"
             )));
         };
-        verify_signed_passport_verifier_policy(document)
-            .map_err(|error| CliError::policy_error(error.to_string()))?;
+        verify_trusted_passport_verifier_policy(document, trusted)?;
         ensure_signed_passport_verifier_policy_active(document, now)
             .map_err(|error| CliError::policy_error(error.to_string()))?;
         Ok(document)
     }
 
-    pub fn upsert(&mut self, document: SignedPassportVerifierPolicy) -> Result<(), CliError> {
-        verify_signed_passport_verifier_policy(&document)
-            .map_err(|error| CliError::policy_error(error.to_string()))?;
+    /// Stores `document` only when a `trusted` Subject key signed it.
+    pub fn upsert(
+        &mut self,
+        document: SignedPassportVerifierPolicy,
+        trusted: &dyn RoleKeyResolver,
+    ) -> Result<(), CliError> {
+        verify_trusted_passport_verifier_policy(&document, trusted)?;
         self.policies
             .insert(document.body.policy_id.clone(), document);
         Ok(())
@@ -180,6 +187,26 @@ impl VerifierPolicyRegistry {
     pub fn remove(&mut self, policy_id: &str) -> bool {
         self.policies.remove(policy_id).is_some()
     }
+}
+
+/// Accepts a registry verifier policy only from a pinned signer: an unpinned
+/// signer is refused before any signature work, then the signature is
+/// checked under the pinned Subject key.
+pub fn verify_trusted_passport_verifier_policy(
+    document: &SignedPassportVerifierPolicy,
+    trusted: &dyn RoleKeyResolver,
+) -> Result<(), CliError> {
+    if trusted
+        .resolve(AuthorityRole::Subject, &document.body.signer)
+        .is_none()
+    {
+        return Err(CliError::policy_error(format!(
+            "passport_verifier_policy_signer_untrusted: passport verifier policy signer {} is not a trusted signer",
+            document.body.signer
+        )));
+    }
+    verify_signed_passport_verifier_policy(document, trusted)
+        .map_err(|error| CliError::policy_error(error.to_string()))
 }
 
 /// A registry transaction failure, preserving the caller's typed refusal.

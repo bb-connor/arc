@@ -636,7 +636,7 @@ pub(crate) fn load_certification_discovery_network_for_admin(
 /// Resolves the challenge policy, reading a referenced policy from the
 /// registry file as it is now. One call reads the file once.
 pub(crate) fn resolve_verifier_policy_for_challenge(
-    registry_path: Option<&Path>,
+    config: &TrustServiceConfig,
     challenge: &PassportPresentationChallenge,
     now: u64,
 ) -> Result<(Option<PassportVerifierPolicy>, Option<String>), CliError> {
@@ -646,13 +646,14 @@ pub(crate) fn resolve_verifier_policy_for_challenge(
     let Some(reference) = challenge.policy_ref.as_ref() else {
         return Ok((None, None));
     };
-    let Some(registry_path) = registry_path else {
+    let Some(registry_path) = config.verifier_policies_file.as_deref() else {
         return Err(CliError::cli_other_error(
             "verifier policy reference requires a configured verifier policy registry".to_string(),
         ));
     };
+    let trusted = config.passport_verifier_policy_keys()?;
     let registry = VerifierPolicyRegistry::load(registry_path)?;
-    let document = registry.active_policy(&reference.policy_id, now)?;
+    let document = registry.active_policy(&reference.policy_id, now, trusted.as_ref())?;
     if document.body.verifier != challenge.verifier {
         return Err(CliError::cli_other_error(format!(
             "verifier policy `{}` is bound to verifier `{}` but challenge expects `{}`",
