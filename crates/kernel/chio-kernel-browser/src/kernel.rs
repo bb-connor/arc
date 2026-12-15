@@ -359,9 +359,7 @@ impl PortableKernelCore {
             .ok_or_else(|| {
                 BindingError::new("receipt_signer_untrusted", "receipt signer is not pinned")
             })?;
-        if !matches!(receipt.verify_signature(&signer), Ok(true))
-            || !matches!(receipt.action.verify_hash(), Ok(true))
-        {
+        if !matches!(receipt.verify_signature(&signer), Ok(true)) {
             return Err(BindingError::new(
                 "receipt_signature_invalid",
                 "invalid signature, receipt id or action hash",

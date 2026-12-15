@@ -74,9 +74,9 @@ fn receipt_signed_by_trusted_kernel(receipt: &ChioReceipt, keys: &dyn RoleKeyRes
     else {
         return false;
     };
-    // Core verifies the canonical receipt ID as part of signature verification.
+    // Core verifies the canonical receipt ID and the action parameter hash
+    // as part of signature verification.
     receipt.verify_signature(&pinned).unwrap_or(false)
-        && receipt.action.verify_hash().unwrap_or(false)
 }
 
 fn receipt_authority_valid(receipt: &ChioReceipt, config: &ReputationConfig) -> bool {

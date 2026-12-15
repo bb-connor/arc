@@ -175,7 +175,6 @@ impl RecoveryBinding {
             || !receipt
                 .verify_signature_for_subject(&self.key, &self.subject)
                 .map_err(|_| Self::mismatch())?
-            || !receipt.action.verify_hash().map_err(|_| Self::mismatch())?
         {
             return Err(Self::mismatch());
         }

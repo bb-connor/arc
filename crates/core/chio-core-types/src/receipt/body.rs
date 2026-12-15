@@ -398,6 +398,9 @@ impl ChioReceipt {
     /// [`CHIO_RECEIPT_SCHEMA`] or [`CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA`].
     /// The caller resolves `pinned` for that schema's role. Any other schema
     /// refuses.
+    ///
+    /// An authentic receipt whose `action.parameter_hash` is not the hash of
+    /// its parameters is refused with [`Error::ReceiptParameterHashMismatch`].
     pub fn verify_signature_under(&self, schema: &str, pinned: &PublicKey) -> Result<bool> {
         if schema != CHIO_RECEIPT_SCHEMA && schema != CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA {
             return Err(Error::RoleRefusedSchema {
@@ -416,12 +419,18 @@ impl ChioReceipt {
             return Ok(false);
         }
         let signing_body = ChioReceiptSigningBody::from(&body);
-        wrapped_verdict(verify_wrapped(
+        let authentic = wrapped_verdict(verify_wrapped(
             pinned,
             schema,
             &signing_body,
             &self.signature,
-        ))
+        ))?;
+        // The signature binds `parameter_hash`, not the parameters, so an
+        // authentic receipt must also carry the parameters its hash names.
+        if authentic && !self.action.verify_hash()? {
+            return Err(Error::ReceiptParameterHashMismatch);
+        }
+        Ok(authentic)
     }
 
     /// Check the receipt signature and its binding to an independently

@@ -140,9 +140,7 @@ fn invalid() -> CliError {
 
 fn verify_receipt(receipt: &ChioReceipt, pin: &PublicKey) -> Result<(), CliError> {
     // verify_signature recomputes the canonical body ID without rebinding a nonce.
-    if !receipt.verify_signature(pin).map_err(error)?
-        || !receipt.action.verify_hash().map_err(error)?
-    {
+    if !receipt.verify_signature(pin).map_err(error)? {
         return Err(invalid());
     }
     Ok(())
