@@ -751,8 +751,7 @@ pub fn base_remote_config(dir: &Path, listen: SocketAddr) -> RemoteServeHttpConf
 }
 
 fn write_signed_manifest(dir: &Path) -> (PathBuf, String) {
-    let (signer, public_key) =
-        crate::tests::test_manifest_signer().expect("hosted MCP test manifest signer");
+    let (signer, public_key) = crate::tests::test_manifest_signer();
     let manifest = ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.to_string(),
         server_id: "wrapped-http-mock".to_string(),
@@ -788,6 +787,7 @@ fn write_signed_manifest(dir: &Path) -> (PathBuf, String) {
             environment_variables: None,
             native_syscall_profile: chio_manifest::NativeSyscallProfile::NativeStandardV1,
         }),
+        signer: public_key.id(),
     };
     let signed = sign_manifest(&manifest, &signer).expect("sign hosted MCP test manifest");
     let path = dir.join("signed-tool-manifest.json");
@@ -796,7 +796,7 @@ fn write_signed_manifest(dir: &Path) -> (PathBuf, String) {
         serde_json::to_vec_pretty(&signed).expect("serialize hosted MCP test manifest"),
     )
     .expect("write hosted MCP test manifest");
-    (path, public_key)
+    (path, public_key.to_text())
 }
 
 fn spawn_static_bearer_server_thread(

@@ -253,16 +253,15 @@ fn test_kernel_config(
     Ok(config)
 }
 
-/// A fresh Manifest role signer and its registered `pk1.` key text.
-pub(crate) fn test_manifest_signer(
-) -> Result<(chio_core::crypto::RoleSigner, String), Box<dyn std::error::Error>> {
-    use chio_core::crypto::Signer as _;
+/// A fresh Manifest role signer and its registered public key.
+pub(crate) fn test_manifest_signer() -> (chio_core::crypto::RoleSigner, PublicKey) {
+    let key = Keypair::generate();
+    let public_key = key.public_key();
     let signer = chio_core::crypto::RoleSigner::new(
         chio_core::crypto::AuthorityRole::Manifest,
-        Arc::new(Keypair::generate()),
+        Arc::new(key),
     );
-    let public_key = signer.public_key()?.to_text();
-    Ok((signer, public_key))
+    (signer, public_key)
 }
 
 fn empty_header_map() -> HeaderMap {
@@ -393,7 +392,7 @@ fn configure_signed_manifest_with_flow(
     directory: &std::path::Path,
     flow: Option<chio_manifest::ToolFlowDeclaration>,
 ) -> PathBuf {
-    let (signer, public_key) = test_manifest_signer().expect("remote MCP test manifest signer");
+    let (signer, public_key) = test_manifest_signer();
     let manifest = chio_manifest::ToolManifest {
         schema: chio_manifest::TOOL_MANIFEST_SCHEMA.to_string(),
         server_id: config.server_id.clone(),
@@ -423,6 +422,7 @@ fn configure_signed_manifest_with_flow(
             environment_variables: None,
             native_syscall_profile: chio_manifest::NativeSyscallProfile::NativeMinimalV1,
         }),
+        signer: public_key.id(),
     };
     let signed =
         chio_manifest::sign_manifest(&manifest, &signer).expect("sign remote MCP test manifest");
@@ -433,7 +433,7 @@ fn configure_signed_manifest_with_flow(
     )
     .expect("write remote MCP test manifest");
     config.signed_manifest_path = Some(path.clone());
-    config.manifest_public_key = Some(public_key);
+    config.manifest_public_key = Some(public_key.to_text());
     path
 }
 

@@ -107,6 +107,7 @@ fn edge_fixture(
         }],
         server_tools: vec![],
         required_permissions: None,
+        signer: edge::manifest_signer_id(1),
     };
     Ok((
         ChioMcpEdge::new(
