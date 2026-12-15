@@ -1758,7 +1758,7 @@ dependencies = [
 
 [[package]]
 name = "bilateral-invocation"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-federation",
@@ -2203,7 +2203,7 @@ dependencies = [
 
 [[package]]
 name = "chio-a2a-adapter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arbitrary",
  "async-trait",
@@ -2226,7 +2226,7 @@ dependencies = [
 
 [[package]]
 name = "chio-a2a-edge"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-core-types",
@@ -2245,7 +2245,7 @@ dependencies = [
 
 [[package]]
 name = "chio-acp-edge"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arbitrary",
  "async-trait",
@@ -2266,7 +2266,7 @@ dependencies = [
 
 [[package]]
 name = "chio-acp-proxy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-core-types",
@@ -2284,7 +2284,7 @@ dependencies = [
 
 [[package]]
 name = "chio-adversarial-suite"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hex",
  "serde",
@@ -2295,7 +2295,7 @@ dependencies = [
 
 [[package]]
 name = "chio-ag-ui-proxy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core",
  "chio-kernel-core",
@@ -2307,7 +2307,7 @@ dependencies = [
 
 [[package]]
 name = "chio-anchor"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
@@ -2332,7 +2332,7 @@ dependencies = [
 
 [[package]]
 name = "chio-anthropic-tools-adapter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-core-types",
@@ -2348,7 +2348,7 @@ dependencies = [
 
 [[package]]
 name = "chio-api-protect"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "axum 0.8.8",
@@ -2386,7 +2386,7 @@ dependencies = [
 
 [[package]]
 name = "chio-appraisal"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-fiscal",
@@ -2398,7 +2398,7 @@ dependencies = [
 
 [[package]]
 name = "chio-arena"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-core-types",
@@ -2417,7 +2417,7 @@ dependencies = [
 
 [[package]]
 name = "chio-attest-buyer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-attest-buyer-core",
  "chio-core-types",
@@ -2429,7 +2429,7 @@ dependencies = [
 
 [[package]]
 name = "chio-attest-buyer-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-federation",
@@ -2444,7 +2444,7 @@ dependencies = [
 
 [[package]]
 name = "chio-attest-loopback"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "chio-attest-buyer-core",
@@ -2460,7 +2460,7 @@ dependencies = [
 
 [[package]]
 name = "chio-attest-verify"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-adversarial-suite",
  "chio-core-types",
@@ -2477,7 +2477,7 @@ dependencies = [
 
 [[package]]
 name = "chio-autonomy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-market",
@@ -2489,7 +2489,7 @@ dependencies = [
 
 [[package]]
 name = "chio-bedrock-converse-adapter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aws-sdk-bedrockruntime",
  "aws-sdk-sts",
@@ -2512,7 +2512,7 @@ dependencies = [
 
 [[package]]
 name = "chio-binding-helpers"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core",
  "chio-core-types",
@@ -2526,7 +2526,7 @@ dependencies = [
 
 [[package]]
 name = "chio-bindings-ffi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-binding-helpers",
  "chio-core",
@@ -2537,7 +2537,7 @@ dependencies = [
 
 [[package]]
 name = "chio-bounded"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "loom",
  "proptest",
@@ -2545,7 +2545,7 @@ dependencies = [
 
 [[package]]
 name = "chio-bundle-verify"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-errors",
@@ -2561,7 +2561,7 @@ dependencies = [
 
 [[package]]
 name = "chio-cage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-cage-init",
  "chio-cage-plan",
@@ -2576,7 +2576,7 @@ dependencies = [
 
 [[package]]
 name = "chio-cage-init"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-cage-plan",
  "chio-test-support",
@@ -2589,7 +2589,7 @@ dependencies = [
 
 [[package]]
 name = "chio-cage-plan"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "libc",
@@ -2600,7 +2600,7 @@ dependencies = [
 
 [[package]]
 name = "chio-chaos"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-guards",
@@ -2620,7 +2620,7 @@ dependencies = [
 
 [[package]]
 name = "chio-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -2740,7 +2740,7 @@ dependencies = [
 
 [[package]]
 name = "chio-cohere-tools-adapter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-core-types",
@@ -2757,7 +2757,7 @@ dependencies = [
 
 [[package]]
 name = "chio-config"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arbitrary",
  "chio-core",
@@ -2772,7 +2772,7 @@ dependencies = [
 
 [[package]]
 name = "chio-conformance"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2846,7 +2846,7 @@ dependencies = [
 
 [[package]]
 name = "chio-control-plane"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "axum 0.8.8",
@@ -2946,7 +2946,7 @@ dependencies = [
 
 [[package]]
 name = "chio-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-appraisal",
  "chio-autonomy",
@@ -2971,7 +2971,7 @@ dependencies = [
 
 [[package]]
 name = "chio-core-types"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aws-lc-rs",
  "chio-security-types",
@@ -3004,7 +3004,7 @@ dependencies = [
 
 [[package]]
 name = "chio-cpp-kernel-ffi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64ct",
  "chio-core-types",
@@ -3018,7 +3018,7 @@ dependencies = [
 
 [[package]]
 name = "chio-credentials"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arbitrary",
  "base64 0.22.1",
@@ -3043,7 +3043,7 @@ dependencies = [
 
 [[package]]
 name = "chio-credit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-appraisal",
  "chio-core-types",
@@ -3062,7 +3062,7 @@ dependencies = [
 
 [[package]]
 name = "chio-cross-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-core-types",
@@ -3077,7 +3077,7 @@ dependencies = [
 
 [[package]]
 name = "chio-custody-hw"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64ct",
  "chio-core-types",
@@ -3100,7 +3100,7 @@ dependencies = [
 
 [[package]]
 name = "chio-data-guards"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core",
  "chio-guards",
@@ -3118,7 +3118,7 @@ dependencies = [
 
 [[package]]
 name = "chio-data-guards-redactors-default"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "regex",
  "serde",
@@ -3128,7 +3128,7 @@ dependencies = [
 
 [[package]]
 name = "chio-decision-model"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-fixed",
  "proptest",
@@ -3136,7 +3136,7 @@ dependencies = [
 
 [[package]]
 name = "chio-decoy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chacha20poly1305",
  "chio-core-types",
@@ -3158,7 +3158,7 @@ dependencies = [
 
 [[package]]
 name = "chio-did"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arbitrary",
  "chio-core-types",
@@ -3170,7 +3170,7 @@ dependencies = [
 
 [[package]]
 name = "chio-disclosure-lineage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "serde",
@@ -3180,7 +3180,7 @@ dependencies = [
 
 [[package]]
 name = "chio-e2e"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-core-types",
@@ -3193,7 +3193,7 @@ dependencies = [
 
 [[package]]
 name = "chio-edge-metrics"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-kernel",
  "chio-metrics-spec",
@@ -3201,7 +3201,7 @@ dependencies = [
 
 [[package]]
 name = "chio-egress-contract"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-pki",
@@ -3219,7 +3219,7 @@ dependencies = [
 
 [[package]]
 name = "chio-envoy-ext-authz"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "hex",
@@ -3237,7 +3237,7 @@ dependencies = [
 
 [[package]]
 name = "chio-errors"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "thiserror 1.0.69",
@@ -3245,7 +3245,7 @@ dependencies = [
 
 [[package]]
 name = "chio-eval-receipt"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "serde_json",
@@ -3254,7 +3254,7 @@ dependencies = [
 
 [[package]]
 name = "chio-example-enriched-inspector"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-guard-sdk",
  "chio-guard-sdk-macros",
@@ -3263,7 +3263,7 @@ dependencies = [
 
 [[package]]
 name = "chio-example-tool-gate"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-guard-sdk",
  "chio-guard-sdk-macros",
@@ -3272,7 +3272,7 @@ dependencies = [
 
 [[package]]
 name = "chio-external-guards"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3294,7 +3294,7 @@ dependencies = [
 
 [[package]]
 name = "chio-federation"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "chio-core-types",
@@ -3318,7 +3318,7 @@ dependencies = [
 
 [[package]]
 name = "chio-federation-authority"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-attest-buyer-core",
  "chio-core-types",
@@ -3334,14 +3334,14 @@ dependencies = [
 
 [[package]]
 name = "chio-file-custody"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "chio-fincred"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "serde",
@@ -3350,7 +3350,7 @@ dependencies = [
 
 [[package]]
 name = "chio-finding"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "chio-core-types",
@@ -3364,7 +3364,7 @@ dependencies = [
 
 [[package]]
 name = "chio-finding-challenge"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-finding",
@@ -3379,7 +3379,7 @@ dependencies = [
 
 [[package]]
 name = "chio-finding-hosted-edge"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -3417,7 +3417,7 @@ dependencies = [
 
 [[package]]
 name = "chio-finding-market-canary"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-control-plane",
  "chio-core-types",
@@ -3438,7 +3438,7 @@ dependencies = [
 
 [[package]]
 name = "chio-finding-market-migrations"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "sqlx-core",
  "sqlx-macros",
@@ -3447,7 +3447,7 @@ dependencies = [
 
 [[package]]
 name = "chio-finding-market-migrator"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-finding-market-store-postgres",
  "clap 4.6.0",
@@ -3456,7 +3456,7 @@ dependencies = [
 
 [[package]]
 name = "chio-finding-market-port"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-core-types",
@@ -3467,7 +3467,7 @@ dependencies = [
 
 [[package]]
 name = "chio-finding-market-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-control-plane",
  "chio-core-types",
@@ -3485,7 +3485,7 @@ dependencies = [
 
 [[package]]
 name = "chio-finding-market-store-postgres"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-core-types",
@@ -3507,7 +3507,7 @@ dependencies = [
 
 [[package]]
 name = "chio-finding-verifier"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-appraisal",
  "chio-core-types",
@@ -3524,7 +3524,7 @@ dependencies = [
 
 [[package]]
 name = "chio-finding-worker"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-finding-market-store-postgres",
@@ -3544,7 +3544,7 @@ dependencies = [
 
 [[package]]
 name = "chio-finding-worker-daemon"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-control-plane",
  "chio-core-types",
@@ -3562,7 +3562,7 @@ dependencies = [
 
 [[package]]
 name = "chio-fiscal"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-listing",
@@ -3575,7 +3575,7 @@ dependencies = [
 
 [[package]]
 name = "chio-fixed"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proptest",
  "serde",
@@ -3584,7 +3584,7 @@ dependencies = [
 
 [[package]]
 name = "chio-fixture-rng"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "rand_chacha 0.3.1",
@@ -3593,7 +3593,7 @@ dependencies = [
 
 [[package]]
 name = "chio-flow"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-security-types",
@@ -3604,7 +3604,7 @@ dependencies = [
 
 [[package]]
 name = "chio-formal-diff-tests"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-anchor",
@@ -3621,7 +3621,7 @@ dependencies = [
 
 [[package]]
 name = "chio-gemini-tools-adapter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-core-types",
@@ -3637,7 +3637,7 @@ dependencies = [
 
 [[package]]
 name = "chio-governance"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-listing",
@@ -3648,7 +3648,7 @@ dependencies = [
 
 [[package]]
 name = "chio-groq-tools-adapter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-core-types",
@@ -3665,7 +3665,7 @@ dependencies = [
 
 [[package]]
 name = "chio-guard-registry"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-egress-contract",
@@ -3685,7 +3685,7 @@ dependencies = [
 
 [[package]]
 name = "chio-guard-sdk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -3693,7 +3693,7 @@ dependencies = [
 
 [[package]]
 name = "chio-guard-sdk-macros"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3702,7 +3702,7 @@ dependencies = [
 
 [[package]]
 name = "chio-guards"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3731,7 +3731,7 @@ dependencies = [
 
 [[package]]
 name = "chio-hosted-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-control-plane",
  "chio-mcp-remote",
@@ -3739,7 +3739,7 @@ dependencies = [
 
 [[package]]
 name = "chio-http-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-core",
@@ -3767,7 +3767,7 @@ dependencies = [
 
 [[package]]
 name = "chio-http-serve"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum 0.8.8",
  "base64 0.22.1",
@@ -3785,7 +3785,7 @@ dependencies = [
 
 [[package]]
 name = "chio-http-session"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-bounded",
  "chio-kernel",
@@ -3798,7 +3798,7 @@ dependencies = [
 
 [[package]]
 name = "chio-kernel"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -3857,7 +3857,7 @@ dependencies = [
 
 [[package]]
 name = "chio-kernel-browser"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64ct",
  "chio-core-types",
@@ -3875,7 +3875,7 @@ dependencies = [
 
 [[package]]
 name = "chio-kernel-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arbitrary",
  "arc-swap",
@@ -3891,7 +3891,7 @@ dependencies = [
 
 [[package]]
 name = "chio-kernel-mobile"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64ct",
  "chio-core-types",
@@ -3911,7 +3911,7 @@ dependencies = [
 
 [[package]]
 name = "chio-keyring"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-file-custody",
@@ -3934,7 +3934,7 @@ dependencies = [
 
 [[package]]
 name = "chio-lineage"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "serde",
@@ -3944,7 +3944,7 @@ dependencies = [
 
 [[package]]
 name = "chio-link"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alloy-contract",
  "alloy-json-rpc",
@@ -3966,7 +3966,7 @@ dependencies = [
 
 [[package]]
 name = "chio-listing"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-spec-validate",
@@ -3977,7 +3977,7 @@ dependencies = [
 
 [[package]]
 name = "chio-lms"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.4.2",
  "hex",
@@ -3998,7 +3998,7 @@ dependencies = [
 
 [[package]]
 name = "chio-loadgen"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-core",
@@ -4014,7 +4014,7 @@ dependencies = [
 
 [[package]]
 name = "chio-log-redact"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-data-guards-redactors-default",
  "thiserror 1.0.69",
@@ -4024,7 +4024,7 @@ dependencies = [
 
 [[package]]
 name = "chio-lsp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-errors",
  "criterion",
@@ -4038,7 +4038,7 @@ dependencies = [
 
 [[package]]
 name = "chio-manifest"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-cage-plan",
  "chio-core",
@@ -4053,7 +4053,7 @@ dependencies = [
 
 [[package]]
 name = "chio-market"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-appraisal",
  "chio-core-types",
@@ -4068,7 +4068,7 @@ dependencies = [
 
 [[package]]
 name = "chio-mcp-adapter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arbitrary",
  "async-trait",
@@ -4089,7 +4089,7 @@ dependencies = [
 
 [[package]]
 name = "chio-mcp-adapter-integration"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "chio-mcp-edge",
@@ -4102,7 +4102,7 @@ dependencies = [
 
 [[package]]
 name = "chio-mcp-edge"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arbitrary",
  "async-trait",
@@ -4125,7 +4125,7 @@ dependencies = [
 
 [[package]]
 name = "chio-mcp-remote"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -4172,7 +4172,7 @@ dependencies = [
 
 [[package]]
 name = "chio-mercury"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-bundle-verify",
  "chio-control-plane",
@@ -4190,7 +4190,7 @@ dependencies = [
 
 [[package]]
 name = "chio-mercury-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-kernel",
@@ -4202,7 +4202,7 @@ dependencies = [
 
 [[package]]
 name = "chio-metering"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core",
  "chrono",
@@ -4214,11 +4214,11 @@ dependencies = [
 
 [[package]]
 name = "chio-metrics-spec"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "chio-mistral-tools-adapter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-core-types",
@@ -4235,7 +4235,7 @@ dependencies = [
 
 [[package]]
 name = "chio-ollama-tools-adapter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-manifest",
@@ -4249,7 +4249,7 @@ dependencies = [
 
 [[package]]
 name = "chio-open-market"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "chio-core-types",
@@ -4267,7 +4267,7 @@ dependencies = [
 
 [[package]]
 name = "chio-openai-adapter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-core-types",
@@ -4288,7 +4288,7 @@ dependencies = [
 
 [[package]]
 name = "chio-openapi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-http-core",
@@ -4301,7 +4301,7 @@ dependencies = [
 
 [[package]]
 name = "chio-openapi-mcp-bridge"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arbitrary",
  "async-trait",
@@ -4320,7 +4320,7 @@ dependencies = [
 
 [[package]]
 name = "chio-otel-receipt-exporter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core",
  "chio-kernel",
@@ -4335,7 +4335,7 @@ dependencies = [
 
 [[package]]
 name = "chio-pki"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-tls",
  "rcgen",
@@ -4350,7 +4350,7 @@ dependencies = [
 
 [[package]]
 name = "chio-policy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-appraisal",
  "chio-core",
@@ -4372,7 +4372,7 @@ dependencies = [
 
 [[package]]
 name = "chio-predicate-dag"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-fixed",
  "proptest",
@@ -4381,7 +4381,7 @@ dependencies = [
 
 [[package]]
 name = "chio-process"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4406,11 +4406,11 @@ dependencies = [
 
 [[package]]
 name = "chio-profile-probe"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "chio-proof-room"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum 0.8.8",
  "chio-core-types",
@@ -4440,7 +4440,7 @@ dependencies = [
 
 [[package]]
 name = "chio-provider-adapter-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-core-types",
@@ -4457,7 +4457,7 @@ dependencies = [
 
 [[package]]
 name = "chio-provider-conformance"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-anthropic-tools-adapter",
  "chio-bedrock-converse-adapter",
@@ -4483,7 +4483,7 @@ dependencies = [
 
 [[package]]
 name = "chio-quarantine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-kernel",
@@ -4499,7 +4499,7 @@ dependencies = [
 
 [[package]]
 name = "chio-recovery"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-security-types",
@@ -4510,7 +4510,7 @@ dependencies = [
 
 [[package]]
 name = "chio-reference-tools"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "hex",
@@ -4521,7 +4521,7 @@ dependencies = [
 
 [[package]]
 name = "chio-release-evidence"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "hex",
@@ -4533,7 +4533,7 @@ dependencies = [
 
 [[package]]
 name = "chio-replay-corpus"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-tee",
@@ -4548,7 +4548,7 @@ dependencies = [
 
 [[package]]
 name = "chio-replay-gate"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chrono",
@@ -4562,7 +4562,7 @@ dependencies = [
 
 [[package]]
 name = "chio-reputation"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "proptest",
@@ -4574,7 +4574,7 @@ dependencies = [
 
 [[package]]
 name = "chio-response-model"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-security-types",
@@ -4586,7 +4586,7 @@ dependencies = [
 
 [[package]]
 name = "chio-revocation-oracle"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-federation",
@@ -4605,7 +4605,7 @@ dependencies = [
 
 [[package]]
 name = "chio-rollback-anchor"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-sqlite-file-identity",
@@ -4617,7 +4617,7 @@ dependencies = [
 
 [[package]]
 name = "chio-runtime"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-kernel",
@@ -4633,7 +4633,7 @@ dependencies = [
 
 [[package]]
 name = "chio-runtime-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4664,7 +4664,7 @@ dependencies = [
 
 [[package]]
 name = "chio-runtime-harness"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-attest-buyer-core",
@@ -4685,7 +4685,7 @@ dependencies = [
 
 [[package]]
 name = "chio-runtime-proof-parity"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "serde",
@@ -4695,7 +4695,7 @@ dependencies = [
 
 [[package]]
 name = "chio-secret-broker"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-cage",
@@ -4737,7 +4737,7 @@ dependencies = [
 
 [[package]]
 name = "chio-secure-ipc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-test-support",
  "libc",
@@ -4749,7 +4749,7 @@ dependencies = [
 
 [[package]]
 name = "chio-security-kernel"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-core",
@@ -4770,7 +4770,7 @@ dependencies = [
 
 [[package]]
 name = "chio-security-types"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "jsonschema",
  "serde",
@@ -4780,7 +4780,7 @@ dependencies = [
 
 [[package]]
 name = "chio-selective-disclosure"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-disclosure-lineage",
@@ -4788,7 +4788,7 @@ dependencies = [
 
 [[package]]
 name = "chio-semantic-contracts"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-security-types",
@@ -4798,7 +4798,7 @@ dependencies = [
 
 [[package]]
 name = "chio-settle"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
@@ -4828,7 +4828,7 @@ dependencies = [
 
 [[package]]
 name = "chio-siem"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-egress-contract",
@@ -4851,7 +4851,7 @@ dependencies = [
 
 [[package]]
 name = "chio-signing-remote"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "chio-core-types",
@@ -4868,7 +4868,7 @@ dependencies = [
 
 [[package]]
 name = "chio-spec-codegen"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "heck",
  "jsonschema",
@@ -4883,7 +4883,7 @@ dependencies = [
 
 [[package]]
 name = "chio-spec-validate"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "jsonschema",
@@ -4892,7 +4892,7 @@ dependencies = [
 
 [[package]]
 name = "chio-sqlite-file-identity"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "nix",
@@ -4902,7 +4902,7 @@ dependencies = [
 
 [[package]]
 name = "chio-store-sqlite"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4951,7 +4951,7 @@ dependencies = [
 
 [[package]]
 name = "chio-supervisor"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "loom",
  "proptest",
@@ -4962,7 +4962,7 @@ dependencies = [
 
 [[package]]
 name = "chio-swarm-authority"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-test-support",
@@ -4975,7 +4975,7 @@ dependencies = [
 
 [[package]]
 name = "chio-tee"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arc-swap",
  "chio-core-types",
@@ -4998,7 +4998,7 @@ dependencies = [
 
 [[package]]
 name = "chio-tee-frame"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chrono",
@@ -5010,7 +5010,7 @@ dependencies = [
 
 [[package]]
 name = "chio-test-support"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-security-types",
  "serde",
@@ -5020,7 +5020,7 @@ dependencies = [
 
 [[package]]
 name = "chio-three-vendor-example"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-attest-loopback",
  "chio-core-types",
@@ -5030,7 +5030,7 @@ dependencies = [
 
 [[package]]
 name = "chio-tls"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aws-lc-rs",
  "rcgen",
@@ -5043,7 +5043,7 @@ dependencies = [
 
 [[package]]
 name = "chio-tool-call-fabric"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5058,7 +5058,7 @@ dependencies = [
 
 [[package]]
 name = "chio-tower"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "axum 0.8.8",
@@ -5091,7 +5091,7 @@ dependencies = [
 
 [[package]]
 name = "chio-trace-validate"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-kernel",
@@ -5105,7 +5105,7 @@ dependencies = [
 
 [[package]]
 name = "chio-transaction-passport"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-finding",
@@ -5124,7 +5124,7 @@ dependencies = [
 
 [[package]]
 name = "chio-underwriting"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-appraisal",
  "chio-core-types",
@@ -5135,7 +5135,7 @@ dependencies = [
 
 [[package]]
 name = "chio-verdict-matrix-driver-lambda"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-tls",
  "reqwest",
@@ -5146,7 +5146,7 @@ dependencies = [
 
 [[package]]
 name = "chio-wall"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-control-plane",
  "chio-core",
@@ -5167,7 +5167,7 @@ dependencies = [
 
 [[package]]
 name = "chio-wall-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5176,7 +5176,7 @@ dependencies = [
 
 [[package]]
 name = "chio-wasm-guards"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "arbitrary",
  "arc-swap",
@@ -5210,7 +5210,7 @@ dependencies = [
 
 [[package]]
 name = "chio-web3"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alloy-primitives",
  "chio-core-types",
@@ -5224,7 +5224,7 @@ dependencies = [
 
 [[package]]
 name = "chio-web3-bindings"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alloy",
  "chio-core",
@@ -5235,7 +5235,7 @@ dependencies = [
 
 [[package]]
 name = "chio-web3-release"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
@@ -5252,7 +5252,7 @@ dependencies = [
 
 [[package]]
 name = "chio-weights"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-provider-conformance",
@@ -5268,7 +5268,7 @@ dependencies = [
 
 [[package]]
 name = "chio-workflow"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core",
  "chio-workflow-preflight",
@@ -5280,7 +5280,7 @@ dependencies = [
 
 [[package]]
 name = "chio-workflow-preflight"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5802,7 +5802,7 @@ dependencies = [
 
 [[package]]
 name = "cross-provider-policy"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-provider-conformance",
  "clap 4.6.0",
@@ -7099,7 +7099,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hello-a2a"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-a2a-edge",
@@ -7112,7 +7112,7 @@ dependencies = [
 
 [[package]]
 name = "hello-acp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-acp-edge",
@@ -7125,7 +7125,7 @@ dependencies = [
 
 [[package]]
 name = "hello-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "async-trait",
  "chio-core",
@@ -7138,7 +7138,7 @@ dependencies = [
 
 [[package]]
 name = "hello-tool"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-kernel",
@@ -8568,7 +8568,7 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "otel-genai"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-kernel",
@@ -9597,7 +9597,7 @@ dependencies = [
 
 [[package]]
 name = "reference-swarm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-swarm-authority",
@@ -11664,7 +11664,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "ttfrh-bench"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "thiserror 1.0.69",
 ]
@@ -13491,7 +13491,7 @@ checksum = "66fee0b777b0f5ac1c69bb06d361268faafa61cd4682ae064a171c16c433e9e4"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chio-core-types",
  "chio-eval-receipt",
@@ -13568,7 +13568,7 @@ dependencies = [
 
 [[package]]
 name = "zed-chio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde_json",
  "toml 0.8.23",
