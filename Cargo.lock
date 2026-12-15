@@ -2524,6 +2524,7 @@ version = "0.1.0"
 dependencies = [
  "chio-attest-buyer-core",
  "chio-core-types",
+ "chio-kernel",
  "chio-runtime-core",
  "serde",
  "serde_json",
