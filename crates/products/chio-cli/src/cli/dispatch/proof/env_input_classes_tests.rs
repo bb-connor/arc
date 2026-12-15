@@ -30,15 +30,18 @@ fn with_pinned_document<T>(name: &'static str, bytes: &[u8], read: impl FnOnce()
 
 /// A resolver enrolling the test authority key under the authority-status role.
 fn authority_keys() -> chio_core_types::crypto::DisjointRoleKeys {
-    let role = chio_core_types::crypto::registered_wrapper_schema_role(
+    let Some(role) = chio_core_types::crypto::registered_wrapper_schema_role(
         chio_finding::FINDING_AUTHORITY_STATUS_SCHEMA_V1,
-    )
-    .unwrap();
-    chio_core_types::crypto::DisjointRoleKeys::from_pins([(
+    ) else {
+        panic!("the authority-status schema has no registered role");
+    };
+    match chio_core_types::crypto::DisjointRoleKeys::from_pins([(
         role,
         chio_core_types::Keypair::from_seed(&[121_u8; 32]).public_key(),
-    )])
-    .unwrap()
+    )]) {
+        Ok(keys) => keys,
+        Err(error) => panic!("authority key enrollment refused: {error}"),
+    }
 }
 
 fn authority_policy() -> chio_finding::FindingAuthorityKeyPolicy {
