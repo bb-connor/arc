@@ -239,7 +239,7 @@ fn strict_nonce_mode_dispatches_once_with_presented_nonce() {
 }
 
 #[test]
-fn strict_nonce_mode_nested_flow_operation_forwards_presented_nonce(
+fn strict_nonce_mode_nested_flow_operation_refuses_a_presented_nonce(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (mut kernel, agent_kp, scope, mut cfg) = kernel_with_nonce();
     cfg.require_nonce = true;
@@ -277,16 +277,21 @@ fn strict_nonce_mode_nested_flow_operation_forwards_presented_nonce(
     };
     let mut client = NoopNestedFlowClient;
 
-    let response = kernel.evaluate_tool_call_operation_with_nested_flow_client(
+    // A session request records no original authority snapshot, so a
+    // presented nonce cannot select the authorities it was minted under.
+    let refusal = kernel.evaluate_tool_call_operation_with_nested_flow_client(
         &context,
         &operation,
         &mut client,
-    )?;
+    );
 
-    assert_eq!(response.verdict, Verdict::Allow);
     assert!(
-        response.output.is_some(),
-        "valid nonce on nested-flow operation must reach dispatch"
+        matches!(
+            &refusal,
+            Err(KernelError::GuardDenied(reason))
+                if reason.contains("nonce continuation requires its original authority snapshot")
+        ),
+        "{refusal:?}"
     );
     Ok(())
 }

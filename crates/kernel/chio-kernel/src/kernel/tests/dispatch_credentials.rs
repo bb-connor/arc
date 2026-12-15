@@ -399,8 +399,8 @@ pub(super) fn request_with_replayed_approval(
     let server = "dispatch-credentials-server";
     let tool = "execute";
     let agent = make_keypair();
-    let (mut kernel, capability, store) =
-        super::support_monetary::make_dpop_kernel_and_cap_with_store(&agent, server, tool);
+    let (mut kernel, capability, store, enroll) =
+        super::support_monetary::make_dpop_kernel_and_cap_with_enrollment(&agent, server, tool);
     let arguments = serde_json::json!({"operation": "settle"});
     let mut request =
         make_request_with_arguments(request_id, &capability, tool, server, arguments.clone());
@@ -428,6 +428,7 @@ pub(super) fn request_with_replayed_approval(
         &arguments,
         &format!("dpop-{request_id}"),
     ));
+    enroll(&kernel, &request)?;
     kernel.consume_governed_approval_for_dispatch(&request)?;
     Ok((kernel, agent, capability, request, store))
 }
@@ -1510,7 +1511,7 @@ async fn hosted_post_dispatch_approval_commit_failure_records_terminal_receipt(
     assert!(error
         .to_string()
         .contains("marker retention outcome unknown"));
-    assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1, "{error}");
     let receipt_log = fixture.kernel.receipt_log();
     assert_eq!(receipt_log.len(), 1);
     let receipt = receipt_log
@@ -1572,7 +1573,7 @@ async fn nested_post_dispatch_approval_commit_failure_records_terminal_receipt(
     assert!(error
         .to_string()
         .contains("injected post-dispatch approval commit failure"));
-    assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1, "{error}");
     let receipt_log = fixture.kernel.receipt_log();
     assert_eq!(receipt_log.len(), 1);
     let receipt = receipt_log

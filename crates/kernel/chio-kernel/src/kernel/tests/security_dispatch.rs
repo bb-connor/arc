@@ -152,7 +152,10 @@ fn nested_security_callbacks_preserve_the_effect_boundary() -> TestResult {
             None,
         );
         match fault {
-            Fault::None => assert_eq!(result?.verdict, Verdict::Allow),
+            Fault::None => {
+                let response = result?;
+                assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
+            }
             Fault::Record | Fault::Release => {
                 let expected_step = if matches!(fault, Fault::Record) {
                     crate::ReceiptDeliveryStep::SecurityOutcome

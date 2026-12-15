@@ -761,8 +761,15 @@ async fn non_strict_dpop_only_payment_requests_reach_the_external_rail(
         ("dpop-only-payment-one", "dpop-only-payment-proof-one"),
         ("dpop-only-payment-two", "dpop-only-payment-proof-two"),
     ] {
+        let agent = make_keypair();
         let mut config = make_monetary_config();
         config.policy_hash = chio_core::crypto::sha256_hex(b"dpop-payment-policy");
+        // The DPoP verifier resolves the proof signer only from a pinned Subject key.
+        config.verify_only_keys = [(
+            chio_core_types::crypto::AuthorityRole::Subject,
+            chio_core_types::crypto::KeySet::from_untrusted_keys([agent.public_key()])?,
+        )]
+        .into();
         let mut kernel = make_kernel(config);
         super::durable_admission::dpop_acquisition::install_fixture_authority(&mut kernel);
         kernel.register_tool_server(Box::new(CountingMonetaryServer {
@@ -770,7 +777,6 @@ async fn non_strict_dpop_only_payment_requests_reach_the_external_rail(
             invocations: std::sync::Arc::clone(&invocations),
         }));
         kernel.set_payment_adapter(Box::new(DurableDeclinedPaymentAdapter(counters.clone())));
-        let agent = make_keypair();
         let mut grant = make_monetary_grant("dpop-only-payment-server", "compute", 100, 500, "USD");
         grant.dpop_required = Some(true);
         let capability = make_pinned_capability(&kernel, &agent, make_scope(vec![grant]), 300);

@@ -195,9 +195,17 @@ impl Fixture {
     }
 
     fn with_dpop(mode: Mode, dpop_required: bool) -> Result<Self, Box<dyn std::error::Error>> {
+        let agent = make_keypair();
         let mut config = make_monetary_config();
         if dpop_required {
+            use chio_core_types::crypto::{AuthorityRole, KeySet};
             config.policy_hash = chio_core::crypto::sha256_hex(b"prepayment-custody-policy");
+            // The DPoP verifier resolves the proof signer only from a pinned Subject key.
+            config.verify_only_keys = [(
+                AuthorityRole::Subject,
+                KeySet::from_untrusted_keys([agent.public_key()])?,
+            )]
+            .into();
         }
         let mut kernel = make_kernel(config);
         install_strict_nonce_store(&mut kernel);
@@ -213,7 +221,6 @@ impl Fixture {
             id: "cost-srv".to_string(),
             invocations: Arc::clone(&counters.invocations),
         }));
-        let agent = make_keypair();
         let mut grant = make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50);
         grant.dpop_required = dpop_required.then_some(true);
         let cap = make_pinned_capability(&kernel, &agent, make_scope(vec![grant]), 300);
