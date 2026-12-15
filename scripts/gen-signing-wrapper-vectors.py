@@ -82,7 +82,6 @@ SIGNATURE_SCHEMA_IDS = (
     "chio.capability.v1",
     "chio.delegation-link.v1",
     "chio.root-policy.v1",
-    "chio.idp-key-snapshot.v1",
     "chio.revocation-request.v1",
     "chio.settlement-closure.v1",
 )
@@ -596,7 +595,6 @@ def delegation_context(subject: str, tenant: str, exchange_key: str) -> dict:
             "artifact_retained": False,
             "claims": {"client_id": "mcp-client-fixture", "scope": ["files.read"]},
             "issuer": "https://idp.fixture.example",
-            "key_snapshot_digest": digest_str(b"fixture:idp-key-snapshot"),
             "kid": "k-fixture-1",
             "kind": "oauth_id_jag",
             "provider_identity_digest": digest_str(
