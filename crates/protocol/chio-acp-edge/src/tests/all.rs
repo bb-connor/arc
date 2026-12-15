@@ -15,12 +15,13 @@ mod tests {
         for manifest in manifests {
             let signer = (0..=u8::MAX)
                 .map(|seed| chio_core::crypto::Keypair::from_seed(&[seed; 32]))
-                .find(|candidate| candidate.public_key().to_hex() == manifest.public_key)
+                .find(|candidate| candidate.public_key().id() == manifest.signer)
                 .ok_or_else(|| AcpEdgeError::InvalidRequest(AcpRequestError::UnsupportedTarget))?;
-            let signed = chio_manifest::sign_manifest(manifest, &signer)?;
+            let signed = chio_manifest::sign_manifest(manifest, &manifest_signer(&signer))?;
             registry
                 .register_public_only(
                     signed,
+                    &manifest.server_id,
                     &signer.public_key(),
                     chio_manifest::RuntimeToolTopology::local(),
                 )
@@ -44,13 +45,14 @@ mod tests {
         tool: &str,
     ) -> (ChioKernel, AcpKernelExecutionContext) {
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
         let subject = Keypair::generate();
-        let mut kernel = ChioKernel::new(config);
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(server);
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, server_id, tool),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, server_id, tool),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -165,8 +167,9 @@ mod tests {
     fn acp_unnegotiated_extensions_deny_before_dispatch_or_receipt_mutation() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let calls = Arc::new(std::sync::atomic::AtomicU64::new(0));
         kernel.register_tool_server(Box::new(authorization_projection::CountedToolServer {
@@ -175,8 +178,8 @@ mod tests {
             calls: calls.clone(),
         }));
         let baseline: chio_kernel::ToolCallRequest = serde_json::from_value(json!({
-            "request_id":"ordinary-positive", "capability":capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            "agent_id":subject.public_key().to_hex(), "server_id":"test-srv", "tool_name":"read_file", "arguments":{}
+            "request_id":"ordinary-positive", "capability":capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            "agent_id":subject.public_key().id().to_hex(), "server_id":"test-srv", "tool_name":"read_file", "arguments":{}
         })).test_unwrap();
         let positive = edge
             .invoke_with_request_id(
@@ -237,8 +240,18 @@ mod tests {
         }
     }
 
-    fn manifest_public_key(seed: u8) -> String {
-        Keypair::from_seed(&[seed; 32]).public_key().to_hex()
+    fn manifest_key_id(seed: u8) -> chio_core::crypto::KeyId {
+        Keypair::from_seed(&[seed; 32]).public_key().id()
+    }
+
+    pub(super) fn manifest_signer(key: &Keypair) -> chio_core::RoleSigner {
+        chio_core::RoleSigner::new(chio_core::AuthorityRole::Manifest, Arc::new(key.clone()))
+    }
+
+    /// A Capability-role signer over `key`, for capabilities the kernel does
+    /// not issue.
+    pub(super) fn capability_signer(key: &Keypair) -> chio_core::RoleSigner {
+        chio_core::RoleSigner::new(chio_core::AuthorityRole::Capability, Arc::new(key.clone()))
     }
 
     struct MockToolServer {
@@ -411,7 +424,7 @@ mod tests {
             ],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(1),
+            signer: manifest_key_id(1),
         }
     }
 
@@ -439,7 +452,8 @@ mod tests {
         let flow = nontrivial_registry_flow();
         let mut manifest = test_manifest();
         manifest.tools[0].flow = Some(flow.clone());
-        let signed = chio_manifest::sign_manifest(&manifest, &signer).test_unwrap();
+        let signed =
+            chio_manifest::sign_manifest(&manifest, &manifest_signer(&signer)).test_unwrap();
         let flow_policy = chio_manifest::AuthoritativeToolPolicy::new(
             vec![flow
                 .input_clearance
@@ -486,7 +500,13 @@ mod tests {
         ]);
         let mut registry = VerifiedManifestRegistry::default();
         registry
-            .register(signed, &signer.public_key(), &policies, &topologies)
+            .register(
+                signed,
+                "test-srv",
+                &signer.public_key(),
+                &policies,
+                &topologies,
+            )
             .test_unwrap();
         (registry, flow)
     }
@@ -515,7 +535,7 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(2),
+            signer: manifest_key_id(2),
         }
     }
 
@@ -543,7 +563,7 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(3),
+            signer: manifest_key_id(3),
         }
     }
 
@@ -574,7 +594,7 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(4),
+            signer: manifest_key_id(4),
         }
     }
 
@@ -607,7 +627,7 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(5),
+            signer: manifest_key_id(5),
         }
     }
 
@@ -638,7 +658,7 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(6),
+            signer: manifest_key_id(6),
         }
     }
 
@@ -669,7 +689,7 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(7),
+            signer: manifest_key_id(7),
         }
     }
 
@@ -700,7 +720,7 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(8),
+            signer: manifest_key_id(8),
         }
     }
 
@@ -731,7 +751,7 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(9),
+            signer: manifest_key_id(9),
         }
     }
 
@@ -759,7 +779,7 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(10),
+            signer: manifest_key_id(10),
         }
     }
 
@@ -777,12 +797,34 @@ mod tests {
     }
 
     pub(super) fn test_kernel_config() -> KernelConfig {
-        let keypair = Keypair::generate();
+        kernel_config_with_policy("policy-acp-test")
+    }
+
+    /// A local kernel with fresh role-disjoint Receipt, Dispatch and
+    /// Capability keys. The kernel trusts its own Capability key, so no
+    /// other issuer is pinned.
+    pub(super) fn kernel_config_with_policy(policy_hash: &str) -> KernelConfig {
+        use chio_core::{AuthorityRole, RoleSigner};
+        let slot = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+        let authorities = chio_kernel::KernelAuthorities::new(
+            chio_kernel::KernelAuthoritiesSpec {
+                receipt: slot(AuthorityRole::Receipt),
+                dispatch: slot(AuthorityRole::Dispatch),
+                capability: slot(AuthorityRole::Capability),
+                checkpoint: None,
+                finding_pool: None,
+                exempt_dsse: None,
+            },
+            chio_kernel::AuthorityProfile::Local,
+        )
+        .test_expect("test kernel authorities");
         KernelConfig {
-            ca_public_keys: vec![keypair.public_key()],
-            keypair,
+            authorities: Arc::new(authorities),
+            verify_only_keys: BTreeMap::new(),
+            capability_issuers: chio_core::crypto::KeySet::default(),
+            capability_trust_roots: BTreeMap::new(),
             max_delegation_depth: 8,
-            policy_hash: "policy-acp-test".to_string(),
+            policy_hash: policy_hash.to_string(),
             allow_sampling: false,
             allow_sampling_tool_use: false,
             allow_elicitation: false,
@@ -799,7 +841,7 @@ mod tests {
     }
 
     pub(super) fn capability_for_tool(
-        issuer: &Keypair,
+        issuer: &chio_core::RoleSigner,
         subject: &Keypair,
         server_id: &str,
         tool_name: &str,
@@ -808,7 +850,7 @@ mod tests {
     }
 
     fn capability_for_tool_with_dpop_requirement(
-        issuer: &Keypair,
+        issuer: &chio_core::RoleSigner,
         subject: &Keypair,
         server_id: &str,
         tool_name: &str,
@@ -818,8 +860,11 @@ mod tests {
         chio_core::capability::token::CapabilityToken::sign(
             CapabilityTokenBody {
                 id: format!("cap-{server_id}-{tool_name}"),
-                issuer: issuer.public_key(),
-                subject: subject.public_key(),
+                issuer: issuer
+                    .public_key()
+                    .test_expect("capability issuer key")
+                    .id(),
+                subject: subject.public_key().id(),
                 scope: ChioScope {
                     grants: vec![ToolGrant {
                         server_id: server_id.to_string(),
@@ -857,16 +902,16 @@ mod tests {
                 proposal_id: format!("proposal-{request_id}"),
                 request_id: request_id.to_string(),
                 governed_intent_hash: intent_hash.clone(),
-                subject: subject.public_key(),
+                subject: subject.public_key().id(),
                 authorizing_capability_digest: "b".repeat(64),
                 policy_hash: "c".repeat(64),
                 threshold: 2,
                 eligible_set_digest: "d".repeat(64),
                 proposal_created_at: 100,
                 proposal_deadline: 200,
-                policy_authority: policy_authority.public_key(),
+                policy_authority: policy_authority.public_key().id(),
             },
-            &policy_authority,
+            &capability_signer(&policy_authority),
         )
         .test_expect("threshold proposal should sign");
         let proposal_hash = proposal
@@ -879,8 +924,8 @@ mod tests {
                 GovernedApprovalToken::sign(
                     GovernedApprovalTokenBody {
                         id: format!("approval-{request_id}-{index}"),
-                        approver: approver.public_key(),
-                        subject: subject.public_key(),
+                        approver: approver.public_key().id(),
+                        subject: subject.public_key().id(),
                         governed_intent_hash: intent_hash.clone(),
                         request_id: request_id.to_string(),
                         threshold_proposal_hash: Some(proposal_hash.clone()),
@@ -888,7 +933,7 @@ mod tests {
                         expires_at: 200,
                         decision: GovernedApprovalDecision::Approved,
                     },
-                    approver,
+                    &dpop_subject_signer(approver),
                 )
                 .test_expect("approval should sign")
             })
@@ -900,7 +945,7 @@ mod tests {
     fn acp_projection_preserves_complete_approval_set_and_opaque_extension() {
         let issuer = Keypair::generate();
         let subject = Keypair::generate();
-        let capability = capability_for_tool(&issuer, &subject, "srv", "run");
+        let capability = capability_for_tool(&capability_signer(&issuer), &subject, "srv", "run");
         let (approvals, proposal) = threshold_artifacts(&subject, "acp-auth-set");
         let supplemental =
             chio_core::capability::supplemental_authorization::OpaqueSupplementalAuthorization {
@@ -908,7 +953,7 @@ mod tests {
             };
         let execution = AcpKernelExecutionContext {
             capability,
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -948,11 +993,12 @@ mod tests {
         let edge =
             ChioAcpEdge::new_with_registry(AcpEdgeConfig::default(), &registry).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -995,12 +1041,13 @@ mod tests {
         let edge =
             ChioAcpEdge::new_with_registry(AcpEdgeConfig::default(), &registry).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1112,7 +1159,7 @@ mod tests {
         for unsupported in ["chio.manifest.v0", "chio.manifest.v2"] {
             let mut manifest = test_manifest();
             manifest.schema = unsupported.to_string();
-            manifest.public_key = manifest_public_key(99);
+            manifest.signer = manifest_key_id(99);
 
             let error = match new_test_edge(AcpEdgeConfig::default(), vec![manifest]) {
                 Ok(_) => panic!("ACP edge must reject unsupported manifest schema versions"),
@@ -1315,7 +1362,7 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_public_key(11),
+            signer: manifest_key_id(11),
         };
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![manifest]).test_unwrap();
         let (kernel, execution) =
@@ -1338,14 +1385,15 @@ mod tests {
     fn invoke_with_kernel_emits_signed_receipt_metadata() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1386,13 +1434,14 @@ mod tests {
     fn invoke_rejects_blank_execution_agent_id_before_dispatch() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
             agent_id: "\n".to_string(),
             dpop_proof: None,
             execution_nonce: None,
@@ -1425,14 +1474,15 @@ mod tests {
         )
         .test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1470,8 +1520,9 @@ mod tests {
     fn invoke_rejects_singular_approval_token_without_stable_request_id() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
@@ -1481,8 +1532,8 @@ mod tests {
             .next()
             .test_expect("threshold artifacts must yield at least one approval token");
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1516,14 +1567,15 @@ mod tests {
     fn invoke_rejects_control_character_execution_agent_id_before_dispatch() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: format!("{}{}suffix", subject.public_key().to_hex(), '\u{7}'),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: format!("{}{}suffix", subject.public_key().id().to_hex(), '\u{7}'),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1548,14 +1600,15 @@ mod tests {
     fn invoke_with_kernel_denial_still_emits_receipt_metadata() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1585,8 +1638,9 @@ mod tests {
     fn pending_approval_is_not_reported_as_success() {
         let _metrics_guard = metrics_test_guard();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
@@ -1600,8 +1654,8 @@ mod tests {
                 json!({"path": "/tmp"}),
                 &kernel,
                 &AcpKernelExecutionContext {
-                    capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-                    agent_id: subject.public_key().to_hex(),
+                    capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+                    agent_id: subject.public_key().id().to_hex(),
                     dpop_proof: None,
                     execution_nonce: None,
                     governed_intent: None,
@@ -1642,14 +1696,15 @@ mod tests {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let mut config = test_kernel_config();
         config.require_web3_evidence = true;
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1679,12 +1734,13 @@ mod tests {
     fn pre_kernel_bridge_error_does_not_record_receipt_write_error_outcome() {
         let _metrics_guard = metrics_test_guard();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
-        let capability = capability_for_tool(&issuer, &subject, "test-srv", "read_file");
+        let capability = capability_for_tool(issuer, &subject, "test-srv", "read_file");
         let capability_ref = CrossProtocolCapabilityRef {
             chio_capability_id: "wrong-capability".to_string(),
             origin_protocol: DiscoveryProtocol::Acp,
@@ -1702,7 +1758,7 @@ mod tests {
             bridge_security: registry
                 .bridge_security("test-srv", "read_file")
                 .test_unwrap(),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             arguments: arguments.clone(),
             capability,
             source_envelope: json!({
@@ -1746,14 +1802,15 @@ mod tests {
     fn invoke_with_mcp_target_emits_receipt_metadata_and_mcp_projection() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1808,14 +1865,15 @@ mod tests {
         let edge =
             new_test_edge(AcpEdgeConfig::default(), vec![mcp_target_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1848,14 +1906,15 @@ mod tests {
         let edge =
             new_test_edge(AcpEdgeConfig::default(), vec![openai_target_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1950,12 +2009,13 @@ mod tests {
     fn jsonrpc_list_capabilities() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1999,12 +2059,13 @@ mod tests {
     fn jsonrpc_request_permission() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2043,12 +2104,13 @@ mod tests {
     fn jsonrpc_permission_rejects_padded_execution_agent_id_before_preview() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: format!(" {} ", subject.public_key().to_hex()),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: format!(" {} ", subject.public_key().id().to_hex()),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2084,12 +2146,13 @@ mod tests {
     fn jsonrpc_request_permission_rejects_empty_capability_id_before_preview() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2125,12 +2188,13 @@ mod tests {
     fn jsonrpc_request_permission_rejects_padded_capability_id_before_preview() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2166,12 +2230,13 @@ mod tests {
     fn jsonrpc_request_permission_rejects_control_character_capability_id_before_preview() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2207,13 +2272,14 @@ mod tests {
     fn jsonrpc_tool_invoke() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "search"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "search"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2247,13 +2313,14 @@ mod tests {
     fn jsonrpc_tool_invoke_rejects_non_string_capability_id_before_lookup() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "search"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "search"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2289,13 +2356,14 @@ mod tests {
     fn jsonrpc_tool_invoke_rejects_padded_capability_id_before_lookup() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "search"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "search"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2331,13 +2399,14 @@ mod tests {
     fn jsonrpc_tool_invoke_rejects_control_character_capability_id_before_lookup() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "search"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "search"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2373,12 +2442,13 @@ mod tests {
     fn jsonrpc_list_capabilities_rejects_non_object_params_before_listing() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2411,13 +2481,14 @@ mod tests {
     fn jsonrpc_tool_invoke_rejects_non_object_params_before_capability_lookup() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "search"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "search"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2451,12 +2522,13 @@ mod tests {
         let edge =
             new_test_edge(AcpEdgeConfig::default(), vec![streaming_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "streaming-srv", "search_stream"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "streaming-srv", "search_stream"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2489,12 +2561,13 @@ mod tests {
     fn jsonrpc_unknown_method() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2521,12 +2594,13 @@ mod tests {
     fn jsonrpc_rejects_non_scalar_request_ids_before_method_dispatch() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2562,12 +2636,13 @@ mod tests {
     fn jsonrpc_invalid_version_preserves_scalar_request_id() {
         let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2696,8 +2771,9 @@ mod tests {
         let edge =
             new_test_edge(AcpEdgeConfig::default(), vec![streaming_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(MockToolServer {
             server_id: "streaming-srv".to_string(),
             tools: vec!["search_stream".to_string()],
@@ -2705,8 +2781,8 @@ mod tests {
         }));
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "streaming-srv", "search_stream"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "streaming-srv", "search_stream"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2778,8 +2854,9 @@ mod tests {
         let edge =
             new_test_edge(AcpEdgeConfig::default(), vec![streaming_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         let tool_calls = Arc::new(AtomicU64::new(0));
         let admission_calls = Arc::new(AtomicU64::new(0));
         kernel.register_tool_server(Box::new(CountingToolServer {
@@ -2790,8 +2867,8 @@ mod tests {
         }));
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "streaming-srv", "search_stream"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "streaming-srv", "search_stream"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2857,12 +2934,13 @@ mod tests {
         let edge =
             new_test_edge(AcpEdgeConfig::default(), vec![streaming_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "streaming-srv", "search_stream"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "streaming-srv", "search_stream"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2895,8 +2973,9 @@ mod tests {
         let edge =
             new_test_edge(AcpEdgeConfig::default(), vec![streaming_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(MockToolServer {
             server_id: "streaming-srv".to_string(),
             tools: vec!["search_stream".to_string()],
@@ -2904,8 +2983,8 @@ mod tests {
         }));
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "streaming-srv", "search_stream"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "streaming-srv", "search_stream"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2976,12 +3055,13 @@ mod tests {
         let edge =
             new_test_edge(AcpEdgeConfig::default(), vec![streaming_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "streaming-srv", "search_stream"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "streaming-srv", "search_stream"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -3019,12 +3099,13 @@ mod tests {
         let edge =
             new_test_edge(AcpEdgeConfig::default(), vec![streaming_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "streaming-srv", "search_stream"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "streaming-srv", "search_stream"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -3062,12 +3143,13 @@ mod tests {
         let edge =
             new_test_edge(AcpEdgeConfig::default(), vec![streaming_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "streaming-srv", "search_stream"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "streaming-srv", "search_stream"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -3105,12 +3187,13 @@ mod tests {
         let edge =
             new_test_edge(AcpEdgeConfig::default(), vec![streaming_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "streaming-srv", "search_stream"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "streaming-srv", "search_stream"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -3166,12 +3249,13 @@ mod tests {
         let edge =
             new_test_edge(AcpEdgeConfig::default(), vec![streaming_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "streaming-srv", "search_stream"),
-            agent_id: format!(" {} ", subject.public_key().to_hex()),
+            capability: capability_for_tool(issuer, &subject, "streaming-srv", "search_stream"),
+            agent_id: format!(" {} ", subject.public_key().id().to_hex()),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -3209,12 +3293,13 @@ mod tests {
         let edge =
             new_test_edge(AcpEdgeConfig::default(), vec![streaming_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "streaming-srv", "search_stream"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "streaming-srv", "search_stream"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -3294,12 +3379,13 @@ mod tests {
         let edge =
             new_test_edge(AcpEdgeConfig::default(), vec![streaming_manifest()]).test_unwrap();
         let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let authorities = config.authorities.clone();
+        let issuer = authorities.capability();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = AcpKernelExecutionContext {
-            capability: capability_for_tool(&issuer, &subject, "streaming-srv", "search_stream"),
-            agent_id: subject.public_key().to_hex(),
+            capability: capability_for_tool(issuer, &subject, "streaming-srv", "search_stream"),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
