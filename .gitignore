@@ -51,7 +51,6 @@ Thumbs.db
 /tests/conformance/reports/generated/
 examples/**/artifacts/live/
 examples/**/.artifacts/
-examples/internet-of-agents-incident-network/workspaces/provider-lab/operations/
 output/playwright/
 
 # Generated Python packaging and cache artifacts

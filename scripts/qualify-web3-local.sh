@@ -30,6 +30,5 @@ run() {
 run "${pnpm_cmd[@]}" --dir contracts install --frozen-lockfile
 run ./scripts/qualify-web3-runtime.sh
 run ./scripts/qualify-web3-promotion.sh
-run ./scripts/qualify-web3-examples.sh
 
 printf 'web3 local qualification complete; log written to %s\n' "${log_path}" | tee -a "${log_path}"

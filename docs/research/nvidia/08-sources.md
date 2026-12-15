@@ -1263,7 +1263,7 @@ Code citations are grouped by crate. The Files column lists the paths cited insi
 | [`LICENSE`](../../../LICENSE) | the path itself | f5566d9a76, 2026-09-03 | Read at main | 06 |
 | [`crates/protocol`](../../../crates/protocol) | the path itself | f5566d9a76, 2026-09-03 | Read at main | 02, 06 |
 | [`examples/chio-3vendor`](../../../examples/chio-3vendor) | the path itself | f5566d9a76, 2026-09-03 | Read at main | 07 |
-| [`examples/istio-ext-authz/00-chio-sidecar-deployment.yaml`](../../../examples/istio-ext-authz/00-chio-sidecar-deployment.yaml) | the path itself | f5566d9a76, 2026-09-03 | Read at main | 06 |
+| `examples/istio-ext-authz/00-chio-sidecar-deployment.yaml` | the path itself | f5566d9a76, 2026-09-03 | Read at main | 06 |
 | [`integrations/mcp-adapter/registry/server.json`](../../../integrations/mcp-adapter/registry/server.json) | the path itself | f5566d9a76, 2026-09-03 | Read at main | 06 |
 | [`integrations/mcp-adapter/tests/agentcore_gateway_consumer.rs`](../../../integrations/mcp-adapter/tests/agentcore_gateway_consumer.rs) (renamed in #1514) | the path itself | f5566d9a76, 2026-09-03 | Read at main | 02, 05, 06 |
 | [`scripts/check-chio-treaty-bound-provenance.sh`](../../../scripts/check-chio-treaty-bound-provenance.sh) | the path itself | f5566d9a76, 2026-09-03 | Read at main | 02 |
