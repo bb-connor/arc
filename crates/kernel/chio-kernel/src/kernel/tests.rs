@@ -138,7 +138,9 @@ use support_providers::{ExamplePromptProvider, FilesystemResourceProvider};
 
 #[path = "tests/support_delegation_plain.rs"]
 mod support_delegation_plain;
-use support_delegation_plain::make_chain_bound_plain_capability;
+use support_delegation_plain::{
+    make_chain_bound_plain_capability, make_escalated_plain_capability,
+};
 
 #[path = "tests/support_monetary.rs"]
 mod support_monetary;
