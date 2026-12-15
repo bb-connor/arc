@@ -18,7 +18,9 @@ fn jsonrpc_tool_call_cannot_omit_required_swarm_context() -> Result<(), Box<dyn 
     let receipt = receipts
         .last()
         .ok_or_else(|| std::io::Error::other("missing denial receipt"))?;
-    edge::kernel_receipt_trust(&edge.kernel)?.verify_tool_receipt(receipt)?;
+    edge::kernel_receipt_trust(&edge.kernel)
+        .map_err(|error| std::io::Error::other(error.to_string()))?
+        .verify_tool_receipt(receipt)?;
     let metadata = receipt
         .metadata
         .as_ref()
