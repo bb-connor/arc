@@ -30,7 +30,10 @@ impl FindingChallengeCoordinator {
     /// the collateral must still fund the evaluator-signed amount. A
     /// failure opens no liability, while the terminal fraud verdict keeps
     /// the listing's fail-closed sales block in place for reconciliation.
-    #[allow(clippy::too_many_arguments, reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules.")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules."
+    )]
     pub fn uphold(
         &self,
         challenge_id: &str,
@@ -58,7 +61,8 @@ impl FindingChallengeCoordinator {
         if signed_challenge.body.challenge_id != challenge_id {
             return Err(ChallengeCoordinatorError::OutcomeBinding);
         }
-        let challenge_envelope_sha256 = self.envelope_digest(signed_challenge)?;
+        let challenge_envelope_sha256 = self.envelope_bytes_sha256(signed_challenge)?;
+        let challenge_ref = self.envelope_ref(signed_challenge)?;
         // Resolve the historical signer only after the exact submitted
         // envelope has been recovered from durable state. The challenge
         // cannot self-select a retired audit key and policy.
@@ -76,7 +80,7 @@ impl FindingChallengeCoordinator {
             FindingChallengeAuthorization::VenueAudit(audit) => {
                 let historical_policy = self
                     .filings
-                    .audit_policy_for_epoch(&audit.audit_epoch_envelope_sha256)
+                    .audit_policy_for_epoch(&audit.audit_epoch_ref)
                     .map_err(ChallengeCoordinatorError::FilingResolver)?
                     .ok_or(ChallengeCoordinatorError::UnknownAuditAuthorityPolicy)?;
                 self.require_live_role(
@@ -92,15 +96,32 @@ impl FindingChallengeCoordinator {
                 .key()
                 .map_err(|_| ChallengeCoordinatorError::AuthorityPinMismatch("audit"))?,
         };
-        verify_signed_challenge(signed_challenge, &audit_authority)
-            .map_err(|error| ChallengeCoordinatorError::ChallengeEnvelope(error.to_string()))?;
+        // A buyer challenger must be an enrolled market party; the pin comes
+        // from the market configuration, not from the challenge.
+        let pinned_challenger = match &signed_challenge.body.authorization {
+            FindingChallengeAuthorization::BuyerSubmission(submission) => Some(
+                self.market_config
+                    .enrolled_party(&submission.challenger)
+                    .ok_or(ChallengeCoordinatorError::AuthorityPinMismatch(
+                        "challenger",
+                    ))?,
+            ),
+            FindingChallengeAuthorization::VenueAudit(_) => None,
+        };
+        verify_signed_challenge(
+            signed_challenge,
+            &audit_authority.id(),
+            pinned_challenger.as_ref(),
+            &self.market_config,
+        )
+        .map_err(|error| ChallengeCoordinatorError::ChallengeEnvelope(error.to_string()))?;
         let admission = self.resolve_admission(&signed_challenge.body, now)?;
         if admission.body.backing_allocation_id != identity.allocation_id {
             return Err(ChallengeCoordinatorError::AdmissionBinding(
                 "backing_allocation_id",
             ));
         }
-        if outcome.body.challenge_envelope_sha256 != challenge_envelope_sha256 {
+        if outcome.body.challenge_ref != challenge_ref {
             return Err(ChallengeCoordinatorError::OutcomeBinding);
         }
         // The outcome adjudicates exactly one challenge: the one whose
@@ -108,7 +129,7 @@ impl FindingChallengeCoordinator {
         // challenge being upheld carries that digest, so an outcome
         // presented beside any other challenge id sanctions nothing, even
         // when both challenges target the same finding and listing.
-        let presented_outcome_envelope_sha256 = self.envelope_digest(outcome)?;
+        let presented_outcome_envelope_sha256 = self.envelope_bytes_sha256(outcome)?;
         if recorded_challenge.outcome_envelope_sha256.as_deref()
             != Some(presented_outcome_envelope_sha256.as_str())
         {
@@ -131,10 +152,10 @@ impl FindingChallengeCoordinator {
                 "snapshot does not name this liability's vault",
             ));
         }
-        let terms_envelope_sha256 = self.envelope_digest(terms)?;
-        if terms_envelope_sha256 != signed_challenge.body.terms_envelope_sha256 {
+        let terms_ref = self.envelope_ref(terms)?;
+        if terms_ref != signed_challenge.body.terms_ref {
             return Err(ChallengeCoordinatorError::TermsBinding(
-                "terms_envelope_sha256",
+                "terms_ref",
             ));
         }
         let claim_deadline = self.require_claim_window(terms, identity, now)?;
@@ -143,18 +164,16 @@ impl FindingChallengeCoordinator {
                 "appeal_window_secs",
             ));
         }
-        let appeal_terms_envelope_sha256 = terms_envelope_sha256.clone();
+        let appeal_terms_ref_hex = terms_ref.to_hex();
         Self::require_signed_base_stake(terms, collateral)?;
         let signed_stake = &terms.body.backing_requirement.base_finding_stake;
         if sanction_case.body.listing_id != identity.listing_id {
             return Err(ChallengeCoordinatorError::GovernanceBinding("listing_id"));
         }
         self.require_pinned_governance(governance, sanction_case, None, now)?;
-        if self.envelope_digest(governance.fee_schedule)?
-            != admission.body.fee_schedule_envelope_sha256
-        {
+        if self.envelope_ref(governance.fee_schedule)? != admission.body.fee_schedule_ref {
             return Err(ChallengeCoordinatorError::GovernanceBinding(
-                "fee_schedule_envelope_sha256",
+                "fee_schedule_ref",
             ));
         }
         let listing_requirement = Self::listing_bond_requirement(governance.fee_schedule)?;
@@ -174,13 +193,14 @@ impl FindingChallengeCoordinator {
             return Err(ChallengeCoordinatorError::ClaimSetMismatch);
         }
         self.require_purchase_authority_for_candidates(identity, &authoritative_claims, now)?;
-        self.require_impairable_collateral(collateral, now)?;
+        self.require_impairable_collateral(collateral, &terms.body.seller, now)?;
         let signed_calculation = outcome
             .body
             .penalty_calculation
             .as_ref()
             .ok_or(ChallengeCoordinatorError::PenaltyCalculationMismatch)?;
-        let live_allocated_collateral = self.authenticated_live_collateral(collateral, now)?;
+        let live_allocated_collateral =
+            self.authenticated_live_collateral(collateral, &terms.body.seller, now)?;
         if signed_calculation.base_finding_stake_units != signed_stake.units
             || signed_calculation.listing_required_amount_units != listing_requirement.units
             || signed_calculation.penalty_amount.currency != signed_stake.currency
@@ -258,6 +278,7 @@ impl FindingChallengeCoordinator {
             cutoff_slot,
             &authoritative_claims,
             collateral,
+            &terms.body.seller,
             &signed_calculation.penalty_amount,
             &admission.body.community_fund_destination,
             now,
@@ -294,7 +315,7 @@ impl FindingChallengeCoordinator {
             .begin_appeal_window(
                 &liability_key,
                 FindingLiabilityState::UpheldPendingClaims,
-                &appeal_terms_envelope_sha256,
+                &appeal_terms_ref_hex,
                 terms.body.appeal_window_secs,
                 now,
             )
@@ -336,7 +357,10 @@ impl FindingChallengeCoordinator {
     /// envelope the store recorded for the challenge that upheld it, and
     /// the appeal window is proved closed against the durable case index
     /// rather than asserted by naming a disposition.
-    #[allow(clippy::too_many_arguments, reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules.")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules."
+    )]
     pub fn resolve_appeal(
         &self,
         liability_key: &str,
@@ -347,7 +371,7 @@ impl FindingChallengeCoordinator {
         disposition: &AppealDisposition<'_>,
         sanction_case_id: &str,
         hold: &FindingPenaltyOutcome,
-        bond_snapshot_envelope_sha256: &str,
+        bond_snapshot_ref: &SignedBodyRef,
         now: u64,
     ) -> Result<AppealResolution, ChallengeCoordinatorError> {
         let record = self
@@ -483,7 +507,7 @@ impl FindingChallengeCoordinator {
                     &hold.evaluation.penalty_id,
                     governance.admission,
                     governance.local_operator_id,
-                    bond_snapshot_envelope_sha256,
+                    bond_snapshot_ref,
                     now,
                 )
             }

@@ -24,9 +24,9 @@ The ordinary service entrypoint supplies none of the finding executors.
 
 | Module | Responsibility |
 |--------|----------------|
-| `lib.rs` | Kernel guard ordering, store selection, capability authority selection, default issuance, and seed lifecycle helpers. |
+| `lib.rs` | Kernel guard ordering, store selection, default issuance, and seed lifecycle helpers. |
 | `policy/loader.rs`, `policy/types.rs` | Chio YAML and HushSpec materialization, source/runtime identity, kernel options, and issuance policies. |
-| `issuance/authority.rs`, `issuance/scope.rs` | Policy-backed authority wrappers, issued-token validation, reputation ceilings, and runtime-assurance constraints. |
+| `issuance/authority.rs`, `issuance/scope.rs` | The kernel issuance gate (`configure_capability_issuance_policy`), reputation ceilings, and runtime-assurance constraints. The gate sees no attestation evidence, so a runtime-assurance policy judges every request against the tier that admits unattested runtimes, and denies when no tier does. It never narrows a scope. |
 | `durable_admission.rs` | Serving-owner provisioning, bound kernel identity, shared admission/outcome/budget/revocation ports, configured DPoP activation validation, and startup reconciliation. |
 | `dpop_runtime.rs` | Explicit local replay-authority initialization and readback of an existing activated authority. |
 | `security.rs` and `security/` | Active-defense composition, dispatch and issuance adapters, response execution, scheduling, and readiness. |
@@ -62,9 +62,8 @@ requirements are installed when present.
 
 `configure_receipt_store`, `configure_revocation_store`, and
 `configure_budget_store` select local SQLite or remote HTTP adapters.
-`configure_capability_authority` selects a seed-file, SQLite, remote, or default
-local authority and applies configured issuance gates. Remote policy-gated
-issuance must be configured on the service. `require_control_token` checks that
+Capabilities are issued only by the kernel's own Capability role signer.
+`require_control_token` checks that
 an option exists; client construction additionally rejects blank or padded
 secrets and invalid endpoints.
 
@@ -136,7 +135,7 @@ current process and term. Reads recheck authority and cluster context.
 Future issue skew defaults to zero and can be configured from 0 to 60 seconds;
 expiry and local clock floors remain strict. Peer synchronization propagates stores through deltas/snapshots.
 
-`FindingMarketConfig::validate` checks canonical non-weak Ed25519 role keys,
+`FindingMarketConfig::validate` checks canonical ML-DSA-87 pk1 role keys,
 disjoint authority roles and pools, validity windows, status service-bond
 bindings, finality requirements, and pinned fee-schedule operators.
 `serve_with_finding_market_runtime` checks challenge configuration and shared
@@ -163,10 +162,10 @@ crates supply the signed-carrier checks used by finding adapters.
 
 Axum and Tokio host handlers and runtime tasks. `chio-http-serve` supplies
 transport policy, listener limits, and drain support. Ureq implements the
-synchronous trust client with a fixed timeout and redirects disabled. The economic,
-fiscal, and FROST anchor transports dispatch through the `BlockingContractAgent` of
+synchronous trust client with a fixed timeout and redirects disabled. The economic
+and fiscal anchor transports dispatch through the `BlockingContractAgent` of
 `chio-egress-contract`. `subtle` supplies secret
-comparison. The `fuzz` feature exposes the Unix response-authority protocol fuzz boundary.
+comparison.
 
 ## Verification
 

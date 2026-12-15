@@ -408,6 +408,7 @@ pub(super) struct PrivateExecute {
     pub(super) capability: SignedBrokerCapability,
     pub(super) proof: RequestProof,
     pub(super) request: PrivateRequest,
+    pub(super) keys: SubjectKey,
 }
 
 #[derive(Deserialize)]
@@ -423,6 +424,8 @@ enum ExecuteKey {
     Field3,
     #[serde(rename = "request")]
     Field4,
+    #[serde(rename = "keys")]
+    Field5,
 }
 
 pub(super) struct ExecuteSeed<'a> {
@@ -436,7 +439,14 @@ impl<'de> DeserializeSeed<'de> for ExecuteSeed<'_> {
     {
         deserializer.deserialize_struct(
             "BrokerExecuteRequest",
-            &["schema", "invocationId", "capability", "proof", "request"],
+            &[
+                "schema",
+                "invocationId",
+                "capability",
+                "proof",
+                "request",
+                "keys",
+            ],
             self,
         )
     }
@@ -467,12 +477,16 @@ impl<'de> Visitor<'de> for ExecuteSeed<'_> {
                 failure: self.failure,
             })?
             .ok_or_else(|| A::Error::invalid_length(4, &self))?;
+        let keys = sequence
+            .next_element::<SubjectKey>()?
+            .ok_or_else(|| A::Error::invalid_length(5, &self))?;
         Ok(PrivateExecute {
             schema,
             invocation_id,
             capability,
             proof,
             request,
+            keys,
         })
     }
     fn visit_map<A>(self, mut map: A) -> std::result::Result<Self::Value, A::Error>
@@ -484,6 +498,7 @@ impl<'de> Visitor<'de> for ExecuteSeed<'_> {
         let mut capability = None;
         let mut proof = None;
         let mut request = None;
+        let mut keys = None;
         while let Some(key) = map.next_key::<ExecuteKey>()? {
             match key {
                 ExecuteKey::Field0 => {
@@ -518,6 +533,12 @@ impl<'de> Visitor<'de> for ExecuteSeed<'_> {
                         failure: self.failure,
                     })?);
                 }
+                ExecuteKey::Field5 => {
+                    if keys.is_some() {
+                        return Err(A::Error::duplicate_field("keys"));
+                    }
+                    keys = Some(map.next_value::<SubjectKey>()?);
+                }
             }
         }
         Ok(PrivateExecute {
@@ -526,6 +547,7 @@ impl<'de> Visitor<'de> for ExecuteSeed<'_> {
             capability: required(capability, "capability")?,
             proof: required(proof, "proof")?,
             request: required(request, "request")?,
+            keys: required(keys, "keys")?,
         })
     }
 }

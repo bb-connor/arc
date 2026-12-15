@@ -313,7 +313,7 @@ pub(crate) async fn handle_submit_finding_challenge(
                     bearer_token(&headers).and_then(|token| executor.authenticate_buyer(token).ok())
                 });
                 if let Some(buyer) = authenticated {
-                    if buyer.public_key() != &submission.challenger {
+                    if buyer.public_key().id() != submission.challenger {
                         return plain_http_error(
                             StatusCode::UNAUTHORIZED,
                             "buyer challenge credential does not match the challenger",
@@ -346,10 +346,9 @@ pub(crate) async fn handle_submit_finding_challenge(
         // that historical policy after binding the exact durable envelope.
         // Checking an audit against only the deployment's current key here
         // would strand an otherwise valid in-flight round after rotation.
-        if matches!(
-            &request.challenge.body.authorization,
-            chio_finding::FindingChallengeAuthorization::BuyerSubmission(_)
-        ) {
+        if let chio_finding::FindingChallengeAuthorization::BuyerSubmission(submission) =
+            &request.challenge.body.authorization
+        {
             let audit_authority = match config.audit_authority.key() {
                 Ok(authority) => authority,
                 Err(_) => {
@@ -359,7 +358,19 @@ pub(crate) async fn handle_submit_finding_challenge(
                     )
                 }
             };
-            if verify_signed_challenge(&request.challenge, &audit_authority).is_err() {
+            // The challenger must be an enrolled market party; the pin comes
+            // from the market configuration, not from the challenge.
+            let Some(challenger) = config.enrolled_party(&submission.challenger) else {
+                return plain_http_error(StatusCode::BAD_REQUEST, "signed challenge rejected");
+            };
+            if verify_signed_challenge(
+                &request.challenge,
+                &audit_authority.id(),
+                Some(&challenger),
+                &config,
+            )
+            .is_err()
+            {
                 return plain_http_error(StatusCode::BAD_REQUEST, "signed challenge rejected");
             }
         }
@@ -388,17 +399,23 @@ pub(crate) async fn handle_submit_finding_challenge(
                 )
             }
         };
-        if chio_finding::verify_finding(&stored_finding).is_err()
-            || stored_finding.finding_id != finding_id
-        {
-            return plain_http_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "stored finding failed integrity verification",
-            );
-        }
-        if chio_core::sha256_hex(raw_finding.as_bytes())
-            != request.challenge.body.finding_artifact_sha256
-        {
+        // The seller is a market party: its key resolves only through the
+        // market resolver (the listing pin or `partyKeys`), so an unenrolled
+        // seller refuses here.
+        let finding_ref = match chio_finding::verify_finding(
+            &stored_finding,
+            &stored_finding.issuer,
+            &config,
+        ) {
+            Ok(finding_ref) if stored_finding.finding_id == finding_id => finding_ref,
+            _ => {
+                return plain_http_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "stored finding failed integrity verification",
+                );
+            }
+        };
+        if finding_ref != request.challenge.body.finding_artifact_ref {
             return plain_http_error(
                 StatusCode::BAD_REQUEST,
                 "challenge does not bind the stored finding",
@@ -487,7 +504,7 @@ pub(crate) async fn handle_get_finding_challenge(
                 });
                 if authenticated
                     .as_ref()
-                    .map(|buyer| buyer.public_key().to_hex())
+                    .map(|buyer| buyer.public_key().id().to_hex())
                     != record.challenger_hex
                 {
                     return plain_http_error(

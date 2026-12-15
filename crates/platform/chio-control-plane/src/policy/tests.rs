@@ -1196,21 +1196,25 @@ guards:
     let pipeline = build_guard_pipeline(&policy.guards).test_unwrap();
     assert_eq!(pipeline.len(), 1);
 
-    let kp = chio_core::crypto::Keypair::generate();
+    let kp = crate::test_keys::keypair(60);
     let scope = ChioScope::default();
-    let agent_id = kp.public_key().to_hex();
+    let agent_id = kp.public_key().id().to_hex();
     let server_id = "filesystem".to_string();
     let cap_body = chio_core::capability::token::CapabilityTokenBody {
         id: "cap-test".to_string(),
-        issuer: kp.public_key(),
-        subject: kp.public_key(),
+        issuer: kp.public_key().id(),
+        subject: kp.public_key().id(),
         scope: scope.clone(),
         issued_at: 0,
         expires_at: u64::MAX,
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    let cap = chio_core::capability::token::CapabilityToken::sign(cap_body, &kp).test_unwrap();
+    let cap = chio_core::capability::token::CapabilityToken::sign(
+        cap_body,
+        &crate::test_keys::capability_signer(60),
+    )
+    .test_unwrap();
     let request = chio_kernel::ToolCallRequest {
         request_id: "req-test".to_string(),
         capability: cap,
@@ -1396,24 +1400,24 @@ fn load_hushspec_policy_materializes_runtime_state() {
 }
 
 fn policy_identity_request() -> chio_kernel::ToolCallRequest {
-    let issuer = chio_core::Keypair::generate();
+    let issuer = crate::test_keys::keypair(61);
     let capability = chio_core::capability::token::CapabilityToken::sign(
         chio_core::capability::token::CapabilityTokenBody {
             id: "policy-identity-test".to_string(),
-            issuer: issuer.public_key(),
-            subject: issuer.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: issuer.public_key().id(),
             scope: ChioScope::default(),
             issued_at: 0,
             expires_at: 1,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &crate::test_keys::capability_signer(61),
     )
     .test_unwrap();
     chio_kernel::ToolCallRequest {
         request_id: "policy-identity-request".to_string(),
-        agent_id: issuer.public_key().to_hex(),
+        agent_id: issuer.public_key().id().to_hex(),
         capability,
         tool_name: "read_file".to_string(),
         server_id: "filesystem".to_string(),
@@ -1480,15 +1484,18 @@ capabilities:
     .test_unwrap();
     let loaded = load_policy(&path).test_unwrap();
     let scope = loaded.default_capabilities[0].scope.clone();
-    let issuer = chio_core::Keypair::generate();
-    let mut kernel = crate::build_kernel(loaded, &issuer);
+    // The kernel's Capability slot holds seed 43 (kernel_builder test inputs).
+    let mut kernel = crate::build_kernel(
+        loaded,
+        crate::kernel_builder::tests::inputs(crate::test_keys::keypair(71)).test_unwrap(),
+    )
+    .test_unwrap();
+    let agent = crate::test_keys::public_key(62);
     let invocations = Arc::new(AtomicUsize::new(0));
     kernel.register_tool_server(Box::new(SqlServer(Arc::clone(&invocations))));
     let mut request = policy_identity_request();
-    request.capability = kernel
-        .issue_capability(&issuer.public_key(), scope, 300)
-        .test_unwrap();
-    request.agent_id = issuer.public_key().to_hex();
+    request.capability = kernel.issue_capability(&agent, scope, 300).test_unwrap();
+    request.agent_id = agent.id().to_hex();
     request.server_id = "db".to_string();
     request.tool_name = "sql".to_string();
     request.arguments = serde_json::json!({"query": "SELECT * FROM users", "database": "prod"});
@@ -1515,8 +1522,11 @@ capabilities:
     body.scope.grants[0]
         .constraints
         .push(Constraint::TableAllowlist(vec!["orders".to_string()]));
-    request.capability =
-        chio_core::capability::token::CapabilityToken::sign(body, &issuer).test_unwrap();
+    request.capability = chio_core::capability::token::CapabilityToken::sign(
+        body,
+        &crate::test_keys::capability_signer(43),
+    )
+    .test_unwrap();
     request.request_id = "external-orders-only-request".to_string();
     let broad_guard = SqlQueryGuard::try_new(SqlGuardConfig {
         table_allowlist: vec!["orders".to_string(), "users".to_string()],
@@ -1604,7 +1614,7 @@ rules:
 fn kg6_runtime_hash_binds_approval_roster_threshold_and_timeout() {
     let directory = tempfile::tempdir().test_unwrap();
     let keys: Vec<_> = (0..3)
-        .map(|_| chio_core::Keypair::generate().public_key().to_hex())
+        .map(|_| chio_core::Keypair::generate().public_key().id().to_hex())
         .collect();
     let mut hashes = std::collections::BTreeSet::new();
     for (index, threshold, second, timeout) in [
@@ -1699,8 +1709,8 @@ fn kg6_hushspec_hash_ignores_mapping_order_and_formatting() {
 
 #[test]
 fn load_hushspec_materializes_threshold_approval_against_runtime_policy_hash() {
-    let approver_a = chio_core::Keypair::generate().public_key().to_hex();
-    let approver_b = chio_core::Keypair::generate().public_key().to_hex();
+    let approver_a = chio_core::Keypair::generate().public_key().to_text();
+    let approver_b = chio_core::Keypair::generate().public_key().to_text();
     let policy_dir = std::env::temp_dir().join(format!(
         "chio-threshold-policy-{}-{}",
         std::process::id(),

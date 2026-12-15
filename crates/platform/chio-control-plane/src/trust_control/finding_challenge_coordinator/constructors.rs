@@ -2,7 +2,10 @@
 
 impl FindingChallengeCoordinator {
     /// Build over the durable stores while checking all configured role pins.
-    #[allow(clippy::too_many_arguments, reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules.")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules."
+    )]
     pub fn new(
         challenges: SqliteFindingChallengeStore,
         purchases: SqliteFindingPurchaseStore,
@@ -33,7 +36,10 @@ impl FindingChallengeCoordinator {
     }
 
     /// Build with local signing keys and an injected clock.
-    #[allow(clippy::too_many_arguments, reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules.")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules."
+    )]
     pub fn new_with_status_commit_clock(
         challenges: SqliteFindingChallengeStore,
         purchases: SqliteFindingPurchaseStore,
@@ -53,9 +59,9 @@ impl FindingChallengeCoordinator {
             purchases,
             status,
             config,
-            Arc::new(Ed25519Backend::new(evaluator_authority)),
-            Arc::new(Ed25519Backend::new(finalization_authority)),
-            Arc::new(Ed25519Backend::new(penalty_authority)),
+            Arc::new(evaluator_authority),
+            Arc::new(finalization_authority),
+            Arc::new(penalty_authority),
             authority_status,
             rail,
             filings,
@@ -65,15 +71,18 @@ impl FindingChallengeCoordinator {
     }
 
     /// Build with custody-backed signers and the production commit clock.
-    #[allow(clippy::too_many_arguments, reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules.")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules."
+    )]
     pub fn new_with_signing_backends(
         challenges: SqliteFindingChallengeStore,
         purchases: SqliteFindingPurchaseStore,
         status: SqliteFindingStatusStore,
         config: &FindingMarketConfig,
-        evaluator_authority: Arc<dyn SigningBackend>,
-        finalization_authority: Arc<dyn SigningBackend>,
-        penalty_authority: Arc<dyn SigningBackend>,
+        evaluator_authority: Arc<dyn Signer>,
+        finalization_authority: Arc<dyn Signer>,
+        penalty_authority: Arc<dyn Signer>,
         authority_status: Arc<dyn FindingAuthorityStatusResolver>,
         rail: Arc<dyn FindingRailObserver>,
         filings: Arc<dyn FindingFilingResolver>,

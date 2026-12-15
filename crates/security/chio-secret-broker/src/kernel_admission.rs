@@ -165,6 +165,7 @@ impl BrokerQuotaVerifier {
         crate::proof::verify_request_proof(
             &execute.proof,
             &execute.capability,
+            execute.subject_key()?,
             &execute.request,
             now,
             0,
@@ -190,7 +191,7 @@ impl BrokerQuotaVerifier {
         Ok(SupplementalQuotaVerificationRecord {
             profile: BROKER_CAPABILITY_EXECUTION_PROFILE.into(),
             broker_capability_id: body.capability_id.clone(),
-            issuer: body.issuer.clone(),
+            issuer: body.issuer.id(),
             // Invocation IDs and proof nonces must not create fresh quota owners.
             request_constraint_digest: hex::encode(Sha256::digest(canonical(body)?)),
             max_invocations: body.maximum_executions,

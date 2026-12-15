@@ -59,9 +59,7 @@ fn native_receipts(path: &Path) -> Arc<NativeSecurityReceiptSink> {
         .unwrap_or_else(|error| panic!("receipt store: {error}"));
     Arc::new(NativeSecurityReceiptSink::new(
         Arc::new(store),
-        Arc::new(chio_core::Ed25519Backend::new(Keypair::from_seed(
-            &[79; 32],
-        ))),
+        Arc::new(Keypair::from_seed(&[79; 32])),
     ))
 }
 

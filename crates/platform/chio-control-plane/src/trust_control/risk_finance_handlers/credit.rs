@@ -25,14 +25,10 @@ pub(crate) async fn handle_credit_scorecard_report(
         Ok(enrollment) => enrollment,
         Err(error) => return error.into_response(),
     };
-    let keypair = match load_behavioral_feed_signing_keypair(
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
-    ) {
-        Ok(keypair) => keypair,
-        Err(error) => {
-            return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-        }
+    let signers = ExportSigners::from_state(&state);
+    let keypair = match signers.signer::<CreditScorecardReport>() {
+        Ok(signer) => signer,
+        Err(error) => return error.into_response(),
     };
 
     match build_credit_scorecard_report_with_context(
@@ -44,7 +40,8 @@ pub(crate) async fn handle_credit_scorecard_report(
         &state.config.receipt_trust,
     ) {
         Ok(report) => match enrollment.checked(|| {
-            SignedCreditScorecardReport::sign(report, &keypair)
+            keypair
+                .sign(report)
                 .map_err(|error| TrustHttpError::internal(error.to_string()))
         }) {
             Ok(signed) => Json::<SignedCreditScorecardReport>(signed).into_response(),
@@ -110,8 +107,7 @@ pub(crate) async fn handle_issue_credit_facility(
     match issue_signed_credit_facility_detailed(CreditIssuanceArgs {
         receipt_store,
         budget_db_path: state.config.budget_db_path.as_deref(),
-        authority_seed_path: state.config.authority_seed_path.as_deref(),
-        authority_db_path: state.config.authority_db_path.as_deref(),
+        signers: &ExportSigners::from_state(&state),
         certification_registry_file: state.config.certification_registry_file.as_deref(),
         issuance_policy: state.config.issuance_policy.as_ref(),
         query: &request.query,
@@ -201,8 +197,7 @@ pub(crate) async fn handle_issue_credit_bond(
     match issue_signed_credit_bond_detailed(CreditIssuanceArgs {
         receipt_store,
         budget_db_path: state.config.budget_db_path.as_deref(),
-        authority_seed_path: state.config.authority_seed_path.as_deref(),
-        authority_db_path: state.config.authority_db_path.as_deref(),
+        signers: &ExportSigners::from_state(&state),
         certification_registry_file: state.config.certification_registry_file.as_deref(),
         issuance_policy: state.config.issuance_policy.as_ref(),
         query: &request.query,
@@ -303,8 +298,7 @@ pub(crate) async fn handle_issue_credit_loss_lifecycle(
 
     match issue_signed_credit_loss_lifecycle_detailed(
         receipt_store,
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         &request,
         state.config.capital_authority.as_ref(),
     ) {
@@ -396,14 +390,10 @@ pub(crate) async fn handle_credit_provider_risk_package_report(
         Ok(enrollment) => enrollment,
         Err(error) => return error.into_response(),
     };
-    let keypair = match load_behavioral_feed_signing_keypair(
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
-    ) {
-        Ok(keypair) => keypair,
-        Err(error) => {
-            return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-        }
+    let signers = ExportSigners::from_state(&state);
+    let keypair = match signers.signer::<CreditProviderRiskPackage>() {
+        Ok(signer) => signer,
+        Err(error) => return error.into_response(),
     };
 
     match build_credit_provider_risk_package_from_store(
@@ -411,13 +401,14 @@ pub(crate) async fn handle_credit_provider_risk_package_report(
         state.config.budget_db_path.as_deref(),
         state.config.certification_registry_file.as_deref(),
         state.config.issuance_policy.as_ref(),
-        &keypair,
+        &signers,
         &query,
         read_context,
         &state.config.receipt_trust,
     ) {
         Ok(report) => match enrollment.checked(|| {
-            SignedCreditProviderRiskPackage::sign(report, &keypair)
+            keypair
+                .sign(report)
                 .map_err(|error| TrustHttpError::internal(error.to_string()))
         }) {
             Ok(signed) => Json::<SignedCreditProviderRiskPackage>(signed).into_response(),

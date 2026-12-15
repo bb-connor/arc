@@ -24,8 +24,10 @@ use std::sync::Arc;
 #[cfg(unix)]
 use std::time::{Duration, Instant};
 
-use chio_core_types::crypto::{verify_wrapped, verify_wrapped_bytes};
-use chio_core_types::{canonical_json_bytes, CanonicalBytes, PublicKey, Signature, SigningBackend};
+use chio_core_types::crypto::verify_wrapped;
+use chio_core_types::{
+    canonical_json_bytes, sign_wrapped_bytes, CanonicalBytes, PublicKey, Signature, Signer,
+};
 #[cfg(unix)]
 use rand_core::{OsRng, RngCore};
 #[cfg(unix)]
@@ -301,7 +303,7 @@ impl SignedBrokerPrivilegedAuditChallenge {
 
 fn sign_challenge(
     body: BrokerPrivilegedAuditChallengeBody,
-    signer: &dyn SigningBackend,
+    signer: &dyn Signer,
 ) -> Result<SignedBrokerPrivilegedAuditChallenge> {
     body.validate()?;
     let canonical = CanonicalBytes::from_serializable(&body).map_err(|error| {
@@ -309,26 +311,12 @@ fn sign_challenge(
             "privileged audit challenge signing input failed: {error}"
         ))
     })?;
-    let signed = signer
-        .sign_wrapped(BROKER_PRIVILEGED_AUDIT_CHALLENGE_SCHEMA, &canonical)
+    let signed = sign_wrapped_bytes(signer, BROKER_PRIVILEGED_AUDIT_CHALLENGE_SCHEMA, &canonical)
         .map_err(|error| {
-            BrokerError::AuthorityUnavailable(format!(
-                "privileged audit challenge signing failed: {error}"
-            ))
-        })?;
-    if signed.public_key.algorithm() != signed.algorithm
-        || verify_wrapped_bytes(
-            &signed.public_key,
-            BROKER_PRIVILEGED_AUDIT_CHALLENGE_SCHEMA,
-            &canonical,
-            &signed.signature,
-        )
-        .is_err()
-    {
-        return Err(BrokerError::Invariant(
-            "privileged audit challenge signer returned invalid identity metadata".to_string(),
-        ));
-    }
+        BrokerError::AuthorityUnavailable(format!(
+            "privileged audit challenge signing failed: {error}"
+        ))
+    })?;
     Ok(SignedBrokerPrivilegedAuditChallenge {
         body,
         signer: signed.public_key,
@@ -341,9 +329,7 @@ pub fn verify_broker_privileged_audit_challenge(
     trusted_broker: &PublicKey,
 ) -> Result<()> {
     challenge.body.validate()?;
-    if &challenge.signer != trusted_broker
-        || challenge.signature.algorithm() != challenge.signer.algorithm()
-    {
+    if &challenge.signer != trusted_broker {
         return Err(BrokerError::AuthorizationDenied(
             "privileged audit challenge signer is invalid".to_string(),
         ));
@@ -688,7 +674,7 @@ struct AuditSocketIdentity {
 pub(crate) struct BrokerPrivilegedAuditEndpoint {
     listener: UnixListener,
     config: BrokerPrivilegedAuditEndpointConfig,
-    challenge_signer: Arc<dyn SigningBackend>,
+    challenge_signer: Arc<dyn Signer>,
     handler: Arc<dyn BrokerPrivilegedAuditHandler>,
     socket_identity: AuditSocketIdentity,
     _lifecycle_lock: LifecycleLock,
@@ -698,7 +684,7 @@ pub(crate) struct BrokerPrivilegedAuditEndpoint {
 impl BrokerPrivilegedAuditEndpoint {
     pub(crate) fn bind(
         config: BrokerPrivilegedAuditEndpointConfig,
-        challenge_signer: Arc<dyn SigningBackend>,
+        challenge_signer: Arc<dyn Signer>,
         handler: Arc<dyn BrokerPrivilegedAuditHandler>,
     ) -> Result<Self> {
         if !cfg!(target_os = "linux") {
@@ -1530,7 +1516,7 @@ impl Drop for AuditSocketCleanup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chio_core_types::{Ed25519Backend, Keypair};
+    use chio_core_types::Keypair;
     use chio_test_support::prelude::*;
 
     #[test]
@@ -1566,13 +1552,13 @@ mod tests {
                 issued_at_unix_seconds: 100,
                 expires_at_unix_seconds: 130,
             },
-            &Ed25519Backend::new(signer.clone()),
+            &signer.clone(),
         )
         .test_expect("signed challenge");
         verify_broker_privileged_audit_challenge(&challenge, &signer.public_key())
             .test_expect("valid challenge");
 
-        let runner = Ed25519Backend::new(Keypair::from_seed(&[202; 32]));
+        let runner = Keypair::from_seed(&[202; 32]);
         let runner_authorization = SignedBrokerAuditRunnerAuthorization::sign(
             challenge.body.runner_authorization_body.clone(),
             &runner,

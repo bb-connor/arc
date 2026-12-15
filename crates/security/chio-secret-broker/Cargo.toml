@@ -47,7 +47,8 @@ hmac = { workspace = true }
 rand_core = { workspace = true }
 rusqlite = { workspace = true }
 rustix = { workspace = true }
-rustls = { version = "0.23.45", default-features = false, features = ["ring", "std", "tls12"] }
+chio-tls = { workspace = true }
+rustls = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -56,7 +57,6 @@ thiserror = { workspace = true }
 tokio = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 url = { workspace = true }
-webpki-roots = "1"
 zeroize = { workspace = true }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
@@ -74,7 +74,7 @@ chio-keyring = { workspace = true }
 chio-manifest = { workspace = true }
 chio-security-kernel = { workspace = true }
 chio-test-support = { workspace = true }
-rcgen = "0.13"
+chio-pki = { workspace = true, features = ["fixtures"] }
 tempfile = { workspace = true }
 tracing-subscriber = { workspace = true }
 
