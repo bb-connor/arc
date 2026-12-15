@@ -29,6 +29,16 @@ pub struct DetachedAuthorization {
     pub signature: Signature,
 }
 
+/// Read a detached-authorization file exactly: bounded, no unknown member,
+/// this schema only. Its signature is checked when append replays the event.
+pub fn read_detached_authorization(path: &Path) -> Result<DetachedAuthorization, CliError> {
+    read_public_document(
+        path,
+        DETACHED_AUTHORIZATION_SCHEMA,
+        |authorization: &DetachedAuthorization| authorization.schema.as_str(),
+    )
+}
+
 /// Read one bounded public JSON document that names exactly `schema`. A
 /// document over the canonical record cap, with an unknown member or with
 /// another schema is refused.

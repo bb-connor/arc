@@ -26,7 +26,9 @@ pub use event::{
     prepare_event, read_prepared_event, write_prepared_event, EventRequest, PreparedEvent,
     PREPARED_EVENT_SCHEMA,
 };
-pub use files::{DetachedAuthorization, DETACHED_AUTHORIZATION_SCHEMA};
+pub use files::{
+    read_detached_authorization, DetachedAuthorization, DETACHED_AUTHORIZATION_SCHEMA,
+};
 pub use generate::generate_seed_file;
 pub use report::{KeyAdminExit, KeyAdminReport, SignatureLine};
 pub use show::{show_public_key, show_seed_file};

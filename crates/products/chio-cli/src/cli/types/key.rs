@@ -48,6 +48,91 @@ pub(crate) enum KeyCommands {
         #[arg(long)]
         out: PathBuf,
     },
+    /// Prepare the next event of a local key log and write it to a new
+    /// public file. Signs nothing.
+    Prepare {
+        /// The local key-log store. Absent only for an enrol (Genesis).
+        #[arg(long)]
+        store: PathBuf,
+        /// The public chio.key-log.policy.v1 document.
+        #[arg(long)]
+        policy: PathBuf,
+        /// The new prepared-event file.
+        #[arg(long)]
+        out: PathBuf,
+        #[command(subcommand)]
+        event: KeyEvent,
+    },
+    /// Append a prepared event with its detached authorizations to the
+    /// local key log, signed by the log's operator. Refused, with nothing
+    /// written, for a stale position or a missing, foreign or wrong-slot
+    /// authorization.
+    Submit {
+        /// The local key-log store.
+        #[arg(long)]
+        store: PathBuf,
+        /// The public chio.key-log.policy.v1 document.
+        #[arg(long)]
+        policy: PathBuf,
+        /// The log operator's existing key_log_operator role seed file.
+        #[arg(long)]
+        operator_seed_file: PathBuf,
+        /// The prepared-event file.
+        #[arg(long)]
+        event: PathBuf,
+        /// A detached authorization file. Repeat for each slot.
+        #[arg(long = "authorization")]
+        authorizations: Vec<PathBuf>,
+    },
+}
+
+/// The event `chio key prepare` builds.
+#[derive(Subcommand)]
+pub(crate) enum KeyEvent {
+    /// Genesis for a new leaf key.
+    Enrol {
+        #[arg(long, value_name = "PK1_PUBLIC_KEY")]
+        public_key: String,
+        #[arg(long)]
+        verify_until: Option<u64>,
+    },
+    /// Rotate from the active key to a new key.
+    Rotate {
+        #[arg(long, value_name = "PK1_PUBLIC_KEY")]
+        public_key: String,
+    },
+    /// Abort the pending rotation.
+    AbortRotation {
+        /// The recovery policy, when the recovery quorum aborts.
+        #[arg(long)]
+        recovery_policy_id: Option<String>,
+    },
+    /// Retire a non-active key.
+    Retire {
+        #[arg(long)]
+        key_id: String,
+    },
+    /// Revoke a non-active key.
+    Revoke {
+        #[arg(long)]
+        key_id: String,
+        #[arg(long)]
+        reason: String,
+    },
+    /// Suspend the active key by the recovery quorum.
+    Suspend {
+        #[arg(long)]
+        recovery_policy_id: String,
+        #[arg(long)]
+        reason: String,
+    },
+    /// Recover to a new key by the recovery quorum.
+    Recover {
+        #[arg(long, value_name = "PK1_PUBLIC_KEY")]
+        public_key: String,
+        #[arg(long)]
+        recovery_policy_id: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
