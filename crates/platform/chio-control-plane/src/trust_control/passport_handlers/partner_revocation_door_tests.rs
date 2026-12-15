@@ -1,7 +1,8 @@
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use super::oid4vp_issuer_fetch_tests::{
-    config_with, register_request, response_parts, state_with, BASE_UNIX_SECS,
+    config_with, direct_post_form, portable_holder_keys, portable_response, register_request,
+    response_parts, state_with, BASE_UNIX_SECS,
 };
 use super::*;
 
@@ -9,8 +10,8 @@ use axum::extract::{Form, State};
 use axum::http::HeaderValue;
 use chio_credentials::{
     build_agent_passport, create_passport_presentation_challenge_with_reference, credential_digest,
-    issue_chio_passport_sd_jwt_vc, issue_reputation_credential, passport_artifact_id,
-    present_agent_passport, respond_to_oid4vp_request, respond_to_passport_presentation_challenge,
+    issue_reputation_credential, passport_artifact_id, present_agent_passport,
+    respond_to_passport_presentation_challenge,
     AgentPassport, AttestationWindow, ChioCredentialEvidence, PassportPresentationChallengeArgs,
     PassportPresentationOptions, PassportPresentationResponse, PassportVerifierPolicy,
 };
@@ -19,6 +20,7 @@ use chio_revocation_oracle::{
     SqliteRevocationOracle,
 };
 use chio_security_types::clock::{Clock, ClockError, ClockReading, MonotonicInstant, UnixMillis};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner};
 use chio_test_support::prelude::*;
 
 use crate::passport_revocation::passport_revocation_oracle_path;
@@ -186,6 +188,9 @@ struct Door {
     holder: Keypair,
     partners: Vec<serde_json::Value>,
     feed: PartnerFeed,
+    /// Every key that issued a credential in one of this door's passports,
+    /// pinned for Capability when the holder builds a presentation.
+    credential_issuers: Mutex<Vec<PublicKey>>,
 }
 
 impl Door {
@@ -211,6 +216,7 @@ impl Door {
             holder: Keypair::generate(),
             partners: Vec::new(),
             feed,
+            credential_issuers: Mutex::new(Vec::new()),
         };
         door.add_partner(
             PARTNER,
@@ -305,11 +311,41 @@ impl Door {
 
     fn passport_until(&self, issuers: &[&Keypair], valid_until: u64) -> AgentPassport {
         let holder_did = chio_did::DidChio::for_public_key(&self.holder.public_key()).to_string();
+        let mut known = self.credential_issuers.lock().test_unwrap();
+        for issuer in issuers {
+            if !known.contains(&issuer.public_key()) {
+                known.push(issuer.public_key());
+            }
+        }
         let credentials = issuers
             .iter()
             .map(|issuer| issued_credential(issuer, &self.holder, valid_until))
             .collect();
         build_agent_passport(&holder_did, credentials).test_unwrap()
+    }
+
+    /// The holder's presentation of `passport` for `challenge` at `at`.
+    fn presentation(
+        &self,
+        passport: &AgentPassport,
+        challenge: &PassportPresentationChallenge,
+        at: u64,
+    ) -> PassportPresentationResponse {
+        let issuers = self.credential_issuers.lock().test_unwrap().clone();
+        let keys = DisjointRoleKeys::from_pins(
+            issuers
+                .into_iter()
+                .map(|key| (AuthorityRole::Capability, key)),
+        )
+        .test_unwrap();
+        respond_to_passport_presentation_challenge(
+            &RoleSigner::new(AuthorityRole::Subject, Arc::new(self.holder.clone())),
+            passport,
+            challenge,
+            &keys,
+            at,
+        )
+        .test_unwrap()
     }
 
     fn challenge(
@@ -361,13 +397,7 @@ impl Door {
         challenge: &PassportPresentationChallenge,
     ) -> VerifyPassportChallengeRequest {
         VerifyPassportChallengeRequest {
-            presentation: respond_to_passport_presentation_challenge(
-                &self.holder,
-                passport,
-                challenge,
-                PRESENTED_AT,
-            )
-            .test_unwrap(),
+            presentation: self.presentation(passport, challenge, PRESENTED_AT),
             expected_challenge: Some(challenge.clone()),
         }
     }
@@ -383,13 +413,7 @@ impl Door {
         challenge: &PassportPresentationChallenge,
     ) -> Response {
         let request = VerifyPassportChallengeRequest {
-            presentation: respond_to_passport_presentation_challenge(
-                &self.holder,
-                passport,
-                challenge,
-                PRESENTED_AT,
-            )
-            .test_unwrap(),
+            presentation: self.presentation(passport, challenge, PRESENTED_AT),
             expected_challenge: None,
         };
         handle_public_verify_passport_challenge(State(self.state()), Json(request)).await
@@ -402,13 +426,7 @@ fn federated_issue_request(
     challenge: PassportPresentationChallenge,
 ) -> FederatedIssueRequest {
     FederatedIssueRequest {
-        presentation: respond_to_passport_presentation_challenge(
-            &door.holder,
-            passport,
-            &challenge,
-            PRESENTED_AT,
-        )
-        .test_unwrap(),
+        presentation: door.presentation(passport, &challenge, PRESENTED_AT),
         expected_challenge: challenge,
         capability: crate::policy::DefaultCapability {
             scope: chio_core::capability::scope::ChioScope::default(),
@@ -447,7 +465,7 @@ fn issued_credential(
     valid_until: u64,
 ) -> chio_credentials::ReputationCredential {
     issue_reputation_credential(
-        issuer,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer.clone())),
         chio_reputation::compute_local_scorecard(
             &holder.public_key().id().to_hex(),
             VALID_FROM,
@@ -540,25 +558,8 @@ async fn the_public_challenge_door_refuses_a_partner_revoked_passport() {
 #[tokio::test]
 async fn the_oid4vp_door_refuses_a_partner_revoked_passport() {
     let (door, passport) = door_with_revoked_passport();
-    let envelope = issue_chio_passport_sd_jwt_vc(
-        &passport,
-        ADVERTISE_URL,
-        &door.authority,
-        BASE_UNIX_SECS,
-        None,
-    )
-    .test_unwrap();
-    let request = register_request(&door.config, Vec::new(), BASE_UNIX_SECS);
-    let response_jwt =
-        respond_to_oid4vp_request(&door.holder, &envelope.compact, &request, BASE_UNIX_SECS)
-            .test_unwrap();
-    let response = handle_public_submit_oid4vp_response(
-        State(door.state()),
-        Form(Oid4vpDirectPostForm {
-            response: response_jwt,
-        }),
-    )
-    .await;
+    let (_, form) = oid4vp_submission(&door, &passport);
+    let response = handle_public_submit_oid4vp_response(State(door.state()), Form(form)).await;
     let passport_id = passport_artifact_id(&passport).test_unwrap();
     assert_refused(response, revoked(PARTNER, &passport_id)).await;
 }
@@ -835,22 +836,23 @@ async fn the_production_door_syncs_only_over_the_strict_transport() {
     );
 }
 
-/// The OID4VP response of `door`'s holder presenting `passport` to a fresh
-/// verifier request.
-fn oid4vp_submission(door: &Door, passport: &AgentPassport) -> (Oid4vpRequestObject, String) {
-    let envelope = issue_chio_passport_sd_jwt_vc(
+/// The OID4VP direct post of `door`'s holder presenting `passport` to a
+/// fresh verifier request, with the holder's CR-1 binding and keys.
+fn oid4vp_submission(
+    door: &Door,
+    passport: &AgentPassport,
+) -> (Oid4vpRequestObject, Oid4vpDirectPostForm) {
+    let holder = portable_holder_keys(&door.holder, passport, ADVERTISE_URL, BASE_UNIX_SECS);
+    let request = register_request(&door.config, Vec::new(), BASE_UNIX_SECS);
+    let response = portable_response(
         passport,
         ADVERTISE_URL,
         &door.authority,
+        &holder,
+        &request,
         BASE_UNIX_SECS,
-        None,
-    )
-    .test_unwrap();
-    let request = register_request(&door.config, Vec::new(), BASE_UNIX_SECS);
-    let response =
-        respond_to_oid4vp_request(&door.holder, &envelope.compact, &request, BASE_UNIX_SECS)
-            .test_unwrap();
-    (request, response)
+    );
+    (request, direct_post_form(response, &holder))
 }
 
 fn oid4vp_request_status(door: &Door, request: &Oid4vpRequestObject) -> String {
@@ -871,15 +873,9 @@ async fn an_oid4vp_credential_that_expires_during_the_partner_sync_is_refused() 
     let door = Door::new(10_000);
     door.sync.publish(PARTNER, door.feed.publish(NOW_MS));
     let passport = door.passport_until(&[&door.authority], BASE_UNIX_SECS + 5);
-    let (request, response_jwt) = oid4vp_submission(&door, &passport);
+    let (request, form) = oid4vp_submission(&door, &passport);
 
-    let response = handle_public_submit_oid4vp_response(
-        State(door.state()),
-        Form(Oid4vpDirectPostForm {
-            response: response_jwt,
-        }),
-    )
-    .await;
+    let response = handle_public_submit_oid4vp_response(State(door.state()), Form(form)).await;
     let (status, body) = response_parts(response).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(door.sync.calls(), 1);
@@ -908,15 +904,9 @@ async fn a_locally_revoked_oid4vp_passport_during_the_partner_sync_is_refused() 
         )
         .test_unwrap();
     });
-    let (request, response_jwt) = oid4vp_submission(&door, &passport);
+    let (request, form) = oid4vp_submission(&door, &passport);
 
-    let response = handle_public_submit_oid4vp_response(
-        State(door.state()),
-        Form(Oid4vpDirectPostForm {
-            response: response_jwt,
-        }),
-    )
-    .await;
+    let response = handle_public_submit_oid4vp_response(State(door.state()), Form(form)).await;
     let (status, body) = response_parts(response).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert!(body.contains("revoked"), "{body}");
@@ -956,13 +946,7 @@ fn federated_request(
     upstream_capability_id: Option<String>,
 ) -> FederatedIssueRequest {
     FederatedIssueRequest {
-        presentation: respond_to_passport_presentation_challenge(
-            &door.holder,
-            passport,
-            challenge,
-            PRESENTED_AT,
-        )
-        .test_unwrap(),
+        presentation: door.presentation(passport, challenge, PRESENTED_AT),
         expected_challenge: challenge.clone(),
         capability: crate::policy::DefaultCapability {
             scope: chio_core::capability::scope::ChioScope::default(),
@@ -1408,13 +1392,11 @@ async fn a_submitted_challenge_issues_only_for_the_submitted_presentation() {
     let presentation = issuing.submission().presentation;
     assert_admitted(issuing.submit().await).await;
 
-    let other = respond_to_passport_presentation_challenge(
-        &issuing.door.holder,
+    let other = issuing.door.presentation(
         &issuing.passport,
         &issuing.challenge,
         PRESENTED_AT - 1,
-    )
-    .test_unwrap();
+    );
     assert_ne!(
         serde_json::to_value(&other).test_unwrap(),
         serde_json::to_value(&presentation).test_unwrap()
@@ -1440,4 +1422,61 @@ async fn a_directly_issued_challenge_refuses_a_second_issue_and_a_later_submit()
     )
     .await;
     assert_refused(issuing.submit().await, consumed("issue-without-submit")).await;
+}
+
+/// The 400 body a named presentation refusal carries.
+async fn assert_bad_request(response: Response, reason: &str) {
+    let (status, body) = response_parts(response).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).test_unwrap(),
+        serde_json::json!({ "error": reason })
+    );
+}
+
+#[tokio::test]
+async fn a_presentation_with_a_foreign_credential_issuer_is_refused() {
+    let door = Door::new(0);
+    let foreign = Keypair::generate();
+    let passport = door.passport(&[&door.authority, &foreign]);
+    let challenge = door.challenge(None, VALID_FROM, VALID_UNTIL);
+    assert_bad_request(
+        door.service_door(door.service_request(&passport, &challenge))
+            .await,
+        PASSPORT_FOREIGN_ISSUER,
+    )
+    .await;
+    assert_eq!(door.sync.calls(), 0);
+}
+
+#[tokio::test]
+async fn a_presentation_without_a_verifier_policy_is_refused() {
+    let door = Door::new(0);
+    let passport = door.passport(&[&door.authority]);
+    let challenge = create_passport_presentation_challenge_with_reference(
+        PassportPresentationChallengeArgs {
+            verifier: ADVERTISE_URL.to_owned(),
+            challenge_id: Some("no-policy".to_owned()),
+            nonce: "partner-door-nonce".to_owned(),
+            issued_at: VALID_FROM,
+            expires_at: VALID_UNTIL,
+            options: PassportPresentationOptions::default(),
+            policy_ref: None,
+            policy: None,
+        },
+    )
+    .test_unwrap();
+    PassportVerifierChallengeStore::open(
+        configured_verifier_challenge_db_path(&door.config).test_unwrap(),
+    )
+    .test_unwrap()
+    .register(&challenge)
+    .test_unwrap();
+    assert_bad_request(
+        door.service_door(door.service_request(&passport, &challenge))
+            .await,
+        PASSPORT_VERIFICATION_MISSING_POLICY,
+    )
+    .await;
+    assert_eq!(door.sync.calls(), 0);
 }
