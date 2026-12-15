@@ -25,7 +25,6 @@ aws-sdk-bedrockruntime = { workspace = true }
 aws-sdk-sts = { version = "1", default-features = false, features = [
     "default-https-client",
     "rt-tokio",
-    "sigv4a",
 ] }
 aws-smithy-runtime-api = { version = "1", default-features = false, features = [
     "client",

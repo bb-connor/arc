@@ -247,6 +247,17 @@ name = "iroh-relay"
 name = "lms-signature"
 wrappers = ["chio-lms"]
 
+[[bans.deny]]
+# `ring` is a classical crypto provider. Every TLS, certificate and JWT path
+# uses aws-lc-rs, and nothing signs with SigV4A, so no crate may pull ring in.
+name = "ring"
+
+[[bans.deny]]
+# ureq 2 carries webpki-roots and the rustls ring provider. HTTP clients use
+# ureq 3 with chio-tls.
+name = "ureq"
+version = "<3"
+
 [[bans.skip]]
 # `windows-sys` ships v0.52 (pulled by ring, socket2, tonic) and v0.59
 # (pulled by rustix/wasmtime). Cannot be flattened without forking the
