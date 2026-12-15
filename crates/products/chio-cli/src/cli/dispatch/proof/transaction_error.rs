@@ -107,7 +107,8 @@ const PROOF_VERIFY_EXIT_BY_CODE: &[(&ErrorCodeSpec, i32)] = &[
     (
         &TRANSACTION_VERIFIER_CONTEXT_INVALID,
         PROOF_VERIFY_EXIT_UNSUPPORTED_FEATURE,
-    ),    (
+    ),
+    (
         &TRANSACTION_RUNTIME_SECURITY_CLAIMS_REMOVED,
         PROOF_VERIFY_EXIT_UNSUPPORTED_FEATURE,
     ),
@@ -243,6 +244,10 @@ pub(super) fn map_public_settlement_proof_error(
             &TRANSACTION_ARTIFACT_SCHEMA_INVALID
         }
         Error::UnknownReference(_) => &TRANSACTION_GRAPH_NOT_CLOSED,
+        Error::EmptyTrustSet(_) => &TRANSACTION_VERIFIER_CONTEXT_INVALID,
+        Error::UnresolvedSigner { .. } | Error::SignerKeyMismatch | Error::RoleRefused { .. } => {
+            &TRANSACTION_SIGNATURE_INVALID
+        }
         Error::InvalidProof(message) if is_public_settlement_identity_not_bound_error(message) => {
             &TRANSACTION_IDENTITY_NOT_BOUND
         }
