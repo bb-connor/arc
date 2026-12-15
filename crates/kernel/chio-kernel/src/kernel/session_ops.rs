@@ -278,7 +278,7 @@ impl ChioKernel {
         let request_id = context.request_id.as_str();
         // Only an authenticated session supplies a tenant. An anonymous
         // session (for example the local stdio edge) refuses as LocalSystem.
-        let session_tenant = |auth: &crate::session::SessionAuthContext| {
+        let session_tenant = |auth: &crate::SessionAuthContext| {
             extract_tenant_id_from_auth_context(auth)
                 .filter(|tenant| auth.is_authenticated() && !tenant.trim().is_empty())
         };
