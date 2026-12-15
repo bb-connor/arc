@@ -5,7 +5,7 @@ use crate::tests::{capability_for_tool, test_kernel_config, test_manifest, test_
 use chio_core::crypto::Keypair;
 use chio_test_support::prelude::*;
 
-fn v1_execution(issuer: &Keypair) -> A2aKernelExecutionContext {
+fn v1_execution(issuer: &chio_core::crypto::RoleSigner) -> A2aKernelExecutionContext {
     let subject = Keypair::generate();
     A2aKernelExecutionContext {
         capability: capability_for_tool(issuer, &subject, "test-srv", "echo"),
@@ -39,9 +39,9 @@ fn v1_request() -> Value {
 fn v1_async_rejection_accepts_no_work_and_allows_a_blocking_retry() {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
-    let config = test_kernel_config();
-    let execution = v1_execution(&config.keypair);
-    let mut kernel = ChioKernel::new(config);
+    let (config, issuer) = test_kernel_config();
+    let execution = v1_execution(&issuer);
+    let mut kernel = ChioKernel::new(config).test_unwrap();
     let calls = Arc::new(AtomicU64::new(0));
     kernel.register_tool_server(Box::new(
         crate::tests::authorization_projection::CountedToolServer {
@@ -91,9 +91,9 @@ fn v1_async_rejection_accepts_no_work_and_allows_a_blocking_retry() {
 fn v1_get_observes_retained_tasks_without_dispatching_them() {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
-    let config = test_kernel_config();
-    let owner = v1_execution(&config.keypair);
-    let mut kernel = ChioKernel::new(config);
+    let (config, issuer) = test_kernel_config();
+    let owner = v1_execution(&issuer);
+    let mut kernel = ChioKernel::new(config).test_unwrap();
     let calls = Arc::new(AtomicU64::new(0));
     kernel.register_tool_server(Box::new(
         crate::tests::authorization_projection::CountedToolServer {
@@ -119,9 +119,9 @@ fn v1_get_observes_retained_tasks_without_dispatching_them() {
 #[test]
 fn v1_blocking_completion_releases_task_custody_on_success_and_failure() {
     for registered in [true, false] {
-        let config = test_kernel_config();
-        let execution = v1_execution(&config.keypair);
-        let mut kernel = ChioKernel::new(config);
+        let (config, issuer) = test_kernel_config();
+        let execution = v1_execution(&issuer);
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         if registered {
             kernel.register_tool_server(Box::new(test_server()));
         }
@@ -165,10 +165,10 @@ fn v1_blocking_completion_releases_task_custody_on_success_and_failure() {
 
 #[test]
 fn retained_task_capacity_is_bounded_per_subject() {
-    let config = test_kernel_config();
-    let mut owner = v1_execution(&config.keypair);
-    let other = v1_execution(&config.keypair);
-    let kernel = ChioKernel::new(config);
+    let (config, issuer) = test_kernel_config();
+    let mut owner = v1_execution(&issuer);
+    let other = v1_execution(&issuer);
+    let kernel = ChioKernel::new(config).test_unwrap();
     let mut edge = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
     for index in 0..128 {
         let response = retained_task(&mut edge, &kernel, &owner, &format!("deferred-{index}"));
@@ -223,9 +223,9 @@ fn retained_task(
 
 #[test]
 fn v1_rejects_unsupported_or_ambiguous_semantics_before_task_retention() {
-    let config = test_kernel_config();
-    let execution = v1_execution(&config.keypair);
-    let kernel = ChioKernel::new(config);
+    let (config, issuer) = test_kernel_config();
+    let execution = v1_execution(&issuer);
+    let kernel = ChioKernel::new(config).test_unwrap();
     let mut edge = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
     let mut cases = Vec::new();
     for (pointer, value) in [
@@ -278,10 +278,10 @@ fn v1_rejects_unsupported_or_ambiguous_semantics_before_task_retention() {
 
 #[test]
 fn v1_task_get_and_cancel_keep_the_original_owner_boundary() {
-    let config = test_kernel_config();
-    let owner = v1_execution(&config.keypair);
-    let other = v1_execution(&config.keypair);
-    let kernel = ChioKernel::new(config);
+    let (config, issuer) = test_kernel_config();
+    let owner = v1_execution(&issuer);
+    let other = v1_execution(&issuer);
+    let kernel = ChioKernel::new(config).test_unwrap();
     let mut edge = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
     let started = retained_task(&mut edge, &kernel, &owner, "owner-boundary");
     let task_id = started.id.as_str();
@@ -342,9 +342,9 @@ fn v1_task_get_and_cancel_keep_the_original_owner_boundary() {
 
 #[test]
 fn v1_unknown_task_errors_use_standard_codes_and_preserve_typed_causes() {
-    let config = test_kernel_config();
-    let owner = v1_execution(&config.keypair);
-    let kernel = ChioKernel::new(config);
+    let (config, issuer) = test_kernel_config();
+    let owner = v1_execution(&issuer);
+    let kernel = ChioKernel::new(config).test_unwrap();
     let mut edge = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
     for method in ["GetTask", "CancelTask"] {
         let request = json!({"jsonrpc": "2.0", "id": "missing-task", "method": method,
@@ -367,9 +367,9 @@ fn v1_unknown_task_errors_use_standard_codes_and_preserve_typed_causes() {
 
 #[test]
 fn v1_completed_task_cancellation_reports_the_standard_error() {
-    let config = test_kernel_config();
-    let owner = v1_execution(&config.keypair);
-    let mut kernel = ChioKernel::new(config);
+    let (config, issuer) = test_kernel_config();
+    let owner = v1_execution(&issuer);
+    let mut kernel = ChioKernel::new(config).test_unwrap();
     kernel.register_tool_server(Box::new(test_server()));
     let mut edge = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
     let pending = retained_task(&mut edge, &kernel, &owner, "completed-cancel");
@@ -393,11 +393,11 @@ fn v1_completed_task_cancellation_reports_the_standard_error() {
 
 #[test]
 fn task_ownership_keeps_the_subject_boundary_when_agent_labels_overlap() {
-    let config = test_kernel_config();
-    let owner = v1_execution(&config.keypair);
-    let mut other = v1_execution(&config.keypair);
+    let (config, issuer) = test_kernel_config();
+    let owner = v1_execution(&issuer);
+    let mut other = v1_execution(&issuer);
     other.agent_id = owner.agent_id.clone();
-    let mut kernel = ChioKernel::new(config);
+    let mut kernel = ChioKernel::new(config).test_unwrap();
     kernel.register_tool_server(Box::new(test_server()));
     let mut edge = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
     let pending = retained_task(&mut edge, &kernel, &owner, "overlapping-labels");
@@ -442,9 +442,9 @@ fn v1_card_does_not_advertise_sse_for_a_polling_lifecycle() {
 
 #[test]
 fn v1_restart_never_rebinds_an_old_task_identifier() {
-    let config = test_kernel_config();
-    let owner = v1_execution(&config.keypair);
-    let kernel = ChioKernel::new(config);
+    let (config, issuer) = test_kernel_config();
+    let owner = v1_execution(&issuer);
+    let kernel = ChioKernel::new(config).test_unwrap();
     let start = || ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
     let mut first = start();
     let previous = first
@@ -481,9 +481,9 @@ fn v1_restart_never_rebinds_an_old_task_identifier() {
 
 #[test]
 fn v1_blocking_output_negotiation_supports_omitted_and_false_execution_modes() {
-    let config = test_kernel_config();
-    let owner = v1_execution(&config.keypair);
-    let mut kernel = ChioKernel::new(config);
+    let (config, issuer) = test_kernel_config();
+    let owner = v1_execution(&issuer);
+    let mut kernel = ChioKernel::new(config).test_unwrap();
     kernel.register_tool_server(Box::new(test_server()));
     let mut edge = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
     for (index, configuration) in [
@@ -511,9 +511,9 @@ fn v1_blocking_output_negotiation_supports_omitted_and_false_execution_modes() {
 fn v1_continuation_rejects_expired_tasks() {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
-    let config = test_kernel_config();
-    let owner = v1_execution(&config.keypair);
-    let mut kernel = ChioKernel::new(config);
+    let (config, issuer) = test_kernel_config();
+    let owner = v1_execution(&issuer);
+    let mut kernel = ChioKernel::new(config).test_unwrap();
     let calls = Arc::new(AtomicU64::new(0));
     kernel.register_tool_server(Box::new(
         crate::tests::authorization_projection::CountedToolServer {
@@ -553,9 +553,9 @@ fn v1_continuation_rejects_expired_tasks() {
 
 #[test]
 fn v1_origin_request_id_is_stable_across_edge_instances() {
-    let config = test_kernel_config();
-    let owner = v1_execution(&config.keypair);
-    let kernel = ChioKernel::new(config);
+    let (config, issuer) = test_kernel_config();
+    let owner = v1_execution(&issuer);
+    let kernel = ChioKernel::new(config).test_unwrap();
     let start = || ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
     let mut first = start();
     let mut restarted = start();

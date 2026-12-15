@@ -10,10 +10,10 @@ use std::sync::Arc;
 use chio_core::capability::attenuation::scope_hash;
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::token::CapabilityToken;
-use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, Keypair, PublicKey, RoleSigner, Signer};
-use chio_manifest::{
-    sign_manifest, RuntimeToolTopology, ToolManifest, VerifiedManifestRegistry,
+use chio_core::crypto::{
+    AuthorityRole, DisjointRoleKeys, KeyId, Keypair, PublicKey, RoleSigner, Signer,
 };
+use chio_manifest::{sign_manifest, RuntimeToolTopology, ToolManifest, VerifiedManifestRegistry};
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -186,12 +186,17 @@ pub fn make_pinned_capability(
 
 /// The kernel's Checkpoint key as a pin set, for a receipt store that must
 /// accept this kernel's checkpoints.
-pub fn kernel_checkpoint_pins(authorities: &KernelAuthorities) -> EdgeFixtureResult<DisjointRoleKeys> {
+pub fn kernel_checkpoint_pins(
+    authorities: &KernelAuthorities,
+) -> EdgeFixtureResult<DisjointRoleKeys> {
     let key = authorities
         .checkpoint()?
         .ok_or("kernel has no Checkpoint slot")?
         .public_key()?;
-    Ok(DisjointRoleKeys::from_pins([(AuthorityRole::Checkpoint, key)])?)
+    Ok(DisjointRoleKeys::from_pins([(
+        AuthorityRole::Checkpoint,
+        key,
+    )])?)
 }
 
 /// A Manifest-role signer from the fixed test seed `[seed; 32]`.

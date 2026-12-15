@@ -13,10 +13,11 @@ use chio_cross_protocol::execution::{
 use chio_cross_protocol::routing::{
     RouteCandidateEvidence, RouteSelectionDecision, RouteSelectionEvidence,
 };
-use chio_kernel::{ChioKernel, KernelConfig, KernelError, ToolServerConnection};
+use chio_kernel::test_support::edge;
+use chio_kernel::{ChioKernel, KernelError, ToolServerConnection};
 use chio_manifest::{
-    sign_manifest, RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolManifest,
-    VerifiedManifestRegistry, TOOL_MANIFEST_SCHEMA,
+    RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolManifest, VerifiedManifestRegistry,
+    TOOL_MANIFEST_SCHEMA,
 };
 use serde_json::{json, Value};
 use std::sync::{
@@ -56,27 +57,26 @@ fn mcp_target_executor_carries_source_receipt_context_into_kernel_receipt_metada
     let calls = Arc::new(AtomicUsize::new(0));
     kernel.register_tool_server(Box::new(EchoServer(Arc::clone(&calls))));
     let agent = Keypair::generate();
-    let capability = kernel
-        .issue_capability(
-            &agent.public_key(),
-            ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: "srv".to_string(),
-                    tool_name: "read_file".to_string(),
-                    operations: vec![Operation::Invoke],
-                    constraints: vec![],
-                    max_invocations: None,
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
-                }],
-                resource_grants: vec![],
-                prompt_grants: vec![],
-            },
-            300,
-        )
-        .unwrap();
-    let manifest_signer = Keypair::from_seed(&[62; 32]);
+    let capability = edge::make_pinned_capability(
+        &kernel,
+        &agent.public_key(),
+        ChioScope {
+            grants: vec![ToolGrant {
+                server_id: "srv".to_string(),
+                tool_name: "read_file".to_string(),
+                operations: vec![Operation::Invoke],
+                constraints: vec![],
+                max_invocations: None,
+                max_cost_per_invocation: None,
+                max_total_cost: None,
+                dpop_required: None,
+            }],
+            resource_grants: vec![],
+            prompt_grants: vec![],
+        },
+        300,
+    )
+    .unwrap();
     let manifest = ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.to_string(),
         server_id: "srv".to_string(),
@@ -95,17 +95,11 @@ fn mcp_target_executor_carries_source_receipt_context_into_kernel_receipt_metada
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: manifest_signer.public_key().to_text(),
+        signer: edge::manifest_signer_id(62),
     };
-    let signed = sign_manifest(&manifest, &manifest_signer).unwrap();
-    let mut manifest_registry = VerifiedManifestRegistry::default();
-    manifest_registry
-        .register_public_only(
-            signed,
-            &manifest_signer.public_key(),
-            RuntimeToolTopology::local(),
-        )
-        .unwrap();
+    let manifest_registry =
+        edge::signed_manifest_registry(&[manifest], "srv", 62, RuntimeToolTopology::local())
+            .unwrap();
     let execution = CrossProtocolExecutionRequest {
         origin_request_id: "acp-source-1".to_string(),
         kernel_request_id: "mcp-target-source-context".to_string(),
@@ -219,22 +213,9 @@ fn mcp_target_executor_carries_source_receipt_context_into_kernel_receipt_metada
 }
 
 fn make_kernel() -> ChioKernel {
-    ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 5,
-        policy_hash: "edge-policy".to_string(),
-        allow_sampling: true,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    })
+    let mut config = edge::test_kernel_config(edge::role_authorities(Keypair::generate()).unwrap());
+    config.max_delegation_depth = 5;
+    config.policy_hash = "edge-policy".to_string();
+    config.allow_sampling = true;
+    ChioKernel::new(config).unwrap()
 }

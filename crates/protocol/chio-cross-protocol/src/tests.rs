@@ -24,8 +24,8 @@ use chio_kernel::{
     ChioKernel, KernelError, NestedFlowBridge, ToolServerConnection, Verdict as KernelVerdict,
 };
 use chio_manifest::{
-    BridgeSecurityMetadata, LatencyHint, RuntimeToolTopology, ToolDefinition,
-    ToolFlowDeclaration, ToolManifest, VerifiedManifestRegistry, TOOL_MANIFEST_SCHEMA,
+    BridgeSecurityMetadata, LatencyHint, RuntimeToolTopology, ToolDefinition, ToolFlowDeclaration,
+    ToolManifest, VerifiedManifestRegistry, TOOL_MANIFEST_SCHEMA,
 };
 use serde_json::{json, Value};
 
@@ -1210,8 +1210,11 @@ fn orchestrator_preserves_model_metadata_for_model_constrained_grant() {
         allowed_model_ids: vec!["gpt-5".to_string()],
         min_safety_tier: Some(ModelSafetyTier::High),
     }];
-    edge::pin_capability_scope(&kernel, &tool_scope("test-srv", "echo", constraints.clone()))
-        .unwrap();
+    edge::pin_capability_scope(
+        &kernel,
+        &tool_scope("test-srv", "echo", constraints.clone()),
+    )
+    .unwrap();
     let registry = test_manifest_registry();
     let orchestrator = CrossProtocolOrchestrator::new(&kernel, &registry);
 

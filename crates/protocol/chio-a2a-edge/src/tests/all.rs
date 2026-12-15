@@ -66,9 +66,8 @@ mod tests {
     fn a2a_unnegotiated_extensions_deny_before_dispatch_or_receipt_mutation() {
         let mut edge =
             ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
-        let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, issuer) = test_kernel_config();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let calls = Arc::new(std::sync::atomic::AtomicU64::new(0));
         kernel.register_tool_server(Box::new(authorization_projection::CountedToolServer {
@@ -137,7 +136,8 @@ mod tests {
         scope::{ChioScope, Operation, ToolGrant},
         token::CapabilityTokenBody,
     };
-    use chio_core::crypto::Keypair;
+    use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner, Signer};
+    use chio_kernel::test_support::edge;
     use chio_kernel::{
         ChioKernel, KernelConfig, KernelError, NestedFlowBridge, RuntimeAdmissionContext,
         RuntimeAdmissionDecision, RuntimeAdmissionHook, ToolCallChunk, ToolCallStream,
@@ -661,30 +661,23 @@ mod tests {
             .as_secs()
     }
 
-    pub(super) fn test_kernel_config() -> KernelConfig {
-        let keypair = Keypair::generate();
-        KernelConfig {
-            ca_public_keys: vec![keypair.public_key()],
-            keypair,
-            max_delegation_depth: 8,
-            policy_hash: "policy-a2a-test".to_string(),
-            allow_sampling: false,
-            allow_sampling_tool_use: false,
-            allow_elicitation: false,
-            max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-            max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-            require_web3_evidence: false,
-            allow_ephemeral_receipt_log: true,
-            allow_ephemeral_revocation_store: true,
-            checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-            retention_config: None,
-            memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-            deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-        }
+    /// A kernel configuration whose Capability slot is the returned issuer,
+    /// with the `test-srv` echo scope pinned for it.
+    pub(super) fn test_kernel_config() -> (KernelConfig, RoleSigner) {
+        test_kernel_config_for("test-srv", "echo")
+    }
+
+    /// As [`test_kernel_config`], with the scope of `tool_name` pinned.
+    pub(super) fn test_kernel_config_for(
+        server_id: &str,
+        tool_name: &str,
+    ) -> (KernelConfig, RoleSigner) {
+        edge::test_kernel_config_with_issuer(&edge::invoke_scope(server_id, tool_name))
+            .test_unwrap()
     }
 
     pub(super) fn capability_for_tool(
-        issuer: &Keypair,
+        issuer: &RoleSigner,
         subject: &Keypair,
         server_id: &str,
         tool_name: &str,
@@ -693,22 +686,9 @@ mod tests {
         chio_core::capability::token::CapabilityToken::sign(
             CapabilityTokenBody {
                 id: format!("cap-{server_id}-{tool_name}"),
-                issuer: issuer.public_key(),
-                subject: subject.public_key(),
-                scope: ChioScope {
-                    grants: vec![ToolGrant {
-                        server_id: server_id.to_string(),
-                        tool_name: tool_name.to_string(),
-                        operations: vec![Operation::Invoke],
-                        constraints: vec![],
-                        max_invocations: None,
-                        max_cost_per_invocation: None,
-                        max_total_cost: None,
-                        dpop_required: None,
-                    }],
-                    resource_grants: vec![],
-                    prompt_grants: vec![],
-                },
+                issuer: issuer.public_key().test_unwrap().id(),
+                subject: subject.public_key().id(),
+                scope: edge::invoke_scope(server_id, tool_name),
                 issued_at: now.saturating_sub(30),
                 expires_at: now + 300,
                 delegation_chain: vec![],
@@ -717,6 +697,11 @@ mod tests {
             issuer,
         )
         .test_expect("capability should sign")
+    }
+
+    /// An issuer the test kernel does not trust.
+    pub(super) fn untrusted_issuer() -> RoleSigner {
+        RoleSigner::new(AuthorityRole::Capability, Arc::new(Keypair::generate()))
     }
 
     fn threshold_artifacts(
@@ -773,7 +758,7 @@ mod tests {
 
     #[test]
     fn a2a_projection_preserves_complete_approval_set_and_opaque_extension() {
-        let issuer = Keypair::generate();
+        let issuer = untrusted_issuer();
         let subject = Keypair::generate();
         let capability = capability_for_tool(&issuer, &subject, "srv", "run");
         let (approvals, proposal) = threshold_artifacts(&subject, "a2a-auth-set");
@@ -830,8 +815,7 @@ mod tests {
         let (registry, expected_flow) = registry_with_nontrivial_flow();
         let edge =
             ChioA2aEdge::new_with_registry(A2aEdgeConfig::default(), &registry).test_unwrap();
-        let config = test_kernel_config();
-        let issuer = config.keypair.clone();
+        let (config, issuer) = test_kernel_config();
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&issuer, &subject, "test-srv", "echo"),
@@ -876,9 +860,8 @@ mod tests {
         let (registry, _) = registry_with_nontrivial_flow();
         let edge =
             ChioA2aEdge::new_with_registry(A2aEdgeConfig::default(), &registry).test_unwrap();
-        let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let (config, issuer) = test_kernel_config();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&issuer, &subject, "test-srv", "echo"),
@@ -956,10 +939,10 @@ mod tests {
     pub(super) fn kernel_for_server(
         server: impl ToolServerConnection + 'static,
     ) -> (ChioKernel, A2aKernelExecutionContext) {
-        let config = test_kernel_config();
+        let (config, issuer) = test_kernel_config();
         let subject = Keypair::generate();
         let capability = capability_for_tool(
-            &config.keypair,
+            &issuer,
             &subject,
             server.server_id(),
             &server.tool_names()[0],
@@ -976,7 +959,8 @@ mod tests {
             supplemental_authorization: None,
             model_metadata: None,
         };
-        let mut kernel = ChioKernel::new(config);
+        let mut kernel = ChioKernel::new(config).test_unwrap();
+        edge::pin_capability_scope(&kernel, &execution.capability.scope).test_unwrap();
         kernel.register_tool_server(Box::new(server));
         (kernel, execution)
     }
@@ -1085,9 +1069,8 @@ mod tests {
     fn send_message_with_kernel_emits_signed_receipt_metadata() {
         let mut edge =
             ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
@@ -1146,9 +1129,8 @@ mod tests {
     fn send_message_rejects_blank_execution_agent_id_before_dispatch() {
         let mut edge =
             ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
@@ -1185,9 +1167,8 @@ mod tests {
             vec![test_manifest()],
         )
         .test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
@@ -1223,9 +1204,8 @@ mod tests {
     fn send_message_rejects_singular_approval_token_without_stable_request_id() {
         let mut edge =
             ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
@@ -1268,9 +1248,8 @@ mod tests {
             vec![test_manifest()],
         )
         .test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
@@ -1321,7 +1300,7 @@ mod tests {
         )
         .test_unwrap();
         let execution = A2aKernelExecutionContext {
-            capability: capability_for_tool(&Keypair::generate(), &subject, "test-srv", "echo"),
+            capability: capability_for_tool(&untrusted_issuer(), &subject, "test-srv", "echo"),
             agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
@@ -1353,7 +1332,7 @@ mod tests {
     fn execution_context_rejects_control_character_agent_id() {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
-            capability: capability_for_tool(&Keypair::generate(), &subject, "test-srv", "echo"),
+            capability: capability_for_tool(&untrusted_issuer(), &subject, "test-srv", "echo"),
             agent_id: format!("{}{}suffix", subject.public_key().id().to_hex(), '\u{7}'),
             dpop_proof: None,
             execution_nonce: None,
@@ -1378,9 +1357,8 @@ mod tests {
     fn send_message_with_kernel_denial_still_returns_receipt_metadata() {
         let mut edge =
             ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
@@ -1415,9 +1393,8 @@ mod tests {
     #[test]
     fn pending_approval_is_not_reported_as_completed() {
         let _metrics_guard = metrics_test_guard();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
@@ -1479,10 +1456,9 @@ mod tests {
         let _metrics_guard = metrics_test_guard();
         let mut edge =
             ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
-        let mut config = test_kernel_config();
+        let (mut config, kernel_issuer) = test_kernel_config();
         config.require_web3_evidence = true;
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
@@ -1518,9 +1494,8 @@ mod tests {
         let _metrics_guard = metrics_test_guard();
         let mut edge =
             ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
 
         let subject = Keypair::generate();
@@ -1595,9 +1570,8 @@ mod tests {
             FixtureAuthority::KernelFailure,
         )
         .test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config_for("fail-srv", "fail_tool");
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(FailingToolServer));
 
         let subject = Keypair::generate();
@@ -1683,11 +1657,11 @@ mod tests {
         let edge = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
 
         let error = match edge.resolve_jsonrpc_target_skill_id(&json!({
-                "message": {
-                    "role": "user",
-                    "parts": [{"type": "text", "text": "hi"}]
-                }
-            })) {
+            "message": {
+                "role": "user",
+                "parts": [{"type": "text", "text": "hi"}]
+            }
+        })) {
             Ok(_) => panic!("expected missing target skill error"),
             Err(error) => error,
         };
@@ -1713,14 +1687,14 @@ mod tests {
         .test_unwrap();
 
         let error = match edge.resolve_jsonrpc_target_skill_id(&json!({
-                "message": {
-                    "role": "user",
-                    "parts": [{"type": "text", "text": "hi"}]
-                },
-                "metadata": {
-                    "chio": "not-an-object"
-                }
-            })) {
+            "message": {
+                "role": "user",
+                "parts": [{"type": "text", "text": "hi"}]
+            },
+            "metadata": {
+                "chio": "not-an-object"
+            }
+        })) {
             Ok(_) => panic!("expected malformed metadata.chio to fail"),
             Err(error) => error,
         };
@@ -1743,14 +1717,14 @@ mod tests {
         .test_unwrap();
 
         let error = match edge.resolve_jsonrpc_target_skill_id(&json!({
-                "message": {
-                    "role": "user",
-                    "parts": [{"type": "text", "text": "hi"}]
-                },
-                "metadata": {
-                    "chio": {"targetSkillId": 123}
-                }
-            })) {
+            "message": {
+                "role": "user",
+                "parts": [{"type": "text", "text": "hi"}]
+            },
+            "metadata": {
+                "chio": {"targetSkillId": 123}
+            }
+        })) {
             Ok(_) => panic!("expected non-string targetSkillId to fail"),
             Err(error) => error,
         };
@@ -1773,14 +1747,14 @@ mod tests {
         .test_unwrap();
 
         let error = match edge.resolve_jsonrpc_target_skill_id(&json!({
-                "message": {
-                    "role": "user",
-                    "parts": [{"type": "text", "text": "hi"}]
-                },
-                "metadata": {
-                    "chio": {"targetSkillId": "   "}
-                }
-            })) {
+            "message": {
+                "role": "user",
+                "parts": [{"type": "text", "text": "hi"}]
+            },
+            "metadata": {
+                "chio": {"targetSkillId": "   "}
+            }
+        })) {
             Ok(_) => panic!("expected empty targetSkillId to fail before lookup"),
             Err(error) => error,
         };
@@ -1795,14 +1769,14 @@ mod tests {
         let edge = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
 
         let error = match edge.resolve_jsonrpc_target_skill_id(&json!({
-                "message": {
-                    "role": "user",
-                    "parts": [{"type": "text", "text": "hi"}]
-                },
-                "metadata": {
-                    "chio": {"targetSkillId": " echo "}
-                }
-            })) {
+            "message": {
+                "role": "user",
+                "parts": [{"type": "text", "text": "hi"}]
+            },
+            "metadata": {
+                "chio": {"targetSkillId": " echo "}
+            }
+        })) {
             Ok(_) => panic!("expected padded targetSkillId to fail before lookup"),
             Err(error) => error,
         };
@@ -1826,9 +1800,8 @@ mod tests {
             }],
         )
         .test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
@@ -1877,9 +1850,8 @@ mod tests {
             }],
         )
         .test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
@@ -1923,9 +1895,8 @@ mod tests {
     fn jsonrpc_send_message_with_skill_id() {
         let mut edge =
             ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
@@ -1970,9 +1941,8 @@ mod tests {
     fn jsonrpc_missing_skill_id_with_multiple_skills_errors() {
         let mut edge =
             ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
@@ -2010,9 +1980,8 @@ mod tests {
     fn jsonrpc_unknown_method_returns_error() {
         let mut edge =
             ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
@@ -2048,9 +2017,8 @@ mod tests {
             FixtureAuthority::Stream,
         )
         .test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config_for("stream-srv", "stream");
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "stream-srv", "stream"),
@@ -2087,9 +2055,8 @@ mod tests {
     fn jsonrpc_rejects_non_scalar_request_ids_before_method_dispatch() {
         let mut edge =
             ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "test-srv", "echo"),
@@ -2129,9 +2096,8 @@ mod tests {
     fn jsonrpc_invalid_version_preserves_scalar_request_id() {
         let mut edge =
             ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config();
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "test-srv", "echo"),
@@ -2250,9 +2216,8 @@ mod tests {
             FixtureAuthority::Stream,
         )
         .test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config_for("stream-srv", "stream");
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(StreamingToolServer));
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
@@ -2298,7 +2263,7 @@ mod tests {
         assert_eq!(parts[1]["text"], "chunk-2");
     }
 
-    fn stream_execution(issuer: &Keypair, subject: &Keypair) -> A2aKernelExecutionContext {
+    fn stream_execution(issuer: &RoleSigner, subject: &Keypair) -> A2aKernelExecutionContext {
         A2aKernelExecutionContext {
             capability: capability_for_tool(issuer, subject, "stream-srv", "stream"),
             agent_id: subject.public_key().id().to_hex(),
@@ -2353,9 +2318,8 @@ mod tests {
             FixtureAuthority::Stream,
         )
         .test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config_for("stream-srv", "stream");
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         let invocations = Arc::new(AtomicUsize::new(0));
         kernel.register_tool_server(Box::new(CountingStreamingToolServer {
             invocations: Arc::clone(&invocations),
@@ -2395,9 +2359,8 @@ mod tests {
             FixtureAuthority::Stream,
         )
         .test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config_for("stream-srv", "stream");
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = stream_execution(&kernel_issuer, &subject);
 
@@ -2427,9 +2390,8 @@ mod tests {
             FixtureAuthority::Stream,
         )
         .test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config_for("stream-srv", "stream");
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = stream_execution(&kernel_issuer, &subject);
 
@@ -2456,9 +2418,8 @@ mod tests {
             FixtureAuthority::Stream,
         )
         .test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config_for("stream-srv", "stream");
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = stream_execution(&kernel_issuer, &subject);
 
@@ -2476,7 +2437,7 @@ mod tests {
     fn fill_retained_tasks(
         edge: &mut ChioA2aEdge,
         kernel: &ChioKernel,
-        kernel_issuer: &Keypair,
+        kernel_issuer: &RoleSigner,
         execution: &mut A2aKernelExecutionContext,
         terminal_status: Option<TaskStatus>,
     ) {
@@ -2505,9 +2466,8 @@ mod tests {
             FixtureAuthority::Stream,
         )
         .test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config_for("stream-srv", "stream");
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let mut execution = stream_execution(&kernel_issuer, &subject);
 
@@ -2532,9 +2492,8 @@ mod tests {
             FixtureAuthority::Stream,
         )
         .test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config_for("stream-srv", "stream");
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let mut execution = stream_execution(&kernel_issuer, &subject);
         execution.agent_id = format!(" {} ", subject.public_key().id().to_hex());
@@ -2559,9 +2518,8 @@ mod tests {
                 FixtureAuthority::Stream,
             )
             .test_unwrap();
-            let config = test_kernel_config();
-            let kernel_issuer = config.keypair.clone();
-            let kernel = ChioKernel::new(config);
+            let (config, kernel_issuer) = test_kernel_config_for("stream-srv", "stream");
+            let kernel = ChioKernel::new(config).test_unwrap();
             let subject = Keypair::generate();
             let mut execution = stream_execution(&kernel_issuer, &subject);
 
@@ -2599,9 +2557,8 @@ mod tests {
             FixtureAuthority::Stream,
         )
         .test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config_for("stream-srv", "stream");
+        let kernel = ChioKernel::new(config).test_unwrap();
         let subject = Keypair::generate();
         let execution = stream_execution(&kernel_issuer, &subject);
         let task_id = retain_stream_task(&mut edge, &kernel, &execution, "cancel-1").id;
@@ -2641,9 +2598,8 @@ mod tests {
             FixtureAuthority::Stream,
         )
         .test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config_for("stream-srv", "stream");
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(StreamingToolServer));
         let subject = Keypair::generate();
         let execution = stream_execution(&kernel_issuer, &subject);
@@ -2698,9 +2654,8 @@ mod tests {
             FixtureAuthority::Mcp,
         )
         .test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
@@ -2761,9 +2716,8 @@ mod tests {
             FixtureAuthority::OpenAi,
         )
         .test_unwrap();
-        let config = test_kernel_config();
-        let kernel_issuer = config.keypair.clone();
-        let mut kernel = ChioKernel::new(config);
+        let (config, kernel_issuer) = test_kernel_config();
+        let mut kernel = ChioKernel::new(config).test_unwrap();
         kernel.register_tool_server(Box::new(test_server()));
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
