@@ -9,7 +9,7 @@ use chio_core::crypto::{
 };
 use chio_core::receipt::body::{ChioReceipt, CHIO_RECEIPT_SCHEMA};
 use chio_core::receipt::lineage::{ChildRequestReceipt, CHIO_CHILD_REQUEST_RECEIPT_SCHEMA};
-use chio_core::registered_wrapper_schema_role;
+use chio_core_types::registered_wrapper_schema_role;
 
 /// Receipt trust refusals contain no public key material.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
