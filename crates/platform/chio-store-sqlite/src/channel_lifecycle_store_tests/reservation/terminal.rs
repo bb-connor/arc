@@ -533,10 +533,11 @@ fn stage_terminal(fixture: &Fixture, flow: &ReservationFlow) -> TestResult<Stage
     })?;
     let channel_receipt = verify_channel_receipt_binding(
         raw_receipt,
-        &flow.kernel_key.public_key(),
+        &flow.kernel_key.public_key().id(),
         &flow.reservation,
         &flow.open,
         Some(&atom),
+        &channel_keys()?,
     )?;
     let next_body = build_channel_state_transition(
         &flow.prior,
@@ -664,9 +665,10 @@ fn stage_terminal(fixture: &Fixture, flow: &ReservationFlow) -> TestResult<Stage
     )?;
     let terminal_outcome = verify_channel_terminal_outcome_commitment(
         &signed_outcome,
-        &flow.kernel_key.public_key(),
+        &flow.kernel_key.public_key().id(),
         &flow.reservation,
         raw_receipt,
+        &channel_keys()?,
     )?;
     let verified_advance = verify_channel_terminal_advance(
         &flow.open,
