@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::passport_attestation::{build_attestation_evidence, passport_scorecard};
-use chio_security_types::clock::Clock;
+use chio_kernel::KernelError;
 
 /// The longest validity a caller may request. Issuance policy may lower it.
 pub(crate) const MAX_PASSPORT_VALIDITY_DAYS: u32 = 365;
