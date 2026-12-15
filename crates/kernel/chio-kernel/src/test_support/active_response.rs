@@ -963,6 +963,29 @@ impl ActiveResponseArtifacts {
     }
 }
 
+/// What the kernel must trust to admit one response plan.
+pub struct KernelInputs<'a> {
+    pub response_plan: &'a ResponsePlan,
+    pub threshold_requirement: &'a ThresholdApprovalRequirement,
+    pub finding: &'a AuthoritativeCorrelatedFindingEvidence,
+    pub operator_authority: PublicKey,
+    pub threshold_policy_authority: PublicKey,
+}
+
+impl ActiveResponseArtifacts {
+    /// The trust inputs that admit exactly these artifacts.
+    #[must_use]
+    pub fn kernel_inputs(&self) -> KernelInputs<'_> {
+        KernelInputs {
+            response_plan: &self.response_plan,
+            threshold_requirement: &self.threshold_requirement,
+            finding: &self.finding,
+            operator_authority: self.operator_authority.public_key(),
+            threshold_policy_authority: self.threshold_policy_authority.public_key(),
+        }
+    }
+}
+
 pub type FindingAuthorityDecorator<'a> =
     &'a dyn Fn(Arc<dyn ActiveResponseFindingAuthority>) -> Arc<dyn ActiveResponseFindingAuthority>;
 pub type RequirementResolverDecorator<'a> =
@@ -1000,17 +1023,17 @@ pub struct KernelStores {
     pub executor: Arc<dyn ActiveResponseExecutorAuthority>,
 }
 
-/// Build a kernel on the test clock that admits exactly these artifacts.
+/// Build a kernel on the test clock that admits exactly these inputs.
 ///
 /// With `publish_runtime` the whole governed runtime is published. Without it
 /// only the requirement resolver, finding authority and executor are set, so
 /// active response stays disabled.
 pub fn build_kernel(
-    artifacts: &ActiveResponseArtifacts,
+    inputs: &KernelInputs<'_>,
     stores: KernelStores,
     options: &KernelOptions<'_>,
 ) -> FixtureResult<Arc<ChioKernel>> {
-    let response_plan = &artifacts.response_plan;
+    let response_plan = inputs.response_plan;
     let policy_hash = digest_hex(&response_plan.policy_hash);
     let policy_version = response_plan.policy_version.clone();
     let approval_policy_id = match &response_plan.approval_requirement {
@@ -1049,7 +1072,7 @@ pub fn build_kernel(
         || Arc::clone(&active_response_requirement),
         |decorate| decorate(Arc::clone(&active_response_requirement)),
     );
-    let threshold_requirement = artifacts.threshold_requirement.clone();
+    let threshold_requirement = inputs.threshold_requirement.clone();
     let threshold_resolver = Arc::new(move |received: &str, _: &str, _: &str| {
         if received != threshold_requirement.policy_hash {
             return Err(format!(
@@ -1066,9 +1089,7 @@ pub fn build_kernel(
                 KERNEL_ROOT_SEED,
             ))?),
             verify_only_keys: BTreeMap::new(),
-            capability_issuers: KeySet::from_untrusted_keys([artifacts
-                .operator_authority
-                .public_key()])?,
+            capability_issuers: KeySet::from_untrusted_keys([inputs.operator_authority.clone()])?,
             capability_trust_roots: BTreeMap::new(),
             max_delegation_depth: 5,
             policy_hash,
@@ -1093,7 +1114,7 @@ pub fn build_kernel(
         |decorate| decorate(Arc::clone(&stores.executor)),
     );
     let finding_authority: Arc<dyn ActiveResponseFindingAuthority> = Arc::new(
-        FixtureFindingAuthority::new(std::slice::from_ref(&artifacts.finding)),
+        FixtureFindingAuthority::new(std::slice::from_ref(inputs.finding)),
     );
     let finding_authority = options.finding_authority.map_or_else(
         || Arc::clone(&finding_authority),
@@ -1109,7 +1130,7 @@ pub fn build_kernel(
             finding_authority,
             executor_authority,
             capability_issuance_admission_authority: Arc::new(FixtureIssuanceAuthority),
-            threshold_policy_authorities: vec![artifacts.threshold_policy_authority.public_key()],
+            threshold_policy_authorities: vec![inputs.threshold_policy_authority.clone()],
             guards: Vec::new(),
             pre_dispatch_hook: Arc::new(FixturePreDispatch),
             post_invocation_pipeline: PostInvocationPipeline::new(),
