@@ -1,3 +1,5 @@
+/Users/connor/backbay/worktrees/arc/l7-t1e/crates/kernel/chio-kernel/src/test_support/active_response.rs:
+
 //! Real signed active-response admission fixture.
 //!
 //! The artifacts are genuine: a signed correlated finding, an operator
@@ -62,8 +64,7 @@ use crate::{
     GovernedSecurityRuntimePublication, HotPathDeadlineConfig, KernelAuthorities, KernelConfig,
     KernelError, LocalRootSeed, MemoryBudgetConfig, PostInvocationPipeline,
     SecurityDispatchOutcomeHandle, SecurityPreDispatchContext, SecurityPreDispatchHook,
-    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-    DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    DEFAULT_MAX_STREAM_DURATION_SECS, DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
 
 /// Setup failure of the fixture. Tests unwrap it.
@@ -1045,7 +1046,8 @@ pub fn kernel_config(inputs: &KernelInputs<'_>) -> FixtureResult<KernelConfig> {
         require_web3_evidence: false,
         allow_ephemeral_receipt_log: true,
         allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
+        // The local kernel has no Checkpoint slot, so it runs no background checkpoints.
+        checkpoint_batch_size: 0,
         retention_config: None,
         memory_budget: MemoryBudgetConfig::defaults(),
         deadlines: HotPathDeadlineConfig::default(),
