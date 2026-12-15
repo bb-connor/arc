@@ -33,6 +33,7 @@ async-trait = { workspace = true, optional = true }
 chio-manifest = { workspace = true, optional = true }
 
 [dev-dependencies]
+chio-kernel = { workspace = true, features = ["test-support"] }
 chio-test-support = { workspace = true }
 async-trait = { workspace = true }
 chio-store-sqlite = { workspace = true }

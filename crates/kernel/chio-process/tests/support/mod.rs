@@ -3,8 +3,8 @@
 pub mod supplemental;
 
 use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use chio_core_types::capability::attenuation::{
     compute_attenuation_witness, delegate, scope_hash, AttenuationProof, DelegationLink,
@@ -24,6 +24,7 @@ use chio_kernel::admission_operation::{
 use chio_kernel::dpop::authority::{DpopReplayAuthority, DpopReplayAuthorityInput};
 use chio_kernel::dpop::replay_source::{DpopReplaySourceBinding, DpopReplaySourcePort};
 use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
+use chio_kernel::test_support::RetainedTestOrigins;
 use chio_kernel::{
     AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
     ToolServerConnection,
@@ -48,6 +49,28 @@ pub fn dispatch_key() -> Keypair {
 }
 pub fn approver_key() -> Keypair {
     Keypair::from_seed(&[87; 32])
+}
+/// A Checkpoint-role key, distinct from every kernel slot.
+pub fn checkpoint_signer() -> RoleSigner {
+    RoleSigner::new(
+        AuthorityRole::Checkpoint,
+        Arc::new(Keypair::from_seed(&[89; 32])),
+    )
+}
+
+/// Retained tool originals for one kernel directory. A reopened kernel in
+/// the same test process resolves the originals its predecessor retained.
+pub fn retained_origins(path: &Path) -> Result<Arc<RetainedTestOrigins>> {
+    static ORIGINS: OnceLock<Mutex<BTreeMap<PathBuf, Arc<RetainedTestOrigins>>>> =
+        OnceLock::new();
+    let mut origins = ORIGINS
+        .get_or_init(Default::default)
+        .lock()
+        .map_err(|_| "retained origins lock poisoned")?;
+    Ok(origins
+        .entry(path.to_path_buf())
+        .or_insert_with(RetainedTestOrigins::new)
+        .clone())
 }
 /// The host's Manifest-role key for native servers such as mailboxes.
 pub fn manifest_signer() -> RoleSigner {
@@ -205,10 +228,13 @@ fn kernel_with_artifacts_and_clock(
     kernel.set_receipt_store(Box::new(receipts))?;
     kernel.set_revocation_store(Box::new(authority.revocation_store()));
     kernel.set_budget_store(Box::new(authority.budget_store()));
+    let origins = retained_origins(path)?;
     kernel.set_durable_admission_store(
         Arc::new(authority.admission_operation_store()),
         Arc::new(authority.tool_outcome_store()),
         authority.mutation_fence(),
+        origins.clone(),
+        origins,
     )?;
     if let Some(dpop_authority) = dpop_authority {
         kernel.set_operation_owned_dpop_authority(dpop_authority)?;
@@ -405,8 +431,8 @@ pub fn signed_child(
         CapabilityTokenAttenuationBody {
             body: CapabilityTokenBody {
                 id: id.to_owned(),
-                issuer: issuer().public_key(),
-                subject: child_key.public_key(),
+                issuer: issuer().public_key().id(),
+                subject: child_key.public_key().id(),
                 issued_at: parent.issued_at,
                 expires_at: parent.expires_at,
                 delegation_chain: chain,
