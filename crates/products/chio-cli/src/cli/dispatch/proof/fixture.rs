@@ -2659,7 +2659,6 @@ fn lineage_node_schema(kind: &str) -> &'static str {
         "bbs_proof" => "chio.selective-disclosure.proof.v1",
         "passport_presentation" => "chio.transaction.passport.v1",
         "governed_intent" => "chio.runtime.governed-intent.v1",
-        "approval_token" => "chio.enterprise.approval-case.v1",
         "runtime_assurance" => "chio.runtime.terminal-receipt.v1",
         _ => "chio.receipt.v1",
     }
@@ -2680,7 +2679,6 @@ fn lineage_node_source_table(kind: &str) -> &'static str {
         "bbs_proof" => "bbs_proofs",
         "passport_presentation" => "passport_presentations",
         "governed_intent" => "governed_intents",
-        "approval_token" => "approval_cases",
         "runtime_assurance" => "runtime_assurances",
         _ => "receipts",
     }

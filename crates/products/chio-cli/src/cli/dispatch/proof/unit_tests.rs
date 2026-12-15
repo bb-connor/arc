@@ -1072,7 +1072,10 @@ fn merge_family_reports_rejects_ok_but_unverified_family_report() {
         verifier_policy_sha256: "verifier-policy-sha256".to_string(),
         verifier_policy_path: "verifier-policy.json".to_string(),
         omission_policy: Vec::new(),
-        signature: "signature".to_string(),
+        signature: proof_test_ok(
+            chio_core_types::crypto::Signature::from_bytes(&[0_u8; chio_core_types::SIGNATURE_LEN]),
+            "placeholder passport signature",
+        ),
     };
     let rejected_family_report = serde_json::json!({
         "schema": "chio.transaction.verifier-report.v1",

@@ -1119,7 +1119,9 @@ mod tests {
 
     #[test]
     fn verifier_status_authority_must_differ_from_verifier_signer() {
-        let signer = chio_core_types::Keypair::from_seed(&[113_u8; 32]).public_key();
+        let signer = chio_core_types::Keypair::from_seed(&[113_u8; 32])
+            .public_key()
+            .id();
         let error = match require_independent_verifier_status_authority(&signer, &signer) {
             Ok(()) => String::new(),
             Err(error) => error.to_string(),
@@ -1129,7 +1131,9 @@ mod tests {
 
     #[test]
     fn profile_governance_must_differ_from_verifier_signer() {
-        let signer = chio_core_types::Keypair::from_seed(&[114_u8; 32]).public_key();
+        let signer = chio_core_types::Keypair::from_seed(&[114_u8; 32])
+            .public_key()
+            .id();
         let error = require_independent_profile_authorities(&signer, &signer)
             .err()
             .map(|error| error.to_string())
