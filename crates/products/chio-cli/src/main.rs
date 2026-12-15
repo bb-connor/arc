@@ -29,7 +29,7 @@ mod did;
 mod doctor;
 mod guard;
 mod guards;
-mod kernel_seed_dir;
+mod kernel_role_seed_files;
 mod lineage;
 mod market;
 mod passport;
@@ -96,7 +96,7 @@ use crate::policy::load_policy;
 
 #[path = "cli/types.rs"]
 mod types_cli;
-pub(crate) use kernel_seed_dir::KernelSeedDir;
+pub(crate) use kernel_role_seed_files::KernelRoleSeedFiles;
 pub(crate) use types_cli::{
     ApiCommands, ArenaCommands, CertCommands, CertifierPinsFile, CertifyCommands,
     CertifyRegistryCommands, CheckMode, ChioAttestCommands, ChioBuyerCommands,

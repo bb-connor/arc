@@ -550,7 +550,7 @@ pub(crate) fn cmd_api_protect(
     listen_addr: &str,
     receipt_store: Option<&Path>,
     receipt_retention: Option<chio_api_protect::ProtectRetentionConfig>,
-    kernel_seed: &crate::KernelSeedDir,
+    kernel_roles: &crate::KernelRoleSeedFiles,
     budget_db: Option<&Path>,
     revocation_db: Option<&Path>,
     control_url: Option<&str>,
@@ -569,7 +569,7 @@ pub(crate) fn cmd_api_protect(
     require_durable_or_ephemeral_optin(receipt_store, allow_ephemeral_receipts)?;
     // The sidecar is a kernel: it signs with its own role files, checked
     // against the enrolled keys. Startup refuses without them.
-    let role_custody = kernel_seed.protect_custody("the sidecar")?;
+    let role_custody = kernel_roles.protect_custody("the sidecar")?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -649,7 +649,7 @@ pub(crate) fn cmd_start(
     listen_addr: &str,
     receipt_store: Option<&Path>,
     receipt_retention: Option<chio_api_protect::ProtectRetentionConfig>,
-    kernel_seed: &crate::KernelSeedDir,
+    kernel_roles: &crate::KernelRoleSeedFiles,
     budget_db: Option<&Path>,
     revocation_db: Option<&Path>,
     control_url: Option<&str>,
@@ -672,7 +672,7 @@ pub(crate) fn cmd_start(
     require_durable_or_ephemeral_optin(receipt_store, allow_ephemeral_receipts)?;
     // The sidecar is a kernel: it signs with its own role files, checked
     // against the enrolled keys. Startup refuses without them.
-    let role_custody = kernel_seed.protect_custody("the sidecar")?;
+    let role_custody = kernel_roles.protect_custody("the sidecar")?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

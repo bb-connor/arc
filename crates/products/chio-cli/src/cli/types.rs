@@ -951,7 +951,7 @@ pub(crate) enum Commands {
 
         /// The sidecar kernel's role seed files and enrolled keys.
         #[command(flatten)]
-        kernel_seed: crate::KernelSeedDir,
+        kernel_roles: crate::KernelRoleSeedFiles,
 
         /// Print the chio-hermes config snippet (env vars + slash
         /// commands) on startup so users can copy/paste into their
@@ -1084,7 +1084,7 @@ pub(crate) enum CertCommands {
         /// The kernel's role seed files; the certificate is signed with its
         /// Receipt role file.
         #[command(flatten)]
-        kernel_seed: crate::KernelSeedDir,
+        kernel_roles: crate::KernelRoleSeedFiles,
     },
 
     /// Verify a compliance certificate.

@@ -204,7 +204,7 @@ pub(crate) fn dispatch_evidence(
     match command {
         EvidenceCommands::Export {
             output,
-            kernel_seed,
+            kernel_roles,
             receipt_keys,
             checkpoint_keys,
             capability,
@@ -219,7 +219,7 @@ pub(crate) fn dispatch_evidence(
         } => {
             // The commitment is signed with the kernel's Receipt role file,
             // checked against the enrolled --kernel-receipt-key.
-            let (signer, signer_pin) = kernel_seed.receipt_signer("evidence export")?;
+            let (signer, signer_pin) = kernel_roles.receipt_signer("evidence export")?;
             let enrolled = chio_core::crypto::DisjointRoleKeys::from_pins(
                 receipt_keys
                     .receipt

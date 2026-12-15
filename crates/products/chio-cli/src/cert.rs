@@ -31,7 +31,7 @@ pub(crate) struct CertificateGenerateOptions<'a> {
     pub receipt_db: &'a Path,
     pub budget_limit: u64,
     pub output: Option<&'a Path>,
-    pub kernel_seed: &'a crate::KernelSeedDir,
+    pub kernel_roles: &'a crate::KernelRoleSeedFiles,
     pub session_keys: &'a CertificateSessionKeys,
     pub json_output: bool,
     pub profile_path: Option<&'a Path>,
@@ -45,14 +45,14 @@ pub(crate) fn cmd_cert_generate_with_profile(
         receipt_db,
         budget_limit,
         output,
-        kernel_seed,
+        kernel_roles,
         session_keys,
         json_output,
         profile_path,
     } = options;
     // The kernel that signed the session's receipts signs the certificate
     // with the same Receipt role file.
-    let (signer, signer_key) = kernel_seed.receipt_signer("cert generate")?;
+    let (signer, signer_key) = kernel_roles.receipt_signer("cert generate")?;
     let trust = CertificateTrust::new(&[signer_key], session_keys)?;
     let config = profile::load_profile(
         profile_path,

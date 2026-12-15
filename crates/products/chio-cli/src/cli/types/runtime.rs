@@ -950,7 +950,7 @@ pub(crate) enum ApiCommands {
 
         /// The sidecar kernel's role seed files and enrolled keys.
         #[command(flatten)]
-        kernel_seed: crate::KernelSeedDir,
+        kernel_roles: crate::KernelRoleSeedFiles,
 
         /// Wall-clock ceiling in seconds on a single upstream hop, including
         /// reading the full response. Raise it for upstreams with legitimately

@@ -282,7 +282,7 @@ pub(crate) use pinned_key_file::load_pinned_key_file;
 mod role_seed_source;
 pub mod server_transport;
 pub use chio_keyring::seed_file::SeedBinding;
-pub use role_seed_source::RoleSeedDirectory;
+pub use role_seed_source::{load_pinned_role_seed_file, RoleSeedDirectory};
 mod signing_custody;
 pub use signing_custody::{
     load_existing_authority_keypair, load_role_seed, load_schema_role_signer,

@@ -230,7 +230,7 @@ pub(crate) enum EvidenceCommands {
         /// The kernel's role seed files; the package commitment is signed
         /// with its Receipt role file.
         #[command(flatten)]
-        kernel_seed: crate::KernelSeedDir,
+        kernel_roles: crate::KernelRoleSeedFiles,
         /// Receipt keys the stored receipts verify under, including the kernel.s
         /// own --kernel-receipt-key.
         #[command(flatten)]

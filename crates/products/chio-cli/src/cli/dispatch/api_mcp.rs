@@ -23,7 +23,7 @@ pub(crate) fn dispatch_api(
             receipt_store,
             receipt_retention,
             allow_ephemeral_receipts,
-            kernel_seed,
+            kernel_roles,
             upstream_timeout_secs,
         } => cmd_api_protect(
             transport.into_config(ProfileWhenAbsent::Refuse)?,
@@ -34,7 +34,7 @@ pub(crate) fn dispatch_api(
             &listen,
             receipt_store.as_deref().or(receipt_db.as_deref()),
             receipt_retention.into_config()?,
-            &kernel_seed,
+            &kernel_roles,
             budget_db.as_deref(),
             revocation_db.as_deref(),
             control_url.as_deref(),

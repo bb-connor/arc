@@ -140,7 +140,7 @@ pub(crate) struct McpWrapArgs {
     /// The kernel role seed files. Required for strict execution and
     /// refused without it.
     #[command(flatten)]
-    pub(crate) kernel_seed: crate::KernelSeedDir,
+    pub(crate) kernel_roles: crate::KernelRoleSeedFiles,
 
     /// Independent Manifest public key in `pk1.` format. Required for strict
     /// in-process fixtures.
@@ -162,13 +162,13 @@ pub(crate) struct McpWrapArgs {
 fn strict_authorities(
     args: &McpWrapArgs,
 ) -> Result<Option<chio_kernel::KernelAuthorities>, CliError> {
-    match (args.strict_execution_nonce, args.kernel_seed.is_set()) {
+    match (args.strict_execution_nonce, args.kernel_roles.is_set()) {
         (true, _) => args
-            .kernel_seed
+            .kernel_roles
             .authorities("--strict-execution-nonce")
             .map(Some),
         (false, true) => Err(CliError::cli_other_error(
-            "--kernel-seed-dir applies only with --strict-execution-nonce",
+            "the kernel role seed files apply only with --strict-execution-nonce",
         )),
         (false, false) => Ok(None),
     }
@@ -766,7 +766,9 @@ pub(crate) fn cmd_mcp_wrap_e2e_fixture(
         .then(|| {
             StrictWrap::fixture(
                 strict_authorities(args)?.ok_or_else(|| {
-                    CliError::cli_other_error("--strict-execution-nonce requires --kernel-seed-dir")
+                    CliError::cli_other_error(
+                        "--strict-execution-nonce requires the kernel role seed files",
+                    )
                 })?,
                 &args.server_id,
                 args.display_name.as_deref().unwrap_or(&args.server_id),

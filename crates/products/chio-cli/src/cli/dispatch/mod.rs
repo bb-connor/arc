@@ -387,7 +387,7 @@ pub(crate) fn run() {
             receipt_store,
             receipt_retention,
             allow_ephemeral_receipts,
-            kernel_seed,
+            kernel_roles,
             print_config,
         } => receipt_retention.into_config().and_then(|policy| {
             cmd_start(
@@ -395,7 +395,7 @@ pub(crate) fn run() {
                 &listen,
                 receipt_store.as_deref().or(receipt_db.as_deref()),
                 policy,
-                &kernel_seed,
+                &kernel_roles,
                 budget_db.as_deref(),
                 revocation_db.as_deref(),
                 control_url.as_deref(),
