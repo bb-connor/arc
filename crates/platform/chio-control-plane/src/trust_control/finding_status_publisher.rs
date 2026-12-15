@@ -7,9 +7,8 @@
 //! atomically persists the exact epoch, proof, and any new retracted leaf.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
-use chio_core::crypto::{Ed25519Backend, Keypair, SigningBackend};
+use chio_core::crypto::{AuthorityRole, RoleSigner, Signer};
 use chio_core::receipt::lineage::SignedExportEnvelope;
 use chio_finding::{
     build_status_inclusion_proof_input, build_status_non_inclusion_proof_input,
@@ -40,7 +39,7 @@ pub struct FindingStatusEpochPublisher {
     store: SqliteFindingStatusStore,
     operator: FindingStatusOperatorPin,
     service_bond: FindingStatusServiceBond,
-    operator_signer: Arc<dyn SigningBackend>,
+    operator_signer: RoleSigner,
     max_epoch_age_secs: u64,
 }
 
@@ -52,29 +51,12 @@ fn canonical_anchor_refs(anchor_refs: &[String]) -> Vec<String> {
 }
 
 impl FindingStatusEpochPublisher {
-    /// Construct only when the private key matches the governance pin.
+    /// Construct only when the Subject signer matches the governance pin.
     pub fn new(
         store: SqliteFindingStatusStore,
         operator: FindingStatusOperatorPin,
         service_bond: FindingStatusServiceBond,
-        operator_keypair: Keypair,
-        max_epoch_age_secs: u64,
-    ) -> Result<Self, String> {
-        Self::new_with_signing_backend(
-            store,
-            operator,
-            service_bond,
-            Arc::new(Ed25519Backend::new(operator_keypair)),
-            max_epoch_age_secs,
-        )
-    }
-
-    /// Construct with a custody-backed signer that matches the governance pin.
-    pub fn new_with_signing_backend(
-        store: SqliteFindingStatusStore,
-        operator: FindingStatusOperatorPin,
-        service_bond: FindingStatusServiceBond,
-        operator_signer: Arc<dyn SigningBackend>,
+        operator_signer: RoleSigner,
         max_epoch_age_secs: u64,
     ) -> Result<Self, String> {
         authorization(&operator)?
@@ -85,6 +67,7 @@ impl FindingStatusEpochPublisher {
             .map_err(|error| error.to_string())?;
         if max_epoch_age_secs == 0
             || max_epoch_age_secs > FINDING_STATUS_MAX_EPOCH_AGE_SECS
+            || operator_signer.role() != AuthorityRole::Subject
             || operator_signer
                 .public_key()
                 .map_err(|error| error.to_string())?
@@ -99,6 +82,12 @@ impl FindingStatusEpochPublisher {
             operator_signer,
             max_epoch_age_secs,
         })
+    }
+
+    fn operator_keys(&self) -> Result<chio_core::crypto::DisjointRoleKeys, String> {
+        self.operator
+            .role_keys()
+            .map_err(|error| error.to_string())
     }
 
     fn require_live(&self, now: u64) -> Result<u64, String> {
@@ -179,7 +168,8 @@ impl FindingStatusEpochPublisher {
             operator_key: self
                 .operator_signer
                 .public_key()
-                .map_err(|error| error.to_string())?,
+                .map_err(|error| error.to_string())?
+                .id(),
             operator_key_epoch: self.operator.authority.key_epoch,
             root_hash: hex::encode(map.root().root_hash),
             tree_depth: u16::try_from(FINDING_STATUS_SPARSE_DEPTH)
@@ -196,7 +186,7 @@ impl FindingStatusEpochPublisher {
             valid_until,
         };
         body.status_epoch_id = compute_status_epoch_id(&body).map_err(|error| error.to_string())?;
-        let signed = SignedExportEnvelope::sign_with_backend(body, self.operator_signer.as_ref())
+        let signed = SignedExportEnvelope::sign(body, &self.operator_signer)
             .map_err(|error| error.to_string())?;
         signed.body.validate().map_err(|error| error.to_string())?;
         Ok(signed)
@@ -219,10 +209,12 @@ impl FindingStatusEpochPublisher {
         let signed = chio_finding::parse_signed_status_epoch(&record.signed_epoch_bytes)
             .map_err(|error| error.to_string())?;
         signed.body.validate().map_err(|error| error.to_string())?;
-        if signed.signer_key != signed.body.operator_key
-            || !signed
-                .verify_signature(&signed.body.operator_key)
-                .map_err(|error| error.to_string())?
+        let operator_keys = self
+            .operator
+            .role_keys()
+            .map_err(|error| error.to_string())?;
+        if signed.signer != signed.body.operator_key
+            || signed.clone().verify(&operator_keys).is_err()
         {
             return Err("current finding status epoch signature is invalid".to_owned());
         }
@@ -256,7 +248,7 @@ impl FindingStatusEpochPublisher {
             // predecessor: advance the map epoch and sign a replacement.
             return Ok(None);
         }
-        chio_finding::verify_signed_status_epoch(&signed, &current_authorization)
+        chio_finding::verify_signed_status_epoch(&signed, &current_authorization, &operator_keys)
             .map_err(|error| error.to_string())?;
         self.require_live(now)?;
         if canonical_anchor_refs(&signed.body.anchor_refs) != canonical_anchor_refs(anchor_refs) {
@@ -451,6 +443,7 @@ impl FindingStatusEpochPublisher {
                     now,
                     max_epoch_age_secs: self.max_epoch_age_secs,
                 },
+                &self.operator_keys()?,
             )
             .map_err(|error| error.to_string())?;
             proof_bytes.push((
@@ -551,7 +544,7 @@ impl FindingStatusEpochPublisher {
             .store
             .list_publication_candidates(
                 &self.operator.feed_id,
-                &self.operator.authority.key_hex,
+                &self.operator.authority.public_key,
                 &self.operator.authorization_sha256,
                 now,
                 200,
@@ -622,6 +615,7 @@ impl FindingStatusEpochPublisher {
                 now,
                 max_epoch_age_secs: self.max_epoch_age_secs,
             },
+            &self.operator_keys()?,
         )
         .map_err(|error| error.to_string())?;
         let proof_bytes = chio_core::canonical_json_bytes(&proof).map_err(|e| e.to_string())?;
@@ -679,6 +673,7 @@ impl FindingStatusEpochPublisher {
                 now,
                 max_epoch_age_secs: self.max_epoch_age_secs,
             },
+            &self.operator_keys()?,
         )
         .map_err(|error| error.to_string())?;
         let proof_bytes = chio_core::canonical_json_bytes(&proof).map_err(|e| e.to_string())?;

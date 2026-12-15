@@ -1,7 +1,6 @@
 //! OCI distribution primitives for Chio guard artifacts.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::convert::TryFrom;
 use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -10,29 +9,22 @@ use chio_egress_contract::{
     client_builder_with_contract, send_with_contract, ContractClient, ContractRequestBuilder,
     ContractResponse, HttpEgressContract,
 };
-use oci_distribution::client::{ClientConfig, ClientProtocol, Config, ImageData, ImageLayer};
-use oci_distribution::errors::OciDistributionError;
-use oci_distribution::manifest::OCI_IMAGE_INDEX_MEDIA_TYPE;
-use oci_distribution::secrets::RegistryAuth;
-use oci_distribution::{Client, ParseError, Reference};
+use oci_spec::distribution::{ParseError, Reference};
 use reqwest::header::{ACCEPT, USER_AGENT, WWW_AUTHENTICATE};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
+
+use crate::wire::{Config, ImageData, ImageLayer};
 
 /// OCI artifact media type for a Chio guard bundle.
 pub const GUARD_ARTIFACT_MEDIA_TYPE: &str = "application/vnd.chio.guard.v1+wasm";
 /// OCI config media type for guard runtime metadata.
-pub const GUARD_CONFIG_MEDIA_TYPE: &str = "application/vnd.chio.guard.config.v1+json";
+pub const GUARD_CONFIG_MEDIA_TYPE: &str = "application/vnd.chio.guard.config.v2+json";
 /// WIT contract layer media type.
 pub const GUARD_WIT_LAYER_MEDIA_TYPE: &str = "application/vnd.chio.guard.wit.v1";
 /// Wasm component layer media type.
 pub const GUARD_MODULE_LAYER_MEDIA_TYPE: &str = "application/vnd.chio.guard.module.v1+wasm";
 /// Chio guard manifest layer media type.
 pub const GUARD_MANIFEST_LAYER_MEDIA_TYPE: &str = "application/vnd.chio.guard.manifest.v1+json";
-/// Sigstore bundle media type used by OCI 1.1 referrer attachments.
-pub const SIGSTORE_BUNDLE_MEDIA_TYPE: &str = "application/vnd.dev.sigstore.bundle.v0.3+json";
-/// OCI artifact manifest media type.
-pub const OCI_ARTIFACT_MANIFEST_MEDIA_TYPE: &str = "application/vnd.oci.artifact.manifest.v1+json";
 /// Annotation role for the WIT layer.
 pub const GUARD_WIT_LAYER_ROLE: &str = "wit";
 /// Annotation role for the wasm layer.
@@ -83,9 +75,19 @@ pub enum GuardRegistryError {
     #[error("invalid registry client config: {0}")]
     InvalidClientConfig(&'static str),
 
-    /// The OCI registry client returned an error.
-    #[error("registry operation failed: {0}")]
-    Registry(#[from] OciDistributionError),
+    /// A publish artifact's manifest descriptors do not name its blobs.
+    #[error("guard publish artifact is inconsistent: {0}")]
+    PublishArtifactMismatch(String),
+
+    /// A registry publish request was refused or answered with an
+    /// unexpected status or header.
+    #[error("guard publish to {url} failed: {message}")]
+    PublishRejected {
+        /// Upload, manifest or token URL.
+        url: String,
+        /// What was refused or unexpected.
+        message: String,
+    },
 
     /// The OCI artifact config media type was not the Chio guard config type.
     #[error("guard OCI config media type mismatch: expected {expected}, got {actual}")]
@@ -188,50 +190,48 @@ pub enum GuardRegistryError {
         actual: i64,
     },
 
-    /// Sigstore verification failed because the artifact signature did not match.
-    #[error("guard Sigstore verification failed: artifact signature mismatch")]
-    VerifySignatureMismatch,
+    /// The cached or pulled guard config was not a valid closed
+    /// `chio.guard.config.v2` object.
+    #[error("guard config invalid: {0}")]
+    GuardConfigInvalid(String),
 
-    /// Sigstore verification failed because the Fulcio subject did not match.
-    #[error("guard Sigstore verification failed: Fulcio subject mismatch")]
-    VerifyWrongSubject,
-
-    /// Sigstore verification failed because the OIDC issuer did not match.
-    #[error("guard Sigstore verification failed: OIDC issuer mismatch")]
-    VerifyWrongOidcIssuer,
-
-    /// Sigstore verification failed because Rekor inclusion was missing or invalid.
-    #[error("guard Sigstore verification failed: Rekor proof missing or invalid")]
-    VerifyMissingRekorProof,
-
-    /// Sigstore verification failed because the certificate is not currently valid.
-    #[error("guard Sigstore verification failed: certificate outside validity window")]
-    VerifyCertificateExpired,
-
-    /// Sigstore verification failed because the trust root is missing or stale.
-    #[error("guard Sigstore verification failed: trust root missing or stale")]
-    VerifyTrustRoot,
-
-    /// Sigstore verification failed because the bundle or certificate was malformed.
-    #[error("guard Sigstore verification failed: malformed bundle or certificate: {message}")]
-    VerifyMalformedBundle {
-        /// Verifier-provided parse context.
-        message: String,
+    /// The config `signer` differs from the signed statement's signer.
+    #[error("guard config signer {config} does not match module_signature signer {statement}")]
+    GuardConfigSignerMismatch {
+        /// Config signer key id.
+        config: String,
+        /// Statement signer key id.
+        statement: String,
     },
 
-    /// Sigstore verification failed while reading verification material.
-    #[error("guard Sigstore verification I/O failed: {source}")]
-    VerifyIo {
-        /// Underlying I/O error.
-        #[source]
-        source: std::io::Error,
+    /// The guard manifest layer's pinned `signer`, name, version or module
+    /// digest differs from the expected or signed values.
+    #[error("guard manifest layer does not match the admission: {0}")]
+    GuardManifestMismatch(String),
+
+    /// The signed statement or verified module names a different module
+    /// digest from the cached module bytes
+    /// (`guard_module_admission_digest_mismatch`).
+    #[error("guard_module_admission_digest_mismatch: expected {expected}, got {actual}")]
+    GuardModuleAdmissionDigestMismatch {
+        /// Digest the statement or admission names.
+        expected: String,
+        /// Digest of the cached module bytes.
+        actual: String,
     },
 
-    /// Sigstore verification returned a future error variant. Unknown errors deny.
-    #[error("guard Sigstore verification failed closed: {message}")]
-    VerifyFailedClosed {
-        /// Verifier-provided failure context.
-        message: String,
+    /// The guard module verifier refused the module. Carries
+    /// `guard_module_trusted_signers_unconfigured`,
+    /// `guard_module_signer_untrusted` and signature failures.
+    #[error("guard module refused: {0}")]
+    GuardModuleRefused(#[source] Box<chio_wasm_guards::WasmGuardError>),
+
+    /// A cache directory held a file outside the closed cache layout, such
+    /// as one left by a retired layout.
+    #[error("guard cache entry holds a file outside the closed layout: {path}")]
+    CacheStrayFile {
+        /// Unexpected path.
+        path: PathBuf,
     },
 
     /// The registry referrers API request failed.
@@ -271,10 +271,6 @@ pub enum GuardRegistryError {
         /// Parse or shape failure context.
         message: String,
     },
-
-    /// A Sigstore verification policy was requested but no bundle was found.
-    #[error("guard Sigstore verification requested but no Sigstore bundle was found in OCI referrers or local input")]
-    SigstoreBundleNotFound,
 }
 
 /// A validated `sha256:<hex>` digest.
@@ -402,33 +398,11 @@ pub enum RegistryCredentials {
     },
 }
 
-impl RegistryCredentials {
-    pub(crate) fn to_registry_auth(&self) -> RegistryAuth {
-        match self {
-            Self::Anonymous => RegistryAuth::Anonymous,
-            Self::Basic { username, password } => {
-                RegistryAuth::Basic(username.clone(), password.clone())
-            }
-        }
-    }
-}
-
 /// Configuration for the guard registry client.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GuardRegistryConfig {
     /// Registries allowed to use HTTP instead of HTTPS.
     pub allow_http_registries: Vec<String>,
-    /// Maximum concurrent uploads.
-    pub max_concurrent_upload: usize,
-}
-
-impl Default for GuardRegistryConfig {
-    fn default() -> Self {
-        Self {
-            allow_http_registries: Vec::new(),
-            max_concurrent_upload: oci_distribution::client::DEFAULT_MAX_CONCURRENT_UPLOAD,
-        }
-    }
 }
 
 impl GuardRegistryConfig {
@@ -439,47 +413,23 @@ impl GuardRegistryConfig {
             ));
         }
 
-        if self.max_concurrent_upload == 0 {
-            return Err(GuardRegistryError::InvalidClientConfig(
-                "registry concurrency limits must be greater than zero",
-            ));
-        }
-
         Ok(())
-    }
-
-    fn into_oci_config(self) -> Result<ClientConfig> {
-        self.validate()?;
-
-        Ok(ClientConfig {
-            protocol: if self.allow_http_registries.is_empty() {
-                ClientProtocol::Https
-            } else {
-                ClientProtocol::HttpsExcept(self.allow_http_registries)
-            },
-            accept_invalid_certificates: false,
-            platform_resolver: None,
-            max_concurrent_upload: self.max_concurrent_upload,
-            ..ClientConfig::default()
-        })
     }
 }
 
-/// OCI registry client for guard artifacts.
-#[derive(Clone)]
+/// OCI registry client for guard artifacts. Every request goes through
+/// `chio-egress-contract`, so TLS comes from `chio-tls`.
+#[derive(Debug, Clone)]
 pub struct GuardRegistryClient {
-    pub(crate) client: Client,
     allow_http_registries: Vec<String>,
 }
 
 impl GuardRegistryClient {
     /// Build a registry client with fail-closed defaults.
     pub fn try_new(config: GuardRegistryConfig) -> Result<Self> {
-        let allow_http_registries = config.allow_http_registries.clone();
-        let client = Client::try_from(config.into_oci_config()?)?;
+        config.validate()?;
         Ok(Self {
-            client,
-            allow_http_registries,
+            allow_http_registries: config.allow_http_registries,
         })
     }
 
@@ -490,147 +440,6 @@ impl GuardRegistryClient {
         credentials: &RegistryCredentials,
     ) -> Result<PulledGuardArtifact> {
         self.pull_bounded_artifact(reference, credentials).await
-    }
-
-    /// Discover and pull a Sigstore bundle attached with OCI 1.1 referrers.
-    pub async fn pull_sigstore_bundle_referrer(
-        &self,
-        reference: &GuardOciRef,
-        credentials: &RegistryCredentials,
-    ) -> Result<Option<Vec<u8>>> {
-        let Some(referrer) = self
-            .sigstore_referrer_descriptor(reference, credentials)
-            .await?
-        else {
-            return Ok(None);
-        };
-
-        let manifest_json = self
-            .pull_manifest_bytes(
-                reference,
-                credentials,
-                &referrer.digest,
-                &format!(
-                    "{OCI_ARTIFACT_MANIFEST_MEDIA_TYPE}, {}",
-                    oci_distribution::manifest::OCI_IMAGE_MEDIA_TYPE
-                ),
-            )
-            .await?;
-        let bundle_descriptor =
-            sigstore_bundle_descriptor_from_manifest(&manifest_json, reference.digest().as_str())?;
-        self.pull_registry_blob(reference, credentials, &bundle_descriptor)
-            .await
-            .map(Some)
-    }
-
-    async fn sigstore_referrer_descriptor(
-        &self,
-        reference: &GuardOciRef,
-        credentials: &RegistryCredentials,
-    ) -> Result<Option<ReferrerDescriptor>> {
-        let url = format!(
-            "{}://{}/v2/{}/referrers/{}",
-            self.scheme_for(reference.registry()),
-            reference.registry(),
-            reference.repository(),
-            reference.digest()
-        );
-        let Some(body) = self
-            .registry_get(
-                reference,
-                credentials,
-                RegistryRead {
-                    url: &url,
-                    query: &[("artifactType", SIGSTORE_BUNDLE_MEDIA_TYPE)],
-                    accept: OCI_IMAGE_INDEX_MEDIA_TYPE,
-                    max_bytes: REGISTRY_HTTP_MAX_RESPONSE_BYTES,
-                    not_found: RegistryNotFoundBehavior::Error,
-                },
-            )
-            .await?
-        else {
-            return Ok(None);
-        };
-        let index: ReferrersIndex = crate::input::external(&body)?;
-        let mut candidates = index
-            .manifests
-            .into_iter()
-            .filter(|descriptor| {
-                descriptor
-                    .artifact_type
-                    .as_deref()
-                    .is_some_and(|artifact_type| artifact_type == SIGSTORE_BUNDLE_MEDIA_TYPE)
-            })
-            .collect::<Vec<_>>();
-        candidates.sort_by(|left, right| left.digest.cmp(&right.digest));
-        Ok(candidates.into_iter().next())
-    }
-
-    async fn pull_registry_blob(
-        &self,
-        reference: &GuardOciRef,
-        credentials: &RegistryCredentials,
-        descriptor: &ReferrerBlobDescriptor,
-    ) -> Result<Vec<u8>> {
-        if descriptor.media_type != SIGSTORE_BUNDLE_MEDIA_TYPE {
-            return Err(GuardRegistryError::DescriptorMediaTypeMismatch {
-                artifact: "sigstore_bundle",
-                expected: SIGSTORE_BUNDLE_MEDIA_TYPE,
-                actual: descriptor.media_type.clone(),
-            });
-        }
-        let _: Sha256Digest = descriptor.digest.parse()?;
-        if descriptor.size < 0 || descriptor.size > REGISTRY_HTTP_MAX_RESPONSE_BYTES as i64 {
-            return Err(GuardRegistryError::InvalidClientConfig(
-                "Sigstore bundle exceeds byte limit",
-            ));
-        }
-        let url = format!(
-            "{}://{}/v2/{}/blobs/{}",
-            self.scheme_for(reference.registry()),
-            reference.registry(),
-            reference.repository(),
-            descriptor.digest
-        );
-        let Some(body) = self
-            .registry_get(
-                reference,
-                credentials,
-                RegistryRead {
-                    url: &url,
-                    query: &[],
-                    accept: SIGSTORE_BUNDLE_MEDIA_TYPE,
-                    max_bytes: u64::try_from(descriptor.size).map_err(|_| {
-                        GuardRegistryError::InvalidClientConfig("negative registry blob size")
-                    })?,
-                    not_found: RegistryNotFoundBehavior::ReturnNone,
-                },
-            )
-            .await?
-        else {
-            return Err(GuardRegistryError::ReferrersStatus {
-                url,
-                status: reqwest::StatusCode::NOT_FOUND,
-                body: "Sigstore bundle blob was not found".to_string(),
-            });
-        };
-        let actual_size = i64::try_from(body.len()).unwrap_or(i64::MAX);
-        if actual_size != descriptor.size {
-            return Err(GuardRegistryError::DescriptorSizeMismatch {
-                artifact: "sigstore_bundle",
-                expected: descriptor.size,
-                actual: actual_size,
-            });
-        }
-        let actual_digest = format!("sha256:{:x}", Sha256::digest(&body));
-        if actual_digest != descriptor.digest {
-            return Err(GuardRegistryError::DescriptorDigestMismatch {
-                artifact: "sigstore_bundle",
-                expected: descriptor.digest.clone(),
-                actual: actual_digest,
-            });
-        }
-        Ok(body)
     }
 
     pub(crate) async fn registry_get(
@@ -646,54 +455,72 @@ impl GuardRegistryClient {
             max_bytes,
             not_found,
         } = read;
-        let mut contract = self.registry_egress_contract_for_url(url)?;
-        contract.max_response_bytes = max_bytes.max(1);
-        let client = self.registry_http_client(url, &contract)?;
-        let mut request = client
-            .get(url)
-            .header(USER_AGENT, "chio-guard-registry")
-            .header(ACCEPT, accept)
-            .query(query);
-        if let RegistryCredentials::Basic { username, password } = credentials {
-            request = request.basic_auth(username, Some(password));
-        }
+        let mut auth = RegistryAuthState::new(
+            reference.registry(),
+            reference.repository(),
+            RegistryScope::Pull,
+            credentials,
+        );
         let response = self
-            .send_registry_request(url, &contract, &client, request)
-            .await?;
-
-        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-            let challenge = response
-                .headers()
-                .get(WWW_AUTHENTICATE)
-                .and_then(|value| value.to_str().ok())
-                .and_then(parse_bearer_challenge);
-            if let Some(challenge) = challenge {
-                let token = self
-                    .registry_bearer_token(reference, credentials, &challenge)
-                    .await?;
-                let response = client
+            .send_authorized(&mut auth, url, max_bytes, |client| {
+                client
                     .get(url)
                     .header(USER_AGENT, "chio-guard-registry")
                     .header(ACCEPT, accept)
-                    .bearer_auth(token)
-                    .query(query);
-                let response = self
-                    .send_registry_request(url, &contract, &client, response)
-                    .await?;
-                return registry_response_body(url, response, not_found);
-            }
-        }
-
+                    .query(query)
+            })
+            .await?;
         registry_response_body(url, response, not_found)
+    }
+
+    /// Send one registry request with the credentials of `auth`. On a 401
+    /// with a Bearer challenge it fetches a token for the scope of `auth`,
+    /// keeps it for later requests, and sends the request once more.
+    pub(crate) async fn send_authorized<F>(
+        &self,
+        auth: &mut RegistryAuthState<'_>,
+        url: &str,
+        max_bytes: u64,
+        build: F,
+    ) -> Result<ContractResponse>
+    where
+        F: Fn(&ContractClient) -> ContractRequestBuilder,
+    {
+        let mut contract = self.registry_egress_contract_for_url(url)?;
+        contract.max_response_bytes = max_bytes.max(1);
+        let client = self.registry_http_client(url, &contract)?;
+        let request = auth.apply(build(&client));
+        let response = self
+            .send_registry_request(url, &contract, &client, request)
+            .await?;
+        if response.status() != reqwest::StatusCode::UNAUTHORIZED || auth.token.is_some() {
+            return Ok(response);
+        }
+        let challenge = response
+            .headers()
+            .get(WWW_AUTHENTICATE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(parse_bearer_challenge);
+        let Some(challenge) = challenge else {
+            return Ok(response);
+        };
+        let token = self.registry_bearer_token(auth, &challenge).await?;
+        auth.token = Some(token);
+        let request = auth.apply(build(&client));
+        self.send_registry_request(url, &contract, &client, request)
+            .await
     }
 
     async fn registry_bearer_token(
         &self,
-        reference: &GuardOciRef,
-        credentials: &RegistryCredentials,
+        auth: &RegistryAuthState<'_>,
         challenge: &BearerChallenge,
     ) -> Result<String> {
-        let scope = format!("repository:{}:pull", reference.repository());
+        let scope = format!(
+            "repository:{}:{}",
+            auth.repository,
+            auth.scope.actions()
+        );
         let contract = self.registry_egress_contract_for_url(&challenge.realm)?;
         let client = self.registry_http_client(&challenge.realm, &contract)?;
         let mut request = client
@@ -703,11 +530,11 @@ impl GuardRegistryClient {
         if let Some(service) = challenge.service.as_deref() {
             request = request.query(&[("service", service)]);
         }
-        if let RegistryCredentials::Basic { username, password } = credentials {
+        if let RegistryCredentials::Basic { username, password } = auth.credentials {
             let realm = reqwest::Url::parse(&challenge.realm).map_err(|_| {
                 GuardRegistryError::InvalidClientConfig("invalid registry token realm")
             })?;
-            if normalized_reqwest_url_authority(&realm)? != reference.registry() {
+            if normalized_reqwest_url_authority(&realm)? != auth.registry {
                 return Err(GuardRegistryError::InvalidClientConfig(
                     "cross-origin registry credential delegation is not configured",
                 ));
@@ -824,6 +651,58 @@ impl GuardRegistryClient {
     }
 }
 
+/// The action set a bearer token is requested for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RegistryScope {
+    Pull,
+    PullPush,
+}
+
+impl RegistryScope {
+    fn actions(self) -> &'static str {
+        match self {
+            Self::Pull => "pull",
+            Self::PullPush => "pull,push",
+        }
+    }
+}
+
+/// Credentials and the bearer token obtained for one registry repository.
+pub(crate) struct RegistryAuthState<'a> {
+    registry: &'a str,
+    repository: &'a str,
+    scope: RegistryScope,
+    credentials: &'a RegistryCredentials,
+    token: Option<String>,
+}
+
+impl<'a> RegistryAuthState<'a> {
+    pub(crate) fn new(
+        registry: &'a str,
+        repository: &'a str,
+        scope: RegistryScope,
+        credentials: &'a RegistryCredentials,
+    ) -> Self {
+        Self {
+            registry,
+            repository,
+            scope,
+            credentials,
+            token: None,
+        }
+    }
+
+    fn apply(&self, request: ContractRequestBuilder) -> ContractRequestBuilder {
+        match (&self.token, self.credentials) {
+            (Some(token), _) => request.bearer_auth(token),
+            (None, RegistryCredentials::Basic { username, password }) => {
+                request.basic_auth(username, Some(password))
+            }
+            (None, RegistryCredentials::Anonymous) => request,
+        }
+    }
+}
+
 pub(crate) struct RegistryRead<'a> {
     pub url: &'a str,
     pub query: &'a [(&'a str, &'a str)],
@@ -865,7 +744,7 @@ fn registry_response_body(
     Ok(Some(body.to_vec()))
 }
 
-fn normalized_reqwest_url_authority(url: &reqwest::Url) -> Result<String> {
+pub(crate) fn normalized_reqwest_url_authority(url: &reqwest::Url) -> Result<String> {
     let host = url
         .host_str()
         .ok_or_else(|| GuardRegistryError::ReferrersMalformed {
@@ -898,73 +777,6 @@ fn parse_bearer_challenge(input: &str) -> Option<BearerChallenge> {
         realm,
         service: values.remove("service"),
     })
-}
-
-fn sigstore_bundle_descriptor_from_manifest(
-    manifest_json: &[u8],
-    expected_subject_digest: &str,
-) -> Result<ReferrerBlobDescriptor> {
-    let manifest: SigstoreArtifactManifest = crate::input::external(manifest_json)?;
-    if manifest.artifact_type.as_deref() != Some(SIGSTORE_BUNDLE_MEDIA_TYPE) {
-        return Err(GuardRegistryError::ReferrersMalformed {
-            message: "Sigstore artifact manifest did not carry the Sigstore bundle artifactType"
-                .to_string(),
-        });
-    }
-    let subject = manifest
-        .subject
-        .ok_or_else(|| GuardRegistryError::ReferrersMalformed {
-            message: "Sigstore artifact manifest did not declare a subject".to_string(),
-        })?;
-    if subject.digest != expected_subject_digest {
-        return Err(GuardRegistryError::ManifestDigestMismatch {
-            expected: expected_subject_digest.to_owned(),
-            actual: subject.digest,
-        });
-    }
-    let blobs = manifest.blobs.or(manifest.layers).unwrap_or_default();
-    blobs
-        .into_iter()
-        .find(|descriptor| descriptor.media_type == SIGSTORE_BUNDLE_MEDIA_TYPE)
-        .ok_or_else(|| GuardRegistryError::ReferrersMalformed {
-            message: "Sigstore artifact manifest did not contain a Sigstore bundle blob"
-                .to_string(),
-        })
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ReferrersIndex {
-    manifests: Vec<ReferrerDescriptor>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ReferrerDescriptor {
-    digest: String,
-    #[serde(default)]
-    artifact_type: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SigstoreArtifactManifest {
-    #[serde(default)]
-    artifact_type: Option<String>,
-    #[serde(default)]
-    subject: Option<ReferrerBlobDescriptor>,
-    #[serde(default)]
-    blobs: Option<Vec<ReferrerBlobDescriptor>>,
-    #[serde(default)]
-    layers: Option<Vec<ReferrerBlobDescriptor>>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ReferrerBlobDescriptor {
-    media_type: String,
-    digest: String,
-    size: i64,
 }
 
 struct BearerChallenge {
@@ -1133,34 +945,25 @@ mod tests {
 
     #[test]
     fn registry_config_defaults_are_fail_closed() {
-        let config = match GuardRegistryConfig::default().into_oci_config() {
-            Ok(config) => config,
+        let client = match GuardRegistryClient::try_new(GuardRegistryConfig::default()) {
+            Ok(client) => client,
             Err(error) => panic!("default config should validate: {error}"),
         };
 
-        assert!(matches!(config.protocol, ClientProtocol::Https));
-        assert!(!config.accept_invalid_certificates);
-        assert!(config.platform_resolver.is_none());
-        assert!(config.max_concurrent_upload > 0);
+        assert_eq!(client.scheme_for("ghcr.io"), "https");
+        assert!(matches!(
+            client.registry_egress_contract_for_url("http://ghcr.io/v2/"),
+            Err(GuardRegistryError::InvalidClientConfig(_))
+        ));
     }
 
     #[test]
     fn rejects_invalid_registry_config() {
         let empty_http_exception = GuardRegistryConfig {
             allow_http_registries: vec![String::new()],
-            ..GuardRegistryConfig::default()
         };
         assert!(matches!(
-            empty_http_exception.into_oci_config(),
-            Err(GuardRegistryError::InvalidClientConfig(_))
-        ));
-
-        let zero_concurrency = GuardRegistryConfig {
-            max_concurrent_upload: 0,
-            ..GuardRegistryConfig::default()
-        };
-        assert!(matches!(
-            zero_concurrency.into_oci_config(),
+            GuardRegistryClient::try_new(empty_http_exception),
             Err(GuardRegistryError::InvalidClientConfig(_))
         ));
     }
@@ -1173,66 +976,6 @@ mod tests {
 
         assert_eq!(challenge.realm, "https://ghcr.io/token");
         assert_eq!(challenge.service.as_deref(), Some("ghcr.io"));
-    }
-
-    #[test]
-    fn extracts_sigstore_bundle_descriptor_from_artifact_manifest() {
-        let manifest = serde_json::json!({
-            "schemaVersion": 2,
-            "mediaType": OCI_ARTIFACT_MANIFEST_MEDIA_TYPE,
-            "artifactType": SIGSTORE_BUNDLE_MEDIA_TYPE,
-            "subject": {
-                "mediaType": GUARD_OCI_MANIFEST_MEDIA_TYPE,
-                "digest": DIGEST,
-                "size": 4096
-            },
-            "blobs": [{
-                "mediaType": SIGSTORE_BUNDLE_MEDIA_TYPE,
-                "digest": DIGEST,
-                "size": 17
-            }]
-        });
-        let descriptor = sigstore_bundle_descriptor_from_manifest(
-            serde_json::to_vec(&manifest)
-                .unwrap_or_else(|error| panic!("manifest should serialize: {error}"))
-                .as_slice(),
-            DIGEST,
-        )
-        .unwrap_or_else(|error| panic!("descriptor should parse: {error}"));
-
-        assert_eq!(descriptor.media_type, SIGSTORE_BUNDLE_MEDIA_TYPE);
-        assert_eq!(descriptor.digest, DIGEST);
-        assert_eq!(descriptor.size, 17);
-    }
-
-    #[test]
-    fn rejects_sigstore_artifact_manifest_without_subject() {
-        let manifest = serde_json::json!({
-            "schemaVersion": 2,
-            "mediaType": OCI_ARTIFACT_MANIFEST_MEDIA_TYPE,
-            "artifactType": SIGSTORE_BUNDLE_MEDIA_TYPE,
-            "blobs": [{
-                "mediaType": SIGSTORE_BUNDLE_MEDIA_TYPE,
-                "digest": DIGEST,
-                "size": 17
-            }]
-        });
-        let err = match sigstore_bundle_descriptor_from_manifest(
-            serde_json::to_vec(&manifest)
-                .unwrap_or_else(|error| panic!("manifest should serialize: {error}"))
-                .as_slice(),
-            DIGEST,
-        ) {
-            Ok(descriptor) => panic!(
-                "Sigstore artifact manifest without subject must be rejected, got {descriptor:?}"
-            ),
-            Err(error) => error,
-        };
-
-        assert!(
-            matches!(err, GuardRegistryError::ReferrersMalformed { ref message } if message.contains("subject")),
-            "expected missing subject error, got {err:?}"
-        );
     }
 
     #[test]
@@ -1307,7 +1050,6 @@ mod tests {
             layers,
             digest: Some(DIGEST.to_owned()),
             config: Config::new(b"{}".to_vec(), GUARD_CONFIG_MEDIA_TYPE.to_owned(), None),
-            manifest: None,
         }
     }
 }

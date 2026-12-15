@@ -88,7 +88,7 @@ pub(crate) fn cmd_verify_process_response(
     let request: Request = read_document(request_path)?;
     let context: Context = read_document(context_path)?;
     let response: Response = read_document(response_path)?;
-    let key = super::load_trusted_kernel_pubkey(key_path).map_err(fail)?;
+    let key = super::load_trusted_receipt_key(key_path).map_err(fail)?;
     let receipt = super::receipt_verify::verify_original_receipt(&response.receipt_json, &key)?;
     verify_request(&request, &context, &response, &receipt)?;
     verify_decision(&response, &receipt)?;

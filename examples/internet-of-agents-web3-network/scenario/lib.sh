@@ -178,7 +178,6 @@ start_live_topology() {
     --listen "127.0.0.1:${WEB3_EVIDENCE_MCP_PORT}" \
     --auth-token "${CHIO_AUTH_TOKEN}" \
     --admin-token "${CHIO_ADMIN_TOKEN}" \
-    --remote-authority-workload-token "${WORKLOAD_TOKEN}" \
     --session-db "${PRIVATE_STATE}/web3-evidence-sessions.sqlite3" \
     --resume-hmac-keyring "$(chio_write_resume_hmac_keyring "${PRIVATE_STATE}/web3-evidence-resume-hmac-keyring.json")" \
     --shared-hosted-owner \
@@ -201,7 +200,6 @@ start_live_topology() {
     --listen "127.0.0.1:${PROVIDER_REVIEW_MCP_PORT}" \
     --auth-token "${CHIO_AUTH_TOKEN}" \
     --admin-token "${CHIO_ADMIN_TOKEN}" \
-    --remote-authority-workload-token "${WORKLOAD_TOKEN}" \
     --session-db "${PRIVATE_STATE}/provider-review-sessions.sqlite3" \
     --resume-hmac-keyring "$(chio_write_resume_hmac_keyring "${PRIVATE_STATE}/provider-review-resume-hmac-keyring.json")" \
     --shared-hosted-owner \
@@ -224,7 +222,6 @@ start_live_topology() {
     --listen "127.0.0.1:${SUBCONTRACTOR_REVIEW_MCP_PORT}" \
     --auth-token "${CHIO_AUTH_TOKEN}" \
     --admin-token "${CHIO_ADMIN_TOKEN}" \
-    --remote-authority-workload-token "${WORKLOAD_TOKEN}" \
     --session-db "${PRIVATE_STATE}/subcontractor-review-sessions.sqlite3" \
     --resume-hmac-keyring "$(chio_write_resume_hmac_keyring "${PRIVATE_STATE}/subcontractor-review-resume-hmac-keyring.json")" \
     --shared-hosted-owner \
@@ -325,11 +322,15 @@ verify_transaction_passport() {
   local source_dir="${bundle_dir}/transaction-passport-source"
   local passport_dir="${bundle_dir}/transaction-passport"
   local minimal_fixture="${ROOT}/fixtures/proof-room/minimal-passport/valid"
-  local signer_seed="${CHIO_PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX:-0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b}"
-  local trusted_roots="${CHIO_TRANSACTION_TRUSTED_ROOT_KEYS:-ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c,68f4b6017d0f876a55c80a82b8388a54aad264d367269e2de8be079c935b5f96,66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a}"
+  local issuer_seed="${bundle_dir}/proof-bundle-issuer.seed"
 
   rm -rf "${source_dir}" "${passport_dir}"
+  rm -f "${issuer_seed}"
   mkdir -p "${source_dir}/minimal"
+  local issuer_key
+  issuer_key="$("${CHIO_BIN}" --json key generate --role proof_bundle_issuer --out "${issuer_seed}" \
+    | python3 -c 'import json, sys; print(json.load(sys.stdin)["public_key"])')"
+  local trusted_roots="${CHIO_TRANSACTION_TRUSTED_ROOT_KEYS:-${issuer_key}}"
 
   for artifact in \
     capability-proof.json \
@@ -343,8 +344,8 @@ verify_transaction_passport() {
     cp "${minimal_fixture}/${artifact}" "${source_dir}/minimal/${artifact}"
   done
 
-  CHIO_PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX="${signer_seed}" \
   "${CHIO_BIN}" proof assemble \
+    --bundle-issuer-seed-file "${issuer_seed}" \
     --artifact-dir "${source_dir}" \
     --verifier-policy "${minimal_fixture}/verifier-policy.json" \
     --passport-id "passport-ioa-web3-service-order" \

@@ -226,7 +226,6 @@ fn operator_cancel_cannot_compensate_already_committed_threshold_approval() {
             &fixture.paths,
             &fixture.operator_authority,
             &fixture.executor_signer,
-            &fixture.submission_authority,
             &fixture.threshold_policy_authority,
             &fixture.threshold_requirement,
             &fixture.finding,
@@ -357,7 +356,6 @@ fn committed_threshold_approval_retry_after_expiry_cannot_be_compensated() {
         &fixture.paths,
         &fixture.operator_authority,
         &fixture.executor_signer,
-        &fixture.submission_authority,
         &fixture.threshold_policy_authority,
         &fixture.threshold_requirement,
         &fixture.finding,
@@ -440,7 +438,7 @@ impl ApprovalStore for SubstitutedApprovalBinding {
         &self,
         id: &str,
         set: &ApprovalSetReservationInput,
-    ) -> Result<ApprovalReservationCreateOutcome, ApprovalStoreError> {
+    ) -> Result<ApprovalReservationInsertOutcome, ApprovalStoreError> {
         self.inner.reserve_approval_set(id, set)
     }
     fn get_approval_reservation(

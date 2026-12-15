@@ -179,9 +179,6 @@ fn test_exposure_ledger_report_surfaces() {
         Some(quoted_premium_units)
     );
 
-    chio_store_sqlite::SqliteCapabilityAuthority::open(&authority_db_path)
-        .expect("fixture owner initializes CLI signing authority");
-
     let cli_output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
         .args([
@@ -202,20 +199,8 @@ fn test_exposure_ledger_report_surfaces() {
         ])
         .output()
         .expect("run exposure ledger CLI");
-    assert!(
-        cli_output.status.success(),
-        "exposure ledger CLI failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&cli_output.stdout),
-        String::from_utf8_lossy(&cli_output.stderr)
-    );
-    let cli_report: SignedExposureLedgerReport =
-        serde_json::from_slice(&cli_output.stdout).expect("parse exposure ledger CLI json");
-    assert!(cli_report
-        .verify_signature(&cli_report.signer_key)
-        .expect("verify exposure ledger CLI signature"));
-    assert_eq!(cli_report.body.summary.matching_receipts, 3);
-    assert_eq!(cli_report.body.summary.matching_decisions, 1);
-    assert_eq!(cli_report.body.positions[0].reserved_units, 3_000);
+
+    assert_local_export_refused(&cli_output);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -484,9 +469,6 @@ fn test_credit_scorecard_report_surfaces() {
         anomaly.code == chio_core::credit::CreditScorecardReasonCode::FailedSettlementBacklog
     }));
 
-    chio_store_sqlite::SqliteCapabilityAuthority::open(&authority_db_path)
-        .expect("fixture owner initializes CLI signing authority");
-
     let cli_output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
         .args([
@@ -509,19 +491,8 @@ fn test_credit_scorecard_report_surfaces() {
         ])
         .output()
         .expect("run credit scorecard CLI");
-    assert!(
-        cli_output.status.success(),
-        "credit scorecard CLI failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&cli_output.stdout),
-        String::from_utf8_lossy(&cli_output.stderr)
-    );
-    let cli_report: SignedCreditScorecardReport =
-        serde_json::from_slice(&cli_output.stdout).expect("parse credit scorecard CLI json");
-    assert!(cli_report
-        .verify_signature(&cli_report.signer_key)
-        .expect("verify credit scorecard CLI signature"));
-    assert_eq!(cli_report.body.summary.matching_receipts, 3);
-    assert!(cli_report.body.summary.probationary);
+
+    assert_local_export_refused(&cli_output);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

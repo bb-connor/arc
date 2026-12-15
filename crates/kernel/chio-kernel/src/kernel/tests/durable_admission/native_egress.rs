@@ -93,9 +93,7 @@ pub(super) fn fixture(
         .begin_durable_tool_admission_for_transport(
             &snapshot,
             &verified,
-            crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
-                context.as_v1().tenant_id().as_str(),
-            ),
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &matching,
             Some(&context),

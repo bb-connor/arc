@@ -31,9 +31,7 @@ fn cross_currency_reported_cost_attaches_oracle_evidence_and_converted_units() {
 
     let agent_kp = Keypair::generate();
     let grant = make_monetary_grant("cost-srv", "compute", 400, 1_000, "USD");
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -85,9 +83,7 @@ fn cross_currency_without_oracle_keeps_provisional_charge_and_marks_failed_settl
 
     let agent_kp = Keypair::generate();
     let grant = make_monetary_grant("cost-srv", "compute", 400, 1_000, "USD");
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {

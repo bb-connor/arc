@@ -34,7 +34,10 @@
         }
       }
     },
-    "signer": { "$ref": "#/$defs/keyId" },
+    "signer": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
     "signature": {
       "type": "string",
       "minLength": 6175,
@@ -43,7 +46,10 @@
     }
   },
   "$defs": {
-    "keyId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "ed25519PublicKey": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
     "iJsonU64Nonzero": {
       "type": "integer",
       "minimum": 1,

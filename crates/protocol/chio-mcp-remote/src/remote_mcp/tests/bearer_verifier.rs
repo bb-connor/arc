@@ -634,7 +634,7 @@ fn inbound_authority_jwt_rejects_weak_key_forgery() {
             &key,
             chio_core::crypto::ExemptFormat::JwsSigningInput,
             signed_input,
-            &Ed25519Signature::from_bytes(&signature)
+            &ChioSignature::from_bytes(&signature)
         ),
         Err(chio_core::Error::SignatureRejected)
     ));

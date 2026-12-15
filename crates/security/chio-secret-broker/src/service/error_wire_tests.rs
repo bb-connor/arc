@@ -93,7 +93,7 @@ fn signed_ipc_execute_failure(diagnostic_code: &str) -> BrokerExecuteFailure {
             broker_capability_id: None,
             dispatch_knowledge: BrokerDispatchKnowledge::NotStarted,
         },
-        &Ed25519Backend::new(Keypair::from_seed(&[91; 32])),
+        &Keypair::from_seed(&[91; 32]),
     )
     .test_expect("signed IPC execute failure");
     let receipt_reference = format!(

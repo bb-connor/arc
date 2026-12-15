@@ -65,7 +65,7 @@ pub use active_response_artifact::{
 pub use active_response_committed_recovery::DispatchCommittedActiveResponseResume;
 pub use active_response_coordinator::{
     ActiveResponseAdmissionRequest, AutomaticActiveResponsePermit, FreshActiveResponseCommit,
-    FreshActiveResponsePreparation, FreshAutomaticResponsePreparation,
+    FreshActiveResponseFailure, FreshActiveResponsePreparation, FreshAutomaticResponsePreparation,
     GovernedActiveResponseReservation, OriginalActiveResponseAuthority,
     PreparedActiveResponseAdmission,
 };
@@ -341,6 +341,19 @@ pub trait CapabilityIssuanceAdmissionAuthority: Send + Sync {
         &self,
         query: &chio_security_types::ports::IssuanceFreezeAdmissionQuery,
     ) -> chio_security_types::ports::PortResult<()>;
+}
+
+/// Host issuance policy consulted before the kernel signs a capability through
+/// [`ChioKernel::issue_capability`] or
+/// [`ChioKernel::issue_capability_with_security_context`]. An error refuses
+/// issuance before anything is signed or recorded.
+pub trait CapabilityIssuancePolicy: Send + Sync {
+    fn authorize(
+        &self,
+        subject: &chio_core::PublicKey,
+        scope: &ChioScope,
+        ttl_seconds: u64,
+    ) -> Result<(), KernelError>;
 }
 
 /// Authoritative security identity and isolation state supplied by a trusted

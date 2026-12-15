@@ -130,13 +130,15 @@
         }
       }
     },
-    "signer": { "$ref": "#/$defs/keyId" },
+    "signer": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
     "signature": {
       "$ref": "#/$defs/ed25519Signature"
     }
   },
   "$defs": {
-    "keyId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "iJsonU64": {
       "type": "integer",
       "minimum": 0,

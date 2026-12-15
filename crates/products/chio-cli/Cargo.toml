@@ -59,6 +59,7 @@ chio-listing = { workspace = true }
 chio-log-redact = { workspace = true }
 chio-metrics-spec = { workspace = true }
 chio-manifest = { workspace = true }
+chio-pki = { workspace = true }
 chio-policy = { workspace = true }
 chio-process = { workspace = true, features = ["worker-server", "mailboxes"] }
 chio-proof-room = { workspace = true }
@@ -103,7 +104,7 @@ url = "2"
 percent-encoding = "2"
 base64 = "0.22"
 reqwest = { workspace = true, features = ["blocking", "form", "json", "query", "rustls"] }
-ureq = { version = "2.10", features = ["json"] }
+ureq = { workspace = true }
 serde_urlencoded = "0.7"
 toml = "0.8"
 rusqlite = { workspace = true }
@@ -112,7 +113,6 @@ chrono = { version = "0.4", features = ["clock"] }
 p256 = { version = "0.13", features = ["ecdsa"] }
 p384 = { version = "0.13", features = ["ecdsa"] }
 chio-wasm-guards = { workspace = true, features = ["wasmtime-runtime"] }
-ed25519-dalek = { workspace = true }
 wasmparser = "0.221"
 flate2 = "1"
 tar = "0.4"
@@ -133,6 +133,8 @@ chio-file-custody = { workspace = true }
 
 [dev-dependencies]
 chio-credit = { workspace = true }
+chio-control-plane = { workspace = true, features = ["test-support"] }
+chio-keyring = { workspace = true, features = ["test-support"] }
 chio-open-market = { workspace = true }
 chio-test-support = { workspace = true }
 insta = { version = "1.42", features = ["json", "redactions"] }
@@ -140,6 +142,7 @@ jsonschema = { workspace = true }
 rand_core = { workspace = true }
 rsa = { version = "0.9", features = ["sha2"] }
 wiremock = "0.6"
+x509-parser = { workspace = true }
 
 [features]
 real-linux-enforcement = ["chio-cage/real-linux-enforcement"]

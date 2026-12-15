@@ -3,6 +3,7 @@ use super::*;
 use std::sync::Arc;
 
 mod issued;
+pub use issued::FreshActiveResponseFailure;
 pub(in crate::kernel) use issued::{
     GovernedCompensationAttempt, GovernedTerminalOrigin, IssuedGovernedCompensation,
 };
@@ -728,19 +729,16 @@ impl ChioKernel {
         )
     }
 
+    /// A definitive live denial compensates the reservation before it returns.
     fn commit_selection(
         &self,
         request: &ActiveResponseAdmissionRequest,
-        fresh: FreshActiveResponsePreparation,
-    ) -> Result<FreshActiveResponseCommit, KernelError> {
+        fresh: &FreshActiveResponsePreparation,
+    ) -> Result<(AdmissionOperation, ApprovalReservation), KernelError> {
+        let selection = &fresh.selection;
         fresh
             .original_authority()
-            .require_binding(self, request, &fresh.selection.binding()?)?;
-        let FreshActiveResponsePreparation {
-            selection,
-            reserved,
-            created,
-        } = fresh;
+            .require_binding(self, request, &selection.binding()?)?;
         self.require_governed_active_response_plans_enabled()?;
         self.validate_active_response_coordinator_profiles()?;
         let installed = self.active_response_executor.as_ref().ok_or_else(|| {
@@ -749,12 +747,8 @@ impl ChioKernel {
         let _gate = installed.dispatch_gate.lock().map_err(|_| {
             active_response_internal("active-response executor dispatch gate is poisoned")
         })?;
-        let (committed, applied) = selection.commit_reserved(&reserved, &created, None)?;
-        Ok(FreshActiveResponseCommit {
-            selection,
-            committed,
-            applied,
-        })
+        let reservation = selection.reservation()?;
+        selection.commit_reserved(&fresh.reserved, &fresh.created, Some(&reservation))
     }
 
     fn execute_selection(

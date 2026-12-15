@@ -88,7 +88,7 @@ def closed_checkpoint(code):
         return False
     fields = re.findall(r"pub\s+\w+\s*:\s*([^,]+),", match.group(1))
     return bool(fields) and all(field.strip() in {
-        "String", "u64", "usize", "Hash", "PublicKey", "Option<String>", "Option<Hash>",
+        "String", "u64", "usize", "Hash", "KeyId", "Option<String>", "Option<Hash>",
     } for field in fields)
 
 

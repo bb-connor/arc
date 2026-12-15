@@ -219,7 +219,10 @@
         }
       }
     },
-    "signer": { "$ref": "#/$defs/keyId" },
+    "signer": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
     "signature": {
       "type": "string",
       "minLength": 6175,
@@ -228,7 +231,6 @@
     }
   },
   "$defs": {
-    "keyId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "boundedIdentifier": {
       "type": "string",
       "pattern": "\\S",

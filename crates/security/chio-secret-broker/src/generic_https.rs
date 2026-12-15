@@ -1050,7 +1050,7 @@ mod tests {
     #[test]
     fn local_adapter_pins_endpoint_and_tls_before_credential_delivery(
     ) -> std::result::Result<(), Box<dyn std::error::Error>> {
-        use rustls::{pki_types::PrivatePkcs8KeyDer, ServerConfig, ServerConnection, StreamOwned};
+        use rustls::{ServerConnection, StreamOwned};
         use std::{
             io::{Read, Write},
             net::TcpListener,
@@ -1058,21 +1058,20 @@ mod tests {
             time::Duration,
         };
         for correct_certificate in [true, false] {
-            let trusted = rcgen::generate_simple_self_signed(vec!["adapter.example".into()])?;
-            let other = rcgen::generate_simple_self_signed(vec!["adapter.example".into()])?;
+            let trusted = chio_pki::fixtures::chio_self_signed_fixture(&["adapter.example"])?;
+            let other = chio_pki::fixtures::chio_self_signed_fixture(&["adapter.example"])?;
             let selected = if correct_certificate {
                 &trusted
             } else {
                 &other
             };
-            let tls = ServerConfig::builder_with_provider(
-                rustls::crypto::ring::default_provider().into(),
-            )
-            .with_safe_default_protocol_versions()?
-            .with_no_client_auth()
-            .with_single_cert(
-                vec![selected.cert.der().clone()],
-                PrivatePkcs8KeyDer::from(selected.key_pair.serialize_der()).into(),
+            let tls = chio_tls::chio_server(
+                chio_tls::Identity::new(
+                    vec![selected.leaf_der.clone()],
+                    selected.leaf_key_der.clone_key().into(),
+                )?,
+                chio_tls::ClientAuth::None,
+                &[b"http/1.1"],
             )?;
             let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
             let port = listener.local_addr()?.port();
@@ -1080,7 +1079,7 @@ mod tests {
                 server_name: "adapter.example".into(),
                 address: IpAddr::V4(Ipv4Addr::LOCALHOST),
                 port,
-                certificate_der: trusted.cert.der().to_vec(),
+                certificate_der: trusted.leaf_der.to_vec(),
             };
             let executor = GenericHttpsExecutor::for_local_adapter(&configured)?;
             let (mut request, mut constraints) = request_and_constraints();

@@ -1,4 +1,9 @@
 //! Compact JWS parsing and signature verification against pinned JWKs.
+//!
+//! Sanctioned boundary (PQ plan section 3.1, boundary row 14, "External IdP JWT
+//! algorithms | IdPs"): external identity providers sign JWTs with RS256, PS256
+//! and ES256/ES384. Chio only VERIFIES those here, behind JwsAlgorithm; it never
+//! signs with a classical algorithm, and nothing outside the IdP JWT path uses them.
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;

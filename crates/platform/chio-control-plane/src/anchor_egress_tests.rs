@@ -105,7 +105,7 @@ fn each_request_resolves_the_anchor_name_again() -> Result<(), String> {
         .post_json("http://anchor.example/v1/anchor", br#"{"a":1}"#)
         .map_err(|error| error.to_string())?;
     let fetched = client
-        .get("http://anchor.example/v1/anchor")
+        .post_json("http://anchor.example/v1/anchor", br#"{"a":2}"#)
         .map_err(|error| error.to_string())?;
 
     assert_eq!(posted, br#"{"n":1}"#);
@@ -121,9 +121,13 @@ fn each_request_resolves_the_anchor_name_again() -> Result<(), String> {
     );
     assert!(post.contains("content-type: application/json"), "{post}");
     assert!(post.ends_with(r#"{"a":1}"#), "{post}");
-    let get = rotated.concat().to_ascii_lowercase();
-    assert!(get.starts_with("get /v1/anchor "), "{get}");
-    assert!(get.contains("authorization: bearer anchor-token"), "{get}");
+    let second = rotated.concat().to_ascii_lowercase();
+    assert!(second.starts_with("post /v1/anchor "), "{second}");
+    assert!(
+        second.contains("authorization: bearer anchor-token"),
+        "{second}"
+    );
+    assert!(second.ends_with(r#"{"a":2}"#), "{second}");
     Ok(())
 }
 
@@ -135,9 +139,9 @@ fn rotated_answer_is_checked_before_it_is_dialed() -> Result<(), String> {
     let client = plaintext_client(lookup)?;
 
     client
-        .get("http://anchor.example/v1/anchor")
+        .post_json("http://anchor.example/v1/anchor", b"{}")
         .map_err(|error| error.to_string())?;
-    let error = match client.get("http://anchor.example/v1/anchor") {
+    let error = match client.post_json("http://anchor.example/v1/anchor", b"{}") {
         Ok(body) => return Err(format!("link-local answer was dialed: {body:?}")),
         Err(error) => error,
     };
@@ -165,7 +169,7 @@ fn redirect_is_refused_without_being_followed() -> Result<(), String> {
     let (served, server) = serve(vec![redirect])?;
     let client = plaintext_client(answer_with(served))?;
 
-    let error = match client.get("http://anchor.example/v1/anchor") {
+    let error = match client.post_json("http://anchor.example/v1/anchor", b"{}") {
         Ok(body) => return Err(format!("redirect was accepted with body {body:?}")),
         Err(error) => error,
     };
@@ -189,7 +193,7 @@ fn anchor_name_answering_loopback_is_refused_before_connecting() -> Result<(), S
         answer_with(listener.addr()),
     )?;
 
-    let error = match client.get("https://anchor.example/api/v1/anchor") {
+    let error = match client.post_json("https://anchor.example/api/v1/anchor", b"{}") {
         Ok(body) => return Err(format!("loopback answer was dialed: {body:?}")),
         Err(error) => error,
     };

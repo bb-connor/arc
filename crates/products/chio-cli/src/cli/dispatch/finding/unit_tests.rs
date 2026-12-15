@@ -800,7 +800,7 @@ fn verify_refuses_to_call_integrity_alone_evidence_verification() {
 fn golden_trust_roots() -> String {
     let profile: serde_json::Value = serde_json::from_str(GOLDEN_PROFILE_RAW).unwrap();
     let governance_key =
-        chio_core_types::crypto::PublicKey::from_hex(GOLDEN_GOVERNANCE_AUTHORITY).unwrap();
+        chio_core_types::crypto::PublicKey::from_text(GOLDEN_GOVERNANCE_AUTHORITY).unwrap();
     let governance_policy = chio_finding::FindingAuthorityKeyPolicy {
         authority_id: "profile-governance".to_owned(),
         key: governance_key.clone(),

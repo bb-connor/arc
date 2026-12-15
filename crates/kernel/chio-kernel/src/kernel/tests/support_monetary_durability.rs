@@ -640,13 +640,14 @@ fn payment_authorization_errors_cancel_capture_only_for_definite_denials(
             invocations: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }));
         let agent_kp = Keypair::generate();
-        let capability = kernel.issue_capability(
-            &agent_kp.public_key(),
+        let capability = make_pinned_capability(
+            &kernel,
+            &agent_kp,
             make_scope(vec![make_monetary_grant(
                 "cost-srv", "compute", 100, 1000, "USD",
             )]),
             3600,
-        )?;
+        );
         let request = make_request_with_arguments(
             &format!("req-payment-{}", failure.label()),
             &capability,
@@ -779,8 +780,7 @@ impl MonetaryFailureFixture {
         let agent_kp = Keypair::generate();
         let mut grant = make_monetary_grant("cost-srv", "compute", 100, 1000, "USD");
         grant.max_invocations = Some(1);
-        let capability =
-            kernel.issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)?;
+        let capability = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
         let request = make_request_with_arguments(
             &format!("req-monetary-{path}-{}", case.label()),
             &capability,
@@ -960,13 +960,14 @@ async fn lost_capture_acknowledgement_records_ambiguity_and_blocks_replay(
             invocations: std::sync::Arc::clone(&invocations),
         }));
         let agent_kp = Keypair::generate();
-        let capability = kernel.issue_capability(
-            &agent_kp.public_key(),
+        let capability = make_pinned_capability(
+            &kernel,
+            &agent_kp,
             make_scope(vec![make_monetary_grant(
                 "cost-srv", "compute", 100, 1000, "USD",
             )]),
             3600,
-        )?;
+        );
         let request = make_request_with_arguments(
             if nested {
                 "req-capture-lost-ack-nested"
@@ -1092,8 +1093,7 @@ async fn nonce_preflight_cleanup_lost_ack_denies_without_minting_nonce(
         let agent_kp = Keypair::generate();
         let mut grant = make_grant("srv-a", "read_file");
         grant.max_invocations = Some(1);
-        let capability =
-            kernel.issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)?;
+        let capability = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
         let request = make_request_with_arguments(
             if nested {
                 "req-preflight-cleanup-nested"
@@ -1215,8 +1215,7 @@ async fn nonce_preflight_runtime_release_failure_denies_without_minting_nonce(
         let agent_kp = Keypair::generate();
         let mut grant = make_grant("srv-a", "read_file");
         grant.max_invocations = Some(1);
-        let capability =
-            kernel.issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)?;
+        let capability = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
         let request = make_request_with_arguments(
             request_id,
             &capability,
@@ -1646,13 +1645,14 @@ async fn lost_cancellation_acknowledgement_records_ambiguity_and_blocks_dispatch
             invocations: std::sync::Arc::clone(&invocations),
         }));
         let agent_kp = Keypair::generate();
-        let capability = kernel.issue_capability(
-            &agent_kp.public_key(),
+        let capability = make_pinned_capability(
+            &kernel,
+            &agent_kp,
             make_scope(vec![make_monetary_grant(
                 "cost-srv", "compute", 100, 1000, "USD",
             )]),
             3600,
-        )?;
+        );
         let request = make_request_with_arguments(
             if nested {
                 "req-cancellation-lost-ack-nested"
@@ -1747,8 +1747,7 @@ fn non_durable_monetary_url_elicitation_retains_admission_fail_closed(
     let agent_kp = Keypair::generate();
     let mut grant = make_monetary_grant("cost-srv", "compute", 100, 1000, "USD");
     grant.max_invocations = Some(1);
-    let capability =
-        kernel.issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)?;
+    let capability = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
     let request = make_request_with_arguments(
         "req-monetary-url-ambiguous",
         &capability,
@@ -1832,11 +1831,12 @@ fn captured_monetary_replay_cannot_fall_through_to_overlapping_unlimited_grant(
     let agent_kp = Keypair::generate();
     let monetary = make_monetary_grant("cost-srv", "compute", 100, 1000, "USD");
     let unlimited = make_grant("cost-srv", "compute");
-    let capability = kernel.issue_capability(
-        &agent_kp.public_key(),
+    let capability = make_pinned_capability(
+        &kernel,
+        &agent_kp,
         make_scope(vec![monetary, unlimited]),
         3600,
-    )?;
+    );
     let request = make_request_with_arguments(
         "req-captured-overlapping-grant",
         &capability,

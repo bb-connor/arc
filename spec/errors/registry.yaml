@@ -329,6 +329,72 @@ codes:
       - chio-transaction-passport
       - chio-cli
       - chio-proof-room
+  - urn: "urn:chio:error:transaction:runtime-security-claims-removed"
+    domain: transaction
+    severity: error
+    summary: "The verifier policy requires runtime-security claims, and that claim family was removed from Chio."
+    help: "Remove the runtime-security claims from the verifier policy. No Chio verifier checks them, so a policy that requires them is refused."
+    string_code: "CHIO-TRANSACTION-RUNTIME-SECURITY-CLAIMS-REMOVED"
+    since: "0.1.0"
+    stability: stable
+    consumed_by:
+      - chio-cli
+      - chio-proof-room
+  - urn: "urn:chio:error:transaction:trust-market-claims-removed"
+    domain: transaction
+    severity: error
+    summary: "The verifier policy requires trust-market claims, and that claim family was removed from Chio."
+    help: "Remove the trust-market claims from the verifier policy. No Chio verifier checks them, so a policy that requires them is refused."
+    string_code: "CHIO-TRANSACTION-TRUST-MARKET-CLAIMS-REMOVED"
+    since: "0.1.0"
+    stability: stable
+    consumed_by:
+      - chio-cli
+      - chio-proof-room
+  - urn: "urn:chio:error:transaction:commerce-order-claims-removed"
+    domain: transaction
+    severity: error
+    summary: "The verifier policy requires commerce-order claims, and that claim family was removed from Chio."
+    help: "Remove the commerce-order claims from the verifier policy. No Chio verifier checks them, so a policy that requires them is refused."
+    string_code: "CHIO-TRANSACTION-COMMERCE-ORDER-CLAIMS-REMOVED"
+    since: "0.1.0"
+    stability: stable
+    consumed_by:
+      - chio-cli
+      - chio-proof-room
+  - urn: "urn:chio:error:transaction:enterprise-export-claims-removed"
+    domain: transaction
+    severity: error
+    summary: "The verifier policy requires enterprise-export claims, and that claim family was removed from Chio."
+    help: "Remove the enterprise-export claims from the verifier policy. No Chio verifier checks them, so a policy that requires them is refused."
+    string_code: "CHIO-TRANSACTION-ENTERPRISE-EXPORT-CLAIMS-REMOVED"
+    since: "0.1.0"
+    stability: stable
+    consumed_by:
+      - chio-cli
+      - chio-proof-room
+  - urn: "urn:chio:error:transaction:agent-web-claims-removed"
+    domain: transaction
+    severity: error
+    summary: "The verifier policy requires agent-web claims, and that claim family was removed from Chio."
+    help: "Remove the agent-web claims from the verifier policy. No Chio verifier checks them, so a policy that requires them is refused."
+    string_code: "CHIO-TRANSACTION-AGENT-WEB-CLAIMS-REMOVED"
+    since: "0.1.0"
+    stability: stable
+    consumed_by:
+      - chio-cli
+      - chio-proof-room
+  - urn: "urn:chio:error:transaction:risk-claims-removed"
+    domain: transaction
+    severity: error
+    summary: "The verifier policy requires risk claims, and that claim family was removed from Chio."
+    help: "Remove the risk claims from the verifier policy. No Chio verifier checks them, so a policy that requires them is refused."
+    string_code: "CHIO-TRANSACTION-RISK-CLAIMS-REMOVED"
+    since: "0.1.0"
+    stability: stable
+    consumed_by:
+      - chio-cli
+      - chio-proof-room
   - urn: "urn:chio:error:capability:scope-exceeded"
     domain: capability
     severity: error

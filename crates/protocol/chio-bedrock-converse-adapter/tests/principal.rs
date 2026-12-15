@@ -6,83 +6,18 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chio_attest_verify::{AttestError, AttestVerifier, ExpectedIdentity, VerifiedAttestation};
+use chio_bedrock_converse_adapter::iam_principals::{self, MAX_IAM_PRINCIPALS_FILE_BYTES};
 use chio_bedrock_converse_adapter::{
-    iam_principals::sigstore_bundle_path, transport, BedrockAdapter, BedrockAdapterConfig,
-    BedrockAdapterError, BedrockCallerIdentity, IamPrincipalConfigError, IamPrincipalsConfig,
+    transport, BedrockAdapter, BedrockAdapterConfig, BedrockCallerIdentity,
+    IamPrincipalConfigError, IamPrincipalMapping, IamPrincipalsConfig, TrustedIamPrincipalsKeys,
 };
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner, Signature, SIGNATURE_LEN};
+use chio_core::receipt::lineage::SignedExportEnvelope;
+use chio_tool_call_fabric::bedrock_iam::SignedIamPrincipalsConfig;
 use chio_tool_call_fabric::Principal;
-
-struct AllowVerifier;
-
-impl AttestVerifier for AllowVerifier {
-    fn verify_bytes(
-        &self,
-        _artifact: &[u8],
-        _signature: &[u8],
-        _certificate_pem: &[u8],
-        _expected: &ExpectedIdentity,
-    ) -> Result<VerifiedAttestation, AttestError> {
-        Err(AttestError::Malformed("verify_bytes unused".to_string()))
-    }
-
-    fn verify_bundle(
-        &self,
-        artifact: &[u8],
-        bundle_json: &[u8],
-        _expected: &ExpectedIdentity,
-    ) -> Result<VerifiedAttestation, AttestError> {
-        assert!(!artifact.is_empty());
-        assert_eq!(bundle_json, b"verified-bundle");
-        Ok(VerifiedAttestation {
-            subject_digest_sha256: [7u8; 32],
-            certificate_identity:
-                "https://github.com/backbay-labs/chio/.github/workflows/iam.yml@refs/heads/main"
-                    .to_string(),
-            certificate_oidc_issuer: "https://token.actions.githubusercontent.com".to_string(),
-            rekor_log_index: 42,
-            rekor_inclusion_verified: true,
-            signed_at: UNIX_EPOCH,
-        })
-    }
-}
-
-struct DenyVerifier;
+use serde_json::json;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-impl AttestVerifier for DenyVerifier {
-    fn verify_bytes(
-        &self,
-        _artifact: &[u8],
-        _signature: &[u8],
-        _certificate_pem: &[u8],
-        _expected: &ExpectedIdentity,
-    ) -> Result<VerifiedAttestation, AttestError> {
-        Err(AttestError::Malformed("verify_bytes unused".to_string()))
-    }
-
-    fn verify_bundle(
-        &self,
-        _artifact: &[u8],
-        _bundle_json: &[u8],
-        _expected: &ExpectedIdentity,
-    ) -> Result<VerifiedAttestation, AttestError> {
-        Err(AttestError::SignatureMismatch)
-    }
-}
-
-fn expected_identity() -> ExpectedIdentity {
-    // doc-hidden return type
-    // Route through the doc-hidden inline constructor rather than a raw
-    // struct literal. Production callers use
-    // `TenantPolicyResolver::expected_for_tenant`; tests retain the
-    // inline form via the doc-hidden entry point.
-    ExpectedIdentity::doc_hidden_inline(
-        "https://github\\.com/backbay-labs/chio/\\.github/workflows/iam\\.yml@refs/heads/main",
-        "https://token.actions.githubusercontent.com",
-    )
-}
 
 fn base_config() -> BedrockAdapterConfig {
     BedrockAdapterConfig::new(
@@ -109,65 +44,66 @@ fn temp_dir(name: &str) -> PathBuf {
     path
 }
 
-fn write_signed_config(name: &str, raw: &str) -> PathBuf {
-    let dir = temp_dir(name);
-    let path = dir.join("iam_principals.toml");
-    fs::write(&path, raw).unwrap();
-    fs::write(sigstore_bundle_path(&path), b"verified-bundle").unwrap();
+fn operator_key() -> Keypair {
+    Keypair::from_seed(&[41; 32])
+}
+
+fn trusted() -> TrustedIamPrincipalsKeys {
+    TrustedIamPrincipalsKeys::new(vec![operator_key().public_key()]).unwrap()
+}
+
+fn config(pattern: &str, owner: &str) -> IamPrincipalsConfig {
+    IamPrincipalsConfig {
+        config_version: 1,
+        default_action: "deny".to_string(),
+        mapping: vec![IamPrincipalMapping {
+            match_pattern: pattern.to_string(),
+            owner: owner.to_string(),
+            notes: None,
+        }],
+    }
+}
+
+fn write_file(name: &str, bytes: &[u8]) -> PathBuf {
+    let path = temp_dir(name).join("iam_principals.json");
+    fs::write(&path, bytes).unwrap();
     path
 }
 
-fn adapter_from_identity(
-    raw_config: &str,
-    identity: BedrockCallerIdentity,
-) -> Result<BedrockAdapter, BedrockAdapterError> {
-    let path = write_signed_config("adapter", raw_config);
-    BedrockAdapter::new_with_signed_iam_principals_config(
-        base_config(),
-        Arc::new(transport::MockTransport::new()),
-        identity,
-        path,
-        &AllowVerifier,
-        &expected_identity(),
-    )
+/// An envelope over `body` naming `signer` with signature bytes that verify
+/// under no key.
+fn unsigned_envelope(body: IamPrincipalsConfig, signer: &Keypair) -> SignedIamPrincipalsConfig {
+    SignedExportEnvelope {
+        body,
+        signer: signer.public_key().id(),
+        signature: Signature::from_bytes(&[7u8; SIGNATURE_LEN]).unwrap(),
+    }
 }
 
-fn mapping_config(mapping: &str) -> String {
-    format!(
-        r#"
-default_action = "deny"
-config_version = 1
-
-{mapping}
-"#
-    )
+fn resolve(
+    config: &IamPrincipalsConfig,
+    arn: &str,
+    account: &str,
+) -> Result<iam_principals::ResolvedBedrockPrincipal, IamPrincipalConfigError> {
+    iam_principals::resolve(config, &BedrockCallerIdentity::new(arn, account))
 }
 
 #[test]
 fn exact_role_match_resolves_principal_owner() {
-    let config = mapping_config(
-        r#"
-[[mapping]]
-match = "arn:aws:iam::123456789012:role/ChioAgentRole"
-owner = "team-alpha"
-"#,
-    );
-    let adapter = adapter_from_identity(
-        &config,
-        BedrockCallerIdentity::new(
-            "arn:aws:iam::123456789012:role/ChioAgentRole",
-            "123456789012",
-        ),
+    let resolved = resolve(
+        &config("arn:aws:iam::123456789012:role/ChioAgentRole", "team-alpha"),
+        "arn:aws:iam::123456789012:role/ChioAgentRole",
+        "123456789012",
     )
     .unwrap();
 
-    assert_eq!(adapter.principal_owner(), Some("team-alpha"));
+    assert_eq!(resolved.owner, "team-alpha");
     assert_eq!(
-        adapter.matched_iam_principal_pattern(),
-        Some("arn:aws:iam::123456789012:role/ChioAgentRole")
+        resolved.matched_pattern,
+        "arn:aws:iam::123456789012:role/ChioAgentRole"
     );
     assert_eq!(
-        adapter.config().principal(),
+        resolved.principal(),
         Principal::BedrockIam {
             caller_arn: "arn:aws:iam::123456789012:role/ChioAgentRole".to_string(),
             account_id: "123456789012".to_string(),
@@ -178,51 +114,32 @@ owner = "team-alpha"
 
 #[test]
 fn account_wildcard_match_resolves_caller() {
-    let config = mapping_config(
-        r#"
-[[mapping]]
-match = "arn:aws:iam::987654321098:*"
-owner = "team-providence"
-"#,
-    );
-    let adapter = adapter_from_identity(
-        &config,
-        BedrockCallerIdentity::new("arn:aws:iam::987654321098:user/Alice", "987654321098"),
+    let resolved = resolve(
+        &config("arn:aws:iam::987654321098:*", "team-providence"),
+        "arn:aws:iam::987654321098:user/Alice",
+        "987654321098",
     )
     .unwrap();
 
-    assert_eq!(adapter.principal_owner(), Some("team-providence"));
-    assert_eq!(
-        adapter.config().principal(),
-        Principal::BedrockIam {
-            caller_arn: "arn:aws:iam::987654321098:user/Alice".to_string(),
-            account_id: "987654321098".to_string(),
-            assumed_role_session_arn: None,
-        }
-    );
+    assert_eq!(resolved.owner, "team-providence");
+    assert_eq!(resolved.caller_arn, "arn:aws:iam::987654321098:user/Alice");
 }
 
 #[test]
 fn assumed_role_session_match_preserves_role_and_session_arns() {
-    let config = mapping_config(
-        r#"
-[[mapping]]
-match = "arn:aws:sts::123456789012:assumed-role/ChioAgentRole/*"
-owner = "team-alpha"
-"#,
-    );
-    let adapter = adapter_from_identity(
-        &config,
-        BedrockCallerIdentity::new(
-            "arn:aws:sts::123456789012:assumed-role/ChioAgentRole/session-1",
-            "123456789012",
+    let resolved = resolve(
+        &config(
+            "arn:aws:sts::123456789012:assumed-role/ChioAgentRole/*",
+            "team-alpha",
         ),
+        "arn:aws:sts::123456789012:assumed-role/ChioAgentRole/session-1",
+        "123456789012",
     )
     .unwrap();
 
-    assert_eq!(adapter.principal_owner(), Some("team-alpha"));
+    assert_eq!(resolved.owner, "team-alpha");
     assert_eq!(
-        adapter.config().principal(),
+        resolved.principal(),
         Principal::BedrockIam {
             caller_arn: "arn:aws:iam::123456789012:role/ChioAgentRole".to_string(),
             account_id: "123456789012".to_string(),
@@ -235,96 +152,144 @@ owner = "team-alpha"
 
 #[test]
 fn unmapped_caller_fails_closed() {
-    let config = mapping_config(
-        r#"
-[[mapping]]
-match = "arn:aws:iam::123456789012:role/ChioAgentRole"
-owner = "team-alpha"
-"#,
-    );
-    let err = adapter_from_identity(
-        &config,
-        BedrockCallerIdentity::new("arn:aws:iam::123456789012:role/OtherRole", "123456789012"),
+    let err = resolve(
+        &config("arn:aws:iam::123456789012:role/ChioAgentRole", "team-alpha"),
+        "arn:aws:iam::123456789012:role/OtherRole",
+        "123456789012",
     )
-    .err()
+    .expect_err("unmapped caller");
+
+    assert!(matches!(err, IamPrincipalConfigError::PrincipalUnknown { .. }));
+    assert!(err.to_string().contains("unmapped"));
+}
+
+/// Needs `chio.bedrock.iam-principals.v1` registered under `OperatorConfig`.
+#[test]
+fn signed_mapping_round_trips_through_the_adapter() {
+    let signer = RoleSigner::new(AuthorityRole::OperatorConfig, Arc::new(operator_key()));
+    let envelope = SignedExportEnvelope::sign(
+        config("arn:aws:iam::123456789012:role/ChioAgentRole", "team-alpha"),
+        &signer,
+    )
+    .expect("OperatorConfig signs the registered IAM principals schema");
+    let path = write_file("signed", &serde_json::to_vec(&envelope).unwrap());
+
+    let adapter = BedrockAdapter::new_with_signed_iam_principals_config(
+        base_config(),
+        Arc::new(transport::MockTransport::new()),
+        BedrockCallerIdentity::new(
+            "arn:aws:iam::123456789012:role/ChioAgentRole",
+            "123456789012",
+        ),
+        path,
+        &trusted(),
+    )
     .unwrap();
 
-    assert!(matches!(
-        err,
-        BedrockAdapterError::IamPrincipals(IamPrincipalConfigError::PrincipalUnknown { .. })
-    ));
-    assert!(err.to_string().contains("unmapped"));
+    assert_eq!(adapter.principal_owner(), Some("team-alpha"));
+}
+
+#[test]
+fn empty_trusted_set_refuses_before_reading() {
+    let empty = TrustedIamPrincipalsKeys::new(Vec::new()).unwrap();
+    // The path does not exist; an empty set must refuse before any read.
+    let path = temp_dir("empty").join("absent.json");
+    let err = iam_principals::load_signed_from_path(&path, &empty).expect_err("empty set");
+
+    assert!(matches!(err, IamPrincipalConfigError::TrustedSignerSetEmpty));
+    assert!(err
+        .to_string()
+        .starts_with("bedrock_iam_principals_trusted_signers_unconfigured"));
 }
 
 #[test]
 fn missing_config_fails_closed() {
-    let path = temp_dir("missing").join("iam_principals.toml");
-    let err =
-        IamPrincipalsConfig::load_signed_from_path(&path, &AllowVerifier, &expected_identity())
-            .expect_err("missing config should fail");
+    let path = temp_dir("missing").join("iam_principals.json");
+    let err = iam_principals::load_signed_from_path(&path, &trusted()).expect_err("missing");
 
     assert!(matches!(err, IamPrincipalConfigError::MissingConfig { .. }));
 }
 
 #[test]
-fn unsigned_config_fails_closed() {
-    let dir = temp_dir("unsigned");
-    let path = dir.join("iam_principals.toml");
-    fs::write(
-        &path,
-        mapping_config(
-            r#"
-[[mapping]]
-match = "arn:aws:iam::123456789012:role/ChioAgentRole"
-owner = "team-alpha"
-"#,
-        ),
-    )
-    .unwrap();
-
-    let err =
-        IamPrincipalsConfig::load_signed_from_path(&path, &AllowVerifier, &expected_identity())
-            .expect_err("unsigned config should fail");
-
-    assert!(matches!(err, IamPrincipalConfigError::Unsigned { .. }));
-}
-
-#[test]
-fn signature_rejection_fails_closed() {
-    let path = write_signed_config(
-        "signature-rejected",
-        &mapping_config(
-            r#"
-[[mapping]]
-match = "arn:aws:iam::123456789012:role/ChioAgentRole"
-owner = "team-alpha"
-"#,
-        ),
-    );
-    let err =
-        IamPrincipalsConfig::load_signed_from_path(&path, &DenyVerifier, &expected_identity())
-            .expect_err("signature rejection should fail");
+fn untrusted_signer_refuses_without_evaluating_the_signature() {
+    // The signature bytes verify under no key; the refusal must name the
+    // signer, not the signature.
+    let stranger = Keypair::from_seed(&[42; 32]);
+    let envelope = unsigned_envelope(config("arn:aws:iam::1:*", "team"), &stranger);
+    let path = write_file("untrusted", &serde_json::to_vec(&envelope).unwrap());
+    let err = iam_principals::load_signed_from_path(&path, &trusted()).expect_err("untrusted");
 
     assert!(matches!(
         err,
-        IamPrincipalConfigError::SignatureRejected { .. }
+        IamPrincipalConfigError::SignerNotTrusted { .. }
     ));
+    assert!(err
+        .to_string()
+        .starts_with("bedrock_iam_principals_signer_untrusted"));
 }
 
 #[test]
-fn invalid_config_fails_closed() {
-    let err = IamPrincipalsConfig::parse_verified_str(
-        "invalid.toml",
-        r#"
-default_action = "allow"
-config_version = 1
+fn bad_signature_from_a_trusted_signer_is_rejected() {
+    let envelope = unsigned_envelope(
+        config("arn:aws:iam::123456789012:*", "team"),
+        &operator_key(),
+    );
+    let path = write_file("bad-signature", &serde_json::to_vec(&envelope).unwrap());
+    let err = iam_principals::load_signed_from_path(&path, &trusted()).expect_err("bad sig");
 
-[[mapping]]
-match = "arn:aws:iam::123456789012:role/ChioAgentRole"
-owner = "team-alpha"
-"#,
-    )
-    .expect_err("invalid default_action should fail");
+    assert!(matches!(err, IamPrincipalConfigError::SignatureRejected));
+}
 
-    assert!(matches!(err, IamPrincipalConfigError::Invalid(_)));
+#[test]
+fn signer_outside_operator_config_cannot_sign_the_mapping() {
+    let receipt = RoleSigner::new(AuthorityRole::Receipt, Arc::new(operator_key()));
+    assert!(SignedExportEnvelope::sign(config("arn:aws:iam::1:*", "team"), &receipt).is_err());
+}
+
+#[test]
+fn missing_mapping_member_is_not_an_envelope() {
+    let envelope = serde_json::to_value(unsigned_envelope(
+        config("arn:aws:iam::1:*", "team"),
+        &operator_key(),
+    ))
+    .unwrap();
+    let mut body = envelope["body"].clone();
+    body.as_object_mut().unwrap().remove("mapping");
+    let mut without = envelope.clone();
+    without["body"] = body;
+    let path = write_file("no-mapping", &serde_json::to_vec(&without).unwrap());
+    let err = iam_principals::load_signed_from_path(&path, &trusted()).expect_err("no mapping");
+
+    assert!(matches!(err, IamPrincipalConfigError::Envelope { .. }));
+}
+
+#[test]
+fn unknown_body_fields_are_not_an_envelope() {
+    let mut envelope = serde_json::to_value(unsigned_envelope(
+        config("arn:aws:iam::1:*", "team"),
+        &operator_key(),
+    ))
+    .unwrap();
+    envelope["body"]["allow_all"] = json!(true);
+    let path = write_file("unknown-field", &serde_json::to_vec(&envelope).unwrap());
+    let err = iam_principals::load_signed_from_path(&path, &trusted()).expect_err("unknown");
+
+    assert!(matches!(err, IamPrincipalConfigError::Envelope { .. }));
+}
+
+#[test]
+fn oversize_file_is_refused_before_parsing() {
+    let len = usize::try_from(MAX_IAM_PRINCIPALS_FILE_BYTES).unwrap() + 1;
+    let path = write_file("oversize", &vec![b' '; len]);
+    let err = iam_principals::load_signed_from_path(&path, &trusted()).expect_err("oversize");
+
+    assert!(matches!(err, IamPrincipalConfigError::TooLarge { .. }));
+}
+
+#[test]
+fn invalid_default_action_fails_validation() {
+    let mut body = config("arn:aws:iam::123456789012:role/ChioAgentRole", "team-alpha");
+    body.default_action = "allow".to_string();
+
+    assert!(body.validate().is_err());
 }

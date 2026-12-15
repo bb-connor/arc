@@ -111,8 +111,13 @@ pub(crate) fn cmd_chio_attest_buyer_verify(
     package_path: &Path,
     trust_bundle_path: &Path,
     context_path: &Path,
+    trusted_receipt_keys_path: &Path,
     report_path: &Path,
 ) -> Result<(), CliError> {
+    let trusted_receipt_keys = crate::pinned_keys::trusted_receipt_keys_from_file(
+        trusted_receipt_keys_path,
+        "--trusted-receipt-keys-file",
+    )?;
     let package_json = read_utf8_json_file(package_path, "Chio buyer review package")?;
     let package = chio_attest_buyer::buyer_attestation_review_package_from_json(&package_json)
         .map_err(|error| {
@@ -127,6 +132,7 @@ pub(crate) fn cmd_chio_attest_buyer_verify(
         &sources,
         &trust_bundle_json,
         &context_json,
+        &trusted_receipt_keys,
     )
     .map_err(|error| {
         CliError::cli_other_error(format!("Chio buyer review verification: {error}"))

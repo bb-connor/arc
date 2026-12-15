@@ -48,7 +48,7 @@ struct ApprovalRecord {
     id: String,
     session_id: String,
     capability_id: String,
-    subject: PublicKey,
+    subject: chio_core::crypto::KeyId,
     policy_fingerprint: String,
     runtime_contract_fingerprint: String,
     request_id: String,
@@ -64,7 +64,7 @@ struct ApprovalRecord {
 #[serde(deny_unknown_fields)]
 struct SignedRecord {
     record: ApprovalRecord,
-    signature: Ed25519Signature,
+    signature: ChioSignature,
 }
 
 fn failure(status: StatusCode, message: &str) -> Response {
@@ -91,7 +91,10 @@ fn unbound(error: impl std::fmt::Display) -> Response {
     )
 }
 
-fn storage(state: &RemoteAppState, headers: &HeaderMap) -> Result<(Connection, Keypair), Response> {
+fn storage(
+    state: &RemoteAppState,
+    headers: &HeaderMap,
+) -> Result<(Connection, super::KernelReceiptSigner), Response> {
     super::remote_mcp_admin::validate_admin_request(headers, state.admin_token.as_deref())?;
     // Approval issuance requires an operator credential distinct from the agent's.
     if state.factory.config.auth_token.as_deref() == state.admin_token.as_deref() {
@@ -106,12 +109,12 @@ fn storage(state: &RemoteAppState, headers: &HeaderMap) -> Result<(Connection, K
             "explicit approval authority is required",
         ));
     }
-    let runtime = state.factory.durable_admission.as_ref().ok_or_else(|| {
-        failure(
+    if state.factory.durable_admission.is_none() {
+        return Err(failure(
             StatusCode::CONFLICT,
             "approvals require durable kernel admission",
-        )
-    })?;
+        ));
+    }
     let path = state
         .factory
         .config
@@ -141,10 +144,18 @@ fn storage(state: &RemoteAppState, headers: &HeaderMap) -> Result<(Connection, K
         );",
         )
         .map_err(internal)?;
-    Ok((connection, runtime.kernel_keypair()))
+    let signer = state
+        .factory
+        .config
+        .kernel_receipt_signer()
+        .map_err(internal)?;
+    Ok((connection, signer))
 }
 
-fn serialize_record(record: ApprovalRecord, signer: &Keypair) -> Result<String, Response> {
+fn serialize_record(
+    record: ApprovalRecord,
+    signer: &super::KernelReceiptSigner,
+) -> Result<String, Response> {
     let signature = signer
         .sign_wrapped(
             RECORD_SCHEMA,
@@ -152,6 +163,26 @@ fn serialize_record(record: ApprovalRecord, signer: &Keypair) -> Result<String, 
         )
         .map_err(internal)?;
     serde_json::to_string(&SignedRecord { record, signature }).map_err(internal)
+}
+
+/// Verify an approval token under the configured approver key it names. The
+/// token's schema is registered to the Subject role, so each approver is
+/// pinned as a Subject key.
+fn verify_approver_signature(
+    token: &chio_core::capability::governance::GovernedApprovalToken,
+    approvers: &[PublicKey],
+) -> chio_core::error::Result<bool> {
+    let keys = chio_core::crypto::DisjointRoleKeys::from_pins(
+        approvers
+            .iter()
+            .map(|key| (chio_core::crypto::AuthorityRole::Subject, key.clone())),
+    )?;
+    token.verify_signature(&token.approver, &keys)
+}
+
+/// Whether `approver` is one of the configured approver keys.
+fn is_configured_approver(approvers: &[PublicKey], approver: &chio_core::crypto::KeyId) -> bool {
+    approvers.iter().any(|key| key.id() == *approver)
 }
 
 fn record_id(session_id: &str, request_id: &str) -> chio_core::error::Result<String> {

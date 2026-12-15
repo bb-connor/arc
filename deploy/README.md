@@ -30,18 +30,26 @@ Search and replace the following before applying:
 | `PROJECT_ID`, `REGION` | GCP project and region (Cloud Run) |
 | `ACCOUNT_ID` | AWS account ID (ECS) |
 | `EFS_FILESYSTEM_ID` | ECS EFS filesystem holding the read-only spec/seed shares |
-| `EFS_SEED_ACCESS_POINT_ID` | ECS EFS access point for the seed directory |
+| `EFS_KERNEL_RECEIPT_SEED_ACCESS_POINT_ID`, `EFS_KERNEL_DISPATCH_SEED_ACCESS_POINT_ID`, `EFS_KERNEL_CAPABILITY_SEED_ACCESS_POINT_ID` | ECS EFS access point for each kernel role seed |
+| `KERNEL_RECEIPT_KEY`, `KERNEL_DISPATCH_KEY`, `KERNEL_CAPABILITY_KEY` | Enrolled pk1. public key of each kernel role seed (`chio key show`) |
 | Key Vault / Secret Manager ARNs | Pre-created secret references |
 
 ## Required secrets
 
-Each manifest delivers the receipt-signing seed as a mounted secret file
-(never inline), addressed by `--authority-seed-file`:
+The sidecar is a kernel and signs with three role seed files, one platform
+secret per role, each mounted read-only as a file (never inline) from the
+platform secret store (Secret Manager on Cloud Run, an EFS access point on
+ECS, Key Vault on Azure Container Apps):
 
-- authority signing seed -- the Ed25519 seed the kernel signs receipts with,
-  mounted read-only at `/etc/chio/seed/authority.seed` from the platform secret
-  store (Secret Manager on Cloud Run, an EFS access point on ECS, Key Vault on
-  Azure Container Apps).
+- Receipt role seed -- signs receipts; `--kernel-receipt-seed-file`
+- Dispatch role seed -- signs execution nonces; `--kernel-dispatch-seed-file`
+- Capability role seed -- signs the capabilities the sidecar mints;
+  `--kernel-capability-seed-file`
+
+Create each with `chio key generate --role <role> --out <file>`. Each file is
+checked at startup against the key the operator enrolled for it
+(`--kernel-receipt-key`, `--kernel-dispatch-key`, `--kernel-capability-key`,
+pk1. text); a missing file or a different key refuses startup.
 
 Non-secret configuration is passed as CLI flags to the sidecar subcommand
 (`chio api protect`), not via environment variables:
@@ -50,7 +58,8 @@ Non-secret configuration is passed as CLI flags to the sidecar subcommand
 - `--upstream` -- the protected upstream base URL
 - `--spec` -- the OpenAPI document the kernel derives its route and scope table from (the operator-provided spec, not the upstream)
 - `--receipt-store` -- path to the SQLite audit log, on the read-write receipt volume (see durability caveats below)
-- `--authority-seed-file` -- path to the secret-mounted signing seed
+- `--kernel-<role>-seed-file` and `--kernel-<role>-key` -- each secret-mounted
+  role seed file and its enrolled public key
 
 The kernel policy is derived from the OpenAPI spec plus these flags; there is no
 separately mounted kernel or policy config file.
@@ -125,7 +134,12 @@ az deployment group create \
   --parameters \
       managedEnvironmentId=/subscriptions/.../managedEnvironments/my-env \
       userAssignedIdentityId=/subscriptions/.../userAssignedIdentities/chio-mi \
-      chioAuthoritySeedSecretUri=https://my-kv.vault.azure.net/secrets/chio-authority-seed \
+      chioKernelReceiptSeedSecretUri=https://my-kv.vault.azure.net/secrets/chio-kernel-receipt-seed \
+      chioKernelReceiptKey=<receipt pk1. key> \
+      chioKernelDispatchSeedSecretUri=https://my-kv.vault.azure.net/secrets/chio-kernel-dispatch-seed \
+      chioKernelDispatchKey=<dispatch pk1. key> \
+      chioKernelCapabilitySeedSecretUri=https://my-kv.vault.azure.net/secrets/chio-kernel-capability-seed \
+      chioKernelCapabilityKey=<capability pk1. key> \
       specStorageName=chio-openapi-spec
 ```
 

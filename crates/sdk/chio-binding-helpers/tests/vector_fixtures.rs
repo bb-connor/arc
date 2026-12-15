@@ -1462,7 +1462,7 @@ fn old_manifest_shape_under_the_current_id_is_refused_structurally() {
                 "tools": [old_tool],
                 "signer": signer,
             })),
-            "unknown field `has_side_effects`, expected one of `name`, `description`, `input_schema`, `output_schema`, `pricing`, `annotations`, `latency_hint`, `flow` at line 1 column 246",
+            "unknown field `has_side_effects`, expected one of `name`, `description`, `input_schema`, `output_schema`, `pricing`, `annotations`, `latency_hint`, `flow`",
         ),
         (
             signed(json!({
@@ -1474,7 +1474,7 @@ fn old_manifest_shape_under_the_current_id_is_refused_structurally() {
                 "required_permissions": {"network_hosts": ["api.example.com"]},
                 "signer": signer,
             })),
-            "unknown field `network_hosts`, expected one of `read_paths`, `write_paths`, `network_destinations`, `environment_variables`, `native_syscall_profile` at line 1 column 96",
+            "unknown field `network_hosts`, expected one of `read_paths`, `write_paths`, `network_destinations`, `environment_variables`, `native_syscall_profile`",
         ),
     ];
     for (input, expected) in cases {
@@ -1488,7 +1488,17 @@ fn old_manifest_shape_under_the_current_id_is_refused_structurally() {
         let chio_binding_helpers::Error::Json(detail) = error else {
             panic!("old-shape manifest refused outside the decoder");
         };
-        assert_eq!(detail.to_string(), expected);
+        // A shape refusal names the field. Its position depends on the
+        // rendered manifest, so the location comes from the error itself.
+        assert_eq!(detail.classify(), serde_json::error::Category::Data);
+        assert_eq!(
+            detail.to_string(),
+            format!(
+                "{expected} at line {} column {}",
+                detail.line(),
+                detail.column()
+            )
+        );
     }
 }
 

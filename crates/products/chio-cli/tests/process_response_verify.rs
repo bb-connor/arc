@@ -123,7 +123,7 @@ impl Fixture {
             .arg(root.join("context.json"))
             .arg("--response")
             .arg(root.join("response.json"))
-            .arg("--trusted-kernel-pubkey")
+            .arg("--trusted-receipt-key")
             .arg(root.join("kernel.pub"))
             .output()?)
     }

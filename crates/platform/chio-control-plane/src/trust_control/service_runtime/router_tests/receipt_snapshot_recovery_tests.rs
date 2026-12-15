@@ -3,7 +3,6 @@
 //! Waits block on the snapshot service's own notifications; their timeouts
 //! only bound a hang, and claims are asserted on how backoff waits ended.
 use super::*;
-use chio_core::crypto::Keypair;
 use chio_core::receipt::body::ChioReceipt;
 use chio_store_sqlite::receipt_query_snapshot::{
     ReceiptQuerySnapshotConfig, ReceiptQuerySnapshotRecoveryStatus, ReceiptQuerySnapshotState,
@@ -25,11 +24,14 @@ struct QuotaBound {
     selected: ChioReceipt,
 }
 
-async fn quota_bound(seed: u8) -> Result<QuotaBound, Box<dyn std::error::Error>> {
+async fn quota_bound() -> Result<QuotaBound, Box<dyn std::error::Error>> {
     let directory = chio_test_support::private_tempdir()?;
     let path = directory.path().join("receipts.db");
-    let store = Arc::new(SqliteReceiptStore::open(&path)?);
-    let signer = Keypair::from_seed(&[seed; 32]);
+    let store = Arc::new(SqliteReceiptStore::open(
+        &path,
+        TrustServiceConfig::test_receipt_trust(),
+    )?);
+    let signer = super::super::receipt_store_ownership_tests::receipt_signer();
     let template = super::super::receipt_store_ownership_tests::signed_receipt(&signer)?.body();
     let mut selected = None;
     for index in 0..192 {
@@ -146,7 +148,7 @@ fn assert_unchanged(status: &ReceiptQuerySnapshotRecoveryStatus, retry_requested
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn operator_recovery_route_exists_while_reads_are_unavailable_at_quota() -> TestResult {
-    let node = quota_bound(68).await?;
+    let node = quota_bound().await?;
     let (status, body) = response_body(node.state.clone(), "/v1/receipts/query?limit=1").await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
     assert_eq!(body["code"], "receipt_query_snapshot_unavailable");
@@ -167,7 +169,7 @@ async fn operator_recovery_route_exists_while_reads_are_unavailable_at_quota() -
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn http_reads_recover_after_quota_growth_and_still_verify_selected_payloads() -> TestResult {
-    let node = quota_bound(67).await?;
+    let node = quota_bound().await?;
     assert_eq!(
         public_snapshot_health(&node.state).await?,
         json!({"configured": true, "state": "unavailable"}),
@@ -271,7 +273,7 @@ async fn http_reads_recover_after_quota_growth_and_still_verify_selected_payload
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn operator_retry_wakes_an_unchanged_quota_backoff_by_request_not_by_its_deadline(
 ) -> TestResult {
-    let node = quota_bound(69).await?;
+    let node = quota_bound().await?;
     for (body, expected) in [
         (
             format!(r#"{{"quotaBytes":{}}}"#, "9".repeat(250)),
@@ -337,7 +339,7 @@ async fn operator_retry_wakes_an_unchanged_quota_backoff_by_request_not_by_its_d
 async fn operator_recovery_refuses_missing_wrong_and_tenant_tokens_before_reading_the_body(
 ) -> TestResult {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let node = quota_bound(70).await?;
+    let node = quota_bound().await?;
     let counted = || {
         let polls = Arc::new(AtomicUsize::new(0));
         let observed = Arc::clone(&polls);
@@ -375,7 +377,7 @@ async fn operator_recovery_refuses_missing_wrong_and_tenant_tokens_before_readin
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_dropped_recovery_request_changes_nothing_and_a_stopped_service_refuses_cleanly(
 ) -> TestResult {
-    let node = quota_bound(71).await?;
+    let node = quota_bound().await?;
     let (reached_tx, reached_rx) = tokio::sync::oneshot::channel::<()>();
     let mut reached = Some(reached_tx);
     let mut sent = false;

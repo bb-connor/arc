@@ -21,7 +21,7 @@ pub(crate) struct ReceiptExplainArgs<'a> {
     pub(crate) inspect_bilateral: bool,
     pub(crate) tenant: Option<&'a str>,
     pub(crate) admin_all: bool,
-    pub(crate) trusted_kernel_pubkeys: &'a [PathBuf],
+    pub(crate) trusted_receipt_keys: &'a [PathBuf],
 }
 
 /// What an explanation establishes about the receipt signer.
@@ -35,11 +35,11 @@ pub(crate) fn cmd_receipt_explain(
     args: ReceiptExplainArgs<'_>,
     backend: QueryBackend<'_>,
 ) -> Result<(), CliError> {
-    let trusted_kernel_keys = args
-        .trusted_kernel_pubkeys
+    let trusted_receipt_keys = args
+        .trusted_receipt_keys
         .iter()
         .map(|path| {
-            crate::load_trusted_kernel_pubkey(path).map_err(|error| {
+            crate::load_trusted_receipt_key(path).map_err(|error| {
                 CliError::cli_other_error(format!("invalid trusted kernel key: {error}"))
             })
         })
@@ -63,7 +63,7 @@ pub(crate) fn cmd_receipt_explain(
         value,
         args.depth,
         args.fanout_limit,
-        &trusted_kernel_keys,
+        &trusted_receipt_keys,
     )?;
     if backend.json_output {
         println!("{}", serde_json::to_string_pretty(&report)?);
@@ -791,11 +791,11 @@ pub(crate) fn explain_receipt_value(
     value: serde_json::Value,
     depth: usize,
     fanout_limit: usize,
-    trusted_kernel_keys: &[chio_core::PublicKey],
+    trusted_receipt_keys: &[chio_core::PublicKey],
 ) -> Result<serde_json::Value, CliError> {
     let receipt: chio_core::receipt::body::ChioReceipt = crate::input::project(value)?;
     let enrolled = DisjointRoleKeys::from_pins(
-        trusted_kernel_keys
+        trusted_receipt_keys
             .iter()
             .cloned()
             .map(|key| (AuthorityRole::Receipt, key)),
@@ -815,7 +815,7 @@ pub(crate) fn explain_receipt_value(
     let semantics = receipt.semantic_fields();
     let semantic_authorized = semantics.is_authorized(receipt.decision.as_ref());
     let verified = signature_ok && receipt_id_ok && parameter_hash_ok;
-    let scope = if trusted_kernel_keys.is_empty() {
+    let scope = if trusted_receipt_keys.is_empty() {
         SCOPE_INTEGRITY_ONLY
     } else if verified {
         SCOPE_TRUSTED_KERNEL_AUTHORITY
@@ -897,7 +897,7 @@ pub(crate) fn explain_authority_line(report: &serde_json::Value) -> String {
         Some(SCOPE_UNTRUSTED_KERNEL_KEY) => {
             format!("Receipt signer unverified ({signer}). Authorized: false")
         }
-        _ => "Receipt signature unverified. No --trusted-kernel-pubkey supplied. Authorized: false"
+        _ => "Receipt signature unverified. No --trusted-receipt-key supplied. Authorized: false"
             .to_string(),
     }
 }
@@ -1132,7 +1132,7 @@ mod receipt_explain_tests {
         assert_eq!(explain["result"].as_str(), Some("Unverified"));
         assert_eq!(
             explain_authority_line(&explain),
-            "Receipt signature unverified. No --trusted-kernel-pubkey supplied. Authorized: false"
+            "Receipt signature unverified. No --trusted-receipt-key supplied. Authorized: false"
         );
         Ok(())
     }

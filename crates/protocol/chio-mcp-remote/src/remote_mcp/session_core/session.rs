@@ -36,6 +36,7 @@ impl RemoteSession {
         Ok(Self {
             clock: init.clock,
             session_id: init.session_id,
+            agent_subject: PublicKey::from_text(&init.agent_id)?.id().to_hex(),
             agent_id: init.agent_id,
             capabilities: init.capabilities,
             issued_capabilities: init.issued_capabilities,

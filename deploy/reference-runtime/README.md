@@ -137,7 +137,7 @@ baseline is present, and the keylog example configs agree with the units.
 
    ```bash
    umask 077
-   for name in edge-control-token edge-workload-token edge-session-token edge-admin-token operator-token; do
+   for name in edge-control-token edge-session-token edge-admin-token operator-token; do
      openssl rand -base64 33 | tr -d '\n' > /etc/chio/credentials/$name
    done
    ```
@@ -145,9 +145,8 @@ baseline is present, and the keylog example configs agree with the units.
    Write the trust-control access configuration. It holds one credential per
    caller role, each with only the SHA-256 digest of its secret and its role
    preset's scopes: the edge's `kernel-host` credential (receipts, budgets,
-   revocations, capability authority and durable admission), the edge's
-   `authority-workload` credential (authority status and capability issuance
-   only) and the `operator` credential for `chio trust` administration. The
+   revocations, capability authority and durable admission) and the
+   `operator` credential for `chio trust` administration. The
    edge never holds operator scopes. Check the file before starting the
    service:
 
@@ -157,9 +156,6 @@ baseline is present, and the keylog example configs agree with the units.
      chio trust config credential --id edge-control --role kernel-host \
        --deployment reference-runtime \
        --secret-file /etc/chio/credentials/edge-control-token
-     chio trust config credential --id edge-workload --role authority-workload \
-       --deployment reference-runtime \
-       --secret-file /etc/chio/credentials/edge-workload-token
      chio trust config credential --id operator --role operator \
        --deployment reference-runtime \
        --secret-file /etc/chio/credentials/operator-token
@@ -167,8 +163,7 @@ baseline is present, and the keylog example configs agree with the units.
    chio trust config check --access-config /etc/chio/credentials/trust-access.toml
    ```
 
-   The edge presents `edge-control-token` as its control token and
-   `edge-workload-token` as its workload token. Operators pass
+   The edge presents `edge-control-token` as its control token. Operators pass
    `operator-token` to `chio trust` commands with `--control-token`.
 
    Write the resume keyring with the helper from `scripts/lib/provision-mcp-launch.sh`:
@@ -182,17 +177,14 @@ baseline is present, and the keylog example configs agree with the units.
    newline is removed; any other padding or control character fails the
    launch.
 
-4. Start trust-control and pin its authority key.
+4. Start trust-control.
 
    ```bash
    systemctl enable --now chio-trust-control.service
-   curl -s -H "Authorization: Bearer $(cat /etc/chio/credentials/edge-workload-token)" \
-     http://127.0.0.1:8940/v1/authority | jq -r .publicKey
    ```
 
-   The key is stable across restarts because the unit runs with
-   `--authority-db`. Put it in `CHIO_CONTROL_AUTHORITY_PUBLIC_KEY` of the edge
-   environment file; the edge refuses any other current authority key.
+   The edge issues capabilities from its own local authority, so it pins no
+   trust-control authority key.
 
 5. Install the cage helper and the three reference tools from the same verified
    archive, then provision the edge's launch material as root at the Enforced
@@ -276,11 +268,10 @@ baseline is present, and the keylog example configs agree with the units.
    systemd-run --wait --pipe --collect -p LoadCredential=session-token:/etc/chio/credentials/edge-session-token \
      -p LoadCredential=admin-token:/etc/chio/credentials/edge-admin-token \
      -p LoadCredential=control-token:/etc/chio/credentials/edge-control-token \
-     -p LoadCredential=workload-token:/etc/chio/credentials/edge-workload-token \
      -p EnvironmentFile=/etc/chio/mcp-edge/chio-mcp-edge.env -p User=chio-edge \
      /usr/local/bin/chio security supervise --exec \
        --credential-env CHIO_AUTH_TOKEN=session-token --credential-env CHIO_ADMIN_TOKEN=admin-token \
-       --credential-env CHIO_CONTROL_TOKEN=control-token --credential-env CHIO_REMOTE_AUTHORITY_WORKLOAD_TOKEN=workload-token \
+       --credential-env CHIO_CONTROL_TOKEN=control-token \
        -- /usr/local/bin/chio --session-db /var/lib/chio-mcp-edge/sessions.sqlite3 security preflight --require-enforcement \
        --signed-manifest /etc/chio/mcp-edge/launch/signed-manifest.json --manifest-public-key "$CHIO_MANIFEST_PUBLIC_KEY" \
        --cage-policy /etc/chio/mcp-edge/launch/cage-launch-policy.json --cage-policy-signer "$CHIO_CAGE_POLICY_SIGNER" \
@@ -367,8 +358,8 @@ a local source build does not carry those release attestations.
 
 - Rotation: replace the credential file under `/etc/chio/credentials`, then
   `systemctl restart` the unit; the manager re-reads credentials at every
-  start. The edge and trust-control must move together for the control and
-  workload tokens.
+  start. The edge and trust-control must move together for the control
+  token.
 - Stop: `systemctl stop` sends SIGTERM to the supervisor, which forwards it
   and grants `--stop-grace` (30 s) for the bounded drain before SIGKILL;
   `TimeoutStopSec` is 35 s so the manager escalates only after that. Keep

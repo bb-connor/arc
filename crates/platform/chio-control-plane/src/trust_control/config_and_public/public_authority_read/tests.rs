@@ -72,8 +72,15 @@ impl Observer {
                 trusted_public_keys,
             },
         );
-        build_public_issuer_discovery_with_status(config, &clock, Some(&admitted))
-            .test_expect_err("former local signer must not sign admitted replica discovery")
+        let attestation =
+            crate::trust_control::attestation_import_signers::test_fixture::attestation();
+        build_public_issuer_discovery_with_status(
+            config,
+            &clock,
+            Some(&admitted),
+            Some(attestation.as_ref()),
+        )
+        .test_expect_err("former local signer must not sign admitted replica discovery")
     }
 }
 

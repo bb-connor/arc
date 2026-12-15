@@ -4,9 +4,8 @@
 //!
 //! - sign a wasm module + load it through `load_signed_guard` succeeds.
 //! - tampering with the wasm bytes after signing causes load to fail.
-//! - a missing sidecar without `allow_unsigned` causes load to fail with a
-//!   clear "not signed" error.
-//! - `allow_unsigned: true` with no sidecar loads successfully (warning path).
+//! - a missing sidecar causes load to fail with a clear "not signed" error.
+//! - a sidecar signed by a key outside the host's trusted set is refused.
 
 #![cfg(feature = "wasmtime-runtime")]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -15,13 +14,11 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use chio_core::crypto::{AuthorityRole, KeyId, Keypair, PublicKey, RoleSigner};
 use chio_wasm_guards::manifest::{
-    signed_module_message, write_signature_sidecar, GuardManifest, SignedWasmModule,
-    REQUIRED_WIT_WORLD, SIGNATURE_SUFFIX,
+    sign_module, write_signature_sidecar, GuardManifest, REQUIRED_WIT_WORLD, SIGNATURE_SUFFIX,
 };
-use chio_wasm_guards::{load_signed_guard, WasmGuardError};
-use ed25519_dalek::{Signer, SigningKey};
-use rand_core::OsRng;
+use chio_wasm_guards::{load_signed_guard, TrustedGuardModuleKeys, WasmGuardError};
 use sha2::{Digest, Sha256};
 use wasmtime::Engine;
 
@@ -38,13 +35,21 @@ fn write_wasm(dir: &Path, filename: &str) -> std::path::PathBuf {
     p
 }
 
+fn publisher(seed: u8) -> (RoleSigner, PublicKey) {
+    let keypair = Keypair::from_seed(&[seed; 32]);
+    let key = keypair.public_key();
+    (
+        RoleSigner::new(AuthorityRole::GuardModule, Arc::new(keypair)),
+        key,
+    )
+}
+
 fn make_manifest(
     name: &str,
     version: &str,
     wasm_filename: &str,
     wasm_sha256: &str,
-    signer_public_key: Option<String>,
-    allow_unsigned: bool,
+    signer: KeyId,
 ) -> GuardManifest {
     GuardManifest {
         name: name.to_string(),
@@ -54,23 +59,7 @@ fn make_manifest(
         wasm_path: wasm_filename.to_string(),
         wasm_sha256: wasm_sha256.to_string(),
         config: HashMap::new(),
-        signer_public_key,
-        allow_unsigned,
-    }
-}
-
-fn sign_bytes(sk: &SigningKey, bytes: &[u8], name: &str, version: &str) -> SignedWasmModule {
-    let module_hash = sha256_hex(bytes);
-    let signer_public_key = hex::encode(sk.verifying_key().to_bytes());
-    let message = signed_module_message(&module_hash, name, version, &signer_public_key)
-        .unwrap_or_else(|error| panic!("signed module message: {error}"));
-    let signature = sk.sign(&message);
-    SignedWasmModule {
-        module_hash,
-        module_name: name.to_string(),
-        version: version.to_string(),
-        signer_public_key,
-        signature: hex::encode(signature.to_bytes()),
+        signer,
     }
 }
 
@@ -79,24 +68,21 @@ fn signed_module_loads_successfully() {
     let dir = tempfile::tempdir().unwrap();
     let wasm_path = write_wasm(dir.path(), "g.wasm");
 
-    let sk = SigningKey::generate(&mut OsRng);
-    let pk_hex = hex::encode(sk.verifying_key().to_bytes());
-
-    let signed = sign_bytes(&sk, MINIMAL_WASM, "g", "0.1.0");
+    let (signer, key) = publisher(11);
+    let signed = sign_module(&signer, MINIMAL_WASM, "g", "0.1.0").unwrap();
     write_signature_sidecar(wasm_path.to_str().unwrap(), &signed).unwrap();
 
-    let manifest = make_manifest(
-        "g",
-        "0.1.0",
-        "g.wasm",
-        &sha256_hex(MINIMAL_WASM),
-        Some(pk_hex),
-        false,
-    );
+    let manifest = make_manifest("g", "0.1.0", "g.wasm", &sha256_hex(MINIMAL_WASM), key.id());
+    let trusted = TrustedGuardModuleKeys::new([key]).unwrap();
 
     let engine = Arc::new(Engine::default());
-    let backend = match load_signed_guard(engine, wasm_path.to_str().unwrap(), 1_000_000, &manifest)
-    {
+    let backend = match load_signed_guard(
+        engine,
+        wasm_path.to_str().unwrap(),
+        1_000_000,
+        &manifest,
+        &trusted,
+    ) {
         Ok(b) => b,
         Err(e) => panic!("signed module should load: {e}"),
     };
@@ -109,9 +95,8 @@ fn tampered_bytes_fail_to_load() {
     let wasm_path = dir.path().join("g.wasm");
 
     // Sign over the original bytes.
-    let sk = SigningKey::generate(&mut OsRng);
-    let pk_hex = hex::encode(sk.verifying_key().to_bytes());
-    let signed = sign_bytes(&sk, MINIMAL_WASM, "g", "0.1.0");
+    let (signer, key) = publisher(11);
+    let signed = sign_module(&signer, MINIMAL_WASM, "g", "0.1.0").unwrap();
 
     // But write DIFFERENT bytes to disk after signing.
     let mut tampered = MINIMAL_WASM.to_vec();
@@ -119,17 +104,19 @@ fn tampered_bytes_fail_to_load() {
     std::fs::write(&wasm_path, &tampered).unwrap();
     write_signature_sidecar(wasm_path.to_str().unwrap(), &signed).unwrap();
 
-    let manifest = make_manifest(
-        "g",
-        "0.1.0",
-        "g.wasm",
-        &signed.module_hash, // manifest hash matches signed (both over MINIMAL_WASM)
-        Some(pk_hex),
-        false,
-    );
+    // The manifest hash matches the tampered bytes, so only the signed
+    // statement catches the change.
+    let manifest = make_manifest("g", "0.1.0", "g.wasm", &sha256_hex(&tampered), key.id());
+    let trusted = TrustedGuardModuleKeys::new([key]).unwrap();
 
     let engine = Arc::new(Engine::default());
-    let result = load_signed_guard(engine, wasm_path.to_str().unwrap(), 1_000_000, &manifest);
+    let result = load_signed_guard(
+        engine,
+        wasm_path.to_str().unwrap(),
+        1_000_000,
+        &manifest,
+        &trusted,
+    );
     let err = match result {
         Ok(_) => panic!("tampered bytes must fail"),
         Err(e) => e,
@@ -141,22 +128,23 @@ fn tampered_bytes_fail_to_load() {
 }
 
 #[test]
-fn missing_sidecar_without_opt_out_fails_with_clear_error() {
+fn missing_sidecar_fails_with_clear_error() {
     let dir = tempfile::tempdir().unwrap();
     let wasm_path = write_wasm(dir.path(), "g.wasm");
     // No sidecar written.
 
-    let manifest = make_manifest(
-        "g",
-        "0.1.0",
-        "g.wasm",
-        &sha256_hex(MINIMAL_WASM),
-        None,  // no signer key set either
-        false, // not opted out
-    );
+    let (_, key) = publisher(11);
+    let manifest = make_manifest("g", "0.1.0", "g.wasm", &sha256_hex(MINIMAL_WASM), key.id());
+    let trusted = TrustedGuardModuleKeys::new([key]).unwrap();
 
     let engine = Arc::new(Engine::default());
-    let result = load_signed_guard(engine, wasm_path.to_str().unwrap(), 1_000_000, &manifest);
+    let result = load_signed_guard(
+        engine,
+        wasm_path.to_str().unwrap(),
+        1_000_000,
+        &manifest,
+        &trusted,
+    );
     let err = match result {
         Ok(_) => panic!("unsigned load must fail"),
         Err(e) => e,
@@ -172,27 +160,33 @@ fn missing_sidecar_without_opt_out_fails_with_clear_error() {
 }
 
 #[test]
-fn allow_unsigned_opt_out_permits_missing_sidecar() {
+fn module_signed_outside_the_trusted_set_fails_to_load() {
     let dir = tempfile::tempdir().unwrap();
     let wasm_path = write_wasm(dir.path(), "g.wasm");
-    // No sidecar written.
 
-    let manifest = make_manifest(
-        "g",
-        "0.1.0",
-        "g.wasm",
-        &sha256_hex(MINIMAL_WASM),
-        None,
-        true, // opted out
-    );
+    let (signer, key) = publisher(11);
+    let (_, host_key) = publisher(12);
+    let signed = sign_module(&signer, MINIMAL_WASM, "g", "0.1.0").unwrap();
+    write_signature_sidecar(wasm_path.to_str().unwrap(), &signed).unwrap();
+
+    let manifest = make_manifest("g", "0.1.0", "g.wasm", &sha256_hex(MINIMAL_WASM), key.id());
+    let trusted = TrustedGuardModuleKeys::new([host_key]).unwrap();
 
     let engine = Arc::new(Engine::default());
-    let backend = match load_signed_guard(engine, wasm_path.to_str().unwrap(), 1_000_000, &manifest)
-    {
-        Ok(b) => b,
-        Err(e) => panic!("allow_unsigned=true should permit missing sidecar: {e}"),
+    let err = match load_signed_guard(
+        engine,
+        wasm_path.to_str().unwrap(),
+        1_000_000,
+        &manifest,
+        &trusted,
+    ) {
+        Ok(_) => panic!("untrusted publisher must fail"),
+        Err(e) => e,
     };
-    assert_eq!(backend.backend_name(), "wasmtime");
+    assert!(
+        matches!(err, WasmGuardError::GuardModuleSignerUntrusted(_)),
+        "{err:?}"
+    );
 }
 
 #[test]
@@ -201,8 +195,8 @@ fn signature_sidecar_has_sig_suffix() {
     let dir = tempfile::tempdir().unwrap();
     let wasm_path = write_wasm(dir.path(), "h.wasm");
 
-    let sk = SigningKey::generate(&mut OsRng);
-    let signed = sign_bytes(&sk, MINIMAL_WASM, "h", "0.1.0");
+    let (signer, _) = publisher(11);
+    let signed = sign_module(&signer, MINIMAL_WASM, "h", "0.1.0").unwrap();
     let sidecar_path = write_signature_sidecar(wasm_path.to_str().unwrap(), &signed).unwrap();
 
     let expected = dir.path().join(format!("h.wasm{SIGNATURE_SUFFIX}"));

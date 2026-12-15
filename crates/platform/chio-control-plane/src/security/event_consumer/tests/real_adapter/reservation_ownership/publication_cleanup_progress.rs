@@ -2,7 +2,7 @@
 //! every recovery pass before refusing cleanup that another lease holder owns.
 use super::*;
 use chio_kernel::approval::{
-    ApprovalReservationCreateOutcome, ApprovalReservationMember, ApprovalSetReservationInput,
+    ApprovalReservationInsertOutcome, ApprovalReservationMember, ApprovalSetReservationInput,
 };
 use chio_kernel::security_admission_operation::{
     AdmissionCleanupAction, AdmissionCleanupActionClaimOutcome,
@@ -16,7 +16,7 @@ const ACTIVE_RESPONSE_APPROVAL_CLEANUP_SCHEMA: &str =
     "chio.admission-cleanup.active-response-approval.v1";
 
 fn cold_kernel(fixture: &RealAdapterFixture) -> ChioKernel {
-    let mut kernel = ChioKernel::new_with_clock(
+    let kernel = ChioKernel::new_with_clock(
         KernelConfig {
             keypair: fixture.operator_authority.clone(),
             ca_public_keys: Vec::new(),
@@ -37,9 +37,6 @@ fn cold_kernel(fixture: &RealAdapterFixture) -> ChioKernel {
         },
         chio_test_support::clock::clock(),
     );
-    kernel
-        .set_active_response_submission_authority(fixture.submission_authority.public_key())
-        .unwrap_or_else(|error| panic!("install cold submission authority: {error}"));
     kernel
 }
 
@@ -149,7 +146,7 @@ fn seed_reserved_operation(
         matches!(&created, AdmissionCleanupActionCreateOutcome::Created(action) if *action == anchor),
         "{created:?}"
     );
-    let ApprovalReservationCreateOutcome::Created(reservation) = fixture
+    let ApprovalReservationInsertOutcome::Created(reservation) = fixture
         .runtime
         .approvals
         .reserve_approval_set(operation.operation_id(), &approval_set)

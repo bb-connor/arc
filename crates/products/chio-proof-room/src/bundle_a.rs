@@ -135,7 +135,7 @@ pub(crate) fn write_doctor_report(
     let manifest = verified.manifest();
     let report = ProofRoomDoctorReport {
         schema: "chio.proof-room.quickstart-doctor-report.v1",
-        verdict: "verified",
+        verdict: verified.verdict(),
         bundle: &bundle.to_string_lossy(),
         bundle_id: &manifest.bundle_id,
         fixture_id: &manifest.fixture_id,
@@ -264,36 +264,15 @@ fn strip_negative_failure_context(mut code: &str) -> &str {
         "proof-room.source-verifier.failed: ",
         "proof-room.passport.invalid: ",
         "invalid disclosure lineage artifact: ",
-        "invalid agent web interop artifact: ",
-        "invalid Agent Web interop artifact: ",
         "invalid public settlement artifact: ",
-        "invalid enterprise export artifact: ",
-        "invalid trust market artifact: ",
         "invalid runtime security artifact: ",
         "runtime security claim failed: ",
         "invalid evidence graph artifact: ",
         "minimal governed action evidence invalid: ",
-        "commerce payment failed: ",
-        "commerce mandate failed: ",
-        "commerce event log failed: ",
-        "commerce replay failed: ",
-        "commerce recovery failed: ",
-        "commerce fraud failed: ",
         "swarm authority invalid: ",
         "public settlement proof invalid: ",
         "invalid settlement: ",
         "invalid proof: ",
-        "agent web interop invalid: ",
-        "agent web claim failed: ",
-        "Agent Web claim failed: ",
-        "enterprise export invalid: ",
-        "enterprise export claim failed: ",
-        "risk comptroller claim failed: ",
-        "trust market context invalid: ",
-        "trust market claim failed: ",
-        "trust-market claim failed: ",
-        "Trust market claim failed: ",
-        "Trust Market claim failed: ",
     ] {
         if let Some(stripped) = code.strip_prefix(prefix) {
             code = stripped.trim();
@@ -428,12 +407,12 @@ pub(crate) fn verify_manifest_claims(
         .map(|artifact| artifact.path.as_str())
         .collect::<BTreeSet<_>>();
     for claim in claims {
-        let source_verified = source_report_verifies_claim(source_report, &claim.claim_id);
+        let source_result = source_report_claim_result(source_report, &claim.claim_id);
         let bundle_allowed = ALLOWED_BUNDLE_CLAIMS.contains(&claim.claim_id.as_str());
-        if !bundle_allowed && !source_verified {
+        if !bundle_allowed && source_result.is_none() {
             return Err((format!("proof-room.claim.unregistered: {}", claim.claim_id)).into());
         }
-        if source_verified && claim.result != "verified" {
+        if source_result.is_some_and(|result| claim.result != result) {
             return Err((format!(
                 "proof-room.claim.source-result-mismatch: {}",
                 claim.claim_id
@@ -514,28 +493,37 @@ pub(crate) fn has_claim(claims: &[ProofRoomClaim], claim_id: &str) -> bool {
     claims.iter().any(|claim| claim.claim_id == claim_id)
 }
 
-pub(crate) fn source_report_verifies_claim(
+/// The manifest result the source report backs for `claim_id`: `verified`
+/// for a verified claim, `structurally_checked` for a claim a structural-only
+/// family checked, and `None` when the report does not back it.
+pub(crate) fn source_report_claim_result(
     source_report: &serde_json::Value,
     claim_id: &str,
-) -> bool {
-    if source_report
+) -> Option<&'static str> {
+    let verdict = source_report
         .get("verdict")
-        .and_then(serde_json::Value::as_str)
-        != Some("verified")
-    {
-        return false;
+        .and_then(serde_json::Value::as_str);
+    if verdict != Some("verified") && verdict != Some(structural_check::STRUCTURAL_CHECK_VERDICT) {
+        return None;
     }
     if claim_id == CLAIM_TRANSACTION_PASSPORT_ROOT_VERIFIED {
-        return source_report
+        return (source_report
             .get("schema")
             .and_then(serde_json::Value::as_str)
-            == Some("chio.transaction.verifier-report.v1");
+            == Some("chio.transaction.verifier-report.v1"))
+        .then_some("verified");
     }
-    source_report
+    if source_report
         .get("verified_claims")
         .or_else(|| source_report.get("verifiedClaims"))
         .and_then(serde_json::Value::as_array)
         .is_some_and(|claims| claims.iter().any(|claim| claim.as_str() == Some(claim_id)))
+    {
+        return Some("verified");
+    }
+    structural_check::structurally_checked_claims(source_report)
+        .any(|claim| claim == claim_id)
+        .then_some(structural_check::STRUCTURALLY_CHECKED_STATUS)
 }
 
 pub(crate) fn verify_first_run_authority_evidence(
@@ -858,18 +846,20 @@ pub(crate) fn verify_bundle_signature(
         if entry.keyid.is_empty() || entry.sig.is_empty() {
             return Err(("proof-room.signature.field-missing".to_string()).into());
         }
-        let public_key = PublicKey::from_hex(&entry.keyid)
+        let key_id = chio_core_types::crypto::KeyId::from_hex(&entry.keyid)
             .map_err(|error| format!("proof-room.signature.key-invalid: {error}"))?;
-        let key_id = public_key.to_hex();
-        if !declared_signer_keys.contains(&key_id) || !trusted_signer_keys.contains(&key_id) {
+        let Some(public_key) = trusted_signer_keys
+            .get(&key_id)
+            .filter(|_| declared_signer_keys.contains(&key_id))
+        else {
             return Err((format!(
                 "proof-room.signature.signer-untrusted: set {PROOF_ROOM_TRUSTED_BUNDLE_SIGNER_KEYS_ENV} to include trusted bundle signer keys"
             )).into());
-        }
-        let signature = Signature::from_hex(&entry.sig)
+        };
+        let signature = Signature::from_text(&entry.sig)
             .map_err(|error| format!("proof-room.signature.signature-invalid: {error}"))?;
         if chio_core_types::crypto::verify_exempt(
-            &public_key,
+            public_key,
             chio_core_types::crypto::ExemptFormat::DssePae,
             &signing_payload,
             &signature,
@@ -883,10 +873,15 @@ pub(crate) fn verify_bundle_signature(
     Ok(())
 }
 
+/// The bundle-manifest DSSE signer ids the bundle's signed first-run trust
+/// roots authorize. The trust roots verify under a pinned
+/// `ProofBundleIssuer` key (`CHIO_TRANSACTION_TRUSTED_ROOT_KEYS`); a key the
+/// artifact carries is never trusted. The caller still resolves each DSSE
+/// signer through its own independent `ExemptDsse` pins.
 pub(crate) fn trusted_bundle_signer_keys(
     bundle_root: &Path,
     manifest: &ProofRoomBundleManifest,
-) -> Result<BTreeSet<String>, ProofRoomError> {
+) -> Result<BTreeSet<chio_core_types::crypto::KeyId>, ProofRoomError> {
     let Some(reference) = manifest
         .artifacts
         .iter()
@@ -900,23 +895,12 @@ pub(crate) fn trusted_bundle_signer_keys(
         "signature_trust_roots_ref",
         Some(PROOF_ROOM_FIRST_RUN_TRUST_ROOTS_SCHEMA),
     )?;
-    let trust_roots: ProofRoomTrustRoots = input::decode(&artifact.bytes)?;
-    if trust_roots.roots.is_empty() {
-        return Err(("proof-room.signature.trust-roots-missing".to_string()).into());
-    }
-    let mut trusted = BTreeSet::new();
-    for root in trust_roots.roots {
-        if root.key_id.is_empty() || root.key_digest.is_empty() {
-            return Err(("proof-room.signature.trust-root-field-missing".to_string()).into());
-        }
-        if root.key_digest != sha256_hex(root.key_id.as_bytes()) {
-            return Err(("proof-room.signature.trust-root-digest-mismatch".to_string()).into());
-        }
-        let public_key = PublicKey::from_hex(&root.key_id)
-            .map_err(|error| format!("proof-room.signature.trust-root-key-invalid: {error}"))?;
-        trusted.insert(public_key.to_hex());
-    }
-    Ok(trusted)
+    let issuer_keys = crate::transaction_trusted_root_keys_from_env()
+        .map_err(|error| format!("proof-room.signature.trust-roots-untrusted: {error}"))?;
+    let trust_roots =
+        chio_transaction_passport::verify_first_run_trust_roots(&artifact.bytes, &issuer_keys)
+            .map_err(|error| format!("proof-room.signature.trust-roots-invalid: {error}"))?;
+    Ok(trust_roots.dsse_signer_ids.into_iter().collect())
 }
 
 pub(crate) fn dsse_pre_auth_encoding(payload_type: &str, payload: &[u8]) -> Vec<u8> {

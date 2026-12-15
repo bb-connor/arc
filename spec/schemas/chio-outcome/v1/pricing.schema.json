@@ -4,7 +4,7 @@
   "title": "Chio Outcome Pricing V1",
   "type": "object",
   "additionalProperties": false,
-  "required": ["body", "signerKey", "signature"],
+  "required": ["body", "signer", "signature"],
   "properties": {
     "body": {
       "type": "object",
@@ -33,8 +33,8 @@
         "expiresAtUnixMs": { "$ref": "#/$defs/positiveInteger" }
       }
     },
-    "signerKey": { "$ref": "#/$defs/cryptoMaterial" },
-    "signature": { "$ref": "#/$defs/cryptoMaterial" }
+    "signer": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "signature": { "type": "string", "minLength": 6175, "maxLength": 6175, "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$" }
   },
   "$defs": {
     "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },

@@ -9,7 +9,7 @@ The collector does not grant execution authority. The kernel independently check
 capability admission, current policy, proposal bindings, token signatures and
 expiry, then reserves the verified approval set against replay.
 
-## Execution verification and cryptographic policy
+## Execution verification and signing keys
 
 Ordinary tool approvals and governed active-response approvals use the same pure
 threshold verifier. The kernel resolves the current route's policy requirement
@@ -17,57 +17,35 @@ once and passes that resolution to the verifier; it does not repeat a mutable
 policy lookup while assembling replay evidence. Current capability admission and
 authenticated active-response submitter separation remain caller obligations.
 
-`ThresholdApprovalVerificationInput::allowed_signing_algorithms` is a trusted
-policy input, never an agent-selected negotiation. It replaces the former
-`allowed_token_algorithms` field and applies to both the policy authority's
-proposal and every approver's vote. Callers constructing this public input must
-rename the field and supply algorithms permitted for all of these envelopes.
+Every proposal and vote carries an ML-DSA-87 signature made through the signing
+wrapper. The policy authority signs the proposal under
+`chio.threshold-approval-proposal.v1` with the Capability role. Each approver
+signs its vote under `chio.governed-approval-token.v1` with the Subject role.
+Signers are named by `KeyId`.
 
-| Kernel floor | Permitted proposal and vote algorithms |
-| --- | --- |
-| `AllowClassical` | Ed25519, P-256, P-384 |
-| `AllowHybrid` | The classical algorithms above and hybrid classical plus ML-DSA-65 |
-| `PqRequired` | Hybrid only |
-
-For every envelope, algorithm metadata must match both its typed public key and
-signature. Absent metadata retains the legacy Ed25519 interpretation, not an
-algorithm inferred from an arbitrary key. Valid signatures cannot override a
-forbidden algorithm or contradictory metadata. A hybrid capability alone does
-not permit classical proposals or votes under `PqRequired`.
+`ThresholdApprovalVerificationInput` carries two trusted policy inputs:
+`expected_policy_authority`, the exact Capability `KeyId` that the active policy
+authorizes, and `keys`, the `RoleKeyResolver` captured with that policy. A
+proposal that names a different policy authority rejects. Each signer `KeyId`
+resolves only through the pinned keys for the role its schema requires. A key
+the artifact carries is never trusted, and a valid signature from an unpinned
+key rejects.
 
 Both entrypoints preserve the original signed artifacts, canonical approval-set
 hash and replay membership. Replay token IDs must fit the existing 512-byte,
 non-NUL persistence contract before a set is returned as verified. A replay
 projection's constructor is not a substitute for current-policy verification.
 
-The local `threshold_crypto_floor` suite exercises real Ed25519 and hybrid
-signatures through the production validators. It does not qualify the whole PQ
-runtime.
+## Proposal issuance
 
-## Boot-gated proposal issuance
-
-`ChioKernel::with_hybrid_signing_backend` installs the proposal and ordinary receipt signer
-only after the existing self-quote gate succeeds. The returned boxed handle and
-kernel share one immutable backend. Dropping the handle does not remove the
-kernel's signer. Rejected quotes, unavailable PQ support and missing required
-seed material leave the previous signer and floor unchanged. Operators must
-handle that error; it is not acceptance of the requested new configuration.
-`HybridSigningConfig` debug output redacts seed material.
-
-Configure signing before serving cumulative-approval requests. Setting the crypto
-floor alone does not install a signer. A cumulative profile with an incompatible
-signer denies before reserving budget, including requests that might otherwise
-fall below the cumulative threshold. Ed25519 proposals retain the legacy absent
-algorithm tag and byte-identical canonical representation. Hybrid proposals bind
-the boot-verified backend's full public key and declare `Hybrid` explicitly.
-
-The kernel includes its installed proposal key only in its ordinary threshold
-proposal authority set. This does not make that key a general capability issuer
-or change an explicitly configured active-response authority set. Those trust
-relationships remain operator-owned configuration.
+The kernel signs a threshold proposal with the Capability slot of the request's
+authority snapshot. The proposal must name that slot's `KeyId` as its policy
+authority, and that key must be a current capability issuer. Other current
+issuers and historical verification keys cannot sign for it. A proposal that
+names another key denies before signing.
 
 For a retained approval-required operation, durable admission rechecks the
-original proposal against current authority, floor, membership, request bindings
+original proposal against current authority, membership, request bindings
 and time before resuming budget acquisition or cleanup. The policy callback runs
 outside the mutation sequencer; later mutations still require the exact operation
 version and store fence. A rejected retry leaves the original proposal and
@@ -76,7 +54,7 @@ were released. A real key or membership change may require a new operation and
 the pending-operation expiry or cancellation workflow. This revalidation does not
 implement cancellation or replace release evidence.
 
-After reconstruction, configure the same still-trusted signer to resume the
+After reconstruction, install the same still-trusted Capability key to resume the
 original proposal. Rotating to another key does not rewrite retained artifacts or
 implicitly preserve trust in the old key. Collector context must still come from
 the authenticated request lifecycle, not from the installed signer or proposal.
@@ -84,10 +62,9 @@ the authenticated request lifecycle, not from the installed signer or proposal.
 The `threshold_issuance` suite checks production cumulative admission, original
 artifact retention, kernel reconstruction over retained fixture state, and one
 dispatch across an approved retry. It is not physical process-crash or SQLite
-restart qualification. Ordinary receipts now use the same boot-selected authority,
-including the signing queue and its fallback. See [kernel signing authority](kernel-signing-authority.md)
+restart qualification. See [kernel signing authority](kernel-signing-authority.md)
 for identity, canonical encoding, recovery and remaining enterprise-custody
-boundaries. This still does not qualify a complete `PqRequired` runtime.
+boundaries.
 
 ## Trusted context
 

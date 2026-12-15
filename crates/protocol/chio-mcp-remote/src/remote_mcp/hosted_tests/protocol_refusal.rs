@@ -87,8 +87,7 @@ fn fixture_configured(
         .durable_admission
         .as_ref()
         .ok_or("admission owner")?
-        .kernel_keypair()
-        .public_key();
+        .kernel_receipt_key();
     let sessions = Arc::new(RemoteSessionLedger::new(
         config.clock.clone(),
         config.lifecycle_policy()?,

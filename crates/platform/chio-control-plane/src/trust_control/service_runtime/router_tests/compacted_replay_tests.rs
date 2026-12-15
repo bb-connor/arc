@@ -75,7 +75,7 @@ async fn fault_reply(
         } else if mode == 6 {
             let other = chio_core::Keypair::generate();
             let mut foreign_body = receipt.body();
-            foreign_body.kernel_key = other.public_key();
+            foreign_body.signer = other.public_key().id();
             receipt.signature = ChioReceipt::sign(foreign_body, &other)?.signature;
         } else {
             let mut body = receipt.body();
@@ -87,7 +87,7 @@ async fn fault_reply(
                     serde_json::json!("PRIVATE_PARSER_VALUE_CANARY");
             } else if mode == 4 {
                 let other = chio_core::Keypair::generate();
-                body.kernel_key = other.public_key();
+                body.signer = other.public_key().id();
                 receipt = ChioReceipt::sign(body, &other)?;
                 result.value = serde_json::to_value(receipt)?;
                 return Ok::<_, Box<dyn Error>>(envelope);
@@ -127,8 +127,11 @@ struct Host {
 
 impl Host {
     fn open(database: &Path) -> Result<Self, Box<dyn Error>> {
-        let runtime =
-            DurableAdmissionRuntime::open_with_clock(database, chio_test_support::clock::clock())?;
+        let runtime = DurableAdmissionRuntime::open_with_clock(
+            database,
+            &crate::test_keys::durable_kernel_keypair().public_key(),
+            chio_test_support::clock::clock(),
+        )?;
         let authority = runtime
             .local_authority_store()
             .ok_or("missing local authority")?;
@@ -142,7 +145,7 @@ impl Host {
             .layer(from_fn_with_state(
                 ReplyFault {
                     mode: fault.clone(),
-                    signer: runtime.kernel_keypair(),
+                    signer: crate::test_keys::durable_kernel_keypair(),
                 },
                 fault_reply,
             ));
@@ -231,8 +234,11 @@ fn replay_fault(mode: u8, expected_code: &str, native: bool) -> TestResult {
     let mut host = Host::open(&database)?;
     let calls = Arc::new(AtomicU64::new(0));
     let kernel = configured_kernel(&host.runtime, calls.clone())?;
-    let request =
-        request_with_credentials(&kernel, &host.runtime.kernel_keypair(), "fault-replay")?;
+    let request = request_with_credentials(
+        &kernel,
+        &crate::test_keys::durable_kernel_keypair(),
+        "fault-replay",
+    )?;
     let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     let metadata = receipt_operation(&response.receipt)?;
@@ -258,6 +264,7 @@ fn replay_fault(mode: u8, expected_code: &str, native: bool) -> TestResult {
     }
     let remote = DurableAdmissionRuntime::open_remote(
         &database,
+        &crate::test_keys::durable_kernel_keypair().public_key(),
         &host.url,
         &host.url,
         "payload-rpc-secret",
@@ -390,8 +397,11 @@ fn compacted_payload_rpc_cold_reopen_replays_original_receipt_without_effects() 
     let mut host = Host::open(&database)?;
     let calls = Arc::new(AtomicU64::new(0));
     let kernel = configured_kernel(&host.runtime, calls.clone())?;
-    let request =
-        request_with_credentials(&kernel, &host.runtime.kernel_keypair(), "cold-rpc-replay")?;
+    let request = request_with_credentials(
+        &kernel,
+        &crate::test_keys::durable_kernel_keypair(),
+        "cold-rpc-replay",
+    )?;
     let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     let metadata = receipt_operation(&response.receipt)?;
@@ -421,6 +431,7 @@ fn compacted_payload_rpc_cold_reopen_replays_original_receipt_without_effects() 
     assert!(reopened_fence.owner_epoch > fence.owner_epoch);
     let remote = DurableAdmissionRuntime::open_remote(
         &database,
+        &crate::test_keys::durable_kernel_keypair().public_key(),
         &host.url,
         &host.url,
         "payload-rpc-secret",

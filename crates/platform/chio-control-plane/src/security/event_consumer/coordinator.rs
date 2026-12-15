@@ -5,8 +5,7 @@ use super::{
     AttestedFindingAdmissionArtifacts, AttestedFindingResponseCompletionOutcome, ChioKernel, Clock,
     Digest32, DispatchCommittedActiveResponseResume, ErrorCode, GovernedApprovalRequest,
     GovernedApprovalReservation, GovernedApprovalReservationMutation, KernelError, Mutex,
-    OpaqueReceiptRef, PortError, PortErrorKind, PortResult,
-    PreDispatchActiveResponseReconstruction, PreparedActiveResponseAdmission,
+    OpaqueReceiptRef, PortError, PortErrorKind, PortResult, PreparedActiveResponseAdmission,
     PreparedActiveResponseDispatchBinding, RecordId, ReservedAttestedFindingResponsePlan,
     ResponseApprovalCoordinator, ResponseApprovalRequirement, ResponsePlan,
 };
@@ -28,10 +27,12 @@ pub(crate) enum PreparedAttestedFindingResponse {
     },
 }
 
+// Every preparation is owned by the process that made it. A restarted
+// coordinator never rebuilds one from retained state: uncommitted work is
+// left to the outbox expiry and cleanup, and committed work never re-runs.
 enum PreparationOrigin {
     Fresh(Box<fresh::FreshPreparation>),
     Automatic(Box<automatic::AutomaticPreparation>),
-    Reconstructed,
 }
 
 pub(crate) struct KernelPreparedAttestedFindingResponse {
@@ -208,11 +209,6 @@ pub(crate) enum AttestedFindingDispatchCommittedResume {
     Completed(AttestedFindingResponseCompletionProof),
 }
 
-pub(crate) enum AttestedFindingPreDispatchReconstruction {
-    NotPrepared,
-    Prepared(Box<PreparedAttestedFindingResponse>),
-}
-
 pub(crate) trait AttestedFindingResponseCoordinator: Send + Sync {
     fn execution_mode(&self) -> chio_security_types::ResponseExecutionMode {
         chio_security_types::ResponseExecutionMode::Live
@@ -239,8 +235,8 @@ pub(crate) trait AttestedFindingResponseCoordinator: Send + Sync {
 
     /// Recover only an exact durable dispatch already committed by the
     /// executor. `None` is a point-in-time Missing result. An expired prepared
-    /// row may enter exact never-committed termination; an unexpired row must
-    /// first reconstruct the current live admission request.
+    /// row may enter exact never-committed termination; an unexpired row is
+    /// never resumed.
     fn recover_committed(
         &self,
         response_plan: &ResponsePlan,
@@ -252,13 +248,6 @@ pub(crate) trait AttestedFindingResponseCoordinator: Send + Sync {
         response_plan: &ResponsePlan,
         binding: &PreparedActiveResponseDispatchBinding,
     ) -> PortResult<AttestedFindingDispatchCommittedResume>;
-
-    fn reconstruct_pre_dispatch(
-        &self,
-        plan: &ReservedAttestedFindingResponsePlan,
-        artifacts: AttestedFindingAdmissionArtifacts,
-        binding: &PreparedActiveResponseDispatchBinding,
-    ) -> PortResult<AttestedFindingPreDispatchReconstruction>;
 
     fn terminate_never_committed(
         &self,
@@ -284,218 +273,6 @@ pub(crate) trait AttestedFindingResponseCoordinator: Send + Sync {
         plan: &ReservedAttestedFindingResponsePlan,
         prepared: PreparedAttestedFindingResponse,
     ) -> PortResult<AttestedFindingResponseCompletionProof>;
-}
-
-/// One-call adapter from the portable quarantine approval boundary to the
-/// kernel's sole governed admission authority.
-///
-/// The adapter is scoped to one exact portable request and one exact native
-/// request. An authenticated artifact and a durable dispatch binding can
-/// reproduce the projection. Historical mutation additionally requires
-/// the original kernel witness and its retained request allocation. The
-/// one-use pending admission lives in the fresh verifier instead.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum KernelActiveResponseApprovalVerifierScope {
-    Prepare,
-    Reconstruct,
-    Commit,
-    Cancel,
-}
-
-pub(super) struct KernelActiveResponseApprovalVerifier<'a> {
-    kernel: &'a ChioKernel,
-    expected_request: &'a GovernedApprovalRequest,
-    native_request: &'a ActiveResponseAdmissionRequest,
-    prepared: Mutex<Option<PreparedActiveResponseAdmission>>,
-    scope: KernelActiveResponseApprovalVerifierScope,
-}
-
-impl<'a> KernelActiveResponseApprovalVerifier<'a> {
-    // Existing projection tests exercise the borrowed verifier directly.
-    #[cfg(test)]
-    pub(super) fn for_prepare(
-        kernel: &'a ChioKernel,
-        expected_request: &'a GovernedApprovalRequest,
-        native_request: &'a ActiveResponseAdmissionRequest,
-    ) -> Self {
-        Self {
-            kernel,
-            expected_request,
-            native_request,
-            prepared: Mutex::new(None),
-            scope: KernelActiveResponseApprovalVerifierScope::Prepare,
-        }
-    }
-
-    pub(super) fn for_reconstruction(
-        kernel: &'a ChioKernel,
-        expected_request: &'a GovernedApprovalRequest,
-        native_request: &'a ActiveResponseAdmissionRequest,
-    ) -> Self {
-        Self {
-            kernel,
-            expected_request,
-            native_request,
-            prepared: Mutex::new(None),
-            scope: KernelActiveResponseApprovalVerifierScope::Reconstruct,
-        }
-    }
-
-    pub(super) fn for_commit(
-        kernel: &'a ChioKernel,
-        expected_request: &'a GovernedApprovalRequest,
-        native_request: &'a ActiveResponseAdmissionRequest,
-        prepared: PreparedActiveResponseAdmission,
-    ) -> Self {
-        Self {
-            kernel,
-            expected_request,
-            native_request,
-            prepared: Mutex::new(Some(prepared)),
-            scope: KernelActiveResponseApprovalVerifierScope::Commit,
-        }
-    }
-
-    pub(super) fn for_cancel(
-        kernel: &'a ChioKernel,
-        expected_request: &'a GovernedApprovalRequest,
-        native_request: &'a ActiveResponseAdmissionRequest,
-        prepared: PreparedActiveResponseAdmission,
-    ) -> Self {
-        Self {
-            kernel,
-            expected_request,
-            native_request,
-            prepared: Mutex::new(Some(prepared)),
-            scope: KernelActiveResponseApprovalVerifierScope::Cancel,
-        }
-    }
-
-    fn require_exact_request(&self, request: &GovernedApprovalRequest) -> PortResult<()> {
-        let native_projection = governed_approval_request_from_native(self.native_request)?;
-        if request != self.expected_request || request != &native_projection {
-            return Err(PortError::integrity_failure());
-        }
-        Ok(())
-    }
-
-    fn retain_prepared(&self, prepared: PreparedActiveResponseAdmission) -> PortResult<()> {
-        let mut retained = self.prepared.lock().map_err(|_| PortError::unavailable())?;
-        if retained
-            .as_ref()
-            .is_some_and(|existing| existing != &prepared)
-        {
-            return Err(PortError::integrity_failure());
-        }
-        *retained = Some(prepared);
-        Ok(())
-    }
-
-    fn retained_prepared(&self) -> PortResult<PreparedActiveResponseAdmission> {
-        self.prepared
-            .lock()
-            .map_err(|_| PortError::unavailable())?
-            .clone()
-            .ok_or_else(PortError::integrity_failure)
-    }
-
-    fn reservation_for(
-        &self,
-        prepared: &PreparedActiveResponseAdmission,
-    ) -> PortResult<GovernedApprovalReservation> {
-        if !matches!(prepared, PreparedActiveResponseAdmission::Governed(_)) {
-            return Err(PortError::integrity_failure());
-        }
-        let prepared_dispatch_binding = prepared
-            .durable_dispatch_binding(self.native_request.response_plan())
-            .map_err(map_active_response_kernel_error)?;
-        Ok(GovernedApprovalReservation {
-            request: self.expected_request.clone(),
-            prepared_dispatch_binding,
-            expires_at_unix_ms: self.expected_request.proposal_expires_at_unix_ms,
-        })
-    }
-}
-
-impl ApprovalVerifierPort for KernelActiveResponseApprovalVerifier<'_> {
-    fn verify_and_reserve(
-        &self,
-        request: &GovernedApprovalRequest,
-    ) -> PortResult<GovernedApprovalReservation> {
-        if self.scope != KernelActiveResponseApprovalVerifierScope::Prepare {
-            return Err(PortError::integrity_failure());
-        }
-        self.require_exact_request(request)?;
-        let prepared = self
-            .kernel
-            .prepare_active_response_admission(self.native_request)
-            .map_err(map_active_response_kernel_error)?;
-        let reservation = self.reservation_for(&prepared)?;
-        self.retain_prepared(prepared)?;
-        Ok(reservation)
-    }
-
-    fn reconstruct(
-        &self,
-        request: &GovernedApprovalRequest,
-        retained: &GovernedApprovalReservation,
-    ) -> PortResult<Option<GovernedApprovalReservation>> {
-        if self.scope != KernelActiveResponseApprovalVerifierScope::Reconstruct {
-            return Err(PortError::integrity_failure());
-        }
-        self.require_exact_request(request)?;
-        if &retained.request != request {
-            return Err(PortError::integrity_failure());
-        }
-        let prepared = match self
-            .kernel
-            .reconstruct_pre_dispatch_active_response_admission(
-                self.native_request,
-                &retained.prepared_dispatch_binding,
-            )
-            .map_err(map_active_response_kernel_error)?
-        {
-            PreDispatchActiveResponseReconstruction::NotPrepared => return Ok(None),
-            PreDispatchActiveResponseReconstruction::Prepared(prepared) => *prepared,
-        };
-        let reconstructed = self.reservation_for(&prepared)?;
-        if &reconstructed != retained {
-            return Err(PortError::integrity_failure());
-        }
-        self.retain_prepared(prepared)?;
-        Ok(Some(reconstructed))
-    }
-
-    fn commit(&self, mutation: &GovernedApprovalReservationMutation) -> PortResult<()> {
-        if self.scope != KernelActiveResponseApprovalVerifierScope::Commit {
-            return Err(PortError::integrity_failure());
-        }
-        self.require_exact_request(&mutation.reservation.request)?;
-        let prepared = self.retained_prepared()?;
-        if self.reservation_for(&prepared)? != mutation.reservation {
-            return Err(PortError::integrity_failure());
-        }
-        self.kernel
-            .commit_prepared_active_response_admission(self.native_request, &prepared)
-            .map_err(map_active_response_kernel_error)
-    }
-
-    fn cancel(&self, mutation: &GovernedApprovalReservationMutation) -> PortResult<()> {
-        if self.scope != KernelActiveResponseApprovalVerifierScope::Cancel {
-            return Err(PortError::integrity_failure());
-        }
-        self.require_exact_request(&mutation.reservation.request)?;
-        let prepared = self.retained_prepared()?;
-        if self.reservation_for(&prepared)? != mutation.reservation {
-            return Err(PortError::integrity_failure());
-        }
-        self.kernel
-            .cancel_prepared_active_response_admission(
-                &prepared,
-                "durable response preparation was not published",
-            )
-            .map_err(map_active_response_kernel_error)
-    }
 }
 
 /// Production-only bridge from correlation planning to the verified kernel
@@ -679,105 +456,31 @@ impl AttestedFindingResponseCoordinator for KernelAttestedFindingResponseCoordin
         }
     }
 
-    fn reconstruct_pre_dispatch(
-        &self,
-        plan: &ReservedAttestedFindingResponsePlan,
-        artifacts: AttestedFindingAdmissionArtifacts,
-        binding: &PreparedActiveResponseDispatchBinding,
-    ) -> PortResult<AttestedFindingPreDispatchReconstruction> {
-        if self.execution_mode() != chio_security_types::ResponseExecutionMode::Live {
-            return Err(PortError::invalid_data());
-        }
-        let kernel = self.bound_kernel()?;
-        self.validate_kernel(kernel.as_ref())?;
-        let expected_artifact_digest = plan
-            .admission_artifact_digest()
-            .ok_or_else(PortError::integrity_failure)?;
-        if &artifacts.canonical_digest(plan.response_plan())? != expected_artifact_digest {
-            return Err(PortError::integrity_failure());
-        }
-        let request = artifacts
-            .into_admission_request(plan.response_plan().clone())
-            .map_err(map_active_response_kernel_error)?;
-        let governed_request = match &request.response_plan().approval_requirement {
-            ResponseApprovalRequirement::Automatic => None,
-            ResponseApprovalRequirement::Governed { .. } => {
-                Some(governed_approval_request_from_native(&request)?)
-            }
-        };
-        let (prepared, governed_approval) = match governed_request {
-            None => match kernel
-                .reconstruct_pre_dispatch_active_response_admission(&request, binding)
-                .map_err(map_active_response_kernel_error)?
-            {
-                PreDispatchActiveResponseReconstruction::NotPrepared => {
-                    return Ok(AttestedFindingPreDispatchReconstruction::NotPrepared);
-                }
-                PreDispatchActiveResponseReconstruction::Prepared(prepared) => (*prepared, None),
-            },
-            Some(governed_request) => {
-                let retained = GovernedApprovalReservation {
-                    request: governed_request.clone(),
-                    prepared_dispatch_binding: binding.clone(),
-                    expires_at_unix_ms: governed_request.proposal_expires_at_unix_ms,
-                };
-                let verifier = KernelActiveResponseApprovalVerifier::for_reconstruction(
-                    kernel.as_ref(),
-                    &governed_request,
-                    &request,
-                );
-                let coordinator = ResponseApprovalCoordinator::new(verifier);
-                let reconstructed = coordinator
-                    .reconstruct(
-                        plan.response_plan(),
-                        &governed_request,
-                        &retained,
-                        self.clock
-                            .unix_millis()
-                            .map(chio_security_types::clock::UnixMillis::get)?,
-                    )
-                    .map_err(map_approval_coordinator_error)?;
-                let Some(reconstructed) = reconstructed else {
-                    return Ok(AttestedFindingPreDispatchReconstruction::NotPrepared);
-                };
-                let prepared = coordinator.verifier().retained_prepared()?;
-                (prepared, Some(reconstructed))
-            }
-        };
-        Ok(AttestedFindingPreDispatchReconstruction::Prepared(
-            Box::new(PreparedAttestedFindingResponse::Kernel(Box::new(
-                KernelPreparedAttestedFindingResponse {
-                    request: Arc::new(request),
-                    prepared,
-                    governed_approval,
-                    origin: PreparationOrigin::Reconstructed,
-                },
-            ))),
-        ))
-    }
-
     fn terminate_never_committed(
         &self,
         response_plan: &ResponsePlan,
         binding: &PreparedActiveResponseDispatchBinding,
-        current_artifacts: Option<&AttestedFindingAdmissionArtifacts>,
+        _current_artifacts: Option<&AttestedFindingAdmissionArtifacts>,
     ) -> PortResult<()> {
         if self.execution_mode() != chio_security_types::ResponseExecutionMode::Live {
             return Err(PortError::invalid_data());
         }
         let kernel = self.bound_kernel()?;
-        let current_request = current_artifacts
-            .cloned()
-            .map(|artifacts| artifacts.into_admission_request(response_plan.clone()))
-            .transpose()
-            .map_err(map_active_response_kernel_error)?;
-        kernel
-            .terminate_never_committed_active_response(
-                response_plan,
-                binding,
-                current_request.as_ref(),
-            )
-            .map_err(map_active_response_kernel_error)
+        match binding.approval {
+            chio_security_types::ports::ResponseDispatchApproval::Automatic => kernel
+                .fence_never_committed_automatic_active_response(response_plan, binding)
+                .map_err(map_active_response_kernel_error),
+            // This coordinator holds no original preparation, so the kernel
+            // closes a governed preparation only after plan expiry, against
+            // its durable operation. Before expiry it refuses and recovery
+            // retries.
+            chio_security_types::ports::ResponseDispatchApproval::Governed { .. } => kernel
+                .terminate_expired_never_committed_governed_active_response(
+                    response_plan,
+                    binding,
+                )
+                .map_err(map_active_response_kernel_error),
+        }
     }
 
     fn prepare_admission(
@@ -826,41 +529,9 @@ impl AttestedFindingResponseCoordinator for KernelAttestedFindingResponseCoordin
         let kernel = self.bound_kernel()?;
         self.validate_kernel(kernel.as_ref())?;
         let prepared = prepared.kernel_prepared()?;
-        if matches!(&prepared.origin, PreparationOrigin::Fresh(_)) {
-            return fresh::cancel(&kernel, plan.response_plan(), prepared);
-        }
-        if matches!(&prepared.origin, PreparationOrigin::Automatic(_)) {
-            return automatic::cancel(&kernel, plan, prepared);
-        }
-        match (
-            &plan.response_plan().approval_requirement,
-            &prepared.governed_approval,
-        ) {
-            (ResponseApprovalRequirement::Automatic, None) => {
-                if !matches!(
-                    &prepared.prepared,
-                    PreparedActiveResponseAdmission::Automatic(_)
-                ) {
-                    return Err(PortError::integrity_failure());
-                }
-                Ok(())
-            }
-            (ResponseApprovalRequirement::Governed { .. }, Some(reservation)) => {
-                let governed_request = governed_approval_request_from_native(&prepared.request)?;
-                if governed_request != reservation.request {
-                    return Err(PortError::integrity_failure());
-                }
-                let verifier = KernelActiveResponseApprovalVerifier::for_cancel(
-                    kernel.as_ref(),
-                    &governed_request,
-                    &prepared.request,
-                    prepared.prepared.clone(),
-                );
-                ResponseApprovalCoordinator::new(verifier)
-                    .cancel(plan.response_plan(), reservation)
-                    .map_err(map_approval_coordinator_error)
-            }
-            _ => Err(PortError::integrity_failure()),
+        match &prepared.origin {
+            PreparationOrigin::Fresh(_) => fresh::cancel(&kernel, plan.response_plan(), prepared),
+            PreparationOrigin::Automatic(_) => automatic::cancel(&kernel, plan, prepared),
         }
     }
 
@@ -875,83 +546,19 @@ impl AttestedFindingResponseCoordinator for KernelAttestedFindingResponseCoordin
         let kernel = self.bound_kernel()?;
         self.validate_kernel(kernel.as_ref())?;
         let expected_dispatch_id = prepared.dispatch_id().clone();
-        let (request, prepared, governed_approval) = match prepared {
-            PreparedAttestedFindingResponse::Kernel(response) => {
-                if matches!(&response.origin, PreparationOrigin::Fresh(_)) {
-                    return fresh::execute(
-                        &kernel,
-                        plan.response_plan(),
-                        *response,
-                        self.clock.as_ref(),
-                    )
-                    .and_then(|evidence| {
-                        validated_active_response_completion_proof(
-                            plan.response_plan(),
-                            &expected_dispatch_id,
-                            evidence,
-                        )
-                    });
-                }
-                if matches!(&response.origin, PreparationOrigin::Automatic(_)) {
-                    return automatic::execute(&kernel, plan, *response).and_then(|evidence| {
-                        validated_active_response_completion_proof(
-                            plan.response_plan(),
-                            &expected_dispatch_id,
-                            evidence,
-                        )
-                    });
-                }
-                let KernelPreparedAttestedFindingResponse {
-                    request,
-                    prepared,
-                    governed_approval,
-                    origin: _,
-                } = *response;
-                (request, prepared, governed_approval)
-            }
+        let response = match prepared {
+            PreparedAttestedFindingResponse::Kernel(response) => response,
             #[cfg(test)]
             PreparedAttestedFindingResponse::Synthetic { .. }
             | PreparedAttestedFindingResponse::SyntheticBound { .. } => {
                 return Err(PortError::integrity_failure());
             }
         };
-        match (
-            &plan.response_plan().approval_requirement,
-            governed_approval,
-        ) {
-            (ResponseApprovalRequirement::Automatic, None) => {}
-            (ResponseApprovalRequirement::Governed { .. }, Some(reservation)) => {
-                let native_binding = prepared
-                    .durable_dispatch_binding(plan.response_plan())
-                    .map_err(map_active_response_kernel_error)?;
-                if native_binding != reservation.prepared_dispatch_binding {
-                    return Err(PortError::integrity_failure());
-                }
-                let verifier = KernelActiveResponseApprovalVerifier::for_commit(
-                    kernel.as_ref(),
-                    &reservation.request,
-                    &request,
-                    prepared.clone(),
-                );
-                let coordinator = ResponseApprovalCoordinator::new(verifier);
-                let committed_binding = coordinator
-                    .commit(
-                        plan.response_plan(),
-                        &reservation,
-                        self.clock
-                            .unix_millis()
-                            .map(chio_security_types::clock::UnixMillis::get)?,
-                    )
-                    .map_err(map_approval_coordinator_error)?;
-                if committed_binding != native_binding {
-                    return Err(PortError::integrity_failure());
-                }
-            }
-            _ => return Err(PortError::integrity_failure()),
-        }
-        let evidence = kernel
-            .execute_prepared_active_response(&request, &prepared)
-            .map_err(map_active_response_kernel_error)?;
+        let evidence = if matches!(&response.origin, PreparationOrigin::Fresh(_)) {
+            fresh::execute(&kernel, plan.response_plan(), *response, self.clock.as_ref())?
+        } else {
+            automatic::execute(&kernel, plan, *response)?
+        };
         validated_active_response_completion_proof(
             plan.response_plan(),
             &expected_dispatch_id,

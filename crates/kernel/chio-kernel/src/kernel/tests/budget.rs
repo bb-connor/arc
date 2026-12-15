@@ -19,7 +19,7 @@ fn budget_exhaustion() {
         }],
         ..ChioScope::default()
     };
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     // First two calls succeed.
     for i in 0..2 {
@@ -70,7 +70,7 @@ fn budgets_are_tracked_per_matching_grant() {
         ],
         ..ChioScope::default()
     };
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     assert_eq!(
         kernel
@@ -122,9 +122,7 @@ fn monetary_denial_exceeds_per_invocation_cap() {
     kernel.register_tool_server(Box::new(server));
 
     let grant = make_monetary_grant("cost-srv", "compute", 100, 500, "USD");
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let request = |id: &str| ToolCallRequest {
         request_id: id.to_string(),
@@ -175,9 +173,7 @@ fn monetary_denial_receipt_contains_financial_metadata() {
     kernel.register_tool_server(Box::new(MonetaryCostServer::no_cost("cost-srv")));
 
     let grant = make_monetary_grant("cost-srv", "compute", 100, 100, "USD");
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let request = ToolCallRequest {
         request_id: "req-1".to_string(),
@@ -266,9 +262,7 @@ fn monetary_guard_denial_consumes_no_budget_and_records_attempted_cost(
     let agent_kp = Keypair::generate();
     let mut grant = make_monetary_grant("cost-srv", "compute", 100, 100, "USD");
     grant.max_invocations = Some(1);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let request = |request_id: &str| ToolCallRequest {
         request_id: request_id.to_string(),
@@ -346,9 +340,7 @@ fn monetary_payment_authorization_denial_releases_budget_and_skips_tool_invocati
 
     let agent_kp = Keypair::generate();
     let grant = make_monetary_grant("cost-srv", "compute", 100, 1000, "USD");
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -398,9 +390,7 @@ fn monetary_prepaid_adapter_sets_payment_reference_on_allow_receipt() {
 
     let agent_kp = Keypair::generate();
     let grant = make_monetary_grant("cost-srv", "compute", 100, 1000, "USD");
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -446,9 +436,7 @@ fn monetary_allow_receipt_contains_financial_metadata() {
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 75, "USD")));
 
     let grant = make_monetary_grant("cost-srv", "compute", 100, 1000, "USD");
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let resp = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -506,9 +494,7 @@ fn nested_monetary_allow_uses_reported_cost() {
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 75, "USD")));
 
     let grant = make_monetary_grant("cost-srv", "compute", 100, 1000, "USD");
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
     let session_id = kernel
         .open_session("nested-parent-agent".to_string(), Vec::new())
         .unwrap();
@@ -572,9 +558,7 @@ fn monetary_allow_records_budget_hold_and_append_only_events() {
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 75, "USD")));
 
     let grant = make_monetary_grant("cost-srv", "compute", 100, 1000, "USD");
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let request_id = "req-budget-event-log";
     let response = kernel
@@ -1155,9 +1139,7 @@ fn monetary_allow_receipt_marks_failed_settlement_when_reported_cost_exceeds_cha
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 150, "USD")));
 
     let grant = make_monetary_grant("cost-srv", "compute", 100, 1000, "USD");
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let response = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -1202,9 +1184,7 @@ fn monetary_server_not_reporting_cost_charges_max_cost_per_invocation() {
     kernel.register_tool_server(Box::new(MonetaryCostServer::no_cost("cost-srv")));
 
     let grant = make_monetary_grant("cost-srv", "compute", 100, 1000, "USD");
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let resp = kernel
         .evaluate_tool_call_blocking(&ToolCallRequest {
@@ -1257,16 +1237,15 @@ fn unmeasured_cost_is_provisional_and_emits_no_nonce() {
         nonce_config.clone(),
         Box::new(InMemoryExecutionNonceStore::from_config(&nonce_config)),
     );
-    let cap = kernel
-        .issue_capability(
-            &agent_kp.public_key(),
-            make_scope(vec![
-                make_monetary_grant("gate-srv", "compute", 100, 1000, "USD"),
-                make_monetary_grant("cost-srv", "compute", 100, 1000, "USD"),
-            ]),
-            3600,
-        )
-        .unwrap();
+    let cap = make_pinned_capability(
+        &kernel,
+        &agent_kp,
+        make_scope(vec![
+            make_monetary_grant("gate-srv", "compute", 100, 1000, "USD"),
+            make_monetary_grant("cost-srv", "compute", 100, 1000, "USD"),
+        ]),
+        3600,
+    );
     let request = |request_id: &str, server_id: &str| ToolCallRequest {
         request_id: request_id.to_string(),
         capability: cap.clone(),
@@ -1555,7 +1534,7 @@ fn monetary_tool_server_error_retains_precharged_budget() -> Result<(), Box<dyn 
     }));
 
     let grant = make_monetary_grant("cost-srv", "compute", 100, 1000, "USD");
-    let cap = kernel.issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)?;
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let response = kernel.evaluate_tool_call_blocking(&ToolCallRequest {
         request_id: "req-tool-error".to_string(),
@@ -1597,9 +1576,7 @@ fn monetary_full_pipeline_three_invocations_third_denied() {
     kernel.register_tool_server(Box::new(MonetaryCostServer::no_cost("cost-srv")));
 
     let grant = make_monetary_grant("cost-srv", "compute", 100, 250, "USD");
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let make_req = |id: &str| ToolCallRequest {
         request_id: id.to_string(),
@@ -1652,13 +1629,7 @@ fn multi_grant_budget_remaining_uses_matched_grant_total() {
 
     let grant_a = make_monetary_grant("cost-srv", "compute-a", 100, 500, "USD");
     let grant_b = make_monetary_grant("cost-srv", "compute-b", 40, 200, "USD");
-    let cap = kernel
-        .issue_capability(
-            &agent_kp.public_key(),
-            make_scope(vec![grant_a, grant_b]),
-            3600,
-        )
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant_a, grant_b]), 3600);
 
     let invoke = |request_id: &str, tool_name: &str| ToolCallRequest {
         request_id: request_id.to_string(),
@@ -1755,22 +1726,21 @@ async fn async_evaluate_tool_call_supports_shared_kernel_concurrency() {
     }));
 
     let agent_kp = Keypair::generate();
-    let capability = configured_kernel
-        .issue_capability(
-            &agent_kp.public_key(),
-            make_scope(vec![ToolGrant {
-                server_id: "srv".to_string(),
-                tool_name: "echo".to_string(),
-                operations: vec![Operation::Invoke],
-                constraints: vec![],
-                max_invocations: None,
-                max_cost_per_invocation: None,
-                max_total_cost: None,
-                dpop_required: None,
-            }]),
-            3600,
-        )
-        .unwrap();
+    let capability = make_pinned_capability(
+        &configured_kernel,
+        &agent_kp,
+        make_scope(vec![ToolGrant {
+            server_id: "srv".to_string(),
+            tool_name: "echo".to_string(),
+            operations: vec![Operation::Invoke],
+            constraints: vec![],
+            max_invocations: None,
+            max_cost_per_invocation: None,
+            max_total_cost: None,
+            dpop_required: None,
+        }]),
+        3600,
+    );
 
     let kernel = Arc::new(configured_kernel);
     let make_request = |request_id: &str| ToolCallRequest {

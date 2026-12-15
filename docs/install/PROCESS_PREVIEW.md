@@ -42,7 +42,7 @@ From the exported starter directory:
 
 ```bash
 bin/chio receipt verify --input /tmp/my-chio-processes/receipts.ndjson \
-  --trusted-kernel-pubkey /tmp/my-chio-processes/kernel.pub
+  --trusted-receipt-key /tmp/my-chio-processes/kernel.pub
 bin/chio process status --state /tmp/my-chio-processes/host
 bin/chio process logs --state /tmp/my-chio-processes/host \
   --process producer --attempt 1

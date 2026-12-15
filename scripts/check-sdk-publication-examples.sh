@@ -117,8 +117,6 @@ chio_provision_mcp_launch \
   --listen "127.0.0.1:${mcp_port}" \
   --auth-token "${auth_token}" \
   --admin-token "${admin_token}" \
-  --remote-authority-workload-token "${workload_token}" \
-  --control-authority-public-key "$(chio_control_authority_public_key "${control_url}" "${control_token}")" \
   --session-db "${work_dir}/mcp-sessions.sqlite3" \
   --resume-hmac-keyring "$(chio_write_resume_hmac_keyring "${work_dir}/mcp-resume-hmac-keyring.json")" \
   "${CHIO_LAUNCH_FLAGS[@]}" \

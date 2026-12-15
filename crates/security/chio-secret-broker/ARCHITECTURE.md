@@ -86,7 +86,7 @@ uses the duplicate-aware signed JSON decoder before structural validation.
 
 `issue_capability` signs canonical JSON with a domain separator and checks the
 returned identity and strict signature. `verify_capability` additionally pins
-issuer, audience, algorithm, and the half-open validity interval.
+issuer, audience, and the half-open validity interval.
 `verify_request_proof` checks the configured caller key and signed request
 bindings; its caller must authenticate the capability separately. Digest helpers have distinct contracts: `capability_digest` canonicalizes and
 hashes its input without authenticating it.
@@ -171,8 +171,10 @@ and supplied lifecycle evidence establish their own exercised test contexts.
 `chio-secure-ipc` supplies peer identity and protected Unix endpoint primitives.
 `chio-store-sqlite` supplies encrypted tenant blob storage; `rusqlite` supplies
 attempt, receipt, and admin transactions. `secrecy` and `zeroize` own sensitive
-memory, while HMAC/SHA-256 derive references and commitments. `rustls`,
-`webpki-roots`, and `url` implement HTTPS trust and destination handling.
+memory, while HMAC/SHA-256 derive references and commitments. `chio-tls`
+builds every TLS configuration: third-party destinations use the `External`
+profile, and local adapters and the host adapter listener use the `Chio`
+profile with a pinned ML-DSA-87 certificate. `url` handles destinations.
 The feature table in the [README](README.md#features) identifies optional kernel
 and MCP dependencies. Apple targets also include `chio-file-custody`.
 
