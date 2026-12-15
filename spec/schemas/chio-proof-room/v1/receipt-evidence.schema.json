@@ -24,21 +24,21 @@
     "request_digest": { "$ref": "#/$defs/sha256" },
     "response_digest": { "$ref": "#/$defs/sha256" },
     "execution_lease_ref": { "type": "string", "minLength": 1 },
-    "kernel_key": { "$ref": "#/$defs/ed25519_public_key" },
-    "signature": { "$ref": "#/$defs/ed25519_signature" }
+    "kernel_key": { "$ref": "#/$defs/public_key" },
+    "signature": { "$ref": "#/$defs/signature" }
   },
   "$defs": {
     "sha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
-    "ed25519_public_key": {
+    "public_key": {
       "type": "string",
       "minLength": 3460,
       "maxLength": 3460,
       "pattern": "^pk1\\.[A-Za-z0-9_-]*$"
     },
-    "ed25519_signature": {
+    "signature": {
       "type": "string",
       "minLength": 6175,
       "maxLength": 6175,
