@@ -139,20 +139,39 @@ impl VerifiesUnderCustody for chio_http_core::HttpReceipt {
     }
 }
 
-impl VerifiesUnderCustody for chio_core_types::receipt::ChioReceipt {
+impl VerifiesUnderCustody for chio_core_types::receipt::body::ChioReceipt {
     fn verifies_under_custody(&self) -> bool {
         let resolver = signers().receipt_signers().test_unwrap();
         chio_http_core::verify_chio_receipt(self, &*resolver).is_ok()
     }
 }
 
-impl VerifiesUnderCustody for chio_core_types::capability::CapabilityToken {
+impl VerifiesUnderCustody for chio_core_types::capability::token::CapabilityToken {
     fn verifies_under_custody(&self) -> bool {
         [pin(CAPABILITY), issuer_key()]
             .iter()
             .find(|key| key.id() == self.issuer)
             .is_some_and(|key| matches!(self.verify_signature(key), Ok(true)))
     }
+}
+
+/// Check a receipt is an authoritative spend for `nonce` under the sidecar's
+/// pinned Receipt and Dispatch keys, the way a verifier would.
+pub(crate) fn authoritative_spend(
+    receipt: &chio_core_types::receipt::body::ChioReceipt,
+    nonce: &chio_core_types::message::SignedExecutionNonce,
+) -> Result<(), chio_core_types::receipt::authoritative_spend::NotAuthoritativeReason> {
+    let keys = chio_core_types::crypto::DisjointRoleKeys::from_pins([
+        (AuthorityRole::Receipt, pin(RECEIPT)),
+        (AuthorityRole::Dispatch, pin(DISPATCH)),
+    ])
+    .test_unwrap();
+    chio_core_types::receipt::authoritative_spend::is_authoritative_spend_receipt(
+        receipt,
+        &keys,
+        &pin(DISPATCH).id(),
+        nonce,
+    )
 }
 
 /// Test custody of original admission authorities and tool recoveries.

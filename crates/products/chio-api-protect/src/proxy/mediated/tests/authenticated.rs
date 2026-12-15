@@ -1,6 +1,7 @@
 //! Public router acceptance: reservation, controlled start, durable executor,
 //! signed delivery and exact duplicate receipt. No test-only routing bypass.
 use super::*;
+use chio_core_types::crypto::Keypair;
 use chio_kernel::admission_operation::AdmissionIdentifier;
 use chio_kernel::caller_delivery::{CallerExecutorIdentityV1, SignedCallerDispatchAuthorizationV1};
 use chio_store_sqlite::caller_execution_ledger::SqliteCallerExecutionLedger;

@@ -1,4 +1,5 @@
 use super::*;
+use chio_core_types::crypto::Keypair;
 use sha2::{Digest, Sha256};
 
 fn mint_body(subject: &str, structured: bool) -> serde_json::Value {
