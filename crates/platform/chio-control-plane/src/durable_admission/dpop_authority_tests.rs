@@ -12,11 +12,27 @@ use serde_json::json;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-fn unattached_kernel(runtime: &DurableAdmissionRuntime, clock: Arc<dyn Clock>) -> ChioKernel {
-    ChioKernel::new_with_clock(
+fn unattached_kernel(
+    runtime: &DurableAdmissionRuntime,
+    clock: Arc<dyn Clock>,
+) -> Result<ChioKernel, Box<dyn std::error::Error>> {
+    kernel_from_inputs(
+        crate::kernel_builder::tests::inputs(runtime.kernel_keypair())?,
+        clock,
+    )
+}
+
+/// A kernel with no durable store attached, installed with `inputs`.
+pub(super) fn kernel_from_inputs(
+    inputs: crate::kernel_builder::KernelAuthorityInputs,
+    clock: Arc<dyn Clock>,
+) -> Result<ChioKernel, Box<dyn std::error::Error>> {
+    Ok(ChioKernel::new_with_clock(
         KernelConfig {
-            keypair: runtime.kernel_keypair(),
-            ca_public_keys: vec![runtime.kernel_keypair().public_key()],
+            authorities: inputs.authorities,
+            verify_only_keys: inputs.verify_only_keys,
+            capability_issuers: inputs.capability_issuers,
+            capability_trust_roots: inputs.capability_trust_roots,
             max_delegation_depth: 5,
             policy_hash: chio_core::crypto::sha256_hex(b"dpop-attach-test-policy"),
             allow_sampling: false,
@@ -33,7 +49,7 @@ fn unattached_kernel(runtime: &DurableAdmissionRuntime, clock: Arc<dyn Clock>) -
             deadlines: chio_kernel::HotPathDeadlineConfig::default(),
         },
         clock,
-    )
+    )?)
 }
 
 #[test]
@@ -87,7 +103,7 @@ fn attach_refuses_mismatched_dpop_descriptor_without_replacing_activation() -> T
         configured[field] = replacement;
         let configured: DpopReplayAuthority = serde_json::from_value(configured)?;
         assert_ne!(configured, domain, "{field}");
-        let mut kernel = unattached_kernel(&runtime, clock.clone());
+        let mut kernel = unattached_kernel(&runtime, clock.clone())?;
         let error = runtime
             .attach(&mut kernel, Some(&configured))
             .err()
@@ -122,7 +138,7 @@ fn attach_refuses_mismatched_dpop_descriptor_without_replacing_activation() -> T
         }
     }
 
-    let mut kernel = unattached_kernel(&runtime, clock);
+    let mut kernel = unattached_kernel(&runtime, clock)?;
     runtime.attach(&mut kernel, Some(&domain))?;
     assert_eq!(kernel.operation_owned_dpop_authority(), Some(&domain));
     assert_eq!(

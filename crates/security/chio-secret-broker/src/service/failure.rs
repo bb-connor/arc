@@ -1,10 +1,10 @@
 use super::{
-    broker_execute_request_registration_digest, broker_request_digest, canonical_json_bytes,
-    capability_digest, derive_attempt_ids, failure_receipt_digest, sign_failure_receipt,
-    validate_digest, validate_identifier, verify_failure_receipt, AttemptRecord, AttemptState,
+    broker_execute_request_registration_digest, broker_request_digest, capability_digest,
+    derive_attempt_ids, failure_receipt_digest, sign_failure_receipt, validate_digest,
+    validate_identifier, verify_failure_receipt, AttemptRecord, AttemptState,
     AttemptTransitionEvidence, BrokerDispatchKnowledge, BrokerError, BrokerExecuteFailure,
     BrokerExecuteRequest, BrokerFailureOutcome, BrokerFailureReceiptBody, BrokerFailureStage,
-    BrokerService, Digest, ExecutionHoldState, QueryExecutionHoldRequest, Result, Sha256,
+    BrokerService, ExecutionHoldState, QueryExecutionHoldRequest, Result,
     BROKER_FAILURE_RECEIPT_SCHEMA, FAILURE_RECEIPT_REQUEST_DOMAIN,
 };
 
@@ -276,6 +276,8 @@ pub(super) fn failure_state_projection(
     })
 }
 
+const FAILURE_BOUND_REQUEST_DOMAIN: &[u8] = b"chio.broker-failure-bound-request.v1\0";
+
 pub(super) fn failure_receipt_id(request: &BrokerExecuteRequest) -> Result<String> {
     failure_receipt_id_for_canonical_request_digest(&failure_receipt_key_digest(request)?)
 }
@@ -283,15 +285,10 @@ pub(super) fn failure_receipt_id(request: &BrokerExecuteRequest) -> Result<Strin
 pub(super) fn failure_receipt_key_digest(request: &BrokerExecuteRequest) -> Result<String> {
     match broker_execute_request_registration_digest(request) {
         Ok(digest) => Ok(digest),
-        Err(_) => {
-            let canonical = canonical_json_bytes(request).map_err(|error| {
-                BrokerError::Invariant(format!("failure terminal request encoding failed: {error}"))
-            })?;
-            let mut hasher = Sha256::new();
-            hasher.update(FAILURE_RECEIPT_REQUEST_DOMAIN);
-            hasher.update(canonical);
-            Ok(hex::encode(hasher.finalize()))
-        }
+        Err(_) => crate::body_identity(
+            FAILURE_RECEIPT_REQUEST_DOMAIN,
+            &crate::registration::ExecuteRequestProjection::of(request)?,
+        ),
     }
 }
 
@@ -302,10 +299,10 @@ pub(crate) fn failure_receipt_id_for_canonical_request_digest(digest: &str) -> R
 
 pub(super) fn failure_bound_request_digest(request: &BrokerExecuteRequest) -> Result<String> {
     broker_request_digest(request).or_else(|_| {
-        let canonical = canonical_json_bytes(request).map_err(|error| {
-            BrokerError::Invariant(format!("failure request fallback encoding failed: {error}"))
-        })?;
-        Ok(hex::encode(Sha256::digest(canonical)))
+        crate::body_identity(
+            FAILURE_BOUND_REQUEST_DOMAIN,
+            &crate::registration::ExecuteRequestProjection::of(request)?,
+        )
     })
 }
 

@@ -49,7 +49,7 @@ async fn unpaid_epoch_drops_the_marker_until_renewal() -> TestResult {
         .paid_through_epoch(
             &stack.web.finding_id,
             LISTING_ID,
-            &stack.web.schedule_sha256,
+            &stack.web.schedule_hex(),
         )?
         .ok_or_else(|| missing("paid-through epoch after renewal"))?;
     assert!(paid_through >= 1);
@@ -103,7 +103,7 @@ async fn fee_routes_require_an_explicit_authoritative_rail() -> TestResult {
         participation.store.paid_through_epoch(
             &participation.web.finding_id,
             LISTING_ID,
-            &participation.web.schedule_sha256,
+            &participation.web.schedule_hex(),
         )?,
         Some(0)
     );
@@ -166,7 +166,7 @@ async fn participation_renewal_rejects_a_mismatched_rail_observation() -> TestRe
         stack.store.paid_through_epoch(
             &stack.web.finding_id,
             LISTING_ID,
-            &stack.web.schedule_sha256,
+            &stack.web.schedule_hex(),
         )?,
         Some(0)
     );
@@ -215,7 +215,7 @@ async fn expired_admission_loses_the_marker() -> TestResult {
         stack.store.paid_through_epoch(
             &stack.web.finding_id,
             LISTING_ID,
-            &stack.web.schedule_sha256,
+            &stack.web.schedule_hex(),
         )?,
         Some(0)
     );

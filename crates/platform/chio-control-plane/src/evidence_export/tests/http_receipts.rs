@@ -38,7 +38,9 @@ fn http_receipt(verdict: Verdict) -> HttpReceipt {
 }
 
 fn http_package(receipt: ChioReceipt) -> tempfile::TempDir {
-    assert!(receipt.verify_signature(&receipt.kernel_key).test_unwrap());
+    assert!(receipt
+        .verify_signature(&package_keypair().public_key())
+        .test_unwrap());
     assert!(receipt.action.verify_hash().test_unwrap());
     let directory = chio_test_support::private_tempdir().test_unwrap();
     let mut bundle = sample_bundle();
@@ -259,7 +261,7 @@ fn package_rejects_distinct_trusted_http_and_outer_signers() {
         .test_unwrap()
         .body();
     body.id = http.id;
-    body.kernel_key = package_keypair().public_key();
+    body.signer = package_keypair().public_key().id();
     let receipt = ChioReceipt::sign(body, &package_keypair()).test_unwrap();
     let policy = kernel_trust(vec![package_keypair().public_key(), foreign.public_key()]);
     let expected = format!(

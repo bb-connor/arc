@@ -17,9 +17,8 @@ fn trusted_producer_signature_from_an_unconfigured_policy_is_rejected() {
     body.policy_version = record("policy-v2");
     let canonical_body = canonical_json_bytes(&body)
         .unwrap_or_else(|error| panic!("canonical policy-v2 body: {error}"));
-    let resigned =
-        SignedSecurityEvent::sign_with_backend(body, &Ed25519Backend::new(keypair.clone()))
-            .unwrap_or_else(|error| panic!("sign policy-v2 event: {error}"));
+    let resigned = SignedSecurityEvent::sign(body, &keypair.clone())
+        .unwrap_or_else(|error| panic!("sign policy-v2 event: {error}"));
     assert!(resigned
         .verify_trusted_producer(
             &producer(),

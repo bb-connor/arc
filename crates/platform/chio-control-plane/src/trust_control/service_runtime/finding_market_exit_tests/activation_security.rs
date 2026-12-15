@@ -3,9 +3,8 @@ use super::*;
 #[test]
 fn activation_rejects_reports_predating_signed_inputs() -> TestResult {
     let stack = provision_stack(LONG_EPOCH_SECS, ADMISSION_EXPIRES_AT)?;
-    let governance = keypair(1);
     let profile = build_profile(
-        &governance,
+        GOVERNANCE_SEED,
         checkpoint_log_id(&stack.web.checkpoint),
         &recipe_dependencies().runner_manifest_sha256,
     )?;
@@ -17,7 +16,7 @@ fn activation_rejects_reports_predating_signed_inputs() -> TestResult {
     let mut postdated_profile_body = profile.body.clone();
     postdated_profile_body.issued_at = evaluation_time.saturating_add(1);
     postdated_profile_body.profile_id = compute_profile_id(&postdated_profile_body)?;
-    let postdated_profile = SignedExportEnvelope::sign(postdated_profile_body, &governance)?;
+    let postdated_profile = SignedExportEnvelope::sign(postdated_profile_body, &governance_profile_signer())?;
     assert!(verify_report_authority_lifecycle(
         &stack.web.report,
         &live_status,
@@ -46,7 +45,7 @@ fn activation_rejects_reports_predating_signed_inputs() -> TestResult {
 fn activation_requires_profile_pinned_settlement_authorities() -> TestResult {
     let stack = provision_stack(LONG_EPOCH_SECS, ADMISSION_EXPIRES_AT)?;
     let profile = build_profile(
-        &keypair(1),
+        GOVERNANCE_SEED,
         checkpoint_log_id(&stack.web.checkpoint),
         &recipe_dependencies().runner_manifest_sha256,
     )?;
@@ -150,7 +149,7 @@ async fn retracted_finding_is_hidden_and_cannot_open_market_state() -> TestResul
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(String::from_utf8_lossy(&body).contains("pending or retracted"));
     let renewal_key = finding_fee_idempotency_key(
-        &participation.web.schedule_sha256,
+        &participation.web.schedule_hex(),
         &FindingFeeEvent::ParticipationEpoch { epoch_index: 1 },
         &participation.web.finding_id,
         LISTING_ID,
@@ -182,7 +181,7 @@ async fn participation_rejects_revoked_status_operator_before_fee_intent() -> Te
     assert!(String::from_utf8_lossy(&body)
         .contains("status operator is revoked at participation renewal"));
     let renewal_key = finding_fee_idempotency_key(
-        &stack.web.schedule_sha256,
+        &stack.web.schedule_hex(),
         &FindingFeeEvent::ParticipationEpoch { epoch_index: 1 },
         &stack.web.finding_id,
         LISTING_ID,
@@ -275,8 +274,8 @@ async fn admission_views_recheck_bound_seller_authorization_standing() -> TestRe
     assert_eq!(
         stack
             .store
-            .get_recipe_blob(&stack.web.authorization_sha256)?,
-        Some(canonical_json_bytes(&stack.web.authorization)?),
+            .get_signed_artifact::<FindingSellerAuthorization>(&stack.web.authorization_ref)?,
+        Some(stack.web.authorization.clone()),
         "activation retains the exact admission-bound seller authorization"
     );
     assert!(stack.admission_marker().await?.is_some());
@@ -301,7 +300,7 @@ async fn activation_rejects_an_admission_bound_to_another_status_feed() -> TestR
     let mut body = stack.web.admission.body.clone();
     body.status_feed_operator_ref = "status-feed/another-venue".to_owned();
     body.admission_id = compute_admission_id(&body)?;
-    let admission = sign_admission(body, &stack.web.venue)?;
+    let admission = sign_admission(body, stack.web.venue)?;
     let request = stack
         .web
         .activate_request(&admission, &stack.web.schedule, &stack.web.report)?;
@@ -428,7 +427,7 @@ async fn participation_renewal_requires_a_live_status_service_bond_before_fees()
         stack.store.paid_through_epoch(
             &stack.web.finding_id,
             LISTING_ID,
-            &stack.web.schedule_sha256,
+            &stack.web.schedule_hex(),
         )?,
         Some(0)
     );
@@ -553,7 +552,7 @@ async fn participation_renewal_rechecks_admission_authorities_before_fees() -> T
             stack.store.paid_through_epoch(
                 &stack.web.finding_id,
                 LISTING_ID,
-                &stack.web.schedule_sha256,
+                &stack.web.schedule_hex(),
             )?,
             Some(0)
         );

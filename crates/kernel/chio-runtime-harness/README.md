@@ -7,24 +7,31 @@ The output is a set of local evidence files for verification and regression work
 
 ## Usage
 
-`run_runtime_loopback_scenario` takes a scenario JSON path, a private store
-directory, an evaluation time in milliseconds, and an output directory.
+`run_runtime_loopback_scenario` takes the caller's loopback role seeds
+(`chio_attest_loopback::LoopbackRoleSeeds`), a scenario JSON path, a private
+store directory, an evaluation time in milliseconds, and an output directory.
 For caller-supplied baselines, use `run_runtime_loopback_scenario_with_static_artifacts`.
 This offline example exercises its early malformed-baseline rejection:
 
 ```rust
 use std::path::Path;
+use chio_attest_loopback::LoopbackRoleSeeds;
 use chio_runtime_harness::run_runtime_loopback_scenario_with_static_artifacts;
 
-let result = run_runtime_loopback_scenario_with_static_artifacts(
-    Path::new("scenario.json"),
-    Path::new("runtime-store"),
-    1_800_000_000_000,
-    Path::new("runtime-output"),
-    "{",
-    "{",
-);
-assert!(result.is_err());
+fn run(seeds_json: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let seeds = LoopbackRoleSeeds::from_json(seeds_json)?;
+    let result = run_runtime_loopback_scenario_with_static_artifacts(
+        &seeds,
+        Path::new("scenario.json"),
+        Path::new("runtime-store"),
+        1_800_000_000_000,
+        Path::new("runtime-output"),
+        "{",
+        "{",
+    );
+    assert!(result.is_err());
+    Ok(())
+}
 ```
 
 This uses the package's ordinary dependencies. Parsing fails before paths are

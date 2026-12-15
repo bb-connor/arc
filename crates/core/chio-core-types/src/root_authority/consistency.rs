@@ -262,12 +262,12 @@ pub fn check_root_consistency(input: RootConsistencyInput<'_>) -> Result<(), Roo
         rule.match_.anchor_kind == anchor.kind,
         RootConsistencyError::RuleKindMismatch,
     )?;
-    if let Some(alg) = context.anchor.alg {
+    if let Some(alg) = &context.anchor.alg {
         require(
             rule.match_
                 .allowed_algs
                 .as_ref()
-                .is_some_and(|allowed| allowed.contains(&alg)),
+                .is_some_and(|allowed| allowed.contains(alg)),
             RootConsistencyError::AlgorithmNotAllowed,
         )?;
     }

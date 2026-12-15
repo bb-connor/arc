@@ -28,7 +28,7 @@ pub(super) fn metadata(
 
 fn bind_signer(state: &TrustServiceState, key: &Keypair) -> Result<(), Response> {
     let status = load_authority_status_for_state(state)?;
-    let selected = key.public_key().to_hex();
+    let selected = key.public_key().to_text();
     if !status.configured
         || status.public_key.as_deref() != Some(selected.as_str())
         || !status

@@ -6,8 +6,7 @@ use std::time::{Duration, Instant};
 
 use chio_core::Keypair;
 use chio_revocation_oracle::{
-    Ed25519RootSigner, EpochRoot, PassportRevocationLeaf, PassportRevocationLeafKind,
-    SignedEpochRoot,
+    EpochRoot, PassportRevocationLeaf, PassportRevocationLeafKind, SignedEpochRoot,
 };
 use chio_security_types::clock::FixedClock;
 
@@ -21,8 +20,8 @@ use crate::passport_revocation_feed::{
     passport_revocation_leaves_page, sign_passport_revocation_root,
 };
 use crate::passport_revocation_feed::{
-    passport_revocation_root_signer_id, PassportRevocationFeedError, PassportRevocationLeavesPage,
-    PassportRevocationRootDocument, PASSPORT_REVOCATION_LEAVES_SCHEMA,
+    PassportRevocationFeedError, PassportRevocationLeavesPage, PassportRevocationRootDocument,
+    PASSPORT_REVOCATION_LEAVES_SCHEMA,
 };
 use crate::passport_revocation_mirror::PartnerRevocationSource;
 use crate::passport_revocation_mirror::{
@@ -53,8 +52,12 @@ fn revocation_partner(issuer: &str) -> RevocationPartner {
 
 fn signed(root: EpochRoot) -> Fallible<SignedEpochRoot> {
     let key = authority();
-    let signer = Ed25519RootSigner::new(passport_revocation_root_signer_id(&key.public_key()), key);
-    Ok(SignedEpochRoot::sign(root, &signer)?)
+    let signer =
+        chio_revocation_oracle::EpochRootAuthority::new(chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Revocation,
+            std::sync::Arc::new(key.clone()),
+        ))?;
+    Ok(signer.sign(&root)?)
 }
 
 struct Mirror {
@@ -140,7 +143,7 @@ fn every_page_request_is_bounded_by_the_remaining_deadline() -> TestResult {
     let root = serde_json::to_string(&PassportRevocationRootDocument::new(signed(EpochRoot {
         epoch: LEAVES,
         root_hash: [1; 32],
-        leaf_count: usize::try_from(LEAVES)?,
+        leaf_count: LEAVES,
         issued_at_unix_ms: NOW_MS,
     })?))?;
     let stall = Duration::from_millis(300);
@@ -188,7 +191,12 @@ fn every_page_request_is_bounded_by_the_remaining_deadline() -> TestResult {
     );
     assert!(elapsed < budget + stall, "{elapsed:?}");
     assert!(peer.pages.load(Ordering::SeqCst) <= 2);
-    assert_eq!(mirror.mirror.accepted()?, None);
+    assert_eq!(
+        mirror
+            .mirror
+            .accepted(&revocation_partner("https://trust.acme.example"))?,
+        None
+    );
     Ok(())
 }
 
@@ -221,7 +229,12 @@ fn a_root_document_of_another_schema_is_refused_by_the_transport() -> TestResult
             .to_string()
         ))
     );
-    assert_eq!(mirror.mirror.accepted()?, None);
+    assert_eq!(
+        mirror
+            .mirror
+            .accepted(&revocation_partner("https://trust.acme.example"))?,
+        None
+    );
     Ok(())
 }
 
@@ -285,7 +298,12 @@ fn the_strict_transport_refuses_a_loopback_partner_before_any_fetch() -> TestRes
         listener.accept().map(|_| ()).map_err(|error| error.kind()),
         Err(std::io::ErrorKind::WouldBlock)
     );
-    assert_eq!(mirror.mirror.accepted()?, None);
+    assert_eq!(
+        mirror
+            .mirror
+            .accepted(&revocation_partner("https://trust.acme.example"))?,
+        None
+    );
     Ok(())
 }
 
@@ -363,7 +381,12 @@ fn a_sync_abandoned_at_its_deadline_never_commits() -> TestResult {
     staged_rx.recv()?;
     release_tx.send(())?;
     drain(&pool);
-    assert_eq!(mirror.mirror.accepted()?, None);
+    assert_eq!(
+        mirror
+            .mirror
+            .accepted(&revocation_partner("https://trust.acme.example"))?,
+        None
+    );
 
     let mut timely = feed.clone();
     let root = sync_within(
@@ -376,7 +399,10 @@ fn a_sync_abandoned_at_its_deadline_never_commits() -> TestResult {
     )?;
     assert_eq!(root, feed.root.root);
     assert_eq!(
-        mirror.mirror.accepted()?.map(|accepted| accepted.root),
+        mirror
+            .mirror
+            .accepted(&revocation_partner("https://trust.acme.example"))?
+            .map(|accepted| accepted.root().clone()),
         Some(feed.root.root)
     );
     Ok(())

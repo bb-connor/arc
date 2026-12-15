@@ -1,5 +1,7 @@
-use chio_core_types::crypto::{verify_wrapped, verify_wrapped_bytes};
-use chio_core_types::{canonical_json_bytes, CanonicalBytes, PublicKey, Signature, SigningBackend};
+use chio_core_types::crypto::verify_wrapped;
+use chio_core_types::{
+    canonical_json_bytes, sign_wrapped_for_identity, PublicKey, Signature, Signer,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -15,9 +17,9 @@ pub const RELEASE_ATTEMPT_ACKNOWLEDGEMENT_SCHEMA: &str =
     "chio.broker-release-attempt-acknowledgement.v1";
 pub const PREPARE_DISPATCH_ACKNOWLEDGEMENT_SCHEMA: &str =
     "chio.broker-prepare-dispatch-acknowledgement.v1";
-const REGISTER_ATTEMPT_DIGEST_DOMAIN: &[u8] = b"chio.broker-register-attempt.v1\0";
+const REGISTER_ATTEMPT_DIGEST_DOMAIN: &[u8] = b"chio.broker-register-attempt.v2\0";
 const BROKER_EXECUTE_REQUEST_DIGEST_DOMAIN: &[u8] =
-    b"chio.broker-execute-request-registration.v1\0";
+    b"chio.broker-execute-request-registration.v2\0";
 const PREPARED_DISPATCH_ID_DOMAIN: &[u8] = b"chio.broker-prepared-dispatch.v1\0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,20 +106,33 @@ pub fn broker_execute_request_registration_digest(
     request: &BrokerExecuteRequest,
 ) -> Result<String> {
     request.validate_bounds()?;
-    let canonical = crate::private_request_wire::canonical_execute_bytes(request).map_err(
-        |error| match error {
-            BrokerError::UntrustedInput(
-                chio_core_types::canonical::UntrustedJsonError::Canonicalization(source),
-            ) => BrokerError::Invariant(format!(
-                "broker execute registration encoding failed: {source}"
-            )),
-            other => other,
-        },
-    )?;
-    let mut hasher = Sha256::new();
-    hasher.update(BROKER_EXECUTE_REQUEST_DIGEST_DOMAIN);
-    hasher.update(canonical.as_slice());
-    Ok(hex::encode(hasher.finalize()))
+    crate::body_identity(
+        BROKER_EXECUTE_REQUEST_DIGEST_DOMAIN,
+        &ExecuteRequestProjection::of(request)?,
+    )
+}
+
+/// The signature-free projection of an execute request: its invocation id,
+/// the capability and proof body identities and the canonical request.
+/// Re-signing the capability or proof leaves it unchanged.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ExecuteRequestProjection<'a> {
+    invocation_id: &'a str,
+    capability_digest: String,
+    proof_digest: String,
+    request: &'a crate::protocol::BrokerRequest,
+}
+
+impl<'a> ExecuteRequestProjection<'a> {
+    pub(crate) fn of(request: &'a BrokerExecuteRequest) -> Result<Self> {
+        Ok(Self {
+            invocation_id: &request.invocation_id,
+            capability_digest: crate::capability::capability_digest(&request.capability)?,
+            proof_digest: crate::proof::proof_digest(&request.proof)?,
+            request: &request.request,
+        })
+    }
 }
 
 pub fn prepared_dispatch_id(
@@ -151,7 +166,7 @@ pub fn sign_register_attempt_authorization(
     tenant_scope: String,
     registration: &AttemptRegistration,
     issued_at_unix_seconds: u64,
-    signer: &dyn SigningBackend,
+    signer: &dyn Signer,
 ) -> Result<SignedRegisterAttemptAuthorization> {
     validate_identifier(&tenant_scope, "register-attempt tenant scope", 512)?;
     if issued_at_unix_seconds == 0 {
@@ -170,37 +185,17 @@ pub fn sign_register_attempt_authorization(
         issued_at_unix_seconds,
         authority: expected_authority.clone(),
     };
-    let canonical = CanonicalBytes::from_serializable(&body).map_err(|error| {
+    let (signed, _) = sign_wrapped_for_identity(
+        signer,
+        &expected_authority,
+        REGISTER_ATTEMPT_AUTHORIZATION_SCHEMA,
+        &body,
+    )
+    .map_err(|error| {
         BrokerError::Invariant(format!(
-            "register-attempt authorization signing input encoding failed: {error}"
+            "register-attempt authorization signing failed: {error}"
         ))
     })?;
-    let signed = signer
-        .sign_wrapped_for_identity(
-            &expected_authority,
-            REGISTER_ATTEMPT_AUTHORIZATION_SCHEMA,
-            &canonical,
-        )
-        .map_err(|error| {
-            BrokerError::Invariant(format!(
-                "register-attempt authorization signing failed: {error}"
-            ))
-        })?;
-    if signed.public_key != expected_authority
-        || signed.algorithm != expected_authority.algorithm()
-        || verify_wrapped_bytes(
-            &expected_authority,
-            REGISTER_ATTEMPT_AUTHORIZATION_SCHEMA,
-            &canonical,
-            &signed.signature,
-        )
-        .is_err()
-    {
-        return Err(BrokerError::Invariant(
-            "register-attempt signing backend returned a mismatched identity or signature"
-                .to_string(),
-        ));
-    }
     Ok(SignedRegisterAttemptAuthorization {
         body,
         signature: signed.signature,
@@ -225,7 +220,6 @@ pub fn verify_register_attempt_authorization(
         || authorization.body.action != expected_action
         || authorization.body.tenant_scope != tenant_scope
         || &authorization.body.authority != trusted_authority
-        || authorization.signature.algorithm() != trusted_authority.algorithm()
         || authorization.body.registration_digest != attempt_registration_digest(registration)?
     {
         return Err(BrokerError::AuthorizationDenied(
@@ -386,7 +380,7 @@ mod tests {
     use super::*;
     use crate::budget::ExecutionQuota;
     use crate::store::derive_attempt_ids;
-    use chio_core_types::{Ed25519Backend, Keypair};
+    use chio_core_types::Keypair;
     use chio_test_support::prelude::*;
 
     fn registration() -> AttemptRegistration {
@@ -405,7 +399,7 @@ mod tests {
             request_digest,
             request_canonical_digest: "d".repeat(64),
             proof_digest: "b".repeat(64),
-            proof_key_id: "proof-key".to_string(),
+            proof_key_id: chio_core_types::KeyId::from_bytes([0x5a; 32]),
             proof_nonce: "nonce-abcdefghijkl".to_string(),
             nonce_expires_at_unix_seconds: 200,
             quotas: vec![ExecutionQuota {
@@ -420,7 +414,7 @@ mod tests {
     #[test]
     fn registration_authorization_binds_tenant_payload_time_and_authority() {
         let signer = Keypair::from_seed(&[71; 32]);
-        let backend = Ed25519Backend::new(signer.clone());
+        let backend = signer.clone();
         let registration = registration();
         let authorization = sign_register_attempt_authorization(
             RegisterAttemptAction::Register,

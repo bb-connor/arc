@@ -47,20 +47,12 @@ pub(super) async fn authenticate_session_request<'a>(
                 expected_token.as_ref(),
             ))
         }
-        RemoteAuthMode::JwtBearer { verifier } => verifier.authenticate_token(
-            &token,
-            headers,
-            origin,
-            protected_resource_metadata,
-        ),
+        RemoteAuthMode::JwtBearer { verifier } => {
+            verifier.authenticate_token(&token, headers, origin, protected_resource_metadata)
+        }
         RemoteAuthMode::IntrospectionBearer { verifier } => {
             verifier
-                .authenticate_token(
-                    &token,
-                    headers,
-                    origin,
-                    protected_resource_metadata,
-                )
+                .authenticate_token(&token, headers, origin, protected_resource_metadata)
                 .await
         }
     }
@@ -412,7 +404,7 @@ impl JwtBearerVerifier {
         let headers = headers.into();
         let (header, claims, signed_input, signature) =
             decode_jwt_parts(token, protected_resource_metadata)?;
-        let alg = JwtSignatureAlgorithm::from_header(&header, protected_resource_metadata)?;
+        let alg = bearer_jws_algorithm(&header, protected_resource_metadata)?;
         if !self.key_source.verify(
             alg,
             &header,
@@ -520,13 +512,14 @@ impl JwtBearerVerifier {
                 error,
             )
         })?;
-        sender_constraint::validate_sender_constraint(claims.cnf.as_ref(), headers)
-        .map_err(|error| {
-            let mut response =
-                unauthorized_bearer_response(&error.to_string(), protected_resource_metadata);
-            response.extensions_mut().insert(Arc::new(error));
-            response
-        })?;
+        sender_constraint::validate_sender_constraint(claims.cnf.as_ref(), headers).map_err(
+            |error| {
+                let mut response =
+                    unauthorized_bearer_response(&error.to_string(), protected_resource_metadata);
+                response.extensions_mut().insert(Arc::new(error));
+                response
+            },
+        )?;
 
         let principal = Some(build_federated_principal(
             &claims,
@@ -769,13 +762,16 @@ impl IntrospectionBearerVerifier {
                 error,
             )
         })?;
-        sender_constraint::validate_sender_constraint(claims.cnf.as_ref(), input.headers)
-        .map_err(|error| {
-            let mut response =
-                unauthorized_bearer_response(&error.to_string(), input.protected_resource_metadata);
-            response.extensions_mut().insert(Arc::new(error));
-            response
-        })?;
+        sender_constraint::validate_sender_constraint(claims.cnf.as_ref(), input.headers).map_err(
+            |error| {
+                let mut response = unauthorized_bearer_response(
+                    &error.to_string(),
+                    input.protected_resource_metadata,
+                );
+                response.extensions_mut().insert(Arc::new(error));
+                response
+            },
+        )?;
 
         let principal = Some(build_federated_principal(
             &claims,

@@ -9,7 +9,6 @@ apalache_bin="${APALACHE_BIN:-apalache-mc}"
 output_root="${CHIO_RECEIPT_TRACE_OUTPUT_DIR:-target/formal/receipt-trace}"
 report_path="${CHIO_RECEIPT_TRACE_REPORT:-target/formal/trace-validation.json}"
 target_dir="${CARGO_TARGET_DIR:-target}"
-pinned_key_path="formal/tla/trace/fixtures/native-conformance-observer-key.txt"
 
 python3 - "${output_root}" "${report_path}" "${repo_root}" <<'PY'
 from pathlib import Path
@@ -102,19 +101,21 @@ sleep 1
   --trace-monotone-negative-output "${output_root}/runtime-negative-monotone.ndjson" \
   --trace-attenuation-negative-output "${output_root}/runtime-negative-attenuation.ndjson" \
   --trace-freshness-negative-output "${output_root}/runtime-negative-freshness.ndjson" \
-  --trace-observer-key-output "${output_root}/conformance-observer-key.txt"
+  --trace-receipt-key-output "${output_root}/conformance-receipt-key.txt"
 cleanup
 trap - EXIT
 
-trusted_key="$(tr -d '\r\n' <"${pinned_key_path}")"
+# The native suite boots generated kernel authorities, so its Receipt key is
+# fresh each run. The runner writes the pk1 key it pinned for that kernel.
+trusted_key="$(tr -d '\r\n' <"${output_root}/conformance-receipt-key.txt")"
 if [[ -z "${trusted_key}" ]]; then
-  echo "check-receipt-trace: pinned conformance observer key is empty" >&2
+  echo "check-receipt-trace: generated conformance Receipt key is empty" >&2
   exit 2
 fi
 
 "${validator}" \
   --log "${output_root}/conformance.ndjson" \
-  --trusted-key "${trusted_key}" \
+  --trusted-receipt-key "${trusted_key}" \
   --apalache-bin "${apalache_bin}" \
   --require-revoke 1 \
   --require-post-revocation-evaluate 1 \
@@ -122,10 +123,10 @@ fi
   --witness-output "${output_root}/conformance-witness.itf.json" \
   --report-output "${report_path}"
 
-fixture_key="$(tr -d '\r\n' <formal/tla/trace/fixtures/trusted-observer-key.txt)"
+fixture_key="$(tr -d '\r\n' <formal/tla/trace/fixtures/trusted-receipt-key.txt)"
 "${validator}" \
   --log formal/tla/trace/fixtures/revocation-good.ndjson \
-  --trusted-key "${fixture_key}" \
+  --trusted-receipt-key "${fixture_key}" \
   --apalache-bin "${apalache_bin}" \
   --require-revoke 1 \
   --require-post-revocation-evaluate 1 \
@@ -141,7 +142,7 @@ validate_runtime_negative() {
   set +e
   "${validator}" \
     --log "${input}" \
-    --trusted-key "${trusted_key}" \
+    --trusted-receipt-key "${trusted_key}" \
     --apalache-bin "${apalache_bin}" \
     --require-revoke 1 \
     --require-post-revocation-evaluate 1 \
@@ -179,7 +180,7 @@ validate_runtime_negative "freshness" "RevocationFreshness"
 set +e
 "${validator}" \
   --log formal/tla/trace/fixtures/allow-after-revoke.ndjson \
-  --trusted-key "${fixture_key}" \
+  --trusted-receipt-key "${fixture_key}" \
   --apalache-bin "${apalache_bin}" \
   --itf-output "${output_root}/fixture-bad.itf.json" \
   --witness-output "${output_root}/fixture-bad-witness.itf.json" \
@@ -209,8 +210,7 @@ python3 scripts/check-receipt-trace-bindings.py \
   --witness "${output_root}/conformance-witness.itf.json" \
   --checker-binary "${checker_binary}" \
   --timeout-binary "${timeout_binary}" \
-  --generated-observer-key "${output_root}/conformance-observer-key.txt" \
-  --pinned-observer-key "${pinned_key_path}" \
+  --receipt-key "${output_root}/conformance-receipt-key.txt" \
   --negative-registry formal/tla/trace/negative-registry.toml \
   --extra-artifact nativeResults="${output_root}/native-results.json" \
   --extra-artifact nativeReport="${output_root}/native-report.md" \

@@ -264,7 +264,7 @@ fn audit_reference_open_preserves_auth_phase_order_and_healthy_comparison() -> T
         BrokerPrivilegedAuditEndpointConfig, BrokerPrivilegedAuditServeOutcome,
         BROKER_PRIVILEGED_AUDIT_COMMIT_SCHEMA,
     };
-    use chio_core_types::{Ed25519Backend, SigningBackend};
+    use chio_core_types::Signer;
     use std::os::unix::net::UnixStream;
     let (fixture, open) = open_fixture(false)?;
     let before_calls = fixture.live_authority_calls.load(Ordering::SeqCst);
@@ -286,8 +286,7 @@ fn audit_reference_open_preserves_auth_phase_order_and_healthy_comparison() -> T
     open.reference_commitment_sha256 = commitment.commitment_sha256().to_owned();
     let directory = crate::private_tempdir()?;
     let path = directory.path().join("audit-custody").join("audit.sock");
-    let signer: Arc<dyn SigningBackend> =
-        Arc::new(Ed25519Backend::new(Keypair::from_seed(&[3; 32])));
+    let signer: Arc<dyn Signer> = Arc::new(Keypair::from_seed(&[3; 32]));
     let trusted = signer.public_key()?;
     let endpoint = BrokerPrivilegedAuditEndpoint::bind(
         BrokerPrivilegedAuditEndpointConfig {

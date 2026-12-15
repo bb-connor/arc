@@ -45,7 +45,7 @@ impl LiveControls {
                 },
                 trusted_receipt_signer: Keypair::from_seed(&[35; 32]).public_key(),
             },
-            Arc::new(Ed25519Backend::new(Keypair::from_seed(&[34; 32]))),
+            Arc::new(Keypair::from_seed(&[34; 32])),
             "broker-revocation-domain".into(),
             verifier,
         )?);

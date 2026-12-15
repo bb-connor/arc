@@ -8,7 +8,7 @@ use axum::body::to_bytes;
 use chio_credentials::PassportLifecycleState;
 
 use super::*;
-use crate::passport_verifier::test_fixtures::passport_issued_at;
+use crate::passport_verifier::test_fixtures::{fixture_issuer_keys, passport_issued_at};
 use crate::passport_verifier::PassportStatusRegistry;
 
 type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
@@ -87,6 +87,7 @@ async fn a_dropped_write_keeps_its_permit_and_lock_until_the_write_ends() -> Tes
             &passport_issued_at(121, 1_730_000_000).map_err(|error| error.to_string())?,
             1_730_000_060,
             Default::default(),
+            &fixture_issuer_keys(),
         )
         .map_err(|error| error.to_string())?;
     let bytes = serde_json::to_vec(&registry)?;

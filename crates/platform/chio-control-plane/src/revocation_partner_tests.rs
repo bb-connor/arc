@@ -9,12 +9,12 @@ use super::{
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn key(seed: u8) -> String {
-    Keypair::from_seed(&[seed; 32]).public_key().to_hex()
+    Keypair::from_seed(&[seed; 32]).public_key().to_text()
 }
 
 fn did(seed: u8) -> Result<String, Box<dyn std::error::Error>> {
     Ok(
-        chio_did::DidChio::from_public_key(Keypair::from_seed(&[seed; 32]).public_key())?
+        chio_did::DidChio::for_public_key(&Keypair::from_seed(&[seed; 32]).public_key())
             .to_string(),
     )
 }
@@ -215,7 +215,7 @@ fn a_partner_lists_its_issuer_key_lineage_and_resolves_every_did() -> TestResult
     }));
     let loaded = RevocationPartnerRegistry::from_json(&bytes)?;
     let partner = loaded.get("acme").ok_or("partner missing")?;
-    assert_eq!(partner.issuer_dids()?, vec![did(6)?, did(7)?]);
+    assert_eq!(partner.issuer_dids(), vec![did(6)?, did(7)?]);
     for seed in [6, 7] {
         let found = loaded.by_issuer_dids(&[did(9)?, did(seed)?]);
         assert_eq!(found, vec![partner], "{seed}");

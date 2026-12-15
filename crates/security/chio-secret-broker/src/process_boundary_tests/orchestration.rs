@@ -189,7 +189,7 @@ pub(super) fn run_boundary_test() {
     let authority_server = AuthorityRpcServer::bind(
         &fixture.config.authority_socket_path,
         broker_key.public_key(),
-        Arc::new(Ed25519Backend::new(authority_key.clone())),
+        Arc::new(authority_key.clone()),
         Arc::new(BoundaryAuthority),
         30,
     )
@@ -213,7 +213,7 @@ pub(super) fn run_boundary_test() {
     broker_command
         .stdin(Stdio::null())
         .env(CONFIG_ENV, &fixture.config_path)
-        .env(CERT_ENV, &fixture.certificate_path)
+        .env(CERT_ENV, &fixture.root_certificate_path)
         .env(MASTER_FD_ENV, master_seed.as_raw_fd().to_string())
         .env(SIGNING_FD_ENV, signing_seed.as_raw_fd().to_string());
     inherit_seed_descriptors_in_child(
@@ -260,7 +260,7 @@ pub(super) fn run_boundary_test() {
             expected_peer: broker_identity,
             trusted_receipt_signer: broker_key.public_key(),
         },
-        Arc::new(Ed25519Backend::new(authority_key.clone())),
+        Arc::new(authority_key.clone()),
     )
     .test_expect("process-boundary IPC client");
     let _ = client
