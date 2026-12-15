@@ -96,20 +96,20 @@
         "resourceId": { "$ref": "#/$defs/identifier" }
       }
     },
-    "frost": {
+    "quorum": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "authorizationSlotId",
         "authorizationId",
         "actionDigest",
-        "signedEnvelopeDigest"
+        "signerSetDigest"
       ],
       "properties": {
         "authorizationSlotId": { "$ref": "#/$defs/digest" },
         "authorizationId": { "$ref": "#/$defs/digest" },
         "actionDigest": { "$ref": "#/$defs/digest" },
-        "signedEnvelopeDigest": { "$ref": "#/$defs/digest" }
+        "signerSetDigest": { "$ref": "#/$defs/digest" }
       }
     },
     "authorization": {
@@ -123,10 +123,10 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["mode", "frost"],
+          "required": ["mode", "quorum"],
           "properties": {
             "mode": { "const": "n_of_m" },
-            "frost": { "$ref": "#/$defs/frost" }
+            "quorum": { "$ref": "#/$defs/quorum" }
           }
         }
       ]

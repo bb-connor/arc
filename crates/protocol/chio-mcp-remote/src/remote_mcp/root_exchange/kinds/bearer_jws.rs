@@ -90,7 +90,6 @@ pub(super) async fn verify(
         token_iat: iat,
         token_exp: exp,
         jws: Some(JwsEvidence {
-            key_snapshot_digest: resolved.snapshot_digest,
             kid: jws.header().kid.clone(),
             alg: jws.header().alg,
         }),
