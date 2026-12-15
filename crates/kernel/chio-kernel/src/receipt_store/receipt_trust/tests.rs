@@ -226,7 +226,12 @@ fn a_valid_signature_cannot_cover_an_inconsistent_action_hash() -> TestResult {
     let mut mismatched = action()?;
     mismatched.parameters = serde_json::json!({"count": 2});
     let receipt = tool(19, mismatched)?;
-    assert!(receipt.verify_signature(&key)?);
+    // The signature is valid, but it binds parameter_hash, not the parameters,
+    // so receipt verification itself refuses the inconsistent action.
+    assert!(matches!(
+        receipt.verify_signature(&key),
+        Err(chio_core::Error::ReceiptParameterHashMismatch)
+    ));
     assert_eq!(
         trusted.verify_tool_receipt(&receipt),
         Err(ReceiptTrustError::InvalidActionHash {
