@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use chio_core_types::receipt::body::ChioReceipt;
+use chio_core_types::GOVERNANCE_RECEIPT_SCHEMA_ID;
 
 use crate::hash::canonical_sha256;
 use crate::treaty::{validate_receipt_lineage_bundle, validate_receipt_lineage_statement};
@@ -443,10 +444,11 @@ pub(super) fn proof_package_governance_receipt_ref(
             .or_else(|| body.get("kernelId"))
             .and_then(serde_json::Value::as_str)
             .ok_or("chio_buyer_review_proof_package_mismatch")?;
-        let schema_id = body
-            .get("schema")
-            .and_then(serde_json::Value::as_str)
-            .ok_or("chio_buyer_review_proof_package_mismatch")?;
+        if body.get("schema").and_then(serde_json::Value::as_str)
+            != Some(GOVERNANCE_RECEIPT_SCHEMA_ID)
+        {
+            return Err("chio_buyer_review_proof_package_mismatch");
+        }
         let signer = receipt
             .get("signer")
             .cloned()
@@ -458,7 +460,9 @@ pub(super) fn proof_package_governance_receipt_ref(
         // The signed-body reference never covers signature bytes, so a
         // re-signed receipt keeps its reference.
         let body_ref = chio_core_types::receipt::lineage::SignedBodyRef::from_export_parts(
-            schema_id, &signer, body,
+            GOVERNANCE_RECEIPT_SCHEMA_ID,
+            &signer,
+            body,
         )
         .map_err(|_| "chio_buyer_review_proof_package_mismatch")?;
         return Ok(chio_federation::bilateral_dsse::GovernanceReceiptRef {

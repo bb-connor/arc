@@ -1753,7 +1753,7 @@ fn bind_test_quorum_action(
         kernel("did:chio:org-b"),
         "file_read",
         epoch.now_unix_ms,
-        treaty_bound_extensions(&receipt, epoch.now_unix_ms, "d".repeat(64)),
+        treaty_bound_extensions(&receipt, epoch.now_unix_ms, governance_body_ref()),
     )
     .unwrap();
     predicate.co_sign = "n_of_m".to_string();
