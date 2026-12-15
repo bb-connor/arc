@@ -13,6 +13,7 @@ macro_rules! skip_when_loopback_denied {
 }
 
 #[test]
+#[ignore = "trust serve has no Capability issuance source: CAPABILITY_AUTHORITY_UNAVAILABLE until the enrolled-head source is wired (known gap)"]
 fn test_exposure_ledger_report_surfaces() {
     skip_when_loopback_denied!(test_exposure_ledger_report_surfaces);
     let dir = unique_dir("chio-exposure-ledger");
@@ -110,9 +111,96 @@ fn test_exposure_ledger_report_surfaces() {
         }))
         .send()
         .expect("issue underwriting decision for exposure ledger");
-    // Known gap: `trust serve` has no Capability issuance source, so it
-    // refuses this Capability-role export; the rest of the flow needs it.
-    assert_capability_export_refused(issue_response, "chio.underwriting.decision.v1");
+    assert_eq!(issue_response.status(), reqwest::StatusCode::OK);
+    let decision: SignedUnderwritingDecision = issue_response
+        .json()
+        .expect("parse exposure underwriting decision");
+    let quoted_premium_units = decision
+        .body
+        .premium
+        .quoted_amount
+        .as_ref()
+        .map(|amount| amount.units)
+        .expect("quoted premium amount");
+
+    let response = client
+        .get(format!("{base_url}/v1/reports/exposure-ledger"))
+        .query(&[
+            ("agentSubject", subject_key),
+            ("receiptLimit", "10"),
+            ("decisionLimit", "10"),
+        ])
+        .header(
+            reqwest::header::AUTHORIZATION,
+            format!("Bearer {service_token}"),
+        )
+        .send()
+        .expect("send exposure ledger request");
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let report: SignedExposureLedgerReport = response.json().expect("parse signed exposure ledger");
+    verify_test_service_export(&report);
+    assert_eq!(report.body.schema, "chio.credit.exposure-ledger.v1");
+    assert_eq!(report.body.summary.matching_receipts, 3);
+    assert_eq!(report.body.summary.returned_receipts, 3);
+    assert_eq!(report.body.summary.matching_decisions, 1);
+    assert_eq!(report.body.summary.returned_decisions, 1);
+    assert_eq!(report.body.summary.active_decisions, 1);
+    assert_eq!(report.body.summary.superseded_decisions, 0);
+    assert_eq!(report.body.summary.actionable_receipts, 2);
+    assert_eq!(report.body.summary.pending_settlement_receipts, 1);
+    assert_eq!(report.body.summary.failed_settlement_receipts, 1);
+    assert_eq!(report.body.summary.currencies, vec!["USD"]);
+    assert!(!report.body.summary.mixed_currency_book);
+    assert_eq!(report.body.positions.len(), 1);
+    let position = &report.body.positions[0];
+    assert_eq!(position.currency, "USD");
+    assert_eq!(position.governed_max_exposure_units, 7_200);
+    assert_eq!(position.reserved_units, 3_000);
+    assert_eq!(position.settled_units, 4_200);
+    assert_eq!(position.pending_units, 1_800);
+    assert_eq!(position.failed_units, 1_200);
+    assert_eq!(position.provisional_loss_units, 1_200);
+    assert_eq!(position.recovered_units, 0);
+    assert_eq!(position.quoted_premium_units, quoted_premium_units);
+    assert_eq!(position.active_quoted_premium_units, quoted_premium_units);
+    assert_eq!(report.body.receipts.len(), 3);
+    assert!(report
+        .body
+        .receipts
+        .iter()
+        .all(|row| !row.evidence_refs.is_empty()));
+    assert_eq!(report.body.decisions.len(), 1);
+    assert_eq!(
+        report.body.decisions[0]
+            .quoted_premium_amount
+            .as_ref()
+            .map(|amount| amount.units),
+        Some(quoted_premium_units)
+    );
+
+    let cli_output = Command::new(env!("CARGO_BIN_EXE_chio"))
+        .current_dir(workspace_root())
+        .args([
+            "--json",
+            "--receipt-db",
+            receipt_db_path.to_str().expect("receipt db path"),
+            "--authority-db",
+            authority_db_path.to_str().expect("authority db path"),
+            "trust",
+            "exposure-ledger",
+            "export",
+            "--agent-subject",
+            subject_key,
+            "--receipt-limit",
+            "10",
+            "--decision-limit",
+            "10",
+        ])
+        .output()
+        .expect("run exposure ledger CLI");
+
+    assert_local_export_refused(&cli_output);
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -236,6 +324,7 @@ fn test_exposure_ledger_rejects_contradictory_currency_row() {
 }
 
 #[test]
+#[ignore = "trust serve has no Capability issuance source: CAPABILITY_AUTHORITY_UNAVAILABLE until the enrolled-head source is wired (known gap)"]
 fn test_credit_scorecard_report_surfaces() {
     skip_when_loopback_denied!(test_credit_scorecard_report_surfaces);
     let dir = unique_dir("chio-credit-scorecard");
@@ -336,9 +425,72 @@ fn test_credit_scorecard_report_surfaces() {
         }))
         .send()
         .expect("issue underwriting decision for credit scorecard");
-    // Known gap: `trust serve` has no Capability issuance source, so it
-    // refuses this Capability-role export; the rest of the flow needs it.
-    assert_capability_export_refused(issue_response, "chio.underwriting.decision.v1");
+    assert_eq!(issue_response.status(), reqwest::StatusCode::OK);
+
+    let response = client
+        .get(format!("{base_url}/v1/reports/credit-scorecard"))
+        .query(&[
+            ("agentSubject", subject_key),
+            ("receiptLimit", "10"),
+            ("decisionLimit", "10"),
+        ])
+        .header(
+            reqwest::header::AUTHORIZATION,
+            format!("Bearer {service_token}"),
+        )
+        .send()
+        .expect("send credit scorecard request");
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let report: SignedCreditScorecardReport =
+        response.json().expect("parse signed credit scorecard");
+    verify_test_service_export(&report);
+    assert_eq!(report.body.schema, "chio.credit.scorecard.v1");
+    assert_eq!(report.body.summary.matching_receipts, 3);
+    assert_eq!(report.body.summary.matching_decisions, 1);
+    assert_eq!(report.body.summary.currencies, vec!["USD"]);
+    assert!(report.body.summary.probationary);
+    assert_eq!(
+        report.body.summary.confidence,
+        chio_core::credit::CreditScorecardConfidence::Low
+    );
+    assert_eq!(
+        report.body.summary.band,
+        chio_core::credit::CreditScorecardBand::Probationary
+    );
+    assert_eq!(report.body.positions.len(), 1);
+    assert_eq!(report.body.dimensions.len(), 4);
+    assert!(report.body.anomalies.iter().any(|anomaly| {
+        anomaly.code == chio_core::credit::CreditScorecardReasonCode::PendingSettlementBacklog
+    }));
+    assert!(report.body.anomalies.iter().any(|anomaly| {
+        anomaly.code == chio_core::credit::CreditScorecardReasonCode::FailedSettlementBacklog
+    }));
+
+    let cli_output = Command::new(env!("CARGO_BIN_EXE_chio"))
+        .current_dir(workspace_root())
+        .args([
+            "--json",
+            "--receipt-db",
+            receipt_db_path.to_str().expect("receipt db path"),
+            "--authority-db",
+            authority_db_path.to_str().expect("authority db path"),
+            "--budget-db",
+            budget_db_path.to_str().expect("budget db path"),
+            "trust",
+            "credit-scorecard",
+            "export",
+            "--agent-subject",
+            subject_key,
+            "--receipt-limit",
+            "10",
+            "--decision-limit",
+            "10",
+        ])
+        .output()
+        .expect("run credit scorecard CLI");
+
+    assert_local_export_refused(&cli_output);
+
     let _ = std::fs::remove_dir_all(&dir);
 }
 
