@@ -66,9 +66,16 @@ fn admitted_adapter(tool_name: &str) -> (OpenAiAdapter, ToolFlowDeclaration) {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        signer: signer.public_key().id(),
     };
-    let signed = chio_manifest::sign_manifest(&manifest, &signer).unwrap();
+    let signed = chio_manifest::sign_manifest(
+        &manifest,
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Manifest,
+            std::sync::Arc::new(signer.clone()),
+        ),
+    )
+    .unwrap();
     let mut registry = VerifiedManifestRegistry::default();
     registry
         .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())

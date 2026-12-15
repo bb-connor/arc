@@ -31,6 +31,8 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+chio-kernel = { workspace = true, features = ["test-support"] }
+chio-test-support = { workspace = true }
 criterion = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 wiremock = { workspace = true }

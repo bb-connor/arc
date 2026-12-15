@@ -6,13 +6,14 @@ use chio_core::capability::{
     },
     scope::{ChioScope, Constraint, ModelSafetyTier, MonetaryAmount, Operation, ToolGrant},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, KeyId, Keypair, RoleSigner};
+use chio_kernel::test_support::edge;
 use chio_kernel::{
-    ChioKernel, ExecutionNonceConfig, InMemoryExecutionNonceStore, KernelConfig, KernelError,
-    NestedFlowBridge, RuntimeAdmissionContext, RuntimeAdmissionDecision, RuntimeAdmissionHook,
-    ToolCallRequest, ToolServerConnection, DEFAULT_CHECKPOINT_BATCH_SIZE,
-    DEFAULT_MAX_STREAM_DURATION_SECS, DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    ChioKernel, ExecutionNonceConfig, InMemoryExecutionNonceStore, KernelError, NestedFlowBridge,
+    RuntimeAdmissionContext, RuntimeAdmissionDecision, RuntimeAdmissionHook, ToolCallRequest,
+    ToolServerConnection,
 };
+use chio_test_support::ctx::TestUnwrap as _;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -21,8 +22,8 @@ struct MockToolServer {
     response: Value,
 }
 
-fn valid_test_public_key() -> String {
-    Keypair::from_seed(&[23u8; 32]).public_key().to_hex()
+fn test_manifest_signer_id() -> KeyId {
+    edge::manifest_signer_id(23)
 }
 
 #[async_trait::async_trait]
@@ -168,7 +169,7 @@ fn test_manifest() -> ToolManifest {
         ],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: valid_test_public_key(),
+        signer: test_manifest_signer_id(),
     }
 }
 
@@ -177,7 +178,7 @@ fn test_config() -> OpenAiAdapterConfig {
         server_id: "openai-test".to_string(),
         server_name: "OpenAI Test".to_string(),
         server_version: "1.0.0".to_string(),
-        public_key: valid_test_public_key(),
+        signer: test_manifest_signer_id(),
     }
 }
 
@@ -267,25 +268,12 @@ fn route_failures_reach_the_model_as_fixed_messages() {
     );
 }
 
-fn test_kernel_config() -> KernelConfig {
-    KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: Vec::new(),
-        max_delegation_depth: 8,
-        policy_hash: "test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    }
+fn test_kernel() -> ChioKernel {
+    let authorities =
+        edge::role_authorities(Keypair::generate()).test_unwrap("test kernel authorities");
+    let mut config = edge::test_kernel_config(authorities);
+    config.policy_hash = "test-policy".to_string();
+    ChioKernel::new(config).test_unwrap("test kernel")
 }
 
 fn test_execution_context(
@@ -294,29 +282,29 @@ fn test_execution_context(
     server_id: &str,
     tool_name: &str,
 ) -> OpenAiExecutionContext {
-    let capability = kernel
-        .issue_capability(
-            &agent_kp.public_key(),
-            ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: server_id.to_string(),
-                    tool_name: tool_name.to_string(),
-                    operations: vec![Operation::Invoke],
-                    constraints: Vec::new(),
-                    max_invocations: None,
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
-                }],
-                resource_grants: Vec::new(),
-                prompt_grants: Vec::new(),
-            },
-            3600,
-        )
-        .expect("capability should issue");
+    let capability = edge::make_pinned_capability(
+        kernel,
+        &agent_kp.public_key(),
+        ChioScope {
+            grants: vec![ToolGrant {
+                server_id: server_id.to_string(),
+                tool_name: tool_name.to_string(),
+                operations: vec![Operation::Invoke],
+                constraints: Vec::new(),
+                max_invocations: None,
+                max_cost_per_invocation: None,
+                max_total_cost: None,
+                dpop_required: None,
+            }],
+            resource_grants: Vec::new(),
+            prompt_grants: Vec::new(),
+        },
+        3600,
+    )
+    .test_unwrap("capability should issue");
     OpenAiExecutionContext {
         capability,
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         dpop_proof: None,
         execution_nonces: BTreeMap::new(),
         governed_intent: None,
@@ -347,7 +335,7 @@ fn adapter_empty_manifests_errors() {
         tools: vec![],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: valid_test_public_key(),
+        signer: test_manifest_signer_id(),
     };
     let err = ChioOpenAiAdapter::new(test_config(), vec![empty_manifest]).unwrap_err();
     assert!(matches!(err, OpenAiAdapterError::InvalidRequest(_)));
@@ -408,7 +396,7 @@ fn openai_tool_has_parameters_schema() {
 #[test]
 fn execute_tool_call_success() {
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![test_manifest()]).unwrap();
-    let mut kernel = ChioKernel::new(test_kernel_config());
+    let mut kernel = test_kernel();
     kernel.register_tool_server(Box::new(test_server()));
     let agent_kp = Keypair::generate();
     let execution = test_execution_context(&kernel, &agent_kp, "test-srv", "get_weather");
@@ -440,7 +428,7 @@ fn execute_tool_call_success() {
 #[test]
 fn openai_host_rejects_unnegotiated_authority_before_effect_or_receipt() {
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![test_manifest()]).unwrap();
-    let mut kernel = ChioKernel::new(test_kernel_config());
+    let mut kernel = test_kernel();
     let invocations = Arc::new(AtomicUsize::new(0));
     kernel.register_tool_server(Box::new(CountingToolServer {
         invocations: Arc::clone(&invocations),
@@ -480,7 +468,7 @@ fn openai_ordinary_host_rejects_flow_required_manifest_before_exposure() {
 #[test]
 fn execute_tool_call_runtime_admission_denies_before_tool_server_dispatch() {
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![test_manifest()]).unwrap();
-    let mut kernel = ChioKernel::new(test_kernel_config());
+    let mut kernel = test_kernel();
     let invocations = Arc::new(AtomicUsize::new(0));
     kernel.register_tool_server(Box::new(CountingToolServer {
         invocations: Arc::clone(&invocations),
@@ -508,35 +496,35 @@ fn execute_tool_call_runtime_admission_denies_before_tool_server_dispatch() {
 #[test]
 fn execute_tool_call_preserves_model_metadata_for_model_constrained_grant() {
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![test_manifest()]).unwrap();
-    let mut kernel = ChioKernel::new(test_kernel_config());
+    let mut kernel = test_kernel();
     kernel.register_tool_server(Box::new(test_server()));
     let agent_kp = Keypair::generate();
-    let capability = kernel
-        .issue_capability(
-            &agent_kp.public_key(),
-            ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: "test-srv".to_string(),
-                    tool_name: "get_weather".to_string(),
-                    operations: vec![Operation::Invoke],
-                    constraints: vec![Constraint::ModelConstraint {
-                        allowed_model_ids: vec!["gpt-5".to_string()],
-                        min_safety_tier: Some(ModelSafetyTier::High),
-                    }],
-                    max_invocations: None,
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
+    let capability = edge::make_pinned_capability(
+        &kernel,
+        &agent_kp.public_key(),
+        ChioScope {
+            grants: vec![ToolGrant {
+                server_id: "test-srv".to_string(),
+                tool_name: "get_weather".to_string(),
+                operations: vec![Operation::Invoke],
+                constraints: vec![Constraint::ModelConstraint {
+                    allowed_model_ids: vec!["gpt-5".to_string()],
+                    min_safety_tier: Some(ModelSafetyTier::High),
                 }],
-                resource_grants: Vec::new(),
-                prompt_grants: Vec::new(),
-            },
-            3600,
-        )
-        .expect("capability should issue");
+                max_invocations: None,
+                max_cost_per_invocation: None,
+                max_total_cost: None,
+                dpop_required: None,
+            }],
+            resource_grants: Vec::new(),
+            prompt_grants: Vec::new(),
+        },
+        3600,
+    )
+    .test_unwrap("capability should issue");
     let execution = OpenAiExecutionContext {
         capability,
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         dpop_proof: None,
         execution_nonces: BTreeMap::new(),
         governed_intent: None,
@@ -560,34 +548,34 @@ fn execute_tool_call_preserves_model_metadata_for_model_constrained_grant() {
 #[test]
 fn execute_tool_call_treats_pending_approval_as_denied() {
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![test_manifest()]).unwrap();
-    let mut kernel = ChioKernel::new(test_kernel_config());
+    let mut kernel = test_kernel();
     kernel.register_tool_server(Box::new(test_server()));
     let agent_kp = Keypair::generate();
-    let capability = kernel
-        .issue_capability(
-            &agent_kp.public_key(),
-            ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: "test-srv".to_string(),
-                    tool_name: "get_weather".to_string(),
-                    operations: vec![Operation::Invoke],
-                    constraints: vec![Constraint::RequireApprovalAbove {
-                        threshold_units: 50,
-                    }],
-                    max_invocations: None,
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
+    let capability = edge::make_pinned_capability(
+        &kernel,
+        &agent_kp.public_key(),
+        ChioScope {
+            grants: vec![ToolGrant {
+                server_id: "test-srv".to_string(),
+                tool_name: "get_weather".to_string(),
+                operations: vec![Operation::Invoke],
+                constraints: vec![Constraint::RequireApprovalAbove {
+                    threshold_units: 50,
                 }],
-                resource_grants: Vec::new(),
-                prompt_grants: Vec::new(),
-            },
-            3600,
-        )
-        .expect("capability should issue");
+                max_invocations: None,
+                max_cost_per_invocation: None,
+                max_total_cost: None,
+                dpop_required: None,
+            }],
+            resource_grants: Vec::new(),
+            prompt_grants: Vec::new(),
+        },
+        3600,
+    )
+    .test_unwrap("capability should issue");
     let execution = OpenAiExecutionContext {
         capability,
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         dpop_proof: None,
         execution_nonces: BTreeMap::new(),
         governed_intent: Some(GovernedTransactionIntent {
@@ -624,7 +612,7 @@ fn execute_tool_call_treats_pending_approval_as_denied() {
 #[test]
 fn execute_tool_call_fails_closed_on_nonce_preflight() {
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![test_manifest()]).unwrap();
-    let mut kernel = ChioKernel::new(test_kernel_config());
+    let mut kernel = test_kernel();
     kernel.register_tool_server(Box::new(test_server()));
     let cfg = ExecutionNonceConfig {
         nonce_ttl_secs: 30,
@@ -652,7 +640,7 @@ fn execute_tool_call_fails_closed_on_nonce_preflight() {
 #[test]
 fn execute_tool_call_unknown_function() {
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![test_manifest()]).unwrap();
-    let mut kernel = ChioKernel::new(test_kernel_config());
+    let mut kernel = test_kernel();
     kernel.register_tool_server(Box::new(test_server()));
     let agent_kp = Keypair::generate();
     let execution = test_execution_context(&kernel, &agent_kp, "test-srv", "get_weather");
@@ -673,7 +661,7 @@ fn execute_tool_call_unknown_function() {
 #[test]
 fn execute_tool_call_invalid_arguments() {
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![test_manifest()]).unwrap();
-    let mut kernel = ChioKernel::new(test_kernel_config());
+    let mut kernel = test_kernel();
     kernel.register_tool_server(Box::new(test_server()));
     let agent_kp = Keypair::generate();
     let execution = test_execution_context(&kernel, &agent_kp, "test-srv", "get_weather");
@@ -716,10 +704,10 @@ fn execute_tool_call_server_error() {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: valid_test_public_key(),
+        signer: test_manifest_signer_id(),
     };
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![manifest]).unwrap();
-    let mut kernel = ChioKernel::new(test_kernel_config());
+    let mut kernel = test_kernel();
     kernel.register_tool_server(Box::new(FailingServer));
     let agent_kp = Keypair::generate();
     let execution = test_execution_context(&kernel, &agent_kp, "fail-srv", "fail");
@@ -740,7 +728,7 @@ fn execute_tool_call_server_error() {
 #[test]
 fn execute_tool_call_generates_unique_receipts() {
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![test_manifest()]).unwrap();
-    let mut kernel = ChioKernel::new(test_kernel_config());
+    let mut kernel = test_kernel();
     kernel.register_tool_server(Box::new(test_server()));
     let agent_kp = Keypair::generate();
     let execution = test_execution_context(&kernel, &agent_kp, "test-srv", "get_weather");
@@ -754,7 +742,7 @@ fn execute_tool_call_generates_unique_receipts() {
 #[test]
 fn execute_tool_calls_batch() {
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![test_manifest()]).unwrap();
-    let mut kernel = ChioKernel::new(test_kernel_config());
+    let mut kernel = test_kernel();
     kernel.register_tool_server(Box::new(test_server()));
     let agent_kp = Keypair::generate();
     let execution = test_execution_context(&kernel, &agent_kp, "test-srv", "*");
@@ -780,7 +768,7 @@ fn execute_tool_calls_batch() {
 #[test]
 fn execute_tool_calls_rejects_shared_threshold_approvals() {
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![test_manifest()]).unwrap();
-    let kernel = ChioKernel::new(test_kernel_config());
+    let kernel = test_kernel();
     let agent = Keypair::generate();
     let approver = Keypair::generate();
     let mut execution = test_execution_context(&kernel, &agent, "test-srv", "*");
@@ -788,8 +776,8 @@ fn execute_tool_calls_rejects_shared_threshold_approvals() {
         GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: "approval-openai-batch".to_string(),
-                approver: approver.public_key(),
-                subject: agent.public_key(),
+                approver: approver.public_key().id(),
+                subject: agent.public_key().id(),
                 governed_intent_hash: "a".repeat(64),
                 request_id: "openai-call-weather".to_string(),
                 threshold_proposal_hash: Some("b".repeat(64)),
@@ -797,7 +785,7 @@ fn execute_tool_calls_rejects_shared_threshold_approvals() {
                 expires_at: 2,
                 decision: GovernedApprovalDecision::Approved,
             },
-            &approver,
+            &RoleSigner::new(AuthorityRole::Subject, Arc::new(approver.clone())),
         )
         .unwrap(),
     );
@@ -824,7 +812,7 @@ fn execute_tool_calls_rejects_shared_threshold_approvals() {
 #[test]
 fn execute_tool_calls_rejects_shared_supplemental_authorization() {
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![test_manifest()]).unwrap();
-    let kernel = ChioKernel::new(test_kernel_config());
+    let kernel = test_kernel();
     let agent = Keypair::generate();
     let mut execution = test_execution_context(&kernel, &agent, "test-srv", "*");
     execution.supplemental_authorization = Some(
@@ -855,7 +843,7 @@ fn execute_tool_calls_rejects_shared_supplemental_authorization() {
 #[test]
 fn execute_tool_calls_rejects_shared_legacy_approval_token() {
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![test_manifest()]).unwrap();
-    let kernel = ChioKernel::new(test_kernel_config());
+    let kernel = test_kernel();
     let agent = Keypair::generate();
     let approver = Keypair::generate();
     let mut execution = test_execution_context(&kernel, &agent, "test-srv", "*");
@@ -866,8 +854,8 @@ fn execute_tool_calls_rejects_shared_legacy_approval_token() {
         GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: "approval-openai-legacy-batch".to_string(),
-                approver: approver.public_key(),
-                subject: agent.public_key(),
+                approver: approver.public_key().id(),
+                subject: agent.public_key().id(),
                 governed_intent_hash: "a".repeat(64),
                 request_id: "openai-call-weather".to_string(),
                 threshold_proposal_hash: None,
@@ -875,7 +863,7 @@ fn execute_tool_calls_rejects_shared_legacy_approval_token() {
                 expires_at: 2,
                 decision: GovernedApprovalDecision::Approved,
             },
-            &approver,
+            &RoleSigner::new(AuthorityRole::Subject, Arc::new(approver.clone())),
         )
         .unwrap(),
     );
@@ -902,7 +890,7 @@ fn execute_tool_calls_rejects_shared_legacy_approval_token() {
 #[test]
 fn execute_tool_calls_uses_per_call_execution_nonces() {
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![test_manifest()]).unwrap();
-    let mut kernel = ChioKernel::new(test_kernel_config());
+    let mut kernel = test_kernel();
     kernel.register_tool_server(Box::new(test_server()));
     let cfg = ExecutionNonceConfig {
         nonce_ttl_secs: 30,
@@ -1281,7 +1269,7 @@ fn execute_tool_call_with_string_result() {
         response: json!("hello world"),
     };
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![test_manifest()]).unwrap();
-    let mut kernel = ChioKernel::new(test_kernel_config());
+    let mut kernel = test_kernel();
     kernel.register_tool_server(Box::new(server));
     let agent_kp = Keypair::generate();
     let execution = test_execution_context(&kernel, &agent_kp, "test-srv", "get_weather");
@@ -1295,7 +1283,7 @@ fn execute_tool_call_with_object_result() {
         response: json!({"temp": 72}),
     };
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![test_manifest()]).unwrap();
-    let mut kernel = ChioKernel::new(test_kernel_config());
+    let mut kernel = test_kernel();
     kernel.register_tool_server(Box::new(server));
     let agent_kp = Keypair::generate();
     let execution = test_execution_context(&kernel, &agent_kp, "test-srv", "get_weather");
@@ -1327,7 +1315,7 @@ impl chio_kernel::Guard for DetailGuard {
 #[test]
 fn guard_denial_projects_only_its_family_text() {
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![test_manifest()]).unwrap();
-    let mut kernel = ChioKernel::new(test_kernel_config());
+    let mut kernel = test_kernel();
     let invocations = Arc::new(AtomicUsize::new(0));
     kernel.register_tool_server(Box::new(CountingToolServer {
         invocations: Arc::clone(&invocations),
@@ -1380,7 +1368,7 @@ impl ToolServerConnection for IncompleteToolServer {
 #[test]
 fn incomplete_denial_projects_the_generic_text_without_its_reason() {
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![test_manifest()]).unwrap();
-    let mut kernel = ChioKernel::new(test_kernel_config());
+    let mut kernel = test_kernel();
     kernel.register_tool_server(Box::new(IncompleteToolServer));
     let agent_kp = Keypair::generate();
     let execution = test_execution_context(&kernel, &agent_kp, "test-srv", "get_weather");
