@@ -2,7 +2,7 @@
 //! response or receipt supplies its own verification key.
 
 use super::{
-    CapabilityToken, CapabilityTokenBody, ChioReceipt, ChioScope, Constraint, Decision, Keypair,
+    CapabilityToken, CapabilityTokenBody, ChioReceipt, ChioScope, Constraint, Decision,
     MonetaryAmount, Operation, TierScopeCeiling, ToolGrant,
 };
 use crate::policy;
@@ -12,7 +12,6 @@ use chio_core::receipt::{
 };
 use chio_kernel::receipt_store::{ReceiptTrustController, ReceiptTrustSource, TrustedKernelKeys};
 use chio_test_support::prelude::*;
-use std::sync::Arc;
 
 const RECEIPT: u8 = 41;
 const HISTORICAL: u8 = 45;

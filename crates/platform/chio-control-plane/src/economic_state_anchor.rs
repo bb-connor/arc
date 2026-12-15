@@ -418,7 +418,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use chio_core::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
+    use chio_core::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, RoleSigner};
     use chio_core::economic_continuity::{
         qualify_generic_economic_state_batch_advance, EconomicAdmissionHandoffStateV1,
         EconomicAdmissionHandoffV1, EconomicContentV1, EconomicEffectSlotV1, EconomicEffectStateV1,

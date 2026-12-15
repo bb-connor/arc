@@ -50,7 +50,7 @@ fn schema_refusal_retains_receipt_http_conflict_status() {
 
 mod liability_verification_keys {
     use chio_core::crypto::{
-        AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleKeyResolver, RoleSigner, Signer,
+        AuthorityRole, DisjointRoleKeys, PublicKey, RoleKeyResolver, RoleSigner, Signer,
     };
 
     use super::*;
