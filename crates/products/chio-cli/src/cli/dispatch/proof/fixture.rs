@@ -1337,16 +1337,6 @@ fn add_public_settlement_deployment_provenance_to_bundle(bundle: &Path) -> Resul
         "/settlement_receipt/dispatch/contract_package_id",
         &settlement_proof_path,
     )?;
-    let root_registry_address = required_json_pointer_string(
-        &settlement_proof,
-        "/chain_snapshot/root_registry_address",
-        &settlement_proof_path,
-    )?;
-    let identity_registry_address = required_json_pointer_string(
-        &settlement_proof,
-        "/chain_snapshot/identity_registry_address",
-        &settlement_proof_path,
-    )?;
     let escrow_contract = required_json_pointer_string(
         &settlement_proof,
         "/settlement_receipt/dispatch/escrow_contract",
@@ -1363,11 +1353,6 @@ fn add_public_settlement_deployment_provenance_to_bundle(bundle: &Path) -> Resul
         .filter(|value| !value.is_empty())
         .unwrap_or("0x735F1Ba389D9D350501dB8FBbB5b52477DcaddA8")
         .to_string();
-    let registry_root = required_json_pointer_string(
-        &settlement_proof,
-        "/chain_snapshot/registry_root",
-        &settlement_proof_path,
-    )?;
     let anchor_tx_hash = required_json_pointer_string(
         &settlement_proof,
         "/settlement_receipt/reconciled_anchor_proof/chain_anchor/tx_hash",
@@ -1385,17 +1370,11 @@ fn add_public_settlement_deployment_provenance_to_bundle(bundle: &Path) -> Resul
     )?;
     let runtime_hashes =
         public_settlement_runtime_hashes(bundle, &contract_package_id, &settlement_proof_path)?;
-    let root_registry_runtime_codehash = runtime_hashes.root_registry;
-    let identity_registry_runtime_codehash = runtime_hashes.identity_registry;
     let escrow_runtime_codehash = runtime_hashes.escrow;
     let bond_vault_runtime_codehash = runtime_hashes.bond_vault;
     let reviewed_manifest_hash = public_settlement_reviewed_manifest_hash(
         &chain_id,
         &contract_package_id,
-        &root_registry_address,
-        &root_registry_runtime_codehash,
-        &identity_registry_address,
-        &identity_registry_runtime_codehash,
         &escrow_contract,
         &escrow_runtime_codehash,
         &bond_vault_contract,
@@ -1420,12 +1399,17 @@ fn add_public_settlement_deployment_provenance_to_bundle(bundle: &Path) -> Resul
         serde_json::Value::String(operator_key_hash.clone());
     settlement_proof["settlement_receipt"]["reconciled_anchor_proof"]["chain_anchor"]
         ["operator_key_hash"] = serde_json::Value::String(operator_key_hash);
-    settlement_proof["chain_snapshot"]["root_registry_runtime_codehash"] =
-        serde_json::Value::String(root_registry_runtime_codehash.to_string());
-    settlement_proof["chain_snapshot"]["identity_registry_address"] =
-        serde_json::Value::String(identity_registry_address.to_string());
-    settlement_proof["chain_snapshot"]["identity_registry_runtime_codehash"] =
-        serde_json::Value::String(identity_registry_runtime_codehash.to_string());
+    for retired in [
+        "root_registry_address",
+        "root_registry_runtime_codehash",
+        "identity_registry_address",
+        "identity_registry_runtime_codehash",
+        "registry_root",
+    ] {
+        if let Some(snapshot) = settlement_proof["chain_snapshot"].as_object_mut() {
+            snapshot.remove(retired);
+        }
+    }
     settlement_proof["chain_snapshot"]["escrow"]["escrow_runtime_codehash"] =
         serde_json::Value::String(escrow_runtime_codehash.to_string());
     settlement_proof["chain_snapshot"]["escrow"]["settlement_token_address"] =
@@ -1445,10 +1429,6 @@ fn add_public_settlement_deployment_provenance_to_bundle(bundle: &Path) -> Resul
         "create2_factory": "0x1000000000000000000000000000000000000000",
         "salt_namespace": "chio-official-web3-stack-v1",
         "settlement_token_address": settlement_token_address.clone(),
-        "root_registry_address": root_registry_address.clone(),
-        "root_registry_runtime_codehash": root_registry_runtime_codehash.clone(),
-        "identity_registry_address": identity_registry_address.clone(),
-        "identity_registry_runtime_codehash": identity_registry_runtime_codehash.clone(),
         "escrow_contract": escrow_contract.clone(),
         "escrow_runtime_codehash": escrow_runtime_codehash.clone(),
         "bond_vault_contract": bond_vault_contract.clone(),
@@ -1459,11 +1439,6 @@ fn add_public_settlement_deployment_provenance_to_bundle(bundle: &Path) -> Resul
         "witness_id": witness_id,
         "mode": "verified_cache",
         "chain_id": chain_id,
-        "registry_root": registry_root,
-        "root_registry_address": root_registry_address,
-        "root_registry_runtime_codehash": root_registry_runtime_codehash,
-        "identity_registry_address": identity_registry_address,
-        "identity_registry_runtime_codehash": identity_registry_runtime_codehash,
         "escrow_contract": escrow_contract,
         "escrow_runtime_codehash": escrow_runtime_codehash,
         "settlement_token_address": settlement_token_address,
@@ -1482,14 +1457,9 @@ fn add_public_settlement_deployment_provenance_to_bundle(bundle: &Path) -> Resul
     write_public_settlement_anchor_proof_bundle(bundle, &settlement_proof, &settlement_proof_path)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn public_settlement_reviewed_manifest_hash(
     chain_id: &str,
     contract_package_id: &str,
-    root_registry_address: &str,
-    root_registry_runtime_codehash: &str,
-    identity_registry_address: &str,
-    identity_registry_runtime_codehash: &str,
     escrow_contract: &str,
     escrow_runtime_codehash: &str,
     bond_vault_contract: &str,
@@ -1504,14 +1474,6 @@ fn public_settlement_reviewed_manifest_hash(
         "salt_namespace": "chio-official-web3-stack-v1",
         "settlement_token_address": settlement_token_address,
         "contracts": {
-            "root_registry": {
-                "address": root_registry_address,
-                "runtime_codehash": root_registry_runtime_codehash,
-            },
-            "identity_registry": {
-                "address": identity_registry_address,
-                "runtime_codehash": identity_registry_runtime_codehash,
-            },
             "escrow": {
                 "address": escrow_contract,
                 "runtime_codehash": escrow_runtime_codehash,
@@ -1769,8 +1731,6 @@ fn reseal_public_settlement_anchor_receipt(
         serde_json::to_value(statement).map_err(CliError::from)?;
     settlement_proof["settlement_receipt"]["reconciled_anchor_proof"]["chain_anchor"]
         ["anchored_merkle_root"] = serde_json::to_value(merkle_root).map_err(CliError::from)?;
-    settlement_proof["chain_snapshot"]["registry_root"] =
-        serde_json::to_value(merkle_root).map_err(CliError::from)?;
     Ok(())
 }
 
@@ -1807,12 +1767,6 @@ fn public_settlement_witness_body_hash(witness: &serde_json::Value) -> Result<St
         "witness_id": required_public_settlement_witness_string(witness, "witness_id")?,
         "mode": required_public_settlement_witness_string(witness, "mode")?,
         "chain_id": required_public_settlement_witness_string(witness, "chain_id")?,
-        "registry_root": required_public_settlement_witness_string(witness, "registry_root")?,
-        "root_registry_address": required_public_settlement_witness_string(witness, "root_registry_address")?,
-        "root_registry_runtime_codehash": required_public_settlement_witness_string(witness, "root_registry_runtime_codehash")?,
-        "identity_registry_address": required_public_settlement_witness_string(witness, "identity_registry_address")?,
-        "identity_registry_runtime_codehash": required_public_settlement_witness_string(witness, "identity_registry_runtime_codehash")?,
-        "identity_registry_operator": witness.get("identity_registry_operator").cloned().unwrap_or(serde_json::Value::Null),
         "escrow_contract": required_public_settlement_witness_string(witness, "escrow_contract")?,
         "escrow_runtime_codehash": required_public_settlement_witness_string(witness, "escrow_runtime_codehash")?,
         "settlement_token_address": required_public_settlement_witness_string(witness, "settlement_token_address")?,

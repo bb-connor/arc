@@ -688,15 +688,6 @@ fn proof_verify_rejects_public_settlement_invalid_chain_snapshot() {
     assert_public_settlement_mutation_rejected(
         |settlement_bundle| {
             settlement_bundle["chain_snapshot"] = public_settlement_chain_snapshot_json();
-            settlement_bundle["chain_snapshot"]["registry_root"] = serde_json::json!(
-                "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-            );
-        },
-        "public settlement registry root mismatch",
-    );
-    assert_public_settlement_mutation_rejected(
-        |settlement_bundle| {
-            settlement_bundle["chain_snapshot"] = public_settlement_chain_snapshot_json();
             settlement_bundle["chain_snapshot"]["escrow"]["locked_amount"]["units"] =
                 serde_json::json!(149);
         },
