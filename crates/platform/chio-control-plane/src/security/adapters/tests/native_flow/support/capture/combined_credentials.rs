@@ -46,7 +46,12 @@ fn native_captured_lifecycle_executes_with_original_runtime_approval_and_dpop() 
         assert!(
             matches!(&response.output, Some(chio_kernel::ToolCallOutput::Value(value)) if value == &fixture.request.arguments)
         );
-        assert!(crate::security::adapters::tests::native_flow::support::receipt_verifies(&fixture.kernel, &response.receipt)?);
+        assert!(
+            crate::security::adapters::tests::native_flow::support::receipt_verifies(
+                &fixture.kernel,
+                &response.receipt
+            )?
+        );
         assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1);
         let replay = fixture
             .kernel
