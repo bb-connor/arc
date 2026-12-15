@@ -25,9 +25,7 @@ mod fixture_finding_cognition;
 mod fixture_regenerate;
 #[path = "fixture_resign.rs"]
 mod fixture_resign;
-use fixture_resign::{
-    normalize_runtime_reused_nonce_fixture, normalize_runtime_security_signatures,
-};
+use fixture_resign::normalize_fixture_signatures;
 #[path = "fixture_public_settlement_runtime.rs"]
 mod fixture_public_settlement_runtime;
 #[path = "fixture_runtime_check.rs"]
@@ -258,22 +256,6 @@ struct ProofFixtureGenerateReport {
     preflight_plan_path: Option<String>,
 }
 
-#[derive(serde::Serialize)]
-struct ProofFixtureCheckpointStatementBody {
-    schema: String,
-    checkpoint_seq: u64,
-    batch_start_seq: u64,
-    batch_end_seq: u64,
-    tree_size: u64,
-    merkle_root: chio_web3::hashing::Hash,
-    issued_at: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    previous_checkpoint_sha256: Option<String>,
-    kernel_key: chio_core_types::PublicKey,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    chain_root: Option<chio_web3::hashing::Hash>,
-}
-
 pub(super) fn dispatch_proof_fixture(
     command: ProofFixtureCommands,
     json_output: bool,
@@ -362,10 +344,9 @@ fn materialize_proof_fixture(
     {
         remove_generated_negative_catalog(out)?;
     }
-    normalize_runtime_security_signatures(descriptor, out)?;
+    normalize_fixture_signatures(out)?;
     normalize_public_settlement_deployment_provenance(descriptor, out)?;
     normalize_disclosure_lineage_material(descriptor, out)?;
-    normalize_runtime_reused_nonce_fixture(descriptor, out)?;
     generate_minimal_receipt_evidence(descriptor, out)?;
     normalize_declared_evidence_graph_node_ids(descriptor, out)?;
     if descriptor.kind != "negative-transaction-passport" {
@@ -911,10 +892,9 @@ pub(super) fn copy_proof_fixture(fixture_id: &str, out: &Path) -> Result<(), Cli
     } else {
         copy_embedded_fixture(installed_fixture_path(&descriptor), out)?;
     }
-    normalize_runtime_security_signatures(&descriptor, out)?;
+    normalize_fixture_signatures(out)?;
     normalize_public_settlement_deployment_provenance(&descriptor, out)?;
     normalize_disclosure_lineage_material(&descriptor, out)?;
-    normalize_runtime_reused_nonce_fixture(&descriptor, out)?;
     normalize_declared_evidence_graph_node_ids(&descriptor, out)?;
     if descriptor.kind != "negative-transaction-passport" {
         refresh_proof_room_bundle_source_reports(out)?;
@@ -1039,6 +1019,33 @@ fn normalize_disclosure_lineage_material(
     Ok(())
 }
 
+fn generate_recursive_runtime_swarm_fixture(out: &Path) -> Result<(), CliError> {
+    if path_exists_or_is_symlink(out)? {
+        return Err(CliError::cli_other_error(format!(
+            "proof output directory already exists: {}",
+            out.display()
+        )));
+    }
+
+    let fixture_root = proof_fixture_source_root();
+    let swarm_source = fixture_root.join("swarm-authority/valid-recursive-delegation");
+    let bundle = out.join("proof-room-bundle");
+    copy_dir_contents(&swarm_source, &bundle)?;
+    strip_collected_bundle_outputs(&bundle)?;
+    add_runtime_swarm_parity_evidence(&bundle)?;
+    collect::seal_public_fixture_bundle(
+        ProofCollectKind::RuntimeSpine,
+        &bundle,
+        RECURSIVE_RUNTIME_SWARM_FIXTURE_ID,
+        &fixture_bundle_signers()?,
+    )?;
+    fs::write(
+        out.join("verifier-report.json"),
+        crate::input::read(bundle.join("verifier/report.json"))?,
+    )?;
+    Ok(())
+}
+
 fn add_runtime_swarm_parity_evidence(bundle: &Path) -> Result<(), CliError> {
     let temp_root = runtime_swarm_loopback_temp_root()?;
     let result = add_runtime_swarm_loopback_evidence(bundle, &temp_root);
@@ -1055,6 +1062,28 @@ fn add_runtime_swarm_parity_evidence(bundle: &Path) -> Result<(), CliError> {
     }
 }
 
+/// The committed fixtures' loopback role seeds: one repeated byte per role
+/// holder, no seed shared between roles. Fixture generation only.
+fn fixture_loopback_role_seeds() -> Result<chio_attest_loopback::LoopbackRoleSeeds, CliError> {
+    let hex = |byte: u8| format!("{byte:02x}").repeat(32);
+    let document = serde_json::json!({
+        "schema": chio_attest_loopback::LOOPBACK_ROLE_SEEDS_SCHEMA,
+        "leaseAuthoritySeedHex": hex(11),
+        "governanceAuthoritySeedHex": hex(12),
+        "revocationAuthoritySeedHex": hex(13),
+        "runtimePolicyIssuerSeedHex": hex(42),
+        "buyerDsseSeedHex": hex(14),
+        "buyerReceiptSeedHex": hex(15),
+        "vendors": [
+            {"vendorId": "vendor-a", "dsseSeedHex": hex(21), "receiptSeedHex": hex(24)},
+            {"vendorId": "vendor-b", "dsseSeedHex": hex(22), "receiptSeedHex": hex(25)},
+            {"vendorId": "vendor-c", "dsseSeedHex": hex(23), "receiptSeedHex": hex(26)},
+        ],
+    });
+    chio_attest_loopback::LoopbackRoleSeeds::from_json(&document.to_string())
+        .map_err(|error| CliError::cli_other_error(format!("fixture loopback role seeds: {error}")))
+}
+
 fn add_runtime_swarm_loopback_evidence(bundle: &Path, temp_root: &Path) -> Result<(), CliError> {
     create_private_runtime_swarm_directory(temp_root)?;
     let scenario_path = temp_root.join("scenario.json");
@@ -1064,6 +1093,7 @@ fn add_runtime_swarm_loopback_evidence(bundle: &Path, temp_root: &Path) -> Resul
     let static_package_json = crate::input::read_text(bundle.join("proof-package.json"))?;
     let static_report_json = crate::input::read_text(bundle.join("verifier-report.json"))?;
     chio_runtime_harness::generate_runtime_loopback_fixture(
+        &fixture_loopback_role_seeds()?,
         &scenario_path,
         &store_dir,
         RUNTIME_SWARM_LOOPBACK_NOW_UNIX_MS,
@@ -1695,21 +1725,10 @@ fn reseal_public_settlement_anchor_receipt(
     statement.batch_end_seq = statement.batch_start_seq;
     statement.tree_size = 1;
     statement.merkle_root = merkle_root;
-    statement.kernel_key = checkpoint_keypair.public_key();
-    let statement_body = ProofFixtureCheckpointStatementBody {
-        schema: statement.schema.clone(),
-        checkpoint_seq: statement.checkpoint_seq,
-        batch_start_seq: statement.batch_start_seq,
-        batch_end_seq: statement.batch_end_seq,
-        tree_size: statement.tree_size,
-        merkle_root: statement.merkle_root,
-        issued_at: statement.issued_at,
-        previous_checkpoint_sha256: statement.previous_checkpoint_sha256.clone(),
-        kernel_key: statement.kernel_key.clone(),
-        chain_root: statement.chain_root,
-    };
+    statement.signer = checkpoint_keypair.public_key().id();
+    let statement_body = chio_web3::anchors::checkpoint_statement_body(&statement);
     let signature =
-        fixture_wrapped_signature(&checkpoint_keypair, &statement_body.schema, &statement_body)
+        fixture_wrapped_signature(&checkpoint_keypair, &statement.schema, &statement_body)
             .map_err(|error| {
                 CliError::cli_other_error(format!(
                     "public settlement checkpoint statement signing failed: {}: {error}",

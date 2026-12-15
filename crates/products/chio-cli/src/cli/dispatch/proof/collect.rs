@@ -132,6 +132,22 @@ pub(super) fn seal_generated_fixture_bundle(
     )
 }
 
+/// Seal a generated public fixture bundle under its catalog `fixture_id`.
+pub(super) fn seal_public_fixture_bundle(
+    kind: ProofCollectKind,
+    bundle: &Path,
+    fixture_id: &str,
+    signers: &ProofBundleSigners,
+) -> Result<serde_json::Value, CliError> {
+    seal_collected_proof_bundle_with_fixture_id(
+        kind,
+        bundle,
+        Some(fixture_id),
+        SealVerificationMode::IsolatedFixture,
+        signers,
+    )
+}
+
 #[derive(Clone, Copy)]
 enum SealVerificationMode {
     /// Seal through a pending signature, linked into place once the bundle

@@ -1,4 +1,10 @@
 use super::*;
+use chio_errors::ErrorCodeSpec;
+use chio_errors::_generated::error_codes::{
+    TRANSACTION_AGENT_WEB_CLAIMS_REMOVED, TRANSACTION_COMMERCE_ORDER_CLAIMS_REMOVED,
+    TRANSACTION_ENTERPRISE_EXPORT_CLAIMS_REMOVED, TRANSACTION_RISK_CLAIMS_REMOVED,
+    TRANSACTION_RUNTIME_SECURITY_CLAIMS_REMOVED, TRANSACTION_TRUST_MARKET_CLAIMS_REMOVED,
+};
 use chio_errors::_generated::error_codes::{
     TRANSACTION_ARTIFACT_HASH_MISMATCH, TRANSACTION_ARTIFACT_SCHEMA_INVALID,
     TRANSACTION_AUTHORIZATION_NOT_BOUND, TRANSACTION_BUYER_REVIEW_REJECTED,
@@ -11,12 +17,6 @@ use chio_errors::_generated::error_codes::{
     TRANSACTION_TRANSPARENCY_PREVIEW_NOT_ALLOWED, TRANSACTION_VERIFIER_CONTEXT_INVALID,
     TRANSACTION_VERIFIER_FEATURE_UNSUPPORTED,
 };
-use chio_errors::_generated::error_codes::{
-    TRANSACTION_AGENT_WEB_CLAIMS_REMOVED, TRANSACTION_COMMERCE_ORDER_CLAIMS_REMOVED,
-    TRANSACTION_ENTERPRISE_EXPORT_CLAIMS_REMOVED, TRANSACTION_RISK_CLAIMS_REMOVED,
-    TRANSACTION_RUNTIME_SECURITY_CLAIMS_REMOVED, TRANSACTION_TRUST_MARKET_CLAIMS_REMOVED,
-};
-use chio_errors::ErrorCodeSpec;
 
 const PROOF_VERIFY_EXIT_GENERIC: i32 = 1;
 const PROOF_VERIFY_EXIT_REQUIRED_CLAIM_FAILED: i32 = 10;
@@ -107,7 +107,8 @@ const PROOF_VERIFY_EXIT_BY_CODE: &[(&ErrorCodeSpec, i32)] = &[
     (
         &TRANSACTION_VERIFIER_CONTEXT_INVALID,
         PROOF_VERIFY_EXIT_UNSUPPORTED_FEATURE,
-    ),    (
+    ),
+    (
         &TRANSACTION_RUNTIME_SECURITY_CLAIMS_REMOVED,
         PROOF_VERIFY_EXIT_UNSUPPORTED_FEATURE,
     ),
@@ -262,7 +263,11 @@ pub(super) fn map_public_settlement_proof_error(
         }
         Error::BindingSignatureInvalid(_)
         | Error::ProofSignatureInvalid(_)
-        | Error::SettlementSignatureInvalid(_) => &TRANSACTION_SIGNATURE_INVALID,
+        | Error::SettlementSignatureInvalid(_)
+        | Error::UnresolvedSigner { .. }
+        | Error::SignerKeyMismatch
+        | Error::RoleRefused { .. } => &TRANSACTION_SIGNATURE_INVALID,
+        Error::EmptyTrustSet(_) => &TRANSACTION_VERIFIER_CONTEXT_INVALID,
         Error::InvalidBinding(_)
         | Error::InvalidProof(_)
         | Error::InvalidSettlement(_)

@@ -2,39 +2,6 @@
 
 use super::*;
 
-pub(super) fn normalize_runtime_reused_nonce_fixture(
-    _descriptor: &ProofFixtureDescriptor,
-    out: &Path,
-) -> Result<(), CliError> {
-    let mut evidence_graph_paths = Vec::new();
-    collect_evidence_graph_paths(out, &mut evidence_graph_paths)?;
-    for evidence_graph_path in evidence_graph_paths {
-        let Some(bundle) = evidence_graph_path.parent() else {
-            continue;
-        };
-        if !bundle.join("tool-server-ack.json").is_file() {
-            continue;
-        }
-        let evidence_graph = read_json_value(&evidence_graph_path)?;
-        let has_replay_node = json_array(&evidence_graph, "nodes", &evidence_graph_path)?
-            .iter()
-            .any(|node| {
-                node.get("path").and_then(serde_json::Value::as_str)
-                    == Some("tool-server-ack-replay.json")
-                    || node.get("id").and_then(serde_json::Value::as_str)
-                        == Some("ack-runtime-replay")
-            });
-        let is_reused_nonce_case = evidence_graph_path.components().any(|component| {
-            component.as_os_str() == std::ffi::OsStr::new("runtime-reused-nonce")
-                || component.as_os_str() == std::ffi::OsStr::new("reused-nonce")
-        });
-        if has_replay_node || is_reused_nonce_case {
-            normalize_runtime_reused_nonce_bundle(bundle, &evidence_graph_path, evidence_graph)?;
-        }
-    }
-    Ok(())
-}
-
 /// Every fixture signer: the committed fixtures sign only with keys whose
 /// seed is one byte repeated.
 fn fixture_signers() -> Vec<Keypair> {
@@ -46,21 +13,17 @@ fn fixture_signers() -> Vec<Keypair> {
 /// Passes after which re-signing and digest rebinding must have settled.
 const MAX_RESIGN_PASSES: usize = 8;
 
-/// Re-signs every runtime-security and swarm-authority artifact under `out`
+/// Re-signs every swarm-authority, export-envelope and evidence-role artifact under `out`
 /// through the signing wrapper with the seed key its signer identity names,
 /// nested ones first. A stale signature on an artifact both verifiers read
 /// (task graph, route plan, join receipt) takes the swarm-authority domain
 /// in `swarm-authority/` fixtures and the runtime-security domain elsewhere.
 /// Every digest string that named a rewritten file, by file bytes or by
 /// canonical JSON, moves to the rewritten one until nothing changes.
-pub(super) fn normalize_runtime_security_signatures(
-    descriptor: &ProofFixtureDescriptor,
-    out: &Path,
-) -> Result<(), CliError> {
+pub(super) fn normalize_fixture_signatures(out: &Path) -> Result<(), CliError> {
     if !out.is_dir() {
         return Ok(());
     }
-    let swarm_domain = installed_fixture_path(descriptor).starts_with("swarm-authority/");
     let signers = fixture_signers();
     let json_paths: Vec<PathBuf> = crate::input::collection::paths(out)?
         .into_iter()
@@ -72,7 +35,7 @@ pub(super) fn normalize_runtime_security_signatures(
         for path in &json_paths {
             let original = read_json_value(path)?;
             let mut value = original.clone();
-            sign_fixture_values(&mut value, &signers, swarm_domain, path)?;
+            sign_fixture_values(&mut value, &signers, path)?;
             rebind_digests(&mut value, &moved);
             if value != original {
                 let previous_file = sha256_file(path)?;
@@ -156,7 +119,7 @@ fn evidence_role_signed(
     let Some(Ok(signature)) = value
         .get("signature")
         .and_then(serde_json::Value::as_str)
-        .map(chio_core::Signature::from_hex)
+        .map(chio_core::Signature::from_text)
     else {
         return Ok(None);
     };
@@ -173,25 +136,24 @@ fn evidence_role_signed(
     let signature =
         fixture_wrapped_signature(key, schema, &payload).map_err(|error| error.to_string())?;
     let mut signed = value.clone();
-    signed["signature"] = serde_json::Value::String(signature.to_hex());
+    signed["signature"] = serde_json::Value::String(signature.to_text());
     Ok(Some(signed))
 }
 
 fn sign_fixture_values(
     value: &mut serde_json::Value,
     signers: &[Keypair],
-    swarm_domain: bool,
     path: &Path,
 ) -> Result<(), CliError> {
     match value {
         serde_json::Value::Array(items) => {
             for item in items {
-                sign_fixture_values(item, signers, swarm_domain, path)?;
+                sign_fixture_values(item, signers, path)?;
             }
         }
         serde_json::Value::Object(object) => {
             for child in object.values_mut() {
-                sign_fixture_values(child, signers, swarm_domain, path)?;
+                sign_fixture_values(child, signers, path)?;
             }
         }
         _ => return Ok(()),
@@ -202,26 +164,14 @@ fn sign_fixture_values(
             path.display()
         ))
     };
-    let mut runtime = value.clone();
-    let runtime_signed =
-        chio_transaction_passport::sign_runtime_security_artifact(&mut runtime, signers)
-            .map_err(|error| fail(error.to_string()))?;
-    let swarm = swarm_signed(value, signers).map_err(fail)?;
-    match (runtime_signed, swarm) {
-        (false, None) => {
-            if let Some(signed) = export_envelope_signed(value, signers).map_err(fail)? {
-                *value = signed;
-            } else if let Some(signed) = evidence_role_signed(value, signers).map_err(fail)? {
-                *value = signed;
-            }
-        }
-        (true, None) => *value = runtime,
-        (false, Some(swarm)) => *value = swarm,
-        (true, Some(swarm)) => {
-            if runtime != *value && swarm != *value {
-                *value = if swarm_domain { swarm } else { runtime };
-            }
-        }
+    // The runtime-security profile is removed (#2054); only swarm,
+    // export-envelope and evidence-role artifacts are re-signed.
+    if let Some(swarm) = swarm_signed(value, signers).map_err(fail)? {
+        *value = swarm;
+    } else if let Some(signed) = export_envelope_signed(value, signers).map_err(fail)? {
+        *value = signed;
+    } else if let Some(signed) = evidence_role_signed(value, signers).map_err(fail)? {
+        *value = signed;
     }
     Ok(())
 }
@@ -280,14 +230,19 @@ fn export_envelope_signed(
     let key = signers
         .iter()
         .find(|key| key.public_key() == signer_key)
-        .ok_or_else(|| format!("no fixture key for envelope signer {}", signer_key.to_hex()))?;
+        .ok_or_else(|| {
+            format!(
+                "no fixture key for envelope signer {}",
+                signer_key.to_text()
+            )
+        })?;
     let canonical = chio_core_types::CanonicalBytes::from_serializable(payload)
         .map_err(|error| error.to_string())?;
     let signature = key
         .sign_wrapped(schema, &canonical)
         .map_err(|error| error.to_string())?;
     let mut signed = value.clone();
-    signed["signature"] = serde_json::Value::String(signature.to_hex());
+    signed["signature"] = serde_json::Value::String(signature.to_text());
     Ok(Some(signed))
 }
 
@@ -295,14 +250,24 @@ fn swarm_artifact<T: serde::de::DeserializeOwned>(value: &serde_json::Value) -> 
     crate::input::project(value.clone()).ok()
 }
 
+/// Swarm artifacts sign under the Swarm role; the first fixture key the
+/// artifact's signer identity accepts signs it.
 fn sign_with_any<T>(
     signers: &[Keypair],
     label: &str,
-    sign: impl Fn(&Keypair) -> Result<T, chio_swarm_authority::SwarmAuthorityError>,
+    sign: impl Fn(
+        &chio_core_types::crypto::RoleSigner,
+    ) -> Result<T, chio_swarm_authority::SwarmAuthorityError>,
 ) -> Result<T, String> {
     signers
         .iter()
-        .find_map(|key| sign(key).ok())
+        .find_map(|key| {
+            let signer = chio_core_types::crypto::RoleSigner::new(
+                chio_core_types::crypto::AuthorityRole::Swarm,
+                std::sync::Arc::new(key.clone()),
+            );
+            sign(&signer).ok()
+        })
         .ok_or_else(|| format!("no fixture key signs this {label}"))
 }
 
@@ -390,66 +355,4 @@ fn swarm_signed(
     let mut signed = value.clone();
     signed["signature"] = serde_json::Value::String(signature);
     Ok(Some(signed))
-}
-
-fn normalize_runtime_reused_nonce_bundle(
-    bundle: &Path,
-    evidence_graph_path: &Path,
-    mut evidence_graph: serde_json::Value,
-) -> Result<(), CliError> {
-    let source_ack_path = bundle.join("tool-server-ack.json");
-    let replay_ack_path = bundle.join("tool-server-ack-replay.json");
-    let mut replay_ack = read_json_value(&source_ack_path)?;
-    replay_ack["ack_id"] = serde_json::Value::String("ack-runtime-replay".to_string());
-    replay_ack["issued_at"] = serde_json::Value::String("2026-06-10T00:00:03Z".to_string());
-    chio_transaction_passport::sign_runtime_security_artifact(&mut replay_ack, &fixture_signers())
-        .map_err(|error| {
-            CliError::cli_other_error(format!(
-                "runtime tool-server acknowledgement signing failed: {error}"
-            ))
-        })?;
-    write_json_line_file(&replay_ack_path, &replay_ack)?;
-
-    let replay_sha256 = sha256_file(&replay_ack_path)?;
-    let nodes = json_array_mut(&mut evidence_graph, "nodes", evidence_graph_path)?;
-    let replay_node = if let Some(index) = nodes.iter().position(|node| {
-        node.get("path").and_then(serde_json::Value::as_str) == Some("tool-server-ack-replay.json")
-            || node.get("id").and_then(serde_json::Value::as_str) == Some("ack-runtime-replay")
-    }) {
-        &mut nodes[index]
-    } else {
-        nodes.push(serde_json::json!({
-            "id": replay_sha256,
-            "path": "tool-server-ack-replay.json",
-            "role": "tool-server-ack",
-            "schema": "chio.runtime.tool-server-ack.v1",
-            "sha256": replay_sha256
-        }));
-        nodes.last_mut().ok_or_else(|| {
-            CliError::cli_other_error("runtime replay ack node missing".to_string())
-        })?
-    };
-    let old_id = replay_node
-        .get("id")
-        .and_then(serde_json::Value::as_str)
-        .map(std::string::ToString::to_string);
-    let old_sha256 = replay_node
-        .get("sha256")
-        .and_then(serde_json::Value::as_str)
-        .map(std::string::ToString::to_string);
-    replay_node["id"] = serde_json::Value::String(replay_sha256.clone());
-    replay_node["path"] = serde_json::Value::String("tool-server-ack-replay.json".to_string());
-    replay_node["sha256"] = serde_json::Value::String(replay_sha256.clone());
-    for edge in json_array_mut(&mut evidence_graph, "edges", evidence_graph_path)? {
-        for field in ["from", "to"] {
-            let Some(current) = edge.get(field).and_then(serde_json::Value::as_str) else {
-                continue;
-            };
-            if old_id.as_deref() == Some(current) || old_sha256.as_deref() == Some(current) {
-                edge[field] = serde_json::Value::String(replay_sha256.clone());
-            }
-        }
-    }
-    write_json_line_file(evidence_graph_path, &evidence_graph)?;
-    Ok(())
 }
