@@ -19,17 +19,13 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use chio_core::crypto::{AuthorityRole, KeyId, Keypair, RoleSigner};
 use chio_kernel::Guard;
-use chio_wasm_guards::manifest::{
-    signed_module_message, write_signature_sidecar, SignedWasmModule, SIGNATURE_SUFFIX,
-};
+use chio_wasm_guards::manifest::{sign_module, write_signature_sidecar, SIGNATURE_SUFFIX};
 use chio_wasm_guards::{
     load_guards_from_policy, LoadError, PlaceholderEnv, PolicyCustomGuard, PolicyCustomGuards,
-    PolicyModuleSource, WasmGuardError, KNOWN_HOST_FUNCTIONS,
+    TrustedGuardModuleKeys, WasmGuardError, KNOWN_HOST_FUNCTIONS,
 };
-use ed25519_dalek::{Signer, SigningKey};
-use rand_core::OsRng;
-use sha2::{Digest, Sha256};
 use wasmtime::Engine;
 
 // ---------------------------------------------------------------------------
@@ -50,29 +46,75 @@ const WAT_IMPORTS_LOG: &str = r#"
 )
 "#;
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
-}
-
 fn write_wasm(dir: &Path, filename: &str, bytes: &[u8]) -> std::path::PathBuf {
     let p = dir.join(filename);
     std::fs::write(&p, bytes).unwrap();
     p
 }
 
-fn sign_bytes(sk: &SigningKey, bytes: &[u8], name: &str, version: &str) -> SignedWasmModule {
-    let module_hash = sha256_hex(bytes);
-    let signer_public_key = hex::encode(sk.verifying_key().to_bytes());
-    let message = signed_module_message(&module_hash, name, version, &signer_public_key)
-        .unwrap_or_else(|error| panic!("signed module message: {error}"));
-    let signature = sk.sign(&message);
-    SignedWasmModule {
-        module_hash,
-        module_name: name.to_string(),
-        version: version.to_string(),
-        signer_public_key,
-        signature: hex::encode(signature.to_bytes()),
+fn publisher(seed: u8) -> RoleSigner {
+    RoleSigner::new(
+        AuthorityRole::GuardModule,
+        Arc::new(Keypair::from_seed(&[seed; 32])),
+    )
+}
+
+fn key_id(signer: &RoleSigner) -> KeyId {
+    chio_core::crypto::Signer::public_key(signer).unwrap().id()
+}
+
+/// The host's trusted guard module keys: the seed-21 publisher only.
+fn host_trust() -> TrustedGuardModuleKeys {
+    TrustedGuardModuleKeys::new([chio_core::crypto::Signer::public_key(&publisher(21)).unwrap()])
+        .unwrap()
+}
+
+/// Write `bytes` and a sidecar signed by `signer` as `name` 1.0.0.
+fn write_signed(
+    dir: &Path,
+    filename: &str,
+    bytes: &[u8],
+    name: &str,
+    signer: &RoleSigner,
+) -> std::path::PathBuf {
+    let path = write_wasm(dir, filename, bytes);
+    let signed = sign_module(signer, bytes, name, "1.0.0").unwrap();
+    write_signature_sidecar(path.to_str().unwrap(), &signed).unwrap();
+    path
+}
+
+/// A policy entry for `name` at `path` pinned to the seed-21 publisher.
+fn spec(
+    name: &str,
+    path: &Path,
+    capabilities: Vec<String>,
+    config: serde_json::Value,
+) -> PolicyCustomGuard {
+    PolicyCustomGuard {
+        name: name.to_string(),
+        version: "1.0.0".to_string(),
+        module_path: path.to_str().unwrap().to_string(),
+        signer: key_id(&publisher(21)),
+        capabilities,
+        config,
+        fuel_limit: 1_000_000,
+        priority: 100,
+        advisory: false,
     }
+}
+
+fn load(
+    policy: &PolicyCustomGuards,
+    env: &dyn PlaceholderEnv,
+    allowed: &[String],
+) -> Result<Vec<chio_wasm_guards::WasmGuardHandle>, LoadError> {
+    load_guards_from_policy(
+        policy,
+        env,
+        allowed,
+        Arc::new(Engine::default()),
+        &host_trust(),
+    )
 }
 
 /// An environment that panics if the test reads from `std::env`. Used to prove
@@ -98,34 +140,14 @@ fn all_known_caps() -> Vec<String> {
 #[test]
 fn loads_and_verifies_signed_module() {
     let dir = tempfile::tempdir().unwrap();
-    let wasm_path = write_wasm(dir.path(), "g.wasm", MINIMAL_WASM);
-
-    let sk = SigningKey::generate(&mut OsRng);
-    let pk_hex = hex::encode(sk.verifying_key().to_bytes());
-    let signed = sign_bytes(&sk, MINIMAL_WASM, "g", "1.0.0");
-    write_signature_sidecar(wasm_path.to_str().unwrap(), &signed).unwrap();
+    let wasm_path = write_signed(dir.path(), "g.wasm", MINIMAL_WASM, "g", &publisher(21));
 
     let policy = PolicyCustomGuards {
-        modules: vec![PolicyCustomGuard {
-            name: "g".to_string(),
-            version: "1.0.0".to_string(),
-            module: PolicyModuleSource::Path {
-                module_path: wasm_path.to_str().unwrap().to_string(),
-            },
-            capabilities: vec![],
-            config: serde_json::json!({}),
-            fuel_limit: 1_000_000,
-            priority: 100,
-            advisory: false,
-            signer_public_key: Some(pk_hex),
-            allow_unsigned: false,
-        }],
+        modules: vec![spec("g", &wasm_path, vec![], serde_json::json!({}))],
     };
 
     let env = env(&[]);
-    let engine = Arc::new(Engine::default());
-    let handles =
-        load_guards_from_policy(&policy, &env, &all_known_caps(), engine).expect("load ok");
+    let handles = load(&policy, &env, &all_known_caps()).expect("load ok");
 
     assert_eq!(handles.len(), 1);
     assert_eq!(handles[0].guard().name(), "g");
@@ -138,65 +160,144 @@ fn loads_and_verifies_signed_module() {
 
 #[test]
 fn rejects_unsigned_or_badly_signed_module() {
-    // Case 1: no sidecar and no allow_unsigned -- reject.
+    // Case 1: no sidecar -- reject.
     let dir = tempfile::tempdir().unwrap();
     let wasm_path = write_wasm(dir.path(), "g.wasm", MINIMAL_WASM);
 
-    let sk = SigningKey::generate(&mut OsRng);
-    let pk_hex = hex::encode(sk.verifying_key().to_bytes());
-
     let policy = PolicyCustomGuards {
-        modules: vec![PolicyCustomGuard {
-            name: "g".to_string(),
-            version: "1.0.0".to_string(),
-            module: PolicyModuleSource::Path {
-                module_path: wasm_path.to_str().unwrap().to_string(),
-            },
-            capabilities: vec![],
-            config: serde_json::json!({}),
-            fuel_limit: 1_000_000,
-            priority: 100,
-            advisory: false,
-            signer_public_key: Some(pk_hex.clone()),
-            allow_unsigned: false,
-        }],
+        modules: vec![spec("g", &wasm_path, vec![], serde_json::json!({}))],
     };
 
     let env = env(&[]);
-    let engine = Arc::new(Engine::default());
-    let err =
-        load_guards_from_policy(&policy, &env, &all_known_caps(), engine.clone()).unwrap_err();
+    let err = load(&policy, &env, &all_known_caps()).unwrap_err();
     match err {
-        LoadError::Runtime(WasmGuardError::SignatureVerification(_)) => {}
+        LoadError::Runtime(WasmGuardError::SignatureVerification(msg)) => {
+            assert!(msg.contains("not signed"), "{msg}");
+        }
         other => panic!("expected SignatureVerification, got {other:?}"),
     }
 
-    // Case 2: sidecar signed by a *different* key than the pinned one --
-    // the policy pins `pk_hex` but the sidecar is produced by `other_sk`.
-    let other_sk = SigningKey::generate(&mut OsRng);
-    let signed_by_other = sign_bytes(&other_sk, MINIMAL_WASM, "g", "1.0.0");
-    write_signature_sidecar(wasm_path.to_str().unwrap(), &signed_by_other).unwrap();
-
-    let err =
-        load_guards_from_policy(&policy, &env, &all_known_caps(), engine.clone()).unwrap_err();
+    // Case 2: sidecar signed by a *different* key than the pinned one.
+    write_signed(dir.path(), "g.wasm", MINIMAL_WASM, "g", &publisher(22));
+    let err = load(&policy, &env, &all_known_caps()).unwrap_err();
     match err {
-        LoadError::Runtime(WasmGuardError::SignatureVerification(_)) => {}
+        LoadError::Runtime(WasmGuardError::SignatureVerification(msg)) => {
+            assert!(msg.contains("pinned signer"), "{msg}");
+        }
         other => panic!("expected SignatureVerification, got {other:?}"),
     }
 
     // Case 3: tampered bytes -- sidecar is for the *original* bytes but we
     // overwrite the module on disk.
-    let signed = sign_bytes(&sk, MINIMAL_WASM, "g", "1.0.0");
-    write_signature_sidecar(wasm_path.to_str().unwrap(), &signed).unwrap();
+    write_signed(dir.path(), "g.wasm", MINIMAL_WASM, "g", &publisher(21));
     let mut tampered = MINIMAL_WASM.to_vec();
     tampered.push(0x00);
     std::fs::write(&wasm_path, &tampered).unwrap();
 
-    let err = load_guards_from_policy(&policy, &env, &all_known_caps(), engine).unwrap_err();
+    let err = load(&policy, &env, &all_known_caps()).unwrap_err();
     match err {
         LoadError::Runtime(WasmGuardError::HashMismatch { .. }) => {}
         other => panic!("expected HashMismatch, got {other:?}"),
     }
+}
+
+#[test]
+fn untrusted_guard_module_signer_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let foreign = publisher(22);
+    let wasm_path = write_signed(dir.path(), "g.wasm", MINIMAL_WASM, "g", &foreign);
+    let mut entry = spec("g", &wasm_path, vec![], serde_json::json!({}));
+    entry.signer = key_id(&foreign);
+    let policy = PolicyCustomGuards {
+        modules: vec![entry],
+    };
+
+    let err = load(&policy, &env(&[]), &all_known_caps()).unwrap_err();
+    assert!(
+        matches!(
+            err,
+            LoadError::Runtime(WasmGuardError::GuardModuleSignerUntrusted(_))
+        ),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn changed_module_name_or_version_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let wasm_path = write_signed(dir.path(), "g.wasm", MINIMAL_WASM, "g", &publisher(21));
+
+    let renamed = PolicyCustomGuards {
+        modules: vec![spec("h", &wasm_path, vec![], serde_json::json!({}))],
+    };
+    let err = load(&renamed, &env(&[]), &all_known_caps()).unwrap_err();
+    assert!(
+        matches!(&err, LoadError::Runtime(WasmGuardError::SignatureVerification(msg)) if msg.contains("module_name")),
+        "{err:?}"
+    );
+
+    let mut entry = spec("g", &wasm_path, vec![], serde_json::json!({}));
+    entry.version = "2.0.0".to_string();
+    let bumped = PolicyCustomGuards {
+        modules: vec![entry],
+    };
+    let err = load(&bumped, &env(&[]), &all_known_caps()).unwrap_err();
+    assert!(
+        matches!(&err, LoadError::Runtime(WasmGuardError::SignatureVerification(msg)) if msg.contains("version")),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn inline_module_bytes_are_refused_at_load() {
+    let signer = key_id(&publisher(21)).to_hex();
+    // Inline bytes alone.
+    let inline = serde_json::json!({
+        "name": "g",
+        "module_bytes": [0, 97, 115, 109, 1, 0, 0, 0],
+        "signer": signer,
+    });
+    assert!(serde_json::from_value::<PolicyCustomGuard>(inline).is_err());
+    // Inline bytes beside a valid path.
+    let both = serde_json::json!({
+        "name": "g",
+        "module_path": "/opt/guards/g.wasm",
+        "module_bytes": [0, 97, 115, 109, 1, 0, 0, 0],
+        "signer": signer,
+    });
+    assert!(serde_json::from_value::<PolicyCustomGuard>(both).is_err());
+    // The path-only shape is accepted.
+    let path_only = serde_json::json!({
+        "name": "g",
+        "module_path": "/opt/guards/g.wasm",
+        "signer": signer,
+    });
+    assert!(serde_json::from_value::<PolicyCustomGuard>(path_only).is_ok());
+}
+
+#[test]
+fn retired_signing_members_are_refused_even_when_false_or_null() {
+    let signer = key_id(&publisher(21)).to_hex();
+    for (member, value) in [
+        ("allow_unsigned", serde_json::json!(false)),
+        ("allow_unsigned", serde_json::json!(true)),
+        ("signer_public_key", serde_json::Value::Null),
+        ("signer_public_key", serde_json::json!("aabbccdd")),
+    ] {
+        let mut entry = serde_json::json!({
+            "name": "g",
+            "module_path": "/opt/guards/g.wasm",
+            "signer": signer,
+        });
+        entry[member] = value;
+        assert!(
+            serde_json::from_value::<PolicyCustomGuard>(entry).is_err(),
+            "{member} must be refused"
+        );
+    }
+    // The signer pin is required.
+    let unpinned = serde_json::json!({ "name": "g", "module_path": "/opt/guards/g.wasm" });
+    assert!(serde_json::from_value::<PolicyCustomGuard>(unpinned).is_err());
 }
 
 // ---------------------------------------------------------------------------
@@ -206,30 +307,21 @@ fn rejects_unsigned_or_badly_signed_module() {
 #[test]
 fn placeholder_resolved_in_config() {
     let dir = tempfile::tempdir().unwrap();
-    let wasm_path = write_wasm(dir.path(), "g.wasm", MINIMAL_WASM);
+    let wasm_path = write_signed(dir.path(), "g.wasm", MINIMAL_WASM, "g", &publisher(21));
 
     let policy = PolicyCustomGuards {
-        modules: vec![PolicyCustomGuard {
-            name: "g".to_string(),
-            version: "1.0.0".to_string(),
-            module: PolicyModuleSource::Path {
-                module_path: wasm_path.to_str().unwrap().to_string(),
-            },
-            capabilities: vec![],
-            config: serde_json::json!({
+        modules: vec![spec(
+            "g",
+            &wasm_path,
+            vec![],
+            serde_json::json!({
                 "endpoint": "https://${API_HOST}/v1",
                 "token": "Bearer ${API_TOKEN}",
             }),
-            fuel_limit: 1_000_000,
-            priority: 100,
-            advisory: false,
-            signer_public_key: None,
-            allow_unsigned: true, // allow unsigned so placeholder-only test works
-        }],
+        )],
     };
 
     let env = env(&[("API_HOST", "example.com"), ("API_TOKEN", "secret-xyz")]);
-    let engine = Arc::new(Engine::default());
 
     // We prove resolution happened by asserting the load succeeds and the
     // config map contains the substituted values. We use the placeholder
@@ -239,7 +331,7 @@ fn placeholder_resolved_in_config() {
     assert_eq!(resolved["endpoint"], "https://example.com/v1");
     assert_eq!(resolved["token"], "Bearer secret-xyz");
 
-    let handles = load_guards_from_policy(&policy, &env, &all_known_caps(), engine).unwrap();
+    let handles = load(&policy, &env, &all_known_caps()).unwrap();
     assert_eq!(handles.len(), 1);
 }
 
@@ -254,54 +346,36 @@ fn placeholder_default_applied_when_env_missing() {
 
     // And end-to-end through the policy loader.
     let dir = tempfile::tempdir().unwrap();
-    let wasm_path = write_wasm(dir.path(), "g.wasm", MINIMAL_WASM);
+    let wasm_path = write_signed(dir.path(), "g.wasm", MINIMAL_WASM, "g", &publisher(21));
 
     let policy = PolicyCustomGuards {
-        modules: vec![PolicyCustomGuard {
-            name: "g".to_string(),
-            version: "1.0.0".to_string(),
-            module: PolicyModuleSource::Path {
-                module_path: wasm_path.to_str().unwrap().to_string(),
-            },
-            capabilities: vec![],
-            config: serde_json::json!({ "level": "${LOG_LEVEL:-info}" }),
-            fuel_limit: 1_000_000,
-            priority: 100,
-            advisory: false,
-            signer_public_key: None,
-            allow_unsigned: true,
-        }],
+        modules: vec![spec(
+            "g",
+            &wasm_path,
+            vec![],
+            serde_json::json!({ "level": "${LOG_LEVEL:-info}" }),
+        )],
     };
-    let engine = Arc::new(Engine::default());
-    let handles = load_guards_from_policy(&policy, &env, &all_known_caps(), engine).unwrap();
+    let handles = load(&policy, &env, &all_known_caps()).unwrap();
     assert_eq!(handles.len(), 1);
 }
 
 #[test]
 fn undefined_placeholder_without_default_errors() {
     let dir = tempfile::tempdir().unwrap();
-    let wasm_path = write_wasm(dir.path(), "g.wasm", MINIMAL_WASM);
+    let wasm_path = write_signed(dir.path(), "g.wasm", MINIMAL_WASM, "g", &publisher(21));
 
     let policy = PolicyCustomGuards {
-        modules: vec![PolicyCustomGuard {
-            name: "g".to_string(),
-            version: "1.0.0".to_string(),
-            module: PolicyModuleSource::Path {
-                module_path: wasm_path.to_str().unwrap().to_string(),
-            },
-            capabilities: vec![],
-            config: serde_json::json!({ "secret": "${THIS_IS_NOT_SET}" }),
-            fuel_limit: 1_000_000,
-            priority: 100,
-            advisory: false,
-            signer_public_key: None,
-            allow_unsigned: true,
-        }],
+        modules: vec![spec(
+            "g",
+            &wasm_path,
+            vec![],
+            serde_json::json!({ "secret": "${THIS_IS_NOT_SET}" }),
+        )],
     };
 
     let env: HashMap<String, String> = HashMap::new();
-    let engine = Arc::new(Engine::default());
-    let err = load_guards_from_policy(&policy, &env, &all_known_caps(), engine).unwrap_err();
+    let err = load(&policy, &env, &all_known_caps()).unwrap_err();
     match err {
         LoadError::Placeholder { guard, .. } => assert_eq!(guard, "g"),
         other => panic!("expected LoadError::Placeholder, got {other:?}"),
@@ -315,31 +389,22 @@ fn undefined_placeholder_without_default_errors() {
 #[test]
 fn capability_intersection_denies_unauthorized_host_fn() {
     let dir = tempfile::tempdir().unwrap();
-    let wasm_path = write_wasm(dir.path(), "g.wasm", MINIMAL_WASM);
+    let wasm_path = write_signed(dir.path(), "g.wasm", MINIMAL_WASM, "g", &publisher(21));
 
     // The guard asks for `chio.get_config` but the policy allowlist only
     // permits `chio.log`. Loading must fail.
     let policy = PolicyCustomGuards {
-        modules: vec![PolicyCustomGuard {
-            name: "g".to_string(),
-            version: "1.0.0".to_string(),
-            module: PolicyModuleSource::Path {
-                module_path: wasm_path.to_str().unwrap().to_string(),
-            },
-            capabilities: vec!["chio.get_config".to_string()],
-            config: serde_json::json!({}),
-            fuel_limit: 1_000_000,
-            priority: 100,
-            advisory: false,
-            signer_public_key: None,
-            allow_unsigned: true,
-        }],
+        modules: vec![spec(
+            "g",
+            &wasm_path,
+            vec!["chio.get_config".to_string()],
+            serde_json::json!({}),
+        )],
     };
 
     let env: HashMap<String, String> = HashMap::new();
-    let engine = Arc::new(Engine::default());
     let allowlist = vec!["chio.log".to_string()];
-    let err = load_guards_from_policy(&policy, &env, &allowlist, engine).unwrap_err();
+    let err = load(&policy, &env, &allowlist).unwrap_err();
     match err {
         LoadError::CapabilityDenied { guard, capability } => {
             assert_eq!(guard, "g");
@@ -356,28 +421,14 @@ fn capability_intersection_rejects_module_with_undeclared_import() {
     // boundary, not just at the policy layer.
     let dir = tempfile::tempdir().unwrap();
     let wasm_bytes = wat::parse_str(WAT_IMPORTS_LOG).unwrap();
-    let wasm_path = write_wasm(dir.path(), "g.wasm", &wasm_bytes);
+    let wasm_path = write_signed(dir.path(), "g.wasm", &wasm_bytes, "g", &publisher(21));
 
     let policy = PolicyCustomGuards {
-        modules: vec![PolicyCustomGuard {
-            name: "g".to_string(),
-            version: "1.0.0".to_string(),
-            module: PolicyModuleSource::Path {
-                module_path: wasm_path.to_str().unwrap().to_string(),
-            },
-            capabilities: vec![], // no capabilities requested
-            config: serde_json::json!({}),
-            fuel_limit: 1_000_000,
-            priority: 100,
-            advisory: false,
-            signer_public_key: None,
-            allow_unsigned: true,
-        }],
+        modules: vec![spec("g", &wasm_path, vec![], serde_json::json!({}))],
     };
 
     let env: HashMap<String, String> = HashMap::new();
-    let engine = Arc::new(Engine::default());
-    let err = load_guards_from_policy(&policy, &env, &all_known_caps(), engine).unwrap_err();
+    let err = load(&policy, &env, &all_known_caps()).unwrap_err();
     match err {
         LoadError::UndeclaredHostImport { guard, import } => {
             assert_eq!(guard, "g");
@@ -393,28 +444,19 @@ fn capability_intersection_accepts_declared_import() {
     // Loading must succeed.
     let dir = tempfile::tempdir().unwrap();
     let wasm_bytes = wat::parse_str(WAT_IMPORTS_LOG).unwrap();
-    let wasm_path = write_wasm(dir.path(), "g.wasm", &wasm_bytes);
+    let wasm_path = write_signed(dir.path(), "g.wasm", &wasm_bytes, "g", &publisher(21));
 
     let policy = PolicyCustomGuards {
-        modules: vec![PolicyCustomGuard {
-            name: "g".to_string(),
-            version: "1.0.0".to_string(),
-            module: PolicyModuleSource::Path {
-                module_path: wasm_path.to_str().unwrap().to_string(),
-            },
-            capabilities: vec!["chio.log".to_string()],
-            config: serde_json::json!({}),
-            fuel_limit: 1_000_000,
-            priority: 100,
-            advisory: false,
-            signer_public_key: None,
-            allow_unsigned: true,
-        }],
+        modules: vec![spec(
+            "g",
+            &wasm_path,
+            vec!["chio.log".to_string()],
+            serde_json::json!({}),
+        )],
     };
 
     let env: HashMap<String, String> = HashMap::new();
-    let engine = Arc::new(Engine::default());
-    let handles = load_guards_from_policy(&policy, &env, &all_known_caps(), engine).unwrap();
+    let handles = load(&policy, &env, &all_known_caps()).unwrap();
     assert_eq!(handles.len(), 1);
     assert_eq!(handles[0].granted_capabilities(), &["chio.log".to_string()]);
 }
@@ -469,34 +511,25 @@ fn loaded_guard_can_be_invoked_through_the_runtime() {
     "#;
     let wasm_bytes = wat::parse_str(wat).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let wasm_path = write_wasm(dir.path(), "deny.wasm", &wasm_bytes);
-
-    let sk = SigningKey::generate(&mut OsRng);
-    let pk_hex = hex::encode(sk.verifying_key().to_bytes());
-    let signed = sign_bytes(&sk, &wasm_bytes, "deny-all", "1.0.0");
-    write_signature_sidecar(wasm_path.to_str().unwrap(), &signed).unwrap();
+    let wasm_path = write_signed(
+        dir.path(),
+        "deny.wasm",
+        &wasm_bytes,
+        "deny-all",
+        &publisher(21),
+    );
 
     let policy = PolicyCustomGuards {
-        modules: vec![PolicyCustomGuard {
-            name: "deny-all".to_string(),
-            version: "1.0.0".to_string(),
-            module: PolicyModuleSource::Path {
-                module_path: wasm_path.to_str().unwrap().to_string(),
-            },
-            capabilities: vec![],
-            config: serde_json::json!({ "label": "${RUN_LABEL:-canary}" }),
-            fuel_limit: 1_000_000,
-            priority: 100,
-            advisory: false,
-            signer_public_key: Some(pk_hex),
-            allow_unsigned: false,
-        }],
+        modules: vec![spec(
+            "deny-all",
+            &wasm_path,
+            vec![],
+            serde_json::json!({ "label": "${RUN_LABEL:-canary}" }),
+        )],
     };
 
     let env = env(&[("RUN_LABEL", "e2e")]);
-    let engine = Arc::new(Engine::default());
-    let handles =
-        load_guards_from_policy(&policy, &env, &all_known_caps(), engine).expect("load ok");
+    let handles = load(&policy, &env, &all_known_caps()).expect("load ok");
     assert_eq!(handles.len(), 1);
 
     // Exercise the backend directly to confirm end-to-end wiring.

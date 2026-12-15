@@ -21,7 +21,7 @@ fn ipc_config() -> BrokerIpcClientConfig {
 #[test]
 fn registration_generation_binds_transport_tenant_signers_domain_and_verifier() -> TestResult {
     let (verifier, _, _) = fixture()?;
-    let signer = Arc::new(Ed25519Backend::new(Keypair::from_seed(&[34; 32])));
+    let signer = Arc::new(Keypair::from_seed(&[34; 32]));
     let original = BrokerAdmissionParticipant::new(
         ipc_config(),
         signer.clone(),
@@ -44,7 +44,7 @@ fn registration_generation_binds_transport_tenant_signers_domain_and_verifier() 
             4 => config.expected_peer.user_id += 1,
             5 => config.expected_peer.group_id += 1,
             6 => config.trusted_receipt_signer = Keypair::from_seed(&[36; 32]).public_key(),
-            7 => selected_signer = Arc::new(Ed25519Backend::new(Keypair::from_seed(&[37; 32]))),
+            7 => selected_signer = Arc::new(Keypair::from_seed(&[37; 32])),
             8 => domain = "domain-b",
             _ => verifier_config.audience = "other-broker".into(),
         }

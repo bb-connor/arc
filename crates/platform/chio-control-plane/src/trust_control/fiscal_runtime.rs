@@ -1,5 +1,5 @@
 use super::*;
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner, Signer};
 use chio_fiscal::{
     FiscalActivationHistory, FiscalActivationTarget, FiscalAdmissionAuthority,
     FiscalAdmissionTrustRegistry, FiscalAuthorityState, FiscalContinuityChange, FiscalDomain,
@@ -11,7 +11,6 @@ use chio_fiscal::{
     VerifiedFiscalProposalAdmission, VerifiedFiscalSchedule,
 };
 use chio_kernel::admission_operation::StoreMutationFence;
-use chio_open_market::fiscal_adapter::FiscalFeeScheduleBinding;
 use chio_store_sqlite::fiscal_store::SqliteFiscalStore;
 
 use crate::fiscal_runtime_readiness::production_fiscal_runtime_assembler;
@@ -28,10 +27,11 @@ pub(crate) struct TrustFiscalRuntime {
     fence: StoreMutationFence,
     anchor: Arc<dyn FiscalStateAnchor>,
     policy: FiscalGenesisPolicy,
+    enrollment: chio_fiscal::FiscalEnrollment,
     registry: FiscalRuntimeAdapterRegistry,
     admission_authority_id: String,
     admission_signer_key_epoch: u64,
-    admission_signer: Keypair,
+    admission_signer: RoleSigner,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -54,6 +54,7 @@ impl TrustFiscalRuntime {
             &self.store,
             self.anchor.as_ref(),
             &self.policy,
+            &self.enrollment,
             &self.registry,
             &self.fence,
         )
@@ -77,7 +78,7 @@ impl TrustFiscalRuntime {
     ) -> Result<VerifiedFiscalProposal, TrustFiscalOperationError> {
         let charter = current_charter(startup)
             .map_err(|error| TrustFiscalOperationError::Startup(error.to_string()))?;
-        let predecessor = match &signed.body.target {
+        let predecessor = match &signed.target {
             FiscalProposalTarget::Schedule { candidate } => {
                 let state = startup
                     .checkpoint
@@ -130,7 +131,7 @@ impl TrustFiscalRuntime {
         let proposal = self.verify_proposal_at(signed, &startup)?;
         let charter = current_charter(&startup)
             .map_err(|error| TrustFiscalOperationError::Startup(error.to_string()))?;
-        match &proposal.body().target {
+        match &proposal.signed().target {
             FiscalProposalTarget::Schedule { candidate } => {
                 let state = startup
                     .checkpoint
@@ -163,8 +164,9 @@ impl TrustFiscalRuntime {
                     .map_err(TrustFiscalOperationError::Store)?;
             }
             FiscalProposalTarget::CharterRotation { successor } => {
-                let successor = VerifiedFiscalCharter::verify(successor.as_ref().clone())
-                    .map_err(TrustFiscalOperationError::InvalidArtifact)?;
+                let successor =
+                    VerifiedFiscalCharter::verify(successor.as_ref().clone(), &self.enrollment)
+                        .map_err(TrustFiscalOperationError::InvalidArtifact)?;
                 self.store
                     .persist_charter(&successor, &self.fence)
                     .map_err(TrustFiscalOperationError::Store)?;
@@ -227,7 +229,7 @@ impl TrustFiscalRuntime {
         )
         .map_err(TrustFiscalOperationError::InvalidArtifact)?;
         if retained.signed_admission != *admission.signed()
-            || retained.admission_digest != admission.digest()
+            || retained.admission_ref != admission.body_ref()
             || retained.status != chio_fiscal::FiscalProposalAdmissionStatus::Admitted
         {
             return Err(TrustFiscalOperationError::Store(
@@ -261,7 +263,7 @@ impl TrustFiscalRuntime {
         let proposal = self.verify_proposal_at(signed_proposal, &startup)?;
         let charter = current_charter(&startup)
             .map_err(|error| TrustFiscalOperationError::Startup(error.to_string()))?;
-        let activated_at = signed_activation.body.activated_at;
+        let activated_at = signed_activation.statement.body.activated_at;
         if activated_at > trusted_now(&startup)? {
             return Err(TrustFiscalOperationError::InvalidArtifact(
                 chio_fiscal::FiscalError::InvalidField("activation.activated_at"),
@@ -281,14 +283,14 @@ impl TrustFiscalRuntime {
         )
         .map_err(TrustFiscalOperationError::InvalidArtifact)?;
         if admitted.signed_admission != *admission.signed()
-            || admitted.admission_digest != admission.digest()
+            || admitted.admission_ref != admission.body_ref()
             || admitted.status != chio_fiscal::FiscalProposalAdmissionStatus::Admitted
         {
             return Err(TrustFiscalOperationError::Store(
                 chio_store_sqlite::fiscal_store::FiscalStoreError::Conflict,
             ));
         }
-        for signed_approval in &signed_activation.body.approvals {
+        for signed_approval in &signed_activation.approvals {
             let approval = VerifiedFiscalApproval::verify(
                 signed_approval.clone(),
                 &proposal,
@@ -302,7 +304,7 @@ impl TrustFiscalRuntime {
                 .map_err(TrustFiscalOperationError::Store)?;
         }
 
-        match (&proposal.body().target, &signed_activation.body.target) {
+        match (&proposal.signed().target, &signed_activation.target) {
             (
                 FiscalProposalTarget::Schedule { candidate },
                 FiscalActivationTarget::Schedule { .. },
@@ -352,7 +354,7 @@ impl TrustFiscalRuntime {
                     &next_authority,
                     &activation,
                     &admitted
-                        .activate(activation.digest().to_owned(), candidate.body().sequence)
+                        .activate(activation.body_ref(), candidate.body().sequence)
                         .map_err(TrustFiscalOperationError::InvalidArtifact)?,
                     &candidate,
                     predecessor.as_ref(),
@@ -369,8 +371,9 @@ impl TrustFiscalRuntime {
                     ..
                 },
             ) => {
-                let successor = VerifiedFiscalCharter::verify(successor.as_ref().clone())
-                    .map_err(TrustFiscalOperationError::InvalidArtifact)?;
+                let successor =
+                    VerifiedFiscalCharter::verify(successor.as_ref().clone(), &self.enrollment)
+                        .map_err(TrustFiscalOperationError::InvalidArtifact)?;
                 let predecessors = active_schedules(&self.store, &startup)?;
                 let candidates = successor_schedules
                     .iter()
@@ -453,7 +456,7 @@ impl TrustFiscalRuntime {
                     &next_authority,
                     &activation,
                     &admitted
-                        .activate(activation.digest().to_owned(), activated_sequence)
+                        .activate(activation.body_ref(), activated_sequence)
                         .map_err(TrustFiscalOperationError::InvalidArtifact)?,
                     &successor,
                     &candidates,
@@ -507,42 +510,6 @@ impl TrustFiscalRuntime {
         }))
     }
 
-    pub(crate) fn fee_schedule_binding(
-        &self,
-        fiscal_schedule_id: &str,
-    ) -> Result<Option<FiscalFeeScheduleBinding>, TrustFiscalOperationError> {
-        match self.store.load_fee_schedule_binding(fiscal_schedule_id) {
-            Ok(binding) => Ok(Some(FiscalFeeScheduleBinding {
-                fiscal_schedule_id: binding.fiscal_schedule_id,
-                envelope_digest: binding.envelope_digest,
-            })),
-            Err(chio_store_sqlite::fiscal_store::FiscalStoreError::NotFound) => Ok(None),
-            Err(error) => Err(TrustFiscalOperationError::Store(error)),
-        }
-    }
-
-    /// Binds the signed `envelope` to its governed schedule only if `admit` accepts it
-    /// inside the binding write transaction, immediately before commit. A
-    /// refusal returns `Ok(Err(_))` with nothing persisted; fiscal failures
-    /// stay `Err(_)`.
-    pub(crate) fn bind_fee_schedule_admitted<E>(
-        &self,
-        fiscal_schedule_id: &str,
-        envelope: &chio_fiscal::fee_schedule::SignedOpenMarketFeeSchedule,
-        admit: impl FnOnce() -> Result<(), E>,
-    ) -> Result<Result<(), E>, TrustFiscalOperationError> {
-        let startup = self
-            .reconcile()
-            .map_err(|error| TrustFiscalOperationError::Startup(error.to_string()))?;
-        let schedule = self
-            .store
-            .load_verified_schedule(fiscal_schedule_id, &startup.charters)
-            .map_err(TrustFiscalOperationError::Store)?;
-        self.store
-            .bind_fee_schedule_admitted(envelope, &schedule, &self.fence, admit)
-            .map_err(TrustFiscalOperationError::Store)
-    }
-
     fn activation_history(
         &self,
         startup: &FiscalRuntimeStartup,
@@ -557,23 +524,26 @@ impl TrustFiscalRuntime {
             .map_err(TrustFiscalOperationError::Store)?;
         let mut verified = Vec::with_capacity(activations.len());
         for signed_activation in activations {
-            let activated_at = signed_activation.body.activated_at;
+            let activated_at = signed_activation.statement.body.activated_at;
             let charter = startup
                 .charters
                 .resolve(
-                    &signed_activation.body.charter_id,
-                    &signed_activation.body.charter_digest,
+                    &signed_activation.statement.body.charter_id,
+                    &signed_activation.statement.body.charter_ref,
                 )
                 .map_err(TrustFiscalOperationError::InvalidArtifact)?;
             let signed_proposal = proposals
                 .iter()
-                .find(|proposal| proposal.body.proposal_id == signed_activation.body.proposal_id)
+                .find(|proposal| {
+                    proposal.statement.body.proposal_id
+                        == signed_activation.statement.body.proposal_id
+                })
                 .ok_or_else(|| {
                     TrustFiscalOperationError::Startup(
                         "activated fiscal proposal is missing".to_owned(),
                     )
                 })?;
-            let predecessor = match &signed_proposal.body.target {
+            let predecessor = match &signed_proposal.target {
                 FiscalProposalTarget::Schedule { candidate } => candidate
                     .body
                     .supersedes_schedule_id
@@ -591,7 +561,7 @@ impl TrustFiscalRuntime {
             .map_err(TrustFiscalOperationError::InvalidArtifact)?;
             let state = self
                 .store
-                .load_admission_state(&signed_activation.body.admission_id)
+                .load_admission_state(&signed_activation.statement.body.admission_id)
                 .map_err(TrustFiscalOperationError::Store)?;
             let trust = self.admission_trust(&charter, Some(&state))?;
             let admission = VerifiedFiscalProposalAdmission::verify(
@@ -599,10 +569,10 @@ impl TrustFiscalRuntime {
                 &proposal,
                 &charter,
                 &trust,
-                signed_activation.body.activated_at,
+                signed_activation.statement.body.activated_at,
             )
             .map_err(TrustFiscalOperationError::InvalidArtifact)?;
-            let rotation_predecessors = match &signed_activation.body.target {
+            let rotation_predecessors = match &signed_activation.target {
                 FiscalActivationTarget::Schedule { .. } => Vec::new(),
                 FiscalActivationTarget::CharterRotation {
                     successor_schedules,
@@ -655,7 +625,10 @@ impl TrustFiscalRuntime {
             charter.body().governing_operator_id.clone(),
             self.admission_authority_id.clone(),
             self.admission_signer_key_epoch,
-            self.admission_signer.public_key(),
+            self.admission_signer
+                .public_key()
+                .map_err(|error| TrustFiscalOperationError::Startup(error.to_string()))?
+                .id(),
         )
         .map_err(TrustFiscalOperationError::InvalidArtifact)?;
         let mut authorities = vec![current.clone()];
@@ -665,7 +638,7 @@ impl TrustFiscalRuntime {
                 signed.body.governing_operator_id.clone(),
                 signed.body.admission_authority_id.clone(),
                 signed.body.signer_key_epoch,
-                signed.signer_key.clone(),
+                signed.signer,
             )
             .map_err(TrustFiscalOperationError::InvalidArtifact)?;
             if historical != current {
@@ -706,7 +679,7 @@ fn verify_consumed_activation(
     )
     .map_err(TrustFiscalOperationError::InvalidArtifact)?;
     let activated = admitted
-        .activate(staged.digest().to_owned(), activated_sequence)
+        .activate(staged.body_ref(), activated_sequence)
         .map_err(TrustFiscalOperationError::InvalidArtifact)?;
     VerifiedFiscalActivation::verify(
         signed,
@@ -795,7 +768,7 @@ fn current_charter(startup: &FiscalRuntimeStartup) -> Result<VerifiedFiscalChart
         .charters
         .resolve(
             &startup.checkpoint.body().pinned_charter_id,
-            &startup.checkpoint.body().pinned_charter_digest,
+            &startup.checkpoint.body().pinned_charter_ref,
         )
         .map_err(fiscal_startup_error)
 }
@@ -812,7 +785,7 @@ pub(crate) fn compose_trust_fiscal_runtime(
     })?;
     let store = authority.fiscal_store();
     let charters = store
-        .load_charter_registry()
+        .load_charter_registry(&config.enrollment)
         .map_err(fiscal_startup_error)?;
     let anchor = compose_fiscal_state_anchor(RemoteFiscalStateAnchorConfig {
         base_url: config.anchor_url.clone(),
@@ -847,11 +820,15 @@ pub(crate) fn compose_trust_fiscal_runtime_with_anchor(
                 config.admission_signing_seed_path.display()
             ))
         })?;
-    let admission_signer = Keypair::from_seed_hex(seed_hex.trim()).map_err(fiscal_startup_error)?;
+    let admission_signer = RoleSigner::new(
+        AuthorityRole::Subject,
+        Arc::new(Keypair::from_seed_hex(seed_hex.trim()).map_err(fiscal_startup_error)?),
+    );
     reconcile_fiscal_runtime_startup(
         &store,
         anchor.as_ref(),
         &config.genesis_policy,
+        &config.enrollment,
         &registry,
         &fence,
     )
@@ -861,6 +838,7 @@ pub(crate) fn compose_trust_fiscal_runtime_with_anchor(
         fence,
         anchor,
         policy: config.genesis_policy.clone(),
+        enrollment: config.enrollment.clone(),
         registry,
         admission_authority_id: config.admission_authority_id.clone(),
         admission_signer_key_epoch: config.admission_signer_key_epoch,
@@ -883,12 +861,13 @@ mod tests {
         FiscalAuthorityState, FiscalBootstrapState, FiscalCharterRegistry,
         FiscalContinuityCheckpointBuilder, FiscalDomain, FiscalDomainState, FiscalParams,
         FiscalProposalBuilder, FiscalProposalTarget, FiscalRuntimeReadinessBuilder,
-        FiscalScheduleBuilder, FiscalStateAnchorError, SignedFiscalCharter,
-        SignedFiscalContinuityCheckpoint, VerifiedFiscalCharter,
+        FiscalScheduleBuilder, FiscalStateAnchorError, SignedFiscalContinuityCheckpoint,
         VerifiedFiscalContinuityCheckpoint, VerifiedFiscalRuntimeReadiness,
     };
 
-    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+    use crate::fiscal_runtime_startup::tests::{
+        fixture_bytes, fixture_charter, fixture_signer, TestResult,
+    };
 
     struct FixedAnchor(SignedFiscalContinuityCheckpoint);
 
@@ -899,33 +878,24 @@ mod tests {
 
         fn compare_and_swap(
             &self,
-            _expected_checkpoint_digest: &str,
+            _expected_checkpoint_ref: chio_core::receipt::lineage::SignedBodyRef,
             _advance: &chio_fiscal::VerifiedFiscalContinuityAdvance,
         ) -> Result<SignedFiscalContinuityCheckpoint, FiscalStateAnchorError> {
             Err(FiscalStateAnchorError::Conflict)
         }
     }
 
-    fn fixture_bytes(name: &str) -> TestResult<Vec<u8>> {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "../../../spec/schemas/chio-fiscal/v1/fixtures/{name}.positive.json"
-        ));
-        Ok(std::fs::read(path)?)
-    }
-
     #[test]
     fn service_composition_recomputes_readiness_before_serving() -> TestResult {
         let policy: FiscalGenesisPolicy =
             serde_json::from_slice(&fixture_bytes("genesis-policy")?)?;
-        let charter = VerifiedFiscalCharter::verify(
-            serde_json::from_slice::<SignedFiscalCharter>(&fixture_bytes("charter")?)?,
-        )?;
-        let charters = FiscalCharterRegistry::new(vec![charter.signed().clone()])?;
+        let (enrollment, charter) = fixture_charter()?;
+        let charters = FiscalCharterRegistry::new(vec![charter.clone()])?;
         let registry = production_fiscal_runtime_assembler()?.self_test_and_build_registry(
             env!("CARGO_PKG_VERSION"),
             FISCAL_RUNTIME_SCHEMA_VERSION,
         )?;
-        let anchor_key = Keypair::from_seed(&[8; 32]);
+        let anchor_key = fixture_signer(8);
         let readiness = VerifiedFiscalRuntimeReadiness::verify(
             FiscalRuntimeReadinessBuilder {
                 readiness_sequence: 1,
@@ -935,15 +905,16 @@ mod tests {
             .sign(&policy, &anchor_key)?,
             &policy,
             registry,
+            enrollment.keys(),
         )?;
         let checkpoint = VerifiedFiscalContinuityCheckpoint::verify(
             FiscalContinuityCheckpointBuilder {
                 continuity_sequence: 0,
-                previous_checkpoint_digest: None,
+                previous_checkpoint_ref: None,
                 pinned_charter_id: charter.body().charter_id.clone(),
-                pinned_charter_digest: charter.digest().to_owned(),
+                pinned_charter_ref: charter.body_ref(),
                 pinned_charter_sequence: charter.body().sequence,
-                runtime_readiness_digest: readiness.digest().to_owned(),
+                runtime_readiness_ref: readiness.body_ref(),
                 domains: [
                     FiscalDomain::TierLimits,
                     FiscalDomain::MarketplaceDiscountPerHundred,
@@ -988,6 +959,7 @@ mod tests {
         )?;
         let config = TrustFiscalRuntimeConfig {
             genesis_policy: policy,
+            enrollment: enrollment.clone(),
             anchor_url: "https://fiscal-anchor.example".to_owned(),
             anchor_bearer_token: "fixture-token".to_owned(),
             anchor_timeout: Duration::from_secs(1),
@@ -1003,8 +975,8 @@ mod tests {
         )?;
 
         let reconciled = runtime.reconcile()?;
-        assert_eq!(reconciled.checkpoint.digest(), checkpoint.digest());
-        assert_eq!(reconciled.readiness.digest(), readiness.digest());
+        assert_eq!(reconciled.checkpoint.body_ref(), checkpoint.body_ref());
+        assert_eq!(reconciled.readiness.body_ref(), readiness.body_ref());
         assert_eq!(runtime.policy, config.genesis_policy);
         assert_eq!(runtime.store.load_authority_state()?, authority_state);
         assert_eq!(runtime.fence, authority.mutation_fence());
@@ -1053,7 +1025,7 @@ mod tests {
             issued_at: 50,
             issued_by: "operator.example".to_owned(),
         }
-        .sign(&charter, None, &Keypair::from_seed(&[9; 32]))?;
+        .sign(&charter, None, &fixture_signer(9))?;
         let signed_proposal = FiscalProposalBuilder {
             target: FiscalProposalTarget::Schedule {
                 candidate: Box::new(candidate.clone()),
@@ -1061,7 +1033,7 @@ mod tests {
             rationale_digest: sha256_hex(b"fixture rationale"),
             proposed_at: 50,
         }
-        .sign(&Keypair::from_seed(&[2; 32]))?;
+        .sign(&fixture_signer(2))?;
         assert_eq!(
             runtime.preview_proposal(signed_proposal.clone())?.signed(),
             &signed_proposal
@@ -1069,7 +1041,7 @@ mod tests {
         let persisted = runtime.persist_proposal(signed_proposal)?;
         assert_eq!(
             persisted.body().proposal_id,
-            persisted.signed().body.proposal_id
+            persisted.signed().statement.body.proposal_id
         );
         assert_eq!(
             runtime
@@ -1079,7 +1051,7 @@ mod tests {
             &candidate
         );
 
-        let historical_signer = Keypair::from_seed(&[6; 32]);
+        let historical_signer = fixture_signer(6);
         let historical_signed = chio_fiscal::FiscalProposalAdmissionBuilder {
             admission_sequence: 1,
             admitted_at: 55,
@@ -1092,7 +1064,7 @@ mod tests {
                 charter.body().governing_operator_id.clone(),
                 "fiscal-admission".to_owned(),
                 7,
-                historical_signer.public_key(),
+                historical_signer.public_key()?.id(),
             )?])?;
         let historical = VerifiedFiscalProposalAdmission::verify(
             historical_signed,

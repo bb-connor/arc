@@ -130,11 +130,10 @@ impl ExportSelection {
                 .map_err(ReceiptStoreError::from)?;
         }
         for checkpoint in &bundle.checkpoints {
-            let carried = &checkpoint.body.kernel_key;
-            if !self
+            if self
                 .checkpoints
-                .resolve(AuthorityRole::Checkpoint, &carried.id())
-                .is_some_and(|key| key.id() == carried.id() && key.as_bytes() == carried.as_bytes())
+                .resolve(AuthorityRole::Checkpoint, &checkpoint.body.signer)
+                .is_none()
             {
                 return Err(BundleVerifyError::trust_missing(
                     "checkpoint signer is outside the enrolled Checkpoint keys",

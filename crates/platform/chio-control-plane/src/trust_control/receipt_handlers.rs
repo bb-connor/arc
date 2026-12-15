@@ -612,8 +612,7 @@ pub(crate) async fn handle_behavioral_feed_report(
     match build_signed_behavioral_feed(
         receipt_store,
         state.config.budget_db_path.as_deref(),
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         &query,
         &state.config.receipt_trust,
     ) {

@@ -14,8 +14,6 @@ pub mod issuance;
 pub mod public_registry;
 #[path = "service_runtime/remote_admission.rs"]
 pub(crate) mod remote_admission;
-#[path = "service_runtime/remote_authority.rs"]
-pub mod remote_authority;
 #[path = "service_runtime/remote_stores.rs"]
 pub mod remote_stores;
 #[path = "service_runtime/reputation.rs"]

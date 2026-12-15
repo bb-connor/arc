@@ -211,9 +211,18 @@ pub struct WalletExchangeStatusResponse {
     pub identity_assertion: Option<ChioIdentityAssertion>,
 }
 
+/// The OID4VP direct-post form. `holder_key_binding` (JSON of a
+/// `SignedHolderKeyBinding`) and `holder_keys` (JSON of a `KeySet` holding
+/// exactly the subject key and the holder key) are required (CR-1); they are
+/// optional here only so the handler can refuse their absence with a named
+/// 400 reason.
 #[derive(Debug, Deserialize)]
 pub struct Oid4vpDirectPostForm {
     pub response: String,
+    #[serde(default)]
+    pub holder_key_binding: Option<String>,
+    #[serde(default)]
+    pub holder_keys: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -420,7 +429,7 @@ pub(crate) fn build_federated_delegation_anchor_snapshot(
             sha256_hex(&canonical_json_bytes(&anchor_descriptor)?)
         ),
         subject_key: subject_key.to_string(),
-        issuer_key: policy.body.signer_public_key.to_hex(),
+        issuer_key: policy.body.signer_public_key.id().to_hex(),
         issued_at: now,
         expires_at: parent_capability
             .map(|snapshot| snapshot.expires_at.min(policy.body.expires_at))
@@ -856,20 +865,24 @@ pub struct LiabilityClaimSettlementReceiptIssueRequest {
 mod capability_snapshot_tests {
     use super::*;
 
+    /// The Capability issuer of every snapshot token.
+    const ISSUER_SEED: u8 = 81;
+    /// The subject of `signed_token`.
+    const SUBJECT_SEED: u8 = 82;
+
     fn signed_token() -> Result<CapabilityToken, Box<dyn std::error::Error>> {
-        let issuer = chio_core::crypto::Keypair::generate();
         Ok(CapabilityToken::sign(
             chio_core::capability::token::CapabilityTokenBody {
                 id: "snapshot-token".to_string(),
-                issuer: issuer.public_key(),
-                subject: chio_core::crypto::Keypair::generate().public_key(),
+                issuer: crate::test_keys::key_id(ISSUER_SEED),
+                subject: crate::test_keys::key_id(SUBJECT_SEED),
                 scope: ChioScope::default(),
                 issued_at: 100,
                 expires_at: 200,
                 delegation_chain: Vec::new(),
                 aggregate_invocation_budget: None,
             },
-            &issuer,
+            &crate::test_keys::capability_signer(ISSUER_SEED),
         )?)
     }
 
@@ -884,7 +897,7 @@ mod capability_snapshot_tests {
             .signed_capability
             .ok_or_else(|| std::io::Error::other("signed token missing"))?;
         assert_eq!(persisted.id, token.id);
-        assert_eq!(persisted.signature.to_hex(), token.signature.to_hex());
+        assert_eq!(persisted.signature.to_text(), token.signature.to_text());
         assert_eq!(
             snapshot.provenance,
             chio_core::receipt::evidence::CapabilitySnapshotProvenance::SignedToken
@@ -897,7 +910,7 @@ mod capability_snapshot_tests {
     fn federated_anchor_keeps_upstream_edge_out_of_signed_lineage(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let parent = build_capability_snapshot(&signed_token()?, 0, None)?;
-        let signer = chio_core::crypto::Keypair::generate();
+        let signer = crate::test_keys::keypair(83);
         let body = FederatedDelegationPolicyBody {
             schema: FEDERATED_DELEGATION_POLICY_SCHEMA.to_string(),
             issuer: "issuer".to_string(),
@@ -928,7 +941,7 @@ mod capability_snapshot_tests {
             policy_ref: None,
             policy: None,
         };
-        let subject = chio_core::crypto::Keypair::generate().public_key().to_hex();
+        let subject = crate::test_keys::key_id(84).to_hex();
 
         let anchor = build_federated_delegation_anchor_snapshot(
             &policy,
@@ -948,7 +961,11 @@ mod capability_snapshot_tests {
             anchor.provenance,
             chio_core::receipt::evidence::CapabilitySnapshotProvenance::SyntheticAnchor
         );
-        anchor.validate()?;
+        // A synthetic anchor never resolves an issuer; the pins are unused.
+        anchor.validate(&crate::test_keys::pins(&[(
+            chio_core::crypto::AuthorityRole::Capability,
+            ISSUER_SEED,
+        )]))?;
         Ok(())
     }
 
@@ -1016,30 +1033,33 @@ mod capability_snapshot_tests {
         use chio_core::capability::attenuation::{Attenuation, DelegationLink, DelegationLinkBody};
         use chio_core::capability::scope::{Constraint, Operation, ToolGrant};
 
-        let issuer = chio_core::crypto::Keypair::generate();
-        let delegatee = chio_core::crypto::Keypair::generate();
+        use chio_core::crypto::{AuthorityRole, KeySet};
+
+        // The Capability issuer, the Subject delegator of the one link and
+        // the delegatee the token is bound to.
+        let (issuer, delegator, delegatee) = (ISSUER_SEED, 85, 86);
         let link = DelegationLink::sign(
             DelegationLinkBody {
                 capability_id: "snapshot-parent".to_string(),
-                delegator: issuer.public_key(),
-                delegatee: delegatee.public_key(),
+                delegator: crate::test_keys::key_id(delegator),
+                delegatee: crate::test_keys::key_id(delegatee),
                 attenuations: vec![Attenuation::AddConstraint {
                     server_id: "srv".to_string(),
                     tool_name: "read".to_string(),
                     constraint: Constraint::DomainExact("a.example".to_string()),
                 }],
                 timestamp: 100,
-                scope_hash: None,
+                scope_hash: chio_core::capability::attenuation::scope_hash(&ChioScope::default())?,
                 aggregate_budget: None,
                 cumulative_approval: None,
             },
-            &issuer,
+            &crate::test_keys::role_signer(delegator, AuthorityRole::Subject),
         )?;
-        let capability = CapabilityToken::sign(
+        let capability = CapabilityToken::sign_with_keys(
             chio_core::capability::token::CapabilityTokenBody {
                 id: "snapshot-token".to_string(),
-                issuer: issuer.public_key(),
-                subject: delegatee.public_key(),
+                issuer: crate::test_keys::key_id(issuer),
+                subject: crate::test_keys::key_id(delegatee),
                 scope: ChioScope {
                     grants: vec![ToolGrant {
                         server_id: "srv".to_string(),
@@ -1059,7 +1079,8 @@ mod capability_snapshot_tests {
                 delegation_chain: vec![link],
                 aggregate_invocation_budget: None,
             },
-            &issuer,
+            KeySet::from_untrusted_keys([crate::test_keys::public_key(delegator)])?,
+            &crate::test_keys::capability_signer(issuer),
         )?;
         let honest = String::from_utf8(serde_json::to_vec(&RecordCapabilitySnapshotRequest {
             capability,

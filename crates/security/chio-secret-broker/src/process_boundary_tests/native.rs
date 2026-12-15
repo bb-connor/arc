@@ -188,7 +188,7 @@ fn run_native_delivery_with_observer_delay(
         .stdin(Stdio::piped())
         .env(START_GATE_ENV, "1")
         .env(CONFIG_ENV, &fixture.config_path)
-        .env(CERT_ENV, &fixture.certificate_path)
+        .env(CERT_ENV, &fixture.root_certificate_path)
         .env(MASTER_FD_ENV, master.as_raw_fd().to_string())
         .env(SIGNING_FD_ENV, signing.as_raw_fd().to_string());
     inherit_seed_descriptors_in_child(&mut command, [master.as_raw_fd(), signing.as_raw_fd()]);
@@ -286,7 +286,7 @@ fn run_native_delivery_with_observer_delay(
     let authority_server = AuthorityRpcServer::bind(
         &fixture.config.authority_socket_path,
         broker_key.public_key(),
-        Arc::new(Ed25519Backend::new(authority_key.clone())),
+        Arc::new(authority_key.clone()),
         host.handler.clone(),
         30,
     )?;
@@ -541,7 +541,7 @@ fn run_native_delivery_with_observer_delay(
             },
             trusted_receipt_signer: broker_key.public_key(),
         },
-        Arc::new(Ed25519Backend::new(authority_key)),
+        Arc::new(authority_key),
     )?;
     for substitution in ["destination", "header", "body", "options", "proof"] {
         let mut changed = host.execute.clone();

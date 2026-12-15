@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use chio_core::capability::governance::ProvenanceEvidenceClass;
+use chio_core::crypto::{AuthorityRole, RoleKeyResolver};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::lineage::ReceiptLineageRelationKind;
 use chio_core::receipt::metadata::{FindingDelivery, FINDING_DELIVERY_METADATA_KEY};
@@ -20,6 +21,7 @@ use chio_kernel::{MemoryProvenanceStore, ReceiptStore, RetainedReceiptCommitment
 use chio_store_sqlite::{FindingStatusDecision, FindingStatusProofKind, SqliteFindingStatusStore};
 
 use super::finding_status_verifier::verify_proof_record;
+use super::service_types::kernel_receipt_verifies;
 use super::{FindingMarketConfig, FindingStatusOperatorPin, FindingStatusServiceBond};
 
 /// Wall clock used by the hosted synchronous guard profile, fenced by the
@@ -50,27 +52,26 @@ impl Clock for SystemFindingRetractionClock {
 }
 
 /// Resolve only the signed child-memory-write -> parent-delivery lineage edge.
+/// Every retained receipt verifies under the market's `Receipt` pins.
 pub struct ReceiptStoreFindingDeliveryLineageResolver {
     receipts: Arc<dyn ReceiptStore>,
+    market: FindingMarketConfig,
 }
 
 impl ReceiptStoreFindingDeliveryLineageResolver {
     #[must_use]
-    pub fn new(receipts: Arc<dyn ReceiptStore>) -> Self {
-        Self { receipts }
+    pub fn new(receipts: Arc<dyn ReceiptStore>, market: FindingMarketConfig) -> Self {
+        Self { receipts, market }
     }
 }
 
 fn verify_retained_parent_receipt(
+    keys: &dyn RoleKeyResolver,
     parent: &ChioReceipt,
     expected_receipt_id: &str,
     expected_anchor: &SessionAnchorReference,
 ) -> Result<(), FindingRetractionResolveError> {
-    if parent.id != expected_receipt_id
-        || !parent
-            .verify_integrity_embedded_key()
-            .map_err(|error| FindingRetractionResolveError::InvalidLineage(error.to_string()))?
-    {
+    if parent.id != expected_receipt_id || !kernel_receipt_verifies(keys, parent) {
         return Err(FindingRetractionResolveError::InvalidLineage(
             "Finding delivery parent is not an authentic retained receipt".to_owned(),
         ));
@@ -88,6 +89,7 @@ fn verify_retained_parent_receipt(
 }
 
 fn verify_retained_child_receipt(
+    keys: &dyn RoleKeyResolver,
     child: &ChioReceipt,
     commitment: &RetainedReceiptCommitment,
     expected_receipt_id: &str,
@@ -97,9 +99,7 @@ fn verify_retained_child_receipt(
     if child.id != expected_receipt_id
         || child.capability_id != expected_capability_id
         || !matches!(child.action.verify_hash(), Ok(true))
-        || !child
-            .verify_integrity_embedded_key()
-            .map_err(|error| FindingRetractionResolveError::InvalidLineage(error.to_string()))?
+        || !kernel_receipt_verifies(keys, child)
     {
         return Err(FindingRetractionResolveError::InvalidLineage(
             "memory write child is not an authentic retained receipt".to_owned(),
@@ -110,7 +110,7 @@ fn verify_retained_child_receipt(
     let child_sha256 = chio_core::crypto::sha256_hex(&child_bytes);
     if commitment.receipt_id != child.id
         || commitment.receipt_sha256 != child_sha256
-        || commitment.kernel_key != child.kernel_key
+        || commitment.kernel_key.id() != child.signer
     {
         return Err(FindingRetractionResolveError::InvalidLineage(
             "memory write child differs from the append-only receipt commitment".to_owned(),
@@ -156,6 +156,7 @@ impl FindingDeliveryLineageResolver for ReceiptStoreFindingDeliveryLineageResolv
                 )
             })?;
         verify_retained_child_receipt(
+            &self.market,
             &child,
             &commitment,
             memory_write_receipt_id,
@@ -165,10 +166,11 @@ impl FindingDeliveryLineageResolver for ReceiptStoreFindingDeliveryLineageResolv
         if statement.child_receipt_id != memory_write_receipt_id
             || statement.relation_kind != ReceiptLineageRelationKind::FindingMemoryWriteToDelivery
             || statement.evidence_class != ProvenanceEvidenceClass::Verified
-            || statement.kernel_key != child.kernel_key
-            || !statement
-                .verify_integrity_embedded_key()
-                .map_err(|error| FindingRetractionResolveError::InvalidLineage(error.to_string()))?
+            || statement.kernel_key.id() != child.signer
+            || !self
+                .market
+                .resolve(AuthorityRole::Receipt, &child.signer)
+                .is_some_and(|key| matches!(statement.verify_signature(&key), Ok(true)))
         {
             return Err(FindingRetractionResolveError::InvalidLineage(
                 "typed Finding delivery lineage statement is invalid".to_owned(),
@@ -200,6 +202,7 @@ impl FindingDeliveryLineageResolver for ReceiptStoreFindingDeliveryLineageResolv
                 )
             })?;
         verify_retained_parent_receipt(
+            &self.market,
             &parent,
             &statement.parent_receipt_id,
             &statement.parent_session_anchor,
@@ -403,8 +406,9 @@ pub fn sqlite_finding_retraction_resolver(
         config.status_feed_operator_ref.clone(),
         status_store.clone(),
     ));
-    let lineage: Arc<dyn FindingDeliveryLineageResolver> =
-        Arc::new(ReceiptStoreFindingDeliveryLineageResolver::new(receipts));
+    let lineage: Arc<dyn FindingDeliveryLineageResolver> = Arc::new(
+        ReceiptStoreFindingDeliveryLineageResolver::new(receipts, config.clone()),
+    );
     let status: Arc<dyn FindingStatusCache> = Arc::new(SqliteFindingStatusCache::new(
         config,
         status_store,
@@ -423,7 +427,7 @@ pub fn sqlite_finding_retraction_resolver(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chio_core::crypto::Keypair;
+    use chio_core::crypto::{DisjointRoleKeys, Keypair};
     use chio_core::receipt::body::ChioReceiptBody;
     use chio_core::receipt::decision::{Decision, ToolCallAction};
     use chio_core::receipt::kinds::TrustLevel;
@@ -453,8 +457,8 @@ mod tests {
                 metadata: Some(serde_json::json!({"finding_delivery": {"finding_id": "f-1"}})),
                 trust_level: TrustLevel::Mediated,
                 tenant_id: None,
-                kernel_key: kernel.public_key(),
-                bbs_projection_version: None,
+                signer: kernel.public_key().id(),
+                subject: None,
             },
             &kernel,
         )
@@ -489,12 +493,28 @@ mod tests {
                 metadata: None,
                 trust_level: TrustLevel::Mediated,
                 tenant_id: None,
-                kernel_key: kernel.public_key(),
-                bbs_projection_version: None,
+                signer: kernel.public_key().id(),
+                subject: None,
             },
             &kernel,
         )
         .test_expect("fixture receipt signs")
+    }
+
+    /// The two fixture kernels, enrolled under `Receipt` as a market
+    /// configuration's `receiptSignerKeys` would be.
+    fn receipt_pins() -> DisjointRoleKeys {
+        DisjointRoleKeys::from_pins([
+            (
+                AuthorityRole::Receipt,
+                Keypair::from_seed(&[81; 32]).public_key(),
+            ),
+            (
+                AuthorityRole::Receipt,
+                Keypair::from_seed(&[82; 32]).public_key(),
+            ),
+        ])
+        .test_expect("fixture receipt pins are disjoint")
     }
 
     fn exact_anchor(parent: &ChioReceipt) -> SessionAnchorReference {
@@ -513,34 +533,68 @@ mod tests {
             entry_seq: 1,
             receipt_id: receipt.id.clone(),
             receipt_sha256: chio_core::crypto::sha256_hex(&canonical),
-            kernel_key: receipt.kernel_key.clone(),
+            kernel_key: Keypair::from_seed(&[82; 32]).public_key(),
         }
     }
 
     #[test]
     fn retained_parent_reverifies_receipt_and_exact_lineage_anchor() {
+        let keys = receipt_pins();
         let parent = signed_parent_receipt();
         let anchor = exact_anchor(&parent);
-        assert!(verify_retained_parent_receipt(&parent, &parent.id, &anchor).is_ok());
+        assert!(verify_retained_parent_receipt(&keys, &parent, &parent.id, &anchor).is_ok());
 
         let mut tampered = parent.clone();
         tampered.metadata = Some(serde_json::json!({"finding_delivery": {"finding_id": "f-2"}}));
         let tampered_anchor = exact_anchor(&tampered);
-        assert!(verify_retained_parent_receipt(&tampered, &parent.id, &tampered_anchor).is_err());
+        assert!(
+            verify_retained_parent_receipt(&keys, &tampered, &parent.id, &tampered_anchor).is_err()
+        );
 
         let substituted_anchor = SessionAnchorReference::new(
             format!("receipt:{}", parent.id),
             chio_core::crypto::sha256_hex(b"substituted-parent"),
         );
-        assert!(verify_retained_parent_receipt(&parent, &parent.id, &substituted_anchor).is_err());
+        assert!(
+            verify_retained_parent_receipt(&keys, &parent, &parent.id, &substituted_anchor)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn retained_receipt_signed_outside_the_receipt_pins_is_refused() {
+        let parent = signed_parent_receipt();
+        let anchor = exact_anchor(&parent);
+        let other_kernel = DisjointRoleKeys::from_pins([(
+            AuthorityRole::Receipt,
+            Keypair::from_seed(&[84; 32]).public_key(),
+        )])
+        .test_expect("fixture receipt pins are disjoint");
+        assert!(
+            verify_retained_parent_receipt(&other_kernel, &parent, &parent.id, &anchor).is_err()
+        );
+        let parent_under_another_role = DisjointRoleKeys::from_pins([(
+            AuthorityRole::Subject,
+            Keypair::from_seed(&[81; 32]).public_key(),
+        )])
+        .test_expect("fixture pins are disjoint");
+        assert!(verify_retained_parent_receipt(
+            &parent_under_another_role,
+            &parent,
+            &parent.id,
+            &anchor
+        )
+        .is_err());
     }
 
     #[test]
     fn retained_child_reverifies_receipt_and_exact_lineage_anchor() {
+        let keys = receipt_pins();
         let child = signed_child_receipt();
         let anchor = exact_anchor(&child);
         let commitment = exact_commitment(&child);
         assert!(verify_retained_child_receipt(
+            &keys,
             &child,
             &commitment,
             &child.id,
@@ -557,6 +611,7 @@ mod tests {
         }))
         .test_expect("substituted action is canonical");
         assert!(verify_retained_child_receipt(
+            &keys,
             &substituted,
             &commitment,
             &child.id,
@@ -570,6 +625,7 @@ mod tests {
             chio_core::crypto::sha256_hex(b"substituted-child"),
         );
         assert!(verify_retained_child_receipt(
+            &keys,
             &child,
             &commitment,
             &child.id,
@@ -584,6 +640,7 @@ mod tests {
             ..commitment
         };
         assert!(verify_retained_child_receipt(
+            &keys,
             &child,
             &substituted_commitment,
             &child.id,

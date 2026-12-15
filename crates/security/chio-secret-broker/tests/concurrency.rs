@@ -27,7 +27,7 @@ fn registration() -> AttemptRegistration {
         request_digest,
         request_canonical_digest: "d".repeat(64),
         proof_digest: "b".repeat(64),
-        proof_key_id: "proof-key".to_string(),
+        proof_key_id: chio_core_types::KeyId::from_bytes([0x5a; 32]),
         proof_nonce: "nonce-abcdefghijkl".to_string(),
         nonce_expires_at_unix_seconds: 100,
         quotas: vec![ExecutionQuota {

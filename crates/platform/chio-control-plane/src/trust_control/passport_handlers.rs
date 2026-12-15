@@ -10,6 +10,11 @@ use super::report_validation::{
     load_capability_authority_with_deferred_lineage, validate_caller,
 };
 use super::*;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeySet, RoleKeyResolver};
+use chio_credentials::{
+    verify_oid4vp_direct_post_response, verify_passport_presentation_response,
+    verify_signed_oid4vp_request_object,
+};
 
 #[path = "passport_handlers/public_authority_trust.rs"]
 mod public_authority_trust;
@@ -44,6 +49,7 @@ pub(crate) async fn handle_public_passport_issuer_discovery(
             &state.config,
             &state.finding_challenge_clock,
             status,
+            state.trust_service_attestation(),
         ) {
             Ok(document) => Json(document).into_response(),
             Err(error) => public_discovery_error_response(&error),
@@ -60,6 +66,7 @@ pub(crate) async fn handle_public_passport_verifier_discovery(
             &state.config,
             &state.finding_challenge_clock,
             status,
+            state.trust_service_attestation(),
         ) {
             Ok(document) => Json(document).into_response(),
             Err(error) => public_discovery_error_response(&error),
@@ -77,10 +84,13 @@ pub(crate) async fn handle_public_passport_discovery_transparency(
                 &state.config,
                 &state.finding_challenge_clock,
                 Some(status),
+                state.trust_service_attestation(),
             ),
-            None => {
-                build_public_discovery_transparency(&state.config, &state.finding_challenge_clock)
-            }
+            None => build_public_discovery_transparency(
+                &state.config,
+                &state.finding_challenge_clock,
+                state.trust_service_attestation(),
+            ),
         };
         match document {
             Ok(document) => Json(document).into_response(),
@@ -111,7 +121,7 @@ pub(crate) async fn handle_passport_issuer_jwks(
 ) -> Response {
     run_public_authority_trust_read(&state, |state, status| {
         let jwks = match status {
-            Some(status) => build_oid4vp_verifier_jwks_from_status(&state.config, status),
+            Some(status) => build_oid4vp_verifier_jwks_from_status(status),
             None => build_oid4vp_verifier_jwks(&state.config, &state.finding_challenge_clock),
         };
         match jwks {
@@ -210,6 +220,7 @@ pub(crate) async fn handle_create_passport_issuance_offer(
     let lane = state.operator_registry_write_lane.clone();
     run_registry_transaction(&lane, move || {
         PassportIssuanceOfferRegistry::update_for_issuance(&path, |registry| {
+            let keys = passport_issuer_keys_for_registry(&state)?;
             issuer_authority::run(&state, |state, signer| {
                 let metadata = issuer_authority::metadata(&state.config, signer)?;
                 if state.config.passport_statuses_file.is_some() {
@@ -220,6 +231,7 @@ pub(crate) async fn handle_create_passport_issuance_offer(
                         &state.config,
                         &payload.passport,
                         clock_now,
+                        &keys,
                     )
                     .map_err(RegistryOperationError::bad_request)?;
                 }
@@ -232,6 +244,7 @@ pub(crate) async fn handle_create_passport_issuance_offer(
                         payload.credential_configuration_id.as_deref(),
                         payload.ttl_seconds,
                         clock_now,
+                        &keys,
                     )
                     .map_err(RegistryOperationError::bad_request)
             })
@@ -255,12 +268,13 @@ pub(crate) async fn handle_redeem_passport_issuance_token(
     let lane = state.public_passport_issuance_lane.clone();
     run_registry_transaction(&lane, move || {
         PassportIssuanceOfferRegistry::update(&path, |registry| {
+            let keys = passport_issuer_keys_for_registry(&state)?;
             issuer_authority::run(&state, |state, signer| {
                 let metadata = issuer_authority::metadata(&state.config, signer)?;
                 let clock_now = super::json_ingress::wallet_time(&state.finding_challenge_clock)
                     .map_err(RegistryOperationError::authority)?;
                 let response = registry
-                    .redeem_pre_authorized_code(&metadata, &payload, clock_now, 300)
+                    .redeem_pre_authorized_code(&metadata, &payload, clock_now, 300, &keys)
                     .map_err(RegistryOperationError::bad_request)?;
                 registry.prune_dead(clock_now);
                 Ok(response)
@@ -300,6 +314,7 @@ pub(crate) async fn handle_redeem_passport_issuance_credential(
             registry
                 .validate_credential_entitlement(issuer, &access_token, clock_now)
                 .map_err(RegistryOperationError::invalid_entitlement)?;
+            let keys = passport_issuer_keys_for_registry(&state)?;
             issuer_authority::run(&state, |state, signer| {
                 let metadata = issuer_authority::metadata(&state.config, signer)?;
                 let portable_status_registry = state
@@ -327,12 +342,12 @@ pub(crate) async fn handle_redeem_passport_issuance_credential(
                         &access_token,
                         &payload,
                         clock_now,
-                        signer,
                         state
                             .config
                             .passport_statuses_file
                             .as_deref()
                             .zip(portable_status_registry.as_ref()),
+                        &keys,
                     )
                     .map_err(RegistryOperationError::bad_request)?;
                 registry.prune_dead(clock_now);
@@ -406,10 +421,14 @@ pub(crate) async fn handle_publish_passport_status(
     if request.distribution.resolve_urls.is_empty() {
         request.distribution = default_passport_status_distribution(&state.config);
     }
+    let keys = match issuer_key_set(&state) {
+        Ok(keys) => keys,
+        Err(reason) => return plain_http_error(StatusCode::SERVICE_UNAVAILABLE, reason),
+    };
     let lane = state.operator_registry_write_lane.clone();
     run_registry_update(&lane, move || {
         PassportStatusRegistry::update(&path, |registry| {
-            registry.publish(&request.passport, clock_now, request.distribution)
+            registry.publish(&request.passport, clock_now, request.distribution, &keys)
         })
     })
     .await
@@ -551,14 +570,16 @@ pub(crate) async fn handle_upsert_verifier_policy(
         Ok(path) => path,
         Err(response) => return response,
     };
+    let trusted = match state.passport_verifier_policy_keys() {
+        Ok(trusted) => trusted,
+        Err(error) => return plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string()),
+    };
     let lane = state.operator_registry_write_lane.clone();
     run_registry_transaction(&lane, move || {
         VerifierPolicyRegistry::update(&path, |registry| {
             document.body.policy_id = policy_id;
-            verify_signed_passport_verifier_policy(&document)
-                .map_err(RegistryOperationError::bad_request)?;
             registry
-                .upsert(document.clone())
+                .upsert(document.clone(), trusted.as_ref())
                 .map_err(RegistryOperationError::bad_request)?;
             Ok(document)
         })
@@ -630,11 +651,17 @@ pub(crate) async fn handle_create_passport_challenge(
                 "trust service is missing --verifier-policies-file for policy references",
             );
         };
+        let trusted = match state.passport_verifier_policy_keys() {
+            Ok(trusted) => trusted,
+            Err(error) => {
+                return plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string())
+            }
+        };
         let registry = match VerifierPolicyRegistry::load(registry_path) {
             Ok(registry) => registry,
             Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
         };
-        let document = match registry.active_policy(policy_id, now) {
+        let document = match registry.active_policy(policy_id, now, trusted.as_ref()) {
             Ok(document) => document,
             Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
         };
@@ -698,6 +725,51 @@ pub(crate) async fn handle_create_passport_challenge(
     .into_response()
 }
 
+/// Refusal reason for a passport verification with no verifier policy.
+const PASSPORT_VERIFICATION_MISSING_POLICY: &str =
+    "passport verification requires a verifier policy";
+/// Refusal reason for a passport credential from an unpinned issuer.
+const PASSPORT_FOREIGN_ISSUER: &str =
+    "passport credential issuer is neither a trust-control authority key nor a pinned partner issuer key";
+
+/// The passport issuer set inside a registry transaction; an unavailable
+/// lineage is the named 503.
+fn passport_issuer_keys_for_registry(
+    state: &TrustServiceState,
+) -> Result<PresentationIssuerKeys, super::registry_write_lane::RegistryOperationError> {
+    issuer_key_set(state).map_err(|reason| {
+        super::registry_write_lane::RegistryOperationError::authority(plain_http_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            reason,
+        ))
+    })
+}
+
+/// The one resolver a passport verifies under: the partner issuer keys
+/// validated at startup, then the own Capability lineage (current head and
+/// retained keys). A credential whose issuer does not resolve under
+/// Capability is refused with a named 400 before verification.
+pub(crate) fn passport_issuer_keys(
+    state: &TrustServiceState,
+    passport: &AgentPassport,
+) -> Result<PresentationIssuerKeys, Response> {
+    // No issuance source is server misconfiguration, not client input: the
+    // same named 503 as an unavailable lineage.
+    let keys = issuer_key_set(state)
+        .map_err(|reason| plain_http_error(StatusCode::SERVICE_UNAVAILABLE, reason))?;
+    for credential in &passport.credentials {
+        let issuer = DidChio::from_str(&credential.unsigned.issuer)
+            .map_err(|_| plain_http_error(StatusCode::BAD_REQUEST, PASSPORT_FOREIGN_ISSUER))?;
+        if keys
+            .resolve(AuthorityRole::Capability, issuer.key_id())
+            .is_none()
+        {
+            return Err(plain_http_error(StatusCode::BAD_REQUEST, PASSPORT_FOREIGN_ISSUER));
+        }
+    }
+    Ok(keys)
+}
+
 /// Verifies a challenge presentation at `now`. With an `admission`, the
 /// prepared partner door admits at the same instant and the challenge is then
 /// consumed; without one nothing is consumed.
@@ -712,41 +784,38 @@ fn verify_passport_challenge_payload(
         return Err(plain_http_error(StatusCode::CONFLICT, &error.to_string()));
     }
     let challenge = expected_challenge.unwrap_or(&payload.presentation.challenge);
-    let (resolved_policy, policy_source) = match resolve_verifier_policy_for_challenge(
-        state.config.verifier_policies_file.as_deref(),
-        challenge,
-        now,
-    ) {
-        Ok(values) => values,
-        Err(error) => {
-            return Err(plain_http_error(
-                StatusCode::BAD_REQUEST,
-                &error.to_string(),
-            ));
-        }
+    let (resolved_policy, policy_source) =
+        resolve_verifier_policy_for_challenge(state, challenge, now)?;
+    let Some(resolved_policy) = resolved_policy else {
+        return Err(plain_http_error(
+            StatusCode::BAD_REQUEST,
+            PASSPORT_VERIFICATION_MISSING_POLICY,
+        ));
     };
-    if resolved_policy
-        .as_ref()
-        .is_some_and(|policy| policy.require_active_lifecycle)
-        && state.config.passport_statuses_file.is_none()
-    {
+    if resolved_policy.require_active_lifecycle && state.config.passport_statuses_file.is_none() {
         return Err(plain_http_error(
             StatusCode::CONFLICT,
             "passport verifier policy requires active lifecycle enforcement, but the trust-control service is missing --passport-statuses-file",
         ));
     }
-    let mut verification = match verify_passport_presentation_response_with_policy(
+    let issuer_keys = passport_issuer_keys(state, &payload.presentation.passport)?;
+    let mut verification = match verify_passport_presentation_response(
         &payload.presentation,
-        expected_challenge,
+        challenge,
+        &resolved_policy,
+        &issuer_keys,
         now,
-        resolved_policy.as_ref(),
-        policy_source,
     ) {
         Ok(verification) => verification,
         Err(error) => return Err(plain_http_error(StatusCode::FORBIDDEN, &error.to_string())),
     };
-    match resolve_passport_lifecycle_for_service(&state.config, &payload.presentation.passport, now)
-    {
+    verification.policy_source = policy_source;
+    match resolve_passport_lifecycle_for_service(
+        &state.config,
+        &payload.presentation.passport,
+        now,
+        &issuer_keys,
+    ) {
         Ok(lifecycle) => {
             verification.passport_lifecycle = lifecycle.clone();
             if let Some(policy_evaluation) = verification.policy_evaluation.as_mut() {
@@ -1009,6 +1078,11 @@ fn stored_public_challenge(
     Ok(stored_challenge)
 }
 
+/// The OID4VP request object is signed by an ExemptJws signer the host
+/// injects. None is wired yet, so request creation is refused; the service
+/// never signs it with a seed file or the Capability key.
+pub(crate) const OID4VP_REQUEST_SIGNER_UNAVAILABLE: &str = "oid4vp_request_signer_unavailable: no ExemptJws request signer is configured; OID4VP request creation is refused";
+
 pub(crate) async fn handle_create_oid4vp_request(
     State(state): State<TrustServiceState>,
     headers: HeaderMap,
@@ -1026,60 +1100,12 @@ pub(crate) async fn handle_create_oid4vp_request(
         Ok(None) => {}
         Err(response) => return response,
     }
-    let request_db_path = match configured_verifier_challenge_db_path(&state.config) {
-        Ok(path) => path,
-        Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
-    };
-    let now = clock_now;
-    let request = match build_oid4vp_request_for_service(&state.config, &payload, now) {
-        Ok(request) => request,
-        Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
-    };
-    let signing_key = match resolve_oid4vp_verifier_signing_key(&state.config) {
-        Ok(keypair) => keypair,
-        Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
-    };
-    let mut transport = match build_oid4vp_request_transport(&request, &signing_key) {
-        Ok(transport) => transport,
-        Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
-    };
-    transport.same_device_url = oid4vp_same_device_url(&request.request_uri);
-    transport.cross_device_url =
-        match oid4vp_cross_device_url(&state.config, &request.jti, &request.request_uri) {
-            Ok(url) => url,
-            Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
-        };
-    let store = match Oid4vpVerifierTransactionStore::open(request_db_path) {
-        Ok(store) => store,
-        Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
-    };
-    if let Err(error) = store.register(&request, &transport.request_jwt) {
-        return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    // The payload and verifier configuration are still checked first, so an
+    // operator sees a configuration error before the signer refusal.
+    if let Err(error) = build_oid4vp_request_for_service(&state.config, &payload, clock_now) {
+        return plain_http_error(StatusCode::CONFLICT, &error.to_string());
     }
-    let wallet_exchange = match build_oid4vp_wallet_exchange_response(
-        &state.config,
-        &request,
-        &transport.request_jwt,
-        WalletExchangeTransactionState::issued(
-            &request.jti,
-            &request.jti,
-            request.iat,
-            request.exp,
-        ),
-        &transport.same_device_url,
-        &transport.cross_device_url,
-    ) {
-        Ok(wallet_exchange) => wallet_exchange,
-        Err(error) => {
-            return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-        }
-    };
-    Json(CreateOid4vpRequestResponse {
-        request,
-        transport,
-        wallet_exchange,
-    })
-    .into_response()
+    plain_http_error(StatusCode::SERVICE_UNAVAILABLE, OID4VP_REQUEST_SIGNER_UNAVAILABLE)
 }
 
 pub(crate) async fn handle_public_get_wallet_exchange(
@@ -1119,7 +1145,6 @@ pub(crate) async fn handle_public_get_wallet_exchange(
     match build_oid4vp_wallet_exchange_response(
         &state.config,
         &snapshot.request,
-        &snapshot.request_jwt,
         snapshot.transaction,
         &same_device_url,
         &cross_device_url,
@@ -1174,11 +1199,12 @@ fn get_public_oid4vp_request(
         Ok(keys) => keys,
         Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
     };
-    if let Err(error) = verify_signed_oid4vp_request_object_with_any_key(
-        &request_jwt,
-        &trusted_public_keys,
-        clock_now,
-    ) {
+    let verifier_keys = match KeySet::from_untrusted_keys(trusted_public_keys) {
+        Ok(keys) => keys,
+        Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
+    };
+    if let Err(error) = verify_signed_oid4vp_request_object(&request_jwt, &verifier_keys, clock_now)
+    {
         return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
     if request.jti != request_id {
@@ -1221,6 +1247,55 @@ pub(crate) async fn handle_public_launch_oid4vp_request(
     Redirect::temporary(&oid4vp_same_device_url(&request.request_uri)).into_response()
 }
 
+/// Refusal reason for a direct post without its holder key binding.
+const DIRECT_POST_MISSING_BINDING: &str =
+    "OID4VP direct post requires holder_key_binding (CR-1 holder key binding)";
+/// Refusal reason for a direct post without its holder key side table.
+const DIRECT_POST_MISSING_HOLDER_KEYS: &str =
+    "OID4VP direct post requires holder_keys (the subject key and the holder key)";
+
+/// Parse the CR-1 holder inputs of a direct post: the signed holder key
+/// binding and a side table of exactly the subject key and the holder key.
+/// A `KeyId` is the SHA-256 of its key, so the binding's subject DID and
+/// `holderKeyId` fix the only keys that can match; the table cannot add
+/// trust, only supply the bytes. The subject key is pinned for `Subject`
+/// and the holder key for `ExemptJws`.
+fn direct_post_holder_inputs(
+    payload: &Oid4vpDirectPostForm,
+) -> Result<(chio_credentials::SignedHolderKeyBinding, DisjointRoleKeys), String> {
+    let binding_text = payload
+        .holder_key_binding
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+        .ok_or_else(|| DIRECT_POST_MISSING_BINDING.to_string())?;
+    let keys_text = payload
+        .holder_keys
+        .as_deref()
+        .filter(|text| !text.trim().is_empty())
+        .ok_or_else(|| DIRECT_POST_MISSING_HOLDER_KEYS.to_string())?;
+    let binding: chio_credentials::SignedHolderKeyBinding = serde_json::from_str(binding_text)
+        .map_err(|error| format!("OID4VP holder_key_binding is not valid: {error}"))?;
+    let table: KeySet = serde_json::from_str(keys_text)
+        .map_err(|error| format!("OID4VP holder_keys is not valid: {error}"))?;
+    let subject = DidChio::from_str(&binding.body.subject)
+        .map_err(|error| format!("OID4VP holder_key_binding subject is not did:chio: {error}"))?;
+    if table.len() != 2 {
+        return Err("OID4VP holder_keys must hold exactly the subject key and the holder key".to_string());
+    }
+    let subject_key = table
+        .get(subject.key_id())
+        .ok_or_else(|| "OID4VP holder_keys lacks the binding subject key".to_string())?;
+    let holder_key = table
+        .get(&binding.body.holder_key_id)
+        .ok_or_else(|| "OID4VP holder_keys lacks the binding holder key".to_string())?;
+    let keys = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Subject, subject_key.clone()),
+        (AuthorityRole::ExemptJws, holder_key.clone()),
+    ])
+    .map_err(|error| format!("OID4VP holder_keys are not disjoint role pins: {error}"))?;
+    Ok((binding, keys))
+}
+
 pub(crate) async fn handle_public_submit_oid4vp_response(
     State(state): State<TrustServiceState>,
     Form(payload): Form<Oid4vpDirectPostForm>,
@@ -1233,6 +1308,10 @@ pub(crate) async fn handle_public_submit_oid4vp_response(
     let clock_now = match clock_unix_secs(clock) {
         Ok(now) => now,
         Err(error) => return plain_http_error(StatusCode::SERVICE_UNAVAILABLE, error.code()),
+    };
+    let (holder_binding, holder_keys) = match direct_post_holder_inputs(&payload) {
+        Ok(values) => values,
+        Err(reason) => return plain_http_error(StatusCode::BAD_REQUEST, &reason),
     };
     let unverified_response = match inspect_oid4vp_direct_post_response(&payload.response) {
         Ok(response) => response,
@@ -1310,14 +1389,20 @@ pub(crate) async fn handle_public_submit_oid4vp_response(
     // Refresh trusted time after the issuer-key wait and verify the signed
     // response against it. This yields the passport identity used to plan the
     // lifecycle resolution; it runs before the signed lifecycle URL is fetched.
+    let issuer_keys = match KeySet::from_untrusted_keys(issuer_public_keys) {
+        Ok(keys) => keys,
+        Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    };
     let verify_now = match clock_unix_secs(clock) {
         Ok(now) => now,
         Err(error) => return plain_http_error(StatusCode::SERVICE_UNAVAILABLE, error.code()),
     };
-    let verified = match verify_oid4vp_direct_post_response_with_any_issuer_key(
+    let verified = match verify_oid4vp_direct_post_response(
         &payload.response,
         &request,
-        &issuer_public_keys,
+        &issuer_keys,
+        &holder_binding,
+        &holder_keys,
         verify_now,
     ) {
         Ok(verification) => verification,
@@ -1363,10 +1448,12 @@ pub(crate) async fn handle_public_submit_oid4vp_response(
         Ok(instant) => instant,
         Err(response) => return response,
     };
-    let mut verification = match verify_oid4vp_direct_post_response_with_any_issuer_key(
+    let mut verification = match verify_oid4vp_direct_post_response(
         &payload.response,
         &request,
-        &issuer_public_keys,
+        &issuer_keys,
+        &holder_binding,
+        &holder_keys,
         accept_now,
     ) {
         Ok(verification) => verification,
@@ -1441,10 +1528,13 @@ pub(crate) async fn execute_federated_issue(
         Ok(instant) => instant,
         Err(response) => return Err(response),
     };
-    if let Err(error) =
-        chio_credentials::verify_agent_passport(&payload.presentation.passport, first_seen)
-    {
-        return Err(plain_http_error(StatusCode::FORBIDDEN, &error.to_string()));
+    // The lineage lease is released before the partner sync below.
+    let verified = passport_issuer_keys(state, &payload.presentation.passport).and_then(|keys| {
+        chio_credentials::verify_agent_passport(&payload.presentation.passport, &keys, first_seen)
+            .map_err(|error| plain_http_error(StatusCode::FORBIDDEN, &error.to_string()))
+    });
+    if let Err(response) = verified {
+        return Err(response);
     }
     let binding = PartnerPassportBinding::Native(payload.presentation.passport.clone());
     let partner_door = match prepare_partner_door(state, binding).await {
@@ -1510,48 +1600,39 @@ pub(crate) async fn execute_federated_issue(
         ));
     }
 
-    let (resolved_policy, policy_source) = match resolve_verifier_policy_for_challenge(
-        state.config.verifier_policies_file.as_deref(),
-        &payload.expected_challenge,
-        now,
-    ) {
-        Ok(values) => values,
-        Err(error) => {
-            return Err(plain_http_error(
-                StatusCode::BAD_REQUEST,
-                &error.to_string(),
-            ))
-        }
-    };
-    if resolved_policy.is_none() {
+    let (resolved_policy, policy_source) =
+        resolve_verifier_policy_for_challenge(state, &payload.expected_challenge, now)?;
+    let Some(resolved_policy) = resolved_policy else {
         return Err(plain_http_error(
             StatusCode::BAD_REQUEST,
             "federated issuance requires an embedded or stored verifier policy",
         ));
-    }
-    if resolved_policy
-        .as_ref()
-        .is_some_and(|policy| policy.require_active_lifecycle)
-        && state.config.passport_statuses_file.is_none()
-    {
+    };
+    if resolved_policy.require_active_lifecycle && state.config.passport_statuses_file.is_none() {
         return Err(plain_http_error(
             StatusCode::CONFLICT,
             "passport verifier policy requires active lifecycle enforcement, but the trust-control service is missing --passport-statuses-file",
         ));
     }
 
-    let mut verification = match verify_passport_presentation_response_with_policy(
+    let issuer_keys = passport_issuer_keys(state, &payload.presentation.passport)?;
+    let mut verification = match verify_passport_presentation_response(
         &payload.presentation,
-        Some(&payload.expected_challenge),
+        &payload.expected_challenge,
+        &resolved_policy,
+        &issuer_keys,
         now,
-        resolved_policy.as_ref(),
-        policy_source,
     ) {
         Ok(verification) => verification,
         Err(error) => return Err(plain_http_error(StatusCode::FORBIDDEN, &error.to_string())),
     };
-    match resolve_passport_lifecycle_for_service(&state.config, &payload.presentation.passport, now)
-    {
+    verification.policy_source = policy_source;
+    match resolve_passport_lifecycle_for_service(
+        &state.config,
+        &payload.presentation.passport,
+        now,
+        &issuer_keys,
+    ) {
         Ok(lifecycle) => {
             verification.passport_lifecycle = lifecycle.clone();
             if let Some(policy_evaluation) = verification.policy_evaluation.as_mut() {
@@ -1598,7 +1679,7 @@ pub(crate) async fn execute_federated_issue(
         match store.get_federated_share_for_capability(upstream_capability_id) {
             Ok(Some((share, snapshot))) => {
                 if let Some(policy) = payload.delegation_policy.as_ref() {
-                    if share.signer_public_key != policy.body.signer_public_key.to_hex() {
+                    if share.signer_public_key != policy.body.signer_public_key.to_text() {
                         return Err(plain_http_error(
                             StatusCode::FORBIDDEN,
                             "delegation policy signer must match the signer that shared the imported upstream evidence package",
@@ -1658,8 +1739,17 @@ pub(crate) async fn execute_federated_issue(
             ))
         }
     };
-    let subject_public_key = subject_did.public_key();
-    let subject_public_key_hex = subject_public_key.to_hex();
+    // The verified presentation carries the subject's key in its side table.
+    let subject_public_key = match subject_did.resolve(&payload.presentation.keys) {
+        Ok(bound) => bound.public_key().clone(),
+        Err(error) => {
+            return Err(plain_http_error(
+                StatusCode::BAD_REQUEST,
+                &error.to_string(),
+            ))
+        }
+    };
+    let subject_public_key_text = subject_public_key.to_text();
     let mut enterprise_audit = None;
     let mut scim_lifecycle_record = None;
     if let Some(identity) = payload.enterprise_identity.as_ref() {
@@ -1680,8 +1770,11 @@ pub(crate) async fn execute_federated_issue(
             .zip(provider_registry.as_ref())
             .and_then(|(provider_id, registry)| registry.validated_provider(provider_id));
         let lane_active = identity.provider_record_id.is_some();
-        let mut audit =
-            build_enterprise_admission_audit(identity, &subject_public_key_hex, validated_provider);
+        let mut audit = build_enterprise_admission_audit(
+            identity,
+            &subject_public_key_text,
+            validated_provider,
+        );
         if identity.provider_id.trim().is_empty() {
             audit.decision_reason = Some("enterprise identity is missing provider_id".to_string());
             return Err(enterprise_admission_response(
@@ -1794,11 +1887,22 @@ pub(crate) async fn execute_federated_issue(
     match authority {
         Ok(authority) => {
             if let Some(policy) = payload.delegation_policy.as_ref() {
-                if !authority
-                    .trusted_public_keys()
-                    .iter()
-                    .any(|key| key == &policy.body.signer_public_key)
-                {
+                let signer = &policy.body.signer_public_key;
+                let trusted = match own_capability_lineage(&state.config) {
+                    Ok(Some(own)) => own
+                        .resolve(AuthorityRole::Capability, &signer.id())
+                        .is_some_and(|key| &key == signer),
+                    Ok(None) => {
+                        return Err(plain_http_error(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            CAPABILITY_AUTHORITY_UNAVAILABLE,
+                        ))
+                    }
+                    Err(reason) => {
+                        return Err(plain_http_error(StatusCode::SERVICE_UNAVAILABLE, reason))
+                    }
+                };
+                if !trusted {
                     return Err(plain_http_error(
                         StatusCode::FORBIDDEN,
                         "federated delegation policy signer is not trusted by the local capability authority",
@@ -1806,7 +1910,7 @@ pub(crate) async fn execute_federated_issue(
                 }
             }
             match authority.issue_capability(
-                subject_public_key,
+                &subject_public_key,
                 payload.capability.scope.clone(),
                 payload.capability.ttl,
             ) {
@@ -1835,7 +1939,7 @@ pub(crate) async fn execute_federated_issue(
                         };
                         let anchor_snapshot = match build_federated_delegation_anchor_snapshot(
                             policy,
-                            &subject_public_key_hex,
+                            &subject_public_key_text,
                             &payload.expected_challenge,
                             now,
                             upstream_parent.as_ref().map(|(_, snapshot)| snapshot),
@@ -1885,7 +1989,7 @@ pub(crate) async fn execute_federated_issue(
                     }
                     Ok(FederatedIssueResponse {
                         subject: verification.subject.clone(),
-                        subject_public_key: subject_public_key_hex,
+                        subject_public_key: subject_public_key_text,
                         verification,
                         capability,
                         enterprise_identity_provenance: payload
@@ -1927,6 +2031,13 @@ use partner_door::{acceptance_instant, prepare_partner_door};
 
 #[path = "passport_handlers/issuer_authority.rs"]
 mod issuer_authority;
+
+#[path = "passport_handlers/trusted_partner_issuers.rs"]
+mod trusted_partner_issuers;
+pub(crate) use trusted_partner_issuers::load_trusted_partner_issuers;
+pub(crate) use trusted_partner_issuers::PresentationIssuerKeys;
+pub(crate) use trusted_partner_issuers::CAPABILITY_AUTHORITY_UNAVAILABLE;
+use trusted_partner_issuers::{issuer_key_set, own_capability_lineage};
 
 #[cfg(test)]
 pub(crate) use issuer_authority::provisional_test_observer::observe_provisional_issuer_once;

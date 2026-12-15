@@ -9,7 +9,10 @@ fn required_swarm_policy_is_loaded_into_the_kernel() -> TestResult {
     file.write_all(b"kernel:\n  require_swarm_admission: true\n")?;
     let loaded = load_policy(file.path())?;
     assert!(loaded.kernel.require_swarm_admission);
-    let kernel = crate::build_kernel(loaded, &chio_core::Keypair::generate());
+    let kernel = crate::build_kernel(
+        loaded,
+        crate::kernel_builder::tests::inputs(crate::test_keys::keypair(71))?,
+    )?;
     assert!(kernel.swarm_admission_required());
     Ok(())
 }

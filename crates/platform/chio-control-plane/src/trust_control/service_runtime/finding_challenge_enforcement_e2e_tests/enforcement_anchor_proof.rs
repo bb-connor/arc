@@ -1,10 +1,14 @@
 use super::*;
 
+/// The anchor publisher's kernel key, which signs the anchored receipt and
+/// the checkpoint statement that commits it.
+const ANCHOR_KERNEL_SEED: u8 = 7;
+
 pub(super) fn enforcement_anchor_proof(
     enforcement: &SignedFindingChallengeEnforcement,
 ) -> Result<AnchorInclusionProof, AnyError> {
     let mut proof = anchor_proof()?;
-    let kernel = keypair(7);
+    let kernel = key_id(ANCHOR_KERNEL_SEED);
     let mut receipt_body = proof.receipt.body();
     receipt_body.tool_server = chio_settle::FINDING_ENFORCEMENT_ANCHOR_TOOL_SERVER.to_string();
     receipt_body.tool_name = chio_settle::FINDING_ENFORCEMENT_ANCHOR_TOOL_NAME.to_string();
@@ -12,7 +16,11 @@ pub(super) fn enforcement_anchor_proof(
         chio_settle::finding_enforcement_anchor_parameters_for_artifact(enforcement)?,
     )?;
     receipt_body.decision = Some(Decision::Allow);
-    proof.receipt = ChioReceipt::sign(receipt_body, &kernel)?;
+    receipt_body.signer = kernel;
+    proof.receipt = ChioReceipt::sign(
+        receipt_body,
+        &role_signer(ANCHOR_KERNEL_SEED, AuthorityRole::Receipt),
+    )?;
 
     let receipt_bytes = canonical_json_bytes(&proof.receipt.body())?;
     let tree = MerkleTree::from_leaves(&[receipt_bytes.as_slice()])?;
@@ -21,30 +29,16 @@ pub(super) fn enforcement_anchor_proof(
     proof.receipt_inclusion.proof = tree.inclusion_proof(0)?;
     proof.checkpoint_statement.tree_size = tree.leaf_count() as u64;
     proof.checkpoint_statement.merkle_root = merkle_root;
+    proof.checkpoint_statement.signer = kernel;
     if let Some(chain_anchor) = proof.chain_anchor.as_mut() {
         chain_anchor.anchored_merkle_root = merkle_root;
     }
-    let mut statement = serde_json::to_value(&proof.checkpoint_statement)?;
-    statement
-        .as_object_mut()
-        .ok_or("checkpoint statement body is an object")?
-        .remove("signature");
-    let signature = kernel.sign_wrapped(
-        chio_core_types::receipt::checkpoint::CHECKPOINT_SCHEMA,
-        &chio_core::CanonicalBytes::from_serializable(&statement)?,
+    let (outcome, _) = chio_core::crypto::sign_wrapped_for_identity(
+        &role_signer(ANCHOR_KERNEL_SEED, AuthorityRole::Checkpoint),
+        &public_key(ANCHOR_KERNEL_SEED),
+        chio_core::web3::anchors::CHIO_CHECKPOINT_STATEMENT_SCHEMA,
+        &chio_core::web3::anchors::checkpoint_statement_body(&proof.checkpoint_statement),
     )?;
-    proof.checkpoint_statement.signature = signature;
+    proof.checkpoint_statement.signature = outcome.signature;
     Ok(proof)
-}
-
-pub(super) fn anchor_evidence_hash(
-    enforcement: &SignedFindingChallengeEnforcement,
-) -> Result<String, AnyError> {
-    let bytes = canonical_json_bytes(&enforcement_anchor_proof(enforcement)?.receipt.body())?;
-    Ok(leaf_hash(&bytes).to_hex_prefixed())
-}
-
-pub(super) fn sample_anchor_evidence_hash() -> Result<String, AnyError> {
-    let bytes = canonical_json_bytes(&anchor_proof()?.receipt.body())?;
-    Ok(leaf_hash(&bytes).to_hex_prefixed())
 }

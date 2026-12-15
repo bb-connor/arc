@@ -10,7 +10,10 @@ impl KeyringRuntimeComposition {
     pub fn capability_authority(&self) -> Result<GovernedCapabilityAuthority, CliError> {
         self.ensure_bound_signing_topology()?;
         Ok(GovernedCapabilityAuthority::new(
-            self.authority_backend.clone(),
+            chio_core::crypto::RoleSigner::new(
+                chio_core::crypto::AuthorityRole::Capability,
+                self.authority_backend.clone(),
+            ),
             self.clock.clone(),
         ))
     }
@@ -67,9 +70,21 @@ impl KeyringRuntimeComposition {
             chio_core::capability::token::CHIO_CAPABILITY_SCHEMA,
             &chio_core::CanonicalBytes::from_serializable(&capability.signing_body())?,
         )?;
+        let state = self
+            .store
+            .load_state()
+            .map_err(|error| CliError::cli_other_error(error.to_string()))?
+            .ok_or_else(|| {
+                CliError::cli_other_error("capability signing evidence requires a witnessed key log")
+            })?;
+        let issuer = state
+            .key(&capability.issuer)
+            .map_err(|error| CliError::cli_other_error(error.to_string()))?
+            .public_key
+            .clone();
         self.router
             .persisted_signing_result_for_artifact(
-                &capability.issuer,
+                &issuer,
                 wrapper.as_bytes(),
                 &capability.signature,
             )

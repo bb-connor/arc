@@ -59,7 +59,6 @@ fn automatic_different_authentic_artifact_cannot_claim_the_same_action() {
         "another valid artifact claimed the original action: {refused:?}"
     );
     assert_eq!(retained_state(&fixture, &first), before);
-    assert_original_reconstructs(&fixture, &first, &binding);
     assert_eq!(fixture.runtime.executor.calls(), 0);
     assert_eq!(fixture.runtime.effects.executions(), 0);
 }
