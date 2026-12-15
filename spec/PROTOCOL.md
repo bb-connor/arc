@@ -422,7 +422,6 @@ Wrapper schema ids, one per signed artifact type:
 | Semantic package, deployment, audience, scoped endorsement, annotation, transformation and prerequisite | `chio.recovery.signed-semantic-package.v1`, `chio.recovery.signed-semantic-deployment.v1`, `chio.recovery.signed-semantic-audience.v1`, `chio.recovery.signed-scoped-endorsement.v1`, `chio.recovery.signed-semantic-annotation.v1`, `chio.recovery.signed-semantic-transformation.v1`, `chio.recovery.signed-semantic-prerequisite.v1` |
 | `SignedSecurityEvent` | `chio.signed-security-event.v1` |
 | `SessionAnchor` | `chio.session_anchor.v1` |
-| `AnchorBatch` | `chio.anchor_batch.v1` |
 | `SignedClearingEnvelopeV1<T>` | the clearing schema id of the payload type `T` |
 | `SignedAssignmentAgreementV1` | `chio.factor.assignment-agreement.v1` |
 | `IouEnvelope` | `chio.credit.iou-envelope.v1` |
@@ -581,7 +580,6 @@ unsupported schema IDs fail closed before a peer can use a negotiated feature.
 
 Initial feature names are:
 
-- `accepts_anchor_batch_v1`
 - `accepts_hybrid_signatures`
 - `delegation_chain_binding`
 
@@ -3139,134 +3137,38 @@ use public append-only or strong non-repudiation language until the published
 surface is claim-complete, child-receipt-complete, anti-equivocation-capable,
 and qualified under the declared verifier policy.
 
-### 6.5.1 Anchor Batch v1
+### 6.5.1 Checkpoint Anchoring
 
-`chio.anchor_batch.v1` is an additive batch artifact. It builds a Merkle tree
-over receipt or checkpoint IDs, signs the batch root and inclusion proofs, and
-binds the root to a public witness lane:
+Chio anchors signed kernel checkpoints, not batches of checkpoint IDs. The
+signed checkpoint-ID batch (`chio.anchor_batch.v1`) and its public-witness
+lifecycle were removed; Chio makes no batch-continuity claim.
 
-- `rekor`
-- `ots`
-- `solana_memo`
+The primary lane is the EVM anchor registry. Any sender may call
+`anchor(operatorKeyId, checkpointSeq, merkleRoot, treeSize)`; the anchor id
+commits to all four values. A verifier confirms an anchor by reading
+`anchoredAt(id)` at a canonical finalized block and requiring the transaction
+block to be finalized and still canonical. The chain supplies only the
+anchoring time. Receipt inclusion is verified locally.
 
-Per-receipt local signatures remain the authority for individual receipts. A
-batch root upgrades continuity and public timestamping, but a witness outage
-does not invalidate locally verifiable receipts.
+`chio.anchor-inclusion-proof.v1` and `chio.anchor-proof-bundle.v1` are
+unsigned containers. A verifier takes the operator's Subject, Receipt and
+Checkpoint key ids from its own configuration, compares them with the key ids
+the proof names before checking any signature, and verifies the receipt, the
+checkpoint statement and the key binding under those pinned keys. A
+self-consistent proof signed by any other key is refused.
 
-Batch verifiers fail closed on:
+A proof bundle may add secondary lanes:
 
-- forged batch roots
-- inclusion proofs that do not match the checkpoint at the same index
-- witness entries whose root differs from `treeRoot`
-- witness lanes outside the verifier allow-list
+- `bitcoin_ots`: the checkpoint roots are aggregated into a super-root and the
+  OpenTimestamps proof must commit to its digest. A local OTS parse with a
+  Bitcoin attestation marker is not trusted Bitcoin publication without
+  independently verified header or calendar evidence.
+- `solana_memo`: a canonical memo record carries the checkpoint sequence and
+  root. Chio signs nothing on this lane and checks only the carried fields.
 
-When all witness lanes are unavailable beyond the configured freshness window,
-new batches degrade to `pending_public_witness`. Verifiers configured with
-`require_public_witness` reject those new batches while continuing to accept
-already-witnessed batches and locally valid receipts. The operational semantics
-are pinned in `docs/security/public-witness-semantics.md`.
-
-#### Anchor batch public-witness lane (W2.3)
-
-W2.3 promotes the executable subset of `claim.anchor.batch_continuity` from
-proposed to enforced and ships the production wiring that backs it. Rekor
-Merkle inclusion-proof checking and formal anti-equivocation theorem coverage
-remain proposed evidence until implemented. The relevant artifacts live under
-`crates/economy/chio-anchor/src/witness*`:
-
-- `AnchorWitnessClient`: an `async_trait` with `publish(&AnchorBatch)` and
-  `verify_inclusion(&WitnessReceipt)`.
-- `RekorClient`: real Sigstore Rekor REST client. `publish` POSTs the
-  canonical-JSON encoding of `body` to `/api/v1/log/entries` with a Sigstore
-  intoto envelope keyed by `sha256(canonical_jcs(body))`. `verify_inclusion`
-  GETs `/api/v1/log/entries/<uuid>` and asserts the returned
-  `body.spec.content.hash.value` equals the receipt's `body_hash` and verifies
-  the Rekor signed-entry timestamp against the configured trusted key set. It
-  does not yet verify Rekor's Merkle inclusion path to a checkpoint. Mismatches,
-  HTTP non-2xx, network failures, invalid signed-entry timestamps, and entries
-  past `max_witness_age_seconds` are reported as fail-closed errors.
-- `OtsClient`: OpenTimestamps client. `publish` POSTs `body_hash` to
-  `<calendar>/digest` and parses the returned timestamp through the
-  `opentimestamps` crate, but OTS is advisory for the W2.3 public-witness
-  requirement. A local parse plus a Bitcoin attestation marker is self-assertable
-  without trusted Bitcoin block-header evidence or independently verified
-  calendar commitment evidence, so `verify_inclusion` fails closed and OTS
-  receipts do not satisfy `require_public_witness`.
-
-`batch_body_hash` is `sha256(canonical_jcs(BatchHashInput))`, where
-`BatchHashInput` contains `schema`, `treeRoot`, `checkpointIds`, `inclusions`,
-`issuedAt`, `signerKey`, and a stable witness projection with only `kind` and
-`root`. It explicitly excludes `witnessState`, lane-assigned `witnessId`, and
-lane observation timestamps. This keeps the hash stable when a lane returns a
-UUID or when the producer re-signs the batch with an embedded `WitnessReceipt`.
-Verifiers separately require `receipt.kind == body.witness.kind`,
-`receipt.witness_root == body.tree_root`, and
-`receipt.body_hash == batch_body_hash(batch)`.
-
-Each batch carries a `WitnessState` lifecycle:
-
-- `Pending`: minted locally, no lane has confirmed yet.
-- `Witnessed { receipt, observed_at }`: a successful publish or verify ran
-  through `AnchorWitnessClient`. `receipt.witness_root == body.tree_root`
-  is invariant and re-checked on every verify.
-- `Stale { last_verified, error }`: the producer reports that the lane was
-  reachable in the past but re-verification failed. The verifier treats
-  `last_verified` as telemetry only. The verifier rule is:
-  - `require_public_witness: true`, `Pending` -> reject.
-  - `require_public_witness: true`, `Witnessed` on the sync path -> reject;
-    use the async verifier path so `AnchorWitnessClient::verify_inclusion`
-    runs.
-  - `require_public_witness: true`, `Stale` and no verifier-owned cache entry
-    for the recomputed `batch_body_hash` -> reject.
-  - `require_public_witness: true`, `Stale` and
-    `now - cache.verified_at > stale_window_seconds` -> reject.
-  - `require_public_witness: true`, `Stale` inside the verifier-owned cache
-    window -> accept (the receipt is still authoritative for already-witnessed
-    batches).
-  - `require_public_witness: false` -> accept all states (advisory mode).
-
-Producers and consumers MUST route load-bearing public-witness verification
-through `verify_anchor_batch_with_witness_policy_async` whenever
-`require_public_witness=true`. The synchronous entry point
-`verify_anchor_batch_with_witness_policy` MUST reject any policy carrying
-`require_public_witness=true` at runtime, before structural verification,
-regardless of `WitnessState`. The synchronous wrapper is reserved for
-advisory-mode callers (`require_public_witness=false`) that intentionally
-treat witness state as non-binding. This is a tightening of the per-state
-arrow rules above: making the routing rule load-bearing decouples it from
-the per-state table so a future state addition cannot accidentally re-open
-the bypass. The runtime gate at
-`crates/economy/chio-anchor/src/batch.rs::verify_anchor_batch_with_witness_policy`
-returning `AnchorError::SyncRouteRequiresAdvisoryPolicy` is the load-bearing
-enforcement; the companion `scripts/check-anchor-batch-async-witness.sh`
-lint is best-effort fast feedback only and does not provide a soundness
-guarantee.
-
-Rejection criteria the W2.3 negative-conformance suite exercises:
-
-- forged Merkle root (real Merkle re-compute, not a label compare): rebuilding
-  the tree from `body.checkpoint_ids` and asserting `tree.root() ==
-  body.tree_root` plus walking each inclusion proof through `verify_hash`.
-- mis-ordered audit path: reversing or swapping siblings on a non-trivial
-  audit path while keeping leaf hashes consistent. Detected only by real
-  Merkle math.
-- witness-lane impersonation: the lane returns an entry whose
-  `body.spec.content.hash.value` does not match the batch's body hash, OR the
-  lane returns an entry under a different UUID. Both cases fail closed.
-- stale-witness fallback: dropping the lane while the policy is
-  `require_public_witness=true` rejects new pending batches but keeps
-  already-witnessed receipts usable inside the configured stale window only
-  when the verifier's own cache has a fresh `verified_at` timestamp for the
-  batch body hash.
-- OTS marker-only witness receipts: an OTS proof that decodes, matches the batch
-  body hash, and contains a Bitcoin attestation marker is still rejected under
-  `require_public_witness` until trusted Bitcoin header or calendar-backed
-  commitment evidence is present in the receipt contract.
-
-The negative tests live as standalone files at
-`crates/tooling/chio-conformance/tests/anchor_batch_{forged_root,misordered_proof,witness_impersonation,stale_witness_fallback}_rejected.rs`
-(plus `anchor_batch_stale_witness_fallback.rs`) and exercise the real
-`verify_anchor_batch` and `verify_anchor_batch_with_witness_policy` paths.
+Neither secondary lane fetches chain state. Per-receipt signatures remain the
+authority for individual receipts; an anchoring outage does not invalidate
+locally verifiable receipts.
 
 ### 6.6 HTTP Receipts
 
