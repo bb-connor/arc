@@ -4,12 +4,11 @@ set -euo pipefail
 # Unified Chio SDK release qualification driver.
 #
 # Usage: check-sdk-release.sh <language>
-#   language := cpp | go | py | ts
+#   language := cpp | cpp-kernel | guard-cpp | drogon | go | py | ts
 #
 # Each branch performs the language-specific smoke build and consumer
-# verification. The per-language entrypoints (check-chio-go-release.sh,
-# check-chio-py-release.sh, check-chio-ts-release.sh, and the cpp variants)
-# are thin wrappers that dispatch here.
+# verification. Workflows, qualify-release.sh and the SDK RELEASING guides
+# call this driver directly with the language argument.
 
 if [[ $# -lt 1 ]]; then
   echo "usage: $(basename "$0") <cpp|cpp-kernel|guard-cpp|drogon|go|py|ts> [extra args]" >&2

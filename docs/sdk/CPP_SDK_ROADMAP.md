@@ -8,7 +8,7 @@ long-horizon C++ SDK completion effort.
 - Baseline commit: `99d1f884a` (`feat: bootstrap chio c++ sdk`)
 - Starting gates that were green locally:
   - `./scripts/check-chio-cpp.sh`
-  - `./scripts/check-chio-cpp-release.sh`
+  - `./scripts/check-sdk-release.sh cpp`
   - `cargo clippy -p chio-bindings-ffi -- -D warnings`
   - `cargo clippy -p chio-conformance -- -D warnings`
   - C++ live conformance MCP core and tasks through `--peer cpp`

@@ -139,9 +139,9 @@ Focused release-component lanes:
 ./scripts/qualify-trust-control.sh
 ./scripts/check-release-inputs.sh
 ./scripts/check-dashboard-release.sh
-./scripts/check-chio-ts-release.sh
-./scripts/check-chio-py-release.sh
-./scripts/check-chio-go-release.sh
+./scripts/check-sdk-release.sh ts
+./scripts/check-sdk-release.sh py
+./scripts/check-sdk-release.sh go
 cargo test -p chio-formal-diff-tests
 ```
 
@@ -276,9 +276,9 @@ The current launch package also consumes the same evidence set through
 | Release inputs come from source only and generated artifacts are not tracked | `scripts/check-release-inputs.sh`, root `.gitignore`, package-specific packaging manifests | `./scripts/check-release-inputs.sh` |
 | The main Rust workspace is format-clean, lint-clean, and test-clean | workspace crates plus integration/e2e suites | `./scripts/ci-workspace.sh` |
 | The dashboard is buildable and testable from a clean install | `crates/products/chio-cli/dashboard/package.json` and `dist/` output from a temp copy | `./scripts/check-dashboard-release.sh` |
-| The TypeScript SDK can be built, packed, and consumed as a package | `sdks/typescript/chio-ts/package.json`, packed tarball, and consumer smoke install | `./scripts/check-chio-ts-release.sh` |
-| The Python SDK wheel and sdist are reproducible and install cleanly | `sdks/python/chio-py/pyproject.toml`, built wheel/sdist, and clean venv smoke installs | `./scripts/check-chio-py-release.sh` |
-| The Go SDK module qualifies as a module release and consumer dependency | `sdks/go/chio-go/go.mod`, `go install ./cmd/conformance-peer`, and consumer-module smoke build | `./scripts/check-chio-go-release.sh` |
+| The TypeScript SDK can be built, packed, and consumed as a package | `sdks/typescript/chio-ts/package.json`, packed tarball, and consumer smoke install | `./scripts/check-sdk-release.sh ts` |
+| The Python SDK wheel and sdist are reproducible and install cleanly | `sdks/python/chio-py/pyproject.toml`, built wheel/sdist, and clean venv smoke installs | `./scripts/check-sdk-release.sh py` |
+| The Go SDK module qualifies as a module release and consumer dependency | `sdks/go/chio-go/go.mod`, `go install ./cmd/conformance-peer`, and consumer-module smoke build | `./scripts/check-sdk-release.sh go` |
 | The browser wasm bindings remain buildable and exercisable end to end in a headless browser, with emitted artifact-size and evaluate-latency outputs | `scripts/qualify-portable-browser.sh`, `crates/kernel/chio-kernel-browser/tests/wasm_bindings.rs`, and `crates/kernel/chio-kernel-browser/pkg/chio_kernel_browser_bg.wasm` | `./scripts/qualify-portable-browser.sh` |
 | Executable scope-attenuation semantics stay aligned with the current shipped runtime surface | `formal/diff-tests/` reference model and differential properties | `cargo test -p chio-formal-diff-tests` |
 | Clustered trust-control remains a bounded leader-local control-plane flow with signed peer identity, stale-leader fencing, replay-safe repair, deny-event replication, and fail-closed duplicate-event or stale-lease handling rather than a consensus system | `scripts/qualify-trust-control.sh`, `crates/products/chio-cli/tests/trust_cluster.rs`, and targeted `chio-store-sqlite` authority-event regressions | `./scripts/qualify-trust-control.sh` |

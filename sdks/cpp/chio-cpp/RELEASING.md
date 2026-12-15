@@ -22,10 +22,10 @@ async runtime state as public API.
 Run the gate for an SDK from the repository root:
 
 ```bash
-./scripts/check-chio-cpp-release.sh
-./scripts/check-chio-cpp-kernel-release.sh
-./scripts/check-chio-guard-cpp-release.sh
-./scripts/check-chio-drogon-release.sh
+./scripts/check-sdk-release.sh cpp
+./scripts/check-sdk-release.sh cpp-kernel
+./scripts/check-sdk-release.sh guard-cpp
+./scripts/check-sdk-release.sh drogon
 ```
 
 All four are thin wrappers around `scripts/check-sdk-release.sh`. Each gate

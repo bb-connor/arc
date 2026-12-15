@@ -8,7 +8,7 @@ Run these commands from the repo root:
 
 ```sh
 ./scripts/check-chio-py.sh
-./scripts/check-chio-py-release.sh
+./scripts/check-sdk-release.sh py
 ./scripts/check-sdk-publication-examples.sh
 ```
 

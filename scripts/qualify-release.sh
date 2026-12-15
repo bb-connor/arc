@@ -106,9 +106,9 @@ cargo test -p chio-provider-conformance \
 ./scripts/qualify-portable-browser.sh
 ./scripts/qualify-mobile-kernel.sh
 ./scripts/check-dashboard-release.sh
-./scripts/check-chio-ts-release.sh
-./scripts/check-chio-py-release.sh
-./scripts/check-chio-go-release.sh
+./scripts/check-sdk-release.sh ts
+./scripts/check-sdk-release.sh py
+./scripts/check-sdk-release.sh go
 
 # Transaction passport gate + launch-acceptance regression assets (lane wiring).
 cargo build -p chio-cli --bin chio
