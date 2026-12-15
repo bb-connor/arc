@@ -45,11 +45,6 @@ files = ["crates/protocol/chio-a2a-adapter/src/lib.rs"]
 first_seen = "11e573d2d7"
 
 [[schema]]
-value = "chio.active-defense.deployment-config.v1"
-files = ["crates/security/chio-active-response-authority/src/config.rs"]
-first_seen = "28d826e3e6"
-
-[[schema]]
 value = "chio.active-defense.shadow-migration-input.v1"
 files = ["crates/products/chio-cli/src/active_defense_migration.rs"]
 first_seen = "6a12a69155"
@@ -58,26 +53,6 @@ first_seen = "6a12a69155"
 value = "chio.active-defense.shadow-migration-report.v1"
 files = ["crates/products/chio-cli/src/active_defense_migration.rs"]
 first_seen = "6a12a69155"
-
-[[schema]]
-value = "chio.active-response-artifact-authority-attestation.v1"
-files = ["crates/kernel/chio-kernel/src/kernel/active_response_artifact.rs"]
-first_seen = "b39b131271"
-
-[[schema]]
-value = "chio.active-response-authority.bundle.v1"
-files = ["crates/security/chio-active-response-authority/src/store.rs"]
-first_seen = "ff2ea2a8d2"
-
-[[schema]]
-value = "chio.active-response-authority.runtime-config.v1"
-files = ["crates/security/chio-active-response-authority/src/config.rs"]
-first_seen = "28d826e3e6"
-
-[[schema]]
-value = "chio.active-response-authority.store-manifest.v1"
-files = ["crates/security/chio-active-response-authority/src/store.rs"]
-first_seen = "ff2ea2a8d2"
 
 [[schema]]
 value = "chio.active-response-dispatch.v1"
@@ -200,11 +175,6 @@ files = ["crates/kernel/chio-kernel/src/receipt_store.rs"]
 first_seen = "51e46336b1"
 
 [[schema]]
-value = "chio.ag-ui-receipt.v1"
-files = ["crates/protocol/chio-ag-ui-proxy/src/receipt.rs"]
-first_seen = "11e573d2d7"
-
-[[schema]]
 value = "chio.agent-passport-presentation-challenge.v1"
 files = ["crates/trust/chio-credentials/src/lib.rs"]
 first_seen = "11e573d2d7"
@@ -213,6 +183,11 @@ first_seen = "11e573d2d7"
 value = "chio.agent-passport-presentation-response.v1"
 files = ["crates/trust/chio-credentials/src/lib.rs"]
 first_seen = "11e573d2d7"
+
+[[schema]]
+value = "chio.agent-passport.body-id.v1"
+files = ["crates/trust/chio-credentials/src/challenge.rs"]
+first_seen = "d1c6501e89"
 
 [[schema]]
 value = "chio.agent-passport.v1"
@@ -315,6 +290,11 @@ files = ["crates/core/chio-core-types/src/recovery/domains.rs"]
 first_seen = "d299a87e8b"
 
 [[schema]]
+value = "chio.attest-loopback.role-seeds.v1"
+files = ["crates/trust/chio-attest-loopback/src/role_seeds.rs"]
+first_seen = "96baf19a8e"
+
+[[schema]]
 value = "chio.attest.buyer-attestation-explanation.v1"
 files = ["crates/trust/chio-attest-buyer/src/schemas.rs"]
 first_seen = "bb358ba692"
@@ -346,17 +326,7 @@ first_seen = "3502577fac"
 
 [[schema]]
 value = "chio.attest.selective-disclosure-proof.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/trust/chio-selective-disclosure/src/lib.rs"]
-first_seen = "3502577fac"
-
-[[schema]]
-value = "chio.attest.selective-disclosure-signed-projection.v1"
-files = ["crates/trust/chio-selective-disclosure/src/lib.rs"]
-first_seen = "3502577fac"
-
-[[schema]]
-value = "chio.attest.trusted-issuer-registry.v1"
-files = ["crates/trust/chio-attest-buyer-core/src/issuer.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "3502577fac"
 
 [[schema]]
@@ -383,6 +353,11 @@ first_seen = "b39b131271"
 value = "chio.authority-lifecycle.v1"
 files = ["crates/kernel/chio-kernel/src/authority/replication.rs"]
 first_seen = "95dc6dadcf"
+
+[[schema]]
+value = "chio.authority-recovery.v1"
+files = ["crates/kernel/chio-kernel/src/authority/replication.rs"]
+first_seen = "9897f9d648"
 
 [[schema]]
 value = "chio.authority-replication-anchor.v1"
@@ -441,23 +416,8 @@ first_seen = "11e573d2d7"
 
 [[schema]]
 value = "chio.bbs-projection.manifest.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/trust/chio-selective-disclosure/src/projection_manifest.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "2a36f21acf"
-
-[[schema]]
-value = "chio.bbs-projection.receipt.v1"
-files = ["crates/core/chio-core-types/src/receipt/signing.rs", "crates/trust/chio-selective-disclosure/src/lib.rs"]
-first_seen = "211bd2a807"
-
-[[schema]]
-value = "chio.bbs-projection.step.v1"
-files = ["crates/trust/chio-selective-disclosure/src/lib.rs"]
-first_seen = "688593748e"
-
-[[schema]]
-value = "chio.bbs-projection.workflow.v1"
-files = ["crates/trust/chio-selective-disclosure/src/lib.rs"]
-first_seen = "688593748e"
 
 [[schema]]
 value = "chio.behavioral-feed.v1"
@@ -635,6 +595,11 @@ files = ["crates/security/chio-secret-broker/src/protocol.rs"]
 first_seen = "38d8cd4341"
 
 [[schema]]
+value = "chio.budget-snapshot-anchor-commitment.v1"
+files = ["crates/platform/chio-store-sqlite/src/authority/budget.rs", "crates/platform/chio-store-sqlite/src/budget_store/snapshot.rs"]
+first_seen = "51e46336b1"
+
+[[schema]]
 value = "chio.bundle-verify-report.v1"
 files = ["crates/tooling/chio-bundle-verify/src/report.rs"]
 first_seen = "34d9e6bcf3"
@@ -688,11 +653,6 @@ first_seen = "3d3e4b4d9d"
 value = "chio.cage.status-record.v1"
 files = ["crates/security/chio-cage-plan/src/launch_protocol.rs"]
 first_seen = "3d3e4b4d9d"
-
-[[schema]]
-value = "chio.call_chain_continuation.v1"
-files = ["crates/core/chio-core-types/src/capability/governance.rs"]
-first_seen = "11e573d2d7"
 
 [[schema]]
 value = "chio.caller-delivery-report.v1"
@@ -868,6 +828,16 @@ first_seen = "51e46336b1"
 value = "chio.channel.release-authorization.v1"
 files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "51e46336b1"
+
+[[schema]]
+value = "chio.channel.reservation-authority.v1"
+files = ["crates/economy/chio-settle/src/channel/reservation.rs"]
+first_seen = "1301f72200"
+
+[[schema]]
+value = "chio.channel.reservation-payer.v1"
+files = ["crates/economy/chio-settle/src/channel/reservation.rs"]
+first_seen = "1301f72200"
 
 [[schema]]
 value = "chio.channel.reservation-transition-proof.v1"
@@ -1066,47 +1036,42 @@ first_seen = "869751bc7a"
 
 [[schema]]
 value = "chio.commerce.escrow-acceptance.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-commerce-order/src/ids.rs"]
-first_seen = "34d9e6bcf3"
-
-[[schema]]
-value = "chio.commerce.escrow-ledger.v1"
-files = ["crates/platform/chio-commerce-order/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "34d9e6bcf3"
 
 [[schema]]
 value = "chio.commerce.event-log.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-commerce-order/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.commerce.federation-trust-bundle.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-commerce-order/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "2a36f21acf"
 
 [[schema]]
 value = "chio.commerce.mandate-allowance-ledger.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-commerce-order/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.commerce.order-context.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-commerce-order/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.commerce.order-passport.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-commerce-order/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.commerce.payment-lifecycle.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-commerce-order/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.commerce.protocol-payload.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-commerce-order/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "2a36f21acf"
 
 [[schema]]
@@ -1116,27 +1081,27 @@ first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.commerce.provider-passport.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-commerce-order/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "2a36f21acf"
 
 [[schema]]
 value = "chio.commerce.provider-selection-report.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-enterprise-export/src/artifacts.rs", "crates/platform/chio-trust-market-context/src/evidence.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.commerce.reputation-snapshot.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-commerce-order/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "2a36f21acf"
 
 [[schema]]
 value = "chio.commerce.reservation-receipt.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-commerce-order/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "34d9e6bcf3"
 
 [[schema]]
 value = "chio.commerce.settlement-packet.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-commerce-order/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "2a36f21acf"
 
 [[schema]]
@@ -1340,23 +1305,13 @@ files = ["crates/economy/chio-credit/src/lib.rs"]
 first_seen = "11e573d2d7"
 
 [[schema]]
-value = "chio.cross-issuer-migration.v1"
-files = ["crates/trust/chio-credentials/src/lib.rs"]
-first_seen = "11e573d2d7"
-
-[[schema]]
-value = "chio.cross-issuer-portfolio.v1"
-files = ["crates/trust/chio-credentials/src/lib.rs"]
-first_seen = "11e573d2d7"
-
-[[schema]]
 value = "chio.cross-protocol-cap.v1"
 files = ["crates/protocol/chio-cross-protocol/src/capability_bridge.rs"]
 first_seen = "11e573d2d7"
 
 [[schema]]
 value = "chio.crypto.verification-context.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/trust/chio-selective-disclosure/src/crypto_context/types.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -1426,7 +1381,7 @@ first_seen = "7e54c14a60"
 
 [[schema]]
 value = "chio.dpop_proof.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/kernel/chio-kernel/src/dpop.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "11e573d2d7"
 
 [[schema]]
@@ -1495,9 +1450,9 @@ files = ["crates/core/chio-core-types/src/economic_continuity.rs"]
 first_seen = "51e46336b1"
 
 [[schema]]
-value = "chio.economy.state-batch.checkpoint.v1"
+value = "chio.economy.state-batch.checkpoint.v2"
 files = ["crates/core/chio-core-types/src/economic_continuity.rs"]
-first_seen = "51e46336b1"
+first_seen = "68b23e44fc"
 
 [[schema]]
 value = "chio.economy.state-batch.id.v1"
@@ -1507,11 +1462,6 @@ first_seen = "51e46336b1"
 [[schema]]
 value = "chio.economy.state-batch.v1"
 files = ["crates/core/chio-core-types/src/economic_continuity.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.econsim.qualification-matrix.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/tooling/chio-conformance/src/econsim.rs"]
 first_seen = "51e46336b1"
 
 [[schema]]
@@ -1546,27 +1496,27 @@ first_seen = "11e573d2d7"
 
 [[schema]]
 value = "chio.enterprise.approval-case.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-enterprise-export/src/artifacts.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.enterprise.control-evidence-map.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-enterprise-export/src/artifacts.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.enterprise.data-governance-report.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-enterprise-export/src/artifacts.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.enterprise.evidence-export-bundle.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-enterprise-export/src/artifacts.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.enterprise.telemetry-projection.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-enterprise-export/src/artifacts.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -1680,11 +1630,6 @@ files = ["crates/core/chio-core-types/src/receipt/evidence.rs"]
 first_seen = "11e573d2d7"
 
 [[schema]]
-value = "chio.federation-activation-exchange.v1"
-files = ["crates/trust/chio-federation/src/activation.rs"]
-first_seen = "11e573d2d7"
-
-[[schema]]
 value = "chio.federation-kernel-handshake.v1"
 files = ["crates/trust/chio-federation/src/trust_establishment.rs"]
 first_seen = "11e573d2d7"
@@ -1697,21 +1642,6 @@ first_seen = "11e573d2d7"
 [[schema]]
 value = "chio.federation-policy.v1"
 files = ["crates/core/chio-core-types/src/receipt/evidence.rs"]
-first_seen = "11e573d2d7"
-
-[[schema]]
-value = "chio.federation-qualification-matrix.v1"
-files = ["crates/trust/chio-federation/src/qualification.rs"]
-first_seen = "11e573d2d7"
-
-[[schema]]
-value = "chio.federation-quorum-report.v1"
-files = ["crates/trust/chio-federation/src/quorum.rs"]
-first_seen = "11e573d2d7"
-
-[[schema]]
-value = "chio.federation-reputation-clearing.v1"
-files = ["crates/trust/chio-federation/src/reputation.rs"]
 first_seen = "11e573d2d7"
 
 [[schema]]
@@ -1815,16 +1745,6 @@ files = ["crates/trust/chio-federation-authority/src/lib.rs"]
 first_seen = "91fd03d85c"
 
 [[schema]]
-value = "chio.federation.transport.iroh.peer-directory-bundle.v1"
-files = ["crates/trust/chio-federation-transport-iroh/src/identity.rs"]
-first_seen = "201dd96a83"
-
-[[schema]]
-value = "chio.federation.transport.iroh.revocation-catchup-manifest.v1"
-files = ["crates/trust/chio-federation-transport-iroh/src/catchup.rs"]
-first_seen = "1abefcb337"
-
-[[schema]]
 value = "chio.federation.treaty-negative-fixture-corpus.v1"
 files = ["crates/kernel/chio-runtime-core/src/schema.rs"]
 first_seen = "3502577fac"
@@ -1848,66 +1768,6 @@ first_seen = "91fd03d85c"
 value = "chio.federation.verifier-trust-bundle.v1"
 files = ["crates/trust/chio-attest-buyer-core/src/trust_bundle.rs"]
 first_seen = "91fd03d85c"
-
-[[schema]]
-value = "chio.financial-agent-passport-presentation-challenge.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/trust/chio-credentials/src/financial.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.financial-agent-passport-presentation-response.v1"
-files = ["crates/trust/chio-credentials/src/financial.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.financial-agent-passport.presentation.v1"
-files = ["crates/trust/chio-credentials/src/financial.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.financial-agent-passport.source-manifest.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/trust/chio-credentials/src/financial.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.financial-agent-passport.v1"
-files = ["crates/trust/chio-credentials/src/financial.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.financial.cross-issuer-entry-activation-decision.v1"
-files = ["crates/trust/chio-credentials/src/financial/authority.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.financial.cross-issuer-migration.v1"
-files = ["crates/trust/chio-credentials/src/financial/authority.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.financial.cross-issuer-trust-pack.v1"
-files = ["crates/trust/chio-credentials/src/financial/authority.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.financial.cross-issuer.lifecycle-checkpoint-pin.v1"
-files = ["crates/trust/chio-credentials/src/financial/authority.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.financial.cross-issuer.lifecycle-checkpoint.v1"
-files = ["crates/trust/chio-credentials/src/financial/authority.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.financial.cross-issuer.lifecycle-generation-pin.v1"
-files = ["crates/trust/chio-credentials/src/financial/authority.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.financial.cross-issuer.lifecycle-result.v1"
-files = ["crates/trust/chio-credentials/src/financial/authority.rs"]
-first_seen = "51e46336b1"
 
 [[schema]]
 value = "chio.fincred.credit-scorecard.v1"
@@ -1963,16 +1823,6 @@ first_seen = "51e46336b1"
 value = "chio.fincred.verifier-policy.v1"
 files = ["crates/economy/chio-fincred/src/lib.rs"]
 first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.finding-pool.store-identity-proof.v1"
-files = ["crates/platform/chio-store-sqlite/src/finding_pool_ledger/qualification.rs"]
-first_seen = "94b2adfef9"
-
-[[schema]]
-value = "chio.finding-status-operator-authorization.v1"
-files = ["crates/economy/chio-finding/src/status.rs"]
-first_seen = "4a38ae6ba1"
 
 [[schema]]
 value = "chio.finding.admission-job.v1"
@@ -2175,24 +2025,9 @@ files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "78c1d9f9f2"
 
 [[schema]]
-value = "chio.finding.hosted-api-key-lifecycle.v1"
-files = ["crates/platform/chio-finding-hosted-edge/src/lifecycle.rs"]
-first_seen = "aa02d19a6d"
-
-[[schema]]
-value = "chio.finding.hosted-archive-manifest.v1"
-files = ["crates/platform/chio-finding-market-store-postgres/src/retention.rs"]
-first_seen = "412dd041f1"
-
-[[schema]]
 value = "chio.finding.hosted-authenticated-delivery.v1"
 files = ["crates/platform/chio-finding-market-port/src/backend.rs"]
 first_seen = "255186ed38"
-
-[[schema]]
-value = "chio.finding.hosted-authority-transition.v1"
-files = ["crates/platform/chio-finding-market-store-postgres/src/replication.rs"]
-first_seen = "412dd041f1"
 
 [[schema]]
 value = "chio.finding.hosted-canary-observation.v1"
@@ -2210,21 +2045,6 @@ files = ["crates/platform/chio-finding-hosted-edge/src/error.rs"]
 first_seen = "5fdc4f9e2e"
 
 [[schema]]
-value = "chio.finding.hosted-gc-receipt.v1"
-files = ["crates/platform/chio-finding-market-store-postgres/src/retention.rs"]
-first_seen = "412dd041f1"
-
-[[schema]]
-value = "chio.finding.hosted-journal-checkpoint.v1"
-files = ["crates/platform/chio-finding-market-store-postgres/src/retention.rs"]
-first_seen = "412dd041f1"
-
-[[schema]]
-value = "chio.finding.hosted-legal-hold.v1"
-files = ["crates/platform/chio-finding-market-store-postgres/src/retention.rs"]
-first_seen = "412dd041f1"
-
-[[schema]]
 value = "chio.finding.hosted-mutation-response.v1"
 files = ["crates/platform/chio-finding-hosted-edge/src/contracts.rs"]
 first_seen = "5fdc4f9e2e"
@@ -2235,34 +2055,9 @@ files = ["crates/platform/chio-control-plane/src/trust_control/finding_hosted_pr
 first_seen = "430150e250"
 
 [[schema]]
-value = "chio.finding.hosted-principal-lifecycle.v1"
-files = ["crates/platform/chio-finding-market-store-postgres/src/auth.rs"]
-first_seen = "412dd041f1"
-
-[[schema]]
-value = "chio.finding.hosted-principal-replication-event.v1"
-files = ["crates/platform/chio-finding-market-store-postgres/src/replication.rs"]
-first_seen = "412dd041f1"
-
-[[schema]]
-value = "chio.finding.hosted-quota-alert.v1"
-files = ["crates/platform/chio-finding-market-store-postgres/src/retention.rs"]
-first_seen = "412dd041f1"
-
-[[schema]]
 value = "chio.finding.hosted-release-identity.v1"
 files = ["crates/platform/chio-finding-hosted-edge/src/server.rs"]
 first_seen = "9e61a377a3"
-
-[[schema]]
-value = "chio.finding.hosted-replication-check.v1"
-files = ["crates/platform/chio-finding-market-store-postgres/src/replication.rs"]
-first_seen = "412dd041f1"
-
-[[schema]]
-value = "chio.finding.hosted-replication-event.v1"
-files = ["crates/platform/chio-finding-market-store-postgres/src/replication.rs"]
-first_seen = "412dd041f1"
 
 [[schema]]
 value = "chio.finding.hosted-request-context.v1"
@@ -2270,34 +2065,14 @@ files = ["crates/platform/chio-finding-hosted-edge/src/contracts.rs"]
 first_seen = "5fdc4f9e2e"
 
 [[schema]]
-value = "chio.finding.hosted-restore-verification.v1"
-files = ["crates/platform/chio-finding-market-store-postgres/src/retention.rs"]
-first_seen = "412dd041f1"
-
-[[schema]]
-value = "chio.finding.hosted-sqlite-import-batch.v1"
-files = ["crates/platform/chio-finding-market-store-postgres/src/import.rs"]
-first_seen = "e4ecf32a83"
-
-[[schema]]
 value = "chio.finding.hosted-tenant-binding.v1"
 files = ["crates/platform/chio-finding-hosted-edge/src/contracts.rs"]
 first_seen = "5fdc4f9e2e"
 
 [[schema]]
-value = "chio.finding.hosted.aggregate-checkpoint.v1"
-files = ["crates/platform/chio-finding-market-store-postgres/src/checkpoints.rs"]
-first_seen = "b6c26f2bab"
-
-[[schema]]
 value = "chio.finding.hosted.aggregate-event.v1"
 files = ["crates/platform/chio-finding-market-store-postgres/src/aggregates.rs"]
 first_seen = "1e3efa6861"
-
-[[schema]]
-value = "chio.finding.hosted.checkpoint-lock.v1"
-files = ["crates/platform/chio-finding-market-store-postgres/src/checkpoints.rs"]
-first_seen = "b6c26f2bab"
 
 [[schema]]
 value = "chio.finding.impairment-publisher-request.v1"
@@ -2378,6 +2153,11 @@ first_seen = "65d6daba68"
 value = "chio.finding.pool-debit-authorization.v1"
 files = ["crates/kernel/chio-kernel/src/finding_pool.rs"]
 first_seen = "defa5901c8"
+
+[[schema]]
+value = "chio.finding.pool-mutation-receipt.v1"
+files = ["crates/core/chio-core-types/src/receipt/body.rs"]
+first_seen = "ef037c81e8"
 
 [[schema]]
 value = "chio.finding.pool-mutation.v1"
@@ -2735,91 +2515,6 @@ files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/economy/c
 first_seen = "51e46336b1"
 
 [[schema]]
-value = "chio.frost.action.channel-close.v1"
-files = ["crates/trust/chio-federation/src/frost/action.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.frost.action.clearing-round-finalize.v1"
-files = ["crates/trust/chio-federation/src/frost/action.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.frost.action.credentials-passport-revoke.v1"
-files = ["crates/trust/chio-federation/src/frost/action.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.frost.action.governance-case-enforce-sanction.v1"
-files = ["crates/trust/chio-federation/src/frost/action.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.frost.action.pouncer-revoke-credential.v1"
-files = ["crates/trust/chio-federation/src/frost/action.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.frost.action.roster-rotate.v1"
-files = ["crates/trust/chio-federation/src/frost/action.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.frost.action.settle-commitment.v1"
-files = ["crates/trust/chio-federation/src/frost/action.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.frost.authorization-body.v1"
-files = ["crates/trust/chio-federation/src/frost/types.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.frost.authorization-slot-checkpoint.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/trust/chio-federation/src/frost/verify.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.frost.authorization.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/trust/chio-federation/src/frost/verify.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.frost.ceremony-custody-aad.v1"
-files = ["crates/platform/chio-store-sqlite/src/frost_store/ceremony.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.frost.dkg-package.v1"
-files = ["crates/trust/chio-federation-authority/src/frost_ceremony.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.frost.dkg-round2-sealed.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
-first_seen = "21c831d396"
-
-[[schema]]
-value = "chio.frost.epoch-checkpoint.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/trust/chio-federation/src/frost/roster.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.frost.roster.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/trust/chio-federation/src/frost/roster.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.frost.session-burn-summary.v1"
-files = ["crates/trust/chio-federation/src/frost/rotation.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.frost.signer-nonce-aad.v1"
-files = ["crates/platform/chio-store-sqlite/src/frost_store/signer.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
 value = "chio.frozen-federation-admission.v1"
 files = ["crates/kernel/chio-kernel/src/kernel/admission_coordinator/federation_context.rs"]
 first_seen = "7e54c14a60"
@@ -2840,14 +2535,14 @@ files = ["crates/core/chio-core/src/standards.rs"]
 first_seen = "11e573d2d7"
 
 [[schema]]
-value = "chio.governed-upstream-call-chain-proof.v1"
-files = ["crates/core/chio-core-types/src/capability/governance.rs"]
-first_seen = "82ae081052"
-
-[[schema]]
 value = "chio.guard.decision.v1"
 files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "1b9620751d"
+
+[[schema]]
+value = "chio.holder-key-binding.v1"
+files = ["crates/trust/chio-credentials/src/holder_binding.rs"]
+first_seen = "0abc6ccf56"
 
 [[schema]]
 value = "chio.host-resource-invocation.v1"
@@ -2868,16 +2563,6 @@ first_seen = "11e573d2d7"
 value = "chio.insurance.claim.v1"
 files = ["crates/economy/chio-market/src/insurance_flow.rs"]
 first_seen = "11e573d2d7"
-
-[[schema]]
-value = "chio.iroh.revocation-signer-endorsement.v1"
-files = ["crates/trust/chio-federation-transport-iroh/src/identity.rs"]
-first_seen = "7f8e156d3c"
-
-[[schema]]
-value = "chio.iroh.transport-endorsement.v1"
-files = ["crates/trust/chio-federation-transport-iroh/src/identity.rs"]
-first_seen = "7f8e156d3c"
 
 [[schema]]
 value = "chio.isolation.boundary.v1"
@@ -2965,9 +2650,9 @@ files = ["crates/security/chio-keyring/src/event.rs"]
 first_seen = "8741a02ebc"
 
 [[schema]]
-value = "chio.key-log.key-id.v1"
+value = "chio.key-log.key-authorization.v1"
 files = ["crates/security/chio-keyring/src/event.rs"]
-first_seen = "8741a02ebc"
+first_seen = "13bdb8a594"
 
 [[schema]]
 value = "chio.key-log.policy.v1"
@@ -3080,11 +2765,6 @@ files = ["crates/products/chio-cli/src/lineage.rs"]
 first_seen = "75caaf023d"
 
 [[schema]]
-value = "chio.lineage.frontier-signature.v1"
-files = ["crates/observability/chio-lineage/src/anchor.rs"]
-first_seen = "82ae081052"
-
-[[schema]]
 value = "chio.lineage.graph/v1"
 files = ["crates/observability/chio-lineage/src/lib.rs"]
 first_seen = "1d060a020a"
@@ -3108,6 +2788,11 @@ first_seen = "11e573d2d7"
 value = "chio.link.runtime-report.v1"
 files = ["crates/economy/chio-link/src/monitor.rs"]
 first_seen = "11e573d2d7"
+
+[[schema]]
+value = "chio.lms.lmots-vectors.v1"
+files = ["crates/economy/chio-lms/examples/write_vectors.rs"]
+first_seen = "34cd6573e0"
 
 [[schema]]
 value = "chio.manifest.v1"
@@ -3651,7 +3336,7 @@ first_seen = "51e46336b1"
 
 [[schema]]
 value = "chio.obligation.status-proof.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/economy/chio-credit/src/obligation/status.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "51e46336b1"
 
 [[schema]]
@@ -3730,129 +3415,9 @@ files = ["crates/economy/chio-listing/src/outcome/verdict.rs"]
 first_seen = "51e46336b1"
 
 [[schema]]
-value = "chio.parametric.claim-opening-proof.v1"
-files = ["crates/economy/chio-market/src/parametric/lifecycle.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.claim-opening-state.v1"
-files = ["crates/economy/chio-market/src/parametric/lifecycle.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.claim-record.v1"
-files = ["crates/economy/chio-market/src/parametric/claim.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.claim.id.v1"
-files = ["crates/economy/chio-market/src/parametric.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.contest.id.v1"
-files = ["crates/economy/chio-market/src/parametric/claim.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.contest.v1"
-files = ["crates/economy/chio-market/src/parametric/claim.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.evidence-range.v1"
-files = ["crates/economy/chio-market/src/parametric.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.evidence-source-checkpoint.v1"
-files = ["crates/economy/chio-market/src/parametric/evidence.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.fired-trigger-record.v1"
-files = ["crates/economy/chio-market/src/parametric/lifecycle.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.payout-action.v1"
-files = ["crates/economy/chio-market/src/parametric/claim.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.payout-binding.v1"
-files = ["crates/economy/chio-market/src/parametric/claim.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.payout-capital-instruction.id.v1"
-files = ["crates/economy/chio-market/src/parametric/claim.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.payout-destination-account.v1"
-files = ["crates/economy/chio-market/src/parametric/claim.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.payout-effect-idempotency.v1"
-files = ["crates/economy/chio-market/src/parametric/claim.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.payout-intent.id.v1"
-files = ["crates/economy/chio-market/src/parametric/claim.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.payout-intent.v1"
-files = ["crates/economy/chio-market/src/parametric/claim.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.payout-preparation-binding.v1"
-files = ["crates/economy/chio-market/src/parametric/claim.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.payout-source-account.v1"
-files = ["crates/economy/chio-market/src/parametric/claim.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.payout-target-qualification.v1"
-files = ["crates/economy/chio-market/src/parametric/claim.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.policy.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/economy/chio-market/src/parametric.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.selected-member-root.v1"
-files = ["crates/economy/chio-market/src/parametric/evidence.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.trigger-instance.v1"
-files = ["crates/economy/chio-market/src/parametric.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
-value = "chio.parametric.trigger-predicate.v1"
-files = ["crates/economy/chio-market/src/parametric.rs"]
-first_seen = "51e46336b1"
-
-[[schema]]
 value = "chio.participant.owner.v1"
 files = ["crates/core/chio-core-types/src/recovery/domains.rs"]
 first_seen = "d299a87e8b"
-
-[[schema]]
-value = "chio.passkey-capability.v1"
-files = ["crates/trust/chio-custody-hw/src/mint.rs"]
-first_seen = "82ae081052"
 
 [[schema]]
 value = "chio.passport-issuance-offers.v1"
@@ -3925,24 +3490,14 @@ files = ["crates/guards/chio-policy/src/analyze/report.rs"]
 first_seen = "4f4517ca24"
 
 [[schema]]
-value = "chio.policy.activation-receipt-signature.v1"
-files = ["crates/platform/chio-transaction-passport/src/runtime_security/artifacts.rs"]
-first_seen = "2a36f21acf"
-
-[[schema]]
 value = "chio.policy.activation-receipt.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "2a36f21acf"
 
 [[schema]]
 value = "chio.policy.bundle.v1"
 files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "1b9620751d"
-
-[[schema]]
-value = "chio.portable-agent-passport.v1"
-files = ["crates/kernel/chio-kernel-core/src/passport_verify.rs"]
-first_seen = "11e573d2d7"
 
 [[schema]]
 value = "chio.portable-claim-catalog.v1"
@@ -4036,7 +3591,7 @@ first_seen = "28d826e3e6"
 
 [[schema]]
 value = "chio.proof-room.bundle.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/collect.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/products/chio-cli/src/cli/dispatch/proof/collect.rs", "crates/products/chio-proof-room/src/lib.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -4086,18 +3641,13 @@ first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.proof.first-run.trust-roots.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/collect.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/ids.rs", "crates/products/chio-cli/src/cli/dispatch/proof/collect.rs", "crates/products/chio-proof-room/src/lib.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.proof.release-truth.v1"
 files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-proof-room/src/lib.rs"]
 first_seen = "1b9620751d"
-
-[[schema]]
-value = "chio.provenance-stamp.v1"
-files = ["crates/protocol/chio-tool-call-fabric/src/provenance.rs"]
-first_seen = "82ae081052"
 
 [[schema]]
 value = "chio.provider-acceptance.v1"
@@ -4165,6 +3715,81 @@ files = ["crates/core/chio-core/src/identity_network/types.rs"]
 first_seen = "11e573d2d7"
 
 [[schema]]
+value = "chio.quorum.action.channel-close.v1"
+files = ["crates/trust/chio-federation/src/quorum_cert/action.rs"]
+first_seen = "e8effd1af5"
+
+[[schema]]
+value = "chio.quorum.action.clearing-round-finalize.v1"
+files = ["crates/trust/chio-federation/src/quorum_cert/action.rs"]
+first_seen = "e8effd1af5"
+
+[[schema]]
+value = "chio.quorum.action.credentials-passport-revoke.v1"
+files = ["crates/trust/chio-federation/src/quorum_cert/action.rs"]
+first_seen = "e8effd1af5"
+
+[[schema]]
+value = "chio.quorum.action.governance-case-enforce-sanction.v1"
+files = ["crates/trust/chio-federation/src/quorum_cert/action.rs"]
+first_seen = "e8effd1af5"
+
+[[schema]]
+value = "chio.quorum.action.pouncer-revoke-credential.v1"
+files = ["crates/trust/chio-federation/src/quorum_cert/action.rs"]
+first_seen = "e8effd1af5"
+
+[[schema]]
+value = "chio.quorum.action.roster-rotate.v1"
+files = ["crates/trust/chio-federation/src/quorum_cert/action.rs"]
+first_seen = "e8effd1af5"
+
+[[schema]]
+value = "chio.quorum.action.settle-commitment.v1"
+files = ["crates/trust/chio-federation/src/quorum_cert/action.rs"]
+first_seen = "e8effd1af5"
+
+[[schema]]
+value = "chio.quorum.authorization-body.v1"
+files = ["crates/trust/chio-federation/src/quorum_cert/types.rs"]
+first_seen = "e8effd1af5"
+
+[[schema]]
+value = "chio.quorum.authorization-slot-checkpoint.v1"
+files = ["crates/trust/chio-federation/src/quorum_cert/slot.rs"]
+first_seen = "13bdb8a594"
+
+[[schema]]
+value = "chio.quorum.authorization.v1"
+files = ["crates/trust/chio-federation/src/quorum_cert/verify.rs"]
+first_seen = "13bdb8a594"
+
+[[schema]]
+value = "chio.quorum.epoch-checkpoint.v1"
+files = ["crates/trust/chio-federation/src/quorum_cert/rotation.rs"]
+first_seen = "13bdb8a594"
+
+[[schema]]
+value = "chio.quorum.roster-acceptance.v1"
+files = ["crates/trust/chio-federation/src/quorum_cert/member.rs"]
+first_seen = "13bdb8a594"
+
+[[schema]]
+value = "chio.quorum.roster-link.v1"
+files = ["crates/trust/chio-federation/src/quorum_cert/roster.rs"]
+first_seen = "e8effd1af5"
+
+[[schema]]
+value = "chio.quorum.roster.v1"
+files = ["crates/trust/chio-federation/src/quorum_cert/roster.rs"]
+first_seen = "e8effd1af5"
+
+[[schema]]
+value = "chio.quorum.session-burn-summary.v1"
+files = ["crates/trust/chio-federation/src/quorum_cert/rotation.rs"]
+first_seen = "e8effd1af5"
+
+[[schema]]
 value = "chio.raw-invocation-outcome.v1"
 files = ["crates/kernel/chio-kernel/src/tool_outcome.rs"]
 first_seen = "51e46336b1"
@@ -4180,13 +3805,8 @@ files = ["crates/core/chio-core-types/src/receipt/metadata/session_anchor.rs"]
 first_seen = "34d9e6bcf3"
 
 [[schema]]
-value = "chio.receipt.bbs_signature.v1"
-files = ["crates/core/chio-core-types/src/receipt/signing.rs"]
-first_seen = "d65bf20886"
-
-[[schema]]
 value = "chio.receipt.v1"
-files = ["crates/core/chio-core-types/src/receipt/body.rs", "crates/platform/chio-enterprise-export/src/artifacts.rs", "crates/platform/chio-trust-market-context/src/evidence.rs", "crates/products/chio-cli/src/cli/dispatch/proof/collect.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/receipt/body.rs", "crates/products/chio-cli/src/cli/dispatch/proof/collect.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
 first_seen = "11e573d2d7"
 
 [[schema]]
@@ -4220,9 +3840,9 @@ files = ["crates/core/chio-core-types/src/recovery/domains.rs"]
 first_seen = "d299a87e8b"
 
 [[schema]]
-value = "chio.recovery.authority-coverage.v1"
+value = "chio.recovery.authority-coverage.v2"
 files = ["crates/core/chio-core-types/src/recovery/domains.rs"]
-first_seen = "d299a87e8b"
+first_seen = "b6de7be7d6"
 
 [[schema]]
 value = "chio.recovery.authority-scope.v1"
@@ -4535,11 +4155,6 @@ files = ["crates/economy/chio-listing/src/listing.rs"]
 first_seen = "11e573d2d7"
 
 [[schema]]
-value = "chio.regulatory.receipt-export.v1"
-files = ["crates/platform/chio-http-core/src/regulatory_api.rs"]
-first_seen = "11e573d2d7"
-
-[[schema]]
 value = "chio.release-qualification-manifest.v1"
 files = ["crates/tooling/chio-release-evidence/src/main.rs"]
 first_seen = "40c710f18e"
@@ -4565,13 +4180,18 @@ files = ["crates/products/chio-cli/src/cli/replay/diff.rs"]
 first_seen = "e299888892"
 
 [[schema]]
+value = "chio.reputation-credential.body-digest.v1"
+files = ["crates/trust/chio-credentials/src/challenge.rs"]
+first_seen = "d1c6501e89"
+
+[[schema]]
 value = "chio.reputation-credential.v1"
 files = ["crates/trust/chio-credentials/src/lib.rs"]
 first_seen = "82ae081052"
 
 [[schema]]
 value = "chio.request.digest.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/ids.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-proof-room/src/lib.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -4611,22 +4231,17 @@ first_seen = "f1854ce8ee"
 
 [[schema]]
 value = "chio.risk.adjudication-jurisdiction-receipt.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-enterprise-export/src/artifacts.rs", "crates/platform/chio-trust-market-context/src/evidence.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
-first_seen = "1b9620751d"
-
-[[schema]]
-value = "chio.risk.collateral-position-report.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-trust-market-context/src/evidence.rs"]
+files = ["crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.risk.comptroller-report.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-commerce-order/src/lib.rs", "crates/platform/chio-control-plane/src/transaction_passport_risk.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs"]
+files = ["crates/platform/chio-control-plane/src/transaction_passport_risk.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.risk.guarantee-decision.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-enterprise-export/src/artifacts.rs", "crates/platform/chio-trust-market-context/src/evidence.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -4700,21 +4315,6 @@ files = ["crates/economy/chio-appraisal/src/types.rs"]
 first_seen = "11e573d2d7"
 
 [[schema]]
-value = "chio.runtime-attestation.reference-values.v1"
-files = ["crates/economy/chio-appraisal/src/types.rs"]
-first_seen = "11e573d2d7"
-
-[[schema]]
-value = "chio.runtime-attestation.trust-bundle.v1"
-files = ["crates/economy/chio-appraisal/src/types.rs"]
-first_seen = "11e573d2d7"
-
-[[schema]]
-value = "chio.runtime-attestation.verifier-descriptor.v1"
-files = ["crates/economy/chio-appraisal/src/types.rs"]
-first_seen = "11e573d2d7"
-
-[[schema]]
 value = "chio.runtime-policy.v1"
 files = ["crates/platform/chio-control-plane/src/policy/util.rs"]
 first_seen = "de519d7776"
@@ -4755,23 +4355,13 @@ files = ["crates/kernel/chio-runtime-core/src/schema.rs"]
 first_seen = "bb358ba692"
 
 [[schema]]
-value = "chio.runtime.attack-simulation-report-signature.v1"
-files = ["crates/platform/chio-transaction-passport/src/runtime_security/artifacts.rs"]
-first_seen = "2a36f21acf"
-
-[[schema]]
 value = "chio.runtime.attack-simulation-report.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/ids.rs"]
-first_seen = "2a36f21acf"
-
-[[schema]]
-value = "chio.runtime.chaos-run-report-signature.v1"
-files = ["crates/platform/chio-transaction-passport/src/runtime_security/artifacts.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "2a36f21acf"
 
 [[schema]]
 value = "chio.runtime.chaos-run-report.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "2a36f21acf"
 
 [[schema]]
@@ -4783,16 +4373,6 @@ first_seen = "bb358ba692"
 value = "chio.runtime.evidence-sink-health-report.v1"
 files = ["crates/kernel/chio-runtime-core/src/schema.rs"]
 first_seen = "bb358ba692"
-
-[[schema]]
-value = "chio.runtime.execution-lease-signature.v1"
-files = ["crates/platform/chio-transaction-passport/src/runtime_security/artifacts.rs"]
-first_seen = "936f75ed0d"
-
-[[schema]]
-value = "chio.runtime.execution-lease.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/ids.rs"]
-first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.runtime.failure-code-registry.v1"
@@ -4840,11 +4420,6 @@ files = ["crates/kernel/chio-runtime-core/src/schema.rs"]
 first_seen = "bb358ba692"
 
 [[schema]]
-value = "chio.runtime.peer-weights.v1"
-files = ["crates/kernel/chio-runtime-core/src/schema.rs"]
-first_seen = "bb358ba692"
-
-[[schema]]
 value = "chio.runtime.proof-drift-report.v1"
 files = ["crates/kernel/chio-runtime-core/src/schema.rs"]
 first_seen = "bb358ba692"
@@ -4880,13 +4455,8 @@ files = ["crates/kernel/chio-runtime-core/src/schema.rs"]
 first_seen = "bb358ba692"
 
 [[schema]]
-value = "chio.runtime.revocation-freshness-proof-signature.v1"
-files = ["crates/platform/chio-transaction-passport/src/runtime_security/artifacts.rs"]
-first_seen = "b22d0499f3"
-
-[[schema]]
 value = "chio.runtime.revocation-freshness-proof.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -4900,13 +4470,8 @@ files = ["crates/kernel/chio-runtime-core/src/schema.rs"]
 first_seen = "bb358ba692"
 
 [[schema]]
-value = "chio.runtime.sandbox-attestation-signature.v1"
-files = ["crates/platform/chio-transaction-passport/src/runtime_security/artifacts.rs"]
-first_seen = "94d2fe66e9"
-
-[[schema]]
 value = "chio.runtime.sandbox-attestation.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -4926,22 +4491,17 @@ first_seen = "bb358ba692"
 
 [[schema]]
 value = "chio.runtime.terminal-receipt-signature.v1"
-files = ["crates/platform/chio-transaction-passport/src/runtime_security/artifacts.rs", "crates/products/chio-proof-room/src/receipt_coverage.rs"]
+files = ["crates/products/chio-proof-room/src/receipt_coverage.rs"]
 first_seen = "2a36f21acf"
 
 [[schema]]
 value = "chio.runtime.terminal-receipt.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/ids.rs", "crates/products/chio-cli/src/cli/dispatch/proof/collect.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-cli/src/cli/dispatch/proof/collect.rs", "crates/products/chio-proof-room/src/lib.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
-value = "chio.runtime.tool-server-ack-signature.v1"
-files = ["crates/platform/chio-transaction-passport/src/runtime_security/artifacts.rs"]
-first_seen = "94d2fe66e9"
-
-[[schema]]
 value = "chio.runtime.tool-server-ack.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -4950,13 +4510,8 @@ files = ["crates/core/chio-core-types/src/runtime_schema.rs"]
 first_seen = "bb358ba692"
 
 [[schema]]
-value = "chio.runtime.trusted-time-proof-signature.v1"
-files = ["crates/platform/chio-transaction-passport/src/runtime_security/artifacts.rs"]
-first_seen = "1b234492f4"
-
-[[schema]]
 value = "chio.runtime.trusted-time-proof.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/ids.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/products/chio-proof-room/src/lib.rs"]
 first_seen = "1b234492f4"
 
 [[schema]]
@@ -4983,6 +4538,16 @@ first_seen = "11e573d2d7"
 value = "chio.scim-lifecycle-registry.v1"
 files = ["crates/platform/chio-control-plane/src/scim_lifecycle.rs"]
 first_seen = "11e573d2d7"
+
+[[schema]]
+value = "chio.seal.key-delegation.v1"
+files = ["crates/core/chio-core-types/src/crypto/seal_delegation.rs"]
+first_seen = "7d9d4cc3e2"
+
+[[schema]]
+value = "chio.seal.operator-enrolment.v1"
+files = ["crates/core/chio-core-types/src/crypto/operator_enrolment.rs"]
+first_seen = "7d9d4cc3e2"
 
 [[schema]]
 value = "chio.secret-broker.credentials.v1"
@@ -5156,22 +4721,12 @@ first_seen = "fa5b06d28e"
 
 [[schema]]
 value = "chio.signed-admission-terminal-projection.v1"
-files = ["crates/kernel/chio-kernel/src/admission_operation/remote_projection.rs"]
+files = ["crates/kernel/chio-kernel-core/src/receipts.rs", "crates/kernel/chio-kernel/src/admission_operation/remote_projection.rs"]
 first_seen = "51e46336b1"
 
 [[schema]]
 value = "chio.signed-security-event.v1"
 files = ["crates/core/chio-core-types/src/security_event.rs"]
-first_seen = "82ae081052"
-
-[[schema]]
-value = "chio.signed-watermark-envelope.v1"
-files = ["crates/security/chio-decoy/src/watermark.rs"]
-first_seen = "6ea79bb5da"
-
-[[schema]]
-value = "chio.signer-readiness-probe.v1"
-files = ["crates/platform/chio-control-plane/src/security.rs"]
 first_seen = "82ae081052"
 
 [[schema]]
@@ -5251,7 +4806,7 @@ first_seen = "b7c86f9024"
 
 [[schema]]
 value = "chio.swarm.budget-pool.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/kernel/chio-swarm-authority/src/types.rs", "crates/platform/chio-transaction-passport/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/kernel/chio-swarm-authority/src/types.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -5271,7 +4826,7 @@ first_seen = "2f68dae3c2"
 
 [[schema]]
 value = "chio.swarm.join-receipt.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/kernel/chio-swarm-authority/src/types.rs", "crates/platform/chio-transaction-passport/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/kernel/chio-swarm-authority/src/types.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -5280,29 +4835,19 @@ files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/kernel/ch
 first_seen = "1b9620751d"
 
 [[schema]]
-value = "chio.swarm.route-plan-receipt-signature.v1"
-files = ["crates/platform/chio-transaction-passport/src/runtime_security/artifacts.rs"]
-first_seen = "2a36f21acf"
-
-[[schema]]
 value = "chio.swarm.route-plan-receipt.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/kernel/chio-swarm-authority/src/types.rs", "crates/platform/chio-transaction-passport/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/kernel/chio-swarm-authority/src/types.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.swarm.task-graph.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/kernel/chio-swarm-authority/src/types.rs", "crates/platform/chio-transaction-passport/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/kernel/chio-swarm-authority/src/types.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.swarm.terminal-graph-receipt.v1"
 files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/kernel/chio-swarm-authority/src/types.rs"]
 first_seen = "2a36f21acf"
-
-[[schema]]
-value = "chio.tee-bless-audit.v1"
-files = ["crates/trust/chio-replay-corpus/src/audit.rs"]
-first_seen = "82ae081052"
 
 [[schema]]
 value = "chio.tee-capture-frame.v1"
@@ -5351,7 +4896,7 @@ first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.transaction.runtime-security-report.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/ids.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -5366,7 +4911,7 @@ first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.transparency.inclusion-proof.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/minimal.rs", "crates/trust/chio-selective-disclosure/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/minimal.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -5381,7 +4926,7 @@ first_seen = "4c2ca7f948"
 
 [[schema]]
 value = "chio.trust.key-state.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/trust/chio-selective-disclosure/src/crypto_context/types.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -5401,12 +4946,12 @@ first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.trust.revocation-snapshot.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/trust/chio-selective-disclosure/src/crypto_context/types.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.trust.root.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/platform/chio-transaction-passport/src/runtime_security/artifacts.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -5525,6 +5070,11 @@ files = ["crates/guards/chio-wasm-guards/src/manifest.rs"]
 first_seen = "82ae081052"
 
 [[schema]]
+value = "chio.web3-bond-release-key-offer.v1"
+files = ["crates/economy/chio-web3-release/src/schema.rs"]
+first_seen = "58f7ab28c8"
+
+[[schema]]
 value = "chio.web3-chain-configuration.v1"
 files = ["crates/economy/chio-web3/src/chain.rs"]
 first_seen = "11e573d2d7"
@@ -5533,6 +5083,11 @@ first_seen = "11e573d2d7"
 value = "chio.web3-contract-package.v1"
 files = ["crates/economy/chio-web3/src/contracts.rs"]
 first_seen = "11e573d2d7"
+
+[[schema]]
+value = "chio.web3-escrow-release-key-offer.v1"
+files = ["crates/economy/chio-web3-release/src/schema.rs"]
+first_seen = "58f7ab28c8"
 
 [[schema]]
 value = "chio.web3-qualification-matrix.v1"
@@ -5551,12 +5106,12 @@ first_seen = "1b9620751d"
 
 [[schema]]
 value = "chio.web3-settlement-execution-receipt.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/economy/chio-web3/src/settlement.rs", "crates/platform/chio-enterprise-export/src/artifacts.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/economy/chio-web3/src/settlement.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
 first_seen = "11e573d2d7"
 
 [[schema]]
 value = "chio.web3-settlement-proof-bundle.v1"
-files = ["crates/core/chio-core-types/src/signed_artifact.rs", "crates/economy/chio-web3/src/settlement_proof.rs", "crates/platform/chio-enterprise-export/src/artifacts.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
+files = ["crates/economy/chio-web3/src/settlement_proof.rs", "crates/products/chio-cli/src/cli/dispatch/proof/risk.rs", "crates/products/chio-proof-room/src/lib.rs"]
 first_seen = "1b9620751d"
 
 [[schema]]
@@ -5565,29 +5120,9 @@ files = ["crates/economy/chio-web3/src/trust_profile.rs"]
 first_seen = "11e573d2d7"
 
 [[schema]]
-value = "chio.weights.lineage-anchor/v1"
-files = ["crates/trust/chio-weights/src/lineage.rs"]
-first_seen = "15d154f6c9"
-
-[[schema]]
-value = "chio.work-dispatch-permit.v1"
-files = ["crates/platform/chio-workflow/src/delegation/types.rs"]
-first_seen = "160e8efd81"
-
-[[schema]]
-value = "chio.work-offer.v1"
-files = ["crates/platform/chio-workflow/src/delegation/types.rs"]
-first_seen = "160e8efd81"
-
-[[schema]]
-value = "chio.work-selection.v1"
-files = ["crates/platform/chio-workflow/src/delegation/types.rs"]
-first_seen = "160e8efd81"
-
-[[schema]]
-value = "chio.work-subdivision.v1"
-files = ["crates/platform/chio-workflow/src/delegation/types.rs"]
-first_seen = "160e8efd81"
+value = "chio.weights.model-card.v1"
+files = ["crates/trust/chio-weights/src/bundle.rs"]
+first_seen = "704d5b503e"
 
 [[schema]]
 value = "chio.workflow-receipt.v1"
@@ -5608,11 +5143,6 @@ first_seen = "1b9620751d"
 value = "chio_attestation_binding_v1"
 files = ["crates/kernel/chio-kernel/src/operator_report/constants.rs"]
 first_seen = "11e573d2d7"
-
-[[schema]]
-value = "chio_finding_market_jobs_gc_tombstone_v1"
-files = ["crates/platform/chio-finding-market-store-postgres/src/lib.rs"]
-first_seen = "e057afb02a"
 
 [[schema]]
 value = "chio_finding_market_spend_period_ceiling_v1"
