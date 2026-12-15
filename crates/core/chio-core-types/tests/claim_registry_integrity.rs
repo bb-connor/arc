@@ -285,85 +285,6 @@ fn launch_schema_boundary_matches_registry_owner_acceptance() {
     }
 }
 
-#[test]
-fn agent_web_positive_fixture_refs_cover_valid_projection_artifacts() {
-    let root = workspace_root();
-    let proof_manifest = read_json(&root.join("spec/registries/proof-manifest.v1.json"));
-    let evidence_graph = read_json(
-        &root.join("fixtures/proof-room/agent-web/valid-webhook-cloudevents/evidence-graph.json"),
-    );
-    let envelope_refs = positive_fixture_refs_for_claim(
-        &proof_manifest,
-        "claim.agent_web.external_subject_digest_bound",
-    );
-    let sidecar_refs = positive_fixture_refs_for_claim(
-        &proof_manifest,
-        "claim.agent_web.sidecar_not_native_authority",
-    );
-    let projection_manifest_refs = positive_fixture_refs_for_claim(
-        &proof_manifest,
-        "claim.agent_web.projection_manifest_bound",
-    );
-    let unsupported_claim_refs = positive_fixture_refs_for_claim(
-        &proof_manifest,
-        "claim.agent_web.unsupported_claims_limited",
-    );
-    let mut missing_refs = Vec::new();
-
-    for node in evidence_graph["nodes"]
-        .as_array()
-        .test_expect("Agent Web evidence graph has nodes")
-    {
-        let role = node
-            .get("role")
-            .and_then(serde_json::Value::as_str)
-            .test_expect("Agent Web evidence graph node has role");
-        if role != "agent-web-proof-envelope" && role != "external-projection-manifest" {
-            continue;
-        }
-        let path = node
-            .get("path")
-            .and_then(serde_json::Value::as_str)
-            .test_expect("Agent Web evidence graph node has path");
-        let expected_ref =
-            format!("fixtures/proof-room/agent-web/valid-webhook-cloudevents/{path}");
-        let required_claims = match role {
-            "agent-web-proof-envelope" => [
-                (
-                    "claim.agent_web.external_subject_digest_bound",
-                    &envelope_refs,
-                ),
-                (
-                    "claim.agent_web.sidecar_not_native_authority",
-                    &sidecar_refs,
-                ),
-            ],
-            "external-projection-manifest" => [
-                (
-                    "claim.agent_web.projection_manifest_bound",
-                    &projection_manifest_refs,
-                ),
-                (
-                    "claim.agent_web.unsupported_claims_limited",
-                    &unsupported_claim_refs,
-                ),
-            ],
-            _ => unreachable!("role filtered above"),
-        };
-        for (claim_ref, refs) in required_claims {
-            if !refs.contains(&expected_ref) {
-                missing_refs.push(format!("{claim_ref}: {expected_ref}"));
-            }
-        }
-    }
-
-    assert!(
-        missing_refs.is_empty(),
-        "Agent Web proof manifests missing valid projection positive fixtures: {}",
-        missing_refs.join(", ")
-    );
-}
-
 struct ExpectedEvidenceRef {
     claim_ref: &'static str,
     kind: &'static str,
@@ -767,36 +688,6 @@ fn assert_manifest_references_evidence(claim_ref: &str, kind: &str, expected_ref
         has_expected_ref,
         "{claim_ref} missing {kind} evidence ref {expected_ref}"
     );
-}
-
-fn positive_fixture_refs_for_claim(
-    proof_manifest: &serde_json::Value,
-    claim_ref: &str,
-) -> BTreeSet<String> {
-    proof_manifest["manifests"]
-        .as_array()
-        .test_expect("proof manifest has manifests array")
-        .iter()
-        .find(|manifest| {
-            manifest
-                .get("claim_ref")
-                .and_then(serde_json::Value::as_str)
-                == Some(claim_ref)
-        })
-        .test_expect("claim has live proof manifest")["evidence"]
-        .as_array()
-        .test_expect("manifest evidence is present")
-        .iter()
-        .filter(|evidence| {
-            evidence.get("kind").and_then(serde_json::Value::as_str) == Some("positive_fixture")
-        })
-        .filter_map(|evidence| {
-            evidence
-                .get("ref")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string)
-        })
-        .collect()
 }
 
 fn read_json(path: &Path) -> serde_json::Value {

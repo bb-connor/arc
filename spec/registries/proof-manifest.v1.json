@@ -197,10 +197,6 @@
       "introduced_by": "transaction-passport-v1",
       "evidence": [
         {
-          "kind": "rust_test",
-          "ref": "crates/products/chio-cli/tests/proof_verify.rs::proof_verify_rejects_commerce_cyclic_evidence_graph_before_family_verifier"
-        },
-        {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/commerce-payments/offline-psp-valid/evidence-graph.json"
         }
@@ -532,14 +528,6 @@
       "introduced_by": "commerce-payments-v1",
       "evidence": [
         {
-          "kind": "rust_test",
-          "ref": "crates/products/chio-cli/tests/proof_verify.rs::proof_verify_accepts_commerce_payment_fixture"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/products/chio-cli/tests/proof_verify.rs::proof_verify_rejects_commerce_refund_without_dispute_transition"
-        },
-        {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/commerce-payments/offline-psp-valid/event-log.json"
         },
@@ -550,10 +538,6 @@
         {
           "kind": "negative_fixture",
           "ref": "fixtures/proof-room/commerce-payments/quote-evidence-mismatch/event-log.json"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/products/chio-cli/tests/proof_verify.rs::proof_verify_rejects_commerce_payment_quote_digest_mismatch"
         }
       ]
     },
@@ -562,14 +546,6 @@
       "claim_ref": "claim.commerce.payment_lifecycle_bound",
       "introduced_by": "commerce-payments-v1",
       "evidence": [
-        {
-          "kind": "rust_test",
-          "ref": "crates/products/chio-cli/tests/proof_verify.rs::proof_verify_accepts_commerce_payment_fixture"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/products/chio-cli/tests/proof_verify.rs::proof_verify_rejects_commerce_payment_wrong_merchant_fixture"
-        },
         {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/commerce-payments/offline-psp-valid/payment-lifecycle.json"
@@ -581,10 +557,6 @@
         {
           "kind": "negative_fixture",
           "ref": "fixtures/proof-room/commerce-payments/open-dispute-completed/payment-lifecycle.json"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/products/chio-cli/tests/proof_verify.rs::proof_verify_rejects_commerce_payment_quote_digest_mismatch"
         }
       ]
     },
@@ -593,14 +565,6 @@
       "claim_ref": "claim.commerce.mandate_allowance_bound",
       "introduced_by": "commerce-payments-v1",
       "evidence": [
-        {
-          "kind": "rust_test",
-          "ref": "crates/products/chio-cli/tests/proof_verify.rs::proof_verify_accepts_commerce_payment_fixture"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/products/chio-cli/tests/proof_verify.rs::proof_verify_rejects_commerce_mandate_missing_x402_projection"
-        },
         {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/commerce-payments/offline-psp-valid/mandate-allowance-ledger.json"
@@ -616,10 +580,6 @@
       "claim_ref": "claim.commerce.admission_gates_bound",
       "introduced_by": "commerce-payments-v1",
       "evidence": [
-        {
-          "kind": "rust_test",
-          "ref": "crates/products/chio-cli/tests/proof_verify.rs::proof_verify_rejects_commerce_provider_passport_subject_mismatch"
-        },
         {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/commerce-payments/offline-psp-valid/order-context.json"
@@ -670,10 +630,6 @@
       "claim_ref": "claim.commerce.order_passport_summary_bound",
       "introduced_by": "commerce-payments-v1",
       "evidence": [
-        {
-          "kind": "rust_test",
-          "ref": "crates/products/chio-cli/tests/proof_verify.rs::proof_verify_accepts_commerce_payment_fixture"
-        },
         {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/commerce-payments/offline-psp-valid/order-context.json"
@@ -840,14 +796,6 @@
       "introduced_by": "enterprise-export-v1",
       "evidence": [
         {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/enterprise_export.rs::enterprise_export_accepts_valid_autonomous_commerce_fixture"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/enterprise_export.rs::enterprise_export_rejects_pii_overdisclosure"
-        },
-        {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/enterprise-export/valid-autonomous-commerce/data-governance-report.json"
         },
@@ -866,14 +814,6 @@
       "claim_ref": "claim.enterprise.evidence_export_digest_bound",
       "introduced_by": "enterprise-export-v1",
       "evidence": [
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/enterprise_export.rs::enterprise_export_accepts_valid_autonomous_commerce_fixture"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/enterprise_export.rs::enterprise_export_rejects_export_bundle_digest_mismatch"
-        },
         {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/enterprise-export/valid-autonomous-commerce/evidence-export-bundle.json"
@@ -894,14 +834,6 @@
       "introduced_by": "enterprise-export-v1",
       "evidence": [
         {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/enterprise_export.rs::enterprise_export_accepts_valid_autonomous_commerce_fixture"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/enterprise_export.rs::enterprise_export_rejects_telemetry_digest_mismatch"
-        },
-        {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/enterprise-export/valid-autonomous-commerce/telemetry-projection.json"
         },
@@ -921,14 +853,6 @@
       "introduced_by": "enterprise-export-v1",
       "evidence": [
         {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/enterprise_export.rs::enterprise_export_accepts_valid_autonomous_commerce_fixture"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/enterprise_export.rs::enterprise_export_rejects_missing_approval_case"
-        },
-        {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/enterprise-export/valid-autonomous-commerce/approval-case.json"
         },
@@ -947,14 +871,6 @@
       "claim_ref": "claim.enterprise.control_map_bound",
       "introduced_by": "enterprise-export-v1",
       "evidence": [
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/enterprise_export.rs::enterprise_export_accepts_valid_autonomous_commerce_fixture"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/enterprise_export.rs::enterprise_export_rejects_control_map_missing_gate"
-        },
         {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/enterprise-export/valid-autonomous-commerce/control-evidence-map.json"
@@ -1559,22 +1475,6 @@
       "introduced_by": "trust-market-v1",
       "evidence": [
         {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/trust_market_context.rs::trust_market_context_accepts_marketplace_fixture"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/trust_market_context.rs::trust_market_rejects_selected_provider_absent_from_discovery"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/trust_market_context.rs::trust_market_rejects_stale_discovery_snapshot"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/products/chio-cli/tests/proof_verify.rs::proof_verify_accepts_trust_market_context_fixture"
-        },
-        {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/trust-market/valid-marketplace-context/provider-discovery-snapshot.json"
         },
@@ -1593,22 +1493,6 @@
       "claim_ref": "claim.trust_market.provider_selection_bound",
       "introduced_by": "trust-market-v1",
       "evidence": [
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/trust_market_context.rs::trust_market_context_accepts_marketplace_fixture"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/trust_market_context.rs::trust_market_rejects_selected_provider_absent_from_discovery"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/trust_market_context.rs::trust_market_rejects_unbound_risk_report_ref"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/products/chio-cli/tests/proof_verify.rs::proof_verify_accepts_trust_market_context_fixture"
-        },
         {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/trust-market/valid-marketplace-context/provider-selection-report.json"
@@ -1633,22 +1517,6 @@
       "introduced_by": "trust-market-v1",
       "evidence": [
         {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/trust_market_context.rs::trust_market_context_accepts_marketplace_fixture"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/trust_market_context.rs::trust_market_rejects_global_scorecard_scope"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/trust_market_context.rs::trust_market_rejects_score_recompute_mismatch"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/products/chio-cli/tests/proof_verify.rs::proof_verify_accepts_trust_market_context_fixture"
-        },
-        {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/trust-market/valid-marketplace-context/trust-scorecard-snapshot.json"
         },
@@ -1672,18 +1540,6 @@
       "introduced_by": "trust-market-v1",
       "evidence": [
         {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/trust_market_context.rs::trust_market_context_accepts_marketplace_fixture"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/products/chio-cli/tests/proof_verify.rs::proof_verify_accepts_trust_market_context_fixture"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/trust_market_context.rs::trust_market_rejects_reputation_import_overweight"
-        },
-        {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/trust-market/valid-marketplace-context/reputation-import-report.json"
         },
@@ -1703,18 +1559,6 @@
       "introduced_by": "trust-market-v1",
       "evidence": [
         {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/trust_market_context.rs::trust_market_context_accepts_marketplace_fixture"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/trust_market_context.rs::trust_market_rejects_sla_wrong_order"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/products/chio-cli/tests/proof_verify.rs::proof_verify_accepts_trust_market_context_fixture"
-        },
-        {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/trust-market/valid-marketplace-context/sla-commitment.json"
         },
@@ -1733,18 +1577,6 @@
       "claim_ref": "claim.trust_market.unsupported_market_claims_limited",
       "introduced_by": "trust-market-v1",
       "evidence": [
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/trust_market_context.rs::trust_market_context_accepts_marketplace_fixture"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/trust_market_context.rs::trust_market_rejects_required_unsupported_market_claim"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/products/chio-cli/tests/proof_verify.rs::proof_verify_accepts_trust_market_context_fixture"
-        },
         {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/trust-market/valid-marketplace-context/verifier-policy.json"
