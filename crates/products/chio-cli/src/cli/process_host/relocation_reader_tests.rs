@@ -367,3 +367,17 @@ fn relocation_walk_refuses_file_replaced_by_fifo_without_blocking() -> TestResul
     );
     Ok(())
 }
+
+#[test]
+fn relocation_refuses_by_name_without_durable_admission_custody() {
+    let refused = match relocation_unavailable::<chio_store_sqlite::RelocationImport>() {
+        Ok(_) => panic!("relocation was not refused"),
+        Err(error) => error.to_string(),
+    };
+    assert!(
+        refused.contains(&format!(
+            "{PROCESS_HOST_RELOCATION_UNAVAILABLE}: host state relocation needs production durable-admission custody, which is not available"
+        )),
+        "{refused}"
+    );
+}

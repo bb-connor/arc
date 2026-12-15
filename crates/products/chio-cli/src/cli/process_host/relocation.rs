@@ -11,7 +11,6 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use chio_control_plane::DurableAdmissionRuntime;
 use chio_store_sqlite::{RelocationImportPhase, RelocationSeal};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
@@ -19,6 +18,19 @@ use sha2::{Digest, Sha256};
 
 use super::state::{error, read_json, write_secret, Lease};
 use crate::CliError;
+
+/// Refusal while relocation has no durable-admission custody.
+pub(super) const PROCESS_HOST_RELOCATION_UNAVAILABLE: &str = "PROCESS_HOST_RELOCATION_UNAVAILABLE";
+
+/// KNOWN GAP: retiring and re-anchoring the authority store needs the
+/// kernel and a `DurableAdmissionCustody` over production
+/// `DurableAuthorityBindings`, and none exists yet (a later card). Export
+/// and import refuse by name at the point the store would move.
+fn relocation_unavailable<T>() -> Result<T, CliError> {
+    Err(error(format!(
+        "{PROCESS_HOST_RELOCATION_UNAVAILABLE}: host state relocation needs production durable-admission custody, which is not available"
+    )))
+}
 
 const MANIFEST: &str = "relocation.json";
 const SCHEMA: &str = "chio.process.relocation.v1";
@@ -74,6 +86,8 @@ pub(super) fn export(state: &Path) -> Result<(), CliError> {
                 return Err(error("container ownership is unresolved; resume the same run plan on its original Docker engine before export"));
             }
         }
+        // Refused before the runner socket cleanup and checkpoints below.
+        let _: RelocationSeal = relocation_unavailable()?;
         #[cfg(target_os = "linux")]
         {
             db.pragma_update(None, "synchronous", "FULL")
@@ -87,7 +101,7 @@ pub(super) fn export(state: &Path) -> Result<(), CliError> {
             checkpoint(&path)?;
         }
     }
-    let seal = DurableAdmissionRuntime::export_relocation(&directory.join("authority.db"))?;
+    let seal: RelocationSeal = relocation_unavailable()?;
     let files = digests(&directory, SidecarPolicy::Sealed)?;
     let manifest = Manifest {
         schema: SCHEMA.to_owned(),
@@ -160,11 +174,10 @@ pub(super) fn import(state: &Path) -> Result<(), CliError> {
         }
         Ok(())
     };
-    let imported = DurableAdmissionRuntime::import_relocation_checked_with_phase(
-        &directory.join("authority.db"),
-        &manifest.seal,
-        verify_files,
-    )?;
+    // The copy is checked against its manifest before the refusal, so an
+    // operator learns of a damaged copy now rather than after the gap closes.
+    verify_files(RelocationImportPhase::Exported)?;
+    let imported: chio_store_sqlite::RelocationImport = relocation_unavailable()?;
     lease.directory.validate_path_identity()?;
     std::fs::remove_file(directory.join(MANIFEST))?;
     File::open(&directory)?.sync_all()?;
