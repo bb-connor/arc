@@ -56,6 +56,7 @@ pub(crate) const FINDING_PURCHASE_REPLAY_SNAPSHOT_SCHEMA: &str =
 /// Evidence for selecting the original caller of a marked operation.
 /// The host must corroborate these inputs against independent authenticated
 /// authority. This view cannot by itself authorize a purchase or recovery.
+#[derive(Clone, Copy)]
 pub struct FindingCallerBinding<'a> {
     /// Exact request being checked.
     pub request: &'a crate::runtime::ToolCallRequest,
@@ -288,6 +289,7 @@ pub trait FindingPurchaseVerifier: Send + Sync {
     /// Implementations must not read clocks or mutable stores here.
     fn verify_purchase(
         &self,
+        caller: &FindingCallerBinding<'_>,
         view: &FindingPurchaseContextView<'_>,
     ) -> Result<VerifiedFindingPurchase, FindingDenial>;
 
@@ -302,10 +304,8 @@ pub trait FindingPurchaseVerifier: Send + Sync {
     /// the captured purchase with its admission-verified status proof.
     fn resolve_purchase_subject(
         &self,
-        request_id: &str,
-        capability_id: &str,
+        caller: &FindingCallerBinding<'_>,
         purchase: &VerifiedFindingPurchase,
-        expected: &KeyId,
         usage: PurchaseSubjectUse,
     ) -> Result<PublicKey, FindingDenial>;
 
@@ -319,10 +319,9 @@ pub trait FindingPurchaseVerifier: Send + Sync {
     /// ledger presence or absence, a recovery row or a current policy fetch.
     fn verify_funding(
         &self,
+        caller: &FindingCallerBinding<'_>,
         purchase: &VerifiedFindingPurchase,
-        durable_operation_id: &str,
-        tenant_id: Option<&str>,
-        caller: &PublicKey,
+        caller_key: &PublicKey,
     ) -> Result<FindingPoolFunding, FindingDenial>;
 
     /// Admission-time checks that may consult clocks and authoritative
@@ -330,6 +329,7 @@ pub trait FindingPurchaseVerifier: Send + Sync {
     /// slot-reserved for exactly this purchase.
     fn verify_purchase_admission(
         &self,
+        caller: &FindingCallerBinding<'_>,
         view: &FindingPurchaseContextView<'_>,
         verified: &VerifiedFindingPurchase,
         now_unix_secs: u64,
@@ -341,6 +341,7 @@ pub trait FindingPurchaseVerifier: Send + Sync {
     /// same capture.
     fn mark_capture_pending(
         &self,
+        caller: &FindingCallerBinding<'_>,
         verified: &VerifiedFindingPurchase,
         now_unix_secs: u64,
     ) -> Result<(), FindingDenial>;

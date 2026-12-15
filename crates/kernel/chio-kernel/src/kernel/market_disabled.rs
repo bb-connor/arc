@@ -197,6 +197,7 @@ impl ChioKernel {
 
     pub(crate) fn claim_finding_pool_delivery(
         &self,
+        _binding: &crate::finding_purchase::FindingCallerBinding<'_>,
         _purchase: &VerifiedFindingPurchase,
         _tenant_id: Option<&str>,
         _trusted_now_unix_ms: u64,
@@ -231,6 +232,7 @@ impl ChioKernel {
 
     pub(crate) fn require_finding_pool_delivery_terminal(
         &self,
+        _binding: &crate::finding_purchase::FindingCallerBinding<'_>,
         _operation_id: &str,
         _tenant_id: Option<&str>,
         _purchase: &VerifiedFindingPurchase,
@@ -242,6 +244,7 @@ impl ChioKernel {
 
     pub(crate) fn lookup_finding_pool_delivery_terminal(
         &self,
+        _binding: &crate::finding_purchase::FindingCallerBinding<'_>,
         _operation_id: &str,
         _tenant_id: Option<&str>,
         _purchase: &VerifiedFindingPurchase,
@@ -258,6 +261,7 @@ impl ChioKernel {
     pub(crate) fn revalidate_finding_pool_delivery_terminal(
         &self,
         _pending: DisabledFindingPoolTerminal,
+        _binding: &crate::finding_purchase::FindingCallerBinding<'_>,
         _caller: &chio_core::PublicKey,
     ) -> Result<DisabledFindingPoolTerminal, KernelError> {
         Err(KernelError::DurableAdmission(MARKET_DISABLED.to_owned()))

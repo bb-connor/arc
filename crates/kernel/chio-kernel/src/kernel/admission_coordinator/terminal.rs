@@ -2,6 +2,7 @@ use chio_core_types::crypto::AuthorityRole;
 use chio_kernel_core::VerifiedCapability;
 use serde::Serialize;
 
+use super::finding_caller::BoundFindingCaller;
 use super::*;
 use crate::admission_operation::{AdmissionAuthorityUse, OriginalAdmissionAuthority};
 use crate::finding_denial::{record_finding_denial, FindingDenial};
@@ -447,16 +448,18 @@ impl ChioKernel {
     /// Resolve the buyer through the original enrollment even when the
     /// admission already contains a verified purchase snapshot. A signed
     /// receipt alone does not authenticate its payer.
-    fn terminal_purchase_caller(
+    fn terminal_purchase_caller<'a>(
         &self,
-        original: (&KernelAuthoritySnapshot, &VerifiedCapability),
+        original: (&KernelAuthoritySnapshot, &'a VerifiedCapability),
         admission: &DurableToolAdmission,
-        request: &ToolCallRequest,
+        request: &'a ToolCallRequest,
         usage: PurchaseSubjectUse,
-    ) -> Result<chio_core::PublicKey, KernelError> {
+    ) -> Result<(BoundFindingCaller<'a>, chio_core::PublicKey), KernelError> {
         let bound = self.bound_finding_admission(original, admission, request, usage)?;
-        self.resolve_finding_purchase_caller(&bound.binding(), usage)
-            .map_err(KernelError::FindingDenied)
+        let caller = self
+            .resolve_finding_purchase_caller(&bound.binding(), usage)
+            .map_err(KernelError::FindingDenied)?;
+        Ok((bound, caller))
     }
 
     pub(super) fn completed_durable_tool_response(
@@ -769,19 +772,23 @@ impl ChioKernel {
                 })
             },
             || match purchase.as_ref() {
-                Some(purchase) => self.lookup_finding_pool_delivery_terminal(
-                    admission.operation.binding().operation_id().as_str(),
-                    tenant_id,
-                    purchase,
-                    settlement_disposition,
-                    &self.terminal_purchase_caller(
+                Some(purchase) => {
+                    let (bound, caller) = self.terminal_purchase_caller(
                         (snapshot, verified),
                         admission,
                         request,
                         PurchaseSubjectUse::Historical,
-                    )?,
-                    &receipt,
-                ),
+                    )?;
+                    self.lookup_finding_pool_delivery_terminal(
+                        &bound.binding(),
+                        admission.operation.binding().operation_id().as_str(),
+                        tenant_id,
+                        purchase,
+                        settlement_disposition,
+                        &caller,
+                        &receipt,
+                    )
+                }
                 None => Ok(FindingPoolDelivery::NonPool),
             },
             || {
@@ -790,13 +797,17 @@ impl ChioKernel {
                     .map(|_| ())
             },
             |pending| {
-                let caller = self.terminal_purchase_caller(
+                let (bound, caller) = self.terminal_purchase_caller(
                     (snapshot, verified),
                     admission,
                     request,
                     PurchaseSubjectUse::Fresh,
                 )?;
-                let checked = self.revalidate_finding_pool_delivery_terminal(pending, &caller)?;
+                let checked = self.revalidate_finding_pool_delivery_terminal(
+                    pending,
+                    &bound.binding(),
+                    &caller,
+                )?;
                 let applied = self.settle_finding_pool_delivery_terminal(checked, || {
                     runtime
                         .fresh_terminal_authority(admission, &original)
@@ -1078,7 +1089,8 @@ impl ChioKernel {
             request,
             AdmissionAuthorityUse::Fresh,
         )?;
-        let enrollment = runtime.fresh_terminal_enrollment(admission.operation.binding(), &original)?;
+        let enrollment =
+            runtime.fresh_terminal_enrollment(admission.operation.binding(), &original)?;
         let (enrolled_snapshot, enrolled) =
             enrollment.require_original_fresh(admission.operation.binding(), request, &original)?;
         if !verified.same_verified_body(enrolled) {
@@ -1416,13 +1428,14 @@ impl ChioKernel {
         let pending_pool = match purchase.as_ref() {
             Some(binding) => {
                 mutation_lock.call_unlocked(&admission.operation, &lease, || {
-                    let caller = self.terminal_purchase_caller(
+                    let (bound, caller) = self.terminal_purchase_caller(
                         (snapshot, verified),
                         admission,
                         request,
                         PurchaseSubjectUse::Fresh,
                     )?;
                     self.require_finding_pool_delivery_terminal(
+                        &bound.binding(),
                         pool_operation.as_str(),
                         pool_tenant_id,
                         binding,
@@ -1589,6 +1602,17 @@ impl ChioKernel {
             store_fence: runtime.fence.clone(),
         };
         runtime.fresh_terminal_authority(admission, &original)?;
+        let capture_caller = purchase
+            .as_ref()
+            .map(|_| {
+                self.terminal_purchase_caller(
+                    (snapshot, verified),
+                    admission,
+                    request,
+                    PurchaseSubjectUse::Fresh,
+                )
+            })
+            .transpose()?;
         let payment_terminal = payment_plan
             .map(|plan| {
                 self.settle_durable_payment(
@@ -1599,7 +1623,9 @@ impl ChioKernel {
                         journal: plan.journal,
                         disposition: &settlement_disposition,
                         context: &context,
-                        purchase: purchase.as_ref(),
+                        purchase: purchase
+                            .as_ref()
+                            .zip(capture_caller.as_ref().map(|(bound, _)| bound.binding())),
                         trusted_now_unix_ms,
                     },
                     &mut mutation_lock,
@@ -1611,13 +1637,13 @@ impl ChioKernel {
             // and mandate again, then revalidate this exact recovery claim
             // on relock before crossing the ledger's commit boundary.
             let checked = mutation_lock.call_unlocked(&admission.operation, &lease, || {
-                let caller = self.terminal_purchase_caller(
+                let (bound, caller) = self.terminal_purchase_caller(
                     (snapshot, verified),
                     admission,
                     request,
                     PurchaseSubjectUse::Fresh,
                 )?;
-                self.revalidate_finding_pool_delivery_terminal(pending, &caller)
+                self.revalidate_finding_pool_delivery_terminal(pending, &bound.binding(), &caller)
             })??;
             if !self.settle_finding_pool_delivery_terminal(checked, || {
                 runtime
