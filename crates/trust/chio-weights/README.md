@@ -67,6 +67,6 @@ checks. `verified.signer()` identifies the pinned publisher key.
 
 ## Related
 
-- [Architecture, refusal cases and legacy lineage](ARCHITECTURE.md)
+- [Architecture and refusal cases](ARCHITECTURE.md)
 - [Canonical JSON](../../../spec/PROTOCOL.md#41-canonical-json)
 - [License](../../../LICENSE)

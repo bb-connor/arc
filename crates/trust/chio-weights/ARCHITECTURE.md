@@ -78,20 +78,12 @@ trusted time with `VerifiedModelCard::require_live`. Each check returns
 require the allowed set to cover the requested capabilities and refuse banned
 tools.
 
-## Refusals and legacy records
+## Refusals
 
 The first error token distinguishes an empty configuration
 (`model_card_trusted_signers_unconfigured`), invalid or duplicate pins
 (`model_card_trusted_signers_invalid`) and an unpinned signer
 (`model_card_signer_untrusted`). A changed signed body fails verification.
-
-The `lineage` module retains `chio.weights.lineage-anchor/v1` for reading
-untrusted historical records. `is_signed` always returns false.
-`anchor_model_card` refuses issuance even for a verified card.
-`verify_model_card_anchor` rejects malformed records and returns
-`LegacyAnchorUnsupported` even when the historical projection matches.
-An import confers no authority. Its historical digest cannot identify a
-new signed card.
 
 ## Outstanding integration and verification
 

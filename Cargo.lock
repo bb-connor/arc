@@ -5370,7 +5370,6 @@ name = "chio-weights"
 version = "0.1.0"
 dependencies = [
  "chio-core-types",
- "chio-lineage",
  "chio-provider-conformance",
  "chio-security-types",
  "chrono",
