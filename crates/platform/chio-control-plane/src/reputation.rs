@@ -422,7 +422,14 @@ pub(crate) fn build_imported_trust_report(
                 share_id: share.share_id,
                 issuer: share.issuer,
                 partner: share.partner,
-                signer_public_key: share.signer_public_key,
+                signer: chio_core::crypto::PublicKey::from_text(&share.signer_public_key)
+                    .map_err(|error| {
+                        CliError::cli_other_error(format!(
+                            "federated share {} has an invalid signer key: {error}",
+                            share.share_id
+                        ))
+                    })?
+                    .id(),
                 imported_at: share.imported_at,
                 exported_at: share.exported_at,
                 require_proofs: share.require_proofs,
@@ -577,8 +584,8 @@ fn build_credential_drift(
 }
 
 fn compare_metric_values(portable: MetricValue, local: MetricValue) -> ReputationMetricComparison {
-    let portable = portable.as_option();
-    let local = local.as_option();
+    let portable = portable.as_option().map(chio_core_types::Ppm::fraction);
+    let local = local.as_option().map(chio_core_types::Ppm::fraction);
     ReputationMetricComparison {
         portable,
         local,

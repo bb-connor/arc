@@ -7,7 +7,7 @@ pub(crate) fn build_credit_provider_risk_package_from_store(
     budget_db_path: Option<&Path>,
     certification_registry_file: Option<&Path>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
-    keypair: &Keypair,
+    signer: &chio_core::crypto::RoleSigner,
     query: &CreditProviderRiskPackageQuery,
     read_context: chio_kernel::ReceiptReadContext,
     receipt_trust: &ReceiptTrustSource,
@@ -45,7 +45,7 @@ pub(crate) fn build_credit_provider_risk_package_from_store(
         read_context.clone(),
     )?;
     let signed_exposure = selection.checked(|| {
-        SignedExposureLedgerReport::sign(exposure_report.clone(), keypair)
+        SignedExposureLedgerReport::sign(exposure_report.clone(), signer)
             .map_err(|error| TrustHttpError::internal(error.to_string()))
     })?;
     let scorecard_report = build_credit_scorecard_report_with_context(
@@ -57,7 +57,7 @@ pub(crate) fn build_credit_provider_risk_package_from_store(
         receipt_trust,
     )?;
     let signed_scorecard = selection.checked(|| {
-        SignedCreditScorecardReport::sign(scorecard_report.clone(), keypair)
+        SignedCreditScorecardReport::sign(scorecard_report.clone(), signer)
             .map_err(|error| TrustHttpError::internal(error.to_string()))
     })?;
     let facility_report = build_credit_facility_report_from_store_with_context(
@@ -271,12 +271,12 @@ pub(crate) fn build_credit_scorecard_report_with_context(
             mixed_currency_book: exposure.summary.mixed_currency_book,
             confidence,
             band,
-            overall_score: round_credit_score_value(overall_score),
+            overall_score_ppm: round_credit_score_value(overall_score),
             anomaly_count: crate::integer::count(anomalies.len()),
             probationary: probation.probationary,
         },
         reputation: CreditScorecardReputationContext {
-            effective_score: round_credit_score_value(inspection.effective_score),
+            effective_score_ppm: round_credit_score_value(inspection.effective_score),
             probationary: inspection.probationary,
             resolved_tier: inspection
                 .resolved_tier

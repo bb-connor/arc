@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use chio_core::crypto::{DisjointRoleKeys, RoleSigner};
+use chio_core::crypto::{DisjointRoleKeys, RoleSigner, Signer};
 use chio_fiscal::{
     FiscalGenesisPolicy, FiscalRuntimeAdapter, FiscalRuntimeAdapterRegistry,
     FiscalRuntimeReadinessBuilder, VerifiedFiscalRuntimeReadiness,
@@ -156,20 +156,10 @@ mod tests {
     use chio_fiscal::FISCAL_RUNTIME_ADAPTER_COUNT;
 
     use super::*;
-
-    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+    use crate::fiscal_runtime_startup::tests::{fixture_bytes, fixture_signer, TestResult};
 
     fn policy() -> TestResult<FiscalGenesisPolicy> {
-        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../spec/schemas/chio-fiscal/v1/fixtures/genesis-policy.positive.json");
-        Ok(serde_json::from_slice(&std::fs::read(path)?)?)
-    }
-
-    fn readiness_signer() -> RoleSigner {
-        RoleSigner::new(
-            chio_core::crypto::AuthorityRole::Subject,
-            Arc::new(chio_core::crypto::Keypair::from_seed(&[8; 32])),
-        )
+        Ok(serde_json::from_slice(&fixture_bytes("genesis-policy")?)?)
     }
 
     fn integrations() -> TestResult<Vec<FiscalRuntimeIntegration>> {
@@ -186,7 +176,7 @@ mod tests {
             assembler.self_test_and_build_registry("build-1", "chio.fiscal.runtime.v1")?;
         let readiness = assembler.self_test_and_sign(
             &policy()?,
-            &readiness_signer(),
+            &fixture_signer(8),
             1,
             55,
             "build-1",
@@ -234,7 +224,7 @@ mod tests {
         assert!(matches!(
             assembler.self_test_and_sign(
                 &policy()?,
-                &readiness_signer(),
+                &fixture_signer(8),
                 1,
                 55,
                 "build-1",

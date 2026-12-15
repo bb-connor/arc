@@ -290,11 +290,10 @@ fn valid_bearer_token(value: &str) -> bool {
 mod tests {
     use std::sync::Mutex;
 
-    use chio_fiscal::{FiscalGenesisPolicy, SignedFiscalCharter};
+    use chio_fiscal::FiscalGenesisPolicy;
 
     use super::*;
-
-    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+    use crate::fiscal_runtime_startup::tests::{fixture_bytes, fixture_charter, TestResult};
 
     struct FixtureTransport {
         response: Vec<u8>,
@@ -312,17 +311,10 @@ mod tests {
         }
     }
 
-    fn fixture_bytes(name: &str) -> TestResult<Vec<u8>> {
-        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "../../../spec/schemas/chio-fiscal/v1/fixtures/{name}.positive.json"
-        ));
-        Ok(std::fs::read(path)?)
-    }
-
     fn config() -> TestResult<RemoteFiscalStateAnchorConfig> {
         let policy: FiscalGenesisPolicy =
             serde_json::from_slice(&fixture_bytes("genesis-policy")?)?;
-        let charter: SignedFiscalCharter = serde_json::from_slice(&fixture_bytes("charter")?)?;
+        let (_, charter) = fixture_charter()?;
         Ok(RemoteFiscalStateAnchorConfig {
             base_url: "https://fiscal-anchor.example".to_owned(),
             bearer_token: "fixture-token".to_owned(),

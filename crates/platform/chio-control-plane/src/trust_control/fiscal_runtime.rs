@@ -1,5 +1,5 @@
 use super::*;
-use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner, Signer};
 use chio_fiscal::{
     FiscalActivationHistory, FiscalActivationTarget, FiscalAdmissionAuthority,
     FiscalAdmissionTrustRegistry, FiscalAuthorityState, FiscalContinuityChange, FiscalDomain,
@@ -861,12 +861,13 @@ mod tests {
         FiscalAuthorityState, FiscalBootstrapState, FiscalCharterRegistry,
         FiscalContinuityCheckpointBuilder, FiscalDomain, FiscalDomainState, FiscalParams,
         FiscalProposalBuilder, FiscalProposalTarget, FiscalRuntimeReadinessBuilder,
-        FiscalScheduleBuilder, FiscalStateAnchorError, SignedFiscalCharter,
-        SignedFiscalContinuityCheckpoint, VerifiedFiscalCharter,
+        FiscalScheduleBuilder, FiscalStateAnchorError, SignedFiscalContinuityCheckpoint,
         VerifiedFiscalContinuityCheckpoint, VerifiedFiscalRuntimeReadiness,
     };
 
-    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+    use crate::fiscal_runtime_startup::tests::{
+        fixture_bytes, fixture_charter, fixture_signer, TestResult,
+    };
 
     struct FixedAnchor(SignedFiscalContinuityCheckpoint);
 
@@ -884,26 +885,17 @@ mod tests {
         }
     }
 
-    fn fixture_bytes(name: &str) -> TestResult<Vec<u8>> {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "../../../spec/schemas/chio-fiscal/v1/fixtures/{name}.positive.json"
-        ));
-        Ok(std::fs::read(path)?)
-    }
-
     #[test]
     fn service_composition_recomputes_readiness_before_serving() -> TestResult {
         let policy: FiscalGenesisPolicy =
             serde_json::from_slice(&fixture_bytes("genesis-policy")?)?;
-        let charter = VerifiedFiscalCharter::verify(
-            serde_json::from_slice::<SignedFiscalCharter>(&fixture_bytes("charter")?)?,
-        )?;
-        let charters = FiscalCharterRegistry::new(vec![charter.signed().clone()])?;
+        let (enrollment, charter) = fixture_charter()?;
+        let charters = FiscalCharterRegistry::new(vec![charter.clone()])?;
         let registry = production_fiscal_runtime_assembler()?.self_test_and_build_registry(
             env!("CARGO_PKG_VERSION"),
             FISCAL_RUNTIME_SCHEMA_VERSION,
         )?;
-        let anchor_key = Keypair::from_seed(&[8; 32]);
+        let anchor_key = fixture_signer(8);
         let readiness = VerifiedFiscalRuntimeReadiness::verify(
             FiscalRuntimeReadinessBuilder {
                 readiness_sequence: 1,
@@ -913,15 +905,16 @@ mod tests {
             .sign(&policy, &anchor_key)?,
             &policy,
             registry,
+            enrollment.keys(),
         )?;
         let checkpoint = VerifiedFiscalContinuityCheckpoint::verify(
             FiscalContinuityCheckpointBuilder {
                 continuity_sequence: 0,
-                previous_checkpoint_digest: None,
+                previous_checkpoint_ref: None,
                 pinned_charter_id: charter.body().charter_id.clone(),
-                pinned_charter_digest: charter.digest().to_owned(),
+                pinned_charter_ref: charter.body_ref(),
                 pinned_charter_sequence: charter.body().sequence,
-                runtime_readiness_digest: readiness.digest().to_owned(),
+                runtime_readiness_ref: readiness.body_ref(),
                 domains: [
                     FiscalDomain::TierLimits,
                     FiscalDomain::MarketplaceDiscountPerHundred,
@@ -966,10 +959,7 @@ mod tests {
         )?;
         let config = TrustFiscalRuntimeConfig {
             genesis_policy: policy,
-            enrollment: chio_fiscal::FiscalEnrollment::new(
-                Arc::new(chio_core::crypto::DisjointRoleKeys::from_pins([])?),
-                [charter.signed().body_ref()?],
-            ),
+            enrollment: enrollment.clone(),
             anchor_url: "https://fiscal-anchor.example".to_owned(),
             anchor_bearer_token: "fixture-token".to_owned(),
             anchor_timeout: Duration::from_secs(1),
@@ -985,8 +975,8 @@ mod tests {
         )?;
 
         let reconciled = runtime.reconcile()?;
-        assert_eq!(reconciled.checkpoint.digest(), checkpoint.digest());
-        assert_eq!(reconciled.readiness.digest(), readiness.digest());
+        assert_eq!(reconciled.checkpoint.body_ref(), checkpoint.body_ref());
+        assert_eq!(reconciled.readiness.body_ref(), readiness.body_ref());
         assert_eq!(runtime.policy, config.genesis_policy);
         assert_eq!(runtime.store.load_authority_state()?, authority_state);
         assert_eq!(runtime.fence, authority.mutation_fence());
@@ -1035,7 +1025,7 @@ mod tests {
             issued_at: 50,
             issued_by: "operator.example".to_owned(),
         }
-        .sign(&charter, None, &Keypair::from_seed(&[9; 32]))?;
+        .sign(&charter, None, &fixture_signer(9))?;
         let signed_proposal = FiscalProposalBuilder {
             target: FiscalProposalTarget::Schedule {
                 candidate: Box::new(candidate.clone()),
@@ -1043,7 +1033,7 @@ mod tests {
             rationale_digest: sha256_hex(b"fixture rationale"),
             proposed_at: 50,
         }
-        .sign(&Keypair::from_seed(&[2; 32]))?;
+        .sign(&fixture_signer(2))?;
         assert_eq!(
             runtime.preview_proposal(signed_proposal.clone())?.signed(),
             &signed_proposal
@@ -1051,7 +1041,7 @@ mod tests {
         let persisted = runtime.persist_proposal(signed_proposal)?;
         assert_eq!(
             persisted.body().proposal_id,
-            persisted.signed().body.proposal_id
+            persisted.signed().statement.body.proposal_id
         );
         assert_eq!(
             runtime
@@ -1061,7 +1051,7 @@ mod tests {
             &candidate
         );
 
-        let historical_signer = Keypair::from_seed(&[6; 32]);
+        let historical_signer = fixture_signer(6);
         let historical_signed = chio_fiscal::FiscalProposalAdmissionBuilder {
             admission_sequence: 1,
             admitted_at: 55,
@@ -1074,7 +1064,7 @@ mod tests {
                 charter.body().governing_operator_id.clone(),
                 "fiscal-admission".to_owned(),
                 7,
-                historical_signer.public_key(),
+                historical_signer.public_key()?.id(),
             )?])?;
         let historical = VerifiedFiscalProposalAdmission::verify(
             historical_signed,
