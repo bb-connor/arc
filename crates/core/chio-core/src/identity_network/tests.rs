@@ -56,7 +56,7 @@ fn sample_profile() -> PublicIdentityProfileArtifact {
             IdentityCredentialFamily::JwtVcJson,
         ],
         supported_proof_families: vec![
-            IdentityProofFamily::Ed25519Signature2020,
+            IdentityProofFamily::ChioSignature,
             IdentityProofFamily::DcSdJwt,
             IdentityProofFamily::JwtVcJson,
         ],

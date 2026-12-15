@@ -1,6 +1,5 @@
-use chio_core::canonical::canonical_json_bytes;
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::{sha256_hex, AuthorityRole, KeyId, RoleKeyResolver};
+use chio_core::crypto::{AuthorityRole, KeyId, RoleKeyResolver};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::economics::{
     ChannelSettlementModeV1, SettlementStatus, CHIO_CHANNEL_RECEIPT_METADATA_SCHEMA,
@@ -354,10 +353,7 @@ pub fn verify_channel_receipt_binding(
     let reservation = reservation.artifact();
     let intent = open.intent();
     let open_artifact = open.artifact();
-    let receipt_digest = sha256_hex(
-        &canonical_json_bytes(receipt)
-            .map_err(|error| ChannelError::Canonicalization(error.to_string()))?,
-    );
+    let receipt_digest = super::terminal_outcome::receipt_digest(receipt)?;
     let receipt_authority_digest = derive_channel_receipt_authority_digest(trusted_kernel_key_id)?;
     let receipt_timestamp_unix_ms = receipt
         .timestamp
