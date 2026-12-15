@@ -608,7 +608,7 @@ pub(crate) fn cmd_passport_generate(
 fn passport_scoring_config(keys: &[String]) -> Result<ReputationConfig, CliError> {
     if keys.is_empty() {
         return Err(CliError::policy_error(
-            "TrustedKernelSetEmpty: passport creation requires --trusted-kernel-key",
+            "TrustedKernelSetEmpty: passport creation requires --trusted-receipt-key",
         ));
     }
     let pins = keys
@@ -616,14 +616,14 @@ fn passport_scoring_config(keys: &[String]) -> Result<ReputationConfig, CliError
         .map(|text| {
             PublicKey::from_text(text).map_err(|_| {
                 CliError::policy_error(
-                    "invalid --trusted-kernel-key, expected a canonical pk1. public key",
+                    "invalid --trusted-receipt-key, expected a canonical pk1. public key",
                 )
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
     ReputationConfig::default()
         .with_trusted_kernel_keys(pins)
-        .map_err(|_| CliError::policy_error("duplicate --trusted-kernel-key"))
+        .map_err(|_| CliError::policy_error("duplicate --trusted-receipt-key"))
 }
 
 // A passport is a single local operation. Both verifiers use exactly the
@@ -707,7 +707,7 @@ fn passport_scorecard(
 
 pub(crate) fn cmd_passport_create(
     subject_public_key: &str,
-    trusted_kernel_keys: &[String],
+    trusted_receipt_keys: &[String],
     output: &Path,
     signing_seed_file: &Path,
     validity_days: u32,
@@ -720,7 +720,7 @@ pub(crate) fn cmd_passport_create(
     budget_db_path: Option<&Path>,
     json_output: bool,
 ) -> Result<(), CliError> {
-    let (scoring_config, receipt_trust) = passport_receipt_selection(trusted_kernel_keys)?;
+    let (scoring_config, receipt_trust) = passport_receipt_selection(trusted_receipt_keys)?;
     let subject_public_key = PublicKey::from_text(subject_public_key)?;
     let subject_id = subject_public_key.id();
     let subject_key = subject_id.to_string();

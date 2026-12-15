@@ -788,8 +788,8 @@ pub(super) fn cmd_finding_operator_init(
 ) -> Result<(), CliError> {
     set_operator_umask();
     let (_receipt_controller, receipt_trust) = operator_receipt_trust(
-        &receipt_keys.trusted_kernel_keys,
-        receipt_keys.trusted_kernel_keys_file.as_deref(),
+        &receipt_keys.trusted_receipt_keys,
+        receipt_keys.trusted_receipt_keys_file.as_deref(),
     )?;
     let repository_root = fs::canonicalize(repository_root)?;
     if !repository_root.is_dir() {
@@ -1034,8 +1034,8 @@ pub(super) fn cmd_finding_operator_serve(
     set_operator_umask();
     // The purchase executor and trust service must observe one live publication.
     let (_receipt_controller, receipt_trust) = operator_receipt_trust(
-        &receipt_keys.trusted_kernel_keys,
-        receipt_keys.trusted_kernel_keys_file.as_deref(),
+        &receipt_keys.trusted_receipt_keys,
+        receipt_keys.trusted_receipt_keys_file.as_deref(),
     )?;
     let (profile, root) = load_profile(profile_path)?;
     let paths = ResolvedOperatorPaths::new(&root, &profile.paths);

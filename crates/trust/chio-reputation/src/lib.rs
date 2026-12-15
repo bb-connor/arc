@@ -12,12 +12,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
-use chio_core::Ppm;
 use chio_core::crypto::{ensure_schema_role, AuthorityRole, KeyId, PublicKey, RoleKeyResolver};
 use chio_core::receipt::body::CHIO_RECEIPT_SCHEMA;
 use chio_core::receipt::{
     body::ChioReceipt, decision::Decision, metadata::ReceiptAttributionMetadata,
 };
+use chio_core::Ppm;
 use serde::{Deserialize, Serialize};
 
 const SECONDS_PER_DAY: u64 = 86_400;
@@ -25,7 +25,7 @@ const DEFAULT_HISTORY_RECEIPT_TARGET: u64 = 1_000;
 const DEFAULT_HISTORY_DAY_TARGET: u64 = 30;
 const DEFAULT_INCIDENT_PENALTY: f64 = 0.20;
 
-/// One-shot guard so an empty trusted-kernel-key set only logs a warning the
+/// One-shot guard so an empty trusted receipt key set only logs a warning the
 /// first time integrity is evaluated. Repeated entries would otherwise flood
 /// the log when callers iterate a large corpus of receipts.
 static EMPTY_TRUSTED_KEYS_WARNED: AtomicBool = AtomicBool::new(false);

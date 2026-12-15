@@ -36,11 +36,11 @@ pub(crate) enum PassportCommands {
         subject_public_key: String,
         /// Trusted receipt signer in canonical pk1. text. Repeat for each kernel key.
         #[arg(
-            long = "trusted-kernel-key",
+            long = "trusted-receipt-key",
             value_name = "PK1_PUBLIC_KEY",
             required = true
         )]
-        trusted_kernel_keys: Vec<String>,
+        trusted_receipt_keys: Vec<String>,
         /// Output path for the passport JSON.
         #[arg(long)]
         output: PathBuf,
@@ -530,13 +530,13 @@ mod passport_create_tests {
         ];
         let parsed = Passport::try_parse_from(args.into_iter().chain(flags.iter().copied()))?;
         let PassportCommands::Create {
-            trusted_kernel_keys,
+            trusted_receipt_keys,
             ..
         } = parsed.command
         else {
             panic!("expected passport create");
         };
-        Ok(trusted_kernel_keys)
+        Ok(trusted_receipt_keys)
     }
 
     #[test]
@@ -545,21 +545,21 @@ mod passport_create_tests {
             panic!("accepted missing kernel trust");
         };
         assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
-        assert!(error.to_string().contains("--trusted-kernel-key"));
+        assert!(error.to_string().contains("--trusted-receipt-key"));
     }
 
     #[test]
     fn passport_create_forwards_kernel_keys_including_duplicates_in_order(
     ) -> Result<(), clap::Error> {
-        let kernels = parse_create(&["--trusted-kernel-key", "pk1.first"])?;
+        let kernels = parse_create(&["--trusted-receipt-key", "pk1.first"])?;
         assert_eq!(kernels, ["pk1.first"]);
 
         let kernels = parse_create(&[
-            "--trusted-kernel-key",
+            "--trusted-receipt-key",
             "pk1.second",
-            "--trusted-kernel-key",
+            "--trusted-receipt-key",
             "pk1.first",
-            "--trusted-kernel-key",
+            "--trusted-receipt-key",
             "pk1.second",
         ])?;
         assert_eq!(kernels, ["pk1.second", "pk1.first", "pk1.second"]);
@@ -569,7 +569,7 @@ mod passport_create_tests {
     #[test]
     fn passport_create_rejects_unsupported_trust_flags() {
         let Err(error) = parse_create(&[
-            "--trusted-kernel-key",
+            "--trusted-receipt-key",
             "pk1.first",
             "--trusted-signer",
             "pk1.other",

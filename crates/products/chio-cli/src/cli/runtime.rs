@@ -135,15 +135,15 @@ fn open_cli_durable_admission_runtime(
 pub(crate) struct LaunchReceiptKeys {
     /// Canonical pk1. Receipt public key. Repeat for each signer. Required with --receipt-db unless a file is supplied.
     #[arg(
-        long = "trusted-kernel-key",
+        long = "trusted-receipt-key",
         value_name = "PK1_PUBLIC_KEY",
-        conflicts_with = "trusted_kernel_keys_file"
+        conflicts_with = "trusted_receipt_keys_file"
     )]
-    trusted_kernel_keys: Vec<String>,
+    trusted_receipt_keys: Vec<String>,
 
     /// pk1 pin file (`{"signerPublicKeys":[...]}`) of the Receipt keys, read at startup.
-    #[arg(long = "trusted-kernel-keys-file", value_name = "FILE")]
-    trusted_kernel_keys_file: Option<std::path::PathBuf>,
+    #[arg(long = "trusted-receipt-keys-file", value_name = "FILE")]
+    trusted_receipt_keys_file: Option<std::path::PathBuf>,
 }
 
 /// The launch owns publication authority for the lifetime of the command.
@@ -157,7 +157,7 @@ impl LaunchReceiptKeys {
         control_url: Option<&str>,
     ) -> Result<LaunchReceiptTrust, CliError> {
         let supplied =
-            !self.trusted_kernel_keys.is_empty() || self.trusted_kernel_keys_file.is_some();
+            !self.trusted_receipt_keys.is_empty() || self.trusted_receipt_keys_file.is_some();
         if control_url.is_some() {
             if receipt_db_path.is_some() {
                 return Err(CliError::cli_other_error(
@@ -174,8 +174,8 @@ impl LaunchReceiptKeys {
             return Ok(LaunchReceiptTrust(None));
         }
         receipt_trust::operator_receipt_trust(
-            &self.trusted_kernel_keys,
-            self.trusted_kernel_keys_file.as_deref(),
+            &self.trusted_receipt_keys,
+            self.trusted_receipt_keys_file.as_deref(),
         )
         .map(|enrollment| LaunchReceiptTrust(Some(enrollment)))
     }
@@ -190,7 +190,7 @@ impl LaunchReceiptTrust {
         let source = self.0.as_ref().map(|(_, source)| source);
         if control_url.is_none() && policy.issuance_policy.is_some() && source.is_none() {
             return Err(CliError::policy_error(
-                "local reputation issuance requires --trusted-kernel-key or --trusted-kernel-keys-file",
+                "local reputation issuance requires --trusted-receipt-key or --trusted-receipt-keys-file",
             ));
         }
         Ok(source)
@@ -1611,8 +1611,8 @@ pub(crate) fn cmd_trust_serve(
     transport: chio_http_serve::ServerTransportConfig,
     listen: SocketAddr,
     access_config: &Path,
-    trusted_kernel_keys: &[String],
-    trusted_kernel_keys_file: Option<&Path>,
+    trusted_receipt_keys: &[String],
+    trusted_receipt_keys_file: Option<&Path>,
     authority_keyring_config_path: Option<&Path>,
     authority_keyring_receipt_anchor_root: Option<&Path>,
     policy_path: Option<&Path>,
@@ -1655,7 +1655,7 @@ pub(crate) fn cmd_trust_serve(
     chio_control_plane::server_transport::prepare(&transport, listen)?;
     // The host retains publication authority for the lifetime of the blocking service.
     let (_receipt_controller, receipt_trust) =
-        receipt_trust::operator_receipt_trust(trusted_kernel_keys, trusted_kernel_keys_file)?;
+        receipt_trust::operator_receipt_trust(trusted_receipt_keys, trusted_receipt_keys_file)?;
     let access = std::sync::Arc::new(trust_control::caller_credentials::TrustAccess::load(
         access_config,
     )?);

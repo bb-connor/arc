@@ -266,17 +266,17 @@ pub(crate) enum FindingPackageCommands {
 #[derive(clap::Args)]
 pub(crate) struct FindingReceiptTrustArgs {
     /// Enroll a canonical pk1. Receipt public key. Repeat for each signer.
-    /// Required unless --trusted-kernel-keys-file is supplied.
+    /// Required unless --trusted-receipt-keys-file is supplied.
     #[arg(
-        long = "trusted-kernel-key",
+        long = "trusted-receipt-key",
         value_name = "PK1_PUBLIC_KEY",
-        conflicts_with = "trusted_kernel_keys_file"
+        conflicts_with = "trusted_receipt_keys_file"
     )]
-    pub(crate) trusted_kernel_keys: Vec<String>,
+    pub(crate) trusted_receipt_keys: Vec<String>,
 
     /// pk1 pin file (`{"signerPublicKeys":[...]}`) of the Receipt keys, read at startup.
     #[arg(long, value_name = "PATH")]
-    pub(crate) trusted_kernel_keys_file: Option<PathBuf>,
+    pub(crate) trusted_receipt_keys_file: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]

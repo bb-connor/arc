@@ -8,11 +8,11 @@ use std::path::Path;
 pub(crate) struct ReportReceiptKeys {
     /// Canonical pk1. Receipt public key. Repeat for each signer. Required for local reports.
     #[arg(
-        long = "trusted-kernel-key",
+        long = "trusted-receipt-key",
         value_name = "PK1_PUBLIC_KEY",
         global = true
     )]
-    trusted_kernel_keys: Vec<String>,
+    trusted_receipt_keys: Vec<String>,
 }
 
 pub(crate) struct ReportReceiptTrust(Option<ReceiptTrustSource>);
@@ -26,9 +26,9 @@ impl ReportReceiptKeys {
         if input_file.is_none() {
             return self.select(control_url);
         }
-        if !self.trusted_kernel_keys.is_empty() {
+        if !self.trusted_receipt_keys.is_empty() {
             return Err(CliError::policy_error(
-                "--trusted-kernel-key selects a local receipt database, use --trusted-receipt-key for file explanations",
+                "--trusted-receipt-key selects a local receipt database, use --trusted-receipt-key for file explanations",
             ));
         }
         Ok(ReportReceiptTrust(None))
@@ -36,19 +36,19 @@ impl ReportReceiptKeys {
 
     pub(crate) fn select(self, control_url: Option<&str>) -> Result<ReportReceiptTrust, CliError> {
         if control_url.is_some() {
-            if !self.trusted_kernel_keys.is_empty() {
+            if !self.trusted_receipt_keys.is_empty() {
                 return Err(CliError::policy_error(
-                    "--trusted-kernel-key applies only to local reports",
+                    "--trusted-receipt-key applies only to local reports",
                 ));
             }
             return Ok(ReportReceiptTrust(None));
         }
-        if self.trusted_kernel_keys.is_empty() {
+        if self.trusted_receipt_keys.is_empty() {
             return Err(CliError::policy_error(
-                "local reports require --trusted-kernel-key",
+                "local reports require --trusted-receipt-key",
             ));
         }
-        let initial = operator_receipt_keys(&self.trusted_kernel_keys, None)?;
+        let initial = operator_receipt_keys(&self.trusted_receipt_keys, None)?;
         Ok(ReportReceiptTrust(Some(ReceiptTrustSource::fixed(initial))))
     }
 }
@@ -56,7 +56,7 @@ impl ReportReceiptKeys {
 impl ReportReceiptTrust {
     pub(crate) fn local(&self) -> Result<&ReceiptTrustSource, CliError> {
         self.source()
-            .ok_or_else(|| CliError::policy_error("local reports require --trusted-kernel-key"))
+            .ok_or_else(|| CliError::policy_error("local reports require --trusted-receipt-key"))
     }
 
     pub(crate) fn source(&self) -> Option<&ReceiptTrustSource> {
@@ -77,16 +77,16 @@ fn operator_receipt_keys(
 ) -> Result<TrustedKernelKeys, CliError> {
     match (keys.is_empty(), file) {
         (false, Some(_)) => Err(CliError::policy_error(
-            "choose either --trusted-kernel-key or --trusted-kernel-keys-file",
+            "choose either --trusted-receipt-key or --trusted-receipt-keys-file",
         )),
         (true, None) => Err(CliError::policy_error(
-            "supply --trusted-kernel-key or --trusted-kernel-keys-file",
+            "supply --trusted-receipt-key or --trusted-receipt-keys-file",
         )),
         (true, Some(path)) => {
-            crate::pinned_keys::trusted_receipt_keys_from_file(path, "--trusted-kernel-keys-file")
+            crate::pinned_keys::trusted_receipt_keys_from_file(path, "--trusted-receipt-keys-file")
         }
         (false, None) => {
-            crate::pinned_keys::trusted_receipt_keys_from_list(keys, "--trusted-kernel-key")
+            crate::pinned_keys::trusted_receipt_keys_from_list(keys, "--trusted-receipt-key")
         }
     }
 }
@@ -96,9 +96,9 @@ mod tests {
     use super::*;
     use chio_core::crypto::{PublicKey, PUBLIC_KEY_LEN};
 
-    fn report_keys(trusted_kernel_keys: Vec<String>) -> ReportReceiptKeys {
+    fn report_keys(trusted_receipt_keys: Vec<String>) -> ReportReceiptKeys {
         ReportReceiptKeys {
-            trusted_kernel_keys,
+            trusted_receipt_keys,
         }
     }
 
