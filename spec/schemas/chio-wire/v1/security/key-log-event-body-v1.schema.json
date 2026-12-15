@@ -3,107 +3,137 @@
   "$id": "https://chio.world/schemas/chio-wire/v1/security/key-log-event-body-v1.schema.json",
   "title": "Chio key-log event body v1",
   "description": "A key-log event body. A genesis body omits log_id and previous_event_hash: its log id is derived from the rest of the body. Every other body carries both.",
-  "type": "object",
-  "additionalProperties": false,
-  "required": [
-    "schema",
-    "sequence",
-    "event_id",
-    "authority_id",
-    "key_id",
-    "public_key",
-    "operation",
-    "effective_at",
-    "issued_at"
-  ],
-  "properties": {
-    "schema": {
-      "const": "chio.key-log.event.v1"
+  "oneOf": [
+    {
+      "$ref": "#/$defs/genesisBody"
     },
-    "log_id": {
-      "$ref": "#/$defs/keyLogIdentifier"
-    },
-    "sequence": {
-      "type": "integer",
-      "minimum": 0
-    },
-    "event_id": {
-      "$ref": "#/$defs/keyLogIdentifier"
-    },
-    "previous_event_hash": {
-      "$ref": "#/$defs/hash"
-    },
-    "authority_id": {
-      "$ref": "#/$defs/keyLogIdentifier"
-    },
-    "key_id": {
-      "$ref": "#/$defs/keyId"
-    },
-    "public_key": {
-      "$ref": "#/$defs/publicKey"
-    },
-    "operation": {
-      "$ref": "#/$defs/operation"
-    },
-    "effective_at": {
-      "type": "integer",
-      "minimum": 0
-    },
-    "verify_until": {
-      "type": "integer",
-      "minimum": 0
-    },
-    "reason": {
-      "type": "string",
-      "minLength": 1,
-      "maxLength": 512,
-      "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
-    },
-    "issued_at": {
-      "type": "integer",
-      "minimum": 0
+    {
+      "$ref": "#/$defs/successorBody"
     }
-  },
-  "if": {
-    "properties": {
-      "operation": {
-        "properties": {
-          "type": {
-            "const": "genesis"
-          }
+  ],
+  "$defs": {
+    "genesisBody": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "sequence",
+        "event_id",
+        "authority_id",
+        "key_id",
+        "public_key",
+        "effective_at",
+        "issued_at",
+        "operation"
+      ],
+      "properties": {
+        "schema": {
+          "const": "chio.key-log.event.v1"
         },
-        "required": [
-          "type"
-        ]
+        "sequence": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "event_id": {
+          "$ref": "#/$defs/keyLogIdentifier"
+        },
+        "authority_id": {
+          "$ref": "#/$defs/keyLogIdentifier"
+        },
+        "key_id": {
+          "$ref": "#/$defs/keyId"
+        },
+        "public_key": {
+          "$ref": "#/$defs/publicKey"
+        },
+        "effective_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "verify_until": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "issued_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "operation": {
+          "$ref": "#/$defs/genesisOperation"
+        }
       }
     },
-    "required": [
-      "operation"
-    ]
-  },
-  "then": {
-    "not": {
-      "anyOf": [
-        {
-          "required": [
-            "log_id"
-          ]
+    "successorBody": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "sequence",
+        "event_id",
+        "authority_id",
+        "key_id",
+        "public_key",
+        "effective_at",
+        "issued_at",
+        "log_id",
+        "previous_event_hash",
+        "operation"
+      ],
+      "properties": {
+        "schema": {
+          "const": "chio.key-log.event.v1"
         },
-        {
-          "required": [
-            "previous_event_hash"
-          ]
+        "sequence": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "event_id": {
+          "$ref": "#/$defs/keyLogIdentifier"
+        },
+        "authority_id": {
+          "$ref": "#/$defs/keyLogIdentifier"
+        },
+        "key_id": {
+          "$ref": "#/$defs/keyId"
+        },
+        "public_key": {
+          "$ref": "#/$defs/publicKey"
+        },
+        "effective_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "verify_until": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+        },
+        "issued_at": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "log_id": {
+          "$ref": "#/$defs/keyLogIdentifier"
+        },
+        "previous_event_hash": {
+          "$ref": "#/$defs/hash"
+        },
+        "operation": {
+          "$ref": "#/$defs/operation"
         }
-      ]
-    }
-  },
-  "else": {
-    "required": [
-      "log_id",
-      "previous_event_hash"
-    ]
-  },
-  "$defs": {
+      }
+    },
     "keyLogIdentifier": {
       "type": "string",
       "minLength": 1,
@@ -122,22 +152,6 @@
     },
     "operation": {
       "oneOf": [
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "type",
-            "role"
-          ],
-          "properties": {
-            "type": {
-              "const": "genesis"
-            },
-            "role": {
-              "$ref": "#/$defs/authorityRole"
-            }
-          }
-        },
         {
           "type": "object",
           "additionalProperties": false,
@@ -317,6 +331,22 @@
         "exempt_dsse",
         "economic_anchor"
       ]
+    },
+    "genesisOperation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "role"
+      ],
+      "properties": {
+        "type": {
+          "const": "genesis"
+        },
+        "role": {
+          "$ref": "#/$defs/authorityRole"
+        }
+      }
     }
   }
 }

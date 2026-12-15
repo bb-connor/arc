@@ -1,4 +1,4 @@
-cce6966fef676ecb6dbc7df5cf393bb1aa2dabdd8d45201a8980aa00f6aefe72  spec/schemas/MANIFEST.sha256
+76d6a7da6529496d9c9294268e2f37b1c5997038ac4fbbecf2561177aba03bb6  spec/schemas/MANIFEST.sha256
 59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03  spec/schemas/VERSION
 e90c7bc3c555c335559650c71f7fda1e3c13d134a5ff8ceaa0041000536c2ea9  spec/schemas/chio-agent-web/v1/external-projection-manifest.schema.json
 1cd24132ad8f98fad89bb62aa756304c2dee0b51aacd69c922e0f786dce2abec  spec/schemas/chio-agent-web/v1/interop-verifier-report.schema.json
@@ -760,7 +760,7 @@ e0bc9244b7074893f72c049a69257e221980f6d4481a1bf9bdfdb13a16ca0089  spec/schemas/c
 7693c113ce1518cb31d05a15ec39fd90073114e59993e867a00449194f443680  spec/schemas/chio-wire/v1/security/key-log-checkpoint-envelope-v1.schema.json
 32998061c4412077060afa777b8ee22555b45a6e6b4c165f486368f41ec0ba94  spec/schemas/chio-wire/v1/security/key-log-enterprise-receipt-body-v1.schema.json
 b9df2157b6de1c44f3d7ceef8637b319448e4a4b9c81460e9f51118eaee3d8e1  spec/schemas/chio-wire/v1/security/key-log-enterprise-receipt-envelope-v1.schema.json
-2fd172be0153c3da9ee1602df75e285fa4ecffd7e7fa048b04f595441719223e  spec/schemas/chio-wire/v1/security/key-log-event-body-v1.schema.json
+0d811ad576ff0ed6a5290eca15137c38993249eb3bb3206852674085beb1130d  spec/schemas/chio-wire/v1/security/key-log-event-body-v1.schema.json
 2952094cef8ae7921efb0b055c1204682f14560cffd77deb90de0fa3f09c6867  spec/schemas/chio-wire/v1/security/key-log-event-envelope-v1.schema.json
 a61679d689098159e2f836bb053c6ee2d1ef8a2786f9624325acc8a52e40566a  spec/schemas/chio-wire/v1/security/key-log-key-authorization-body.schema.json
 d6185f544bf344521ea9dba81bdec885812a2f89992ced75fda01692d964455e  spec/schemas/chio-wire/v1/security/key-log-sync-response-v1.schema.json
