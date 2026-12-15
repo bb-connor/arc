@@ -629,15 +629,9 @@ recipient-local accepted shares. It MUST NOT request other participants' plainte
 shares. The transcript digest commits the round-one digest and the canonically
 sorted sealed envelopes under `chio.frost.sealed-transcript.digest.v1\0`.
 
-The parametric-insurance contract registers one signed artifact schema:
-
-- `chio.parametric.policy.v1`
-
-Its registry kind is `parametric_policy`, introduced by
-`parametric-insurance-v1`, with the envelope schema at
-`spec/schemas/chio-parametric/v1/policy.schema.json`. Trigger-instance keys and
-evidence-corpus manifests are canonical policy inputs, not signed-artifact
-schemas.
+The parametric-insurance contract registers no signed artifact schema. The
+policy body, trigger-instance keys and evidence-corpus manifests are canonical
+policy inputs, bound by digest.
 
 The credit-admission contract registers one signed artifact schema:
 

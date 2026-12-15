@@ -10,7 +10,7 @@ const CATALOG_ROWS: usize = 448;
 /// has no registry entry.
 const CATALOG_SHA256: &str = "a2b93c0bad5433f26685768981506ccbdd9b104c548745eb6a7462137fbecbf8";
 
-const RETIRED: [&str; 44] = [
+const RETIRED: [&str; 50] = [
     // W3a retires two wrappers. The third id survives only on stored records.
     "chio.call_chain_continuation.v1",
     "chio.governed-upstream-call-chain-proof.v1",
@@ -65,6 +65,15 @@ const RETIRED: [&str; 44] = [
     "chio.pheromone.relay-http-request.v1",
     // No signer or verifier survives the pheromone hint retirement.
     "chio.finding.current-listing-assertion.v1",
+    // D2: production builds the status operator authorization unsigned.
+    "chio.finding-status-operator-authorization.v1",
+    // The risk comptroller crate is deleted; no risk signer survives.
+    "chio.risk.comptroller-report.v1",
+    "chio.risk.collateral-position-report.v1",
+    "chio.risk.guarantee-decision.v1",
+    "chio.risk.adjudication-jurisdiction-receipt.v1",
+    // D1: no producer signs the parametric policy.
+    "chio.parametric.policy.v1",
 ];
 
 // Authenticate the entire original catalog before projecting the permitted

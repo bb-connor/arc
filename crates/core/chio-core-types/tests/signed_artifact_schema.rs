@@ -448,7 +448,6 @@ fn new_economy_artifact_families_are_registered_exactly() {
                     | "chio.factor.assignment-agreement.v1"
                     | "chio.factor.assignment-acknowledgement.v1"
                     | "chio.factor.assignment-not-applied.v1"
-                    | "chio.parametric.policy.v1"
             )
             .then(|| {
                 (
@@ -537,12 +536,6 @@ fn new_economy_artifact_families_are_registered_exactly() {
             "receivables-factoring-v1",
             "spec/schemas/chio-economy/factor-assignment-not-applied.v1.json",
         ),
-        (
-            "chio.parametric.policy.v1",
-            "parametric_policy",
-            "parametric-insurance-v1",
-            "spec/schemas/chio-parametric/v1/policy.schema.json",
-        ),
     ];
     rows.sort_unstable();
     expected.sort_unstable();
@@ -599,11 +592,8 @@ fn new_economy_artifact_families_are_registered_exactly() {
     assert!(!chio_core_types::is_supported_signed_artifact_schema(
         "chio.factor.assignment-not-applied.v9"
     ));
-    assert!(chio_core_types::is_supported_signed_artifact_schema(
-        "chio.parametric.policy.v1"
-    ));
     assert!(!chio_core_types::is_supported_signed_artifact_schema(
-        "chio.parametric.policy.v9"
+        "chio.parametric.policy.v1"
     ));
 }
 

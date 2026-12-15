@@ -1595,13 +1595,6 @@
       "title": "Chio finding pool store identity proof signed body"
     },
     {
-      "schema": "chio.finding-status-operator-authorization.v1",
-      "artifactKind": "finding_status_operator_authorization",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/finding/status-operator-authorization.schema.json",
-      "title": "Chio finding status operator authorization signed body"
-    },
-    {
       "schema": "chio.finding.admission.v1",
       "artifactKind": "finding_admission",
       "introducedBy": "finding-market-v1",
@@ -3011,14 +3004,6 @@
       "title": "Chio parametric payout intent signed body"
     },
     {
-      "schema": "chio.parametric.policy.v1",
-      "artifactKind": "parametric_policy",
-      "introducedBy": "parametric-insurance-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/parametric/parametric-policy-body.schema.json",
-      "title": "chio.parametric.policy.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-parametric/v1/policy.schema.json"
-    },
-    {
       "schema": "chio.passkey-capability.v1",
       "artifactKind": "passkey_capability",
       "introducedBy": "signing-wrapper-v1",
@@ -3313,38 +3298,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/root_authority/revocation-request-body.schema.json",
       "title": "chio.revocation-request.v1 signed body",
       "envelopeSchemaFile": "spec/schemas/chio-wire/v1/root_authority/revocation-request.schema.json"
-    },
-    {
-      "schema": "chio.risk.adjudication-jurisdiction-receipt.v1",
-      "artifactKind": "risk_adjudication_jurisdiction_receipt",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/risk/risk-adjudication-jurisdiction-receipt-body.schema.json",
-      "title": "chio.risk.adjudication-jurisdiction-receipt.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-risk/v1/adjudication-jurisdiction-receipt.schema.json"
-    },
-    {
-      "schema": "chio.risk.collateral-position-report.v1",
-      "artifactKind": "risk_collateral_position_report",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/risk/risk-collateral-position-report-body.schema.json",
-      "title": "chio.risk.collateral-position-report.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-risk/v1/collateral-position-report.schema.json",
-      "overrides": {
-        "/consumed_amount_refs": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
-        }
-      }
-    },
-    {
-      "schema": "chio.risk.guarantee-decision.v1",
-      "artifactKind": "risk_guarantee_decision",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/risk/risk-guarantee-decision-body.schema.json",
-      "title": "chio.risk.guarantee-decision.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-risk/v1/guarantee-decision.schema.json"
     },
     {
       "schema": "chio.root-policy.v1",
