@@ -1181,26 +1181,20 @@ fn verify_receipt_pure_matches_receipt_binding_vectors_natively() {
             serde_json::to_vec_pretty(&case["receipt"]).unwrap(),
         ] {
             let result = kernel.verify_receipt(&envelope);
-            if expected["signature_valid"] == true
-                && expected["parameter_hash_valid"] == true
-                && expected["receipt_id_valid"] == true
-            {
-                let result = json!(result
-                    .expect("wave 8 requires a signed receipt from the pinned corpus producer"));
+            // The corpus records the binding verifier's evidence for a valid
+            // receipt and its refusal code otherwise.
+            if let Some(evidence) = expected.get("evidence") {
+                let result = json!(result.expect("a valid corpus receipt verifies"));
                 assert_eq!(result["verification"], "signature_verified");
                 assert_eq!(result["signer_key_id"], pinned.id().to_hex());
+                assert_eq!(result["signer_key_id"], evidence["signer"]);
                 assert_eq!(result["receipt_id"], case["receipt"]["id"]);
-                for field in [
-                    "decision",
-                    "receipt_kind",
-                    "boundary_class",
-                    "result",
-                    "receipt_id_valid",
-                    "parameter_hash_valid",
-                ] {
-                    assert_eq!(result[field], expected[field], "vector {id} field {field}");
+                for field in ["decision", "receipt_kind", "boundary_class", "result"] {
+                    assert_eq!(result[field], evidence[field], "vector {id} field {field}");
                 }
-                assert_eq!(result["authorized"], expected["result"] == "Authorized");
+                assert_eq!(result["receipt_id_valid"], true);
+                assert_eq!(result["parameter_hash_valid"], true);
+                assert_eq!(result["authorized"], evidence["result"] == "Authorized");
             } else {
                 assert_eq!(
                     result.unwrap_err().code,

@@ -4,7 +4,7 @@ package reconciler
 
 import (
 	"context"
-	"encoding/hex"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -35,7 +35,8 @@ const (
 	// Only Jobs with this label set to "true" are reconciled.
 	LabelGoverned = "chio.world/governed"
 
-	// AnnotationSubjectPublicKey is the workload-owned Ed25519 public key.
+	// AnnotationSubjectPublicKey is the workload-owned ML-DSA-87 public key in
+	// canonical pk1. text.
 	AnnotationSubjectPublicKey = "chio.world/subject-public-key"
 
 	// AnnotationScopes is a comma-separated list of scopes the Job wants.
@@ -636,15 +637,21 @@ var _ interface {
 	Reconcile(context.Context, ctrl.Request) (ctrl.Result, error)
 } = (*JobReconciler)(nil)
 
-// Validate the controller's documented Ed25519 wire format before contacting
-// the sidecar. Curve-point and weak-key validation remain the sidecar's job.
+// subjectPublicKeyTextLen is the length of canonical pk1. text: the label and
+// a 2,592-byte ML-DSA-87 public key in unpadded base64url.
+const subjectPublicKeyTextLen = len("pk1.") + 3456
+
+// Validate the controller's documented pk1. wire format before contacting the
+// sidecar: exact length, lowercase label, unpadded base64url and zero trailing
+// bits. Key validation beyond the encoding remains the sidecar's job.
 func subjectPublicKey(job *batchv1.Job) (string, error) {
 	subject := job.Annotations[AnnotationSubjectPublicKey]
-	if len(subject) != 64 {
-		return "", fmt.Errorf("%s must contain a 64-character hex Ed25519 public key", AnnotationSubjectPublicKey)
+	if len(subject) != subjectPublicKeyTextLen || !strings.HasPrefix(subject, "pk1.") {
+		return "", fmt.Errorf("%s must contain a canonical pk1. ML-DSA-87 public key", AnnotationSubjectPublicKey)
 	}
-	if _, err := hex.DecodeString(subject); err != nil {
-		return "", fmt.Errorf("%s must contain a hex Ed25519 public key", AnnotationSubjectPublicKey)
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(subject[len("pk1."):])
+	if err != nil || len(raw) != 2592 {
+		return "", fmt.Errorf("%s must contain a canonical pk1. ML-DSA-87 public key", AnnotationSubjectPublicKey)
 	}
 	return subject, nil
 }

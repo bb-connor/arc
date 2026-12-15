@@ -3,6 +3,7 @@ package invariants
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 )
 
 func copyWithoutKey(input map[string]any, excludedKey string) map[string]any {
@@ -56,5 +57,34 @@ func int64Field(input map[string]any, key string) (int64, error) {
 		return int64(typed), nil
 	default:
 		return 0, fmt.Errorf("field %q must be an integer", key)
+	}
+}
+
+func uint64Field(input map[string]any, key string) (uint64, error) {
+	value, ok := input[key]
+	if !ok {
+		return 0, newInvariantError("json", "missing field "+key)
+	}
+	switch typed := value.(type) {
+	case json.Number:
+		parsed, err := strconv.ParseUint(typed.String(), 10, 64)
+		if err != nil {
+			return 0, newInvariantError("json", "field "+key+" must be an unsigned integer")
+		}
+		return parsed, nil
+	case uint64:
+		return typed, nil
+	case int64:
+		if typed < 0 {
+			return 0, newInvariantError("json", "field "+key+" must be an unsigned integer")
+		}
+		return uint64(typed), nil
+	case int:
+		if typed < 0 {
+			return 0, newInvariantError("json", "field "+key+" must be an unsigned integer")
+		}
+		return uint64(typed), nil
+	default:
+		return 0, newInvariantError("json", "field "+key+" must be an unsigned integer")
 	}
 }

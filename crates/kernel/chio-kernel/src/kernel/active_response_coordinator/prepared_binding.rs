@@ -347,6 +347,9 @@ pub struct FreshActiveResponseCommit {
     applied: ApprovalReservation,
 }
 
+/// Compensates an uncommitted reservation after a definitive live denial.
+type DefinitiveDenial<'a> = &'a dyn Fn(&KernelError) -> Result<(), KernelError>;
+
 impl FreshSelection {
     fn original_threshold(&self) -> OriginalThreshold<'_> {
         OriginalThreshold {
@@ -407,10 +410,7 @@ impl FreshSelection {
     /// exact durable state. The original selection authenticates history only.
     /// `on_definitive` compensates an uncommitted reservation when the live
     /// recheck fails definitively. Transient failures never reach it.
-    fn recheck_live(
-        &self,
-        on_definitive: Option<&dyn Fn(&KernelError) -> Result<(), KernelError>>,
-    ) -> Result<(), KernelError> {
+    fn recheck_live(&self, on_definitive: Option<DefinitiveDenial<'_>>) -> Result<(), KernelError> {
         let kernel = self.kernel.as_ref();
         let binding = self.binding()?;
         let authorized_at = self.verified.authorized_at_unix_ms;
@@ -514,7 +514,7 @@ impl FreshSelection {
         &self,
         reserved: &AdmissionOperation,
         created: &ApprovalReservation,
-        on_definitive: Option<&dyn Fn(&KernelError) -> Result<(), KernelError>>,
+        on_definitive: Option<DefinitiveDenial<'_>>,
     ) -> Result<(AdmissionOperation, ApprovalReservation), KernelError> {
         let (_in_use, _) = self.pin_issuance()?;
         self.check_state(reserved, created, ReplayReservationState::Reserved)?;
