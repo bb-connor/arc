@@ -271,12 +271,12 @@ pub(crate) fn build_credit_scorecard_report_with_context(
             mixed_currency_book: exposure.summary.mixed_currency_book,
             confidence,
             band,
-            overall_score: round_credit_score_value(overall_score),
+            overall_score_ppm: round_credit_score_value(overall_score),
             anomaly_count: crate::integer::count(anomalies.len()),
             probationary: probation.probationary,
         },
         reputation: CreditScorecardReputationContext {
-            effective_score: round_credit_score_value(inspection.effective_score),
+            effective_score_ppm: round_credit_score_value(inspection.effective_score),
             probationary: inspection.probationary,
             resolved_tier: inspection
                 .resolved_tier
