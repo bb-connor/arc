@@ -6,15 +6,11 @@ use chio_core::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::CapabilityTokenBody,
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::decision::Decision;
 use chio_egress_contract::HttpEgressContract;
-use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ToolServerConnection,
-    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-    DEFAULT_MAX_STREAM_TOTAL_BYTES,
-};
+use chio_kernel::{ChioKernel, KernelError, NestedFlowBridge, ToolServerConnection};
 use chio_manifest::{ToolDefinition, ToolManifest};
 use serde_json::{json, Value};
 use std::sync::{
@@ -25,8 +21,14 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tiny_http::{Header, Response, Server};
 
-fn manifest_public_key(seed: u8) -> String {
-    Keypair::from_seed(&[seed; 32]).public_key().to_hex()
+mod support;
+use support::{kernel_config, signer_key, LocalKernelKeys};
+
+fn manifest_signer(seed: u8) -> RoleSigner {
+    RoleSigner::new(
+        AuthorityRole::Manifest,
+        Arc::new(Keypair::from_seed(&[seed; 32])),
+    )
 }
 
 struct ReviewTool(Arc<AtomicUsize>);
@@ -54,7 +56,7 @@ struct Host {
     calls: Arc<AtomicUsize>,
     stop: Arc<AtomicBool>,
     thread: Option<thread::JoinHandle<()>>,
-    kernel_key: chio_core::crypto::PublicKey,
+    receipt_key: PublicKey,
     client_state: tempfile::TempDir,
 }
 impl Drop for Host {
@@ -73,13 +75,14 @@ impl Host {
             .to_ip()
             .unwrap_or_else(|| panic!("missing fixture value"));
         let url = format!("http://{address}");
-        let publisher = Keypair::from_seed(&[1; 32]);
+        let publisher = manifest_signer(1);
         let mut manifests = chio_manifest::VerifiedManifestRegistry::default();
         manifests
             .register_public_only(
                 chio_manifest::sign_manifest(&test_manifest(), &publisher)
                     .unwrap_or_else(|error| panic!("manifest should sign: {error:?}")),
-                &publisher.public_key(),
+                "test-srv",
+                &signer_key(&publisher),
                 chio_manifest::RuntimeToolTopology::local(),
             )
             .unwrap_or_else(|error| panic!("manifest should verify: {error:?}"));
@@ -91,10 +94,11 @@ impl Host {
             &manifests,
         )
         .unwrap_or_else(|error| panic!("{error:?}"));
-        let config = test_kernel_config();
-        let issuer = config.keypair.clone();
-        let kernel_key = issuer.public_key();
-        let mut kernel = ChioKernel::new(config);
+        let keys = LocalKernelKeys::generate();
+        let receipt_key = keys.receipt_key();
+        let mut kernel = ChioKernel::new(kernel_config(keys.authorities(), "policy-a2a-test", 8))
+            .unwrap_or_else(|error| panic!("kernel builds: {error:?}"));
+        let issuer = keys.capability;
         let calls = Arc::new(AtomicUsize::new(0));
         kernel.register_tool_server(Box::new(ReviewTool(calls.clone())));
         let contexts: Vec<_> = ["buyer", "other-buyer", "denied"]
@@ -111,7 +115,7 @@ impl Host {
                     format!("Bearer {label}"),
                     A2aKernelExecutionContext {
                         capability,
-                        agent_id: subject.public_key().to_hex(),
+                        agent_id: subject.public_key().id().to_hex(),
                         dpop_proof: None,
                         execution_nonce: None,
                         governed_intent: None,
@@ -176,13 +180,13 @@ impl Host {
             calls,
             stop,
             thread: Some(handle),
-            kernel_key,
+            receipt_key,
             client_state: tempfile::tempdir().unwrap_or_else(|error| panic!("{error:?}")),
         }
     }
     fn client(&self, credential: &str) -> A2aAdapter {
         A2aAdapter::discover(
-            A2aAdapterConfig::new(&self.url, manifest_public_key(23))
+            A2aAdapterConfig::new(&self.url, signer_key(&manifest_signer(23)).id())
                 .with_task_registry_file(
                     self.client_state.path().join(format!("{credential}.json")),
                 )
@@ -214,9 +218,9 @@ async fn a2a_client_reads_signed_blocking_result_without_redispatching_retired_w
     let receipt: ChioReceipt =
         serde_json::from_value(output["task"]["metadata"]["chio"]["receipt"].clone())
             .unwrap_or_else(|error| panic!("{error:?}"));
-    assert_eq!(receipt.kernel_key, host.kernel_key);
+    assert_eq!(receipt.signer, host.receipt_key.id());
     assert!(receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&host.receipt_key)
         .unwrap_or_else(|error| panic!("{error:?}")));
     assert_eq!(receipt.decision, Some(Decision::Allow));
     assert_eq!(receipt.action.parameters, json!({"target": "payments-api"}));
@@ -273,38 +277,16 @@ async fn a2a_client_receives_signed_kernel_denial_without_tool_dispatch() {
     let receipt: ChioReceipt =
         serde_json::from_value(output["task"]["metadata"]["chio"]["receipt"].clone())
             .unwrap_or_else(|error| panic!("{error:?}"));
-    assert_eq!(receipt.kernel_key, host.kernel_key);
+    assert_eq!(receipt.signer, host.receipt_key.id());
     assert!(receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&host.receipt_key)
         .unwrap_or_else(|error| panic!("{error:?}")));
     assert!(matches!(receipt.decision, Some(Decision::Deny { .. })));
     assert_eq!(host.calls.load(Ordering::SeqCst), 0);
 }
 
-fn test_kernel_config() -> KernelConfig {
-    let keypair = Keypair::generate();
-    KernelConfig {
-        ca_public_keys: vec![keypair.public_key()],
-        keypair,
-        max_delegation_depth: 8,
-        policy_hash: "policy-a2a-test".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    }
-}
-
 fn capability_for_tool(
-    issuer: &Keypair,
+    issuer: &RoleSigner,
     subject: &Keypair,
     server_id: &str,
     tool_name: &str,
@@ -313,8 +295,8 @@ fn capability_for_tool(
     chio_core::capability::token::CapabilityToken::sign(
         CapabilityTokenBody {
             id: format!("cap-{server_id}-{tool_name}"),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: signer_key(issuer).id(),
+            subject: subject.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: server_id.to_string(),
@@ -380,7 +362,7 @@ fn test_manifest() -> ToolManifest {
         ],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: manifest_public_key(1),
+        signer: signer_key(&manifest_signer(1)).id(),
     }
 }
 

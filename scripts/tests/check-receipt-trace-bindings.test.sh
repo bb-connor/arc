@@ -16,12 +16,12 @@ itf="${scratch}/conformance.itf.json"
 witness="${scratch}/conformance-witness.itf.json"
 checker="${scratch}/apalache-mc"
 timeout_binary="${scratch}/timeout"
-generated_key="${scratch}/generated-key.txt"
-pinned_key="${scratch}/pinned-key.txt"
+receipt_key_file="${scratch}/receipt-key.txt"
 negative_registry="${scratch}/negative-registry.toml"
 bindings="${scratch}/bindings.json"
 extra="${scratch}/extra-artifact.txt"
-observer_key="c9571eeb4aa9de1159858bc6a3d4a626c4f4845e8eebd5f554b2ec0f50c68860"
+# Shape-valid pk1 text: 2592 bytes as unpadded base64url.
+receipt_key="pk1.$(python3 -c 'print("A" * 3456)')"
 
 printf '%s\n' '---- MODULE RevocationPropagation ----' >"${model}"
 printf '%s\n' '---- MODULE TraceCheckRevocationPropagation ----' >"${trace_check_model}"
@@ -33,14 +33,13 @@ printf '%s\n' '#!/usr/bin/env bash' 'echo 0.50.1' >"${checker}"
 chmod +x "${checker}"
 printf '%s\n' '#!/usr/bin/env bash' 'exit 0' >"${timeout_binary}"
 chmod +x "${timeout_binary}"
-printf '%s\n' "${observer_key}" >"${generated_key}"
-printf '%s\n' "${observer_key}" >"${pinned_key}"
+printf '%s\n' "${receipt_key}" >"${receipt_key_file}"
 printf '%s\n' 'schema = "chio.runtime-trace-negative.v1"' >"${negative_registry}"
 printf '%s\n' 'extra evidence' >"${extra}"
 
 python3 - "${report}" "${model}" "${trace_check_model}" \
   "${trace_evaluation_model}" "${log}" "${itf}" "${witness}" \
-  "${checker}" "${timeout_binary}" "${observer_key}" <<'PY'
+  "${checker}" "${timeout_binary}" <<'PY'
 import hashlib
 import json
 from pathlib import Path
@@ -50,7 +49,6 @@ report = Path(sys.argv[1])
 model, trace_check, trace_evaluation, log, itf, witness, checker, timeout_binary = map(
     Path, sys.argv[2:10]
 )
-observer_key = sys.argv[10]
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -80,8 +78,6 @@ report.write_text(
                 "attenuatedAdmission": 1,
                 "nonzeroRevocationEpoch": 1,
             },
-            "observerKeys": [observer_key],
-            "observerKeySetSha256": hashlib.sha256(observer_key.encode("ascii")).hexdigest(),
             "modelSha256": digest(model),
             "traceCheckModelSha256": digest(trace_check),
             "traceEvaluationModelSha256": digest(trace_evaluation),
@@ -108,8 +104,7 @@ check_bindings() {
     --witness "${witness}" \
     --checker-binary "${checker}" \
     --timeout-binary "${timeout_binary}" \
-    --generated-observer-key "${generated_key}" \
-    --pinned-observer-key "${pinned_key}" \
+    --receipt-key "${receipt_key_file}" \
     --negative-registry "${negative_registry}" \
     --extra-artifact extraEvidence="${extra}" \
     --output "${bindings}"
@@ -141,13 +136,15 @@ import sys
 value = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
 if value.get("schema") != "chio.trace-artifact-bindings.v1":
     raise SystemExit("binding selftest: output schema is invalid")
-if len(value.get("artifactHashes", {})) != 13:
+if len(value.get("artifactHashes", {})) != 12:
     raise SystemExit("binding selftest: output does not bind every input")
 PY
 
-printf '%064d\n' 0 >"${generated_key}"
-expect_failure observer-key
-printf '%s\n' "${observer_key}" >"${generated_key}"
+# A retired hex Ed25519 key is refused.
+printf '%064d\n' 0 >"${receipt_key_file}"
+expect_failure hex-receipt-key
+printf '%s\n' "${receipt_key}" >"${receipt_key_file}"
+substitute_and_reject "${receipt_key_file}" receipt-key
 
 substitute_and_reject "${model}" model
 substitute_and_reject "${trace_check_model}" trace-check-model
@@ -166,17 +163,6 @@ expect_failure model-symlink
 rm "${model}"
 mv "${model}.original" "${model}"
 
-python3 - "${report}" <<'PY'
-import json
-from pathlib import Path
-import sys
-
-path = Path(sys.argv[1])
-report = json.loads(path.read_text(encoding="utf-8"))
-report["observerKeys"] = ["0" * 64]
-path.write_text(json.dumps(report) + "\n", encoding="utf-8")
-PY
-expect_failure report-key
 
 if CHIO_RECEIPT_TRACE_OUTPUT_DIR=target \
   "${repo_root}/scripts/check-receipt-trace.sh" >"${scratch}/unsafe-output.log" 2>&1; then

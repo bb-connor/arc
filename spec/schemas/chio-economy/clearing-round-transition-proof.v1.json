@@ -91,15 +91,15 @@
         "disposition": { "$ref": "https://chio-protocol.dev/schemas/chio-economy/obligation-disposition/v1" }
       }
     },
-    "frost": {
+    "quorum": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["authorizationSlotId", "authorizationId", "actionDigest", "signedEnvelopeDigest"],
+      "required": ["authorizationSlotId", "authorizationId", "actionDigest", "signerSetDigest"],
       "properties": {
         "authorizationSlotId": { "$ref": "#/$defs/digest" },
         "authorizationId": { "$ref": "#/$defs/digest" },
         "actionDigest": { "$ref": "#/$defs/digest" },
-        "signedEnvelopeDigest": { "$ref": "#/$defs/digest" }
+        "signerSetDigest": { "$ref": "#/$defs/digest" }
       }
     },
     "transition": {
@@ -128,11 +128,11 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["kind", "finalization_digest", "frost"],
+          "required": ["kind", "finalization_digest", "quorum"],
           "properties": {
             "kind": { "const": "finalize" },
             "finalization_digest": { "$ref": "#/$defs/digest" },
-            "frost": { "$ref": "#/$defs/frost" }
+            "quorum": { "$ref": "#/$defs/quorum" }
           }
         },
         {
@@ -144,7 +144,7 @@
             "abort_digest": { "$ref": "#/$defs/digest" },
             "zero_dispatch_proof_digest": { "$ref": "#/$defs/digest" },
             "authority_digest": { "$ref": "#/$defs/digest" },
-            "frost_burn_checkpoint_digest": { "$ref": "#/$defs/digest" }
+            "quorum_burn_checkpoint_digest": { "$ref": "#/$defs/digest" }
           }
         },
         {

@@ -1,16 +1,15 @@
-//! Client-assertion replay, opening erasure, key snapshots and pruning.
+//! Client-assertion replay, opening erasure and pruning.
 
-use chio_core::root_authority::{IdpKeySnapshot, Sha256Digest};
+use chio_core::root_authority::Sha256Digest;
 use chio_core::StoreMutationFence;
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 
 use super::bindings::{admit_replay_key, ReplayRecord};
 use super::projection::read_root_row;
-use super::reads::retain_snapshot;
 use super::{
     change_digest, digest_column, sql_u64, sqlite_error, stored_u64, Change, MintRequestRefusal,
-    Mutation, Result, RetainedArtifact, RootExchangeStoreError, SqliteRootExchangeStore,
+    Mutation, Result, RootExchangeStoreError, SqliteRootExchangeStore,
 };
 
 #[derive(Serialize)]
@@ -153,35 +152,6 @@ impl SqliteRootExchangeStore {
                     bearer: None,
                 }),
             ))
-        })
-    }
-
-    /// Retain one IdP key snapshot by its verified digest, before the key set
-    /// it records is installed.
-    pub fn record_idp_key_snapshot(
-        &self,
-        snapshot: &IdpKeySnapshot,
-        fence: &StoreMutationFence,
-        trusted_now_unix_ms: u64,
-    ) -> Result<Sha256Digest> {
-        self.mutate(fence, trusted_now_unix_ms, |tx, _| {
-            let digest =
-                snapshot
-                    .digest()
-                    .map_err(|_| RootExchangeStoreError::RetainedDigestMismatch {
-                        kind: RetainedArtifact::KeySnapshot,
-                    })?;
-            if !retain_snapshot(tx, snapshot)? {
-                return Ok((digest, None));
-            }
-            let change = Change {
-                mutation: Mutation::KeySnapshot,
-                subject: digest_column(&digest),
-                digest: digest_column(&digest),
-                replay: None,
-                bearer: None,
-            };
-            Ok((digest, Some(change)))
         })
     }
 

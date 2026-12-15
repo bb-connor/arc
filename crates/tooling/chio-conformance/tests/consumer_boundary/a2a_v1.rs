@@ -108,8 +108,7 @@ fn continuation_error_does_not_restore_pending_approval_after_terminal_dispatch(
     let receipts = kernel.receipt_log().receipts();
     assert_eq!(receipts.len(), 2);
     let terminal = receipts.last().ok_or("signed terminal cancellation")?;
-    assert!(terminal.verify_integrity_embedded_key()?);
-    assert_eq!(terminal.kernel_key, fixture.signer.public_key());
+    fixture.assert_kernel_receipt(&terminal)?;
     assert_eq!(
         terminal.decision,
         Some(chio_core::receipt::decision::Decision::Cancelled {
@@ -170,12 +169,10 @@ fn pending_approval_remains_observable_without_dispatch_or_new_receipts() -> Tes
     );
     assert_eq!(task["metadata"]["chio"]["decision"], "pending_approval");
     let receipt: ChioReceipt = serde_json::from_value(task["metadata"]["chio"]["receipt"].clone())?;
-    assert!(receipt.verify_integrity_embedded_key()?);
-    assert_eq!(receipt.kernel_key, fixture.signer.public_key());
+    fixture.assert_kernel_receipt(&receipt)?;
     let proposal: ThresholdApprovalProposal =
         serde_json::from_value(task["artifacts"][0]["parts"][0]["data"]["proposal"].clone())?;
-    assert!(proposal.verify_integrity_embedded_key()?);
-    assert_eq!(proposal.body.policy_authority, fixture.signer.public_key());
+    fixture.assert_policy_proposal(&proposal)?;
     assert_eq!(proposal.body.request_id, request.request_id);
     assert_eq!(proposal.body.threshold, 2);
     let id = task["id"].as_str().ok_or("pending task id")?;
@@ -212,8 +209,8 @@ fn pending_approval_preserves_caller_isolation_and_text_mode_through_cancel() ->
     renamed.agent_id = "renamed-agent".into();
     let mut different_subject = request.clone();
     let mut body = request.capability.body();
-    body.subject = Keypair::generate().public_key();
-    different_subject.capability = CapabilityToken::sign(body, &fixture.signer)?;
+    body.subject = Keypair::generate().public_key().id();
+    different_subject.capability = fixture.sign_capability(body)?;
     for inaccessible in [renamed, different_subject] {
         for method in ["GetTask", "CancelTask"] {
             let refused = call(&mut consumer, &inaccessible, lookup(method, id))?;
@@ -256,7 +253,7 @@ fn signed_approval_continuation_completes_the_original_v1_task() -> TestResult {
     let id = task["id"].as_str().ok_or("pending task id")?;
     let proposal: ThresholdApprovalProposal =
         serde_json::from_value(task["artifacts"][0]["parts"][0]["data"]["proposal"].clone())?;
-    assert!(proposal.verify_integrity_embedded_key()?);
+    fixture.assert_policy_proposal(&proposal)?;
     assert_eq!(proposal.body.request_id, request.request_id);
     let approved = fixture.approved_request(&request, proposal)?;
     let observed = call(&mut consumer, &approved, lookup("GetTask", id))?;
@@ -283,8 +280,7 @@ fn signed_approval_continuation_completes_the_original_v1_task() -> TestResult {
     );
     let receipt: ChioReceipt =
         serde_json::from_value(completed["result"]["task"]["metadata"]["chio"]["receipt"].clone())?;
-    assert!(receipt.verify_integrity_embedded_key()?);
-    assert_eq!(receipt.kernel_key, fixture.signer.public_key());
+    fixture.assert_kernel_receipt(&receipt)?;
     assert_eq!(receipt.capability_id, request.capability.id);
     assert_eq!(receipt.tool_name, TOOL);
     assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
@@ -341,7 +337,7 @@ fn continuation_refuses_frozen_authority_changes_without_losing_pending_custody(
     let mut capability = approved.clone();
     let mut body = capability.capability.body();
     body.id = "substituted-capability".into();
-    capability.capability = CapabilityToken::sign(body, &fixture.signer)?;
+    capability.capability = fixture.sign_capability(body)?;
     attempts.push((capability, wire.clone()));
     let mut intent = approved.clone();
     intent
@@ -393,8 +389,8 @@ fn continuation_conceals_inaccessible_tasks_and_preserves_the_original_owner() -
     renamed.agent_id = "renamed-owner".into();
     let mut other_subject = approved.clone();
     let mut body = other_subject.capability.body();
-    body.subject = Keypair::generate().public_key();
-    other_subject.capability = CapabilityToken::sign(body, &fixture.signer)?;
+    body.subject = Keypair::generate().public_key().id();
+    other_subject.capability = fixture.sign_capability(body)?;
     for inaccessible in [renamed, other_subject] {
         let refused = call(&mut consumer, &inaccessible, wire.clone())?;
         assert_eq!(refused["error"]["code"], -32001, "{refused}");
