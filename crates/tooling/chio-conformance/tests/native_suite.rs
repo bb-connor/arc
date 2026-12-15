@@ -81,6 +81,7 @@ fn native_conformance_suite_runs_against_fixture() {
             output_dir.join("trace-attenuation-negative.ndjson"),
         ),
         trace_freshness_negative_output: Some(output_dir.join("trace-freshness-negative.ndjson")),
+        trace_receipt_key_output: Some(output_dir.join("trace-receipt-key.txt")),
     };
 
     let summary = run_native_conformance_suite(&options).expect("run native suite");

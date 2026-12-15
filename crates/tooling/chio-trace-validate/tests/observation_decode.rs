@@ -141,7 +141,7 @@ fn unsigned_trace_never_reports_authenticated_origin() -> Result<(), TraceError>
     // Only the caller's pinned Receipt keys are reported; no observer origin.
     assert_eq!(
         projection.receipt_signers(),
-        [support::authority().public_key().id().to_hex()]
+        [support::authority_public_key()?.id().to_hex()]
     );
     Ok(())
 }
