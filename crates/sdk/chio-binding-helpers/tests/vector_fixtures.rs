@@ -950,6 +950,98 @@ fn refresh_receipt_vector_fixture() {
     fs::write(&path, raw).test_unwrap("write receipt fixture");
 }
 
+/// One receipt case of the pre-PQ corpus moved to the PQ wire form: the
+/// carried `kernel_key` becomes the corpus signer's key id, the body gets the
+/// signing nonce and its content-addressed id, and the case is signed with
+/// the deterministic corpus signer. Each case keeps the one defect it names:
+/// the parameter-hash case keeps its wrong hash and the tampered case gets a
+/// flipped signature bit.
+fn migrate_receipt_case(case: &Value, signer: &RoleSigner, trust: &Trust) -> Value {
+    let id = case["id"].as_str().test_unwrap("receipt case id");
+    let placeholder = KatSigner::from_seed(&seed(RECEIPT_SEED))
+        .sign_message(&[0u8; chio_core::crypto::SIGNING_WRAPPER_LEN])
+        .test_unwrap("placeholder signature");
+    let mut receipt_json = case["receipt"].clone();
+    let object = receipt_json
+        .as_object_mut()
+        .test_unwrap("receipt case object");
+    object.remove("kernel_key");
+    object.insert("signer".into(), json!(public(signer).id().to_hex()));
+    object.insert("signature".into(), json!(placeholder.to_text()));
+    let decoded: ChioReceipt =
+        serde_json::from_value(receipt_json.clone()).test_unwrap("decode migrated receipt");
+    let mut body = decoded.body();
+    let has_nonce = body
+        .metadata
+        .as_ref()
+        .is_some_and(|metadata| metadata.get("chio_receipt_signing_nonce").is_some());
+    if !has_nonce {
+        body.id = format!("rcpt-bindings-{id}");
+        bind_receipt_signing_nonce(&mut body);
+    }
+    body.id = chio_receipt_id(&body).test_unwrap("migrated receipt id");
+    let (outcome, _) = sign_wrapped(
+        signer,
+        CHIO_RECEIPT_SCHEMA,
+        &ChioReceiptSigningBody::from(&body),
+    )
+    .test_unwrap("sign migrated receipt");
+    let mut signature = outcome.signature;
+    if id == "tampered_receipt_signature" {
+        let mut bytes = signature.as_bytes().to_vec();
+        let middle = bytes.len() / 2;
+        bytes[middle] ^= 0x01;
+        signature =
+            chio_core::crypto::Signature::from_bytes(&bytes).test_unwrap("tampered signature");
+    }
+    let mut migrated = serde_json::to_value(&body).test_unwrap("serialize migrated body");
+    migrated["signature"] = json!(signature.to_text());
+    if case["receipt"].get("observation_outcome") == Some(&Value::Null) {
+        migrated["observation_outcome"] = Value::Null;
+    }
+    let receipt: ChioReceipt =
+        serde_json::from_value(migrated.clone()).test_unwrap("decode signed migrated receipt");
+    let mut out = case.clone();
+    out["receipt"] = migrated;
+    out["receipt_body_canonical_json"] =
+        json!(receipt_body_canonical_json(&receipt).test_unwrap("canonical migrated body"));
+    out["expected"] = receipt_expectation(&receipt, trust);
+    out
+}
+
+#[test]
+#[ignore = "one-shot migrator: rewrite the pre-PQ receipt corpus in the PQ wire form; run with --ignored"]
+fn migrate_receipt_vector_fixture_to_pq() {
+    let path = repo_root().join(RECEIPT_CORPUS);
+    let fixture = read_json_fixture(&path);
+    let signer = receipt_signer();
+    let trust = receipt_trust();
+    let cases: Vec<Value> = fixture["cases"]
+        .as_array()
+        .test_unwrap("receipt cases array")
+        .iter()
+        .map(|case| migrate_receipt_case(case, &signer, &trust))
+        .collect();
+    let migrated = json!({
+        "version": fixture["version"],
+        "generated_by": "chio-binding-helpers",
+        "signing_key_seed_hex": seed_hex(RECEIPT_SEED),
+        "trust": trust_value(&[(AuthorityRole::Receipt, &public(&signer))]),
+        "cases": cases,
+    });
+    fs::write(&path, pretty_json(&migrated)).test_unwrap("write receipt fixture");
+}
+
+#[test]
+#[ignore = "regenerator: rewrite the capability vector fixture from capability_vector_fixture(); run with --ignored"]
+fn regenerate_capability_vector_fixture() {
+    fs::write(
+        repo_root().join(CAPABILITY_CORPUS),
+        pretty_json(&capability_vector_fixture()),
+    )
+    .test_unwrap("write capability vector fixture");
+}
+
 #[test]
 fn signing_vector_fixture_matches_checked_in_json() {
     assert_fixture_matches(SIGNING_CORPUS, &signing_vector_fixture());
