@@ -131,7 +131,7 @@
     "kernelIdentity": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kernel_id", "passport_key_fingerprint", "alg"],
+      "required": ["kernel_id", "passport_key_fingerprint"],
       "properties": {
         "kernel_id": {
           "type": "string",
@@ -140,10 +140,6 @@
         "passport_key_fingerprint": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$"
-        },
-        "alg": {
-          "type": "string",
-          "const": "ed25519"
         }
       }
     },
