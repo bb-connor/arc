@@ -11,9 +11,12 @@ import unittest
 from unittest import mock
 
 ENTRYPOINT = pathlib.Path(__file__).resolve().parents[1] / "mcp_demo_entrypoint.py"
-MANIFEST_KEY = "11" * 32
-POLICY_KEY = "22" * 32
-AUTHORITY_KEY = "33" * 32
+# Stand-ins for pk1 key text. The fake chio below accepts exactly these, the
+# way `chio key show --public-key` accepts only keys its parser does.
+MANIFEST_KEY = "pk1." + "A" * 3456
+POLICY_KEY = "pk1." + "B" * 3456
+AUTHORITY_KEY = "pk1." + "C" * 3456
+VALID_KEYS = {MANIFEST_KEY, POLICY_KEY, AUTHORITY_KEY}
 
 
 def load_entrypoint():
@@ -37,8 +40,14 @@ class FakeProvisioner:
     def __init__(self, fail=False):
         self.fail = fail
         self.calls = []
+        self.key_checks = []
 
-    def __call__(self, command, check, stdout, env):
+    def __call__(self, command, check, stdout, env, stderr=None):
+        if command[1:3] == ["key", "show"]:
+            # Answers the key check as chio does: zero only for a parsed key.
+            self.key_checks.append((command, env))
+            value = command[3].removeprefix("--public-key=")
+            return subprocess.CompletedProcess(command, 0 if value in VALID_KEYS else 1)
         self.calls.append((command, env))
         if self.fail:
             raise subprocess.CalledProcessError(3, command)
@@ -217,6 +226,21 @@ class EntrypointTests(unittest.TestCase):
         with self.assertRaises(SystemExit) as refused:
             self.launch(DISTINCT, trust_service=FakeTrustService(public_key="not-a-key"))
         self.assertIn("authority key", str(refused.exception))
+
+    def test_a_retired_hex_key_refuses_to_launch(self):
+        with self.assertRaises(SystemExit) as refused:
+            self.launch(DISTINCT, trust_service=FakeTrustService(public_key="33" * 32))
+        self.assertIn("is not a pk1 public key", str(refused.exception))
+
+    def test_every_key_is_checked_by_chio_with_no_credentials(self):
+        module = load_entrypoint()
+        provisioner = FakeProvisioner()
+        self.launch(DISTINCT, provisioner=provisioner)
+        checked = [command[3].removeprefix("--public-key=") for command, _ in provisioner.key_checks]
+        self.assertEqual(sorted(checked), sorted(VALID_KEYS))
+        for command, environment in provisioner.key_checks:
+            self.assertEqual(command[:3], [module.EXECUTABLE, "key", "show"])
+            self.assertEqual(environment, {})
 
     def test_a_missing_credential_refuses_to_launch(self):
         for missing in DISTINCT:

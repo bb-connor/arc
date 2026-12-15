@@ -21,7 +21,6 @@ import subprocess
 import urllib.request
 
 BEARER_TOKEN = re.compile(r"[A-Za-z0-9\-._~+/]+=*")
-PUBLIC_KEY = re.compile(r"[0-9a-f]{64}")
 EXECUTABLE = "/usr/local/bin/chio"
 MOCK_SERVER = "/opt/chio/examples/mock_mcp_server.py"
 WORKING_DIRECTORY = "/opt/chio"
@@ -47,8 +46,23 @@ def provision_root() -> str:
 
 
 def require_public_key(value: str, origin: str) -> str:
-    if not isinstance(value, str) or PUBLIC_KEY.fullmatch(value) is None:
-        raise SystemExit(f"{origin} is not a lowercase Ed25519 public key")
+    """Accept only canonical pk1 public key text, as chio itself parses it.
+
+    `chio key show --public-key` exits zero only for a key its own parser
+    accepts, so the demo never carries a second, looser key grammar. It runs
+    with an empty environment so no bearer credential reaches it.
+    """
+    if not isinstance(value, str) or not value:
+        raise SystemExit(f"{origin} is not a pk1 public key")
+    checked = subprocess.run(
+        [EXECUTABLE, "key", "show", f"--public-key={value}"],
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env={},
+    )
+    if checked.returncode != 0:
+        raise SystemExit(f"{origin} is not a pk1 public key")
     return value
 
 
