@@ -2,60 +2,13 @@ use std::io::{self, Read};
 use std::time::Duration;
 
 use super::*;
-use chio_core::capability::governance::{
-    GovernedApprovalDecision, GovernedApprovalTokenBody, ThresholdApprovalProposalBody,
-    THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
-};
 use chio_core::Keypair;
+use chio_kernel::test_support::edge;
 
 fn threshold_approval_artifacts() -> (Vec<GovernedApprovalToken>, ThresholdApprovalProposal) {
-    let subject = Keypair::generate();
-    let policy_authority = Keypair::generate();
-    let approver_a = Keypair::generate();
-    let approver_b = Keypair::generate();
-    let proposal = ThresholdApprovalProposal::sign(
-        ThresholdApprovalProposalBody {
-            schema: THRESHOLD_APPROVAL_PROPOSAL_SCHEMA.to_string(),
-            proposal_id: "proposal-mcp-001".to_string(),
-            request_id: "request-mcp-001".to_string(),
-            governed_intent_hash: "a".repeat(64),
-            subject: subject.public_key(),
-            authorizing_capability_digest: "b".repeat(64),
-            policy_hash: "c".repeat(64),
-            threshold: 2,
-            eligible_set_digest: "d".repeat(64),
-            proposal_created_at: 100,
-            proposal_deadline: 200,
-            policy_authority: policy_authority.public_key(),
-        },
-        &policy_authority,
-    )
-    .unwrap_or_else(|error| panic!("proposal must sign: {error}"));
-    let proposal_hash = proposal
-        .artifact_digest()
-        .unwrap_or_else(|error| panic!("proposal must hash: {error}"));
-    let tokens = [&approver_a, &approver_b]
-        .into_iter()
-        .enumerate()
-        .map(|(index, approver)| {
-            GovernedApprovalToken::sign(
-                GovernedApprovalTokenBody {
-                    id: format!("approval-mcp-{index}"),
-                    approver: approver.public_key(),
-                    subject: subject.public_key(),
-                    governed_intent_hash: "a".repeat(64),
-                    request_id: "request-mcp-001".to_string(),
-                    threshold_proposal_hash: Some(proposal_hash.clone()),
-                    issued_at: 100,
-                    expires_at: 200,
-                    decision: GovernedApprovalDecision::Approved,
-                },
-                approver,
-            )
-            .unwrap_or_else(|error| panic!("approval must sign: {error}"))
-        })
-        .collect();
-    (tokens, proposal)
+    let subject = Keypair::generate().public_key();
+    edge::threshold_approval_artifacts(&subject, "request-mcp-001")
+        .unwrap_or_else(|error| panic!("threshold artifacts must sign: {error}"))
 }
 
 #[test]

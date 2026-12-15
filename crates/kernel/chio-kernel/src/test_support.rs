@@ -6,6 +6,7 @@
 //! one. It has no constructor for an authority, recovery or enrollment.
 
 pub mod active_response;
+pub mod edge;
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
