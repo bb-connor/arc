@@ -15,7 +15,9 @@ use super::super::pass::build_snapshot;
 use super::super::service::{ReceiptQuerySnapshotState, ReceiptQuerySnapshots};
 use super::super::walk::{WalkError, WalkLimits};
 use super::service::{config, ready, wait_for};
-use super::support::{context, limits, open_store, receipt_trust, target, with_keys, Fixture};
+use super::support::{
+    context, limits, open_store, receipt_trust, store_trust, target, with_keys, Fixture,
+};
 use crate::receipt_query_snapshot_backing::snapshot_parent_of;
 use crate::receipt_store::test_hooks::FAIL_SEED_PATH_MARKER;
 use crate::receipt_store::SqliteReceiptStore;
@@ -248,7 +250,7 @@ fn stepped_store() -> (tempfile::TempDir, Arc<SteppedClock>, SqliteReceiptStore)
     let clock = Arc::new(SteppedClock(AtomicU64::new(1_760_000_000_000)));
     let store =
         with_keys(
-            SqliteReceiptStore::open_with_clock(directory.path().join("live.db"), clock.clone(), receipt_trust())
+            SqliteReceiptStore::open_with_clock(directory.path().join("live.db"), clock.clone(), store_trust())
             .unwrap(),
             );
     private_directory(&snapshot_parent_of(&directory.path().join("live.db")));
@@ -329,7 +331,7 @@ fn build_released_by_the_clock(script: [(u64, u64); 3]) -> Result<usize, WalkErr
     });
     let store =
         with_keys(
-            SqliteReceiptStore::open_with_clock(directory.path().join("live.db"), clock.clone(), receipt_trust())
+            SqliteReceiptStore::open_with_clock(directory.path().join("live.db"), clock.clone(), store_trust())
             .unwrap(),
             );
     let parent = snapshot_parent_of(&directory.path().join("live.db"));

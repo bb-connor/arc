@@ -31,7 +31,7 @@ proptest! {
     fn prop_incremental_head_matches_full_audit(ops in proptest::collection::vec(head_op_strategy(), 1..16)) {
         let (_path_dir, path) = temp_sqlite_path("chio-head-prop");
         let keypair = receipt_test_keypair();
-        let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)
+        let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)
             .map_err(|error| TestCaseError::fail(error.to_string()))?;
         let mut appended: u64 = 0;
         for op in &ops {

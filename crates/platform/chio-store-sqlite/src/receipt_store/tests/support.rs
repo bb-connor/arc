@@ -361,6 +361,11 @@ pub(in crate::receipt_store) fn receipt_trust() -> ReceiptTrustSource {
     static_trust().clone()
 }
 
+/// The fixture receipt trust with its `Checkpoint` pins, for opening a store.
+pub(in crate::receipt_store) fn store_trust() -> crate::ReceiptStoreTrust {
+    crate::ReceiptStoreTrust::new(receipt_trust()).with_checkpoint_signer_keys(test_role_keys())
+}
+
 /// The writer qualification a test store's actor uses, for direct batch calls.
 pub(in crate::receipt_store) fn writer_qualification(
     store: &SqliteReceiptStore,
@@ -375,11 +380,10 @@ pub(in crate::receipt_store) fn writer_qualification(
     }
 }
 
-/// Install the fixture export, capability and checkpoint pins.
+/// Install the fixture export and capability pins. Open with
+/// [`store_trust`] for the checkpoint pins.
 pub(in crate::receipt_store) fn with_test_keys(store: SqliteReceiptStore) -> SqliteReceiptStore {
-    store
-        .with_export_signer_keys(test_role_keys())
-        .with_checkpoint_signer_keys(test_role_keys())
+    store.with_export_signer_keys(test_role_keys())
 }
 
 /// The fixture `Checkpoint` role signer.

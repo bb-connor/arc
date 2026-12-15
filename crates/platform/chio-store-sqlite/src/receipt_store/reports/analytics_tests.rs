@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::receipt_store::tests::support::{
-    capability_issuer_keypair, capability_role_signer, receipt_test_keypair, receipt_trust,
+    capability_issuer_keypair, capability_role_signer, receipt_test_keypair, receipt_trust, store_trust,
     test_trusted, with_test_keys,
 };
 
@@ -220,7 +220,7 @@ fn sign_fixture_receipt(index: usize, receipt: &FixtureReceipt) -> ChioReceipt {
 
 fn populate(prefix: &str, receipts: Vec<FixtureReceipt>) -> Fixture {
     let (directory, path) = temp_sqlite_path(prefix);
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_expect("open receipt store");
+    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_expect("open receipt store");
     for (index, receipt) in receipts.iter().enumerate() {
         store
             .append_chio_receipt_returning_seq(&sign_fixture_receipt(index, receipt))

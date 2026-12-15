@@ -218,10 +218,10 @@ async fn strict_nonce_subprocess() -> Result {
     };
     let receipts = chio_store_sqlite::SqliteReceiptStore::open(
         directory.join("receipts.db"),
-        support::receipt_trust()?,
+        chio_store_sqlite::ReceiptStoreTrust::new(support::receipt_trust()?)
+            .with_checkpoint_signer_keys(std::sync::Arc::new(checkpoint_keys()?)),
     )?
-    .with_export_signer_keys(std::sync::Arc::new(support::capability_keys()?))
-    .with_checkpoint_signer_keys(std::sync::Arc::new(checkpoint_keys()?));
+    .with_export_signer_keys(std::sync::Arc::new(support::capability_keys()?));
     receipts.create_next_receipt_checkpoint(
         1024,
         chio_kernel_core::evidence_verify::CheckpointSigner::new(&checkpoint_signer)?,

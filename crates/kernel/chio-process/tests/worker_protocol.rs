@@ -15,7 +15,7 @@ use chio_process::worker::{
 };
 use chio_process::{ProcessError, ProcessRuntime};
 use serde_json::{json, Value};
-use support::{child, kernel, parent_key, root, scope, Result};
+use support::{child, kernel, parent_signer, root, scope, Result};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 
@@ -93,9 +93,9 @@ async fn governed_worker_context_reaches_required_swarm_kernel_without_granting_
     let parent = root(&runtime, &kernel, 4)?;
     let cap = child(
         &parent,
-        &parent_key(),
+        &parent_signer(),
         "reader",
-        &Keypair::generate(),
+        &Keypair::generate().public_key(),
         scope(&["read"]),
     )?;
     runtime.spawn("root", "reader", &cap)?;
@@ -294,9 +294,9 @@ async fn guest_identity_is_fixed_and_admin_operations_are_absent() -> Result {
     let parent = root(&runtime, &kernel, 4)?;
     let cap = child(
         &parent,
-        &parent_key(),
+        &parent_signer(),
         "reader",
-        &Keypair::generate(),
+        &Keypair::generate().public_key(),
         scope(&["read"]),
     )?;
     runtime.spawn("root", "reader", &cap)?;

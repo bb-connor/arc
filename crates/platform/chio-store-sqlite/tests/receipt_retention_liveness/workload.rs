@@ -73,9 +73,12 @@ pub fn open_store(path: &Path) -> Result<SqliteReceiptStore, String> {
         checkpoint_keypair().public_key(),
     )])
     .map_err(|error| error.to_string())?;
-    Ok(SqliteReceiptStore::open(path, trust)
-        .map_err(|error| error.to_string())?
-        .with_checkpoint_signer_keys(Arc::new(checkpoints)))
+    SqliteReceiptStore::open(
+        path,
+        chio_store_sqlite::ReceiptStoreTrust::new(trust)
+            .with_checkpoint_signer_keys(Arc::new(checkpoints)),
+    )
+    .map_err(|error| error.to_string())
 }
 
 pub fn tool_receipt(id: &str, timestamp: u64, keypair: &Keypair) -> ChioReceipt {

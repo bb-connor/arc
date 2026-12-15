@@ -118,9 +118,11 @@ impl Fixture {
         )?;
         Ok(SqliteReceiptStore::open(
             self.directory.path().join("receipts.db"),
-            chio_kernel::receipt_store::ReceiptTrustSource::fixed(trusted),
+            chio_store_sqlite::ReceiptStoreTrust::new(
+                chio_kernel::receipt_store::ReceiptTrustSource::fixed(trusted),
+            )
+            .with_checkpoint_signer_keys(Arc::new(pins()?)),
         )?
-        .with_checkpoint_signer_keys(Arc::new(pins()?))
         .with_export_signer_keys(Arc::new(pins()?)))
     }
 
@@ -257,11 +259,9 @@ impl Fixture {
 
     pub fn request(&self, runtime: &Runtime, id: &str) -> TestResult<ToolCallRequest> {
         let agent = self.agent.public_key();
-        let capability = runtime.kernel.issue_capability(
-            &agent,
-            policy_scope(),
-            600,
-        )?;
+        let capability = runtime
+            .kernel
+            .issue_capability(&agent, policy_scope(), 600)?;
         assert_eq!(capability.subject, agent.id());
         assert_eq!(capability.issuer, self.signer.public_key().id());
         let mut request: ToolCallRequest = serde_json::from_value(serde_json::json!({

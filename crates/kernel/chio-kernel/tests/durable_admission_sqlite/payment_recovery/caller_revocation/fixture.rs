@@ -264,13 +264,10 @@ fn configure(
     origins: &Arc<RetainedTestOrigins>,
 ) -> TestResult<ChioKernel> {
     let (executor, receipt) = (&roles.executor, &roles.receipt);
-    let receipt_store = crate::pin_kernel_checkpoints(
-        SqliteReceiptStore::open_with_clock(
-            receipt_path,
-            clock.port(false),
-            receipt_trust(receipt.clone())?,
-        )?,
-        &config.authorities,
+    let receipt_store = SqliteReceiptStore::open_with_clock(
+        receipt_path,
+        clock.port(false),
+        crate::kernel_checkpoint_trust(receipt_trust(receipt.clone())?, &config.authorities)?,
     )?;
     let mut kernel = ChioKernel::new_with_clock(config, clock.port(true))?;
     kernel.set_receipt_store_handle(Arc::new(receipt_store))?;

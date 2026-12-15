@@ -21,7 +21,7 @@ fn repair_is_idempotent_when_watermark_already_covers_boundary(
     let keypair = support::receipt_test_keypair();
 
     {
-        let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+        let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
         store.enable_background_checkpoints(support::signer(&checkpoint_test_keypair(), 2))?;
         for i in 0..4u64 {
             let r = support::sample_receipt_with_keypair_and_timestamp(
@@ -87,7 +87,7 @@ fn repair_is_idempotent_when_watermark_already_covers_boundary(
         })?;
     }
 
-    let store = std::sync::Arc::new(SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys)?);
+    let store = std::sync::Arc::new(SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys)?);
     let blocker = rusqlite::Connection::open(&path)?;
     blocker.execute_batch("BEGIN IMMEDIATE")?;
     let repairing = std::sync::Arc::clone(&store);
@@ -135,7 +135,7 @@ fn repair_is_idempotent_when_watermark_already_covers_boundary(
 
     // Open starts the writer with a fail-closed, unseeded head. A flush is an
     // actor barrier: sample serving health only after retained-state validation.
-    let reopened = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
+    let reopened = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
     reopened.flush_receipt_writes()?;
     let health = reopened.receipt_store_health()?;
     assert!(health.healthy, "repaired store must be healthy: {health:?}");

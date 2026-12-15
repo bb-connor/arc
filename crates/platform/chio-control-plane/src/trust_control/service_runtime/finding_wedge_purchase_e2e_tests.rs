@@ -3541,13 +3541,14 @@ const BUYER_KERNEL_SEED: u8 = 41;
 fn buyer_receipt_store(
     path: &std::path::Path,
 ) -> Result<chio_store_sqlite::SqliteReceiptStore, AnyError> {
-    Ok(
-        chio_store_sqlite::SqliteReceiptStore::open(path, kernel_receipt_trust()?)?
+    Ok(chio_store_sqlite::SqliteReceiptStore::open(
+        path,
+        chio_store_sqlite::ReceiptStoreTrust::new(kernel_receipt_trust()?)
             .with_checkpoint_signer_keys(Arc::new(pins(&[(
                 AuthorityRole::Checkpoint,
                 KERNEL_CHECKPOINT_SEED,
             )]))),
-    )
+    )?)
 }
 
 /// Receipt trust over the seller kernel's and the buyer kernel's enrolled

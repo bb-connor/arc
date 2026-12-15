@@ -89,33 +89,6 @@ impl SqliteReceiptStore {
         })
     }
 
-    /// Pin the service's trusted `Checkpoint` role keys for kernel
-    /// checkpoints. The writer actor shares them.
-    ///
-    /// Fail closed: a store opened without this builder refuses every
-    /// checkpoint write, every checkpoint read and every checkpoint
-    /// verification, so no checkpoint is accepted or returned on the strength
-    /// of a key it names. Each checkpoint is verified under the key these
-    /// resolve for the `Checkpoint` role. A signer id that also resolves as a
-    /// `Receipt` key in the trusted kernel keys is refused: a checkpoint
-    /// signature never establishes receipt authority.
-    ///
-    /// The writer re-verifies its head under the new keys before it serves
-    /// the next queued command. Until that reseed succeeds the head stays
-    /// poisoned and every append refuses.
-    #[must_use]
-    pub fn with_checkpoint_signer_keys(self, keys: Arc<dyn RoleKeyResolver + Send + Sync>) -> Self {
-        self.checkpoint_signer_keys.install(keys);
-        let (response, _result) = std::sync::mpsc::sync_channel(1);
-        // A refused enqueue leaves the head as the writer last seeded it,
-        // which refuses every checkpoint while it was seeded without keys.
-        let _ = self
-            .receipt_commit_actor
-            .sender
-            .try_send(ReceiptCommitCommand::ReseedHead(response));
-        self
-    }
-
     /// The pinned `Checkpoint` keys, scoped to `trusted` receipt keys.
     pub(crate) fn checkpoint_signer_keys(&self) -> Option<Arc<dyn RoleKeyResolver + Send + Sync>> {
         self.checkpoint_signer_keys.get()

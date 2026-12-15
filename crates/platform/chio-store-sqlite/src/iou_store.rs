@@ -630,7 +630,7 @@ mod tests {
                 crate::SqliteReceiptStore::open_for_finding_pool(
                     &path,
                     anchor_dir.path(),
-                    crate::evidence_export::tests::evidence_receipt_trust(),
+                    crate::evidence_export::tests::evidence_store_trust(),
                 )
                 .unwrap(),
             );

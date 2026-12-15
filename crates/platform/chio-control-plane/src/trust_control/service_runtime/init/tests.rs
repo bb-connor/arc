@@ -309,8 +309,11 @@ fn checkpoint_signer() -> chio_store_sqlite::BackgroundCheckpointSigner {
 /// Persist `receipts` signed receipts under checkpoints of ten.
 fn checkpointed_history(path: &Path, receipts: usize) -> Result<(), Box<dyn std::error::Error>> {
     use chio_kernel::ReceiptStore;
-    let store = SqliteReceiptStore::open(path, TrustServiceConfig::test_receipt_trust())?
-        .with_checkpoint_signer_keys(checkpoint_pins());
+    let store = SqliteReceiptStore::open(
+        path,
+        chio_store_sqlite::ReceiptStoreTrust::new(TrustServiceConfig::test_receipt_trust())
+            .with_checkpoint_signer_keys(checkpoint_pins()),
+    )?;
     store.enable_background_checkpoints(checkpoint_signer())?;
     for index in 0..receipts {
         store.append_chio_receipt(&signed_receipt(index)?)?;
@@ -382,8 +385,11 @@ fn startup_serves_while_its_one_writer_still_verifies_a_healthy_history(
 
     // A writer probed before its seed finishes is never a startup failure; the
     // store crate holds a seed to prove the Seeding state deterministically.
-    let store = SqliteReceiptStore::open(&database, receipt_trust.clone())?
-        .with_checkpoint_signer_keys(checkpoint_pins());
+    let store = SqliteReceiptStore::open(
+        &database,
+        chio_store_sqlite::ReceiptStoreTrust::new(receipt_trust.clone())
+            .with_checkpoint_signer_keys(checkpoint_pins()),
+    )?;
     store.require_current_receipt_trust(&selected)?;
     assert!(matches!(
         await_receipt_writer(&store, Duration::ZERO)?,
