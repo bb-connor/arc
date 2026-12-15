@@ -199,16 +199,6 @@
         "evaluatorAuthority": { "$ref": "#/$defs/evaluatorAuthority" }
       }
     },
-    "signedParametricPolicy": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["body", "signerKey", "signature"],
-      "properties": {
-        "body": { "$ref": "#/$defs/parametricPolicy" },
-        "signerKey": { "$ref": "#/$defs/publicKey" },
-        "signature": { "$ref": "#/$defs/signature" }
-      }
-    },
     "triggerWindow": {
       "type": "object",
       "additionalProperties": false,

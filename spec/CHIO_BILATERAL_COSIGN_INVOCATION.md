@@ -331,7 +331,7 @@ This predicate uses the standard DSSE envelope
 (`secure-systems-lab/dsse`) with **exactly two signatures** for the
 default `bilateral_required` and `bilateral_if_cross_org` co-sign modes.
 For the `n_of_m` mode the envelope carries `n` signatures (where `n` is
-the FROST quorum size) but the verification contract still requires
+the declared quorum size) but the verification contract still requires
 that **every signature in the envelope verify**; threshold rejection
 falls back to the chio governance ladder, not to DSSE's `(t,n)`
 permissive default.
@@ -427,7 +427,7 @@ verify_bilateral_cosign_invocation(envelope, pinned_epoch, peer_pin_set):
        in {"chio-anchor","hash-chain"} and reconcilable with verifier view
                                                    -> consistency.anchor_unverified
      if consistency_model == "quorum-required": require envelope contains
-       the declared quorum's signatures (FROST aggregate or n-of-m)
+       the declared quorum's independent member signatures
                                                    -> consistency.quorum_underpopulated
  17. return Ok(VerifiedBilateralCoSignInvocation { ... })
 ```

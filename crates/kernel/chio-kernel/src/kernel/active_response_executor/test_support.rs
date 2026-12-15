@@ -60,7 +60,7 @@ pub fn seed_committed_admission(
         active_response_dispatch_operation_version, build_active_response_operation_anchor,
         derive_active_response_operation_request_binding_hash,
     };
-    use crate::approval::{ApprovalReservationCommitOutcome, ApprovalReservationCreateOutcome};
+    use crate::approval::{ApprovalReservationCommitOutcome, ApprovalReservationInsertOutcome};
     use crate::security_admission_operation::{
         AdmissionDispatchState, AdmissionOperation, AdmissionOperationKind,
         AdmissionOperationState, PreparedAdmissionOperation, ReplayReservationState,
@@ -127,7 +127,7 @@ pub fn seed_committed_admission(
             super::super::admission_cleanup::ActiveResponseOperationAnchorJournalError::Kernel(error) =>
                 std::io::Error::other(error.to_string()),
         })?;
-    let ApprovalReservationCreateOutcome::Created(reservation) =
+    let ApprovalReservationInsertOutcome::Created(reservation) =
         approvals.reserve_approval_set(operation.operation_id(), approval_set)?
     else {
         return Err("recovery fixture found an existing approval reservation".into());

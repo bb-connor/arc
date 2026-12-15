@@ -77,7 +77,7 @@ pub(crate) fn cmd_trust_underwriting_input_export(
     } else {
         println!("schema:                 {}", input.body.schema);
         println!("generated_at:           {}", input.body.generated_at);
-        println!("signer:                 {}", input.signer.to_hex());
+        println!("signer:                 {}", input.signer);
         println!(
             "matching_receipts:      {}",
             input.body.receipts.matching_receipts
@@ -98,8 +98,8 @@ pub(crate) fn cmd_trust_underwriting_input_export(
         if let Some(reputation) = input.body.reputation.as_ref() {
             println!("subject_key:            {}", reputation.subject_key);
             println!(
-                "effective_score_ppm:    {}",
-                reputation.effective_score_ppm.get()
+                "effective_score:        {:.4}",
+                reputation.effective_score_ppm.fraction()
             );
             println!("probationary:           {}", reputation.probationary);
         }
@@ -156,7 +156,7 @@ pub(crate) fn cmd_trust_underwriting_decision_evaluate(
         println!("risk_class:             {:?}", report.risk_class);
         println!("policy_version:         {}", report.policy.version);
         if let Some(factor) = report.suggested_ceiling_factor_ppm {
-            println!("ceiling_factor_ppm:     {}", factor.get());
+            println!("ceiling_factor:         {:.2}", factor.fraction());
         }
         println!(
             "matching_receipts:      {}",
@@ -329,7 +329,7 @@ pub(crate) fn cmd_trust_underwriting_decision_issue(
         println!("schema:                 {}", decision.body.schema);
         println!("decision_id:            {}", decision.body.decision_id);
         println!("issued_at:              {}", decision.body.issued_at);
-        println!("signer:                 {}", decision.signer.to_hex());
+        println!("signer:                 {}", decision.signer);
         println!(
             "outcome:                {:?}",
             decision.body.evaluation.outcome

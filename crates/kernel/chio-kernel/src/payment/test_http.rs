@@ -109,17 +109,18 @@ fn find_header_end(request: &[u8]) -> Option<usize> {
 }
 
 fn parse_content_length(headers: &[u8]) -> usize {
-    let text = String::from_utf8_lossy(headers);
-    text.lines()
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            if name.eq_ignore_ascii_case("content-length") {
-                value.trim().parse::<usize>().ok()
-            } else {
-                None
-            }
-        })
+    header_value(&String::from_utf8_lossy(headers), "content-length")
+        .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(0)
+}
+
+/// The trimmed value of the first header named `name`. HTTP header names are
+/// case-insensitive, and the client may send them in lowercase.
+pub(crate) fn header_value<'a>(request: &'a str, name: &str) -> Option<&'a str> {
+    request.lines().find_map(|line| {
+        let (header, value) = line.split_once(':')?;
+        header.eq_ignore_ascii_case(name).then(|| value.trim())
+    })
 }
 
 fn status_text(status_code: u16) -> &'static str {

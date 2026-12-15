@@ -63,6 +63,8 @@ mod security_release;
 mod session_anchor_parent;
 #[path = "durable_admission_sqlite/settlement_drain.rs"]
 mod settlement_drain;
+#[path = "durable_admission_sqlite/startup_custody.rs"]
+mod startup_custody;
 #[path = "durable_admission_sqlite/unrecorded_dispatch.rs"]
 mod unrecorded_dispatch;
 

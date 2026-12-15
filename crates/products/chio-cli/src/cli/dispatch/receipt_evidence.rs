@@ -81,12 +81,8 @@ pub(crate) fn dispatch_receipt(
                 control_token: control_token.as_deref(),
             },
         ),
-        ReceiptCommands::Health {
-            receipt_keys,
-            trusted_checkpoint_keys_file,
-        } => cmd_receipt_health(
+        ReceiptCommands::Health { receipt_keys } => cmd_receipt_health(
             receipt_keys.select(control_url.as_deref())?,
-            &trusted_checkpoint_keys_file,
             QueryBackend {
                 json_output,
                 receipt_db_path: receipt_db.as_deref(),

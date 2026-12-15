@@ -494,13 +494,25 @@ fn wire_vector_text() -> String {
     rendered
 }
 
+/// Hedged signatures differ on every run, so this compares everything else.
+/// The wire vector test verifies the committed signature and proof digest.
 #[test]
 fn wire_vector_is_current() {
     let path = wire_vector_path();
-    let committed = std::fs::read_to_string(&path).unwrap();
+    let unsigned = |text: &str| {
+        let mut vector: serde_json::Value = serde_json::from_str(text).unwrap();
+        let vector_fields = vector.as_object_mut().unwrap();
+        vector_fields.remove("proof_sha256").unwrap();
+        vector_fields["proof"]
+            .as_object_mut()
+            .unwrap()
+            .remove("signature")
+            .unwrap();
+        vector
+    };
     assert_eq!(
-        committed,
-        wire_vector_text(),
+        unsigned(&std::fs::read_to_string(&path).unwrap()),
+        unsigned(&wire_vector_text()),
         "fixture {} is out of date",
         path.display()
     );

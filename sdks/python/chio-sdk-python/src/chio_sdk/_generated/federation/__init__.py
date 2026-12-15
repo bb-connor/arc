@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: fb0611717f2ad2aeff942f9d1c86a3b150706318d21cab316babc3a8de369b56
+# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -16,67 +16,42 @@ from .capability_lease_body_schema import ChioCapabilityLeaseV1SignedBody
 from .cross_issuer_migration_schema import ChioCrossIssuerMigrationSignedBody
 from .enterprise_migration_transition_schema import ChioEnterpriseMigrationTransitionSignedBody, Key
 from .federated_delegation_policy_schema import ChioFederatedDelegationPolicySignedBody
-from .federation_activation_exchange_schema import ActivationRef, ChioFederationActivationExchangeSignedBody, DelegationControl, GoverningCharterRef, ImportControl, ListingRef, Scope
 from .federation_kernel_handshake_schema import Capabilities, ChioFederationKernelHandshakeSignedBody, Features, LadderManifestRef
 from .federation_open_admission_policy_schema import ChioFederationOpenAdmissionPolicySignedBody, FeeScheduleRef, GoverningCharterRef, MinimumBondAmount, StakeRequirement
 from .federation_policy_schema import ChioFederationPolicySignedBody
-from .federation_qualification_matrix_schema import Case, ChioFederationQualificationMatrixSignedBody
-from .federation_quorum_report_schema import AntiEclipsePolicy, ChioFederationQuorumReportSignedBody, Freshness, Publisher, Publisher1, ReportRef
-from .federation_reputation_clearing_schema import ArtifactRef, ChioFederationReputationClearingSignedBody, Continuity, Input, SybilControl
 from .governance_receipt_body_schema import ChioGovernanceReceiptV1SignedBody
-from .transport_iroh_peer_directory_bundle_schema import ChioFederationTransportIrohPeerDirectoryBundleSignedBody
 
 __all__ = [
-    "ActivationRef",
-    "AntiEclipsePolicy",
-    "ArtifactRef",
     "Capabilities",
     "CapabilityLeaseRef",
-    "Case",
     "ChioBilateralDsseSignatureSliceEnvelope",
     "ChioBilateralDsseSignatureSliceStatement",
     "ChioCapabilityLeaseV1SignedBody",
     "ChioCrossIssuerMigrationSignedBody",
     "ChioEnterpriseMigrationTransitionSignedBody",
     "ChioFederatedDelegationPolicySignedBody",
-    "ChioFederationActivationExchangeSignedBody",
     "ChioFederationKernelHandshakeSignedBody",
     "ChioFederationOpenAdmissionPolicySignedBody",
     "ChioFederationPolicySignedBody",
-    "ChioFederationQualificationMatrixSignedBody",
-    "ChioFederationQuorumReportSignedBody",
-    "ChioFederationReputationClearingSignedBody",
-    "ChioFederationTransportIrohPeerDirectoryBundleSignedBody",
     "ChioGovernanceReceiptV1SignedBody",
     "CoSign",
-    "Continuity",
     "CrossOrgVisibility",
-    "DelegationControl",
     "Digest",
     "Features",
     "FeeScheduleRef",
-    "Freshness",
     "GovernanceReceiptRef",
     "GoverningCharterRef",
     "HashRecord",
-    "ImportControl",
-    "Input",
     "JointDisposition",
     "KernelIdentity",
     "Key",
     "LadderManifestRef",
-    "ListingRef",
     "MinimumBondAmount",
     "PolicyEvaluationSummary",
     "PolicyVerdict",
     "Predicate",
-    "Publisher",
-    "Publisher1",
-    "ReportRef",
-    "Scope",
     "Signature",
     "StakeRequirement",
     "SubjectItem",
-    "SybilControl",
     "Verdict",
 ]

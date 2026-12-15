@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: fb0611717f2ad2aeff942f9d1c86a3b150706318d21cab316babc3a8de369b56
+# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -45,7 +45,7 @@ class Offer(BaseModel):
     signer: str
 
 
-class Body219(BaseModel):
+class Body218(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -59,7 +59,7 @@ class Selection(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body219
+    body: Body218
     signature: str
     signer: str
 
@@ -103,7 +103,7 @@ class Slot(BaseModel):
     id: str
 
 
-class Body218(BaseModel):
+class Body217(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -118,5 +118,5 @@ class ChioWorkDispatchPermitSignedBody(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body218
+    body: Body217
     signer: str

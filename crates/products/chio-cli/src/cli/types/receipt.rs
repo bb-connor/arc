@@ -95,9 +95,6 @@ pub(crate) enum ReceiptCommands {
     Health {
         #[command(flatten)]
         receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
-        /// pk1 pin file of the Checkpoint keys stored checkpoints verify under.
-        #[arg(long = "trusted-checkpoint-keys-file", value_name = "PATH")]
-        trusted_checkpoint_keys_file: PathBuf,
     },
     /// Flush pending receipt writes to durable storage, bounded by a timeout.
     Flush {

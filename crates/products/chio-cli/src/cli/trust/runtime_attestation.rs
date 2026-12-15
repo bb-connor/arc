@@ -55,7 +55,7 @@ pub(crate) fn cmd_trust_runtime_attestation_appraisal_export(
     } else {
         println!("schema:                 {}", report.body.schema);
         println!("generated_at:           {}", report.body.generated_at);
-        println!("signer:                 {}", report.signer.to_hex());
+        println!("signer:                 {}", report.signer);
         println!(
             "evidence_schema:        {}",
             report.body.appraisal.evidence.schema
@@ -123,7 +123,7 @@ pub(crate) fn cmd_trust_runtime_attestation_appraisal_result_export(
         println!("result_id:              {}", result.body.result_id);
         println!("exported_at:            {}", result.body.exported_at);
         println!("issuer:                 {}", result.body.issuer);
-        println!("signer:                 {}", result.signer.to_hex());
+        println!("signer:                 {}", result.signer);
         println!(
             "verifier_family:        {:?}",
             result.body.appraisal.verifier.verifier_family
