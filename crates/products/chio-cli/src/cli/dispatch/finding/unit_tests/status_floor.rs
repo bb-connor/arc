@@ -1,26 +1,12 @@
 use super::*;
 
-/// The status operator's key; the authorization pins its id.
-fn operator_key() -> chio_core::crypto::PublicKey {
-    Keypair::from_seed(&[91_u8; 32]).public_key()
-}
-
-/// The status operator's key under its Subject role.
-fn operator_keys() -> chio_core::crypto::DisjointRoleKeys {
-    chio_core::crypto::DisjointRoleKeys::from_pins([(
-        chio_core::crypto::AuthorityRole::Subject,
-        operator_key(),
-    )])
-    .unwrap()
-}
-
 fn authorization() -> chio_finding::FindingStatusOperatorAuthorization {
     chio_finding::FindingStatusOperatorAuthorization {
         role: chio_finding::FindingStatusOperatorRole::FindingStatusOperator,
         feed_id: "status-feed/venue-01".to_owned(),
         operator: chio_finding::FindingAuthorityKeyPolicy {
             authority_id: "venue-01-status-operator".to_owned(),
-            key: operator_key().id(),
+            key: Keypair::from_seed(&[91_u8; 32]).public_key(),
             key_epoch: 4,
             valid_from: 1_700_000_000,
             valid_until: 1_900_000_000,
@@ -150,7 +136,7 @@ fn status_floor_accepts_same_key_authorization_refresh_and_rejects_key_equivocat
     assert_eq!(floor.operator_key, authorization.operator.key.clone());
     assert_eq!(floor.operator_authorization_sha256, refreshed_sha256);
 
-    authorization.operator.key = Keypair::from_seed(&[92_u8; 32]).public_key().id();
+    authorization.operator.key = Keypair::from_seed(&[92_u8; 32]).public_key();
     let substituted_sha256 = sha256_hex(&canonical_json_bytes(&authorization).unwrap());
     status.map_epoch = 10;
     assert!(advance_status_floor(
@@ -301,7 +287,6 @@ fn status_rejects_oversized_encoded_proof_before_decoding() {
         &status.service_bond_evidence_sha256,
         300,
         status.checked_at,
-        &operator_keys(),
     )
     .unwrap_err()
     .to_string();
@@ -324,7 +309,6 @@ fn status_rejects_a_projected_digest_that_does_not_hash_the_proof_bytes() {
         &status.service_bond_evidence_sha256,
         300,
         status.checked_at,
-        &operator_keys(),
     )
     .unwrap_err()
     .to_string();
@@ -382,7 +366,6 @@ fn status_service_bond_is_canonical_operator_bound_and_current() {
             &path,
             &authorization.feed_id,
             &authorization,
-            &operator_key(),
             &authorization_sha256,
             1_800_000_000,
         )
@@ -393,7 +376,6 @@ fn status_service_bond_is_canonical_operator_bound_and_current() {
         &path,
         &authorization.feed_id,
         &authorization,
-        &operator_key(),
         &authorization_sha256,
         bond.valid_until,
     )
