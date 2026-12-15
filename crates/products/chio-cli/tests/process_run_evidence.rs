@@ -5,11 +5,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use chio_control_plane::{load_role_seed, SeedBinding};
+#[path = "support/process_fixture.rs"]
+mod process_fixture;
+
 use chio_core::{
-    crypto::{canonical_json_bytes, sha256_hex, AuthorityRole, DisjointRoleKeys, RoleSigner},
+    crypto::{canonical_json_bytes, sha256_hex, AuthorityRole, DisjointRoleKeys, Signer},
     receipt::{body::ChioReceipt, decision::ToolCallAction},
 };
+use process_fixture::{host_args, kernel_keys_file, kernel_signer};
 use serde_json::{json, Value};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -32,28 +35,8 @@ fn success(output: Output) -> Result<Value> {
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
-/// The swarm fixture provisions the kernel's role seed files under
-/// `<root>/keys` (`<role>.seed`, from `chio key generate --role <role>`), the
-/// role-keyed public pins the verifiers take as `kernel-keys.json`, and the
-/// host key flags every host command takes as the JSON argv `host-args.json`.
-fn kernel_keys(root: &Path) -> std::path::PathBuf {
-    root.join("keys")
-}
-
-fn kernel_signer(root: &Path, role: AuthorityRole) -> Result<RoleSigner> {
-    let name = match role {
-        AuthorityRole::Receipt => "receipt.seed",
-        AuthorityRole::Checkpoint => "checkpoint.seed",
-        _ => return Err("the fixture provisions no other kernel role".into()),
-    };
-    Ok(
-        load_role_seed(&kernel_keys(root).join(name), SeedBinding::Role(role))?
-            .role_signer(role)?,
-    )
-}
-
 fn verify_run(artifact: &Path, root: &Path, runtime: &str) -> Result<Output> {
-    let keys = kernel_keys(root).join("kernel-keys.json");
+    let keys = kernel_keys_file(root);
     process(&[
         "verify-run",
         "--artifact",
@@ -86,8 +69,7 @@ fn attested_run(root: &Path) -> Result<(std::path::PathBuf, String)> {
     let state = root.join("state");
     let plan = state.join("reference-run-plan.json");
     let artifact = root.join("completed.json");
-    let host_args: Vec<String> =
-        serde_json::from_slice(&std::fs::read(kernel_keys(root).join("host-args.json"))?)?;
+    let host_args = host_args(root)?;
     let mut args = vec![
         "attest-run",
         "--state",

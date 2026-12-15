@@ -46,16 +46,20 @@ fn signed_registration(
         tools: vec![tool("send", flow)],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_text(),
+        signer: signer.public_key().id(),
     };
-    let signed = sign_manifest(&manifest, signer).test_expect("sign manifest");
+    let manifest_signer = chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Manifest,
+        std::sync::Arc::new(signer.clone()),
+    );
+    let signed = sign_manifest(&manifest, &manifest_signer).test_expect("sign manifest");
     ManifestRegistration {
         registry_id: registry_id.to_string(),
         registered_key_id: "manifest-key".to_string(),
         signed_envelope: ManifestEnvelope {
             manifest: serde_json::to_value(signed.manifest).test_expect("manifest value"),
             signature: signed.signature,
-            signer_key: signed.signer_key,
+            signer_key: signer.public_key(),
         },
 
         tools: vec![ToolDeploymentInventory {

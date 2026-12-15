@@ -57,7 +57,8 @@ capabilities:
             .capability_key
             .clone()
             .ok_or("capability key")?;
-        let receipt_trust = chio_control_plane::test_keys::receipt_trust(&[receipt_key])?;
+        let receipt_trust = chio_control_plane::test_keys::receipt_trust(&[receipt_key])
+            .map_err(|error| -> Box<dyn std::error::Error> { error })?;
         let host = kernel_with_clock(
             directory.path(),
             loaded,

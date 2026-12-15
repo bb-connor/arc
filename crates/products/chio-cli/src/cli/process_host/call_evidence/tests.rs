@@ -1,7 +1,7 @@
 use super::*;
 use chio_core::{
     capability::token::CapabilityTokenBody,
-    crypto::{AuthorityRole, PublicKey, RoleSigner},
+    crypto::{AuthorityRole, PublicKey, RoleSigner, Signer},
     receipt::{body::ChioReceiptBody, decision::ToolCallAction},
 };
 use chio_kernel::admission_operation::runtime_participant::{

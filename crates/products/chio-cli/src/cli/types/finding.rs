@@ -185,17 +185,17 @@ pub(crate) enum FindingCommands {
         ///   "authorization": {"buyer_submission": {"challenger": "<64 hex>",
         ///     "dispute_fee_terminal": {...}, "dispute_lock_ref": {...},
         ///     "standing": {"failed_delivery": {...}}}}
-        ///     | {"venue_audit": {"audit_epoch_envelope_sha256": "<64 hex>",
-        ///        "authorization_digest": "<64 hex>",
+        ///     | {"venue_audit": {"audit_epoch_ref": "<64 hex>",
+        ///        "authorization_ref": "<64 hex>",
         ///        "selection_digest": "<64 hex>"}},
         ///   "evidence": {"digest_mismatch": {"deny_checkpoint_ref": {...},
         ///        "deny_receipt_ref": {...},
-        ///        "failed_delivery_envelope_sha256": "<64 hex>"}}
+        ///        "failed_delivery_ref": "<64 hex>"}}
         ///     | {"evidence_invalid": {"challenged_checkpoint_ref": {...},
         ///        "challenged_evidence_receipt_refs": [...],
-        ///        "purchase_record_envelope_sha256": "<64 hex>"}}
+        ///        "purchase_record_ref": "<64 hex>"}}
         ///     | {"replay_contradiction": {
-        ///        "purchase_record_envelope_sha256": "<64 hex>",
+        ///        "purchase_record_ref": "<64 hex>",
         ///        "recipe_preimage": "<canonical recipe text>",
         ///        "reproduction": [...]}},
         ///   "filed_at": 1750000000,

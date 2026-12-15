@@ -1727,7 +1727,7 @@ pub(crate) fn cmd_trust_serve(
         revocation_partners_file: revocation_partners_file.map(Path::to_path_buf),
         trusted_partner_issuers_file: pin_files.trusted_partner_issuers,
         trusted_certifier_keys_file: pin_files.certifier_pins.trusted_certifier_keys_file,
-        trusted_checkpoint_keys_file: None,
+        trusted_checkpoint_keys_file: pin_files.checkpoint_pins.trusted_checkpoint_keys_file,
         passport_issuance_offers_file: passport_issuance_offers_file.map(Path::to_path_buf),
         certification_registry_file: certification_registry_file.map(Path::to_path_buf),
         certification_discovery_file: certification_discovery_file.map(Path::to_path_buf),
@@ -1871,7 +1871,7 @@ mod runtime_local_error_domain_tests {
             "file:audit?mode=memory&cache=shared",
         ] {
             let error = must_err(
-                require_durable_or_ephemeral_optin(Some(Path::new(sentinel)), false, None),
+                require_durable_or_ephemeral_optin(Some(Path::new(sentinel)), false),
                 "an in-memory receipt store must fail closed without --allow-ephemeral-receipts",
             );
             let message = error.to_string();
@@ -1885,21 +1885,8 @@ mod runtime_local_error_domain_tests {
     #[test]
     fn in_memory_receipt_store_boots_only_with_the_ephemeral_optin() {
         assert!(
-            require_durable_or_ephemeral_optin(Some(Path::new(":memory:")), true, None).is_ok(),
+            require_durable_or_ephemeral_optin(Some(Path::new(":memory:")), true).is_ok(),
             "an in-memory receipt store is allowed once ephemeral receipts are opted into"
-        );
-    }
-
-    #[test]
-    fn durable_receipt_path_requires_private_signing_custody() {
-        assert!(
-            require_durable_or_ephemeral_optin(
-                Some(Path::new("/var/lib/chio/receipts.db")),
-                false,
-                None,
-            )
-            .is_err(),
-            "a durable receipt path without private signing custody must fail closed"
         );
     }
 

@@ -29,10 +29,31 @@ pub(crate) enum PassportCommands {
         validity_days: u32,
     },
 
-    /// Create a passport. Refused: its reputation credential is signed only
-    /// by the trust service's Capability authority (passport create over
-    /// --control-url is a KNOWN GAP until the service route lands).
-    Create,
+    /// Create a passport on the trust service (--control-url): the service
+    /// issues the reputation credential under its Capability authority,
+    /// scored from its own receipts. Refused locally.
+    Create {
+        /// The subject's canonical pk1 public key.
+        #[arg(long = "subject-public-key", value_name = "PK1_PUBLIC_KEY")]
+        subject_public_key: String,
+        /// Write the passport JSON here.
+        #[arg(long)]
+        output: PathBuf,
+        #[arg(long, default_value_t = 30)]
+        validity_days: u32,
+        /// Score receipts at or after this Unix time.
+        #[arg(long)]
+        since: Option<u64>,
+        /// Score receipts before this Unix time.
+        #[arg(long)]
+        until: Option<u64>,
+        /// Receipt log URL recorded in the evidence. Repeatable.
+        #[arg(long = "receipt-log-url")]
+        receipt_log_urls: Vec<String>,
+        /// Require checkpoint coverage for the scored receipts.
+        #[arg(long)]
+        require_checkpoints: bool,
+    },
 
     /// Verify a passport and every embedded credential without external glue code.
     Verify {
@@ -513,66 +534,62 @@ mod passport_create_tests {
         command: PassportCommands,
     }
 
-    // Exercise argument routing only. The command validates the public key text.
-    fn parse_create(flags: &[&str]) -> Result<Vec<String>, clap::Error> {
-        let args = [
-            "passport",
-            "create",
+    // Argument routing only; the trust service validates the request.
+    fn parse_create(flags: &[&str]) -> Result<PassportCommands, clap::Error> {
+        let args = ["passport", "create"];
+        Ok(Passport::try_parse_from(args.into_iter().chain(flags.iter().copied()))?.command)
+    }
+
+    #[test]
+    fn passport_create_routes_the_service_request() -> Result<(), clap::Error> {
+        let PassportCommands::Create {
+            subject_public_key,
+            output,
+            validity_days,
+            receipt_log_urls,
+            require_checkpoints,
+            ..
+        } = parse_create(&[
+            "--subject-public-key",
+            "pk1.subject",
+            "--output",
+            "passport.json",
+            "--receipt-log-url",
+            "https://log.example/a",
+            "--require-checkpoints",
+        ])?
+        else {
+            panic!("expected passport create");
+        };
+        assert_eq!(subject_public_key, "pk1.subject");
+        assert_eq!(output, std::path::PathBuf::from("passport.json"));
+        assert_eq!(validity_days, 30);
+        assert_eq!(receipt_log_urls, ["https://log.example/a"]);
+        assert!(require_checkpoints);
+        Ok(())
+    }
+
+    #[test]
+    fn passport_create_takes_no_local_signing_seed() {
+        let Err(error) = parse_create(&[
             "--subject-public-key",
             "pk1.subject",
             "--output",
             "passport.json",
             "--signing-seed-file",
             "credential.seed",
-        ];
-        let parsed = Passport::try_parse_from(args.into_iter().chain(flags.iter().copied()))?;
-        let PassportCommands::Create {
-            trusted_receipt_keys,
-            ..
-        } = parsed.command
-        else {
-            panic!("expected passport create");
-        };
-        Ok(trusted_receipt_keys)
-    }
-
-    #[test]
-    fn passport_create_requires_explicit_kernel_trust() {
-        let Err(error) = parse_create(&[]) else {
-            panic!("accepted missing kernel trust");
-        };
-        assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
-        assert!(error.to_string().contains("--trusted-receipt-key"));
-    }
-
-    #[test]
-    fn passport_create_forwards_kernel_keys_including_duplicates_in_order(
-    ) -> Result<(), clap::Error> {
-        let kernels = parse_create(&["--trusted-receipt-key", "pk1.first"])?;
-        assert_eq!(kernels, ["pk1.first"]);
-
-        let kernels = parse_create(&[
-            "--trusted-receipt-key",
-            "pk1.second",
-            "--trusted-receipt-key",
-            "pk1.first",
-            "--trusted-receipt-key",
-            "pk1.second",
-        ])?;
-        assert_eq!(kernels, ["pk1.second", "pk1.first", "pk1.second"]);
-        Ok(())
-    }
-
-    #[test]
-    fn passport_create_rejects_unsupported_trust_flags() {
-        let Err(error) = parse_create(&[
-            "--trusted-receipt-key",
-            "pk1.first",
-            "--trusted-signer",
-            "pk1.other",
         ]) else {
-            panic!("accepted unsupported trust flag");
+            panic!("accepted a local signing seed");
         };
         assert_eq!(error.kind(), ErrorKind::UnknownArgument);
+    }
+
+    #[test]
+    fn passport_create_requires_the_subject_key() {
+        let Err(error) = parse_create(&["--output", "passport.json"]) else {
+            panic!("accepted a missing subject key");
+        };
+        assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
+        assert!(error.to_string().contains("--subject-public-key"));
     }
 }

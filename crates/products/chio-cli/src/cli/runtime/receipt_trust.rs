@@ -19,14 +19,21 @@ pub(crate) struct ReportReceiptKeys {
     )]
     trusted_receipt_keys: Vec<String>,
 
-    /// Pin file (`signerPublicKeys`) of the Checkpoint keys local checkpoint
-    /// verification trusts. Required by commands that verify checkpoints.
+    #[command(flatten)]
+    checkpoints: CheckpointPinsFile,
+}
+
+/// The one `--trusted-checkpoint-keys-file` flag: a pin file
+/// (`signerPublicKeys`) of the Checkpoint keys checkpoint verification
+/// trusts. Local reports and the trust service both take it.
+#[derive(clap::Args, Clone, Debug, Default)]
+pub(crate) struct CheckpointPinsFile {
     #[arg(
         long = "trusted-checkpoint-keys-file",
         value_name = "PATH",
         global = true
     )]
-    trusted_checkpoint_keys_file: Option<PathBuf>,
+    pub(crate) trusted_checkpoint_keys_file: Option<PathBuf>,
 }
 
 /// The Receipt keys a local report reads under, and the Checkpoint keys its
@@ -54,7 +61,9 @@ impl ReportReceiptKeys {
         if input_file.is_none() {
             return self.select(control_url);
         }
-        if !self.trusted_receipt_keys.is_empty() || self.trusted_checkpoint_keys_file.is_some() {
+        if !self.trusted_receipt_keys.is_empty()
+            || self.checkpoints.trusted_checkpoint_keys_file.is_some()
+        {
             return Err(CliError::policy_error(
                 "--trusted-receipt-key selects a local receipt database, use --trusted-receipt-key for file explanations",
             ));
@@ -69,7 +78,7 @@ impl ReportReceiptKeys {
                     "--trusted-receipt-key applies only to local reports",
                 ));
             }
-            if self.trusted_checkpoint_keys_file.is_some() {
+            if self.checkpoints.trusted_checkpoint_keys_file.is_some() {
                 return Err(CliError::policy_error(format!(
                     "{TRUSTED_CHECKPOINT_KEYS_FILE_FLAG} applies only to local reports"
                 )));
@@ -83,6 +92,7 @@ impl ReportReceiptKeys {
         }
         let initial = operator_receipt_keys(&self.trusted_receipt_keys, None)?;
         let checkpoints = self
+            .checkpoints
             .trusted_checkpoint_keys_file
             .as_deref()
             .map(|path| {
@@ -160,7 +170,7 @@ mod tests {
     fn report_keys(trusted_receipt_keys: Vec<String>) -> ReportReceiptKeys {
         ReportReceiptKeys {
             trusted_receipt_keys,
-            trusted_checkpoint_keys_file: None,
+            checkpoints: CheckpointPinsFile::default(),
         }
     }
 
