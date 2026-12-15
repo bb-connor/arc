@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use chio_core::crypto::DisjointRoleKeys;
+
 use crate::passport_verifier::RegistryUpdateError;
 use crate::CliError;
 
@@ -42,6 +44,10 @@ mod registry_writer_lock;
 #[cfg(test)]
 #[path = "registry/artifact_identity.rs"]
 mod artifact_identity;
+
+#[cfg(test)]
+#[path = "registry/certifier_pins.rs"]
+mod certifier_pins;
 
 impl Default for CertificationRegistry {
     fn default() -> Self {
@@ -107,9 +113,10 @@ impl CertificationRegistry {
     pub(crate) fn publish(
         &mut self,
         artifact: SignedCertificationCheck,
+        pins: &DisjointRoleKeys,
     ) -> Result<CertificationRegistryEntry, CliError> {
         let clock_now = unix_now()?;
-        verify_signed_certification_check(&artifact)?;
+        verify_signed_certification_check(&artifact, pins)?;
         self.version = CERTIFICATION_REGISTRY_VERSION.to_string();
         let artifact_id = certification_artifact_id(&artifact)?;
         if let Some(existing) = self.artifacts.get(&artifact_id) {

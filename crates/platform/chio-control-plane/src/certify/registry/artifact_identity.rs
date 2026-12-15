@@ -4,7 +4,7 @@
 
 use chio_core::Keypair;
 
-use super::test_fixtures::{artifact, resigned, Fallible};
+use super::test_fixtures::{artifact, certifier_pins, resigned, Fallible};
 use super::*;
 use crate::certify::artifact::sign_artifact;
 
@@ -16,9 +16,10 @@ fn resigned_check_keeps_its_id_and_publishes_once() -> Fallible<()> {
     assert_ne!(first.signature, second.signature);
     assert_eq!(certification_artifact_id(&first)?, certification_artifact_id(&second)?);
 
+    let pins = certifier_pins()?;
     let mut registry = CertificationRegistry::default();
-    let published = registry.publish(first.clone())?;
-    let republished = registry.publish(second)?;
+    let published = registry.publish(first.clone(), &pins)?;
+    let republished = registry.publish(second, &pins)?;
     assert_eq!(republished, published);
     assert_eq!(republished.artifact, first);
     assert_eq!(registry.artifacts.len(), 1);

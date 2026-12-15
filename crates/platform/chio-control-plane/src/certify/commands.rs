@@ -20,14 +20,19 @@ use super::types::{
     CertificationRegistryListResponse, CertificationRegistryState, CertificationResolutionState,
     CertificationTransparencyQuery,
 };
-use super::verify::certification_artifact_id;
+use super::verify::{certification_artifact_id, load_certifier_pins};
 
 #[allow(
     clippy::print_stdout,
     reason = "This CLI command emits its requested report to standard output."
 )]
-pub fn cmd_certify_verify(input: &Path, json_output: bool) -> Result<(), CliError> {
-    let artifact = load_signed_certification_check(input)?;
+pub fn cmd_certify_verify(
+    input: &Path,
+    certifier_keys_file: &Path,
+    json_output: bool,
+) -> Result<(), CliError> {
+    let pins = load_certifier_pins(certifier_keys_file)?;
+    let artifact = load_signed_certification_check(input, &pins)?;
     let artifact_id = certification_artifact_id(&artifact)?;
     if json_output {
         let message = serde_json::json!({
@@ -37,7 +42,7 @@ pub fn cmd_certify_verify(input: &Path, json_output: bool) -> Result<(), CliErro
             "toolServerName": artifact.body.target.tool_server_name,
             "verdict": artifact.body.verdict.label(),
             "checkedAt": artifact.body.checked_at,
-            "signerPublicKey": artifact.signer_public_key,
+            "signer": artifact.signer,
             "verified": true,
         });
         let mut stdout = std::io::stdout().lock();
@@ -99,7 +104,7 @@ pub fn cmd_certify_check(
             "verdict": artifact.body.verdict.label(),
             "criteriaProfile": artifact.body.criteria_profile,
             "summary": artifact.body.summary,
-            "signerPublicKey": artifact.signer_public_key,
+            "signer": artifact.signer,
         });
         let mut stdout = std::io::stdout().lock();
         writeln!(stdout, "{message}")?;
@@ -121,11 +126,14 @@ pub fn cmd_certify_check(
 pub fn cmd_certify_registry_publish_local(
     input: &Path,
     registry_path: &Path,
+    certifier_keys_file: &Path,
     json_output: bool,
 ) -> Result<(), CliError> {
-    let artifact = load_signed_certification_check(input)?;
-    let entry =
-        CertificationRegistry::update(registry_path, |registry| registry.publish(artifact))?;
+    let pins = load_certifier_pins(certifier_keys_file)?;
+    let artifact = load_signed_certification_check(input, &pins)?;
+    let entry = CertificationRegistry::update(registry_path, |registry| {
+        registry.publish(artifact, &pins)
+    })?;
     emit_registry_entry("published certification artifact", &entry, json_output)
 }
 

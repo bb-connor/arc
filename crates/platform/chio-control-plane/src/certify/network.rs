@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use chio_core::crypto::DisjointRoleKeys;
+
 use crate::enterprise_federation::CertificationDiscoveryNetwork;
 use crate::CliError;
 
@@ -22,7 +24,9 @@ use super::types::{
     SignedCertificationCheck,
 };
 use super::validators::validate_public_certification_metadata;
-use super::verify::{certification_artifact_id, verify_signed_certification_check};
+use super::verify::{
+    certification_artifact_id, load_certifier_pins, verify_signed_certification_check,
+};
 
 pub fn discover_certifications_across_network(
     network: &CertificationDiscoveryNetwork,
@@ -468,8 +472,9 @@ pub fn publish_certification_across_network(
     network: &CertificationDiscoveryNetwork,
     artifact: &SignedCertificationCheck,
     operator_ids: &[String],
+    pins: &DisjointRoleKeys,
 ) -> Result<CertificationNetworkPublishResponse, CliError> {
-    verify_signed_certification_check(artifact)?;
+    verify_signed_certification_check(artifact, pins)?;
     let artifact_id = certification_artifact_id(artifact)?;
     let mut operators = Vec::new();
     if operator_ids.is_empty() {
@@ -595,8 +600,10 @@ pub fn cmd_certify_registry_publish_network(
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
+    certifier_keys_file: &Path,
 ) -> Result<(), CliError> {
-    let artifact = load_signed_certification_check(input)?;
+    let pins = load_certifier_pins(certifier_keys_file)?;
+    let artifact = load_signed_certification_check(input, &pins)?;
     let response = if let Some(url) = control_url {
         let token = crate::require_control_token(control_token)?;
         crate::trust_control::service_runtime::client::build_client(url, token)?
@@ -607,7 +614,7 @@ pub fn cmd_certify_registry_publish_network(
     } else {
         let path = require_certification_discovery_path(discovery_path)?;
         let network = CertificationDiscoveryNetwork::load(path)?;
-        publish_certification_across_network(&network, &artifact, operator_ids)?
+        publish_certification_across_network(&network, &artifact, operator_ids, &pins)?
     };
 
     if json_output {

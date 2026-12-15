@@ -9,7 +9,7 @@ The current surface is intentionally narrow but now covers the operator loop:
 
 - it evaluates an explicit conformance scenario/result corpus
 - it applies one fail-closed criteria profile, `conformance-all-pass-v1`
-- it signs the resulting artifact with an operator-controlled Ed25519 key
+- it signs the resulting artifact with an operator-controlled ML-DSA-87 key
 - it can verify a signed artifact locally
 - it can publish, list, get, resolve, and revoke signed artifacts in a local
   or trust-control-backed registry
@@ -36,7 +36,7 @@ chio certify check \
   --report-output target/release-qualification/conformance/mcp_core/certification-report.md \
   --tool-server-id demo-server \
   --tool-server-name "Demo Server" \
-  --signing-seed-file .chio/certify-ed25519.seed
+  --signing-seed-file .chio/certify-mldsa87.seed
 ```
 
 Verify one artifact:
@@ -114,12 +114,17 @@ The generated JSON artifact contains:
 - summary counts across the evaluated corpus
 - explicit findings for partial coverage, unknown scenarios, and non-pass results
 - normalized SHA-256 digests of the loaded scenarios, results, and generated report
-- the signer's ML-DSA-87 public key as `pk1.` text (`signerPublicKey`) and its
-  `sig1.` signature over the signing wrapper of the canonical JSON body under
-  `chio.certify.check.v1`, a schema registered to the `subject` role
+- the signer's ML-DSA-87 key id as 64 lowercase hex characters (`signer`) and
+  its `sig1.` signature over the signing wrapper of the canonical JSON body
+  under `chio.certify.check.v1`, a schema registered to the `subject` role
 
-The artifact is portable: a verifier only needs the body, signature, and public
-key to validate integrity.
+The artifact carries no public key. A verifier resolves the `signer` key id
+only from its own pinned certifier keys, a pin file of the form
+`{"signerPublicKeys": ["pk1...."]}` enrolled under the `subject` role, and
+verifies the signature with that key. A signer that is not pinned is refused
+with `CERTIFIER_NOT_PINNED`. A trust-control service without a certifier pin
+file refuses every certification publish with HTTP 503 and
+`CERTIFIER_PINS_UNCONFIGURED`.
 
 ## Registry Model
 

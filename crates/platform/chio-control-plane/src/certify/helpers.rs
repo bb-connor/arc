@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::Path;
 
+use chio_core::crypto::DisjointRoleKeys;
+
 use crate::CliError;
 
 use super::types::SignedCertificationCheck;
@@ -49,8 +51,9 @@ pub(crate) fn ensure_parent_dir(path: &Path) -> Result<(), CliError> {
 
 pub(crate) fn load_signed_certification_check(
     path: &Path,
+    pins: &DisjointRoleKeys,
 ) -> Result<SignedCertificationCheck, CliError> {
     let artifact: SignedCertificationCheck = crate::signed_input::read(path)?;
-    verify_signed_certification_check(&artifact)?;
+    verify_signed_certification_check(&artifact, pins)?;
     Ok(artifact)
 }
