@@ -456,51 +456,51 @@ fn assert_not_stranded(governed: &Governed) {
 #[test]
 fn fresh_chain_never_leaves_a_governed_reservation_in_approval_reserved() {
     // A refused commit returns the owner; the exact retry commits.
-    let mut governed = governed();
-    let mut tokens = governed.request.approval_tokens().to_vec();
+    let mut retried = governed();
+    let mut tokens = retried.request.approval_tokens().to_vec();
     let mut forged = tokens.first().unwrap().clone();
     forged.id = "unsigned-extra-vote".to_owned();
     tokens.push(forged);
     let forged = request_with(
-        &governed.request,
-        governed
+        &retried.request,
+        retried
             .request
             .authorization()
             .operator_capability()
             .clone(),
         tokens,
     );
-    let owner = governed.owner.take().unwrap();
-    let refused = governed
+    let owner = retried.owner.take().unwrap();
+    let failure = retried
         .runtime
         .kernel
         .commit_fresh_active_response(&forged, owner)
         .map(drop)
         .unwrap_err();
-    assert_not_stranded(&governed);
-    governed.owner = Some(*refused.retry.expect("a refused commit returns the owner"));
-    assert_eq!(state(&governed).1, ReplayReservationState::Reserved);
-    commit_original(governed);
+    assert_not_stranded(&retried);
+    retried.owner = Some(*failure.retry.expect("a refused commit returns the owner"));
+    assert_eq!(state(&retried).1, ReplayReservationState::Reserved);
+    commit_original(retried);
 
     // A cancel through the owner ends Cancelled.
-    let mut governed = governed();
-    let request = Arc::clone(&governed.request);
-    cancel(&mut governed, &request).unwrap();
-    assert_not_stranded(&governed);
-    assert_compensated(&governed);
+    let mut cancelled = governed();
+    let request = Arc::clone(&cancelled.request);
+    cancel(&mut cancelled, &request).unwrap();
+    assert_not_stranded(&cancelled);
+    assert_compensated(&cancelled);
 
     // A definitive denial compensates and keeps its typed error.
-    let mut governed = governed();
-    governed
+    let mut revoked = governed();
+    revoked
         .runtime
         .kernel
-        .revoke_capability(&governed.artifacts.capability.id)
+        .revoke_capability(&revoked.artifacts.capability.id)
         .unwrap();
-    let owner = governed.owner.take().unwrap();
-    let denied = governed
+    let owner = revoked.owner.take().unwrap();
+    let denied = revoked
         .runtime
         .kernel
-        .commit_fresh_active_response(&governed.request, owner)
+        .commit_fresh_active_response(&revoked.request, owner)
         .map(drop)
         .unwrap_err();
     assert!(
@@ -508,8 +508,8 @@ fn fresh_chain_never_leaves_a_governed_reservation_in_approval_reserved() {
         "{denied:?}"
     );
     assert!(denied.retry.is_none());
-    assert_not_stranded(&governed);
-    assert_compensated(&governed);
+    assert_not_stranded(&revoked);
+    assert_compensated(&revoked);
 }
 
 fn terminate_expired(governed: &Governed) -> Result<(), KernelError> {
