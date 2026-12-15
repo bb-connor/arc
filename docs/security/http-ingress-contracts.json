@@ -1561,6 +1561,10 @@
       "semantics": "YAML/TOML configuration or guard manifests are read by local CLI/build/load operations: load_manifest.",
       "remaining_risk": "These local configuration/build inputs retain their existing parser and semantic checks; this packet does not qualify alternate-format duplicate or resource bounds."
     },
+    "crates/kernel/chio-kernel-mobile/src/lib.rs": {
+      "semantics": "False positive for HTTP response input: evaluate calls the local EvaluateResponse::json, which serializes the outgoing verdict with serde_json::to_string. No response body is read; request input enters only through decode_evaluate_request and the bounded UntrustedJsonText readers.",
+      "remaining_risk": "None from this site. If evaluate ever reads a peer HTTP response, that reader needs its own bounded original-byte disposition."
+    },
     "crates/observability/chio-siem/src/exporters/elastic.rs": {
       "semantics": "Elasticsearch bulk-export replies report per-item delivery errors to the exporter.",
       "remaining_risk": "Response size and malformed reply behavior remain separate from incoming control-plane authority; this is no claim of original-byte validation."
@@ -1685,7 +1689,7 @@
       "route_table": true
     },
     "crates/platform/chio-control-plane/src/trust_control/service_runtime/router.rs::build_internal_router": {
-      "sha256": "2e9690e8cffa6929dcb6012bfa67de1eb802edc782c970e25de95fd0ed298bb9",
+      "sha256": "104d120f83d399cb2b2b532fc42c4212960c36a36b78c158818628e8d13b0947",
       "route_table": true
     },
     "crates/platform/chio-control-plane/src/trust_control/frost/coordinator.rs::frost_coordinator_router": {
