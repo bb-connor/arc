@@ -54,8 +54,12 @@ pub fn shared_role_signer(seed: u8, role: AuthorityRole) -> Arc<RoleSigner> {
 /// # Errors
 /// Refuse a schema that registers no signing role.
 pub fn schema_signer(seed: u8, schema: &str) -> Result<RoleSigner, TestKeysError> {
-    let role = chio_core::crypto::registered_wrapper_schema_role(schema)
-        .ok_or_else(|| format!("{schema} has no registered signing role"))?;
+    let role = chio_core::crypto::registered_wrapper_schema_role(schema).ok_or_else(|| {
+        TestKeysError::new(
+            "schema signer",
+            format!("{schema} has no registered signing role"),
+        )
+    })?;
     Ok(role_signer(seed, role))
 }
 
@@ -74,11 +78,12 @@ pub fn tsa_signer() -> RoleSigner {
 /// # Errors
 /// Refuse a seed repeated across roles.
 pub fn pins(entries: &[(AuthorityRole, u8)]) -> Result<DisjointRoleKeys, TestKeysError> {
-    Ok(DisjointRoleKeys::from_pins(
+    DisjointRoleKeys::from_pins(
         entries
             .iter()
             .map(|(role, seed)| (*role, public_key(*seed))),
-    )?)
+    )
+    .map_err(|error| TestKeysError::new("role pins", error))
 }
 
 /// Write a pinned key file (`signerPublicKeys`) for the given seeds.
@@ -88,13 +93,29 @@ pub fn pins(entries: &[(AuthorityRole, u8)]) -> Result<DisjointRoleKeys, TestKey
 pub fn write_pinned_key_file(path: &std::path::Path, seeds: &[u8]) -> Result<(), TestKeysError> {
     let keys: Vec<String> = seeds.iter().map(|seed| pk1(*seed)).collect();
     let body = serde_json::json!({ "signerPublicKeys": keys });
-    std::fs::write(path, body.to_string())?;
-    Ok(())
+    std::fs::write(path, body.to_string())
+        .map_err(|error| TestKeysError::new("pinned key file", error))
 }
 
-/// The error a fallible test-key fixture returns. Callers in tests decide
-/// how a broken fixture fails; this module never panics on their behalf.
-pub type TestKeysError = Box<dyn std::error::Error + Send + Sync>;
+/// A test-key fixture that could not be built, naming the fixture. Callers in
+/// tests decide how it fails; this module never panics on their behalf. It
+/// is a concrete error so `?` reaches any boxed test error type.
+#[derive(Debug)]
+pub struct TestKeysError(String);
+
+impl TestKeysError {
+    fn new(fixture: &str, error: impl std::fmt::Display) -> Self {
+        Self(format!("{fixture}: {error}"))
+    }
+}
+
+impl std::fmt::Display for TestKeysError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for TestKeysError {}
 
 /// A fixed Receipt trust source that trusts exactly `keys` as Receipt keys,
 /// for opening a receipt store whose writers sign with them.
@@ -108,8 +129,10 @@ pub fn receipt_trust(
         keys.iter()
             .cloned()
             .map(|key| (AuthorityRole::Receipt, key)),
-    )?;
-    let trusted = chio_kernel::receipt_store::TrustedKernelKeys::new(keys.iter().cloned(), &pins)?;
+    )
+    .map_err(|error| TestKeysError::new("receipt pins", error))?;
+    let trusted = chio_kernel::receipt_store::TrustedKernelKeys::new(keys.iter().cloned(), &pins)
+        .map_err(|error| TestKeysError::new("receipt trust", error))?;
     Ok(chio_kernel::receipt_store::ReceiptTrustSource::fixed(
         trusted,
     ))
@@ -125,7 +148,8 @@ pub fn security_receipt_authority(
     let authority = crate::security::SecurityReceiptAuthority::new(
         shared_role_signer(seed, AuthorityRole::Receipt),
         public_key(seed),
-    )?;
+    )
+    .map_err(|error| TestKeysError::new("security receipt authority", error))?;
     Ok(Arc::new(authority))
 }
 
@@ -162,7 +186,6 @@ pub fn kernel_inputs_with_capability(
     })
 }
 
-
 /// Write the authority seed file a seed-file trust service reads, holding
 /// `seed`'s key, and return that keypair. The file is written private and
 /// atomically, as an operator provisions it; tests never generate a seed.
@@ -177,6 +200,7 @@ pub fn write_authority_seed_file(
     crate::durable_admission::write_private_file_atomically(
         path,
         format!("{}\n", keypair.seed_hex()).as_bytes(),
-    )?;
+    )
+    .map_err(|error| TestKeysError::new("authority seed file", error))?;
     Ok(keypair)
 }

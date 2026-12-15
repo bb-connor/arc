@@ -672,10 +672,4 @@ impl KernelPreparedAttestedFindingResponse {
     pub(super) fn test_prepared(&self) -> &PreparedActiveResponseAdmission {
         &self.prepared
     }
-    pub(super) fn test_governed_approval(&self) -> &Option<GovernedApprovalReservation> {
-        &self.governed_approval
-    }
-    pub(super) fn test_request(&self) -> &ActiveResponseAdmissionRequest {
-        &self.request
-    }
 }

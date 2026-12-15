@@ -30,9 +30,7 @@ pub(super) use chio_core::capability::governance::GovernedResponseEffect;
 pub(super) use chio_core::capability::governance::GovernedResponsePlanIntentBody;
 pub(super) use chio_core::capability::governance::ACTIVE_RESPONSE_SERVER_ID;
 pub(super) use chio_core::capability::governance::GOVERNED_RESPONSE_PLAN_SCHEMA;
-pub(super) use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
-pub(super) use chio_core::capability::threshold_approval::ThresholdApproverIdentity;
-pub(super) use chio_core::capability::token::CapabilityTokenBody;
+pub(super) use chio_core::capability::scope::ChioScope;
 pub(super) use chio_core::{canonical_json_bytes, Keypair};
 pub(super) use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
 pub(super) use chio_core_types::receipt::decision::ToolCallAction;
@@ -51,10 +49,8 @@ pub(super) use chio_kernel::security_admission_operation::{
 pub(super) use chio_kernel::test_support::active_response::{
     self as kernel_fixture, FixtureFindingAuthority,
 };
-pub(super) use chio_kernel::threshold_approval::ThresholdApprovalProposalBody;
 pub(super) use chio_kernel::threshold_approval::ThresholdApprovalRequirement;
 pub(super) use chio_kernel::ActiveResponseCommittedDispatch;
-pub(super) use chio_kernel::ActiveResponseExecutionApproval;
 pub(super) use chio_kernel::ActiveResponseExecutionRequest;
 pub(super) use chio_kernel::ActiveResponseExecutorAuthority;
 pub(super) use chio_kernel::ActiveResponseExecutorError;
@@ -62,25 +58,14 @@ pub(super) use chio_kernel::ActiveResponseFindingAuthority;
 pub(super) use chio_kernel::ActiveResponseFindingAuthorityError;
 pub(super) use chio_kernel::ActiveResponsePolicyResolutionError;
 pub(super) use chio_kernel::ActiveResponseRequirement;
-pub(super) use chio_kernel::ActiveResponseSubmissionProofBody;
 pub(super) use chio_kernel::AuthoritativeCorrelatedFindingEvidence;
 pub(super) use chio_kernel::AutomaticActiveResponseDispatchFenceOutcome;
 pub(super) use chio_kernel::GovernedSecurityRuntimePublication;
-pub(super) use chio_kernel::KernelConfig;
-pub(super) use chio_kernel::MemoryBudgetConfig;
-pub(super) use chio_kernel::SecurityDispatchOutcomeHandle;
-pub(super) use chio_kernel::SecurityPreDispatchContext;
-pub(super) use chio_kernel::SecurityPreDispatchHook;
-pub(super) use chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE;
-pub(super) use chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS;
-pub(super) use chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES;
 pub(super) use chio_quarantine::{
     CorrelationOutcome, CorrelationPolicy, CorrelationStatus, RuleLimits, TemporalRule,
 };
 pub(super) use chio_security_kernel::{Clock, SecurityEventIngress};
 pub(super) use chio_security_types::ports::AdmissionArtifactRef;
-pub(super) use chio_security_types::ports::AlertDeliveryQuery;
-pub(super) use chio_security_types::ports::AlertDeliveryStatus;
 pub(super) use chio_security_types::ports::AttestedFindingBatchBinding;
 pub(super) use chio_security_types::ports::AttestedFindingBatchBindings;
 pub(super) use chio_security_types::ports::AttestedFindingBatchKey;
@@ -100,16 +85,13 @@ pub(super) use chio_security_types::ports::CanonicalBody;
 pub(super) use chio_security_types::ports::CorrelationIngressStore;
 pub(super) use chio_security_types::ports::CreateOutcome;
 pub(super) use chio_security_types::ports::Digest32;
-pub(super) use chio_security_types::ports::EffectExecutionStatus;
 pub(super) use chio_security_types::ports::EffectOperation;
 pub(super) use chio_security_types::ports::EffectPort;
 pub(super) use chio_security_types::ports::EffectRequest;
-pub(super) use chio_security_types::ports::EffectResult;
 pub(super) use chio_security_types::ports::EffectResultQuery;
 pub(super) use chio_security_types::ports::ErrorCode;
 pub(super) use chio_security_types::ports::EventAppend;
 pub(super) use chio_security_types::ports::EventId;
-pub(super) use chio_security_types::ports::IssuanceFreezeAdmissionQuery;
 pub(super) use chio_security_types::ports::LeaseOwnerId;
 pub(super) use chio_security_types::ports::OpaqueReceiptRef;
 pub(super) use chio_security_types::ports::PortError;
@@ -120,8 +102,6 @@ pub(super) use chio_security_types::ports::ProducerId;
 pub(super) use chio_security_types::ports::ProducerTrustClass;
 pub(super) use chio_security_types::ports::RecordId;
 pub(super) use chio_security_types::ports::RuleId;
-pub(super) use chio_security_types::ports::SecurityAlert;
-pub(super) use chio_security_types::ports::SecurityAlertPort;
 pub(super) use chio_security_types::ports::SecurityEventVerificationRecord;
 pub(super) use chio_security_types::ports::SecurityEventVerifierPort;
 pub(super) use chio_security_types::ports::SessionId;
@@ -145,7 +125,6 @@ pub(super) use std::path::{Path, PathBuf};
 pub(super) use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 pub(super) use std::sync::{Arc, Barrier, Mutex};
 pub(super) use std::thread;
-pub(super) use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(super) fn rejected<T, E>(result: Result<T, E>, message: &str) -> E {
     match result {
