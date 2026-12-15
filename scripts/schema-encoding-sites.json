@@ -316,6 +316,7 @@
     {"file": "spec/schemas/chio-wire/v1/security/key-log-audit-readiness-proof-v1.schema.json", "pointer": "/$defs/signature", "def": "signature"},
     {"file": "spec/schemas/chio-wire/v1/security/key-log-checkpoint-envelope-v1.schema.json", "pointer": "/$defs/signature", "def": "signature"},
     {"file": "spec/schemas/chio-wire/v1/security/key-log-enterprise-receipt-envelope-v1.schema.json", "pointer": "/properties/operator_signature", "def": "signature"},
+    {"file": "spec/schemas/chio-wire/v1/security/key-log-event-body-v1.schema.json", "pointer": "/$defs/keyId", "def": "keyId"},
     {"file": "spec/schemas/chio-wire/v1/security/key-log-event-body-v1.schema.json", "pointer": "/$defs/publicKey", "def": "publicKey"},
     {"file": "spec/schemas/chio-wire/v1/security/key-log-event-envelope-v1.schema.json", "pointer": "/$defs/signature", "def": "signature"},
     {"file": "spec/schemas/chio-wire/v1/security/key-log-witness-readiness-proof-v1.schema.json", "pointer": "/$defs/signature", "def": "signature"},
