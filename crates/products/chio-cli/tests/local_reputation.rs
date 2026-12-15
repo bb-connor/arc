@@ -13,11 +13,11 @@ use chio_core::capability::{
     token::{CapabilityToken, CapabilityTokenBody},
 };
 use chio_core::crypto::{AuthorityRole, Keypair};
+use chio_core::ppm::Ppm;
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     metadata::ReceiptAttributionMetadata,
 };
-use chio_core::Ppm;
 use chio_credentials::{
     PortableNegativeEventEvidenceKind, PortableNegativeEventEvidenceReference,
     PortableNegativeEventIssueRequest, PortableNegativeEventKind, PortableReputationEvaluation,
