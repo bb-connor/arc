@@ -1,10 +1,5 @@
 use super::*;
 
-/// Refusal code for liability issuance outside a running trust service.
-/// Nested artifacts verify only against the runtime authority, so local
-/// issuance refuses and points to `--control-url`.
-pub const LOCAL_LIABILITY_REQUIRES_TRUST_SERVICE: &str = "LOCAL_LIABILITY_REQUIRES_TRUST_SERVICE";
-
 /// Operator-supplied predeclared roster policy for liability adjudication.
 ///
 /// `roster_anchor` is the id or hash of the signed roster artifact that
@@ -2232,7 +2227,7 @@ mod roster_enforcement {
 
     #[test]
     fn a_missing_attestation_signer_refuses_attestation_exports_with_503() {
-        let signers = ExportSigners::local(None, None);
+        let signers = ExportSigners::new(None, None, None);
         let error = signers
             .signer::<ExposureLedgerReport>()
             .err()

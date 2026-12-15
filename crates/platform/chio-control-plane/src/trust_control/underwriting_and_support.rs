@@ -1491,8 +1491,8 @@ fn underwriting_simulation_reason_key(
 #[path = "underwriting_and_support/policy_support.rs"]
 mod policy_support;
 
-pub use self::policy_support::ExportSigners;
 pub(crate) use self::policy_support::*;
+pub use self::policy_support::{ExportSigners, LOCAL_EXPORT_REQUIRES_TRUST_SERVICE};
 
 #[cfg(all(test, target_os = "linux"))]
 #[path = "underwriting_and_support/behavioral_signing_custody_tests.rs"]
@@ -1671,7 +1671,8 @@ mod underwriting_and_support_tests {
         let error = build_signed_underwriting_policy_input(
             &store,
             None,
-            &ExportSigners::local(
+            &ExportSigners::new(
+                None,
                 config.authority_seed_path.as_deref(),
                 config.authority_db_path.as_deref(),
             ),
@@ -1710,7 +1711,7 @@ mod underwriting_and_support_tests {
         let error = build_signed_underwriting_policy_input(
             &store,
             None,
-            &ExportSigners::local(None, config.authority_db_path.as_deref()),
+            &ExportSigners::new(None, None, config.authority_db_path.as_deref()),
             None,
             &UnderwritingPolicyInputQuery {
                 capability_id: Some("cap-underwriting-read".into()),
@@ -1738,7 +1739,7 @@ mod underwriting_and_support_tests {
         let report_error = build_signed_underwriting_policy_input(
             &store,
             None,
-            &ExportSigners::local(config.authority_seed_path.as_deref(), None),
+            &ExportSigners::new(None, config.authority_seed_path.as_deref(), None),
             None,
             &UnderwritingPolicyInputQuery {
                 capability_id: Some("cap-underwriting-read".into()),
@@ -1762,7 +1763,8 @@ mod underwriting_and_support_tests {
         let error = build_signed_underwriting_policy_input(
             &store,
             None,
-            &ExportSigners::local(
+            &ExportSigners::new(
+                None,
                 config.authority_seed_path.as_deref(),
                 config.authority_db_path.as_deref(),
             ),

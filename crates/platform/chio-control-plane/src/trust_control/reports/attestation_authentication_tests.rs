@@ -103,7 +103,7 @@ fn raw_attestation_export_without_policy_is_only_observation() {
     let authority = crate::load_or_create_authority_keypair(&seed)
         .test_expect("owner provisions local authority");
     let report = build_signed_runtime_attestation_appraisal_report(
-        &ExportSigners::local(Some(&seed), None),
+        &ExportSigners::new(None, Some(&seed), None),
         None,
         &unsigned_evidence(),
     )
@@ -132,7 +132,7 @@ fn raw_attestation_export_matching_policy_is_only_observation() {
         .test_expect("unsigned selectors match the rule");
     assert_eq!(resolved.effective_tier, RuntimeAssuranceTier::Verified);
     let report = build_signed_runtime_attestation_appraisal_report(
-        &ExportSigners::local(Some(&seed), None),
+        &ExportSigners::new(None, Some(&seed), None),
         Some(&policy),
         &evidence,
     )
@@ -153,7 +153,7 @@ fn raw_attestation_export_import_cannot_restore_authority() {
             .test_expect("owner provisions local authority");
         let policy = matching_policy();
         let signed_result = build_signed_runtime_attestation_appraisal_result(
-            &ExportSigners::local(Some(&seed), None),
+            &ExportSigners::new(None, Some(&seed), None),
             configured.then_some(&policy),
             &RuntimeAttestationAppraisalResultExportRequest {
                 issuer: "trusted-exporter".to_owned(),

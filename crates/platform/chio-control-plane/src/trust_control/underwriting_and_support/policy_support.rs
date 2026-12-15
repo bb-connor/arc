@@ -675,6 +675,11 @@ pub(crate) const EXPORT_ROLE_NOT_SERVICE_SIGNED: &str = "EXPORT_ROLE_NOT_SERVICE
 /// by the operator capital authority.
 pub(crate) const CAPITAL_PRINCIPAL_NOT_PINNED: &str = "CAPITAL_PRINCIPAL_NOT_PINNED";
 
+/// Refusal code for every signed export requested outside a running trust
+/// service. Only the service holds the attestation and Capability
+/// authorities, so local callers point to `--control-url`.
+pub const LOCAL_EXPORT_REQUIRES_TRUST_SERVICE: &str = "LOCAL_EXPORT_REQUIRES_TRUST_SERVICE";
+
 /// The one signer selection for every export this service signs. The role
 /// always comes from `registered_wrapper_schema_role(T::SCHEMA_ID)`:
 ///
@@ -703,15 +708,6 @@ impl<'a> ExportSigners<'a> {
             state.config.authority_seed_path.as_deref(),
             state.config.authority_db_path.as_deref(),
         )
-    }
-
-    /// Signers outside a running trust service. There is no attestation
-    /// signer, so TrustServiceAttestation exports refuse.
-    pub fn local(
-        authority_seed_path: Option<&'a Path>,
-        authority_db_path: Option<&'a Path>,
-    ) -> Self {
-        Self::new(None, authority_seed_path, authority_db_path)
     }
 
     pub(crate) fn new(
