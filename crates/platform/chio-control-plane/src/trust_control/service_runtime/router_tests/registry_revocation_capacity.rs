@@ -4,12 +4,12 @@
 use super::*;
 use crate::certify::revocation_capacity as certification_fixture;
 use crate::passport_verifier::revocation_capacity_tests as passport_fixture;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 use crate::signed_input::REVOCATION_REASON_LIMIT_BYTES as REASON_LIMIT;
 use axum::body::{to_bytes, Body};
 use axum::http::Request;
 use serde_json::{json, Value};
 use tower::ServiceExt;
-use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

@@ -526,12 +526,15 @@ fn validate_intent_submission(
     }
     // The source signature verifies in `require_authorized_voluntary_source`
     // under the market resolver.
-    let source_digest = source.body_ref().map(|reference| reference.to_hex()).map_err(|_| {
-        plain_http_error(
-            StatusCode::BAD_REQUEST,
-            "voluntary retraction source receipt is not canonical",
-        )
-    })?;
+    let source_digest = source
+        .body_ref()
+        .map(|reference| reference.to_hex())
+        .map_err(|_| {
+            plain_http_error(
+                StatusCode::BAD_REQUEST,
+                "voluntary retraction source receipt is not canonical",
+            )
+        })?;
     if source_digest != body.source_receipt_sha256 {
         return Err(plain_http_error(
             StatusCode::BAD_REQUEST,
@@ -992,6 +995,7 @@ fn service_state(
             revocation_partners_file: None,
             trusted_partner_issuers_file: None,
             trusted_passport_verifier_policy_keys_file: None,
+            trusted_certifier_keys_file: None,
             passport_issuance_offers_file: None,
             certification_registry_file: None,
             certification_discovery_file: None,
@@ -1020,6 +1024,7 @@ fn service_state(
         runtime_attestation_import_keys: None,
         trust_service_attestation: None,
         trusted_passport_verifier_policy_keys: None,
+        trusted_certifier_keys: None,
         receipt_store: None,
         receipt_query_snapshots: None,
         receipt_query_lane: Arc::new(tokio::sync::Semaphore::new(4)),

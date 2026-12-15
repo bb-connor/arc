@@ -3,6 +3,7 @@
 //! provision a missing database or signing seed.
 
 use super::*;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 use chio_credentials::{
     build_oid4vp_request_transport, Oid4vpVerifierMetadata, PortableJwkSet,
     SignedPublicDiscoveryTransparency, SignedPublicIssuerDiscovery,
@@ -15,7 +16,6 @@ use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use tower::ServiceExt;
-use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -41,6 +41,7 @@ struct PublicAuthorityFixture {
     directory: tempfile::TempDir,
     state: TrustServiceState,
     request_id: String,
+    _issuers: PinnedPassportIssuers,
 }
 
 impl PublicAuthorityFixture {
@@ -74,11 +75,13 @@ impl PublicAuthorityFixture {
         state.config.passport_issuance_offers_file =
             Some(directory.path().join("issuance-offers.json"));
         configure(&mut state.config);
+        let issuers = pin_passport_fixture_issuers(&mut state)?;
         let request_id = register_oid4vp_request(&state.config, request_signer)?;
         Ok(Self {
             directory,
             state,
             request_id,
+            _issuers: issuers,
         })
     }
 

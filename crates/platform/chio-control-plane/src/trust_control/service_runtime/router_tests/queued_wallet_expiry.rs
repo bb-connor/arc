@@ -1,5 +1,6 @@
 //! Time spent waiting for a blocking worker cannot extend wallet authority.
 use super::*;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 use axum::body::Body;
 use axum::http::Request;
 use chio_credentials::{
@@ -10,13 +11,13 @@ use chio_credentials::{
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Poll;
 use tower::ServiceExt;
-use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 const HANG_GUARD: Duration = Duration::from_secs(15);
 
 struct Wallet {
     _directory: tempfile::TempDir,
+    _issuers: PinnedPassportIssuers,
     state: TrustServiceState,
     path: PathBuf,
     passport: AgentPassport,
@@ -83,6 +84,7 @@ impl Wallet {
             state.config.authority_seed_path = Some(seed);
         }
         state.config.passport_issuance_offers_file = Some(path.clone());
+        let issuers = pin_passport_fixture_issuers(&mut state)?;
         let now = state.finding_challenge_clock.unix_millis()?.as_secs();
         let passport = passport(now)?;
         let metadata = configured_passport_credential_issuer(&state.config)?;
@@ -120,6 +122,7 @@ impl Wallet {
         registry.save_for_issuance(&path)?;
         Ok(Self {
             _directory: directory,
+            _issuers: issuers,
             state,
             path,
             passport,
@@ -429,7 +432,11 @@ fn final_wallet_queued_expiry_healthy_token_progresses_and_portable_credential_i
         registry.validate_credential_entitlement(
             "https://wallet.example.test",
             &wallet.token,
-            wallet.state.finding_challenge_clock.unix_millis()?.as_secs(),
+            wallet
+                .state
+                .finding_challenge_clock
+                .unix_millis()?
+                .as_secs(),
         )?;
         Ok(())
     })

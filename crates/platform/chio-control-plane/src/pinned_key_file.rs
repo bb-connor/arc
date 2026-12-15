@@ -1,24 +1,15 @@
-//! The one loader for operator-pinned pk1 key lists. Keys are enrolled under
-//! the role the caller names and are never taken from a message.
-//!
-//! File shape (JSON, unknown fields refused):
-//! `{ "signerPublicKeys": ["pk1...."] }`
+//! Read an operator-pinned pk1 key file and enroll its keys under one role.
+//! Parsing and every refusal live in
+//! [`chio_core::crypto::parse_pinned_key_file_for_role`].
 
 use std::path::Path;
 
-use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey};
-use serde::Deserialize;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
 
 use crate::CliError;
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct PinnedKeyFile {
-    signer_public_keys: Vec<String>,
-}
-
-/// Read the pk1 keys at `path` and enroll each under `role`. An unreadable
-/// or malformed file, an empty list, non-pk1 text or a repeated key refuses.
+/// Read the file at `path` and enroll each pinned key under `role`. An
+/// unreadable file or any parse refusal refuses the whole file.
 pub(crate) fn load_pinned_key_file(
     path: &Path,
     role: AuthorityRole,
@@ -30,15 +21,5 @@ pub(crate) fn load_pinned_key_file(
         ))
     };
     let text = std::fs::read_to_string(path).map_err(|error| refused(&error))?;
-    let file: PinnedKeyFile = serde_json::from_str(&text).map_err(|error| refused(&error))?;
-    if file.signer_public_keys.is_empty() {
-        return Err(refused(&"no key is pinned"));
-    }
-    let pins = file
-        .signer_public_keys
-        .iter()
-        .map(|text| PublicKey::from_text(text).map(|key| (role, key)))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| refused(&error))?;
-    DisjointRoleKeys::from_pins(pins).map_err(|error| refused(&error))
+    chio_core::crypto::parse_pinned_key_file_for_role(&text, role).map_err(|error| refused(&error))
 }

@@ -52,7 +52,7 @@ mod registry_writer_lock_tests;
 mod adjacent_registry_transactions;
 
 /// No verifier policy signer is pinned: every registry policy is refused.
-pub const PASSPORT_VERIFIER_POLICY_SIGNERS_UNCONFIGURED: &str = "passport_verifier_policy_trusted_signers_unconfigured: no --trusted-passport-verifier-policy-key is configured; every registry verifier policy is refused";
+pub const PASSPORT_VERIFIER_POLICY_SIGNERS_UNCONFIGURED: &str = "passport_verifier_policy_trusted_signers_unconfigured: no trusted passport verifier policy keys file is configured; every registry verifier policy is refused";
 /// Loads the pinned Subject signers of registry verifier policies through the
 /// one pk1 key-file loader. `None` is no pin set; a load error refuses to
 /// start.

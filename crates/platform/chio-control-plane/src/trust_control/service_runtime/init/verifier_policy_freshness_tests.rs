@@ -3,12 +3,12 @@
 //! next challenge and verification without a restart.
 
 use super::*;
-use chio_test_support::prelude::*;
 use chio_credentials::{
     build_agent_passport, issue_reputation_credential, respond_to_passport_presentation_challenge,
     AttestationWindow, ChioCredentialEvidence, PassportPresentationVerification,
     PassportVerifierPolicy,
 };
+use chio_test_support::prelude::*;
 use std::path::PathBuf;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -238,6 +238,7 @@ fn service_config(
         revocation_partners_file: None,
         trusted_partner_issuers_file: None,
         trusted_passport_verifier_policy_keys_file: Some(policy_signers_file),
+        trusted_certifier_keys_file: None,
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         certification_discovery_file: None,

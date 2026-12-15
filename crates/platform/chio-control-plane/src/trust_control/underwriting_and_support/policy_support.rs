@@ -852,7 +852,7 @@ impl IntoResponse for ExportSignerError {
 ///
 /// Hold one value for a single verification. It records the first refused
 /// capital principal so the caller can name the refusal.
-pub(crate) struct LiabilityVerificationKeys<'a> {
+pub struct LiabilityVerificationKeys<'a> {
     capability: Box<dyn chio_core::crypto::RoleKeyResolver + 'a>,
     attestation: &'a chio_core::crypto::PublicKey,
     capital_principals: &'a [chio_core::crypto::PublicKey],

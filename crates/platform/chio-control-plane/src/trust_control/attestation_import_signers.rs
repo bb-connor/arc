@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use chio_core::crypto::{
-    AuthorityRole, DisjointRoleKeys, KeyId, PublicKey, RoleKeyResolver, RoleSigner, Signer,
+    AuthorityRole, DisjointRoleKeys, PublicKey, RoleKeyResolver, RoleSigner, Signer,
 };
 
 use super::{CliError, TrustServiceConfig};
@@ -24,9 +24,7 @@ fn result_role() -> Result<AuthorityRole, CliError> {
 
 /// Load `config.runtime_attestation_import_signers_file` once at startup.
 /// Absent means every import is refused; a bad file refuses to start.
-pub(crate) fn load(
-    config: &TrustServiceConfig,
-) -> Result<Option<Arc<DisjointRoleKeys>>, CliError> {
+pub(crate) fn load(config: &TrustServiceConfig) -> Result<Option<Arc<DisjointRoleKeys>>, CliError> {
     config
         .runtime_attestation_import_signers_file
         .as_deref()
@@ -44,10 +42,6 @@ pub(crate) struct TrustServiceAttestation {
 impl TrustServiceAttestation {
     pub(crate) fn signer(&self) -> &RoleSigner {
         &self.signer
-    }
-
-    pub(crate) fn key_id(&self) -> KeyId {
-        self.public_key.id()
     }
 
     pub(crate) fn public_key(&self) -> &PublicKey {
@@ -80,10 +74,10 @@ pub(crate) fn load_attestation_signer(
         .map(|source| source.verification_keys())
         .transpose()
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-    if lineage
-        .as_ref()
-        .is_some_and(|own| own.resolve(AuthorityRole::Capability, &attestation.id()).is_some())
-    {
+    if lineage.as_ref().is_some_and(|own| {
+        own.resolve(AuthorityRole::Capability, &attestation.id())
+            .is_some()
+    }) {
         return Err(shared());
     }
     if let Some(path) = config.authority_seed_path.as_deref() {
@@ -96,4 +90,24 @@ pub(crate) fn load_attestation_signer(
         signer: Arc::new(signer),
         public_key: attestation,
     })))
+}
+
+/// The one TrustServiceAttestation signer test fixtures sign discovery with.
+#[cfg(test)]
+pub(crate) mod test_fixture {
+    use super::{Arc, AuthorityRole, RoleSigner, TrustServiceAttestation};
+
+    /// A fixed TrustServiceAttestation key, disjoint from every test
+    /// Capability key.
+    pub(crate) fn attestation() -> Arc<TrustServiceAttestation> {
+        let keypair = chio_core::Keypair::from_seed(&[88; 32]);
+        let public_key = keypair.public_key();
+        Arc::new(TrustServiceAttestation {
+            signer: Arc::new(RoleSigner::new(
+                AuthorityRole::TrustServiceAttestation,
+                Arc::new(keypair),
+            )),
+            public_key,
+        })
+    }
 }

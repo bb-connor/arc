@@ -15,10 +15,10 @@ use crate::passport_revocation_feed::{
     PassportRevocationRootDocument, PASSPORT_REVOCATION_LEAVES_SCHEMA,
     PASSPORT_REVOCATION_ROOT_SCHEMA,
 };
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 use crate::passport_verifier::test_fixtures::passport_from_issuers;
 use crate::passport_verifier::PassportStatusRegistry;
 use crate::trust_control::service_runtime::router::build_router;
-use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

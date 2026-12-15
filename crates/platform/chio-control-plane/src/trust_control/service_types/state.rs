@@ -31,8 +31,7 @@ pub(crate) struct TrustServiceState {
     pub(crate) trusted_partner_issuer_keys: Arc<[chio_core::crypto::PublicKey]>,
     /// Signers from `config.runtime_attestation_import_signers_file`, loaded
     /// once at startup. `None` refuses every appraisal import.
-    pub(crate) runtime_attestation_import_keys:
-        Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
+    pub(crate) runtime_attestation_import_keys: Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
     /// The TrustServiceAttestation signer from its role seed, loaded once at
     /// startup. Verifiers read its key here instead of reloading the seed.
     pub(crate) trust_service_attestation:
@@ -41,6 +40,9 @@ pub(crate) struct TrustServiceState {
     /// loaded once at startup. `None` refuses every registry verifier policy.
     pub(crate) trusted_passport_verifier_policy_keys:
         Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
+    /// Subject certifier keys from `config.trusted_certifier_keys_file`,
+    /// loaded once at startup. `None` refuses every certification publish.
+    pub(crate) trusted_certifier_keys: Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
     /// The single receipt store for `config.receipt_db_path`, opened before
     /// serving. Handlers share it and its one writer instead of opening a store
     /// (and seeding a writer) per request.
@@ -253,6 +255,8 @@ impl TrustServiceState {
         &self,
     ) -> Option<&crate::trust_control::attestation_import_signers::TrustServiceAttestation> {
         self.trust_service_attestation.as_deref()
+    }
+
     /// The one resolver for registry passport verifier policy signers. The
     /// set is shared, so a registry write lane can carry it. No pinned set
     /// refuses with the named unconfigured error.

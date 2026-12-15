@@ -1,12 +1,12 @@
 //! One immutable election and issuer installation, independent of transport.
 //! No peer message or target database supplies an approval or verification key.
 use super::*;
+use crate::issuance::test_authority_head::{single_key_enrollment, TestAuthorityHead};
 use crate::issuance::{
     BudgetAnchorSource, CapabilityIssuanceSource, SelectedBudgetAnchor, SqliteAuthorityHost,
 };
 use crate::{build_kernel_with_clock, policy, KernelAuthorityInputs};
 use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner};
-use crate::issuance::test_authority_head::{single_key_enrollment, TestAuthorityHead};
 use chio_kernel::authority::lifecycle::AuthorityKeyLifecycle;
 use chio_kernel::{
     AuthorityProfile, AuthoritySnapshot, AuthorityStoreError, AuthorityTrustedKeySnapshot,

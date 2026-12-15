@@ -120,6 +120,7 @@ mod cluster_and_reports_tests {
             runtime_attestation_import_keys: None,
             trust_service_attestation: None,
             trusted_passport_verifier_policy_keys: None,
+            trusted_certifier_keys: None,
             receipt_store,
             receipt_query_snapshots: None,
             receipt_query_lane: Arc::new(tokio::sync::Semaphore::new(4)),

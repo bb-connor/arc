@@ -634,12 +634,16 @@ pub(crate) fn load_certification_discovery_network_for_admin(
 }
 
 /// Resolves the challenge policy, reading a referenced policy from the
-/// registry file as it is now. One call reads the file once.
+/// registry file as it is now. One call reads the file once. Missing pinned
+/// policy signers are server configuration and answer 503; every other
+/// refusal answers 400.
 pub(crate) fn resolve_verifier_policy_for_challenge(
     state: &TrustServiceState,
     challenge: &PassportPresentationChallenge,
     now: u64,
-) -> Result<(Option<PassportVerifierPolicy>, Option<String>), CliError> {
+) -> Result<(Option<PassportVerifierPolicy>, Option<String>), Response> {
+    let bad_request =
+        |error: CliError| plain_http_error(StatusCode::BAD_REQUEST, &error.to_string());
     if let Some(policy) = challenge.policy.as_ref() {
         return Ok((Some(policy.clone()), Some("embedded".to_string())));
     }
@@ -647,18 +651,22 @@ pub(crate) fn resolve_verifier_policy_for_challenge(
         return Ok((None, None));
     };
     let Some(registry_path) = state.config.verifier_policies_file.as_deref() else {
-        return Err(CliError::cli_other_error(
+        return Err(bad_request(CliError::cli_other_error(
             "verifier policy reference requires a configured verifier policy registry".to_string(),
-        ));
+        )));
     };
-    let trusted = state.passport_verifier_policy_keys()?;
-    let registry = VerifierPolicyRegistry::load(registry_path)?;
-    let document = registry.active_policy(&reference.policy_id, now, trusted.as_ref())?;
+    let trusted = state
+        .passport_verifier_policy_keys()
+        .map_err(|error| plain_http_error(StatusCode::SERVICE_UNAVAILABLE, &error.to_string()))?;
+    let registry = VerifierPolicyRegistry::load(registry_path).map_err(bad_request)?;
+    let document = registry
+        .active_policy(&reference.policy_id, now, trusted.as_ref())
+        .map_err(bad_request)?;
     if document.body.verifier != challenge.verifier {
-        return Err(CliError::cli_other_error(format!(
+        return Err(bad_request(CliError::cli_other_error(format!(
             "verifier policy `{}` is bound to verifier `{}` but challenge expects `{}`",
             document.body.policy_id, document.body.verifier, challenge.verifier
-        )));
+        ))));
     }
     Ok((
         Some(document.body.policy.clone()),
@@ -998,10 +1006,11 @@ pub(crate) fn build_oid4vp_verifier_jwks(
 }
 
 pub(crate) fn build_oid4vp_verifier_jwks_from_status(
-    config: &TrustServiceConfig,
     status: &TrustAuthorityStatus,
 ) -> Result<PortableJwkSet, CliError> {
-    Ok(build_portable_jwks(&trusted_public_keys_from_status(status)?))
+    Ok(build_portable_jwks(&trusted_public_keys_from_status(
+        status,
+    )?))
 }
 
 pub(crate) fn now_unix_secs() -> Result<u64, chio_security_types::clock::ClockError> {
@@ -1011,14 +1020,6 @@ pub(crate) fn now_unix_secs() -> Result<u64, chio_security_types::clock::ClockEr
 
 fn public_discovery_guardrails() -> PublicDiscoveryImportGuardrails {
     PublicDiscoveryImportGuardrails::default()
-}
-
-pub(crate) fn build_public_issuer_discovery(
-    config: &TrustServiceConfig,
-    clock: &Arc<dyn Clock>,
-    attestation: Option<&super::attestation_import_signers::TrustServiceAttestation>,
-) -> Result<SignedPublicIssuerDiscovery, CliError> {
-    build_public_issuer_discovery_with_status(config, clock, None, attestation)
 }
 
 pub(crate) fn build_public_issuer_discovery_with_status(
@@ -1085,14 +1086,6 @@ fn attestation_signer(
         })
 }
 
-pub(crate) fn build_public_verifier_discovery(
-    config: &TrustServiceConfig,
-    clock: &Arc<dyn Clock>,
-    attestation: Option<&super::attestation_import_signers::TrustServiceAttestation>,
-) -> Result<SignedPublicVerifierDiscovery, CliError> {
-    build_public_verifier_discovery_with_status(config, clock, None, attestation)
-}
-
 pub(crate) fn build_public_verifier_discovery_with_status(
     config: &TrustServiceConfig,
     clock: &Arc<dyn Clock>,
@@ -1152,7 +1145,8 @@ pub(crate) fn build_public_discovery_transparency_with_status(
     };
     let issuer =
         build_public_issuer_discovery_with_status(config, clock, Some(status), attestation)?;
-    let verifier = build_public_verifier_discovery_with_status(config, clock, Some(status), attestation)?;
+    let verifier =
+        build_public_verifier_discovery_with_status(config, clock, Some(status), attestation)?;
     let now = now_unix_secs()?;
     let publisher = config.advertise_url.as_deref().ok_or_else(|| {
         CliError::cli_other_error(
@@ -1313,6 +1307,8 @@ pub(crate) fn build_oid4vp_request_for_service(
     Ok(request)
 }
 
+/// The authority key tests expect the passport issuer metadata to name.
+#[cfg(test)]
 pub(crate) fn resolve_oid4vp_verifier_signing_key(
     config: &TrustServiceConfig,
 ) -> Result<Keypair, CliError> {
@@ -1546,6 +1542,7 @@ mod config_and_public_tests {
             revocation_partners_file: None,
             trusted_partner_issuers_file: None,
             trusted_passport_verifier_policy_keys_file: None,
+            trusted_certifier_keys_file: None,
             passport_issuance_offers_file: None,
             certification_registry_file: None,
             certification_discovery_file: None,
@@ -1876,8 +1873,15 @@ mod config_and_public_tests {
         assert_eq!(jwks.keys[0].alg, "EdDSA");
         assert_eq!(jwks.keys[0].use_, "sig");
 
-        let discovery = build_public_issuer_discovery(&config, &clock)
-            .test_expect("build issuer discovery with admitted seed");
+        let attestation =
+            crate::trust_control::attestation_import_signers::test_fixture::attestation();
+        let discovery = build_public_issuer_discovery_with_status(
+            &config,
+            &clock,
+            None,
+            Some(attestation.as_ref()),
+        )
+        .test_expect("build issuer discovery with admitted seed");
         assert_eq!(discovery.body.version, 1);
     }
 
@@ -1902,8 +1906,15 @@ mod config_and_public_tests {
         #[cfg(target_os = "linux")]
         let error = {
             let _follower = observer.import(&config);
-            build_public_issuer_discovery(&config, &clock)
-                .test_expect_err("former local signer must not sign admitted replica discovery")
+            let attestation =
+                crate::trust_control::attestation_import_signers::test_fixture::attestation();
+            build_public_issuer_discovery_with_status(
+                &config,
+                &clock,
+                None,
+                Some(attestation.as_ref()),
+            )
+            .test_expect_err("former local signer must not sign admitted replica discovery")
         };
         #[cfg(not(target_os = "linux"))]
         let error = observer.discovery_refusal_without_linux_custody(&config);
