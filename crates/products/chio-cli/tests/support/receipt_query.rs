@@ -182,8 +182,9 @@ pub(crate) fn role_signer(role: AuthorityRole, keypair: &Keypair) -> RoleSigner 
 }
 
 /// The role enrollment of a test receipt store: the test kernel signs
-/// receipts, the test checkpoint key signs checkpoints, and the test
-/// capability authority plus `capability_issuers` issue capabilities and sign
+/// receipts, the test checkpoint key signs checkpoints, the test trust
+/// service's attestation key signs attesting exports, and the test capability
+/// authority plus `capability_issuers` issue capabilities and sign
 /// capability-role exports.
 pub(crate) fn test_store_role_keys(capability_issuers: &[PublicKey]) -> Arc<DisjointRoleKeys> {
     let mut pins = vec![
@@ -191,6 +192,10 @@ pub(crate) fn test_store_role_keys(capability_issuers: &[PublicKey]) -> Arc<Disj
         (
             AuthorityRole::Checkpoint,
             test_checkpoint_keypair().public_key(),
+        ),
+        (
+            AuthorityRole::TrustServiceAttestation,
+            test_trust_service_attestation_keypair().public_key(),
         ),
         (
             AuthorityRole::Capability,
