@@ -142,36 +142,23 @@
       "minLength": 1,
       "description": "Tenant identifier for multi-tenant deployments. Absent in single-tenant mode; derived from the authenticated session's enterprise identity context, never from caller-provided request fields."
     },
-    "bbs_projection_version": {
-      "type": "string",
-      "const": "chio.bbs-projection.receipt.v1",
-      "description": "Receipt-body BBS projection version bound into the receipt id when bbs_signature is present."
-    },
     "signer": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",
-      "description": "KeyId of the signing key, 64 lowercase hex. Verifiers resolve the key independently under the Receipt role."
+      "description": "Id of the signing key. Resolve it independently under the Receipt role."
     },
     "subject": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",
-      "description": "KeyId of the subject of the verified effective capability for this operation and tenant. Omitted when no such binding exists."
-    },
-    "bbs_signature": {
-      "$ref": "#/$defs/bbsReceiptSignature",
-      "description": "Optional BBS signature material for selective disclosure. When present, the ML-DSA-87 receipt signature covers this material through ChioReceiptSigningBody."
+      "description": "Subject of the verified effective capability for this operation and tenant. Omitted when no such binding exists."
     },
     "signature": {
       "type": "string",
       "minLength": 6175,
       "maxLength": 6175,
       "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$",
-      "description": "ML-DSA-87 signature in sig1. text over canonical JSON of ChioReceiptSigningBody { id, body: ChioReceiptIdInput, bbs_signature? }."
+      "description": "ML-DSA-87 signature in sig1. text over canonical JSON of ChioReceiptSigningBody { id, body: ChioReceiptIdInput }."
     }
-  },
-  "dependentRequired": {
-    "bbs_projection_version": ["bbs_signature"],
-    "bbs_signature": ["bbs_projection_version"]
   },
   "allOf": [
     {
@@ -263,53 +250,6 @@
     }
   ],
   "$defs": {
-    "bbsReceiptSignature": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "schema",
-        "projection_version",
-        "algorithm",
-        "ciphersuite",
-        "issuer_fingerprint",
-        "issuer_public_key_hex",
-        "message_count",
-        "signature_hex"
-      ],
-      "properties": {
-        "schema": {
-          "const": "chio.receipt.bbs_signature.v1"
-        },
-        "projection_version": {
-          "type": "string",
-          "const": "chio.bbs-projection.receipt.v1"
-        },
-        "algorithm": {
-          "type": "string",
-          "const": "bbs"
-        },
-        "ciphersuite": {
-          "type": "string",
-          "const": "BBS_BLS12381G1_XMD:SHA-256_SSWU_RO_"
-        },
-        "issuer_fingerprint": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9._:-]{1,128}$"
-        },
-        "issuer_public_key_hex": {
-          "type": "string",
-          "pattern": "^[0-9a-f]{192}$"
-        },
-        "message_count": {
-          "type": "integer",
-          "const": 14
-        },
-        "signature_hex": {
-          "type": "string",
-          "pattern": "^([0-9a-f]{2})+$"
-        }
-      }
-    },
     "toolCallAction": {
       "type": "object",
       "additionalProperties": false,
