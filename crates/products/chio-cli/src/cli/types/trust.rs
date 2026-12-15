@@ -410,7 +410,7 @@ pub(crate) enum TrustCommands {
         #[arg(long)]
         output: PathBuf,
 
-        /// Persistent seed file used to sign the federated delegation policy.
+        /// Existing `federation_identity` role seed file (`chio key generate --role federation_identity`).
         #[arg(long)]
         signing_seed_file: PathBuf,
 

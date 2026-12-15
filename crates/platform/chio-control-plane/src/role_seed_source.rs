@@ -47,6 +47,27 @@ impl RoleSeedDirectory {
         self.read_pinned(role, expected, enrolled, load_role_seed)
     }
 
+    /// Load one role signer from its canonical file (`<role>.seed`). The
+    /// caller checks the key against its own independent pins.
+    ///
+    /// # Errors
+    /// Refuse an empty directory or exempt role; a missing file is
+    /// [`CliError::MissingSeed`] naming `chio key generate`.
+    pub fn load_role(&self, role: AuthorityRole) -> Result<RoleSigner, CliError> {
+        if self.dir.as_os_str().is_empty() {
+            return Err(CliError::cli_other_error(
+                "a role seed directory is required",
+            ));
+        }
+        if role.is_exempt() {
+            return Err(CliError::cli_other_error(
+                "exempt signing roles cannot use the role file loader",
+            ));
+        }
+        let path = self.dir.join(format!("{}.seed", role.as_str()));
+        Ok(load_role_seed(&path, SeedBinding::Role(role))?.role_signer(role)?)
+    }
+
     fn read_pinned(
         &self,
         role: AuthorityRole,

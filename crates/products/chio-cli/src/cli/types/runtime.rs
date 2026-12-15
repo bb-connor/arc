@@ -948,6 +948,10 @@ pub(crate) enum ApiCommands {
         #[arg(long, default_value_t = false)]
         allow_ephemeral_receipts: bool,
 
+        /// The sidecar kernel's role seed files and enrolled keys.
+        #[command(flatten)]
+        kernel_seed: crate::KernelSeedDir,
+
         /// Wall-clock ceiling in seconds on a single upstream hop, including
         /// reading the full response. Raise it for upstreams with legitimately
         /// slow calls or large bounded responses. Defaults to 20 seconds.

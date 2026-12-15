@@ -396,7 +396,6 @@ fn is_in_memory_sqlite_path(path: &Path) -> bool {
 fn require_durable_or_ephemeral_optin(
     receipt_store: Option<&Path>,
     allow_ephemeral_receipts: bool,
-    authority_seed_path: Option<&Path>,
 ) -> Result<(), CliError> {
     // A durable receipt store is a real filesystem path. A missing path and
     // SQLite's in-memory sentinels are equally ephemeral (both lose the audit
@@ -415,20 +414,6 @@ fn require_durable_or_ephemeral_optin(
         tracing::warn!(
             target: "chio::sidecar",
             "running with in-memory receipts (--allow-ephemeral-receipts): audit evidence is lost on every restart"
-        );
-    }
-    if !ephemeral_receipts && authority_seed_path.is_none() {
-        return Err(CliError::cli_other_error(
-            "durable receipts require existing private signing custody: pass --authority-seed-file",
-        ));
-    }
-    if let Some(path) = authority_seed_path {
-        chio_control_plane::load_existing_authority_keypair(path)?;
-    }
-    if authority_seed_path.is_none() {
-        tracing::warn!(
-            target: "chio::sidecar",
-            "no --authority-seed-file: a fresh signer is generated per boot, so receipts signed before a restart are unverifiable"
         );
     }
     Ok(())
@@ -565,7 +550,7 @@ pub(crate) fn cmd_api_protect(
     listen_addr: &str,
     receipt_store: Option<&Path>,
     receipt_retention: Option<chio_api_protect::ProtectRetentionConfig>,
-    authority_seed_path: Option<&Path>,
+    kernel_seed: &crate::KernelSeedDir,
     budget_db: Option<&Path>,
     revocation_db: Option<&Path>,
     control_url: Option<&str>,
@@ -581,11 +566,10 @@ pub(crate) fn cmd_api_protect(
             .parse::<SocketAddr>()
             .map_err(std::io::Error::other)?,
     )?;
-    require_durable_or_ephemeral_optin(
-        receipt_store,
-        allow_ephemeral_receipts,
-        authority_seed_path,
-    )?;
+    require_durable_or_ephemeral_optin(receipt_store, allow_ephemeral_receipts)?;
+    // The sidecar is a kernel: it signs with its own role files, checked
+    // against the enrolled keys. Startup refuses without them.
+    let role_custody = kernel_seed.protect_custody("the sidecar")?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -620,8 +604,7 @@ pub(crate) fn cmd_api_protect(
             allow_ephemeral_receipts,
             sidecar_control_token,
             receipt_retention,
-            signer_seed_file: authority_seed_path.map(Path::to_path_buf),
-            signer_seed_hex: None,
+            role_custody: Some(role_custody),
             trusted_capability_issuers,
             approval: load_sidecar_approval_config()?,
             dpop_replay_authority: configured_dpop_replay_authority()?,
@@ -666,7 +649,7 @@ pub(crate) fn cmd_start(
     listen_addr: &str,
     receipt_store: Option<&Path>,
     receipt_retention: Option<chio_api_protect::ProtectRetentionConfig>,
-    authority_seed_path: Option<&Path>,
+    kernel_seed: &crate::KernelSeedDir,
     budget_db: Option<&Path>,
     revocation_db: Option<&Path>,
     control_url: Option<&str>,
@@ -686,11 +669,10 @@ pub(crate) fn cmd_start(
     } else {
         "http"
     };
-    require_durable_or_ephemeral_optin(
-        receipt_store,
-        allow_ephemeral_receipts,
-        authority_seed_path,
-    )?;
+    require_durable_or_ephemeral_optin(receipt_store, allow_ephemeral_receipts)?;
+    // The sidecar is a kernel: it signs with its own role files, checked
+    // against the enrolled keys. Startup refuses without them.
+    let role_custody = kernel_seed.protect_custody("the sidecar")?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -730,8 +712,7 @@ pub(crate) fn cmd_start(
             allow_ephemeral_receipts,
             sidecar_control_token,
             receipt_retention,
-            signer_seed_file: authority_seed_path.map(Path::to_path_buf),
-            signer_seed_hex: None,
+            role_custody: Some(role_custody),
             trusted_capability_issuers,
             approval: load_sidecar_approval_config()?,
             dpop_replay_authority: configured_dpop_replay_authority()?,

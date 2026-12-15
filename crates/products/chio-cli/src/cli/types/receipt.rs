@@ -227,9 +227,17 @@ pub(crate) enum EvidenceCommands {
         /// Output directory for the evidence package. Must not already contain files.
         #[arg(long)]
         output: PathBuf,
-        /// Existing private kernel seed file used to sign the complete export.
-        #[arg(long)]
-        kernel_seed_file: PathBuf,
+        /// The kernel's role seed files; the package commitment is signed
+        /// with its Receipt role file.
+        #[command(flatten)]
+        kernel_seed: crate::KernelSeedDir,
+        /// Receipt keys the stored receipts verify under, including the kernel.s
+        /// own --kernel-receipt-key.
+        #[command(flatten)]
+        receipt_keys: crate::cert::CertificateReceiptKeys,
+        /// Checkpoint keys for the receipt log. At least one is required.
+        #[command(flatten)]
+        checkpoint_keys: crate::cert::CheckpointKeys,
         /// Filter tool receipts by capability ID.
         #[arg(long)]
         capability: Option<String>,
@@ -297,7 +305,7 @@ pub(crate) enum EvidenceFederationPolicyCommands {
         /// Output JSON file for the signed policy document.
         #[arg(long)]
         output: PathBuf,
-        /// Persistent seed file used to sign the policy document.
+        /// Existing `federation_identity` role seed file (`chio key generate --role federation_identity`).
         #[arg(long)]
         signing_seed_file: PathBuf,
         /// Human-readable identifier for the issuing organization.
@@ -387,7 +395,7 @@ pub(crate) enum CertifyCommands {
         /// Certification criteria profile to apply.
         #[arg(long, default_value = "conformance-all-pass-v1")]
         criteria_profile: String,
-        /// Persistent seed file used to sign certification artifacts.
+        /// Existing `subject` role seed file of the certifier (`chio key generate --role subject`).
         #[arg(long)]
         signing_seed_file: PathBuf,
     },

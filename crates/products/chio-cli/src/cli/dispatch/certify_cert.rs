@@ -181,11 +181,7 @@ pub(crate) fn dispatch_certify(
     }
 }
 
-pub(crate) fn dispatch_cert(
-    command: CertCommands,
-    json_output: bool,
-    authority_seed_file: Option<PathBuf>,
-) -> Result<(), CliError> {
+pub(crate) fn dispatch_cert(command: CertCommands, json_output: bool) -> Result<(), CliError> {
     match command {
         CertCommands::Generate {
             session_id,
@@ -194,12 +190,13 @@ pub(crate) fn dispatch_cert(
             output,
             profile,
             session_keys,
+            kernel_seed,
         } => cert::cmd_cert_generate_with_profile(cert::CertificateGenerateOptions {
             session_id: &session_id,
             receipt_db: &cert_receipt_db,
             budget_limit,
             output: output.as_deref(),
-            authority_seed_file: authority_seed_file.as_deref(),
+            kernel_seed: &kernel_seed,
             session_keys: &session_keys,
             json_output,
             profile_path: profile.as_deref(),

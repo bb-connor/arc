@@ -297,7 +297,7 @@ pub(crate) enum PassportPolicyCommands {
         /// Relying-party identifier or audience string that owns this policy.
         #[arg(long)]
         verifier: String,
-        /// Persistent seed file used to sign the verifier policy.
+        /// Existing `subject` role seed file of the verifier (`chio key generate --role subject`).
         #[arg(long)]
         signing_seed_file: PathBuf,
         /// YAML or JSON file containing the raw verifier policy body.

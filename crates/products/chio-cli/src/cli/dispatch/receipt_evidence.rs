@@ -204,7 +204,9 @@ pub(crate) fn dispatch_evidence(
     match command {
         EvidenceCommands::Export {
             output,
-            kernel_seed_file,
+            kernel_seed,
+            receipt_keys,
+            checkpoint_keys,
             capability,
             agent_subject,
             since,
@@ -215,8 +217,24 @@ pub(crate) fn dispatch_evidence(
             federation_policy,
             require_proofs,
         } => {
-            let signing_key =
-                chio_control_plane::load_existing_authority_keypair(&kernel_seed_file)?;
+            // The commitment is signed with the kernel's Receipt role file,
+            // checked against the enrolled --kernel-receipt-key.
+            let (signer, signer_pin) = kernel_seed.receipt_signer("evidence export")?;
+            let enrolled = chio_core::crypto::DisjointRoleKeys::from_pins(
+                receipt_keys
+                    .receipt
+                    .iter()
+                    .cloned()
+                    .map(|key| (chio_core::crypto::AuthorityRole::Receipt, key)),
+            )
+            .map_err(|_| CliError::policy_error("--trusted-receipt-key repeats a key"))?;
+            let receipt_trust = chio_kernel::receipt_store::ReceiptTrustSource::fixed(
+                chio_kernel::receipt_store::TrustedKernelKeys::new(
+                    receipt_keys.receipt.iter().cloned(),
+                    &enrolled,
+                )
+                .map_err(|error| CliError::policy_error(error.to_string()))?,
+            );
             evidence_export::cmd_evidence_export(
                 &output,
                 capability.as_deref(),
@@ -231,7 +249,12 @@ pub(crate) fn dispatch_evidence(
                 receipt_db.as_deref(),
                 control_url.as_deref(),
                 control_token.as_deref(),
-                &signing_key,
+                evidence_export::EvidenceExportAuthorities {
+                    signer: std::sync::Arc::new(signer),
+                    signer_pin: &signer_pin,
+                    receipt_trust: &receipt_trust,
+                    checkpoint_keys: &checkpoint_keys.checkpoint,
+                },
             )
         }
         EvidenceCommands::Verify { input, trust } => {

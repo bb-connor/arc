@@ -207,8 +207,8 @@ pub(crate) enum FindingCommands {
         #[arg(long, verbatim_doc_comment)]
         evidence: PathBuf,
 
-        /// Ed25519 seed file for the challenger the document names: 64 hex
-        /// characters, optional `0x` prefix, surrounding whitespace ignored.
+        /// Existing `subject` role seed file of the challenger the document
+        /// names (`chio key generate --role subject`).
         /// Required for a buyer submission, because the signer must be that
         /// challenger. Refused for a venue audit, which carries no
         /// challenger at all.

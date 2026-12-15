@@ -8,9 +8,7 @@ use crate::federation_policy::{
     FederationAdmissionPolicyRegistry,
 };
 use crate::policy::{load_policy, DefaultCapability};
-use crate::{
-    certify, load_or_create_authority_keypair, require_control_token, trust_control, CliError,
-};
+use crate::{certify, require_control_token, trust_control, CliError};
 
 fn require_enterprise_providers_file(path: Option<&Path>) -> Result<&Path, CliError> {
     path.ok_or_else(|| {
@@ -699,14 +697,18 @@ pub(crate) fn cmd_trust_federated_delegation_policy_create(
     json_output: bool,
 ) -> Result<(), CliError> {
     let capability = load_single_default_capability(capability_policy_path)?;
-    let keypair = load_or_create_authority_keypair(signing_seed_file)?;
+    let signer = crate::load_schema_role_signer(
+        signing_seed_file,
+        trust_control::FEDERATED_DELEGATION_POLICY_SCHEMA,
+    )?;
+    let signer_public_key = chio_core::crypto::Signer::public_key(&signer)?;
     let created_at = crate::input::time::seconds()?;
     let body = trust_control::FederatedDelegationPolicyBody {
         schema: trust_control::FEDERATED_DELEGATION_POLICY_SCHEMA.to_string(),
         issuer: issuer.to_string(),
         partner: partner.to_string(),
         verifier: verifier.to_string(),
-        signer_public_key: keypair.public_key(),
+        signer_public_key: signer_public_key.clone(),
         created_at,
         expires_at,
         ttl_seconds: capability.ttl,
@@ -714,11 +716,16 @@ pub(crate) fn cmd_trust_federated_delegation_policy_create(
         purpose: purpose.map(str::to_string),
         parent_capability_id: parent_capability_id.map(str::to_string),
     };
-    let signature = keypair.sign_wrapped(
+    let (outcome, _) = chio_core::crypto::sign_wrapped_for_identity(
+        &signer,
+        &signer_public_key,
         trust_control::FEDERATED_DELEGATION_POLICY_SCHEMA,
-        &chio_core::canonical::CanonicalBytes::from_serializable(&body)?,
+        &body,
     )?;
-    let policy = trust_control::FederatedDelegationPolicyDocument { body, signature };
+    let policy = trust_control::FederatedDelegationPolicyDocument {
+        body,
+        signature: outcome.signature,
+    };
     trust_control::verify_federated_delegation_policy(&policy)?;
     fs::write(output_path, serde_json::to_vec_pretty(&policy)?)?;
 

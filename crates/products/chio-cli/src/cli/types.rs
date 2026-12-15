@@ -949,6 +949,10 @@ pub(crate) enum Commands {
         #[arg(long, default_value_t = false)]
         allow_ephemeral_receipts: bool,
 
+        /// The sidecar kernel's role seed files and enrolled keys.
+        #[command(flatten)]
+        kernel_seed: crate::KernelSeedDir,
+
         /// Print the chio-hermes config snippet (env vars + slash
         /// commands) on startup so users can copy/paste into their
         /// shell before running their agent. Off by default to keep
@@ -1076,6 +1080,11 @@ pub(crate) enum CertCommands {
 
         #[command(flatten)]
         session_keys: crate::cert::CertificateSessionKeys,
+
+        /// The kernel's role seed files; the certificate is signed with its
+        /// Receipt role file.
+        #[command(flatten)]
+        kernel_seed: crate::KernelSeedDir,
     },
 
     /// Verify a compliance certificate.

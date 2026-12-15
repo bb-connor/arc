@@ -133,6 +133,7 @@ chio-file-custody = { workspace = true }
 
 [dev-dependencies]
 chio-credit = { workspace = true }
+chio-control-plane = { workspace = true, features = ["test-support"] }
 chio-keyring = { workspace = true, features = ["test-support"] }
 chio-open-market = { workspace = true }
 chio-test-support = { workspace = true }

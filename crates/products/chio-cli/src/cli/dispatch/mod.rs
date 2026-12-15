@@ -276,7 +276,6 @@ pub(crate) fn run() {
             command,
             receipt_db,
             revocation_db,
-            authority_seed_file,
             budget_db,
             control_url,
             control_token,
@@ -327,7 +326,7 @@ pub(crate) fn run() {
         ),
         Commands::Proof { command } => dispatch_proof(command, json_output),
         Commands::Workflow { command } => dispatch_workflow(command, json_output),
-        Commands::Cert { command } => dispatch_cert(command, json_output, authority_seed_file),
+        Commands::Cert { command } => dispatch_cert(command, json_output),
         Commands::Pki { command } => dispatch_pki(command, json_output),
         Commands::Reputation { command } => dispatch_reputation(
             command,
@@ -388,6 +387,7 @@ pub(crate) fn run() {
             receipt_store,
             receipt_retention,
             allow_ephemeral_receipts,
+            kernel_seed,
             print_config,
         } => receipt_retention.into_config().and_then(|policy| {
             cmd_start(
@@ -395,7 +395,7 @@ pub(crate) fn run() {
                 &listen,
                 receipt_store.as_deref().or(receipt_db.as_deref()),
                 policy,
-                authority_seed_file.as_deref(),
+                &kernel_seed,
                 budget_db.as_deref(),
                 revocation_db.as_deref(),
                 control_url.as_deref(),

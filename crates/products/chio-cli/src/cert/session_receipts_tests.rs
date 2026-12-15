@@ -1,11 +1,11 @@
 #![cfg(test)]
 use super::*;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner};
 use chio_core::receipt::{
     body::{ChioReceipt, ChioReceiptBody},
     decision::ToolCallAction,
     kinds::*,
 };
-use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner};
 use chio_kernel_core::evidence_verify::CheckpointSigner;
 use chio_test_support::prelude::*;
 use serde_json::json;
@@ -104,7 +104,10 @@ fn append(f: &Fixture, count: u64) -> Result<(), Box<dyn std::error::Error>> {
 
 /// Sign the next checkpoint with the fixture's Checkpoint key.
 fn checkpoint(f: &Fixture, max_batch: u64) -> Result<(), Box<dyn std::error::Error>> {
-    let signer = RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(f.checkpoint_key.clone()));
+    let signer = RoleSigner::new(
+        AuthorityRole::Checkpoint,
+        Arc::new(f.checkpoint_key.clone()),
+    );
     f.store
         .create_next_receipt_checkpoint(max_batch, CheckpointSigner::new(&signer)?)?;
     Ok(())
@@ -143,7 +146,9 @@ fn record_lineage(f: &Fixture) -> Result<(), Box<dyn std::error::Error>> {
 /// Checkpoint and Capability pins, disjoint from the Receipt key.
 fn session_keys() -> CertificateSessionKeys {
     CertificateSessionKeys {
-        checkpoint: vec![chio_core::Keypair::from_seed(&[43; 32]).public_key()],
+        checkpoints: crate::cert::CheckpointKeys {
+            checkpoint: vec![chio_core::Keypair::from_seed(&[43; 32]).public_key()],
+        },
         capability: vec![chio_core::Keypair::from_seed(&[44; 32]).public_key()],
     }
 }
@@ -252,7 +257,7 @@ fn a_lineage_read_without_a_capability_key_fails_naming_the_flag() -> TestResult
     let without_capability = CertificateTrust::new(
         &[f.key.public_key()],
         &CertificateSessionKeys {
-            checkpoint: session_keys().checkpoint,
+            checkpoints: session_keys().checkpoints,
             capability: Vec::new(),
         },
     )?;

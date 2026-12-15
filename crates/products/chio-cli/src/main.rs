@@ -29,6 +29,7 @@ mod did;
 mod doctor;
 mod guard;
 mod guards;
+mod kernel_seed_dir;
 mod lineage;
 mod market;
 mod passport;
@@ -49,10 +50,10 @@ pub use chio_control_plane::{
     configure_capability_authority, configure_receipt_store, configure_revocation_store,
     durable_admission_sidecar_path, enterprise_federation, evidence_export, federation_policy,
     issuance, issue_default_capabilities, load_existing_authority_keypair,
-    load_or_create_authority_keypair, open_durable_admission_runtime, passport_verifier, policy,
-    reputation, require_control_token, rotate_authority_keypair, scim_lifecycle, trust_control,
-    validate_distinct_database_paths, validate_durable_admission_participant_paths, CliError,
-    DurableAdmissionRuntime,
+    load_or_create_authority_keypair, load_schema_role_signer, open_durable_admission_runtime,
+    passport_verifier, policy, reputation, require_control_token, rotate_authority_keypair,
+    scim_lifecycle, trust_control, validate_distinct_database_paths,
+    validate_durable_admission_participant_paths, CliError, DurableAdmissionRuntime,
 };
 pub use chio_mcp_remote as remote_mcp;
 
@@ -95,6 +96,7 @@ use crate::policy::load_policy;
 
 #[path = "cli/types.rs"]
 mod types_cli;
+pub(crate) use kernel_seed_dir::KernelSeedDir;
 pub(crate) use types_cli::{
     ApiCommands, ArenaCommands, CertCommands, CertifierPinsFile, CertifyCommands,
     CertifyRegistryCommands, CheckMode, ChioAttestCommands, ChioBuyerCommands,

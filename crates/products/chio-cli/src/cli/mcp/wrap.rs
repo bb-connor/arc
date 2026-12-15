@@ -25,7 +25,7 @@ use super::ide::IdeTarget;
 use super::manifest::load_manifest_allowlist;
 #[path = "wrap/authorities.rs"]
 mod authorities;
-use authorities::{load_local, StrictWrap};
+use authorities::StrictWrap;
 
 const MCP_WRAP_PROTOCOL_VERSION: &str = "2025-11-25";
 const MAX_MCP_WRAP_FRAME_BYTES: usize = 1024 * 1024;
@@ -137,10 +137,10 @@ pub(crate) struct McpWrapArgs {
     )]
     pub(crate) strict_execution_nonce: bool,
 
-    /// Directory containing private receipt.seed, dispatch.seed and capability.seed
-    /// files. Required for strict execution.
-    #[arg(long, value_name = "DIR", requires = "strict_execution_nonce")]
-    pub(crate) kernel_seed_dir: Option<std::path::PathBuf>,
+    /// The kernel role seed files. Required for strict execution and
+    /// refused without it.
+    #[command(flatten)]
+    pub(crate) kernel_seed: crate::KernelSeedDir,
 
     /// Independent Manifest public key in `pk1.` format. Required for strict
     /// in-process fixtures.
@@ -157,14 +157,28 @@ pub(crate) struct McpWrapArgs {
     pub(crate) command: Vec<String>,
 }
 
+/// The strict-execution kernel authorities. The seed directory belongs to
+/// strict execution only, so it is refused without it.
+fn strict_authorities(
+    args: &McpWrapArgs,
+) -> Result<Option<chio_kernel::KernelAuthorities>, CliError> {
+    match (args.strict_execution_nonce, args.kernel_seed.is_set()) {
+        (true, _) => args
+            .kernel_seed
+            .authorities("--strict-execution-nonce")
+            .map(Some),
+        (false, true) => Err(CliError::cli_other_error(
+            "--kernel-seed-dir applies only with --strict-execution-nonce",
+        )),
+        (false, false) => Ok(None),
+    }
+}
+
 /// Render the wrap loop output for the dispatch arm. The default gate
 /// reads the user's promoted manifest from disk; if no manifest is
 /// supplied, every tool denies.
 pub(crate) fn cmd_mcp_wrap_run(args: &McpWrapArgs) -> Result<(), CliError> {
-    let authorities = args
-        .strict_execution_nonce
-        .then(|| load_local(args.kernel_seed_dir.as_deref()))
-        .transpose()?;
+    let authorities = strict_authorities(args)?;
     let allowed = match args.manifest.as_ref() {
         Some(path) => load_manifest_allowlist(path, &args.server_id)?,
         None => std::collections::BTreeSet::new(),
@@ -751,7 +765,9 @@ pub(crate) fn cmd_mcp_wrap_e2e_fixture(
         .strict_execution_nonce
         .then(|| {
             StrictWrap::fixture(
-                load_local(args.kernel_seed_dir.as_deref())?,
+                strict_authorities(args)?.ok_or_else(|| {
+                    CliError::cli_other_error("--strict-execution-nonce requires --kernel-seed-dir")
+                })?,
                 &args.server_id,
                 args.display_name.as_deref().unwrap_or(&args.server_id),
                 args.fixture_manifest_key.as_deref(),

@@ -15,7 +15,10 @@ mod session_receipts;
 use session_receipts::{certificate_entries, load_session_receipts, snapshot_reference};
 mod profile;
 mod trust;
-pub(crate) use trust::{CertificateReceiptKeys, CertificateSessionKeys, CertificateTrust};
+pub(crate) use trust::{
+    parse_trusted_pk1, CertificateReceiptKeys, CertificateSessionKeys, CertificateTrust,
+    CheckpointKeys,
+};
 
 #[cfg(test)]
 #[path = "cert/session_receipts_tests.rs"]
@@ -28,7 +31,7 @@ pub(crate) struct CertificateGenerateOptions<'a> {
     pub receipt_db: &'a Path,
     pub budget_limit: u64,
     pub output: Option<&'a Path>,
-    pub authority_seed_file: Option<&'a Path>,
+    pub kernel_seed: &'a crate::KernelSeedDir,
     pub session_keys: &'a CertificateSessionKeys,
     pub json_output: bool,
     pub profile_path: Option<&'a Path>,
@@ -42,15 +45,15 @@ pub(crate) fn cmd_cert_generate_with_profile(
         receipt_db,
         budget_limit,
         output,
-        authority_seed_file,
+        kernel_seed,
         session_keys,
         json_output,
         profile_path,
     } = options;
-    let default_seed_path = std::path::PathBuf::from(".chio-authority-seed");
-    let keypair =
-        crate::load_existing_authority_keypair(authority_seed_file.unwrap_or(&default_seed_path))?;
-    let trust = CertificateTrust::new(&[keypair.public_key()], session_keys)?;
+    // The kernel that signed the session's receipts signs the certificate
+    // with the same Receipt role file.
+    let (signer, signer_key) = kernel_seed.receipt_signer("cert generate")?;
+    let trust = CertificateTrust::new(&[signer_key], session_keys)?;
     let config = profile::load_profile(
         profile_path,
         &trust,
@@ -67,7 +70,7 @@ pub(crate) fn cmd_cert_generate_with_profile(
         session_id,
         &entries,
         &config,
-        &keypair,
+        &signer,
         &chio_acp_proxy::AcpClock::default(),
         snapshot_reference(&snapshot),
     )

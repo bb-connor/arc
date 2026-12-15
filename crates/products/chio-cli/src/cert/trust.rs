@@ -32,17 +32,26 @@ pub(crate) struct CertificateReceiptKeys {
     pub(crate) receipt: Vec<PublicKey>,
 }
 
-/// Checkpoint and Capability keys for an authenticated session read.
-#[derive(clap::Args, Clone)]
-pub(crate) struct CertificateSessionKeys {
+/// Checkpoint keys trusted for the receipt log: the one
+/// `--trusted-checkpoint-key` definition.
+#[derive(clap::Args, Clone, Default)]
+pub(crate) struct CheckpointKeys {
     /// Canonical pk1. Checkpoint public key trusted for the receipt log.
-    /// Repeat for each signer. Required to read a retained session.
+    /// Repeat for each signer.
     #[arg(
         long = "trusted-checkpoint-key",
         value_name = "PK1_PUBLIC_KEY",
         value_parser = parse_trusted_pk1
     )]
     pub(crate) checkpoint: Vec<PublicKey>,
+}
+
+/// Checkpoint and Capability keys for an authenticated session read.
+#[derive(clap::Args, Clone)]
+pub(crate) struct CertificateSessionKeys {
+    /// Checkpoint keys. Required to read a retained session.
+    #[command(flatten)]
+    pub(crate) checkpoints: CheckpointKeys,
 
     /// Canonical pk1. Capability issuer public key trusted for capability
     /// lineage the session read consults. Repeat for each issuer. Without
@@ -77,6 +86,7 @@ impl CertificateTrust {
             .map(|key| (AuthorityRole::Receipt, key.clone()))
             .chain(
                 session
+                    .checkpoints
                     .checkpoint
                     .iter()
                     .map(|key| (AuthorityRole::Checkpoint, key.clone())),
@@ -94,7 +104,7 @@ impl CertificateTrust {
         })?;
         Ok(Self {
             receipt: receipt.to_vec(),
-            has_checkpoint_keys: !session.checkpoint.is_empty(),
+            has_checkpoint_keys: !session.checkpoints.checkpoint.is_empty(),
             has_capability_keys: !session.capability.is_empty(),
             roles,
         })
@@ -140,7 +150,9 @@ mod tests {
 
     fn session(checkpoint: &[PublicKey], capability: &[PublicKey]) -> CertificateSessionKeys {
         CertificateSessionKeys {
-            checkpoint: checkpoint.to_vec(),
+            checkpoints: CheckpointKeys {
+                checkpoint: checkpoint.to_vec(),
+            },
             capability: capability.to_vec(),
         }
     }
@@ -152,7 +164,10 @@ mod tests {
             (vec![shared.clone()], session(&[shared.clone()], &[key(2)])),
             (vec![shared.clone()], session(&[key(2)], &[shared.clone()])),
             (vec![key(2)], session(&[shared.clone()], &[shared.clone()])),
-            (vec![shared.clone(), shared.clone()], session(&[key(2)], &[key(3)])),
+            (
+                vec![shared.clone(), shared.clone()],
+                session(&[key(2)], &[key(3)]),
+            ),
         ] {
             assert!(CertificateTrust::new(&receipt, &session).is_err());
         }

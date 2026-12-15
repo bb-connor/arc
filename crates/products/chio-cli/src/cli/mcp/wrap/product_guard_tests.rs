@@ -42,6 +42,15 @@ fn local_directory(contents: [(AuthorityRole, u8); 3]) -> TestResult<tempfile::T
 }
 
 #[cfg(unix)]
+fn load_local(
+    directory: Option<&std::path::Path>,
+) -> Result<chio_kernel::KernelAuthorities, CliError> {
+    crate::KernelSeedDir {
+        kernel_seed_dir: directory.map(std::path::Path::to_path_buf),
+    }
+    .authorities("--strict-execution-nonce")
+}
+
 fn test_authorities() -> TestResult<chio_kernel::KernelAuthorities> {
     let dir = local_directory(LOCAL_SLOTS)?;
     Ok(load_local(Some(dir.path()))?)

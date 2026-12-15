@@ -285,7 +285,8 @@ pub use chio_keyring::seed_file::SeedBinding;
 pub use role_seed_source::RoleSeedDirectory;
 mod signing_custody;
 pub use signing_custody::{
-    load_existing_authority_keypair, load_role_seed, read_private_signing_custody,
+    load_existing_authority_keypair, load_role_seed, load_schema_role_signer,
+    read_private_signing_custody,
 };
 
 pub fn issue_default_capabilities(
@@ -322,11 +323,11 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
-    use chio_errors::ErrorCodeSpec;
     use chio_errors::_generated::error_codes::{
         CLI_IO, CLI_YAML, GUARD_DENIED, MANIFEST_SCHEMA_INVALID, MANIFEST_SIGNATURE_INVALID,
         PROVIDER_TOOL_SERVER_ERROR, REPLAY_DETERMINISTIC_MISMATCH,
     };
+    use chio_errors::ErrorCodeSpec;
     use chio_guards::PostInvocationPipeline;
     use chio_kernel::KernelConfig;
 
