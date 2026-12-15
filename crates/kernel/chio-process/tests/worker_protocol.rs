@@ -242,10 +242,23 @@ async fn governed_worker_input_cannot_bypass_authentication_or_select_a_capabili
     Ok(())
 }
 
+/// Every wait on dispatch is bounded, so a dispatch that never reaches the
+/// tool, or a shutdown that never drains, fails the test instead of hanging.
+const WAIT_BOUND: std::time::Duration = std::time::Duration::from_secs(30);
+
+async fn bounded<T>(what: &str, future: impl std::future::Future<Output = T>) -> Result<T> {
+    tokio::time::timeout(WAIT_BOUND, future)
+        .await
+        .map_err(|_| format!("{what} did not complete within {WAIT_BOUND:?}").into())
+}
+
 async fn request(service: &WorkerService, secret: &str, operation: Value) -> Result<Value> {
-    Ok(serde_json::from_slice(
-        &service.handle_frame(&frame(secret, operation)).await,
-    )?)
+    let response = bounded(
+        "worker request",
+        service.handle_frame(&frame(secret, operation)),
+    )
+    .await?;
+    Ok(serde_json::from_slice(&response)?)
 }
 
 #[tokio::test]
@@ -449,10 +462,10 @@ async fn revocation_during_dispatch_withholds_output_and_a_new_credential_recove
     let bytes = frame(credential.expose_secret(), invoke("one"));
     let task_service = service.clone();
     let task = tokio::spawn(async move { task_service.handle_frame(&bytes).await });
-    entered.notified().await;
+    bounded("tool dispatch start", entered.notified()).await?;
     service.revoke_credentials("root")?;
     release.notify_one();
-    let response: Value = serde_json::from_slice(&task.await?)?;
+    let response: Value = serde_json::from_slice(&bounded("revoked dispatch", task).await??)?;
     assert_eq!(response["error"]["code"], "unauthenticated");
     let replacement = service.issue_credential("root", cap.expires_at)?;
     let recovered = request(&service, replacement.expose_secret(), invoke("one")).await?;
@@ -545,13 +558,13 @@ async fn disconnected_worker_does_not_abort_dispatch_and_shutdown_drains_calls()
     let mut bytes = frame(credential.expose_secret(), invoke("one"));
     bytes.push(b'\n');
     stream.write_all(&bytes).await?;
-    entered.notified().await;
+    bounded("tool dispatch start", entered.notified()).await?;
     drop(stream);
     stop.send(()).map_err(|_| "shutdown channel closed")?;
     tokio::task::yield_now().await;
     assert!(!task.is_finished());
     release.notify_one();
-    task.await??;
+    bounded("listener drain", task).await???;
     assert!(!socket.exists());
     assert_eq!(
         request(&service, credential.expose_secret(), invoke("one")).await?["result"]["verdict"],
@@ -622,7 +635,7 @@ async fn framing_is_bounded_and_socket_paths_are_not_clobbered() -> Result {
     assert_eq!(runtime.process("root")?.tree_calls, 0);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     stop.send(()).map_err(|_| "shutdown channel closed")?;
-    task.await??;
+    bounded("listener shutdown", task).await???;
     Ok(())
 }
 
