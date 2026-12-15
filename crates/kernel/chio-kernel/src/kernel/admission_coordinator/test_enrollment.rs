@@ -382,45 +382,21 @@ fn prepare_local(
         return Err(DurableAdmissionRuntime::authority_mismatch());
     }
     let plan = checked_plan(kernel.durable_post_return_plan()?, expected_hook)?;
-    let retained = RetainedToolAdmissionRequestV1::from_admission(
+    // The kernel's own derivation, so an enrollment cannot drift from admission.
+    let (binding, retained) = kernel.tool_admission_binding(ToolAdmissionBindingInput {
         request,
-        &matching,
-        &plan.frozen_steps,
-        security,
-        &profile,
-        receipt,
-        None,
-    )
-    .map_err(durable_store_error)?;
-    let immutable = immutable_tool_admission_request_hash(
-        request, &matching, &plan, security, &profile, receipt, None,
-    )?;
-    let action = ToolCallAction::from_parameters(request.arguments.clone())
-        .map_err(|_| DurableAdmissionRuntime::authority_mismatch())?;
-    let binding = AdmissionOperationBindingV1::new(AdmissionOperationBindingInputV1 {
-        kind: AdmissionOperationKind::ToolDispatch,
+        matching_grants: &matching,
+        post_return_plan: &plan,
+        security_binding: security,
+        authority_profile: &profile,
+        signing_identity: receipt,
+        admitted_receipt_metadata: None,
         namespace: kernel.receipt_namespace_for_tenant(snapshot, ReceiptTenant::LocalSystem)?,
-        request_id: AdmissionIdentifier::try_new("request_id", &request.request_id)?,
-        capability_id: AdmissionIdentifier::try_new("capability_id", &request.capability.id)?,
-        authorization_capability_hash: admission_digest(
-            "authorization_capability_hash",
-            &request.capability,
-        )?,
-        request_binding: AdmissionRequestBindingV1::new_with_action_parameter_hash(
-            immutable,
-            AdmissionDigest::try_new("action_parameter_hash", action.parameter_hash)?,
-            AdmissionParticipantRequirements {
-                payment,
-                approval: matches!(
-                    selection,
-                    LocalProfile::Cumulative(_) | LocalProfile::Governed
-                ),
-                broker_attempt: true,
-                budget_capture: true,
-                ..AdmissionParticipantRequirements::NONE
-            },
-        )?,
-        policy_hash: AdmissionDigest::try_new("policy_hash", kernel.config.policy_hash.clone())?,
+        participants: ToolAdmissionParticipants {
+            execution_nonce: false,
+            payment,
+            observation_attempt_zero: false,
+        },
         effect_class: if payment {
             SideEffectClass::Monetary
         } else {
