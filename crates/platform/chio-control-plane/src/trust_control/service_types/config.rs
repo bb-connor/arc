@@ -136,6 +136,11 @@ pub struct TrustServiceConfig {
     pub trusted_partner_issuers_file: Option<PathBuf>,
     pub passport_issuance_offers_file: Option<PathBuf>,
     pub certification_registry_file: Option<PathBuf>,
+    /// Pinned certifier keys (pk1, Subject role), read by
+    /// [`crate::certify::load_certifier_pins`] once at startup. `None`
+    /// refuses every certification publish with `CERTIFIER_PINS_UNCONFIGURED`;
+    /// an unreadable, malformed or empty file refuses to start.
+    pub trusted_certifier_keys_file: Option<PathBuf>,
     pub certification_discovery_file: Option<PathBuf>,
     pub issuance_policy: Option<crate::policy::ReputationIssuancePolicy>,
     pub runtime_assurance_policy: Option<crate::policy::RuntimeAssuranceIssuancePolicy>,
@@ -558,6 +563,7 @@ mod service_config_tests {
             revocation_partners_file: None,
             trusted_partner_issuers_file: None,
             trusted_passport_verifier_policy_keys_file: None,
+            trusted_certifier_keys_file: None,
             passport_issuance_offers_file: None,
             certification_registry_file: None,
             certification_discovery_file: None,

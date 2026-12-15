@@ -9,6 +9,13 @@ use chio_appraisal::{
 use chio_core::capability::trust_policy::{AttestationTrustPolicy, AttestationTrustRule};
 use chio_test_support::prelude::*;
 
+fn attestation_signer(authority: &chio_core::crypto::Keypair) -> chio_core::crypto::RoleSigner {
+    chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::TrustServiceAttestation,
+        std::sync::Arc::new(authority.clone()),
+    )
+}
+
 fn unsigned_evidence() -> RuntimeAttestationEvidence {
     let now = unix_timestamp_now().test_expect("clock for observation fixture");
     RuntimeAttestationEvidence {
@@ -103,8 +110,7 @@ fn raw_attestation_export_without_policy_is_only_observation() {
     let authority = crate::load_or_create_authority_keypair(&seed)
         .test_expect("owner provisions local authority");
     let report = build_signed_runtime_attestation_appraisal_report(
-        Some(&seed),
-        None,
+        &ExportSigners::new(Some(&attestation_signer(&authority)), None),
         None,
         &unsigned_evidence(),
     )
@@ -133,8 +139,7 @@ fn raw_attestation_export_matching_policy_is_only_observation() {
         .test_expect("unsigned selectors match the rule");
     assert_eq!(resolved.effective_tier, RuntimeAssuranceTier::Verified);
     let report = build_signed_runtime_attestation_appraisal_report(
-        Some(&seed),
-        None,
+        &ExportSigners::new(Some(&attestation_signer(&authority)), None),
         Some(&policy),
         &evidence,
     )
@@ -155,8 +160,7 @@ fn raw_attestation_export_import_cannot_restore_authority() {
             .test_expect("owner provisions local authority");
         let policy = matching_policy();
         let signed_result = build_signed_runtime_attestation_appraisal_result(
-            Some(&seed),
-            None,
+            &ExportSigners::new(Some(&attestation_signer(&authority)), None),
             configured.then_some(&policy),
             &RuntimeAttestationAppraisalResultExportRequest {
                 issuer: "trusted-exporter".to_owned(),

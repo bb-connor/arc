@@ -161,6 +161,7 @@ pub(crate) async fn handle_issue_portable_reputation_summary(
     }
     match service_runtime::reputation::issue_signed_portable_reputation_summary(
         &state.config,
+        &ExportSigners::from_state(&state),
         state.receipt_store.as_deref(),
         &request,
     ) {
@@ -177,8 +178,11 @@ pub(crate) async fn handle_issue_portable_negative_event(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::ReputationWrite) {
         return response;
     }
-    match service_runtime::reputation::issue_signed_portable_negative_event(&state.config, &request)
-    {
+    match service_runtime::reputation::issue_signed_portable_negative_event(
+        &state.config,
+        &ExportSigners::from_state(&state),
+        &request,
+    ) {
         Ok(artifact) => Json(artifact).into_response(),
         Err(error) => plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }

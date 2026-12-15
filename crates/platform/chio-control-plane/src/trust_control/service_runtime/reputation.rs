@@ -2,6 +2,7 @@ use super::*;
 
 pub fn issue_signed_portable_reputation_summary(
     config: &TrustServiceConfig,
+    signers: &ExportSigners<'_>,
     receipt_store: Option<&SqliteReceiptStore>,
     request: &PortableReputationSummaryIssueRequest,
 ) -> Result<SignedPortableReputationSummary, CliError> {
@@ -12,10 +13,7 @@ pub fn issue_signed_portable_reputation_summary(
         ));
     };
     let selection = ReportReceiptTrust::select(receipt_store, &config.receipt_trust)?;
-    let signer_keypair = load_report_signer::<chio_credentials::PortableReputationSummaryArtifact>(
-        config.authority_seed_path.as_deref(),
-        config.authority_db_path.as_deref(),
-    )?;
+    let signer_keypair = signers.signer::<chio_credentials::PortableReputationSummaryArtifact>()?;
     let local_operator = public_generic_registry_publisher(config)?;
     let issued_at = request.issued_at.unwrap_or(now_unix_secs()?);
     let read_context = chio_kernel::ReceiptReadContext::admin_service();
@@ -61,7 +59,7 @@ pub fn issue_signed_portable_reputation_summary(
         },
     )?;
     selection.checked(|| {
-        SignedPortableReputationSummary::sign(artifact, &signer_keypair).map_err(|error| {
+        signer_keypair.sign(artifact).map_err(|error| {
             CliError::cli_other_error(format!(
                 "failed to sign portable reputation summary artifact: {error}"
             ))
@@ -71,12 +69,10 @@ pub fn issue_signed_portable_reputation_summary(
 
 pub fn issue_signed_portable_negative_event(
     config: &TrustServiceConfig,
+    signers: &ExportSigners<'_>,
     request: &PortableNegativeEventIssueRequest,
 ) -> Result<SignedPortableNegativeEvent, CliError> {
-    let signer_keypair = load_report_signer::<chio_credentials::PortableNegativeEventArtifact>(
-        config.authority_seed_path.as_deref(),
-        config.authority_db_path.as_deref(),
-    )?;
+    let signer_keypair = signers.signer::<chio_credentials::PortableNegativeEventArtifact>()?;
     let local_operator = public_generic_registry_publisher(config)?;
     let issued_at = request.published_at.unwrap_or(now_unix_secs()?);
     let artifact = build_portable_negative_event_artifact(
@@ -85,7 +81,7 @@ pub fn issue_signed_portable_negative_event(
         request,
         issued_at,
     )?;
-    SignedPortableNegativeEvent::sign(artifact, &signer_keypair).map_err(|error| {
+    signer_keypair.sign(artifact).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to sign portable negative event artifact: {error}"
         ))

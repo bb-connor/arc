@@ -10,8 +10,7 @@ pub(crate) async fn handle_runtime_attestation_appraisal_report(
     }
 
     match build_signed_runtime_attestation_appraisal_report(
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         state.config.runtime_assurance_policy.as_ref(),
         &request.runtime_attestation,
     ) {
@@ -33,8 +32,7 @@ pub(crate) async fn handle_runtime_attestation_appraisal_result_export(
     }
 
     match build_signed_runtime_attestation_appraisal_result(
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         state.config.runtime_assurance_policy.as_ref(),
         &request,
     ) {
