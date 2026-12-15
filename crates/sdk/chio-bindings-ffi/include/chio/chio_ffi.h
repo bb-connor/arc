@@ -15,6 +15,8 @@
 
 #define CHIO_FFI_NO_MAX_DELEGATION_DEPTH UINT32_MAX
 
+#define CHIO_FFI_SEED_LEN 32
+
 #define CHIO_FFI_STATUS_OK 0
 
 #define CHIO_FFI_STATUS_ERROR 1
@@ -105,6 +107,10 @@
 
 #define CHIO_FFI_ERROR_UNRESOLVED_SIGNER 41
 
+#define CHIO_FFI_ERROR_INVALID_SEED 42
+
+#define CHIO_FFI_ERROR_BUFFER_TOO_SMALL 43
+
 #define CHIO_FFI_ERROR_INTERNAL 255
 
 typedef struct {
@@ -156,6 +162,20 @@ ChioFfiResult chio_verify_signed_manifest_json(const char *input_json,
                                                const char *server_id,
                                                const char *keys_json,
                                                const char *pins_json);
+
+ChioFfiResult chio_generate_seed(uint8_t *seed_out, size_t seed_out_len);
+
+ChioFfiResult chio_public_key_from_seed(const uint8_t *seed, size_t seed_len);
+
+ChioFfiResult chio_key_id(const char *public_key);
+
+ChioFfiResult chio_signing_input(const char *schema_id, const char *input_json);
+
+ChioFfiResult chio_sign_json(const char *schema_id,
+                             const char *input_json,
+                             const char *role,
+                             const uint8_t *seed,
+                             size_t seed_len);
 
 #ifdef __cplusplus
 }  // extern "C"

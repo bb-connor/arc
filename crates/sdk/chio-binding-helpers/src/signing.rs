@@ -36,8 +36,19 @@ pub fn is_valid_key_id(value: &str) -> bool {
     KeyId::from_hex(value).is_ok()
 }
 
+/// The length of an ML-DSA-87 seed (FIPS 204 `xi`).
+pub const SEED_LEN: usize = 32;
+
+/// A fresh seed from the operating system's random source. A failed draw
+/// ends the process, as [`Keypair::generate`] does: no seed is ever derived
+/// from a weaker source.
 #[must_use]
-pub fn public_key_from_seed(seed: &Zeroizing<[u8; 32]>) -> String {
+pub fn generate_seed() -> Zeroizing<[u8; SEED_LEN]> {
+    Zeroizing::new(Keypair::generate().seed_bytes())
+}
+
+#[must_use]
+pub fn public_key_from_seed(seed: &[u8; SEED_LEN]) -> String {
     Keypair::from_seed(seed).public_key().to_text()
 }
 
@@ -84,6 +95,18 @@ fn evidence(
         key_id: id.to_hex(),
         signature: signature.to_text(),
     })
+}
+
+/// Sign under `role` with the key `seed` expands to. The role signer refuses
+/// a schema whose registered role is not `role`, before any signing.
+pub fn sign_json_with_seed(
+    schema_id: &str,
+    json: &str,
+    role: AuthorityRole,
+    seed: &[u8; SEED_LEN],
+) -> Result<WrappedJsonSignature> {
+    let signer = RoleSigner::new(role, std::sync::Arc::new(Keypair::from_seed(seed)));
+    sign_json(schema_id, json, &signer)
 }
 
 pub fn sign_json(schema_id: &str, json: &str, signer: &RoleSigner) -> Result<WrappedJsonSignature> {
