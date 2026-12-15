@@ -516,69 +516,9 @@
     },
     {
       "canonical_body": "{\"a\":1}",
-      "id": "chio.commerce.escrow-acceptance.v1",
-      "schema_id": "chio.commerce.escrow-acceptance.v1",
-      "wrapper_hex": "6368696f2e7369676e696e672d777261707065722e7632000366f5f98348fdbea8216f5d82a42d3c85a9074273901137c2d249414d219a425c096e7e9a0ca5cc5dda9762b3bee81496f1aa0ba6cdb4e6ab7b2fe4f569da24efb7a8298f905ae743dbe2152e162415f62a16d2d5ac5c78816dcd57114e7a574729b813988f1d0984cf6f38c4fcc9a37ea9fec3da351983536f72785d7ab707"
-    },
-    {
-      "canonical_body": "{\"a\":1}",
-      "id": "chio.commerce.federation-trust-bundle.v1",
-      "schema_id": "chio.commerce.federation-trust-bundle.v1",
-      "wrapper_hex": "6368696f2e7369676e696e672d777261707065722e763200dffd3c5b4f9d3e23c4a03d7144a546e9ba8cc54c49f6a7a6d2cb6dec97910c469bc6079b2b3c3a8c847e894247df6250510581197f6f76d82433ae004cccca67efb7a8298f905ae743dbe2152e162415f62a16d2d5ac5c78816dcd57114e7a574729b813988f1d0984cf6f38c4fcc9a37ea9fec3da351983536f72785d7ab707"
-    },
-    {
-      "canonical_body": "{\"a\":1}",
-      "id": "chio.commerce.payment-lifecycle.v1",
-      "schema_id": "chio.commerce.payment-lifecycle.v1",
-      "wrapper_hex": "6368696f2e7369676e696e672d777261707065722e76320014bd76d207f3235d2f1c4476c5206f64186f8091cdf247922956b03a0ee839547b1599d5aac879f69d3e9c44450da10eafa6e5e2d8514cb7f3ba9fc156f9c447efb7a8298f905ae743dbe2152e162415f62a16d2d5ac5c78816dcd57114e7a574729b813988f1d0984cf6f38c4fcc9a37ea9fec3da351983536f72785d7ab707"
-    },
-    {
-      "canonical_body": "{\"a\":1}",
-      "id": "chio.commerce.provider-discovery-snapshot.v1",
-      "schema_id": "chio.commerce.provider-discovery-snapshot.v1",
-      "wrapper_hex": "6368696f2e7369676e696e672d777261707065722e763200aad1e82612fbbf567f00000a9788614baa745c4b010ae10d88517d2a13051dff88a6c04b39dbe2750ea6ef90c8cce06cb0eb3f3112651d0cc41827e91f543ab8efb7a8298f905ae743dbe2152e162415f62a16d2d5ac5c78816dcd57114e7a574729b813988f1d0984cf6f38c4fcc9a37ea9fec3da351983536f72785d7ab707"
-    },
-    {
-      "canonical_body": "{\"a\":1}",
-      "id": "chio.commerce.provider-passport.v1",
-      "schema_id": "chio.commerce.provider-passport.v1",
-      "wrapper_hex": "6368696f2e7369676e696e672d777261707065722e7632006770f9d7b20dd2b2c351b53724f218442625c2ab7ff524a1bccd78c6436ffadfaa05a3e7abebc5fd0452f5285d0c54c53d55f640e5d8fa581789af43729a306cefb7a8298f905ae743dbe2152e162415f62a16d2d5ac5c78816dcd57114e7a574729b813988f1d0984cf6f38c4fcc9a37ea9fec3da351983536f72785d7ab707"
-    },
-    {
-      "canonical_body": "{\"a\":1}",
-      "id": "chio.commerce.provider-selection-report.v1",
-      "schema_id": "chio.commerce.provider-selection-report.v1",
-      "wrapper_hex": "6368696f2e7369676e696e672d777261707065722e763200d89476c336a9904c7c68384554a3c748e28a960dee0acede7a2eab2a4c3d5e55db262c78ba789c4f522bc2f42ba057ec4d10fc9ad021655e1d5c1fa727181258efb7a8298f905ae743dbe2152e162415f62a16d2d5ac5c78816dcd57114e7a574729b813988f1d0984cf6f38c4fcc9a37ea9fec3da351983536f72785d7ab707"
-    },
-    {
-      "canonical_body": "{\"a\":1}",
-      "id": "chio.commerce.reputation-snapshot.v1",
-      "schema_id": "chio.commerce.reputation-snapshot.v1",
-      "wrapper_hex": "6368696f2e7369676e696e672d777261707065722e763200bc40d1377cbf5a76761e2457d2df36707bfb1d960cbfbc46c67f500754d29bebb0f25b9cb6d60fd1c0555a3b046b5edcdb57ef9e1368373da4ce113caf520b11efb7a8298f905ae743dbe2152e162415f62a16d2d5ac5c78816dcd57114e7a574729b813988f1d0984cf6f38c4fcc9a37ea9fec3da351983536f72785d7ab707"
-    },
-    {
-      "canonical_body": "{\"a\":1}",
-      "id": "chio.commerce.reservation-receipt.v1",
-      "schema_id": "chio.commerce.reservation-receipt.v1",
-      "wrapper_hex": "6368696f2e7369676e696e672d777261707065722e763200e5c6f013ef8d42c8e4eb263a43c3426d2ce03396192e18e4252999aadab11c3d00a0914d530c001a56665adf7c8ab26f9e75653a3f3f619de4c078837ecc9abaefb7a8298f905ae743dbe2152e162415f62a16d2d5ac5c78816dcd57114e7a574729b813988f1d0984cf6f38c4fcc9a37ea9fec3da351983536f72785d7ab707"
-    },
-    {
-      "canonical_body": "{\"a\":1}",
       "id": "chio.commerce.settlement-packet.v1",
       "schema_id": "chio.commerce.settlement-packet.v1",
       "wrapper_hex": "6368696f2e7369676e696e672d777261707065722e763200ed9e39d14417f7dd07550217c6db8ae4dbca819026d90cc0ef495fcb33a53abf7ea3b347eade1200e91f04612e3f2a4da0b693380fd3ceedb112d87b7774489aefb7a8298f905ae743dbe2152e162415f62a16d2d5ac5c78816dcd57114e7a574729b813988f1d0984cf6f38c4fcc9a37ea9fec3da351983536f72785d7ab707"
-    },
-    {
-      "canonical_body": "{\"a\":1}",
-      "id": "chio.commerce.sla-commitment.v1",
-      "schema_id": "chio.commerce.sla-commitment.v1",
-      "wrapper_hex": "6368696f2e7369676e696e672d777261707065722e76320027432686843ec359e9fefb1b2f40e17f72f9ef98941df0cd99836f0bd44b0073929b68a09d7fe5b4ededd33591444e26c3e28ffe56ad5a87a2f36714de112c91efb7a8298f905ae743dbe2152e162415f62a16d2d5ac5c78816dcd57114e7a574729b813988f1d0984cf6f38c4fcc9a37ea9fec3da351983536f72785d7ab707"
-    },
-    {
-      "canonical_body": "{\"a\":1}",
-      "id": "chio.commerce.sla-performance-report.v1",
-      "schema_id": "chio.commerce.sla-performance-report.v1",
-      "wrapper_hex": "6368696f2e7369676e696e672d777261707065722e763200e279a7fe7428e498fda1dabd32de7debc3494de9648240a986712cb07a6a27c2f44f1df6a37254e7513f161930672a41d25321e53308b112b3e0ccf08e2d033cefb7a8298f905ae743dbe2152e162415f62a16d2d5ac5c78816dcd57114e7a574729b813988f1d0984cf6f38c4fcc9a37ea9fec3da351983536f72785d7ab707"
     },
     {
       "canonical_body": "{\"a\":1}",
@@ -1017,12 +957,6 @@
       "id": "chio.finding.hosted-quota-alert.v1",
       "schema_id": "chio.finding.hosted-quota-alert.v1",
       "wrapper_hex": "6368696f2e7369676e696e672d777261707065722e76320055fafe55dae781ea91ee2f683910f9e4297b07ca8b23179f8df6a488d7cd08765224cbb3da09a25254eb88f4187d9fb9af668dd3df48ff60d24afb08e009e8ddefb7a8298f905ae743dbe2152e162415f62a16d2d5ac5c78816dcd57114e7a574729b813988f1d0984cf6f38c4fcc9a37ea9fec3da351983536f72785d7ab707"
-    },
-    {
-      "canonical_body": "{\"a\":1}",
-      "id": "chio.finding.hosted-replication-check.v1",
-      "schema_id": "chio.finding.hosted-replication-check.v1",
-      "wrapper_hex": "6368696f2e7369676e696e672d777261707065722e763200f7dd25cf4bec49cf51988f0e467920c9b63d75a384a9dcd83b16085eeaa017221aef1bda967813195cd03c331e17c38d5f4d0d720644b996731fd2fdd439ce33efb7a8298f905ae743dbe2152e162415f62a16d2d5ac5c78816dcd57114e7a574729b813988f1d0984cf6f38c4fcc9a37ea9fec3da351983536f72785d7ab707"
     },
     {
       "canonical_body": "{\"a\":1}",
