@@ -85,7 +85,9 @@ use backend_awslc as backend;
 #[cfg(not(all(feature = "std", not(target_arch = "wasm32"))))]
 use backend_portable as backend;
 
-pub use crate::signed_artifact::registered_wrapper_schema_role;
+pub use crate::signed_artifact::{
+    capability_schema_use, registered_wrapper_schema_role, CapabilityUse,
+};
 pub use key_id::KeyId;
 pub use key_set::{KeyResolver, KeySet};
 pub use operator_enrolment::{

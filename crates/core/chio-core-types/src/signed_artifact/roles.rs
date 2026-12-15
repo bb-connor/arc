@@ -6,10 +6,59 @@
 //! The two ids in [`ANY_ROLE_SCHEMAS`] are the only exception to "one id,
 //! one role", and they never have a row.
 
+use self::CapabilityUse::{Export, Issuance};
 use crate::crypto::AuthorityRole::{self, *};
 
-/// One row per schema id: the only role that may sign it.
-pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
+/// What a Capability-role schema is. Every Capability row declares it: there
+/// is no default, so a new Capability schema is never exportable by
+/// omission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CapabilityUse {
+    /// Signed only by capability issuance and the issuer lifecycle. Never an
+    /// export.
+    Issuance,
+    /// A decision or money mover a trust service signs as an export under
+    /// its enrolled Capability head.
+    Export,
+}
+
+/// The Capability rows of the schema-to-role table, each with its use.
+/// A Capability row anywhere else fails to compile.
+const CAPABILITY_ROWS: &[(&str, CapabilityUse)] = &[
+    // Capability issuance, its roots and bindings, and the issuer lifecycle.
+    ("chio.capability.v1", Issuance),
+    ("chio.aggregate-budget-root.v1", Issuance),
+    ("chio.cumulative-approval-root.v1", Issuance),
+    ("chio.threshold-approval-proposal.v1", Issuance),
+    ("chio.authority-lifecycle.v1", Issuance),
+    ("chio.authority-snapshot.v1", Issuance),
+    ("chio.budget-snapshot-anchor-commitment.v1", Issuance),
+    ("chio.cluster-budget-anchor-signature.v1", Issuance),
+    ("chio.capability-lease.v1", Issuance),
+    // Ruled role table (2026-12-12): signed by the trust-service authority key.
+    ("chio.broker-capability.v1", Issuance),
+    ("chio.reputation-credential.v1", Issuance),
+    // Market purchase ids are LIVE (lead change request, 2026-12-12).
+    ("chio.marketplace.ask-response.v1", Issuance),
+    // Money-moving instructions and decisions stay on Capability (research
+    // ruling, 2026-12-12; the settlement split is owner question 9).
+    ("chio.market.claim-payout-instruction.v1", Export),
+    ("chio.market.claim-settlement-instruction.v1", Export),
+    ("chio.credit.loss-lifecycle.v1", Export),
+    ("chio.credit.capital-instruction.v1", Export),
+    ("chio.credit.capital-allocation.v1", Export),
+    // Decisions that set price, bind cover, award amounts or grant
+    // underwriting (research ruling, 2026-12-12): a key that mints or
+    // decides must not sign facts.
+    ("chio.market.pricing-authority.v1", Export),
+    ("chio.market.auto-bind.v1", Export),
+    ("chio.market.claim-adjudication.v1", Export),
+    ("chio.underwriting.decision.v1", Export),
+];
+
+/// The rows of every other role. [`SCHEMA_ROLES`] joins them with
+/// [`CAPABILITY_ROWS`].
+const OTHER_ROLE_ROWS: &[(&str, AuthorityRole)] = &[
     // Receipt: Kernel receipts and the statements bound to them.
     ("chio.receipt.v1", Receipt),
     ("chio.child-request-receipt.v1", Receipt),
@@ -35,35 +84,6 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     // Ruled role table (2026-12-12).
     ("chio.broker-authority-response.v1", Dispatch),
     ("chio.broker-register-attempt-authorization.v1", Dispatch),
-    // Capability: Capability issuance, its roots and bindings, and the issuer lifecycle.
-    ("chio.capability.v1", Capability),
-    ("chio.aggregate-budget-root.v1", Capability),
-    ("chio.cumulative-approval-root.v1", Capability),
-    ("chio.threshold-approval-proposal.v1", Capability),
-    ("chio.authority-lifecycle.v1", Capability),
-    ("chio.authority-snapshot.v1", Capability),
-    ("chio.budget-snapshot-anchor-commitment.v1", Capability),
-    ("chio.cluster-budget-anchor-signature.v1", Capability),
-    ("chio.capability-lease.v1", Capability),
-    // Ruled role table (2026-12-12): signed by the trust-service authority key.
-    ("chio.broker-capability.v1", Capability),
-    ("chio.reputation-credential.v1", Capability),
-    // Market purchase ids are LIVE (lead change request, 2026-12-12).
-    ("chio.marketplace.ask-response.v1", Capability),
-    // Money-moving instructions and decisions stay on Capability (research
-    // ruling, 2026-12-12; the settlement split is owner question 9).
-    ("chio.market.claim-payout-instruction.v1", Capability),
-    ("chio.market.claim-settlement-instruction.v1", Capability),
-    ("chio.credit.loss-lifecycle.v1", Capability),
-    ("chio.credit.capital-instruction.v1", Capability),
-    ("chio.credit.capital-allocation.v1", Capability),
-    // Decisions that set price, bind cover, award amounts or grant
-    // underwriting (research ruling, 2026-12-12): a key that mints or
-    // decides must not sign facts.
-    ("chio.market.pricing-authority.v1", Capability),
-    ("chio.market.auto-bind.v1", Capability),
-    ("chio.market.claim-adjudication.v1", Capability),
-    ("chio.underwriting.decision.v1", Capability),
     // Checkpoint: Receipt-log checkpoints.
     ("chio.checkpoint_statement.v1", Checkpoint),
     // ActiveResponse: Active-response admission.
@@ -432,6 +452,32 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ),
 ];
 
+const ROW_COUNT: usize = CAPABILITY_ROWS.len() + OTHER_ROLE_ROWS.len();
+
+const fn join_rows() -> [(&'static str, AuthorityRole); ROW_COUNT] {
+    let mut rows = [("", Receipt); ROW_COUNT];
+    let mut index = 0;
+    while index < CAPABILITY_ROWS.len() {
+        rows[index] = (CAPABILITY_ROWS[index].0, Capability);
+        index += 1;
+    }
+    let mut other = 0;
+    while other < OTHER_ROLE_ROWS.len() {
+        assert!(
+            !matches!(OTHER_ROLE_ROWS[other].1, Capability),
+            "a Capability row must declare its CapabilityUse in CAPABILITY_ROWS"
+        );
+        rows[index + other] = OTHER_ROLE_ROWS[other];
+        other += 1;
+    }
+    rows
+}
+
+const JOINED_ROWS: [(&str, AuthorityRole); ROW_COUNT] = join_rows();
+
+/// One row per schema id: the only role that may sign it.
+pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &JOINED_ROWS;
+
 /// Schema ids every wrapper role may sign, each only about the custody of
 /// the signing key itself (`ensure_own_custody_statement`). The two exempt
 /// roles refuse them. Neither id has a row in [`SCHEMA_ROLES`].
@@ -448,6 +494,16 @@ pub fn registered_wrapper_schema_role(schema_id: &str) -> Option<AuthorityRole> 
         .iter()
         .find(|(id, _)| *id == schema_id)
         .map(|(_, role)| *role)
+}
+
+/// The declared use of a Capability-role schema, or `None` for every other
+/// id.
+#[must_use]
+pub fn capability_schema_use(schema_id: &str) -> Option<CapabilityUse> {
+    CAPABILITY_ROWS
+        .iter()
+        .find(|(id, _)| *id == schema_id)
+        .map(|(_, use_)| *use_)
 }
 
 /// Whether `schema_id` is one of the two any-role ids.
