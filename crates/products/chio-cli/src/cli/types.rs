@@ -150,6 +150,11 @@ pub(crate) struct Cli {
     #[arg(long, global = true)]
     pub(crate) control_url: Option<String>,
 
+    /// PEM file of the trust roots for https control URLs. No system roots
+    /// are used; an https control URL without this file is refused.
+    #[arg(long, global = true, value_name = "PEM_FILE")]
+    pub(crate) control_tls_roots_file: Option<PathBuf>,
+
     /// Trust-control internal listener base URL, which a kernel host with
     /// durable admission reaches the admission authority through.
     #[arg(long, global = true, env = "CHIO_CONTROL_INTERNAL_URL")]

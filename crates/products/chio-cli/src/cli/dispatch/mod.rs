@@ -190,6 +190,42 @@ fn init_redacted_tracing() {
         .init();
 }
 
+/// Refusal for an https control URL with no pinned control roots.
+pub(crate) const CONTROL_TLS_ROOTS_REQUIRED: &str = "CONTROL_TLS_ROOTS_REQUIRED";
+
+/// Install the control client's trust roots from the operator's PEM roots
+/// file. Without the file only loopback http control URLs are usable; an
+/// https control URL is refused by name.
+pub(crate) fn configure_control_roots<'a>(
+    roots_file: Option<&std::path::Path>,
+    control_urls: impl IntoIterator<Item = Option<&'a str>>,
+) -> Result<(), CliError> {
+    match roots_file {
+        Some(path) => {
+            let pem = std::fs::read_to_string(path).map_err(|error| {
+                CliError::cli_other_error(format!(
+                    "control TLS roots file {} is unreadable: {error}",
+                    path.display()
+                ))
+            })?;
+            chio_control_plane::trust_control::configure_control_tls(vec![pem])
+        }
+        None => {
+            for url in control_urls.into_iter().flatten() {
+                let https = url
+                    .get(..8)
+                    .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"));
+                if https {
+                    return Err(CliError::cli_other_error(format!(
+                        "{CONTROL_TLS_ROOTS_REQUIRED}: control URL {url} uses https; pass --control-tls-roots-file with the control service's PEM roots"
+                    )));
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
 pub(crate) fn run() {
     let cli = Cli::parse();
     let receipt_db = cli.receipt_db.clone();
@@ -205,6 +241,17 @@ pub(crate) fn run() {
     let json_output = cli.json_output();
 
     init_redacted_tracing();
+
+    // Control roots come only from the operator's pinned roots file; an
+    // https control URL without one is refused, never sent to system roots.
+    if let Err(error) = configure_control_roots(
+        cli.control_tls_roots_file.as_deref(),
+        [control_url.as_deref(), control_internal_url.as_deref()],
+    ) {
+        let mut stderr = std::io::stderr();
+        let _ = write_cli_error(&mut stderr, &error, json_output);
+        std::process::exit(error.exit_code());
+    }
 
     let command = cli.command;
     let result = match command {
@@ -429,5 +476,52 @@ mod tests {
         let layer =
             chio_log_redact::RedactionLayer::new(|_event: chio_log_redact::RedactedEvent| {});
         assert!(layer.is_ok(), "redaction layer must construct");
+    }
+}
+
+#[cfg(test)]
+mod control_roots_tests {
+    use super::{configure_control_roots, CONTROL_TLS_ROOTS_REQUIRED};
+
+    #[test]
+    fn an_https_control_url_without_pinned_roots_is_refused_by_name() {
+        for url in ["https://trust.example.com", "HTTPS://trust.example.com"] {
+            let refused = match configure_control_roots(None, [None, Some(url)]) {
+                Ok(()) => panic!("{url} was accepted without control roots"),
+                Err(error) => error.to_string(),
+            };
+            assert!(
+                refused.contains(&format!(
+                    "{CONTROL_TLS_ROOTS_REQUIRED}: control URL {url} uses https"
+                )),
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn loopback_http_and_absent_control_urls_need_no_roots() {
+        assert!(configure_control_roots(None, [None, None]).is_ok());
+        assert!(configure_control_roots(None, [Some("http://127.0.0.1:8080"), None]).is_ok());
+    }
+
+    #[test]
+    fn an_unreadable_roots_file_is_refused_before_any_roots_install() {
+        let directory = match tempfile::tempdir() {
+            Ok(directory) => directory,
+            Err(error) => panic!("tempdir: {error}"),
+        };
+        let missing = directory.path().join("absent.pem");
+        let refused = match configure_control_roots(Some(&missing), [None]) {
+            Ok(()) => panic!("a missing roots file was accepted"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            refused.contains(&format!(
+                "control TLS roots file {} is unreadable",
+                missing.display()
+            )),
+            "{refused}"
+        );
     }
 }
