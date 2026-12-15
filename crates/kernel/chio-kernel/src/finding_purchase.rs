@@ -70,11 +70,11 @@ pub struct FindingCallerBinding<'a> {
 
 /// The selected caller evidence together with the buyer key resolved from it.
 #[derive(Clone, Copy)]
-pub(crate) struct FindingBuyer<'a> {
+pub struct FindingBuyer<'a> {
     /// Evidence that selected the original caller.
-    pub(crate) binding: &'a FindingCallerBinding<'a>,
+    pub binding: &'a FindingCallerBinding<'a>,
     /// Buyer key independently resolved for that caller.
-    pub(crate) key: &'a PublicKey,
+    pub key: &'a PublicKey,
 }
 
 /// Inputs to purchase verification for one marked reveal request.
