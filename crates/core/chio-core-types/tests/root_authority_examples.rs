@@ -166,10 +166,8 @@ const REJECTIONS: &[(&str, &str)] = &[
         "root-anchor.unknown-kind.json",
         "unknown variant `self_anchored`",
     ),
-    (
-        "root-policy.alg-none.json",
-        "`alg` is not ^[A-Z0-9-]{1,16}$",
-    ),
+    ("root-policy.alg-hs256.json", "unknown variant `HS256`"),
+    ("root-policy.alg-none.json", "unknown variant `none`"),
     (
         "root-policy.clock-skew-61.json",
         "`max_clock_skew_secs` is 61, outside 0..=60",
@@ -256,8 +254,8 @@ const REJECTIONS: &[(&str, &str)] = &[
         "unknown field `tenant_claim`",
     ),
     (
-        "root-policy.signature-oversized.json",
-        "invalid signature: signature text has the wrong length",
+        "root-policy.signature-oversized-der.json",
+        "invalid signature: crypto hex input exceeds its encoded size limit",
     ),
     (
         "root-policy.static-bearer-with-provider-record.json",

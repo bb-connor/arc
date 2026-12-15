@@ -5,7 +5,7 @@ Every file under `spec/schemas/chio-wire/v1/root_authority/examples/valid/`
 must validate against its schema, and every file under `.../invalid/` must
 fail for the reason `examples/invalid-expectations.json` pins: the instance
 path and keyword of the best-matching error. An example selects its schema by
-the file-name stem before the first `.` (`root-policy.alg-none.json` selects
+the file-name stem before the first `.` (`root-policy.alg-hs256.json` selects
 `root-policy.schema.json`). When the schema pins a `schema` member, a valid
 example must carry that exact value. Every schema in `SCHEMAS` needs at least
 one valid example.
