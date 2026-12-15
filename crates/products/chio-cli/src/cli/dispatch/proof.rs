@@ -1602,8 +1602,6 @@ struct GraphArtifactPaths {
 
 #[derive(serde::Deserialize)]
 struct GraphArtifactNode {
-    #[serde(default)]
-    id: Option<String>,
     path: String,
     role: String,
     #[serde(default)]

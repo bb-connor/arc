@@ -360,10 +360,6 @@ pub(super) fn verifier_context_invalid(message: impl Into<String>) -> CliError {
     CliError::registry_error(&TRANSACTION_VERIFIER_CONTEXT_INVALID, message)
 }
 
-pub(super) fn authorization_not_bound(message: impl Into<String>) -> CliError {
-    CliError::registry_error(&TRANSACTION_AUTHORIZATION_NOT_BOUND, message)
-}
-
 fn evidence_graph_artifact_spec(message: &str) -> &'static ErrorCodeSpec {
     if is_required_claim_missing_error(message) {
         &TRANSACTION_REQUIRED_CLAIM_MISSING

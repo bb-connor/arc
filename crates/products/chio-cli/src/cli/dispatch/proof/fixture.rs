@@ -2853,25 +2853,6 @@ fn resolve_graph_artifact_path(root: &Path, path: &str) -> Result<PathBuf, CliEr
     )))
 }
 
-fn replace_json_string(value: &mut serde_json::Value, from: &str, to: &str) {
-    match value {
-        serde_json::Value::String(text) if text == from => {
-            *text = to.to_string();
-        }
-        serde_json::Value::Array(items) => {
-            for item in items {
-                replace_json_string(item, from, to);
-            }
-        }
-        serde_json::Value::Object(entries) => {
-            for item in entries.values_mut() {
-                replace_json_string(item, from, to);
-            }
-        }
-        _ => {}
-    }
-}
-
 fn read_json_value(path: &Path) -> Result<serde_json::Value, CliError> {
     let bytes = crate::input::read(path)?;
     crate::input::json(&bytes).map_err(CliError::from)

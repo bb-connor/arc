@@ -94,7 +94,6 @@ fn graph_artifact_rejections_ignore_bundle_supplied_text() {
     let dir = proof_test_ok(tempfile::tempdir(), "tempdir");
     proof_test_ok(std::fs::write(dir.path().join("a.json"), b"{}"), "artifact");
     let node = |path: &str, schema: Option<&str>, sha256: Option<&str>| GraphArtifactNode {
-        id: None,
         path: path.into(),
         role: "claim-set".into(),
         schema: schema.map(Into::into),
@@ -114,25 +113,6 @@ fn graph_artifact_rejections_ignore_bundle_supplied_text() {
         proof_test_rejection(select_required_graph_node(&[], steering, "claim set")),
         &TRANSACTION_CLAIM_REJECTED,
         10,
-    );
-    assert_proof_rejection(
-        proof_test_rejection(select_required_graph_node_by_path(
-            &[],
-            steering,
-            "claim set",
-        )),
-        &TRANSACTION_GRAPH_NOT_CLOSED,
-        20,
-    );
-    let twice = [node(steering, None, None), node(steering, None, None)];
-    assert_proof_rejection(
-        proof_test_rejection(select_required_graph_node_by_path(
-            &twice,
-            steering,
-            "claim set",
-        )),
-        &TRANSACTION_ARTIFACT_SCHEMA_INVALID,
-        30,
     );
     assert_proof_rejection(
         proof_test_rejection(load_graph_bytes_artifact(
