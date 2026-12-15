@@ -437,7 +437,9 @@ fn admit_remote_resolution(
         decision.reasons.push("no current certification artifact is available".to_string());
         return None;
     };
-    if let Err(error) = verify_certification_registry_entry(&current, pins) {
+    if let Err(error) = verify_signed_certification_check(&current.artifact, pins)
+        .and_then(|()| verify_certification_registry_entry(&current))
+    {
         decision.reasons.push(error.to_string());
         return None;
     }

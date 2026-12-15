@@ -55,7 +55,6 @@ fn passport_state(path: &Path) -> TrustServiceState {
 fn certification_state(path: &Path) -> TrustServiceState {
     let mut state = metrics_state(TOKEN);
     state.config.certification_registry_file = Some(path.to_path_buf());
-    state.trusted_certifier_keys = Some(Arc::new(certification_fixture::pinned()));
     state
 }
 

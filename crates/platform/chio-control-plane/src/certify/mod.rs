@@ -35,5 +35,4 @@ pub use types::{
     CertificationTransparencyEventKind, CertificationTransparencyQuery,
     CertificationTransparencyResponse, CertificationVerdict, SignedCertificationCheck,
 };
-pub use registry::CertificationRegistrySource;
 pub use verify::{load_certifier_pins, CERTIFIER_NOT_PINNED, CERTIFIER_PINS_UNCONFIGURED};

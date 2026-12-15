@@ -7,7 +7,7 @@
 use std::fs;
 use std::sync::OnceLock;
 
-use super::test_fixtures::{artifact, pinned, published_entry, Fallible, CHECKED_AT};
+use super::test_fixtures::{artifact, published_entry, Fallible, CHECKED_AT};
 use super::*;
 use crate::signed_input::MAX_SIGNED_FILE_BYTES;
 
@@ -123,7 +123,7 @@ fn write_older_file(shape: OlderFile, path: &Path) -> TestResult {
 }
 
 fn status_on_disk(path: &Path, artifact_id: &str) -> Fallible<Option<CertificationRegistryState>> {
-    Ok(CertificationRegistry::load(path, &pinned())?
+    Ok(CertificationRegistry::load(path)?
         .get(artifact_id)
         .map(|entry| entry.status))
 }
@@ -135,7 +135,7 @@ fn older_files_persist_a_revocation_exactly_when_the_rewrite_fits_the_read_cap()
         let directory = chio_test_support::private_tempdir()?;
         let path = directory.path().join("certifications.json");
         write_older_file(shape, &path)?;
-        let mut registry = CertificationRegistry::load(&path, &pinned())?;
+        let mut registry = CertificationRegistry::load(&path)?;
         let ids: Vec<String> = registry.artifacts.keys().take(16).cloned().collect();
         let mut persisted = Vec::new();
         let mut refused = None;
@@ -182,7 +182,7 @@ fn older_files_persist_a_revocation_exactly_when_the_rewrite_fits_the_read_cap()
             persisted.len(),
             refused.is_some()
         );
-        let reloaded = CertificationRegistry::load(&path, &pinned())?;
+        let reloaded = CertificationRegistry::load(&path)?;
         for artifact_id in &persisted {
             assert_eq!(
                 reloaded.get(artifact_id).map(|entry| entry.status),
@@ -231,7 +231,7 @@ fn older_files_refuse_a_publish_past_the_revocation_reserve() -> TestResult {
         let path = directory.path().join("certifications.json");
         write_older_file(shape, &path)?;
         let before = fs::read(&path)?;
-        let mut registry = CertificationRegistry::load(&path, &pinned())?;
+        let mut registry = CertificationRegistry::load(&path)?;
         println!(
             "certification {shape:?}: {} entries, compact {} bytes",
             registry.artifacts.len(),

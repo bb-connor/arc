@@ -613,14 +613,12 @@ pub(crate) fn load_passport_status_registry_for_admin(
     Ok((path, registry))
 }
 
-/// Load the configured registry, verifying every entry against the
-/// service's certifier pins. No pins refuses with the named error.
 pub(crate) fn load_certification_registry_for_admin(
-    state: &TrustServiceState,
+    config: &TrustServiceConfig,
 ) -> Result<(PathBuf, CertificationRegistry), CliError> {
-    let path = configured_certification_registry_path(&state.config)?.to_path_buf();
+    let path = configured_certification_registry_path(config)?.to_path_buf();
     let registry = if path.exists() {
-        CertificationRegistrySource::new(&path, state.trusted_certifier_keys.as_deref()).load()?
+        CertificationRegistry::load(&path)?
     } else {
         CertificationRegistry::default()
     };

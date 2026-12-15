@@ -36,7 +36,7 @@ pub(crate) async fn handle_underwriting_policy_input(
     match build_underwriting_policy_input(
         receipt_store,
         state.config.budget_db_path.as_deref(),
-        state.certification_registry_source(),
+        state.config.certification_registry_file.as_deref(),
         &query,
         chio_kernel::ReceiptReadContext::admin_service(),
         &state.config.receipt_trust,
@@ -79,7 +79,7 @@ pub(crate) async fn handle_underwriting_decision_report(
     match build_underwriting_decision_report_from_store(
         receipt_store,
         state.config.budget_db_path.as_deref(),
-        state.certification_registry_source(),
+        state.config.certification_registry_file.as_deref(),
         &query,
         read_context,
         &state.config.receipt_trust,
@@ -116,7 +116,7 @@ pub(crate) async fn handle_underwriting_simulation_report(
     match build_underwriting_simulation_report_from_store(
         receipt_store,
         state.config.budget_db_path.as_deref(),
-        state.certification_registry_source(),
+        state.config.certification_registry_file.as_deref(),
         &request,
         read_context,
         &state.config.receipt_trust,
@@ -183,7 +183,7 @@ pub(crate) async fn handle_issue_underwriting_decision(
         state.config.budget_db_path.as_deref(),
         state.config.authority_seed_path.as_deref(),
         state.config.authority_db_path.as_deref(),
-        state.certification_registry_source(),
+        state.config.certification_registry_file.as_deref(),
         &request.query,
         request.supersedes_decision_id.as_deref(),
         chio_kernel::ReceiptReadContext::admin_service(),

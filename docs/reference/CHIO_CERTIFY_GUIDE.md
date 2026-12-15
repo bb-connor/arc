@@ -126,12 +126,13 @@ The artifact carries no public key. A verifier resolves the `signer` key id
 only from its own pinned certifier keys, a pin file of the form
 `{"signerPublicKeys": ["pk1...."]}` enrolled under the `subject` role, and
 verifies the signature with that key. A signer that is not pinned is refused
-with `CERTIFIER_NOT_PINNED`. The same check runs on every registry load, where
-one tampered or unpinned entry refuses the whole registry, and on every remote
-entry a network consume reads. Without a certifier pin file
-(`--trusted-certifier-keys-file`), registry reads refuse with
-`CERTIFIER_PINS_UNCONFIGURED`, and a trust-control service refuses every
-certification publish, revoke, dispute and consume with HTTP 503.
+with `CERTIFIER_NOT_PINNED`. The same check runs on every remote entry a
+network consume reads. Entries enter a registry only through publish or
+network consume, so a registry load re-checks each entry's body and bindings
+but not its signature. Without a certifier pin file
+(`--trusted-certifier-keys-file`), a trust-control service refuses every
+certification publish and consume with HTTP 503 and
+`CERTIFIER_PINS_UNCONFIGURED`.
 
 ## Registry Model
 

@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, Barrier};
 
-use super::test_fixtures::{artifact, pinned, published_entry, CHECKED_AT};
+use super::test_fixtures::{artifact, published_entry, CHECKED_AT};
 use super::*;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -12,7 +12,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 const PUBLISHED_AT: u64 = CHECKED_AT + 60;
 
 fn status(path: &Path, artifact_id: &str) -> Result<Option<CertificationRegistryState>, CliError> {
-    Ok(CertificationRegistry::load(path, &pinned())?
+    Ok(CertificationRegistry::load(path)?
         .get(artifact_id)
         .map(|entry| entry.status))
 }
@@ -21,7 +21,7 @@ fn revoke(
     path: &Path,
     artifact_id: &str,
 ) -> Result<CertificationRegistryEntry, RegistryUpdateError> {
-    CertificationRegistry::update(path, &pinned(), |registry| {
+    CertificationRegistry::update(path, |registry| {
         registry.revoke(artifact_id, Some("compromised"), Some(PUBLISHED_AT + 5))
     })
 }
@@ -32,7 +32,7 @@ fn updates_overlapping_a_dispute_or_a_revocation_are_busy_and_the_revocation_hol
     let path = directory.path().join("certifications.json");
     let entry = published_entry(artifact("tool-server-writer-lock", 0)?, PUBLISHED_AT)?;
     let artifact_id = entry.artifact_id.clone();
-    CertificationRegistry::update(&path, &pinned(), |registry| {
+    CertificationRegistry::update(&path, |registry| {
         registry.artifacts.insert(artifact_id.clone(), entry);
         Ok(())
     })?;
@@ -45,7 +45,7 @@ fn updates_overlapping_a_dispute_or_a_revocation_are_busy_and_the_revocation_hol
         let (path, artifact_id) = (path.clone(), artifact_id.clone());
         let (inside, attempted) = (Arc::clone(&inside), Arc::clone(&attempted));
         std::thread::spawn(move || {
-            CertificationRegistry::update(&path, &pinned(), |registry| {
+            CertificationRegistry::update(&path, |registry| {
                 inside.wait();
                 attempted.wait();
                 registry.dispute(
@@ -85,7 +85,7 @@ fn updates_overlapping_a_dispute_or_a_revocation_are_busy_and_the_revocation_hol
         let (path, artifact_id) = (path.clone(), artifact_id.clone());
         let (inside, attempted) = (Arc::clone(&inside), Arc::clone(&attempted));
         std::thread::spawn(move || {
-            CertificationRegistry::update(&path, &pinned(), |registry| {
+            CertificationRegistry::update(&path, |registry| {
                 inside.wait();
                 attempted.wait();
                 registry.revoke(&artifact_id, Some("confirmed"), Some(PUBLISHED_AT + 8))
@@ -95,7 +95,7 @@ fn updates_overlapping_a_dispute_or_a_revocation_are_busy_and_the_revocation_hol
     };
     inside.wait();
     let publish = |path: &Path, fresh: CertificationRegistryEntry| {
-        CertificationRegistry::update(path, &pinned(), |registry| {
+        CertificationRegistry::update(path, |registry| {
             registry.artifacts.insert(fresh.artifact_id.clone(), fresh);
             Ok(())
         })
@@ -108,7 +108,7 @@ fn updates_overlapping_a_dispute_or_a_revocation_are_busy_and_the_revocation_hol
     revoker.join().map_err(|_| "revoker panicked")??;
     publish(&path, fresh)?;
 
-    let reopened = CertificationRegistry::load(&path, &pinned())?;
+    let reopened = CertificationRegistry::load(&path)?;
     let revoked = reopened.get(&artifact_id).ok_or("entry kept")?;
     assert_eq!(revoked.status, CertificationRegistryState::Revoked);
     assert_eq!(revoked.revoked_reason.as_deref(), Some("confirmed"));

@@ -78,7 +78,7 @@ pub(crate) async fn handle_credit_facility_report(
     match build_credit_facility_report_from_store(
         receipt_store,
         state.config.budget_db_path.as_deref(),
-        state.certification_registry_source(),
+        state.config.certification_registry_file.as_deref(),
         state.config.issuance_policy.as_ref(),
         &query,
         &state.config.receipt_trust,
@@ -112,7 +112,7 @@ pub(crate) async fn handle_issue_credit_facility(
         budget_db_path: state.config.budget_db_path.as_deref(),
         authority_seed_path: state.config.authority_seed_path.as_deref(),
         authority_db_path: state.config.authority_db_path.as_deref(),
-        certification_registry: state.certification_registry_source(),
+        certification_registry_file: state.config.certification_registry_file.as_deref(),
         issuance_policy: state.config.issuance_policy.as_ref(),
         query: &request.query,
         supersedes_artifact_id: request.supersedes_facility_id.as_deref(),
@@ -169,7 +169,7 @@ pub(crate) async fn handle_credit_bond_report(
     match build_credit_bond_report_from_store(
         receipt_store,
         state.config.budget_db_path.as_deref(),
-        state.certification_registry_source(),
+        state.config.certification_registry_file.as_deref(),
         state.config.issuance_policy.as_ref(),
         &query,
         &state.config.receipt_trust,
@@ -203,7 +203,7 @@ pub(crate) async fn handle_issue_credit_bond(
         budget_db_path: state.config.budget_db_path.as_deref(),
         authority_seed_path: state.config.authority_seed_path.as_deref(),
         authority_db_path: state.config.authority_db_path.as_deref(),
-        certification_registry: state.certification_registry_source(),
+        certification_registry_file: state.config.certification_registry_file.as_deref(),
         issuance_policy: state.config.issuance_policy.as_ref(),
         query: &request.query,
         supersedes_artifact_id: request.supersedes_bond_id.as_deref(),
@@ -359,7 +359,7 @@ pub(crate) async fn handle_credit_backtest_report(
     match build_credit_backtest_report_from_store(
         receipt_store,
         state.config.budget_db_path.as_deref(),
-        state.certification_registry_source(),
+        state.config.certification_registry_file.as_deref(),
         state.config.issuance_policy.as_ref(),
         &query,
         &state.config.receipt_trust,
@@ -409,7 +409,7 @@ pub(crate) async fn handle_credit_provider_risk_package_report(
     match build_credit_provider_risk_package_from_store(
         receipt_store,
         state.config.budget_db_path.as_deref(),
-        state.certification_registry_source(),
+        state.config.certification_registry_file.as_deref(),
         state.config.issuance_policy.as_ref(),
         &keypair,
         &query,

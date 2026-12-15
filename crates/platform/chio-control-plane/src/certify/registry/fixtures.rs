@@ -2,7 +2,6 @@
 
 use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
 use chio_core::Keypair;
-use chio_test_support::prelude::*;
 
 use super::*;
 use crate::certify::artifact::sign_artifact;
@@ -27,11 +26,6 @@ pub(crate) fn certifier_pins() -> Fallible<DisjointRoleKeys> {
         AuthorityRole::Subject,
         Keypair::from_seed(&[SIGNER_SEED; 32]).public_key(),
     )])?)
-}
-
-/// `certifier_pins` for helpers whose error type is not `Fallible`.
-pub(crate) fn pinned() -> DisjointRoleKeys {
-    certifier_pins().test_unwrap()
 }
 
 /// A signed check for `tool_server_id` whose single finding carries `pad`

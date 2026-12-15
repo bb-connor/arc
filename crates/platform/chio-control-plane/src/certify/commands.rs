@@ -131,7 +131,7 @@ pub fn cmd_certify_registry_publish_local(
 ) -> Result<(), CliError> {
     let pins = load_certifier_pins(certifier_keys_file)?;
     let artifact = load_signed_certification_check(input, &pins)?;
-    let entry = CertificationRegistry::update(registry_path, &pins, |registry| {
+    let entry = CertificationRegistry::update(registry_path, |registry| {
         registry.publish(artifact, &pins)
     })?;
     emit_registry_entry("published certification artifact", &entry, json_output)
@@ -143,11 +143,9 @@ pub fn cmd_certify_registry_publish_local(
 )]
 pub fn cmd_certify_registry_list_local(
     registry_path: &Path,
-    certifier_keys_file: &Path,
     json_output: bool,
 ) -> Result<(), CliError> {
-    let pins = load_certifier_pins(certifier_keys_file)?;
-    let registry = CertificationRegistry::load(registry_path, &pins)?;
+    let registry = CertificationRegistry::load(registry_path)?;
     let response = CertificationRegistryListResponse {
         configured: true,
         count: registry.artifacts.len(),
@@ -173,11 +171,9 @@ pub fn cmd_certify_registry_list_local(
 pub fn cmd_certify_registry_get_local(
     artifact_id: &str,
     registry_path: &Path,
-    certifier_keys_file: &Path,
     json_output: bool,
 ) -> Result<(), CliError> {
-    let pins = load_certifier_pins(certifier_keys_file)?;
-    let registry = CertificationRegistry::load(registry_path, &pins)?;
+    let registry = CertificationRegistry::load(registry_path)?;
     let entry = registry.get(artifact_id).cloned().ok_or_else(|| {
         CliError::attest_error(format!(
             "certification artifact `{artifact_id}` was not found"
@@ -193,11 +189,9 @@ pub fn cmd_certify_registry_get_local(
 pub fn cmd_certify_registry_resolve_local(
     tool_server_id: &str,
     registry_path: &Path,
-    certifier_keys_file: &Path,
     json_output: bool,
 ) -> Result<(), CliError> {
-    let pins = load_certifier_pins(certifier_keys_file)?;
-    let registry = CertificationRegistry::load(registry_path, &pins)?;
+    let registry = CertificationRegistry::load(registry_path)?;
     let response = registry.resolve(tool_server_id);
     if json_output {
         println!("{}", serde_json::to_string_pretty(&response)?);
@@ -225,13 +219,11 @@ pub fn cmd_certify_registry_resolve_local(
 pub fn cmd_certify_registry_revoke_local(
     artifact_id: &str,
     registry_path: &Path,
-    certifier_keys_file: &Path,
     reason: Option<&str>,
     revoked_at: Option<u64>,
     json_output: bool,
 ) -> Result<(), CliError> {
-    let pins = load_certifier_pins(certifier_keys_file)?;
-    let entry = CertificationRegistry::update(registry_path, &pins, |registry| {
+    let entry = CertificationRegistry::update(registry_path, |registry| {
         registry.revoke(artifact_id, reason, revoked_at)
     })?;
     emit_registry_entry("revoked certification artifact", &entry, json_output)
@@ -424,7 +416,6 @@ pub fn cmd_certify_registry_dispute(
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
-    certifier_keys_file: Option<&Path>,
 ) -> Result<(), CliError> {
     let request = CertificationDisputeRequest {
         state: parse_dispute_state(state)?,
@@ -442,10 +433,7 @@ pub fn cmd_certify_registry_dispute(
                     .to_string(),
             )
         })?;
-        let pins = load_certifier_pins(require_certifier_keys_file(certifier_keys_file)?)?;
-        CertificationRegistry::update(path, &pins, |registry| {
-            registry.dispute(artifact_id, &request)
-        })?
+        CertificationRegistry::update(path, |registry| registry.dispute(artifact_id, &request))?
     };
     emit_registry_entry("updated certification dispute state", &entry, json_output)
 }
