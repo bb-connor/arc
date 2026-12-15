@@ -685,14 +685,20 @@ mod tests {
         let original = authoritative_receipt(&kp);
         let nonce = good_nonce(&original);
         let mut body = original.body();
+        body.id.clear();
         body.action.parameters = serde_json::json!({"x": 2});
-        let changed = resign_receipt(body, &kp);
+        let changed = sign_receipt(body, &kp);
         assert_eq!(nonce.bound_to.parameter_hash, changed.action.parameter_hash);
+        // The signature binds parameter_hash, not the parameters, so receipt
+        // verification refuses the substituted parameters before any nonce
+        // binding is compared.
+        assert!(matches!(
+            changed.verify_signature(&kp.public_key()),
+            Err(crate::error::Error::ReceiptParameterHashMismatch)
+        ));
         assert_eq!(
             check_spend(&changed, kp.public_key(), nonce),
-            Err(NotAuthoritativeReason::NonceBindingMismatch {
-                field: "parameter_hash",
-            })
+            Err(NotAuthoritativeReason::ReceiptSignatureInvalid)
         );
     }
 
