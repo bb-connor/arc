@@ -59,6 +59,33 @@ BEGIN
     SELECT RAISE(ABORT, 'recipe blob must be retained through the audit horizon');
 END;
 
+CREATE TABLE IF NOT EXISTS signed_artifacts (
+    body_ref TEXT NOT NULL PRIMARY KEY
+        CHECK (typeof(body_ref) = 'text' AND length(body_ref) = 64 AND instr(body_ref, char(0)) = 0 AND octet_length(body_ref) <= 256 AND body_ref NOT GLOB '*[^0-9a-f]*'),
+    schema_id TEXT NOT NULL CHECK (
+        typeof(schema_id) = 'text'
+        AND length(schema_id) BETWEEN 1 AND 128
+        AND instr(schema_id, char(0)) = 0
+    ),
+    envelope_bytes BLOB NOT NULL CHECK (
+        typeof(envelope_bytes) = 'blob'
+        AND length(envelope_bytes) BETWEEN 1 AND 1048576
+    ),
+    stored_at INTEGER NOT NULL CHECK (stored_at > 0)
+);
+
+CREATE TRIGGER IF NOT EXISTS signed_artifacts_immutable
+BEFORE UPDATE ON signed_artifacts
+BEGIN
+    SELECT RAISE(ABORT, 'signed artifact is immutable');
+END;
+
+CREATE TRIGGER IF NOT EXISTS signed_artifacts_no_delete
+BEFORE DELETE ON signed_artifacts
+BEGIN
+    SELECT RAISE(ABORT, 'signed artifact must be retained through the audit horizon');
+END;
+
 CREATE TABLE IF NOT EXISTS collateral_allocations (
     allocation_id TEXT NOT NULL PRIMARY KEY
         CHECK (typeof(allocation_id) = 'text' AND length(allocation_id) = 64 AND instr(allocation_id, char(0)) = 0 AND octet_length(allocation_id) <= 256 AND allocation_id NOT GLOB '*[^0-9a-f]*'),

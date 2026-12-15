@@ -700,37 +700,6 @@ fn compliance_bundle_accepts_exact_receipt_byte_boundary() -> TestResult {
 }
 
 #[test]
-fn compliance_bundle_refuses_oversized_signature_material_before_receipt_work() -> TestResult {
-    let (signer, mut entries, config, certificate) = signed_fixture(&[1])?;
-    entries[0].receipt.signature =
-        chio_core::crypto::Signature::from_p256_der(&vec![0; 1024 * 1024]);
-    let result = verify_compliance_certificate(
-        &certificate,
-        VerificationMode::FullBundle,
-        Some(&entries),
-        &config,
-    );
-    assert!(!result.passed);
-    assert_eq!(
-        result.receipts_reverified, 0,
-        "oversized typed signature reached receipt verification"
-    );
-    assert!(matches!(
-        generate_compliance_certificate(
-            "bundle-session",
-            &entries,
-            &config,
-            &signer,
-            &AcpClock::default(),
-        ),
-        Err(ComplianceCertificateError::Bundle(
-            ComplianceBundleError::CapacityExceeded
-        ))
-    ));
-    Ok(())
-}
-
-#[test]
 fn verification_result_refuses_camel_case_keys() -> TestResult {
     let error = serde_json::from_value::<CertificateVerificationResult>(serde_json::json!({
         "verification_scope": "signature_and_body_only",

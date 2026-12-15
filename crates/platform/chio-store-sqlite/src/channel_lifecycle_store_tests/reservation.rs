@@ -77,8 +77,9 @@ fn role_signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
 /// Local policy enrolls every channel party, authority and anchor key the
 /// flow uses under its registered role.
 fn channel_keys() -> TestResult<DisjointRoleKeys> {
-    let enrolled: [(AuthorityRole, &[u8]); 4] = [
+    let enrolled: [(AuthorityRole, &[u8]); 5] = [
         (AuthorityRole::Subject, &[31, 32]),
+        (AuthorityRole::Receipt, &[36]),
         (AuthorityRole::ChannelFunding, &[35]),
         (AuthorityRole::ChannelReservation, &[33]),
         (AuthorityRole::EconomicAnchor, &[61]),
@@ -131,7 +132,7 @@ fn funding_body() -> ChannelFundingEvidenceBodyV1 {
         max_token_base_units: "1500000".to_owned(),
         deadline_unix_secs: 2_000,
         operator: operator.clone(),
-        operator_key_hash: operator_key_hash.clone(),
+        operator_key_hash,
     };
     ChannelFundingEvidenceBodyV1 {
         schema: CHANNEL_FUNDING_EVIDENCE_SCHEMA.to_owned(),
@@ -170,15 +171,7 @@ fn funding_body() -> ChannelFundingEvidenceBodyV1 {
             token_address: terms.token_address.clone(),
             max_token_base_units: terms.max_token_base_units.clone(),
             deadline_unix_secs: terms.deadline_unix_secs,
-            operator: operator.clone(),
-        },
-        identity_observation: ChannelIdentityRegistryObservationV1 {
-            registry_contract: "0x6666666666666666666666666666666666666666".to_owned(),
             operator,
-            active: true,
-            operator_key_hash,
-            block_number: 100,
-            block_hash: block_hash.clone(),
         },
         token_observation: ChannelTokenObservationV1 {
             token_address: terms.token_address.clone(),
@@ -217,7 +210,6 @@ fn funding_authority(
         trusted_time_unix_ms: BEGIN_AT,
         chain_id: body.escrow_reference.chain_id.clone(),
         escrow_contract: body.escrow_reference.escrow_contract.clone(),
-        identity_registry_contract: body.identity_observation.registry_contract.clone(),
         token_address: body.asset_binding.token_address.clone(),
         token_symbol: body.asset_binding.token_symbol.clone(),
         currency: body.asset_binding.currency.clone(),
@@ -752,7 +744,7 @@ fn reservation_flow_from(
         prior_state_digest: prior_digest,
         service_binding_digest: service.digest()?,
         receipt_authority_digest: derive_channel_receipt_authority_digest(
-            &trusted_kernel_key.public_key(),
+            &trusted_kernel_key.public_key().id(),
         )?,
         maximum_charge: MonetaryAmount {
             units: 40,
@@ -836,7 +828,7 @@ fn reservation_flow_from(
         open.trust.clone(),
         open.funding_authority.clone(),
         reservation_authority,
-        Some(trusted_kernel_key.public_key()),
+        Some(trusted_kernel_key.public_key().id()),
         &anchor_pins()?,
         &channel_keys()?,
     )?;
