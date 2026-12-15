@@ -3,13 +3,13 @@ use super::*;
 use chio_kernel::caller_delivery::SignedCallerDispatchAuthorizationV1;
 use chio_kernel::RevocationStore;
 
-fn pin(fixture: &mut Fixture) -> TestResult<Keypair> {
-    let key = Keypair::generate();
+fn pin(fixture: &mut Fixture) -> TestResult<RoleSigner> {
+    let key = crate::test_keys::role_signer(0x46, AuthorityRole::Subject);
     fixture
         .kernel
         .set_caller_executor(CallerExecutorIdentityV1 {
             executor_id: AdmissionIdentifier::try_new("executor", "native-denial-executor")?,
-            public_key: key.public_key(),
+            public_key: key.public_key()?,
             key_epoch: 7,
         })?;
     Ok(key)
@@ -218,7 +218,7 @@ fn native_caller_output_refusal_revocation_and_stop_never_release_raw_delivery()
         )?;
         let report = ledger.execute_once(
             &authorization,
-            &fixture.signer.public_key(),
+            &fixture.roles.original,
             &authorization.authorization.invocation,
             &key,
             || {

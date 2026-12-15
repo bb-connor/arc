@@ -451,18 +451,10 @@ fn work_delegation_store_refuses_nul_padding() -> TestResult {
             Bound::Text("slot"),
         )?;
     }
-    for column in ["slot", "selection"] {
-        assert_column_refuses_nul_padding(
-            &catalog,
-            "work_delegation_slots",
-            column,
-            Bound::Text("{}"),
-        )?;
-    }
     assert_column_refuses_nul_padding(
         &catalog,
-        "work_delegation_permits",
-        "permit",
+        "work_delegation_slots",
+        "slot",
         Bound::Text("{}"),
     )?;
     assert_column_refuses_nul_padding(

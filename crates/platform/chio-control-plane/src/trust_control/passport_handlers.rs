@@ -1557,9 +1557,7 @@ pub(crate) async fn execute_federated_issue(
         chio_credentials::verify_agent_passport(&payload.presentation.passport, &keys, first_seen)
             .map_err(|error| plain_http_error(StatusCode::FORBIDDEN, &error.to_string()))
     });
-    if let Err(response) = verified {
-        return Err(response);
-    }
+    verified?;
     let binding = PartnerPassportBinding::Native(payload.presentation.passport.clone());
     let partner_door = match prepare_partner_door(state, binding).await {
         Ok(door) => door,
@@ -2055,6 +2053,10 @@ use partner_door::{acceptance_instant, prepare_partner_door};
 
 #[path = "passport_handlers/issuer_authority.rs"]
 mod issuer_authority;
+
+#[path = "passport_handlers/passport_create.rs"]
+mod passport_create;
+pub(crate) use passport_create::handle_create_agent_passport;
 
 #[path = "passport_handlers/trusted_partner_issuers.rs"]
 mod trusted_partner_issuers;

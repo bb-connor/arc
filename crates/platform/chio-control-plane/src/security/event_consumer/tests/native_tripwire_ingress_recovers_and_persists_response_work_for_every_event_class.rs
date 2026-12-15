@@ -49,7 +49,7 @@ fn native_tripwire_ingress_recovers_and_persists_response_work_for_every_event_c
             DurableAttestedFindingBatchPlanner::new(
                 Arc::clone(&store) as Arc<dyn AttestedFindingBatchStore>,
                 Arc::clone(&store) as Arc<dyn AttestedFindingResponseOutboxStore>,
-                Arc::new(TestFindingAuthority::new(std::slice::from_ref(&finding))),
+                Arc::new(FixtureFindingAuthority::new(std::slice::from_ref(&finding))),
                 Arc::new(RecordingResponsePolicy),
                 Arc::new(RecordingResponseCoordinator::default()),
                 Arc::new(FixedClock(10_002)),

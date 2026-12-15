@@ -104,7 +104,7 @@ fn faulting_planner(
             inner: Arc::clone(store),
             faults,
         }),
-        Arc::new(TestFindingAuthority::new(findings)),
+        Arc::new(FixtureFindingAuthority::new(findings)),
         policy,
         Arc::clone(coordinator) as Arc<dyn AttestedFindingResponseCoordinator>,
         Arc::new(FixedClock(10_002)),

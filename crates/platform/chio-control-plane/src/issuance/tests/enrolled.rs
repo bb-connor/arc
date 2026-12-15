@@ -2,7 +2,7 @@
 //! response or receipt supplies its own verification key.
 
 use super::{
-    CapabilityToken, CapabilityTokenBody, ChioReceipt, ChioScope, Constraint, Decision, Keypair,
+    CapabilityToken, CapabilityTokenBody, ChioReceipt, ChioScope, Constraint, Decision,
     MonetaryAmount, Operation, TierScopeCeiling, ToolGrant,
 };
 use crate::policy;
@@ -12,36 +12,25 @@ use chio_core::receipt::{
 };
 use chio_kernel::receipt_store::{ReceiptTrustController, ReceiptTrustSource, TrustedKernelKeys};
 use chio_test_support::prelude::*;
-use std::sync::Arc;
 
 const RECEIPT: u8 = 41;
 const HISTORICAL: u8 = 45;
 
-fn pin(seed: u8) -> PublicKey {
-    Keypair::from_seed(&[seed; 32]).public_key()
-}
-
 pub(super) fn receipt_pin() -> PublicKey {
-    pin(RECEIPT)
+    crate::test_keys::public_key(RECEIPT)
 }
 
 pub(super) fn receipt_signer() -> RoleSigner {
-    RoleSigner::new(
-        AuthorityRole::Receipt,
-        Arc::new(Keypair::from_seed(&[RECEIPT; 32])),
-    )
+    crate::test_keys::role_signer(RECEIPT, AuthorityRole::Receipt)
 }
 
 /// The capability issuer named by historical lineage in the receipt store.
 pub(super) fn historical_pin() -> PublicKey {
-    pin(HISTORICAL)
+    crate::test_keys::public_key(HISTORICAL)
 }
 
 pub(super) fn historical_signer() -> RoleSigner {
-    RoleSigner::new(
-        AuthorityRole::Capability,
-        Arc::new(Keypair::from_seed(&[HISTORICAL; 32])),
-    )
+    crate::test_keys::capability_signer(HISTORICAL)
 }
 
 /// The independent Receipt enrollment, with the controller that can withdraw it.

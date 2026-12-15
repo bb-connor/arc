@@ -22,7 +22,7 @@ use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::threshold_approval::ThresholdApproverIdentity;
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_core::{canonical_json_bytes, sha256, Hash, Keypair, PublicKey};
-use chio_core_types::crypto::{AuthorityRole, KeySet, RoleSigner};
+use chio_core_types::crypto::{AuthorityRole, KeySet, RoleSigner, Signer};
 use chio_core_types::receipt::security::{ActiveDefenseReceiptBody, CorrelatedFindingReceiptBody};
 use chio_security_types::ports::{
     derive_attested_finding_action_id, derive_attested_finding_batch_id,
@@ -62,8 +62,7 @@ use crate::{
     GovernedSecurityRuntimePublication, HotPathDeadlineConfig, KernelAuthorities, KernelConfig,
     KernelError, LocalRootSeed, MemoryBudgetConfig, PostInvocationPipeline,
     SecurityDispatchOutcomeHandle, SecurityPreDispatchContext, SecurityPreDispatchHook,
-    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-    DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    DEFAULT_MAX_STREAM_DURATION_SECS, DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
 
 /// Setup failure of the fixture. Tests unwrap it.
@@ -73,7 +72,6 @@ pub type FixtureResult<T> = Result<T, FixtureError>;
 pub const OPERATOR_AUTHORITY_SEED: [u8; 32] = [0x81; 32];
 pub const EXECUTOR_SEED: [u8; 32] = [0x82; 32];
 pub const SUBMITTER_SEED: [u8; 32] = [0x83; 32];
-pub const THRESHOLD_POLICY_AUTHORITY_SEED: [u8; 32] = [0x85; 32];
 pub const APPROVER_SEED: [u8; 32] = [0x86; 32];
 
 /// Root of the kernel's own signing slots, distinct from every artifact key.
@@ -733,7 +731,9 @@ pub struct ActiveResponseArtifacts {
     pub operator_authority: Keypair,
     pub executor_signer: Keypair,
     pub submitter: Keypair,
-    pub threshold_policy_authority: Keypair,
+    /// The kernel's active Capability slot key, the only key that may sign
+    /// a threshold proposal for this kernel.
+    pub threshold_policy_authority: PublicKey,
     pub approver: Keypair,
     pub now_unix_seconds: u64,
     pub finding: AuthoritativeCorrelatedFindingEvidence,
@@ -763,7 +763,10 @@ impl ActiveResponseArtifacts {
         let operator_authority = Keypair::from_seed(&OPERATOR_AUTHORITY_SEED);
         let executor_signer = Keypair::from_seed(&EXECUTOR_SEED);
         let submitter = Keypair::from_seed(&SUBMITTER_SEED);
-        let threshold_policy_authority = Keypair::from_seed(&THRESHOLD_POLICY_AUTHORITY_SEED);
+        // A threshold proposal is signed by the kernel's own Capability slot.
+        let kernel_authorities =
+            KernelAuthorities::derive_local(&LocalRootSeed::new(KERNEL_ROOT_SEED))?;
+        let threshold_policy_authority = kernel_authorities.capability().public_key()?;
         let approver = Keypair::from_seed(&APPROVER_SEED);
         let capability = capability(
             &operator_authority,
@@ -890,9 +893,9 @@ impl ActiveResponseArtifacts {
                     capability.expires_at,
                     Some(response_plan.expires_at_unix_ms / 1_000),
                 )?,
-                policy_authority: threshold_policy_authority.public_key().id(),
+                policy_authority: threshold_policy_authority.id(),
             },
-            &role_signer(AuthorityRole::Capability, &threshold_policy_authority),
+            kernel_authorities.capability(),
         )?;
         let approval_token = GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
@@ -969,6 +972,8 @@ pub struct KernelInputs<'a> {
     pub threshold_requirement: &'a ThresholdApprovalRequirement,
     pub finding: &'a AuthoritativeCorrelatedFindingEvidence,
     pub operator_authority: PublicKey,
+    /// The operator policy the capability issuer is pinned to.
+    pub operator_scope: &'a ChioScope,
     pub threshold_policy_authority: PublicKey,
 }
 
@@ -981,7 +986,8 @@ impl ActiveResponseArtifacts {
             threshold_requirement: &self.threshold_requirement,
             finding: &self.finding,
             operator_authority: self.operator_authority.public_key(),
-            threshold_policy_authority: self.threshold_policy_authority.public_key(),
+            operator_scope: &self.capability.scope,
+            threshold_policy_authority: self.threshold_policy_authority.clone(),
         }
     }
 }
@@ -1034,7 +1040,10 @@ pub fn kernel_config(inputs: &KernelInputs<'_>) -> FixtureResult<KernelConfig> {
         ))?),
         verify_only_keys: BTreeMap::new(),
         capability_issuers: KeySet::from_untrusted_keys([inputs.operator_authority.clone()])?,
-        capability_trust_roots: BTreeMap::new(),
+        capability_trust_roots: BTreeMap::from([(
+            inputs.operator_authority.id(),
+            chio_core_types::capability::attenuation::scope_hash(inputs.operator_scope)?,
+        )]),
         max_delegation_depth: 5,
         policy_hash,
         allow_sampling: false,
@@ -1045,7 +1054,8 @@ pub fn kernel_config(inputs: &KernelInputs<'_>) -> FixtureResult<KernelConfig> {
         require_web3_evidence: false,
         allow_ephemeral_receipt_log: true,
         allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
+        // The local kernel has no Checkpoint slot, so it runs no background checkpoints.
+        checkpoint_batch_size: 0,
         retention_config: None,
         memory_budget: MemoryBudgetConfig::defaults(),
         deadlines: HotPathDeadlineConfig::default(),

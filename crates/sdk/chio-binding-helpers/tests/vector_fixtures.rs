@@ -404,7 +404,12 @@ fn sample_scope() -> ChioScope {
         grants: vec![ToolGrant {
             server_id: "srv-files".to_string(),
             tool_name: "file_read".to_string(),
-            operations: vec![Operation::Invoke, Operation::ReadResult],
+            // Delegate: the delegated cases attenuate this scope.
+            operations: vec![
+                Operation::Invoke,
+                Operation::ReadResult,
+                Operation::Delegate,
+            ],
             constraints: vec![Constraint::PathPrefix("/workspace/".to_string())],
             max_invocations: Some(3),
             max_cost_per_invocation: None,

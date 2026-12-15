@@ -13,7 +13,8 @@ use chio_core_types::capability::governance::{
 use chio_core_types::capability::scope::ChioScope;
 use chio_core_types::capability::supplemental_authorization::OpaqueSupplementalAuthorization;
 use chio_core_types::capability::threshold_approval::{
-    ThresholdApprovalRequirement, ThresholdApproverIdentity,
+    ThresholdApprovalRefusal, ThresholdApprovalRequirement, ThresholdApproverIdentity,
+    MAX_THRESHOLD_APPROVAL_TOKENS,
 };
 use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_core_types::crypto::{
@@ -25,6 +26,38 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+#[track_caller]
+fn assert_refused<T: std::fmt::Debug>(
+    result: Result<T, chio_core_types::Error>,
+    expected: ThresholdApprovalRefusal,
+) {
+    assert!(
+        matches!(&result, Err(chio_core_types::Error::ThresholdApprovalRefused(refusal))
+            if *refusal == expected),
+        "expected {expected:?}, got {result:?}"
+    );
+}
+
+#[track_caller]
+fn assert_shape<T: std::fmt::Debug>(result: Result<T, chio_core_types::Error>, expected: &str) {
+    assert!(
+        matches!(&result, Err(chio_core_types::Error::CanonicalJson(detail)) if detail == expected),
+        "expected {expected:?}, got {result:?}"
+    );
+}
+
+/// The evidence kind differs from the submitted approval kind.
+#[track_caller]
+fn assert_unmatched_evidence<T: std::fmt::Debug>(result: Result<T, chio_core_types::Error>) {
+    assert!(
+        matches!(&result, Err(chio_core_types::Error::InvalidSignature(detail))
+            if detail == "approval verification evidence is missing or mismatched"),
+        "{result:?}"
+    );
+}
+
+const MIXED_APPROVALS: &str = "request supplies both singular and threshold approval tokens";
 
 fn digest(label: &str) -> String {
     chio_core_types::sha256_hex(label.as_bytes())
@@ -338,34 +371,59 @@ fn retention_omits_the_attempt_identity_and_its_non_retained_grants() -> TestRes
 #[test]
 fn approval_preflight_rejects_ambiguous_incomplete_and_duplicate_sets() -> TestResult {
     let mut request = fully_populated_request()?;
-    assert!(request.validate_authorization_extensions().is_err());
+    assert_shape(request.validate_authorization_extensions(), MIXED_APPROVALS);
     let singular = request.approval_token.take();
     request.validate_authorization_extensions()?;
     let mut malformed = request.clone();
     malformed.approval_tokens[0].threshold_proposal_hash = Some("ABC".into());
-    assert!(malformed.validate_authorization_extensions().is_err());
+    assert_refused(
+        malformed.validate_authorization_extensions(),
+        ThresholdApprovalRefusal::ProposalMismatch,
+    );
     malformed = request.clone();
     malformed.approval_tokens[0].id.clear();
-    assert!(malformed.validate_authorization_extensions().is_err());
+    assert_refused(
+        malformed.validate_authorization_extensions(),
+        ThresholdApprovalRefusal::InvalidTokenId,
+    );
     malformed = request.clone();
     malformed.approval_tokens[0].subject = malformed.capability.issuer;
-    assert!(malformed.validate_authorization_extensions().is_err());
+    assert_refused(
+        malformed.validate_authorization_extensions(),
+        ThresholdApprovalRefusal::ProposalMismatch,
+    );
     let mut duplicate = request.clone();
     duplicate.approval_tokens[0].id = request.approval_tokens[1].id.clone();
-    assert!(duplicate.validate_authorization_extensions().is_err());
+    assert_refused(
+        duplicate.validate_authorization_extensions(),
+        ThresholdApprovalRefusal::DuplicateTokenId,
+    );
     duplicate = request.clone();
     duplicate.approval_tokens[0].approver = request.approval_tokens[1].approver;
-    assert!(duplicate.validate_authorization_extensions().is_err());
+    assert_refused(
+        duplicate.validate_authorization_extensions(),
+        ThresholdApprovalRefusal::DuplicateApprover,
+    );
     let mut oversized = request.clone();
-    oversized.approval_tokens = vec![request.approval_tokens[0].clone(); 33];
-    assert!(oversized.validate_authorization_extensions().is_err());
+    oversized.approval_tokens =
+        vec![request.approval_tokens[0].clone(); MAX_THRESHOLD_APPROVAL_TOKENS + 1];
+    assert_shape(
+        oversized.validate_authorization_extensions(),
+        &format!("threshold approval set exceeds {MAX_THRESHOLD_APPROVAL_TOKENS} tokens"),
+    );
     let mut missing = request.clone();
     missing.threshold_approval_proposal = None;
-    assert!(missing.validate_authorization_extensions().is_err());
+    assert_shape(
+        missing.validate_authorization_extensions(),
+        "threshold approval tokens have no signed proposal",
+    );
     request.approval_tokens.clear();
-    assert!(request.validate_authorization_extensions().is_err());
+    assert_shape(
+        request.validate_authorization_extensions(),
+        "threshold approval proposal has no approval tokens",
+    );
     request.approval_token = singular;
-    assert!(request.validate_authorization_extensions().is_err());
+    assert_shape(request.validate_authorization_extensions(), MIXED_APPROVALS);
     Ok(())
 }
 
@@ -408,7 +466,10 @@ fn approval_identity_rechecks_signed_sets_and_accepts_reordered_resignings() -> 
         &fixture.policy_id,
         &fixture.snapshot,
     )?;
-    assert!(request.approval_artifact_digest(Some(&proof)).is_err());
+    assert_refused(
+        request.approval_artifact_digest(Some(&proof)),
+        ThresholdApprovalRefusal::ProposalMismatch,
+    );
     Ok(())
 }
 
@@ -419,14 +480,17 @@ fn approval_identity_rejects_untrusted_or_invalid_signatures_on_unchanged_bodies
     let proof = fixture.evidence(&retained);
     let mut request = fixture.request.clone();
     request.approval_token = None;
-    assert!(request.approval_artifact_digest(None).is_err());
+    assert_unmatched_evidence(request.approval_artifact_digest(None));
     let wrong_pin = fixture.first.public_key()?.id();
     let wrong = ApprovalArtifactEvidence::Threshold {
         retained: &retained,
         expected_policy_authority: &wrong_pin,
         keys: &fixture.snapshot,
     };
-    assert!(request.approval_artifact_digest(Some(&wrong)).is_err());
+    assert_refused(
+        request.approval_artifact_digest(Some(&wrong)),
+        ThresholdApprovalRefusal::ProposalMismatch,
+    );
     let wrong_role = DisjointRoleKeys::from_pins([(
         AuthorityRole::Subject,
         fixture.snapshot.authorities().capability().public_key()?,
@@ -436,7 +500,16 @@ fn approval_identity_rejects_untrusted_or_invalid_signatures_on_unchanged_bodies
         expected_policy_authority: &fixture.policy_id,
         keys: &wrong_role,
     };
-    assert!(request.approval_artifact_digest(Some(&wrong)).is_err());
+    let unresolved = request.approval_artifact_digest(Some(&wrong));
+    assert!(
+        matches!(
+            unresolved,
+            Err(chio_core_types::Error::UnresolvedSigner {
+                role: AuthorityRole::Capability
+            })
+        ),
+        "{unresolved:?}"
+    );
 
     let mut invalid = request.clone();
     invalid
@@ -445,13 +518,22 @@ fn approval_identity_rejects_untrusted_or_invalid_signatures_on_unchanged_bodies
         .ok_or("missing proposal")?
         .signature = request.approval_tokens[0].signature.clone();
     invalid.validate_authorization_extensions()?;
-    assert!(invalid.approval_artifact_digest(Some(&proof)).is_err());
+    assert_refused(
+        invalid.approval_artifact_digest(Some(&proof)),
+        ThresholdApprovalRefusal::SignatureInvalid,
+    );
     invalid = request.clone();
     invalid.approval_tokens[0].signature = request.approval_tokens[1].signature.clone();
     invalid.validate_authorization_extensions()?;
-    assert!(invalid.approval_artifact_digest(Some(&proof)).is_err());
+    assert_refused(
+        invalid.approval_artifact_digest(Some(&proof)),
+        ThresholdApprovalRefusal::SignatureInvalid,
+    );
     request.arguments = json!({"record": "other"});
-    assert!(request.approval_artifact_digest(Some(&proof)).is_err());
+    assert_shape(
+        request.approval_artifact_digest(Some(&proof)),
+        "approval does not bind the tool request",
+    );
     Ok(())
 }
 
@@ -489,16 +571,27 @@ fn singular_approval_identity_requires_the_original_subject_pin_and_valid_signat
                 .artifact_digest()?
         )
     );
-    assert!(request.approval_artifact_digest(None).is_err());
-    assert!(request.approval_artifact_digest(Some(&wrong)).is_err());
+    assert_unmatched_evidence(request.approval_artifact_digest(None));
+    let mismatched = request.approval_artifact_digest(Some(&wrong));
+    assert!(
+        matches!(mismatched, Err(chio_core_types::Error::SignerKeyMismatch)),
+        "{mismatched:?}"
+    );
     request
         .approval_token
         .as_mut()
         .ok_or("missing approval")?
         .signature = fixture.request.approval_tokens[0].signature.clone();
-    assert!(request.approval_artifact_digest(Some(&proof)).is_err());
+    let forged = request.approval_artifact_digest(Some(&proof));
+    assert!(
+        matches!(
+            forged,
+            Err(chio_core_types::Error::SignatureVerificationFailed)
+        ),
+        "{forged:?}"
+    );
     request.approval_token = None;
-    assert!(request.approval_artifact_digest(Some(&proof)).is_err());
+    assert_unmatched_evidence(request.approval_artifact_digest(Some(&proof)));
     assert_eq!(request.approval_artifact_digest(None)?, None);
     Ok(())
 }

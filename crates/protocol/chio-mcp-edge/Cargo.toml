@@ -46,7 +46,7 @@ otel = ["chio-kernel/otel"]
 # the decode-then-evaluator-dispatch pipeline. Off by default; turned on only
 # by the `chio-fuzz` standalone workspace at `../../fuzz`. Production builds
 # never pull in `arbitrary` and never expose `fuzz` symbols.
-fuzz = ["dep:arbitrary"]
+fuzz = ["dep:arbitrary", "chio-kernel/test-support"]
 
 [lints]
 workspace = true

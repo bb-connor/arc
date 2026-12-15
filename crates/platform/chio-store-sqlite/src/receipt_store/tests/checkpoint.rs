@@ -39,6 +39,54 @@ fn store_and_load_checkpoint_by_seq() {
 }
 
 #[test]
+fn store_checkpoint_reimport_compares_the_signed_body_not_the_signature() {
+    let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-reimport");
+    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
+    for index in 0..2usize {
+        store
+            .append_chio_receipt_returning_seq(&sample_receipt_with_id(&format!(
+                "rcpt-reimport-{index}"
+            )))
+            .test_unwrap();
+    }
+    let bytes = canonical_receipt_bytes(&store, 1, 2);
+    let first = build_checkpoint(1, 1, 2, &bytes, checkpoint_signer(&checkpoint_role_signer()))
+        .test_unwrap();
+    ReceiptStore::store_checkpoint(&store, &first).test_unwrap();
+
+    // ML-DSA signing is randomized: the same body signed again verifies but
+    // carries different signature bytes. It is the same checkpoint.
+    let mut resigned = first.clone();
+    resigned.signature = checkpoint_test_keypair()
+        .sign_wrapped(
+            chio_core::receipt::checkpoint::CHECKPOINT_SCHEMA,
+            &chio_core::CanonicalBytes::from_serializable(&resigned.body).test_unwrap(),
+        )
+        .test_unwrap();
+    assert_ne!(first.signature, resigned.signature);
+    ReceiptStore::store_checkpoint(&store, &resigned).test_unwrap();
+    let loaded = store.load_checkpoint_by_seq(1).test_unwrap().test_expect("checkpoint 1");
+    assert_eq!(loaded, first);
+
+    // A different body at the same seq still conflicts.
+    let mut divergent = first.clone();
+    divergent.body.issued_at = first.body.issued_at.saturating_add(1);
+    divergent.signature = checkpoint_test_keypair()
+        .sign_wrapped(
+            chio_core::receipt::checkpoint::CHECKPOINT_SCHEMA,
+            &chio_core::CanonicalBytes::from_serializable(&divergent.body).test_unwrap(),
+        )
+        .test_unwrap();
+    let error = ReceiptStore::store_checkpoint(&store, &divergent).test_unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "conflict: checkpoint 1 already exists with different content"
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[test]
 fn store_checkpoint_rejects_first_checkpoint_that_skips_committed_prefix() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-skipped-prefix");
     let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();

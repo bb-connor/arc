@@ -6,10 +6,10 @@ use chio_control_plane::security::adapters::effect_port::{
     session_containment_target, session_overlay_version_hash, CapabilitySetSuspensionBackend,
     ResponseEffectBackend, SessionSuspensionOverlayBackend,
 };
+use chio_control_plane::test_keys;
 use chio_core::canonical_json_bytes;
 use chio_core::capability::scope::ChioScope;
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core::crypto::Keypair;
 use chio_kernel::{prepare_response_dispatch, ResponseDispatchPreparationRequest};
 use chio_kernel::{
     Guard, GuardContext, SecurityInvocationContext, SecurityInvocationContextV1, ToolCallRequest,
@@ -169,24 +169,24 @@ fn remove_request(
 }
 
 fn request_for_guard() -> ToolCallRequest {
-    let keypair = Keypair::generate();
+    const CAPABILITY_SEED: u8 = 0x48;
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "capability-active-defense-recovery".to_string(),
-            issuer: keypair.public_key(),
-            subject: keypair.public_key(),
+            issuer: test_keys::key_id(CAPABILITY_SEED),
+            subject: test_keys::key_id(CAPABILITY_SEED),
             scope: ChioScope::default(),
             issued_at: 1,
             expires_at: u64::MAX,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &keypair,
+        &test_keys::capability_signer(CAPABILITY_SEED),
     )
     .unwrap_or_else(|error| panic!("sign guard capability: {error}"));
     ToolCallRequest {
         request_id: "request-active-defense-recovery".to_string(),
-        agent_id: capability.subject.id().to_hex(),
+        agent_id: capability.subject.to_hex(),
         capability,
         tool_name: "tool-active-defense-recovery".to_string(),
         server_id: "server-active-defense-recovery".to_string(),

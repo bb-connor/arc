@@ -11,9 +11,13 @@ use chio_core_types::crypto::{AuthorityRole, PublicKey, RoleKeyResolver};
 use crate::kernel::authorities::KernelAuthoritySnapshot;
 
 mod enrollment;
+mod retention;
 mod threshold;
 pub(crate) use enrollment::OriginalEnrollmentId;
 pub use enrollment::{OriginalToolEnrollment, OriginalToolRotationGuard};
+pub use retention::{
+    FenceStore, InProcessToolCustody, IndependentToolCustody, RetainedToolOrigins,
+};
 pub use threshold::{OriginalThresholdAuthority, OriginalThresholdRoute};
 
 use super::{

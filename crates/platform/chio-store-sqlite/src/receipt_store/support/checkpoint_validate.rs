@@ -1359,7 +1359,7 @@ pub(crate) fn store_kernel_checkpoint_validated_tx(
     verify_checkpoint_chain_integrity(tx, trusted, checkpoints)?;
     // An extending checkpoint that carries a chain commitment must commit
     // exactly the persisted chain plus its own leaf. Idempotent re-imports of
-    // an existing sequence are byte-compared by `store_kernel_checkpoint_tx`.
+    // an existing sequence compare bodies in `store_kernel_checkpoint_tx`.
     if let Some(chain_root) = checkpoint.body.chain_root {
         let chain_leaf_hashes = load_checkpoint_chain_leaf_hashes(tx, checkpoints)?;
         if checkpoint.body.checkpoint_seq == crate::integer::count(chain_leaf_hashes.len()) + 1 {
@@ -1478,14 +1478,41 @@ pub(crate) fn store_signed_receipt_checkpoint_anchored(
 ) -> Result<ReceiptCheckpointCreateReport, ReceiptStoreError> {
     checkpoint_guarded_anchored_immediate(connection, rollback_anchor, |tx| {
         validate_claim_receipt_log_entries_in_transaction(tx)?;
-        store_kernel_checkpoint_validated_tx(tx, checkpoint, trusted, checkpoints)?;
+        let seq = checkpoint.body.checkpoint_seq;
+        // A concurrent creator already committed this seq. ML-DSA signing is
+        // randomized, so its row never matches ours byte for byte: validate
+        // and adopt it as the incremental path does.
+        let (created, persisted) = if load_persisted_checkpoint_row(tx, seq)?.is_some() {
+            let predecessor = match seq.checked_sub(1).filter(|prior| *prior > 0) {
+                Some(prior) => Some(parse_persisted_checkpoint_row(
+                    load_persisted_checkpoint_row(tx, prior)?.ok_or_else(|| {
+                        ReceiptStoreError::Conflict(format!(
+                            "checkpoint {seq} predecessor {prior} is missing"
+                        ))
+                    })?,
+                    checkpoints,
+                )?),
+                None => None,
+            };
+            let adopted = insert_checkpoint_incremental_tx(
+                tx,
+                predecessor.as_ref(),
+                checkpoint,
+                trusted,
+                checkpoints,
+            )?;
+            (false, adopted)
+        } else {
+            store_kernel_checkpoint_validated_tx(tx, checkpoint, trusted, checkpoints)?;
+            (true, checkpoint.clone())
+        };
         Ok(ReceiptCheckpointCreateReport {
-            created: true,
-            checkpoint_seq: Some(checkpoint.body.checkpoint_seq),
-            batch_start_seq: Some(checkpoint.body.batch_start_seq),
-            batch_end_seq: Some(checkpoint.body.batch_end_seq),
+            created,
+            checkpoint_seq: Some(persisted.body.checkpoint_seq),
+            batch_start_seq: Some(persisted.body.batch_start_seq),
+            batch_end_seq: Some(persisted.body.batch_end_seq),
             latest_committed_entry_seq: super::latest_claim_log_entry_seq(tx)?,
-            latest_checkpointed_entry_seq: checkpoint.body.batch_end_seq,
+            latest_checkpointed_entry_seq: persisted.body.batch_end_seq,
         })
     })
 }
@@ -1643,8 +1670,15 @@ fn store_kernel_checkpoint_tx(
 
     if let Some(existing) = load_persisted_checkpoint_row(tx, checkpoint.body.checkpoint_seq)? {
         let existing_checkpoint = parse_persisted_checkpoint_row(existing.clone(), checkpoints)?;
-        if existing_checkpoint == *checkpoint {
-            validate_checkpoint_projection_rows(tx, &existing, checkpoint, checkpoints)?;
+        // Both signatures verified. ML-DSA signing is randomized, so an
+        // idempotent re-import compares the signed body, not the signature.
+        if existing_checkpoint.body == checkpoint.body {
+            validate_checkpoint_projection_rows(
+                tx,
+                &existing,
+                &existing_checkpoint,
+                checkpoints,
+            )?;
             return Ok(());
         }
         return Err(ReceiptStoreError::Conflict(format!(

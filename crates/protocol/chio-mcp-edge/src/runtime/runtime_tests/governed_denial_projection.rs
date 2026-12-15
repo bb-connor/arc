@@ -61,7 +61,7 @@ fn governed_denial_display_preserves_the_real_signed_receipt() {
     let mut edge = ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -82,8 +82,11 @@ fn governed_denial_display_preserves_the_real_signed_receipt() {
     let result = &response["result"];
     let receipt: ChioReceipt =
         serde_json::from_value(result["_meta"]["chioEvidence"]["receipt"].clone()).unwrap();
-    assert_eq!(receipt.kernel_key, signer.public_key());
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    assert_eq!(receipt.signer, signer.public_key().id());
+    edge::receipt_trust(signer.public_key())
+        .unwrap()
+        .verify_tool_receipt(&receipt)
+        .unwrap();
     let expected_error = KernelError::GovernedTransactionDenied(
         "governed transaction intent target does not match the tool call".to_string(),
     );

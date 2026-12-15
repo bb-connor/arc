@@ -6,31 +6,15 @@ struct CustodyCluster {
     custodian: ServedPeer,
     lowest: ServedPeer,
     middle: ServedPeer,
+    _kernel: crate::issuance::test_authority_head::TestKernelInstallation,
 }
 
-/// Two followers hold only the pinned anchor and a signed envelope, and both
+/// Two followers hold only the enrolled anchor and a signed envelope, and both
 /// URLs sort below the custodian. The gate holds custodian authority exports.
 fn custody_cluster(gate: Option<Arc<AuthorityGate>>) -> CustodyCluster {
     let directory = chio_test_support::private_tempdir().test_unwrap();
     let now = unix_timestamp_now().test_unwrap();
-    let custodian = SqliteCapabilityAuthority::open_with_clock(
-        directory.path().join("custodian.sqlite3"),
-        fixed_clock(now),
-    )
-    .test_unwrap();
-    let anchor = custodian
-        .initialize_replication("custody-election")
-        .test_unwrap();
-    let envelope = custodian.signed_snapshot().test_unwrap();
-    for name in ["lowest.sqlite3", "middle.sqlite3"] {
-        let follower = SqliteCapabilityAuthority::open_with_clock(
-            directory.path().join(name),
-            fixed_clock(now),
-        )
-        .test_unwrap();
-        follower.pin_replication_anchor(&anchor).test_unwrap();
-        follower.apply_signed_snapshot(&envelope).test_unwrap();
-    }
+    let clock = NodeClock::at(now);
     let (first, second) = (ServedPeer::reserve(), ServedPeer::reserve());
     let ((lowest_listener, lowest_url), (middle_listener, middle_url)) = if first.1 < second.1 {
         (first, second)
@@ -39,38 +23,44 @@ fn custody_cluster(gate: Option<Arc<AuthorityGate>>) -> CustodyCluster {
     };
     let (custodian_listener, custodian_url) = ServedPeer::reserve_on("127.0.0.2:0");
     assert!(middle_url < custodian_url);
-    let node = |listener, url: String, peers: [&str; 2], authority: &str, gate| {
-        let mut state = state_with_cluster(&url, &peers, None, None, None);
-        state.config.authority_db_path = Some(directory.path().join(authority));
-        state.finding_challenge_clock = fixed_clock(now);
-        ServedPeer::serve(listener, url, state, gate)
+    let authority = ClusterAuthority::new("custody-election", now, Some(&custodian_url));
+    let mut custodian_state = state_with_cluster(
+        &custodian_url,
+        &[&lowest_url, &middle_url],
+        None,
+        None,
+        None,
+    );
+    let kernel = authority.install_custodian(
+        &mut custodian_state,
+        &directory.path().join("custodian.sqlite3"),
+        &clock,
+    );
+    let envelope = signed_envelope(&custodian_state);
+    let follower = |url: &str, peers: [&str; 2], name: &str| {
+        let mut state = state_with_cluster(url, &peers, None, None, None);
+        authority.install_observer(&mut state, &directory.path().join(name), &clock, true);
+        authority_store(&state)
+            .apply_signed_snapshot(&envelope)
+            .test_unwrap();
+        state
     };
-    let custodian = node(
+    let lowest_state = follower(&lowest_url, [&middle_url, &custodian_url], "lowest.sqlite3");
+    let middle_state = follower(&middle_url, [&lowest_url, &custodian_url], "middle.sqlite3");
+    let custodian = ServedPeer::serve(
         custodian_listener,
         custodian_url.clone(),
-        [&lowest_url, &middle_url],
-        "custodian.sqlite3",
+        custodian_state,
         gate,
     );
-    let lowest = node(
-        lowest_listener,
-        lowest_url.clone(),
-        [&middle_url, &custodian_url],
-        "lowest.sqlite3",
-        None,
-    );
-    let middle = node(
-        middle_listener,
-        middle_url.clone(),
-        [&lowest_url, &custodian_url],
-        "middle.sqlite3",
-        None,
-    );
+    let lowest = ServedPeer::serve(lowest_listener, lowest_url, lowest_state, None);
+    let middle = ServedPeer::serve(middle_listener, middle_url, middle_state, None);
     CustodyCluster {
         directory,
         custodian,
         lowest,
         middle,
+        _kernel: kernel,
     }
 }
 

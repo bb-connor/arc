@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
-use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair};
+use chio_core_types::crypto::kat::KatSigner;
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey, Signer};
 use chio_core_types::receipt::{
     body::{ChioReceipt, ChioReceiptBody},
     decision::{Decision, ToolCallAction},
@@ -19,14 +20,23 @@ pub struct TraceFixture {
     pub receipt_keys: TrustedKernelKeys,
 }
 
-/// The fixture kernel's Receipt key.
-pub fn authority() -> Keypair {
-    Keypair::from_seed(&[43; 32])
+/// The fixture kernel's Receipt signer. It signs with the deterministic
+/// ML-DSA-87 variant so the checked fixtures are byte-stable across runs.
+pub fn authority() -> KatSigner {
+    KatSigner::from_seed(&[43; 32])
+}
+
+/// The fixture kernel's Receipt public key.
+pub fn authority_public_key() -> Result<PublicKey, TraceError> {
+    authority().public_key().map_err(TraceError::from)
 }
 
 /// Pin `keys` as the only trusted Receipt keys.
-pub fn receipt_pins(keys: &[&Keypair]) -> Result<TrustedKernelKeys, TraceError> {
-    let keys = keys.iter().map(|key| key.public_key()).collect::<Vec<_>>();
+pub fn receipt_pins(keys: &[&dyn Signer]) -> Result<TrustedKernelKeys, TraceError> {
+    let keys = keys
+        .iter()
+        .map(|key| key.public_key())
+        .collect::<Result<Vec<_>, _>>()?;
     let enrolled = DisjointRoleKeys::from_pins(
         keys.iter()
             .cloned()
@@ -77,7 +87,7 @@ pub fn invalid_action_hash_trace() -> Result<TraceFixture, TraceError> {
             runtime_event_count: 2,
             source_sequence: 2,
             delegation_depth_limit: 4,
-            authority: authority.public_key().id(),
+            authority: authority.public_key()?.id(),
             event: ObservationEvent::Evaluate {
                 receipt: Box::new(receipt(
                     &authority,
@@ -120,7 +130,7 @@ fn trace(
             runtime_event_count: 5,
             source_sequence: 2,
             delegation_depth_limit: 4,
-            authority: authority.public_key().id(),
+            authority: authority.public_key()?.id(),
             event: ObservationEvent::Evaluate {
                 receipt: Box::new(receipt(
                     &authority,
@@ -152,7 +162,7 @@ fn trace(
             runtime_event_count: 5,
             source_sequence: 3,
             delegation_depth_limit: 4,
-            authority: authority.public_key().id(),
+            authority: authority.public_key()?.id(),
             event: ObservationEvent::Revoke {
                 capability_id: revoked_capability_id.to_string(),
                 epoch: 2,
@@ -168,7 +178,7 @@ fn trace(
             runtime_event_count: 5,
             source_sequence: 5,
             delegation_depth_limit: 4,
-            authority: authority.public_key().id(),
+            authority: authority.public_key()?.id(),
             event: ObservationEvent::Evaluate {
                 receipt: Box::new(receipt(
                     &authority,
@@ -206,7 +216,7 @@ fn trace(
 }
 
 pub fn receipt(
-    authority: &Keypair,
+    authority: &dyn Signer,
     capability_id: &str,
     decision: Decision,
     nonce: u64,
@@ -241,7 +251,7 @@ pub fn receipt(
             })),
             trust_level: TrustLevel::Mediated,
             tenant_id: None,
-            signer: authority.public_key().id(),
+            signer: authority.public_key()?.id(),
             subject: None,
         },
         authority,
