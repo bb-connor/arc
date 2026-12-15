@@ -1504,6 +1504,25 @@ pub(super) fn sse_body(events: Vec<Value>) -> String {
         .collect()
 }
 
+/// The scope every kernel test capability carries: five `research`
+/// invocations on `server_id`. Test kernels pin its hash as the issuer's
+/// trust root.
+pub(super) fn test_scope(server_id: &str) -> ChioScope {
+    ChioScope {
+        grants: vec![ToolGrant {
+            server_id: server_id.to_string(),
+            tool_name: "research".to_string(),
+            operations: vec![Operation::Invoke],
+            constraints: vec![],
+            max_invocations: Some(5),
+            max_cost_per_invocation: None,
+            max_total_cost: None,
+            dpop_required: None,
+        }],
+        ..ChioScope::default()
+    }
+}
+
 pub(super) fn test_capability(
     issuer: &Keypair,
     subject: &Keypair,
@@ -1515,19 +1534,7 @@ pub(super) fn test_capability(
             id: capability_id.to_string(),
             issuer: issuer.public_key().id(),
             subject: subject.public_key().id(),
-            scope: ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: server_id.to_string(),
-                    tool_name: "research".to_string(),
-                    operations: vec![Operation::Invoke],
-                    constraints: vec![],
-                    max_invocations: Some(5),
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
-                }],
-                ..ChioScope::default()
-            },
+            scope: test_scope(server_id),
             issued_at: 100,
             expires_at: u64::MAX,
             delegation_chain: vec![],

@@ -1,5 +1,6 @@
 use super::*;
 
+use chio_core::capability::attenuation::scope_hash;
 use chio_core::crypto::{AuthorityRole, KeySet, RoleSigner};
 use chio_kernel::{
     AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec, RuntimeAdmissionContext,
@@ -7,8 +8,10 @@ use chio_kernel::{
 };
 
 /// A kernel with one generated signing key per authority role that pins
-/// `issuer` as its only capability issuer.
-fn test_kernel(issuer: &Keypair) -> ChioKernel {
+/// `issuer` as its only capability issuer, with the hash of
+/// `test_scope(server_id)` as that issuer's trust root.
+fn test_kernel(issuer: &Keypair, server_id: &str) -> ChioKernel {
+    let root = scope_hash(&test_scope(server_id)).expect("hash test scope");
     let signer = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
     let authorities = KernelAuthorities::new(
         KernelAuthoritiesSpec {
@@ -27,7 +30,7 @@ fn test_kernel(issuer: &Keypair) -> ChioKernel {
         verify_only_keys: Default::default(),
         capability_issuers: KeySet::from_untrusted_keys([issuer.public_key()])
             .expect("pin capability issuer"),
-        capability_trust_roots: Default::default(),
+        capability_trust_roots: [(issuer.public_key().id(), root)].into(),
         max_delegation_depth: 5,
         policy_hash: "test-policy".to_string(),
         allow_sampling: false,
@@ -90,7 +93,7 @@ async fn kernel_e2e_a2a_invocation_produces_allow_receipt() {
     let server_id = adapter.server_id().to_string();
     let expected_server_id = server_id.clone();
 
-    let mut kernel = test_kernel(&issuer);
+    let mut kernel = test_kernel(&issuer, &server_id);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = CapabilityToken::sign(
@@ -98,19 +101,7 @@ async fn kernel_e2e_a2a_invocation_produces_allow_receipt() {
             id: "cap-a2a".to_string(),
             issuer: issuer.public_key().id(),
             subject: subject.public_key().id(),
-            scope: ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: server_id.clone(),
-                    tool_name: "research".to_string(),
-                    operations: vec![Operation::Invoke],
-                    constraints: vec![],
-                    max_invocations: Some(5),
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
-                }],
-                ..ChioScope::default()
-            },
+            scope: test_scope(&server_id),
             issued_at: 100,
             expires_at: u64::MAX,
             delegation_chain: vec![],
@@ -174,7 +165,7 @@ async fn kernel_e2e_a2a_runtime_admission_denies_before_send_message() {
     .expect("discover adapter");
     let server_id = adapter.server_id().to_string();
 
-    let mut kernel = test_kernel(&issuer);
+    let mut kernel = test_kernel(&issuer, &server_id);
     kernel.set_runtime_admission_hook(Arc::new(DenyingA2aRuntimeAdmissionHook));
     kernel.register_tool_server(Box::new(adapter));
 
@@ -234,7 +225,7 @@ async fn kernel_e2e_a2a_query_api_key_invocation_produces_allow_receipt() {
     .expect("discover query-auth adapter");
     let server_id = adapter.server_id().to_string();
 
-    let mut kernel = test_kernel(&issuer);
+    let mut kernel = test_kernel(&issuer, &server_id);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-query-auth");
@@ -291,7 +282,7 @@ async fn kernel_e2e_a2a_basic_auth_invocation_produces_allow_receipt() {
     .expect("discover basic-auth adapter");
     let server_id = adapter.server_id().to_string();
 
-    let mut kernel = test_kernel(&issuer);
+    let mut kernel = test_kernel(&issuer, &server_id);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-basic-auth");
@@ -356,7 +347,7 @@ async fn kernel_e2e_a2a_mtls_invocation_produces_allow_receipt() {
     let server_id = adapter.server_id().to_string();
     let expected_server_id = server_id.clone();
 
-    let mut kernel = test_kernel(&issuer);
+    let mut kernel = test_kernel(&issuer, &server_id);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-mtls");
@@ -415,7 +406,7 @@ async fn kernel_e2e_a2a_get_task_follow_up_produces_allow_receipt() {
     let server_id = adapter.server_id().to_string();
     let expected_server_id = server_id.clone();
 
-    let mut kernel = test_kernel(&issuer);
+    let mut kernel = test_kernel(&issuer, &server_id);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = CapabilityToken::sign(
@@ -423,19 +414,7 @@ async fn kernel_e2e_a2a_get_task_follow_up_produces_allow_receipt() {
             id: "cap-a2a-follow-up".to_string(),
             issuer: issuer.public_key().id(),
             subject: subject.public_key().id(),
-            scope: ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: server_id.clone(),
-                    tool_name: "research".to_string(),
-                    operations: vec![Operation::Invoke],
-                    constraints: vec![],
-                    max_invocations: Some(5),
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
-                }],
-                ..ChioScope::default()
-            },
+            scope: test_scope(&server_id),
             issued_at: 100,
             expires_at: u64::MAX,
             delegation_chain: vec![],
@@ -538,7 +517,7 @@ async fn kernel_e2e_a2a_deferred_get_task_runtime_admission_denies_before_remote
     .expect("discover adapter");
     let server_id = adapter.server_id().to_string();
 
-    let mut kernel = test_kernel(&issuer);
+    let mut kernel = test_kernel(&issuer, &server_id);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-follow-up-denied");
@@ -647,7 +626,7 @@ async fn kernel_e2e_a2a_cancel_task_produces_allow_receipt() {
     let server_id = adapter.server_id().to_string();
     seed_a2a_task(&adapter, "research", "task-1");
 
-    let mut kernel = test_kernel(&issuer);
+    let mut kernel = test_kernel(&issuer, &server_id);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-cancel");
@@ -705,7 +684,7 @@ async fn kernel_e2e_a2a_streaming_invocation_produces_allow_receipt() {
     .expect("discover adapter");
     let server_id = adapter.server_id().to_string();
 
-    let mut kernel = test_kernel(&issuer);
+    let mut kernel = test_kernel(&issuer, &server_id);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-stream");
@@ -760,7 +739,7 @@ async fn kernel_e2e_a2a_incomplete_streaming_invocation_produces_incomplete_rece
     .expect("discover adapter");
     let server_id = adapter.server_id().to_string();
 
-    let mut kernel = test_kernel(&issuer);
+    let mut kernel = test_kernel(&issuer, &server_id);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-stream-incomplete");
@@ -820,7 +799,7 @@ async fn kernel_e2e_a2a_subscribe_task_produces_allow_receipt() {
     let server_id = adapter.server_id().to_string();
     seed_a2a_task(&adapter, "research", "task-1");
 
-    let mut kernel = test_kernel(&issuer);
+    let mut kernel = test_kernel(&issuer, &server_id);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-subscribe");
@@ -877,7 +856,7 @@ async fn kernel_e2e_a2a_incomplete_subscribe_task_produces_incomplete_receipt() 
     let server_id = adapter.server_id().to_string();
     seed_a2a_task(&adapter, "research", "task-1");
 
-    let mut kernel = test_kernel(&issuer);
+    let mut kernel = test_kernel(&issuer, &server_id);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(
@@ -938,7 +917,7 @@ async fn kernel_e2e_missing_required_bearer_security_denies_request() {
     .expect("discover adapter");
     let server_id = adapter.server_id().to_string();
 
-    let mut kernel = test_kernel(&issuer);
+    let mut kernel = test_kernel(&issuer, &server_id);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-auth-deny");
@@ -992,7 +971,7 @@ async fn kernel_e2e_oauth_client_credentials_allows_request() {
     .expect("discover adapter");
     let server_id = adapter.server_id().to_string();
 
-    let mut kernel = test_kernel(&issuer);
+    let mut kernel = test_kernel(&issuer, &server_id);
     kernel.register_tool_server(Box::new(adapter));
 
     let capability = test_capability(&issuer, &subject, &server_id, "cap-a2a-oauth");
