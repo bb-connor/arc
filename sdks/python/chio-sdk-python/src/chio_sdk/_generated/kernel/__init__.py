@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: a37c616ad09316caf35377097cdd9705220756297115c39756a145679101d7d5
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -22,7 +22,7 @@ from .budget_snapshot_anchor_commitment_schema import ChioBudgetSnapshotAnchorCo
 from .caller_delivery_report_body_schema import ChioCallerDeliveryReportV1SignedBody, Executor, Output, RealizedCost
 from .caller_delivery_report_schema import ChioSignedCallerDeliveryReport, RealizedCost, Report
 from .caller_dispatch_authorization_body_schema import ChioCallerDispatchAuthorizationV1SignedBody, Committed, DispatchCommit, DispatchLaunch, Executor, Invocation, ProviderAttempt, StoreFence
-from .caller_dispatch_authorization_schema import Authorization, CallerDigest, CallerDispatchLaunch, CallerExecutor, CallerIdentifier, CallerPositiveInteger, CallerPublicKey, CallerSignature, ChioSignedCallerDispatchAuthorization, Committed, DispatchCommit, Invocation, LaunchRef, NativeLaunch, ProviderAttempt, StoreFence, WorkerProfile
+from .caller_dispatch_authorization_schema import Authorization, CallerDigest, CallerDispatchLaunch, CallerExecutor, CallerIdentifier, CallerKeyId, CallerPositiveInteger, CallerPublicKey, CallerSignature, ChioSignedCallerDispatchAuthorization, Committed, DispatchCommit, Invocation, LaunchRef, NativeLaunch, ProviderAttempt, StoreFence, WorkerProfile
 from .capability_list_schema import ChioKernelmessageCapabilityList
 from .capability_revoked_schema import ChioKernelmessageCapabilityRevoked
 from .checkpoint_statement_schema import ChioCheckpointStatementSignedBody
@@ -57,6 +57,7 @@ __all__ = [
     "CallerDispatchLaunch",
     "CallerExecutor",
     "CallerIdentifier",
+    "CallerKeyId",
     "CallerPositiveInteger",
     "CallerPublicKey",
     "CallerSignature",

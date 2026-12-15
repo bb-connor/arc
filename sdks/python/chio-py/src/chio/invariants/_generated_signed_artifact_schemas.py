@@ -179,7 +179,6 @@ KNOWN_SIGNED_ARTIFACT_SCHEMAS: frozenset[str] = frozenset(
         "chio.finding.hosted-principal-lifecycle.v1",
         "chio.finding.hosted-principal-replication-event.v1",
         "chio.finding.hosted-quota-alert.v1",
-        "chio.finding.hosted-replication-check.v1",
         "chio.finding.hosted-replication-event.v1",
         "chio.finding.hosted-restore-verification.v1",
         "chio.finding.hosted-sqlite-import-batch.v1",

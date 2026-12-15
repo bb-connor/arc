@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: a37c616ad09316caf35377097cdd9705220756297115c39756a145679101d7d5
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -77,6 +77,13 @@ class CallerDispatchLaunch(DispatchLaunchBaseModel):
     )
     native_launch: NativeLaunch | None = Field(...)
     worker_profile: WorkerProfile | None = Field(...)
+
+
+class CallerKeyId(RootModel[constr(pattern=r"^[0-9a-f]{64}$")]):
+    root: constr(pattern=r"^[0-9a-f]{64}$") = Field(
+        ...,
+        description="KeyId of the kernel signing key, 64 lowercase hex. Executors resolve it from keys they pin independently.",
+    )
 
 
 class CallerPublicKey(
@@ -162,7 +169,7 @@ class Authorization(BaseModel):
     schema_: Literal["chio.caller-dispatch-authorization.v1"] = Field(
         ..., alias="schema"
     )
-    kernel_public_key: CallerPublicKey
+    signer: CallerKeyId
     executor: CallerExecutor
     invocation: Invocation
     committed: Committed

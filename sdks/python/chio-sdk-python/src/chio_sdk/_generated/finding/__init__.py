@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: a37c616ad09316caf35377097cdd9705220756297115c39756a145679101d7d5
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -49,7 +49,6 @@ from .hosted_legal_hold_schema import ChioFindingHostedLegalHoldSignedBody, Targ
 from .hosted_principal_lifecycle_schema import ChioFindingHostedPrincipalLifecycleSignedBody
 from .hosted_principal_replication_event_schema import Body, ChioFindingHostedPrincipalReplicationEventSignedBody, LifecycleEvent
 from .hosted_quota_alert_schema import ChioFindingHostedQuotaAlertSignedBody
-from .hosted_replication_check_schema import ChioFindingHostedReplicationCheckSignedBody
 from .hosted_replication_event_schema import ChioFindingHostedReplicationEventSignedBody, Descriptor, EvidenceCost, Payload
 from .hosted_restore_verification_schema import ChioFindingHostedRestoreVerificationSignedBody
 from .hosted_sqlite_import_batch_schema import Body, ChioFindingHostedSqliteImportBatchSignedBody, Entry, Event, Payload
@@ -109,7 +108,6 @@ __all__ = [
     "ChioFindingHostedPrincipalLifecycleSignedBody",
     "ChioFindingHostedPrincipalReplicationEventSignedBody",
     "ChioFindingHostedQuotaAlertSignedBody",
-    "ChioFindingHostedReplicationCheckSignedBody",
     "ChioFindingHostedReplicationEventSignedBody",
     "ChioFindingHostedRestoreVerificationSignedBody",
     "ChioFindingHostedSqliteImportBatchSignedBody",
