@@ -1341,22 +1341,8 @@ fn write_durable_admission_kernel_identity(path: &Path, key_text: &str) -> Resul
 
 #[cfg(all(test, unix))]
 mod tests {
+    use super::payload_maintenance_tests::FixedBindings;
     use super::*;
-
-    /// Returns one fixed installation for every identity path.
-    struct FixedBindings(Arc<chio_kernel::KernelAuthorities>);
-
-    impl DurableAuthorityBindings for FixedBindings {
-        fn load_bound_authorities(
-            &self,
-            _identity_path: &Path,
-        ) -> Result<
-            (u64, Arc<chio_kernel::KernelAuthorities>),
-            chio_kernel::admission_operation::AdmissionOperationStoreError,
-        > {
-            Ok((1, self.0.clone()))
-        }
-    }
 
     #[cfg(unix)]
     #[test]

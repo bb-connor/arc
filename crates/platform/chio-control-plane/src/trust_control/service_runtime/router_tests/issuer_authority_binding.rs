@@ -197,10 +197,9 @@ impl IssuerFixture {
             String::from_utf8_lossy(&body)
         );
         let value: serde_json::Value = serde_json::from_slice(&body)?;
-        assert_eq!(
-            value,
-            serde_json::json!({ "error": SQLITE_RAW_KEY_UNAVAILABLE })
-        );
+        // The loader's CliError reaches the body through its registry display.
+        let refusal = CliError::cli_other_error(SQLITE_RAW_KEY_UNAVAILABLE).to_string();
+        assert_eq!(value, serde_json::json!({ "error": refusal }));
         assert_eq!(std::fs::read(&self.offers)?, before);
         Ok(())
     }

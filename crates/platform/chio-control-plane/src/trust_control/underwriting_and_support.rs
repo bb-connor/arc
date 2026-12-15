@@ -1620,7 +1620,18 @@ mod underwriting_and_support_tests {
         let (controller, receipt_trust) =
             ReceiptTrustController::new(TrustedKernelKeys::new([key], &pins).test_unwrap());
         let path = directory.join("receipts.sqlite3");
-        let store = SqliteReceiptStore::open(&path, receipt_trust.clone()).test_unwrap();
+        // The service store pins its Capability head and attestation key for
+        // capability lineage and signed exports, as the service installs them.
+        let export_keys = crate::test_keys::pins(&[
+            (AuthorityRole::Capability, CAPABILITY_SEED),
+            (
+                AuthorityRole::TrustServiceAttestation,
+                crate::test_keys::TSA_SEED,
+            ),
+        ]);
+        let store = SqliteReceiptStore::open(&path, receipt_trust.clone())
+            .test_unwrap()
+            .with_export_signer_keys(std::sync::Arc::new(export_keys));
         let config = TrustServiceConfig {
             transport: Default::default(),
             listen: "127.0.0.1:0".parse().test_unwrap(),

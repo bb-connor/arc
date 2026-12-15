@@ -256,10 +256,14 @@ fn missing_seed_cannot_become_a_signing_authority_during_startup() -> TestResult
 #[test]
 fn missing_authority_database_cannot_be_bootstrapped_on_open() -> TestResult {
     let directory = chio_test_support::private_tempdir()?;
+    let path = directory.path().join("absent.sqlite3");
+    let enrollment = peer_enrollment(90)?;
     let mut config = config();
-    config.authority_db_path = Some(directory.path().join("absent.sqlite3"));
+    config.authority_db_path = Some(path.clone());
+    let host = observer_host(&config, &path, 100, &enrollment)?;
+    config.sqlite_authority = Some(Arc::clone(&host));
     assert!(matches!(
-        provision_service_authority(&config, fixed(100)),
+        provision_service_authority(&config, host.clock()),
         Err(CliError::AuthorityStore(
             chio_kernel::AuthorityStoreError::MissingIdentity
         ))

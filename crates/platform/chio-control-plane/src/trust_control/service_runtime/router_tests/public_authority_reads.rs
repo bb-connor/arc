@@ -75,7 +75,7 @@ impl PublicAuthorityFixture {
                 state.finding_challenge_clock = state.config.authority_clock();
                 Ok(Some(kernel))
             },
-            &crate::test_keys::capability_signer(AUTHORITY_SEED),
+            &oid4vp_request_signer(AUTHORITY_SEED),
         )?;
         Ok((fixture, authority_db))
     }
@@ -175,6 +175,13 @@ impl PublicAuthorityFixture {
         })
         .await
     }
+}
+
+/// The OID4VP request object is a JWS, which only an ExemptJws signer may
+/// sign. It signs with the `seed` key so the public request route verifies
+/// it under that key.
+fn oid4vp_request_signer(seed: u8) -> RoleSigner {
+    crate::test_keys::role_signer(seed, chio_core::crypto::AuthorityRole::ExemptJws)
 }
 
 fn register_oid4vp_request(
@@ -481,7 +488,7 @@ async fn public_authority_routes_answer_while_an_authority_writer_holds_the_writ
 
 #[tokio::test]
 async fn public_authority_routes_refuse_absent_storage_without_creating_it() -> TestResult {
-    let throwaway_signer = crate::test_keys::capability_signer(THROWAWAY_SIGNER_SEED);
+    let throwaway_signer = oid4vp_request_signer(THROWAWAY_SIGNER_SEED);
     let mut violations = Vec::new();
 
     let directory = chio_test_support::private_tempdir()?;
@@ -627,7 +634,7 @@ fn issuable_passport(issued_at: u64) -> Result<AgentPassport, Box<dyn std::error
     );
     let credential = chio_credentials::issue_reputation_credential(
         // A pinned passport fixture issuer.
-        &crate::test_keys::capability_signer(94),
+        &crate::test_keys::schema_signer(94, chio_credentials::REPUTATION_CREDENTIAL_SCHEMA),
         scorecard,
         chio_credentials::ChioCredentialEvidence {
             query: chio_credentials::AttestationWindow {
@@ -731,7 +738,7 @@ async fn token_redemption_redeems_an_issued_code_without_authority_writes() -> T
 
 #[tokio::test]
 async fn public_routes_refuse_absent_authority_with_a_typed_message() -> TestResult {
-    let throwaway_signer = crate::test_keys::capability_signer(THROWAWAY_SIGNER_SEED);
+    let throwaway_signer = oid4vp_request_signer(THROWAWAY_SIGNER_SEED);
     let directory = chio_test_support::private_tempdir()?;
     let absent_db = directory.path().join("authority.sqlite3");
     let fixture = PublicAuthorityFixture::with_authority(
@@ -898,7 +905,7 @@ async fn public_authority_routes_publish_rotation_and_lifecycle() -> TestResult 
             installed = Some((chain, kernel));
             Ok(None)
         },
-        &crate::test_keys::capability_signer(AUTHORITY_SEED),
+        &oid4vp_request_signer(AUTHORITY_SEED),
     )?;
     let (chain, kernel) = installed.ok_or("authority chain was not installed")?;
     let writer = fixture

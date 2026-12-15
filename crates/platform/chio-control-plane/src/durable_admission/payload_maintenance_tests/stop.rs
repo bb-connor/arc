@@ -19,13 +19,10 @@ fn durable_stop_survives_restart_denies_and_resumes() -> TestResult {
     let directory = private_tempdir()?;
     let database = directory.path().join("stop.db");
     let calls = Arc::new(AtomicU64::new(0));
-    let runtime = DurableAdmissionRuntime::open_with_clock(
-        &database,
-        &crate::test_keys::durable_kernel_keypair().public_key(),
-        chio_test_support::clock::clock(),
-    )?;
-    let kernel = configured_kernel(&runtime, calls.clone())?;
-    let sibling = configured_kernel(&runtime, calls.clone())?;
+    let fixture = EnrolledFixture::new()?;
+    let runtime = fixture.open(&database)?;
+    let kernel = fixture.configured_kernel(&runtime, calls.clone())?;
+    let sibling = fixture.configured_kernel(&runtime, calls.clone())?;
     let status = runtime.stop_control().stop(stop_command())?;
     assert_eq!(status.durability, "durable");
     assert!(kernel.is_emergency_stopped() && sibling.is_emergency_stopped());
@@ -33,14 +30,10 @@ fn durable_stop_survives_restart_denies_and_resumes() -> TestResult {
     drop(kernel);
     drop(runtime);
 
-    let reopened = DurableAdmissionRuntime::open_with_clock(
-        &database,
-        &crate::test_keys::durable_kernel_keypair().public_key(),
-        chio_test_support::clock::clock(),
-    )?;
+    let reopened = fixture.open(&database)?;
     let control = reopened.stop_control();
     assert_eq!(control.status().readiness, StopReadiness::ReadyStopped);
-    let kernel = configured_kernel(&reopened, calls.clone())?;
+    let kernel = fixture.configured_kernel(&reopened, calls.clone())?;
     let request = request_with_credentials(
         &kernel,
         &crate::test_keys::durable_kernel_keypair(),

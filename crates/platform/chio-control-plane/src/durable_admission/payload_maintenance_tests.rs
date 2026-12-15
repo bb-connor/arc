@@ -80,57 +80,131 @@ impl ToolServerConnection for MaintenanceTool {
     }
 }
 
-pub(crate) fn configured_kernel(
-    runtime: &DurableAdmissionRuntime,
-    calls: Arc<AtomicU64>,
-) -> Result<ChioKernel, CliError> {
-    let inputs = crate::kernel_builder::tests::inputs(crate::test_keys::durable_kernel_keypair())
-        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-    let mut kernel = ChioKernel::new_with_clock(
-        KernelConfig {
-            authorities: inputs.authorities,
-            verify_only_keys: inputs.verify_only_keys,
-            capability_issuers: inputs.capability_issuers,
-            capability_trust_roots: inputs.capability_trust_roots,
-            max_delegation_depth: 5,
-            policy_hash: sha256_hex(b"payload-maintenance-test-policy"),
-            allow_sampling: false,
-            allow_sampling_tool_use: false,
-            allow_elicitation: false,
-            max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-            max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-            require_web3_evidence: false,
-            allow_ephemeral_receipt_log: true,
-            allow_ephemeral_revocation_store: true,
-            checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-            retention_config: None,
-            memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-            deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-        },
-        chio_test_support::clock::clock(),
-    )
-    .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-    let domain = runtime
-        .local_authority_store()
-        .map(|authority| {
-            crate::initialize_local_dpop_authority(
-                &authority,
-                &chio_kernel::admission_operation::AdmissionIdentifier::try_new(
-                    "dpop_authority",
-                    "payload-maintenance-dpop",
-                )?,
-                &chio_kernel::DpopConfig::default(),
-                kernel.authority_clock(),
-            )
+/// Returns one fixed installation for every identity path.
+pub(crate) struct FixedBindings(pub(crate) Arc<chio_kernel::KernelAuthorities>);
+
+impl DurableAuthorityBindings for FixedBindings {
+    fn load_bound_authorities(
+        &self,
+        _identity_path: &Path,
+    ) -> Result<
+        (u64, Arc<chio_kernel::KernelAuthorities>),
+        chio_kernel::admission_operation::AdmissionOperationStoreError,
+    > {
+        Ok((1, self.0.clone()))
+    }
+}
+
+/// One enrolled installation and its retained originals, kept for the whole
+/// test so a restart reopens the same custody. Every kernel it builds owns
+/// the same authority slots the bindings return.
+pub(crate) struct EnrolledFixture {
+    authorities: Arc<chio_kernel::KernelAuthorities>,
+    originals: Arc<chio_kernel::test_support::RetainedTestOrigins>,
+}
+
+impl EnrolledFixture {
+    pub(crate) fn new() -> Result<Self, CliError> {
+        Ok(Self {
+            authorities: Self::inputs()?.authorities,
+            originals: chio_kernel::test_support::RetainedTestOrigins::new(),
         })
-        .transpose()?;
-    runtime.attach(&mut kernel, domain.as_ref())?;
-    kernel.set_governed_approval_policy(
-        "payload-maintenance-test-tenant".into(),
-        vec![crate::test_keys::durable_kernel_keypair().public_key()],
-    )?;
-    kernel.register_tool_server(Box::new(MaintenanceTool { calls }));
-    Ok(kernel)
+    }
+
+    fn inputs() -> Result<crate::kernel_builder::KernelAuthorityInputs, CliError> {
+        crate::kernel_builder::tests::inputs(crate::test_keys::durable_kernel_keypair())
+            .map_err(|error| CliError::cli_other_error(error.to_string()))
+    }
+
+    fn custody(&self) -> DurableAdmissionCustody<chio_kernel::test_support::RetainedTestOrigins> {
+        DurableAdmissionCustody::new(
+            Arc::new(FixedBindings(self.authorities.clone())),
+            self.originals.clone(),
+        )
+    }
+
+    fn kernel(&self) -> Result<ChioKernel, CliError> {
+        let inputs = Self::inputs()?;
+        ChioKernel::new_with_clock(
+            KernelConfig {
+                authorities: self.authorities.clone(),
+                verify_only_keys: inputs.verify_only_keys,
+                capability_issuers: inputs.capability_issuers,
+                capability_trust_roots: inputs.capability_trust_roots,
+                max_delegation_depth: 5,
+                policy_hash: sha256_hex(b"payload-maintenance-test-policy"),
+                allow_sampling: false,
+                allow_sampling_tool_use: false,
+                allow_elicitation: false,
+                max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
+                max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
+                require_web3_evidence: false,
+                allow_ephemeral_receipt_log: true,
+                allow_ephemeral_revocation_store: true,
+                checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
+                retention_config: None,
+                memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
+                deadlines: chio_kernel::HotPathDeadlineConfig::default(),
+            },
+            chio_test_support::clock::clock(),
+        )
+        .map_err(|error| CliError::cli_other_error(error.to_string()))
+    }
+
+    /// Open (or reopen after a restart) the enrolled durable runtime at `path`.
+    pub(crate) fn open(&self, path: &Path) -> Result<DurableAdmissionRuntime<()>, CliError> {
+        DurableAdmissionRuntime::open_enrolled(path, &self.kernel()?, self.custody())
+    }
+
+    /// Open an enrolled runtime against the remote authority at `control_url`,
+    /// with the same custody as the local host. It has no caller history port.
+    pub(crate) fn open_remote(
+        &self,
+        identity_path: &Path,
+        control_url: &str,
+        control_internal_url: &str,
+        control_token: &str,
+    ) -> Result<DurableAdmissionRuntime<()>, CliError> {
+        DurableAdmissionRuntime::open_remote_enrolled(
+            identity_path,
+            control_url,
+            control_internal_url,
+            control_token,
+            &self.kernel()?,
+            self.custody(),
+            None,
+        )
+    }
+
+    /// A kernel attached to `runtime` with the fixture tool and DPoP authority.
+    pub(crate) fn configured_kernel<B>(
+        &self,
+        runtime: &DurableAdmissionRuntime<B>,
+        calls: Arc<AtomicU64>,
+    ) -> Result<ChioKernel, CliError> {
+        let mut kernel = self.kernel()?;
+        let domain = runtime
+            .local_authority_store()
+            .map(|authority| {
+                crate::initialize_local_dpop_authority(
+                    &authority,
+                    &chio_kernel::admission_operation::AdmissionIdentifier::try_new(
+                        "dpop_authority",
+                        "payload-maintenance-dpop",
+                    )?,
+                    &chio_kernel::DpopConfig::default(),
+                    kernel.authority_clock(),
+                )
+            })
+            .transpose()?;
+        runtime.attach(&mut kernel, domain.as_ref())?;
+        kernel.set_governed_approval_policy(
+            "payload-maintenance-test-tenant".into(),
+            vec![crate::test_keys::durable_kernel_keypair().public_key()],
+        )?;
+        kernel.register_tool_server(Box::new(MaintenanceTool { calls }));
+        Ok(kernel)
+    }
 }
 
 pub(crate) fn request_with_credentials(
@@ -271,8 +345,8 @@ fn test_maintenance_config() -> TerminalPayloadMaintenanceConfig {
     }
 }
 
-fn wait_for_health(
-    runtime: &DurableAdmissionRuntime,
+fn wait_for_health<B>(
+    runtime: &DurableAdmissionRuntime<B>,
     accept: impl Fn(&TerminalPayloadMaintenanceHealth) -> bool,
 ) -> Result<TerminalPayloadMaintenanceHealth, Box<dyn Error>> {
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -292,13 +366,10 @@ fn wait_for_health(
 fn durable_payload_maintenance_new_raw_requests_omit_transient_canaries() -> TestResult {
     let directory = private_tempdir()?;
     let database = directory.path().join("credential.db");
-    let runtime = DurableAdmissionRuntime::open_with_clock(
-        &database,
-        &crate::test_keys::durable_kernel_keypair().public_key(),
-        chio_test_support::clock::clock(),
-    )?;
+    let fixture = EnrolledFixture::new()?;
+    let runtime = fixture.open(&database)?;
     let calls = Arc::new(AtomicU64::new(0));
-    let kernel = configured_kernel(&runtime, calls.clone())?;
+    let kernel = fixture.configured_kernel(&runtime, calls.clone())?;
     let request = request_with_credentials(
         &kernel,
         &crate::test_keys::durable_kernel_keypair(),
@@ -334,14 +405,11 @@ fn durable_payload_maintenance_tick_compacts_terminal_bytes_and_replay_survives_
     let _time = chio_test_support::clock::scope_unix_secs(initial);
     let directory = private_tempdir()?;
     let database = directory.path().join("maintenance.db");
-    let runtime = DurableAdmissionRuntime::open_with_clock(
-        &database,
-        &crate::test_keys::durable_kernel_keypair().public_key(),
-        chio_test_support::clock::clock(),
-    )?;
+    let fixture = EnrolledFixture::new()?;
+    let runtime = fixture.open(&database)?;
     let calls = Arc::new(AtomicU64::new(0));
     let hooks = Arc::new(AtomicU64::new(0));
-    let mut kernel = configured_kernel(&runtime, calls.clone())?;
+    let mut kernel = fixture.configured_kernel(&runtime, calls.clone())?;
     kernel.add_post_invocation_hook(Box::new(CountedPostReturnHook(hooks.clone())));
     let request = request_with_credentials(
         &kernel,
@@ -396,12 +464,8 @@ fn durable_payload_maintenance_tick_compacts_terminal_bytes_and_replay_survives_
     drop(authority);
     drop(kernel);
     drop(runtime);
-    let reopened = DurableAdmissionRuntime::open_with_clock(
-        &database,
-        &crate::test_keys::durable_kernel_keypair().public_key(),
-        chio_test_support::clock::clock(),
-    )?;
-    let mut recovered = configured_kernel(&reopened, calls.clone())?;
+    let reopened = fixture.open(&database)?;
+    let mut recovered = fixture.configured_kernel(&reopened, calls.clone())?;
     recovered.add_post_invocation_hook(Box::new(CountedPostReturnHook(hooks.clone())));
     let replay = recovered.evaluate_tool_call_blocking(&request)?;
     assert_eq!(replay.receipt.id, response.receipt.id);
@@ -422,13 +486,10 @@ fn durable_payload_maintenance_holds_denied_after_delivery_and_cold_replay_keeps
     let _time = chio_test_support::clock::scope_unix_secs(initial);
     let directory = private_tempdir()?;
     let database = directory.path().join("denied-maintenance.db");
-    let runtime = DurableAdmissionRuntime::open_with_clock(
-        &database,
-        &crate::test_keys::durable_kernel_keypair().public_key(),
-        chio_test_support::clock::clock(),
-    )?;
+    let fixture = EnrolledFixture::new()?;
+    let runtime = fixture.open(&database)?;
     let calls = Arc::new(AtomicU64::new(0));
-    let kernel = configured_kernel(&runtime, calls.clone())?;
+    let kernel = fixture.configured_kernel(&runtime, calls.clone())?;
     let request = request_with_constraints(
         &kernel,
         &crate::test_keys::durable_kernel_keypair(),
@@ -471,12 +532,8 @@ fn durable_payload_maintenance_holds_denied_after_delivery_and_cold_replay_keeps
     drop(authority);
     drop(kernel);
     drop(runtime);
-    let reopened = DurableAdmissionRuntime::open_with_clock(
-        &database,
-        &crate::test_keys::durable_kernel_keypair().public_key(),
-        chio_test_support::clock::clock(),
-    )?;
-    let recovered = configured_kernel(&reopened, calls.clone())?;
+    let reopened = fixture.open(&database)?;
+    let recovered = fixture.configured_kernel(&reopened, calls.clone())?;
     let replay = recovered.evaluate_tool_call_blocking(&request)?;
     assert_eq!(replay.verdict, response.verdict);
     assert_eq!(replay.reason, response.reason);
@@ -496,12 +553,9 @@ fn durable_payload_maintenance_missing_configuration_retains_terminal_bytes() ->
     let _time = chio_test_support::clock::scope_unix_secs(initial);
     let directory = private_tempdir()?;
     let database = directory.path().join("disabled-maintenance.db");
-    let runtime = DurableAdmissionRuntime::open_with_clock(
-        &database,
-        &crate::test_keys::durable_kernel_keypair().public_key(),
-        chio_test_support::clock::clock(),
-    )?;
-    let kernel = configured_kernel(&runtime, Arc::new(AtomicU64::new(0)))?;
+    let fixture = EnrolledFixture::new()?;
+    let runtime = fixture.open(&database)?;
+    let kernel = fixture.configured_kernel(&runtime, Arc::new(AtomicU64::new(0)))?;
     let request = request_with_credentials(
         &kernel,
         &crate::test_keys::durable_kernel_keypair(),
@@ -543,12 +597,9 @@ fn durable_payload_maintenance_budget_failures_remain_visible_after_join() -> Te
     ] {
         let directory = private_tempdir()?;
         let database = directory.path().join(format!("{name}-maintenance.db"));
-        let runtime = DurableAdmissionRuntime::open_with_clock(
-            &database,
-            &crate::test_keys::durable_kernel_keypair().public_key(),
-            chio_test_support::clock::clock(),
-        )?;
-        let kernel = configured_kernel(&runtime, Arc::new(AtomicU64::new(0)))?;
+        let fixture = EnrolledFixture::new()?;
+        let runtime = fixture.open(&database)?;
+        let kernel = fixture.configured_kernel(&runtime, Arc::new(AtomicU64::new(0)))?;
         let request =
             request_with_credentials(&kernel, &crate::test_keys::durable_kernel_keypair(), name)?;
         let response = kernel.evaluate_tool_call_blocking(&request)?;
@@ -600,12 +651,9 @@ fn durable_payload_maintenance_budget_failures_remain_visible_after_join() -> Te
 fn durable_payload_maintenance_stale_fence_stops_without_erasure() -> TestResult {
     let directory = private_tempdir()?;
     let database = directory.path().join("fenced-maintenance.db");
-    let mut runtime = DurableAdmissionRuntime::open_with_clock(
-        &database,
-        &crate::test_keys::durable_kernel_keypair().public_key(),
-        chio_test_support::clock::clock(),
-    )?;
-    let kernel = configured_kernel(&runtime, Arc::new(AtomicU64::new(0)))?;
+    let fixture = EnrolledFixture::new()?;
+    let mut runtime = fixture.open(&database)?;
+    let kernel = fixture.configured_kernel(&runtime, Arc::new(AtomicU64::new(0)))?;
     let request = request_with_credentials(
         &kernel,
         &crate::test_keys::durable_kernel_keypair(),
@@ -657,13 +705,10 @@ fn durable_payload_maintenance_production_ticks_obey_row_budget() -> TestResult 
     let _time = chio_test_support::clock::scope_unix_secs(initial);
     let directory = private_tempdir()?;
     let database = directory.path().join("paged-maintenance.db");
-    let runtime = DurableAdmissionRuntime::open_with_clock(
-        &database,
-        &crate::test_keys::durable_kernel_keypair().public_key(),
-        chio_test_support::clock::clock(),
-    )?;
+    let fixture = EnrolledFixture::new()?;
+    let runtime = fixture.open(&database)?;
     let calls = Arc::new(AtomicU64::new(0));
-    let kernel = configured_kernel(&runtime, calls.clone())?;
+    let kernel = fixture.configured_kernel(&runtime, calls.clone())?;
     let mut digests = Vec::new();
     for name in ["page-a", "page-b", "page-c"] {
         let request =

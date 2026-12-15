@@ -2,7 +2,7 @@
 use super::*;
 use crate::durable_admission::{
     payload_maintenance_tests::{
-        configured_kernel, raw_payload_present, receipt_operation, request_with_credentials,
+        raw_payload_present, receipt_operation, request_with_credentials, EnrolledFixture,
     },
     private_tempdir,
 };
@@ -120,18 +120,14 @@ struct Host {
     executor: tokio::runtime::Runtime,
     shutdown: Option<tokio::sync::oneshot::Sender<()>>,
     task: Option<tokio::task::JoinHandle<std::io::Result<()>>>,
-    runtime: DurableAdmissionRuntime,
+    runtime: DurableAdmissionRuntime<()>,
     fault: Arc<AtomicU8>,
     url: String,
 }
 
 impl Host {
-    fn open(database: &Path) -> Result<Self, Box<dyn Error>> {
-        let runtime = DurableAdmissionRuntime::open_with_clock(
-            database,
-            &crate::test_keys::durable_kernel_keypair().public_key(),
-            chio_test_support::clock::clock(),
-        )?;
+    fn open(database: &Path, fixture: &EnrolledFixture) -> Result<Self, Box<dyn Error>> {
+        let runtime = fixture.open(database)?;
         let authority = runtime
             .local_authority_store()
             .ok_or("missing local authority")?;
@@ -231,9 +227,10 @@ fn replay_fault(mode: u8, expected_code: &str, native: bool) -> TestResult {
     let _time = chio_test_support::clock::scope_unix_secs(initial);
     let directory = private_tempdir()?;
     let database = directory.path().join("fault-replay.db");
-    let mut host = Host::open(&database)?;
+    let fixture = EnrolledFixture::new()?;
+    let mut host = Host::open(&database, &fixture)?;
     let calls = Arc::new(AtomicU64::new(0));
-    let kernel = configured_kernel(&host.runtime, calls.clone())?;
+    let kernel = fixture.configured_kernel(&host.runtime, calls.clone())?;
     let request = request_with_credentials(
         &kernel,
         &crate::test_keys::durable_kernel_keypair(),
@@ -262,14 +259,8 @@ fn replay_fault(mode: u8, expected_code: &str, native: bool) -> TestResult {
     } else {
         host.compact(&database, outcome.raw_output_digest().as_str())?;
     }
-    let remote = DurableAdmissionRuntime::open_remote(
-        &database,
-        &crate::test_keys::durable_kernel_keypair().public_key(),
-        &host.url,
-        &host.url,
-        "payload-rpc-secret",
-    )?;
-    let recovered = configured_kernel(&remote, calls.clone())?;
+    let remote = fixture.open_remote(&database, &host.url, &host.url, "payload-rpc-secret")?;
+    let recovered = fixture.configured_kernel(&remote, calls.clone())?;
     let before = head(&database)?;
     host.fault.store(mode, Ordering::SeqCst);
     let error = recovered
@@ -394,9 +385,10 @@ fn compacted_payload_rpc_cold_reopen_replays_original_receipt_without_effects() 
     let _time = chio_test_support::clock::scope_unix_secs(initial);
     let directory = private_tempdir()?;
     let database = directory.path().join("cold-rpc-replay.db");
-    let mut host = Host::open(&database)?;
+    let fixture = EnrolledFixture::new()?;
+    let mut host = Host::open(&database, &fixture)?;
     let calls = Arc::new(AtomicU64::new(0));
-    let kernel = configured_kernel(&host.runtime, calls.clone())?;
+    let kernel = fixture.configured_kernel(&host.runtime, calls.clone())?;
     let request = request_with_credentials(
         &kernel,
         &crate::test_keys::durable_kernel_keypair(),
@@ -421,7 +413,7 @@ fn compacted_payload_rpc_cold_reopen_replays_original_receipt_without_effects() 
     let _advanced = chio_test_support::clock::scope_unix_secs(initial + 60);
     host.compact(&database, outcome.raw_output_digest().as_str())?;
     host.close()?;
-    let host = Host::open(&database)?;
+    let host = Host::open(&database, &fixture)?;
     let reopened_fence = host
         .runtime
         .local_authority_store()
@@ -429,15 +421,9 @@ fn compacted_payload_rpc_cold_reopen_replays_original_receipt_without_effects() 
         .mutation_fence();
     assert_eq!(reopened_fence.store_uuid, fence.store_uuid);
     assert!(reopened_fence.owner_epoch > fence.owner_epoch);
-    let remote = DurableAdmissionRuntime::open_remote(
-        &database,
-        &crate::test_keys::durable_kernel_keypair().public_key(),
-        &host.url,
-        &host.url,
-        "payload-rpc-secret",
-    )?;
+    let remote = fixture.open_remote(&database, &host.url, &host.url, "payload-rpc-secret")?;
     assert!(remote.local_authority_store().is_none());
-    let recovered = configured_kernel(&remote, calls.clone())?;
+    let recovered = fixture.configured_kernel(&remote, calls.clone())?;
     let ports =
         crate::trust_control::service_runtime::remote_admission::build_remote_admission_stores(
             &host.url,
