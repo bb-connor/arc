@@ -1381,7 +1381,7 @@ fn channel_terminal_outcome_commitment_binds_the_receipt_body_ref() -> Result<()
         .and_then(|nonce| nonce.as_str())
         .ok_or_else(|| ChannelError::Canonicalization("receipt has no signing nonce".to_owned()))?
         .to_owned();
-    let resigned = ChioReceipt::sign(same_input, &kernel)
+    let resigned = ChioReceipt::sign(same_input, &role_signer(AuthorityRole::Receipt, &kernel))
         .map_err(|error| ChannelError::Canonicalization(error.to_string()))?;
     assert_eq!(resigned.id, fixture.signed_receipt.id);
     assert_eq!(
@@ -1403,7 +1403,7 @@ fn channel_terminal_outcome_commitment_binds_the_receipt_body_ref() -> Result<()
     // A receipt with a changed body is refused.
     let mut changed_body = fixture.signed_receipt.body();
     changed_body.tool_name = "substituted-tool".to_owned();
-    let changed = ChioReceipt::sign(changed_body, &kernel)
+    let changed = ChioReceipt::sign(changed_body, &role_signer(AuthorityRole::Receipt, &kernel))
         .map_err(|error| ChannelError::Canonicalization(error.to_string()))?;
     assert_eq!(
         verify_channel_terminal_outcome_commitment(
