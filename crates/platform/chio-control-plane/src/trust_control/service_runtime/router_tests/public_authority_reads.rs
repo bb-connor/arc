@@ -4,13 +4,13 @@
 
 use super::*;
 use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
+use chio_core::crypto::RoleSigner;
 use chio_credentials::{
     build_oid4vp_request_transport, Oid4vpVerifierMetadata, PortableJwkSet,
     SignedPublicDiscoveryTransparency, SignedPublicIssuerDiscovery,
 };
 use chio_kernel::AuthorityStoreError;
 use chio_security_types::clock::ClockError;
-use chio_core::crypto::RoleSigner;
 use chio_store_sqlite::SqliteCapabilityAuthority;
 use rusqlite::{Connection, OpenFlags};
 use std::collections::BTreeSet;
@@ -669,7 +669,7 @@ async fn public_issuer_metadata_is_identical_to_the_owner_view() -> TestResult {
 
     let directory = chio_test_support::private_tempdir()?;
     let seed = directory.path().join("authority.seed");
-    crate::load_or_create_authority_keypair(&seed)?;
+    crate::test_keys::write_authority_seed_file(&seed, 0x4d)?;
     let mut config = fixture.state.config.clone();
     config.authority_db_path = None;
     config.authority_seed_path = Some(seed);

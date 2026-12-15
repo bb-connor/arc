@@ -10,7 +10,7 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 fn behavioral_signer_reads_the_existing_plain_seed_without_replacing_it() -> TestResult {
     let directory = chio_test_support::private_tempdir()?;
     let seed = directory.path().join("authority.seed");
-    let owner = crate::load_or_create_authority_keypair(&seed)?;
+    let owner = crate::test_keys::write_authority_seed_file(&seed, 0x54)?;
     let original = std::fs::read(&seed)?;
 
     let signer = load_behavioral_feed_signing_keypair(Some(&seed), None)?;

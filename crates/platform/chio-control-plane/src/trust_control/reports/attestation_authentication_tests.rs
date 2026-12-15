@@ -107,7 +107,7 @@ fn assert_report_is_observation(report: &RuntimeAttestationAppraisalReport) {
 fn raw_attestation_export_without_policy_is_only_observation() {
     let directory = chio_test_support::private_tempdir().test_expect("private export fixture");
     let seed = directory.path().join("authority.seed");
-    let authority = crate::load_or_create_authority_keypair(&seed)
+    let authority = crate::test_keys::write_authority_seed_file(&seed, 0x52)
         .test_expect("owner provisions local authority");
     let report = build_signed_runtime_attestation_appraisal_report(
         &ExportSigners::new(Some(&attestation_signer(&authority)), None),
@@ -127,7 +127,7 @@ fn raw_attestation_export_without_policy_is_only_observation() {
 fn raw_attestation_export_matching_policy_is_only_observation() {
     let directory = chio_test_support::private_tempdir().test_expect("private export fixture");
     let seed = directory.path().join("authority.seed");
-    let authority = crate::load_or_create_authority_keypair(&seed)
+    let authority = crate::test_keys::write_authority_seed_file(&seed, 0x52)
         .test_expect("owner provisions local authority");
     let evidence = unsigned_evidence();
     let policy = matching_policy();
@@ -156,7 +156,7 @@ fn raw_attestation_export_import_cannot_restore_authority() {
     for configured in [false, true] {
         let directory = chio_test_support::private_tempdir().test_expect("private result fixture");
         let seed = directory.path().join("authority.seed");
-        let authority = crate::load_or_create_authority_keypair(&seed)
+        let authority = crate::test_keys::write_authority_seed_file(&seed, 0x52)
             .test_expect("owner provisions local authority");
         let policy = matching_policy();
         let signed_result = build_signed_runtime_attestation_appraisal_result(

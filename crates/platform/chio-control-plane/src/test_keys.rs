@@ -117,3 +117,22 @@ pub fn kernel_inputs_with_capability(
         capability_trust_roots: std::collections::BTreeMap::new(),
     })
 }
+
+/// The error a fallible test-key fixture returns. Callers in tests decide
+/// how a broken fixture fails; this module never panics on their behalf.
+pub type TestKeysError = Box<dyn std::error::Error + Send + Sync>;
+
+/// Write the authority seed file a seed-file trust service reads, holding
+/// `seed`'s key, and return that keypair. The file is written private and
+/// atomically, as an operator provisions it; tests never generate a seed.
+///
+/// # Errors
+/// Refuse a write that does not complete.
+pub fn write_authority_seed_file(
+    path: &std::path::Path,
+    seed: u8,
+) -> Result<Keypair, TestKeysError> {
+    let keypair = keypair(seed);
+    crate::write_private_file_atomically(path, format!("{}\n", keypair.seed_hex()).as_bytes())?;
+    Ok(keypair)
+}

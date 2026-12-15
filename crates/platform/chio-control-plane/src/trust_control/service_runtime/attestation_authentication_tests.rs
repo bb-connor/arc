@@ -14,7 +14,7 @@ async fn authenticated_issuance_route_rejects_unsigned_matching_attestation(
     let directory = chio_test_support::private_tempdir()?;
     let mut state = metrics_state("service-secret");
     let authority_seed_path = directory.path().join("authority.seed");
-    crate::load_or_create_authority_keypair(&authority_seed_path)?;
+    crate::test_keys::write_authority_seed_file(&authority_seed_path, 0x53)?;
     state.config.authority_seed_path = Some(authority_seed_path);
     state.config.access = crate::trust_control::caller_credentials::tests::test_access_with_roles(
         "service-secret",
