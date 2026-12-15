@@ -10,7 +10,7 @@ const CATALOG_ROWS: usize = 448;
 /// has no registry entry.
 const CATALOG_SHA256: &str = "a2b93c0bad5433f26685768981506ccbdd9b104c548745eb6a7462137fbecbf8";
 
-const RETIRED: [&str; 54] = [
+const RETIRED: [&str; 55] = [
     // W3a retires two wrappers. The third id survives only on stored records.
     "chio.call_chain_continuation.v1",
     "chio.governed-upstream-call-chain-proof.v1",
@@ -81,6 +81,8 @@ const RETIRED: [&str; 54] = [
     "chio.parametric.policy.v1",
     // Body tag with a registry row only; nothing signs it.
     "chio.runtime.execution-lease.v1",
+    // D1: the market-server replication check that signed it is deleted.
+    "chio.finding.hosted-replication-check.v1",
 ];
 
 /// The body freeze gives these pinned ids, recorded without metadata, their

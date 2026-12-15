@@ -1712,13 +1712,6 @@
       "title": "Chio finding hosted quota alert signed body"
     },
     {
-      "schema": "chio.finding.hosted-replication-check.v1",
-      "artifactKind": "hosted_replication_check",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/finding/hosted-replication-check.schema.json",
-      "title": "Chio finding hosted replication check signed body"
-    },
-    {
       "schema": "chio.finding.hosted-replication-event.v1",
       "artifactKind": "hosted_replication_event",
       "introducedBy": "signing-wrapper-v1",
