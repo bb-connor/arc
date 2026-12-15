@@ -113,6 +113,36 @@ pub use kernel_builder::{
     KernelStartupError,
 };
 
+/// The open-time trust for a kernel's local receipt store.
+///
+/// A checkpointing kernel's store verifies its checkpoints under the
+/// kernel's installed Checkpoint key, the key its role file was loaded
+/// against. A kernel without the Checkpoint slot opens its store without
+/// checkpoint keys.
+pub fn kernel_receipt_store_trust(
+    kernel: &ChioKernel,
+    receipts: ReceiptTrustSource,
+) -> Result<chio_store_sqlite::ReceiptStoreTrust, CliError> {
+    let trust = chio_store_sqlite::ReceiptStoreTrust::new(receipts);
+    let snapshot = kernel.authority_snapshot();
+    let Some(checkpoint) = snapshot
+        .authorities()
+        .checkpoint()
+        .map_err(|error| CliError::cli_other_error(error.to_string()))?
+    else {
+        return Ok(trust);
+    };
+    let key = checkpoint
+        .public_key()
+        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+    let pins = chio_core::crypto::DisjointRoleKeys::from_pins([(
+        chio_core::crypto::AuthorityRole::Checkpoint,
+        key,
+    )])
+    .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+    Ok(trust.with_checkpoint_signer_keys(std::sync::Arc::new(pins)))
+}
+
 /// Local persistence requires the host's explicit Receipt enrollment. Remote
 /// persistence uses the service's own enrollment at the admission boundary.
 pub fn configure_receipt_store(
@@ -154,10 +184,11 @@ pub fn configure_receipt_store(
                 ReceiptTrustError::TrustedKernelSetEmpty,
             ))?;
             let selected = source.snapshot().map_err(ReceiptStoreError::from)?;
+            let store_trust = kernel_receipt_store_trust(kernel, source.clone())?;
             let store = chio_store_sqlite::SqliteReceiptStore::open_with_clock(
                 path,
                 kernel.authority_clock(),
-                source.clone(),
+                store_trust,
             )?;
             store.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
             store.require_current_receipt_trust(&selected)?;
@@ -303,11 +334,11 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
+    use chio_errors::ErrorCodeSpec;
     use chio_errors::_generated::error_codes::{
         CLI_IO, CLI_YAML, GUARD_DENIED, MANIFEST_SCHEMA_INVALID, MANIFEST_SIGNATURE_INVALID,
         PROVIDER_TOOL_SERVER_ERROR, REPLAY_DETERMINISTIC_MISMATCH,
     };
-    use chio_errors::ErrorCodeSpec;
     use chio_guards::PostInvocationPipeline;
     use chio_kernel::KernelConfig;
 
