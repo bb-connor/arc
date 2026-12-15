@@ -66,9 +66,7 @@ async fn defaults_admit_more_than_256_real_pending_nondurable_calls() {
             "pending",
             "ordinary-pending-server",
         );
-        calls.spawn(async move {
-            kernel.evaluate_tool_call(&request).await
-        });
+        calls.spawn(async move { kernel.evaluate_tool_call(&request).await });
     }
     let admitted = tokio::time::timeout(
         Duration::from_secs(10),
@@ -399,8 +397,15 @@ impl NestedFlowClient for RootsClient {
 }
 
 fn durable_child_after_latch(host_slots: usize, expected_children: u64) {
+    // One pinned scope covers the durable parent and the unrelated read.
     let (mut kernel, request, store, parent_invocations) =
-        super::durable_admission::durable_admission_fixture("child-after-unrelated-latch");
+        super::durable_admission::durable_admission_fixture_with_grants(
+            "child-after-unrelated-latch",
+            vec![
+                make_grant("durable-server", "mutate"),
+                make_grant("latching-read-only", "read"),
+            ],
+        );
     let receipt_state = Arc::new(ReceiptState::default());
     kernel
         .set_receipt_store(Box::new(LatchingStore(
@@ -454,15 +459,9 @@ fn durable_child_after_latch(host_slots: usize, expected_children: u64) {
     kernel
         .begin_session_request(&parent, OperationKind::ToolCall, true)
         .expect("parent request");
-    let read_capability = make_capability(
-        &kernel,
-        &make_keypair(),
-        make_scope(vec![make_grant("latching-read-only", "read")]),
-        300,
-    );
     let read_request = make_request(
         "unrelated-latching-call",
-        &read_capability,
+        &request.capability,
         "read",
         "latching-read-only",
     );
