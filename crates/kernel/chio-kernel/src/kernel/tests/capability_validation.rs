@@ -1672,12 +1672,10 @@ fn delegated_tool_call_with_scope_escalation_denies() {
         ))
         .unwrap();
     assert_eq!(response.verdict, Verdict::Deny);
-    // A plain chain only passes scope through, so the escalated leaf is
-    // refused at its hop before any subset comparison.
     let reason = response.reason.as_deref().unwrap_or("");
-    assert!(
-        reason.contains("plain delegation link 0 does not match token scope hash"),
-        "{reason}"
+    assert_eq!(
+        reason,
+        "capability verification failed: capability rejected by chain binding: child scope is not a subset of parent scope"
     );
 
     let _ = std::fs::remove_file(path);
@@ -1835,11 +1833,11 @@ fn delegated_tool_call_exceeding_configured_max_depth_denies() {
         .evaluate_tool_call_blocking(&make_request("req-max-depth", &child, "read_file", "srv-a"))
         .unwrap();
     assert_eq!(response.verdict, Verdict::Deny);
-    assert!(response
-        .reason
-        .as_deref()
-        .unwrap_or("")
-        .contains("delegation depth 2 exceeds maximum 1"));
+    let reason = response.reason.as_deref().unwrap_or("");
+    assert!(
+        reason.contains("delegation depth 2 exceeds maximum 1"),
+        "{reason}"
+    );
 
     let _ = std::fs::remove_file(path);
 }
