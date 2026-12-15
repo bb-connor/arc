@@ -8,7 +8,7 @@ lock. Written by `scripts/check-wire-schemas.py --update`; the gate fails
 when an unpinned constant is missing from this list, and an entry that has
 since been pinned is removed by the next `--update`.
 
-137 of 594 identifier constants in the security crates are unpinned.
+140 of 598 identifier constants in the security crates are unpinned.
 
 ## crates/core/chio-core-types (51)
 
@@ -66,7 +66,7 @@ since been pinned is removed by the next `--update`.
 
 ## crates/kernel/chio-kernel (22)
 
-- `crates/kernel/chio-kernel/src/admission_operation.rs:103` `ADMISSION_REQUEST_NAMESPACE_SCHEMA` = `chio.admission-request-namespace.v1`
+- `crates/kernel/chio-kernel/src/admission_operation.rs:104` `ADMISSION_REQUEST_NAMESPACE_SCHEMA` = `chio.admission-request-namespace.v1`
 - `crates/kernel/chio-kernel/src/admission_operation/caller_dispatch_context.rs:9` `SCHEMA` = `chio.admission-caller-dispatch-context.v1`
 - `crates/kernel/chio-kernel/src/admission_operation/native_security_binding.rs:6` `SCHEMA` = `chio.native-security-authority-binding.v1`
 - `crates/kernel/chio-kernel/src/dpop/replay_source/snapshot.rs:24` `SCHEMA` = `chio.dpop-replay-source-seal.v1`
@@ -89,17 +89,19 @@ since been pinned is removed by the next `--update`.
 - `crates/kernel/chio-kernel/src/tool_outcome.rs:77` `MONETARY_RELEASE_EVIDENCE_SCHEMA` = `chio.monetary-release-evidence.v1`
 - `crates/kernel/chio-kernel/src/tool_outcome/security_release.rs:34` `SCHEMA` = `chio.security-release-checkpoint.v1`
 
-## crates/platform/chio-control-plane (29)
+## crates/platform/chio-control-plane (31)
 
 - `crates/platform/chio-control-plane/src/enterprise_identity_index.rs:27` `ENTERPRISE_IDENTITY_INDEX_SCHEMA` = `chio.enterprise-identity-index.v1`
-- `crates/platform/chio-control-plane/src/federation_policy.rs:17` `FEDERATION_ADMISSION_POLICY_RECORD_SCHEMA` = `chio.permissionless-federation-policy.v1`
-- `crates/platform/chio-control-plane/src/federation_policy.rs:19` `FEDERATION_ADMISSION_POLICY_REGISTRY_VERSION` = `chio.permissionless-federation-policy-registry.v1`
-- `crates/platform/chio-control-plane/src/keyring_runtime.rs:1405` `AUTHORITY_SEED_HANDOFF_SCHEMA` = `chio.authority-seed-handoff.v1`
-- `crates/platform/chio-control-plane/src/passport_verifier.rs:54` `PASSPORT_STATUS_REGISTRY_VERSION` = `chio.passport-status-registry.v1`
-- `crates/platform/chio-control-plane/src/passport_verifier.rs:55` `PASSPORT_ISSUANCE_REGISTRY_VERSION` = `chio.passport-issuance-offers.v1`
+- `crates/platform/chio-control-plane/src/federation_policy.rs:18` `FEDERATION_ADMISSION_POLICY_RECORD_SCHEMA` = `chio.permissionless-federation-policy.v1`
+- `crates/platform/chio-control-plane/src/federation_policy.rs:20` `FEDERATION_ADMISSION_POLICY_REGISTRY_VERSION` = `chio.permissionless-federation-policy-registry.v1`
+- `crates/platform/chio-control-plane/src/key_admin/event.rs:18` `PREPARED_EVENT_SCHEMA` = `chio.key-log.prepared-event.v1`
+- `crates/platform/chio-control-plane/src/key_admin/files.rs:16` `DETACHED_AUTHORIZATION_SCHEMA` = `chio.key-log.detached-authorization.v1`
+- `crates/platform/chio-control-plane/src/keyring_runtime.rs:1410` `AUTHORITY_SEED_HANDOFF_SCHEMA` = `chio.authority-seed-handoff.v1`
+- `crates/platform/chio-control-plane/src/passport_verifier.rs:72` `PASSPORT_STATUS_REGISTRY_VERSION` = `chio.passport-status-registry.v1`
+- `crates/platform/chio-control-plane/src/passport_verifier.rs:73` `PASSPORT_ISSUANCE_REGISTRY_VERSION` = `chio.passport-issuance-offers.v1`
 - `crates/platform/chio-control-plane/src/scim_lifecycle.rs:17` `SCIM_LIFECYCLE_REGISTRY_VERSION` = `chio.scim-lifecycle-registry.v1`
 - `crates/platform/chio-control-plane/src/scim_lifecycle.rs:18` `SCIM_LIFECYCLE_RECORD_SCHEMA` = `chio.scim-lifecycle-record.v1`
-- `crates/platform/chio-control-plane/src/security/event_consumer/admission.rs:43` `ATTESTED_FINDING_ADMISSION_ARTIFACT_BUNDLE_SCHEMA` = `chio.attested-finding-admission-artifacts.v1`
+- `crates/platform/chio-control-plane/src/security/event_consumer/admission.rs:43` `ATTESTED_FINDING_ADMISSION_ARTIFACT_BUNDLE_SCHEMA` = `chio.attested-finding-admission-artifacts.v2`
 - `crates/platform/chio-control-plane/src/security/event_consumer/verification.rs:14` `SECURITY_EVENT_RECEIPT_PROJECTION_VERSION` = `chio.security-event-receipt-projection.v1`
 - `crates/platform/chio-control-plane/src/trust_control/finding_challenge_coordinator.rs:145` `DEFECT_DOMAIN` = `chio.finding.defect.v1`
 - `crates/platform/chio-control-plane/src/trust_control/finding_challenge_coordinator.rs:173` `EVIDENCE_BUNDLE_DOMAIN` = `chio.finding.challenge-evidence-bundle.v1`
@@ -107,18 +109,18 @@ since been pinned is removed by the next `--update`.
 - `crates/platform/chio-control-plane/src/trust_control/finding_challenge_coordinator.rs:179` `PURCHASE_SNAPSHOT_DOMAIN` = `chio.finding.claim-snapshot.v1`
 - `crates/platform/chio-control-plane/src/trust_control/finding_challenge_coordinator.rs:187` `ENFORCEMENT_ROOT_DOMAIN` = `chio.finding.enforcement-root.v1`
 - `crates/platform/chio-control-plane/src/trust_control/finding_challenge_handlers.rs:100` `FINDING_CHALLENGE_STATUS_SCHEMA` = `chio.finding.challenge-status.v1`
-- `crates/platform/chio-control-plane/src/trust_control/finding_hosted_profile.rs:33` `FINDING_HOSTED_PROFILE_SCHEMA` = `chio.finding.hosted-operator-profile.v1`
+- `crates/platform/chio-control-plane/src/trust_control/finding_hosted_profile.rs:34` `FINDING_HOSTED_PROFILE_SCHEMA` = `chio.finding.hosted-operator-profile.v1`
 - `crates/platform/chio-control-plane/src/trust_control/finding_operator_profile.rs:15` `FINDING_OPERATOR_PROFILE_SCHEMA` = `chio.finding.operator-profile.v1`
 - `crates/platform/chio-control-plane/src/trust_control/finding_operator_profile.rs:16` `FINDING_OPERATOR_CLIENT_PROFILE_SCHEMA` = `chio.finding.operator-client-profile.v1`
 - `crates/platform/chio-control-plane/src/trust_control/finding_operator_profile.rs:17` `FINDING_OPERATOR_BUYER_CLIENT_SCHEMA` = `chio.finding.buyer-client.v1`
 - `crates/platform/chio-control-plane/src/trust_control/finding_operator_profile.rs:18` `FINDING_OPERATOR_SELLER_CLIENT_SCHEMA` = `chio.finding.seller-client.v1`
 - `crates/platform/chio-control-plane/src/trust_control/finding_operator_seller_routes.rs:19` `FINDING_VOLUNTARY_RETRACTION_REQUEST_SCHEMA` = `chio.finding.voluntary-retraction-request.v1`
-- `crates/platform/chio-control-plane/src/trust_control/finding_purchase_coordinator.rs:101` `RESERVATION_DOMAIN` = `chio.finding.reservation.v1`
-- `crates/platform/chio-control-plane/src/trust_control/finding_purchase_routes.rs:51` `FINDING_PURCHASE_REQUEST_SCHEMA` = `chio.finding.purchase-request.v1`
-- `crates/platform/chio-control-plane/src/trust_control/finding_purchase_routes.rs:55` `FINDING_PURCHASE_ERROR_SCHEMA` = `chio.finding.purchase-error.v1`
-- `crates/platform/chio-control-plane/src/trust_control/finding_status_handlers.rs:26` `FINDING_STATUS_INTENT_ID_DOMAIN` = `chio.finding.status-intent-id.v1`
-- `crates/platform/chio-control-plane/src/trust_control/finding_verified_fix.rs:73` `VERIFIED_FIX_DRAFT_SCHEMA` = `chio.finding.verified-fix-draft.v1`
-- `crates/platform/chio-control-plane/src/trust_control/finding_verified_fix.rs:75` `VERIFIED_FIX_PAYLOAD_SCHEMA` = `chio.finding.verified-fix-payload.v1`
+- `crates/platform/chio-control-plane/src/trust_control/finding_purchase_coordinator.rs:124` `RESERVATION_DOMAIN` = `chio.finding.reservation.v1`
+- `crates/platform/chio-control-plane/src/trust_control/finding_purchase_routes.rs:52` `FINDING_PURCHASE_REQUEST_SCHEMA` = `chio.finding.purchase-request.v1`
+- `crates/platform/chio-control-plane/src/trust_control/finding_purchase_routes.rs:56` `FINDING_PURCHASE_ERROR_SCHEMA` = `chio.finding.purchase-error.v1`
+- `crates/platform/chio-control-plane/src/trust_control/finding_status_handlers.rs:25` `FINDING_STATUS_INTENT_ID_DOMAIN` = `chio.finding.status-intent-id.v1`
+- `crates/platform/chio-control-plane/src/trust_control/finding_verified_fix.rs:78` `VERIFIED_FIX_DRAFT_SCHEMA` = `chio.finding.verified-fix-draft.v1`
+- `crates/platform/chio-control-plane/src/trust_control/finding_verified_fix.rs:80` `VERIFIED_FIX_PAYLOAD_SCHEMA` = `chio.finding.verified-fix-payload.v1`
 - `crates/platform/chio-control-plane/src/trust_control/service_types/structured_budget.rs:4` `STRUCTURED_BUDGET_RESPONSE_SCHEMA` = `chio.structured-budget-response.v1`
 
 ## crates/platform/chio-store-sqlite (14)
@@ -147,10 +149,11 @@ since been pinned is removed by the next `--update`.
 - `crates/security/chio-cage-plan/src/launch_protocol.rs:3` `LAUNCH_ENVELOPE_SCHEMA` = `chio.cage.launch-envelope.v1`
 - `crates/security/chio-cage-plan/src/launch_protocol.rs:4` `STATUS_RECORD_SCHEMA` = `chio.cage.status-record.v1`
 
-## crates/security/chio-keyring (6)
+## crates/security/chio-keyring (7)
 
 - `crates/security/chio-keyring/src/ipc.rs:20` `KEY_LOG_WITNESS_IPC_REQUEST_SCHEMA` = `chio.key-log.witness-ipc-request.v1`
 - `crates/security/chio-keyring/src/ipc.rs:23` `KEY_LOG_AUDIT_IPC_REQUEST_SCHEMA` = `chio.key-log.audit-ipc-request.v1`
+- `crates/security/chio-keyring/src/seed_file/derivation.rs:16` `SUBJECT_DERIVATION_VERSION` = `chio.subject-derivation.v1`
 - `crates/security/chio-keyring/src/service.rs:16` `KEY_LOG_POLICY_DOCUMENT_SCHEMA` = `chio.key-log.policy.v1`
 - `crates/security/chio-keyring/src/service.rs:17` `KEY_LOG_WITNESS_REQUEST_SCHEMA` = `chio.key-log.witness-request.v1`
 - `crates/security/chio-keyring/src/service.rs:19` `KEY_LOG_AUDIT_COMMAND_SCHEMA` = `chio.key-log.audit-command.v1`
@@ -158,17 +161,17 @@ since been pinned is removed by the next `--update`.
 
 ## crates/security/chio-secret-broker (11)
 
-- `crates/security/chio-secret-broker/src/audit.rs:35` `BROKER_AUDIT_GOVERNED_INTENT_SCHEMA` = `chio.broker-audit-intent.v1`
+- `crates/security/chio-secret-broker/src/audit.rs:37` `BROKER_AUDIT_GOVERNED_INTENT_SCHEMA` = `chio.broker-audit-intent.v1`
 - `crates/security/chio-secret-broker/src/daemon.rs:33` `DAEMON_ADMIN_INTENT_SCHEMA` = `chio.broker-daemon-admin-intent.v1`
 - `crates/security/chio-secret-broker/src/daemon.rs:34` `ISSUE_CAPABILITY_SCHEMA` = `chio.broker-issue-capability.v1`
 - `crates/security/chio-secret-broker/src/daemon_runtime.rs:62` `BROKER_DAEMON_CONFIG_SCHEMA` = `chio.secret-brokerd.runtime-config.v1`
 - `crates/security/chio-secret-broker/src/kernel_admission.rs:25` `VERIFIER_ID` = `chio.secret-broker.kernel-quota-verifier.v1`
-- `crates/security/chio-secret-broker/src/kernel_admission/registration.rs:23` `PARTICIPANT_ID` = `chio.secret-broker.kernel-registration.v1`
+- `crates/security/chio-secret-broker/src/kernel_admission/registration.rs:25` `PARTICIPANT_ID` = `chio.secret-broker.kernel-registration.v1`
 - `crates/security/chio-secret-broker/src/kernel_admission/routes.rs:24` `VERIFIER_ID` = `chio.secret-broker.route-quota-verifier.v1`
 - `crates/security/chio-secret-broker/src/kernel_admission/routes.rs:25` `PARTICIPANT_ID` = `chio.secret-broker.route-registration.v1`
 - `crates/security/chio-secret-broker/src/migration.rs:20` `BROKER_MIGRATION_POSTURE_SCHEMA` = `chio.broker-migration-posture.v1`
-- `crates/security/chio-secret-broker/src/provision.rs:18` `GOVERNED_ADMIN_AUTHORIZATION_SCHEMA` = `chio.broker-admin-authorization.v1`
-- `crates/security/chio-secret-broker/src/provision.rs:21` `GOVERNED_ADMIN_INTENT_SCHEMA` = `chio.broker-admin-intent.v1`
+- `crates/security/chio-secret-broker/src/provision.rs:21` `GOVERNED_ADMIN_AUTHORIZATION_SCHEMA` = `chio.broker-admin-authorization.v1`
+- `crates/security/chio-secret-broker/src/provision.rs:24` `GOVERNED_ADMIN_INTENT_SCHEMA` = `chio.broker-admin-intent.v1`
 
 ## crates/security/chio-security-types (1)
 

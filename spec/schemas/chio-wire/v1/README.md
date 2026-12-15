@@ -201,7 +201,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.finding.hosted-principal-lifecycle.v1`: `finding/hosted-principal-lifecycle.schema.json`
 - `chio.finding.hosted-principal-replication-event.v1`: `finding/hosted-principal-replication-event.schema.json`
 - `chio.finding.hosted-quota-alert.v1`: `finding/hosted-quota-alert.schema.json`
-- `chio.finding.hosted-replication-check.v1`: `finding/hosted-replication-check.schema.json`
 - `chio.finding.hosted-replication-event.v1`: `finding/hosted-replication-event.schema.json`
 - `chio.finding.hosted-restore-verification.v1`: `finding/hosted-restore-verification.schema.json`
 - `chio.finding.hosted-sqlite-import-batch.v1`: `finding/hosted-sqlite-import-batch.schema.json`
