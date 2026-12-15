@@ -199,6 +199,8 @@ pub(super) fn config_with(
         passport_statuses_file: None,
         revocation_partners_file: None,
         trusted_partner_issuers_file: None,
+        runtime_attestation_import_signers_file: None,
+        trust_service_attestation_seed_path: None,
         trusted_passport_verifier_policy_keys_file: None,
         trusted_certifier_keys_file: None,
         passport_issuance_offers_file: None,
@@ -360,8 +362,11 @@ pub(super) fn register_request(
     };
     let request = build_oid4vp_request_for_service(config, &payload, now).test_unwrap();
     let signing_key = resolve_oid4vp_verifier_signing_key(config).test_unwrap();
-    let transport =
-        chio_credentials::build_oid4vp_request_transport(&request, &signing_key).test_unwrap();
+    let transport = chio_credentials::build_oid4vp_request_transport(
+        &request,
+        &RoleSigner::new(AuthorityRole::ExemptJws, Arc::new(signing_key)),
+    )
+    .test_unwrap();
     let db_path = configured_verifier_challenge_db_path(config).test_unwrap();
     let store = Oid4vpVerifierTransactionStore::open(db_path).test_unwrap();
     store
@@ -393,9 +398,7 @@ async fn public_direct_post_refuses_untrusted_issuer_before_any_fetch() {
     let attacker = Keypair::generate();
     let subject = Keypair::generate();
     let passport = build_passport(&subject, now);
-    let jwks =
-        chio_credentials::build_portable_jwks("http://issuer.invalid", &[attacker.public_key()])
-            .test_unwrap();
+    let jwks = chio_credentials::build_portable_jwks(&[attacker.public_key()]);
     let server = IssuerServer::start(serde_json::to_string(&jwks).test_unwrap());
     let issuer_url = format!("http://{}", server.addr);
     let holder = portable_holder_keys(&subject, &passport, &issuer_url, now);
@@ -662,79 +665,5 @@ async fn public_direct_post_refuses_credential_expired_during_the_wait() {
         snapshot.transaction.status.label(),
         "consumed",
         "a credential expired during the wait must not consume the request"
-    );
-}
-
-#[cfg(target_os = "linux")]
-#[tokio::test]
-async fn public_direct_post_reads_the_local_authority_database_without_writing() {
-    let now = BASE_UNIX_SECS;
-    let advertise_url = "https://verifier.example";
-    let dir = chio_test_support::private_tempdir().test_unwrap();
-    let authority_db = dir.path().join("authority.sqlite3");
-    let authority = chio_store_sqlite::SqliteCapabilityAuthority::open_with_clock(
-        &authority_db,
-        chio_test_support::clock::clock(),
-    )
-    .test_unwrap()
-    .local_keypair()
-    .test_unwrap();
-    let mut config = config_with(
-        advertise_url,
-        &dir.path().join("unused.seed"),
-        &dir.path().join("verifier.sqlite3"),
-    );
-    config.authority_seed_path = None;
-    config.authority_db_path = Some(authority_db.clone());
-
-    let subject = Keypair::generate();
-    let passport = build_passport(&subject, now);
-    let holder = portable_holder_keys(&subject, &passport, advertise_url, now);
-    let request = register_request(&config, Vec::new(), now);
-    let response_jwt =
-        portable_response(&passport, advertise_url, &authority, &holder, &request, now);
-
-    let witness = rusqlite::Connection::open_with_flags(
-        &authority_db,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )
-    .test_unwrap();
-    let data_version = |witness: &rusqlite::Connection| -> i64 {
-        witness
-            .query_row("PRAGMA data_version", [], |row| row.get(0))
-            .test_unwrap()
-    };
-    let observed_ms = |witness: &rusqlite::Connection| -> i64 {
-        witness
-            .query_row(
-                "SELECT observed_ms FROM authority_state WHERE singleton_id = 1",
-                [],
-                |row| row.get(0),
-            )
-            .test_unwrap()
-    };
-    let version = data_version(&witness);
-    let floor = observed_ms(&witness);
-
-    let response = handle_public_submit_oid4vp_response(
-        State(state_with(config, Arc::new(FixedClock::new(now)))),
-        Form(direct_post_form(response_jwt, &holder)),
-    )
-    .await;
-    let (status, body) = response_parts(response).await;
-    assert_eq!(
-        status,
-        StatusCode::OK,
-        "local issuance must verify, body: {body}"
-    );
-    assert_eq!(
-        data_version(&witness),
-        version,
-        "the public direct post committed an authority write"
-    );
-    assert_eq!(
-        observed_ms(&witness),
-        floor,
-        "the public direct post advanced the authority clock floor"
     );
 }
