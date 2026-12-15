@@ -1740,12 +1740,12 @@ mod config_and_public_tests {
         let different: Arc<dyn Clock> = Arc::new(chio_security_types::clock::SystemClock);
         let clock_error = public_authority_status(&config, &different).test_unwrap_err();
         assert!(clock_error.to_string().contains("enrolled host clock"));
-assert!(matches!(
+        assert!(matches!(
             public_replicated_authority_verification_status(&path, &config, &different),
             Err(error) if error.to_string().contains("public authority inspection requires the enrolled host clock")
         ));
         let other_path = directory.path().join("other.sqlite3");
-assert!(matches!(
+        assert!(matches!(
             public_authority_verification_status(&other_path, &config, &observer.host.clock()),
             Err(error) if error.to_string().contains("requested database has no matching SQLite authority host")
         ));
@@ -1844,7 +1844,8 @@ assert!(matches!(
     #[test]
     fn verifier_metadata_and_jwks_can_be_built_from_seed_authority() {
         let seed_path = unique_temp_path("chio-trust-control-authority", "seed");
-        let authority_keypair = crate::test_keys::write_authority_seed_file(&seed_path, 0x4f).unwrap_or_else(|error| panic!("test key fixture: {error}"));
+        let authority_keypair = crate::test_keys::write_authority_seed_file(&seed_path, 0x4f)
+            .test_expect("test key fixture");
 
         let mut config = base_config();
         config.advertise_url = Some("https://trust.example.com".to_string());

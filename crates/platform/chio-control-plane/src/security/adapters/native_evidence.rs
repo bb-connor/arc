@@ -1366,6 +1366,7 @@ mod tests {
         ResponseEffectSpec, ResponseMutationLog, ResponsePlanInput, ResponseSnapshot,
         ResponseState, ResponseTarget, RESPONSE_STATE_SCHEMA_VERSION,
     };
+    use chio_test_support::prelude::TestResultOk;
 
     fn digest(byte: u8) -> Digest32 {
         Digest32::new([byte; 32])
@@ -1504,11 +1505,13 @@ mod tests {
         let store = Arc::new(
             chio_store_sqlite::SqliteReceiptStore::open(
                 directory.path().join("receipts.db"),
-                crate::test_keys::receipt_trust(&[crate::test_keys::public_key(31)]).unwrap_or_else(|error| panic!("test key fixture: {error}")),
+                crate::test_keys::receipt_trust(&[crate::test_keys::public_key(31)])
+                    .test_expect("test key fixture"),
             )
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
         );
-        let signer = crate::test_keys::security_receipt_authority(31).unwrap_or_else(|error| panic!("test key fixture: {error}"));
+        let signer =
+            crate::test_keys::security_receipt_authority(31).test_expect("test key fixture");
         let sink = NativeSecurityReceiptSink::new(store.clone(), signer.clone());
         let append = active_defense_append_request(&body)
             .unwrap_or_else(|error| panic!("append request: {error}"));
