@@ -10,7 +10,7 @@ const CATALOG_ROWS: usize = 448;
 /// has no registry entry.
 const CATALOG_SHA256: &str = "a2b93c0bad5433f26685768981506ccbdd9b104c548745eb6a7462137fbecbf8";
 
-const RETIRED: [&str; 64] = [
+const RETIRED: [&str; 65] = [
     // W3a retires two wrappers. The third id survives only on stored records.
     "chio.call_chain_continuation.v1",
     "chio.governed-upstream-call-chain-proof.v1",
@@ -93,6 +93,9 @@ const RETIRED: [&str; 64] = [
     "chio.commerce.provider-selection-report.v1",
     "chio.commerce.sla-commitment.v1",
     "chio.commerce.sla-performance-report.v1",
+    // D1: the store-postgres replicator is deleted, and with it the market
+    // server's replication check, the id's only producer.
+    "chio.finding.hosted-replication-check.v1",
 ];
 
 /// The body freeze gives these pinned ids, recorded without metadata, their
