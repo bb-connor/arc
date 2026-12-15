@@ -162,6 +162,7 @@
     {"file": "spec/schemas/chio-wire/v1/compliance/certificate.schema.json", "pointer": "/properties/receipt_signer", "def": "keyId"},
     {"file": "spec/schemas/chio-wire/v1/export/bundle-verify-report.schema.json", "pointer": "/properties/envelope_signer", "def": "publicKey"},
     {"file": "spec/schemas/chio-wire/v1/federation/bilateral-signature-slice-envelope.schema.json", "pointer": "/properties/signatures/items/properties/keyid", "def": "keyId"},
+    {"file": "spec/schemas/chio-wire/v1/kernel/caller_dispatch_authorization.schema.json", "pointer": "/$defs/callerKeyId", "def": "keyId"},
     {"file": "spec/schemas/chio-wire/v1/kernel/caller_dispatch_authorization.schema.json", "pointer": "/$defs/callerPublicKey", "def": "publicKey"},
     {"file": "spec/schemas/chio-wire/v1/kernel/caller_dispatch_authorization.schema.json", "pointer": "/$defs/callerSignature", "def": "signature"},
     {"file": "spec/schemas/chio-wire/v1/kernel/execution_nonce.schema.json", "pointer": "/properties/signature", "def": "signature"},
