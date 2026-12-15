@@ -1,5 +1,6 @@
 //! Proposal issuance through the real cumulative-budget admission path.
 
+use super::durable_admission::install_durable_admission_store;
 use super::*;
 use crate::kernel::admission_coordinator::{
     CumulativeEnrollment, CumulativeProfile, TestAdmissionEnrollment,
@@ -117,10 +118,13 @@ impl Fixture {
         // Only a direct invocation is pre-enrolled. A session request is
         // admitted for real, so host custody keeps what the kernel retains.
         let (store, invocations) = match origin {
-            FixtureOrigin::DirectLocal => install_threshold_store(&mut kernel, &enrollment)?,
-            FixtureOrigin::Unenrolled => install_threshold_store(
+            FixtureOrigin::DirectLocal => {
+                install_durable_admission_store(&mut kernel, &enrollment, vec!["mutate".into()])?
+            }
+            FixtureOrigin::Unenrolled => install_durable_admission_store(
                 &mut kernel,
                 &crate::test_support::RetainedTestOrigins::new(),
+                vec!["mutate".into()],
             )?,
         };
         kernel.set_threshold_approval_requirement_resolver(StdArc::new(FixedThresholdRequirement(
@@ -614,37 +618,3 @@ fn pending_retry_rechecks_current_directory() -> TestResult {
     fixture.assert_pending_unchanged(&proposal)
 }
 
-// A single registry supplies the store and both original-provider slots.
-// Installation alone never enrolls a request.
-fn install_threshold_store<O>(
-    kernel: &mut ChioKernel,
-    enrollment: &StdArc<O>,
-) -> TestResult<(StdArc<TestAdmissionOperationStore>, StdArc<AtomicU64>)>
-where
-    O: crate::admission_operation::OriginalAdmissionAuthorities
-        + crate::OriginalToolRecoveries
-        + 'static,
-{
-    use super::durable_admission::{admission_test_fence, DurableAdmissionCheckingServer};
-    let fence = admission_test_fence();
-    let store = StdArc::new(TestAdmissionOperationStore::new(
-        fence.clone(),
-        enrollment.clone(),
-    ));
-    kernel.set_durable_admission_store(
-        store.clone(),
-        store.clone(),
-        fence,
-        enrollment.clone(),
-        enrollment.clone(),
-    )?;
-    kernel.set_budget_store_handle(store.budget_store());
-    let invocations = StdArc::new(AtomicU64::new(0));
-    kernel.register_tool_server(Box::new(DurableAdmissionCheckingServer {
-        id: "durable-server".into(),
-        tools: vec!["mutate".into()],
-        invocations: invocations.clone(),
-        store: store.clone(),
-    }));
-    Ok((store, invocations))
-}
