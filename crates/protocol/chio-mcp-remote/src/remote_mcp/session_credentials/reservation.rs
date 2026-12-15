@@ -11,7 +11,11 @@ pub(crate) fn rollback_not_enqueued_call(
     rollback_at(path, &keypair, pending)
 }
 
-fn rollback_at(path: &FsPath, keypair: &Keypair, pending: &CredentialCall) -> Result<(), Response> {
+fn rollback_at(
+    path: &FsPath,
+    keypair: &KernelReceiptSigner,
+    pending: &CredentialCall,
+) -> Result<(), Response> {
     if pending.state != "pending" {
         return Err(fence_error());
     }

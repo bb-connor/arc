@@ -48,7 +48,7 @@ struct ApprovalRecord {
     id: String,
     session_id: String,
     capability_id: String,
-    subject: PublicKey,
+    subject: chio_core::crypto::KeyId,
     policy_fingerprint: String,
     runtime_contract_fingerprint: String,
     request_id: String,
@@ -64,7 +64,7 @@ struct ApprovalRecord {
 #[serde(deny_unknown_fields)]
 struct SignedRecord {
     record: ApprovalRecord,
-    signature: Ed25519Signature,
+    signature: ChioSignature,
 }
 
 fn failure(status: StatusCode, message: &str) -> Response {
@@ -163,6 +163,26 @@ fn serialize_record(
         )
         .map_err(internal)?;
     serde_json::to_string(&SignedRecord { record, signature }).map_err(internal)
+}
+
+/// Verify an approval token under the configured approver key it names. The
+/// token's schema is registered to the Subject role, so each approver is
+/// pinned as a Subject key.
+fn verify_approver_signature(
+    token: &chio_core::capability::governance::GovernedApprovalToken,
+    approvers: &[PublicKey],
+) -> chio_core::error::Result<bool> {
+    let keys = chio_core::crypto::DisjointRoleKeys::from_pins(
+        approvers
+            .iter()
+            .map(|key| (chio_core::crypto::AuthorityRole::Subject, key.clone())),
+    )?;
+    token.verify_signature(&token.approver, &keys)
+}
+
+/// Whether `approver` is one of the configured approver keys.
+fn is_configured_approver(approvers: &[PublicKey], approver: &chio_core::crypto::KeyId) -> bool {
+    approvers.iter().any(|key| key.id() == *approver)
 }
 
 fn record_id(session_id: &str, request_id: &str) -> chio_core::error::Result<String> {
