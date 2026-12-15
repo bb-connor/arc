@@ -302,12 +302,6 @@
       "schemaFile": "spec/schemas/chio-finding/v1/status-proof-input.schema.json"
     },
     {
-      "schema": "chio.frost.authorization.v1",
-      "artifactKind": "frost_authorization",
-      "introducedBy": "frost-quorum-substrate-v1",
-      "schemaFile": "spec/schemas/chio-frost/v1/authorization.schema.json"
-    },
-    {
       "schema": "chio.receipt-session-anchor.v1",
       "artifactKind": "receipt_session_anchor",
       "introducedBy": "receipt-session-anchor-v1",
@@ -2952,34 +2946,6 @@
       "introducedBy": "fiscal-constitutions-v1",
       "schemaFile": "spec/schemas/chio-fiscal/v1/schedule.schema.json",
       "payloadSchemaFile": "spec/schemas/chio-wire/v1/fiscal/fiscal-schedule-body.schema.json"
-    },
-    {
-      "schema": "chio.frost.authorization-slot-checkpoint.v1",
-      "artifactKind": "frost_authorization_slot_checkpoint",
-      "introducedBy": "frost-quorum-substrate-v1",
-      "schemaFile": "spec/schemas/chio-frost/v1/authorization-slot-checkpoint.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/frost/frost-authorization-slot-checkpoint-body.schema.json"
-    },
-    {
-      "schema": "chio.frost.dkg-round2-sealed.v1",
-      "artifactKind": "frost_dkg_round2_sealed",
-      "introducedBy": "frost-sealed-ceremony-v1",
-      "schemaFile": "spec/schemas/chio-frost/v1/dkg-round2-sealed.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/frost/frost-dkg-round2-sealed-body.schema.json"
-    },
-    {
-      "schema": "chio.frost.epoch-checkpoint.v1",
-      "artifactKind": "frost_epoch_checkpoint",
-      "introducedBy": "frost-quorum-substrate-v1",
-      "schemaFile": "spec/schemas/chio-frost/v1/epoch-checkpoint.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/frost/frost-epoch-checkpoint-body.schema.json"
-    },
-    {
-      "schema": "chio.frost.roster.v1",
-      "artifactKind": "frost_roster",
-      "introducedBy": "frost-quorum-substrate-v1",
-      "schemaFile": "spec/schemas/chio-frost/v1/roster.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/frost/frost-roster-body.schema.json"
     },
     {
       "schema": "chio.governance-receipt.v1",
