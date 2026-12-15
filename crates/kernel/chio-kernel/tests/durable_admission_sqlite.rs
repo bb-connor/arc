@@ -1,7 +1,10 @@
+#[path = "support/checkpoint_pins.rs"]
+mod checkpoint_pins;
 #[path = "support/receipt_trust.rs"]
 mod receipt_trust;
 #[path = "support/role_authorities.rs"]
 mod role_authorities;
+use checkpoint_pins::pin_kernel_checkpoints;
 use receipt_trust::receipt_trust;
 use role_authorities::role_authorities;
 
