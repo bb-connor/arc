@@ -208,6 +208,15 @@ impl KernelRoleSeedFiles {
         Ok((signer, slot.key.clone()))
     }
 
+    /// The kernel's Capability signer and its enrolled key, for a host that
+    /// signs delegated capabilities and pins its own trust root.
+    pub(crate) fn capability_signer(&self, purpose: &str) -> Result<RoleSigner, CliError> {
+        let slot = self.capability(purpose)?;
+        let enrolled =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Capability, slot.key.clone())])?;
+        load_pinned_role_seed_file(slot.file, AuthorityRole::Capability, slot.key, &enrolled)
+    }
+
     /// The local kernel authority set: Receipt, Dispatch and Capability, each
     /// from its file and checked against its enrolled key.
     pub(crate) fn authorities(&self, purpose: &str) -> Result<KernelAuthorities, CliError> {

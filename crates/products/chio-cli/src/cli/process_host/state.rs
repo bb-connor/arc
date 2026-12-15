@@ -4,7 +4,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use chio_control_plane::{configure_capability_authority, policy, DurableAdmissionRuntime};
+use chio_control_plane::{policy, DurableAdmissionRuntime};
 use chio_control_plane::{prepare_private_directory, PreparedPrivateDirectory};
 use chio_core_types::capability::attenuation::scope_hash;
 use chio_kernel::admission_operation::DurableAdmissionMode;
@@ -466,7 +466,8 @@ impl Lease {
 
 pub(super) struct KernelAssembly {
     pub kernel: ChioKernel,
-    pub key: chio_core_types::crypto::Keypair,
+    /// The kernel's Capability signer, for delegated child capabilities.
+    pub key: chio_core_types::crypto::RoleSigner,
     pub authority: DurableAdmissionRuntime,
     pub receipts: Arc<chio_store_sqlite::SqliteReceiptStore>,
     pub keyring: Option<super::keyring::HostKeyring>,
@@ -478,6 +479,7 @@ pub(super) fn kernel(
     initializing: bool,
     keyring_config: Option<&super::keyring::Config>,
     enrollment: &ReceiptEnrollment,
+    kernel_roles: &crate::KernelRoleSeedFiles,
 ) -> Result<KernelAssembly, CliError> {
     lease.require_lock()?;
     enrollment.require_files(&lease.directory, initializing)?;
@@ -488,6 +490,7 @@ pub(super) fn kernel(
         keyring_config,
         Arc::new(chio_security_types::clock::SystemClock),
         &enrollment.trust,
+        kernel_roles,
     )?;
     enrollment.require_key(
         assembled
@@ -506,6 +509,7 @@ pub(super) fn kernel_with_clock(
     keyring_config: Option<&super::keyring::Config>,
     clock: Arc<dyn chio_security_types::clock::Clock>,
     receipt_trust: &ReceiptTrustSource,
+    kernel_roles: &crate::KernelRoleSeedFiles,
 ) -> Result<KernelAssembly, CliError> {
     let selected = receipt_trust.snapshot().map_err(error)?;
     if loaded.default_capabilities.len() != 1 {
@@ -524,10 +528,23 @@ pub(super) fn kernel_with_clock(
     let root_scope = loaded.default_capabilities[0].scope.clone();
     let issuance = loaded.issuance_policy.clone();
     let assurance = loaded.runtime_assurance_policy.clone();
-    let authority =
-        DurableAdmissionRuntime::open_with_clock(&directory.join("authority.db"), clock.clone())?;
-    let key = authority.kernel_keypair();
-    let mut kernel = chio_control_plane::build_kernel_with_clock(loaded, &key, clock);
+    // The host kernel signs with the operator's role seed files; its durable
+    // store is bound to the enrolled Receipt key. No key lives under --state.
+    let purpose = "chio process host";
+    let receipt_key = kernel_roles.receipt_key(purpose)?.clone();
+    let authority = DurableAdmissionRuntime::open_with_clock(
+        &directory.join("authority.db"),
+        &receipt_key,
+        clock.clone(),
+    )?;
+    let key = kernel_roles.capability_signer(purpose)?;
+    let capability_key = key.public_key()?;
+    let mut kernel = chio_control_plane::build_kernel_with_clock(
+        loaded,
+        kernel_roles.kernel_inputs(purpose)?,
+        clock,
+    )
+    .map_err(error)?;
     let keyring = keyring_config
         .map(|config| {
             super::keyring::HostKeyring::open(
@@ -545,7 +562,9 @@ pub(super) fn kernel_with_clock(
         },
         Box::new(OperationOwnedNonceOnly),
     );
-    kernel.set_capability_trust_root(key.public_key(), scope_hash(&root_scope).map_err(error)?);
+    kernel
+        .set_capability_trust_root(capability_key, scope_hash(&root_scope).map_err(error)?)
+        .map_err(error)?;
     receipt_trust.require_current(&selected).map_err(error)?;
     let receipts = Arc::new(match keyring_config {
         Some(config) => chio_store_sqlite::SqliteReceiptStore::open_for_finding_pool_with_clock(
@@ -596,18 +615,15 @@ pub(super) fn kernel_with_clock(
             keyring.evidence(&registry.process("root").map_err(error)?.capability)?;
         }
     } else {
-        configure_capability_authority(
+        // The kernel's Capability role file is the only issuer; the
+        // reputation and runtime-assurance gates still apply.
+        crate::configure_capability_issuance_policy(
             &mut kernel,
-            &key,
-            None,
-            None,
+            issuance,
+            assurance,
             Some(&directory.join("receipts.db")),
             Some(receipt_trust),
             None,
-            None,
-            None,
-            issuance,
-            assurance,
         )?;
     }
     receipts.require_current_receipt_trust(&selected)?;
@@ -641,6 +657,10 @@ pub(super) struct Host {
     pub authority: DurableAdmissionRuntime,
     #[cfg(target_os = "linux")]
     pub lifecycle: Option<Arc<super::lifecycle::Service>>,
+    /// The operator's kernel role files: checkpointing and swarm signing
+    /// load their roles from here when they run.
+    #[cfg(target_os = "linux")]
+    kernel_roles: crate::KernelRoleSeedFiles,
     // Fields drop in declaration order. A replacement host cannot acquire the
     // lease while this host still owns a key selector or receipt writer.
     pub lease: Arc<Lease>,
@@ -663,6 +683,7 @@ impl Host {
         path: &Path,
         connect: bool,
         receipt_trust: &ReceiptTrustSource,
+        kernel_roles: &crate::KernelRoleSeedFiles,
     ) -> Result<Self, CliError> {
         let (lease, enrollment) = Lease::for_kernel(path, false, receipt_trust)?;
         let record = read_current_record(&lease.directory.path().join("host.json"))?;
@@ -698,6 +719,7 @@ impl Host {
                 .as_ref()
                 .and_then(|broker| broker.keyring.as_ref()),
             &enrollment,
+            kernel_roles,
         )?;
         let lifecycle = if connect && !record.config.spawn_templates.is_empty() {
             Some(Arc::new(super::lifecycle::Service::new(
@@ -799,15 +821,24 @@ impl Host {
             authority,
             #[cfg(target_os = "linux")]
             lifecycle,
+            #[cfg(target_os = "linux")]
+            kernel_roles: kernel_roles.clone(),
         })
     }
 
     /// Seal the already committed tail through the host's existing writer.
     #[cfg(target_os = "linux")]
     pub fn checkpoint_receipts(&self) -> Result<(), CliError> {
-        let key = self.authority.kernel_keypair();
+        // Refuses with KERNEL_CHECKPOINT_ROLE_REQUIRED without the pair.
+        let signer = self
+            .kernel_roles
+            .checkpoint_signer("receipt checkpointing")?;
+        let checkpoint =
+            chio_kernel_core::evidence_verify::CheckpointSigner::new(&signer).map_err(error)?;
         loop {
-            let report = self.receipts.create_next_receipt_checkpoint(1024, &key)?;
+            let report = self
+                .receipts
+                .create_next_receipt_checkpoint(1024, checkpoint)?;
             if !report.created {
                 if report.latest_committed_entry_seq != report.latest_checkpointed_entry_seq {
                     return Err(error("receipt log tail is not checkpointed"));
