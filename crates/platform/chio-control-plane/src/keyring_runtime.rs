@@ -671,6 +671,10 @@ pub(crate) struct KeyringRuntimeConfig {
     schema: String,
     pub(crate) database_path: PathBuf,
     enterprise_migration: KeyLogVerificationMigrationConfig,
+    /// The one authority role this log's keys sign for.
+    role: chio_core::crypto::AuthorityRole,
+    /// The pinned `rpk1.` cold root that delegates seal keys.
+    cold_root_public_key: String,
     log_id: String,
     authority_id: String,
     bootstrap_public_key: String,
@@ -957,6 +961,11 @@ pub(crate) fn key_log_policy_from_config(
         .map(|(identifier, key)| Ok((identifier, parse_keyring_public_key(&key)?)))
         .collect::<Result<BTreeMap<_, _>, CliError>>()?;
     chio_keyring::KeyLogPolicy::new(chio_keyring::KeyLogPolicyConfig {
+        role: config.role,
+        cold_root: chio_core::crypto::SealPublicKey::from_text(&config.cold_root_public_key)
+            .map_err(|error| {
+                CliError::cli_other_error(format!("key-log cold root is not valid: {error}"))
+            })?,
         log_id: chio_keyring::LogId::new(config.log_id.clone())
             .map_err(|error| CliError::cli_other_error(error.to_string()))?,
         authority_id: chio_keyring::AuthorityId::new(config.authority_id.clone())
@@ -1986,6 +1995,11 @@ pub(crate) mod tests {
                     "transition_digest": vec![1_u8; 32]
                 }]
             },
+            "role": "capability",
+            "cold_root_public_key": chio_keyring::test_support::test_cold_root()
+                .test_unwrap()
+                .public_key()
+                .to_text(),
             "log_id": "production.authority.log",
             "authority_id": "production.authority",
             "bootstrap_public_key": bootstrap.to_text(),
