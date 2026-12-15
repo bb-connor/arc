@@ -753,7 +753,7 @@ Theorem inventory and differential-test artifacts without a machine-readable Rus
 ## Unattributed Artifacts
 
 - `audits/mutation/per-crate-configs/chio-guards-2026-05-08-subset.toml` (`mutants`) (status=historical): historical replay config is not a current mutation-lane declaration Related surfaces: `chio-guards::behavioral_sequence.rs`, `chio-guards::data_flow.rs`, `chio-guards::egress_allowlist.rs`, `chio-guards::forbidden_path.rs`, `chio-guards::path_allowlist.rs`, `chio-guards::path_normalization.rs`, `chio-guards::pipeline.rs`, `chio-guards::secret_leak.rs`.
-- `docs/fuzzing/trust-boundary-mutants-baseline.toml` (`mutants`) (scope=aggregate): aggregate mutation baseline has no per-crate Rust-surface result
+- `docs/operations/testing/trust-boundary-mutants-baseline.toml` (`mutants`) (scope=aggregate): aggregate mutation baseline has no per-crate Rust-surface result
 - `formal/MAPPING.md::Apalache named invariants (kernel-state subset)/AllowReceiptsBudgetChecked` (`tla`): MAPPING row contains unresolved Rust references: ChioKernel::record_chio_receipt, Discharged::deliver, PostEffectObligation::commit_terminal_receipt, PostEffectObligation::drop Related surfaces: `chio-kernel::kernel/effect_obligation.rs`, `chio-kernel::kernel/evaluation/async_evaluation_core.rs`, `chio-kernel::kernel/evaluation/nested_flow_evaluation.rs`, `chio-kernel::kernel/responses/allow_responses.rs`, `chio-kernel::kernel/responses/receipt_persistence.rs`, `chio-kernel::kernel/validation.rs`.
 - `formal/MAPPING.md::Apalache named invariants (kernel-state subset)/ChildReceiptsFlushed` (`tla`): MAPPING row contains unresolved Rust references: EvidenceRecoveryResources::resolve_submitted Related surfaces: `chio-kernel::kernel/effect_obligation.rs`, `chio-kernel::kernel/effect_obligation/post_effect.rs`, `chio-kernel::kernel/effect_obligation/recovery.rs`, `chio-kernel::kernel/nested_flow_bridge.rs`.
 - `formal/MAPPING.md::Apalache named invariants (kernel-state subset)/DirectParentInClosure` (`tla`): evidence spans multiple Rust packages without a primary surface Related surfaces: `chio-core-types::capability/attenuation.rs`, `chio-kernel::kernel/validation.rs`, `chio-store-sqlite::capability_lineage.rs`.
@@ -1583,7 +1583,7 @@ These drift-checked manual mirrors and contract twins are review navigation only
 - `crates/trust/chio-federation/tests/distributed_revocation_refinement.rs`: `59da3e7b78e64fc67ce2195f2dff4cad92b9b4ecac9e576a0b2d57a688899f0c`
 - `crates/trust/chio-revocation-oracle/src/api.rs`: `87b4bb71f831bb5414c7fb250210bfd5f0dc1c55c5d2a9833d797091d667ec1d`
 - `crates/trust/chio-revocation-oracle/src/freshness.rs`: `d699d5c59f1c5a660d9c06f294bb2ac1ee2c0fcd00cd9eebbe043df74ba733b8`
-- `docs/fuzzing/trust-boundary-mutants-baseline.toml`: `7331fb69499474ca22b14b6fb5a6f9a966eae2e2a26d3433d9030a4c985efee9`
+- `docs/operations/testing/trust-boundary-mutants-baseline.toml`: `7331fb69499474ca22b14b6fb5a6f9a966eae2e2a26d3433d9030a4c985efee9`
 - `formal/MAPPING.md`: `4d19850f8606429d880db295181023c261150322d940f3eba314a6926b5ecf6d`
 - `formal/aeneas/pilot.toml`: `86627b363717b47ced94caeb826185d400cf70fe357a55fe34d02ea70670956c`
 - `formal/aeneas/production.toml`: `2a3e3189ae4d283ddd6392ca373da61452c55252247be8050e068239745ef93e`

@@ -655,11 +655,11 @@ launch blockers and report any proposed scope change before taking it.
 
 ## Compliance and product-truth review (October 1, 2026)
 
-The [compliance and product-truth review](../reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. At that review these defects were not on an implementation plan.
-The October 2 [identity and authority batch](../reviews/2026-10-02-identity-authority-release-closure-execution.md)
+The [compliance and product-truth review](../history/reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. At that review these defects were not on an implementation plan.
+The October 2 [identity and authority batch](../history/reviews/2026-10-02-identity-authority-release-closure-execution.md)
 locally qualifies AP1, KG1 and RL1 source repairs. It does not establish deployed
 migration, release publication or milestone-wide acceptance. The October 2
-[issuer and approval batch](../reviews/2026-10-02-issuer-lifecycle-approval-authority-execution.md)
+[issuer and approval batch](../history/reviews/2026-10-02-issuer-lifecycle-approval-authority-execution.md)
 also locally accepts AP2/AP3 (M4) and KG2/KG3 (M6), with Linux custody and explicit
 operator provisioning limits. Its source acceptance does not close M4 or M6.
 Remaining findings by milestone:

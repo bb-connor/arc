@@ -26,11 +26,10 @@ snapshot disagrees with `releases.toml` (for example, a retracted pre-release
 tag still marked `DONE`), treat `releases.toml` and the release docs in this
 directory as canonical for publication status.
 
-The internal readiness draft PDF
-(`releases/audit-reports/m08-internal-readiness-draft-2026-05-02.pdf`) is
-retained outside the public release bundle until an external vendor review is
-engaged. `releases.toml` records the internal `draft_path` and hash only; there
-is no public GitHub URL for that PDF today.
+The internal readiness draft PDF is retained outside this repository and the
+public release bundle until an external vendor review is engaged.
+`releases.toml` records its hash only; there is no public GitHub URL for that
+PDF today.
 
 ## Scope
 
@@ -50,12 +49,12 @@ Use the release documents this way:
 - [GA_CHECKLIST.md](GA_CHECKLIST.md) is the operator-facing pre-publication
   checklist
 - [PARTNER_PROOF.md](PARTNER_PROOF.md) and
-  [CHIO_WEB3_PARTNER_PROOF.md](CHIO_WEB3_PARTNER_PROOF.md) are reviewer-facing
+  [CHIO_WEB3_PARTNER_PROOF.md](../history/release/CHIO_WEB3_PARTNER_PROOF.md) are reviewer-facing
   packages, not the release decision record
 
 The web3-runtime ladder now also has focused audit and reviewer material in
-[CHIO_WEB3_READINESS_AUDIT.md](CHIO_WEB3_READINESS_AUDIT.md) and
-[CHIO_WEB3_PARTNER_PROOF.md](CHIO_WEB3_PARTNER_PROOF.md).
+[CHIO_WEB3_READINESS_AUDIT.md](../history/release/CHIO_WEB3_READINESS_AUDIT.md) and
+[CHIO_WEB3_PARTNER_PROOF.md](../history/release/CHIO_WEB3_PARTNER_PROOF.md).
 
 Web3 contract external assurance: the prior web3 contract security review and
 local devnet qualification are historical evidence only. Non-testnet web3
@@ -168,7 +167,6 @@ Primary local qualification commands:
 - `./scripts/qualify-web3-runtime.sh`
 - `./scripts/qualify-web3-e2e.sh`
 - `./scripts/qualify-web3-ops-controls.sh`
-- `./scripts/qualify-web3-promotion.sh`
 - `./scripts/qualify-trust-control.sh`
 - `cargo test -p chio-formal-diff-tests`
 - `cargo clippy -p chio-cli -- -D warnings`
@@ -280,8 +278,8 @@ Primary release docs:
 - [OBSERVABILITY.md](OBSERVABILITY.md)
 - [GA_CHECKLIST.md](GA_CHECKLIST.md)
 - [PARTNER_PROOF.md](PARTNER_PROOF.md)
-- [CHIO_WEB3_READINESS_AUDIT.md](CHIO_WEB3_READINESS_AUDIT.md)
-- [CHIO_WEB3_PARTNER_PROOF.md](CHIO_WEB3_PARTNER_PROOF.md)
+- [CHIO_WEB3_READINESS_AUDIT.md](../history/release/CHIO_WEB3_READINESS_AUDIT.md)
+- [CHIO_WEB3_PARTNER_PROOF.md](../history/release/CHIO_WEB3_PARTNER_PROOF.md)
 - [ECONOMIC_INTEROP_GUIDE.md](../reference/ECONOMIC_INTEROP_GUIDE.md)
 - [CREDENTIAL_INTEROP_GUIDE.md](../reference/CREDENTIAL_INTEROP_GUIDE.md)
 - [WORKLOAD_IDENTITY_RUNBOOK.md](../reference/WORKLOAD_IDENTITY_RUNBOOK.md)

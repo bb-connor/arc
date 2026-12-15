@@ -95,5 +95,5 @@ automatically, use:
 
 ```bash
 npm --prefix sdks/typescript/chio-ts test
-./scripts/check-chio-ts-release.sh
+./scripts/check-sdk-release.sh ts
 ```

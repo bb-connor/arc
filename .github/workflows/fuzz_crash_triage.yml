@@ -16,7 +16,7 @@
 #   6. Posts a back-reference comment on the upstream PR (when the failed
 #      run was triggered by a `pull_request` event).
 #
-# Triage SLOs (handled by the runbook in docs/fuzzing/triage.md):
+# Triage SLOs (handled by the runbook in docs/operations/testing/triage.md):
 #   - Critical / High: 1 business day to first triage comment.
 #   - Medium: 3 business days.
 #   - Low: best-effort.
@@ -323,7 +323,7 @@ jobs:
                 "${UPSTREAM_RUN_NAME}" "${UPSTREAM_HEAD_SHA}" "${UPSTREAM_HEAD_BRANCH}" "${UPSTREAM_EVENT}"
               printf 'Reproduce locally:\n```\necho %s | base64 -d >/tmp/%s.min\ncargo +nightly fuzz run %s /tmp/%s.min\n```\n\n' \
                 "'${b64}'" "${target}" "${target}" "${target}"
-              printf 'See `docs/fuzzing/triage.md` for the triage runbook and SLOs.\n'
+              printf 'See `docs/operations/testing/triage.md` for the triage runbook and SLOs.\n'
             } >"${body_file}"
             GH_TOKEN="${{ secrets.GITHUB_TOKEN }}" gh issue create \
               --repo "${REPO_FULL}" \

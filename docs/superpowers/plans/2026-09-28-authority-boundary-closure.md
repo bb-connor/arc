@@ -72,13 +72,13 @@ their separate acceptance boundaries in the remaining-work queue.
 
 ## Execution
 
-Implemented and locally qualified. See the [execution record](../../reviews/2026-09-28-authority-boundary-closure.md)
+Implemented and locally qualified. See the [execution record](../../history/reviews/2026-09-28-authority-boundary-closure.md)
 for exact scope, terminal tests, four killed production bypasses, restored-source
 controls, original failures and the unchanged successor-work boundaries.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [reader closures review](../../reviews/2026-10-01-execution-review-reader-closures.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [reader closures review](../../history/reviews/2026-10-01-execution-review-reader-closures.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** Readers and the four bypass mutations are verified: each mutant fails its named test at runtime. The migration was mechanical, though: 51 of 77 owner dispositions share one sentence and 100 of 114 migrations use the 64 MiB literal rather than the owner's real bound.
 

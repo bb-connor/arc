@@ -20,7 +20,7 @@ The process starter and coding session are experimental, source-built Linux
 development profiles. Their instructions identify the installed packages,
 binary, images and execution boundary each profile requires. Their controlled
 recovery qualifications do not establish a signed public release or live
-coding quality. Use the [process direction and evidence](../architecture/AGENT_PROCESS_DIRECTION.md)
+coding quality. Use the [process direction and evidence](../internal/architecture/AGENT_PROCESS_DIRECTION.md)
 to assess the remaining operational and adoption work.
 
 For a package-sized task in a larger repository, the coding session accepts

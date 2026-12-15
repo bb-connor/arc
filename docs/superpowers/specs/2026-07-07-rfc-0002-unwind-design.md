@@ -8,7 +8,7 @@
 > terminal receipt.
 
 - Date: 2026-07-07
-- Source spec: `docs/architecture/reliability/RFC-0002-unconditional-post-admission-unwind.md` (the technical source of truth; this document records the implementation-cycle decisions only)
+- Source spec: `docs/internal/architecture/reliability/RFC-0002-unconditional-post-admission-unwind.md` (the technical source of truth; this document records the implementation-cycle decisions only)
 - Program: reliability criticals, track A (parallel; no dependencies)
 - Closes: F02 (critical), F08 (medium)
 - Branch: `chio/rfc-0002-unwind` off `main`, one PR

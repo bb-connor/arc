@@ -41,7 +41,7 @@ primary endpoint. No time measurements from authoring this lab qualify.
 H2 remains verification/production cost median <= 0.10 and p90 <= 0.25, with
 the lower 95% success-difference bound >= -5 percentage points. H4 remains the
 original useful-purchasing comparison with direct/fixed-supplier controls in
-[the existing trial](../../market/open-agent-work/06-independent-trial.md).
+[the existing trial](../open-agent-work/06-independent-trial.md).
 They are not measured or closed by Task 4. No new favorable threshold may be
 chosen after results. Native/second-family/independent work belongs to Tasks 5-6.
 

@@ -16,7 +16,7 @@ recovery code than a competent ordinary composition at equivalent guarantees?
 An outside run of the same binary is a reproducibility result. It is not an
 independent provider implementation or a proof of lower integration effort.
 
-The broader preregistration remains `docs/market/open-agent-work/06-independent-trial.md`.
+The broader preregistration remains `docs/research/open-agent-work/06-independent-trial.md`.
 Do not revise its thresholds after observing scored outcomes. Before execution,
 record all deviations, exact source pins, implementations, operators, task split,
 asset/finality profile, checker policy, fees and time budgets in a signed or

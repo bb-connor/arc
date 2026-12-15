@@ -82,18 +82,10 @@ fn sample_meta() -> Result<EvalRunMeta, ExportError> {
 #[test]
 fn production_verifier_rejects_the_committed_placeholder_bundles(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    for (label, bundle) in [
-        (
-            "metr sample",
-            include_str!(
-                "../../../../examples/eval-receipt-ingest/metr/out/metr-sample-bundle.json"
-            ),
-        ),
-        (
-            "fuzz seed",
-            include_str!("../../../../fuzz/corpus/eval_receipt_bundle/valid-bundle.json"),
-        ),
-    ] {
+    for (label, bundle) in [(
+        "fuzz seed",
+        include_str!("../../../../fuzz/corpus/eval_receipt_bundle/valid-bundle.json"),
+    )] {
         let result = verify_bundle(
             bundle,
             &chio_core_types::crypto::DisjointRoleKeys::from_pins([])?,

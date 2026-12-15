@@ -75,7 +75,7 @@ resigning fails for every claim, giving 72 negative binding checks. Merely
 including a fresh challenge in a signature and a source comment does not force
 a fresh solution of the repair problem.
 
-The [retained result](evidence/25-artifact-validity-is-not-scarce-work/work-reuse-comparison.json)
+The retained result
 summarizes the run; adjacent evidence files retain the claims, source variants
 and fingerprints. Across the four families
 there are 24 valid claims, 24 producer keys, 19 artifact hashes, 7 syntax hashes,
@@ -183,7 +183,7 @@ for all targets with warnings denied, Rust formatting, and Ruff lint and format
 checks for the new Python syntax helper. The paper build passed its log,
 bibliography, macro, page and word checks at 12 pages and 4,960 body words.
 
-The [manifest](evidence/25-artifact-validity-is-not-scarce-work/manifest.json)
+The manifest
 records final validation, source hashes and retained artifacts. The work is
 local and uncommitted on `paper/roadmap-phase-0-1`, based on
 `2b3b5af8cbfbc6f16ce6005de3f97cd149803b81`, without exact-commit CI, release

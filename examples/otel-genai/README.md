@@ -2,7 +2,7 @@
 
 This example wires an OTLP collector to Tempo and Jaeger, then validates the
 Chio receipt export path with a default Rust integration test. It demonstrates
-the OTel GenAI contract (documented in `docs/integrations/otel.md`) that a GenAI tool-call span can be looked up by receipt id
+the OTel GenAI contract (documented in `docs/guides/integrations/otel.md`) that a GenAI tool-call span can be looked up by receipt id
 and that a signed receipt can be looked up by span id.
 
 ## Files
@@ -49,7 +49,7 @@ cargo test -p otel-genai
 ```
 
 The default integration test constructs a decoded OTLP trace export with the
-`gen_ai.tool.call` attributes defined in `docs/integrations/otel.md`, exports it
+`gen_ai.tool.call` attributes defined in `docs/guides/integrations/otel.md`, exports it
 through `chio-otel-receipt-exporter`, verifies the signed receipt, and builds
 both lookup directions:
 
@@ -78,4 +78,4 @@ The demo expects the same attribute names used by the kernel OTel helpers:
 - `provenance.otel.trace_id`
 - `provenance.otel.span_id`
 
-Use `docs/integrations/otel.md` for the full attribute and collector contract.
+Use `docs/guides/integrations/otel.md` for the full attribute and collector contract.

@@ -148,7 +148,7 @@ Clippy uses warnings denied. Formatting and whitespace checks pass. The paper
 build passes at 12 pages and 4,999 body words.
 
 Public transcripts, logs, the production payment diff and source hashes are
-indexed in [the evidence manifest](evidence/29-checked-work-and-local-settlement/manifest.json).
+indexed in the evidence manifest.
 The source remains uncommitted on the checkout based on
 `2b3b5af8cbfbc6f16ce6005de3f97cd149803b81`; this is not remote CI or release
 qualification. The paper now distinguishes checked work/local credit settlement

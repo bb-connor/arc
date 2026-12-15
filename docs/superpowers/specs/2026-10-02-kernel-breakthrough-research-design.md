@@ -319,7 +319,7 @@ the flagship thesis only by an explicit decision.
 
 ## 8. Relation to the open agent work program
 
-The [H1-H5 hypotheses](../../market/open-agent-work/01-thesis.md#3-research-hypotheses)
+The [H1-H5 hypotheses](../../research/open-agent-work/01-thesis.md#3-research-hypotheses)
 stay in force; this program changes research order, not past evidence or
 acceptance thresholds.
 
@@ -333,8 +333,8 @@ acceptance thresholds.
 | Foundational ambition | An importance and novelty judgment after the above evidence |
 
 The [external trial](../../papers/verifiable-work/trial/README.md),
-[qualification vocabulary](../../market/open-agent-work/05-qualification.md) and
-[preregistered evaluation design](../../market/open-agent-work/06-independent-trial.md)
+[qualification vocabulary](../../research/open-agent-work/05-qualification.md) and
+[preregistered evaluation design](../../research/open-agent-work/06-independent-trial.md)
 keep their thresholds:
 
 - verification/production cost ratios of median 0.10 and p90 0.25;

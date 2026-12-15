@@ -22,7 +22,7 @@ uses Linux.
 > prose paragraphs.
 
 Source aliases (T, F, W, K, N, R, G) are the pins in
-[PROGRAM-MAP](../../../architecture/PROGRAM-MAP.md). T is current `main`. F is
+[PROGRAM-MAP](../../../internal/architecture/PROGRAM-MAP.md). T is current `main`. F is
 `main` after the #1160 merge commit; its runtime is experimental and its
 broker is Linux-only. Until #1160 lands at Gate 0, F paths exist only on #1160,
 and every "main (experimental)" status below reads "on #1160".

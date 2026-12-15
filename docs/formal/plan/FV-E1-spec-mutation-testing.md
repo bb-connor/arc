@@ -6,7 +6,7 @@ Effort: M
 Depends on: [FV-B2](FV-B2-regression-negative-tests.md)
 Feeds: [FV-E5](FV-E5-lane-ratchets.md), [FV-C5](FV-C5-proof-coverage-map.md)
 Related docs: [../GAP_ANALYSIS.md](../GAP_ANALYSIS.md),
-`formal/apalache/_negative_tests/README.md`, `docs/fuzzing/mutants.md`
+`formal/apalache/_negative_tests/README.md`, `docs/operations/testing/mutants.md`
 
 ## Result boundary
 

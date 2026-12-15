@@ -6,7 +6,7 @@
 # binary into $OUT/<target>, plus a per-target seed corpus zip when one
 # exists under fuzz/corpus/<target>/.
 #
-# See docs/fuzzing/continuous.md for OSS-Fuzz integration details.
+# See docs/operations/testing/continuous.md for OSS-Fuzz integration details.
 
 set -euo pipefail
 

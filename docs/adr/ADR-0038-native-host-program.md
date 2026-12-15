@@ -50,7 +50,7 @@ mandatory backend, architecture dependency or default product priority.
 
 ## Existing technology controls the design
 
-[PROGRAM-MAP](../architecture/PROGRAM-MAP.md) pins the implementation and roadmap
+[PROGRAM-MAP](../internal/architecture/PROGRAM-MAP.md) pins the implementation and roadmap
 owners. [CAPABILITIES](../superpowers/specs/2026-10-07-desktop-integration/CAPABILITIES.md)
 traces product decisions to passports, recursive delegation, swarm authority,
 processes, verifiable work, shared resources, federation, recovery and evidence.

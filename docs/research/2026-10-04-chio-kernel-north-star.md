@@ -51,7 +51,7 @@ The internal assessment measured what that costs.
   - **Throughput and receipts.** A sustained-load harness ran 59 calls per second, with receipts growing about 11.9 KB per call (`B:docs/papers/programmable-sovereignty/bench/results/bilateral-admission-sustained-load.json`). That harness gives every worker its own kernel and SQLite receipt store, and its admission store is in memory (`B:crates/kernel/chio-runtime-core/examples/treaty_sustained_load.rs:17-23`). It is not a one-writer or shared-writer baseline. Spec 10 phase 0 measures that baseline before any throughput target is judged.
 - **Evidence trails ambition.**
   - 986 of 1,583 security requirements are open-acceptance (recomputed from `M:docs/security/landing-ledger.json` at `19df31ad9`).
-  - As of the 2026-10-01 execution review, no commit after `f25cd61f49` had run in hosted CI (`M:docs/reviews/2026-10-01-execution-review.md`). That records acceptance debt at that review, not a claim about every later run.
+  - As of the 2026-10-01 execution review, no commit after `f25cd61f49` had run in hosted CI (`M:docs/history/reviews/2026-10-01-execution-review.md`). That records acceptance debt at that review, not a claim about every later run.
   - The quickstart begins with a release build of a 636-package CLI (`M:README.md:257-265`).
 
 An earlier draft quoted a tagline here. That tagline is retired and no longer describes Chio (see the banner). Today the kernel is too large, too slow and too unproven for the guarantees Chio asks it to carry. **Its shape is right; its size, uniformity and proof are not.**
@@ -282,7 +282,7 @@ On the same tree:
 - **Real gates.** No new campaign lands until hosted CI is green. Build the Mechanism D escape-hatch gate (spec 3). Move the reader census outside the TCB so its metric cannot be edited to zero.
 
 **Why.**
-- Four of the five Highs in the October 1 review were introduced by the campaign itself (`M:docs/reviews/2026-10-01-execution-review.md`).
+- Four of the five Highs in the October 1 review were introduced by the campaign itself (`M:docs/history/reviews/2026-10-01-execution-review.md`).
 - Crash and race interleavings (D1, N14, the restart class) are exactly what simulation finds.
 
 **First step.** Restore hosted CI. Then drive the existing DST seeds through bet 1's machine.

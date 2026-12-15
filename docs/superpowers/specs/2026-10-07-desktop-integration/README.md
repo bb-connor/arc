@@ -47,7 +47,7 @@ From [NORTH-STAR-FLOWS section 6](NORTH-STAR-FLOWS.md#6-platform-delivery):
 3. [CASES](CASES.md): every acceptance case, by milestone; status terms in [STATUS-GLOSSARY](STATUS-GLOSSARY.md).
 4. [CAPABILITIES](CAPABILITIES.md): verb, owner, status and platform matrix.
 5. [HOST-CONTRACT](HOST-CONTRACT.md): deployment profiles, native ports and the systems boundary.
-6. [PROGRAM-MAP](../../../architecture/PROGRAM-MAP.md): pinned sources and owner gates.
+6. [PROGRAM-MAP](../../../internal/architecture/PROGRAM-MAP.md): pinned sources and owner gates.
 7. The [Omarchy annex](../2026-10-07-omarchy-integration/ANNEX.md) and the [macOS annex](../2026-10-07-macos-integration/ANNEX.md).
 
 Also: [FIRST-CLASS-INTEGRATIONS](FIRST-CLASS-INTEGRATIONS.md),

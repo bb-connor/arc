@@ -263,12 +263,6 @@ do
   run_in "${dir}" npm test
 done
 
-log "running web3 app typecheck"
-if [[ "${install_deps}" == "1" ]]; then
-  run_in examples/internet-of-agents-web3-network/app bun install --frozen-lockfile
-fi
-run_in examples/internet-of-agents-web3-network/app npm run typecheck
-
 log "running Python SDK and example tests"
 if ! missing_python_deps="$(python_test_deps_available 2>&1)"; then
   echo "transitive surface checks require Python lane dependencies; missing: ${missing_python_deps}" >&2

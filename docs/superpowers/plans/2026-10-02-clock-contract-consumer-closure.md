@@ -4,12 +4,12 @@
 
 **Status:** Complete within the stated scope. Local acceptance and the successful
 exact-source hosted run are recorded in the
-[execution report](../../reviews/2026-10-02-clock-contract-consumer-closure-execution.md).
+[execution report](../../history/reviews/2026-10-02-clock-contract-consumer-closure-execution.md).
 Remaining ambient-clock debt and wider roadmap gates remain explicit there.
 
 **Architecture:** Authority owners share an explicit fallible clock and reject faults before mutations. Native clocks are selected at composition boundaries. Source gates derive coverage from actual trust boundaries, pin decoder contracts and require code evidence for non-baseline claims. Hosted consumer prerequisites are checked before qualification.
 
-**Spec:** AC2/AC3 in `docs/reviews/2026-10-01-execution-review-accounting-clocks.md`; SF1 in `2026-10-01-execution-review-signed-input-frost.md`; CA2 in `2026-10-01-execution-review-campaign-audit.md`; next queue in `2026-10-02-operational-regression-recovery-execution.md` (review paths under `docs/reviews/`); `docs/security/trusted-time.md`.
+**Spec:** AC2/AC3 in `docs/history/reviews/2026-10-01-execution-review-accounting-clocks.md`; SF1 in `2026-10-01-execution-review-signed-input-frost.md`; CA2 in `2026-10-01-execution-review-campaign-audit.md`; next queue in `2026-10-02-operational-regression-recovery-execution.md` (review paths under `docs/history/reviews/`); `docs/security/trusted-time.md`.
 
 ## Global constraints
 
@@ -67,7 +67,7 @@ Remaining ambient-clock debt and wider roadmap gates remain explicit there.
 
 ### Task 5: review, qualification and publication
 
-**Files:** execution report and compact evidence artifact under `docs/reviews/`.
+**Files:** execution report and compact evidence artifact under `docs/history/reviews/`.
 
 - [x] Run changed-owner warnings-denied Clippy, formatting and affected source gates.
 - [x] Obtain one independent final review, resolve findings with meaningful regressions and verify any fix pass.

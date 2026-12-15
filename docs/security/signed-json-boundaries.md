@@ -14,7 +14,7 @@ counts below are historical observations, not the total remaining ingress scope.
 ## Numeric contract decision (2026-10-04)
 
 This decision records the contracts implemented at `9552bf14eccaca117471859f2ff78bd695503b79`
-and reconciles [SF6](../reviews/2026-10-01-execution-review-signed-input-frost.md).
+and reconciles [SF6](../history/reviews/2026-10-01-execution-review-signed-input-frost.md).
 For current boundary work, it supersedes the uniform strict-form selection rule
 and simulation entry-point requirement in
 [correction 1F](../superpowers/plans/2026-09-26-security-engineering-excellence.md#correction-1f-name-the-strict-canonicalization-boundaries-before-adding-a-new-signed-payload-s2).
@@ -105,14 +105,14 @@ is permitted; duplicate/unknown fields and insecure file custody are rejected.
 | Signed economy readback | `decode_verified_signed_export` protects all 40 stored export readers in `underwriting_credit.rs`, `liability_market.rs` and `liability_claims.rs`, including reports, provider resolution, supersession and predecessor comparisons. | Token parsing rejects duplicate keys and precision aliases before typed decode; signature verification now runs on read as well as insertion. Embedded signer integrity is not independent signer authorization. Historical ordinary/pretty/canonical encodings and full-width monetary values are retained. |
 | Keyring stored canonical records | `chio-keyring/lib.rs::from_bounded_json`, used by signed event/checkpoint/activation/time/router and witness/verifier readers: bounded typed decode, then exact original-byte equality with canonical serialization | All writers use canonical bytes. The shared reader now rejects whitespace, escaped-string and ordering aliases before returning the signed value, while preserving full-width `u64`. The alias regression failed before repair; all 79 keyring tests pass, including signed timestamp preservation, durable restart, coherent synchronization snapshots and semantic vectors. |
 | Keyring canonical IPC and enterprise receipts | `ipc.rs::read_canonical_frame`, `enterprise_receipt.rs::from_canonical_bytes`: bounded typed decode plus exact original-byte equality | Alias rejection is explicit. Signature and role checks remain separate and required. |
-| Simulation report | The native receipt store applies `UntrustedJsonText::decode_signed` before typed receipt decoding and signature verification; `validate_response_simulation_receipt_binding` decodes closed report metadata, reconstructs the complete receipt body and recomputes the model. | Uses the native signed receipt numeric contract. Independent verification requires the expected signer and deployment digest. The advisory report cannot be decoded as live admission or dispatch authority. See [production response simulation](../reviews/2026-09-27-production-response-simulation.md). |
+| Simulation report | The native receipt store applies `UntrustedJsonText::decode_signed` before typed receipt decoding and signature verification; `validate_response_simulation_receipt_binding` decodes closed report metadata, reconstructs the complete receipt body and recomputes the model. | Uses the native signed receipt numeric contract. Independent verification requires the expected signer and deployment digest. The advisory report cannot be decoded as live admission or dispatch authority. See [production response simulation](../history/reviews/2026-09-27-production-response-simulation.md). |
 
 The direct broker execute/prepared, checkpoint, signed lineage and economy
 entries above were inspected in the next execution batch. The [readback
-checkpoint](../reviews/2026-09-27-signed-readback.md) records the implementation
+checkpoint](../history/reviews/2026-09-27-signed-readback.md) records the implementation
 and focused evidence. This is a census of the named entry points, not a proof
 that every signed JSON decoder in the workspace has been enumerated. The
-[simulation checkpoint](../reviews/2026-09-27-production-response-simulation.md)
+[simulation checkpoint](../history/reviews/2026-09-27-production-response-simulation.md)
 records the report implementation and its focused verification separately.
 
 ## Constrained input migration (2026-09-27)
@@ -200,7 +200,7 @@ files formed the semantic review queue; the continuation below reduces it. Packe
 | Durable SQLite evidence | Tool outcomes, admission participants and projections, nonce/output/egress evidence, attested Finding batches and outbox use bounded original-byte decoding while retaining canonical/digest/row checks. These records are not all independently signed. |
 | IOU settlement | Insert/read verify the envelope signature; readback requires canonical bytes and matches receipt ID, tenant, IOU ID, amount, currency, timestamp and issuer to their stored projections. Embedded issuer integrity is not independent issuer authorization. |
 
-The [execution record](../reviews/2026-09-28-signed-reader-tenant-execution.md)
+The [execution record](../history/reviews/2026-09-28-signed-reader-tenant-execution.md)
 records focused tests and calibrated production-reader bypasses. No hosted or
 workspace-wide qualification follows from this reader migration.
 
@@ -229,7 +229,7 @@ reconstructs only the historical predecessor and repeats verification.
 
 Touched local parser errors preserve structured causes with redacted display
 and debug output. String-only external adapters retain registered redacted
-projections. The [execution record](../reviews/2026-09-28-kernel-admission-reader-execution.md)
+projections. The [execution record](../history/reviews/2026-09-28-kernel-admission-reader-execution.md)
 records runtime checks and the deliberate parser and tenant-binding mutations.
 
 ## Checked decoding contracts (October 2, 2026)
@@ -276,7 +276,7 @@ semantics, signature and issuer verification, row identity and authority checks.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [signed input and FROST review](../reviews/2026-10-01-execution-review-signed-input-frost.md), [trust, guard, platform and economy readers review](../reviews/2026-10-01-execution-review-trust-guard-platform-economy-readers.md), [campaign audit](../reviews/2026-10-01-execution-review-campaign-audit.md). The cross-cutting verdict is in the [pass 9 execution review](../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [signed input and FROST review](../history/reviews/2026-10-01-execution-review-signed-input-frost.md), [trust, guard, platform and economy readers review](../history/reviews/2026-10-01-execution-review-trust-guard-platform-economy-readers.md), [campaign audit](../history/reviews/2026-10-01-execution-review-campaign-audit.md). The cross-cutting verdict is in the [pass 9 execution review](../history/reviews/2026-10-01-execution-review.md).
 
 **Review verdict at that checkpoint:** The document omitted ten later reader batches and three methods added to `UntrustedJsonText` (`decode_external`, `decode_document`, `decode_canonical_with`). The method table above now records all six contracts; historical batch counts below their dated headings remain checkpoint observations.
 

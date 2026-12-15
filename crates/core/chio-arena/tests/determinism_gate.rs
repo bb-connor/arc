@@ -43,9 +43,9 @@ mod support;
 use support::TestResult;
 
 const REFERENCE_SCENARIOS: &[&str] = &[
-    "../../../arena/scenarios/walking_skeleton.toml",
-    "../../../arena/scenarios/multi/two_agent_tool_exchange.toml",
-    "../../../arena/scenarios/multi/three_agent_triangular_delegation.toml",
+    "scenarios/walking_skeleton.toml",
+    "scenarios/multi/two_agent_tool_exchange.toml",
+    "scenarios/multi/three_agent_triangular_delegation.toml",
 ];
 
 #[tokio::test]

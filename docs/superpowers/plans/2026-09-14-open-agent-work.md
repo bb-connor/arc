@@ -3,14 +3,14 @@
 This slice establishes, before any funded intercompany implementation, a
 reproducible funding counterexample, an escrow-fit decision and a minimal
 contract draft. Its execution package starts at the
-[baseline report](../../market/open-agent-work/execution/00-baseline.md).
+[baseline report](../../research/open-agent-work/execution/00-baseline.md).
 
-**Design inputs:** the [open agent work program](../../market/open-agent-work/README.md),
-the [protocol design](../../market/open-agent-work/02-protocol.md), the
-[program roadmap](../../market/open-agent-work/04-roadmap.md), the
-[repository reconciliation](../../market/open-agent-work/08-repository-review.md)
+**Design inputs:** the [open agent work program](../../research/open-agent-work/README.md),
+the [protocol design](../../research/open-agent-work/02-protocol.md), the
+[program roadmap](../../research/open-agent-work/04-roadmap.md), the
+[repository reconciliation](../../research/open-agent-work/08-repository-review.md)
 (R01-R16, P40-P55) and the
-[security sync review](../../market/open-agent-work/09-security-roadmap-sync-review.md).
+[security sync review](../../research/open-agent-work/09-security-roadmap-sync-review.md).
 The real pool ledger already has clone and rollback defenses; the small model
 below is not a finding against it.
 
@@ -32,7 +32,7 @@ settlement implementation.
 
 ### Baseline
 
-[`00-baseline.md`](../../market/open-agent-work/execution/00-baseline.md) records
+[`00-baseline.md`](../../research/open-agent-work/execution/00-baseline.md) records
 the candidate source and included changes, the historical evidence used, the
 environment and reproduction commands, fresh reproduction results with skipped
 prerequisites, and the uncommitted or externally unqualified boundaries. It
@@ -48,7 +48,7 @@ Custody is never backfilled, and unsupported profiles are never bypassed.
 
 ### Double-pledge model
 
-[`examples/funded-work-model`](../../../examples/funded-work-model/README.md)
+`examples/funded-work-model`
 makes the distinction executable:
 
 - `Claim(source, job, recipient, units)` is an immutable model claim.
@@ -75,7 +75,7 @@ exercises those protections. Three results stay separate:
 
 ### Escrow fit
 
-[`01-escrow-fit.md`](../../market/open-agent-work/execution/01-escrow-fit.md)
+[`01-escrow-fit.md`](../../research/open-agent-work/execution/01-escrow-fit.md)
 maps each F1 requirement to existing escrow and settlement entry points. It
 covers funding creation, agreement and beneficiary binding, claim certification,
 one-time release, refund, key rotation, emergency pause and finality
@@ -88,8 +88,8 @@ verifier, registry and administrator assumptions of each option.
 
 ### Contract draft and comparison
 
-[`02-contract-draft.md`](../../market/open-agent-work/execution/02-contract-draft.md)
-and [`03-preregistration.md`](../../market/open-agent-work/execution/03-preregistration.md)
+[`02-contract-draft.md`](../../research/open-agent-work/execution/02-contract-draft.md)
+and [`03-preregistration.md`](../../research/open-agent-work/execution/03-preregistration.md)
 define the smallest bilateral contract and the first versioned comparison:
 
 - existing bid, ask, acceptance and Finding types where they fit, with each new
@@ -116,4 +116,4 @@ refund path, is the [claim escrow slice](2026-09-14-funded-work-claim-escrow.md)
 The slice delivers the baseline, the executable counterexample, the escrow-fit
 decision and the contract and comparison drafts. It advances P00-P09 and does
 not complete M1 or G1. Later milestones remain in the
-[program roadmap](../../market/open-agent-work/04-roadmap.md).
+[program roadmap](../../research/open-agent-work/04-roadmap.md).
