@@ -27,9 +27,7 @@ fn unsupported_native_egress_ports_reject_commands_and_history_without_mutation(
         .begin_durable_tool_admission_for_transport(
             &snapshot,
             &verified,
-            crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
-                context.as_v1().tenant_id().as_str(),
-            ),
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &security_binding::matching(&request)?,
             Some(&context),

@@ -112,7 +112,7 @@ fn never_committed(cause: impl std::error::Error + Send + Sync + 'static) -> Por
 fn fresh_failure(step: &FreshPreparation, failure: FreshActiveResponseFailure) -> PortError {
     let FreshActiveResponseFailure { error, retry } = failure;
     if let Some(owner) = retry {
-        return match step.0.restore(owner) {
+        return match step.0.restore(*owner) {
             Ok(()) => after_consumption(error),
             Err(restore) => restore,
         };

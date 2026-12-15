@@ -6,16 +6,18 @@
 loaded model bytes. The host owns publisher key selection, trusted time and
 the decision to allow a requested capability or tool.
 
-**Blocked at the body freeze.** `ModelCard` implements `SignedExportPayload`
-for `chio.weights.model-card.v1`. The shared registry still needs the
-`OperatorConfig` row. Until then the shared signer refuses the schema and
-the staged verifier returns `WeightsError::SchemaUnavailable` for a valid
-clock reading. A mapping to another role also fails verification.
+`ModelCard` implements `SignedExportPayload` for
+`chio.weights.model-card.v1`, which the schema table registers under
+`OperatorConfig`. Pins resolve only under the role the table gives that
+id, so the role is never named by hand. An unregistered schema returns
+`WeightsError::SchemaUnavailable`; a signer of another role is refused.
 
 ## The two inputs
 
 1. The operator supplies full ML-DSA-87 publisher keys independently of the
-   card. Call `TrustedModelCardKeys::new` before reading any card or weights.
+   card, as a pin file `{"signerPublicKeys": ["pk1...."]}` read with
+   `TrustedModelCardKeys::from_pinned_key_file`, or as keys passed to
+   `TrustedModelCardKeys::new`, before reading any card or weights.
    It derives each `KeyId` from its key and rejects empty sets and duplicate keys.
    There is no default publisher.
 2. The publisher signs the canonical body using an `OperatorConfig`
@@ -78,20 +80,12 @@ trusted time with `VerifiedModelCard::require_live`. Each check returns
 require the allowed set to cover the requested capabilities and refuse banned
 tools.
 
-## Refusals and legacy records
+## Refusals
 
 The first error token distinguishes an empty configuration
 (`model_card_trusted_signers_unconfigured`), invalid or duplicate pins
 (`model_card_trusted_signers_invalid`) and an unpinned signer
 (`model_card_signer_untrusted`). A changed signed body fails verification.
-
-The `lineage` module retains `chio.weights.lineage-anchor/v1` for reading
-untrusted historical records. `is_signed` always returns false.
-`anchor_model_card` refuses issuance even for a verified card.
-`verify_model_card_anchor` rejects malformed records and returns
-`LegacyAnchorUnsupported` even when the historical projection matches.
-An import confers no authority. Its historical digest cannot identify a
-new signed card.
 
 ## Outstanding integration and verification
 

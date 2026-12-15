@@ -93,12 +93,13 @@ an absent receipt database. Scrape bind failure logs and export continues.
 
 ## Trust and listener invariants
 
-`commands/siem_pins.rs` reads `CHIO_SIEM_TRUSTED_KERNEL_KEYS` as a JSON array of
-1 through 64 unique canonical `pk1.` keys, bounded at 1 MiB. It rejects any
-other spelling, duplicates, and non-Unicode values. Paging requires pins
-supplied independently by the operator. SOC-only mode may omit pins; explicit
-invalid configuration still rejects startup. The pins form one Receipt trust
-source that reaches both ingestion configuration and the alerting exporter.
+`commands/serve_pins.rs` loads the one pin source of `siem-export`: the
+authority registration given by `--authority-pins`, the same file the export
+path pins, read by the strict control-plane loader. Without it serve refuses
+to start with `SIEM_EXPORT_REQUIRES_AUTHORITY_REGISTRATION`; there is no mode
+that runs without pins. Its Receipt key forms the one Receipt trust source that
+reaches ingestion, the alerting exporter and the receipt-log watchdog, and its
+Checkpoint key is the resolver the watchdog verifies checkpoints under.
 
 `build_serve_alerting_exporter` installs both the metric sink and independent
 pins. Alert dispatch validates the original receipt through the SIEM library;

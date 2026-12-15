@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: fb0611717f2ad2aeff942f9d1c86a3b150706318d21cab316babc3a8de369b56
+# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -19,7 +19,7 @@ from .revocation_request_schema import ChioRevocationRequest
 from .root_anchor_schema import AnchorKind, ChioRootAnchor, ClaimValue, Commitment, Crv, Digest, HolderClass, HttpsUrl, Identifier, Jwk, JwsAlgorithm, Kty, PublicKeyHex, RecordedClaims, Salt, SaltRef, SignatureHex, Text, Uri, Use, X5cItem
 from .root_policy_body_schema import CeilingScope, ChioRootPolicyV1SignedBody, Claims, CrmSearch, Disclosure, Grant, IdpScopeProjection, Match, Parameters, RecordedClaims, ResourceGrant, Result, Rule, Tools
 from .root_policy_schema import ChioRootPolicy, ClaimMode, IdpScopeProjectionItem, InlineField, InlineFields, MatchClaims, RecordedClaimModes, RootPolicyDisclosure, RootPolicyMatch, RootPolicyRule, ToolDisclosure
-from .verifier_trust_schema import CheckpointTrustAnchorBinding, ChioVerifierTrust, Kind, Kind20, PublicationIdentity, RequiredColumn, TrustAnchorIdentity
+from .verifier_trust_schema import CheckpointTrustAnchorBinding, ChioVerifierTrust, Kind, Kind20, PinnedKernel, PublicationIdentity, RequiredColumn, TrustAnchorIdentity
 
 __all__ = [
     "AnchorKind",
@@ -63,6 +63,7 @@ __all__ = [
     "Match",
     "MatchClaims",
     "Parameters",
+    "PinnedKernel",
     "PublicKeyHex",
     "PublicationIdentity",
     "RecordedClaimModes",

@@ -25,10 +25,8 @@ use chio_security_types::{
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use super::active_response_coordinator::{
-    active_response_denied, build_active_response_execution_request,
-    validate_executable_response_plan_value, ActiveResponseDispatchPermit,
+    active_response_denied, validate_executable_response_plan_value, ActiveResponseDispatchPermit,
     GovernedActiveResponseReservation, PreparedActiveResponseAdmission,
-    VerifiedActiveResponseAdmission,
 };
 use super::active_response_operation_binding::{
     active_response_dispatch_operation_version, build_active_response_operation_anchor,

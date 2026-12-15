@@ -218,26 +218,14 @@ fn request_for(
     server_id: &str,
     tool_name: &str,
 ) -> ToolCallRequest {
-    let issuer = Keypair::from_seed(&[0x71; 32]);
-    let subject = Keypair::from_seed(&[0x74; 32]).public_key().id();
-    let capability = CapabilityToken::sign(
-        CapabilityTokenBody {
-            id: operation.binding().capability_id().as_str().to_owned(),
-            issuer: issuer.public_key().id(),
-            subject,
-            scope: ChioScope::default(),
-            issued_at: 1,
-            expires_at: 2,
-            delegation_chain: Vec::new(),
-            aggregate_invocation_budget: None,
-        },
-        &RoleSigner::new(AuthorityRole::Capability, std::sync::Arc::new(issuer)),
+    let capability = crate::tool_outcome::test_support::fixture_capability(
+        operation.binding().capability_id().as_str(),
     )
     .unwrap();
     serde_json::from_value(json!({
         "request_id": operation.binding().request_id(),
         "capability": capability,
-        "agent_id": subject.to_hex(),
+        "agent_id": capability.subject.to_hex(),
         "arguments": {},
         "server_id": server_id,
         "tool_name": tool_name,

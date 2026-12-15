@@ -1206,6 +1206,9 @@ fn assert_pool_receipt(receipt: &ChioReceipt, pinned: &PublicKey) {
     ensure_schema_role(SCHEMA, AuthorityRole::FindingPool)
         .test_expect("mutation receipts must be registered for the FindingPool role");
     assert_eq!(receipt.signer, pinned.id());
+    // The store selects the verification schema with the same fn: it must
+    // name the schema the kernel signed this receipt under.
+    assert_eq!(receipt.wrapper_schema(), SCHEMA);
     let body = receipt.body();
     body.validate_signable_semantics()
         .test_expect("valid mutation receipt body");

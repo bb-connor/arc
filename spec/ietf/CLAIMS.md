@@ -1210,7 +1210,7 @@ Final statuses:
 | R05 | 2414, body.tree_size | `crates/kernel/chio-kernel/src/checkpoint.rs:110-111,1814-1818,1834-1843` | Required usize; positive and exact inclusive count | SUPPORTED |
 | R06 | 2415, body.merkle_root | `crates/kernel/chio-kernel/src/checkpoint.rs:112-113`; `crates/core/chio-core-types/src/hashing.rs:14-42` | Required typed 32-byte hash; normalized output and compatible input distinct | SUPPORTED |
 | R07 | 2416, body.issued_at | `crates/kernel/chio-kernel/src/checkpoint.rs:114-115,1819-1823` | Required positive u64; does not prove trusted/monotonic wall time | SUPPORTED |
-| R08 | 2417, body.kernel_key | `crates/kernel/chio-kernel/src/checkpoint.rs:116-117`; `crates/core/chio-core-types/src/crypto.rs:405-433` | Required supported typed public key; separately trusted under F38 | SUPPORTED |
+| R08 | 2417, body.signer | `crates/core/chio-core-types/src/receipt/checkpoint.rs:172-174`; `crates/platform/chio-store-sqlite/src/receipt_store/support/checkpoint_projection/verified_range.rs:237-250` | Required KeyId resolved under the Checkpoint role; a signer that also resolves as a Receipt key is refused | SUPPORTED |
 | R09 | 2524, proof.schema | `crates/kernel/chio-kernel/src/checkpoint.rs:236-237,882-901` | Required String parsing; v1/v2 verification branches, v2 meaning table is explicitly scoped | SUPPORTED |
 | R10 | 2525, proof.log_id | `crates/kernel/chio-kernel/src/checkpoint.rs:238-239,869-880` | Required String; valid value must equal recomputed ID | SUPPORTED |
 | R11 | 2526, proof.from_checkpoint_seq | `crates/kernel/chio-kernel/src/checkpoint.rs:240-241,869-880` | Required u64; valid value bound to earlier signed body | SUPPORTED |

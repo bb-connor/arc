@@ -15,8 +15,8 @@ use chio_kernel::dpop::replay_source::{DpopReplaySourceBinding, DpopReplaySource
 use chio_kernel::dpop::{sign_dpop_proof, DpopNonceStore, DpopProof, DpopProofBody, DPOP_SCHEMA};
 use chio_store_sqlite::SqliteAdmissionOperationStore;
 
-const SERVER: &str = "sqlite-dpop-server";
-const TOOL: &str = "mutate";
+pub(super) const SERVER: &str = "sqlite-dpop-server";
+pub(super) const TOOL: &str = "mutate";
 const SPENT_PROOF_REASON: &str = "durable admission failed: admission operation invariant failed: DPoP replay identity is already owned or historically spent";
 
 /// Refuses only its first delivery preparation, which is a pre-dispatch failure.
@@ -114,16 +114,7 @@ impl DpopRoute {
         let capability = kernel.issue_capability(
             &agent.public_key(),
             ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: SERVER.to_owned(),
-                    tool_name: TOOL.to_owned(),
-                    operations: vec![Operation::Invoke],
-                    constraints: Vec::new(),
-                    max_invocations: None,
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: Some(true),
-                }],
+                grants: vec![grant()],
                 ..ChioScope::default()
             },
             300,
@@ -144,41 +135,11 @@ impl DpopRoute {
     }
 
     fn proof(&self, nonce: &str) -> Result<DpopProof, Box<dyn Error>> {
-        Ok(sign_dpop_proof(
-            DpopProofBody {
-                schema: DPOP_SCHEMA.into(),
-                replay_authority: self.domain.proof_authority(),
-                capability_id: self.capability.id.clone(),
-                tool_server: SERVER.into(),
-                tool_name: TOOL.into(),
-                action_hash: sha256_hex(&canonical_json_bytes(&arguments())?),
-                nonce: nonce.into(),
-                issued_at: now_unix_ms()? / 1000,
-                agent_key_id: self.capability.subject,
-            },
-            &RoleSigner::new(AuthorityRole::Subject, Arc::new(self.agent.clone())),
-        )?)
+        sign_proof(&self.domain, &self.capability, &self.agent, nonce)
     }
 
     fn request(&self, request_id: &str, proof: &DpopProof) -> ToolCallRequest {
-        ToolCallRequest {
-            request_id: request_id.to_owned(),
-            capability: self.capability.clone(),
-            tool_name: TOOL.to_owned(),
-            server_id: SERVER.to_owned(),
-            agent_id: self.capability.subject.to_hex(),
-            arguments: arguments(),
-            dpop_proof: Some(proof.clone()),
-            execution_nonce: None,
-            governed_intent: None,
-            approval_token: None,
-            approval_tokens: Vec::new(),
-            threshold_approval_proposal: None,
-            supplemental_authorization: None,
-            model_metadata: None,
-            federated_origin_kernel_id: None,
-            declassification_grant: None,
-        }
+        tool_request(&self.capability, request_id, Some(proof.clone()))
     }
 
     fn history(
@@ -202,11 +163,73 @@ impl DpopRoute {
     }
 }
 
-fn arguments() -> serde_json::Value {
+pub(super) fn arguments() -> serde_json::Value {
     serde_json::json!({"record": "dpop-ledger", "value": "spent-once"})
 }
 
-fn activate_domain(
+/// The proof-bound grant of every DPoP route. Other routes relax it.
+pub(super) fn grant() -> ToolGrant {
+    ToolGrant {
+        server_id: SERVER.to_owned(),
+        tool_name: TOOL.to_owned(),
+        operations: vec![Operation::Invoke],
+        constraints: Vec::new(),
+        max_invocations: None,
+        max_cost_per_invocation: None,
+        max_total_cost: None,
+        dpop_required: Some(true),
+    }
+}
+
+/// A Subject-role ML-DSA proof for one call of `capability` under `domain`.
+pub(super) fn sign_proof(
+    domain: &DpopReplayAuthority,
+    capability: &CapabilityToken,
+    agent: &Keypair,
+    nonce: &str,
+) -> Result<DpopProof, Box<dyn Error>> {
+    Ok(sign_dpop_proof(
+        DpopProofBody {
+            schema: DPOP_SCHEMA.into(),
+            replay_authority: domain.proof_authority(),
+            capability_id: capability.id.clone(),
+            tool_server: SERVER.into(),
+            tool_name: TOOL.into(),
+            action_hash: sha256_hex(&canonical_json_bytes(&arguments())?),
+            nonce: nonce.into(),
+            issued_at: now_unix_ms()? / 1000,
+            agent_key_id: capability.subject,
+        },
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(agent.clone())),
+    )?)
+}
+
+pub(super) fn tool_request(
+    capability: &CapabilityToken,
+    request_id: &str,
+    dpop_proof: Option<DpopProof>,
+) -> ToolCallRequest {
+    ToolCallRequest {
+        request_id: request_id.to_owned(),
+        capability: capability.clone(),
+        tool_name: TOOL.to_owned(),
+        server_id: SERVER.to_owned(),
+        agent_id: capability.subject.to_hex(),
+        arguments: arguments(),
+        dpop_proof,
+        execution_nonce: None,
+        governed_intent: None,
+        approval_token: None,
+        approval_tokens: Vec::new(),
+        threshold_approval_proposal: None,
+        supplemental_authorization: None,
+        model_metadata: None,
+        federated_origin_kernel_id: None,
+        declassification_grant: None,
+    }
+}
+
+pub(super) fn activate_domain(
     operations: &SqliteAdmissionOperationStore,
     fence: &StoreMutationFence,
 ) -> Result<DpopReplayAuthority, Box<dyn Error>> {
