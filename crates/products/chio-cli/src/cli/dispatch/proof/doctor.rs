@@ -4,7 +4,6 @@ use std::path::Component;
 
 const PROOF_DOCTOR_REPORT_SCHEMA: &str = "chio.proof.doctor-report.v1";
 const PROOF_FIXTURE_ROOT_CATALOG_SCHEMA: &str = "chio.proof-room.fixture-root-catalog.v1";
-const PROOF_ROOM_RECEIPT_EVIDENCE_SCHEMA: &str = "chio.proof-room.receipt-evidence.v1";
 const DOCKER_QUICKSTART_EVIDENCE_SCHEMA: &str = "chio.proof.docker-quickstart-evidence.v1";
 const DOCKER_QUICKSTART_EVIDENCE_PATH: &str = "artifacts/release/docker-quickstart-evidence.json";
 const DOCKER_QUICKSTART_TARGET: &str = "chio-proof-room-quickstart";
@@ -917,7 +916,7 @@ fn check_terminal_receipt(
         Err(error) => return failed(id, path, error),
     };
     if value.get("schema").and_then(serde_json::Value::as_str)
-        != Some(PROOF_ROOM_RECEIPT_EVIDENCE_SCHEMA)
+        != Some(collect::RECEIPT_EVIDENCE_SCHEMA)
     {
         return failed(id, path, "receipt schema mismatch".to_string());
     }
