@@ -114,7 +114,9 @@ The generated JSON artifact contains:
 - summary counts across the evaluated corpus
 - explicit findings for partial coverage, unknown scenarios, and non-pass results
 - normalized SHA-256 digests of the loaded scenarios, results, and generated report
-- the signer's public key and the Ed25519 signature over the canonical JSON body
+- the signer's ML-DSA-87 public key as `pk1.` text (`signerPublicKey`) and its
+  `sig1.` signature over the signing wrapper of the canonical JSON body under
+  `chio.certify.check.v1`, a schema registered to the `subject` role
 
 The artifact is portable: a verifier only needs the body, signature, and public
 key to validate integrity.
