@@ -21,8 +21,7 @@ pub(crate) async fn handle_issue_liability_provider(
 
     match issue_signed_liability_provider(
         receipt_store,
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         &request.report,
         request.supersedes_provider_record_id.as_deref(),
     ) {
@@ -91,11 +90,16 @@ pub(crate) async fn handle_issue_liability_quote_request(
         }
     };
 
+    let keys = match LiabilityVerificationKeys::from_service(&state) {
+        Ok(keys) => keys,
+        Err(error) => return error.into_response(),
+    };
+
     match issue_signed_liability_quote_request(
         receipt_store,
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         &request,
+        &keys,
     ) {
         Ok(artifact) => Json::<SignedLiabilityQuoteRequest>(artifact).into_response(),
         Err(error @ CliError::Chio(_)) => liability_market_http_error(&error.to_string()),
@@ -122,11 +126,16 @@ pub(crate) async fn handle_issue_liability_quote_response(
         }
     };
 
+    let keys = match LiabilityVerificationKeys::from_service(&state) {
+        Ok(keys) => keys,
+        Err(error) => return error.into_response(),
+    };
+
     match issue_signed_liability_quote_response(
         receipt_store,
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         &request,
+        &keys,
     ) {
         Ok(artifact) => Json::<SignedLiabilityQuoteResponse>(artifact).into_response(),
         Err(error @ CliError::Chio(_)) => liability_market_http_error(&error.to_string()),
@@ -153,11 +162,16 @@ pub(crate) async fn handle_issue_liability_placement(
         }
     };
 
+    let keys = match LiabilityVerificationKeys::from_service(&state) {
+        Ok(keys) => keys,
+        Err(error) => return error.into_response(),
+    };
+
     match issue_signed_liability_placement(
         receipt_store,
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         &request,
+        &keys,
     ) {
         Ok(artifact) => Json::<SignedLiabilityPlacement>(artifact).into_response(),
         Err(error @ CliError::Chio(_)) => liability_market_http_error(&error.to_string()),
@@ -184,11 +198,16 @@ pub(crate) async fn handle_issue_liability_pricing_authority(
         }
     };
 
+    let keys = match LiabilityVerificationKeys::from_service(&state) {
+        Ok(keys) => keys,
+        Err(error) => return error.into_response(),
+    };
+
     match issue_signed_liability_pricing_authority(
         receipt_store,
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         &request,
+        &keys,
     ) {
         Ok(artifact) => Json::<SignedLiabilityPricingAuthority>(artifact).into_response(),
         Err(error @ CliError::Chio(_)) => liability_market_http_error(&error.to_string()),
@@ -215,11 +234,16 @@ pub(crate) async fn handle_issue_liability_bound_coverage(
         }
     };
 
+    let keys = match LiabilityVerificationKeys::from_service(&state) {
+        Ok(keys) => keys,
+        Err(error) => return error.into_response(),
+    };
+
     match issue_signed_liability_bound_coverage(
         receipt_store,
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         &request,
+        &keys,
     ) {
         Ok(artifact) => Json::<SignedLiabilityBoundCoverage>(artifact).into_response(),
         Err(error @ CliError::Chio(_)) => liability_market_http_error(&error.to_string()),
@@ -246,11 +270,16 @@ pub(crate) async fn handle_issue_liability_auto_bind(
         }
     };
 
+    let keys = match LiabilityVerificationKeys::from_service(&state) {
+        Ok(keys) => keys,
+        Err(error) => return error.into_response(),
+    };
+
     match issue_signed_liability_auto_bind(
         receipt_store,
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         &request,
+        &keys,
     ) {
         Ok(artifact) => Json::<SignedLiabilityAutoBindDecision>(artifact).into_response(),
         Err(error @ CliError::Chio(_)) => liability_market_http_error(&error.to_string()),
@@ -296,11 +325,16 @@ pub(crate) async fn handle_issue_liability_claim_package(
         }
     };
 
+    let keys = match LiabilityVerificationKeys::from_service(&state) {
+        Ok(keys) => keys,
+        Err(error) => return error.into_response(),
+    };
+
     match issue_signed_liability_claim_package(
         receipt_store,
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         &request,
+        &keys,
     ) {
         Ok(artifact) => Json::<SignedLiabilityClaimPackage>(artifact).into_response(),
         Err(error @ CliError::Chio(_)) => liability_market_http_error(&error.to_string()),
@@ -327,11 +361,16 @@ pub(crate) async fn handle_issue_liability_claim_response(
         }
     };
 
+    let keys = match LiabilityVerificationKeys::from_service(&state) {
+        Ok(keys) => keys,
+        Err(error) => return error.into_response(),
+    };
+
     match issue_signed_liability_claim_response(
         receipt_store,
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         &request,
+        &keys,
     ) {
         Ok(artifact) => Json::<SignedLiabilityClaimResponse>(artifact).into_response(),
         Err(error @ CliError::Chio(_)) => liability_market_http_error(&error.to_string()),
@@ -358,11 +397,16 @@ pub(crate) async fn handle_issue_liability_claim_dispute(
         }
     };
 
+    let keys = match LiabilityVerificationKeys::from_service(&state) {
+        Ok(keys) => keys,
+        Err(error) => return error.into_response(),
+    };
+
     match issue_signed_liability_claim_dispute(
         receipt_store,
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         &request,
+        &keys,
     ) {
         Ok(artifact) => Json::<SignedLiabilityClaimDispute>(artifact).into_response(),
         Err(error @ CliError::Chio(_)) => liability_market_http_error(&error.to_string()),
@@ -399,12 +443,17 @@ pub(crate) async fn handle_issue_liability_claim_adjudication(
         }
     };
 
+    let keys = match LiabilityVerificationKeys::from_service(&state) {
+        Ok(keys) => keys,
+        Err(error) => return error.into_response(),
+    };
+
     match issue_signed_liability_claim_adjudication(
         receipt_store,
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         &request,
         roster_policy,
+        &keys,
     ) {
         Ok(artifact) => Json::<SignedLiabilityClaimAdjudication>(artifact).into_response(),
         Err(error @ CliError::Chio(_)) => liability_market_http_error(&error.to_string()),
@@ -441,12 +490,17 @@ pub(crate) async fn handle_issue_liability_claim_payout_instruction(
         }
     };
 
+    let keys = match LiabilityVerificationKeys::from_service(&state) {
+        Ok(keys) => keys,
+        Err(error) => return error.into_response(),
+    };
+
     match issue_signed_liability_claim_payout_instruction(
         receipt_store,
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         &request,
         roster_policy,
+        &keys,
     ) {
         Ok(artifact) => Json::<SignedLiabilityClaimPayoutInstruction>(artifact).into_response(),
         Err(error @ CliError::Chio(_)) => liability_market_http_error(&error.to_string()),
@@ -473,11 +527,16 @@ pub(crate) async fn handle_issue_liability_claim_payout_receipt(
         }
     };
 
+    let keys = match LiabilityVerificationKeys::from_service(&state) {
+        Ok(keys) => keys,
+        Err(error) => return error.into_response(),
+    };
+
     match issue_signed_liability_claim_payout_receipt(
         receipt_store,
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         &request,
+        &keys,
     ) {
         Ok(artifact) => Json::<SignedLiabilityClaimPayoutReceipt>(artifact).into_response(),
         Err(error @ CliError::Chio(_)) => liability_market_http_error(&error.to_string()),
@@ -520,13 +579,18 @@ pub(crate) async fn handle_issue_liability_claim_settlement_instruction(
         Err(error) => return error.into_response(),
     };
 
+    let keys = match LiabilityVerificationKeys::from_service(&state) {
+        Ok(keys) => keys,
+        Err(error) => return error.into_response(),
+    };
+
     match issue_signed_liability_claim_settlement_instruction(
         receipt_store,
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         &request,
         roster_policy,
         capital_authority,
+        &keys,
     ) {
         Ok(artifact) => Json::<SignedLiabilityClaimSettlementInstruction>(artifact).into_response(),
         Err(error @ CliError::Chio(_)) => liability_market_http_error(&error.to_string()),
@@ -553,11 +617,16 @@ pub(crate) async fn handle_issue_liability_claim_settlement_receipt(
         }
     };
 
+    let keys = match LiabilityVerificationKeys::from_service(&state) {
+        Ok(keys) => keys,
+        Err(error) => return error.into_response(),
+    };
+
     match issue_signed_liability_claim_settlement_receipt(
         receipt_store,
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         &request,
+        &keys,
     ) {
         Ok(artifact) => Json::<SignedLiabilityClaimSettlementReceipt>(artifact).into_response(),
         Err(error @ CliError::Chio(_)) => liability_market_http_error(&error.to_string()),

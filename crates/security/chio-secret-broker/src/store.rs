@@ -1,4 +1,4 @@
-use chio_core_types::canonical_json_bytes;
+use chio_core_types::{canonical_json_bytes, KeyId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -101,7 +101,7 @@ pub struct AttemptRegistration {
     pub request_digest: String,
     pub request_canonical_digest: String,
     pub proof_digest: String,
-    pub proof_key_id: String,
+    pub proof_key_id: KeyId,
     pub proof_nonce: String,
     pub nonce_expires_at_unix_seconds: u64,
     pub quotas: Vec<ExecutionQuota>,
@@ -121,7 +121,6 @@ impl AttemptRegistration {
             (&self.invocation_id, "invocation id"),
             (&self.parent_capability_id, "parent capability id"),
             (&self.broker_capability_id, "broker capability id"),
-            (&self.proof_key_id, "proof key id"),
         ] {
             validate_identifier(value, label, 512)?;
         }

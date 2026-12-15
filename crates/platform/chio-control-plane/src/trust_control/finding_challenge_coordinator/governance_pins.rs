@@ -42,13 +42,13 @@ impl FindingChallengeCoordinator {
         // The fee and the bond are two halves of one filing and one
         // schedule prices both. A submission naming two would take its fee
         // from the cheaper and its stake from the smaller.
-        if fee.fee_schedule_envelope_sha256 != lock.fee_schedule_envelope_sha256 {
+        if fee.fee_schedule_ref != lock.fee_schedule_ref {
             return Err(ChallengeCoordinatorError::DisputeTerms(
-                "fee_schedule_envelope_sha256",
+                "fee_schedule_ref",
             ));
         }
         let terms = self
-            .resolve_fee_schedule(admission, &fee.fee_schedule_envelope_sha256)?
+            .resolve_fee_schedule(admission, &fee.fee_schedule_ref)?
             .body;
         // A schedule that has not been issued yet, or that has expired,
         // prices nothing: the window a filing is admitted in is the window
@@ -188,8 +188,13 @@ impl FindingChallengeCoordinator {
             .authority_status
             .key()
             .map_err(|_| reject("status authority pin is invalid"))?;
-        verify_pinned_envelope(&signed, &status_key, "authority status")
-            .map_err(|_| reject("revocation status signature is invalid"))?;
+        verify_pinned_envelope(
+            &signed,
+            &status_key.id(),
+            "authority status",
+            &self.market_config,
+        )
+        .map_err(|_| reject("revocation status signature is invalid"))?;
         let body = &signed.body;
         if !self.pins.authority_status.covers(body.observed_at)
             || !self.pins.authority_status.covers(now)
@@ -202,7 +207,7 @@ impl FindingChallengeCoordinator {
         if body.schema != FINDING_AUTHORITY_STATUS_SCHEMA_V1
             || body.status_ref != pin.revocation_status_ref
             || body.authority_id != pin.authority_id
-            || body.key != key
+            || body.key != key.id()
             || body.key_epoch != pin.key_epoch
         {
             return Err(reject("revocation status does not bind the configured pin"));
@@ -249,47 +254,52 @@ impl FindingChallengeCoordinator {
     ) -> Result<ResolvedFindingAuditSelection, ChallengeCoordinatorError> {
         let round = self
             .filings
-            .audit_round(&audit.audit_epoch_envelope_sha256)
+            .audit_round(&audit.audit_epoch_ref)
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .ok_or(ChallengeCoordinatorError::UnknownAuditRound)?;
         // Re-derived from the resolved envelope, so a resolver answering
         // with any other round is caught here rather than authorizing a
         // filing against a round the audit never named.
-        if self.envelope_digest(&round.epoch)? != audit.audit_epoch_envelope_sha256 {
+        if self.envelope_ref(&round.epoch.statement)? != audit.audit_epoch_ref {
             return Err(ChallengeCoordinatorError::AuditRoundBinding(
-                "audit_epoch_envelope_sha256",
+                "audit_epoch_ref",
             ));
         }
         let historical_policy = self
             .filings
-            .audit_policy_for_epoch(&audit.audit_epoch_envelope_sha256)
+            .audit_policy_for_epoch(&audit.audit_epoch_ref)
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .ok_or(ChallengeCoordinatorError::UnknownAuditAuthorityPolicy)?;
         let audit_authority = self.require_live_role(
             &historical_policy,
-            round.epoch.body.committed_at,
+            round.epoch.statement.body.committed_at,
             now,
             "historical audit",
         )?;
         let witness_policy = self
             .filings
-            .randomness_witness_policy_for_epoch(&audit.audit_epoch_envelope_sha256)
+            .randomness_witness_policy_for_epoch(&audit.audit_epoch_ref)
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .ok_or(ChallengeCoordinatorError::UnknownAuditRandomnessWitnessPolicy)?;
         let randomness_witness = self.require_live_role(
             &witness_policy,
-            round.epoch.body.seed_witnessed_at,
+            round.epoch.statement.body.seed_witnessed_at,
             now,
             "historical audit randomness witness",
         )?;
-        verify_signed_audit_epoch(&round.epoch, &audit_authority, &randomness_witness)
-            .map_err(|error| ChallengeCoordinatorError::AuditEpoch(error.to_string()))?;
-        let authorization_digest = self.envelope_digest(&round.authorization)?;
-        if round.epoch.body.authorization_digest != authorization_digest
-            || audit.authorization_digest != authorization_digest
+        verify_signed_audit_epoch(
+            &round.epoch,
+            &audit_authority.id(),
+            &randomness_witness.id(),
+            &self.market_config,
+        )
+        .map_err(|error| ChallengeCoordinatorError::AuditEpoch(error.to_string()))?;
+        let authorization_ref = self.envelope_ref(&round.authorization)?;
+        if round.epoch.statement.body.authorization_ref != authorization_ref
+            || audit.authorization_ref != authorization_ref
         {
             return Err(ChallengeCoordinatorError::AuditRoundBinding(
-                "authorization_digest",
+                "authorization_ref",
             ));
         }
         round
@@ -299,7 +309,7 @@ impl FindingChallengeCoordinator {
             .map_err(|_| ChallengeCoordinatorError::AuditRoundBinding("authorization_body"))?;
         let governance_policy = self
             .filings
-            .governance_policy_for_audit_authorization(&authorization_digest)
+            .governance_policy_for_audit_authorization(&authorization_ref)
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .ok_or(ChallengeCoordinatorError::UnknownAuditGovernancePolicy)?;
         let governance_authority = self.require_live_role(
@@ -308,28 +318,30 @@ impl FindingChallengeCoordinator {
             now,
             "historical audit governance",
         )?;
-        verify_signed_audit_round_authorization(&round.authorization, &governance_authority)
-            .map_err(|_| ChallengeCoordinatorError::AuditRoundBinding("authorization_signature"))?;
-        if round.authorization.body.authorized_at > round.epoch.body.committed_at
-            || round.authorization.body.expires_at <= round.epoch.body.committed_at
+        verify_signed_audit_round_authorization(
+            &round.authorization,
+            &governance_authority.id(),
+            &self.market_config,
+        )
+        .map_err(|_| ChallengeCoordinatorError::AuditRoundBinding("authorization_signature"))?;
+        if round.authorization.body.authorized_at > round.epoch.statement.body.committed_at
+            || round.authorization.body.expires_at <= round.epoch.statement.body.committed_at
             || round.authorization.body.epoch_precommitment_sha256
-                != audit_epoch_precommitment_sha256(&round.epoch.body)
+                != audit_epoch_precommitment_sha256(&round.epoch.statement.body)
                     .map_err(|_| ChallengeCoordinatorError::Canonical)?
         {
             return Err(ChallengeCoordinatorError::AuditRoundBinding(
                 "authorization_epoch",
             ));
         }
-        if challenge.filed_at <= round.epoch.body.committed_at {
+        if challenge.filed_at <= round.epoch.statement.body.committed_at {
             return Err(ChallengeCoordinatorError::AuditRoundBinding(
                 "filing_after_epoch",
             ));
         }
-        if round.epoch.body.fee_schedule_envelope_sha256
-            != admission.body.fee_schedule_envelope_sha256
-        {
+        if round.epoch.statement.body.fee_schedule_ref != admission.body.fee_schedule_ref {
             return Err(ChallengeCoordinatorError::AuditRoundBinding(
-                "fee_schedule_envelope_sha256",
+                "fee_schedule_ref",
             ));
         }
         // The selection is a pure function of inputs the epoch committed
@@ -337,8 +349,10 @@ impl FindingChallengeCoordinator {
         // than read from anything the filing carries. A listing the round
         // never drew has no entry to find.
         let selection = select_audit_targets(
-            &round.epoch.body,
-            &randomness_witness,
+            &round.epoch,
+            &audit_authority.id(),
+            &randomness_witness.id(),
+            &self.market_config,
             &round.revealed_seed,
             &round.eligible,
         )
@@ -363,11 +377,11 @@ impl FindingChallengeCoordinator {
         })
     }
 
-    /// Resolve the signed fee schedule one filing bound by digest, and
+    /// Resolve the signed fee schedule one filing bound by reference, and
     /// prove it is the exact schedule the retained venue admission
     /// authorized.
     ///
-    /// The digest is re-derived from the resolved envelope, so a resolver
+    /// The reference is re-derived from the resolved envelope, so a resolver
     /// answering with any other artifact is caught here rather than
     /// pricing the filing. The admission was authenticated under the venue
     /// policy that covered its issue time, so later fee-operator rotation
@@ -376,24 +390,26 @@ impl FindingChallengeCoordinator {
     fn resolve_fee_schedule(
         &self,
         admission: &SignedFindingAdmission,
-        envelope_sha256: &str,
+        reference: &SignedBodyRef,
     ) -> Result<SignedOpenMarketFeeSchedule, ChallengeCoordinatorError> {
-        if admission.body.fee_schedule_envelope_sha256 != envelope_sha256 {
-            return Err(ChallengeCoordinatorError::DisputeTerms(
-                "fee_schedule_envelope_sha256",
-            ));
+        if admission.body.fee_schedule_ref != *reference {
+            return Err(ChallengeCoordinatorError::DisputeTerms("fee_schedule_ref"));
         }
         let schedule = self
             .filings
-            .fee_schedule(envelope_sha256)
+            .fee_schedule(reference)
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .ok_or(ChallengeCoordinatorError::UnknownFeeSchedule)?;
-        if self.envelope_digest(&schedule)? != envelope_sha256 {
+        if self.envelope_ref(&schedule)? != *reference {
             return Err(ChallengeCoordinatorError::DisputeTerms(
-                "resolved fee schedule digest",
+                "resolved fee schedule reference",
             ));
         }
-        verify_pinned_envelope(&schedule, &schedule.signer_key, "fee schedule")
+        // The fee schedule verifies under an enrolled OperatorConfig key from
+        // the market resolver, never under a key the envelope names.
+        schedule
+            .clone()
+            .verify(&self.market_config)
             .map_err(|error| ChallengeCoordinatorError::FeeScheduleArtifact(error.to_string()))?;
         schedule
             .body
@@ -422,7 +438,7 @@ impl FindingChallengeCoordinator {
     /// and prove they are the terms this venue admitted for the exact
     /// finding artifact and listing being challenged.
     ///
-    /// The digest is re-derived from the resolved envelope, so a resolver
+    /// The reference is re-derived from the resolved envelope, so a resolver
     /// answering with any other artifact is caught here. The envelope must
     /// verify under its embedded seller, and it must name the challenged
     /// finding bytes and listing: terms for another artifact or listing
@@ -434,25 +450,28 @@ impl FindingChallengeCoordinator {
     ) -> Result<SignedFindingMarketTerms, ChallengeCoordinatorError> {
         let terms = self
             .filings
-            .market_terms(&challenge.terms_envelope_sha256)
+            .market_terms(&challenge.terms_ref)
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .ok_or(ChallengeCoordinatorError::UnknownMarketTerms)?;
-        if self.envelope_digest(&terms)? != challenge.terms_envelope_sha256 {
+        if self.envelope_ref(&terms)? != challenge.terms_ref {
             return Err(ChallengeCoordinatorError::FilingTermsBinding(
-                "envelope digest",
+                "terms_ref",
             ));
         }
-        verify_signed_market_terms(&terms)
+        // The seller is a market party: its key resolves only through the
+        // market resolver (the listing pin or `partyKeys`), so an unenrolled
+        // seller refuses here.
+        verify_signed_market_terms(&terms, &terms.body.seller, &self.market_config)
             .map_err(|error| ChallengeCoordinatorError::TermsEnvelope(error.to_string()))?;
         if terms.body.finding_id != challenge.finding_id {
             return Err(ChallengeCoordinatorError::FilingTermsBinding("finding_id"));
         }
-        if terms.body.finding_artifact_sha256 != challenge.finding_artifact_sha256 {
+        if terms.body.finding_artifact_ref != challenge.finding_artifact_ref {
             return Err(ChallengeCoordinatorError::FilingTermsBinding(
                 "finding_artifact_sha256",
             ));
         }
-        if terms.body.verifier_profile_envelope_sha256 != challenge.profile_envelope_sha256 {
+        if terms.body.verifier_profile_ref != challenge.profile_ref {
             return Err(ChallengeCoordinatorError::FilingTermsBinding(
                 "verifier_profile_envelope_sha256",
             ));
@@ -541,11 +560,11 @@ impl FindingChallengeCoordinator {
         case: &SignedGenericGovernanceCase,
         prior_penalty: Option<&SignedOpenMarketPenalty>,
         now: u64,
-    ) -> Result<Vec<PublicKey>, ChallengeCoordinatorError> {
-        let case_envelope_sha256 = self.envelope_digest(case)?;
+    ) -> Result<PenaltyGovernanceIds, ChallengeCoordinatorError> {
+        let case_ref = self.envelope_ref(case)?;
         let governance_policy = self
             .filings
-            .governance_policy_for_case(&case_envelope_sha256)
+            .governance_policy_for_case(&case_ref)
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .ok_or(ChallengeCoordinatorError::UnknownGovernanceCasePolicy)?;
         let governance_key = self.require_live_role(
@@ -554,10 +573,10 @@ impl FindingChallengeCoordinator {
             now,
             "historical governance case",
         )?;
-        let charter_envelope_sha256 = self.envelope_digest(governance.charter)?;
+        let charter_ref = self.envelope_ref(governance.charter)?;
         let charter_policy = self
             .filings
-            .governance_policy_for_case(&charter_envelope_sha256)
+            .governance_policy_for_case(&charter_ref)
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .unwrap_or_else(|| governance_policy.clone());
         let charter_governance_key = self.require_live_role(
@@ -574,18 +593,18 @@ impl FindingChallengeCoordinator {
                 "penalty listing",
             ));
         }
-        let schedule_digest = self.envelope_digest(governance.fee_schedule)?;
+        let schedule_ref = self.envelope_ref(governance.fee_schedule)?;
         if governance.admission.body.listing_id != case.body.listing_id
-            || governance.admission.body.fee_schedule_envelope_sha256 != schedule_digest
+            || governance.admission.body.fee_schedule_ref != schedule_ref
         {
             return Err(ChallengeCoordinatorError::AuthorityPinMismatch(
                 "admitted fee schedule",
             ));
         }
-        let admission_digest = self.envelope_digest(governance.admission)?;
+        let admission_ref = self.envelope_ref(governance.admission)?;
         let venue_policy = self
             .filings
-            .venue_policy_for_admission(&admission_digest)
+            .venue_policy_for_admission(&admission_ref)
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .ok_or(ChallengeCoordinatorError::UnknownAdmission)?;
         let historical_venue = self.require_live_role(
@@ -594,24 +613,29 @@ impl FindingChallengeCoordinator {
             now,
             "historical venue",
         )?;
-        verify_signed_admission(governance.admission, &historical_venue, &self.venue_id)
-            .map_err(|error| ChallengeCoordinatorError::AdmissionEnvelope(error.to_string()))?;
-        if governance.charter.signer_key != charter_governance_key {
+        verify_signed_admission(
+            governance.admission,
+            &historical_venue.id(),
+            &self.venue_id,
+            &self.market_config,
+        )
+        .map_err(|error| ChallengeCoordinatorError::AdmissionEnvelope(error.to_string()))?;
+        if governance.charter.signer != charter_governance_key.id() {
             return Err(ChallengeCoordinatorError::AuthorityPinMismatch(
                 "governance charter",
             ));
         }
-        if case.signer_key != governance_key {
+        if case.signer != governance_key.id() {
             return Err(ChallengeCoordinatorError::AuthorityPinMismatch(
                 "governance case",
             ));
         }
-        let mut trusted = vec![governance_key, charter_governance_key];
+        let mut activation_id = None;
         if let Some(activation) = governance.activation {
-            let activation_digest = self.envelope_digest(activation)?;
+            let activation_ref = self.envelope_ref(activation)?;
             let activation_policy = self
                 .filings
-                .governance_policy_for_activation(&activation_digest)
+                .governance_policy_for_activation(&activation_ref)
                 .map_err(ChallengeCoordinatorError::FilingResolver)?
                 .ok_or(ChallengeCoordinatorError::UnknownGovernanceActivationPolicy)?;
             let activation_at = activation
@@ -624,20 +648,19 @@ impl FindingChallengeCoordinator {
                 now,
                 "historical trust activation",
             )?;
-            if activation.signer_key != activation_key {
+            if activation.signer != activation_key.id() {
                 return Err(ChallengeCoordinatorError::AuthorityPinMismatch(
                     "trust activation",
                 ));
             }
-            if !trusted.contains(&activation_key) {
-                trusted.push(activation_key);
-            }
+            activation_id = Some(activation_key.id());
         }
+        let mut prior_penalty_id = None;
         if let Some(prior) = prior_penalty {
-            let prior_digest = self.envelope_digest(prior)?;
+            let prior_ref = self.envelope_ref(prior)?;
             let prior_policy = self
                 .filings
-                .penalty_policy_for_penalty(&prior_digest)
+                .penalty_policy_for_penalty(&prior_ref)
                 .map_err(ChallengeCoordinatorError::FilingResolver)?
                 .ok_or(ChallengeCoordinatorError::UnknownPenaltyAuthorityPolicy)?;
             let prior_key = self.require_live_role(
@@ -646,88 +669,95 @@ impl FindingChallengeCoordinator {
                 now,
                 "historical prior penalty",
             )?;
-            if prior.signer_key != prior_key {
+            if prior.signer != prior_key.id() {
                 return Err(ChallengeCoordinatorError::AuthorityPinMismatch(
                     "prior penalty",
                 ));
             }
-            if !trusted.contains(&prior_key) {
-                trusted.push(prior_key);
-            }
+            prior_penalty_id = Some(prior_key.id());
         }
-        ensure_generic_listing_signed_by_namespace_owner(governance.listing, "penalty listing")
+        let listing_key = self
+            .market_config
+            .listing
+            .key()
+            .map_err(|error| ChallengeCoordinatorError::PenaltyMint(error.to_string()))?;
+        let listing_keys = chio_core::crypto::KeySet::from_untrusted_keys([listing_key])
+            .map_err(|error| ChallengeCoordinatorError::PenaltyMint(error.to_string()))?;
+        chio_open_market::listing::verify_listing(governance.listing, &listing_keys)
             .map_err(ChallengeCoordinatorError::PenaltyMint)?;
         governance
             .fee_schedule
             .body
             .validate()
             .map_err(ChallengeCoordinatorError::PenaltyMint)?;
-        if !governance
+        governance
             .fee_schedule
-            .verify_signature(&governance.fee_schedule.signer_key)
-            .map_err(|error| ChallengeCoordinatorError::PenaltyMint(error.to_string()))?
-        {
-            return Err(ChallengeCoordinatorError::PenaltyMint(
-                "fee schedule signature is invalid".to_owned(),
-            ));
-        }
+            .clone()
+            .verify(&self.market_config)
+            .map_err(|error| ChallengeCoordinatorError::PenaltyMint(error.to_string()))?;
         governance
             .charter
             .body
             .validate()
             .map_err(ChallengeCoordinatorError::PenaltyMint)?;
-        if !governance
+        governance
             .charter
-            .verify_signature(&governance.charter.signer_key)
-            .map_err(|error| ChallengeCoordinatorError::PenaltyMint(error.to_string()))?
-        {
-            return Err(ChallengeCoordinatorError::PenaltyMint(
-                "governance charter signature is invalid".to_owned(),
-            ));
-        }
+            .clone()
+            .verify(&self.market_config)
+            .map_err(|error| ChallengeCoordinatorError::PenaltyMint(error.to_string()))?;
         case.body
             .validate()
             .map_err(ChallengeCoordinatorError::PenaltyMint)?;
-        if !case
-            .verify_signature(&case.signer_key)
-            .map_err(|error| ChallengeCoordinatorError::PenaltyMint(error.to_string()))?
-        {
-            return Err(ChallengeCoordinatorError::PenaltyMint(
-                "governance case signature is invalid".to_owned(),
-            ));
-        }
+        case.clone()
+            .verify(&self.market_config)
+            .map_err(|error| ChallengeCoordinatorError::PenaltyMint(error.to_string()))?;
         if let Some(activation) = governance.activation {
             activation
                 .body
                 .validate()
                 .map_err(ChallengeCoordinatorError::PenaltyMint)?;
-            if !activation
-                .verify_signature(&activation.signer_key)
-                .map_err(|error| ChallengeCoordinatorError::PenaltyMint(error.to_string()))?
-            {
-                return Err(ChallengeCoordinatorError::PenaltyMint(
-                    "trust activation signature is invalid".to_owned(),
-                ));
-            }
+            activation
+                .clone()
+                .verify(&self.market_config)
+                .map_err(|error| ChallengeCoordinatorError::PenaltyMint(error.to_string()))?;
         }
         if let Some(prior) = prior_penalty {
             prior
                 .body
                 .validate()
                 .map_err(ChallengeCoordinatorError::PenaltyMint)?;
-            if !prior
-                .verify_signature(&prior.signer_key)
-                .map_err(|error| ChallengeCoordinatorError::PenaltyMint(error.to_string()))?
-            {
-                return Err(ChallengeCoordinatorError::PenaltyMint(
-                    "prior penalty signature is invalid".to_owned(),
-                ));
-            }
+            prior
+                .clone()
+                .verify(&self.market_config)
+                .map_err(|error| ChallengeCoordinatorError::PenaltyMint(error.to_string()))?;
         }
         governance
             .current_publisher
             .validate()
             .map_err(ChallengeCoordinatorError::PenaltyMint)?;
-        Ok(trusted)
+        Ok(PenaltyGovernanceIds {
+            listing: self
+                .market_config
+                .listing
+                .key()
+                .map_err(|error| ChallengeCoordinatorError::PenaltyMint(error.to_string()))?
+                .id(),
+            case: governance_key.id(),
+            charter: charter_governance_key.id(),
+            activation: activation_id,
+            fee_schedule: governance.fee_schedule.signer,
+            prior_penalty: prior_penalty_id,
+        })
     }
+}
+
+/// Key ids the pinned penalty governance resolved, each checked against its
+/// retained policy. The market resolver supplies the keys.
+struct PenaltyGovernanceIds {
+    listing: KeyId,
+    case: KeyId,
+    charter: KeyId,
+    activation: Option<KeyId>,
+    fee_schedule: KeyId,
+    prior_penalty: Option<KeyId>,
 }

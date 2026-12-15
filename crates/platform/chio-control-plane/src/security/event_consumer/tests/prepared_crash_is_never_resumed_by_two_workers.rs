@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn prepared_crash_is_recovered_exactly_once_with_two_workers() {
+fn prepared_crash_is_never_resumed_by_two_workers() {
     let directory =
         chio_test_support::private_tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
     let store = Arc::new(
@@ -98,19 +98,28 @@ fn prepared_crash_is_recovered_exactly_once_with_two_workers() {
         }));
     }
     barrier.wait();
+    let mut refused = 0_usize;
     for worker in workers {
-        worker
+        match worker
             .join()
             .unwrap_or_else(|_| panic!("recovery worker panicked"))
-            .unwrap_or_else(|error| panic!("recovery worker failed: {error}"));
+        {
+            Ok(_) => {}
+            Err(error) => {
+                assert_eq!(error.code().as_str(), "active_response.resume_refused");
+                refused = refused.saturating_add(1);
+            }
+        }
     }
-    let completed = store
+    assert!(refused >= 1, "the claimed prepared row must be refused");
+    let retained = store
         .load_attested_finding_response_outbox(&key)
-        .unwrap_or_else(|error| panic!("two-worker completion: {error}"))
+        .unwrap_or_else(|error| panic!("two-worker row: {error}"))
         .unwrap_or_else(|| panic!("two-worker row missing"));
     assert_eq!(
-        completed.completion_state,
-        AttestedFindingResponseCompletionState::Completed
+        retained.completion_state,
+        AttestedFindingResponseCompletionState::OutcomeUnknownAfterDispatch
     );
-    assert_eq!(effects.load(Ordering::Acquire), 1);
+    assert!(!retained.is_complete());
+    assert_eq!(effects.load(Ordering::Acquire), 0);
 }

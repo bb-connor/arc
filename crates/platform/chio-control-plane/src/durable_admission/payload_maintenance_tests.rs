@@ -84,10 +84,14 @@ pub(crate) fn configured_kernel(
     runtime: &DurableAdmissionRuntime,
     calls: Arc<AtomicU64>,
 ) -> Result<ChioKernel, CliError> {
+    let inputs = crate::kernel_builder::tests::inputs(runtime.kernel_keypair())
+        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
     let mut kernel = ChioKernel::new_with_clock(
         KernelConfig {
-            keypair: runtime.kernel_keypair(),
-            ca_public_keys: Vec::new(),
+            authorities: inputs.authorities,
+            verify_only_keys: inputs.verify_only_keys,
+            capability_issuers: inputs.capability_issuers,
+            capability_trust_roots: inputs.capability_trust_roots,
             max_delegation_depth: 5,
             policy_hash: sha256_hex(b"payload-maintenance-test-policy"),
             allow_sampling: false,
@@ -104,7 +108,8 @@ pub(crate) fn configured_kernel(
             deadlines: chio_kernel::HotPathDeadlineConfig::default(),
         },
         chio_test_support::clock::clock(),
-    );
+    )
+    .map_err(|error| CliError::cli_other_error(error.to_string()))?;
     let domain = runtime
         .local_authority_store()
         .map(|authority| {
@@ -221,8 +226,8 @@ fn request_with_constraints(
     request.approval_token = Some(GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: format!("DURABLE_TRANSIENT_APPROVAL_CANARY-{request_id}"),
-            approver: approver.public_key(),
-            subject: agent.public_key(),
+            approver: approver.public_key().id(),
+            subject: agent.public_key().id(),
             governed_intent_hash: bound_intent.binding_hash()?,
             request_id: request_id.into(),
             threshold_proposal_hash: None,
@@ -230,7 +235,7 @@ fn request_with_constraints(
             expires_at: now + 300,
             decision: GovernedApprovalDecision::Approved,
         },
-        approver,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(approver.clone())),
     )?);
     request.governed_intent = Some(bound_intent);
     Ok(request)

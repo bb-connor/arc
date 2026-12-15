@@ -160,7 +160,7 @@ fn matched_partners(
                 .by_issuer_dids(&issuers)
                 .into_iter()
                 .map(|partner| {
-                    let own = partner.issuer_dids().map_err(registry_error)?;
+                    let own = partner.issuer_dids();
                     let mut subjects = vec![passport_key.clone()];
                     for credential in &passport.credentials {
                         if own.contains(&credential.unsigned.issuer) {

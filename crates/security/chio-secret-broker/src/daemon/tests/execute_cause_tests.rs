@@ -85,7 +85,7 @@ impl BrokerAdmissionAuthority for ExecuteAdmissionAuthority {
             request_digest,
             request_canonical_digest: broker_execute_request_registration_digest(request)?,
             proof_digest: proof_digest(&request.proof)?,
-            proof_key_id: request.proof.body.authority_key.to_hex(),
+            proof_key_id: request.proof.body.signer,
             proof_nonce: request.proof.body.nonce.clone(),
             nonce_expires_at_unix_seconds: 130,
             quotas: trusted.quotas.clone(),
@@ -228,7 +228,10 @@ fn assert_terminal_failure(
     let nonce_attempt: String = database
         .query_row(
             "SELECT attempt_id FROM broker_nonces WHERE proof_key_id = ?1 AND proof_nonce = ?2",
-            rusqlite::params![registration.proof_key_id, registration.proof_nonce],
+            rusqlite::params![
+                registration.proof_key_id.as_bytes().as_slice(),
+                registration.proof_nonce
+            ],
             |row| row.get(0),
         )
         .test_expect("consumed nonce remains fenced");
