@@ -695,58 +695,6 @@ impl LocalProfile {
     }
 }
 
-impl TestAdmissionEnrollment {
-    /// Corroborate the original operation immediately before issuing the
-    /// test evaluation handle. This does not choose or reserve a grant.
-    pub(in crate::kernel) fn require_budgeted_enrollment(
-        &self,
-        kernel: &ChioKernel,
-        snapshot: &Arc<KernelAuthoritySnapshot>,
-        request: &ToolCallRequest,
-        verified: &VerifiedCapability,
-    ) -> Result<(), KernelError> {
-        let entry = self
-            .entry
-            .get()
-            .ok_or_else(DurableAdmissionRuntime::authority_mismatch)?;
-        let runtime = kernel.durable_runtime()?;
-        if !matches!(entry.profile, LocalProfile::Budgeted { .. })
-            // This direct begin/release fixture never issues an evaluation handle.
-            || request.request_id == "durable-predispatch-release-reference"
-            || !std::ptr::addr_eq(self, Arc::as_ptr(&runtime.original_authorities))
-            || !std::ptr::addr_eq(self, Arc::as_ptr(&runtime.original_tool_recoveries))
-            || !Arc::ptr_eq(snapshot, &entry.original)
-            || !verified.matches_verified_token_body(&request.capability)
-            || !local_request(entry.verified.scope(), request, entry.profile)
-            || !entry.profile.permits(
-                kernel,
-                entry.verified.scope(),
-                request,
-                self.expected_hook.as_ref(),
-            )
-        {
-            return Err(DurableAdmissionRuntime::authority_mismatch());
-        }
-        let authority = runtime.original_authority(&entry.binding, AdmissionAuthorityUse::Fresh)?;
-        entry
-            .recovery(AdmissionAuthorityUse::Fresh)
-            .map_err(durable_store_error)?
-            .require_original_fresh(&entry.binding, request, &authority)?;
-        let receipt = authority.frozen_receipt().map_err(durable_store_error)?;
-        let (binding, _) = prepare_local(
-            kernel,
-            snapshot,
-            request,
-            &receipt,
-            None,
-            entry.profile,
-            None,
-        )?;
-        self.exact(&binding).map_err(durable_store_error)?;
-        Ok(())
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RecoveryPayment {
     Lock,

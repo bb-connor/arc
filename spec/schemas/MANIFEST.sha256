@@ -1,4 +1,4 @@
-c28984ff480681e4873df6bf301e87f2214a1c5a4a0205c0882eef7753f0a292  spec/schemas/MANIFEST.sha256
+b4a71a7980345310512a541e4a63137aba8365dee9e925484f08d7f6ae3f82a0  spec/schemas/MANIFEST.sha256
 59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03  spec/schemas/VERSION
 e90c7bc3c555c335559650c71f7fda1e3c13d134a5ff8ceaa0041000536c2ea9  spec/schemas/chio-agent-web/v1/external-projection-manifest.schema.json
 1cd24132ad8f98fad89bb62aa756304c2dee0b51aacd69c922e0f786dce2abec  spec/schemas/chio-agent-web/v1/interop-verifier-report.schema.json
@@ -41,7 +41,7 @@ da402f148d683428500f7db80be6e887dd84a610971bb18c72fd66de9e4b2e19  spec/schemas/c
 3e77a9c2cee055d08cfeb36a07226ccb59326edf639695c1e6ccb773f39e5e9d  spec/schemas/chio-economy/channel-close.v1.json
 a82a316f4e678e16ff290d4a73ee21960a3db05327fc1a38b422c590f020b318  spec/schemas/chio-economy/channel-dispute.v1.json
 8156907f238d99f1c378e39aff978d7ae16f8e421714dde8bdf3db6f64ec6e74  spec/schemas/chio-economy/channel-funding-acknowledgement.v1.json
-c7c97c34234ddd057ad2e9fe5781f5118f76dc552372fc14b594a2736ba2eec6  spec/schemas/chio-economy/channel-funding-evidence.v1.json
+72a9d39817da83e81c431121a899b1dcb74f8d30745f734d2d7bd74b44755f48  spec/schemas/chio-economy/channel-funding-evidence.v1.json
 3d491b8a45a3f85043b93f4d26daf957396710ced1609d94a8c844d17a4bfe20  spec/schemas/chio-economy/channel-open-intent.v1.json
 5ad15cbbdcbf8822960c91947e19388d0d18b1397ad875d921a96b6c20170c8a  spec/schemas/chio-economy/channel-open.v1.json
 43ed401bc6c0ed68201d876e279992e064d15c2a8607f5f6b867b53bdc083979  spec/schemas/chio-economy/channel-release-authorization.v1.json
