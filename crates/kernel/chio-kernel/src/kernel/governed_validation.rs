@@ -192,19 +192,8 @@ mod verified_outcome;
 
 use verified_outcome::validate_verified_outcome_request;
 
-// Check presence before any optional intent or call-chain handling. A null or
-// malformed value still presents a retired proof and must never mean absence.
 fn reject_retired_call_chain_proofs(request: &ToolCallRequest) -> Result<(), KernelError> {
-    if request
-        .governed_intent
-        .as_ref()
-        .and_then(|intent| intent.context.as_ref())
-        .and_then(serde_json::Value::as_object)
-        .is_some_and(|context| {
-            context.contains_key("callChainContinuation")
-                || context.contains_key("callChainUpstreamProof")
-        })
-    {
+    if crate::presents_retired_call_chain_proof(request) {
         return Err(KernelError::GovernedTransactionDenied(
             "retired governed call_chain proof is not accepted".to_string(),
         ));

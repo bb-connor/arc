@@ -203,9 +203,7 @@ impl Fixture {
     }
 
     fn pending(&mut self) -> TestResult<ThresholdApprovalProposal> {
-        let response = self
-            .kernel
-            .evaluate_tool_call_blocking(&self.request)?;
+        let response = self.kernel.evaluate_tool_call_blocking(&self.request)?;
         assert_eq!(
             response.verdict,
             Verdict::PendingApproval,
@@ -474,6 +472,20 @@ fn cumulative_proposal_clock_does_not_trust_future_artifact_time() -> TestResult
 }
 
 impl Fixture {
+    /// Session tool calls require an authenticated anchor that names a tenant.
+    fn open_tenant_session(&self, tenant: &str) -> TestResult<SessionId> {
+        let session_id = self.kernel.open_session(
+            self.request.agent_id.clone(),
+            vec![self.request.capability.clone()],
+        )?;
+        self.kernel.set_session_auth_context(
+            &session_id,
+            super::multi_tenant_receipt::oauth_auth_with_enterprise_tenant(tenant),
+        )?;
+        self.kernel.activate_session(&session_id)?;
+        Ok(session_id)
+    }
+
     fn approve(&mut self, proposal: ThresholdApprovalProposal) -> TestResult {
         self.verify_proposal(&proposal)?;
         let reviewer = self
@@ -506,9 +518,7 @@ impl Fixture {
     fn dispatch_and_retry_once(&self) -> TestResult {
         let original_operation = self.store.operation();
         for _ in 0..2 {
-            let response = self
-                .kernel
-                .evaluate_tool_call_blocking(&self.request)?;
+            let response = self.kernel.evaluate_tool_call_blocking(&self.request)?;
             assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
             assert_eq!(self.invocations.load(Ordering::SeqCst), 1);
             assert_eq!(

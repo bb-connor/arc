@@ -117,7 +117,7 @@ mod tests {
         scope::{ChioScope, Operation, ToolGrant},
         token::CapabilityTokenBody,
     };
-    use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
+    use chio_core_types::crypto::{AuthorityRole, KeySet, Keypair, RoleSigner};
     use chio_kernel_core::{RevocationSnapshot, RevocationViewSubject};
     use std::collections::BTreeSet;
 
@@ -138,12 +138,17 @@ mod tests {
             ..ChioScope::default()
         };
         let mut chain = Vec::new();
-        // Build a fake delegation chain with the requested ids; signatures
-        // do not matter for this consultation helper (the inline validator
-        // re-checks them upstream).
-        let mut last_kp = kp.clone();
-        for cap_id in chain_ids {
-            let next_kp = Keypair::generate();
+        let mut delegators = Vec::new();
+        // Build a delegation chain with the requested ids that ends at the
+        // subject. Signatures do not matter for this consultation helper
+        // (the inline validator re-checks them upstream).
+        let mut last_kp = Keypair::generate();
+        for (index, cap_id) in chain_ids.iter().enumerate() {
+            let next_kp = if index + 1 == chain_ids.len() {
+                subject.clone()
+            } else {
+                Keypair::generate()
+            };
             let body = DelegationLinkBody {
                 capability_id: (*cap_id).to_string(),
                 delegator: last_kp.public_key().id(),
@@ -154,6 +159,7 @@ mod tests {
                 aggregate_budget: None,
                 cumulative_approval: None,
             };
+            delegators.push(last_kp.public_key());
             let delegator = RoleSigner::new(AuthorityRole::Subject, Arc::new(last_kp));
             let link = DelegationLink::sign(body, &delegator).unwrap();
             chain.push(link);
@@ -170,7 +176,12 @@ mod tests {
             aggregate_invocation_budget: None,
         };
         let issuer = RoleSigner::new(AuthorityRole::Capability, Arc::new(kp));
-        CapabilityToken::sign(body, &issuer).unwrap()
+        if delegators.is_empty() {
+            CapabilityToken::sign(body, &issuer).unwrap()
+        } else {
+            let keys = KeySet::from_untrusted_keys(delegators).unwrap();
+            CapabilityToken::sign_with_keys(body, keys, &issuer).unwrap()
+        }
     }
 
     const NOW_MS: u64 = 1_700_000_000_000;

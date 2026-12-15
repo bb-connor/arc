@@ -107,11 +107,7 @@ fn pending_session_using(
     fixture: &Fixture,
     entry: EntryPoint,
 ) -> TestResult<(OperationContext, ThresholdApprovalProposal)> {
-    let session_id = fixture.kernel.open_session(
-        fixture.request.agent_id.clone(),
-        vec![fixture.request.capability.clone()],
-    )?;
-    fixture.kernel.activate_session(&session_id)?;
+    let session_id = fixture.open_tenant_session("threshold-tenant")?;
     let context = OperationContext::new(
         session_id,
         RequestId::new(fixture.request.request_id.clone()),
@@ -485,11 +481,7 @@ fn threshold_session_rejects_unsupported_durable_nonce_profile() -> TestResult {
         nonce_config.clone(),
         Box::new(InMemoryExecutionNonceStore::from_config(&nonce_config)),
     );
-    let session_id = fixture.kernel.open_session(
-        fixture.request.agent_id.clone(),
-        vec![fixture.request.capability.clone()],
-    )?;
-    fixture.kernel.activate_session(&session_id)?;
+    let session_id = fixture.open_tenant_session("threshold-tenant")?;
     let context = OperationContext::new(
         session_id,
         RequestId::new(fixture.request.request_id.clone()),
