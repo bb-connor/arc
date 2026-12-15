@@ -753,6 +753,40 @@ fn sources_pin_each_provider_and_issuer_once() {
     );
 }
 
+/// An AKP key over a real ML-DSA-87 public key, with `alg` when given.
+fn akp_key(kid: &str, alg: Option<&str>) -> Value {
+    let public = chio_core::crypto::Keypair::from_seed(&[7; 32]).public_key();
+    let mut key = json!({ "kid": kid, "kty": "AKP", "pub": b64(public.as_bytes()) });
+    if let Some(alg) = alg {
+        key["alg"] = json!(alg);
+    }
+    key
+}
+
+#[test]
+fn document_refuses_akp_keys_that_are_not_ml_dsa_87() {
+    let refused = [
+        akp_key("ml-dsa-65", Some("ML-DSA-65")),
+        akp_key("es384", Some("ES384")),
+        akp_key("rs256", Some("RS256")),
+        akp_key("no-alg", None),
+    ];
+    let mut candidates = refused.to_vec();
+    candidates.push(akp_key("ml-dsa-87", Some("ML-DSA-87")));
+    let keys = admit_jwks_document(&jwks(&candidates)).unwrap();
+    assert_eq!(kids(&keys), ["ml-dsa-87"]);
+    assert!(super::document::key_supports(
+        &keys[0],
+        JwsAlgorithm::MlDsa87
+    ));
+    for key in refused {
+        assert_eq!(
+            admit_jwks_document(&jwks(&[key])),
+            Err(JwksDocumentError::NoUsableKeys),
+        );
+    }
+}
+
 #[test]
 fn document_drops_keys_without_usable_verification_material() {
     let mut off_curve = ec_key("off-curve");
