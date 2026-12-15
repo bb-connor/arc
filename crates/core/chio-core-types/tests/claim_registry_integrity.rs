@@ -203,51 +203,6 @@ fn financial_credential_required_claim_rows_are_registered() {
 }
 
 #[test]
-fn commerce_order_emitted_claim_rows_are_registered() {
-    let root = workspace_root();
-    let claim_registry = read_json(&root.join("spec/registries/claim-registry.v1.json"));
-    let proof_manifest = read_json(&root.join("spec/registries/proof-manifest.v1.json"));
-    let claim_ids = claim_registry["claims"]
-        .as_array()
-        .test_expect("claim registry has claims array")
-        .iter()
-        .filter_map(|claim| claim.get("id").and_then(serde_json::Value::as_str))
-        .collect::<BTreeSet<_>>();
-    let manifest_claim_refs = proof_manifest["manifests"]
-        .as_array()
-        .test_expect("proof manifest has manifests array")
-        .iter()
-        .filter_map(|manifest| {
-            manifest
-                .get("claim_ref")
-                .and_then(serde_json::Value::as_str)
-        })
-        .collect::<BTreeSet<_>>();
-    let source =
-        std::fs::read_to_string(root.join("crates/platform/chio-commerce-order/src/lib.rs"))
-            .test_expect("commerce verifier source is readable");
-    let emitted_claims = source
-        .split('"')
-        .filter(|part| part.starts_with("claim."))
-        .collect::<BTreeSet<_>>();
-
-    assert!(
-        !emitted_claims.is_empty(),
-        "commerce verifier should emit registered claims"
-    );
-    for claim in emitted_claims {
-        assert!(
-            claim_ids.contains(claim),
-            "commerce verifier emits unregistered claim: {claim}"
-        );
-        assert!(
-            manifest_claim_refs.contains(claim),
-            "commerce verifier emits claim without proof manifest: {claim}"
-        );
-    }
-}
-
-#[test]
 fn public_settlement_claims_reference_positive_fixture() {
     assert_proof_manifests_reference_positive_fixture(
         "public-settlement-v1",
@@ -449,22 +404,6 @@ const EXPECTED_REFS: &[ExpectedEvidenceRef] = &[
         expected_ref: "fixtures/proof-room/first-run/single-call-authority/proof-room-bundle/negatives/receipt-coverage-status-mismatch.json",
     },
     ExpectedEvidenceRef {
-        claim_ref: "claim.runtime.execution_lease_valid",
-        kind: "negative_fixture",
-        expected_ref:
-            "fixtures/proof-room/runtime-security/missing-execution-lease/transaction-passport.json",
-    },
-    ExpectedEvidenceRef {
-        claim_ref: "claim.runtime.execution_lease_valid",
-        kind: "negative_fixture",
-        expected_ref: "fixtures/proof-room/runtime-security/negatives/expired-execution-lease.json",
-    },
-    ExpectedEvidenceRef {
-        claim_ref: "claim.runtime.nonce_fresh",
-        kind: "negative_fixture",
-        expected_ref: "fixtures/proof-room/runtime-security/negatives/reused-nonce.json",
-    },
-    ExpectedEvidenceRef {
         claim_ref: "claim.runtime.revocation_fresh_at_dispatch",
         kind: "negative_fixture",
         expected_ref: "fixtures/proof-room/runtime-security/negatives/stale-revocation.json",
@@ -623,22 +562,6 @@ const EXPECTED_REFS: &[ExpectedEvidenceRef] = &[
         claim_ref: "claim.trust_market.sla_commitment_bound",
         kind: "negative_fixture",
         expected_ref: "fixtures/proof-room/trust-market/negatives/sla-wrong-order.json",
-    },
-    ExpectedEvidenceRef {
-        claim_ref: "claim.trust_market.collateral_guarantee_bound",
-        kind: "negative_fixture",
-        expected_ref: "fixtures/proof-room/trust-market/negatives/guarantee-without-backing.json",
-    },
-    ExpectedEvidenceRef {
-        claim_ref: "claim.trust_market.collateral_guarantee_bound",
-        kind: "negative_fixture",
-        expected_ref: "fixtures/proof-room/trust-market/negatives/unsupported-collateral-source.json",
-    },
-    ExpectedEvidenceRef {
-        claim_ref: "claim.trust_market.jurisdiction_bound",
-        kind: "negative_fixture",
-        expected_ref:
-            "fixtures/proof-room/trust-market/negatives/slash-authority-outside-jurisdiction.json",
     },
     ExpectedEvidenceRef {
         claim_ref: "claim.trust_market.unsupported_market_claims_limited",

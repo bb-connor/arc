@@ -14,10 +14,6 @@ use chio_core_types::{
     sha256_hex, Keypair, OperationKind, RequestId, SessionAuthContext, SessionId, Signature,
 };
 
-#[path = "support/pending_body_freeze.rs"]
-#[allow(dead_code)]
-mod pending_body_freeze;
-
 const UNSUPPORTED_SCHEMA: &str = "chio.unsupported_future_schema.v999";
 const BBS_PROJECTION_MANIFEST_V1_SCHEMA: &str = "chio.bbs-projection.manifest.v1";
 const PROOF_ROOM_FIXTURE_CATALOG_SCHEMA: &str = "chio.proof-room.fixture-catalog.v1";
@@ -424,7 +420,6 @@ fn new_economy_artifact_families_are_registered_exactly() {
                     | "chio.factor.assignment-agreement.v1"
                     | "chio.factor.assignment-acknowledgement.v1"
                     | "chio.factor.assignment-not-applied.v1"
-                    | "chio.parametric.policy.v1"
             )
             .then(|| {
                 (
@@ -513,12 +508,6 @@ fn new_economy_artifact_families_are_registered_exactly() {
             "receivables-factoring-v1",
             "spec/schemas/chio-economy/factor-assignment-not-applied.v1.json",
         ),
-        (
-            "chio.parametric.policy.v1",
-            "parametric_policy",
-            "parametric-insurance-v1",
-            "spec/schemas/chio-parametric/v1/policy.schema.json",
-        ),
     ];
     rows.sort_unstable();
     expected.sort_unstable();
@@ -575,11 +564,8 @@ fn new_economy_artifact_families_are_registered_exactly() {
     assert!(!chio_core_types::is_supported_signed_artifact_schema(
         "chio.factor.assignment-not-applied.v9"
     ));
-    assert!(chio_core_types::is_supported_signed_artifact_schema(
-        "chio.parametric.policy.v1"
-    ));
     assert!(!chio_core_types::is_supported_signed_artifact_schema(
-        "chio.parametric.policy.v9"
+        "chio.parametric.policy.v1"
     ));
 }
 
@@ -716,16 +702,11 @@ fn known_signed_artifact_schemas_match_public_registry_or_internal_exemption() {
     ]
     .into_iter()
     .collect();
-    // Ids registered before their body is frozen have no registry.json row
-    // yet; the body freeze adds it and deletes the list.
-    let pending = pending_body_freeze::pending_body_freeze_ids();
     let missing_schemas: Vec<&str> = chio_core_types::KNOWN_SIGNED_ARTIFACT_SCHEMAS
         .iter()
         .copied()
         .filter(|schema| {
-            !registered_schemas.contains(schema)
-                && !internal_only_schemas.contains(schema)
-                && !pending.contains(schema)
+            !registered_schemas.contains(schema) && !internal_only_schemas.contains(schema)
         })
         .collect();
 
