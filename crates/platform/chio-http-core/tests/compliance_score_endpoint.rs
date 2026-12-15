@@ -9,35 +9,18 @@
 use std::sync::Arc;
 
 use chio_core::receipt::evidence::{EvidenceChildReceiptScope, EvidenceExportQuery};
-use chio_core_types::crypto::Keypair;
 use chio_http_core::{
     handle_compliance_score, ComplianceScoreError, ComplianceScoreRequest, ComplianceScoreWindow,
     ComplianceSource, ComplianceSourceResult,
 };
 use chio_kernel::compliance_score::ComplianceScoreInputs;
 use chio_kernel::operator_report::ComplianceReport;
-use chio_kernel::{ChioKernel, KernelConfig};
+use chio_kernel::test_support::edge::test_kernel;
+use chio_kernel::ChioKernel;
+use chio_test_support::prelude::*;
 
 fn build_kernel() -> Arc<ChioKernel> {
-    let keypair = Keypair::generate();
-    Arc::new(ChioKernel::new(KernelConfig {
-        keypair,
-        ca_public_keys: vec![],
-        max_delegation_depth: 1,
-        policy_hash: "ph".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    }))
+    Arc::new(test_kernel().test_expect("test kernel builds"))
 }
 
 fn clean_report() -> ComplianceReport {

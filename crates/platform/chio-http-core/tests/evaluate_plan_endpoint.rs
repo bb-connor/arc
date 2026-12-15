@@ -19,11 +19,9 @@ use chio_core_types::{
     PlanEvaluationRequest, PlanEvaluationResponse, PlanVerdict, PlannedToolCall, StepVerdictKind,
 };
 use chio_http_core::{handle_evaluate_plan, PlanHandlerError, EVALUATE_PLAN_PATH};
-use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ServerId, ToolServerConnection,
-    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-    DEFAULT_MAX_STREAM_TOTAL_BYTES,
-};
+use chio_kernel::test_support::edge::{make_pinned_capability, test_kernel};
+use chio_kernel::{ChioKernel, KernelError, NestedFlowBridge, ServerId, ToolServerConnection};
+use chio_test_support::prelude::*;
 
 struct EchoServer {
     id: ServerId,
@@ -56,24 +54,7 @@ impl ToolServerConnection for EchoServer {
 }
 
 fn build_kernel(tools: &[&str]) -> Arc<ChioKernel> {
-    let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 4,
-        policy_hash: "http-plan-test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    let mut kernel = test_kernel().test_expect("test kernel builds");
     kernel.register_tool_server(Box::new(EchoServer {
         id: "srv-a".to_string(),
         tools: tools.iter().map(|t| (*t).to_string()).collect(),
@@ -100,9 +81,8 @@ fn issue_capability(kernel: &Arc<ChioKernel>, agent: &Keypair, tools: &[&str]) -
         resource_grants: Vec::new(),
         prompt_grants: Vec::new(),
     };
-    kernel
-        .issue_capability(&agent.public_key(), scope, 300)
-        .expect("issue capability")
+    make_pinned_capability(kernel, &agent.public_key(), scope, 300)
+        .test_expect("issue a capability for a pinned scope")
 }
 
 fn planned_call(request_id: &str, tool: &str, params: serde_json::Value) -> PlannedToolCall {

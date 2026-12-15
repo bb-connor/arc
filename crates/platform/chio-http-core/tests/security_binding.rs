@@ -126,8 +126,8 @@ fn bound_projection_denies(session: Option<&str>, policy: HttpAuthorityPolicy) {
         // These transport labels cannot authenticate an invocation context,
         // including when a caller copies every available matching label.
         let matching = session == "session-a";
-        request.caller.subject = issuer.public_key().to_hex();
-        request.caller.agent_id = Some(issuer.public_key().to_hex());
+        request.caller.subject = issuer.public_key().id().to_hex();
+        request.caller.agent_id = Some(issuer.public_key().id().to_hex());
         request.caller.tenant = Some(if matching { "tenant-a" } else { "tenant-b" }.into());
     }
     let prepared = authority.prepare(request).test_unwrap();

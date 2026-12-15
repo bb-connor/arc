@@ -17,7 +17,7 @@ use chio_core_types::capability::governance::{
 use chio_core_types::capability::threshold_approval::{
     ThresholdApprovalRequirement, ThresholdApproverIdentity,
 };
-use chio_core_types::crypto::{sha256_hex, Keypair};
+use chio_core_types::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use chio_http_core::approvals::{
     handle_batch_respond, handle_create_threshold_proposal, handle_deliver_threshold_approval,
     handle_get_approval, handle_get_threshold_proposal, handle_list_pending, handle_respond,
@@ -30,6 +30,11 @@ use chio_kernel::{
     InMemoryThresholdApprovalCollectorStore, ThresholdApprovalCollector,
     ThresholdApprovalCollectorState,
 };
+use chio_test_support::prelude::*;
+
+fn role_signer(role: AuthorityRole, keypair: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(keypair.clone()))
+}
 
 fn make_admin() -> (ApprovalAdmin, Arc<InMemoryApprovalStore>) {
     let store = Arc::new(InMemoryApprovalStore::new());
@@ -74,8 +79,8 @@ fn sign_token(
 ) -> GovernedApprovalToken {
     let body = GovernedApprovalTokenBody {
         id: format!("tok-{approval_id}"),
-        approver: approver.public_key(),
-        subject: subject.public_key(),
+        approver: approver.public_key().id(),
+        subject: subject.public_key().id(),
         governed_intent_hash: parameter_hash.into(),
         request_id: approval_id.into(),
         threshold_proposal_hash: None,
@@ -83,7 +88,7 @@ fn sign_token(
         expires_at: 1000,
         decision,
     };
-    GovernedApprovalToken::sign(body, approver).unwrap()
+    GovernedApprovalToken::sign(body, &role_signer(AuthorityRole::Subject, approver)).unwrap()
 }
 
 #[test]
@@ -375,16 +380,16 @@ fn threshold_handlers_collect_and_deliver_original_tokens() {
             proposal_id: "http-proposal".to_string(),
             request_id: "http-request".to_string(),
             governed_intent_hash: sha256_hex(b"http-intent"),
-            subject: subject.public_key(),
+            subject: subject.public_key().id(),
             authorizing_capability_digest: sha256_hex(b"http-capability"),
             policy_hash: policy_hash.clone(),
             threshold: 2,
             eligible_set_digest: requirement.eligible_set_digest.clone(),
             proposal_created_at: 100,
             proposal_deadline: 200,
-            policy_authority: authority.public_key(),
+            policy_authority: authority.public_key().id(),
         },
-        &authority,
+        &role_signer(AuthorityRole::Capability, &authority),
     )
     .unwrap();
     let context = chio_kernel::approval::ThresholdApprovalProposalCreationContext::new(
@@ -411,7 +416,11 @@ fn threshold_handlers_collect_and_deliver_original_tokens() {
     let collector = ThresholdApprovalCollector::new(
         Arc::new(InMemoryThresholdApprovalCollectorStore::new()),
         policy_hash,
-        vec![authority.public_key()],
+        authority.public_key().id(),
+        Arc::new(
+            DisjointRoleKeys::from_pins([(AuthorityRole::Capability, authority.public_key())])
+                .test_expect("the policy authority pins under Capability"),
+        ),
         Arc::new(move |_: &str, _: u64| Ok(resolver_context.clone())),
     );
     let admin = ApprovalAdmin::with_threshold_collector(legacy_store, collector);
@@ -444,7 +453,7 @@ fn threshold_handlers_collect_and_deliver_original_tokens() {
         GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: id.to_string(),
-                approver: approver.public_key(),
+                approver: approver.public_key().id(),
                 subject: proposal.body.subject.clone(),
                 governed_intent_hash: proposal.body.governed_intent_hash.clone(),
                 request_id: proposal.body.request_id.clone(),
@@ -453,7 +462,7 @@ fn threshold_handlers_collect_and_deliver_original_tokens() {
                 expires_at: 199,
                 decision: GovernedApprovalDecision::Approved,
             },
-            approver,
+            &role_signer(AuthorityRole::Subject, approver),
         )
         .unwrap()
     };

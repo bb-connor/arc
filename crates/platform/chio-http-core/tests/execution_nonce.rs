@@ -20,22 +20,17 @@ use chio_core_types::capability::{
     token::CapabilityToken,
 };
 use chio_core_types::crypto::Keypair;
-use chio_core_types::receipt::{
-    body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
-    kinds::TrustLevel,
-};
-// `ChioReceipt` is kept because one test still asserts against
-// `response.receipt.action.parameter_hash` on the kernel path below.
+use chio_core_types::receipt::decision::ToolCallAction;
 use chio_http_core::{
     EvaluateResponse, ExecutionNonceConfig, HttpMethod, HttpReceipt, HttpReceiptBody,
     InMemoryExecutionNonceStore, NonceBinding, SignedExecutionNonce, Verdict,
 };
+use chio_kernel::test_support::edge::{make_pinned_capability, test_kernel};
 use chio_kernel::{
-    mint_execution_nonce, verify_execution_nonce, ChioKernel, KernelConfig, KernelError,
-    NestedFlowBridge, ServerId, ToolCallRequest, ToolServerConnection,
-    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-    DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    mint_execution_nonce, verify_execution_nonce, ChioKernel, KernelError, NestedFlowBridge,
+    ServerId, ToolCallRequest, ToolServerConnection,
 };
+use chio_test_support::prelude::*;
 
 struct EchoServer {
     id: ServerId,
@@ -66,24 +61,7 @@ impl ToolServerConnection for EchoServer {
 }
 
 fn make_kernel_with_nonce() -> ChioKernel {
-    let mut kernel = ChioKernel::new(KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 4,
-        policy_hash: "http-nonce-test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    });
+    let mut kernel = test_kernel().test_expect("test kernel builds");
     kernel.register_tool_server(Box::new(EchoServer {
         id: "srv-a".to_string(),
         tool: "read_file".to_string(),
@@ -113,9 +91,8 @@ fn issue_capability(kernel: &ChioKernel, subject: &Keypair) -> CapabilityToken {
         resource_grants: Vec::new(),
         prompt_grants: Vec::new(),
     };
-    kernel
-        .issue_capability(&subject.public_key(), scope, 300)
-        .expect("issue capability")
+    make_pinned_capability(kernel, &subject.public_key(), scope, 300)
+        .test_expect("issue a capability for a pinned scope")
 }
 
 fn make_request(id: &str, cap: &CapabilityToken) -> ToolCallRequest {
@@ -177,32 +154,9 @@ fn http_receipt(signer: &Keypair, id: &str) -> HttpReceipt {
 
 #[test]
 fn evaluate_response_serializes_execution_nonce_field() {
-    // Stand up a ChioReceipt + HttpReceipt so the body type-checks.
     let kp = Keypair::generate();
-    let chio_body = ChioReceiptBody {
-        id: "rcpt-1".to_string(),
-        timestamp: 1_000_000,
-        capability_id: "cap-1".to_string(),
-        tool_server: "srv-a".to_string(),
-        tool_name: "read_file".to_string(),
-        action: ToolCallAction::from_parameters(serde_json::json!({"path": "/x"})).unwrap(),
-        decision: Some(Decision::Allow),
-        receipt_kind: Default::default(),
-        boundary_class: Default::default(),
-        observation_outcome: None,
-        tool_origin: Default::default(),
-        redaction_mode: Default::default(),
-        actor_chain: Vec::new(),
-        content_hash: "0".repeat(64),
-        policy_hash: "policy".to_string(),
-        evidence: vec![],
-        metadata: None,
-        trust_level: TrustLevel::default(),
-        kernel_key: kp.public_key(),
-        bbs_projection_version: None,
-        tenant_id: None,
-    };
-    let chio_receipt = ChioReceipt::sign(chio_body, &kp).unwrap();
+    let action = ToolCallAction::from_parameters(serde_json::json!({"path": "/x"}))
+        .test_expect("tool call action hashes its parameters");
     let http_rcpt = http_receipt(&kp, "http-rcpt-nonce");
 
     let binding = NonceBinding {
@@ -211,16 +165,12 @@ fn evaluate_response_serializes_execution_nonce_field() {
         capability_id: "cap-1".to_string(),
         tool_server: "srv-a".to_string(),
         tool_name: "read_file".to_string(),
-        parameter_hash: chio_receipt.action.parameter_hash.clone(),
+        parameter_hash: action.parameter_hash.clone(),
     };
     let cfg = ExecutionNonceConfig::default();
-    let signed = mint_execution_nonce(
-        &chio_core::crypto::Ed25519Backend::new(kp.clone()),
-        binding,
-        &cfg,
-        1_000_000,
-    )
-    .unwrap();
+    let kernel = test_kernel().test_expect("test kernel builds");
+    let signed = mint_execution_nonce(&kernel.authority_snapshot(), binding, &cfg, 1_000_000)
+        .test_expect("the kernel Dispatch key mints a nonce");
 
     let response = EvaluateResponse {
         verdict: Verdict::Allow,
@@ -301,7 +251,8 @@ async fn kernel_issued_nonce_verifies_and_replay_fails_end_to_end() {
 fn stale_nonce_is_rejected_against_local_clock() {
     // Exercise the free-standing verify path with an explicit future
     // clock so the >30s TTL is observable without sleeping.
-    let kp = Keypair::generate();
+    let kernel = test_kernel().test_expect("test kernel builds");
+    let snapshot = kernel.authority_snapshot();
     let store = InMemoryExecutionNonceStore::default();
     let cfg = ExecutionNonceConfig::default();
     let binding = NonceBinding {
@@ -313,16 +264,11 @@ fn stale_nonce_is_rejected_against_local_clock() {
         parameter_hash: "h".into(),
     };
     let now = 1_000_000;
-    let signed = mint_execution_nonce(
-        &chio_core::crypto::Ed25519Backend::new(kp.clone()),
-        binding.clone(),
-        &cfg,
-        now,
-    )
-    .unwrap();
+    let signed = mint_execution_nonce(&snapshot, binding.clone(), &cfg, now)
+        .test_expect("the kernel Dispatch key mints a nonce");
     let err = verify_execution_nonce(
         &signed,
-        &kp.public_key(),
+        &snapshot,
         &binding,
         now + cfg.nonce_ttl_secs as i64 + 1,
         &store,
