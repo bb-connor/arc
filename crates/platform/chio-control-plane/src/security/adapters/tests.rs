@@ -358,15 +358,7 @@ fn flow_snapshot(generation: u64) -> FlowStateSnapshot {
     }
 }
 
-fn manifest_signer(key: &Keypair) -> chio_core::crypto::RoleSigner {
-    chio_core::crypto::RoleSigner::new(
-        chio_core::crypto::AuthorityRole::Manifest,
-        Arc::new(key.clone()),
-    )
-}
-
 fn flow_registry() -> Arc<VerifiedManifestRegistry> {
-    let signer = Keypair::from_seed(&[73; 32]);
     let manifest = ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.to_string(),
         server_id: "server-a".to_string(),
@@ -390,19 +382,26 @@ fn flow_registry() -> Arc<VerifiedManifestRegistry> {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        signer: signer.public_key().id(),
+        signer: crate::test_keys::key_id(73),
     };
-    let signed = sign_manifest(&manifest, &manifest_signer(&signer))
-        .unwrap_or_else(|error| panic!("sign manifest: {error}"));
+    let signed = sign_manifest(
+        &manifest,
+        &crate::test_keys::role_signer(73, chio_core::crypto::AuthorityRole::Manifest),
+    )
+    .unwrap_or_else(|error| panic!("sign manifest: {error}"));
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())
+        .register_public_only(
+            signed,
+            "server-a",
+            &crate::test_keys::public_key(73),
+            RuntimeToolTopology::remote(),
+        )
         .unwrap_or_else(|error| panic!("register manifest: {error}"));
     Arc::new(registry)
 }
 
 fn server_tool_flow_registry() -> Arc<VerifiedManifestRegistry> {
-    let signer = Keypair::from_seed(&[72; 32]);
     let manifest = ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.to_string(),
         server_id: "server-a".to_string(),
@@ -426,10 +425,13 @@ fn server_tool_flow_registry() -> Arc<VerifiedManifestRegistry> {
         }],
         server_tools: vec![ServerTool::Bash],
         required_permissions: None,
-        signer: signer.public_key().id(),
+        signer: crate::test_keys::key_id(72),
     };
-    let signed = sign_manifest(&manifest, &manifest_signer(&signer))
-        .unwrap_or_else(|error| panic!("sign server-tool manifest: {error}"));
+    let signed = sign_manifest(
+        &manifest,
+        &crate::test_keys::role_signer(72, chio_core::crypto::AuthorityRole::Manifest),
+    )
+    .unwrap_or_else(|error| panic!("sign server-tool manifest: {error}"));
     let server_tool_policy = AuthoritativeToolPolicy::new(
         vec![InformationLabel::bottom()],
         restricted_label(),
@@ -449,7 +451,13 @@ fn server_tool_flow_registry() -> Arc<VerifiedManifestRegistry> {
     ]);
     let mut registry = VerifiedManifestRegistry::default();
     registry
-        .register(signed, &signer.public_key(), &policies, &topologies)
+        .register(
+            signed,
+            "server-a",
+            &crate::test_keys::public_key(72),
+            &policies,
+            &topologies,
+        )
         .unwrap_or_else(|error| panic!("register server-tool manifest: {error}"));
     Arc::new(registry)
 }
@@ -465,7 +473,6 @@ fn restricted_label() -> InformationLabel {
 }
 
 fn declassification_registry(purpose: &DeclassificationPurpose) -> Arc<VerifiedManifestRegistry> {
-    let signer = Keypair::from_seed(&[73; 32]);
     let flow = ToolFlowDeclaration::new(
         None,
         Some(InformationLabel::bottom()),
@@ -496,10 +503,13 @@ fn declassification_registry(purpose: &DeclassificationPurpose) -> Arc<VerifiedM
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        signer: signer.public_key().id(),
+        signer: crate::test_keys::key_id(73),
     };
-    let signed = sign_manifest(&manifest, &manifest_signer(&signer))
-        .unwrap_or_else(|error| panic!("sign manifest: {error}"));
+    let signed = sign_manifest(
+        &manifest,
+        &crate::test_keys::role_signer(73, chio_core::crypto::AuthorityRole::Manifest),
+    )
+    .unwrap_or_else(|error| panic!("sign manifest: {error}"));
     let policy = AuthoritativeToolPolicy::new(
         vec![InformationLabel::bottom()],
         InformationLabel::bottom(),
@@ -510,7 +520,8 @@ fn declassification_registry(purpose: &DeclassificationPurpose) -> Arc<VerifiedM
     registry
         .register(
             signed,
-            &signer.public_key(),
+            "server-a",
+            &crate::test_keys::public_key(73),
             &BTreeMap::from([("send".to_string(), policy)]),
             &BTreeMap::from([("send".to_string(), RuntimeToolTopology::remote())]),
         )
@@ -519,19 +530,18 @@ fn declassification_registry(purpose: &DeclassificationPurpose) -> Arc<VerifiedM
 }
 
 fn flow_request() -> ToolCallRequest {
-    let keypair = Keypair::from_seed(&[74; 32]);
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "capability-a".to_string(),
-            issuer: keypair.public_key(),
-            subject: keypair.public_key(),
+            issuer: crate::test_keys::key_id(74),
+            subject: crate::test_keys::key_id(74),
             scope: ChioScope::default(),
             issued_at: 1,
             expires_at: u64::MAX,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &keypair,
+        &crate::test_keys::capability_signer(74),
     )
     .unwrap_or_else(|error| panic!("capability: {error}"));
     ToolCallRequest {

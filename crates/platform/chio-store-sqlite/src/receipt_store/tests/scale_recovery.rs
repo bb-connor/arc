@@ -40,9 +40,11 @@ fn assert_sampled_receipts(
         let actual = store
             .load_retained_chio_receipt(&expected.id)?
             .ok_or("retained receipt missing")?;
+        // ML-DSA signatures are randomized, so the regenerated fixture shares
+        // the retained body and id but not the signature bytes.
         assert_eq!(
-            canonical_json_bytes(&actual)?,
-            canonical_json_bytes(&expected)?
+            canonical_json_bytes(&actual.body())?,
+            canonical_json_bytes(&expected.body())?
         );
         let commitment = store
             .load_retained_chio_receipt_commitment(&expected.id)?
@@ -52,7 +54,7 @@ fn assert_sampled_receipts(
         assert_eq!(commitment.kernel_key, keypair.public_key());
         assert_eq!(
             commitment.receipt_sha256,
-            hex::encode(Sha256::digest(canonical_json_bytes(&expected)?))
+            hex::encode(Sha256::digest(canonical_json_bytes(&actual)?))
         );
     }
     Ok(())

@@ -739,7 +739,15 @@ fn fiscal_admission_is_store_assigned_and_one_per_proposal() -> TestResult {
     )?;
 
     assert_eq!(admission.body().admission_sequence, 1);
-    assert_eq!(admission.signed(), &activation.admitted.signed_admission);
+    // ML-DSA signing is hedged, so an independent signature differs.
+    assert_eq!(
+        admission.signed().body,
+        activation.admitted.signed_admission.body
+    );
+    assert_eq!(
+        admission.signed().signer,
+        activation.admitted.signed_admission.signer
+    );
     assert_eq!(
         store
             .load_admission_state(&admission.body().admission_id)?

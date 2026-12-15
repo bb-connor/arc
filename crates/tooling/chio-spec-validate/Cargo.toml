@@ -20,5 +20,8 @@ path = "src/main.rs"
 serde_json = { workspace = true }
 jsonschema = { workspace = true }
 
+[dev-dependencies]
+chio-core-types = { workspace = true }
+
 [lints]
 workspace = true

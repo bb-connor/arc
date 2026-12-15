@@ -109,7 +109,10 @@ fn completed_return_inner(
                 Arc::new(Keypair::from_seed(&[45; 32])),
             ),
             capability: capability_signer(),
-            checkpoint: None,
+            checkpoint: Some(RoleSigner::new(
+                AuthorityRole::Checkpoint,
+                Arc::new(Keypair::from_seed(&[46; 32])),
+            )),
             finding_pool: None,
             exempt_dsse: None,
         },
@@ -138,14 +141,14 @@ fn completed_return_inner(
         },
         clock,
     )?;
-    // One kernel per completed return, so host custody starts empty.
-    let origins = chio_kernel::test_support::RetainedTestOrigins::new();
+    // The store verifies each completion under the original this kernel
+    // retains, so both share the fixture's custody.
     kernel.set_durable_admission_store(
         Arc::new(fixture.operations.clone()),
         Arc::new(fixture.outcomes.clone()),
         fixture.fence.clone(),
-        origins.clone(),
-        origins,
+        fixture.origins.clone(),
+        fixture.origins.clone(),
     )?;
     kernel.set_budget_store_handle(Arc::new(fixture.authority.budget_store()));
     kernel.set_revocation_store_handle(Arc::new(fixture.authority.revocation_store()));
@@ -155,23 +158,21 @@ fn completed_return_inner(
     } else {
         Keypair::generate()
     };
-    let mut capability = kernel.issue_capability(
-        &agent.public_key(),
-        ChioScope {
-            grants: vec![ToolGrant {
-                server_id: "compaction-fixture-server".into(),
-                tool_name: "complete".into(),
-                operations: vec![Operation::Invoke],
-                constraints: vec![],
-                max_invocations: None,
-                max_cost_per_invocation: None,
-                max_total_cost: None,
-                dpop_required: None,
-            }],
-            ..ChioScope::default()
-        },
-        300,
-    )?;
+    let scope = ChioScope {
+        grants: vec![ToolGrant {
+            server_id: "compaction-fixture-server".into(),
+            tool_name: "complete".into(),
+            operations: vec![Operation::Invoke],
+            constraints: vec![],
+            max_invocations: None,
+            max_cost_per_invocation: None,
+            max_total_cost: None,
+            dpop_required: None,
+        }],
+        ..ChioScope::default()
+    };
+    crate::test_authority::pin_capability_scope(&kernel, &scope)?;
+    let mut capability = kernel.issue_capability(&agent.public_key(), scope, 300)?;
     if fixed_time.is_some() {
         let mut body = capability.body();
         body.id = format!("{name}-capability");

@@ -39,8 +39,8 @@ fn good_token() -> Value {
         },
         "issued_at": 1_710_000_000_u64,
         "expires_at": 1_710_000_600_u64,
-        // 128 hex chars = Ed25519 signature length.
-        "signature": "aa".repeat(64)
+        // `sig1.` text at the fixed ML-DSA-87 signature length.
+        "signature": format!("sig1.{}", "A".repeat(6170))
     })
 }
 

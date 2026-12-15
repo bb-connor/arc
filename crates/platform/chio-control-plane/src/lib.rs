@@ -61,6 +61,7 @@ pub mod fiscal_state_recovery;
 pub mod issuance;
 pub mod key_admin;
 mod keyring_runtime;
+pub mod passport_attestation;
 pub mod passport_revocation;
 pub mod passport_revocation_feed;
 pub mod passport_revocation_mirror;

@@ -696,9 +696,10 @@ fn legal_transitions_round_trip_through_versioned_cas() {
         Case {
             kind: AdmissionOperationKind::GovernedActiveResponse,
             state: AdmissionOperationState::ApprovalReserved,
+            // The singular approval family uses one digest in both slots.
             attachments: vec![
                 AdmissionAttachment::ThresholdProposalHash(digest("threshold_proposal_hash", 'e')),
-                AdmissionAttachment::ApprovalSetHash(digest("approval_set_hash", 'd')),
+                AdmissionAttachment::ApprovalSetHash(digest("approval_set_hash", 'e')),
             ],
         },
         Case {
