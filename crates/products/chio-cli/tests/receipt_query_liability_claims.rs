@@ -34,7 +34,7 @@ fn test_liability_claim_workflow_surfaces_inner() {
     let now = unix_now_secs();
     let mut rc_liability_claims_0_id = String::new();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         for day in 0..LARGE_RECEIPT_HISTORY_LEN {
             let receipt = make_governed_authorization_receipt_with_options(
                 &format!("rc-liability-claims-{day}"),
@@ -104,7 +104,7 @@ fn test_liability_claim_workflow_surfaces_inner() {
     );
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("reopen receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&make_credit_history_receipt(
                 "rc-liability-claims-pending-1",
@@ -174,7 +174,7 @@ fn test_liability_claim_workflow_surfaces_inner() {
         true,
     );
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("reopen receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&rc_liability_claims_failed_1)
             .expect("append failed claim receipt");
@@ -382,9 +382,7 @@ fn test_liability_claim_workflow_surfaces_inner() {
         .expect("issue liability claim");
     assert_eq!(claim_response.status(), reqwest::StatusCode::OK);
     let claim: SignedLiabilityClaimPackage = claim_response.json().expect("parse claim package");
-    assert!(claim
-        .verify_signature(&claim.signer_key)
-        .expect("verify claim signature"));
+    verify_test_service_export(&claim);
 
     let claim_response_issue = client
         .post(format!("{base_url}/v1/liability/claim-responses/issue"))
@@ -404,9 +402,7 @@ fn test_liability_claim_workflow_surfaces_inner() {
     assert_eq!(claim_response_issue.status(), reqwest::StatusCode::OK);
     let provider_response: SignedLiabilityClaimResponse =
         claim_response_issue.json().expect("parse claim response");
-    assert!(provider_response
-        .verify_signature(&provider_response.signer_key)
-        .expect("verify claim response signature"));
+    verify_test_service_export(&provider_response);
 
     let dispute_issue = match client
         .post(format!("{base_url}/v1/liability/disputes/issue"))
@@ -436,9 +432,7 @@ fn test_liability_claim_workflow_surfaces_inner() {
     };
     assert_eq!(dispute_issue.status(), reqwest::StatusCode::OK);
     let dispute: SignedLiabilityClaimDispute = dispute_issue.json().expect("parse claim dispute");
-    assert!(dispute
-        .verify_signature(&dispute.signer_key)
-        .expect("verify dispute signature"));
+    verify_test_service_export(&dispute);
 
     let adjudication_input_path = dir.join("liability-adjudication.json");
     std::fs::write(
@@ -495,7 +489,7 @@ fn test_liability_claim_workflow_surfaces_inner() {
     );
     let governed_receipt_id = rc_liability_claims_payout_1.id.as_str();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("reopen receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&rc_liability_claims_payout_1)
             .expect("append settled payout governed receipt");
@@ -780,7 +774,7 @@ fn test_liability_claim_rejects_oversized_claims_and_invalid_disputes() {
     let now = unix_now_secs();
     let mut rc_liability_claims_negative_1_id = String::new();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         for day in 0..100_u64 {
             let receipt = make_credit_history_receipt(
                 &format!("rc-liability-claims-negative-{day}"),
@@ -837,7 +831,7 @@ fn test_liability_claim_rejects_oversized_claims_and_invalid_disputes() {
     assert_eq!(facility_issue.status(), reqwest::StatusCode::OK);
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("reopen receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&make_credit_history_receipt(
                 "rc-liability-claims-negative-pending-1",
@@ -907,7 +901,7 @@ fn test_liability_claim_rejects_oversized_claims_and_invalid_disputes() {
         true,
     );
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("reopen receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&rc_liability_claims_negative_failed_1)
             .expect("append negative failed receipt");

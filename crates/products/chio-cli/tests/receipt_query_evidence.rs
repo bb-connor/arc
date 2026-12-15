@@ -28,13 +28,12 @@ fn test_shared_evidence_reporting_surfaces() {
     let local_issuer_kp = Keypair::generate();
     let local_root_kp = Keypair::generate();
     let local_leaf_kp = Keypair::generate();
-    let checkpoint_kp = Keypair::generate();
-    let remote_root_hex = remote_root_kp.public_key().to_hex();
-    let remote_delegate_hex = remote_delegate_kp.public_key().to_hex();
-    let remote_issuer_hex = remote_issuer_kp.public_key().to_hex();
-    let _local_root_hex = local_root_kp.public_key().to_hex();
-    let local_leaf_hex = local_leaf_kp.public_key().to_hex();
-    let local_issuer_hex = local_issuer_kp.public_key().to_hex();
+    let remote_root_hex = remote_root_kp.public_key().id().to_hex();
+    let remote_delegate_hex = remote_delegate_kp.public_key().id().to_hex();
+    let remote_issuer_hex = remote_issuer_kp.public_key().id().to_hex();
+    let _local_root_hex = local_root_kp.public_key().id().to_hex();
+    let local_leaf_hex = local_leaf_kp.public_key().id().to_hex();
+    let local_issuer_hex = local_issuer_kp.public_key().id().to_hex();
 
     let scope = ChioScope {
         grants: vec![ToolGrant {
@@ -59,15 +58,15 @@ fn test_shared_evidence_reporting_surfaces() {
     let local_root = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-local-root".to_string(),
-            issuer: local_issuer_kp.public_key(),
-            subject: local_root_kp.public_key(),
+            issuer: local_issuer_kp.public_key().id(),
+            subject: local_root_kp.public_key().id(),
             scope: scope.clone(),
             issued_at: 1_500,
             expires_at: 20_000,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &local_issuer_kp,
+        &role_signer(AuthorityRole::Capability, &local_issuer_kp),
     )
     .expect("sign local root capability");
     let local_child = make_delegated_capability_token(
@@ -85,7 +84,15 @@ fn test_shared_evidence_reporting_surfaces() {
     );
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(
+            &receipt_db_path,
+            &[
+                remote_issuer_kp.public_key(),
+                local_root_kp.public_key(),
+                remote_root_kp.public_key(),
+                local_issuer_kp.public_key(),
+            ],
+        );
         store
             .import_federated_evidence_share(&FederatedEvidenceShareImport {
                 share_id: "share-cross-org".to_string(),
@@ -134,8 +141,7 @@ fn test_shared_evidence_reporting_surfaces() {
             .expect("record remote lineage bridge");
 
         let seq = store
-            .append_chio_receipt_returning_seq(&make_financial_receipt_signed_by(
-                &checkpoint_kp,
+            .append_chio_receipt_returning_seq(&make_financial_receipt(
                 "rc-local-1",
                 "cap-local-child",
                 Some(&local_leaf_hex),
@@ -176,8 +182,7 @@ fn test_shared_evidence_reporting_surfaces() {
             .into_iter()
             .map(|(_, bytes)| bytes)
             .collect::<Vec<_>>();
-        let checkpoint =
-            build_checkpoint(1, seq, seq, &bytes, &checkpoint_kp).expect("build checkpoint");
+        let checkpoint = build_test_checkpoint(1, seq, seq, &bytes);
         store
             .store_checkpoint(&checkpoint)
             .expect("store checkpoint");
@@ -311,10 +316,9 @@ fn test_behavioral_feed_export_surfaces() {
     let issuer_kp = Keypair::generate();
     let root_kp = Keypair::generate();
     let leaf_kp = Keypair::generate();
-    let checkpoint_kp = Keypair::generate();
-    let root_hex = root_kp.public_key().to_hex();
-    let leaf_hex = leaf_kp.public_key().to_hex();
-    let issuer_hex = issuer_kp.public_key().to_hex();
+    let root_hex = root_kp.public_key().id().to_hex();
+    let leaf_hex = leaf_kp.public_key().id().to_hex();
+    let issuer_hex = issuer_kp.public_key().id().to_hex();
 
     let scope = ChioScope {
         grants: vec![ToolGrant {
@@ -339,15 +343,15 @@ fn test_behavioral_feed_export_surfaces() {
     let root = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-risk-root".to_string(),
-            issuer: issuer_kp.public_key(),
-            subject: root_kp.public_key(),
+            issuer: issuer_kp.public_key().id(),
+            subject: root_kp.public_key().id(),
             scope: scope.clone(),
             issued_at: 1_000,
             expires_at: 10_000,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &issuer_kp,
+        &role_signer(AuthorityRole::Capability, &issuer_kp),
     )
     .expect("sign root capability");
     let child = make_delegated_capability_token("cap-risk-child", &leaf_kp, &root_kp, &root);
@@ -363,7 +367,10 @@ fn test_behavioral_feed_export_surfaces() {
         Some("payment-risk-2"),
     );
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(
+            &receipt_db_path,
+            &[root_kp.public_key(), issuer_kp.public_key()],
+        );
         store
             .record_capability_snapshot(&root, None)
             .expect("record root lineage");
@@ -373,7 +380,7 @@ fn test_behavioral_feed_export_surfaces() {
 
         let seq = store
             .append_chio_receipt_returning_seq(&make_governed_financial_receipt_signed_by(
-                &checkpoint_kp,
+                &test_kernel_keypair(),
                 "rc-risk-1",
                 "cap-risk-child",
                 &leaf_hex,
@@ -395,8 +402,7 @@ fn test_behavioral_feed_export_surfaces() {
             .into_iter()
             .map(|(_, bytes)| bytes)
             .collect::<Vec<_>>();
-        let checkpoint =
-            build_checkpoint(1, seq, seq, &bytes, &checkpoint_kp).expect("build checkpoint");
+        let checkpoint = build_test_checkpoint(1, seq, seq, &bytes);
         store
             .store_checkpoint(&checkpoint)
             .expect("store checkpoint");
@@ -444,9 +450,7 @@ fn test_behavioral_feed_export_surfaces() {
     );
     let feed: SignedBehavioralFeed =
         serde_json::from_str(&response_text).expect("parse behavioral feed");
-    assert!(feed
-        .verify_signature(&feed.signer_key)
-        .expect("verify behavioral feed signature"));
+    verify_test_service_export(&feed);
     assert_eq!(feed.body.schema, "chio.behavioral-feed.v1");
     assert_eq!(feed.body.filters.receipt_limit, Some(200));
     assert_eq!(feed.body.privacy.matching_receipts, 2);
@@ -581,10 +585,11 @@ fn test_runtime_attestation_appraisal_export_surfaces() {
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     let report: SignedRuntimeAttestationAppraisalReport =
         response.json().expect("parse signed appraisal report");
-    assert!(report
-        .verify_signature(&report.signer_key)
-        .expect("verify signed runtime appraisal"));
-    assert_eq!(report.signer_key, test_kernel_keypair().public_key());
+    verify_test_service_export(&report);
+    assert_eq!(
+        report.signer,
+        test_trust_service_attestation_keypair().public_key().id()
+    );
     assert_eq!(
         report.body.schema,
         "chio.runtime-attestation.appraisal-report.v1"
@@ -745,9 +750,7 @@ fn test_runtime_attestation_appraisal_result_import_export_surfaces() {
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     let exported: SignedRuntimeAttestationAppraisalResult =
         response.json().expect("parse signed appraisal result");
-    assert!(exported
-        .verify_signature(&exported.signer_key)
-        .expect("verify signed appraisal result"));
+    verify_test_service_export(&exported);
     assert_eq!(
         exported.body.schema,
         "chio.runtime-attestation.appraisal-result.v1"
@@ -780,7 +783,9 @@ fn test_runtime_attestation_appraisal_result_import_export_surfaces() {
 
     let import_policy = RuntimeAttestationImportedAppraisalPolicy {
         trusted_issuers: vec!["did:chio:test:remote-exporter".to_string()],
-        trusted_signer_keys: vec![exported.signer_key.to_hex()],
+        trusted_signer_keys: vec![test_trust_service_attestation_keypair()
+            .public_key()
+            .to_text()],
         allowed_verifier_families: vec![
             chio_core::appraisal::AttestationVerifierFamily::GoogleAttestation,
         ],
@@ -850,7 +855,9 @@ fn test_runtime_attestation_appraisal_result_import_export_surfaces() {
 
     let rejecting_policy = RuntimeAttestationImportedAppraisalPolicy {
         trusted_issuers: vec!["did:chio:test:remote-exporter".to_string()],
-        trusted_signer_keys: vec![exported.signer_key.to_hex()],
+        trusted_signer_keys: vec![test_trust_service_attestation_keypair()
+            .public_key()
+            .to_text()],
         allowed_verifier_families: vec![
             chio_core::appraisal::AttestationVerifierFamily::GoogleAttestation,
         ],
@@ -873,7 +880,7 @@ fn test_runtime_attestation_appraisal_result_import_export_surfaces() {
     let import_signers_path = dir.join("import-signers.json");
     std::fs::write(
         &import_signers_path,
-        serde_json::json!({ "signerPublicKeys": [exported.signer_key.to_text()] }).to_string(),
+        serde_json::json!({ "signerPublicKeys": [test_trust_service_attestation_keypair().public_key().to_text()] }).to_string(),
     )
     .expect("write import signer pins");
     let unpinned_import_output = Command::new(env!("CARGO_BIN_EXE_chio"))
@@ -1038,9 +1045,7 @@ fn test_runtime_attestation_appraisal_result_qualification_covers_mixed_provider
         assert_eq!(response.status(), reqwest::StatusCode::OK);
         let exported: SignedRuntimeAttestationAppraisalResult =
             response.json().expect("parse signed appraisal result");
-        assert!(exported
-            .verify_signature(&exported.signer_key)
-            .expect("verify signed appraisal result"));
+        verify_test_service_export(&exported);
         assert_eq!(exported.body.issuer, issuer);
         assert_eq!(
             exported.body.appraisal.verifier.verifier_family,
@@ -1091,7 +1096,9 @@ fn test_runtime_attestation_appraisal_result_qualification_covers_mixed_provider
 
         let import_policy = RuntimeAttestationImportedAppraisalPolicy {
             trusted_issuers: vec![exported.body.issuer.clone()],
-            trusted_signer_keys: vec![exported.signer_key.to_hex()],
+            trusted_signer_keys: vec![test_trust_service_attestation_keypair()
+                .public_key()
+                .to_text()],
             allowed_verifier_families: vec![provider.expected_family],
             max_result_age_seconds: Some(300),
             max_evidence_age_seconds: Some(300),
@@ -1154,7 +1161,9 @@ fn test_runtime_attestation_appraisal_result_qualification_covers_mixed_provider
 
     let contradictory_policy = RuntimeAttestationImportedAppraisalPolicy {
         trusted_issuers: vec![exported_google.body.issuer.clone()],
-        trusted_signer_keys: vec![exported_google.signer_key.to_hex()],
+        trusted_signer_keys: vec![test_trust_service_attestation_keypair()
+            .public_key()
+            .to_text()],
         allowed_verifier_families: vec![
             chio_core::appraisal::AttestationVerifierFamily::GoogleAttestation,
         ],
@@ -1195,7 +1204,9 @@ fn test_runtime_attestation_appraisal_result_qualification_covers_mixed_provider
 
     let unsupported_family_policy = RuntimeAttestationImportedAppraisalPolicy {
         trusted_issuers: vec![exported_google.body.issuer.clone()],
-        trusted_signer_keys: vec![exported_google.signer_key.to_hex()],
+        trusted_signer_keys: vec![test_trust_service_attestation_keypair()
+            .public_key()
+            .to_text()],
         allowed_verifier_families: vec![chio_core::appraisal::AttestationVerifierFamily::AzureMaa],
         max_result_age_seconds: Some(300),
         max_evidence_age_seconds: Some(300),
@@ -1235,7 +1246,9 @@ fn test_runtime_attestation_appraisal_result_qualification_covers_mixed_provider
 
     let stale_evidence_policy = RuntimeAttestationImportedAppraisalPolicy {
         trusted_issuers: vec![exported_google.body.issuer.clone()],
-        trusted_signer_keys: vec![exported_google.signer_key.to_hex()],
+        trusted_signer_keys: vec![test_trust_service_attestation_keypair()
+            .public_key()
+            .to_text()],
         allowed_verifier_families: vec![
             chio_core::appraisal::AttestationVerifierFamily::GoogleAttestation,
         ],
@@ -1294,15 +1307,22 @@ fn test_runtime_attestation_appraisal_result_qualification_covers_mixed_provider
     )
     .expect("build fresh trusted-exporter result");
     let replay_signer = Keypair::generate();
-    let signed_fresh_result =
-        SignedRuntimeAttestationAppraisalResult::sign(fresh_result, &replay_signer)
-            .expect("sign fresh trusted-exporter result");
-    assert!(signed_fresh_result
-        .verify_signature(&signed_fresh_result.signer_key)
-        .expect("verify trusted exporter fixture"));
+    let signed_fresh_result = SignedRuntimeAttestationAppraisalResult::sign(
+        fresh_result,
+        &role_signer(AuthorityRole::TrustServiceAttestation, &replay_signer),
+    )
+    .expect("sign fresh trusted-exporter result");
+    signed_fresh_result
+        .clone()
+        .verify_as(
+            &replay_signer.public_key().id(),
+            &chio_core::crypto::KeySet::from_untrusted_keys([replay_signer.public_key()])
+                .expect("replay exporter key set"),
+        )
+        .expect("verify trusted exporter fixture");
     let replay_policy = RuntimeAttestationImportedAppraisalPolicy {
         trusted_issuers: vec!["did:chio:test:stale-replay-exporter".to_string()],
-        trusted_signer_keys: vec![replay_signer.public_key().to_hex()],
+        trusted_signer_keys: vec![replay_signer.public_key().to_text()],
         allowed_verifier_families: vec![
             chio_core::appraisal::AttestationVerifierFamily::GoogleAttestation,
         ],
@@ -1355,9 +1375,11 @@ fn test_runtime_attestation_appraisal_result_qualification_covers_mixed_provider
         &replay_report,
     )
     .expect("build stale replay result");
-    let signed_stale_replay =
-        SignedRuntimeAttestationAppraisalResult::sign(stale_replay_result, &replay_signer)
-            .expect("sign stale replay result");
+    let signed_stale_replay = SignedRuntimeAttestationAppraisalResult::sign(
+        stale_replay_result,
+        &role_signer(AuthorityRole::TrustServiceAttestation, &replay_signer),
+    )
+    .expect("sign stale replay result");
     let stale_replay_response = client
         .post(format!(
             "{base_url}/v1/reports/runtime-attestation-appraisal/import"

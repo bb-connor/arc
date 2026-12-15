@@ -63,7 +63,6 @@ fn chio_trust_emergency_stops_and_resumes_edge_admissions() {
     let auth_token = "edge-token";
     let admin_token = "edge-admin-token";
     let control_token = "control-token";
-    let authority_workload_token = "authority-workload-token";
     let kernel_host_token = trust_access::kernel_host_token(control_token);
     let client = Client::builder()
         .timeout(HTTP_CLIENT_TIMEOUT)
@@ -77,7 +76,6 @@ fn chio_trust_emergency_stops_and_resumes_edge_admissions() {
             spawn_trust_control_service(
                 listen,
                 control_token,
-                authority_workload_token,
                 &receipt_db_path,
                 &authority_db_path,
                 &joint_authority_db_path,
@@ -88,11 +86,6 @@ fn chio_trust_emergency_stops_and_resumes_edge_admissions() {
     let control_url = format!("http://{control_listen}");
     let authority = get_control_authority(&client, &control_url, &kernel_host_token);
     assert_eq!(authority.status(), reqwest::StatusCode::OK);
-    let authority: Value = authority.json().expect("control authority json");
-    let public_key = authority["publicKey"]
-        .as_str()
-        .expect("authority public key")
-        .to_string();
     let (listen, _server) = spawn_with_bind_retry(
         &client,
         "control-backed MCP server",
@@ -104,9 +97,6 @@ fn chio_trust_emergency_stops_and_resumes_edge_admissions() {
                 admin_token,
                 &control_url,
                 control_token,
-                &public_key,
-                &[],
-                authority_workload_token,
             )
         },
         wait_for_server_result,

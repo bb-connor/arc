@@ -90,9 +90,7 @@ fn test_liability_provider_registry_issue_list_and_resolve_surfaces() {
     let issued: SignedLiabilityProvider = issue_response
         .json()
         .expect("parse issued liability provider");
-    assert!(issued
-        .verify_signature(&issued.signer_key)
-        .expect("verify liability provider signature"));
+    verify_test_service_export(&issued);
     assert_eq!(issued.body.report.provider_id, "carrier-alpha");
 
     let list_response = client
