@@ -38,7 +38,7 @@ remaining-security-work item 2; `docs/security/signed-json-boundaries.md`.
 ## Completion
 
 All four tasks are complete as local source work and focused qualification.
-The [execution record](../../reviews/2026-09-30-trust-reader-boundaries-execution.md)
+The [execution record](../../history/reviews/2026-09-30-trust-reader-boundaries-execution.md)
 records the contracts, review resolutions, exact evidence and residual gates.
 The final 20-package campaign passes 1,964 tests with zero failures and three
 existing ignored cases; CLI test consumers also compile with Iroh enabled.
@@ -54,7 +54,7 @@ or live activation is included in this delivery.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [trust, guard, platform and economy readers review](../../reviews/2026-10-01-execution-review-trust-guard-platform-economy-readers.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [trust, guard, platform and economy readers review](../../history/reviews/2026-10-01-execution-review-trust-guard-platform-economy-readers.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** All four tasks are done. Delivery reports now bind the batch digest, recipient, schema and frame verdicts.
 

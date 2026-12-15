@@ -8,7 +8,7 @@ Run both commands from the repo root:
 
 ```sh
 ./scripts/check-chio-go.sh
-./scripts/check-chio-go-release.sh
+./scripts/check-sdk-release.sh go
 ```
 
 The release qualification script verifies:

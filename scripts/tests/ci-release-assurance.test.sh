@@ -83,7 +83,7 @@ def check_chio_cpp_drogon_coverage() -> None:
         '"sdks/cpp/chio-drogon/**"',
         '"scripts/check-chio-drogon*.sh"',
         "./scripts/check-chio-drogon.sh",
-        "./scripts/check-chio-drogon-release.sh",
+        "./scripts/check-sdk-release.sh drogon",
     ]
     missing = [marker for marker in markers if marker not in text]
     require(not missing, "chio-cpp workflow missing chio-drogon marker(s): " + ", ".join(missing))

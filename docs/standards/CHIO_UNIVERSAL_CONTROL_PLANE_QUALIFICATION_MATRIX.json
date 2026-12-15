@@ -102,16 +102,16 @@
       "summary": "The qualification package combines exercised authoritative route tests with explicit operator-boundary evidence instead of relying on a single in-process narrative.",
       "witnesses": [
         "scripts/qualify-universal-control-plane.sh",
-        "docs/release/CHIO_UNIVERSAL_CONTROL_PLANE_RUNBOOK.md",
-        "docs/release/CHIO_UNIVERSAL_CONTROL_PLANE_PARTNER_PROOF.md"
+        "docs/history/release/CHIO_UNIVERSAL_CONTROL_PLANE_RUNBOOK.md",
+        "docs/history/release/CHIO_UNIVERSAL_CONTROL_PLANE_PARTNER_PROOF.md"
       ]
     },
     {
       "id": "ECO3-02",
       "summary": "Operator-grade deployment and reviewer material document trust boundaries, route planning behavior, failure handling, and receipt continuity for the qualified surfaces.",
       "witnesses": [
-        "docs/release/CHIO_UNIVERSAL_CONTROL_PLANE_RUNBOOK.md",
-        "docs/release/CHIO_UNIVERSAL_CONTROL_PLANE_PARTNER_PROOF.md"
+        "docs/history/release/CHIO_UNIVERSAL_CONTROL_PLANE_RUNBOOK.md",
+        "docs/history/release/CHIO_UNIVERSAL_CONTROL_PLANE_PARTNER_PROOF.md"
       ]
     },
     {

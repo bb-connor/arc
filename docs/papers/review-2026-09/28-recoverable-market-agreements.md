@@ -133,7 +133,7 @@ formatting, whitespace and the paper build are checked separately.
 The paper now explicitly distinguishes signed agreement/reservation evidence
 from completed work and guaranteed funds. It builds at 12 pages and 4,999 body
 words. Commands, retained public transcripts, logs and source hashes are indexed
-in [the evidence manifest](evidence/28-recoverable-market-agreements/manifest.json).
+in the evidence manifest.
 The work is uncommitted on the checkout based on
 `2b3b5af8cbfbc6f16ce6005de3f97cd149803b81`; it has no exact-commit remote CI or
 release qualification.

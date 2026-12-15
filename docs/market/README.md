@@ -68,7 +68,7 @@ nothing in the shipped profiles depends on it.
 Single-operator: the venue runs inside the trust-control plane with SQLite
 durability. Operator duties (governance pins, status-epoch publication
 cadence, backup and equivocation handling, freeze procedures) are in the
-[finding market runbook](../release/CHIO_FINDING_MARKET_RUNBOOK.md). The
+[finding market runbook](../history/release/CHIO_FINDING_MARKET_RUNBOOK.md). The
 `chio finding` CLI covers publish, search, verify, buy, challenge, and
 status.
 

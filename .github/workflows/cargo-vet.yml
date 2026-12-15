@@ -20,7 +20,7 @@ on:
       - "scripts/tests/check-supply-chain-workflows.test.py"
       - "scripts/render-vcpkg-release.py"
       - "scripts/tests/render-vcpkg-release.test.py"
-      - "tools/vcpkg-overlay/**"
+      - "sdks/cpp/vcpkg-overlay/**"
       - "docs/security/audits/**"
       - ".github/workflows/cargo-vet.yml"
   pull_request:
@@ -38,7 +38,7 @@ on:
       - "scripts/tests/check-supply-chain-workflows.test.py"
       - "scripts/render-vcpkg-release.py"
       - "scripts/tests/render-vcpkg-release.test.py"
-      - "tools/vcpkg-overlay/**"
+      - "sdks/cpp/vcpkg-overlay/**"
       - "docs/security/audits/**"
       - ".github/workflows/cargo-vet.yml"
 

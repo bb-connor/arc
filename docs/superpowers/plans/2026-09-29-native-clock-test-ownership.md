@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust, SQLite, Cargo, Python inventory gates.
 
-**Spec:** `docs/security/engineering-standard.md` rules 1.1-1.5; `docs/superpowers/plans/2026-09-26-security-engineering-excellence.md` Packet 7 and correction 4A; `docs/reviews/2026-09-28-remaining-security-work.md` item 4.
+**Spec:** `docs/security/engineering-standard.md` rules 1.1-1.5; `docs/superpowers/plans/2026-09-26-security-engineering-excellence.md` Packet 7 and correction 4A; `docs/history/reviews/2026-09-28-remaining-security-work.md` item 4.
 
 ## Global constraints
 
@@ -64,7 +64,7 @@
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [module ownership review](../../reviews/2026-10-01-execution-review-module-ownership.md), [accounting and clocks review](../../reviews/2026-10-01-execution-review-accounting-clocks.md), [campaign audit](../../reviews/2026-10-01-execution-review-campaign-audit.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [module ownership review](../../history/reviews/2026-10-01-execution-review-module-ownership.md), [accounting and clocks review](../../history/reviews/2026-10-01-execution-review-accounting-clocks.md), [campaign audit](../../history/reviews/2026-10-01-execution-review-campaign-audit.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** Test ownership conforms on bodies, inventories and selectors: 845 bodies and the 1,491-name multiset preserved, all 219 selectors resolve; fixture separation is partial. On the clock half the fixtures are done, production bypass repair is partial, and this plan's own constraint against production test clocks was broken.
 

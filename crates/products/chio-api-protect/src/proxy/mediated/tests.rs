@@ -1,8 +1,10 @@
 use super::*;
 use crate::evaluator::DurableAdmissionStores;
+use chio_core_types::crypto::Keypair;
 use chio_kernel::budget_store::{BudgetStore, InMemoryBudgetStore};
 use chio_kernel::CallerExecutionReport;
 use chio_test_support::prelude::*;
+use test_custody::authoritative_spend;
 use tower::ServiceExt;
 
 #[path = "tests/dpop_authority.rs"]
@@ -367,7 +369,6 @@ use chio_core_types::capability::governance::{
     GovernedTransactionIntent, MeteredBillingContext, MeteredBillingQuote, MeteredSettlementMode,
 };
 use chio_core_types::capability::scope::{Constraint, MonetaryAmount};
-use chio_core_types::receipt::authoritative_spend::is_authoritative_spend_receipt;
 use chio_kernel::dpop::{sign_dpop_proof, DpopProof, DpopProofBody, DPOP_SCHEMA};
 
 fn issue_governed_capability(
@@ -1529,7 +1530,6 @@ async fn reserved_hold_reaper_handle_is_retained_not_detached() {
 async fn reconcile_returns_authoritative_receipt_when_persistence_fails() {
     let signer = Keypair::generate();
     let agent = Keypair::generate();
-    let signer_pub = signer.public_key();
     let budget: Arc<dyn BudgetStore> = Arc::new(InMemoryBudgetStore::new());
     let kernel = issuing_kernel(&signer, Arc::clone(&budget), &[]);
     let cap =
@@ -1586,7 +1586,7 @@ async fn reconcile_returns_authoritative_receipt_when_persistence_fails() {
     let receipt: ChioReceipt = serde_json::from_value(reconciled["receipt"].clone()).unwrap();
     let nonce: SignedExecutionNonce = serde_json::from_value(nonce_json).unwrap();
     assert_eq!(
-        is_authoritative_spend_receipt(&receipt, &[signer_pub], &nonce),
+        authoritative_spend(&receipt, &nonce),
         Ok(()),
         "a persistence failure after settlement must still return the authoritative receipt"
     );

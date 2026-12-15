@@ -167,8 +167,8 @@ pub struct OpenAiAdapterConfig {
     pub server_name: String,
     /// Server version.
     pub server_version: String,
-    /// Public key.
-    pub public_key: String,
+    /// The Manifest-role key that the generated manifest names as its signer.
+    pub signer: chio_core::crypto::KeyId,
 }
 
 /// Execution context required to route OpenAI tool calls through the kernel.
@@ -253,7 +253,7 @@ impl ChioOpenAiAdapter {
             tools: all_tools,
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: config.public_key.clone(),
+            signer: config.signer,
         };
 
         chio_manifest::validate_manifest(&manifest)?;

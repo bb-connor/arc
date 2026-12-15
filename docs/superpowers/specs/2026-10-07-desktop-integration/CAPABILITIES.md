@@ -3,7 +3,7 @@
 Status: accepted planning direction, amended 2026-10-08. Source existence,
 roadmap intent and installed qualification are distinct; this matrix is a
 crosswalk, not a new API or claim registry. Sources use the aliases in
-[PROGRAM-MAP](../../../architecture/PROGRAM-MAP.md) and the paths in
+[PROGRAM-MAP](../../../internal/architecture/PROGRAM-MAP.md) and the paths in
 [NORTH-STAR-FLOWS section 10](NORTH-STAR-FLOWS.md#10-sources). Cases are in
 [CASES](CASES.md).
 

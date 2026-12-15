@@ -7,7 +7,7 @@
 > issuer and all three governance issuer/digest leaves to receiver-owned state.
 > Their census is 27 equality-bound, one domain-bound and eight uncompared
 > leaves, with the other classes unchanged. Substitution of the lease issuer
-> with the other participant now denies. The [integration report](../../market/open-agent-work/execution/14-native-integration-results.md)
+> with the other participant now denies. The [integration report](../../research/open-agent-work/execution/14-native-integration-results.md)
 > records current verification; the older counts and acceptance examples below
 > must not be cited as claims about that candidate.
 

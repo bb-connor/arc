@@ -71,7 +71,7 @@ fn hosted_mcp_rejects_cross_tenant_session_reuse() {
     let admin_token = "admin-secret";
     let signing_key = Keypair::generate();
     let server = start_jwt_http_server(
-        &signing_key.public_key().to_hex(),
+        &signing_key.public_key().to_text(),
         issuer,
         audience,
         admin_token,
@@ -152,7 +152,7 @@ fn hosted_mcp_isolates_receipt_and_trust_attribution_by_session() {
     let admin_token = "admin-secret";
     let signing_key = Keypair::generate();
     let server = start_jwt_http_server(
-        &signing_key.public_key().to_hex(),
+        &signing_key.public_key().to_text(),
         issuer,
         audience,
         admin_token,
@@ -244,7 +244,7 @@ fn hosted_mcp_rejects_session_reuse_when_authorization_context_drifts() {
     let admin_token = "admin-secret";
     let signing_key = Keypair::generate();
     let server = start_jwt_http_server(
-        &signing_key.public_key().to_hex(),
+        &signing_key.public_key().to_text(),
         issuer,
         audience,
         admin_token,
@@ -368,7 +368,7 @@ fn hosted_mcp_dedicated_sessions_require_exact_oauth_bearer_continuity() {
     let admin_token = "admin-secret";
     let signing_key = Keypair::generate();
     let server = start_jwt_http_server(
-        &signing_key.public_key().to_hex(),
+        &signing_key.public_key().to_text(),
         issuer,
         audience,
         admin_token,

@@ -7,7 +7,7 @@
 # exists under fuzz/corpus/<target>/. A workflow restricts the build to a
 # subset through .clusterfuzzlite/selected-targets (see below).
 #
-# Companion docs in docs/fuzzing/continuous.md (ClusterFuzzLite bridge section).
+# Companion docs in docs/operations/testing/continuous.md (ClusterFuzzLite bridge section).
 #
 # This script mirrors fuzz/oss-fuzz/build.sh. The two scripts MUST enumerate
 # the same target set; the OSS-Fuzz copy is the source-of-truth, so any new

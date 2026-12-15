@@ -43,7 +43,8 @@ chio api protect --listen 0.0.0.0:9090 --upstream http://127.0.0.1:8080 \
   --tls-key /run/chio/tls/public-key.pem --tls-profile public
 
 chio mcp serve-http --listen 0.0.0.0:8931 --policy /etc/chio/policy.yaml \
-  --server-id tools --cage-policy /etc/chio/cage.json \
+  --server-id tools --admin-token "$CHIO_ADMIN_TOKEN" \
+  --cage-policy /etc/chio/cage.json \
   --cage-policy-signer "$CAGE_POLICY_SIGNER" \
   --tls-cert /run/chio/tls/public-chain.pem \
   --tls-key /run/chio/tls/public-key.pem --tls-profile public \
@@ -116,5 +117,5 @@ trusted middleware; backend details are absent from the wire response. Success
 confirms this backend's state and does not claim cluster convergence or cancel
 work already executing.
 
-See the [execution record](../reviews/2026-10-03-transport-revocation-execution.md)
+See the [execution record](../history/reviews/2026-10-03-transport-revocation-execution.md)
 for local qualification and the remaining hosted, platform and release gates.
