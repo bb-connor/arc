@@ -49,6 +49,13 @@ pub fn dispatch_key() -> Keypair {
 pub fn approver_key() -> Keypair {
     Keypair::from_seed(&[87; 32])
 }
+/// The host's Manifest-role key for native servers such as mailboxes.
+pub fn manifest_signer() -> RoleSigner {
+    RoleSigner::new(
+        AuthorityRole::Manifest,
+        Arc::new(Keypair::from_seed(&[88; 32])),
+    )
+}
 
 /// This fixed test enrollment survives reopen independently of the journal.
 /// Only the Receipt slot is eligible to authenticate stored receipts.

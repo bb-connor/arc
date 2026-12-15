@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use chio_core_types::capability::attenuation::scope_hash;
 use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner, Signer};
 use chio_kernel::{
     ChioKernel, KernelError, NestedFlowBridge, ToolCallOutput, ToolCallResponse,
     ToolInvocationContext, ToolInvocationCost, ToolRefusal, ToolServerConnection, Verdict,
@@ -19,6 +19,41 @@ use serde_json::{json, Value};
 use support::Result;
 
 struct Unused;
+
+#[test]
+fn manifest_names_the_host_manifest_signer_and_other_roles_are_refused() -> Result {
+    let directory = tempfile::tempdir()?;
+    let kernel = support::kernel(directory.path(), Box::new(Unused))?;
+    let wrong_role = RoleSigner::new(
+        AuthorityRole::Capability,
+        Arc::new(Keypair::from_seed(&[88; 32])),
+    );
+    assert!(matches!(
+        MailboxServer::open(
+            directory.path().join("refused.db"),
+            &kernel,
+            &wrong_role,
+            config()
+        ),
+        Err(ProcessError::Configuration(
+            "mailbox manifests require a Manifest-role signer"
+        ))
+    ));
+    let signer = support::manifest_signer();
+    let server = MailboxServer::open(
+        directory.path().join("mailboxes.db"),
+        &kernel,
+        &signer,
+        config(),
+    )?;
+    let manifest = server.manifest();
+    assert_eq!(manifest.signer, signer.public_key()?.id());
+    chio_manifest::verify_manifest(
+        &chio_manifest::sign_manifest(&manifest, &signer)?,
+        &signer.public_key()?,
+    )?;
+    Ok(())
+}
 
 #[test]
 fn mailbox_store_without_sender_and_claim_columns_is_refused() -> Result {
@@ -36,7 +71,7 @@ fn mailbox_store_without_sender_and_claim_columns_is_refused() -> Result {
     }
     let kernel = support::kernel(directory.path(), Box::new(Unused))?;
     assert!(matches!(
-        MailboxServer::open(&path, &kernel, config()),
+        MailboxServer::open(&path, &kernel, &support::manifest_signer(), config()),
         Err(ProcessError::Configuration(
             "mailbox store layout does not match this runtime"
         ))
@@ -167,8 +202,13 @@ async fn committed_renewal_with_unknown_kernel_outcome_is_not_redispatched() -> 
         let mut kernel = Arc::try_unwrap(support::kernel(directory.path(), Box::new(Unused))?)
             .map_err(|_| "shared kernel")?;
         let registry = ProcessRegistry::open(directory.path().join("process.db"), &kernel)?;
-        let server =
-            MailboxServer::open(&database, &kernel, channels.clone())?.attest_senders(registry);
+        let server = MailboxServer::open(
+            &database,
+            &kernel,
+            &support::manifest_signer(),
+            channels.clone(),
+        )?
+        .attest_senders(registry);
         let names = server.tool_names();
         let names: Vec<_> = names.iter().map(String::as_str).collect();
         let grants = scope(&names);
@@ -265,7 +305,12 @@ fn scope(names: &[&str]) -> ChioScope {
 fn kernel(path: &Path) -> Result<Arc<ChioKernel>> {
     let mut kernel = Arc::try_unwrap(support::kernel(path, Box::new(Unused))?)
         .map_err(|_| "test kernel still shared")?;
-    let server = MailboxServer::open(path.join("mailboxes.db"), &kernel, config())?;
+    let server = MailboxServer::open(
+        path.join("mailboxes.db"),
+        &kernel,
+        &support::manifest_signer(),
+        config(),
+    )?;
     chio_manifest::validate_manifest(&server.manifest())?;
     let names = server.tool_names();
     let names: Vec<_> = names.iter().map(String::as_str).collect();
@@ -282,8 +327,13 @@ fn attesting_kernel_with(path: &Path, channels: Vec<MailboxConfig>) -> Result<Ar
     let mut kernel = Arc::try_unwrap(support::kernel(path, Box::new(Unused))?)
         .map_err(|_| "test kernel still shared")?;
     let registry = ProcessRegistry::open(path.join("process.db"), &kernel)?;
-    let server =
-        MailboxServer::open(path.join("mailboxes.db"), &kernel, channels)?.attest_senders(registry);
+    let server = MailboxServer::open(
+        path.join("mailboxes.db"),
+        &kernel,
+        &support::manifest_signer(),
+        channels,
+    )?
+    .attest_senders(registry);
     let names = server.tool_names();
     let names: Vec<_> = names.iter().map(String::as_str).collect();
     kernel.set_capability_trust_root(support::issuer().public_key(), scope_hash(&scope(&names))?);
@@ -466,7 +516,12 @@ async fn renewal_requires_its_grant_and_replays_the_original_deadline_after_rest
     // manufacture the kernel-selected claimant.
     drop(runtime);
     let plain_kernel = support::kernel(directory.path(), Box::new(Unused))?;
-    let plain = MailboxServer::open(directory.path().join("plain.db"), &plain_kernel, channels)?;
+    let plain = MailboxServer::open(
+        directory.path().join("plain.db"),
+        &plain_kernel,
+        &support::manifest_signer(),
+        channels,
+    )?;
     assert!(plain.invoke("renew_jobs", renewal, None).await.is_err());
     Ok(())
 }
@@ -587,7 +642,12 @@ async fn real_kernel_scopes_handoffs_and_replays_acknowledged_payloads_after_res
 async fn pending_capacity_lifetime_limits_and_message_keys_survive_acknowledgement() -> Result {
     let directory = tempfile::tempdir()?;
     let kernel = kernel(directory.path())?;
-    let server = MailboxServer::open(directory.path().join("mailboxes.db"), &kernel, config())?;
+    let server = MailboxServer::open(
+        directory.path().join("mailboxes.db"),
+        &kernel,
+        &support::manifest_signer(),
+        config(),
+    )?;
     for sequence in 1..=3 {
         let sent = server.invoke("send_jobs", json!({"message_key": format!("message-{sequence}"), "payload": {"data": sequence}}), None).await?;
         assert_eq!(sent["sequence"], sequence.to_string());
@@ -662,7 +722,12 @@ async fn byte_capacity_frees_after_ack_and_full_results_need_a_new_poll() -> Res
     let kernel = kernel(directory.path())?;
     let mut channels = config();
     channels[0].limits.max_pending_messages = 2;
-    let server = MailboxServer::open(directory.path().join("bytes.db"), &kernel, channels)?;
+    let server = MailboxServer::open(
+        directory.path().join("bytes.db"),
+        &kernel,
+        &support::manifest_signer(),
+        channels,
+    )?;
     // Both fit the per-message and count limits, but not the combined byte limit.
     // Canonical UTF-8 bytes include the JSON string quotes.
     let payload = json!("é".repeat(40));
@@ -718,11 +783,13 @@ async fn capacity_serializes_across_independent_database_connections() -> Result
     let first = Arc::new(MailboxServer::open(
         directory.path().join("mailboxes.db"),
         &kernel,
+        &support::manifest_signer(),
         config(),
     )?);
     let second = Arc::new(MailboxServer::open(
         directory.path().join("mailboxes.db"),
         &kernel,
+        &support::manifest_signer(),
         config(),
     )?);
     let barrier = Arc::new(tokio::sync::Barrier::new(8));
@@ -751,12 +818,19 @@ async fn capacity_serializes_across_independent_database_connections() -> Result
     assert_eq!(sent, 1);
     let mut changed = config();
     changed[0].limits.max_messages += 1;
-    assert!(MailboxServer::open(directory.path().join("mailboxes.db"), &kernel, changed).is_err());
+    assert!(MailboxServer::open(
+        directory.path().join("mailboxes.db"),
+        &kernel,
+        &support::manifest_signer(),
+        changed
+    )
+    .is_err());
     let other_directory = tempfile::tempdir()?;
     let other_kernel = support::kernel(other_directory.path(), Box::new(Unused))?;
     assert!(MailboxServer::open(
         directory.path().join("mailboxes.db"),
         &other_kernel,
+        &support::manifest_signer(),
         config()
     )
     .is_err());
@@ -804,8 +878,13 @@ async fn attesting_servers_refuse_sends_without_a_kernel_caller() -> Result {
     let directory = tempfile::tempdir()?;
     let kernel = support::kernel(directory.path(), Box::new(Unused))?;
     let registry = ProcessRegistry::open(directory.path().join("process.db"), &kernel)?;
-    let server = MailboxServer::open(directory.path().join("mailboxes.db"), &kernel, config())?
-        .attest_senders(registry);
+    let server = MailboxServer::open(
+        directory.path().join("mailboxes.db"),
+        &kernel,
+        &support::manifest_signer(),
+        config(),
+    )?
+    .attest_senders(registry);
     let send = json!({"message_key": "review", "payload": {"text": "ready"}});
     assert!(server.invoke("send_jobs", send, None).await.is_err());
     let receive = json!({"after_sequence": "0", "limit": 1});
@@ -1076,10 +1155,20 @@ async fn claim_leases_are_measured_on_the_kernel_authority_clock() -> Result {
 async fn claims_require_an_attested_caller() -> Result {
     let directory = tempfile::tempdir()?;
     let kernel = support::kernel(directory.path(), Box::new(Unused))?;
-    let unattested = MailboxServer::open(directory.path().join("plain.db"), &kernel, config())?;
+    let unattested = MailboxServer::open(
+        directory.path().join("plain.db"),
+        &kernel,
+        &support::manifest_signer(),
+        config(),
+    )?;
     let registry = ProcessRegistry::open(directory.path().join("process.db"), &kernel)?;
-    let attesting = MailboxServer::open(directory.path().join("mailboxes.db"), &kernel, config())?
-        .attest_senders(registry);
+    let attesting = MailboxServer::open(
+        directory.path().join("mailboxes.db"),
+        &kernel,
+        &support::manifest_signer(),
+        config(),
+    )?
+    .attest_senders(registry);
     for server in [&unattested, &attesting] {
         assert!(server
             .invoke("claim_jobs", json!({"limit": 1, "lease_ms": 1000}), None)

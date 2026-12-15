@@ -174,6 +174,7 @@ fn host(path: &Path) -> Result<(Arc<ChioKernel>, ProcessRuntime)> {
     let mailbox = MailboxServer::open(
         path.join("mailboxes.db"),
         &kernel,
+        &support::manifest_signer(),
         vec![MailboxConfig {
             id: "jobs".into(),
             renewable_leases: false,
