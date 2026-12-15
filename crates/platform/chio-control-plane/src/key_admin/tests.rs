@@ -120,8 +120,18 @@ fn each_operation_takes_only_its_own_slots() -> Outcome {
         witness_roster_id: chio_keyring::WitnessRosterId::new("roster")?,
         witness_roster_binding: Hash::from_bytes([1; 32]),
     };
-    assert!(slot_allowed(&KeyLogOperation::Genesis, Bootstrap));
-    assert!(!slot_allowed(&KeyLogOperation::Genesis, NewKey));
+    assert!(slot_allowed(
+        &KeyLogOperation::Genesis {
+            role: AuthorityRole::Receipt
+        },
+        Bootstrap
+    ));
+    assert!(!slot_allowed(
+        &KeyLogOperation::Genesis {
+            role: AuthorityRole::Receipt
+        },
+        NewKey
+    ));
     assert!(slot_allowed(&rotate, OldKey) && slot_allowed(&rotate, NewKey));
     assert!(!slot_allowed(&rotate, ActiveKey) && !slot_allowed(&rotate, Recovery));
     assert!(slot_allowed(&KeyLogOperation::Retire, ActiveKey));
@@ -150,7 +160,12 @@ fn prepared_events_round_trip_and_are_never_overwritten() -> Outcome {
 #[test]
 fn detached_authorizations_round_trip_with_the_recovery_authorizer() -> Outcome {
     let keypair = Keypair::from_seed(&[6; 32]);
-    let event = body(KeyLogOperation::Genesis, keypair.public_key())?;
+    let event = body(
+        KeyLogOperation::Genesis {
+            role: AuthorityRole::Receipt,
+        },
+        keypair.public_key(),
+    )?;
     let signed = chio_keyring::BootstrapAuthorization::sign(&event, &keypair)?;
     let authorization = DetachedAuthorization {
         schema: DETACHED_AUTHORIZATION_SCHEMA.to_string(),
@@ -257,7 +272,9 @@ mod activation {
             authority_id: AuthorityId::new("authority.key-admin")?,
             key_id: old.public_key().id(),
             public_key: old.public_key(),
-            operation: KeyLogOperation::Genesis,
+            operation: KeyLogOperation::Genesis {
+                role: AuthorityRole::Receipt,
+            },
             effective_at: 1_000,
             verify_until: None,
             reason: None,

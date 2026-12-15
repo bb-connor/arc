@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use chio_core::crypto::{Keypair, PublicKey};
+use chio_core::crypto::PublicKey;
 use chio_kernel::admission_operation::{
     DurableAdmissionMode, OriginalAdmissionAuthorities, StoreMutationFence,
 };

@@ -3,7 +3,7 @@
 //! writes a detached authorization.
 use std::path::Path;
 
-use chio_core_types::crypto::{AuthorityRole, KeyId, PublicKey, Signature};
+use chio_core_types::crypto::{AuthorityRole, KeyId, PublicKey, Signature, Signer};
 use chio_keyring::seed_file::{RoleSeed, SeedBinding};
 use chio_keyring::{
     ActiveKeyAuthorization, BootstrapAuthorization, KeyAuthorizationSlot,
@@ -68,7 +68,7 @@ pub(super) fn slot_allowed(operation: &KeyLogOperation, slot: AuthorizeSlot) -> 
     use AuthorizeSlot::{ActiveKey, Bootstrap, NewKey, OldKey, Recovery};
     matches!(
         (operation, slot),
-        (KeyLogOperation::Genesis, Bootstrap)
+        (KeyLogOperation::Genesis { .. }, Bootstrap)
             | (KeyLogOperation::Rotate { .. }, OldKey | NewKey)
             | (
                 KeyLogOperation::AbortRotation {
@@ -124,7 +124,7 @@ pub fn authorize_prepared_event(request: AuthorizeRequest<'_>) -> Result<KeyAdmi
             "--authorizer-id is required for the recovery slot and accepted for no other",
         ));
     }
-    if matches!(body.operation, KeyLogOperation::Genesis) {
+    if matches!(body.operation, KeyLogOperation::Genesis { .. }) {
         policy
             .verify_genesis_enrolment(body)
             .map_err(keyring_error)?;

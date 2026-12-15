@@ -89,7 +89,7 @@ pub(crate) fn dispatch_key(command: KeyCommands, json_output: bool) -> Result<()
                 .collect::<Result<Vec<_>, _>>()?;
             // A Genesis creates the log; every other event appends to it.
             let store = match prepared.body.operation {
-                chio_keyring::KeyLogOperation::Genesis => {
+                chio_keyring::KeyLogOperation::Genesis { .. } => {
                     chio_keyring::SqliteKeyLogStore::open(&store, policy.clone())
                         .map_err(|error| CliError::cli_other_error(error.to_string()))?
                 }
