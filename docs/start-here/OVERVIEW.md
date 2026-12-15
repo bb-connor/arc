@@ -1,7 +1,7 @@
 # Chio Overview
 
-The long-form tour of Chio: what it is, how to run it, how the kernel is built,
-the integrations, the security model and the formal proofs. The
+The long-form tour of Chio, a post-quantum kernel for agentic computing: what it is, how to
+run it, how the kernel is built, the integrations, the security model and the formal proofs. The
 [README](../../README.md) is the short version.
 
 [Build the CLI from source](../install/README.md), or try the
@@ -13,8 +13,13 @@ the integrations, the security model and the formal proofs. The
 > A2A tells agents how to talk to each other.<br>
 > **Chio proves what an agent was allowed to do, what it cost, and what happened.**
 
-Chio is a Rust kernel that sits between an AI agent and the tools you connect through it.
-It checks every tool call, file read, API request, and payment the agent sends it.
+In agentic computing, the program is no longer an input to the computer. It is an output of it.
+Agents compose their plans as they run, so authority has to be checked at run time, on every call.
+
+Chio is a kernel: the component that mediates the exercise of delegated authority over its
+resources, and records every decision it makes. It is written in Rust, sits between an AI agent
+and the tools you connect through it, and checks every tool call, file read, API request, and
+payment the agent sends it.
 
 Before an agent can do anything, it presents a [signed token](../../spec/PROTOCOL.md#5-capability-contract) that says who it is, what it
 may call, and how much it may spend. Chio checks the token, runs the call, and writes a
@@ -157,7 +162,7 @@ Each hop is a signed link that the kernel rechecks on every call the child makes
 | Two children together outspending their parent | Budgets split in basis points, and a [per-parent registry](../../spec/PROTOCOL.md#sibling-sum-budget-enforcement-w12) rejects oversubscribed siblings at every level of the tree. |
 | A revoked ancestor's workers carrying on | Every ancestor is checked against a [Merkle revocation oracle](../../crates/trust/chio-revocation-oracle) with signed epoch roots. One revocation cuts off the whole subtree beneath it. |
 | A leaked token replayed somewhere else | [Caveats](../../crates/core/chio-core-types/src/capability/caveat.rs) bind the token to a session, an audience, a region, or a time window. |
-| A broken signature scheme | Ed25519 today, with a [hybrid ML-DSA-65 mode](../../crates/core/chio-core-types/src/pq.rs) where post-quantum is required. |
+| A broken signature scheme | Every signature is [ML-DSA-87](../../crates/core/chio-core-types/src/crypto/suite.rs): `pk1` public keys, `sig1` signatures, and `KeyId` signers. There is no Ed25519 and no hybrid signature mode to downgrade to. |
 
 For recursive swarms, the [swarm authority](../../crates/kernel/chio-swarm-authority) verifies the whole task graph before a child task runs. The [example above](../../crates/kernel/chio-swarm-authority/examples/agent_os.rs) builds one end to end.
 
@@ -186,7 +191,7 @@ receipt.
 
 | Primitive | What it does |
 | --- | --- |
-| **[Attenuated capabilities](../../spec/PROTOCOL.md#capability-attenuation)** | Ed25519-signed, time-bounded, budgeted tokens. Delegation proves it is a subset of its parent, so authority can only narrow, never widen. Post-quantum hybrid (ML-DSA-65) is supported. |
+| **[Attenuated capabilities](../../spec/PROTOCOL.md#capability-attenuation)** | ML-DSA-87-signed, time-bounded, budgeted tokens. Delegation proves it is a subset of its parent, so authority can only narrow, never widen. |
 | **[Forgery-resistant receipts](../../spec/PROTOCOL.md#wysiwys-signing-invariant)** | Receipt identity is the hash of its own canonical content; the kernel recomputes that hash before signing and refuses on mismatch. `allow`, `deny`, `cancelled`, and `incomplete` are each signed. |
 | **[A verifiable log](../../spec/PROTOCOL.md#65-checkpoints)** | A content-addressed receipt DAG committed in RFC 6962 Merkle checkpoints. Canonical JSON (RFC 8785) makes a receipt signed in Rust verify byte-for-byte in TypeScript, Python, or Go. |
 | **[A Lean-4 modeled core](../../formal/lean4)** | The pure admission core (verify, resolve, evaluate, sign) is mechanically modeled with a published assumption boundary. |
@@ -199,7 +204,7 @@ receipt.
 | --- | --- |
 | **[Policy that compiles to guards](../../crates/guards/chio-policy)** | HushSpec YAML (allow / warn / deny, with inheritance) compiles directly into native guards. No external policy engine. |
 | **[A guard pipeline you can sandbox](../../crates/guards/chio-guards)** | Forbidden-path, egress/SSRF, secret and PII/PHI, velocity, data-flow, jailbreak, and semantic SQL/vector checks. Custom guards run as fuel-metered WASM with no host access; cloud guardrails attach behind circuit breakers. |
-| **[Self-certifying identity](../../crates/trust/chio-did)** | A `did:chio` is the agent's Ed25519 key: no registry, no CA. Agent Passports and BBS+ selective disclosure travel with the agent and verify with no storage dependency. |
+| **[Self-certifying identity](../../crates/trust/chio-did)** | A `did:chio` names the `KeyId` of the agent's ML-DSA-87 key: no registry, no CA. Agent Passports travel with the agent and verify with no storage dependency. |
 | **[Authority without a central issuer](../../crates/trust/chio-federation)** | Federation shares trust evidence while each operator activates locally. Governance charters, capability leases, and threshold multi-party approvals bind who may do what, to which request, for how long. |
 | **[One verifier for provenance](../../crates/trust/chio-attest-verify)** | A single fail-closed Sigstore verifier gates guard artifacts, signed model cards, and attestations; revocation is a signed sparse-Merkle oracle. |
 
@@ -212,7 +217,7 @@ receipt.
 | **[Metering and budgets](../../crates/economy/chio-metering)** | Per-call compute, data, and API cost, with durable pre-execution budget holds against a capability's caps, sealed into signed economic receipt metadata. |
 | **[Proof-carrying commerce](../guides/ECONOMIC-LAYER.md)** | One signed receipt binds what was authorized, how it was priced, what it metered, and its settlement status, so credit and insurance decisions cite prior signed truth. |
 | **[Markets, credit, and insurance](../../crates/economy/chio-market)** | Discoverable service markets with open bidding and reputation-tiered pricing, credit lines and bonded execution, and liability underwriting and insurance. |
-| **[Settlement and anchoring](../../crates/economy/chio-settle)** | Settlement and checkpoint-anchoring runtimes for EVM, Bitcoin, and Solana, with the Chio settlement contracts. They are qualified on local devnets as rehearsal evidence only; mainnet deployment and custody are blocked on external audit. |
+| **[Settlement and anchoring](../../crates/economy/chio-settle)** | Behind the `web3` feature, Chio verifies EVM and Bitcoin anchoring and settlement proofs. Chain transactions are signed by the operator's wallet or RPC node, never by Chio keys: secp256k1 is an external boundary, not Chio signing. These runtimes are qualified on local devnets as rehearsal evidence only; mainnet deployment and custody are blocked on external audit. |
 
 ## Quickstart
 
@@ -417,7 +422,7 @@ any registry or artifact mismatch fails closed.
 
 | Step | What happens |
 | --- | --- |
-| **1 &middot; Present** | The agent calls a tool and presents a capability token (Ed25519-signed, time-bounded, scoped) rather than ambient credentials. |
+| **1 &middot; Present** | The agent calls a tool and presents a capability token (ML-DSA-87-signed, time-bounded, scoped) rather than ambient credentials. |
 | **2 &middot; Verify** | The kernel runs the full capability check: signature and expiry, target within granted scope, delegation attenuates (the child scope is a proven subset of its parent), neither the capability nor any ancestor is revoked, and DPoP when the grant requires it. |
 | **3 &middot; Budget** | If the grant carries monetary caps, the kernel places a durable pre-execution hold. An over-budget call is denied before anything runs. |
 | **4 &middot; Guard (in)** | Input guards run in sequence over the parameters (forbidden paths, egress and SSRF, secrets, velocity, data-flow, jailbreak, semantic data checks). Any deny denies the call. |
@@ -430,7 +435,7 @@ Every outcome (`allow`, `deny`, `cancelled`, `incomplete`) produces a signed rec
 
 ### The codebase
 
-The workspace ships 100+ crates across 11 groups.
+The workspace has 159 crates across 12 groups.
 
 | Group | What lives there |
 | --- | --- |
@@ -438,11 +443,12 @@ The workspace ships 100+ crates across 11 groups.
 | `kernel` | Capability validation, guard pipeline, receipt signing, runtime and platform variants |
 | `guards` | Native, data-layer, WASM, and external guards, plus HushSpec policy and the guard registry |
 | `protocol` | The 27 protocol and provider edges (MCP, A2A, ACP-Client, AG-UI, OpenAPI, provider dialects, Tower, Envoy) |
-| `economy` | Metering, budgets, pricing, markets, credit, settlement, anchoring, web3 bindings |
+| `economy` | Metering, budgets, pricing, markets, credit, settlement, and anchoring (on-chain rails behind the `web3` feature) |
 | `trust` | `did:chio`, credentials and passports, federation, governance, reputation, attestation, TEE, model cards |
 | `observability` | SIEM export, lineage, log redaction, metrics, OTel receipt export |
 | `platform` | Control plane, stores, signed manifests, config, workflow, HTTP and session primitives |
-| `products` | The `chio` CLI, API Protect, Chio-Wall, MERCURY, Proof Room |
+| `products` | The `chio` CLI, API Protect, MERCURY, Proof Room, and the finding-market server and worker |
+| `security` | Key transparency and seals (`chio-keyring`), PKI and `chio-tls`, the secret broker, native-tool admission (`chio-cage`), deception, information-flow labels, quarantine detection |
 | `sdk` | Guard-authoring SDK, FFI bindings, receipt evaluation helpers |
 | `tooling` | Conformance suite, spec codegen and validation, LSP, test support |
 
@@ -577,7 +583,6 @@ Each adapter follows a lift to kernel-verdict to lower pipeline over a real HTTP
 | --- | --- | --- |
 | `chio` CLI | `chio-cli` | Operator binary: `check`, `mcp serve`, `trust serve`, `replay`, receipt inspection |
 | API Protect | `chio-api-protect` | Zero-code reverse proxy: OpenAPI in, default policy, signed receipts out |
-| Chio-Wall | `chio-wall` | Bounded control-path packages and evidence bundles |
 | MERCURY | `chio-mercury` | Typed evidence contracts layered on receipt truth |
 | Proof Room | `chio-proof-room` | Standalone verifier dashboard (Docker quickstart) |
 
@@ -614,7 +619,7 @@ receipts).
   </picture>
 </p>
 
-The kernel is the entire trusted base. Around it, five layers of defense, each one fail-closed:
+The kernel is the entire trusted base. Around it, six layers of defense, each one fail-closed:
 
 - **Trusted core.** Only the Runtime Kernel is trusted (the TCB). The agent and tool servers are
   untrusted and isolated, and the kernel never leaks its address or signing key. The kernel
@@ -625,13 +630,18 @@ The kernel is the entire trusted base. Around it, five layers of defense, each o
   and output before it crosses a trust boundary.
 - **Active defense.** Information-flow control, deception (canary capabilities and honey-tools),
   and reversible quarantine correlate and contain anomalous behavior.
-- **Signed evidence.** Every decision is sealed into a canonical-JSON (RFC 8785),
-  post-quantum-ready receipt, so receipts and attestations verify byte-for-byte across languages.
+- **Signed evidence.** Every decision is sealed into a canonical-JSON (RFC 8785) receipt signed
+  with ML-DSA-87, so receipts and attestations verify byte-for-byte across languages.
+- **Post-quantum throughout.** ML-DSA-87 signs capabilities, receipts, and identities.
+  SLH-DSA-SHA2-256s seals release manifests, the sealed checkpoint archive, and the cold root.
+  Links between Chio's Rust components use [TLS with pure ML-KEM-1024](../../crates/security/chio-tls)
+  key exchange. Links to third parties use an External profile with hybrid ML-KEM key
+  exchange. There is no Ed25519 and no hybrid signature mode.
 
 ### The threat model
 
-[spec/SECURITY.md](../../spec/SECURITY.md) names twenty threats, each with its shipped controls,
-required mitigations, and residual risk. Eight of them:
+[spec/SECURITY.md](../../spec/SECURITY.md) names nineteen threats, each with its shipped controls,
+required mitigations, and residual risk. Seven of them:
 
 | Threat | What stops it |
 | --- | --- |
@@ -642,7 +652,6 @@ required mitigations, and residual risk. Eight of them:
 | [SSRF via the HTTP substrate](../../spec/SECURITY.md#27-ssrf-via-http-substrate) | Every outbound target passes a declared [egress contract](../../crates/protocol/chio-egress-contract). A missing or invalid contract fails closed. |
 | [PII and PHI in responses](../../spec/SECURITY.md#28-piiphi-exposure-in-responses) | Response sanitization guards redact secrets, PII, and internal data from tool results before they reach the agent. |
 | [WASM guard resource exhaustion](../../spec/SECURITY.md#212-wasm-guard-resource-exhaustion) | Custom guards run [fuel-metered with no host access](../../crates/guards/chio-wasm-guards). |
-| [Post-quantum signature downgrade](../../spec/SECURITY.md#213-post-quantum-signature-downgrade) | Hybrid Ed25519 and ML-DSA-65 signatures, with verifiers dispatching from the signature prefix and rejecting a mismatched algorithm hint. |
 
 Coverage state per threat is generated into
 [docs/security/threat-coverage.md](../security/threat-coverage.md), with a conformance test
@@ -662,8 +671,8 @@ and an adversarial corpus case behind each row.
   failures into the corpus.
 - **Fuzzing.** 28 fuzz targets run under ClusterFuzzLite on every pull request and in batch, with
   crash triage and corpus sync as separate workflows. See [`fuzz`](../../fuzz).
-- **Timing leaks.** dudect harnesses check constant-time behavior for signature-byte equality
-  and scope subset checks. See [`tests/dudect`](../../crates/kernel/chio-kernel-core/tests/dudect).
+- **Timing leaks.** A dudect harness checks constant-time behavior of capability scope-subset
+  checks. See [`tests/dudect`](../../crates/kernel/chio-kernel-core/tests/dudect).
 - **Replay.** `chio replay` re-evaluates a captured receipt log against the current build, and a
   replay gate runs in CI.
 - **Supply chain.** cargo-vet audits and cargo-deny bans, advisories, and licenses are required
@@ -721,8 +730,7 @@ assumptions each one relies on are in the [claim registry](../reference/CLAIM_RE
 Counts are from the [current-state snapshot](../formal/CURRENT_STATE.md); the generated
 [proof coverage matrix](../formal/COVERAGE.md) maps every artifact to the Rust surface it
 constrains. The economy's collection-level conservation proof is the one planned item still
-open, blocked on the netting surface. The model itself is written up in
-[**Programmable Sovereignty**](../papers/programmable-sovereignty).
+open, blocked on the netting surface.
 
 ## Examples
 
