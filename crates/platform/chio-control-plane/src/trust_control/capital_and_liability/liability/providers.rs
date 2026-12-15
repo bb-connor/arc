@@ -9,7 +9,8 @@ pub fn issue_signed_liability_provider(
 ) -> Result<SignedLiabilityProvider, CliError> {
     let clock_now = unix_timestamp_now()?;
     report.validate().map_err(CliError::cli_other_error)?;
-    let keypair = load_report_signer::<LiabilityProviderArtifact>(authority_seed_path, authority_db_path)?;
+    let keypair =
+        load_report_signer::<LiabilityProviderArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_provider_artifact(
         report.clone(),

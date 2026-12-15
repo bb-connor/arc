@@ -690,11 +690,18 @@ pub(crate) fn load_report_signer<T: chio_core::receipt::lineage::SignedExportPay
 /// by the operator capital authority.
 pub(crate) const CAPITAL_PRINCIPAL_NOT_PINNED: &str = "CAPITAL_PRINCIPAL_NOT_PINNED";
 
+/// Refusal code for liability verification on a service with no
+/// provisioned TrustServiceAttestation signer.
+pub(crate) const TRUST_SERVICE_ATTESTATION_UNAVAILABLE: &str =
+    "TRUST_SERVICE_ATTESTATION_UNAVAILABLE";
+
 /// The one key resolver for nested liability artifacts, built from the
 /// trust-control runtime authority and never from a seed path.
 ///
 /// - Capability resolves from the issuance lease: the current head plus
 ///   every retained verification key.
+/// - TrustServiceAttestation resolves only the provisioned attestation
+///   signer key, current only: a rotated-out attestation fails closed.
 /// - Subject resolves only for capital-authority step proofs, and only from
 ///   the operator capital-authority pins (the pins settlement `verify_chain`
 ///   uses). A key this service holds is never a capital principal.
@@ -704,6 +711,8 @@ pub(crate) const CAPITAL_PRINCIPAL_NOT_PINNED: &str = "CAPITAL_PRINCIPAL_NOT_PIN
 /// capital principal so the caller can name the refusal.
 pub(crate) struct LiabilityVerificationKeys<'a> {
     capability: Box<dyn chio_core::crypto::RoleKeyResolver + 'a>,
+    attestation_signer: &'a chio_core::crypto::RoleSigner,
+    attestation: &'a chio_core::crypto::PublicKey,
     capital_principals: &'a [chio_core::crypto::PublicKey],
     refused_principal: std::cell::Cell<Option<chio_core::crypto::KeyId>>,
 }
@@ -712,9 +721,16 @@ impl<'a> LiabilityVerificationKeys<'a> {
     /// Build the resolver from the running service authority.
     ///
     /// # Errors
-    /// Refuse when the service has no Capability issuance source or its
-    /// verification lease is unavailable.
-    pub(crate) fn from_service(config: &'a TrustServiceConfig) -> Result<Self, CliError> {
+    /// Refuse when the service has no Capability issuance source, its
+    /// verification lease is unavailable, or no attestation signer is
+    /// provisioned.
+    pub(crate) fn from_service(state: &'a TrustServiceState) -> Result<Self, CliError> {
+        let config = &state.config;
+        let attestation = state.trust_service_attestation().ok_or_else(|| {
+            CliError::cli_other_error(format!(
+                "{TRUST_SERVICE_ATTESTATION_UNAVAILABLE}: liability verification requires a provisioned TrustServiceAttestation signer"
+            ))
+        })?;
         let source = config.capability_issuance.as_ref().ok_or_else(|| {
             CliError::cli_other_error(
                 "liability verification requires the trust-control Capability issuance authority",
@@ -727,6 +743,8 @@ impl<'a> LiabilityVerificationKeys<'a> {
         })?;
         Ok(Self::new(
             Box::new(lease),
+            attestation.signer(),
+            attestation.public_key(),
             config
                 .capital_authority
                 .as_ref()
@@ -736,12 +754,37 @@ impl<'a> LiabilityVerificationKeys<'a> {
 
     pub(crate) fn new(
         capability: Box<dyn chio_core::crypto::RoleKeyResolver + 'a>,
+        attestation_signer: &'a chio_core::crypto::RoleSigner,
+        attestation: &'a chio_core::crypto::PublicKey,
         capital_principals: &'a [chio_core::crypto::PublicKey],
     ) -> Self {
         Self {
             capability,
+            attestation_signer,
+            attestation,
             capital_principals,
             refused_principal: std::cell::Cell::new(None),
+        }
+    }
+
+    /// The signer for export `T`, chosen by the role the schema table
+    /// registers for `T`. TrustServiceAttestation exports sign with the
+    /// provisioned attestation signer, the key this resolver pins; every
+    /// other role signs with its role-bound report seed.
+    ///
+    /// # Errors
+    /// Refuse a schema with no registered role or an unloadable seed.
+    pub(crate) fn signer<T: chio_core::receipt::lineage::SignedExportPayload>(
+        &self,
+        authority_seed_path: Option<&Path>,
+        authority_db_path: Option<&Path>,
+    ) -> Result<LiabilitySigner<'a>, CliError> {
+        match chio_core::crypto::registered_wrapper_schema_role(T::SCHEMA_ID) {
+            Some(chio_core::crypto::AuthorityRole::TrustServiceAttestation) => {
+                Ok(LiabilitySigner::Attestation(self.attestation_signer))
+            }
+            _ => load_report_signer::<T>(authority_seed_path, authority_db_path)
+                .map(LiabilitySigner::Report),
         }
     }
 
@@ -765,10 +808,11 @@ impl<'a> LiabilityVerificationKeys<'a> {
         &self,
         id: &chio_core::crypto::KeyId,
     ) -> Option<chio_core::crypto::PublicKey> {
-        let own = self
-            .capability
-            .resolve(chio_core::crypto::AuthorityRole::Capability, id)
-            .is_some();
+        let own = self.attestation.id() == *id
+            || self
+                .capability
+                .resolve(chio_core::crypto::AuthorityRole::Capability, id)
+                .is_some();
         let pinned = self
             .capital_principals
             .iter()
@@ -786,6 +830,24 @@ impl<'a> LiabilityVerificationKeys<'a> {
     }
 }
 
+/// A liability export signer: the service attestation signer held in
+/// state, or a role-bound report seed loaded for one export.
+pub(crate) enum LiabilitySigner<'a> {
+    Attestation(&'a chio_core::crypto::RoleSigner),
+    Report(chio_core::crypto::RoleSigner),
+}
+
+impl std::ops::Deref for LiabilitySigner<'_> {
+    type Target = chio_core::crypto::RoleSigner;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Attestation(signer) => signer,
+            Self::Report(signer) => signer,
+        }
+    }
+}
+
 impl chio_core::crypto::RoleKeyResolver for LiabilityVerificationKeys<'_> {
     fn resolve(
         &self,
@@ -794,6 +856,9 @@ impl chio_core::crypto::RoleKeyResolver for LiabilityVerificationKeys<'_> {
     ) -> Option<chio_core::crypto::PublicKey> {
         match role {
             chio_core::crypto::AuthorityRole::Capability => self.capability.resolve(role, id),
+            chio_core::crypto::AuthorityRole::TrustServiceAttestation => {
+                (self.attestation.id() == *id).then(|| self.attestation.clone())
+            }
             chio_core::crypto::AuthorityRole::Subject => self.capital_principal(id),
             _ => None,
         }
