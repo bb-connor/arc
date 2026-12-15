@@ -485,7 +485,7 @@ fn commit_only_page(
     base_checkpoint_hash: Option<Hash>,
     activation_commits: &[SignedKeyActivationCommit],
     commit_start: usize,
-    seal: Option<SealEvidence>,
+    seal: Option<Box<SealEvidence>>,
 ) -> Result<KeyLogSyncResponse> {
     let mut commit_end = commit_start
         .checked_add(MAX_SYNC_ITEMS)
