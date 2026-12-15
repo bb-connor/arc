@@ -311,10 +311,12 @@ fn pool_signer(seed: u8) -> RoleSigner {
 fn pool_mutation(seed: u8) -> TestResult<ChioReceipt> {
     let mut body = tool(seed, action()?)?.body();
     body.id = String::new();
+    body.tool_server = chio_core::receipt::body::CHIO_KERNEL_TOOL_SERVER.to_owned();
+    body.tool_name = chio_core::receipt::body::FINDING_POOL_MUTATION_TOOL_NAME.to_owned();
     let handle = chio_core_types::receipt::signing::ReceiptSigningHandle::from_content_preimage(
         b"content".to_vec(),
     );
-    Ok(ChioReceipt::sign_finding_pool_mutation_with_handle(
+    Ok(ChioReceipt::sign_with_handle(
         body,
         &pool_signer(seed),
         handle,
