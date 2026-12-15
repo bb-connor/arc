@@ -171,25 +171,6 @@ impl TrustServiceConfig {
         })
     }
 
-    /// The TrustServiceAttestation signer from its own role seed file.
-    pub(crate) fn trust_service_attestation_signer(
-        &self,
-    ) -> Result<chio_core::crypto::RoleSigner, CliError> {
-        let role = chio_core::crypto::AuthorityRole::TrustServiceAttestation;
-        let path = self
-            .trust_service_attestation_seed_path
-            .as_deref()
-            .ok_or_else(|| {
-                CliError::cli_other_error(
-                    "trust-service attestation signing requires its role seed file".to_string(),
-                )
-            })?;
-        Ok(
-            crate::load_role_seed(path, chio_keyring::seed_file::SeedBinding::Role(role))?
-                .role_signer(role)?,
-        )
-    }
-
     /// Isolated configuration tests have no issuing kernel. Supply only a
     /// fixed, separately enrolled Receipt key. Tests of live signed history
     /// must use the pins of their own provisioned producer instead.

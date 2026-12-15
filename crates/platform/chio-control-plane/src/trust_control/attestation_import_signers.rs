@@ -61,10 +61,12 @@ impl TrustServiceAttestation {
 pub(crate) fn load_attestation_signer(
     config: &TrustServiceConfig,
 ) -> Result<Option<Arc<TrustServiceAttestation>>, CliError> {
-    if config.trust_service_attestation_seed_path.is_none() {
+    let Some(path) = config.trust_service_attestation_seed_path.as_deref() else {
         return Ok(None);
-    }
-    let signer = config.trust_service_attestation_signer()?;
+    };
+    let role = AuthorityRole::TrustServiceAttestation;
+    let signer = crate::load_role_seed(path, chio_keyring::seed_file::SeedBinding::Role(role))?
+        .role_signer(role)?;
     let attestation = signer.public_key()?;
     let shared = || {
         CliError::cli_other_error(

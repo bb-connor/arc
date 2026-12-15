@@ -1011,14 +1011,16 @@ fn public_discovery_guardrails() -> PublicDiscoveryImportGuardrails {
 pub(crate) fn build_public_issuer_discovery(
     config: &TrustServiceConfig,
     clock: &Arc<dyn Clock>,
+    attestation: Option<&super::attestation_import_signers::TrustServiceAttestation>,
 ) -> Result<SignedPublicIssuerDiscovery, CliError> {
-    build_public_issuer_discovery_with_status(config, clock, None)
+    build_public_issuer_discovery_with_status(config, clock, None, attestation)
 }
 
 pub(crate) fn build_public_issuer_discovery_with_status(
     config: &TrustServiceConfig,
     clock: &Arc<dyn Clock>,
     status: Option<&TrustAuthorityStatus>,
+    attestation: Option<&super::attestation_import_signers::TrustServiceAttestation>,
 ) -> Result<SignedPublicIssuerDiscovery, CliError> {
     let loaded;
     let status = match status {
@@ -1043,7 +1045,7 @@ pub(crate) fn build_public_issuer_discovery_with_status(
         .map(|profile| profile.passport_status_distribution.clone())
         .unwrap_or_default();
     create_signed_public_issuer_discovery(
-        &config.trust_service_attestation_signer()?,
+        attestation_signer(attestation)?,
         chio_credentials::SignedPublicIssuerDiscoveryInput {
             discovery_id: format!("issuer-discovery:{}", metadata.credential_issuer),
             issuer: metadata.credential_issuer.clone(),
@@ -1064,17 +1066,33 @@ pub(crate) fn build_public_issuer_discovery_with_status(
     .map_err(CliError::from)
 }
 
+/// The TrustServiceAttestation signer loaded at startup. Discovery and
+/// transparency documents sign only with it.
+fn attestation_signer(
+    attestation: Option<&super::attestation_import_signers::TrustServiceAttestation>,
+) -> Result<&chio_core::crypto::RoleSigner, CliError> {
+    attestation
+        .map(super::attestation_import_signers::TrustServiceAttestation::signer)
+        .ok_or_else(|| {
+            CliError::cli_other_error(
+                "trust-service attestation signing requires its role seed file".to_string(),
+            )
+        })
+}
+
 pub(crate) fn build_public_verifier_discovery(
     config: &TrustServiceConfig,
     clock: &Arc<dyn Clock>,
+    attestation: Option<&super::attestation_import_signers::TrustServiceAttestation>,
 ) -> Result<SignedPublicVerifierDiscovery, CliError> {
-    build_public_verifier_discovery_with_status(config, clock, None)
+    build_public_verifier_discovery_with_status(config, clock, None, attestation)
 }
 
 pub(crate) fn build_public_verifier_discovery_with_status(
     config: &TrustServiceConfig,
     clock: &Arc<dyn Clock>,
     status: Option<&TrustAuthorityStatus>,
+    attestation: Option<&super::attestation_import_signers::TrustServiceAttestation>,
 ) -> Result<SignedPublicVerifierDiscovery, CliError> {
     let loaded;
     let status = match status {
@@ -1088,7 +1106,7 @@ pub(crate) fn build_public_verifier_discovery_with_status(
     let now = now_unix_secs()?;
     let metadata_sha256 = sha256_hex(&canonical_json_bytes(&metadata)?);
     create_signed_public_verifier_discovery(
-        &config.trust_service_attestation_signer()?,
+        attestation_signer(attestation)?,
         chio_credentials::SignedPublicVerifierDiscoveryInput {
             discovery_id: format!("verifier-discovery:{}", metadata.verifier_id),
             verifier: metadata.verifier_id.clone(),
@@ -1108,14 +1126,16 @@ pub(crate) fn build_public_verifier_discovery_with_status(
 pub(crate) fn build_public_discovery_transparency(
     config: &TrustServiceConfig,
     clock: &Arc<dyn Clock>,
+    attestation: Option<&super::attestation_import_signers::TrustServiceAttestation>,
 ) -> Result<SignedPublicDiscoveryTransparency, CliError> {
-    build_public_discovery_transparency_with_status(config, clock, None)
+    build_public_discovery_transparency_with_status(config, clock, None, attestation)
 }
 
 pub(crate) fn build_public_discovery_transparency_with_status(
     config: &TrustServiceConfig,
     clock: &Arc<dyn Clock>,
     status: Option<&TrustAuthorityStatus>,
+    attestation: Option<&super::attestation_import_signers::TrustServiceAttestation>,
 ) -> Result<SignedPublicDiscoveryTransparency, CliError> {
     let loaded;
     let status = match status {
@@ -1125,8 +1145,9 @@ pub(crate) fn build_public_discovery_transparency_with_status(
             &loaded
         }
     };
-    let issuer = build_public_issuer_discovery_with_status(config, clock, Some(status))?;
-    let verifier = build_public_verifier_discovery_with_status(config, clock, Some(status))?;
+    let issuer =
+        build_public_issuer_discovery_with_status(config, clock, Some(status), attestation)?;
+    let verifier = build_public_verifier_discovery_with_status(config, clock, Some(status), attestation)?;
     let now = now_unix_secs()?;
     let publisher = config.advertise_url.as_deref().ok_or_else(|| {
         CliError::cli_other_error(
@@ -1153,7 +1174,7 @@ pub(crate) fn build_public_discovery_transparency_with_status(
         },
     ];
     create_signed_public_discovery_transparency(
-        &config.trust_service_attestation_signer()?,
+        attestation_signer(attestation)?,
         chio_credentials::SignedPublicDiscoveryTransparencyInput {
             transparency_id: format!("public-discovery-transparency:{publisher}"),
             publisher: publisher.to_string(),

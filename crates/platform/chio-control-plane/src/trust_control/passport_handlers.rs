@@ -49,6 +49,7 @@ pub(crate) async fn handle_public_passport_issuer_discovery(
             &state.config,
             &state.finding_challenge_clock,
             status,
+            state.trust_service_attestation(),
         ) {
             Ok(document) => Json(document).into_response(),
             Err(error) => public_discovery_error_response(&error),
@@ -65,6 +66,7 @@ pub(crate) async fn handle_public_passport_verifier_discovery(
             &state.config,
             &state.finding_challenge_clock,
             status,
+            state.trust_service_attestation(),
         ) {
             Ok(document) => Json(document).into_response(),
             Err(error) => public_discovery_error_response(&error),
@@ -82,10 +84,13 @@ pub(crate) async fn handle_public_passport_discovery_transparency(
                 &state.config,
                 &state.finding_challenge_clock,
                 Some(status),
+                state.trust_service_attestation(),
             ),
-            None => {
-                build_public_discovery_transparency(&state.config, &state.finding_challenge_clock)
-            }
+            None => build_public_discovery_transparency(
+                &state.config,
+                &state.finding_challenge_clock,
+                state.trust_service_attestation(),
+            ),
         };
         match document {
             Ok(document) => Json(document).into_response(),
