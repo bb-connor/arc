@@ -9,7 +9,7 @@ The formula is not covered by the detached archive signature checks; use
 
 ```bash
 TAG=v0.2.0
-curl -fsSL -o /tmp/chio.rb "https://github.com/backbay-labs/chio/releases/download/${TAG}/chio.rb"
+curl -fsSL -o /tmp/chio.rb "https://github.com/bb-connor/arc/releases/download/${TAG}/chio.rb"
 brew install --formula /tmp/chio.rb
 ```
 
@@ -24,7 +24,7 @@ archives when a release is cut.
 
 ```bash
 TAG=v0.2.0
-curl -fsSL -o /tmp/chio.rb "https://github.com/backbay-labs/chio/releases/download/${TAG}/chio.rb"
+curl -fsSL -o /tmp/chio.rb "https://github.com/bb-connor/arc/releases/download/${TAG}/chio.rb"
 brew upgrade --formula /tmp/chio.rb
 ```
 
