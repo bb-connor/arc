@@ -12,7 +12,7 @@ use chio_core::receipt::commitment::{commit, ClaimName, CommitmentDomain, Salt};
 use chio_core::rng::Rng;
 use chio_core::root_authority::{
     ClaimMode, ClaimValue, DelegationAnchor, DelegationAnchorFields, DelegationContext,
-    DelegationContextFields, DelegationExchange, HolderClass, JwsAlgorithm, LoadedRootPolicy,
+    DelegationContextFields, DelegationExchange, HolderClass, JwsAlgLabel, LoadedRootPolicy,
     MatchClaims, ProviderRecordKind, RecordedClaims, RootAuthorityShapeError, RootPolicyRule,
     SaltRef, SaltedCommitment, Sha256Digest, Text, Uri, CHIO_DELEGATION_CONTEXT_SCHEMA,
 };
@@ -29,6 +29,7 @@ use super::key_lookup::IdpKeyLookup;
 use super::kinds::entra_jwt;
 use super::provider::ProviderRecord;
 use super::replay::{ExchangeReplayStore, ReplayBinding, ReplayKey, ReplayNamespace};
+use crate::jws_algorithm::JwsAlgorithm;
 
 /// Retention of a spent replay key past the assertion's `exp`: the load-time
 /// cap on `max_clock_skew_secs`, whatever the matched rule's own skew.
@@ -623,7 +624,6 @@ impl RootExchange {
             token_iat: verified.iat,
             token_exp: verified.exp,
             jws: Some(JwsEvidence {
-                key_snapshot_digest: resolved.snapshot_digest,
                 kid: verified.kid,
                 alg: verified.alg,
             }),
@@ -749,9 +749,11 @@ impl RootExchange {
             issuer,
             provider_record_id: record.map(|record| record.identity().provider_id.clone()),
             provider_identity_digest: record.map(|record| *record.identity_digest()),
-            key_snapshot_digest: jws.map(|jws| jws.key_snapshot_digest),
             kid: jws.map(|jws| jws.kid.clone()),
-            alg: jws.map(|jws| jws.alg),
+            alg: jws
+                .map(|jws| JwsAlgLabel::new(jws.alg.as_str()))
+                .transpose()
+                .map_err(shape)?,
             artifact_digest: evidence
                 .artifact_digest
                 .filter(|_| evidence.kind.is_jws_verified()),
@@ -875,7 +877,9 @@ impl RootExchange {
                     .allowed_algs
                     .as_ref()
                     .zip(input.alg)
-                    .is_some_and(|(algs, alg)| algs.contains(&alg));
+                    .is_some_and(|(algs, alg)| {
+                        algs.iter().any(|label| label.as_str() == alg.as_str())
+                    });
             if alg_allowed
                 && claims_match(
                     rule.match_.claims.as_ref(),

@@ -6,8 +6,8 @@
 use std::path::Path;
 
 use chio_core_types::root_authority::{
-    DelegationAnchor, DelegationContext, EnterpriseProviderIdentity, IdpKeySnapshot, Jwk,
-    RootPolicy, RootPolicyDisclosure, RootPolicyRule,
+    DelegationAnchor, DelegationContext, EnterpriseProviderIdentity, Jwk, JwsAlgLabel, RootPolicy,
+    RootPolicyDisclosure, RootPolicyRule,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -39,6 +39,80 @@ macro_rules! refused {
 fn jwk_decode_refuses_an_rsa_key_carrying_a_curve() {
     let key = json!({ "kid": "k-1", "kty": "RSA", "n": "AQAB", "e": "AQAB", "crv": "P-256" });
     assert_eq!(refused!(Jwk, key), "`crv` is not allowed for RSA");
+}
+
+#[test]
+fn jws_alg_label_admits_bounded_uppercase_labels_only() {
+    for label in [
+        "ML-DSA-87",
+        "RS256",
+        "PS512",
+        "ES384",
+        "A",
+        "ABCDEFGHIJKLMNOP",
+    ] {
+        let decoded = JwsAlgLabel::deserialize(json!(label)).unwrap();
+        assert_eq!(decoded.as_str(), label);
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), json!(label));
+    }
+    for label in [
+        "",
+        "EdDSA",
+        "rs256",
+        "RS 256",
+        "RS_256",
+        "ABCDEFGHIJKLMNOPQ",
+        "RS256\0",
+    ] {
+        assert!(
+            JwsAlgLabel::deserialize(json!(label)).is_err(),
+            "label {label:?} must be refused"
+        );
+    }
+}
+
+#[test]
+fn jwk_decode_refuses_an_unbounded_alg_label() {
+    let key = json!({ "kid": "k-1", "kty": "RSA", "n": "AQAB", "e": "AQAB", "alg": "EdDSA" });
+    assert!(refused!(Jwk, key).contains("alg"));
+}
+
+#[test]
+fn jwk_decode_admits_an_akp_key_with_alg_and_pub_only() {
+    let public = "A".repeat(3456);
+    let key = json!({ "kid": "k-1", "kty": "AKP", "alg": "ML-DSA-87", "pub": public });
+    let decoded = Jwk::deserialize(key.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&decoded).unwrap(), key);
+
+    let mut no_alg = key.clone();
+    no_alg.as_object_mut().unwrap().remove("alg");
+    assert!(refused!(Jwk, no_alg).contains("alg"));
+    let mut no_pub = key.clone();
+    no_pub.as_object_mut().unwrap().remove("pub");
+    assert!(refused!(Jwk, no_pub).contains("pub"));
+    for (member, value) in [("n", "AQAB"), ("crv", "P-384"), ("x", "AQAB")] {
+        let mut extra = key.clone();
+        extra[member] = json!(value);
+        assert!(
+            refused!(Jwk, extra).contains(member),
+            "{member} must be refused"
+        );
+    }
+    let mut oversized = key.clone();
+    oversized["pub"] = json!("A".repeat(3457));
+    assert!(Jwk::deserialize(oversized).is_err());
+    let rsa_with_pub =
+        json!({ "kid": "k-2", "kty": "RSA", "n": "AQAB", "e": "AQAB", "pub": "AQAB" });
+    assert!(refused!(Jwk, rsa_with_pub).contains("pub"));
+}
+
+#[test]
+fn jwk_decode_refuses_okp_and_the_ed25519_curve() {
+    let okp = json!({ "kid": "k-1", "kty": "OKP", "crv": "Ed25519", "x": "AQAB" });
+    assert!(refused!(Jwk, okp).contains("unknown variant `OKP`"));
+    let ec_ed25519 =
+        json!({ "kid": "k-2", "kty": "EC", "crv": "Ed25519", "x": "AQAB", "y": "AQAB" });
+    assert!(refused!(Jwk, ec_ed25519).contains("unknown variant `Ed25519`"));
 }
 
 #[test]
@@ -96,16 +170,6 @@ fn delegation_context_decode_pins_its_schema() {
     assert_eq!(
         refused!(DelegationContext, context),
         "`schema` must be `chio.delegation-context.v1`"
-    );
-}
-
-#[test]
-fn idp_key_snapshot_decode_pins_its_schema() {
-    let mut snapshot = example("valid", "idp-key-snapshot.spec-5-6-4.json");
-    snapshot["schema"] = json!("chio.idp-key-snapshot.v2");
-    assert_eq!(
-        refused!(IdpKeySnapshot, snapshot),
-        "`schema` must be `chio.idp-key-snapshot.v1`"
     );
 }
 

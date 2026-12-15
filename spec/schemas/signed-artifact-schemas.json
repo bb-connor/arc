@@ -2113,14 +2113,6 @@
       "title": "Chio http receipt signed body"
     },
     {
-      "schema": "chio.idp-key-snapshot.v1",
-      "artifactKind": "idp_key_snapshot",
-      "introducedBy": "root-authority-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/root_authority/idp-key-snapshot-body.schema.json",
-      "title": "chio.idp-key-snapshot.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-wire/v1/root_authority/idp-key-snapshot.schema.json"
-    },
-    {
       "schema": "chio.key-binding-certificate.v1",
       "artifactKind": "key_binding_certificate",
       "introducedBy": "signing-wrapper-v1",
@@ -3613,13 +3605,6 @@
       "envelopeSchemaFile": "spec/schemas/chio-swarm/v1/terminal-graph-receipt.schema.json"
     },
     {
-      "schema": "chio.tee-bless-audit.v1",
-      "artifactKind": "tee_bless_audit",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/runtime/tee-bless-audit.schema.json",
-      "title": "Chio tee bless audit signed body"
-    },
-    {
       "schema": "chio.tee-capture-frame.v1",
       "artifactKind": "tee_capture_frame",
       "introducedBy": "signing-wrapper-v1",
@@ -3768,9 +3753,6 @@
     "chio.declassification-grant.v1": [
       "/output/private_result",
       "/subject/lineage_seed"
-    ],
-    "chio.econsim.qualification-matrix.v1": [
-      "/cases/*/seed"
     ],
     "chio.finding.audit-epoch.v1": [
       "/seed_commitment",
