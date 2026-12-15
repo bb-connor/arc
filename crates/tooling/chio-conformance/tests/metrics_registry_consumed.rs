@@ -7,13 +7,14 @@
 
 use std::collections::HashMap;
 use std::error::Error;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chio_core::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
+use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     metadata::GuardEvidence,
@@ -32,6 +33,9 @@ use chio_wasm_guards::{
     METRIC_CHIO_GUARD_POOL_WARM_SIZE,
 };
 use serde_json::{json, Value};
+
+mod support;
+use support::{kernel_config, role_signer, LocalKernelKeys};
 
 static RECEIPT_METRICS_TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -66,37 +70,23 @@ fn unix_now() -> u64 {
         .map_or(0, |duration| duration.as_secs())
 }
 
+/// A local kernel and the Capability slot that signs its capabilities.
 fn metrics_kernel_with_web3_evidence(
     require_web3_evidence: bool,
-) -> (chio_kernel::ChioKernel, Keypair) {
-    let keypair = Keypair::generate();
+) -> Result<(chio_kernel::ChioKernel, Arc<RoleSigner>), Box<dyn Error>> {
+    let keys = LocalKernelKeys::generate();
     let config = chio_kernel::KernelConfig {
-        ca_public_keys: vec![keypair.public_key()],
-        keypair: keypair.clone(),
-        max_delegation_depth: 8,
-        policy_hash: "metrics-registry-test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
         require_web3_evidence,
-        checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
+        ..kernel_config(keys.authorities(), "metrics-registry-test-policy", 8)
     };
-    let mut kernel = chio_kernel::ChioKernel::new(config);
+    let mut kernel = chio_kernel::ChioKernel::new(config)?;
     kernel.register_tool_server(Box::new(MetricsToolServer));
-    (kernel, keypair)
+    Ok((kernel, keys.capability))
 }
 
-fn metrics_kernel() -> (chio_kernel::ChioKernel, Keypair) {
+fn metrics_kernel() -> Result<(chio_kernel::ChioKernel, Arc<RoleSigner>), Box<dyn Error>> {
     metrics_kernel_with_web3_evidence(false)
 }
-
 fn metrics_manifest() -> ToolManifest {
     metrics_manifest_with_schema(json!({"type": "object"}))
 }
@@ -132,15 +122,23 @@ fn metrics_manifest_with_schema(input_schema: Value) -> ToolManifest {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: Keypair::from_seed(&[42u8; 32]).public_key().to_hex(),
+        signer: Keypair::from_seed(&[42u8; 32]).public_key().id(),
     }
 }
 
 fn metrics_registry(manifest: ToolManifest) -> Result<VerifiedManifestRegistry, Box<dyn Error>> {
-    let signer = Keypair::from_seed(&[42; 32]);
+    let signer = RoleSigner::new(
+        AuthorityRole::Manifest,
+        Arc::new(Keypair::from_seed(&[42; 32])),
+    );
     let signed = chio_manifest::sign_manifest(&manifest, &signer)?;
     let mut registry = VerifiedManifestRegistry::default();
-    registry.register_public_only(signed, &signer.public_key(), RuntimeToolTopology::local())?;
+    registry.register_public_only(
+        signed,
+        "metrics-srv",
+        &signer.public_key()?,
+        RuntimeToolTopology::local(),
+    )?;
     Ok(registry)
 }
 
@@ -184,15 +182,15 @@ fn assert_prometheus_counter_sample(
 }
 
 fn capability_for_tool(
-    issuer: &Keypair,
+    issuer: &RoleSigner,
     subject: &Keypair,
-) -> Result<CapabilityToken, chio_core::Error> {
+) -> Result<CapabilityToken, Box<dyn Error>> {
     let now = unix_now();
-    CapabilityToken::sign(
+    Ok(CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-metrics-srv-echo".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key()?.id(),
+            subject: subject.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "metrics-srv".to_string(),
@@ -213,7 +211,7 @@ fn capability_for_tool(
             aggregate_invocation_budget: None,
         },
         issuer,
-    )
+    )?)
 }
 
 fn sample_receipt(keypair: &Keypair) -> Result<ChioReceipt, chio_core::Error> {
@@ -245,6 +243,48 @@ fn sample_receipt(keypair: &Keypair) -> Result<ChioReceipt, chio_core::Error> {
         subject: None,
     };
     ChioReceipt::sign(body, keypair)
+}
+
+/// One DSSE co-signed federation hop and the three keys it verifies under.
+struct FederationHop {
+    envelope: chio_federation::bilateral_dsse::DsseEnvelope,
+    origin_dsse: chio_core::PublicKey,
+    tool_host_dsse: chio_core::PublicKey,
+    tool_host_receipt: chio_core::PublicKey,
+}
+
+fn co_signed_federation_hop() -> Result<FederationHop, Box<dyn Error>> {
+    let origin = role_signer(AuthorityRole::ExemptDsse);
+    let tool_host = role_signer(AuthorityRole::ExemptDsse);
+    let tool_host_receipt = Keypair::generate();
+    let origin_dsse = origin.public_key()?;
+    let tool_host_dsse = tool_host.public_key()?;
+    let cosigner = chio_federation::bilateral::InProcessCoSigner::new(
+        "origin-kernel",
+        origin,
+        tool_host_dsse.clone(),
+        tool_host_receipt.public_key(),
+    )?;
+    let receipt = sample_receipt(&tool_host_receipt)?;
+    let envelope = chio_federation::bilateral::co_sign_with_origin(
+        "origin-kernel",
+        &origin_dsse,
+        "tool-host-kernel",
+        chio_federation::bilateral_dsse::ToolHostSigningKeys {
+            dsse: &tool_host,
+            receipt: &tool_host_receipt.public_key(),
+        },
+        &receipt,
+        &cosigner,
+        &receipt.tool_name,
+        1_734_000_000_000,
+    )?;
+    Ok(FederationHop {
+        envelope,
+        origin_dsse,
+        tool_host_dsse,
+        tool_host_receipt: tool_host_receipt.public_key(),
+    })
 }
 
 fn guard_request(agent_id: &str) -> GuardRequest {
@@ -285,7 +325,7 @@ fn registry_constants_are_registered_in_spec() {
 #[test]
 fn mcp_edge_emits_chio_receipt_write_total() -> Result<(), Box<dyn Error>> {
     let _metrics_guard = receipt_metrics_test_guard()?;
-    let (kernel, issuer) = metrics_kernel();
+    let (kernel, issuer) = metrics_kernel()?;
     let agent = Keypair::generate();
     let before = chio_mcp_edge::receipt_write_total(chio_mcp_edge::RECEIPT_WRITE_OUTCOME_ALLOW);
 
@@ -299,7 +339,7 @@ fn mcp_edge_emits_chio_receipt_write_total() -> Result<(), Box<dyn Error>> {
             server_id: "metrics-srv".to_string(),
             tool_name: "echo".to_string(),
             arguments: json!({"message": "hello"}),
-            agent_id: agent.public_key().to_hex(),
+            agent_id: agent.public_key().id().to_hex(),
             execution_nonce: None,
             governed_intent: None,
             approval_token: None,
@@ -346,7 +386,7 @@ fn mcp_edge_emits_chio_receipt_write_total() -> Result<(), Box<dyn Error>> {
         "mcp edge pending approval counter must advance as a distinct normal outcome"
     );
 
-    let (error_kernel, error_issuer) = metrics_kernel_with_web3_evidence(true);
+    let (error_kernel, error_issuer) = metrics_kernel_with_web3_evidence(true)?;
     let error_agent = Keypair::generate();
     let before_error =
         chio_mcp_edge::receipt_write_total(chio_mcp_edge::RECEIPT_WRITE_OUTCOME_ERROR);
@@ -360,7 +400,7 @@ fn mcp_edge_emits_chio_receipt_write_total() -> Result<(), Box<dyn Error>> {
             server_id: "metrics-srv".to_string(),
             tool_name: "echo".to_string(),
             arguments: json!({"message": "hello"}),
-            agent_id: error_agent.public_key().to_hex(),
+            agent_id: error_agent.public_key().id().to_hex(),
             execution_nonce: None,
             governed_intent: None,
             approval_token: None,
@@ -407,14 +447,14 @@ fn mcp_edge_emits_chio_receipt_write_total() -> Result<(), Box<dyn Error>> {
 #[test]
 fn acp_edge_emits_chio_receipt_write_total() -> Result<(), Box<dyn Error>> {
     let _metrics_guard = receipt_metrics_test_guard()?;
-    let (kernel, issuer) = metrics_kernel();
+    let (kernel, issuer) = metrics_kernel()?;
     let agent = Keypair::generate();
     let registry = metrics_registry(metrics_manifest())?;
     let edge = chio_acp_edge::ChioAcpEdge::new(chio_acp_edge::AcpEdgeConfig::default(), &registry)?;
     let before = chio_acp_edge::receipt_write_total(chio_acp_edge::RECEIPT_WRITE_OUTCOME_ALLOW);
     let execution = chio_acp_edge::AcpKernelExecutionContext {
         capability: capability_for_tool(&issuer, &agent)?,
-        agent_id: agent.public_key().to_hex(),
+        agent_id: agent.public_key().id().to_hex(),
         dpop_proof: None,
         execution_nonce: None,
         governed_intent: None,
@@ -461,7 +501,7 @@ fn acp_edge_emits_chio_receipt_write_total() -> Result<(), Box<dyn Error>> {
         "acp to mcp target projection must not record an MCP receipt write"
     );
 
-    let (error_kernel, error_issuer) = metrics_kernel_with_web3_evidence(true);
+    let (error_kernel, error_issuer) = metrics_kernel_with_web3_evidence(true)?;
     let error_agent = Keypair::generate();
     let before_error =
         chio_acp_edge::receipt_write_total(chio_acp_edge::RECEIPT_WRITE_OUTCOME_ERROR);
@@ -471,7 +511,7 @@ fn acp_edge_emits_chio_receipt_write_total() -> Result<(), Box<dyn Error>> {
         &error_kernel,
         &chio_acp_edge::AcpKernelExecutionContext {
             capability: capability_for_tool(&error_issuer, &error_agent)?,
-            agent_id: error_agent.public_key().to_hex(),
+            agent_id: error_agent.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -512,7 +552,7 @@ fn acp_edge_emits_chio_receipt_write_total() -> Result<(), Box<dyn Error>> {
 #[test]
 fn a2a_edge_emits_chio_receipt_write_total() -> Result<(), Box<dyn Error>> {
     let _metrics_guard = receipt_metrics_test_guard()?;
-    let (kernel, issuer) = metrics_kernel();
+    let (kernel, issuer) = metrics_kernel()?;
     let agent = Keypair::generate();
     let registry = metrics_registry(metrics_manifest())?;
     let mut edge =
@@ -530,7 +570,7 @@ fn a2a_edge_emits_chio_receipt_write_total() -> Result<(), Box<dyn Error>> {
     let before = chio_a2a_edge::receipt_write_total(chio_a2a_edge::RECEIPT_WRITE_OUTCOME_ALLOW);
     let execution = chio_a2a_edge::A2aKernelExecutionContext {
         capability: capability_for_tool(&issuer, &agent)?,
-        agent_id: agent.public_key().to_hex(),
+        agent_id: agent.public_key().id().to_hex(),
         dpop_proof: None,
         execution_nonce: None,
         governed_intent: None,
@@ -576,7 +616,7 @@ fn a2a_edge_emits_chio_receipt_write_total() -> Result<(), Box<dyn Error>> {
         "a2a to mcp target projection must not record an MCP receipt write"
     );
 
-    let (error_kernel, error_issuer) = metrics_kernel_with_web3_evidence(true);
+    let (error_kernel, error_issuer) = metrics_kernel_with_web3_evidence(true)?;
     let error_agent = Keypair::generate();
     let before_error =
         chio_a2a_edge::receipt_write_total(chio_a2a_edge::RECEIPT_WRITE_OUTCOME_ERROR);
@@ -586,7 +626,7 @@ fn a2a_edge_emits_chio_receipt_write_total() -> Result<(), Box<dyn Error>> {
         &error_kernel,
         &chio_a2a_edge::A2aKernelExecutionContext {
             capability: capability_for_tool(&error_issuer, &error_agent)?,
-            agent_id: error_agent.public_key().to_hex(),
+            agent_id: error_agent.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -628,10 +668,17 @@ fn a2a_edge_emits_chio_receipt_write_total() -> Result<(), Box<dyn Error>> {
 fn http_core_emits_kernel_decision_latency_and_guard_evaluations() -> Result<(), Box<dyn Error>> {
     let before_count = chio_http_core::decision_latency_count();
     let before_allow = chio_http_core::guard_evaluations_total(chio_http_core::GUARD_OUTCOME_ALLOW);
-    let authority = chio_http_core::HttpAuthority::new_ephemeral(
-        Keypair::generate(),
-        "metrics-registry-test-policy".to_string(),
-    );
+    let authority = chio_http_core::HttpAuthority::builder()
+        .allow_ephemeral_receipt_log(true)
+        .allow_ephemeral_revocation_store(true)
+        .build(
+            chio_http_core::HttpAuthoritySigners {
+                receipt: role_signer(AuthorityRole::Receipt),
+                dispatch: role_signer(AuthorityRole::Dispatch),
+                capability: role_signer(AuthorityRole::Capability),
+            },
+            "metrics-registry-test-policy".to_string(),
+        )?;
     let query = HashMap::new();
 
     let evaluation = authority.evaluate(chio_http_core::HttpAuthorityInput {
@@ -756,33 +803,16 @@ fn anchor_emits_chio_anchor_round_latency_seconds() -> Result<(), Box<dyn Error>
 
 #[test]
 fn federation_emits_chio_federation_hop_total_and_latency() -> Result<(), Box<dyn Error>> {
-    let origin = Keypair::generate();
-    let tool_host = Keypair::generate();
-    let cosigner = chio_federation::bilateral::InProcessCoSigner::new(
-        "origin-kernel",
-        origin.clone(),
-        tool_host.public_key(),
-    );
-    let receipt = sample_receipt(&tool_host)?;
     let before =
         chio_federation::metrics::federation_hop_total(chio_federation::metrics::HOP_RESULT_OK);
     let before_latency = chio_federation::metrics::federation_hop_latency_count();
 
-    let envelope = chio_federation::bilateral::co_sign_with_origin(
-        "origin-kernel",
-        &origin.public_key(),
-        "tool-host-kernel",
-        &tool_host,
-        &receipt,
-        &cosigner,
-        &receipt.tool_name,
-        1_734_000_000_000,
-    )?;
-
+    let hop = co_signed_federation_hop()?;
     chio_federation::bilateral_dsse::verify_dsse_envelope(
-        &envelope,
-        &origin.public_key(),
-        &tool_host.public_key(),
+        &hop.envelope,
+        &hop.origin_dsse,
+        &hop.tool_host_dsse,
+        &hop.tool_host_receipt,
     )?;
     let after =
         chio_federation::metrics::federation_hop_total(chio_federation::metrics::HOP_RESULT_OK);
@@ -1057,30 +1087,13 @@ fn existing_infra_driver(name: &str) -> Result<Option<String>, Box<dyn Error>> {
         return Ok(Some(chio_anchor::render_anchor_metrics_prometheus()));
     }
     if name == CHIO_FEDERATION_HOP_LATENCY_SECONDS {
-        let origin = Keypair::generate();
-        let tool_host = Keypair::generate();
-        let cosigner = chio_federation::bilateral::InProcessCoSigner::new(
-            "origin-kernel",
-            origin.clone(),
-            tool_host.public_key(),
-        );
-        let receipt = sample_receipt(&tool_host)?;
-        let _ = chio_federation::bilateral::co_sign_with_origin(
-            "origin-kernel",
-            &origin.public_key(),
-            "tool-host-kernel",
-            &tool_host,
-            &receipt,
-            &cosigner,
-            &receipt.tool_name,
-            1_734_000_000_000,
-        )?;
+        co_signed_federation_hop()?;
         return Ok(Some(
             chio_federation::metrics::render_federation_metrics_prometheus(),
         ));
     }
     if name == CHIO_RECEIPT_WRITE_TOTAL {
-        let (kernel, issuer) = metrics_kernel();
+        let (kernel, issuer) = metrics_kernel()?;
         let agent = Keypair::generate();
         let _ = chio_mcp_edge::execute_bridge_mcp_tool_call(
             &kernel,
@@ -1092,7 +1105,7 @@ fn existing_infra_driver(name: &str) -> Result<Option<String>, Box<dyn Error>> {
                 server_id: "emission-gate-srv".to_string(),
                 tool_name: "echo".to_string(),
                 arguments: json!({"message": "gate"}),
-                agent_id: agent.public_key().to_hex(),
+                agent_id: agent.public_key().id().to_hex(),
                 execution_nonce: None,
                 governed_intent: None,
                 approval_token: None,

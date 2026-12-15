@@ -74,8 +74,7 @@ fn transient_deadline_clock_failure_preserves_the_original_task_for_retry() -> T
     );
     let receipt: ChioReceipt =
         serde_json::from_value(completed["result"]["task"]["metadata"]["chio"]["receipt"].clone())?;
-    assert!(receipt.verify_integrity_embedded_key()?);
-    assert_eq!(receipt.kernel_key, fixture.signer.public_key());
+    fixture.assert_kernel_receipt(&receipt)?;
     assert_eq!(
         receipt.decision,
         Some(chio_core::receipt::decision::Decision::Allow)

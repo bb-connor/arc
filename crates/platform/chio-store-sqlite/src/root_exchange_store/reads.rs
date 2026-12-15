@@ -1,14 +1,14 @@
 //! Retention by digest and the reads the exchange, admission and export use.
 
 use chio_core::root_authority::{
-    DelegationContext, EnterpriseProviderIdentity, IdpKeySnapshot, RootPolicy, Sha256Digest,
+    DelegationContext, EnterpriseProviderIdentity, RootPolicy, Sha256Digest,
 };
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use super::projection::{read_root_row_by_context, required_root};
 use super::{
-    canonical_blob, decode_blob, digest_column, parse_digest_column, sql_u64, sqlite_error,
-    BearerLookup, ContextOpenings, OpeningState, Result, RetainedArtifact, RootExchangeStoreError,
+    canonical_blob, decode_blob, digest_column, parse_digest_column, sqlite_error, BearerLookup,
+    ContextOpenings, OpeningState, Result, RetainedArtifact, RootExchangeStoreError,
     SqliteRootExchangeStore, StoredRoot,
 };
 
@@ -19,7 +19,6 @@ pub(super) const RETAINED_BOUND: usize = 262_144;
 pub(super) enum Retained {
     Policy,
     Identity,
-    Snapshot,
 }
 
 impl Retained {
@@ -27,7 +26,6 @@ impl Retained {
         match self {
             Self::Policy => RetainedArtifact::RootPolicy,
             Self::Identity => RetainedArtifact::ProviderIdentity,
-            Self::Snapshot => RetainedArtifact::KeySnapshot,
         }
     }
 
@@ -39,16 +37,13 @@ impl Retained {
             Self::Identity => {
                 "SELECT identity FROM root_exchange_provider_identities WHERE provider_identity_digest = ?1"
             }
-            Self::Snapshot => {
-                "SELECT snapshot FROM root_exchange_key_snapshots WHERE snapshot_digest = ?1"
-            }
         }
     }
 
     const fn bound(self) -> usize {
         match self {
             Self::Policy => POLICY_BOUND,
-            Self::Identity | Self::Snapshot => RETAINED_BOUND,
+            Self::Identity => RETAINED_BOUND,
         }
     }
 }
@@ -126,29 +121,6 @@ pub(super) fn retain_identity(
     })
 }
 
-/// Returns whether the snapshot was newly recorded.
-pub(super) fn retain_snapshot(tx: &Transaction<'_>, snapshot: &IdpKeySnapshot) -> Result<bool> {
-    let digest = digest_of(Retained::Snapshot, IdpKeySnapshot::digest, snapshot)?;
-    let bytes = canonical_blob(snapshot)?;
-    let mut inserted = false;
-    retain(tx, Retained::Snapshot, &digest, &bytes, || {
-        inserted = true;
-        tx.execute(
-            "INSERT INTO root_exchange_key_snapshots (snapshot_digest, issuer, observed_at, snapshot)
-             VALUES (?1, ?2, ?3, ?4)",
-            params![
-                digest_column(&digest),
-                snapshot.issuer.as_str(),
-                sql_u64(snapshot.observed_at)?,
-                bytes
-            ],
-        )
-        .map(|_| ())
-        .map_err(sqlite_error)
-    })?;
-    Ok(inserted)
-}
-
 /// Read retained bytes by digest and re-verify the digest of what is read.
 fn read_retained<T: serde::de::DeserializeOwned + serde::Serialize>(
     connection: &Connection,
@@ -178,7 +150,6 @@ pub(super) fn verify_retained_table(connection: &Connection, retained: Retained)
         Retained::Identity => {
             "SELECT provider_identity_digest FROM root_exchange_provider_identities"
         }
-        Retained::Snapshot => "SELECT snapshot_digest FROM root_exchange_key_snapshots",
     };
     let mut statement = connection.prepare(sql).map_err(sqlite_error)?;
     let digests = statement
@@ -198,13 +169,6 @@ pub(super) fn verify_retained_table(connection: &Connection, retained: Retained)
                 retained,
                 &digest,
                 EnterpriseProviderIdentity::digest,
-            )
-            .map(|_| ())?,
-            Retained::Snapshot => read_retained::<IdpKeySnapshot>(
-                connection,
-                retained,
-                &digest,
-                IdpKeySnapshot::digest,
             )
             .map(|_| ())?,
         }
@@ -239,10 +203,6 @@ impl SqliteRootExchangeStore {
                 EnterpriseProviderIdentity::digest,
             )
         })
-    }
-
-    pub fn idp_key_snapshot(&self, digest: &Sha256Digest) -> Result<IdpKeySnapshot> {
-        self.read_only(|tx| read_retained(tx, Retained::Snapshot, digest, IdpKeySnapshot::digest))
     }
 
     /// Disclosure-scoped: the salts of one root's delegation context.
