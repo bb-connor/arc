@@ -87,8 +87,15 @@ impl ChioKernel {
         &self,
         request: &ActiveResponseAdmissionRequest,
         fresh: FreshActiveResponsePreparation,
-    ) -> Result<FreshActiveResponseCommit, KernelError> {
-        self.commit_selection(request, fresh).map_err(unresolved)
+    ) -> Result<FreshActiveResponseCommit, FreshActiveResponseFailure> {
+        match self.commit_selection(request, &fresh) {
+            Ok((committed, applied)) => Ok(FreshActiveResponseCommit {
+                selection: fresh.selection,
+                committed,
+                applied,
+            }),
+            Err(error) => Err(fresh.classify_failure(self, error)),
+        }
     }
 
     /// Execute a single classified commit and publish its signed completion.
@@ -114,8 +121,32 @@ impl ChioKernel {
         request: &ActiveResponseAdmissionRequest,
         fresh: FreshActiveResponsePreparation,
         reason: &str,
-    ) -> Result<(), KernelError> {
-        fresh.cancel(self, request, reason).map_err(unresolved)
+    ) -> Result<(), FreshActiveResponseFailure> {
+        match fresh.cancel(self, request, reason) {
+            Ok(()) => Ok(()),
+            Err(error) => Err(fresh.classify_failure(self, error)),
+        }
+    }
+}
+
+/// A failed commit or cancellation of a fresh preparation.
+///
+/// `retry` holds the unchanged preparation when the durable operation and its
+/// approval are both still exactly reserved, so the caller can retry exactly.
+/// Otherwise the reservation is compensated, or it has moved past the commit
+/// point and `error` is an internal reconciliation failure.
+pub struct FreshActiveResponseFailure {
+    pub error: KernelError,
+    pub retry: Option<FreshActiveResponsePreparation>,
+}
+
+impl std::fmt::Debug for FreshActiveResponseFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("FreshActiveResponseFailure")
+            .field("error", &self.error)
+            .field("retryable", &self.retry.is_some())
+            .finish()
     }
 }
 
@@ -139,8 +170,56 @@ fn require_cancellation(
 }
 
 impl FreshActiveResponsePreparation {
-    fn cancel(
+    /// Read the durable rows back. An unchanged reservation keeps its owner;
+    /// a compensated one keeps its typed denial; anything else reconciles.
+    fn classify_failure(
         self,
+        kernel: &ChioKernel,
+        error: KernelError,
+    ) -> FreshActiveResponseFailure {
+        let operation_id = self.reserved.operation_id();
+        let operation = kernel.load_active_response_operation(operation_id);
+        let approval = self
+            .selection
+            .approvals
+            .get_approval_reservation(operation_id);
+        let (operation, approval) = match (operation, approval) {
+            (Ok(operation), Ok(approval)) => (operation, approval),
+            // An unreadable row is never evidence of a change. A retry
+            // re-checks both rows before any transition.
+            _ => {
+                return FreshActiveResponseFailure {
+                    error,
+                    retry: Some(self),
+                }
+            }
+        };
+        if operation == self.reserved
+            && approval.as_ref() == Some(&self.created)
+            && self.created.state() == ReplayReservationState::Reserved
+        {
+            return FreshActiveResponseFailure {
+                error,
+                retry: Some(self),
+            };
+        }
+        let compensated = matches!(
+            operation.state(),
+            AdmissionOperationState::CompensationPending
+                | AdmissionOperationState::CompensatedBeforeDispatch
+        ) && operation.dispatch_state() == AdmissionDispatchState::NotStarted;
+        FreshActiveResponseFailure {
+            error: if compensated {
+                error
+            } else {
+                unresolved(error)
+            },
+            retry: None,
+        }
+    }
+
+    fn cancel(
+        &self,
         kernel: &ChioKernel,
         request: &ActiveResponseAdmissionRequest,
         reason: &str,

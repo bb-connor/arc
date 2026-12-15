@@ -70,7 +70,8 @@ mod prepared_binding;
 mod verification;
 pub use automatic::FreshAutomaticResponsePreparation;
 pub use prepared_binding::{
-    FreshActiveResponseCommit, FreshActiveResponsePreparation, OriginalActiveResponseAuthority,
+    FreshActiveResponseCommit, FreshActiveResponseFailure, FreshActiveResponsePreparation,
+    OriginalActiveResponseAuthority,
 };
 pub(in crate::kernel) use prepared_binding::{
     GovernedCompensationAttempt, GovernedTerminalAttempt, GovernedTerminalOrigin,

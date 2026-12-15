@@ -672,7 +672,7 @@ pub use kernel::{
     AutomaticActiveResponsePermit, CapabilityId, CapabilityIssuanceAdmissionAuthority,
     ChildReceiptLog, ChioKernel, ClientDenialCode, DispatchCommittedActiveResponseResume,
     FederationTreatyAdmissionBinding, FederationTreatyVerification, FreshActiveResponseCommit,
-    FreshActiveResponsePreparation, FreshAutomaticResponsePreparation,
+    FreshActiveResponseFailure, FreshActiveResponsePreparation, FreshAutomaticResponsePreparation,
     GovernedActiveResponseReservation, GovernedSecurityRuntimePublication,
     GovernedSecurityRuntimeStatus, Guard, GuardContext, GuardDecision, HotPathDeadlineConfig,
     HotPathStage, KernelBuildError, KernelConfig, KernelError, MemoryBudgetConfig,
