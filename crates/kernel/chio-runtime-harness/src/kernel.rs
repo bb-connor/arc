@@ -312,16 +312,23 @@ fn pin_runtime_loopback_origin(
     Ok(kernel)
 }
 
+/// The durable stores one loopback step admits against.
+pub(crate) struct LoopbackStores<'a> {
+    pub(crate) authority: &'a chio_store_sqlite::SqliteAuthorityStore,
+    pub(crate) receipt_store: &'a std::sync::Arc<chio_store_sqlite::SqliteReceiptStore>,
+}
+
 pub(crate) fn execute_runtime_loopback_step(
     step_index: usize,
     step: &RuntimeLoopbackStep,
     keys: &LoopbackStepKeys,
     arguments: serde_json::Value,
-    authority: &chio_store_sqlite::SqliteAuthorityStore,
-    receipt_store: &std::sync::Arc<chio_store_sqlite::SqliteReceiptStore>,
+    stores: &LoopbackStores<'_>,
     now_unix_ms: u64,
     out_dir: &std::path::Path,
 ) -> Result<RuntimeLoopbackExecution, RuntimeLoopbackError> {
+    let authority = stores.authority;
+    let receipt_store = stores.receipt_store;
     let (expected_kernel_id, expected_server_id, expected_tool_name) =
         chio_attest_loopback::runtime_vendor_binding(step_index).map_err(|error| {
             RuntimeLoopbackError::message(format!("Chio runtime loopback vendor binding: {error}"))

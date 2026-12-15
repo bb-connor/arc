@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crate::evidence_io::write_runtime_json_artifact;
-use crate::kernel::execute_runtime_loopback_step;
+use crate::kernel::{execute_runtime_loopback_step, LoopbackStores};
 use crate::keys::LoopbackStepKeys;
 use crate::scenario::RuntimeLoopbackStep;
 use crate::RuntimeLoopbackError;
@@ -44,8 +44,10 @@ pub(crate) fn execute_runtime_admission_loop(
             step,
             step_keys,
             arguments,
-            authority,
-            receipt_store,
+            &LoopbackStores {
+                authority,
+                receipt_store,
+            },
             now_unix_ms,
             out_dir,
         )?;
