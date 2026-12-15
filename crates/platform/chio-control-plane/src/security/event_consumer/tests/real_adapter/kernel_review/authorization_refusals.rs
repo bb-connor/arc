@@ -56,7 +56,12 @@ fn signed_request(
             GovernedApprovalToken::sign(body, &approver).test_unwrap()
         })
         .collect();
-    let proof = real_adapter_submission_proof(&plan, &intent, &Keypair::from_seed(&[0x83_u8; 32]));
+    let proof = kernel_fixture::submission_proof(
+        &plan,
+        &intent,
+        &Keypair::from_seed(&kernel_fixture::SUBMITTER_SEED),
+    )
+    .test_unwrap();
     let proposal = Some(proposal);
     let authorization = ActiveResponseAuthorizationRequest::new(
         capability,

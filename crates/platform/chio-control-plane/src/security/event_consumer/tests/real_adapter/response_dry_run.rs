@@ -232,7 +232,8 @@ fn response_dry_run_missing_and_expired_real_approvals_are_denied_without_reserv
         if expired {
             let approver = Keypair::from_seed(&[0x86; 32]);
             let original = &payload.approval_tokens[0];
-            let now = real_adapter_now_unix_seconds();
+            let now =
+                kernel_fixture::now_unix_seconds().unwrap_or_else(|error| panic!("clock: {error}"));
             payload.approval_tokens = vec![GovernedApprovalToken::sign(
                 GovernedApprovalTokenBody {
                     id: original.id.clone(),

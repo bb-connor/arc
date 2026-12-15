@@ -62,14 +62,14 @@ fn cold_publication(
         admission_operation_store: fixture.runtime.admission_operations.clone(),
         approval_store: fixture.runtime.approvals.clone(),
         budget_store: Arc::clone(budgets),
-        finding_authority: Arc::new(TestFindingAuthority::new(std::slice::from_ref(
+        finding_authority: Arc::new(FixtureFindingAuthority::new(std::slice::from_ref(
             &fixture.finding,
         ))),
         executor_authority: fixture.runtime.executor.clone(),
-        capability_issuance_admission_authority: Arc::new(RealAdapterIssuanceAuthority),
+        capability_issuance_admission_authority: Arc::new(kernel_fixture::FixtureIssuanceAuthority),
         threshold_policy_authorities: vec![fixture.threshold_policy_authority.public_key()],
         guards: Vec::new(),
-        pre_dispatch_hook: Arc::new(RealAdapterPreDispatch),
+        pre_dispatch_hook: Arc::new(kernel_fixture::FixturePreDispatch),
         post_invocation_pipeline: chio_kernel::PostInvocationPipeline::new(),
     }
 }
@@ -244,7 +244,8 @@ fn cold_publication_recovers_healthy_rows_before_refusing_a_busy_cleanup_lease()
         SqliteBudgetStore::open(&fixture.paths.budgets)
             .unwrap_or_else(|error| panic!("open cold budget store: {error}")),
     );
-    let started_at_secs = real_adapter_now_unix_seconds() + 1;
+    let started_at_secs =
+        kernel_fixture::now_unix_seconds().unwrap_or_else(|error| panic!("clock: {error}")) + 1;
     let started_at_ms = started_at_secs * 1_000;
     let lease_deadline = started_at_ms + CLEANUP_LEASE_MS;
     let _started = chio_test_support::clock::scope_unix_secs(started_at_secs);
