@@ -159,8 +159,14 @@ it will call through `--control-url` is not built yet (KNOWN GAP).
 ## Verify
 
 ```text
-chio passport verify --input passport.json
+chio passport verify --input passport.json \
+  --trusted-issuer-keys-file issuer-pins.json
 ```
+
+`--trusted-issuer-keys-file` pins the credential issuers' Capability keys
+(`{"signerPublicKeys": ["pk1...."]}`). A credential from any other issuer is
+refused; without the file the command refuses with
+`PASSPORT_ISSUER_PINS_REQUIRED`.
 
 Verification checks:
 
@@ -376,7 +382,7 @@ remote trust-control admin APIs.
 
 ```text
 chio --control-url <url> --control-token <token> reputation compare \
-  --subject-public-key <agent-pk1> \
+  --subject-public-key <agent-key-id-hex> \
   --passport passport.json
 ```
 
@@ -412,7 +418,8 @@ Example:
 
 ```text
 chio --json --receipt-db receipts.sqlite3 reputation local \
-  --subject-public-key <agent-ed25519-hex>
+  --trusted-receipt-key <kernel-receipt-pk1-public-key> \
+  --subject-public-key <agent-key-id-hex>
 ```
 
 Use this when a verifier or operator needs to inspect imported remote trust

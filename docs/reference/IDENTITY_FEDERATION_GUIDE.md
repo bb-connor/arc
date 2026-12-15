@@ -64,7 +64,7 @@ chio mcp serve-http \
   --server-id wrapped-http-mock \
   --server-name "Wrapped HTTP Mock" \
   --listen 127.0.0.1:8931 \
-  --auth-jwt-public-key <ed25519-public-key-hex> \
+  --auth-jwt-public-key <issuer-pk1-public-key> \
   --auth-jwt-issuer https://issuer.example \
   --auth-jwt-audience chio-mcp \
   --identity-federation-seed-file ./identity-federation.seed \
@@ -75,6 +75,9 @@ chio mcp serve-http \
   --cage-policy-signer "$CHIO_CAGE_POLICY_SIGNER" \
   -- "$PYTHON3" "$PWD/examples/docker/mock_mcp_server.py"
 ```
+
+`--auth-jwt-public-key` takes the token issuer's ML-DSA-87 public key in
+`pk1.` text. Hex keys and Ed25519 keys are refused.
 
 Or use OIDC discovery plus provider-aware mapping:
 
@@ -182,10 +185,11 @@ chio --receipt-db receipts.sqlite3 evidence import --input ./upstream-package \
   --trust ./verifier-trust.json
 
 chio --json --receipt-db receipts.sqlite3 reputation local \
-  --subject-public-key <agent-ed25519-hex>
+  --trusted-receipt-key <kernel-receipt-pk1-public-key> \
+  --subject-public-key <agent-key-id-hex>
 
 chio --json --control-url <url> --control-token <token> reputation compare \
-  --subject-public-key <agent-pk1> \
+  --subject-public-key <agent-key-id-hex> \
   --passport passport.json
 ```
 
@@ -361,7 +365,10 @@ operator can see which provider, organization, group, or role inputs failed.
 
 - This is a bearer-authenticated alpha for `serve-http`.
 - It now implements startup-time OIDC discovery plus JWKS bootstrap for
-  `EdDSA`, RSA, and P-256/P-384 ECDSA JWTs, explicit OAuth2 token
+  JWTs signed with `ML-DSA-87` (Chio-issued tokens) or, for explicitly
+  pinned external providers, `ES384`, `RS256`/`RS384`/`RS512` and
+  `PS256`/`PS384`/`PS512` with RSA keys of at least 3072 bits. `ES256`,
+  `ES512`, `EdDSA`, `none` and HMAC are refused. It also implements explicit OAuth2 token
   introspection for opaque bearer tokens, and provider-profile principal
   mapping for Generic/Auth0/Okta/Azure AD claim shapes.
 - It now also preserves normalized enterprise identity metadata from verified
