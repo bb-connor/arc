@@ -402,15 +402,6 @@ pub(crate) fn push_verified_source_family_report<T: serde::Serialize>(
     Ok(())
 }
 
-pub(crate) fn push_source_family_report<T: serde::Serialize>(
-    family_reports: &mut Vec<serde_json::Value>,
-    report: T,
-) -> Result<(), ProofRoomError> {
-    let report = source_verifier_report_value(report)?;
-    family_reports.push(report);
-    Ok(())
-}
-
 pub(crate) fn source_verifier_report_value<T: serde::Serialize>(
     report: T,
 ) -> Result<serde_json::Value, ProofRoomError> {

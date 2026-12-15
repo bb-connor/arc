@@ -937,7 +937,6 @@ pub(crate) struct ProofRoomEmbeddedEvidenceGraph {
 
 #[derive(serde::Deserialize)]
 pub(crate) struct ProofRoomEmbeddedEvidenceNode {
-    pub(crate) id: String,
     pub(crate) role: String,
     pub(crate) schema: String,
     pub(crate) path: String,
