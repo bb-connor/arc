@@ -11,31 +11,39 @@
 use std::sync::Arc;
 
 use chio_attest_loopback::LoopbackRoleSeeds;
-use chio_core::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner, Signer as _};
+use chio_core::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner, Signer};
 
 use crate::RuntimeLoopbackError;
 
-/// The role holders one loopback step uses.
+/// The role holders one loopback step uses. A holder is shared, so a slot
+/// that takes its signer by value gets one from [`owned`].
 pub(crate) struct LoopbackStepKeys {
     /// Seeded vendor Receipt key: the host kernel's Receipt slot.
-    pub(crate) vendor_receipt: RoleSigner,
+    pub(crate) vendor_receipt: Arc<RoleSigner>,
     /// Seeded vendor DSSE key: the host kernel's ExemptDsse slot.
-    pub(crate) vendor_dsse: RoleSigner,
+    pub(crate) vendor_dsse: Arc<RoleSigner>,
     /// Seeded buyer DSSE key: the origin kernel's bilateral co-signer.
-    pub(crate) buyer_dsse: RoleSigner,
-    pub(crate) capability: RoleSigner,
-    pub(crate) dispatch: RoleSigner,
-    pub(crate) checkpoint: RoleSigner,
+    pub(crate) buyer_dsse: Arc<RoleSigner>,
+    pub(crate) capability: Arc<RoleSigner>,
+    pub(crate) dispatch: Arc<RoleSigner>,
+    pub(crate) checkpoint: Arc<RoleSigner>,
     /// Signs the runtime verifier trust bundle and the treaty epoch.
-    pub(crate) operator: RoleSigner,
-    pub(crate) buyer_identity: RoleSigner,
-    pub(crate) vendor_identity: RoleSigner,
+    pub(crate) operator: Arc<RoleSigner>,
+    pub(crate) buyer_identity: Arc<RoleSigner>,
+    pub(crate) vendor_identity: Arc<RoleSigner>,
     /// The capability subject. Only its public key is used.
     pub(crate) agent: PublicKey,
 }
 
-fn generated(role: AuthorityRole) -> RoleSigner {
-    RoleSigner::new(role, Arc::new(Keypair::generate()))
+fn generated(role: AuthorityRole) -> Arc<RoleSigner> {
+    Arc::new(RoleSigner::new(role, Arc::new(Keypair::generate())))
+}
+
+/// A signer for the holder's key under the holder's role, for a slot that
+/// owns its signer.
+pub(crate) fn owned(holder: &Arc<RoleSigner>) -> RoleSigner {
+    let shared: Arc<dyn Signer> = holder.clone();
+    RoleSigner::new(holder.role(), shared)
 }
 
 impl LoopbackStepKeys {
@@ -51,9 +59,9 @@ impl LoopbackStepKeys {
             })
         };
         Ok(Self {
-            vendor_receipt: seeded(seeds.vendor_receipt_signer(step_index))?,
-            vendor_dsse: seeded(seeds.vendor_dsse_signer(step_index))?,
-            buyer_dsse: seeds.buyer_dsse_signer(),
+            vendor_receipt: Arc::new(seeded(seeds.vendor_receipt_signer(step_index))?),
+            vendor_dsse: Arc::new(seeded(seeds.vendor_dsse_signer(step_index))?),
+            buyer_dsse: Arc::new(seeds.buyer_dsse_signer()),
             capability: generated(AuthorityRole::Capability),
             dispatch: generated(AuthorityRole::Dispatch),
             checkpoint: generated(AuthorityRole::Checkpoint),

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use chio_core::crypto::{AuthorityRole, KeySet};
 use chio_kernel::{ChioKernel, ToolCallRequest as KernelToolCallRequest};
 
-use crate::keys::{public_key, LoopbackStepKeys};
+use crate::keys::{owned, public_key, LoopbackStepKeys};
 use crate::runtime_loopback_capability_window;
 use crate::scenario::RuntimeLoopbackStep;
 use crate::treaty::insert_runtime_loopback_treaty_context;
@@ -211,12 +211,12 @@ fn runtime_loopback_kernel_config(
     };
     let mut authorities = chio_kernel::KernelAuthorities::new(
         chio_kernel::KernelAuthoritiesSpec {
-            receipt: keys.vendor_receipt.clone(),
-            dispatch: keys.dispatch.clone(),
-            capability: keys.capability.clone(),
-            checkpoint: Some(keys.checkpoint.clone()),
+            receipt: owned(&keys.vendor_receipt),
+            dispatch: owned(&keys.dispatch),
+            capability: owned(&keys.capability),
+            checkpoint: Some(owned(&keys.checkpoint)),
             finding_pool: None,
-            exempt_dsse: Some(keys.vendor_dsse.clone()),
+            exempt_dsse: Some(owned(&keys.vendor_dsse)),
         },
         chio_kernel::AuthorityProfile::CheckpointingFederated,
     )
@@ -277,7 +277,7 @@ fn pin_runtime_loopback_origin(
 ) -> Result<ChioKernel, RuntimeLoopbackError> {
     let trust = chio_federation::trust_establishment::KernelTrustExchange::new_with_backend(
         &step.request.host_kernel_id,
-        Box::new(keys.vendor_identity.clone()),
+        Box::new(owned(&keys.vendor_identity)),
     )
     .with_trusted_peer(origin_kernel_id, public_key(&keys.buyer_identity)?);
     let envelope = chio_federation::trust_establishment::PeerHandshakeEnvelope::sign_with_backend(
@@ -301,7 +301,7 @@ fn pin_runtime_loopback_origin(
     let mut kernel = kernel.with_federation_peers(vec![peer]);
     let cosigner = chio_federation::bilateral::InProcessCoSigner::new(
         origin_kernel_id,
-        keys.buyer_dsse.clone(),
+        owned(&keys.buyer_dsse),
         public_key(&keys.vendor_dsse)?,
         public_key(&keys.vendor_receipt)?,
     )
