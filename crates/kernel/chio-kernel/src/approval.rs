@@ -417,12 +417,12 @@ pub struct ApprovalReservation {
 /// `Created`. An identical retry is `Existing`, including terminal tombstones.
 #[derive(Debug, PartialEq, Eq)]
 #[must_use]
-pub enum ApprovalReservationCreateOutcome {
+pub enum ApprovalReservationInsertOutcome {
     Created(ApprovalReservation),
     Existing(ApprovalReservation),
 }
 
-impl ApprovalReservationCreateOutcome {
+impl ApprovalReservationInsertOutcome {
     /// Discard creation ownership only for idempotent reconciliation.
     #[must_use]
     pub fn into_reservation(self) -> ApprovalReservation {
@@ -678,7 +678,7 @@ pub trait ApprovalStore: Send + Sync {
         &self,
         _operation_id: &str,
         _approval_set: &ApprovalSetReservationInput,
-    ) -> Result<ApprovalReservationCreateOutcome, ApprovalStoreError> {
+    ) -> Result<ApprovalReservationInsertOutcome, ApprovalStoreError> {
         Err(ApprovalStoreError::Backend(
             "operation-owned approval reservations are unavailable".to_string(),
         ))

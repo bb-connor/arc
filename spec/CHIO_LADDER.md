@@ -367,8 +367,8 @@ the lease; mandatory reconciliation case at heal time.
 
 **Forbidden actions:** any action that lacks a staged lease; any action
 whose `partition_fallback.lease_kind` is unset; any action whose
-`consistency_model` is `quorum-required` (FROST quorum cannot be assembled
-under partition by definition).
+`consistency_model` is `quorum-required` (a member quorum cannot be
+assembled under partition by definition).
 
 ### 3.5 Maintenance
 
@@ -434,42 +434,41 @@ no commutative interpretation: revocations of jointly-issued credentials,
 multi-party settlements, treaty-wide sanctions, passport invalidations
 that span issuing orgs.
 
-**Signature shape:** FROST-aggregated Ed25519 signature over the signing
-wrapper (PROTOCOL 4.5) of `RFC8785(FrostAuthorizationBodyV1)` under
-`chio.frost.authorization.v1`. The
-authorization body's `action_digest` binds the exact canonical consumer action
-body; it also binds domain, action class, authority scope, resource id, resource
-version, lifecycle fence, roster digest and key epoch. It additionally signs the
-canonical ladder-entry digest and exact quorum `n`, `m`, and scope. The active
-roster threshold/count and trusted scope classification MUST match that entry.
-The trusted roster commits the group key. Its `chio.frost.roster.v1` signature
-is verified against a pinned roster-authority key, not artifact-supplied key
-material. An external signed monotonic `chio.frost.epoch-checkpoint.v1`
-checkpoint prevents a restored local roster database from reactivating an older
-key. Every execution rereads that checkpoint so a retained verified-roster
-handle cannot survive rotation. A separate external signed
-`chio.frost.authorization-slot-checkpoint.v1` checkpoint permanently binds the
-exact domain/action/message for one scope/resource/version/fence before any
-commitment is published. The roster, epoch, and slot authority keys are
-role-separated pinned trust roots; embedded authority keys and cross-role key
-reuse are rejected. The verifier rejects a domain/action pair absent from its
-exhaustive registry. The manifest
-uses `consistency_anchor: "quorum-certificate"` and declares quorum scope in
+**Signature shape:** a quorum certificate: independent ML-DSA-87 signatures,
+one per participating `QuorumMember` seat in roster order, over the signing
+wrapper (PROTOCOL 4.5) of the canonical authorization body under
+`chio.quorum.authorization.v1`. No signature or key aggregation takes place.
+The authorization body's action digest binds the exact canonical consumer
+action body; it also binds domain, action class, authority scope, resource id,
+resource version, lifecycle fence and the roster. The active roster's quorum
+and trusted scope classification MUST match the ladder entry. Each seat
+accepts the roster under `chio.quorum.roster-acceptance.v1`, and the roster is
+read from a key log whose head is sealed under a cold-root delegation. An
+`EpochAnchor`-signed `chio.quorum.epoch-checkpoint.v1` selects the current
+roster, so a restored local roster database cannot reactivate an older one.
+Every execution rereads that checkpoint, so a retained verified-roster handle
+cannot survive rotation. A `SlotAnchor`-signed
+`chio.quorum.authorization-slot-checkpoint.v1` permanently binds the exact
+domain, action and message for one scope, resource, version and fence. The
+member, epoch and slot keys are role-separated pinned trust roots; embedded
+authority keys and cross-role key reuse are rejected. The verifier rejects a
+domain and action pair absent from its exhaustive registry. The manifest uses
+`consistency_anchor: "quorum-certificate"` and declares quorum scope in
 `co_sign_quorum`. Bilateral trees are **insufficient** and MUST be rejected for
 this model.
 
-**Divergent co-sign handling:** a valid group signature proves threshold-group
-authorization for one exact body. It does not prove the signer subset. Durable
-nonce/share sessions plus external epoch and same-epoch slot continuity prevent
-a second message for one authorization slot, including after local snapshot
-restore. The consumer MUST also verify the current rollback-independent resource
-head and consume the authorization through that resource/effect gate; a
-rollbackable local compare-and-swap is insufficient. Only that winner may
-execute, and an action class without such an owned gate remains disabled.
+**Divergent co-sign handling:** a valid certificate proves that the named
+seats authorized one exact body. The slot checkpoint and the epoch checkpoint
+prevent a second message for one authorization slot, including after local
+snapshot restore. The consumer MUST also verify the current
+rollback-independent resource head and consume the authorization through that
+resource and effect gate; a rollbackable local compare-and-swap is
+insufficient. Only that winner may execute, and an action class without such
+an owned gate remains disabled.
 
-**Residual:** FROST key custody, DKG and rotation overhead, signer availability,
-possible threshold equivocation, and correct consumer resource fencing. The
-opt-in is per class so this overhead is paid only where needed.
+**Residual:** member key custody, rotation overhead, signer availability and
+correct consumer resource fencing. The opt-in is per class, so this overhead
+is paid only where needed.
 
 A manifest MUST be rejected at handshake with
 `ladder.consistency_underspecified` if any `destructive: true` class
@@ -813,7 +812,7 @@ and this action class has no partition fallback.
 For `fiscal.amendment_activate`, the local authority floor is high assurance.
 The active fiscal charter's independent m-of-n approval set is the domain
 authorization check, so ladder `co_sign` remains `none` and does not imply a
-FROST quorum. The external checkpoint orders the continuity sequence, schedule
+member quorum. The external checkpoint orders the continuity sequence, schedule
 heads, activation history, runtime readiness digest, and trusted clock
 high-water mark.
 

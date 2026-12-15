@@ -280,11 +280,11 @@ mod tests {
         assert_eq!(snapshot.dispatch_key(), &backend.original.public_key());
         let (operation, _, nonce) = operation_case()?;
         let body = signing_body(&operation, &nonce)?;
+        // The Dispatch role signer pins its installed key and refuses the
+        // rotated backend before the nonce profile sees an outcome.
         assert_eq!(
             sign_operation_nonce(&snapshot, &body),
-            Err(AdmissionOperationStoreError::Invariant(
-                "operation nonce signer differs from selected Dispatch key".into()
-            ))
+            Err(invalid(chio_core_types::Error::SignerKeyMismatch))
         );
         assert!(backend.rotated.load(Ordering::SeqCst));
         assert_eq!(snapshot.dispatch_key(), &backend.original.public_key());
@@ -317,11 +317,23 @@ mod tests {
                 "operation nonce issuance interval is invalid".into()
             ))
         );
-        for now in [99, 130, 131] {
-            assert!(verify_operation_execution_nonce_at(
-                &signed, &operation, &snapshot, &binding, now
-            )
-            .is_err());
+        assert_eq!(
+            verify_operation_execution_nonce_at(&signed, &operation, &snapshot, &binding, 99),
+            Err(AdmissionOperationStoreError::Invariant(
+                "operation nonce issuance interval is invalid".into()
+            ))
+        );
+        for now in [130, 131] {
+            assert_eq!(
+                verify_operation_execution_nonce_at(&signed, &operation, &snapshot, &binding, now),
+                Err(AdmissionOperationStoreError::Invariant(
+                    crate::execution_nonce::ExecutionNonceError::Expired {
+                        now,
+                        expires_at: 130,
+                    }
+                    .to_string()
+                ))
+            );
         }
         let other =
             crate::admission_operation::AdmissionOperationId::from_persisted("c".repeat(64))?;

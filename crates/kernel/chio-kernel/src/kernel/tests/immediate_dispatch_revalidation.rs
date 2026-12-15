@@ -162,7 +162,7 @@ fn immediate_revalidation_fixture(
         deny_during_revalidation: deny_during_hook_revalidation,
     }));
     let agent = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_grant("immediate-ready-server", "mutate")]),
@@ -268,7 +268,7 @@ async fn forced_credential_revalidation_preserves_evaluate_only_runtime_admissio
     );
 
     let agent = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_grant("evaluate-only-admission-server", "mutate")]),

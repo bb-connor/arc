@@ -385,10 +385,9 @@ fn reservation_authorizes_payee_signed_post_service_state() -> Result<(), Channe
             .map_err(|error| ChannelError::Canonicalization(error.to_string()))
         };
     let obligation_for = |receipt: &ChioReceipt, amount: MonetaryAmount| {
-        let receipt_digest = chio_core::crypto::sha256_hex(
-            &chio_core::canonical::canonical_json_bytes(receipt)
-                .map_err(|error| ChannelError::Canonicalization(error.to_string()))?,
-        );
+        let receipt_digest = chio_core::receipt::receipt_body_ref(receipt)
+            .map_err(|error| ChannelError::Canonicalization(error.to_string()))?
+            .to_hex();
         ObligationAtomV1::new(ObligationAtomInputV1 {
             economic_intent_digest: reservation.artifact().body.proposal_digest()?,
             source_receipt_id: receipt.id.clone(),
