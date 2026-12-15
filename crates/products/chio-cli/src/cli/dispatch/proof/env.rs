@@ -594,14 +594,22 @@ fn finding_role_keys(
     document: &FindingRoleKeysDocument,
     pinned: &[(&str, chio_core_types::PublicKey)],
 ) -> Result<Arc<chio_core_types::crypto::DisjointRoleKeys>, CliError> {
-    let mut enrolled: Vec<(chio_core_types::crypto::AuthorityRole, chio_core_types::PublicKey)> =
-        Vec::new();
+    let mut enrolled: Vec<(
+        chio_core_types::crypto::AuthorityRole,
+        chio_core_types::PublicKey,
+    )> = Vec::new();
     let mut enroll = |schema: &str, key: chio_core_types::PublicKey| -> Result<(), CliError> {
         let role = finding_schema_role(schema)?;
-        match enrolled.iter().find(|(_, existing)| existing.id() == key.id()) {
-            Some((existing_role, _)) if *existing_role != role => Err(verifier_context_invalid(
-                format!("{FINDING_ROLE_KEYS_PATH_ENV} enrolls key {} under two roles", key.id()),
-            )),
+        match enrolled
+            .iter()
+            .find(|(_, existing)| existing.id() == key.id())
+        {
+            Some((existing_role, _)) if *existing_role != role => {
+                Err(verifier_context_invalid(format!(
+                    "{FINDING_ROLE_KEYS_PATH_ENV} enrolls key {} under two roles",
+                    key.id()
+                )))
+            }
             Some(_) => Ok(()),
             None => {
                 enrolled.push((role, key));
@@ -1177,7 +1185,10 @@ mod finding_role_key_tests {
     }
 
     fn document(json: &str) -> Result<FindingRoleKeysDocument, CliError> {
-        Ok(crate::input::decode(json.as_bytes(), FINDING_ROLE_KEYS_MAX_BYTES)?)
+        Ok(crate::input::decode(
+            json.as_bytes(),
+            FINDING_ROLE_KEYS_MAX_BYTES,
+        )?)
     }
 
     #[test]

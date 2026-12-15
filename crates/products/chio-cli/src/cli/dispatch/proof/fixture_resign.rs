@@ -235,7 +235,13 @@ fn sign_with_any<T>(
 ) -> Result<T, String> {
     signers
         .iter()
-        .find_map(|key| sign(&RoleSigner::new(AuthorityRole::Swarm, Arc::new(key.clone()))).ok())
+        .find_map(|key| {
+            sign(&RoleSigner::new(
+                AuthorityRole::Swarm,
+                Arc::new(key.clone()),
+            ))
+            .ok()
+        })
         .ok_or_else(|| format!("no fixture key signs this {label}"))
 }
 
