@@ -8,7 +8,7 @@
 
 **Tech stack:** Existing Rust kernel/control-plane/protocol/product crates and SQLite. No new external service.
 
-**Spec:** The six corresponding requirements in docs/security/landing-ledger.json and docs/reviews/2026-10-01-compliance-product-truth-review.md. Baseline analysis uses `d0496c14d824a327f00b98576132834306ff6694`; preserve the ongoing resource/error/privacy repairs during integration. The parent closeout plan controls source freeze and qualification ordering.
+**Spec:** The six corresponding requirements in docs/security/landing-ledger.json and docs/history/reviews/2026-10-01-compliance-product-truth-review.md. Baseline analysis uses `d0496c14d824a327f00b98576132834306ff6694`; preserve the ongoing resource/error/privacy repairs during integration. The parent closeout plan controls source freeze and qualification ordering.
 
 ## Global constraints
 

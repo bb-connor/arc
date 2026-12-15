@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust, shared security clocks and canonical input types, Python process SDK, GitHub Actions.
 
-**Spec:** `docs/reviews/2026-09-28-remaining-security-work.md`, `docs/reviews/2026-09-29-remote-lifecycle-acp-native-ci-execution.md`.
+**Spec:** `docs/history/reviews/2026-09-28-remaining-security-work.md`, `docs/history/reviews/2026-09-29-remote-lifecycle-acp-native-ci-execution.md`.
 
 **Base:** `cacaf69fc9`, `packet/3-retention-accounting`, `/tmp/arc-security-launch`.
 
@@ -56,12 +56,12 @@ Docker/provider adapters; Python tools cannot obtain Docker sockets, provider
 credentials or ambient network access inside NativeMinimal cages. Do not mark
 that task complete from the static fixture or the broker provisioning API.
 
-See [the execution record](../../reviews/2026-09-29-native-consumers-acp-errors-openapi-execution.md)
+See [the execution record](../../history/reviews/2026-09-29-native-consumers-acp-errors-openapi-execution.md)
 for terminal checks, bounded native source identity and the remaining queue.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [protocol boundaries review](../../reviews/2026-10-01-execution-review-protocol-boundaries.md), [native consumers review](../../reviews/2026-10-01-execution-review-native-consumers.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [protocol boundaries review](../../history/reviews/2026-10-01-execution-review-protocol-boundaries.md), [native consumers review](../../history/reviews/2026-10-01-execution-review-native-consumers.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** The native consumer half was honestly partial when recorded and was closed by the multi-route plan. The ACP-Client clock owner is done and clean. Domain errors are partial and over-redacted. OpenAPI original-byte reading is done for the named callers, misses `chio-api-protect`, and uses the signed numeric rules.
 

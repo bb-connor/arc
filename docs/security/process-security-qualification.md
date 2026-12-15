@@ -12,7 +12,7 @@
 The review of `24b995af66dbd3661f74ccea0a5192ddcfd763b3` produced corrections
 to discovery confinement, cage process authority, credential and keyring
 lifecycles, relocation, receipt retention, caller deadlines, flow taint and
-release ordering. The [remediation report](../reviews/2026-09-25-security-roadmap-remediation.md)
+release ordering. The [remediation report](../history/reviews/2026-09-25-security-roadmap-remediation.md)
 records the fixes, compatibility changes, focused qualification and remaining
 gates. The foundation results below retain their original source identities;
 they do not qualify the later Rust changes.
@@ -629,7 +629,7 @@ the September 21 source-audit and native qualification repairs:
 
 The clean execution checkout is `/tmp/arc-security-launch` on
 `integration/process-security-m4`. Draft PR #1160 remains the delivery path.
-The complete review and continuation records are tracked under `docs/reviews/`.
+The complete review and continuation records are tracked under `docs/history/reviews/`.
 
 | Area | Current state | Remaining boundary |
 | --- | --- | --- |

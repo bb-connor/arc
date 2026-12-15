@@ -7,9 +7,9 @@ for the shipped `chio-link`, `chio-anchor`, and `chio-settle` runtimes.
 
 Use the component-specific runbooks for normal steady-state procedures:
 
-- `docs/release/CHIO_LINK_RUNBOOK.md`
-- `docs/release/CHIO_ANCHOR_RUNBOOK.md`
-- `docs/release/CHIO_SETTLE_RUNBOOK.md`
+- `docs/history/release/CHIO_LINK_RUNBOOK.md`
+- `docs/history/release/CHIO_ANCHOR_RUNBOOK.md`
+- `docs/history/release/CHIO_SETTLE_RUNBOOK.md`
 
 Use this runbook when an incident spans more than one web3 component.
 

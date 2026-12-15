@@ -81,7 +81,7 @@ observations, and the historical incident has no receipt-log inclusion claim.
 
 ## Qualification
 
-The [manifest](evidence/33-verifiable-uncertain-work/manifest.json) records the
+The manifest records the
 uncommitted source inventory, exact provider binary hash, public artifacts,
 source snapshots and validation logs. The previous report's artifact hashes
 are checked before export. No signing seeds, private TLS keys, role databases

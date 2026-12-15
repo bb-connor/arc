@@ -116,7 +116,7 @@ campaign kills the owner. Python orchestrates the campaign outside the cage.
 
 The September 29 OCI campaign passed discovery and both process recovery tests,
 including denied descriptor duplication and denied clearing of close-on-exec.
-See the [execution record](../reviews/2026-09-29-native-consumers-acp-errors-openapi-execution.md)
+See the [execution record](../history/reviews/2026-09-29-native-consumers-acp-errors-openapi-execution.md)
 for source identity, terminal evidence and the still-open mini-SWE transports.
 
 For containers, the helper, grants and anchor paths must exist inside the

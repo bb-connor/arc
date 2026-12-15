@@ -4,12 +4,11 @@ set -euo pipefail
 # Unified Chio SDK release qualification driver.
 #
 # Usage: check-sdk-release.sh <language>
-#   language := cpp | go | py | ts
+#   language := cpp | cpp-kernel | guard-cpp | drogon | go | py | ts
 #
 # Each branch performs the language-specific smoke build and consumer
-# verification. The per-language entrypoints (check-chio-go-release.sh,
-# check-chio-py-release.sh, check-chio-ts-release.sh, and the cpp variants)
-# are thin wrappers that dispatch here.
+# verification. Workflows, qualify-release.sh and the SDK RELEASING guides
+# call this driver directly with the language argument.
 
 if [[ $# -lt 1 ]]; then
   echo "usage: $(basename "$0") <cpp|cpp-kernel|guard-cpp|drogon|go|py|ts> [extra args]" >&2
@@ -97,7 +96,7 @@ chio_cpp_packager_smoke() {
     # resolve those deps from local port files. The same port files are
     # later mirrored to backbay-labs/chio-vcpkg-registry by the publish
     # workflow, so the dry-run shape matches what consumers see.
-    local overlay_ports_dir="${repo_root}/tools/vcpkg-overlay/ports"
+    local overlay_ports_dir="${repo_root}/sdks/cpp/vcpkg-overlay/ports"
     local vcpkg_args=(install "--x-manifest-root=${sdk_dir}" --dry-run)
     if [[ -d "${overlay_ports_dir}" ]]; then
       vcpkg_args+=("--overlay-ports=${overlay_ports_dir}")

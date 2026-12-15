@@ -27,7 +27,7 @@ outcomes matter more than their different presentation.
 
 **Established result.** Under the declared qualified-host/provider, authentic
 approval, durable-owner, classifier and settlement premises, KW1 passes the
-finite directed and bounded-exploration checks described in [G2](results/G2.md),
+finite directed and bounded-exploration checks described in G2,
 with no candidate/B1 difference. The same core supports 28 paired synthetic
 cases across two families, with shared adapter logic fully counted. At the
 actual pinned native source, real process deaths across 10 local-owner
@@ -53,7 +53,7 @@ literature-wide novelty claim.
 
 This is a claim inventory, not a revised abstract. "Assumed recovery" means the
 user's shipped-specification premise; "native" means actual source-bound
-measurements in [Task 5](results/native-crosswalk.md).
+measurements in Task 5.
 
 | Contemplated claim | Proof / model support | Native implementation support | Matched baseline / empirical support | Disposition |
 | --- | --- | --- | --- | --- |
@@ -73,7 +73,7 @@ The frozen funded-work package's [review](../../papers/verifiable-work/REVIEW.md
 [external trial](../../papers/verifiable-work/EXTERNAL-TRIAL.md) remain supporting
 context. This turn did not rerun or promote its historical native/Lean results.
 Original H1-H5, Q1-Q10 and C0-C3 obligations are preserved by the
-[Task 6 preregistration](results/comparison-preregistration.md).
+Task 6 preregistration.
 
 ## Strongest objection and what would change this decision
 

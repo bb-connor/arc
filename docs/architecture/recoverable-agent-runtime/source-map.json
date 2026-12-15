@@ -166,12 +166,12 @@
       "bytes": 1145
     },
     {
-      "path": "docs/architecture/SWARM_EXECUTION_CONTRACT.md",
+      "path": "docs/internal/architecture/SWARM_EXECUTION_CONTRACT.md",
       "sha256": "5c877303baf93cbf7f62c0882db5dde123ff1acef355495eb0aa4e39b6b7e467",
       "bytes": 64122
     },
     {
-      "path": "docs/reviews/2026-09-27-production-response-simulation.md",
+      "path": "docs/history/reviews/2026-09-27-production-response-simulation.md",
       "sha256": "6d8fb4b3db3825fe5100e95d115737a3f87a2c59f44aeda1d1bd935d6301472f",
       "bytes": 7204
     },
@@ -338,7 +338,7 @@
       "paths": [
         "crates/kernel/chio-kernel/src/admission_operation.rs",
         "crates/kernel/chio-kernel/src/admission_operation/projection/outcome_unknown.rs",
-        "docs/architecture/SWARM_EXECUTION_CONTRACT.md"
+        "docs/internal/architecture/SWARM_EXECUTION_CONTRACT.md"
       ],
       "design_consequence": "Use owning effect projections; do not infer replacement authority from a receipt verdict."
     },
@@ -395,7 +395,7 @@
       "paths": [
         "crates/kernel/chio-kernel/src/kernel/active_response_simulation.rs",
         "crates/kernel/chio-kernel/src/response_simulation_report.rs",
-        "docs/reviews/2026-09-27-production-response-simulation.md"
+        "docs/history/reviews/2026-09-27-production-response-simulation.md"
       ],
       "design_consequence": "Borrow its advisory/live separation, not its domain-specific effect model."
     },

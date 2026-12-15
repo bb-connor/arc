@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust, rusqlite, SQLite WAL, Criterion, existing receipt VFS diagnostics.
 
-**Spec:** docs/security/engineering-standard.md rules 13.1-13.10; docs/superpowers/plans/2026-09-26-security-engineering-excellence.md Packet 9.3/9.5; docs/reviews/2026-09-28-remaining-security-work.md items 5 and 6; issue 1045.
+**Spec:** docs/security/engineering-standard.md rules 13.1-13.10; docs/superpowers/plans/2026-09-26-security-engineering-excellence.md Packet 9.3/9.5; docs/history/reviews/2026-09-28-remaining-security-work.md items 5 and 6; issue 1045.
 
 ## Global constraints
 
@@ -53,11 +53,11 @@
 
 Status: Packet 9.3/9.5 is locally implemented and measured. Retention issue 1045
 root cause/repair and the complete 256-case slow-sync gate remain open. See
-[execution evidence](../../reviews/2026-09-29-sqlite-performance-retention-execution.md).
+[execution evidence](../../history/reviews/2026-09-29-sqlite-performance-retention-execution.md).
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [store and retention review](../../reviews/2026-10-01-execution-review-store-retention.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [store and retention review](../../history/reviews/2026-10-01-execution-review-store-retention.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** Conformant; open items stay honestly open. The plan's own measurements surfaced the largest per-call cost in the store and did not rank it.
 

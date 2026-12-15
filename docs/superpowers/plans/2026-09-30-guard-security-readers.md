@@ -23,7 +23,7 @@ Authority: mechanisms B/C in `2026-09-26-unrepresentable-defects-design.md`, `do
 ## Completion
 
 All four tasks are complete in the local scope. The
-[execution record](../../reviews/2026-09-30-guard-security-readers-execution.md)
+[execution record](../../history/reviews/2026-09-30-guard-security-readers-execution.md)
 and [terminal evidence](https://github.com/bb-connor/arc/blob/ecb44791501c2aba671de2a967d2506f039ab42e/docs/reviews/artifacts/2026-09-30-guard-security-readers/README.md)
 record the implemented repairs, retained existing contracts, review resolutions,
 failed attempts, focused reruns, consumer compilation and remaining acceptance
@@ -31,7 +31,7 @@ boundaries. The next implementation batch is the 31 pinned platform readers.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [trust, guard, platform and economy readers review](../../reviews/2026-10-01-execution-review-trust-guard-platform-economy-readers.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [trust, guard, platform and economy readers review](../../history/reviews/2026-10-01-execution-review-trust-guard-platform-economy-readers.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** Done, plus an unplanned policy change. The batch's strongest catch, a Vertex guard that allowed content Vertex had blocked, came from reviewing the guard rather than from the reader census.
 

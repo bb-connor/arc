@@ -92,7 +92,7 @@ class Layout:
         self.program_required = [
             root / "docs/superpowers/specs/2026-10-07-omarchy-integration-design.md",
             self.plans / "2026-10-07-desktop-integration.md",
-            root / "docs/architecture/PROGRAM-MAP.md",
+            root / "docs/internal/architecture/PROGRAM-MAP.md",
             root / "docs/operations/UNIFIED_ROADMAP.md",
         ]
         self.adr = sorted((root / "docs/adr").glob("ADR-0038-*.md"))
@@ -110,7 +110,7 @@ class Layout:
             root / "README.md",
             root / "AGENTS.md",
             root / "docs/adr/README.md",
-            root / "docs/reference/COMPETITIVE_LANDSCAPE.md",
+            root / "docs/internal/strategy/COMPETITIVE_LANDSCAPE.md",
             root / "spec/PROTOCOL.md",
         ]
         public = (

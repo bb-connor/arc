@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Replace the three highest-risk pieces of testing theater identified by `docs/architecture/reliability/PLAN-load-soak-chaos-program.md` with real harnesses: a sustained-load lane that boots the actual kernel stack (finding F49/F56), a chaos lane that actually injects the whitelisted fault classes (F53), and a loom lane that actually executes the three TCB interleaving models (F52).
+**Goal:** Replace the three highest-risk pieces of testing theater identified by `docs/internal/architecture/reliability/PLAN-load-soak-chaos-program.md` with real harnesses: a sustained-load lane that boots the actual kernel stack (finding F49/F56), a chaos lane that actually injects the whitelisted fault classes (F53), and a loom lane that actually executes the three TCB interleaving models (F52).
 
 **Architecture:** Two new workspace bench crates (`bench/chio-loadgen`, `bench/chio-chaos`) that boot real production types (`ChioKernel`, `SqliteReceiptStore`, stub tool server) and fail closed; `chio-chaos` reuses `chio-loadgen`'s `StackHarness`. The loom work makes the three existing `--cfg loom` test targets actually run (locally via a Makefile target, nightly via CI). CI lanes: cut `sustained-p99-nightly.yml` over to the real harness, add `chio-chaos-nightly.yml` and `loom-nightly.yml`.
 
@@ -351,8 +351,8 @@ RUSTFLAGS="--cfg loom" LOOM_MAX_PREEMPTIONS=3 cargo test --release -p chio-wasm-
 ### Task D1: Documentation delta + full workspace gate
 
 **Files:**
-- Modify: `docs/architecture/reliability/PLAN-load-soak-chaos-program.md` (status header only: add a line `- Implemented in part: 2026-07-15, see "Implementation delta" below` and a short delta section listing exactly what landed (F49 lane cutover, F53 harness scenarios without report regeneration, F52 lanes) and what remains (the out-of-scope list from this plan). No rewriting of the original analysis.)
-- Modify: `docs/architecture/reliability/README.md` IF it indexes finding status (check first; keep the edit one-line-per-finding).
+- Modify: `docs/internal/architecture/reliability/PLAN-load-soak-chaos-program.md` (status header only: add a line `- Implemented in part: 2026-07-15, see "Implementation delta" below` and a short delta section listing exactly what landed (F49 lane cutover, F53 harness scenarios without report regeneration, F52 lanes) and what remains (the out-of-scope list from this plan). No rewriting of the original analysis.)
+- Modify: `docs/internal/architecture/reliability/README.md` IF it indexes finding status (check first; keep the edit one-line-per-finding).
 - Create: `bench/chio-loadgen/README.md` and `bench/chio-chaos/README.md` (short: what it boots, what it asserts, env knobs, how to run locally; follow the tone of `bench/ttfrh`'s README if present).
 
 **Steps:**

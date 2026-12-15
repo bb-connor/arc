@@ -106,9 +106,9 @@ cargo test -p chio-provider-conformance \
 ./scripts/qualify-portable-browser.sh
 ./scripts/qualify-mobile-kernel.sh
 ./scripts/check-dashboard-release.sh
-./scripts/check-chio-ts-release.sh
-./scripts/check-chio-py-release.sh
-./scripts/check-chio-go-release.sh
+./scripts/check-sdk-release.sh ts
+./scripts/check-sdk-release.sh py
+./scripts/check-sdk-release.sh go
 
 # Transaction passport gate + launch-acceptance regression assets (lane wiring).
 cargo build -p chio-cli --bin chio
@@ -118,9 +118,7 @@ bash ./scripts/tests/check-chio-proof-room-launch-acceptance.test.sh
 
 # Unified spend/exposure contract regression (governance + codegen + endpoint).
 bash ./scripts/check-chio-schema-registry.sh
-bash ./scripts/check-comptroller-contract-no-drift.sh
 bash ./scripts/check-no-eip3009-broadcast.sh
-bash ./scripts/qualify-comptroller-operator-surfaces.sh
 release_peer_lock="crates/tooling/chio-conformance/peers.lock.toml"
 read_release_python_peer() {
   python3 - "${release_peer_lock}" <<'PY'

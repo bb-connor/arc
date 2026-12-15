@@ -12,7 +12,7 @@ plans the path from current state to multi-framework compliance readiness.
 
 This is a planning document, not a compliance mapping. Each framework section
 below will produce its own standalone mapping document (modeled on the existing
-`docs/compliance/eu-ai-act-article-19.md` and `colorado-sb-24-205.md`) once
+`docs/reference/compliance/eu-ai-act-article-19.md` and `colorado-sb-24-205.md`) once
 the prerequisite technical work is complete.
 
 ---
@@ -23,8 +23,8 @@ the prerequisite technical work is complete.
 
 | Framework | Document | Status |
 |-----------|----------|--------|
-| EU AI Act (Article 19, Annex IV, Annex VIII) | `docs/compliance/eu-ai-act-article-19.md` | Complete. Clause-by-clause mapping with test function references. |
-| Colorado SB 24-205 | `docs/compliance/colorado-sb-24-205.md` | Complete. Test-backed clause mapping. |
+| EU AI Act (Article 19, Annex IV, Annex VIII) | `docs/reference/compliance/eu-ai-act-article-19.md` | Complete. Clause-by-clause mapping with test function references. |
+| Colorado SB 24-205 | `docs/reference/compliance/colorado-sb-24-205.md` | Complete. Test-backed clause mapping. |
 | Session Compliance Certificate | `docs/protocols/SESSION-COMPLIANCE-CERTIFICATE.md` | Shipped. `chio.session_compliance_certificate.v1` schema implemented. |
 | Evidence Export | `crates/products/chio-cli` | Shipped. `SignedExportEnvelope` provides portable, signed evidence bundles. |
 | Trust Model | `docs/protocols/TRUST-MODEL-AND-KEY-MANAGEMENT.md` | Draft. Key hierarchy, rotation domains, hosted signing. |

@@ -2,13 +2,13 @@
 
 **Status:** Complete for the bounded local source batch from
 `a617c0b02f182afac6acab2df89a2cd9270e4923`. The
-[execution record](../../reviews/2026-10-02-issuer-lifecycle-approval-authority-execution.md)
+[execution record](../../history/reviews/2026-10-02-issuer-lifecycle-approval-authority-execution.md)
 contains the source commit, independent review, terminal evidence and explicit
 operational limits. The approved design is
 [issuer lifecycle and approval authority](../specs/2026-10-02-issuer-lifecycle-approval-authority-design.md).
 
 **Goal:** Close KG2/KG3 and AP2/AP3 from the
-[compliance and product-truth review](../../reviews/2026-10-01-compliance-product-truth-review.md)
+[compliance and product-truth review](../../history/reviews/2026-10-01-compliance-product-truth-review.md)
 at their actual runtime consumers. Separate receipt signing, capability issuance
 and approval authority, then enforce the lifetime and exact use of each grant.
 

@@ -56,7 +56,7 @@ turning a claimed effect into a retryable one.
 
 ## What the run observed
 
-[The retained comparison](evidence/22-receiver-owned-outcome-checking/receiver-check-comparison.json)
+The retained comparison
 contains both owner profiles and both gate backends. Observations match between
 Chio and the ledger within each profile.
 

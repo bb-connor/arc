@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust, Tokio, Axum, shared security clock/input types, Python fixtures, GitHub Actions.
 
-**Spec:** `docs/reviews/2026-09-28-remaining-security-work.md` (approved next batch), `docs/superpowers/plans/2026-09-26-security-engineering-excellence.md`, `docs/superpowers/plans/2026-09-25-security-assurance-closeout.md`.
+**Spec:** `docs/history/reviews/2026-09-28-remaining-security-work.md` (approved next batch), `docs/superpowers/plans/2026-09-26-security-engineering-excellence.md`, `docs/superpowers/plans/2026-09-25-security-assurance-closeout.md`.
 
 **Base:** `723bf9ee97`, `/tmp/arc-security-launch`, `packet/3-retention-accounting`.
 
@@ -38,7 +38,7 @@ Run one independent final review and repair substantive findings. Record exact f
 ## Acceptance boundary
 
 Implementation and available local checks are recorded in
-`docs/reviews/2026-09-29-remote-lifecycle-acp-native-ci-execution.md`.
+`docs/history/reviews/2026-09-29-remote-lifecycle-acp-native-ci-execution.md`.
 The task-4 checkbox covers fixture wiring and portable validation. Native
 Linux x86_64 execution, Docker/provider campaign qualification and hosted CI
 remain open. This host is aarch64 with uid 1000; no native qualification is
@@ -47,7 +47,7 @@ broader filesystem or network authority.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [protocol boundaries review](../../reviews/2026-10-01-execution-review-protocol-boundaries.md), [native consumers review](../../reviews/2026-10-01-execution-review-native-consumers.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [protocol boundaries review](../../history/reviews/2026-10-01-execution-review-protocol-boundaries.md), [native consumers review](../../history/reviews/2026-10-01-execution-review-native-consumers.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** ACP-Client direct-invocation removal and ACP-Client original-byte ingress are done and clean. The shared fenced clock for remote owners is done but introduced a restart failure. The native CI wiring is present but cannot pass.
 

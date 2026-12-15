@@ -102,7 +102,7 @@ automatically, use:
 
 ```bash
 ./scripts/check-chio-py.sh
-./scripts/check-chio-py-release.sh
+./scripts/check-sdk-release.sh py
 ```
 
 Release process details live in [RELEASING.md](./RELEASING.md).

@@ -1,7 +1,7 @@
 # Shared-resource swarm baseline
 
 This directory supplies the application-owned resource for the
-[swarm execution experiment](../../docs/architecture/SWARM_EXECUTION_CONTRACT.md).
+[swarm execution experiment](../../docs/internal/architecture/SWARM_EXECUTION_CONTRACT.md).
 It is a runnable MCP service with durable operation outcomes and conditional
 document replacement. Both a framework-only application and a Chio-mediated
 application can use the same service. The LangGraph workload runner is wired
@@ -102,7 +102,7 @@ concurrent conditional writers, changed-request refusal, malformed requests,
 stable reads and polls, transport attempt changes, and process death after a
 committed effect before response delivery. No test invokes a model.
 
-The [execution record](../../docs/architecture/SWARM_EXECUTION_CONTRACT.md)
+The [execution record](../../docs/internal/architecture/SWARM_EXECUTION_CONTRACT.md)
 links retained live comparisons, worker-death recovery, and ownership handoffs
 through installed LangGraph and AI SDK integrations. It separates task
 acceptance, superseded-worker mutations, original receipt recovery and model

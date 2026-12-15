@@ -48,8 +48,7 @@ The pilot does not claim:
 - Distributed-linearizable monetary budgets.
 - HIPAA certification by this pilot alone.
 
-These are outside the current release boundary. HITRUST i1 evidence consumes
-this runbook only after the pilot closes.
+These are outside the current release boundary.
 
 ## Operating Rules
 

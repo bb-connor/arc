@@ -40,7 +40,7 @@ Source-of-truth locations:
 - Kernel-level economic primitives: `docs/AGENT_ECONOMY.md`
 - Passport workflow: `docs/AGENT_PASSPORT_GUIDE.md`
 - Reputation scoring: `docs/AGENT_REPUTATION.md`
-- Settlement runbook: `docs/release/CHIO_SETTLE_RUNBOOK.md`
+- Settlement runbook: `docs/history/release/CHIO_SETTLE_RUNBOOK.md`
 - Settlement profile: `docs/standards/CHIO_SETTLE_PROFILE.md`
 
 ---
@@ -641,7 +641,7 @@ is at `docs/standards/CHIO_SETTLE_PROFILE.md`.
 - `docs/TOOL_PRICING_GUIDE.md` -- how tool servers report cost.
 - `docs/MONETARY_BUDGETS_GUIDE.md` -- denominated budget policies.
 - `docs/ECONOMIC_INTEROP_GUIDE.md` -- interoperability with external systems.
-- `docs/release/CHIO_SETTLE_RUNBOOK.md` -- operator runbook for settlement.
+- `docs/history/release/CHIO_SETTLE_RUNBOOK.md` -- operator runbook for settlement.
 
 When this guide and any referenced source disagree, the source is
 authoritative; file an issue so the guide can be updated.
