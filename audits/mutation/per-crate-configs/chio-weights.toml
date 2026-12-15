@@ -26,8 +26,8 @@
 #     measurement of ~100% with no signal value.
 #   * timeout_multiplier and minimum_test_timeout match the workspace
 #     `.cargo/mutants.toml`.
-#   * examine_globs covers all four production source files of the
-#     crate (bundle, card, error, lineage). lib.rs is omitted because
+#   * examine_globs covers all three production source files of the
+#     crate (bundle, card, error). lib.rs is omitted because
 #     it is a re-export-only umbrella with no logic to mutate.
 #
 # The chio-guards "hand-picked subset" anti-pattern is explicitly avoided:
@@ -43,7 +43,6 @@ examine_globs = [
     "crates/trust/chio-weights/src/bundle.rs",
     "crates/trust/chio-weights/src/card.rs",
     "crates/trust/chio-weights/src/error.rs",
-    "crates/trust/chio-weights/src/lineage.rs",
 ]
 
 exclude_globs = [

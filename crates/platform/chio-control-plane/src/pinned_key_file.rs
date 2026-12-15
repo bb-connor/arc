@@ -8,11 +8,9 @@ use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey};
 
 use crate::CliError;
 
-/// A pin file is a short key list.
-const PINNED_KEY_FILE_MAX_BYTES: u64 = 64 * 1024;
-
-/// Read the file at `path` and enroll each pinned key under `role`. An
-/// unreadable or oversized file or any parse refusal refuses the whole file.
+/// Read the regular file at `path`, without following symlinks and within
+/// the parser's size bound, and enroll each pinned key under `role`. An
+/// unreadable file or any parse refusal refuses the whole file.
 pub fn load_pinned_key_file(
     path: &Path,
     role: AuthorityRole,
@@ -26,26 +24,22 @@ pub fn load_pinned_keys(
     path: &Path,
     role: AuthorityRole,
 ) -> Result<(Vec<PublicKey>, DisjointRoleKeys), CliError> {
-    use std::io::Read;
     let refused = |reason: &dyn std::fmt::Display| {
         CliError::cli_other_error(format!(
             "pinned key file {} refused: {reason}",
             path.display()
         ))
     };
-    let mut text = String::new();
-    std::fs::File::open(path)
-        .map_err(|error| refused(&error))?
-        .take(PINNED_KEY_FILE_MAX_BYTES + 1)
-        .read_to_string(&mut text)
-        .map_err(|error| refused(&error))?;
-    if text.len() as u64 > PINNED_KEY_FILE_MAX_BYTES {
-        return Err(refused(&format_args!(
-            "larger than {PINNED_KEY_FILE_MAX_BYTES} bytes"
-        )));
-    }
-    let keys = chio_core::crypto::parse_pinned_key_file(&text).map_err(|error| refused(&error))?;
-    let roles = chio_core::crypto::parse_pinned_key_file_for_role(&text, role)
+    // Read one byte past the parser's bound so an oversized file reaches the
+    // parser and is refused there, never truncated into a shorter list.
+    let bytes = crate::signed_input::read_bounded_with_limit(
+        path,
+        chio_core::crypto::PINNED_KEY_FILE_MAX_BYTES,
+    )
+    .map_err(|error| refused(&error))?;
+    let text = std::str::from_utf8(&bytes).map_err(|error| refused(&error))?;
+    let keys = chio_core::crypto::parse_pinned_key_file(text).map_err(|error| refused(&error))?;
+    let roles = chio_core::crypto::parse_pinned_key_file_for_role(text, role)
         .map_err(|error| refused(&error))?;
     Ok((keys, roles))
 }

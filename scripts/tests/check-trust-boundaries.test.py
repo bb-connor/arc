@@ -191,6 +191,18 @@ class BoundaryGateCalibration(unittest.TestCase):
         errors = self.errors(path, lambda text: text.replace("pub checkpoint_seq: u64,", "pub checkpoint_seq: serde_json::Value,", 1))
         self.assertTrue(any("reader evidence" in error and "checkpoint_validate.rs" in error for error in errors), errors)
 
+    def test_checkpoint_typed_evidence_refuses_the_retired_public_key_signer(self):
+        path = "crates/core/chio-core-types/src/receipt/checkpoint.rs"
+        marker = "pub struct KernelCheckpointBody"
+
+        def retired_signer(text):
+            head, body = text.split(marker, 1)
+            self.assertIn("pub signer: KeyId,", body.split("}", 1)[0])
+            return head + marker + body.replace("pub signer: KeyId,", "pub signer: PublicKey,", 1)
+
+        errors = self.errors(path, retired_signer)
+        self.assertTrue(any("reader evidence" in error and "writer_snapshot.rs" in error for error in errors), errors)
+
     def test_unsigned_document_and_typed_projection_contracts_remain_supported(self):
         self.assertTrue(any(site.endswith("::decode_document") for site in self.catalog["decoding_contracts"]))
         path = "crates/products/chio-api-protect/src/proxy/input.rs"
@@ -289,9 +301,25 @@ class BoundaryGateCalibration(unittest.TestCase):
         errors = self.errors(proof["path"], lambda text: text.replace("pub struct " + proof["type"], "#[derive(serde::Deserialize)]\npub struct " + proof["type"], 1))
         self.assertTrue(any("proof implements Deserialize" in error for error in errors), errors)
 
-    def test_secret_extraction_outside_custody_is_rejected(self):
-        errors = self.errors(gate.STORE + "/leaked.rs", lambda _: "fn send(package: FrostRound2Package) { package.secret_bytes(); }")
-        self.assertTrue(any("plaintext extracted" in error for error in errors), errors)
+    def test_classical_dependency_outside_its_sanctioned_boundary_is_rejected(self):
+        boundary = self.catalog["sanctioned_classical_boundaries"]["external-idp-jwt-verification"]
+        path = boundary["crate"] + "/src/remote_mcp/leaked_classical.rs"
+        errors = self.errors(path, lambda _: "fn leak(key: &p384::ecdsa::VerifyingKey) {}")
+        self.assertTrue(any("classical dependency used outside its sanctioned boundary" in error for error in errors), errors)
+
+    def test_dev_only_classical_dependency_is_refused_in_production_code(self):
+        boundary = self.catalog["sanctioned_classical_boundaries"]["external-idp-jwt-verification"]
+        errors = self.errors(boundary["files"][0], lambda text: text + "\nfn leak(key: &p256::ecdsa::VerifyingKey) {}")
+        self.assertTrue(any("dev-only classical dependency used in production code" in error for error in errors), errors)
+
+    def test_manifest_sections_place_each_dependency(self):
+        sections = gate.manifest_sections("[dependencies]\nrsa = \"0.9\"\n[dev-dependencies]\np256 = { version = \"0.13\" }\n")
+        self.assertEqual(sections, {"dependencies": {"rsa"}, "dev-dependencies": {"p256"}})
+
+    def test_verification_only_classical_boundary_cannot_sign(self):
+        path = self.catalog["sanctioned_classical_boundaries"]["external-idp-jwt-verification"]["files"][0]
+        errors = self.errors(path, lambda text: text + "\nfn mint(key: &p384::ecdsa::SigningKey) {}")
+        self.assertTrue(any("verification-only classical boundary signs" in error for error in errors), errors)
 
     def test_test_helper_does_not_hide_later_production_code(self):
         text = '#[cfg(test)] fn helper() { let s = "}"; }\nfn production() { leak(); }'

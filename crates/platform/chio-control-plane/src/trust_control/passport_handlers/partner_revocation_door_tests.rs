@@ -8,19 +8,19 @@ use super::*;
 
 use axum::extract::{Form, State};
 use axum::http::HeaderValue;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeySet, RoleSigner};
 use chio_credentials::{
     build_agent_passport, create_passport_presentation_challenge_with_reference, credential_digest,
     issue_reputation_credential, passport_artifact_id, present_agent_passport,
-    respond_to_passport_presentation_challenge,
-    AgentPassport, AttestationWindow, ChioCredentialEvidence, PassportPresentationChallengeArgs,
-    PassportPresentationOptions, PassportPresentationResponse, PassportVerifierPolicy,
+    respond_to_passport_presentation_challenge, AgentPassport, AttestationWindow,
+    ChioCredentialEvidence, PassportPresentationChallengeArgs, PassportPresentationOptions,
+    PassportPresentationResponse, PassportVerifierPolicy,
 };
 use chio_revocation_oracle::{
     credential_revocation_key, passport_revocation_key, EpochRoot, RevocationKey, SignedEpochRoot,
     SqliteRevocationOracle,
 };
 use chio_security_types::clock::{Clock, ClockError, ClockReading, MonotonicInstant, UnixMillis};
-use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeySet, RoleSigner};
 use chio_test_support::prelude::*;
 
 use crate::passport_revocation::passport_revocation_oracle_path;
@@ -216,8 +216,7 @@ fn lineage_kernel(
     )
     .test_unwrap();
     if let Some(external) = external {
-        material.capability_issuers =
-            KeySet::from_untrusted_keys([external.clone()]).test_unwrap();
+        material.capability_issuers = KeySet::from_untrusted_keys([external.clone()]).test_unwrap();
     }
     material.verify_only_keys = BTreeMap::from([(
         AuthorityRole::Capability,
@@ -240,7 +239,10 @@ fn issuance_lineage(
     own: &PublicKey,
     retired: &PublicKey,
     clock: Arc<dyn Clock>,
-) -> (chio_kernel::ChioKernel, Arc<crate::issuance::CapabilityIssuanceSource>) {
+) -> (
+    chio_kernel::ChioKernel,
+    Arc<crate::issuance::CapabilityIssuanceSource>,
+) {
     let (kernel, _) = lineage_kernel(&Keypair::from_seed(&[43; 32]), Some(own), retired, clock);
     let source = Arc::new(crate::issuance::CapabilityIssuanceSource::new(
         &kernel,
@@ -408,11 +410,8 @@ impl Door {
             BASE_UNIX_SECS,
         )
         .test_unwrap();
-        let owner = TestAuthorityHead::new(
-            publication,
-            Some(Arc::new(self.authority.clone())),
-            false,
-        );
+        let owner =
+            TestAuthorityHead::new(publication, Some(Arc::new(self.authority.clone())), false);
         let enrollment = Arc::new(enrollment.with_local_head(owner.clone()));
         let issuance = Arc::new(
             CapabilityIssuanceSource::new_sqlite(
@@ -1566,11 +1565,9 @@ async fn a_submitted_challenge_issues_only_for_the_submitted_presentation() {
     let presentation = issuing.submission().presentation;
     assert_admitted(issuing.submit().await).await;
 
-    let other = issuing.door.presentation(
-        &issuing.passport,
-        &issuing.challenge,
-        PRESENTED_AT - 1,
-    );
+    let other = issuing
+        .door
+        .presentation(&issuing.passport, &issuing.challenge, PRESENTED_AT - 1);
     assert_ne!(
         serde_json::to_value(&other).test_unwrap(),
         serde_json::to_value(&presentation).test_unwrap()
@@ -1631,8 +1628,8 @@ async fn a_presentation_with_a_foreign_credential_issuer_is_refused() {
 async fn a_presentation_without_a_verifier_policy_is_refused() {
     let door = Door::new(0);
     let passport = door.passport(&[&door.authority]);
-    let challenge = create_passport_presentation_challenge_with_reference(
-        PassportPresentationChallengeArgs {
+    let challenge =
+        create_passport_presentation_challenge_with_reference(PassportPresentationChallengeArgs {
             verifier: ADVERTISE_URL.to_owned(),
             challenge_id: Some("no-policy".to_owned()),
             nonce: "partner-door-nonce".to_owned(),
@@ -1641,9 +1638,8 @@ async fn a_presentation_without_a_verifier_policy_is_refused() {
             options: PassportPresentationOptions::default(),
             policy_ref: None,
             policy: None,
-        },
-    )
-    .test_unwrap();
+        })
+        .test_unwrap();
     PassportVerifierChallengeStore::open(
         configured_verifier_challenge_db_path(&door.config).test_unwrap(),
     )
@@ -1666,7 +1662,7 @@ async fn a_presentation_without_a_verifier_policy_is_refused() {
 fn startup_refuses_every_rejected_partner_issuer_pin_file() {
     use super::trusted_partner_issuers::{
         load_trusted_partner_issuer_keys, TrustedPartnerIssuersError as E,
-        PARTNER_PINS_WITHOUT_ISSUANCE_AUTHORITY,
+        PARTNER_PINS_WITHOUT_ISSUANCE_AUTHORITY, TRUSTED_PARTNER_ISSUERS_MAX_BYTES,
     };
     let door = Door::new(0);
     let pins = door.dir.path().join("trusted-partner-issuers.json");
@@ -1678,10 +1674,27 @@ fn startup_refuses_every_rejected_partner_issuer_pin_file() {
         .verification_keys()
         .test_unwrap();
     let partner = Keypair::generate().public_key();
-    let entry = |id: &str, keys: Vec<String>| {
-        serde_json::json!({ "partnerId": id, "issuerPublicKeys": keys })
-    };
+    let entry = |id: &str, keys: Vec<String>| serde_json::json!({ "partnerId": id, "issuerPublicKeys": keys });
     let file = |partners: Vec<serde_json::Value>| serde_json::json!({ "partners": partners });
+    // Raw bodies the JSON value builder cannot express: a member given twice
+    // with a valid last value, and a body over the reader bound.
+    let duplicate_member = format!(
+        "{{\"partners\":[],\"partners\":[{}]}}",
+        entry(PARTNER, vec![partner.to_text()])
+    );
+    let mut oversized =
+        serde_json::to_string(&file(vec![entry(PARTNER, vec![partner.to_text()])])).test_unwrap();
+    oversized.push_str(&" ".repeat(TRUSTED_PARTNER_ISSUERS_MAX_BYTES));
+    for (case, body) in [
+        ("duplicate member", duplicate_member),
+        ("oversized", oversized),
+    ] {
+        std::fs::write(&pins, body).test_unwrap();
+        let error = load_trusted_partner_issuer_keys(&pins, &own)
+            .err()
+            .unwrap_or_else(|| panic!("{case}: the loader accepted the pin file"));
+        assert!(matches!(error, E::Malformed(_)), "{case}: {error}");
+    }
     type Case = (&'static str, Option<serde_json::Value>, fn(&E) -> bool);
     let cases: Vec<Case> = vec![
         ("unreadable", None, |e| matches!(e, E::Unreadable(_))),
@@ -1706,7 +1719,7 @@ fn startup_refuses_every_rejected_partner_issuer_pin_file() {
         (
             "no issuer keys",
             Some(file(vec![entry(PARTNER, Vec::new())])),
-            |e| matches!(e, E::NoIssuerKeys(id) if id == PARTNER),
+            |e| matches!(e, E::InvalidIssuerKey { partner_id, .. } if partner_id == PARTNER),
         ),
         (
             "hex issuer key",
@@ -1734,12 +1747,18 @@ fn startup_refuses_every_rejected_partner_issuer_pin_file() {
             // The door authority is configured as an external Capability
             // issuer on the kernel, so it is operator-pinned own trust.
             "configured external capability issuer",
-            Some(file(vec![entry(PARTNER, vec![door.authority.public_key().to_text()])])),
+            Some(file(vec![entry(
+                PARTNER,
+                vec![door.authority.public_key().to_text()],
+            )])),
             |e| matches!(e, E::OwnAuthorityKey { partner_id, .. } if partner_id == PARTNER),
         ),
         (
             "retained rotated own key",
-            Some(file(vec![entry(PARTNER, vec![door.retired.public_key().to_text()])])),
+            Some(file(vec![entry(
+                PARTNER,
+                vec![door.retired.public_key().to_text()],
+            )])),
             |e| matches!(e, E::OwnAuthorityKey { partner_id, .. } if partner_id == PARTNER),
         ),
     ];
