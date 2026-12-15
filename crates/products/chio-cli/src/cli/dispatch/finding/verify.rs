@@ -909,9 +909,14 @@ mod tests {
             FINDING_STATUS_PROOF_SEMANTICS, FINDING_STATUS_SPARSE_DEPTH,
         };
 
-        let operator = chio_control_plane::test_keys::schema_signer(
+        let role = |schema: &str| {
+            registered_wrapper_schema_role(schema).ok_or_else(|| {
+                CliError::cli_other_error(format!("{schema} has no registered role"))
+            })
+        };
+        let operator = chio_control_plane::test_keys::role_signer(
             42,
-            chio_finding::FINDING_STATUS_EPOCH_SCHEMA_V1,
+            role(chio_finding::FINDING_STATUS_EPOCH_SCHEMA_V1)?,
         );
         let operator_key = operator
             .public_key()
@@ -974,18 +979,13 @@ mod tests {
             checked_at,
         )
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-        let status_authority = chio_control_plane::test_keys::schema_signer(
+        let status_authority = chio_control_plane::test_keys::role_signer(
             43,
-            chio_finding::FINDING_AUTHORITY_STATUS_SCHEMA_V1,
+            role(chio_finding::FINDING_AUTHORITY_STATUS_SCHEMA_V1)?,
         );
         let status_authority_key = status_authority
             .public_key()
             .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-        let role = |schema: &str| {
-            registered_wrapper_schema_role(schema).ok_or_else(|| {
-                CliError::cli_other_error(format!("{schema} has no registered role"))
-            })
-        };
         let keys = DisjointRoleKeys::from_pins([
             (
                 role(chio_finding::FINDING_STATUS_EPOCH_SCHEMA_V1)?,

@@ -253,10 +253,10 @@ mod tests {
         }
         assert!(verify(&run, &BTreeMap::new()).is_err());
         let mut extra_pin = pins.clone();
-        extra_pin.insert("unused-server".into(), key.clone());
+        extra_pin.insert("unused-server".into(), keys.receipt.clone());
         assert!(verify(&run, &extra_pin).is_err());
         let mut wrong_pin = pins.clone();
-        wrong_pin.insert("alice-probe".into(), key);
+        wrong_pin.insert("alice-probe".into(), keys.receipt.clone());
         assert!(verify(&run, &wrong_pin).is_err());
 
         // Test the native composition boundary after the original signatures
