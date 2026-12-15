@@ -1126,10 +1126,6 @@ impl ChioKernel {
                     revalidation_now_unix_ms / 1000,
                     revalidation_now_unix_ms,
                 )?;
-                crate::kernel::effect_obligation::require_dispatch_receipt_path(
-                    &DispatchMode::Kernel,
-                    durable_admission.as_ref(),
-                )?;
                 Ok(admission)
             }),
             Err(error) => Err(error),

@@ -4,7 +4,7 @@ use chio_policy::conditions::TimeWindowCondition;
 use chio_policy::evaluate::{Decision, EvaluationAction};
 use chio_policy::models::HushSpec;
 use chio_policy::{
-    evaluate_audited, evaluate_condition, evaluate_with_context, AuditConfig, Condition,
+    evaluate_audited, evaluate_condition, AuditError, evaluate_with_context, AuditConfig, Condition,
     RuntimeContext,
 };
 use chio_security_types::clock::{
@@ -120,7 +120,7 @@ fn audit_refuses_faults_regressions_and_unrepresentable_timestamps() {
         let clock = SequenceClock(Mutex::new(samples.into()));
         assert_eq!(
             evaluate_audited(&policy(), &action(), &AuditConfig::default(), &clock),
-            Err(expected)
+            Err(AuditError::Clock(expected))
         );
     }
     let failed = SequenceClock(Mutex::new(VecDeque::from([Err(ClockError::Unavailable)])));
@@ -134,7 +134,7 @@ fn audit_refuses_faults_regressions_and_unrepresentable_timestamps() {
             },
             &failed
         ),
-        Err(ClockError::Unavailable)
+        Err(AuditError::Clock(ClockError::Unavailable))
     );
     let receipt = evaluate_audited(
         &policy(),

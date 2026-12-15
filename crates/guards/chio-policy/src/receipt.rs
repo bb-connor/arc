@@ -2,6 +2,7 @@
 //!
 //! Wraps `evaluate()` with timing, policy hashing, and a structured receipt.
 
+use chio_core::canonical::canonical_json_bytes;
 use chio_security_types::clock::{Clock, ClockError};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -67,13 +68,36 @@ impl Default for AuditConfig {
     }
 }
 
+/// Why a policy has no content hash. Hashing fails closed: a caller never
+/// receives a placeholder digest.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PolicyHashError {
+    /// The policy did not serialize to RFC 8785 canonical JSON.
+    #[error("policy did not canonicalize: {0}")]
+    Canonical(String),
+    /// The serialized policy carries a number that is not an integer.
+    /// Hashed policy fields are integers (`_ppm`, `_millis`, counts), so a
+    /// float here means a field escaped the integer encoding.
+    #[error("policy field {path} serialized a non-integer number")]
+    NonIntegerNumber { path: String },
+}
+
+/// Why an audited evaluation produced no receipt.
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+pub enum AuditError {
+    #[error(transparent)]
+    Clock(#[from] ClockError),
+    #[error(transparent)]
+    PolicyHash(#[from] PolicyHashError),
+}
+
 /// Wrap `evaluate()` with timing and policy hashing.
 pub fn evaluate_audited(
     spec: &HushSpec,
     action: &EvaluationAction,
     config: &AuditConfig,
     clock: &dyn Clock,
-) -> Result<DecisionReceipt, ClockError> {
+) -> Result<DecisionReceipt, AuditError> {
     let start = clock.read()?;
     let millis = i64::try_from(start.unix_millis().get()).map_err(|_| ClockError::Overflow)?;
     let timestamp = chrono::DateTime::from_timestamp_millis(millis)
@@ -94,7 +118,7 @@ pub fn evaluate_audited(
     };
 
     let policy = if config.enabled {
-        build_policy_summary(spec)
+        build_policy_summary(spec)?
     } else {
         PolicySummary {
             name: spec.name.clone(),
@@ -124,21 +148,45 @@ pub fn evaluate_audited(
     })
 }
 
-fn build_policy_summary(spec: &HushSpec) -> PolicySummary {
-    let content_hash = compute_policy_hash(spec);
-    PolicySummary {
+fn build_policy_summary(spec: &HushSpec) -> Result<PolicySummary, PolicyHashError> {
+    let content_hash = compute_policy_hash(spec)?;
+    Ok(PolicySummary {
         name: spec.name.clone(),
         version: spec.hushspec.clone(),
         content_hash,
-    }
+    })
 }
 
-/// SHA-256 hex digest of the canonical JSON serialization.
-pub fn compute_policy_hash(spec: &HushSpec) -> String {
-    let json = serde_json::to_string(spec).unwrap_or_default();
+/// SHA-256 hex digest of the policy's RFC 8785 canonical JSON.
+///
+/// Refuses a policy whose serialized form carries any non-integer number,
+/// and any policy that does not canonicalize. There is no fallback digest.
+pub fn compute_policy_hash(spec: &HushSpec) -> Result<String, PolicyHashError> {
+    let value =
+        serde_json::to_value(spec).map_err(|e| PolicyHashError::Canonical(e.to_string()))?;
+    refuse_non_integer_numbers(&value, "$")?;
+    let bytes = canonical_json_bytes(&value).map_err(|e| PolicyHashError::Canonical(e.to_string()))?;
     let mut hasher = Sha256::new();
-    hasher.update(json.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hasher.update(&bytes);
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn refuse_non_integer_numbers(value: &serde_json::Value, path: &str) -> Result<(), PolicyHashError> {
+    match value {
+        serde_json::Value::Number(number) if !(number.is_i64() || number.is_u64()) => {
+            Err(PolicyHashError::NonIntegerNumber {
+                path: path.to_string(),
+            })
+        }
+        serde_json::Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .try_for_each(|(index, item)| refuse_non_integer_numbers(item, &format!("{path}[{index}]"))),
+        serde_json::Value::Object(fields) => fields
+            .iter()
+            .try_for_each(|(key, item)| refuse_non_integer_numbers(item, &format!("{path}.{key}"))),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -195,7 +243,10 @@ mod tests {
 
         assert_eq!(receipt.decision, Decision::Allow);
         assert!(receipt.action.content_redacted);
-        assert_eq!(receipt.policy.content_hash, compute_policy_hash(&spec));
+        assert_eq!(
+            receipt.policy.content_hash,
+            compute_policy_hash(&spec).unwrap()
+        );
         assert!(!receipt.receipt_id.is_empty());
         assert!(receipt.timestamp.ends_with('Z'));
     }
@@ -229,14 +280,27 @@ mod tests {
     #[test]
     fn policy_summary_helpers_are_stable_and_defaults_are_enabled() {
         let spec = allow_spec();
-        let summary = build_policy_summary(&spec);
+        let summary = build_policy_summary(&spec).unwrap();
 
         assert!(AuditConfig::default().enabled);
         assert!(AuditConfig::default().redact_content);
         assert_eq!(summary.name.as_deref(), Some("receipt-tests"));
         assert_eq!(summary.version, "1.0");
-        assert_eq!(summary.content_hash, compute_policy_hash(&spec));
+        assert_eq!(summary.content_hash, compute_policy_hash(&spec).unwrap());
         assert_eq!(compute_policy_hash(&spec), compute_policy_hash(&spec));
+    }
+
+    #[test]
+    fn policy_hash_refuses_any_non_integer_number() {
+        let value = serde_json::json!({"rules": {"limits": [1, {"ratio": 0.5}]}});
+        assert_eq!(
+            refuse_non_integer_numbers(&value, "$"),
+            Err(PolicyHashError::NonIntegerNumber {
+                path: "$.rules.limits[1].ratio".to_string()
+            })
+        );
+        let integers = serde_json::json!({"rules": {"limits": [1, {"ratio_millis": 500}]}});
+        assert_eq!(refuse_non_integer_numbers(&integers, "$"), Ok(()));
     }
 
     #[test]

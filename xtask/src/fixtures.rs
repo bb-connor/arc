@@ -524,8 +524,8 @@ mod tests {
 
     #[test]
     fn removed_transit_facets_are_unknown() {
-        // The pheromone transit and relay facets are deleted; their names must
-        // never resolve, so a stale invocation fails closed.
+        // The transit and relay facets are deleted; their names must never
+        // resolve, so a stale invocation fails closed.
         let manifest = load_runtime();
         for removed in ["transit", "runtime", "relay", "relay-observability"] {
             assert!(
