@@ -6,8 +6,8 @@ use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core::root_authority::{
-    DelegationContext, EnterpriseProviderIdentity, IdpKeySnapshot, LoadedRootPolicy, RootPolicy,
-    SaltRef, Sha256Digest,
+    DelegationContext, EnterpriseProviderIdentity, LoadedRootPolicy, RootPolicy, SaltRef,
+    Sha256Digest,
 };
 use chio_core::tenant_index::KeyedIndexValue;
 use chio_core::StoreMutationFence;
@@ -35,9 +35,6 @@ pub const CLIENT: &str = "mcp-client-claude";
 const IDENTITY: &str = include_str!(
     "../../../../../spec/schemas/chio-wire/v1/root_authority/examples/valid/enterprise-provider-identity.spec-5-6-4.json"
 );
-const SNAPSHOT: &str = include_str!(
-    "../../../../../spec/schemas/chio-wire/v1/root_authority/examples/valid/idp-key-snapshot.spec-5-6-4.json"
-);
 
 pub fn ms(seconds: u64) -> u64 {
     seconds * 1000
@@ -61,10 +58,6 @@ pub fn holder_keypair() -> Keypair {
 
 pub fn identity() -> TestResult<EnterpriseProviderIdentity> {
     Ok(serde_json::from_str(IDENTITY)?)
-}
-
-pub fn snapshot() -> TestResult<IdpKeySnapshot> {
-    Ok(serde_json::from_str(SNAPSHOT)?)
 }
 
 fn grant(tool: &str) -> ToolGrant {
@@ -185,7 +178,6 @@ pub struct Case {
     pub signer: Keypair,
     pub tools: Vec<&'static str>,
     pub with_identity: bool,
-    pub with_snapshot: bool,
     pub openings: Vec<(String, [u8; 32])>,
     pub edit_context: fn(&mut Value),
 }
@@ -225,7 +217,6 @@ impl Case {
             signer: exchange_keypair(),
             tools: vec!["search"],
             with_identity: true,
-            with_snapshot: true,
             openings: vec![
                 ("anchor.sub".into(), [7; 32]),
                 ("anchor.tenant".into(), [8; 32]),
@@ -239,7 +230,6 @@ impl Case {
             kind: Kind::StaticBearer,
             client_id: "bearer_intake".into(),
             with_identity: false,
-            with_snapshot: false,
             bearer: Some(BearerMapping {
                 token_digest: digest(0x44),
                 retain_until: NOW + 400,
@@ -254,7 +244,6 @@ impl Case {
         Ok(Self {
             kind,
             with_identity: false,
-            with_snapshot: false,
             ..Self::id_jag(capability_id)?
         })
     }
@@ -285,7 +274,6 @@ impl Case {
                     "issuer": "https://acme.okta.com",
                     "provider_record_id": "acme-okta",
                     "provider_identity_digest": identity()?.digest()?,
-                    "key_snapshot_digest": snapshot()?.digest()?,
                     "kid": "k-okta-1",
                     "alg": "RS256",
                     "artifact_digest": digest(self.artifact),
@@ -369,11 +357,6 @@ impl Case {
             } else {
                 None
             },
-            snapshot: if self.with_snapshot {
-                Some(snapshot()?)
-            } else {
-                None
-            },
             openings: self
                 .openings
                 .iter()
@@ -392,7 +375,6 @@ pub struct Built {
     pub root: CapabilityToken,
     pub context: DelegationContext,
     pub identity: Option<EnterpriseProviderIdentity>,
-    pub snapshot: Option<IdpKeySnapshot>,
     pub openings: Vec<ContextOpening>,
 }
 
@@ -403,7 +385,6 @@ impl Built {
             context: &self.context,
             root_policy: &case.policy,
             provider_identity: self.identity.as_ref(),
-            key_snapshot: self.snapshot.as_ref(),
             tags: case.tags,
             tag_candidates: &case.candidates,
             client_id: &case.client_id,

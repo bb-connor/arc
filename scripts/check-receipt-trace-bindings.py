@@ -10,7 +10,8 @@ import stat
 import tempfile
 
 
-KEY_PATTERN = re.compile(r"[0-9a-f]{64}\n?")
+# A canonical pk1 ML-DSA-87 public key: 2592 bytes as unpadded base64url.
+KEY_PATTERN = re.compile(r"pk1\.[A-Za-z0-9_-]{3456}\n?")
 DIGEST_PATTERN = re.compile(r"[0-9a-f]{64}")
 INVARIANTS = [
     "NoAllowAfterRevoke",
@@ -130,7 +131,7 @@ def read_key(artifact: StableFile) -> str:
         ) from error
     if KEY_PATTERN.fullmatch(raw) is None:
         raise SystemExit(
-            f"receipt trace binding: {artifact.label} must contain one lowercase Ed25519 key"
+            f"receipt trace binding: {artifact.label} must contain one pk1 ML-DSA-87 key"
         )
     return raw.rstrip("\n")
 
@@ -156,8 +157,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--witness", required=True, type=Path)
     parser.add_argument("--checker-binary", required=True, type=Path)
     parser.add_argument("--timeout-binary", required=True, type=Path)
-    parser.add_argument("--generated-observer-key", required=True, type=Path)
-    parser.add_argument("--pinned-observer-key", required=True, type=Path)
+    parser.add_argument("--receipt-key", required=True, type=Path)
     parser.add_argument("--negative-registry", required=True, type=Path)
     parser.add_argument("--extra-artifact", action="append", default=[])
     parser.add_argument("--output", required=True, type=Path)
@@ -198,8 +198,7 @@ def main() -> None:
         "witness": args.witness,
         "checkerBinary": args.checker_binary,
         "timeoutBinary": args.timeout_binary,
-        "generatedObserverKey": args.generated_observer_key,
-        "pinnedObserverKey": args.pinned_observer_key,
+        "receiptKey": args.receipt_key,
         "negativeRegistry": args.negative_registry,
     }
     labels = {
@@ -212,8 +211,7 @@ def main() -> None:
         "witness": "Apalache ITF witness",
         "checkerBinary": "checker binary",
         "timeoutBinary": "timeout binary",
-        "generatedObserverKey": "generated observer key",
-        "pinnedObserverKey": "pinned observer key",
+        "receiptKey": "pinned conformance Receipt key",
         "negativeRegistry": "negative registry",
     }
     for raw in args.extra_artifact:
@@ -231,12 +229,9 @@ def main() -> None:
         labels[name] = f"extra artifact {name}"
     inputs = {name: StableFile(path, labels[name]) for name, path in paths.items()}
 
-    generated_key = read_key(inputs["generatedObserverKey"])
-    pinned_key = read_key(inputs["pinnedObserverKey"])
-    if generated_key != pinned_key:
-        raise SystemExit(
-            "receipt trace binding: generated observer key does not match the checked pin"
-        )
+    # The observations are unsigned. The key is the Receipt pin that every
+    # nested receipt verified under, and its bytes are bound like any input.
+    read_key(inputs["receiptKey"])
 
     report_value = decode_json(inputs["report"], "validation report")
     if not isinstance(report_value, dict):
@@ -248,16 +243,6 @@ def main() -> None:
         raise SystemExit("receipt trace binding: validation report did not pass")
     if report.get("invariants") != INVARIANTS:
         raise SystemExit("receipt trace binding: validation report invariant set is invalid")
-    if report.get("observerKeys") != [pinned_key]:
-        raise SystemExit(
-            "receipt trace binding: report observer key does not match the checked pin"
-        )
-    require_digest(
-        report,
-        "observerKeySetSha256",
-        hashlib.sha256(pinned_key.encode("ascii")).hexdigest(),
-    )
-
     expected = {
         "modelSha256": inputs["model"].sha256,
         "traceCheckModelSha256": inputs["traceCheckModel"].sha256,
