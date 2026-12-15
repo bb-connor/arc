@@ -1178,6 +1178,7 @@ mod passport_error_classification_tests {
             policy_id: Some("policy-1"),
             verifier_policies_file: None,
             verifier_challenge_db: None,
+            pins: &PassportPinArgs::default(),
             json_output: false,
             control_url: None,
             control_token: None,

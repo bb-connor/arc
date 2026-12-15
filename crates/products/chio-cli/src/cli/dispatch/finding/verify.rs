@@ -895,10 +895,11 @@ mod tests {
             chio_finding::FindingStatusOperatorAuthorization,
             chio_finding::FindingStatusFreshnessPolicy,
             FindingCheckpointSignerStatusTrust,
+            chio_core_types::crypto::DisjointRoleKeys,
         ),
         CliError,
     > {
-        use chio_core_types::crypto::Keypair;
+        use chio_core_types::crypto::{registered_wrapper_schema_role, DisjointRoleKeys, Signer};
         use chio_core_types::receipt::lineage::SignedExportEnvelope;
         use chio_revocation_oracle::{
             finding_status_empty_leaf_hash, FindingStatusSparseMap, FINDING_STATUS_BRANCH_DOMAIN,
@@ -908,13 +909,19 @@ mod tests {
             FINDING_STATUS_PROOF_SEMANTICS, FINDING_STATUS_SPARSE_DEPTH,
         };
 
-        let keypair = Keypair::from_seed(&[42_u8; 32]);
+        let operator = chio_control_plane::test_keys::schema_signer(
+            42,
+            chio_finding::FINDING_STATUS_EPOCH_SCHEMA_V1,
+        );
+        let operator_key = operator
+            .public_key()
+            .map_err(|error| CliError::cli_other_error(error.to_string()))?;
         let authorization = chio_finding::FindingStatusOperatorAuthorization {
             role: chio_finding::FindingStatusOperatorRole::FindingStatusOperator,
             feed_id: "status-feed/cli-review".to_string(),
             operator: chio_finding::FindingAuthorityKeyPolicy {
                 authority_id: "cli-status-operator".to_string(),
-                key: keypair.public_key(),
+                key: operator_key.id(),
                 key_epoch: 7,
                 valid_from: 1_700_000_000,
                 valid_until: 1_800_000_000,
@@ -939,7 +946,7 @@ mod tests {
             key_domain_nonce: FINDING_STATUS_KEY_DOMAIN_NONCE,
             map_epoch: root.map_epoch,
             operator_id: authorization.operator.authority_id.clone(),
-            operator_key: keypair.public_key(),
+            operator_key: operator_key.id(),
             operator_key_epoch: authorization.operator.key_epoch,
             root_hash: hex::encode(root.root_hash),
             tree_depth: FINDING_STATUS_SPARSE_DEPTH as u16,
@@ -956,7 +963,7 @@ mod tests {
         };
         body.status_epoch_id = chio_finding::compute_status_epoch_id(&body)
             .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-        let signed = SignedExportEnvelope::sign(body, &keypair)
+        let signed = SignedExportEnvelope::sign(body, &operator)
             .map_err(|error| CliError::cli_other_error(error.to_string()))?;
         let checked_at = 1_700_000_110;
         let proof = chio_finding::build_status_inclusion_proof_input(
@@ -967,7 +974,29 @@ mod tests {
             checked_at,
         )
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-        let status_authority = Keypair::from_seed(&[43_u8; 32]);
+        let status_authority = chio_control_plane::test_keys::schema_signer(
+            43,
+            chio_finding::FINDING_AUTHORITY_STATUS_SCHEMA_V1,
+        );
+        let status_authority_key = status_authority
+            .public_key()
+            .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+        let role = |schema: &str| {
+            registered_wrapper_schema_role(schema).ok_or_else(|| {
+                CliError::cli_other_error(format!("{schema} has no registered role"))
+            })
+        };
+        let keys = DisjointRoleKeys::from_pins([
+            (
+                role(chio_finding::FINDING_STATUS_EPOCH_SCHEMA_V1)?,
+                operator_key.clone(),
+            ),
+            (
+                role(chio_finding::FINDING_AUTHORITY_STATUS_SCHEMA_V1)?,
+                status_authority_key.clone(),
+            ),
+        ])
+        .map_err(|error| CliError::cli_other_error(error.to_string()))?;
         let operator_status = SignedExportEnvelope::sign(
             chio_finding::FindingAuthorityStatus {
                 schema: chio_finding::FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_string(),
@@ -992,7 +1021,7 @@ mod tests {
                 signed_statuses: vec![operator_status],
                 status_authority: chio_finding::FindingAuthorityKeyPolicy {
                     authority_id: "cli-status-authority".to_string(),
-                    key: status_authority.public_key(),
+                    key: status_authority_key.id(),
                     key_epoch: 1,
                     valid_from: 1_700_000_000,
                     valid_until: 1_800_000_000,
@@ -1001,6 +1030,7 @@ mod tests {
                 },
                 max_age_secs: 60,
             },
+            keys,
         ))
     }
 
@@ -1069,7 +1099,7 @@ mod tests {
     #[test]
     fn finding_verify_does_not_persist_retraction_without_authenticated_operator_standing(
     ) -> Result<(), CliError> {
-        let (proof_bytes, authorization, freshness, _) = authenticated_inclusion_fixture()?;
+        let (proof_bytes, authorization, freshness, _, keys) = authenticated_inclusion_fixture()?;
         let dir = tempfile::tempdir()?;
         let floor_path = dir.path().join("status-floor.json");
 
@@ -1081,6 +1111,7 @@ mod tests {
             None,
             RETRACTED_FINDING_ID,
             &authorization.feed_id,
+            &keys,
         )?);
         assert!(!floor_path.exists());
         Ok(())
@@ -1089,14 +1120,15 @@ mod tests {
     #[test]
     fn finding_verify_persists_an_authenticated_retraction_before_failure() -> Result<(), CliError>
     {
-        let (proof_bytes, authorization, freshness, operator_status_trust) =
+        let (proof_bytes, authorization, freshness, operator_status_trust, keys) =
             authenticated_inclusion_fixture()?;
         let dir = tempfile::tempdir()?;
         let floor_path = dir.path().join("status-floor.json");
         let proof = chio_finding::parse_status_proof_input(&proof_bytes)
             .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-        let epoch = chio_finding::verify_status_proof_input(&proof, &authorization, freshness)
-            .map_err(|error| CliError::cli_other_error(error.to_string()))?;
+        let epoch =
+            chio_finding::verify_status_proof_input(&proof, &authorization, freshness, &keys)
+                .map_err(|error| CliError::cli_other_error(error.to_string()))?;
         let authorization_sha256 = sha256_hex(&canonical_json_bytes(&authorization)?);
         write_status_floor(
             &floor_path,
@@ -1124,6 +1156,7 @@ mod tests {
             Some(&operator_status_trust),
             RETRACTED_FINDING_ID,
             &authorization.feed_id,
+            &keys,
         )
         .err()
         .ok_or_else(|| CliError::cli_other_error("retraction rollback was accepted".to_string()))?;
@@ -1165,32 +1198,12 @@ mod tests {
 
     #[test]
     fn finding_verify_rejects_a_verified_epoch_below_its_durable_floor() -> Result<(), CliError> {
-        let proof = chio_finding::parse_status_proof_input(QUALIFIED_STATUS_PROOF)
+        let (proof_bytes, authorization, freshness, _, keys) = authenticated_inclusion_fixture()?;
+        let proof = chio_finding::parse_status_proof_input(&proof_bytes)
             .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-        let chio_finding::FindingStatusProofInput::NonInclusion(non_inclusion) = &proof else {
-            return Err(CliError::cli_other_error(
-                "qualified proof is not non-inclusion".to_string(),
-            ));
-        };
-        let epoch_bytes = base64::engine::general_purpose::STANDARD
-            .decode(&non_inclusion.signed_status_epoch_b64)
-            .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-        let epoch = chio_finding::parse_signed_status_epoch(&epoch_bytes)
-            .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-        let authorization = chio_finding::FindingStatusOperatorAuthorization {
-            role: chio_finding::FindingStatusOperatorRole::FindingStatusOperator,
-            feed_id: epoch.body.feed_id.clone(),
-            operator: chio_finding::FindingAuthorityKeyPolicy {
-                authority_id: epoch.body.operator_id.clone(),
-                key: epoch.body.operator_key,
-                key_epoch: epoch.body.operator_key_epoch,
-                valid_from: epoch.body.valid_from,
-                valid_until: epoch.body.valid_until,
-                rotation_policy_ref: "qualified-status-rotation".to_string(),
-                revocation_status_ref: "qualified-status-revocations".to_string(),
-            },
-            revoked_from: None,
-        };
+        let epoch =
+            chio_finding::verify_status_proof_input(&proof, &authorization, freshness, &keys)
+                .map_err(|error| CliError::cli_other_error(error.to_string()))?;
         let authorization_sha256 = sha256_hex(&canonical_json_bytes(&authorization)?);
         let dir = tempfile::tempdir()?;
         let floor_path = dir.path().join("status-floor.json");
@@ -1208,18 +1221,16 @@ mod tests {
                 map_epoch: epoch.body.map_epoch.saturating_add(1),
                 epoch_id: "a".repeat(64),
                 root_hash: "b".repeat(64),
-                trusted_time_floor: non_inclusion.checked_at,
+                trusted_time_floor: freshness.now,
             },
         )?;
 
         let error = advance_verified_status_floor(
             &floor_path,
-            QUALIFIED_STATUS_PROOF,
+            &proof_bytes,
             &authorization,
-            chio_finding::FindingStatusFreshnessPolicy {
-                now: non_inclusion.checked_at,
-                max_epoch_age_secs: 60,
-            },
+            freshness,
+            &keys,
         )
         .err()
         .ok_or_else(|| CliError::cli_other_error("status rollback was accepted".to_string()))?;
