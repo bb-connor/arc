@@ -1109,7 +1109,6 @@ pub(crate) async fn handle_create_oid4vp_request(
     let wallet_exchange = match build_oid4vp_wallet_exchange_response(
         &state.config,
         &request,
-        &transport.request_jwt,
         WalletExchangeTransactionState::issued(
             &request.jti,
             &request.jti,
@@ -1169,7 +1168,6 @@ pub(crate) async fn handle_public_get_wallet_exchange(
     match build_oid4vp_wallet_exchange_response(
         &state.config,
         &snapshot.request,
-        &snapshot.request_jwt,
         snapshot.transaction,
         &same_device_url,
         &cross_device_url,
