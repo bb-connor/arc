@@ -10,6 +10,15 @@ use chio_core::Keypair;
 /// `attestation_import_signers::test_fixture::attestation`).
 pub const TSA_SEED: u8 = 88;
 
+/// The durable-admission fixture kernel's Receipt seed.
+pub const DURABLE_KERNEL_SEED: u8 = 94;
+
+/// The fixture kernel's Receipt keypair: a durable admission store opened in
+/// tests is bound to its public key, and the fixture kernel signs with it.
+pub fn durable_kernel_keypair() -> Keypair {
+    keypair(DURABLE_KERNEL_SEED)
+}
+
 /// A deterministic keypair from a one-byte seed.
 pub fn keypair(seed: u8) -> Keypair {
     Keypair::from_seed(&[seed; 32])
@@ -126,4 +135,37 @@ pub fn write_authority_seed_file(
     let keypair = keypair(seed);
     crate::write_private_file_atomically(path, format!("{}\n", keypair.seed_hex()).as_bytes())?;
     Ok(keypair)
+}
+
+/// Kernel installation inputs whose Receipt slot signs with `receipt`
+/// (Dispatch seed 42, Capability seed 43, Checkpoint seed 44).
+pub fn kernel_inputs(
+    receipt: Keypair,
+) -> Result<crate::KernelAuthorityInputs, chio_kernel::KernelAuthoritiesError> {
+    kernel_inputs_with_capability(receipt, keypair(43))
+}
+
+/// As [`kernel_inputs`], with `capability` in the Capability slot.
+pub fn kernel_inputs_with_capability(
+    receipt: Keypair,
+    capability: Keypair,
+) -> Result<crate::KernelAuthorityInputs, chio_kernel::KernelAuthoritiesError> {
+    let role = |role, seed| role_signer(seed, role);
+    let slots = chio_kernel::KernelAuthorities::new(
+        chio_kernel::KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(receipt)),
+            dispatch: role(AuthorityRole::Dispatch, 42),
+            capability: RoleSigner::new(AuthorityRole::Capability, Arc::new(capability)),
+            checkpoint: Some(role(AuthorityRole::Checkpoint, 44)),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        chio_kernel::AuthorityProfile::Checkpointing,
+    )?;
+    Ok(crate::KernelAuthorityInputs {
+        authorities: Arc::new(slots),
+        verify_only_keys: std::collections::BTreeMap::new(),
+        capability_issuers: chio_core::crypto::KeySet::default(),
+        capability_trust_roots: std::collections::BTreeMap::new(),
+    })
 }

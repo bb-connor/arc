@@ -344,7 +344,7 @@ fn fingerprint_remote_auth_contract(
         }
     } else if let Some(seed_path) = config.auth_server_seed_path.as_deref() {
         let verification_key_identity = authority_public_key_from_seed_file(seed_path)?
-            .map(|public_key| public_key.to_hex())
+            .map(|public_key| public_key.to_text())
             .ok_or_else(|| {
                 CliError::cli_other_error(format!(
                     "auth server seed file `{}` did not yield a public key",
@@ -766,7 +766,7 @@ fn expected_resume_agent_id(
         } => Ok(Some(
             derive_federated_agent_keypair(seed_path, principal)?
                 .public_key()
-                .to_hex(),
+                .to_text(),
         )),
         _ => Ok(None),
     }

@@ -233,13 +233,7 @@ pub(super) fn export(
         host_record: host.record.clone(),
         capture,
         confinement,
-        keyring: host
-            .keyring
-            .as_ref()
-            .map(|keyring| {
-                let process = host.runtime.process("root").map_err(error)?;
-                keyring.evidence(&process.capability)
-            })
-            .transpose()?,
+        // A host with a keyring is refused at open, so no keyring evidence.
+        keyring: None,
     })
 }

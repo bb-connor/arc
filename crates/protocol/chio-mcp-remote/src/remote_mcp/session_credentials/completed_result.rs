@@ -7,6 +7,7 @@ use chio_kernel::admission_operation::{
     verify_operation_execution_nonce_at, AdmissionOperationId, OPERATION_EXECUTION_NONCE_SCHEMA,
 };
 use chio_kernel::execution_nonce::{NonceBinding, SignedExecutionNonce, EXECUTION_NONCE_SCHEMA};
+use chio_kernel::KernelAuthoritySnapshot;
 
 pub(super) struct CompletedResult {
     pub(super) receipt: ChioReceipt,
@@ -14,7 +15,8 @@ pub(super) struct CompletedResult {
 }
 
 pub(super) fn verify(
-    keypair: &Keypair,
+    keypair: &KernelReceiptSigner,
+    kernel: &KernelAuthoritySnapshot,
     call: &CredentialCall,
     message: &Value,
 ) -> Option<CompletedResult> {
@@ -46,7 +48,7 @@ pub(super) fn verify(
         "receipt":&receipt,"outputKind":"value","output":output,
         "terminalState":"completed"}),
     );
-    if let Some(nonce) = verified_nonce(call, &receipt, message) {
+    if let Some(nonce) = verified_nonce(kernel, call, &receipt, message) {
         meta.insert(
             "chioExecutionNonce".into(),
             serde_json::to_value(nonce).ok()?,
@@ -59,6 +61,7 @@ pub(super) fn verify(
 }
 
 fn verified_nonce(
+    kernel: &KernelAuthoritySnapshot,
     call: &CredentialCall,
     receipt: &ChioReceipt,
     message: &Value,
@@ -86,14 +89,8 @@ fn verified_nonce(
             let operation_id =
                 AdmissionOperationId::from_persisted(admission.get("operation_id")?.as_str()?)
                     .ok()?;
-            verify_operation_execution_nonce_at(
-                &nonce,
-                &operation_id,
-                &receipt.kernel_key,
-                &expected,
-                now,
-            )
-            .ok()?;
+            verify_operation_execution_nonce_at(&nonce, &operation_id, kernel, &expected, now)
+                .ok()?;
         }
         EXECUTION_NONCE_SCHEMA => {
             if nonce.nonce.bound_to != expected
@@ -103,7 +100,7 @@ fn verified_nonce(
                 || now < nonce.nonce.issued_at
                 || now >= nonce.nonce.expires_at
                 || chio_core::crypto::verify_wrapped(
-                    &receipt.kernel_key,
+                    kernel.dispatch_key(),
                     EXECUTION_NONCE_SCHEMA,
                     &nonce.nonce,
                     &nonce.signature,
@@ -119,7 +116,7 @@ fn verified_nonce(
 }
 
 pub(super) fn verified_receipt(
-    keypair: &Keypair,
+    keypair: &KernelReceiptSigner,
     call: &CredentialCall,
     message: &Value,
 ) -> Option<ChioReceipt> {
@@ -128,8 +125,9 @@ pub(super) fn verified_receipt(
         evidence["receipt"].clone(),
     )
     .ok()?;
-    if receipt.kernel_key != keypair.public_key()
-        || !matches!(receipt.verify_integrity_embedded_key(), Ok(true))
+    let receipt_key = keypair.public_key();
+    if receipt.signer != receipt_key.id()
+        || !matches!(receipt.verify_signature(&receipt_key), Ok(true))
         || receipt.decision != Some(chio_core::receipt::decision::Decision::Allow)
         || receipt.tool_server != call.server_id
         || receipt.tool_name != call.tool_name

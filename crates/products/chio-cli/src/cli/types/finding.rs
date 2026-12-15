@@ -207,8 +207,8 @@ pub(crate) enum FindingCommands {
         #[arg(long, verbatim_doc_comment)]
         evidence: PathBuf,
 
-        /// Ed25519 seed file for the challenger the document names: 64 hex
-        /// characters, optional `0x` prefix, surrounding whitespace ignored.
+        /// Existing `subject` role seed file of the challenger the document
+        /// names (`chio key generate --role subject`).
         /// Required for a buyer submission, because the signer must be that
         /// challenger. Refused for a venue audit, which carries no
         /// challenger at all.
@@ -266,17 +266,17 @@ pub(crate) enum FindingPackageCommands {
 #[derive(clap::Args)]
 pub(crate) struct FindingReceiptTrustArgs {
     /// Enroll a canonical pk1. Receipt public key. Repeat for each signer.
-    /// Required unless --trusted-kernel-keys-file is supplied.
+    /// Required unless --trusted-receipt-keys-file is supplied.
     #[arg(
-        long = "trusted-kernel-key",
+        long = "trusted-receipt-key",
         value_name = "PK1_PUBLIC_KEY",
-        conflicts_with = "trusted_kernel_keys_file"
+        conflicts_with = "trusted_receipt_keys_file"
     )]
-    pub(crate) trusted_kernel_keys: Vec<String>,
+    pub(crate) trusted_receipt_keys: Vec<String>,
 
-    /// Read Receipt pins at startup from a nonempty JSON list of canonical pk1. public keys.
+    /// pk1 pin file (`{"signerPublicKeys":[...]}`) of the Receipt keys, read at startup.
     #[arg(long, value_name = "PATH")]
-    pub(crate) trusted_kernel_keys_file: Option<PathBuf>,
+    pub(crate) trusted_receipt_keys_file: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]

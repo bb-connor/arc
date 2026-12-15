@@ -630,6 +630,23 @@ fn publish_passport_status(passport_path: &Path, registry_path: &Path) -> serde_
 }
 
 #[test]
+fn passport_create_refuses_without_trust_service() {
+    // A passport's reputation credential is a Capability-role artifact that
+    // only the trust service signs; the CLI holds no Capability key.
+    let output = Command::new(env!("CARGO_BIN_EXE_chio"))
+        .current_dir(workspace_root())
+        .args(["passport", "create"])
+        .output()
+        .expect("run passport create");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && stderr.contains("LOCAL_EXPORT_REQUIRES_TRUST_SERVICE"),
+        "local passport create was not refused\nstdout={}\nstderr={stderr}",
+        String::from_utf8_lossy(&output.stdout),
+    );
+}
+
+#[test]
 fn passport_create_verify_and_present_roundtrip() {
     let receipt_db_path = unique_path("passport", ".sqlite3");
     let passport_path = unique_path("passport", ".json");
@@ -1956,228 +1973,49 @@ fn passport_cli_supports_multi_issuer_verify_evaluate_and_present() {
 }
 
 #[test]
-fn passport_issuance_cli_local_roundtrip_enforces_single_use() {
-    let passport_path = unique_path("passport-issuance-local", ".json");
-    let issuance_registry_path = unique_path("passport-issuance-local-registry", ".json");
-    let offer_path = unique_path("passport-issuance-offer", ".json");
-    let token_path = unique_path("passport-issuance-token", ".json");
-    let delivered_path = unique_path("passport-issuance-delivered", ".json");
-    let issuer_url = "https://trust.example.com";
-
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
-    let now = current_unix_secs();
-    let passport = write_passport_artifact(
-        &passport_path,
-        &subject,
-        &issuer,
-        now.saturating_sub(60),
-        now.saturating_add(3600),
-        "issuance-local",
-    );
-    let subject_did = passport["subject"]
-        .as_str()
-        .expect("passport subject")
-        .to_string();
-
-    let metadata = Command::new(env!("CARGO_BIN_EXE_chio"))
-        .current_dir(workspace_root())
-        .args([
-            "--json",
-            "passport",
-            "issuance",
-            "metadata",
-            "--issuer-url",
-            issuer_url,
-        ])
-        .output()
-        .expect("run passport issuance metadata");
-    assert!(
-        metadata.status.success(),
-        "stdout={}\nstderr={}",
-        String::from_utf8_lossy(&metadata.stdout),
-        String::from_utf8_lossy(&metadata.stderr)
-    );
-    let metadata_json: serde_json::Value =
-        serde_json::from_slice(&metadata.stdout).expect("parse metadata output");
-    assert_eq!(metadata_json["credentialIssuer"], issuer_url);
-    assert_eq!(
-        metadata_json["tokenEndpoint"],
-        format!("{issuer_url}/v1/passport/issuance/token")
-    );
-    assert_eq!(
-        metadata_json["credentialConfigurationsSupported"]["chio_agent_passport"]["format"],
-        "chio-agent-passport+json"
-    );
-
-    let offer = Command::new(env!("CARGO_BIN_EXE_chio"))
-        .current_dir(workspace_root())
-        .args([
-            "--json",
-            "passport",
-            "issuance",
-            "offer",
-            "--input",
-            passport_path.to_str().expect("passport path"),
-            "--output",
-            offer_path.to_str().expect("offer path"),
-            "--issuer-url",
-            issuer_url,
-            "--passport-issuance-offers-file",
-            issuance_registry_path
-                .to_str()
-                .expect("issuance registry path"),
-            "--ttl-secs",
-            "300",
-        ])
-        .output()
-        .expect("run passport issuance offer");
-    assert!(
-        offer.status.success(),
-        "stdout={}\nstderr={}",
-        String::from_utf8_lossy(&offer.stdout),
-        String::from_utf8_lossy(&offer.stderr)
-    );
-    let offer_json: serde_json::Value =
-        serde_json::from_slice(&offer.stdout).expect("parse offer output");
-    assert_eq!(offer_json["state"], "offered");
-    assert_eq!(offer_json["offer"]["credentialIssuer"], issuer_url);
-    assert_eq!(
-        offer_json["offer"]["credentialConfigurationIds"],
-        serde_json::json!(["chio_agent_passport"])
-    );
-
-    let token = Command::new(env!("CARGO_BIN_EXE_chio"))
-        .current_dir(workspace_root())
-        .args([
-            "--json",
-            "passport",
-            "issuance",
-            "token",
-            "--offer",
-            offer_path.to_str().expect("offer path"),
-            "--output",
-            token_path.to_str().expect("token path"),
-            "--passport-issuance-offers-file",
-            issuance_registry_path
-                .to_str()
-                .expect("issuance registry path"),
-        ])
-        .output()
-        .expect("run passport issuance token");
-    assert!(
-        token.status.success(),
-        "stdout={}\nstderr={}",
-        String::from_utf8_lossy(&token.stdout),
-        String::from_utf8_lossy(&token.stderr)
-    );
-    let token_json: serde_json::Value =
-        serde_json::from_slice(&token.stdout).expect("parse token output");
-    assert_eq!(token_json["tokenType"], "Bearer");
-    assert!(
-        token_json["accessToken"]
-            .as_str()
-            .expect("access token")
-            .len()
-            > 10
-    );
-
-    let token_replay = Command::new(env!("CARGO_BIN_EXE_chio"))
-        .current_dir(workspace_root())
-        .args([
-            "passport",
-            "issuance",
-            "token",
-            "--offer",
-            offer_path.to_str().expect("offer path"),
-            "--passport-issuance-offers-file",
-            issuance_registry_path
-                .to_str()
-                .expect("issuance registry path"),
-        ])
-        .output()
-        .expect("run replay token redemption");
-    assert!(
-        !token_replay.status.success(),
-        "stdout={}\nstderr={}",
-        String::from_utf8_lossy(&token_replay.stdout),
-        String::from_utf8_lossy(&token_replay.stderr)
-    );
-    let replay_error = format!(
-        "{}{}",
-        String::from_utf8_lossy(&token_replay.stdout),
-        String::from_utf8_lossy(&token_replay.stderr)
-    );
-    assert!(replay_error.contains("already been redeemed"));
-
-    let credential = Command::new(env!("CARGO_BIN_EXE_chio"))
-        .current_dir(workspace_root())
-        .args([
-            "--json",
+fn passport_issuance_without_trust_service_refuses_before_reading_input() {
+    // Only the trust service issues passports, so every issuance step refuses
+    // locally before it reads its input files.
+    let missing = unique_path("passport-issuance-local-missing", ".json");
+    let missing = missing.to_str().expect("missing path");
+    for args in [
+        vec!["passport", "issuance", "metadata"],
+        vec!["passport", "issuance", "offer", "--input", missing],
+        vec!["passport", "issuance", "token", "--offer", missing],
+        vec![
             "passport",
             "issuance",
             "credential",
             "--offer",
-            offer_path.to_str().expect("offer path"),
+            missing,
             "--token",
-            token_path.to_str().expect("token path"),
-            "--output",
-            delivered_path.to_str().expect("delivered path"),
-            "--passport-issuance-offers-file",
-            issuance_registry_path
-                .to_str()
-                .expect("issuance registry path"),
-        ])
-        .output()
-        .expect("run passport issuance credential");
-    assert!(
-        credential.status.success(),
-        "stdout={}\nstderr={}",
-        String::from_utf8_lossy(&credential.stdout),
-        String::from_utf8_lossy(&credential.stderr)
-    );
-    let credential_json: serde_json::Value =
-        serde_json::from_slice(&credential.stdout).expect("parse credential output");
-    assert_eq!(credential_json["format"], "chio-agent-passport+json");
-    assert_eq!(credential_json["credential"]["subject"], subject_did);
-    let delivered_passport: serde_json::Value =
-        serde_json::from_slice(&fs::read(&delivered_path).expect("read delivered passport"))
-            .expect("parse delivered passport");
-    assert_eq!(delivered_passport["subject"], subject_did);
-
-    let credential_replay = Command::new(env!("CARGO_BIN_EXE_chio"))
-        .current_dir(workspace_root())
-        .args([
-            "passport",
-            "issuance",
-            "credential",
-            "--offer",
-            offer_path.to_str().expect("offer path"),
-            "--token",
-            token_path.to_str().expect("token path"),
-            "--passport-issuance-offers-file",
-            issuance_registry_path
-                .to_str()
-                .expect("issuance registry path"),
-        ])
-        .output()
-        .expect("run replay credential redemption");
-    assert!(
-        !credential_replay.status.success(),
-        "stdout={}\nstderr={}",
-        String::from_utf8_lossy(&credential_replay.stdout),
-        String::from_utf8_lossy(&credential_replay.stderr)
-    );
-    let credential_replay_error = format!(
-        "{}{}",
-        String::from_utf8_lossy(&credential_replay.stdout),
-        String::from_utf8_lossy(&credential_replay.stderr)
-    );
-    assert!(credential_replay_error.contains("already been issued"));
+            missing,
+        ],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_chio"))
+            .current_dir(workspace_root())
+            .args(&args)
+            .output()
+            .expect("run local passport issuance");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !output.status.success()
+                && stderr.contains("LOCAL_EXPORT_REQUIRES_TRUST_SERVICE")
+                && stderr.contains("--control-url"),
+            "{args:?} was not refused\nstdout={}\nstderr={stderr}",
+            String::from_utf8_lossy(&output.stdout),
+        );
+    }
 }
 
 #[test]
 fn passport_issuance_offer_rejects_unsupported_configuration_id() {
+    if skip_when_loopback_bind_denied(
+        "passport_issuance_offer_rejects_unsupported_configuration_id",
+    ) {
+        return;
+    }
+
     let passport_path = unique_path("passport-issuance-invalid-config", ".json");
     let issuance_registry_path = unique_path("passport-issuance-invalid-config-registry", ".json");
 
@@ -2193,20 +2031,30 @@ fn passport_issuance_offer_rejects_unsupported_configuration_id() {
         "issuance-invalid-config",
     );
 
+    let listen = reserve_listen_addr();
+    let service_token = "passport-issuance-invalid-config-token";
+    let mut service = spawn_passport_issuance_trust_service(
+        listen,
+        service_token,
+        "https://trust.example.com",
+        &issuance_registry_path,
+    );
+    let client = Client::builder().build().expect("build reqwest client");
+    let base_url = format!("http://{listen}");
+    wait_for_trust_service(&client, &base_url, &mut service);
+
     let offer = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
         .args([
+            "--control-url",
+            &base_url,
+            "--control-token",
+            service_token,
             "passport",
             "issuance",
             "offer",
             "--input",
             passport_path.to_str().expect("passport path"),
-            "--issuer-url",
-            "https://trust.example.com",
-            "--passport-issuance-offers-file",
-            issuance_registry_path
-                .to_str()
-                .expect("issuance registry path"),
             "--credential-configuration-id",
             "unsupported_profile",
         ])
@@ -2333,6 +2181,31 @@ fn passport_issuance_remote_roundtrip_uses_public_metadata_and_remote_registry()
         String::from_utf8_lossy(&token.stderr)
     );
 
+    let token_replay = Command::new(env!("CARGO_BIN_EXE_chio"))
+        .current_dir(workspace_root())
+        .args([
+            "--control-url",
+            &base_url,
+            "--control-token",
+            service_token,
+            "passport",
+            "issuance",
+            "token",
+            "--offer",
+            offer_path.to_str().expect("offer path"),
+        ])
+        .output()
+        .expect("run remote replay token redemption");
+    let replay_error = format!(
+        "{}{}",
+        String::from_utf8_lossy(&token_replay.stdout),
+        String::from_utf8_lossy(&token_replay.stderr)
+    );
+    assert!(
+        !token_replay.status.success() && replay_error.contains("already been redeemed"),
+        "{replay_error}"
+    );
+
     let credential = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
         .args([
@@ -2363,90 +2236,14 @@ fn passport_issuance_remote_roundtrip_uses_public_metadata_and_remote_registry()
         serde_json::from_slice(&credential.stdout).expect("parse remote credential output");
     assert_eq!(credential_json["format"], "chio-agent-passport+json");
     assert_eq!(credential_json["credential"]["subject"], subject_did);
-}
 
-#[test]
-fn passport_oid4vci_local_offer_token_and_credential_roundtrip_is_replay_safe() {
-    let passport_path = unique_path("passport-oid4vci-local", ".json");
-    let offer_path = unique_path("passport-oid4vci-local-offer", ".json");
-    let token_path = unique_path("passport-oid4vci-local-token", ".json");
-    let delivered_path = unique_path("passport-oid4vci-local-delivered", ".json");
-    let registry_path = unique_path("passport-oid4vci-local-registry", ".json");
-    let now = current_unix_secs();
-
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
-    let passport = write_passport_artifact(
-        &passport_path,
-        &subject,
-        &issuer,
-        now.saturating_sub(120),
-        now + 86_400,
-        "oid4vci-local",
-    );
-
-    let offer = Command::new(env!("CARGO_BIN_EXE_chio"))
+    let credential_replay = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
         .args([
-            "--json",
-            "passport",
-            "issuance",
-            "offer",
-            "--input",
-            passport_path.to_str().expect("passport path"),
-            "--output",
-            offer_path.to_str().expect("offer path"),
-            "--issuer-url",
-            "https://trust.example.com",
-            "--passport-issuance-offers-file",
-            registry_path.to_str().expect("registry path"),
-        ])
-        .output()
-        .expect("run local issuance offer");
-    assert!(
-        offer.status.success(),
-        "stdout={}\nstderr={}",
-        String::from_utf8_lossy(&offer.stdout),
-        String::from_utf8_lossy(&offer.stderr)
-    );
-    let offer_json: serde_json::Value =
-        serde_json::from_slice(&offer.stdout).expect("parse offer output");
-    assert_eq!(offer_json["state"], "offered");
-    assert_eq!(
-        offer_json["offer"]["credentialIssuer"],
-        "https://trust.example.com"
-    );
-
-    let token = Command::new(env!("CARGO_BIN_EXE_chio"))
-        .current_dir(workspace_root())
-        .args([
-            "--json",
-            "passport",
-            "issuance",
-            "token",
-            "--offer",
-            offer_path.to_str().expect("offer path"),
-            "--output",
-            token_path.to_str().expect("token path"),
-            "--passport-issuance-offers-file",
-            registry_path.to_str().expect("registry path"),
-        ])
-        .output()
-        .expect("run local issuance token");
-    assert!(
-        token.status.success(),
-        "stdout={}\nstderr={}",
-        String::from_utf8_lossy(&token.stdout),
-        String::from_utf8_lossy(&token.stderr)
-    );
-    let token_json: serde_json::Value =
-        serde_json::from_slice(&token.stdout).expect("parse token output");
-    assert_eq!(token_json["tokenType"], "Bearer");
-
-    let credential = Command::new(env!("CARGO_BIN_EXE_chio"))
-        .current_dir(workspace_root())
-        .args([
-            "--json",
+            "--control-url",
+            &base_url,
+            "--control-token",
+            service_token,
             "passport",
             "issuance",
             "credential",
@@ -2454,54 +2251,19 @@ fn passport_oid4vci_local_offer_token_and_credential_roundtrip_is_replay_safe() 
             offer_path.to_str().expect("offer path"),
             "--token",
             token_path.to_str().expect("token path"),
-            "--output",
-            delivered_path.to_str().expect("delivered path"),
-            "--passport-issuance-offers-file",
-            registry_path.to_str().expect("registry path"),
         ])
         .output()
-        .expect("run local issuance credential");
+        .expect("run remote replay credential redemption");
+    let credential_replay_error = format!(
+        "{}{}",
+        String::from_utf8_lossy(&credential_replay.stdout),
+        String::from_utf8_lossy(&credential_replay.stderr)
+    );
     assert!(
-        credential.status.success(),
-        "stdout={}\nstderr={}",
-        String::from_utf8_lossy(&credential.stdout),
-        String::from_utf8_lossy(&credential.stderr)
+        !credential_replay.status.success()
+            && credential_replay_error.contains("already been issued"),
+        "{credential_replay_error}"
     );
-    let credential_json: serde_json::Value =
-        serde_json::from_slice(&credential.stdout).expect("parse credential output");
-    assert_eq!(credential_json["format"], CHIO_PASSPORT_OID4VCI_FORMAT);
-    assert_eq!(
-        credential_json["credential"]["subject"],
-        passport["subject"]
-    );
-    let delivered_json: serde_json::Value =
-        serde_json::from_slice(&fs::read(&delivered_path).expect("read delivered passport"))
-            .expect("parse delivered passport");
-    assert_eq!(delivered_json["subject"], passport["subject"]);
-
-    let replay = Command::new(env!("CARGO_BIN_EXE_chio"))
-        .current_dir(workspace_root())
-        .args([
-            "--json",
-            "passport",
-            "issuance",
-            "credential",
-            "--offer",
-            offer_path.to_str().expect("offer path"),
-            "--token",
-            token_path.to_str().expect("token path"),
-            "--passport-issuance-offers-file",
-            registry_path.to_str().expect("registry path"),
-        ])
-        .output()
-        .expect("rerun local issuance credential");
-    assert!(
-        !replay.status.success(),
-        "stdout={}\nstderr={}",
-        String::from_utf8_lossy(&replay.stdout),
-        String::from_utf8_lossy(&replay.stderr)
-    );
-    assert!(String::from_utf8_lossy(&replay.stderr).contains("already been issued"));
 }
 
 #[test]
@@ -2676,184 +2438,6 @@ fn passport_oid4vci_remote_metadata_and_fail_closed_profile_validation() {
         serde_json::from_slice(&fs::read(&delivered_path).expect("read delivered passport"))
             .expect("parse delivered passport");
     assert_eq!(delivered_json["subject"], passport["subject"]);
-}
-
-#[test]
-fn passport_issuance_local_with_published_status_attaches_portable_lifecycle_reference() {
-    let passport_path = unique_path("passport-issuance-local-status", ".json");
-    let status_registry_path = unique_path("passport-status-local-registry", ".json");
-    let issuance_registry_path = unique_path("passport-issuance-local-status-registry", ".json");
-    let offer_path = unique_path("passport-issuance-local-status-offer", ".json");
-    let token_path = unique_path("passport-issuance-local-status-token", ".json");
-    let delivered_path = unique_path("passport-issuance-local-status-delivered", ".json");
-    let now = current_unix_secs();
-
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
-    let passport = write_passport_artifact(
-        &passport_path,
-        &subject,
-        &issuer,
-        now.saturating_sub(60),
-        now + 86_400,
-        "issuance-local-status",
-    );
-    let published = publish_passport_status(&passport_path, &status_registry_path);
-    let issuer_url = "https://trust.example.com";
-    let public_status_url = "https://trust.example.com/v1/public/passport/statuses/resolve";
-
-    let metadata = Command::new(env!("CARGO_BIN_EXE_chio"))
-        .current_dir(workspace_root())
-        .args([
-            "--json",
-            "passport",
-            "issuance",
-            "metadata",
-            "--issuer-url",
-            issuer_url,
-            "--passport-status-url",
-            public_status_url,
-            "--passport-status-cache-ttl-secs",
-            "300",
-        ])
-        .output()
-        .expect("run local passport issuance metadata");
-    assert!(
-        metadata.status.success(),
-        "stdout={}\nstderr={}",
-        String::from_utf8_lossy(&metadata.stdout),
-        String::from_utf8_lossy(&metadata.stderr)
-    );
-    let metadata_json: serde_json::Value =
-        serde_json::from_slice(&metadata.stdout).expect("parse local metadata");
-    assert_eq!(
-        metadata_json["chioProfile"]["passportStatusDistribution"]["resolveUrls"][0],
-        public_status_url
-    );
-
-    let offer = Command::new(env!("CARGO_BIN_EXE_chio"))
-        .current_dir(workspace_root())
-        .args([
-            "--json",
-            "passport",
-            "issuance",
-            "offer",
-            "--input",
-            passport_path.to_str().expect("passport path"),
-            "--output",
-            offer_path.to_str().expect("offer path"),
-            "--issuer-url",
-            issuer_url,
-            "--passport-issuance-offers-file",
-            issuance_registry_path
-                .to_str()
-                .expect("issuance registry path"),
-            "--passport-statuses-file",
-            status_registry_path.to_str().expect("status registry path"),
-        ])
-        .output()
-        .expect("run local issuance offer with status registry");
-    assert!(
-        offer.status.success(),
-        "stdout={}\nstderr={}",
-        String::from_utf8_lossy(&offer.stdout),
-        String::from_utf8_lossy(&offer.stderr)
-    );
-
-    let token = Command::new(env!("CARGO_BIN_EXE_chio"))
-        .current_dir(workspace_root())
-        .args([
-            "--json",
-            "passport",
-            "issuance",
-            "token",
-            "--offer",
-            offer_path.to_str().expect("offer path"),
-            "--output",
-            token_path.to_str().expect("token path"),
-            "--passport-issuance-offers-file",
-            issuance_registry_path
-                .to_str()
-                .expect("issuance registry path"),
-        ])
-        .output()
-        .expect("run local issuance token with status registry");
-    assert!(
-        token.status.success(),
-        "stdout={}\nstderr={}",
-        String::from_utf8_lossy(&token.stdout),
-        String::from_utf8_lossy(&token.stderr)
-    );
-
-    let credential = Command::new(env!("CARGO_BIN_EXE_chio"))
-        .current_dir(workspace_root())
-        .args([
-            "--json",
-            "passport",
-            "issuance",
-            "credential",
-            "--offer",
-            offer_path.to_str().expect("offer path"),
-            "--token",
-            token_path.to_str().expect("token path"),
-            "--output",
-            delivered_path.to_str().expect("delivered path"),
-            "--passport-issuance-offers-file",
-            issuance_registry_path
-                .to_str()
-                .expect("issuance registry path"),
-            "--passport-statuses-file",
-            status_registry_path.to_str().expect("status registry path"),
-        ])
-        .output()
-        .expect("run local issuance credential with status registry");
-    assert!(
-        credential.status.success(),
-        "stdout={}\nstderr={}",
-        String::from_utf8_lossy(&credential.stdout),
-        String::from_utf8_lossy(&credential.stderr)
-    );
-    let credential_json: serde_json::Value =
-        serde_json::from_slice(&credential.stdout).expect("parse local credential response");
-    assert_eq!(credential_json["format"], CHIO_PASSPORT_OID4VCI_FORMAT);
-    assert_eq!(
-        credential_json["credential"]["subject"],
-        passport["subject"]
-    );
-    assert_eq!(
-        credential_json["chioCredentialContext"]["passportStatus"]["passportId"],
-        published["passportId"]
-    );
-    assert_eq!(
-        credential_json["chioCredentialContext"]["passportStatus"]["distribution"]["resolveUrls"]
-            [0],
-        "https://trust.example.com/v1/passport/statuses/resolve"
-    );
-}
-
-#[test]
-fn passport_issuance_metadata_rejects_public_status_distribution_without_cache_ttl() {
-    let output = Command::new(env!("CARGO_BIN_EXE_chio"))
-        .current_dir(workspace_root())
-        .args([
-            "--json",
-            "passport",
-            "issuance",
-            "metadata",
-            "--issuer-url",
-            "https://trust.example.com",
-            "--passport-status-url",
-            "https://trust.example.com/v1/public/passport/statuses/resolve",
-        ])
-        .output()
-        .expect("run local passport issuance metadata without cache ttl");
-    assert!(
-        !output.status.success(),
-        "stdout={}\nstderr={}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert!(String::from_utf8_lossy(&output.stderr).contains("cache_ttl_secs"));
 }
 
 #[test]
@@ -5137,56 +4721,6 @@ fn passport_portable_lifecycle_stale_state_fails_closed_on_offer_and_public_reso
     assert_eq!(stale_offer.status(), reqwest::StatusCode::BAD_REQUEST);
     let stale_offer_body = stale_offer.text().expect("read stale offer body");
     assert!(stale_offer_body.contains("stale lifecycle state"));
-}
-
-#[test]
-fn passport_issuance_local_portable_offer_requires_signing_seed() {
-    let passport_path = unique_path("passport-portable-local", ".json");
-    let issuance_registry_path = unique_path("passport-portable-local-registry", ".json");
-
-    let issuer = Keypair::generate();
-    let subject = Keypair::generate();
-    let now = current_unix_secs();
-    write_passport_artifact(
-        &passport_path,
-        &subject,
-        &issuer,
-        now.saturating_sub(60),
-        now.saturating_add(3600),
-        "portable-local",
-    );
-
-    let offer = Command::new(env!("CARGO_BIN_EXE_chio"))
-        .current_dir(workspace_root())
-        .args([
-            "passport",
-            "issuance",
-            "offer",
-            "--input",
-            passport_path.to_str().expect("passport path"),
-            "--issuer-url",
-            "https://trust.example.com",
-            "--passport-issuance-offers-file",
-            issuance_registry_path
-                .to_str()
-                .expect("issuance registry path"),
-            "--credential-configuration-id",
-            CHIO_PASSPORT_SD_JWT_VC_CREDENTIAL_CONFIGURATION_ID,
-        ])
-        .output()
-        .expect("run local portable issuance offer");
-    assert!(
-        !offer.status.success(),
-        "stdout={}\nstderr={}",
-        String::from_utf8_lossy(&offer.stdout),
-        String::from_utf8_lossy(&offer.stderr)
-    );
-    let error_text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&offer.stdout),
-        String::from_utf8_lossy(&offer.stderr)
-    );
-    assert!(error_text.contains("unsupported credential_configuration_id"));
 }
 
 #[test]

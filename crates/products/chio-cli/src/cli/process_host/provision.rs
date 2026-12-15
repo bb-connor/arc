@@ -3,6 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use chio_control_plane::prepare_private_directory;
+use chio_core_types::capability::attenuation::CHIO_DELEGATION_LINK_SCHEMA;
 use chio_core_types::capability::attenuation::{
     compute_attenuation_witness, delegate, scope_hash, AttenuationProof,
 };
@@ -10,7 +11,7 @@ use chio_core_types::capability::scope::{ChioScope, Operation};
 use chio_core_types::capability::token::{
     CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody,
 };
-use chio_core_types::crypto::{canonical_json_bytes, sha256_hex, Keypair};
+use chio_core_types::crypto::{canonical_json_bytes, sha256_hex, RoleSigner, Signer};
 use chio_core_types::ScopeAttenuation;
 use chio_manifest::ToolManifest;
 use chio_process::worker::WorkerService;
@@ -18,17 +19,17 @@ use chio_process::{ProcessRuntime, ProcessState};
 use serde_json::json;
 
 use super::state::{
-    error, kernel, write_secret, Child, Config, Host, KernelAssembly, Lease, Record,
+    error, kernel, write_secret, Config, Host, KernelAssembly, Lease, Record, Route,
 };
 use crate::CliError;
 
 fn select_scope(
     parent: &ChioScope,
-    child: &Child,
+    tools: &[Route],
     manifests: &[ToolManifest],
 ) -> Result<ChioScope, CliError> {
     let mut grants = Vec::new();
-    for route in &child.tools {
+    for route in tools {
         if !manifests.iter().any(|server| {
             server.server_id == route.server_id
                 && server.tools.iter().any(|tool| tool.name == route.tool_name)
@@ -62,20 +63,71 @@ fn select_scope(
     })
 }
 
+/// One process identity: its operator-provisioned Subject role seed file,
+/// load-existing only. The role comes from the delegation links it signs.
+pub(super) fn process_identity(path: &Path, process: &str) -> Result<RoleSigner, CliError> {
+    crate::load_schema_role_signer(path, CHIO_DELEGATION_LINK_SCHEMA).map_err(|error| match error {
+        CliError::MissingSeed { .. } => CliError::cli_other_error(format!(
+            "PROCESS_SUBJECT_SEED_MISSING: process {process}: {error}"
+        )),
+        other => other,
+    })
+}
+
+/// Install the host's process identities in `registry` for this run: the
+/// root and every configured child, then each spawn template's pool of
+/// operator-provisioned Subject seed files. The journal records key ids
+/// only, and a consumed pool identity is never offered again.
+pub(super) fn install_process_signers(
+    config: &Config,
+    registry: &chio_process::ProcessRegistry,
+) -> Result<(), CliError> {
+    let mut identities = vec![(
+        "root".to_owned(),
+        Arc::new(process_identity(&config.root_subject_seed_file, "root")?),
+    )];
+    for child in &config.children {
+        identities.push((
+            child.id.clone(),
+            Arc::new(process_identity(&child.subject_seed_file, &child.id)?),
+        ));
+    }
+    registry.provision_signers(&identities).map_err(error)?;
+    for template in &config.spawn_templates {
+        let pool = template
+            .subject_seed_files
+            .iter()
+            .enumerate()
+            .map(|(index, path)| {
+                process_identity(path, &format!("{} pool {index}", template.id)).map(Arc::new)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        registry.add_spawn_pool(&template.id, pool).map_err(error)?;
+    }
+    Ok(())
+}
+
+/// What a child is granted: its tool routes and its budget share.
+pub(super) struct ChildGrant<'a> {
+    pub tools: &'a [Route],
+    pub budget_share_bps: u16,
+}
+
 pub(super) fn child_capability(
     parent: &CapabilityToken,
-    parent_key: &Keypair,
-    child: &Child,
-    subject: &Keypair,
-    issuer: &Keypair,
+    parent_key: &RoleSigner,
+    child: ChildGrant<'_>,
+    subject: &chio_core_types::crypto::PublicKey,
+    issuer: &RoleSigner,
     manifests: &[ToolManifest],
 ) -> Result<CapabilityToken, CliError> {
-    let scope = select_scope(&parent.scope, child, manifests)?;
+    let scope = select_scope(&parent.scope, child.tools, manifests)?;
+    let subject_key = subject.clone();
     let delegation = delegate(
         parent,
         &scope,
         parent_key,
-        &subject.public_key(),
+        &subject_key,
         ScopeAttenuation {
             budget_share_bps: Some(child.budget_share_bps),
             ..Default::default()
@@ -89,7 +141,7 @@ pub(super) fn child_capability(
             body: CapabilityTokenBody {
                 id: uuid::Uuid::new_v4().to_string(),
                 issuer: parent.issuer.clone(),
-                subject: subject.public_key(),
+                subject: subject_key.clone(),
                 issued_at: parent.issued_at,
                 expires_at: parent.expires_at,
                 delegation_chain: delegation.complete_chain(),
@@ -117,6 +169,7 @@ pub(super) fn init(
     aggregate_invocations: Option<u32>,
     swarm_plan: Option<&Path>,
     receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
+    kernel_roles: &crate::KernelRoleSeedFiles,
 ) -> Result<(), CliError> {
     let config = Config::load(config)?;
     if config.native_broker.is_some() && aggregate_invocations.is_none() {
@@ -159,6 +212,7 @@ pub(super) fn init(
             .as_ref()
             .and_then(|broker| broker.keyring.as_ref()),
         &enrollment,
+        kernel_roles,
     )?;
     let (servers, manifests, _) = super::serving::connect(
         &config,
@@ -168,35 +222,27 @@ pub(super) fn init(
         &authority,
         true,
     )?;
-    let root_key = Keypair::generate();
+    // Every process identity is an existing operator-provisioned Subject
+    // role seed file named in the host config; nothing here mints a key.
+    let root_key = process_identity(&config.root_subject_seed_file, "root")?;
+    let root_public_key = root_key.public_key()?;
     let root = match aggregate_invocations {
         Some(limit) => kernel.issue_aggregate_family_root(
-            &root_key.public_key(),
+            &root_public_key,
             defaults[0].scope.clone(),
             defaults[0].ttl,
             limit,
         ),
-        None => kernel.issue_capability(
-            &root_key.public_key(),
-            defaults[0].scope.clone(),
-            defaults[0].ttl,
-        ),
+        None => {
+            kernel.issue_capability(&root_public_key, defaults[0].scope.clone(), defaults[0].ttl)
+        }
     }
     .map_err(error)?;
     if let Some(keyring) = &keyring {
         keyring.evidence(&root)?;
     }
     for template in &config.spawn_templates {
-        select_scope(
-            &root.scope,
-            &Child {
-                id: template.id.clone(),
-                parent: "root".to_owned(),
-                tools: template.tools.clone(),
-                budget_share_bps: template.max_budget_share_bps,
-            },
-            &manifests,
-        )?;
+        select_scope(&root.scope, &template.tools, &manifests)?;
     }
     // Validate and sign the initial topology before creating process rows.
     let mut identities = BTreeMap::from([("root".to_owned(), (root.clone(), root_key))]);
@@ -204,9 +250,18 @@ pub(super) fn init(
         let (parent, parent_key) = identities
             .get(&child.parent)
             .ok_or_else(|| error("missing parent"))?;
-        let subject = Keypair::generate();
-        let capability =
-            child_capability(parent, parent_key, child, &subject, &issuer, &manifests)?;
+        let subject = process_identity(&child.subject_seed_file, &child.id)?;
+        let capability = child_capability(
+            parent,
+            parent_key,
+            ChildGrant {
+                tools: &child.tools,
+                budget_share_bps: child.budget_share_bps,
+            },
+            &subject.public_key()?,
+            &issuer,
+            &manifests,
+        )?;
         identities.insert(child.id.clone(), (capability, subject));
     }
     let runtime = ProcessRuntime::open(lease.directory.path().join("process.db"), Arc::new(kernel))
@@ -223,11 +278,7 @@ pub(super) fn init(
             .map_err(error)?;
     }
     if !config.spawn_templates.is_empty() || config.native_broker.is_some() {
-        let keys: Vec<_> = identities
-            .iter()
-            .map(|(id, (_, key))| (id.clone(), key))
-            .collect();
-        runtime.registry().provision_signers(&keys).map_err(error)?;
+        install_process_signers(&config, &runtime.registry())?;
     }
     let record = Record {
         config,
@@ -278,8 +329,9 @@ pub(super) fn credential(
     socket: &Path,
     out: &Path,
     receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
+    kernel_roles: &crate::KernelRoleSeedFiles,
 ) -> Result<(), CliError> {
-    let host = Host::open(state, false, receipt_trust)?;
+    let host = Host::open(state, false, receipt_trust, kernel_roles)?;
     let process = host.runtime.process(process).map_err(error)?;
     if process.state != ProcessState::Running {
         return Err(error("cannot issue credentials for a cancelled process"));

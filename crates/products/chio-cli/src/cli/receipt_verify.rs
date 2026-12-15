@@ -15,7 +15,7 @@ pub(crate) fn cmd_receipt_verify(
     json_output: bool,
 ) -> Result<(), CliError> {
     let fail = |message: String| CliError::cli_other_error(message);
-    let key = super::load_trusted_kernel_pubkey(key_path)
+    let key = super::load_trusted_receipt_key(key_path)
         .map_err(|error| fail(format!("invalid trusted kernel key: {error}")))?;
     let file = std::fs::File::open(input)
         .map_err(|error| fail(format!("cannot open receipt input: {error}")))?;

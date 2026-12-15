@@ -161,7 +161,7 @@ def main():
             "verify-run",
             "--artifact",
             artifact,
-            "--trusted-kernel-pubkey",
+            "--trusted-receipt-key",
             harness.state / "authority.db.kernel.pub",
             "--runtime-id",
             runtime_id,

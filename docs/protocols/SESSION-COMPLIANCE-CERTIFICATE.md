@@ -408,10 +408,23 @@ impl ChioKernel {
 ### 8.2 CLI
 
 ```
-chio cert generate --session <session-id> [--output <path>]
-chio cert verify   --cert <path> [--receipts <path>] [--trusted-keys <path>]
-chio cert inspect  --cert <path>
+chio cert generate --session-id <session-id> --receipt-db <path>
+                   --trusted-checkpoint-key <pk1> [--trusted-capability-key <pk1>]
+                   [--profile <path>] [--output <path>]
+chio cert verify   --certificate <path> --trusted-receipt-key <pk1>
+                   [--full --receipt-db <path> --trusted-checkpoint-key <pk1>
+                    [--trusted-capability-key <pk1>]]
+                   [--profile <path>]
+chio cert inspect  --certificate <path>
 ```
+
+Each `--trusted-*-key` flag takes a canonical `pk1.` public key and can be
+repeated. An empty value is refused. The three sets must be disjoint: a key
+pinned for two roles, or twice for one role, is refused before any file is
+read. Reading a retained session (`generate`, and `verify --full`) requires
+Checkpoint keys as well as the Receipt key. Capability keys are needed when
+the read consults capability lineage; without them that read is refused.
+`generate` uses the authority seed's public key as the Receipt key.
 
 ### 8.3 SIEM Export
 

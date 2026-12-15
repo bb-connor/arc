@@ -1,9 +1,18 @@
 use super::{artifact_declares_schema, artifact_schema_from_file, CHIO_RECEIPT_SCHEMA};
 
-const RECEIPT: &[u8] = include_bytes!(concat!(
+const ANCHOR_PROOF_BUNDLE: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../fixtures/proof-room/commerce-payments/offline-psp-valid/authority-receipts/receipt-intent-commerce-001.json"
+    "/../../../fixtures/proof-room/public-settlement/valid-offline-finality/anchor-proof-bundle.json"
 ));
+
+/// The closed receipt the shipped settlement anchor proof carries.
+fn receipt() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let bundle: serde_json::Value = crate::input::json(ANCHOR_PROOF_BUNDLE)?;
+    let receipt = bundle
+        .pointer("/primary_proof/receipt")
+        .ok_or("anchor proof bundle has no receipt")?;
+    Ok(serde_json::to_vec(receipt)?)
+}
 
 fn classify(bytes: &[u8]) -> Result<(String, bool), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
@@ -17,7 +26,10 @@ fn classify(bytes: &[u8]) -> Result<(String, bool), Box<dyn std::error::Error>> 
 
 #[test]
 fn closed_receipt_without_schema_is_collected() -> Result<(), Box<dyn std::error::Error>> {
-    assert_eq!(classify(RECEIPT)?, (CHIO_RECEIPT_SCHEMA.to_string(), true));
+    assert_eq!(
+        classify(&receipt()?)?,
+        (CHIO_RECEIPT_SCHEMA.to_string(), true)
+    );
     Ok(())
 }
 
@@ -32,7 +44,7 @@ fn advertised_receipt_schema_alone_is_not_collected() -> Result<(), Box<dyn std:
 
 #[test]
 fn closed_receipt_with_schema_member_is_not_collected() -> Result<(), Box<dyn std::error::Error>> {
-    let mut value: serde_json::Value = crate::input::json(RECEIPT)?;
+    let mut value: serde_json::Value = crate::input::json(&receipt()?)?;
     value["schema"] = serde_json::json!(CHIO_RECEIPT_SCHEMA);
     assert_eq!(
         classify(&serde_json::to_vec(&value)?)?,
@@ -61,10 +73,14 @@ fn other_artifact_schema_is_preserved() -> Result<(), Box<dyn std::error::Error>
 
 #[test]
 fn receipt_with_duplicate_parameter_member_is_refused() -> Result<(), Box<dyn std::error::Error>> {
-    let text = std::str::from_utf8(RECEIPT)?;
+    let receipt = receipt()?;
+    let text = std::str::from_utf8(&receipt)?;
+    if !text.contains(r#""parameters":{"#) {
+        return Err("receipt has no parameters object".into());
+    }
     let bytes = text.replacen(
         r#""parameters":{"#,
-        r#""parameters":{"order_id":"forged","#,
+        r#""parameters":{"duplicate":"first","duplicate":"forged","#,
         1,
     );
     let dir = tempfile::tempdir()?;

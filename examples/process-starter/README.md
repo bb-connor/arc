@@ -39,7 +39,7 @@ The private state directory contains `result.json`, `receipts.ndjson` and
 
 ```bash
 bin/chio receipt verify --input /tmp/my-chio-processes/receipts.ndjson \
-  --trusted-kernel-pubkey /tmp/my-chio-processes/kernel.pub
+  --trusted-receipt-key /tmp/my-chio-processes/kernel.pub
 ```
 
 For a failed or interrupted run, inspect the host before deciding how to resume:
