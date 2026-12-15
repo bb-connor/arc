@@ -23,8 +23,8 @@ A model card is a signed declaration binding:
 ```
 
 Schema is locked at `spec/schemas/model-card.v1.json`; canonical-JSON
-encoding (RFC 8785) is the on-the-wire byte form cosign signatures
-are taken over. The card crate lives at `crates/trust/chio-weights/`.
+encoding (RFC 8785) is the byte form the publisher's ML-DSA-87
+signature covers. The card crate lives at `crates/trust/chio-weights/`.
 
 When `policy.weights_card_required = required` (or
 `required_with_pin`), the kernel refuses to bind a provider unless
@@ -47,19 +47,16 @@ ships.
 
 ## 2. Verification path
 
-The card cosign bundle helper
-(`crates/trust/chio-weights/src/bundle.rs`) consumes
-`chio_attest_verify::SigstoreVerifier::verify_bundle` from
-[`crates/trust/chio-attest-verify/`](../../crates/trust/chio-attest-verify/).
-This release does not introduce a new trust root or a new signature path;
-the existing cosign bundle verifier (and the PQ-hybrid surface) is consumed
-verbatim.
-
-`policy.weights_card_required = required_with_pin` adds an issuer SAN regex
-pin from the provider matrix. Invalid
-combinations (`required` with no issuer configured) reject at
-policy load (`crates/guards/chio-policy/src/weights.rs`), not at first
-bind, so the failure surfaces immediately at deployment.
+A card travels as one canonical JSON `SignedExportEnvelope<ModelCard>`
+under `chio.weights.model-card.v1`, signed with ML-DSA-87 by a publisher
+`RoleSigner` holding the role the schema table registers for that id
+(`OperatorConfig`). The verifier
+(`crates/trust/chio-weights/src/bundle.rs`) resolves the signer only
+against operator-pinned publisher keys, `TrustedModelCardKeys`, read from a
+pin file in the strict form `{"signerPublicKeys": ["pk1...."]}` through
+the core pin parser. An unpinned signer, a changed body or an
+unregistered schema refuses. The signed `issuer` text, certificates and
+any external attestation carry no authority.
 
 ## 3. Operational equivalence
 
@@ -91,29 +88,7 @@ The equivalence claim has two halves:
 A divergence here means the cards are not operationally
 equivalent and the oracle catches it before publication.
 
-## 4. Lineage anchoring
-
-Publishing a card to the public registry emits a
-`ModelCardLineageAnchor` artifact (`crates/trust/chio-weights/src/lineage.rs`)
-whose digest format mirrors
-`chio_lineage::anchor::AnchoredFrontier`. The anchor binds:
-
-```
-   sha256(card_canonical_bytes)
-   subject_digest_sha256        // from VerifiedAttestation
-   certificate_identity
-   certificate_oidc_issuer
-   rekor_log_index
-   rekor_inclusion_verified
-```
-
-The anchor reuses the `chio-lineage` `FrontierDigest`, `CanonicalSource`,
-and `SigningState` shapes verbatim so the public registry serves a single
-artifact format across both lineage-graph and model-card anchors. PQ-hybrid
-signing populates the `SigningState::Signed` slot when wired; absence is
-recorded as `SigningState::UnsignedSoftDepAbsent`.
-
-## 5. CLI surface
+## 4. CLI surface
 
 Operators bind a card to a provider through:
 
@@ -147,7 +122,7 @@ healthy rather than accepting caller-supplied hashes as proof. The
 `unavailable` binding mode is an explicit hosted-provider failure state
 for health evaluation, not a standalone schema-shape error.
 
-## 6. Threat-model coverage
+## 5. Threat-model coverage
 
 | Threat ID | coverage_state | Closed by |
 | --- | --- | --- |
@@ -155,7 +130,7 @@ for health evaluation, not a standalone schema-shape error.
 
 The partial state is documented inline in `spec/security/coverage.yaml`
 under `partial_reason`: the kernel binding refusal verifies the
-cosign-attested `weights_hash`, `allowed_capability_set`, and `banned_tools`
+publisher-signed `weights_hash`, `allowed_capability_set`, and `banned_tools`
 tuple, but loaded-weight recomputation depends on `chio-providers` exposing a
 recomputable digest. Runtime health now fails closed for required modes when
 the signed card material or separately supplied runtime-observed loaded hash is
@@ -166,15 +141,14 @@ generator runs.
 
 `covered` and `partial` both PASS the threat-model-coverage CI gate.
 
-## 7. Pointers
+## 6. Pointers
 
 - Card crate: `crates/trust/chio-weights/`
 - Schema: `spec/schemas/model-card.v1.json`
-- Cosign bundle helper: `crates/trust/chio-weights/src/bundle.rs`
+- Signed card verifier: `crates/trust/chio-weights/src/bundle.rs`
 - Kernel binding refusal: `crates/kernel/chio-kernel/src/weights_binding.rs`
 - Runtime provider health: `crates/kernel/chio-runtime-core/src/ops.rs`
 - Policy: `crates/guards/chio-policy/src/weights.rs`
 - CLI: `crates/products/chio-cli/src/commands/bind.rs`
-- Lineage anchor: `crates/trust/chio-weights/src/lineage.rs`
 - Equivalence oracle: `crates/trust/chio-weights/tests/equivalence.rs`
 - Coverage map: `spec/security/coverage.yaml`
