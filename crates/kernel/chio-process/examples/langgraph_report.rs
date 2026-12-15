@@ -218,7 +218,7 @@ mod report {
                                 .ok_or("missing receipt")?,
                         )?;
                         assert!(receipt.verify_signature(&support::receipt_key().public_key())?);
-                        assert_eq!(receipt.kernel_key, support::issuer().public_key());
+                        assert_eq!(receipt.signer, support::receipt_key().public_key().id());
                     }
                     assert_eq!(
                         &messages[2]["artifact"]["chio"]["receipt_json"],
