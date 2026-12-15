@@ -37,7 +37,6 @@ fn reconcile_json(nonce: &str, arguments: &str) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reconcile_original_decimal_arguments_settles_only_the_signed_hold() {
     let signer = Keypair::generate();
-    let signer_pub = signer.public_key();
     let agent = Keypair::generate();
     let budget: Arc<dyn BudgetStore> = Arc::new(InMemoryBudgetStore::new());
     let issuer = issuing_kernel(&signer, Arc::clone(&budget), &[]);
@@ -56,7 +55,9 @@ async fn reconcile_original_decimal_arguments_settles_only_the_signed_hold() {
     assert_eq!(authorized["status"], "reserved", "{authorized}");
     let nonce: SignedExecutionNonce =
         serde_json::from_value(authorized["execution_nonce"].clone()).test_unwrap();
-    assert!(nonce.verify_signed_by(&signer_pub));
+    assert!(nonce.verify_signed_by(&crate::proxy::test_custody::pin(
+        crate::proxy::test_custody::DISPATCH,
+    )));
     assert_eq!(nonce.nonce.bound_to.capability_id, cap_id);
     assert_eq!(nonce.nonce.bound_to.request_id, "original-decimal");
     let hold_id = nonce.reserved_hold_id().test_unwrap();
@@ -104,10 +105,7 @@ async fn reconcile_original_decimal_arguments_settles_only_the_signed_hold() {
     let reconciled = response_json(response).await;
     assert_eq!(reconciled["status"], "reconciled", "{reconciled}");
     let receipt: ChioReceipt = serde_json::from_value(reconciled["receipt"].clone()).test_unwrap();
-    assert_eq!(
-        is_authoritative_spend_receipt(&receipt, &[signer_pub], &nonce),
-        Ok(())
-    );
+    assert_eq!(authoritative_spend(&receipt, &nonce), Ok(()));
     let lineage = BudgetAuthorityReceiptRef::from_receipt(&receipt).test_unwrap();
     assert_eq!(lineage.hold_id, hold_id);
     assert_eq!(lineage.capability_id, cap_id);
@@ -182,7 +180,6 @@ async fn reconcile_original_decimal_arguments_settles_only_the_signed_hold() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reconcile_rejects_original_duplicates_and_signed_nonce_aliases_before_settlement() {
     let signer = Keypair::generate();
-    let signer_pub = signer.public_key();
     let agent = Keypair::generate();
     let budget: Arc<dyn BudgetStore> = Arc::new(InMemoryBudgetStore::new());
     let issuer = issuing_kernel(&signer, Arc::clone(&budget), &[]);
@@ -202,7 +199,9 @@ async fn reconcile_rejects_original_duplicates_and_signed_nonce_aliases_before_s
     assert_eq!(authorized["status"], "reserved", "{authorized}");
     let nonce: SignedExecutionNonce =
         serde_json::from_value(authorized["execution_nonce"].clone()).test_unwrap();
-    assert!(nonce.verify_signed_by(&signer_pub));
+    assert!(nonce.verify_signed_by(&crate::proxy::test_custody::pin(
+        crate::proxy::test_custody::DISPATCH,
+    )));
     let hold_id = nonce.reserved_hold_id().test_unwrap();
     let nonce_json = serde_json::to_string(&nonce).test_unwrap();
     let hold_before = budget.get_budget_hold(hold_id).test_unwrap().test_unwrap();
@@ -308,10 +307,7 @@ async fn reconcile_rejects_original_duplicates_and_signed_nonce_aliases_before_s
     let reconciled = response_json(response).await;
     assert_eq!(reconciled["status"], "reconciled", "{reconciled}");
     let receipt: ChioReceipt = serde_json::from_value(reconciled["receipt"].clone()).test_unwrap();
-    assert_eq!(
-        is_authoritative_spend_receipt(&receipt, &[signer_pub], &nonce),
-        Ok(())
-    );
+    assert_eq!(authoritative_spend(&receipt, &nonce), Ok(()));
     let hold_after = budget.get_budget_hold(hold_id).test_unwrap().test_unwrap();
     assert_eq!(
         hold_after.disposition,
