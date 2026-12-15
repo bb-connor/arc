@@ -661,9 +661,6 @@ fn validate_extension_hashes(pred: &BilateralPredicate) -> Result<(), BilateralC
     {
         validate_hash_record(scope, "capability_lease_ref.scope_digest")?;
     }
-    if let Some(governance) = &pred.governance_receipt_ref {
-        validate_hash_record(&governance.digest, "governance_receipt_ref.digest")?;
-    }
     Ok(())
 }
 

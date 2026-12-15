@@ -170,12 +170,14 @@ impl CapabilityLeaseRegistry for InMemoryLeaseRegistry {
 
 /// Resolved governance receipt record returned by the store. The
 /// verifier (step 15) compares this against the predicate's
-/// `governance_receipt_ref` (kernel_id match, digest match).
+/// `governance_receipt_ref` (kernel_id match, body_ref match).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedGovernanceReceipt {
     pub receipt_id: String,
     pub kernel_id: String,
-    pub canonical_json: String,
+    /// Signed-body reference of the receipt, taken from its verified
+    /// envelope by the store owner.
+    pub body_ref: chio_core_types::receipt::lineage::SignedBodyRef,
 }
 
 /// Step 15 surface. Returning `None` fails-closed with

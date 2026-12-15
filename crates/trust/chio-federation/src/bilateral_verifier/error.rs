@@ -147,10 +147,6 @@ pub(super) fn map_bilateral_error(error: BilateralCoSigningError) -> VerifierErr
                 .starts_with("predicate.schema_invalid: capability_lease_ref.scope_digest.")
             {
                 VerifierError::CapabilityLeaseExpiredOrUnknown(message)
-            } else if message
-                .starts_with("predicate.schema_invalid: governance_receipt_ref.digest.")
-            {
-                VerifierError::GovernanceReceiptRequiredMissing(message)
             } else if message.starts_with("predicate.schema_invalid") {
                 VerifierError::PredicateSchemaInvalid(message)
             } else if message.starts_with("subject.digest_mismatch") {
