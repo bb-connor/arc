@@ -1,7 +1,7 @@
-#[path = "proof_verify/support.rs"]
-mod support;
 #[path = "support/fixture_trust_pins.rs"]
 mod fixture_trust_pins;
+#[path = "proof_verify/support.rs"]
+mod support;
 
 #[path = "proof_verify/evidence_graph.rs"]
 mod evidence_graph;
@@ -897,9 +897,8 @@ fn proof_verify_rejects_misspelled_required_claim_prefix() {
 
     assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(
-        stderr.contains("unsupported required proof claim: claim.public_settlemnt.finality_verified")
-    );
+    assert!(stderr
+        .contains("unsupported required proof claim: claim.public_settlemnt.finality_verified"));
 }
 
 #[test]
@@ -1716,7 +1715,9 @@ fn assert_removed_family_claim_refused(claim: &str, family: &str) {
         "{stderr}"
     );
     assert!(
-        stderr.contains(&format!("urn:chio:error:transaction:{family}-claims-removed")),
+        stderr.contains(&format!(
+            "urn:chio:error:transaction:{family}-claims-removed"
+        )),
         "{stderr}"
     );
 }

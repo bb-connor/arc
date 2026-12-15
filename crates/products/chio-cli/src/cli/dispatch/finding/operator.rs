@@ -610,11 +610,12 @@ fn post_operator_bytes(
             )));
         }
     };
-    let bytes = crate::input::read_stream(super::finding_http::into_reader(response), 1024 * 1024).map_err(|_| {
-        FindingSellerSubmissionError::Internal(
-            "operator status response exceeds its input boundary".to_owned(),
-        )
-    })?;
+    let bytes = crate::input::read_stream(super::finding_http::into_reader(response), 1024 * 1024)
+        .map_err(|_| {
+            FindingSellerSubmissionError::Internal(
+                "operator status response exceeds its input boundary".to_owned(),
+            )
+        })?;
     crate::input::json(&bytes).map_err(|_| {
         FindingSellerSubmissionError::Internal(
             "operator status response was not valid JSON".to_owned(),

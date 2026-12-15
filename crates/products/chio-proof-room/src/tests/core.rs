@@ -871,7 +871,10 @@ fn rejects_detached_signature_trusted_only_by_bundle_supplied_roots() -> Result<
     let attacker_keypair = Keypair::from_seed(&[8; 32]);
     let trust_roots = signed_test_trust_roots("trust-roots-attacker", &[[8; 32]])?;
     let trust_roots_path = work.path().join("artifacts/authority/trust-roots.json");
-    fs::write(&trust_roots_path, json_bytes(&serde_json::to_value(&trust_roots)?)?)?;
+    fs::write(
+        &trust_roots_path,
+        json_bytes(&serde_json::to_value(&trust_roots)?)?,
+    )?;
     let trust_roots_sha256 = sha256_file(&trust_roots_path)?;
     update_evidence_graph_node_hash(
         work.path(),
@@ -982,10 +985,7 @@ fn rejects_unsigned_legacy_trust_roots() -> Result<(), Box<dyn Error>> {
     let error = verify_proof_room_bundle(&work.path().join("manifest.json"))
         .err()
         .ok_or("unsigned legacy trust roots unexpectedly verified")?;
-    assert!(
-        error.to_string().contains("proof-room.schema"),
-        "{error}"
-    );
+    assert!(error.to_string().contains("proof-room.schema"), "{error}");
     Ok(())
 }
 

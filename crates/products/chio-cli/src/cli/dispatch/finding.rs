@@ -279,7 +279,9 @@ fn http_status_error(status: u16, response: finding_http::HttpResponse) -> CliEr
 pub(super) fn fetch_finding_bytes(control_url: &str, finding_id: &str) -> Result<String, CliError> {
     let url = finding_endpoint(control_url, &format!("/v1/findings/{finding_id}"));
     match finding_http::get(&url) {
-        Ok(finding_http::Reply::Success(response)) => read_bounded_response(response, MAX_RAW_FINDING_BYTES, "finding response"),
+        Ok(finding_http::Reply::Success(response)) => {
+            read_bounded_response(response, MAX_RAW_FINDING_BYTES, "finding response")
+        }
         Ok(finding_http::Reply::Status(status, _)) => Err(CliError::transport_error(format!(
             "finding request failed with status {status}"
         ))),
@@ -1144,7 +1146,6 @@ fn cmd_finding_status(
     }
     Ok(())
 }
-
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]

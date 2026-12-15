@@ -88,7 +88,10 @@ fn proof_explain_reports_domain_claim_evidence_graph() {
     let stdout = stdout(output);
     let report: serde_json::Value =
         serde_json::from_str(&stdout).test_expect("explain report parses");
-    assert_eq!(report["claim_id"], "claim.public_settlement.finality_verified");
+    assert_eq!(
+        report["claim_id"],
+        "claim.public_settlement.finality_verified"
+    );
     assert_eq!(report["status"], "verified");
     let evidence_paths = report["evidence_paths"]
         .as_array()

@@ -367,8 +367,7 @@ pub(crate) fn push_source_local_family_report(
                 ),
             )
         }
-        ProofRoomFixtureReportRoute::Retired(_)
-        | ProofRoomFixtureReportRoute::MinimalPassport => {
+        ProofRoomFixtureReportRoute::Retired(_) | ProofRoomFixtureReportRoute::MinimalPassport => {
             Err(("proof-room.source-verifier.route-invalid".to_string()).into())
         }
     }

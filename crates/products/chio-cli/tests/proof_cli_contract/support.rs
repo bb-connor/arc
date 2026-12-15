@@ -1,3 +1,4 @@
+use crate::fixture_trust_pins::{public_settlement_key_env, seed_keys};
 use chio_core_types::{
     receipt::body::{ChioReceipt, ChioReceiptBody},
     receipt::decision::{Decision, ToolCallAction},
@@ -5,7 +6,6 @@ use chio_core_types::{
     receipt::metadata::ActorRef,
     Keypair,
 };
-use crate::fixture_trust_pins::{public_settlement_key_env, seed_keys};
 use chio_test_support::prelude::*;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -155,7 +155,11 @@ fn proof_seed_files() -> &'static ProofSeedFiles {
             write_role_seed_file(&directory.path().join(name), role, &seed)
         };
         ProofSeedFiles {
-            collect_issuer: write("collect-issuer.seed", ProofBundleIssuer, COLLECT_SIGNATURE_SEED),
+            collect_issuer: write(
+                "collect-issuer.seed",
+                ProofBundleIssuer,
+                COLLECT_SIGNATURE_SEED,
+            ),
             collect_dsse: write("collect-dsse.seed", ExemptDsse, COLLECT_DSSE_SEED),
             export_issuer: write(
                 "export-issuer.seed",

@@ -1,3 +1,4 @@
+use crate::fixture_trust_pins::{public_settlement_key_env, seed_keys};
 use chio_core_types::{
     receipt::body::{ChioReceipt, ChioReceiptBody},
     receipt::decision::{Decision, ToolCallAction},
@@ -5,7 +6,6 @@ use chio_core_types::{
     receipt::metadata::ActorRef,
     Keypair,
 };
-use crate::fixture_trust_pins::{public_settlement_key_env, seed_keys};
 use chio_test_support::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -971,5 +971,3 @@ pub(crate) fn assert_public_settlement_mutation_rejected_with_codes(
         );
     }
 }
-
-#[allow(unused_imports)]

@@ -142,7 +142,11 @@ fn submit_prepared_challenge(
         control_url,
         &format!("/v1/findings/{}/challenges", prepared.challenge.finding_id),
     );
-    let response = match super::finding_http::post_json(&endpoint, control_token, canonical_envelope.as_bytes()) {
+    let response = match super::finding_http::post_json(
+        &endpoint,
+        control_token,
+        canonical_envelope.as_bytes(),
+    ) {
         Ok(super::finding_http::Reply::Success(response)) => response,
         Ok(super::finding_http::Reply::Status(status, response)) => {
             return Err(http_status_error(status, response))

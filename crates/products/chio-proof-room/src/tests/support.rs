@@ -494,7 +494,10 @@ fn trust_test_bundle_signer(bundle: &Path) -> Result<String, Box<dyn Error>> {
         .unwrap_or("trust-roots-test-bundle")
         .to_string();
     let trust_roots = signed_test_trust_roots(&id, &[TEST_SIGNATURE_SEED])?;
-    fs::write(&trust_roots_path, json_bytes(&serde_json::to_value(&trust_roots)?)?)?;
+    fs::write(
+        &trust_roots_path,
+        json_bytes(&serde_json::to_value(&trust_roots)?)?,
+    )?;
     sha256_file(&trust_roots_path)
 }
 
