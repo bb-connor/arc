@@ -359,6 +359,8 @@ pub fn load_or_create_authority_keypair(path: &Path) -> Result<Keypair, CliError
     }
 }
 
+mod export_registration;
+pub use export_registration::{ExportAuthorityRegistration, EXPORT_REGISTRATION_MAX_BYTES};
 mod role_seed_source;
 pub mod server_transport;
 pub use chio_keyring::seed_file::SeedBinding;

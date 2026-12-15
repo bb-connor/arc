@@ -1196,6 +1196,7 @@
     "crates/platform/chio-control-plane/src/economic_state_anchor.rs::post::from_wire",
     "crates/platform/chio-control-plane/src/enterprise_federation.rs::load::from_wire",
     "crates/platform/chio-control-plane/src/evidence_export.rs::read_federation_policy::from_wire",
+    "crates/platform/chio-control-plane/src/export_registration.rs::parse::from_wire",
     "crates/platform/chio-control-plane/src/federation_policy.rs::load::from_wire",
     "crates/platform/chio-control-plane/src/fiscal_state_anchor.rs::post::from_wire",
     "crates/platform/chio-control-plane/src/json_input.rs::read::from_wire",
@@ -6586,12 +6587,6 @@
     ],
     "crates/platform/chio-store-sqlite/src/receipt_store/writer_snapshot.rs": [
       "verify_persisted_head::from_str"
-    ],
-    "crates/products/chio-mercury/src/commands/shared/authorities.rs": [
-      "load::from_slice"
-    ],
-    "crates/products/chio-wall/src/commands/authorities.rs": [
-      "load::from_slice"
     ],
     "crates/security/chio-cage/src/receipt/projection.rs": [
       "open_raw::from_slice"
@@ -17206,6 +17201,7 @@
     "crates/platform/chio-control-plane/src/economic_state_anchor.rs::post#2::from_wire#1::decode_signed",
     "crates/platform/chio-control-plane/src/enterprise_federation.rs::load#2::from_wire#1::decode_signed",
     "crates/platform/chio-control-plane/src/evidence_export.rs::read_federation_policy::from_wire#1::decode_signed",
+    "crates/platform/chio-control-plane/src/export_registration.rs::parse::from_wire#1::decode_document",
     "crates/platform/chio-control-plane/src/federation_policy.rs::load::from_wire#1::decode_signed",
     "crates/platform/chio-control-plane/src/fiscal_state_anchor.rs::post#2::from_wire#1::decode_signed",
     "crates/platform/chio-control-plane/src/json_input.rs::read::from_wire#1::decode_signed",
@@ -18546,6 +18542,9 @@
       "read_federation_policy::original-json-reader::UntrustedJsonText",
       "verify_evidence_bundle::shared-reader::crates/tooling/chio-bundle-verify/src/report.rs::verify_bundle",
       "write_evidence_package::shared-reader::crates/platform/chio-control-plane/src/evidence_export.rs::policy_metadata"
+    ],
+    "crates/platform/chio-control-plane/src/export_registration.rs": [
+      "parse::original-json-reader::UntrustedJsonText"
     ],
     "crates/platform/chio-control-plane/src/federation_policy.rs": [
       "load::original-json-reader::UntrustedJsonText"
@@ -21559,11 +21558,6 @@
       "export_supervised_live_qualification::shared-reader::crates/products/chio-mercury/src/commands/core_cli/exports.rs::export_pilot_scenario",
       "export_supervised_live_qualification::shared-reader::crates/products/chio-mercury/src/commands/core_cli/exports.rs::export_supervised_live_capture"
     ],
-    "crates/products/chio-mercury/src/commands/shared/authorities.rs": [
-      "assemble::shared-reader::crates/products/chio-mercury/src/commands/shared/authorities.rs::load",
-      "assemble::shared-reader::crates/products/chio-mercury/src/commands/shared/authorities.rs::load",
-      "assemble::shared-reader::crates/products/chio-mercury/src/commands/shared/authorities.rs::load"
-    ],
     "crates/products/chio-mercury/src/commands/shared/builders.rs": [
       "build_proof_package::shared-reader::crates/platform/chio-control-plane/src/evidence_export.rs::load_verified_evidence_package",
       "build_proof_package::shared-reader::crates/products/chio-mercury/src/commands/shared/utils.rs::load_bundle_manifests"
@@ -21734,11 +21728,6 @@
       "verify_control_path_export::shared-reader::crates/products/chio-wall/src/commands.rs::read_json_file",
       "verify_control_path_export::shared-reader::crates/products/chio-wall/src/commands.rs::read_json_file",
       "verify_control_path_export::shared-reader::crates/products/chio-wall/src/commands.rs::read_json_file"
-    ],
-    "crates/products/chio-wall/src/commands/authorities.rs": [
-      "assemble::shared-reader::crates/products/chio-wall/src/commands/authorities.rs::load",
-      "assemble::shared-reader::crates/products/chio-wall/src/commands/authorities.rs::load",
-      "assemble::shared-reader::crates/products/chio-wall/src/commands/authorities.rs::load"
     ],
     "crates/products/chio-wall/src/commands/evidence.rs": [
       "write_chio_evidence_package::shared-reader::crates/platform/chio-control-plane/src/evidence_export.rs::cmd_evidence_export"

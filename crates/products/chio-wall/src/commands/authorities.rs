@@ -2,26 +2,12 @@
 //! registration is supplied independently of seed custody, so a seed file can
 //! never choose its own role or trust pin.
 
-use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
-use chio_control_plane::{CliError, RoleSeedDirectory};
+use chio_control_plane::{CliError, ExportAuthorityRegistration, RoleSeedDirectory};
 use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey, RoleSigner};
 use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
-use serde::Deserialize;
-
-const MAX_REGISTRATION_BYTES: u64 = 32 * 1024;
-
-/// Public keys registered for the export, one per purpose.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Registration {
-    capability: PublicKey,
-    subject: PublicKey,
-    receipt: PublicKey,
-    checkpoint: PublicKey,
-}
 
 /// Distinct Capability, Receipt and Checkpoint signers with their pins, and
 /// the Subject identity named by the issued capability.
@@ -40,20 +26,7 @@ impl ExportAuthorities {
     /// A missing seed, a key reused across purposes or a seed that differs
     /// from its pin refuses the whole export before anything is signed.
     pub(crate) fn load(seed_dir: &Path, pins: &Path) -> Result<Self, CliError> {
-        let mut bytes = Vec::new();
-        std::fs::File::open(pins)?
-            .take(MAX_REGISTRATION_BYTES + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_REGISTRATION_BYTES {
-            return Err(CliError::cli_other_error(
-                "authority registration exceeds 32 KiB",
-            ));
-        }
-        let registration: Registration = serde_json::from_slice(&bytes).map_err(|_| {
-            CliError::cli_other_error(
-                "authority registration must name exactly capability, subject, receipt and checkpoint pk1. keys",
-            )
-        })?;
+        let registration = ExportAuthorityRegistration::load(pins)?;
         let directory = RoleSeedDirectory::new(seed_dir);
         Self::assemble(registration, |role, pin, enrolled| {
             directory.load_pinned(role, pin, enrolled)
@@ -61,7 +34,7 @@ impl ExportAuthorities {
     }
 
     fn assemble(
-        registration: Registration,
+        registration: ExportAuthorityRegistration,
         mut load: impl FnMut(AuthorityRole, &PublicKey, &DisjointRoleKeys) -> Result<RoleSigner, CliError>,
     ) -> Result<Self, CliError> {
         let enrolled = DisjointRoleKeys::from_pins([
@@ -101,8 +74,8 @@ pub(crate) mod tests {
         Keypair::from_seed(&[seed; 32]).public_key()
     }
 
-    fn registration(seeds: [u8; 4]) -> Registration {
-        Registration {
+    fn registration(seeds: [u8; 4]) -> ExportAuthorityRegistration {
+        ExportAuthorityRegistration {
             capability: pin(seeds[0]),
             subject: pin(seeds[1]),
             receipt: pin(seeds[2]),
@@ -147,24 +120,5 @@ pub(crate) mod tests {
         }
         let swapped = [CAPABILITY, SUBJECT, CHECKPOINT, RECEIPT];
         assert!(ExportAuthorities::assemble(registration(good), custody(swapped)).is_err());
-    }
-
-    #[test]
-    fn registration_refuses_unknown_or_missing_members() {
-        let complete = serde_json::json!({
-            "capability": pin(CAPABILITY),
-            "subject": pin(SUBJECT),
-            "receipt": pin(RECEIPT),
-            "checkpoint": pin(CHECKPOINT),
-        });
-        assert!(serde_json::from_value::<Registration>(complete.clone()).is_ok());
-        let mut extra = complete.clone();
-        extra["kernel"] = serde_json::json!(pin(RECEIPT));
-        assert!(serde_json::from_value::<Registration>(extra).is_err());
-        let mut missing = complete;
-        if let Some(object) = missing.as_object_mut() {
-            object.remove("checkpoint");
-        }
-        assert!(serde_json::from_value::<Registration>(missing).is_err());
     }
 }
