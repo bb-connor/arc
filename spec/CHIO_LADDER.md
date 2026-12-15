@@ -294,11 +294,20 @@ manifests against this schema before signature verification.
     "signature": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["signer_key", "alg", "value"],
+      "required": ["signer", "value"],
       "properties": {
-        "signer_key": { "type": "string", "description": "Hex-encoded Ed25519 or hybrid prefix." },
-        "alg": { "type": "string", "enum": ["ed25519", "hybrid:ed25519:mldsa65"] },
-        "value": { "type": "string", "description": "Hex-encoded signature over canonical JSON of the body excluding `signature`." }
+        "signer": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "KeyId of the ML-DSA-87 signing key, 64 lowercase hex. The key signs under the GovernanceAuthority role (`governance_authority`). Verifiers resolve the KeyId against pk1. keys they pin for that role; the manifest never carries the key."
+        },
+        "value": {
+          "type": "string",
+          "minLength": 6175,
+          "maxLength": 6175,
+          "pattern": "^sig1\\.[A-Za-z0-9_-]*[AQgw]$",
+          "description": "ML-DSA-87 sig1. signature over the signing wrapper (PROTOCOL 4.5) of the RFC 8785 canonical JSON of the body excluding `signature`, under the body's `schema` id."
+        }
       }
     }
   }
