@@ -309,13 +309,6 @@ pub struct SealedMarkerLookup {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct SealedPublicRefLookup {
-    pub tenant_id: TenantId,
-    pub public_ref_token: Digest32,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct SealedDecoyRecord {
     pub tenant_id: TenantId,
     pub artifact_token: Digest32,
@@ -372,54 +365,4 @@ impl core::error::Error for DecoyScanError {}
 pub struct SealedDecoyPage {
     pub records: BoundedVec<SealedDecoyRecord, MAX_DECOY_EXPORT_PAGE_ITEMS>,
     pub next_artifact_token: Option<Digest32>,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct WatermarkSequenceKey {
-    pub tenant_id: TenantId,
-    pub application_id: RecordId,
-    pub session_id: RecordId,
-    pub tool_id: RecordId,
-    pub public_ref_token: Digest32,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct WatermarkSequenceReservation {
-    pub key: WatermarkSequenceKey,
-    pub sequence: u64,
-    pub operation_id: RecordId,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WatermarkSequenceReservationResult {
-    Reserved,
-    ExactRetry,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct WatermarkObservation {
-    pub source_tenant_id: TenantId,
-    pub observing_tenant_id: TenantId,
-    pub public_ref_token: Digest32,
-    pub observation_id: RecordId,
-    pub payload_digest: Digest32,
-    pub token_digest: Digest32,
-    pub evidence_ref: RecordId,
-    pub observed_at_unix_ms: u64,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub enum WatermarkObservationResult {
-    Recorded,
-    Duplicate {
-        first_payload_digest: Digest32,
-        first_token_digest: Digest32,
-        first_evidence_ref: RecordId,
-        first_observed_at_unix_ms: u64,
-    },
 }

@@ -1,7 +1,6 @@
 pub use crate::deception::{
     DecoyArtifactLookup, DecoyScan, SealedDecoyCasRequest, SealedDecoyPage, SealedDecoyRecord,
-    SealedMarkerLookup, SealedPublicRefLookup, WatermarkObservation, WatermarkObservationResult,
-    WatermarkSequenceReservation, WatermarkSequenceReservationResult,
+    SealedMarkerLookup,
 };
 pub use crate::response_domains::{
     ACTIVE_RESPONSE_AUTHORITY_PROTOCOL, ACTIVE_RESPONSE_AUTHORITY_REQUEST_SCHEMA,
@@ -69,7 +68,7 @@ pub use containment::{
 
 mod deception;
 #[cfg(feature = "std")]
-pub use deception::{SealedDecoyRegistryStore, WatermarkObservationStore, WatermarkSequenceStore};
+pub use deception::SealedDecoyRegistryStore;
 
 mod declassification;
 pub use declassification::{
