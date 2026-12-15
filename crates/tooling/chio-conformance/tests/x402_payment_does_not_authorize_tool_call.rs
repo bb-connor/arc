@@ -93,8 +93,6 @@ fn trust_for(bundle: &PublicSettlementProofBundle) -> PublicSettlementVerifierTr
         trusted_runtime_codehashes: Some(PublicSettlementRuntimeCodehashTrust {
             contract_package_id: provenance.contract_package_id,
             reviewed_manifest_hash: provenance.reviewed_manifest_hash,
-            root_registry_runtime_codehash: provenance.root_registry_runtime_codehash,
-            identity_registry_runtime_codehash: provenance.identity_registry_runtime_codehash,
             escrow_runtime_codehash: provenance.escrow_runtime_codehash,
             bond_vault_runtime_codehash: provenance.bond_vault_runtime_codehash,
         }),
