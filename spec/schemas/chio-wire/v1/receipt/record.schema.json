@@ -19,7 +19,7 @@
     "content_hash",
     "policy_hash",
     "trust_level",
-    "kernel_key",
+    "signer",
     "signature"
   ],
   "properties": {
@@ -147,16 +147,19 @@
       "const": "chio.bbs-projection.receipt.v1",
       "description": "Receipt-body BBS projection version bound into the receipt id when bbs_signature is present."
     },
-    "kernel_key": {
+    "signer": {
       "type": "string",
-      "minLength": 3460,
-      "maxLength": 3460,
-      "pattern": "^pk1\\.[A-Za-z0-9_-]*$",
-      "description": "Kernel ML-DSA-87 public key in pk1. text (for verification without out-of-band lookup)."
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "KeyId of the signing key, 64 lowercase hex. Verifiers resolve the key independently under the Receipt role."
+    },
+    "subject": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "KeyId of the subject of the verified effective capability for this operation and tenant. Omitted when no such binding exists."
     },
     "bbs_signature": {
       "$ref": "#/$defs/bbsReceiptSignature",
-      "description": "Optional BBS signature material for selective disclosure. When present, the Ed25519 receipt signature covers this material through ChioReceiptSigningBody."
+      "description": "Optional BBS signature material for selective disclosure. When present, the ML-DSA-87 receipt signature covers this material through ChioReceiptSigningBody."
     },
     "signature": {
       "type": "string",
