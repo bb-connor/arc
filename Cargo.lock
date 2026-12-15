@@ -3591,7 +3591,7 @@ dependencies = [
  "hmac 0.12.1",
  "libc",
  "rand_core 0.6.4",
- "rcgen 0.13.2",
+ "rcgen 0.14.12",
  "rustls",
  "rustls-webpki",
  "serde",

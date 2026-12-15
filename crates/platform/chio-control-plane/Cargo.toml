@@ -21,7 +21,6 @@ fuzz = []
 
 [dependencies]
 async-trait = { workspace = true }
-chio-agent-web-interop = { workspace = true }
 chio-finding = { workspace = true }
 chio-finding-challenge = { workspace = true }
 chio-finding-hosted-edge = { workspace = true }
@@ -31,14 +30,12 @@ chio-finding-worker = { workspace = true }
 chio-revocation-oracle = { workspace = true, features = ["sqlite"] }
 chio-spec-validate = { workspace = true }
 chio-appraisal = { workspace = true }
-chio-commerce-order = { workspace = true }
 chio-core = { workspace = true }
 chio-core-types = { workspace = true }
 chio-credentials = { workspace = true }
 chio-data-guards = { workspace = true }
 chio-decoy = { workspace = true }
 chio-errors = { workspace = true }
-chio-enterprise-export = { workspace = true }
 chio-did = { workspace = true }
 chio-egress-contract = { workspace = true, features = ["ureq-egress"] }
 chio-external-guards = { workspace = true }
@@ -65,7 +62,6 @@ chio-reputation = { workspace = true }
 chio-conformance = { workspace = true }
 chio-mcp-adapter = { workspace = true }
 chio-store-sqlite = { workspace = true }
-chio-risk-comptroller = { workspace = true }
 chio-security-kernel = { workspace = true }
 chio-security-types = { workspace = true, features = ["std"] }
 chio-secure-ipc = { workspace = true }
@@ -73,7 +69,6 @@ chio-settle = { workspace = true }
 chio-siem = { workspace = true }
 chio-signing-remote = { workspace = true }
 chio-transaction-passport = { workspace = true }
-chio-trust-market-context = { workspace = true }
 chio-underwriting = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
