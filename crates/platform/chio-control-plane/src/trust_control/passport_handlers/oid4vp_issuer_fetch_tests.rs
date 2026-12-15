@@ -667,3 +667,38 @@ async fn public_direct_post_refuses_credential_expired_during_the_wait() {
         "a credential expired during the wait must not consume the request"
     );
 }
+
+/// A direct post backed by the SQLite authority cannot have its OID4VP request
+/// signed with that authority's key: SQLite custody never exports a raw
+/// signing key, so the raw-key path refuses before any request is built.
+#[test]
+fn public_direct_post_signing_refuses_the_local_authority_database_raw_key() {
+    let dir = chio_test_support::private_tempdir().test_unwrap();
+    let authority_db = dir.path().join("authority.sqlite3");
+    let mut config = config_with(
+        "https://verifier.example",
+        &dir.path().join("unused.seed"),
+        &dir.path().join("verifier.sqlite3"),
+    );
+    let fixture = chio_store_sqlite::TestAuthorityHost::new(0x4a, BASE_UNIX_SECS).test_unwrap();
+    let host = crate::issuance::SqliteAuthorityHost::observer(
+        authority_db.clone(),
+        chio_test_support::clock::clock(),
+        config.authority_replication_clock_policy().test_unwrap(),
+        fixture.observer(),
+    )
+    .test_unwrap();
+    config.authority_seed_path = None;
+    config.authority_db_path = Some(authority_db);
+    config.sqlite_authority = Some(host);
+
+    let Err(error) = resolve_oid4vp_verifier_signing_key(&config) else {
+        panic!("the SQLite authority exported a raw signing key");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("SQLite authority custody does not export a raw signing key"),
+        "{error}"
+    );
+}
