@@ -10,7 +10,7 @@ const CATALOG_ROWS: usize = 448;
 /// has no registry entry.
 const CATALOG_SHA256: &str = "a2b93c0bad5433f26685768981506ccbdd9b104c548745eb6a7462137fbecbf8";
 
-const RETIRED: [&str; 35] = [
+const RETIRED: [&str; 44] = [
     // W3a retires two wrappers. The third id survives only on stored records.
     "chio.call_chain_continuation.v1",
     "chio.governed-upstream-call-chain-proof.v1",
@@ -54,6 +54,17 @@ const RETIRED: [&str; 35] = [
     "chio.provenance-stamp.v1",
     // T4 deletes the decoy signed watermark (D1).
     "chio.signed-watermark-envelope.v1",
+    // The chio-pheromone crate is deleted whole with its eight ids.
+    "chio.pheromone-deposit.v1",
+    "chio.pheromone-observation-cost-statement.v1",
+    "chio.pheromone-observation-cost-verifier-root.v1",
+    "chio.pheromone-transit-policy.v1",
+    "chio.pheromone.peer-directory-bundle.v1",
+    "chio.pheromone.relay-alert-assurance-archive-package-manifest.v1",
+    "chio.pheromone.relay-alert-assurance-export-manifest.v1",
+    "chio.pheromone.relay-http-request.v1",
+    // No signer or verifier survives the pheromone hint retirement.
+    "chio.finding.current-listing-assertion.v1",
 ];
 
 // Authenticate the entire original catalog before projecting the permitted

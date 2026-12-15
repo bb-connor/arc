@@ -102,9 +102,9 @@ fn validate_rules(rules: &Rules, errors: &mut Vec<ValidationError>) {
     }
 
     if let Some(patch_integrity) = &rules.patch_integrity {
-        if patch_integrity.max_imbalance_ratio <= 0.0 {
+        if patch_integrity.max_imbalance_ratio_millis == 0 {
             errors.push(ValidationError::Custom(
-                "rules.patch_integrity.max_imbalance_ratio must be > 0".to_string(),
+                "rules.patch_integrity.max_imbalance_ratio_millis must be > 0".to_string(),
             ));
         }
         validate_regex_count(
@@ -360,14 +360,6 @@ fn validate_detection(
                 }
                 _ => {}
             }
-            if let Some(similarity_threshold) = threat_intel.similarity_threshold {
-                if !(0.0..=1.0).contains(&similarity_threshold) {
-                    errors.push(ValidationError::Custom(
-                        "detection.threat_intel.similarity_threshold must be between 0.0 and 1.0"
-                            .to_string(),
-                    ));
-                }
-            }
             if matches!(threat_intel.top_k, Some(0)) {
                 errors.push(ValidationError::Custom(
                     "detection.threat_intel.top_k must be >= 1".to_string(),
@@ -401,68 +393,13 @@ fn validate_reputation(
                 ));
             }
         }
-        if let Some(ceiling) = scoring.probationary_score_ceiling {
-            if !(0.0..=1.0).contains(&ceiling) {
-                errors.push(ValidationError::Custom(
-                    "extensions.reputation.scoring.probationary_score_ceiling must be in [0.0, 1.0]"
-                        .to_string(),
-                ));
-            }
-        }
-        if let Some(weights) = &scoring.weights {
-            validate_weight(
-                weights.boundary_pressure,
-                "extensions.reputation.scoring.weights.boundary_pressure",
-                errors,
-            );
-            validate_weight(
-                weights.resource_stewardship,
-                "extensions.reputation.scoring.weights.resource_stewardship",
-                errors,
-            );
-            validate_weight(
-                weights.least_privilege,
-                "extensions.reputation.scoring.weights.least_privilege",
-                errors,
-            );
-            validate_weight(
-                weights.history_depth,
-                "extensions.reputation.scoring.weights.history_depth",
-                errors,
-            );
-            validate_weight(
-                weights.tool_diversity,
-                "extensions.reputation.scoring.weights.tool_diversity",
-                errors,
-            );
-            validate_weight(
-                weights.delegation_hygiene,
-                "extensions.reputation.scoring.weights.delegation_hygiene",
-                errors,
-            );
-            validate_weight(
-                weights.reliability,
-                "extensions.reputation.scoring.weights.reliability",
-                errors,
-            );
-            validate_weight(
-                weights.incident_correlation,
-                "extensions.reputation.scoring.weights.incident_correlation",
-                errors,
-            );
-        }
     }
 
     for (tier_name, tier) in &reputation.tiers {
-        let [min_score, max_score] = tier.score_range;
-        if !(0.0..=1.0).contains(&min_score) || !(0.0..=1.0).contains(&max_score) {
-            errors.push(ValidationError::Custom(format!(
-                "extensions.reputation.tiers.{tier_name}.score_range values must be in [0.0, 1.0]"
-            )));
-        }
+        let [min_score, max_score] = tier.score_range_ppm;
         if min_score > max_score {
             errors.push(ValidationError::Custom(format!(
-                "extensions.reputation.tiers.{tier_name}.score_range lower bound exceeds upper bound"
+                "extensions.reputation.tiers.{tier_name}.score_range_ppm lower bound exceeds upper bound"
             )));
         }
         if tier.max_scope.ttl_seconds == 0 {
@@ -566,16 +503,6 @@ fn validate_runtime_assurance(ext: &Extensions, errors: &mut Vec<ValidationError
                 "extensions.runtime_assurance.trusted_verifiers duplicates schema/verifier binding for {} {}",
                 rule.schema.trim(),
                 rule.verifier.trim()
-            )));
-        }
-    }
-}
-
-fn validate_weight(value: Option<f64>, field: &str, errors: &mut Vec<ValidationError>) {
-    if let Some(weight) = value {
-        if !(0.0..=1.0).contains(&weight) {
-            errors.push(ValidationError::Custom(format!(
-                "{field} must be in [0.0, 1.0]"
             )));
         }
     }
@@ -701,7 +628,7 @@ rules:
                     max_deletions: 500,
                     forbidden_patterns: vec!["a".repeat(513)],
                     require_balance: false,
-                    max_imbalance_ratio: 2.0,
+                    max_imbalance_ratio_millis: 2_000,
                 }),
                 shell_commands: Some(ShellCommandsRule {
                     enabled: true,
@@ -909,7 +836,7 @@ extensions:
       warn_threshold: 102
       max_input_bytes: 0
     threat_intel:
-      similarity_threshold: 1.5
+      similarity_threshold_ppm: 700000
       top_k: 0
 "#,
         )
@@ -929,10 +856,6 @@ extensions:
             "detection.jailbreak.warn_threshold must be between 0 and 100",
         );
         assert_error_contains(&result, "detection.jailbreak.max_input_bytes must be >= 1");
-        assert_error_contains(
-            &result,
-            "detection.threat_intel.similarity_threshold must be between 0.0 and 1.0",
-        );
         assert_error_contains(&result, "detection.threat_intel.top_k must be >= 1");
         assert_warning_contains(
             &result,
@@ -975,24 +898,24 @@ extensions:
   reputation:
     scoring:
       temporal_decay_half_life_days: 0
-      probationary_score_ceiling: 1.5
+      probationary_score_ceiling_ppm: 500000
       weights:
-        boundary_pressure: -0.1
-        resource_stewardship: 1.1
-        least_privilege: 0.2
-        history_depth: 0.3
-        tool_diversity: 0.4
-        delegation_hygiene: 0.5
-        reliability: 0.6
-        incident_correlation: 1.2
+        boundary_pressure_ppm: 100000
+        resource_stewardship_ppm: 100000
+        least_privilege_ppm: 200000
+        history_depth_ppm: 300000
+        tool_diversity_ppm: 400000
+        delegation_hygiene_ppm: 500000
+        reliability_ppm: 600000
+        incident_correlation_ppm: 1000000
     tiers:
       bronze:
-        score_range: [0.8, 0.2]
+        score_range_ppm: [800000, 200000]
         max_scope:
           operations: []
           ttl_seconds: 0
       silver:
-        score_range: [-0.1, 1.2]
+        score_range_ppm: [0, 1000000]
         max_scope:
           operations: ["invoke", "escalate"]
           ttl_seconds: 60
@@ -1007,31 +930,11 @@ extensions:
         );
         assert_error_contains(
             &result,
-            "extensions.reputation.scoring.probationary_score_ceiling must be in [0.0, 1.0]",
-        );
-        assert_error_contains(
-            &result,
-            "extensions.reputation.scoring.weights.boundary_pressure must be in [0.0, 1.0]",
-        );
-        assert_error_contains(
-            &result,
-            "extensions.reputation.scoring.weights.resource_stewardship must be in [0.0, 1.0]",
-        );
-        assert_error_contains(
-            &result,
-            "extensions.reputation.scoring.weights.incident_correlation must be in [0.0, 1.0]",
-        );
-        assert_error_contains(
-            &result,
-            "extensions.reputation.tiers.bronze.score_range lower bound exceeds upper bound",
+            "extensions.reputation.tiers.bronze.score_range_ppm lower bound exceeds upper bound",
         );
         assert_error_contains(
             &result,
             "extensions.reputation.tiers.bronze.max_scope.ttl_seconds must be >= 1",
-        );
-        assert_error_contains(
-            &result,
-            "extensions.reputation.tiers.silver.score_range values must be in [0.0, 1.0]",
         );
         assert_warning_contains(
             &result,
@@ -1044,6 +947,24 @@ extensions:
     }
 
     #[test]
+    fn policy_scores_decode_only_as_integer_ppm() {
+        for body in [
+            "detection:\n    threat_intel:\n      pattern_db: db\n      similarity_threshold_ppm: 1000001",
+            "detection:\n    threat_intel:\n      pattern_db: db\n      similarity_threshold_ppm: 0.7",
+            "detection:\n    threat_intel:\n      pattern_db: db\n      similarity_threshold: 0.7",
+            "reputation:\n    scoring:\n      probationary_score_ceiling_ppm: 1500000\n    tiers: {}",
+            "reputation:\n    scoring:\n      weights:\n        reliability_ppm: 0.5\n    tiers: {}",
+            "reputation:\n    tiers:\n      t:\n        score_range: [0.2, 0.8]\n        max_scope:\n          ttl_seconds: 60",
+        ] {
+            let yaml = format!("hushspec: \"0.1.0\"\nname: ppm\nextensions:\n  {body}\n");
+            assert!(
+                yaml_serde::from_str::<HushSpec>(&yaml).is_err(),
+                "non-ppm score must not decode: {yaml}"
+            );
+        }
+    }
+
+    #[test]
     fn reputation_validation_accepts_single_point_score_range() {
         let spec: HushSpec = yaml_serde::from_str(
             r#"
@@ -1053,7 +974,7 @@ extensions:
   reputation:
     tiers:
       exact:
-        score_range: [0.5, 0.5]
+        score_range_ppm: [500000, 500000]
         max_scope:
           operations: ["invoke"]
           ttl_seconds: 60

@@ -1,0 +1,26 @@
+{
+  "schema": "chio.attest-loopback.role-seeds.v1",
+  "leaseAuthoritySeedHex": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+  "governanceAuthoritySeedHex": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c",
+  "revocationAuthoritySeedHex": "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d",
+  "runtimePolicyIssuerSeedHex": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+  "buyerDsseSeedHex": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+  "buyerReceiptSeedHex": "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
+  "vendors": [
+    {
+      "vendorId": "vendor-a",
+      "dsseSeedHex": "1515151515151515151515151515151515151515151515151515151515151515",
+      "receiptSeedHex": "1818181818181818181818181818181818181818181818181818181818181818"
+    },
+    {
+      "vendorId": "vendor-b",
+      "dsseSeedHex": "1616161616161616161616161616161616161616161616161616161616161616",
+      "receiptSeedHex": "1919191919191919191919191919191919191919191919191919191919191919"
+    },
+    {
+      "vendorId": "vendor-c",
+      "dsseSeedHex": "1717171717171717171717171717171717171717171717171717171717171717",
+      "receiptSeedHex": "1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a"
+    }
+  ]
+}

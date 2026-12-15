@@ -79,7 +79,7 @@ rules:
     max_additions: 500
     max_deletions: 200
     require_balance: true
-    max_imbalance_ratio: 5.0
+    max_imbalance_ratio_millis: 5000
     forbidden_patterns:
       - "(?i)disable[\\s_\\-]?(security|auth|ssl|tls)"
       - "(?i)skip[\\s_\\-]?(verify|validation|check)"

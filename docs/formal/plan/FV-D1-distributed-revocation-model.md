@@ -197,7 +197,6 @@ decision.
   production contract has wall-clock units and no evaluation-rate limiter.
 - Catch-up uses a direct-origin one-shot max merge. Explicit request and
   contiguous-response validation remain visible in the production schedule.
-- Pheromone gossip is explicitly out of scope.
 - `RevocationPropagation.tla` remains as the minimal local-gate model.
 
 ## Decisions
@@ -256,7 +255,6 @@ decision.
   gate exercises one pinned origin against the shipped single-snapshot
   `RevocationView`; multi-origin view isolation is not claimed as production
   refinement evidence.
-- The revocation model does not cover pheromone gossip.
 - The small local `RevocationPropagation` model remains in place because it
   cheaply checks the local gate independently of distributed channel state.
 - `ASSUME-GOSSIP-FAIRNESS-PARTITION-BOUND` is registered alongside

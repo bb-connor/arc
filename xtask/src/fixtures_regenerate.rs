@@ -55,6 +55,8 @@ fn generate_three_vendor(root: &Path, args: &[&str]) -> Result<(), XtaskError> {
         "--bin",
         "generate-chio-three-vendor-fixtures",
         "--",
+        "--role-seeds",
+        "crates/trust/chio-attest-loopback/fixtures/test-role-seeds.json",
     ];
     argv.extend_from_slice(args);
     require_cli(root, &argv)
