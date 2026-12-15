@@ -1,9 +1,10 @@
 //! Keep the external launch pin across the core receipt signing operation.
 use super::CageReceiptError;
 use chio_core::crypto::{
-    AuthorityRole, PublicKey, RoleSigner, Signer, SigningMessage, SigningOutcome,
+    registered_wrapper_schema_role, PublicKey, RoleSigner, Signer, SigningMessage, SigningOutcome,
 };
 use chio_core::error::{Error, Result};
+use chio_core::receipt::body::CHIO_RECEIPT_SCHEMA;
 
 pub(super) struct PinnedReceiptSigner<'a> {
     signer: &'a RoleSigner,
@@ -15,7 +16,9 @@ impl<'a> PinnedReceiptSigner<'a> {
         signer: &'a RoleSigner,
         trusted: &'a PublicKey,
     ) -> std::result::Result<Self, CageReceiptError> {
-        if signer.role() != AuthorityRole::Receipt {
+        // The signer must hold the role the schema table gives the receipt
+        // schema, refused here by name before any custody call.
+        if registered_wrapper_schema_role(CHIO_RECEIPT_SCHEMA) != Some(signer.role()) {
             return Err(CageReceiptError::UntrustedSigner);
         }
         Ok(Self { signer, trusted })

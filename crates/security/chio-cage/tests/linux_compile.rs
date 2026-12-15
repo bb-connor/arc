@@ -273,7 +273,7 @@ fn signed_manifest(
                 },
                 native_syscall_profile: profile,
             }),
-            public_key: keypair.public_key().to_hex(),
+            signer: keypair.public_key().id(),
         },
         keypair,
     )
@@ -454,7 +454,7 @@ fn compiled_profile_binds_the_exact_registry_snapshot() {
     let mut other_manifest = signed.manifest.clone();
     other_manifest.server_id = "other-cage-server".to_string();
     other_manifest.name = "Other cage server".to_string();
-    other_manifest.public_key = other_signer.public_key().to_hex();
+    other_manifest.signer = other_signer.public_key().id();
     let other_signed = sign_manifest(&other_manifest, &other_signer).test_unwrap();
     expanded_registry
         .register_public_only(

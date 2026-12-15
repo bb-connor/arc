@@ -108,7 +108,7 @@ fn signed_manifest_with_read_paths(
                 environment_variables: None,
                 native_syscall_profile: NativeSyscallProfile::NativeMinimalV1,
             }),
-            public_key: keypair.public_key().to_hex(),
+            signer: keypair.public_key().id(),
         },
         keypair,
     )
