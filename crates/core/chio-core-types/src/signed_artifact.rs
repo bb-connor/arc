@@ -161,7 +161,6 @@ pub const CHIO_OUTCOME_DELIVERY_NONACCEPTANCE_V1_SCHEMA: &str =
     "chio.outcome.delivery-nonacceptance.v1";
 pub const CHIO_OUTCOME_OUTPUT_PROVENANCE_V1_SCHEMA: &str = "chio.outcome.output-provenance.v1";
 pub const CHIO_OUTCOME_CONTRACTUAL_ZERO_V1_SCHEMA: &str = "chio.outcome.contractual-zero.v1";
-pub const CHIO_PARAMETRIC_POLICY_V1_SCHEMA: &str = "chio.parametric.policy.v1";
 pub const CHIO_TRANSACTION_PASSPORT_V1_SCHEMA: &str = "chio.transaction-passport.v1";
 pub const CHIO_TRANSACTION_EVIDENCE_GRAPH_V1_SCHEMA: &str = "chio.transaction.evidence-graph.v1";
 pub const CHIO_TRANSACTION_CLAIM_SET_V1_SCHEMA: &str = "chio.transaction.claim-set.v1";
@@ -234,12 +233,6 @@ pub const CHIO_RUNTIME_SANDBOX_ATTESTATION_V1_SCHEMA: &str = "chio.runtime.sandb
 pub const CHIO_RUNTIME_ATTACK_SIMULATION_REPORT_V1_SCHEMA: &str =
     "chio.runtime.attack-simulation-report.v1";
 pub const CHIO_RUNTIME_CHAOS_RUN_REPORT_V1_SCHEMA: &str = "chio.runtime.chaos-run-report.v1";
-pub const CHIO_RISK_COMPTROLLER_REPORT_V1_SCHEMA: &str = "chio.risk.comptroller-report.v1";
-pub const CHIO_RISK_COLLATERAL_POSITION_REPORT_V1_SCHEMA: &str =
-    "chio.risk.collateral-position-report.v1";
-pub const CHIO_RISK_GUARANTEE_DECISION_V1_SCHEMA: &str = "chio.risk.guarantee-decision.v1";
-pub const CHIO_RISK_ADJUDICATION_JURISDICTION_RECEIPT_V1_SCHEMA: &str =
-    "chio.risk.adjudication-jurisdiction-receipt.v1";
 /// Schema id for the unified spend/exposure comptroller surface projection.
 pub const CHIO_COMPTROLLER_SURFACE_REPORT_V1_SCHEMA: &str = "chio.comptroller.surface-report.v1";
 pub const CHIO_ENTERPRISE_DATA_GOVERNANCE_REPORT_V1_SCHEMA: &str =

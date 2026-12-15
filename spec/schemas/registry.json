@@ -302,12 +302,6 @@
       "schemaFile": "spec/schemas/chio-finding/v1/status-proof-input.schema.json"
     },
     {
-      "schema": "chio.frost.authorization.v1",
-      "artifactKind": "frost_authorization",
-      "introducedBy": "frost-quorum-substrate-v1",
-      "schemaFile": "spec/schemas/chio-frost/v1/authorization.schema.json"
-    },
-    {
       "schema": "chio.receipt-session-anchor.v1",
       "artifactKind": "receipt_session_anchor",
       "introducedBy": "receipt-session-anchor-v1",
@@ -605,12 +599,6 @@
       "artifactKind": "chio_comptroller_surface_report",
       "introducedBy": "chio-comptroller-surface/v1",
       "schemaFile": "spec/schemas/chio-comptroller/v1/surface-report.schema.json"
-    },
-    {
-      "schema": "chio.risk.comptroller-report.v1",
-      "artifactKind": "risk_comptroller_report",
-      "introducedBy": "enterprise-export-v1",
-      "schemaFile": "spec/schemas/chio-risk/v1/comptroller-report.schema.json"
     },
     {
       "schema": "chio.enterprise.data-governance-report.v1",
@@ -2573,12 +2561,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/finding/store-identity-proof.schema.json"
     },
     {
-      "schema": "chio.finding-status-operator-authorization.v1",
-      "artifactKind": "finding_status_operator_authorization",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/finding/status-operator-authorization.schema.json"
-    },
-    {
       "schema": "chio.finding.admission.v1",
       "artifactKind": "finding_admission",
       "introducedBy": "finding-market-v1",
@@ -2954,34 +2936,6 @@
       "payloadSchemaFile": "spec/schemas/chio-wire/v1/fiscal/fiscal-schedule-body.schema.json"
     },
     {
-      "schema": "chio.frost.authorization-slot-checkpoint.v1",
-      "artifactKind": "frost_authorization_slot_checkpoint",
-      "introducedBy": "frost-quorum-substrate-v1",
-      "schemaFile": "spec/schemas/chio-frost/v1/authorization-slot-checkpoint.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/frost/frost-authorization-slot-checkpoint-body.schema.json"
-    },
-    {
-      "schema": "chio.frost.dkg-round2-sealed.v1",
-      "artifactKind": "frost_dkg_round2_sealed",
-      "introducedBy": "frost-sealed-ceremony-v1",
-      "schemaFile": "spec/schemas/chio-frost/v1/dkg-round2-sealed.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/frost/frost-dkg-round2-sealed-body.schema.json"
-    },
-    {
-      "schema": "chio.frost.epoch-checkpoint.v1",
-      "artifactKind": "frost_epoch_checkpoint",
-      "introducedBy": "frost-quorum-substrate-v1",
-      "schemaFile": "spec/schemas/chio-frost/v1/epoch-checkpoint.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/frost/frost-epoch-checkpoint-body.schema.json"
-    },
-    {
-      "schema": "chio.frost.roster.v1",
-      "artifactKind": "frost_roster",
-      "introducedBy": "frost-quorum-substrate-v1",
-      "schemaFile": "spec/schemas/chio-frost/v1/roster.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/frost/frost-roster-body.schema.json"
-    },
-    {
       "schema": "chio.governance-receipt.v1",
       "artifactKind": "chio_federation_governance_receipt",
       "introducedBy": "chio-final-architecture/v1",
@@ -3296,13 +3250,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/parametric/payout-intent.schema.json"
     },
     {
-      "schema": "chio.parametric.policy.v1",
-      "artifactKind": "parametric_policy",
-      "introducedBy": "parametric-insurance-v1",
-      "schemaFile": "spec/schemas/chio-parametric/v1/policy.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/parametric/parametric-policy-body.schema.json"
-    },
-    {
       "schema": "chio.passkey-capability.v1",
       "artifactKind": "passkey_capability",
       "introducedBy": "signing-wrapper-v1",
@@ -3491,27 +3438,6 @@
       "introducedBy": "root-authority-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/root_authority/revocation-request.schema.json",
       "payloadSchemaFile": "spec/schemas/chio-wire/v1/root_authority/revocation-request-body.schema.json"
-    },
-    {
-      "schema": "chio.risk.adjudication-jurisdiction-receipt.v1",
-      "artifactKind": "risk_adjudication_jurisdiction_receipt",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-risk/v1/adjudication-jurisdiction-receipt.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/risk/risk-adjudication-jurisdiction-receipt-body.schema.json"
-    },
-    {
-      "schema": "chio.risk.collateral-position-report.v1",
-      "artifactKind": "risk_collateral_position_report",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-risk/v1/collateral-position-report.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/risk/risk-collateral-position-report-body.schema.json"
-    },
-    {
-      "schema": "chio.risk.guarantee-decision.v1",
-      "artifactKind": "risk_guarantee_decision",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-risk/v1/guarantee-decision.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/risk/risk-guarantee-decision-body.schema.json"
     },
     {
       "schema": "chio.root-policy.v1",

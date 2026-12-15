@@ -63,6 +63,10 @@ pub const PENDING_BODY_FREEZE_IDS: &[(&str, &str)] = &[
         "chio.seal.operator-enrolment.v1",
         "cold-root seal statement with no role (f1-seal 5.3, w2a B2); its schema file lands with the freeze",
     ),
+    (
+        "chio.weights.model-card.v1",
+        "OperatorConfig role row; the chio-weights publisher signs the model card",
+    ),
 ];
 
 /// The ids of [`PENDING_BODY_FREEZE_IDS`].
