@@ -314,7 +314,7 @@ impl Fixture {
         let request = serde_json::from_value(serde_json::json!({
             "request_id": "api-protect-owned-retry-request", "capability": capability,
             "tool_name": "pay", "server_id": "api-protect-owned-retry-tool",
-            "agent_id": subject.to_hex(), "arguments": {},
+            "agent_id": subject.id().to_hex(), "arguments": {},
         }))?;
         let approvals: Arc<dyn ApprovalStore> = Arc::new(InMemoryApprovalStore::new());
         let contract = default_upstream_egress_contract("http://127.0.0.1:1")?;

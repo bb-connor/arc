@@ -86,11 +86,22 @@ async fn public_caller_routes_require_commit_and_authenticated_durable_delivery(
     let ledger =
         SqliteCallerExecutionLedger::provision(&directory.path().join("executor.db"), executor, 4)?;
     let effects = AtomicUsize::new(0);
+    let original = state
+        .mediation_kernel
+        .as_ref()
+        .ok_or("kernel")?
+        .lock()
+        .await
+        .authority_snapshot();
+    let executor_signer = chio_core_types::RoleSigner::new(
+        chio_core_types::AuthorityRole::Subject,
+        Arc::new(executor_key.clone()),
+    );
     let report = ledger.execute_once(
         &authorization,
-        &signer.public_key(),
+        &original,
         &authorization.authorization.invocation,
-        &executor_key,
+        &executor_signer,
         || {
             effects.fetch_add(1, Ordering::SeqCst);
             Ok(CallerExecutionReport {
