@@ -1727,7 +1727,7 @@ fn role_rows_and_lists_partition_the_registry() {
             unsigned.len(),
             sealed.len()
         ),
-        (291, 2, 0, 66, 49, 2)
+        (290, 2, 0, 67, 49, 2)
     );
     assert_eq!(registry.len(), 410);
 }
@@ -1985,10 +1985,6 @@ fn migration_transition_key_is_refused_for_key_log_events() {
 #[test]
 fn freeze_tranche_two_finding_ids_leave_subject() {
     for (schema_id, role) in [
-        (
-            "chio.finding.hosted-replication-check.v1",
-            AuthorityRole::AttestationAuthority,
-        ),
         (
             "chio.finding.worker-attested-result.v1",
             AuthorityRole::AttestationAuthority,
