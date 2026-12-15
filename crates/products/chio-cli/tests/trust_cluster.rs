@@ -23,7 +23,9 @@ use chio_test_support::loopback::{reserve_listen_addr, skip_when_loopback_bind_d
 use reqwest::blocking::Client;
 use reqwest::header::AUTHORIZATION;
 use serde_json::{json, Value};
-use support::receipt_query::{role_signer, test_capability_authority_keypair, test_kernel_keypair};
+use support::receipt_query::{
+    role_signer, test_capability_authority_keypair, test_kernel_keypair, trusted_receipt_key_args,
+};
 use support::receipt_query_helpers::{make_capability_token, make_delegated_capability_token};
 use support::{trust_access, trust_health};
 
@@ -127,6 +129,7 @@ fn spawn_trust_service(
         "--cluster-sync-interval-ms".to_string(),
         "2000".to_string(),
     ];
+    args.extend(trusted_receipt_key_args());
     if let Some(policy_path) = policy_path {
         args.push("--policy".to_string());
         args.push(policy_path.to_str().expect("policy path").to_string());

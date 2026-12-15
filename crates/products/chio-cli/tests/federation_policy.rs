@@ -35,7 +35,7 @@ use chio_test_support::loopback::{reserve_listen_addr, skip_when_loopback_bind_d
 use reqwest::blocking::Client;
 use support::receipt_query::{
     open_test_receipt_store, role_signer, test_capability_authority_keypair, test_kernel_keypair,
-    unix_now_secs,
+    trusted_receipt_key_args, unix_now_secs,
 };
 use support::trust_access;
 
@@ -120,6 +120,7 @@ fn spawn_trust_service(
             "--federation-identity-key",
             &federation_identity_key(),
         ])
+        .args(trusted_receipt_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

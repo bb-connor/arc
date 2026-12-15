@@ -51,14 +51,14 @@ use chio_credentials::{
     OID4VP_VERIFIER_METADATA_PATH,
 };
 use chio_did::DidChio;
-use chio_kernel::build_checkpoint;
-use chio_kernel_core::evidence_verify::CheckpointSigner;
 use chio_reputation::{LocalReputationScorecard, MetricValue};
 use chio_test_support::loopback::{reserve_listen_addr, skip_when_loopback_bind_denied};
 use reqwest::blocking::Client;
 use reqwest::header::CONTENT_TYPE;
 use support::receipt_query::{
-    open_test_receipt_store, role_signer, test_checkpoint_keypair, test_kernel_keypair,
+    build_test_checkpoint, open_test_receipt_store, role_signer, test_kernel_keypair,
+    test_trust_service_attestation_keypair, trust_service_attestation_seed_file,
+    trusted_receipt_key_args,
 };
 use support::{trust_access, trust_health};
 
@@ -114,6 +114,7 @@ fn spawn_passport_issuance_trust_service(
                 .to_str()
                 .expect("issuance registry path"),
         ])
+        .args(trusted_receipt_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -147,6 +148,7 @@ fn spawn_portable_passport_issuance_trust_service(
                 .to_str()
                 .expect("issuance registry path"),
         ])
+        .args(trusted_receipt_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -185,6 +187,7 @@ fn spawn_portable_passport_lifecycle_issuance_trust_service(
                 .to_str()
                 .expect("status registry path"),
         ])
+        .args(trusted_receipt_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -220,6 +223,7 @@ fn spawn_passport_lifecycle_issuance_trust_service(
                 .to_str()
                 .expect("status registry path"),
         ])
+        .args(trusted_receipt_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -248,6 +252,7 @@ fn spawn_passport_challenge_trust_service(
             "--verifier-challenge-db",
             verifier_challenge_db.to_str().expect("challenge db path"),
         ])
+        .args(trusted_receipt_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -281,6 +286,7 @@ fn spawn_passport_interop_trust_service(
             "--verifier-challenge-db",
             verifier_challenge_db.to_str().expect("challenge db path"),
         ])
+        .args(trusted_receipt_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -322,6 +328,11 @@ fn spawn_portable_oid4vp_trust_service(
                 .to_str()
                 .expect("status registry path"),
         ])
+        .args(trusted_receipt_key_args())
+        .args([
+            "--trust-service-attestation-seed-file",
+            &trust_service_attestation_seed_file(authority_seed_file),
+        ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -362,6 +373,11 @@ fn spawn_portable_oid4vp_trust_service_with_authority_db(
             passport_statuses_file
                 .to_str()
                 .expect("status registry path"),
+        ])
+        .args(trusted_receipt_key_args())
+        .args([
+            "--trust-service-attestation-seed-file",
+            &trust_service_attestation_seed_file(authority_db_file),
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -666,8 +682,7 @@ fn passport_create_verify_and_present_roundtrip() {
         let canonical = store
             .receipts_canonical_bytes_range(seq1, seq2)
             .expect("canonical bytes");
-        let checkpoint_signer = role_signer(AuthorityRole::Checkpoint, &test_checkpoint_keypair());
-        let checkpoint = build_checkpoint(
+        let checkpoint = build_test_checkpoint(
             1,
             seq1,
             seq2,
@@ -675,9 +690,7 @@ fn passport_create_verify_and_present_roundtrip() {
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            CheckpointSigner::new(&checkpoint_signer).expect("checkpoint signer"),
-        )
-        .expect("build checkpoint");
+        );
         store
             .store_checkpoint(&checkpoint)
             .expect("store checkpoint");
@@ -1007,8 +1020,7 @@ fn passport_create_and_verify_surface_enterprise_identity_provenance() {
         let canonical = store
             .receipts_canonical_bytes_range(seq, seq)
             .expect("canonical bytes");
-        let checkpoint_signer = role_signer(AuthorityRole::Checkpoint, &test_checkpoint_keypair());
-        let checkpoint = build_checkpoint(
+        let checkpoint = build_test_checkpoint(
             1,
             seq,
             seq,
@@ -1016,9 +1028,7 @@ fn passport_create_and_verify_surface_enterprise_identity_provenance() {
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            CheckpointSigner::new(&checkpoint_signer).expect("checkpoint signer"),
-        )
-        .expect("build checkpoint");
+        );
         store
             .store_checkpoint(&checkpoint)
             .expect("store checkpoint");
@@ -1575,8 +1585,7 @@ fn passport_policy_reference_flow_is_replay_safe_locally() {
         let canonical = store
             .receipts_canonical_bytes_range(seq1, seq2)
             .expect("canonical bytes");
-        let checkpoint_signer = role_signer(AuthorityRole::Checkpoint, &test_checkpoint_keypair());
-        let checkpoint = build_checkpoint(
+        let checkpoint = build_test_checkpoint(
             1,
             seq1,
             seq2,
@@ -1584,9 +1593,7 @@ fn passport_policy_reference_flow_is_replay_safe_locally() {
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            CheckpointSigner::new(&checkpoint_signer).expect("checkpoint signer"),
-        )
-        .expect("build checkpoint");
+        );
         store
             .store_checkpoint(&checkpoint)
             .expect("store checkpoint");

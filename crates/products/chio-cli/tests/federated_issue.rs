@@ -38,7 +38,7 @@ use enterprise_provider_fixtures::{enterprise_provider_record, scim_enterprise_p
 use reqwest::blocking::Client;
 use support::receipt_query::{
     open_test_receipt_store, role_signer, test_capability_authority_keypair, test_kernel_keypair,
-    unix_now_secs,
+    trusted_receipt_key_args, unix_now_secs,
 };
 use support::trust_access;
 
@@ -118,6 +118,7 @@ fn spawn_trust_service_with_verifier(
         "--access-config",
         &trust_access::write_access_config(service_token, &[]),
     ]);
+    command.args(trusted_receipt_key_args());
     if let Some(path) = enterprise_providers_file {
         command.args([
             "--enterprise-providers-file",
