@@ -73,6 +73,13 @@ fn passport_public_discovery_surfaces_are_signed_and_informational_only() {
     );
     wait_for_trust_service(&client, &base_url, &mut service);
 
+    // Discovery and transparency documents sign with the service's
+    // TrustServiceAttestation key.
+    let discovery_pins = DisjointRoleKeys::from_pins([(
+        AuthorityRole::TrustServiceAttestation,
+        test_trust_service_attestation_keypair().public_key(),
+    )])
+    .expect("trust service attestation pins");
     let issuer_discovery: SignedPublicIssuerDiscovery = client
         .get(format!("{base_url}/v1/public/passport/discovery/issuer"))
         .send()
@@ -81,7 +88,8 @@ fn passport_public_discovery_surfaces_are_signed_and_informational_only() {
         .expect("issuer discovery status")
         .json()
         .expect("parse issuer discovery");
-    verify_signed_public_issuer_discovery(&issuer_discovery).expect("verify issuer discovery");
+    verify_signed_public_issuer_discovery(&issuer_discovery, &discovery_pins)
+        .expect("verify issuer discovery");
     assert_eq!(
         issuer_discovery.body.metadata_url,
         format!("{base_url}/.well-known/openid-credential-issuer")
@@ -108,7 +116,7 @@ fn passport_public_discovery_surfaces_are_signed_and_informational_only() {
         .expect("verifier discovery status")
         .json()
         .expect("parse verifier discovery");
-    verify_signed_public_verifier_discovery(&verifier_discovery)
+    verify_signed_public_verifier_discovery(&verifier_discovery, &discovery_pins)
         .expect("verify verifier discovery");
     assert_eq!(
         verifier_discovery.body.metadata_url,
@@ -133,7 +141,7 @@ fn passport_public_discovery_surfaces_are_signed_and_informational_only() {
         .expect("discovery transparency status")
         .json()
         .expect("parse discovery transparency");
-    verify_signed_public_discovery_transparency(&transparency)
+    verify_signed_public_discovery_transparency(&transparency, &discovery_pins)
         .expect("verify discovery transparency");
     assert_eq!(transparency.body.entries.len(), 2);
     assert!(transparency

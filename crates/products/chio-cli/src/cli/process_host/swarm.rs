@@ -550,7 +550,8 @@ mod profile_tests {
 
     #[test]
     fn signed_artifact_capture_process_swarm_profile() -> Result<(), Box<dyn std::error::Error>> {
-        let issuer = Keypair::from_seed(&[7; 32]);
+        let issuer = chio_control_plane::test_keys::role_signer(7, AuthorityRole::OperatorConfig);
+        let key = issuer.public_key()?;
         let body = ProfileBody {
             schema: SCHEMA.into(),
             runtime_id: "runtime-1".into(),
@@ -558,8 +559,8 @@ mod profile_tests {
             admission: RuntimeAdmissionProfile {
                 schema: CHIO_RUNTIME_ADMISSION_PROFILE_SCHEMA.into(),
                 profile_id: "process-capture".into(),
-                local_kernel_id: format!("kernel:{}", issuer.public_key().to_hex()),
-                verifier_id: format!("did:chio:{}", issuer.public_key().to_hex()),
+                local_kernel_id: format!("kernel:{}", key.id().to_hex()),
+                verifier_id: format!("did:chio:{}", key.id().to_hex()),
                 issued_at_unix_ms: 1_743_379_200_000,
                 expires_at_unix_ms: 1_743_379_260_000,
             },
@@ -577,11 +578,13 @@ mod profile_tests {
                 },
             )]),
         };
-        let signature = issuer.sign_wrapped(
+        let outcome = chio_core_types::crypto::sign_wrapped_bytes(
+            &issuer,
             SCHEMA,
             &chio_core::canonical::CanonicalBytes::from_serializable(&body)?,
         )?;
-        chio_core::crypto::verify_wrapped(&issuer.public_key(), SCHEMA, &body, &signature)?;
+        assert_eq!(outcome.public_key, key);
+        chio_core::crypto::verify_wrapped(&key, SCHEMA, &body, &outcome.signature)?;
         Ok(())
     }
 }

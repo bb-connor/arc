@@ -52,6 +52,7 @@ fn api_protect_subcommand_parses() {
                     allow_anonymous_reads,
                     transport,
                     receipt_retention: _,
+                    kernel_roles: _,
                 },
         } => {
             let transport = transport.into_config(ProfileWhenAbsent::Refuse).unwrap();
@@ -156,7 +157,7 @@ fn receipt_flush_subcommand_parses() {
 
     match cli.command {
         Commands::Receipt {
-            command: ReceiptCommands::Flush { timeout_ms },
+            command: ReceiptCommands::Flush { timeout_ms, .. },
         } => assert_eq!(timeout_ms, 2500),
         _ => panic!("expected receipt flush subcommand"),
     }
@@ -212,7 +213,7 @@ fn receipt_checkpoint_create_subcommand_parses() {
         "receipt",
         "checkpoint",
         "create",
-        "--kernel-seed-file",
+        "--kernel-checkpoint-seed-file",
         "kernel.seed",
         "--max-batch",
         "250",
@@ -227,6 +228,7 @@ fn receipt_checkpoint_create_subcommand_parses() {
                         ReceiptCheckpointCommands::Create {
                             kernel_seed_file,
                             max_batch,
+                            ..
                         },
                 },
         } => {
@@ -246,7 +248,7 @@ fn receipt_checkpoint_rejects_zero_max_batch() {
         "receipt",
         "checkpoint",
         "create",
-        "--kernel-seed-file",
+        "--kernel-checkpoint-seed-file",
         "kernel.seed",
         "--max-batch",
         "0",
@@ -501,7 +503,9 @@ fn hidden_chio_attest_verify_shortcut_is_rejected() {
 
 #[test]
 fn inbound_authority_native_cli_accepts_operator_bound_agent_key() {
-    let key = chio_core::crypto::Keypair::generate().public_key().to_hex();
+    let key = chio_core::crypto::Keypair::generate()
+        .public_key()
+        .to_text();
     let result = parse_cli([
         "chio",
         "run",

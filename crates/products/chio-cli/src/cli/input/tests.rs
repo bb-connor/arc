@@ -279,12 +279,11 @@ fn operator_policy_accepts_producer_numbers_in_json_and_yaml(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let policy = chio_kernel::UnderwritingDecisionPolicy {
-        reduce_ceiling_factor: 0.5,
+        reduce_ceiling_factor_ppm: chio_core::ppm::Ppm::from_const(500_000),
         ..Default::default()
     };
-    let document = serde_json::to_string(&policy)?.replace("0.5", "0.50");
     let json = dir.path().join("policy.json");
-    std::fs::write(&json, document)?;
+    std::fs::write(&json, serde_json::to_string(&policy)?)?;
     let actual = crate::load_underwriting_decision_policy(&json)?;
     assert_eq!(actual, policy);
     let yaml = dir.path().join("policy.yaml");

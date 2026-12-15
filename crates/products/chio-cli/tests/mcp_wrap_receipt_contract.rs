@@ -47,7 +47,7 @@ fn reject_fixture_receipt_db(strict: bool) -> TestResult {
         assert_receipt_db_refused(&command.output()?, &database);
         custody = chio_test_support::private_tempdir()?;
         #[cfg(unix)]
-        wrap_authorities::install_local(custody.path(), None)?;
+        wrap_authorities::install_local(custody.path(), None);
         command
             .args(wrap_authorities::kernel_role_args(custody.path()))
             .arg("--fixture-manifest-key")
