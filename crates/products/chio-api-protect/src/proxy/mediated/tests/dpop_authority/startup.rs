@@ -129,11 +129,10 @@ fn evaluator_refuses_mismatched_dpop_descriptor_without_replacing_activation() {
     let active = active_record(&authority, &domain);
     assert!(active.is_active());
     assert_eq!(active.authority(), Some(&domain));
-    let signer = Keypair::generate();
     let build = |configured: &DpopReplayAuthority| {
         RequestEvaluator::new_with_durable_stores_and_admission(
             Vec::new(),
-            signer.clone(),
+            crate::proxy::test_custody::signers().http_authority_signers(),
             chio_core_types::sha256_hex(b"dpop-http-startup-policy"),
             Arc::new(InMemoryApprovalStore::new()),
             Vec::new(),
