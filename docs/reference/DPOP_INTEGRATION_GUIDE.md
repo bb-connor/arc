@@ -109,7 +109,7 @@ in this example.
 
 [`signDpopProof`](SDK_TYPESCRIPT_REFERENCE.md#signdpopproof) requires a
 `replayAuthority` parameter. It emits the same `chio.dpop_proof.v1` body and
-signs it with Ed25519. Missing, null or invalid authority is rejected before
+signs it with the agent key. Missing, null or invalid authority is rejected before
 signing. The SDK copies the validated authority so later changes to the caller's
 configuration object do not change an already signed proof.
 

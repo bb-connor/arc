@@ -45,13 +45,23 @@ The current public export surface is:
 
 ### Signing
 
-- `is_valid_public_key_hex`
-- `is_valid_signature_hex`
-- `public_key_hex_matches`
-- `public_key_from_seed_ed25519`
-- `sign_wrapped_json_ed25519` (takes a registered schema id)
-- `verify_wrapped_json`
+Signatures are ML-DSA-87. Public keys are `pk1.` text, signatures are `sig1.`
+text, and key ids are 64 lowercase hex characters.
+
+- `is_valid_public_key` (checks `pk1.` text)
+- `is_valid_signature` (checks `sig1.` text)
+- `is_valid_key_id`
+- `key_id` (returns the key id of a `pk1.` public key)
+- `public_key_from_seed` (returns `pk1.` text for a 32-byte seed)
+- `signing_input` (takes a registered schema id)
+- `sign_json` (takes a registered schema id and a role-bound signer)
+- `attach_signature`
+- `verify_json`
 - `WrappedJsonSignature`
+
+### Trusted keys
+
+- `trusted_keys` (builds a role-pinned key set from key ids and public keys)
 
 ### Receipts
 
@@ -59,9 +69,6 @@ The current public export surface is:
 - `receipt_body_canonical_json`
 - `verify_receipt`
 - `verify_receipt_json`
-- `verify_receipt_with_trusted_signers`
-- `verify_receipt_with_trusted_signer_hex`
-- `verify_receipt_json_with_trusted_signer_hex`
 - `ReceiptDecisionKind`
 - `ReceiptVerification`
 
@@ -71,7 +78,6 @@ The current public export surface is:
 - `capability_signing_body_canonical_json`
 - `verify_capability`
 - `verify_capability_json`
-- `CapabilityTimeStatus`
 - `CapabilityVerification`
 
 ### Signed manifests (`chio.manifest.v1`)

@@ -166,7 +166,7 @@ chio \
   --receipt-db receipts.sqlite3 \
   --budget-db budgets.sqlite3 \
   passport create \
-  --subject-public-key <agent-ed25519-hex> \
+  --subject-public-key <agent-pk1-public-key> \
   --output passport.json \
   --signing-seed-file authority-seed.txt \
   --validity-days 30 \
@@ -174,6 +174,8 @@ chio \
   --receipt-log-url https://trust.example.com/v1/receipts \
   --require-checkpoints
 ```
+
+`--subject-public-key` takes the agent's ML-DSA-87 public key in `pk1.` text.
 
 What this does:
 
@@ -407,9 +409,12 @@ remote trust-control admin APIs.
 
 ```text
 chio reputation compare \
-  --subject-public-key <agent-ed25519-hex> \
+  --subject-public-key <agent-key-id> \
   --passport passport.json
 ```
+
+Here `--subject-public-key` takes the agent's key id: 64 lowercase hex
+characters, the `KeyId` of the agent's public key.
 
 This compares the portable passport artifact against the live local reputation
 corpus and reports explicit per-credential drift as `local_minus_portable`.
@@ -443,7 +448,7 @@ Example:
 
 ```text
 chio --json --receipt-db receipts.sqlite3 reputation local \
-  --subject-public-key <agent-ed25519-hex>
+  --subject-public-key <agent-key-id>
 ```
 
 Use this when a verifier or operator needs to inspect imported remote trust

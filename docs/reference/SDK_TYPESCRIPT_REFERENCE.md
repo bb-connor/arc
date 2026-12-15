@@ -90,8 +90,8 @@ interface DpopReplayAuthority {
 ```
 
 `nonce` defaults to 16 random bytes encoded as hexadecimal. `issuedAt` defaults
-to the current Unix time in seconds. The seed is a 32-byte Ed25519 private key
-seed encoded as hexadecimal. The returned proof has `body` and `signature`
+to the current Unix time in seconds. The seed is the agent's 32-byte private
+key seed encoded as hexadecimal. The returned proof has `body` and `signature`
 fields; the signature covers the complete RFC 8785 canonical JSON body,
 including its required `replay_authority` field.
 

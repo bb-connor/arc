@@ -64,7 +64,7 @@ chio mcp serve-http \
   --server-id wrapped-http-mock \
   --server-name "Wrapped HTTP Mock" \
   --listen 127.0.0.1:8931 \
-  --auth-jwt-public-key <ed25519-public-key-hex> \
+  --auth-jwt-public-key <pk1-public-key> \
   --auth-jwt-issuer https://issuer.example \
   --auth-jwt-audience chio-mcp \
   --identity-federation-seed-file ./identity-federation.seed \
@@ -75,6 +75,9 @@ chio mcp serve-http \
   --cage-policy-signer "$CHIO_CAGE_POLICY_SIGNER" \
   -- "$PYTHON3" "$PWD/examples/docker/mock_mcp_server.py"
 ```
+
+`--auth-jwt-public-key` takes one ML-DSA-87 public key in `pk1.` text. Any
+other key form is refused.
 
 Or use OIDC discovery plus provider-aware mapping:
 
@@ -182,12 +185,14 @@ chio --receipt-db receipts.sqlite3 evidence import --input ./upstream-package \
   --trust ./verifier-trust.json
 
 chio --json --receipt-db receipts.sqlite3 reputation local \
-  --subject-public-key <agent-ed25519-hex>
+  --subject-public-key <agent-key-id>
 
 chio --json --receipt-db receipts.sqlite3 reputation compare \
-  --subject-public-key <agent-ed25519-hex> \
+  --subject-public-key <agent-key-id> \
   --passport passport.json
 ```
+
+`<agent-key-id>` is the agent's `KeyId`: 64 lowercase hex characters.
 
 The same reporting is available through trust-control:
 

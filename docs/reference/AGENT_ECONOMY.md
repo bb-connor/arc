@@ -1343,8 +1343,9 @@ multiple snapshots without comparing `generatedAt` values to detect stale reads.
 **Optional signed offline export** (`SignedComptrollerSurfaceReport`) is
 available for consumers that need to verify surface state offline or carry it to
 an external system. The signed export wraps the same `chio.comptroller.surface-report.v1`
-body with a kernel Ed25519 signature over canonical bytes. Consumers must verify
-the signature before trusting the body.
+body with an ML-DSA-87 signature by the behavioral-feed signing authority over
+the canonical body. The `signer` field names that key by its `KeyId`. Consumers
+must verify the signature before trusting the body.
 
 Both paths are pinned to the same `spec/schemas/chio-comptroller/v1/surface-report.schema.json`
 schema. The projection is custody-neutral and implies no fund movement; it is a
