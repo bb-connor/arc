@@ -372,24 +372,17 @@ impl RevocationStore for GatedSessionRevocationStore {
     }
 }
 
+// A resource refusal needs an authenticated session tenant, so both
+// concurrent sessions name one.
 #[test]
 fn concurrent_resource_denials_keep_authenticated_tenant_namespaces() -> TestResult {
-    concurrent_resource_denials(Some("tenant-b"))
-}
-
-#[test]
-fn concurrent_resource_denials_with_anonymous_session_keep_authenticated_namespace() -> TestResult {
-    concurrent_resource_denials(None)
-}
-
-fn concurrent_resource_denials(second_tenant: Option<&str>) -> TestResult {
     let mut kernel = make_kernel(make_config());
     let subject = make_keypair();
     let mut contexts = Vec::new();
     let mut operations = Vec::new();
     let mut gates = Vec::new();
     let mut controls = Vec::new();
-    for tenant in [Some("tenant-a"), second_tenant] {
+    for tenant in ["tenant-a", "tenant-b"] {
         let capability = make_pinned_capability(
             &kernel,
             &subject,
@@ -404,9 +397,7 @@ fn concurrent_resource_denials(second_tenant: Option<&str>) -> TestResult {
         );
         let session =
             kernel.open_session(subject.public_key().id().to_hex(), vec![capability.clone()])?;
-        if let Some(tenant) = tenant {
-            kernel.set_session_auth_context(&session, oauth_auth_with_enterprise_tenant(tenant))?;
-        }
+        kernel.set_session_auth_context(&session, oauth_auth_with_enterprise_tenant(tenant))?;
         kernel.activate_session(&session)?;
         contexts.push(make_operation_context(
             &session,
@@ -450,7 +441,7 @@ fn concurrent_resource_denials(second_tenant: Option<&str>) -> TestResult {
         Ok([first?, second?])
     })?;
 
-    for (response, tenant) in responses.into_iter().zip([Some("tenant-a"), second_tenant]) {
+    for (response, tenant) in responses.into_iter().zip(["tenant-a", "tenant-b"]) {
         let SessionOperationResponse::ResourceReadDenied { receipt } = response else {
             return Err("resource read did not produce a signed denial".into());
         };
@@ -461,15 +452,15 @@ fn concurrent_resource_denials(second_tenant: Option<&str>) -> TestResult {
                 guard: "session_roots".into(),
             })
         );
-        assert_eq!(receipt.tenant_id.as_deref(), tenant);
+        assert_eq!(receipt.tenant_id.as_deref(), Some(tenant));
         let authority = AdmissionIdentifier::try_new(
             "coordinator_authority_id",
             format!("kernel:{}", kernel_receipt_key(&kernel).id().to_hex()),
         )?;
-        let namespace = match tenant {
-            Some(tenant) => crate::admission_operation::AuthenticatedRequestNamespace::from_authentication_context(authority, tenant)?,
-            None => crate::admission_operation::AuthenticatedRequestNamespace::for_local_system(authority)?,
-        };
+        let namespace =
+            crate::admission_operation::AuthenticatedRequestNamespace::from_authentication_context(
+                authority, tenant,
+            )?;
         let metadata = receipt
             .metadata
             .as_ref()

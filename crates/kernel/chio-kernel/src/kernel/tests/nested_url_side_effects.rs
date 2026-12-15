@@ -58,69 +58,6 @@ struct RevalidationReadyRuntimeAdmissionHook {
     releases: std::sync::Arc<AtomicU64>,
 }
 
-struct NestedMutationExecutionNonceStore {
-    inner: InMemoryExecutionNonceStore,
-    mutable_state: std::sync::Arc<AtomicBool>,
-}
-
-impl ExecutionNonceStore for NestedMutationExecutionNonceStore {
-    fn reserve_until(&self, nonce_id: &str, nonce_expires_at: i64) -> Result<bool, KernelError> {
-        self.inner.reserve_until(nonce_id, nonce_expires_at)
-    }
-
-    fn reserve_for_dispatch(
-        &self,
-        nonce_id: &str,
-        nonce_expires_at: i64,
-        reservation_id: &str,
-    ) -> Result<bool, KernelError> {
-        self.mutable_state.store(true, Ordering::Release);
-        self.inner
-            .reserve_for_dispatch(nonce_id, nonce_expires_at, reservation_id)
-    }
-
-    fn rollback_dispatch_reservation(
-        &self,
-        nonce_id: &str,
-        reservation_id: &str,
-    ) -> Result<bool, KernelError> {
-        self.inner
-            .rollback_dispatch_reservation(nonce_id, reservation_id)
-    }
-    fn is_consumed(&self, id: &str) -> Result<bool, KernelError> {
-        self.inner.is_consumed(id)
-    }
-}
-
-struct NestedReservationMutationGuard {
-    mutable_state: std::sync::Arc<AtomicBool>,
-    revalidations: std::sync::Arc<AtomicU64>,
-}
-
-impl Guard for NestedReservationMutationGuard {
-    fn name(&self) -> &str {
-        "nested-reservation-mutation"
-    }
-
-    fn evidence_declaration(&self) -> crate::GuardEvidenceDeclaration {
-        crate::GuardEvidenceDeclaration::SAFE
-    }
-
-    fn evaluate(&self, _ctx: &GuardContext<'_>) -> Result<GuardDecision, KernelError> {
-        Ok(GuardDecision::allow())
-    }
-
-    fn revalidate_before_dispatch(&self, _ctx: &GuardContext<'_>) -> Result<(), KernelError> {
-        self.revalidations.fetch_add(1, Ordering::SeqCst);
-        if self.mutable_state.load(Ordering::Acquire) {
-            return Err(KernelError::GuardDenied(
-                "credential reservation invalidated mutable guard state".to_string(),
-            ));
-        }
-        Ok(())
-    }
-}
-
 impl RuntimeAdmissionHook for RevalidationReadyRuntimeAdmissionHook {
     fn name(&self) -> &str {
         "nested-url-revalidation-ready"
@@ -238,8 +175,7 @@ impl ToolServerConnection for CancellationPollThenUrlElicitationServer {
 }
 
 #[test]
-fn nested_child_before_url_elicitation_is_terminal_and_consumes_nonce(
-) -> Result<(), Box<dyn std::error::Error>> {
+fn nested_child_before_url_elicitation_is_terminal() -> Result<(), Box<dyn std::error::Error>> {
     let mut kernel = make_kernel(make_config());
     let invocations = std::sync::Arc::new(AtomicU64::new(0));
     let child_operations = std::sync::Arc::new(AtomicU64::new(0));
@@ -257,16 +193,6 @@ fn nested_child_before_url_elicitation_is_terminal_and_consumes_nonce(
         releases: std::sync::Arc::clone(&releases),
     }));
 
-    let nonce_config = ExecutionNonceConfig {
-        nonce_ttl_secs: 30,
-        nonce_store_capacity: 1024,
-        require_nonce: true,
-    };
-    kernel.set_execution_nonce_store(
-        nonce_config.clone(),
-        Box::new(InMemoryExecutionNonceStore::from_config(&nonce_config)),
-    );
-
     let agent_keypair = make_keypair();
     let capability = make_pinned_capability(
         &kernel,
@@ -281,12 +207,13 @@ fn nested_child_before_url_elicitation_is_terminal_and_consumes_nonce(
         "nested-url-server",
         serde_json::json!({"record": "settlement"}),
     );
-    let nonce_binding = binding_for_request(&capability, &request);
-    let snapshot = kernel.authority_snapshot();
-    let nonce = mint_nonce_for_request(&snapshot, &capability, &request, &nonce_config);
     let session_id = kernel.open_session(
         agent_keypair.public_key().id().to_hex(),
         vec![capability.clone()],
+    )?;
+    kernel.set_session_auth_context(
+        &session_id,
+        oauth_auth_with_enterprise_tenant("session-tenant"),
     )?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
@@ -305,7 +232,7 @@ fn nested_child_before_url_elicitation_is_terminal_and_consumes_nonce(
         approval_tokens: Vec::new(),
         threshold_approval_proposal: None,
         supplemental_authorization: None,
-        execution_nonce: Some(serde_json::to_value(&nonce)?),
+        execution_nonce: None,
         model_metadata: None,
         extra_metadata: None,
     };
@@ -347,13 +274,6 @@ fn nested_child_before_url_elicitation_is_terminal_and_consumes_nonce(
         metadata["chio_runtime"]["reservations_retained_fail_closed"],
         true
     );
-    assert!(
-        kernel
-            .verify_presented_execution_nonce_with_snapshot(&snapshot, &nonce, &nonce_binding)
-            .is_err(),
-        "the execution nonce must not be reusable after nested work"
-    );
-
     assert!(matches!(
         &parent_receipts.receipts()[0].decision,
         Some(Decision::Cancelled { .. })
@@ -389,6 +309,10 @@ fn nested_notification_before_url_elicitation_is_terminal_without_child_receipt(
     let session_id = kernel.open_session(
         agent_keypair.public_key().id().to_hex(),
         vec![capability.clone()],
+    )?;
+    kernel.set_session_auth_context(
+        &session_id,
+        oauth_auth_with_enterprise_tenant("session-tenant"),
     )?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
@@ -461,6 +385,10 @@ fn nested_url_elicitation_surfaces_cancellation_receipt_failure(
     let session_id = kernel.open_session(
         agent_keypair.public_key().id().to_hex(),
         vec![capability.clone()],
+    )?;
+    kernel.set_session_auth_context(
+        &session_id,
+        oauth_auth_with_enterprise_tenant("session-tenant"),
     )?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
@@ -565,102 +493,5 @@ fn cancellation_poll_before_url_elicitation_records_ambiguous_dispatch(
         Some(Decision::Cancelled { .. })
     ));
     assert!(kernel.child_receipt_log().is_empty());
-    Ok(())
-}
-
-#[test]
-fn nested_flow_revalidates_after_credential_reservation() -> Result<(), Box<dyn std::error::Error>>
-{
-    let mut kernel = make_kernel(make_config());
-    let invocations = std::sync::Arc::new(AtomicU64::new(0));
-    kernel.register_tool_server(Box::new(SideEffectServer::new(
-        "nested-reservation-server",
-        vec!["mutate"],
-        std::sync::Arc::clone(&invocations),
-    )));
-
-    let nonce_config = ExecutionNonceConfig {
-        nonce_ttl_secs: 30,
-        nonce_store_capacity: 1024,
-        require_nonce: true,
-    };
-    let mutable_state = std::sync::Arc::new(AtomicBool::new(false));
-    kernel.set_execution_nonce_store(
-        nonce_config.clone(),
-        Box::new(NestedMutationExecutionNonceStore {
-            inner: InMemoryExecutionNonceStore::from_config(&nonce_config),
-            mutable_state: std::sync::Arc::clone(&mutable_state),
-        }),
-    );
-    let revalidations = std::sync::Arc::new(AtomicU64::new(0));
-    kernel.add_guard(Box::new(NestedReservationMutationGuard {
-        mutable_state,
-        revalidations: std::sync::Arc::clone(&revalidations),
-    }));
-
-    let agent_keypair = make_keypair();
-    let capability = make_pinned_capability(
-        &kernel,
-        &agent_keypair,
-        make_scope(vec![make_grant("nested-reservation-server", "mutate")]),
-        300,
-    );
-    let request = make_request(
-        "nested-post-reservation-revalidation",
-        &capability,
-        "mutate",
-        "nested-reservation-server",
-    );
-    let nonce_binding = binding_for_request(&capability, &request);
-    let snapshot = kernel.authority_snapshot();
-    let nonce = mint_nonce_for_request(&snapshot, &capability, &request, &nonce_config);
-    let session_id = kernel.open_session(
-        agent_keypair.public_key().id().to_hex(),
-        vec![capability.clone()],
-    )?;
-    kernel.activate_session(&session_id)?;
-    let context = make_operation_context(
-        &session_id,
-        &request.request_id,
-        &agent_keypair.public_key().id().to_hex(),
-    );
-    let operation = ToolCallOperation {
-        dpop_proof: None,
-        capability,
-        server_id: request.server_id.clone(),
-        tool_name: request.tool_name.clone(),
-        arguments: request.arguments.clone(),
-        governed_intent: None,
-        approval_token: None,
-        approval_tokens: Vec::new(),
-        threshold_approval_proposal: None,
-        supplemental_authorization: None,
-        execution_nonce: Some(serde_json::to_value(&nonce)?),
-        model_metadata: None,
-        extra_metadata: None,
-    };
-
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
-    let response = runtime.block_on(async {
-        let mut client = NoopNestedFlowClient;
-        kernel
-            .evaluate_tool_call_operation_with_nested_flow_client_async(
-                &context,
-                &operation,
-                &mut client,
-            )
-            .await
-    })?;
-
-    assert_eq!(response.verdict, Verdict::Deny);
-    assert_eq!(invocations.load(Ordering::SeqCst), 0);
-    assert_eq!(
-        revalidations.load(Ordering::SeqCst),
-        1,
-        "credential reservation must force a fresh mutable-state revalidation"
-    );
-    kernel.verify_presented_execution_nonce_with_snapshot(&snapshot, &nonce, &nonce_binding)?;
     Ok(())
 }

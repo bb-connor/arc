@@ -1282,7 +1282,7 @@ fn supplemental_authorization_is_rejected_before_dispatch_when_unconfigured() {
     let mut kernel = make_kernel(make_config());
     kernel.register_tool_server(Box::new(EchoServer::new("srv-a", vec!["read_file"])));
     let agent = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_grant("srv-a", "read_file")]),
@@ -1660,6 +1660,7 @@ fn delegated_tool_call_with_scope_escalation_denies() {
         child_kp.public_key(),
         child_scope.clone(),
         vec![link],
+        &[parent_kp.public_key()],
     );
 
     let response = kernel
@@ -1824,6 +1825,7 @@ fn delegated_tool_call_exceeding_configured_max_depth_denies() {
         child_kp.public_key(),
         child_scope,
         vec![root_to_parent, parent_to_child],
+        &[root_kp.public_key(), parent_kp.public_key()],
     );
 
     let response = kernel

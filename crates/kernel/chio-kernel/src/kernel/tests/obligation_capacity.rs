@@ -433,6 +433,12 @@ fn durable_child_after_latch(host_slots: usize, expected_children: u64) {
         .open_session(agent_id.clone(), vec![request.capability.clone()])
         .expect("parent session");
     kernel
+        .set_session_auth_context(
+            &session,
+            oauth_auth_with_enterprise_tenant("session-tenant"),
+        )
+        .expect("authenticated parent session");
+    kernel
         .activate_session(&session)
         .expect("active parent session");
     kernel

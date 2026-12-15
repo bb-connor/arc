@@ -85,7 +85,7 @@ fn evaluation_tenant_comes_only_from_the_authenticated_session() -> TestResult {
         None,
         Some(&session),
     )?;
-    assert_eq!(response.verdict, Verdict::Allow);
+    assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
     assert_eq!(response.receipt.tenant_id.as_deref(), Some("tenant-a"));
 
     // Caller input naming another tenant cannot select it.
@@ -207,10 +207,10 @@ fn evaluation_uses_the_entry_snapshot_after_a_mid_call_rotation() -> TestResult 
         .authorities()
         .key_id(AuthorityRole::Receipt)
         .ok_or("missing rotated Receipt slot")?;
-    assert!(!Arc::ptr_eq(&entry, &rotated));
-    assert_ne!(entry_receipt, rotated_receipt);
     // Every later check and the receipt use the snapshot taken at entry.
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
+    assert!(!Arc::ptr_eq(&entry, &rotated));
+    assert_ne!(entry_receipt, rotated_receipt);
     assert_eq!(response.receipt.signer, entry_receipt);
     Ok(())
 }

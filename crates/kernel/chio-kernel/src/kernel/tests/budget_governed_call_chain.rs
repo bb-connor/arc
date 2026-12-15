@@ -1288,14 +1288,10 @@ fn nested_governed_call_chain_evidence_store_error_consumes_no_budget() {
 }
 
 #[test]
-fn nested_missing_session_roots_lookup_reverses_pre_execution_budget() {
-    // On the nested-flow admission path the session filesystem-roots lookup
-    // (session_enforceable_filesystem_root_paths_owned) sits AFTER
-    // check_and_increment_budget and BEFORE dispatch. A parent session closed or
-    // evicted concurrently surfaces as UnknownSession there. That error must
-    // reverse the pre-execution budget and fail closed as a deny, never propagate,
-    // so a transient session-lookup failure never burns invocation quota for a call
-    // that never dispatched.
+fn nested_call_for_an_unknown_session_is_refused_before_budget() {
+    // A nested call resolves its parent session before admission. A parent
+    // session closed or evicted concurrently is refused there, before any
+    // budget is reserved, so no invocation quota is burned.
     let mut kernel = make_kernel(make_config());
     let agent_kp = make_keypair();
     kernel.register_tool_server(Box::new(EchoServer::new("srv-echo", vec!["delegate"])));
@@ -1306,11 +1302,7 @@ fn nested_missing_session_roots_lookup_reverses_pre_execution_budget() {
     let capability = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 300);
     let cap_id = capability.id.clone();
 
-    // A parent context whose session was never opened (models a session closed
-    // or evicted concurrently between admission and the roots lookup). No
-    // governed_intent, so validate_governed_transaction and the call-chain
-    // evidence lookup short-circuit without touching the session, and the
-    // roots lookup is the first (and only) session-dependent step to fail.
+    // A parent context whose session was never opened.
     let parent_context = make_operation_context(
         &SessionId::new("sess-nested-missing-roots"),
         "req-parent-missing-roots",
@@ -1333,53 +1325,39 @@ fn nested_missing_session_roots_lookup_reverses_pre_execution_budget() {
         resources_list_changed_count: 0,
     };
 
-    let response = kernel
-        .evaluate_tool_call_with_nested_flow_client(
-            EvaluationAuthority::local(&kernel.authority_snapshot()),
-            &parent_context,
-            &ToolCallRequest {
-                request_id: "req-child-missing-roots".to_string(),
-                capability,
-                tool_name: "delegate".to_string(),
-                server_id: "srv-echo".to_string(),
-                agent_id: agent_kp.public_key().id().to_hex(),
-                arguments: serde_json::json!({ "stage": "child" }),
-                dpop_proof: None,
-                execution_nonce: None,
-                governed_intent: None,
-                approval_token: None,
-                approval_tokens: Vec::new(),
-                threshold_approval_proposal: None,
-                supplemental_authorization: None,
-                model_metadata: None,
-                federated_origin_kernel_id: None,
-                declassification_grant: None,
-            },
-            &mut client,
-            None,
-        )
-        // The roots-lookup UnknownSession error must fail closed as a clean deny
-        // here, not propagate out of evaluate.
-        .expect("missing-session roots lookup must fail closed as a deny, not propagate");
-
-    assert_eq!(response.verdict, Verdict::Deny);
-    // Pin that the deny comes from the session-roots lookup (UnknownSession), so
-    // the test actually exercises that line.
+    let refusal = kernel.evaluate_tool_call_with_nested_flow_client(
+        EvaluationAuthority::local(&kernel.authority_snapshot()),
+        &parent_context,
+        &ToolCallRequest {
+            request_id: "req-child-missing-roots".to_string(),
+            capability,
+            tool_name: "delegate".to_string(),
+            server_id: "srv-echo".to_string(),
+            agent_id: agent_kp.public_key().id().to_hex(),
+            arguments: serde_json::json!({ "stage": "child" }),
+            dpop_proof: None,
+            execution_nonce: None,
+            governed_intent: None,
+            approval_token: None,
+            approval_tokens: Vec::new(),
+            threshold_approval_proposal: None,
+            supplemental_authorization: None,
+            model_metadata: None,
+            federated_origin_kernel_id: None,
+            declassification_grant: None,
+        },
+        &mut client,
+        None,
+    );
     assert!(
-        response
-            .reason
-            .as_deref()
-            .is_some_and(|reason| reason.contains("unknown session")),
-        "nested deny must be the session-roots lookup UnknownSession error, got {:?}",
-        response.reason
+        matches!(&refusal, Err(KernelError::UnknownSession(id)) if id.as_str() == "sess-nested-missing-roots"),
+        "an unknown parent session must be refused: {refusal:?}"
     );
 
     let usage = kernel.budget_store.get_usage(&cap_id, 0).unwrap();
-    // The invocation reservation must have been released: no quota burned for a
-    // call that never dispatched.
     assert!(
         usage.as_ref().map_or(0, |usage| usage.invocation_count) == 0,
-        "missing-session roots lookup must reverse the invocation reservation, got {usage:?}"
+        "an unknown parent session must not reserve invocation quota, got {usage:?}"
     );
 }
 

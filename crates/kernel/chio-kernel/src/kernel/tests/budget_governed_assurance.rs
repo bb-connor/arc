@@ -1368,7 +1368,10 @@ fn governed_acp_hold_flow_records_commerce_scope_and_payment_metadata() {
 
     let authorize_request = request_rx.recv().expect("request should be captured");
     assert!(authorize_request.starts_with("POST /commerce/authorize HTTP/1.1"));
-    assert!(authorize_request.contains("Authorization: Bearer acp-token"));
+    // HTTP header names are case-insensitive; the client sends lowercase.
+    assert!(authorize_request
+        .lines()
+        .any(|line| line.eq_ignore_ascii_case("authorization: bearer acp-token")));
     assert!(authorize_request.contains("chio.payment.acp-authorize-request.v1"));
     assert!(authorize_request.contains("\"commerce\":{"));
     assert!(authorize_request.contains("\"payee\":\"merchant.example\""));
@@ -1395,7 +1398,10 @@ fn governed_acp_hold_flow_records_commerce_scope_and_payment_metadata() {
         .recv()
         .expect("capture request should be captured");
     assert!(capture_request.starts_with("POST /capture HTTP/1.1"));
-    assert!(capture_request.contains("Authorization: Bearer acp-token"));
+    // HTTP header names are case-insensitive; the client sends lowercase.
+    assert!(capture_request
+        .lines()
+        .any(|line| line.eq_ignore_ascii_case("authorization: bearer acp-token")));
     assert!(capture_request.contains("chio.payment.acp-terminal-operation-request.v1"));
     assert!(capture_request.contains("\"operation\":\"capture\""));
     assert!(capture_request.contains("\"authorizationId\":\"acp_hold_governed\""));

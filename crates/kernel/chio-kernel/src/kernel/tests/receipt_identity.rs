@@ -61,11 +61,21 @@ fn expired_refusal(nested: bool) {
             .unwrap();
     let metadata = Some(serde_json::json!({"client_note": "preserved"}));
     let response = if nested {
-        let context = make_operation_context(
-            &SessionId::new("identity-expired-parent"),
-            "identity-parent-request",
-            &request.agent_id,
-        );
+        let session = kernel
+            .open_session(request.agent_id.clone(), vec![request.capability.clone()])
+            .unwrap();
+        kernel
+            .set_session_auth_context(
+                &session,
+                oauth_auth_with_enterprise_tenant("identity-tenant"),
+            )
+            .unwrap();
+        kernel.activate_session(&session).unwrap();
+        let context =
+            make_operation_context(&session, "identity-parent-request", &request.agent_id);
+        kernel
+            .begin_session_request(&context, OperationKind::ToolCall, true)
+            .unwrap();
         kernel.evaluate_tool_call_with_nested_flow_client(
             EvaluationAuthority::local(&kernel.authority_snapshot()),
             &context,
