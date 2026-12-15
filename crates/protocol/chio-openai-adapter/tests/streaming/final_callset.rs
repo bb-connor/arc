@@ -32,7 +32,7 @@ pub(super) fn admitted_adapter() -> (OpenAiAdapter, ToolFlowDeclaration) {
         }],
         server_tools: vec![],
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        signer: signer.public_key().id(),
     };
     let signed = chio_manifest::sign_manifest(&manifest, &signer).unwrap();
     let mut registry = VerifiedManifestRegistry::default();

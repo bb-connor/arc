@@ -21,8 +21,8 @@ struct MockToolServer {
     response: Value,
 }
 
-fn valid_test_public_key() -> String {
-    Keypair::from_seed(&[23u8; 32]).public_key().to_hex()
+fn test_manifest_signer() -> chio_core::crypto::KeyId {
+    Keypair::from_seed(&[23u8; 32]).public_key().id()
 }
 
 #[async_trait::async_trait]
@@ -168,7 +168,7 @@ fn test_manifest() -> ToolManifest {
         ],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: valid_test_public_key(),
+        signer: test_manifest_signer(),
     }
 }
 
@@ -177,7 +177,7 @@ fn test_config() -> OpenAiAdapterConfig {
         server_id: "openai-test".to_string(),
         server_name: "OpenAI Test".to_string(),
         server_version: "1.0.0".to_string(),
-        public_key: valid_test_public_key(),
+        signer: test_manifest_signer(),
     }
 }
 
@@ -316,7 +316,7 @@ fn test_execution_context(
         .expect("capability should issue");
     OpenAiExecutionContext {
         capability,
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         dpop_proof: None,
         execution_nonces: BTreeMap::new(),
         governed_intent: None,
@@ -347,7 +347,7 @@ fn adapter_empty_manifests_errors() {
         tools: vec![],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: valid_test_public_key(),
+        signer: test_manifest_signer(),
     };
     let err = ChioOpenAiAdapter::new(test_config(), vec![empty_manifest]).unwrap_err();
     assert!(matches!(err, OpenAiAdapterError::InvalidRequest(_)));
@@ -536,7 +536,7 @@ fn execute_tool_call_preserves_model_metadata_for_model_constrained_grant() {
         .expect("capability should issue");
     let execution = OpenAiExecutionContext {
         capability,
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         dpop_proof: None,
         execution_nonces: BTreeMap::new(),
         governed_intent: None,
@@ -587,7 +587,7 @@ fn execute_tool_call_treats_pending_approval_as_denied() {
         .expect("capability should issue");
     let execution = OpenAiExecutionContext {
         capability,
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         dpop_proof: None,
         execution_nonces: BTreeMap::new(),
         governed_intent: Some(GovernedTransactionIntent {
@@ -716,7 +716,7 @@ fn execute_tool_call_server_error() {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: valid_test_public_key(),
+        signer: test_manifest_signer(),
     };
     let adapter = ChioOpenAiAdapter::new(test_config(), vec![manifest]).unwrap();
     let mut kernel = ChioKernel::new(test_kernel_config());

@@ -167,8 +167,8 @@ pub struct OpenAiAdapterConfig {
     pub server_name: String,
     /// Server version.
     pub server_version: String,
-    /// Public key.
-    pub public_key: String,
+    /// Id of the manifest key that signs the generated tool manifest.
+    pub signer: chio_core::crypto::KeyId,
 }
 
 /// Execution context required to route OpenAI tool calls through the kernel.
@@ -176,7 +176,7 @@ pub struct OpenAiAdapterConfig {
 pub struct OpenAiExecutionContext {
     /// Capability token authorizing the requested tools.
     pub capability: CapabilityToken,
-    /// Hex-encoded public key or stable agent identifier for subject binding.
+    /// The calling agent's KeyId as lowercase hex, for subject binding.
     pub agent_id: String,
     /// Optional DPoP proof bound to this invocation.
     pub dpop_proof: Option<dpop::DpopProof>,
@@ -253,7 +253,7 @@ impl ChioOpenAiAdapter {
             tools: all_tools,
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: config.public_key.clone(),
+            signer: config.signer,
         };
 
         chio_manifest::validate_manifest(&manifest)?;
