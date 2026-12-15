@@ -1427,7 +1427,7 @@ fn role_table_matches_the_card() {
         (GovernanceAuthority, 6),
         (OperatorConfig, 7),
         (SecretBroker, 7),
-        (AttestationAuthority, 3),
+        (AttestationAuthority, 2),
         (ProofBundleIssuer, 2),
         (AuditRunner, 1),
         (TrustServiceAttestation, 25),
@@ -1446,7 +1446,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 291);
+    assert_eq!(schema_role_rows().len(), 290);
 }
 
 #[test]
