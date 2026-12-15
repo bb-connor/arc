@@ -2,17 +2,12 @@
 
 use std::sync::Arc;
 
-use chio_core::crypto::{sign_wrapped_for_identity, PublicKey, SigningBackend};
-use chio_core::root_authority::idp_key_snapshot::IdpKeySnapshotSigningBody;
-use chio_core::root_authority::{
-    EnterpriseProviderIdentity, HttpsUrl, IdpKeySnapshot, IdpKeySnapshotFields, Jwk, JwsAlgorithm,
-    KeySnapshotSource, ProviderRecordKind, RootAuthorityShapeError, Uri,
-    CHIO_IDP_KEY_SNAPSHOT_SCHEMA,
-};
+use chio_core::root_authority::{EnterpriseProviderIdentity, HttpsUrl, Jwk, ProviderRecordKind};
 use tokio::sync::Mutex;
 
 use super::document::{admit_jwks_document, admit_keys, key_supports, JwksDocumentError};
 use super::fetch::{JwksFetchError, JwksFetcher};
+use crate::jws_algorithm::JwsAlgorithm;
 
 pub const DEFAULT_MIN_FETCH_INTERVAL_SECS: u64 = 60;
 pub const DEFAULT_SCHEDULED_REFRESH_SECS: u64 = 900;
@@ -77,68 +72,10 @@ impl Default for RefreshPolicy {
     }
 }
 
-/// The exchange signing backend and the exchange key it must sign as.
-#[derive(Clone)]
-pub struct ExchangeSigner {
-    pub backend: Arc<dyn SigningBackend>,
-    pub key: PublicKey,
-}
-
-impl ExchangeSigner {
-    /// Sign a `chio.idp-key-snapshot.v1` over `keys` as observed at `observed_at`.
-    fn sign_snapshot(
-        &self,
-        issuer: &Uri,
-        source: &KeySnapshotSource,
-        keys: Vec<Jwk>,
-        observed_at: u64,
-    ) -> Result<IdpKeySnapshot, KeyResolutionError> {
-        let (outcome, _) = sign_wrapped_for_identity(
-            self.backend.as_ref(),
-            &self.key,
-            CHIO_IDP_KEY_SNAPSHOT_SCHEMA,
-            &IdpKeySnapshotSigningBody {
-                schema: CHIO_IDP_KEY_SNAPSHOT_SCHEMA,
-                issuer,
-                source,
-                keys: &keys,
-                observed_at,
-                exchange_key: &self.key,
-            },
-        )
-        .map_err(|_| SnapshotNotSigned)?;
-        IdpKeySnapshot::new(IdpKeySnapshotFields {
-            schema: CHIO_IDP_KEY_SNAPSHOT_SCHEMA.to_owned(),
-            issuer: issuer.clone(),
-            source: source.clone(),
-            keys,
-            observed_at,
-            exchange_key: self.key.clone(),
-            signature: outcome.signature,
-        })
-        .map_err(KeyResolutionError::SnapshotInvalid)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("identity-provider key snapshot could not be signed by the exchange key")]
-pub struct SnapshotNotSigned;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("identity-provider key snapshot was not recorded")]
-pub struct SnapshotNotRecorded;
-
-/// Records each key-set change before the new set is used.
-#[async_trait::async_trait]
-pub trait KeySnapshotSink: Send + Sync {
-    async fn record(&self, snapshot: &IdpKeySnapshot) -> Result<(), SnapshotNotRecorded>;
-}
-
-/// A key selected for one token, and the signed snapshot in force.
+/// A key selected for one token.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedIdpKey {
     pub key: Jwk,
-    pub snapshot: Arc<IdpKeySnapshot>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -155,12 +92,6 @@ pub enum KeyResolutionError {
     Fetch(#[from] JwksFetchError),
     #[error(transparent)]
     Document(#[from] JwksDocumentError),
-    #[error(transparent)]
-    SnapshotNotSigned(#[from] SnapshotNotSigned),
-    #[error("key snapshot is malformed: {0}")]
-    SnapshotInvalid(RootAuthorityShapeError),
-    #[error(transparent)]
-    SnapshotNotRecorded(#[from] SnapshotNotRecorded),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -169,8 +100,6 @@ pub enum IdpKeySourceError {
     NotAJwksRecord,
     #[error(transparent)]
     Document(#[from] JwksDocumentError),
-    #[error("provider id cannot name a registry key snapshot source: {0}")]
-    UnrepresentableProviderId(RootAuthorityShapeError),
 }
 
 enum Origin {
@@ -182,16 +111,13 @@ enum Origin {
 }
 
 struct KeySet {
-    snapshot: Arc<IdpKeySnapshot>,
+    keys: Vec<Jwk>,
     fetched_at: u64,
 }
 
 impl KeySet {
     fn find(&self, kid: &str) -> Option<&Jwk> {
-        self.snapshot
-            .keys
-            .iter()
-            .find(|key| key.kid.as_str() == kid)
+        self.keys.iter().find(|key| key.kid.as_str() == kid)
     }
 }
 
@@ -200,13 +126,13 @@ struct KeyState {
     current: Option<KeySet>,
     last_attempt: Option<u64>,
     /// The last refresh failed or was cancelled. No key resolves until a
-    /// refresh succeeds and its set is recorded.
+    /// refresh succeeds.
     refresh_failed: bool,
 }
 
 impl KeyState {
-    /// `now`, raised to the last fetch attempt so that attempts and
-    /// `observed_at` never move backwards for one source.
+    /// `now`, raised to the last fetch attempt so that attempts never move
+    /// backwards for one source.
     fn not_before(&self, now: u64) -> u64 {
         self.last_attempt.map_or(now, |attempt| now.max(attempt))
     }
@@ -216,47 +142,32 @@ impl KeyState {
 /// fixed by its inline `jwks`. Hold one instance per issuer; the fetch rate
 /// limit is per instance.
 pub struct PinnedIdpKeys {
-    issuer: Uri,
-    source: KeySnapshotSource,
     origin: Origin,
     policy: RefreshPolicy,
-    signer: ExchangeSigner,
-    sink: Arc<dyn KeySnapshotSink>,
     state: Mutex<KeyState>,
 }
 
 impl PinnedIdpKeys {
     /// Build the key source a validated `oidc_jwks` provider record pins.
-    /// Nothing is fetched or recorded until the first resolution.
+    /// Nothing is fetched until the first resolution.
     pub fn from_provider(
         identity: &EnterpriseProviderIdentity,
         fetcher: Arc<dyn JwksFetcher>,
-        signer: ExchangeSigner,
-        sink: Arc<dyn KeySnapshotSink>,
         policy: RefreshPolicy,
     ) -> Result<Self, IdpKeySourceError> {
-        let (source, origin) = match (identity.kind, &identity.jwks_url, &identity.jwks) {
-            (ProviderRecordKind::OidcJwks, Some(url), None) => (
-                KeySnapshotSource::JwksUrl(url.clone()),
-                Origin::Fetched {
-                    url: url.clone(),
-                    fetcher,
-                },
-            ),
-            (ProviderRecordKind::OidcJwks, None, Some(inline)) => (
-                KeySnapshotSource::parse(&format!("registry:{}", identity.provider_id))
-                    .map_err(IdpKeySourceError::UnrepresentableProviderId)?,
-                Origin::Inline(admit_keys(inline.keys.clone())?),
-            ),
+        let origin = match (identity.kind, &identity.jwks_url, &identity.jwks) {
+            (ProviderRecordKind::OidcJwks, Some(url), None) => Origin::Fetched {
+                url: url.clone(),
+                fetcher,
+            },
+            (ProviderRecordKind::OidcJwks, None, Some(inline)) => {
+                Origin::Inline(admit_keys(inline.keys.clone())?)
+            }
             _ => return Err(IdpKeySourceError::NotAJwksRecord),
         };
         Ok(Self {
-            issuer: identity.issuer.clone(),
-            source,
             origin,
             policy,
-            signer,
-            sink,
             state: Mutex::new(KeyState::default()),
         })
     }
@@ -296,16 +207,17 @@ impl PinnedIdpKeys {
             .as_ref()
             .ok_or(KeyResolutionError::KeySetUnavailable)?;
         let key = set.find(kid).ok_or(KeyResolutionError::UnknownKid)?;
-        if key.alg.is_some_and(|key_alg| key_alg != alg) {
+        if key
+            .alg
+            .as_ref()
+            .is_some_and(|key_alg| key_alg.as_str() != alg.as_str())
+        {
             return Err(KeyResolutionError::KeyAlgorithmMismatch);
         }
         if !key_supports(key, alg) {
             return Err(KeyResolutionError::KeyTypeMismatch);
         }
-        Ok(ResolvedIdpKey {
-            key: key.clone(),
-            snapshot: Arc::clone(&set.snapshot),
-        })
+        Ok(ResolvedIdpKey { key: key.clone() })
     }
 
     /// Run the scheduled refresh when the set has outlived
@@ -343,7 +255,7 @@ impl PinnedIdpKeys {
         })
     }
 
-    /// Obtain the key set and install it; a changed set is signed and recorded first.
+    /// Obtain the key set and install it.
     async fn install(&self, state: &mut KeyState, now: u64) -> Result<(), KeyResolutionError> {
         state.last_attempt = Some(now);
         state.refresh_failed = true;
@@ -351,21 +263,13 @@ impl PinnedIdpKeys {
             Origin::Fetched { url, fetcher } => admit_jwks_document(&fetcher.fetch(url).await?)?,
             Origin::Inline(keys) => keys.clone(),
         };
-        if let Some(current) = state
-            .current
-            .as_mut()
-            .filter(|set| set.snapshot.keys == keys)
-        {
+        if let Some(current) = state.current.as_mut().filter(|set| set.keys == keys) {
             current.fetched_at = now;
             state.refresh_failed = false;
             return Ok(());
         }
-        let snapshot = self
-            .signer
-            .sign_snapshot(&self.issuer, &self.source, keys, now)?;
-        self.sink.record(&snapshot).await?;
         state.current = Some(KeySet {
-            snapshot: Arc::new(snapshot),
+            keys,
             fetched_at: now,
         });
         state.refresh_failed = false;

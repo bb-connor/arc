@@ -302,12 +302,6 @@
       "schemaFile": "spec/schemas/chio-finding/v1/status-proof-input.schema.json"
     },
     {
-      "schema": "chio.frost.authorization.v1",
-      "artifactKind": "frost_authorization",
-      "introducedBy": "frost-quorum-substrate-v1",
-      "schemaFile": "spec/schemas/chio-frost/v1/authorization.schema.json"
-    },
-    {
       "schema": "chio.receipt-session-anchor.v1",
       "artifactKind": "receipt_session_anchor",
       "introducedBy": "receipt-session-anchor-v1",
@@ -996,12 +990,6 @@
       "artifactKind": "economic_simulation_scenario_result",
       "introducedBy": "economic-wind-tunnel-v1",
       "schemaFile": "spec/schemas/chio-econsim/v1/scenario-result.schema.json"
-    },
-    {
-      "schema": "chio.econsim.qualification-matrix.v1",
-      "artifactKind": "economic_simulation_qualification_matrix",
-      "introducedBy": "economic-wind-tunnel-v1",
-      "schemaFile": "spec/schemas/chio-econsim/v1/qualification-matrix.schema.json"
     },
     {
       "schema": "chio.correlated-finding.v1",
@@ -2954,34 +2942,6 @@
       "payloadSchemaFile": "spec/schemas/chio-wire/v1/fiscal/fiscal-schedule-body.schema.json"
     },
     {
-      "schema": "chio.frost.authorization-slot-checkpoint.v1",
-      "artifactKind": "frost_authorization_slot_checkpoint",
-      "introducedBy": "frost-quorum-substrate-v1",
-      "schemaFile": "spec/schemas/chio-frost/v1/authorization-slot-checkpoint.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/frost/frost-authorization-slot-checkpoint-body.schema.json"
-    },
-    {
-      "schema": "chio.frost.dkg-round2-sealed.v1",
-      "artifactKind": "frost_dkg_round2_sealed",
-      "introducedBy": "frost-sealed-ceremony-v1",
-      "schemaFile": "spec/schemas/chio-frost/v1/dkg-round2-sealed.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/frost/frost-dkg-round2-sealed-body.schema.json"
-    },
-    {
-      "schema": "chio.frost.epoch-checkpoint.v1",
-      "artifactKind": "frost_epoch_checkpoint",
-      "introducedBy": "frost-quorum-substrate-v1",
-      "schemaFile": "spec/schemas/chio-frost/v1/epoch-checkpoint.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/frost/frost-epoch-checkpoint-body.schema.json"
-    },
-    {
-      "schema": "chio.frost.roster.v1",
-      "artifactKind": "frost_roster",
-      "introducedBy": "frost-quorum-substrate-v1",
-      "schemaFile": "spec/schemas/chio-frost/v1/roster.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/frost/frost-roster-body.schema.json"
-    },
-    {
       "schema": "chio.governance-receipt.v1",
       "artifactKind": "chio_federation_governance_receipt",
       "introducedBy": "chio-final-architecture/v1",
@@ -3007,13 +2967,6 @@
       "artifactKind": "http_receipt",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/receipt/http-receipt.schema.json"
-    },
-    {
-      "schema": "chio.idp-key-snapshot.v1",
-      "artifactKind": "idp_key_snapshot",
-      "introducedBy": "root-authority-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/root_authority/idp-key-snapshot.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/root_authority/idp-key-snapshot-body.schema.json"
     },
     {
       "schema": "chio.key-binding-certificate.v1",
@@ -3707,12 +3660,6 @@
       "introducedBy": "swarm-authority-v1",
       "schemaFile": "spec/schemas/chio-swarm/v1/terminal-graph-receipt.schema.json",
       "payloadSchemaFile": "spec/schemas/chio-wire/v1/swarm/swarm-terminal-graph-receipt-body.schema.json"
-    },
-    {
-      "schema": "chio.tee-bless-audit.v1",
-      "artifactKind": "tee_bless_audit",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/runtime/tee-bless-audit.schema.json"
     },
     {
       "schema": "chio.tee-capture-frame.v1",

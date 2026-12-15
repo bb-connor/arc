@@ -144,17 +144,3 @@ fn genuine_recomputing_proof_verifies() {
         serde_json::from_value(fixture_value()).expect("genuine proof deserializes");
     verify_anchor_inclusion_proof(&proof).expect("genuine recomputing proof must verify");
 }
-
-#[test]
-fn production_register_has_no_eas_or_verax_source_protocol() {
-    let ids = chio_agent_web_interop::registered_source_protocol_ids();
-    assert!(!ids.is_empty());
-    for id in ids {
-        assert!(
-            !id.split(['-', '_', '.'])
-                .any(|segment| segment.eq_ignore_ascii_case("eas")
-                    || segment.eq_ignore_ascii_case("verax")),
-            "EAS/Verax must not be a registered source protocol, found `{id}`"
-        );
-    }
-}

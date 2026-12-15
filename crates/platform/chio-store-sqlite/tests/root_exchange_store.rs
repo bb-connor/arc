@@ -11,8 +11,7 @@ use chio_store_sqlite::root_exchange_store::{
     RootExchangeStoreError as E,
 };
 use support::{
-    digest, loaded_policy, snapshot, tags, Admit, Case, Env, Failing, Kind, RevokedTenant,
-    TestResult, NOW,
+    digest, loaded_policy, tags, Admit, Case, Env, Failing, Kind, RevokedTenant, TestResult, NOW,
 };
 
 #[test]
@@ -45,8 +44,6 @@ fn mint_inserts_root_replay_openings_and_retained_artifacts() -> TestResult {
     );
     let identity = support::identity()?;
     assert_eq!(env.store.provider_identity(&identity.digest()?)?, identity);
-    let snapshot = snapshot()?;
-    assert_eq!(env.store.idp_key_snapshot(&snapshot.digest()?)?, snapshot);
     Ok(())
 }
 
@@ -331,10 +328,6 @@ fn invalid_mint_requests_refuse_before_any_durable_step() -> TestResult {
             Box::new(|case| case.with_identity = false),
         ),
         (
-            MintRequestRefusal::KeySnapshotMismatch,
-            Box::new(|case| case.with_snapshot = false),
-        ),
-        (
             MintRequestRefusal::ArtifactMismatch,
             Box::new(|case| {
                 case.edit_context = |value| {
@@ -392,13 +385,6 @@ fn unknown_retained_digests_are_typed_missing_rows() -> TestResult {
         })
     );
     assert_eq!(
-        env.store.idp_key_snapshot(&unknown).err(),
-        Some(E::RetainedArtifactMissing {
-            kind: RetainedArtifact::KeySnapshot,
-            digest: unknown
-        })
-    );
-    assert_eq!(
         env.store.delegation_context(&unknown).err(),
         Some(E::DelegationContextMissing { digest: unknown })
     );
@@ -406,21 +392,6 @@ fn unknown_retained_digests_are_typed_missing_rows() -> TestResult {
         env.store.context_openings(&unknown)?,
         ContextOpenings::Unknown
     );
-    Ok(())
-}
-
-#[test]
-fn identical_snapshot_records_once() -> TestResult {
-    let env = Env::new()?;
-    let snapshot = snapshot()?;
-    let first = env
-        .store
-        .record_idp_key_snapshot(&snapshot, &env.fence, env.at(NOW))?;
-    let second = env
-        .store
-        .record_idp_key_snapshot(&snapshot, &env.fence, env.at(NOW + 1))?;
-    assert_eq!(first, second);
-    assert_eq!(env.store.idp_key_snapshot(&first)?, snapshot);
     Ok(())
 }
 

@@ -38,8 +38,11 @@ async fn adapter_discovers_jsonrpc_and_invokes_skill() {
     assert_eq!(requests.len(), 2);
     assert!(requests[0].contains("GET /.well-known/agent-card.json HTTP/1.1"));
     assert!(requests[1].contains("POST /rpc HTTP/1.1"));
-    assert!(requests[1].contains("Authorization: Bearer secret-token"));
-    assert!(requests[1].contains("A2A-Version: 1.0"));
+    assert!(has_header(
+        &requests[1],
+        "Authorization: Bearer secret-token"
+    ));
+    assert!(has_header(&requests[1], "A2A-Version: 1.0"));
     assert!(requests[1].contains("\"method\":\"SendMessage\""));
     assert!(requests[1].contains("\"targetSkillId\":\"research\""));
     server.join();
@@ -420,11 +423,17 @@ async fn adapter_generic_request_auth_surfaces_apply_to_discovery_and_invoke() {
     let requests = server.requests();
     assert_eq!(requests.len(), 2);
     assert!(requests[0].starts_with("GET /.well-known/agent-card.json?partner=alpha "));
-    assert!(requests[0].contains("X-Partner: partner-alpha"));
-    assert!(requests[0].contains("Cookie: partner_session=cookie-alpha"));
+    assert!(has_header(&requests[0], "X-Partner: partner-alpha"));
+    assert!(has_header(
+        &requests[0],
+        "Cookie: partner_session=cookie-alpha"
+    ));
     assert!(requests[1].starts_with("POST /message:send?partner=alpha "));
-    assert!(requests[1].contains("X-Partner: partner-alpha"));
-    assert!(requests[1].contains("Cookie: partner_session=cookie-alpha"));
+    assert!(has_header(&requests[1], "X-Partner: partner-alpha"));
+    assert!(has_header(
+        &requests[1],
+        "Cookie: partner_session=cookie-alpha"
+    ));
     server.join();
 }
 
