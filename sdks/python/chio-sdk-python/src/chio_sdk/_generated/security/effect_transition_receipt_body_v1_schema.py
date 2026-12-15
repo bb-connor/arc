@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: fb0611717f2ad2aeff942f9d1c86a3b150706318d21cab316babc3a8de369b56
+# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -59,7 +59,7 @@ class Target(BaseModel):
     tenant_id: response_state_transition_receipt_body_v1_schema.Identifier
 
 
-class Target7(BaseModel):
+class Target6(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -67,7 +67,7 @@ class Target7(BaseModel):
     session_id: response_state_transition_receipt_body_v1_schema.Identifier
 
 
-class Target8(BaseModel):
+class Target7(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -75,7 +75,7 @@ class Target8(BaseModel):
     lineage_id: response_state_transition_receipt_body_v1_schema.Identifier
 
 
-class Target9(BaseModel):
+class Target8(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -83,8 +83,8 @@ class Target9(BaseModel):
     affected_set_hash: response_state_transition_receipt_body_v1_schema.Digest
 
 
-class Target5(RootModel[Target | Target7 | Target8 | Target9]):
-    root: Target | Target7 | Target8 | Target9
+class Target4(RootModel[Target | Target6 | Target7 | Target8]):
+    root: Target | Target6 | Target7 | Target8
 
 
 class Effect(BaseModel):
@@ -94,7 +94,7 @@ class Effect(BaseModel):
     effect_id: response_state_transition_receipt_body_v1_schema.Identifier
     ordinal: conint(ge=0, le=65535)
     kind: Kind
-    target: Target5
+    target: Target4
     contribution_hash: response_state_transition_receipt_body_v1_schema.Digest
     observed_base_version_hash: response_state_transition_receipt_body_v1_schema.Digest
 

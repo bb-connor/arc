@@ -618,10 +618,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     signing_wrapper("chio.finding.hosted-quota-alert.v1", "hosted_quota_alert"),
     signing_wrapper("chio.finding.hosted-gc-receipt.v1", "hosted_gc_receipt"),
     signing_wrapper(
-        "chio.finding-status-operator-authorization.v1",
-        "finding_status_operator_authorization",
-    ),
-    signing_wrapper(
         "chio.finding.worker-capability.v1",
         "finding_worker_capability",
     ),

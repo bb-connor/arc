@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: fb0611717f2ad2aeff942f9d1c86a3b150706318d21cab316babc3a8de369b56
+# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -14,7 +14,7 @@ from .appraisal_report_schema import Appraisal, Artifact, ChioRuntimeAttestation
 from .appraisal_result_schema import Appraisal, ChioRuntimeAttestationAppraisalResultSignedBody, Claims, Evidence, ExporterPolicyOutcome, NormalizedAssertions, NormalizedClaim, Policy, Reason, Subject, VendorClaims, Verifier, WorkloadIdentity
 from .evidence_schema import AwsNitro, AzureMaa, ChioRuntimeAttestationEvidenceSignedBody, Claims, EnterpriseVerifier, Pcrs, WorkloadIdentity
 from .reference_values_schema import ChioRuntimeAttestationReferenceValuesSignedBody, Measurements
-from .trust_bundle_schema import Body, Body214, ChioRuntimeAttestationTrustBundleSignedBody, Descriptor, Measurements, ReferenceValue
+from .trust_bundle_schema import Body, Body216, ChioRuntimeAttestationTrustBundleSignedBody, Descriptor, Measurements, ReferenceValue
 from .verifier_descriptor_schema import ChioRuntimeAttestationVerifierDescriptorSignedBody
 
 __all__ = [
@@ -23,7 +23,7 @@ __all__ = [
     "AwsNitro",
     "AzureMaa",
     "Body",
-    "Body214",
+    "Body216",
     "ChioRuntimeAttestationAppraisalReportSignedBody",
     "ChioRuntimeAttestationAppraisalResultSignedBody",
     "ChioRuntimeAttestationEvidenceSignedBody",

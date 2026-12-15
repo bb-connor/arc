@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: fb0611717f2ad2aeff942f9d1c86a3b150706318d21cab316babc3a8de369b56
+# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -51,7 +51,7 @@ class ChioGovernedActiveResponseIntentBody(BaseModel):
     operator_capability_hash: constr(pattern=r"^[0-9a-f]{64}$")
     operator_capability_expires_at: conint(strict=True, ge=1)
     executor_subject: constr(
-        pattern=r"^pk1[.][A-Za-z0-9_-]{3456}$", min_length=3460, max_length=3460
+        pattern=r"^pk1\.[A-Za-z0-9_-]*$", min_length=3460, max_length=3460
     )
     canonical_plan_body: dict[str, Any] = Field(
         ...,
