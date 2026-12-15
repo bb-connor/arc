@@ -91,11 +91,3 @@ pub fn issue_signed_portable_negative_event(
         ))
     })
 }
-
-pub fn evaluate_portable_reputation_request(
-    request: &PortableReputationEvaluationRequest,
-) -> Result<PortableReputationEvaluation, CliError> {
-    let now = request.evaluated_at.unwrap_or(now_unix_secs()?);
-    evaluate_portable_reputation(request, now)
-        .map_err(|error| CliError::cli_other_error(error.to_string()))
-}

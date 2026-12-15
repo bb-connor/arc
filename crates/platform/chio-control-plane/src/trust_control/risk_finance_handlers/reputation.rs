@@ -184,16 +184,31 @@ pub(crate) async fn handle_issue_portable_negative_event(
     }
 }
 
+/// Refusal for portable reputation evaluation. Summaries and negative events
+/// are signed by other operators, so they verify only under a pinned partner
+/// issuer set, which the trust service does not hold. The service's own keys
+/// never stand in for an outside party's.
+pub(crate) const PORTABLE_REPUTATION_REQUIRES_PARTNER_ISSUERS: &str =
+    "PORTABLE_REPUTATION_REQUIRES_PARTNER_ISSUERS: portable reputation from other operators verifies only under a pinned partner issuer set, and none is configured";
+
 pub(crate) async fn handle_evaluate_portable_reputation(
     State(state): State<TrustServiceState>,
     headers: HeaderMap,
-    Json(request): Json<PortableReputationEvaluationRequest>,
+    Json(_request): Json<PortableReputationEvaluationRequest>,
 ) -> Response {
     if let Err(response) = validate_caller(&headers, &state.config, Scope::ReputationWrite) {
         return response;
     }
-    match service_runtime::reputation::evaluate_portable_reputation_request(&request) {
-        Ok(report) => Json(report).into_response(),
-        Err(error) => plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-    }
+    portable_reputation_refusal()
 }
+
+fn portable_reputation_refusal() -> Response {
+    plain_http_error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        PORTABLE_REPUTATION_REQUIRES_PARTNER_ISSUERS,
+    )
+}
+
+#[cfg(test)]
+#[path = "reputation_tests.rs"]
+mod tests;
