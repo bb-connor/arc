@@ -730,7 +730,7 @@ Processes already learn their cancellation from plain `inspect` (`state`) or fro
 
 | Option | Cost per wait | Call budget | Receipt | Op set |
 |---|---|---|---|---|
-| A. Reserved system mailbox channel | One mediated call (about 40 durable writes and 11 authority commits, M: `docs/architecture/AGENT_PROCESS_DIRECTION.md:162-166`) | Consumed | Yes | Unchanged |
+| A. Reserved system mailbox channel | One mediated call (about 40 durable writes and 11 authority commits, M: `docs/internal/architecture/AGENT_PROCESS_DIRECTION.md:162-166`) | Consumed | Yes | Unchanged |
 | B. Seventh worker op `wait` | Journal read | Not consumed | No | Grows to seven |
 | C. `inspect` gains optional `after_revision` and `wait_ms` | Journal read; under enforcement, read-only only after the enable-once fix (P2) | Not consumed | No | Unchanged |
 

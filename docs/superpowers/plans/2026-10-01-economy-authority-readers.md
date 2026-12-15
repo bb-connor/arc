@@ -18,7 +18,7 @@ Reqwest, existing evidence/settlement fixtures and source ratchets.
 
 **Spec:** `docs/superpowers/specs/2026-09-26-unrepresentable-defects-design.md`,
 mechanisms A/B/C; `docs/security/signed-json-boundaries.md`;
-`docs/reviews/2026-09-28-remaining-security-work.md`, item 2.
+`docs/history/reviews/2026-09-28-remaining-security-work.md`, item 2.
 
 **Base:** `593b642da96bba939e4ae26055f2ebe26b06668c`, existing isolated worktree
 `/tmp/arc-security-launch`, branch `packet/3-retention-accounting`.
@@ -94,11 +94,11 @@ Merkle authentication, bounded transport/nested input and a fenced clock.
 ## Execution record
 
 The per-task ledger and terminal evidence live in
-`docs/reviews/artifacts/2026-10-01-economy-authority-readers/`.
+`docs/history/reviews/artifacts/2026-10-01-economy-authority-readers/`.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [trust, guard, platform and economy readers review](../../reviews/2026-10-01-execution-review-trust-guard-platform-economy-readers.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [trust, guard, platform and economy readers review](../../history/reviews/2026-10-01-execution-review-trust-guard-platform-economy-readers.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** At the review tip, Task 1 was done, Tasks 2 and 3 were done apart from their consumer-compilation boxes (honestly open), and Task 4 was partly done with no review artifact. `66e9ecc5bd` and `f6c8c39067` then closed the consumer boxes and Task 4: `direct-consumers-2.json` compiles every direct consumer, `chio-cli` included, with exit 0.
 

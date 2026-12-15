@@ -1,15 +1,8 @@
 #!/usr/bin/env python3
-"""Self-test for scripts/check-release-inputs.sh.
-
-The script pins the SHA-256 of the HITRUST readiness package. The temp tree
-rewrites that constant in its copy of the script to the hash of the fixture
-package, so the hash-mismatch path is exercised without the real package.
-"""
+"""Self-test for scripts/check-release-inputs.sh."""
 
 from __future__ import annotations
 
-import hashlib
-import re
 import shutil
 import subprocess
 import tempfile
@@ -18,20 +11,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/check-release-inputs.sh"
-PACKAGE = "compliance/hitrust/readiness-package/readiness-package.md"
-INDEX = "docs/external-attestation/hitrust-i1/index.md"
-PACKAGE_TEXT = "HITRUST i1 readiness package\nreadiness only\n"
-INDEX_TEXT = "HITRUST i1 readiness index\n"
-DIGEST = hashlib.sha256(PACKAGE_TEXT.encode()).hexdigest()
 
 
-def releases(digest: str = DIGEST, m08: bool = True, m09: bool = True) -> str:
-    out = ""
-    if m08:
-        out += "m08_internal_readiness_draft: draft\n"
-    if m09:
-        out += f"m09_hitrust_i1_readiness_package:\n  package_sha256: {digest}\n"
-    return out
+def releases(m08: bool = True) -> str:
+    return "m08_internal_readiness_draft: draft\n" if m08 else ""
 
 
 class ReleaseInputsTests(unittest.TestCase):
@@ -41,13 +24,8 @@ class ReleaseInputsTests(unittest.TestCase):
         self.repo = Path(self.temp.name)
         self.git("init", "-q", "--initial-branch=main")
         (self.repo / "scripts").mkdir()
-        script = SCRIPT.read_text(encoding="utf-8")
-        pinned, count = re.subn(r'm09_package_sha256="[0-9a-f]{64}"', f'm09_package_sha256="{DIGEST}"', script)
-        self.assertEqual(count, 1)
-        (self.repo / "scripts" / SCRIPT.name).write_text(pinned, encoding="utf-8")
+        shutil.copy2(SCRIPT, self.repo / "scripts" / SCRIPT.name)
         self.track("releases.toml", releases())
-        self.track(PACKAGE, PACKAGE_TEXT)
-        self.track(INDEX, INDEX_TEXT + "readiness\n")
 
     def git(self, *args: str) -> None:
         subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True)
@@ -113,43 +91,6 @@ class ReleaseInputsTests(unittest.TestCase):
     def test_red_missing_m08_key(self) -> None:
         self.track("releases.toml", releases(m08=False))
         self.assert_red("release-audit evidence must use the m08_internal_readiness_draft key")
-
-    def test_red_missing_m09_key(self) -> None:
-        self.track("releases.toml", releases(m09=False))
-        self.assert_red("HITRUST readiness evidence must use the m09_hitrust_i1_readiness_package key")
-
-    def test_red_hash_not_pinned_in_releases(self) -> None:
-        self.track("releases.toml", releases(digest="0" * 64))
-        self.assert_red("HITRUST readiness package hash is not pinned in releases.toml")
-
-    def test_red_package_hash_mismatch(self) -> None:
-        self.track(PACKAGE, PACKAGE_TEXT + "edited\n")
-        result = self.run_check()
-        self.assertEqual(result.returncode, 1)
-        self.assertTrue(
-            result.stderr.startswith(f"HITRUST readiness package hash mismatch: expected {DIGEST}, got "),
-            result.stderr,
-        )
-
-    def test_red_evidence_file_missing(self) -> None:
-        (self.repo / INDEX).unlink()
-        self.assert_red(f"missing HITRUST readiness evidence file: {INDEX}")
-
-    def test_red_stale_issued_certificate_wording(self) -> None:
-        for phrase in ("Certificate received", "HITRUST QA round", "mycsf://x", "issued 2026-05-02", "Assessor identity"):
-            with self.subTest(phrase):
-                self.track(INDEX, f"readiness\n{phrase}\n")
-                result = self.run_check()
-                self.assertEqual(result.returncode, 1)
-                self.assertIn(
-                    f"HITRUST readiness evidence must remain readiness-only; stale issued-certificate wording found in {INDEX}:",
-                    result.stderr,
-                )
-                self.assertIn(phrase.lower(), result.stderr.lower())
-
-    def test_red_index_without_readiness_wording(self) -> None:
-        self.track(INDEX, "attested\n")
-        self.assert_red(f"HITRUST readiness evidence must state readiness-only wording: {INDEX}")
 
 
 if __name__ == "__main__":

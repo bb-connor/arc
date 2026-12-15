@@ -4,6 +4,7 @@
 
 use super::*;
 use chio_control_plane::enterprise_federation::EnterpriseProviderRegistry;
+use chio_test_support::ctx::TestUnwrap as _;
 
 pub(super) const ISSUER: &str = "https://issuer.enterprise.example";
 
@@ -60,7 +61,7 @@ pub(super) fn write_oversized_registry(path: &std::path::Path) {
 pub(super) fn signed_token(keypair: &Keypair) -> String {
     let header = URL_SAFE_NO_PAD.encode(
         serde_json::to_vec(&json!({
-            "alg": "EdDSA",
+            "alg": "ML-DSA-87",
             "typ": "JWT"
         }))
         .unwrap(),
@@ -82,7 +83,8 @@ pub(super) fn signed_token(keypair: &Keypair) -> String {
                 chio_core::crypto::ExemptFormat::JwsSigningInput,
                 signing_input.as_bytes(),
             )
-            .to_bytes(),
+            .test_unwrap("sign JWT")
+            .as_bytes(),
     );
     format!("{signing_input}.{signature}")
 }
@@ -157,7 +159,7 @@ impl Fixture {
         let keypair = Keypair::generate();
         let mut config = test_remote_config();
         config.auth_token = None;
-        config.auth_jwt_public_key = Some(keypair.public_key().to_hex());
+        config.auth_jwt_public_key = Some(keypair.public_key().to_text());
         config.auth_jwt_issuer = Some(ISSUER.to_string());
         config.auth_jwt_audience = Some("chio-mcp".to_string());
         config.enterprise_providers_file = Some(path.clone());

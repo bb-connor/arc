@@ -26,7 +26,7 @@ and repairs; the [earlier prose review](PROSE-REVIEW.md) retains its original sc
 The October 3 editorial revision changed no native source, proof program,
 comparison tool or experimental output. The October 5 review subsequently
 repaired implementation and evidence boundaries, as recorded in
-[evidence/pr1173-review/SECOND-REVIEW.md](evidence/pr1173-review/SECOND-REVIEW.md).
+evidence/pr1173-review/SECOND-REVIEW.md.
 Its source-bound native package passes 21 commands against 37,307 source files;
 historical qualifications retain their original scope. Hosted production
 acceptance and the independent publication gates remain separate.
@@ -38,7 +38,7 @@ The dynamic delegation profile D1 is implemented in
 `crates/kernel/chio-kernel/src/delegated_work.rs`. Its
 [protocol](../../research/dynamic-delegation/PROTOCOL.md) defines allocation,
 signatures, trust boundaries, accepted-output pricing and conservative sealing.
-Its [qualification](../../research/dynamic-delegation/evidence/qualification.json)
+Its qualification
 hashes current Rust/build/spec/tool inputs and fresh terminal command outputs.
 The standalone D1 example uses a durable integer rail fixture, two receiver
 keys and separate native stores under one administrator. That illustration does
@@ -129,7 +129,7 @@ it must not be used to conceal unexplained evidence drift.
 For reviewed source changes, the maintainer sequence is `make render`,
 `python3 tools/check.py --freeze`, then `make build`; the last rebuild must
 match the recorded PDF bytes.
-The recorded [toolchain](evidence/toolchain.json) identifies the TeX engine,
+The recorded toolchain identifies the TeX engine,
 package hashes and other tools. The build fixes its source date and omits
 PDF timestamps and trailer IDs. Byte-identical rebuilding was checked in that
 environment; a different TeX distribution may produce a different PDF and will
@@ -249,7 +249,7 @@ comparator and evidence checker remain available and are not counted as passing
 research experiments.
 
 September process experiments remain in
-`docs/market/open-agent-work/execution/`. They describe same-host role isolation,
+`docs/research/open-agent-work/execution/`. They describe same-host role isolation,
 actual process kills, signed transactions, owned observers and native custody.
 They are historical results, not fresh tests on the October merged candidate.
 The paper's evaluation labels that distinction rather than pooling suite counts.
@@ -261,7 +261,7 @@ specified tests reduce, but do not eliminate, correlated mistakes. It does not
 model disk loss or Byzantine SQL administrators. A competent ordinary application
 can instead use the same external escrow; Chio gets no monopoly on that option.
 
-The [ERC-8183 report](evidence/erc8183/REPORT.md) retains 76 passing upstream
+The ERC-8183 report retains 76 passing upstream
 tests and 20 comparison tests on unmodified upstream source at
 `142e669c1fd318486a4628395b629f033654dd06`. Both contracts use the same mock token,
 zero fees, capital and evaluator trust. The archive includes full command

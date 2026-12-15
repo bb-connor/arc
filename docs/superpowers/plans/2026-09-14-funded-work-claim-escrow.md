@@ -3,11 +3,11 @@
 This slice demonstrates one finalized allocation, one admitted W0 job, one
 verifier-established claim and one reconciled payment, together with rejection,
 refund, and an earned child claim that survives parent failure. Results are in
-[claim escrow results](../../market/open-agent-work/execution/05-claim-escrow-results.md).
+[claim escrow results](../../research/open-agent-work/execution/05-claim-escrow-results.md).
 
-**Design inputs:** [F1 contract draft](../../market/open-agent-work/execution/02-contract-draft.md),
-[escrow fit](../../market/open-agent-work/execution/01-escrow-fit.md),
-[Q1-Q10 qualification](../../market/open-agent-work/05-qualification.md) and the
+**Design inputs:** [F1 contract draft](../../research/open-agent-work/execution/02-contract-draft.md),
+[escrow fit](../../research/open-agent-work/execution/01-escrow-fit.md),
+[Q1-Q10 qualification](../../research/open-agent-work/05-qualification.md) and the
 [funding counterexample slice](2026-09-14-open-agent-work.md).
 
 The experimental contract, its scripts and the federated work example are not on
@@ -51,10 +51,10 @@ unknown broadcast state reconciles those same identities.
 
 ### Monetary state machine
 
-[`claim_model.py`](../../../examples/funded-work-model/claim_model.py) defines the
+`claim_model.py` defines the
 states Funded, Submitted, Payable, Paid, Rejected, TimedOut and Refunded, with
 execution-unknown as independent metadata. Its tests and the
-[bounded explorer](../../../examples/funded-work-model/claim_explorer.py) cover:
+bounded explorer cover:
 
 - exact submission replay and changed commitments;
 - early and late decisions, and payment/refund exclusion;
@@ -90,7 +90,7 @@ the child then withdraws.
 
 ### Paper/Security M4 integration
 
-[`06-native-integration.md`](../../market/open-agent-work/execution/06-native-integration.md)
+[`06-native-integration.md`](../../research/open-agent-work/execution/06-native-integration.md)
 records the selected Security M4 local acceptance commit
 `5d1a9ec0d900bd03ce55de903919d972be852d79` and how the paper behavior was
 applied to it in bounded slices:
@@ -112,27 +112,27 @@ Unfinalized, wrong-domain, reused or mismatched allocations deny before kernel
 dispatch and before a new reservation, as does reuse under a changed request
 identity or a fresh authority store. The native results are:
 
-- [funding admission](../../market/open-agent-work/execution/17-native-funding-admission.md):
+- [funding admission](../../research/open-agent-work/execution/17-native-funding-admission.md):
   verified private-chain funding, one original native operation and hold, actual
   W0 execution and crash recovery.
-- [native Finding and settlement](../../market/open-agent-work/execution/19-native-finding-claim-settlement.md):
+- [native Finding and settlement](../../research/open-agent-work/execution/19-native-finding-claim-settlement.md):
   retained native output, bounded custody, a signed asserted-class Finding,
   independent Python W0 verification, an observed claim and decision, and actual
   mock-token payout or refund on the original operation, hold and authorization.
   Worker SIGKILL recovery keeps those identities and exact transaction bytes.
-- [native resolution and earned child](../../market/open-agent-work/execution/21-native-resolution-earned-child.md):
+- [native resolution and earned child](../../research/open-agent-work/execution/21-native-resolution-earned-child.md):
   explicit original contractual authority for rejection or timeout of a recorded
   positive capture, retaining consumed budget while completing a zero-paid
   resolution. A separately funded child earns an unpaid claim before the parent
   is killed, then collects after the parent refund using its retained authority.
   The parent remains outcome-unknown and is never replayed.
-- [registered work and Finding acceptance](../../market/open-agent-work/execution/23-registered-work-finding-acceptance.md):
+- [registered work and Finding acceptance](../../research/open-agent-work/execution/23-registered-work-finding-acceptance.md):
   the registered agreement, submission, dependency and decision profile, mapped
   through the existing Finding verifier. Unavailable or unsupported required
   facets cannot mint a financial decision.
 
-The [recovery](../../market/open-agent-work/execution/10-recovery-review-results.md)
-and [lifecycle recovery](../../market/open-agent-work/execution/12-lifecycle-recovery-results.md)
+The [recovery](../../research/open-agent-work/execution/10-recovery-review-results.md)
+and [lifecycle recovery](../../research/open-agent-work/execution/12-lifecycle-recovery-results.md)
 results add durable exact signed transactions and real crash recovery around
 payment, submission, decision and refunds (16 W0 cases, 48 killed workers).
 Earlier operations remain observable after later Paid or Refunded transitions.

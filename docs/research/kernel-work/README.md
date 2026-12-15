@@ -32,11 +32,11 @@ Start with these documents in order:
 6. [Common model](MODEL.md), [fixtures](fixtures.json), [witness](WITNESS.md) and
    [G1 decision](G1-DECISION.md): shared semantics, repaired alternatives and the
    narrowed scientific route registered before implementation.
-7. [G2 results and reproducibility](results/G2.md): 66 variants per arm, bounded
+7. G2 results and reproducibility: 66 variants per arm, bounded
    exploration, controls, corrections and the exact evidence limits.
 
-8. [Native correspondence](results/native-crosswalk.md), [G3 comparison](results/G3.md),
-   [fresh critique](results/independent-review.md) and
+8. Native correspondence, G3 comparison,
+   fresh critique and
    [contribution decision](CONTRIBUTION-DECISION.md): Tasks 5-7 outcomes and remaining gates.
 
 ```mermaid

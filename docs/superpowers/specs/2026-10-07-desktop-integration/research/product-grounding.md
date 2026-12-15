@@ -6,7 +6,7 @@ unknown for unexecuted target-platform behavior. This is design evidence, not
 runtime qualification.
 
 [HOST-CONTRACT](../HOST-CONTRACT.md) owns the accepted systems boundary.
-[PROGRAM-MAP](../../../../architecture/PROGRAM-MAP.md) owns implementation pins,
+[PROGRAM-MAP](../../../../internal/architecture/PROGRAM-MAP.md) owns implementation pins,
 source reconciliation and predecessor gates. [CONSUMERS](../CONSUMERS.md) owns
 consumer acceptance; [QUALIFICATION](../QUALIFICATION.md) owns native and release
 failure cases. Public source references use the
@@ -50,7 +50,7 @@ application guides, examples and integration routes. `src/lib/docs-journeys.ts`
 defines learning sequences separately from that taxonomy.
 
 The article fetch reviewed 51 relevant live pages returning HTTP 200. The
-navigation group `/docs/integrations` itself returned 404; use its individual
+navigation group `/docs/guides/integrations` itself returned 404; use its individual
 integration routes. Published Federation has seven groups: Peer Trust; Treaties
 and Admission; Authority; Evidence and Reputation; Transport; Enterprise Identity;
 and Operations and Assurance. Several expanded pages are absent from the older

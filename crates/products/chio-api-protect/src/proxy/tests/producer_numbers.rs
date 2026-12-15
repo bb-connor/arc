@@ -1,5 +1,4 @@
 use super::*;
-use crate::proxy::test_custody::VerifiesUnderCustody as _;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sdk_producer_numbers_reach_evaluation_and_a_signed_receipt() {

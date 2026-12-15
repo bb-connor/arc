@@ -66,9 +66,9 @@ jobs:
         run: |
           set -euo pipefail
           for scenario in \
-            arena/scenarios/walking_skeleton.toml \
-            arena/scenarios/multi/two_agent_tool_exchange.toml \
-            arena/scenarios/multi/three_agent_triangular_delegation.toml; do
+            crates/core/chio-arena/scenarios/walking_skeleton.toml \
+            crates/core/chio-arena/scenarios/multi/two_agent_tool_exchange.toml \
+            crates/core/chio-arena/scenarios/multi/three_agent_triangular_delegation.toml; do
             if [ ! -f "${scenario}" ]; then
               echo "ERROR: ${scenario} is missing." >&2
               exit 1

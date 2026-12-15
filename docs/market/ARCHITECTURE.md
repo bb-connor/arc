@@ -2087,7 +2087,7 @@ entries land in the bounded qualification matrix
   server, bond/reservation/settlement authorities, and escrow neutral mediator -
   `docs/reference/CLAIM_REGISTRY.md`.
 - RELEASE_CANDIDATE Supported-Guarantee or Explicit-Non-Goal entries.
-- A `docs/release/CHIO_FINDING_MARKET_RUNBOOK.md` for the hosted surfaces
+- A `docs/history/release/CHIO_FINDING_MARKET_RUNBOOK.md` for the hosted surfaces
   (status feed cadence, challenge operations) per the service-runbook
   pattern.
 - Conformance evidence in the qualification Evidence Matrix (7.4).

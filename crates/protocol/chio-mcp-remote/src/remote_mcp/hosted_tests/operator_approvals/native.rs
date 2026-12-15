@@ -36,7 +36,9 @@ async fn ap23_mcp_signed_approval_executes_once_and_replay_survives_restart() ->
     let signed = token(&pending, &approver)?;
     assert_ne!(
         signed.approver,
-        super::super::support::kernel_receipt_keypair().public_key()
+        super::super::support::kernel_receipt_keypair()
+            .public_key()
+            .id()
     );
     let approved = body(decide(&state, &pending, &signed).await?, StatusCode::OK).await?;
     assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -102,14 +104,14 @@ async fn ap23_mcp_rejects_unconfigured_signers_and_altered_decision_bindings() -
     for mutation in 0..6 {
         let mut altered = good.body();
         match mutation {
-            0 => altered.subject = Keypair::generate().public_key(),
+            0 => altered.subject = Keypair::generate().public_key().id(),
             1 => altered.request_id = "changed-request".into(),
             2 => altered.governed_intent_hash = "ab".repeat(32),
             3 => altered.expires_at += 1,
             4 => altered.issued_at = altered.expires_at,
             _ => altered.threshold_proposal_hash = Some("cd".repeat(32)),
         }
-        let altered = GovernedApprovalToken::sign(altered, &approver)?;
+        let altered = GovernedApprovalToken::sign(altered, &fixture::approver_signer(&approver))?;
         assert_eq!(
             decide(&state, &pending, &altered).await?.status(),
             StatusCode::CONFLICT
@@ -119,7 +121,7 @@ async fn ap23_mcp_rejects_unconfigured_signers_and_altered_decision_bindings() -
     invalid_signature.signature = Keypair::generate().sign_exempt(
         chio_core::crypto::ExemptFormat::JwsSigningInput,
         b"unrelated message",
-    );
+    )?;
     assert_eq!(
         decide(&state, &pending, &invalid_signature).await?.status(),
         StatusCode::BAD_REQUEST
@@ -129,7 +131,7 @@ async fn ap23_mcp_rejects_unconfigured_signers_and_altered_decision_bindings() -
     assert_eq!(approved, repeated);
     let mut denied = good.body();
     denied.decision = chio_core::capability::governance::GovernedApprovalDecision::Denied;
-    let denied = GovernedApprovalToken::sign(denied, &approver)?;
+    let denied = GovernedApprovalToken::sign(denied, &fixture::approver_signer(&approver))?;
     assert_eq!(
         decide(&state, &pending, &denied).await?.status(),
         StatusCode::CONFLICT

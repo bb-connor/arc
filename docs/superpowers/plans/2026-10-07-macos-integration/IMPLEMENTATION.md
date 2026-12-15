@@ -21,7 +21,7 @@ Chio grants.
 [HOST-CONTRACT](../../specs/2026-10-07-desktop-integration/HOST-CONTRACT.md),
 [RELEASE](../../specs/2026-10-07-desktop-integration/RELEASE.md),
 [shared delivery plan](../2026-10-07-desktop-integration.md) and
-[PROGRAM-MAP](../../../architecture/PROGRAM-MAP.md).
+[PROGRAM-MAP](../../../internal/architecture/PROGRAM-MAP.md).
 
 **Identifiers.** Packets keep their IDs M0 to M11; they are macOS plan packets,
 not flows. Flows are HOST-M1 to HOST-M3 (unified roadmap section 12). Case IDs

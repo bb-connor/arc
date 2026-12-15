@@ -11,7 +11,7 @@ pre-release candidate. It is derived from the same local evidence set used by
 [QUALIFICATION.md](QUALIFICATION.md).
 
 The web3-runtime ladder now also has a focused reviewer pack in
-[CHIO_WEB3_PARTNER_PROOF.md](CHIO_WEB3_PARTNER_PROOF.md). That document should
+[CHIO_WEB3_PARTNER_PROOF.md](../history/release/CHIO_WEB3_PARTNER_PROOF.md). That document should
 be used for contract/oracle/anchor/settlement/interop/ops review rather than
 forcing partners to infer the web3 boundary from the broader repository pack.
 
@@ -219,8 +219,8 @@ target-chain factory, and rollout environment explicitly.
 - `target/release-qualification/conformance/nested-callbacks/report.md`
 - `target/release-qualification/logs/trust-cluster-repeat-run.log`
 - `target/release-qualification/web3-runtime/artifact-manifest.json`
-- [CHIO_WEB3_READINESS_AUDIT.md](CHIO_WEB3_READINESS_AUDIT.md)
-- [CHIO_WEB3_PARTNER_PROOF.md](CHIO_WEB3_PARTNER_PROOF.md)
+- [CHIO_WEB3_READINESS_AUDIT.md](../history/release/CHIO_WEB3_READINESS_AUDIT.md)
+- [CHIO_WEB3_PARTNER_PROOF.md](../history/release/CHIO_WEB3_PARTNER_PROOF.md)
 - [CHIO_RECEIPTS_PROFILE.md](../standards/CHIO_RECEIPTS_PROFILE.md)
 - [CHIO_PORTABLE_TRUST_PROFILE.md](../standards/CHIO_PORTABLE_TRUST_PROFILE.md)
 - [PROTOCOL.md](../../spec/PROTOCOL.md)

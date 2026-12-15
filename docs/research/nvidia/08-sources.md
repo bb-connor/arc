@@ -899,7 +899,7 @@ A vendor's page is VERIFIED as the vendor's statement about its own products and
 | [Microsoft Learn: What's new in Microsoft Entra Agent ID](https://learn.microsoft.com/en-us/entra/agent-id/whats-new-agent-id) | 2026-05-01 | VERIFIED | 07 |
 | [Microsoft open source blog: introducing the Agent Governance Toolkit](https://opensource.microsoft.com/blog/2026/04/02/introducing-the-agent-governance-toolkit-open-source-runtime-security-for-ai-agents) | 2026-04-02 | VERIFIED | 05, 06, 07 |
 | [Microsoft Security blog: Agent 365 generally available](https://www.microsoft.com/en-us/security/blog/2026/05/01/microsoft-agent-365-now-generally-available-expands-capabilities-and-integrations) | 2026-05-01 | VERIFIED | 01, 05, 06, 07 |
-| [microsoft/agent-governance-toolkit repository (AGT; includes docs/compliance/owasp-llm-top10-mapping.md)](https://github.com/microsoft/agent-governance-toolkit) | commit c07577d of 2026-09-28 | VERIFIED | 05, 06, 07 |
+| [microsoft/agent-governance-toolkit repository (AGT; includes docs/reference/compliance/owasp-llm-top10-mapping.md)](https://github.com/microsoft/agent-governance-toolkit) | commit c07577d of 2026-09-28 | VERIFIED | 05, 06, 07 |
 | [microsoft/agent-governance-toolkit: OpenShell skill integration](https://github.com/microsoft/agent-governance-toolkit/tree/main/agent-governance-python/agentmesh-integrations/openshell-skill) | 2026-08-03 | VERIFIED | background |
 | [microsoft/vscode: terminal sandbox MXC runtime](https://github.com/microsoft/vscode/blob/main/src/vs/platform/sandbox/common/terminalSandboxMxcRuntime.ts) | not documented | VERIFIED | background |
 | [Microsoft Security blog index](https://www.microsoft.com/en-us/security/blog) | read 2026-09-29 | VERIFIED | background |
@@ -1080,7 +1080,7 @@ Paths are relative to the repository root. Links use `../../../` from this direc
 |---|---|---|---|
 | [`docs/formal/CURRENT_STATE.md`](../../../docs/formal/CURRENT_STATE.md) | f5566d9a76, 2026-09-03 | Read at main | 02 |
 | [`docs/reference/CLAIM_REGISTRY.md`](../../../docs/reference/CLAIM_REGISTRY.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 03, 04, 05, 06, 07 |
-| [`docs/release/CHIO_WEB3_READINESS_AUDIT.md`](../../../docs/release/CHIO_WEB3_READINESS_AUDIT.md) | f5566d9a76, 2026-09-03 | Read at main | 07 |
+| [`docs/history/release/CHIO_WEB3_READINESS_AUDIT.md`](../../history/release/CHIO_WEB3_READINESS_AUDIT.md) | f5566d9a76, 2026-09-03 | Read at main | 07 |
 | [`docs/release/QUALIFICATION.md`](../../../docs/release/QUALIFICATION.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 03, 04, 05, 06, 07 |
 | [`docs/release/RELEASE_CANDIDATE.md`](../../../docs/release/RELEASE_CANDIDATE.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 03 |
 | [`docs/release/RISK_REGISTER.md`](../../../docs/release/RISK_REGISTER.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 03, 04, 06, 07 |
@@ -1105,7 +1105,7 @@ Paths are relative to the repository root. Links use `../../../` from this direc
 | [`spec/PROTOCOL.md`](../../../spec/PROTOCOL.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 03, 04, 05, 06, 07 |
 | [`spec/SECURITY.md`](../../../spec/SECURITY.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 03 |
 | [`spec/audit-log/export-schema.v1.json`](../../../spec/audit-log/export-schema.v1.json) | f5566d9a76, 2026-09-03 | Read at main | 02, 05, 06, 07 |
-| [`spec/ietf/draft-chio-protocol-00.md`](../../../spec/ietf/draft-chio-protocol-00.md) | f5566d9a76, 2026-09-03 | Read at main | 05, 07 |
+| `spec/ietf/draft-chio-protocol-00.md` | f5566d9a76, 2026-09-03 | Read at main | 05, 07 |
 | [`spec/registries/claim-registry.v1.json`](../../../spec/registries/claim-registry.v1.json) | f5566d9a76, 2026-09-03 | Read at main | 02, 06 |
 | [`spec/schemas/chio-runtime/v1`](../../../spec/schemas/chio-runtime/v1) | f5566d9a76, 2026-09-03 | Read at main | 02 |
 | [`spec/schemas/chio-runtime/v1/sandbox-attestation.schema.json`](../../../spec/schemas/chio-runtime/v1/sandbox-attestation.schema.json) | f5566d9a76, 2026-09-03 | Read at main | 03 |
@@ -1119,7 +1119,7 @@ Paths are relative to the repository root. Links use `../../../` from this direc
 |---|---|---|---|
 | [`AGENTS.md`](../../../AGENTS.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 05, 06, 07 |
 | [`README.md`](../../../README.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 04, 05, 06, 07 |
-| [`compliance/hitrust/operational-samples.md`](../../../compliance/hitrust/operational-samples.md) | f5566d9a76, 2026-09-03 | Read at main | 05, 06, 07 |
+| `compliance/hitrust/operational-samples.md` | f5566d9a76, 2026-09-03 | Read at main | 05, 06, 07 |
 | [`deploy`](../../../deploy) | f5566d9a76, 2026-09-03 | Read at main | 02, 07 |
 | [`deploy/README.md`](../../../deploy/README.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 04 |
 | [`deploy/cognition-market/kubernetes.yaml.template`](../../../deploy/cognition-market/kubernetes.yaml.template) | f5566d9a76, 2026-09-03 | Read at main | 06 |
@@ -1132,26 +1132,26 @@ Paths are relative to the repository root. Links use `../../../` from this direc
 | [`docs/assets/pillars.svg`](../../../docs/assets/pillars.svg) | f5566d9a76, 2026-09-03 | Read at main | 02 |
 | [`docs/assets/subhead-mobile.svg`](../../../docs/assets/subhead-mobile.svg) | f5566d9a76, 2026-09-03 | Read at main | 02 |
 | [`docs/assets/subhead.svg`](../../../docs/assets/subhead.svg) | f5566d9a76, 2026-09-03 | Read at main | 02 |
-| [`docs/compliance`](../../../docs/compliance) | f5566d9a76, 2026-09-03 | Read at main | 06, 07 |
-| [`docs/compliance/colorado-sb-24-205.md`](../../../docs/compliance/colorado-sb-24-205.md) | f5566d9a76, 2026-09-03 | Read at main | background |
-| [`docs/compliance/eu-ai-act-article-19.md`](../../../docs/compliance/eu-ai-act-article-19.md) | f5566d9a76, 2026-09-03 | Read at main | 06 |
-| [`docs/compliance/iso-42001.md`](../../../docs/compliance/iso-42001.md) | f5566d9a76, 2026-09-03 | Read at main | background |
-| [`docs/compliance/nist-ai-rmf.md`](../../../docs/compliance/nist-ai-rmf.md) | f5566d9a76, 2026-09-03 | Read at main | background |
-| [`docs/compliance/owasp-llm-top-10.md`](../../../docs/compliance/owasp-llm-top-10.md) | f5566d9a76, 2026-09-03 | Read at main | 02 |
-| [`docs/compliance/pci-dss-v4.md`](../../../docs/compliance/pci-dss-v4.md) | f5566d9a76, 2026-09-03 | Read at main | 02 |
+| [`docs/reference/compliance`](../../reference/compliance) | f5566d9a76, 2026-09-03 | Read at main | 06, 07 |
+| [`docs/reference/compliance/colorado-sb-24-205.md`](../../reference/compliance/colorado-sb-24-205.md) | f5566d9a76, 2026-09-03 | Read at main | background |
+| [`docs/reference/compliance/eu-ai-act-article-19.md`](../../reference/compliance/eu-ai-act-article-19.md) | f5566d9a76, 2026-09-03 | Read at main | 06 |
+| [`docs/reference/compliance/iso-42001.md`](../../reference/compliance/iso-42001.md) | f5566d9a76, 2026-09-03 | Read at main | background |
+| [`docs/reference/compliance/nist-ai-rmf.md`](../../reference/compliance/nist-ai-rmf.md) | f5566d9a76, 2026-09-03 | Read at main | background |
+| [`docs/reference/compliance/owasp-llm-top-10.md`](../../reference/compliance/owasp-llm-top-10.md) | f5566d9a76, 2026-09-03 | Read at main | 02 |
+| [`docs/reference/compliance/pci-dss-v4.md`](../../reference/compliance/pci-dss-v4.md) | f5566d9a76, 2026-09-03 | Read at main | 02 |
 | [`docs/conformance.md`](../../../docs/conformance.md) | f5566d9a76, 2026-09-03 | Read at main | 07 |
-| [`docs/distribution/apn-blog/aws-bedrock-mcp-listing.md`](../../../docs/distribution/apn-blog/aws-bedrock-mcp-listing.md) | f5566d9a76, 2026-09-03 | Read at main | 05, 06, 07 |
+| [`docs/internal/marketing/apn-blog/aws-bedrock-mcp-listing.md`](../../internal/marketing/apn-blog/aws-bedrock-mcp-listing.md) | f5566d9a76, 2026-09-03 | Read at main | 05, 06, 07 |
 | [`docs/guards/13-CODE-EXECUTION-GUARDS.md`](../../../docs/guards/13-CODE-EXECUTION-GUARDS.md) | f5566d9a76, 2026-09-03 | Read at main | 02 |
 | [`docs/guides/MIGRATING-FROM-MCP.md`](../../../docs/guides/MIGRATING-FROM-MCP.md) | f5566d9a76, 2026-09-03 | Read at main | 02 |
-| [`docs/install/PUBLISHING.md`](../../../docs/install/PUBLISHING.md) | f5566d9a76, 2026-09-03 | Read at main | 07 |
-| [`docs/install/README.md`](../../../docs/install/README.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 06 |
-| [`docs/integrations/HERMES.md`](../../../docs/integrations/HERMES.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 06, 07 |
-| [`docs/integrations/otel.md`](../../../docs/integrations/otel.md) | f5566d9a76, 2026-09-03 | Read at main | 02 |
-| [`docs/integrations/providers.md`](../../../docs/integrations/providers.md) | f5566d9a76, 2026-09-03 | Read at main | 02 |
+| [`docs/internal/release/PUBLISHING.md`](../../internal/release/PUBLISHING.md) | f5566d9a76, 2026-09-03 | Read at main | 07 |
+| [`docs/start-here/install/README.md`](../../start-here/install/README.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 06 |
+| [`docs/guides/integrations/HERMES.md`](../../guides/integrations/HERMES.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 06, 07 |
+| [`docs/guides/integrations/otel.md`](../../guides/integrations/otel.md) | f5566d9a76, 2026-09-03 | Read at main | 02 |
+| [`docs/guides/integrations/providers.md`](../../guides/integrations/providers.md) | f5566d9a76, 2026-09-03 | Read at main | 02 |
 | [`docs/market/README.md`](../../../docs/market/README.md) | f5566d9a76, 2026-09-03 | Read at main | 02 |
 | [`docs/operator-runbook/phi-policy.md`](../../../docs/operator-runbook/phi-policy.md) | f5566d9a76, 2026-09-03 | Read at main | 06 |
 | [`docs/reference/AGENT_PASSPORT_GUIDE.md`](../../../docs/reference/AGENT_PASSPORT_GUIDE.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 06 |
-| [`docs/reference/COMPETITIVE_LANDSCAPE.md`](../../../docs/reference/COMPETITIVE_LANDSCAPE.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 03, 05, 06, 07 |
+| [`docs/internal/strategy/COMPETITIVE_LANDSCAPE.md`](../../internal/strategy/COMPETITIVE_LANDSCAPE.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 03, 05, 06, 07 |
 | [`docs/reference/DID_CHIO_METHOD.md`](../../../docs/reference/DID_CHIO_METHOD.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 03, 06, 07 |
 | [`docs/reference/DPOP_INTEGRATION_GUIDE.md`](../../../docs/reference/DPOP_INTEGRATION_GUIDE.md) | f5566d9a76, 2026-09-03 | Read at main | 02 |
 | [`docs/reference/IDENTITY_FEDERATION_GUIDE.md`](../../../docs/reference/IDENTITY_FEDERATION_GUIDE.md) | f5566d9a76, 2026-09-03 | Read at main | 02 |
@@ -1223,7 +1223,7 @@ Code citations are grouped by crate. The Files column lists the paths cited insi
 | [`crates/observability/chio-lineage`](../../../crates/observability/chio-lineage) | `schemas/lineage-graph.v1.json`, `src/anchor.rs`, `src/schema.rs` | f5566d9a76, 2026-09-03 | Read at main | 02, 03, 04, 06 |
 | [`crates/observability/chio-otel-receipt-exporter`](../../../crates/observability/chio-otel-receipt-exporter) | `README.md` | f5566d9a76, 2026-09-03 | Read at main | background |
 | [`crates/observability/chio-siem`](../../../crates/observability/chio-siem) | `(crate)`, `ARCHITECTURE.md`, `README.md`, `src/alerting.rs`, `src/exporters/mod.rs`, `src/exporters/ocsf_exporter.rs`, `src/ocsf.rs` | f5566d9a76, 2026-09-03 | Read at main | 02, 03, 04, 05, 06, 07 |
-| [`crates/platform/chio-agent-web-interop`](../../../crates/platform/chio-agent-web-interop) | `README.md`, `src/protocols.rs` | f5566d9a76, 2026-09-03 | Read at main | 02, 07 |
+| `crates/platform/chio-agent-web-interop` | `README.md`, `src/protocols.rs` | f5566d9a76, 2026-09-03 | Read at main | 02, 07 |
 | [`crates/platform/chio-config`](../../../crates/platform/chio-config) | `src/schema.rs` | f5566d9a76, 2026-09-03 | Read at main | 03 |
 | [`crates/platform/chio-control-plane`](../../../crates/platform/chio-control-plane) | `src/attestation`, `src/attestation.rs`, `src/attestation/model.rs`, `src/attestation/verification.rs`, `src/durable_admission.rs`, `src/evidence_export/verification.rs`, `src/issuance/scope.rs`, `src/lib.rs`, `src/policy/types.rs`, `src/policy/util.rs`, `src/scim_lifecycle.rs`, `src/trust_control/config_and_public.rs`, `src/trust_control/finding_hosted_profile.rs`, `src/trust_control/passport_handlers.rs`, `src/trust_control/service_runtime/budget.rs`, `src/trust_control/service_types/requests.rs` | f5566d9a76, 2026-09-03 | Read at main | 02, 03, 04, 05, 06, 07 |
 | [`crates/platform/chio-finding-worker`](../../../crates/platform/chio-finding-worker) | `src/executor.rs`, `src/lib.rs`, `src/protocol.rs` | f5566d9a76, 2026-09-03 | Read at main | 02, 03 |
@@ -1251,7 +1251,7 @@ Code citations are grouped by crate. The Files column lists the paths cited insi
 | [`crates/trust/chio-custody-hw`](../../../crates/trust/chio-custody-hw) | `src/capability.rs` | f5566d9a76, 2026-09-03 | Read at main | 02 |
 | [`crates/trust/chio-did`](../../../crates/trust/chio-did) | `(crate)`, `src/lib.rs` | f5566d9a76, 2026-09-03 | Read at main | 02 |
 | [`crates/trust/chio-federation`](../../../crates/trust/chio-federation) | `src/bilateral_dsse/builder.rs`, `src/bilateral_dsse/types.rs`, `src/treaty.rs` | f5566d9a76, 2026-09-03 | Read at main | 02, 05 |
-| [`crates/trust/chio-federation-transport-iroh`](../../../crates/trust/chio-federation-transport-iroh) | the crate directory | f5566d9a76, 2026-09-03 | Read at main | 02 |
+| `crates/trust/chio-federation-transport-iroh` | the crate directory | f5566d9a76, 2026-09-03 | Read at main | 02 |
 | [`crates/trust/chio-governance`](../../../crates/trust/chio-governance) | `src/lease.rs` | f5566d9a76, 2026-09-03 | Read at main | 02, 03 |
 | [`crates/trust/chio-revocation-oracle`](../../../crates/trust/chio-revocation-oracle) | `ARCHITECTURE.md`, `src/api.rs`, `tests/swarm_revocation_e2e.rs` | f5566d9a76, 2026-09-03 | Read at main | 02, 03, 07 |
 | [`crates/trust/chio-selective-disclosure`](../../../crates/trust/chio-selective-disclosure) | the crate directory | f5566d9a76, 2026-09-03 | Read at main | 07 |
@@ -1263,9 +1263,9 @@ Code citations are grouped by crate. The Files column lists the paths cited insi
 | [`LICENSE`](../../../LICENSE) | the path itself | f5566d9a76, 2026-09-03 | Read at main | 06 |
 | [`crates/protocol`](../../../crates/protocol) | the path itself | f5566d9a76, 2026-09-03 | Read at main | 02, 06 |
 | [`examples/chio-3vendor`](../../../examples/chio-3vendor) | the path itself | f5566d9a76, 2026-09-03 | Read at main | 07 |
-| [`examples/istio-ext-authz/00-chio-sidecar-deployment.yaml`](../../../examples/istio-ext-authz/00-chio-sidecar-deployment.yaml) | the path itself | f5566d9a76, 2026-09-03 | Read at main | 06 |
-| [`integrations/mcp-adapter/registry/server.json`](../../../integrations/mcp-adapter/registry/server.json) | the path itself | f5566d9a76, 2026-09-03 | Read at main | 06 |
-| [`integrations/mcp-adapter/tests/agentcore_gateway_consumer.rs`](../../../integrations/mcp-adapter/tests/agentcore_gateway_consumer.rs) (renamed in #1514) | the path itself | f5566d9a76, 2026-09-03 | Read at main | 02, 05, 06 |
+| `examples/istio-ext-authz/00-chio-sidecar-deployment.yaml` | the path itself | f5566d9a76, 2026-09-03 | Read at main | 06 |
+| [`crates/protocol/chio-mcp-adapter-integration/registry/server.json`](../../../crates/protocol/chio-mcp-adapter-integration/registry/server.json) | the path itself | f5566d9a76, 2026-09-03 | Read at main | 06 |
+| `crates/protocol/chio-mcp-adapter-integration/tests/agentcore_gateway_consumer.rs` (renamed in #1514) | the path itself | f5566d9a76, 2026-09-03 | Read at main | 02, 05, 06 |
 | [`scripts/check-chio-treaty-bound-provenance.sh`](../../../scripts/check-chio-treaty-bound-provenance.sh) | the path itself | f5566d9a76, 2026-09-03 | Read at main | 02 |
 | [`scripts/check-chio-treaty-buyer-hero-loop.sh`](../../../scripts/check-chio-treaty-buyer-hero-loop.sh) | the path itself | f5566d9a76, 2026-09-03 | Read at main | 02 |
 | [`sdks/k8s`](../../../sdks/k8s) | the path itself | f5566d9a76, 2026-09-03 | Read at main | 06 |
@@ -1288,8 +1288,8 @@ Code citations are grouped by crate. The Files column lists the paths cited insi
 
 | File | Branch and commit | Status | Used in |
 |---|---|---|---|
-| `docs/integrations/acceptance/20260909/PROGRAM.md` | PR #1156, `7059c71ca8` (2026-09-10) | Read on branch | 02 |
-| `docs/strategy/chio-direction/19-priority-agent-integrations.md` | PR #1156, `7059c71ca8` (2026-09-10) | Read on branch | 02, 07 |
+| `docs/guides/integrations/acceptance/20260909/PROGRAM.md` | PR #1156, `7059c71ca8` (2026-09-10) | Read on branch | 02 |
+| `docs/internal/strategy/chio-direction/19-priority-agent-integrations.md` | PR #1156, `7059c71ca8` (2026-09-10) | Read on branch | 02, 07 |
 | `crates/kernel/chio-kernel/src/kernel/signing_authority.rs` | PR #1160, `f928453692` (2026-09-26) | Read on branch | 07 |
 | `crates/security/chio-active-response-authority` | PR #1160, `f928453692` (2026-09-26) | Read on branch | 03 |
 | `crates/security/chio-cage` | PR #1160, `f928453692` (2026-09-26) | Read on branch | 03 |
@@ -1299,7 +1299,7 @@ Code citations are grouped by crate. The Files column lists the paths cited insi
 | `crates/security/chio-secret-broker/README.md` | PR #1160, `f928453692` (2026-09-26) | Read on branch | 02 |
 | `crates/security/chio-secret-broker/src/generic_https.rs` | PR #1160, `f928453692` (2026-09-26) | Read on branch | 05, 06 |
 | `crates/security/chio-secret-broker/src/generic_https/rustls_transport.rs` | PR #1160, `f928453692` (2026-09-26) | Read on branch | 05, 06 |
-| `docs/reviews/2026-09-15-pr-portfolio.md` | PR #1160, `f928453692` (2026-09-26) | Read on branch | 06 |
+| `docs/history/reviews/2026-09-15-pr-portfolio.md` | PR #1160, `f928453692` (2026-09-26) | Read on branch | 06 |
 | `docs/security/active-defense-rollout.md` | PR #1160, `f928453692` (2026-09-26) | Read on branch | 02, 05 |
 | `docs/security/launch-status.md` | PR #1160, `f928453692` (2026-09-26) | Read on branch | 02 |
 

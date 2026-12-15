@@ -11,7 +11,7 @@ Status: specified, not implemented. Implementations emit and accept the formats 
 Sections in force until then: 5 (capability contract without `root_anchor`), 8.2, 8.3, 10.3 and "Inbound sender authority profile".
 
 The decision record is
-[ADR-0039](../docs/adr/ADR-0039-customer-hosted-root-exchange.md). A provider
+[ADR-0039](../../../../adr/ADR-0039-customer-hosted-root-exchange.md). A provider
 runs the root exchange inside its own `chio mcp serve-http` process. Every root
 capability that `serve-http` admits is signed by a pinned exchange key and
 carries a `root_anchor`.

@@ -2,9 +2,9 @@
 
 Status: both steps implemented locally on 2026-09-28. The sealed transport,
 durable inbox and focused verification are recorded in
-[sealed ceremony execution](../../reviews/2026-09-27-frost-sealed-ceremony-execution.md).
+[sealed ceremony execution](../../history/reviews/2026-09-27-frost-sealed-ceremony-execution.md).
 The earlier type split is recorded in
-[trust-boundary execution](../../reviews/2026-09-27-trust-boundary-execution.md).
+[trust-boundary execution](../../history/reviews/2026-09-27-trust-boundary-execution.md).
 This design is the precondition for the Wave 3 lane named in the hardening
 spec (H7) and the dispatch plan. Its original review was against
 `crates/trust/chio-federation-authority/src/frost_ceremony.rs` at integration
@@ -316,7 +316,7 @@ the complete inventory) applies to every type this note introduces.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [signed input and FROST review](../../reviews/2026-10-01-execution-review-signed-input-frost.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [signed input and FROST review](../../history/reviews/2026-10-01-execution-review-signed-input-frost.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** Conforms, including the full negative-test matrix and durable replay handling; the independent Python vector check passes.
 

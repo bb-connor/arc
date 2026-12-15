@@ -21,7 +21,7 @@ Inputs read for revision 2:
 - verifiable work and the agentic kernel roadmap (#1173);
 - the kernel north star and its eleven specs (#1174);
 - the public host plugins and `chio-bridge`;
-- priority-integrations doc 19 (`docs/strategy/chio-direction/19-priority-agent-integrations.md` on #1160);
+- priority-integrations doc 19 (`docs/internal/strategy/chio-direction/19-priority-agent-integrations.md` on #1160);
 - Omarchy upstream at `0f8af9be` and v4.0.4.
 
 Sequencing assumption (owner instruction): a spec may treat its predecessors as
@@ -384,7 +384,7 @@ implementation (the workbench) alongside.
 
 **Recommendation.**
 
-- Add a program map (an ADR or `docs/architecture/PROGRAM-MAP.md`). It names
+- Add a program map (an ADR or `docs/internal/architecture/PROGRAM-MAP.md`). It names
   the owner of each shared concept: task or work, recovery, events, stop,
   identity, confinement evidence, IPC, credentials and host qualification.
 - Adopt a "reference before redefine" rule. A spec that redefines an owned

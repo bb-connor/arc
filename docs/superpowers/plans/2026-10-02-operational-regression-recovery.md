@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust, Tokio, SQLite, Cargo, Python and GitHub Actions.
 
-**Spec:** The next queue in `docs/reviews/2026-10-02-ci-authority-time-repair-execution.md`; PB3 in `2026-10-01-execution-review-protocol-boundaries.md`, PR3/PR5 in `2026-10-01-execution-review-product-cli-provider-readers.md`, NC2 in `2026-10-01-execution-review-native-consumers.md`, TR2 in `2026-10-01-execution-review-trust-guard-platform-economy-readers.md` (all under `docs/reviews/`); `docs/security/trusted-time.md`.
+**Spec:** The next queue in `docs/history/reviews/2026-10-02-ci-authority-time-repair-execution.md`; PB3 in `2026-10-01-execution-review-protocol-boundaries.md`, PR3/PR5 in `2026-10-01-execution-review-product-cli-provider-readers.md`, NC2 in `2026-10-01-execution-review-native-consumers.md`, TR2 in `2026-10-01-execution-review-trust-guard-platform-economy-readers.md` (all under `docs/history/reviews/`); `docs/security/trusted-time.md`.
 
 ## Global constraints
 
@@ -75,7 +75,7 @@
 
 ### Task 6: Qualification, review and publication
 
-**Files:** Execution report and compact qualification artifact under `docs/reviews/`.
+**Files:** Execution report and compact qualification artifact under `docs/history/reviews/`.
 **Interfaces:** Prior task results feed exact commands, terminal logs/hashes and source manifests.
 
 - [x] Run formatting, warnings-denied Clippy for changed owners and affected source/CI contracts. Expected: terminal successful outcomes without exceptions.
@@ -84,4 +84,4 @@
 - [x] Commit and push the batch, verify remote SHA, confirm each task and propose the next queue.
 
 Results and bounded acceptance are recorded in
-[`2026-10-02-operational-regression-recovery-execution.md`](../../reviews/2026-10-02-operational-regression-recovery-execution.md).
+[`2026-10-02-operational-regression-recovery-execution.md`](../../history/reviews/2026-10-02-operational-regression-recovery-execution.md).

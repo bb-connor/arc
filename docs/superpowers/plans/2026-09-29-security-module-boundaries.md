@@ -89,7 +89,7 @@
 - [x] Record each task's result, evidence, scope rulings, and next batch in a committed execution report.
 
 
-Completion evidence: [execution record](../../reviews/2026-09-29-security-module-boundaries-execution.md).
+Completion evidence: [execution record](../../history/reviews/2026-09-29-security-module-boundaries-execution.md).
 The control-plane qualification uses the focused owner selection, three native
 ledger cases and exact compiler privacy probes. The slow parallel native-flow
 campaign remains explicitly unqualified after its diagnosed wall-clock expiry;
@@ -97,7 +97,7 @@ no full-workspace, native x86 or hosted acceptance is inferred from this batch.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [module ownership review](../../reviews/2026-10-01-execution-review-module-ownership.md), [campaign audit](../../reviews/2026-10-01-execution-review-campaign-audit.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [module ownership review](../../history/reviews/2026-10-01-execution-review-module-ownership.md), [campaign audit](../../history/reviews/2026-10-01-execution-review-campaign-audit.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** Tasks 1 to 4 conform: after normalizing moves, imports and visibility the four cuts leave 2, 13, 0 and 47 lines, all explained; no test was dropped or ignored and nothing was widened to `pub`. Task 5 is partial. The compiler now checks owner privacy that textual includes used to leave open.
 

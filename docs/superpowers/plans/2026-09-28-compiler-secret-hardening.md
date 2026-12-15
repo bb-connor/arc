@@ -32,13 +32,13 @@ policy remains enforced. No compatibility shims or historical wire readers.
 Structural/helper changes, remaining authority readers and candidate delivery
 remain separate packages in the remaining-work queue.
 
-Completed September 29. The [execution record](../../reviews/2026-09-29-compiler-secret-hardening-execution.md)
+Completed September 29. The [execution record](../../history/reviews/2026-09-29-compiler-secret-hardening-execution.md)
 contains terminal local checks, review dispositions and residual qualification
 boundaries. Completion of this batch does not close the parent roadmap.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [gates and toolchain review](../../reviews/2026-10-01-execution-review-gates-toolchain.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [gates and toolchain review](../../history/reviews/2026-10-01-execution-review-gates-toolchain.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** Tasks 1 to 3 and 5 are delivered locally and task 4 is partial. The claim that CI enforces this policy is false at the tip, because the required job fails before its gates run.
 

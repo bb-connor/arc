@@ -45,7 +45,7 @@ async fn ap23_mcp_redemption_refuses_signed_approval_after_retained_denial() -> 
     let approved = token(&pending, &approver)?;
     let mut denied_body = approved.body();
     denied_body.decision = GovernedApprovalDecision::Denied;
-    let denied = GovernedApprovalToken::sign(denied_body, &approver)?;
+    let denied = GovernedApprovalToken::sign(denied_body, &fixture::approver_signer(&approver))?;
     body(decide(&state, &pending, &denied).await?, StatusCode::OK).await?;
     assert_eq!(
         decide(&state, &pending, &approved).await?.status(),
@@ -65,7 +65,8 @@ async fn ap23_mcp_redemption_refuses_lifetime_beyond_expired_pending_record() ->
     let pending = fixture::submit_with_ttl(&state, &session, "ap23-expired-bypass", 1).await?;
     let mut approved_body = token(&pending, &approver)?.body();
     approved_body.expires_at += 60;
-    let approved = GovernedApprovalToken::sign(approved_body, &approver)?;
+    let approved =
+        GovernedApprovalToken::sign(approved_body, &fixture::approver_signer(&approver))?;
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(
         decide(&state, &pending, &approved).await?.status(),

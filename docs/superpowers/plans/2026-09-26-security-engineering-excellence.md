@@ -16,15 +16,15 @@ remove the one obstacle that prevents two parent packets from demonstrating thei
 own exit criteria.
 
 **Source:** findings Q1 to Q6 in
-[quality review pass 1](../../reviews/2026-09-26-security-code-quality-review.md),
+[quality review pass 1](../../history/reviews/2026-09-26-security-code-quality-review.md),
 R1 to R6 in
-[pass 2](../../reviews/2026-09-26-security-code-quality-review-pass-2.md), and
+[pass 2](../../history/reviews/2026-09-26-security-code-quality-review-pass-2.md), and
 P1 to P8 in
-[performance pass 3](../../reviews/2026-09-26-security-performance-review-pass-3.md),
-S1 to S6 in [pass 4](../../reviews/2026-09-26-security-review-pass-4.md), and T1 to T2
+[performance pass 3](../../history/reviews/2026-09-26-security-performance-review-pass-3.md),
+S1 to S6 in [pass 4](../../history/reviews/2026-09-26-security-review-pass-4.md), and T1 to T2
 in the [unrepresentable-defects design](../specs/2026-09-26-unrepresentable-defects-design.md)
-(pass 5), re-verified by the [pass 6](../../reviews/2026-09-26-review-validation-pass-6.md)
-and [pass 7](../../reviews/2026-09-26-review-validation-pass-7.md) validations,
+(pass 5), re-verified by the [pass 6](../../history/reviews/2026-09-26-review-validation-pass-6.md)
+and [pass 7](../../history/reviews/2026-09-26-review-validation-pass-7.md) validations,
 against `3cd73631a1` plus the uncommitted Packet 1 tree. Standing rules live in the
 [security engineering standard](../../security/engineering-standard.md).
 
@@ -38,20 +38,20 @@ acceptance. Packet 3 remains partial: arithmetic classifications, the historical
 retention stall, and stable-candidate scale evidence are still open.
 
 The current accounting batch and its remaining boundaries are recorded in
-[checked budget accounting](../../reviews/2026-09-27-checked-budget-accounting.md).
+[checked budget accounting](../../history/reviews/2026-09-27-checked-budget-accounting.md).
 The shared clock and response lifecycle batch is recorded in
-[shared clock and response assurance](../../reviews/2026-09-27-shared-clock-response-assurance.md).
+[shared clock and response assurance](../../history/reviews/2026-09-27-shared-clock-response-assurance.md).
 Correction 4A remains partial: its common contract and migrated owners are in
 place, while the remaining ambient-time inventory stays open. Broad module/pool
 migrations and operational pilot observation remain separate work. The user's no-compatibility instruction supersedes the
 original 1C migration proposal; inline execution supersedes the lane dispatch.
 
 The September 28 replay/expiry batch is recorded in
-[replay, expiry and lease accounting](../../reviews/2026-09-28-replay-expiry-execution.md).
+[replay, expiry and lease accounting](../../history/reviews/2026-09-28-replay-expiry-execution.md).
 It injects replay/outbox/kernel/serving clocks, removes the expiry-free nonce
 interface and deferred consumption, checks deadline arithmetic, and preserves
 rejection provenance in signed evidence. The next batch is recorded in
-[replay and commit clock completion](../../reviews/2026-09-28-replay-clock-completion.md).
+[replay and commit clock completion](../../history/reviews/2026-09-28-replay-clock-completion.md).
 It moves process-local DPoP, governed approval, source sealing and Finding commit
 time onto the shared fallible clock; preserves precise DPoP denial codes; and
 replaces receipt accounting clamps and uncapped sentinels with checked arithmetic
@@ -60,21 +60,21 @@ arithmetic sites (117 repaired, 386 pending) and 179 remaining ambient-clock
 occurrences. These are bounded advances in 3A/4A/4B and Packet 8.
 
 The signed-reader and tenant batch is committed at `f16d4e781c`. Its
-[execution record](../../reviews/2026-09-28-signed-reader-tenant-execution.md)
+[execution record](../../history/reviews/2026-09-28-signed-reader-tenant-execution.md)
 is the baseline for the implemented
 [kernel and SQLite correctness batch](2026-09-28-kernel-admission-reader-closure.md).
 That continuation classifies all 73 scoped baseline reader files and 264 pending
 arithmetic entries, migrates 22 production clock reads and dispositions 90 fixture
 occurrences, removes old retained-request format acceptance, and exercises signed
 authorization consumption through SQLite commit, replay, reopen and substitutions.
-The [batch record](../../reviews/2026-09-28-kernel-admission-reader-execution.md)
+The [batch record](../../history/reviews/2026-09-28-kernel-admission-reader-execution.md)
 contains its bounded local verification and mutation evidence.
 
 The current remaining inventories are 374 baseline decoder files, 122 pending
 arithmetic entries (516 classified, including 132 repaired), and 157 ambient-clock
 occurrences at 152 keys. All 85 SQLite tables have exercised runtime-family
 mappings; exhaustive per-statement/principal evidence is still separate work.
-The [remaining-work reconciliation](../../reviews/2026-09-28-remaining-security-work.md)
+The [remaining-work reconciliation](../../history/reviews/2026-09-28-remaining-security-work.md)
 groups the broader review/spec backlog. Remaining authority readers and rejection
 semantics are the next source batch; full candidate qualification remains open.
 
@@ -104,7 +104,7 @@ Packet 10  state recovery and isolation boundaries   <- NEW, 10.1 is COUPLED to 
 The external review of September 26 corrected four designs in this order (1B, 1C,
 10.1, 10.3) and the aggregation contract in 9.2; the corrected text is in place
 below and the dispositions are in
-[the review response](../../reviews/2026-09-26-external-design-review-response.md).
+[the review response](../../history/reviews/2026-09-26-external-design-review-response.md).
 The sequencing rule it set is adopted: finish the bounded production dry-run and
 its recovery and fuzz evidence first; keep gate work and CI repair independent;
 defer broad connection, module and toolchain migrations to separately reviewable
@@ -265,7 +265,7 @@ review pass that gates another packet's ability to demonstrate its exit criteria
 
 **Checkpoint (September 27):** Dispatch discriminants now retain registered
 codes through executor errors, scheduler retries, operator logs and signed
-receipt construction. The [execution record](../../reviews/2026-09-27-shared-clock-response-assurance.md)
+receipt construction. The [execution record](../../history/reviews/2026-09-27-shared-clock-response-assurance.md)
 records precise rejection tests and receipt tamper refusal. The broader source
 chain and per-rule mutation inventory remains open, so Correction 1D is partial.
 
@@ -361,7 +361,7 @@ original `PlanProvenance::Legacy` and obligation-retirement proposal is withdraw
 - [x] Preserve distinct verified committed-dispatch and committed-admission
       recovery authority for current-format plans.
 
-Evidence: [production response simulation](../../reviews/2026-09-27-production-response-simulation.md).
+Evidence: [production response simulation](../../history/reviews/2026-09-27-production-response-simulation.md).
 
 ---
 
@@ -451,7 +451,7 @@ and a recorded reason, and the new simulation report is not the first exception.
 **Implementation checkpoint (2026-09-27):** Separate x32 and i386-ABI probes are in
 the mandatory 78-case cage inventory (29 real enforcement cases). Both compile
 for x86_64; privileged native execution remains pending. See the
-[Packet 2 execution record](../../reviews/2026-09-27-runtime-boundary-execution.md).
+[Packet 2 execution record](../../history/reviews/2026-09-27-runtime-boundary-execution.md).
 
 **Exit:** The arch boundary is asserted by this repository, not assumed from a
 dependency.
@@ -506,7 +506,7 @@ launch regression typechecks there and requires x86_64 to execute.
 - [x] Retain the `saturating_*` and `wrapping_*` inventory in the security crates,
       kernel and stores: 638 source lines at `4c35ce7867`, including fixtures.
 - [ ] Finish classifying each site as correct-by-intent or defect. The retained
-      [inventory](../../reviews/2026-09-27-arithmetic-inventory.tsv) classifies 516
+      [inventory](../../history/reviews/2026-09-27-arithmetic-inventory.tsv) classifies 516
       sites (132 repaired sites); 122 remain explicitly pending. All previously
       pending kernel/SQLite rows now have evidenced dispositions.
 - [ ] A `wrapping_*` in an accounting, quota, counter or deadline path is a defect:
@@ -515,18 +515,18 @@ launch regression typechecks there and requires x86_64 to execute.
       underflow a guard should catch. Convert to `checked_*` with explicit handling,
       or annotate why clamping is the correct semantics there per standard rule 4.3.
 - [x] Record the completed classifications and pending entries so the next reviewer
-      can continue the sweep. [Execution evidence](../../reviews/2026-09-27-retention-accounting-execution.md)
+      can continue the sweep. [Execution evidence](../../history/reviews/2026-09-27-retention-accounting-execution.md)
       describes the checked monetary sums and the bounds on retained clamps.
-      [Authority/accounting continuation](../../reviews/2026-09-27-authority-accounting-execution.md)
+      [Authority/accounting continuation](../../history/reviews/2026-09-27-authority-accounting-execution.md)
       records atomic authority updates, checked expiry and holder/share arithmetic,
       and exact replication floors with rollback and contention regressions.
-      [Writer/checkpoint continuation](../../reviews/2026-09-27-writer-checkpoint-execution.md)
+      [Writer/checkpoint continuation](../../history/reviews/2026-09-27-writer-checkpoint-execution.md)
       records command-owned writer accounting, exact claim counts and removal of
       the unused pattern-based standing-approval API.
-      [Authentication/replay/lease continuation](../../reviews/2026-09-27-authentication-replay-leases-execution.md)
+      [Authentication/replay/lease continuation](../../history/reviews/2026-09-27-authentication-replay-leases-execution.md)
       records fallible session epochs, checked approval and proof deadlines,
       exact replay accounting and transactional lease/scheduler fencing.
-      [Replay/expiry continuation](../../reviews/2026-09-28-replay-expiry-execution.md)
+      [Replay/expiry continuation](../../history/reviews/2026-09-28-replay-expiry-execution.md)
       records shared replay clocks, signed-expiry nonce custody, checked renewal
       cutoffs, exact-window regressions and 92 additional census dispositions.
 
@@ -565,13 +565,13 @@ The September 28 gate pins 157 remaining occurrences including fixtures. The
 kernel/SQLite continuation migrated 22 production reads and classified its 90
 remaining fixture occurrences. The independent
 Finding commit clock has been removed; its shared fallible replacement samples
-inside the durable transaction and propagates clock faults without publishing a row. The [execution record](../../reviews/2026-09-27-shared-clock-response-assurance.md)
+inside the durable transaction and propagates clock faults without publishing a row. The [execution record](../../history/reviews/2026-09-27-shared-clock-response-assurance.md)
 records the migrated consumers and deadline classification. Repository-wide
 ambient-time replacement and classification remain open; this does not close Q5.
-The [replay/expiry continuation](../../reviews/2026-09-28-replay-expiry-execution.md)
+The [replay/expiry continuation](../../history/reviews/2026-09-28-replay-expiry-execution.md)
 adds durable replay and outbox clocks plus the kernel and serving-owner clock
 bindings. Every budget handle derived from one serving owner shares its fence.
-The [completion batch](../../reviews/2026-09-28-replay-clock-completion.md) also binds
+The [completion batch](../../history/reviews/2026-09-28-replay-clock-completion.md) also binds
 process-local DPoP and default approval custody to the kernel clock. Source seals
 refuse clock faults, and committed replay markers cannot regain rollback ownership.
 
@@ -617,9 +617,9 @@ September 29 execution: ranks 1-4 have named module/privacy owners with separate
 mechanical, visibility and formatting commits. The final review additionally
 sealed broker authority results, retained credential custody and reserved
 response-plan construction. See the
-[execution and qualification record](../../reviews/2026-09-29-security-module-boundaries-execution.md).
+[execution and qualification record](../../history/reviews/2026-09-29-security-module-boundaries-execution.md).
 Rank 5 is also implemented in the
-[native clock and test ownership record](../../reviews/2026-09-29-native-clock-test-ownership-execution.md):
+[native clock and test ownership record](../../history/reviews/2026-09-29-native-clock-test-ownership-execution.md):
 845 unchanged scenario bodies, 1,491 preserved compiled tests and migrated selectors.
 The same continuation removes all six duplicated byte domains and 37 duplicated
 schema values without changing identifier bytes. The broader module,
@@ -701,7 +701,7 @@ is the durable fix.
       proof and the production type share one definition of the bound.
 
 The budget transition batch is locally verified in the
-[checked accounting record](../../reviews/2026-09-27-checked-budget-accounting.md).
+[checked accounting record](../../history/reviews/2026-09-27-checked-budget-accounting.md).
 Primitive DTOs remain serialization/storage boundaries. Live arithmetic enters
 checked types; in-memory capture/reversal stage every participant before
 publication. The extracted scalar model retains its proved-precondition
@@ -785,7 +785,7 @@ required despite its measured cost.
 - [x] Do not convert all 420 sites on faith. Convert the paths 9.1 shows on the
       authorization critical path and record the delta.
 
-The [September 29 execution record](../../reviews/2026-09-29-sqlite-performance-retention-execution.md)
+The [September 29 execution record](../../history/reviews/2026-09-29-sqlite-performance-retention-execution.md)
 records the 16 selected reader functions, explicit capacity 64, all eight paired
 measurements and their local development-profile scope. Release/default-size
 qualification remains separate.
@@ -869,13 +869,13 @@ the 64 tenant-scoped tables, `receipt_store/bootstrap/open.rs` triggers.
       does, the fence is removed in the same change.
 - [ ] Do not reach for `parking_lot`: a non-poisoning mutex hides the panic.
 
-Implementation and local tests: [resumed execution](../../reviews/2026-09-26-resumed-execution.md).
+Implementation and local tests: [resumed execution](../../history/reviews/2026-09-26-resumed-execution.md).
 The September 28 owner run passes all 91 existing connection recovery cases across
 20 per-store modules. Transaction-only stores check verified rollback, denied
 rollback and committed state without an external-anchor phase. The unchanged
 rollback-failure regression passes against the shared production helper and fails
 against an isolated blind-recovery mutant. See the
-[reader, accounting and recovery continuation](../../reviews/2026-09-28-reader-accounting-recovery-execution.md).
+[reader, accounting and recovery continuation](../../history/reviews/2026-09-28-reader-accounting-recovery-execution.md).
 
 #### 10.2 Type the untrusted-serialization boundary (S2)
 
@@ -896,12 +896,12 @@ against an isolated blind-recovery mutant. See the
       role/row binding; remove malformed-input and lifecycle readback fallbacks.
 - [ ] Complete the broader wire/file/database reader census and migration.
 
-Implementation and focused evidence: [trust-boundary execution](../../reviews/2026-09-27-trust-boundary-execution.md).
-The subsequent [sealed ceremony batch](../../reviews/2026-09-27-frost-sealed-ceremony-execution.md)
+Implementation and focused evidence: [trust-boundary execution](../../history/reviews/2026-09-27-trust-boundary-execution.md).
+The subsequent [sealed ceremony batch](../../history/reviews/2026-09-27-frost-sealed-ceremony-execution.md)
 adds constrained canonical readers for every FROST store record. The
-[September 28 continuation](../../reviews/2026-09-28-reader-accounting-recovery-execution.md)
+[September 28 continuation](../../history/reviews/2026-09-28-reader-accounting-recovery-execution.md)
 adds 22 more constructor sites, private canonical custody and proof-result sealing.
-The [signed-reader batch](../../reviews/2026-09-28-signed-reader-tenant-execution.md)
+The [signed-reader batch](../../history/reviews/2026-09-28-signed-reader-tenant-execution.md)
 adds the workspace source inventory and named owner migrations. Semantic review
 of the remaining 374 raw-input-baseline files stays open after all 73 scoped
 kernel/SQLite owners were classified. The current gate pins 240 constrained
@@ -957,7 +957,7 @@ Current classification and gate limits: [tenant read contracts](../../security/t
       verifies signed checkpoints during transactional upgrade and checks the
       typed column on full and incremental reads, including archived evidence.
 
-[Writer/checkpoint execution evidence](../../reviews/2026-09-27-writer-checkpoint-execution.md)
+[Writer/checkpoint execution evidence](../../history/reviews/2026-09-27-writer-checkpoint-execution.md)
 records local migration, restart, archive and malformed-column coverage. The
 other Packet 10 boundaries remain open.
 
@@ -998,32 +998,32 @@ field is re-derived by a second parser.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1`. The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md); the program-level
-conformance table for every packet is in the [campaign audit](../../reviews/2026-10-01-execution-review-campaign-audit.md).
+Reviewed at `a2630c20a1`. The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md); the program-level
+conformance table for every packet is in the [campaign audit](../../history/reviews/2026-10-01-execution-review-campaign-audit.md).
 
 | Item | Verified status | Review |
 | --- | --- | --- |
-| 0.1 hygiene gate | Done | [gates and toolchain review](../../reviews/2026-10-01-execution-review-gates-toolchain.md) |
-| 0.2 overflow checks | Partial; the Lambda extension ships with overflow checks off (GT2) | [gates and toolchain review](../../reviews/2026-10-01-execution-review-gates-toolchain.md) |
-| 0.3 accounting lint | Done (49 files), box still unchecked | [campaign audit](../../reviews/2026-10-01-execution-review-campaign-audit.md) |
-| 0.4 domain gate | Partial; zero duplicate domains, 32 shape exceptions, self-test red (GT1) | [gates and toolchain review](../../reviews/2026-10-01-execution-review-gates-toolchain.md) |
-| 0.5 assertion gate | Done; catches one spelling of a weak assertion (GT13) | [gates and toolchain review](../../reviews/2026-10-01-execution-review-gates-toolchain.md) |
-| 1A, 1C, 1E | Done; no simulated or unbound plan reaches live dispatch | [response path review](../../reviews/2026-10-01-execution-review-response-path.md) |
-| 1B | Types done; the recovery-side runtime guards have no negative tests (RP1) | [response path review](../../reviews/2026-10-01-execution-review-response-path.md) |
-| 1D | Partial and regressed: `DispatchRejection` is stringified on the production kernel path (RP2); the simulator added 24 cause discards (RP3) | [response path review](../../reviews/2026-10-01-execution-review-response-path.md) |
-| 1F | Done in substance, boxes unchecked; the strict form was replaced by the native parser without amending this plan (SF6) | [signed input and FROST review](../../reviews/2026-10-01-execution-review-signed-input-frost.md) |
-| 2A, 2B | Done in source; the native probe has never run | [gates and toolchain review](../../reviews/2026-10-01-execution-review-gates-toolchain.md) |
-| 3A | Partial as recorded: 85 of 638 pending, 320 rows are fixtures | [accounting and clocks review](../../reviews/2026-10-01-execution-review-accounting-clocks.md) |
-| 4A | Partial and overstated: a production thread-local clock override (AC1), production `SystemClock` reads (AC2, RC9), gate blind to several forms (AC3) | [accounting and clocks review](../../reviews/2026-10-01-execution-review-accounting-clocks.md) |
-| 4B | 41 of 1,298 weak assertions converted (CA12) | [campaign audit](../../reviews/2026-10-01-execution-review-campaign-audit.md) |
-| Packet 7 | Ranks 1 to 5 done and behavior-preserving; run out of sequence (CA9) | [module ownership review](../../reviews/2026-10-01-execution-review-module-ownership.md) |
-| Packet 8 | Checklist done and tested on real write paths; the exit claim is not met because the types are opt-in | [accounting and clocks review](../../reviews/2026-10-01-execution-review-accounting-clocks.md) |
-| Packet 9 | Done to the letter; missed the largest measured cost (SR2); the analytics integrity check costs 3.5x to 15x for protection it does not give (SR3); 9.2 reworded before ticked (SR9) | [store and retention review](../../reviews/2026-10-01-execution-review-store-retention.md) |
-| 10.1 | Done and sound; the fence cannot be bypassed | [store and retention review](../../reviews/2026-10-01-execution-review-store-retention.md) |
-| 10.2 | Partial: 45 baseline files; the gate is blind to decode method (SF1) and self-certifiable (CA2); the census cannot see axum `Json<T>` (CA3); strict modes applied to unsigned input broke providers and fixtures (PR1, PB2, PR2, PR6) | [signed input and FROST review](../../reviews/2026-10-01-execution-review-signed-input-frost.md), [product, CLI and provider readers review](../../reviews/2026-10-01-execution-review-product-cli-provider-readers.md), [campaign audit](../../reviews/2026-10-01-execution-review-campaign-audit.md) |
-| 10.3 | Partial as recorded; the gate checks only that a named test exists | [signed input and FROST review](../../reviews/2026-10-01-execution-review-signed-input-frost.md) |
-| 10.4 | Done for the live database; archives were not migrated, so a store that used retention cannot accept receipts after the upgrade (SR1, High) | [store and retention review](../../reviews/2026-10-01-execution-review-store-retention.md) |
-| Parent Packets 5 and 6 | Not started; no hosted CI has run since `f25cd61f49` (CA1) | [campaign audit](../../reviews/2026-10-01-execution-review-campaign-audit.md) |
+| 0.1 hygiene gate | Done | [gates and toolchain review](../../history/reviews/2026-10-01-execution-review-gates-toolchain.md) |
+| 0.2 overflow checks | Partial; the Lambda extension ships with overflow checks off (GT2) | [gates and toolchain review](../../history/reviews/2026-10-01-execution-review-gates-toolchain.md) |
+| 0.3 accounting lint | Done (49 files), box still unchecked | [campaign audit](../../history/reviews/2026-10-01-execution-review-campaign-audit.md) |
+| 0.4 domain gate | Partial; zero duplicate domains, 32 shape exceptions, self-test red (GT1) | [gates and toolchain review](../../history/reviews/2026-10-01-execution-review-gates-toolchain.md) |
+| 0.5 assertion gate | Done; catches one spelling of a weak assertion (GT13) | [gates and toolchain review](../../history/reviews/2026-10-01-execution-review-gates-toolchain.md) |
+| 1A, 1C, 1E | Done; no simulated or unbound plan reaches live dispatch | [response path review](../../history/reviews/2026-10-01-execution-review-response-path.md) |
+| 1B | Types done; the recovery-side runtime guards have no negative tests (RP1) | [response path review](../../history/reviews/2026-10-01-execution-review-response-path.md) |
+| 1D | Partial and regressed: `DispatchRejection` is stringified on the production kernel path (RP2); the simulator added 24 cause discards (RP3) | [response path review](../../history/reviews/2026-10-01-execution-review-response-path.md) |
+| 1F | Done in substance, boxes unchecked; the strict form was replaced by the native parser without amending this plan (SF6) | [signed input and FROST review](../../history/reviews/2026-10-01-execution-review-signed-input-frost.md) |
+| 2A, 2B | Done in source; the native probe has never run | [gates and toolchain review](../../history/reviews/2026-10-01-execution-review-gates-toolchain.md) |
+| 3A | Partial as recorded: 85 of 638 pending, 320 rows are fixtures | [accounting and clocks review](../../history/reviews/2026-10-01-execution-review-accounting-clocks.md) |
+| 4A | Partial and overstated: a production thread-local clock override (AC1), production `SystemClock` reads (AC2, RC9), gate blind to several forms (AC3) | [accounting and clocks review](../../history/reviews/2026-10-01-execution-review-accounting-clocks.md) |
+| 4B | 41 of 1,298 weak assertions converted (CA12) | [campaign audit](../../history/reviews/2026-10-01-execution-review-campaign-audit.md) |
+| Packet 7 | Ranks 1 to 5 done and behavior-preserving; run out of sequence (CA9) | [module ownership review](../../history/reviews/2026-10-01-execution-review-module-ownership.md) |
+| Packet 8 | Checklist done and tested on real write paths; the exit claim is not met because the types are opt-in | [accounting and clocks review](../../history/reviews/2026-10-01-execution-review-accounting-clocks.md) |
+| Packet 9 | Done to the letter; missed the largest measured cost (SR2); the analytics integrity check costs 3.5x to 15x for protection it does not give (SR3); 9.2 reworded before ticked (SR9) | [store and retention review](../../history/reviews/2026-10-01-execution-review-store-retention.md) |
+| 10.1 | Done and sound; the fence cannot be bypassed | [store and retention review](../../history/reviews/2026-10-01-execution-review-store-retention.md) |
+| 10.2 | Partial: 45 baseline files; the gate is blind to decode method (SF1) and self-certifiable (CA2); the census cannot see axum `Json<T>` (CA3); strict modes applied to unsigned input broke providers and fixtures (PR1, PB2, PR2, PR6) | [signed input and FROST review](../../history/reviews/2026-10-01-execution-review-signed-input-frost.md), [product, CLI and provider readers review](../../history/reviews/2026-10-01-execution-review-product-cli-provider-readers.md), [campaign audit](../../history/reviews/2026-10-01-execution-review-campaign-audit.md) |
+| 10.3 | Partial as recorded; the gate checks only that a named test exists | [signed input and FROST review](../../history/reviews/2026-10-01-execution-review-signed-input-frost.md) |
+| 10.4 | Done for the live database; archives were not migrated, so a store that used retention cannot accept receipts after the upgrade (SR1, High) | [store and retention review](../../history/reviews/2026-10-01-execution-review-store-retention.md) |
+| Parent Packets 5 and 6 | Not started; no hosted CI has run since `f25cd61f49` (CA1) | [campaign audit](../../history/reviews/2026-10-01-execution-review-campaign-audit.md) |
 
 **Next:** finish the 13 Packet 10.2 baseline files inside TCB libraries and stop the census for the
 rest (CA4); fix SR1 and the decode-mode regressions; get the required job green on a pull request
