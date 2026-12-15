@@ -14,7 +14,7 @@ use crate::crypto::{PublicKey, Signature};
 
 use super::claims::{MatchClaims, RecordedClaimModes};
 use super::delegation_context::HolderClass;
-use super::jwk::JwsAlgorithm;
+use super::jwk::JwsAlgLabel;
 use super::wire::{
     canonical_public_key, canonical_public_keys, canonical_signature, check_items, check_nul_free,
     check_schema, check_unique, validated_type, Identifier, Sha256Digest,
@@ -43,7 +43,7 @@ pub struct RootPolicyMatch {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_identity_digest: Option<Sha256Digest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub allowed_algs: Option<Vec<JwsAlgorithm>>,
+    pub allowed_algs: Option<Vec<JwsAlgLabel>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claims: Option<MatchClaims>,
 }

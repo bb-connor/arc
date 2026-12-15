@@ -693,13 +693,6 @@
       }
     },
     {
-      "schema": "chio.cross-issuer-migration.v1",
-      "artifactKind": "cross_issuer_migration",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/federation/cross-issuer-migration.schema.json",
-      "title": "Chio cross issuer migration signed body"
-    },
-    {
       "schema": "chio.cumulative-approval-root.v1",
       "artifactKind": "cumulative_approval_root_binding",
       "introducedBy": "protocol-primitives-v1",
@@ -882,94 +875,6 @@
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/federation/federation-policy.schema.json",
       "title": "Chio federation policy signed body"
-    },
-    {
-      "schema": "chio.financial-agent-passport-presentation-challenge.v1",
-      "artifactKind": "agent_passport_presentation_challenge",
-      "introducedBy": "financial-credentials-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/trust/financial-agent-passport-presentation-challenge-body.schema.json",
-      "title": "chio.financial-agent-passport-presentation-challenge.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-trust/v1/financial-passport-presentation-challenge.schema.json"
-    },
-    {
-      "schema": "chio.financial-agent-passport-presentation-response.v1",
-      "artifactKind": "financial_agent_passport_presentation_response",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/trust/financial-agent-passport-presentation-response.schema.json",
-      "title": "Chio financial agent passport presentation response signed body",
-      "overrides": {
-        "/presentation/membershipProofs/*/proof/audit_path": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      }
-    },
-    {
-      "schema": "chio.financial-agent-passport.source-manifest.v1",
-      "artifactKind": "agent_passport_source_manifest",
-      "introducedBy": "financial-credentials-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/trust/financial-agent-passport-source-manifest-body.schema.json",
-      "title": "chio.financial-agent-passport.source-manifest.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-trust/v1/financial-agent-passport-source-manifest.schema.json"
-    },
-    {
-      "schema": "chio.financial.cross-issuer-entry-activation-decision.v1",
-      "artifactKind": "financial_cross_issuer_entry_activation_decision",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/financial/cross-issuer-entry-activation-decision.schema.json",
-      "title": "Chio financial cross issuer entry activation decision signed body"
-    },
-    {
-      "schema": "chio.financial.cross-issuer-migration.v1",
-      "artifactKind": "financial_cross_issuer_migration",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/financial/cross-issuer-migration.schema.json",
-      "title": "Chio financial cross issuer migration signed body"
-    },
-    {
-      "schema": "chio.financial.cross-issuer-trust-pack.v1",
-      "artifactKind": "financial_cross_issuer_trust_pack",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/financial/cross-issuer-trust-pack.schema.json",
-      "title": "Chio financial cross issuer trust pack signed body"
-    },
-    {
-      "schema": "chio.financial.cross-issuer.lifecycle-checkpoint-pin.v1",
-      "artifactKind": "financial_cross_issuer_lifecycle_checkpoint_pin",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/financial/cross-issuer-lifecycle-checkpoint-pin.schema.json",
-      "title": "Chio financial cross issuer lifecycle checkpoint pin signed body"
-    },
-    {
-      "schema": "chio.financial.cross-issuer.lifecycle-checkpoint.v1",
-      "artifactKind": "financial_cross_issuer_lifecycle_checkpoint",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/financial/cross-issuer-lifecycle-checkpoint.schema.json",
-      "title": "Chio financial cross issuer lifecycle checkpoint signed body"
-    },
-    {
-      "schema": "chio.financial.cross-issuer.lifecycle-generation-pin.v1",
-      "artifactKind": "financial_cross_issuer_lifecycle_generation_pin",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/financial/cross-issuer-lifecycle-generation-pin.schema.json",
-      "title": "Chio financial cross issuer lifecycle generation pin signed body"
-    },
-    {
-      "schema": "chio.financial.cross-issuer.lifecycle-result.v1",
-      "artifactKind": "financial_cross_issuer_lifecycle_result",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/financial/cross-issuer-lifecycle-result.schema.json",
-      "title": "Chio financial cross issuer lifecycle result signed body",
-      "overrides": {
-        "/sourceIndexProof/audit_path": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        }
-      }
     },
     {
       "schema": "chio.fincred.premium-history.v1",
@@ -2072,14 +1977,6 @@
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/receipt/http-receipt.schema.json",
       "title": "Chio http receipt signed body"
-    },
-    {
-      "schema": "chio.idp-key-snapshot.v1",
-      "artifactKind": "idp_key_snapshot",
-      "introducedBy": "root-authority-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/root_authority/idp-key-snapshot-body.schema.json",
-      "title": "chio.idp-key-snapshot.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-wire/v1/root_authority/idp-key-snapshot.schema.json"
     },
     {
       "schema": "chio.key-binding-certificate.v1",
@@ -3534,13 +3431,6 @@
       "envelopeSchemaFile": "spec/schemas/chio-swarm/v1/terminal-graph-receipt.schema.json"
     },
     {
-      "schema": "chio.tee-bless-audit.v1",
-      "artifactKind": "tee_bless_audit",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/runtime/tee-bless-audit.schema.json",
-      "title": "Chio tee bless audit signed body"
-    },
-    {
       "schema": "chio.tee-capture-frame.v1",
       "artifactKind": "tee_capture_frame",
       "introducedBy": "signing-wrapper-v1",
@@ -3689,9 +3579,6 @@
     "chio.declassification-grant.v1": [
       "/output/private_result",
       "/subject/lineage_seed"
-    ],
-    "chio.econsim.qualification-matrix.v1": [
-      "/cases/*/seed"
     ],
     "chio.finding.audit-epoch.v1": [
       "/seed_commitment",

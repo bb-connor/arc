@@ -350,13 +350,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         Some(("fiscal_continuity_checkpoint", "fiscal-constitutions-v1")),
     ),
     (
-        CHIO_ECONSIM_QUALIFICATION_MATRIX_V1_SCHEMA,
-        Some((
-            "economic_simulation_qualification_matrix",
-            "economic-wind-tunnel-v1",
-        )),
-    ),
-    (
         CHIO_OBLIGATION_STATUS_PROOF_V1_SCHEMA,
         Some(("obligation_status_proof", "receivables-factoring-v1")),
     ),
@@ -636,10 +629,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     (
         CHIO_POLICY_ACTIVATION_RECEIPT_V1_SCHEMA,
         Some(("policy_activation_receipt", "runtime-security-v1")),
-    ),
-    (
-        CHIO_RUNTIME_EXECUTION_LEASE_V1_SCHEMA,
-        Some(("runtime_execution_lease", "runtime-security-v1")),
     ),
     (
         CHIO_RUNTIME_TOOL_SERVER_ACK_V1_SCHEMA,

@@ -26,8 +26,8 @@ use chio_core::capability::token::CapabilityToken;
 use chio_core::crypto::{Keypair, PublicKey};
 use chio_core::rng::{Rng, RngError};
 use chio_core::root_authority::{
-    check_root_consistency, ClaimValue, EnterpriseProviderIdentity, HolderClass, IdpKeySnapshot,
-    Jwk, JwsAlgorithm, LoadedRootPolicy, RootConsistencyInput, RootPolicy, Sha256Digest,
+    check_root_consistency, ClaimValue, EnterpriseProviderIdentity, HolderClass, Jwk, JwsAlgorithm,
+    LoadedRootPolicy, RootConsistencyInput, RootPolicy, Sha256Digest,
 };
 use chio_core::{canonical_json_bytes, sha256};
 use p256::ecdsa::signature::Signer as _;
@@ -63,34 +63,6 @@ fn exchange_keypair() -> Keypair {
 
 fn policy_keypair() -> Keypair {
     Keypair::from_seed(&[1; 32])
-}
-
-/// The digest of a signed snapshot holding `keys`, as the key source reports it.
-fn snapshot_digest(keys: &[Value]) -> Sha256Digest {
-    let unsigned: IdpKeySnapshot = serde_json::from_value(json!({
-        "schema": "chio.idp-key-snapshot.v1",
-        "issuer": ISSUER,
-        "source": JWKS_URL,
-        "keys": keys,
-        "observed_at": NOW - 60,
-        "exchange_key": exchange_keypair().public_key(),
-        "signature": "00".repeat(64)
-    }))
-    .unwrap();
-    let signature = exchange_keypair()
-        .sign_wrapped(
-            chio_core::root_authority::CHIO_IDP_KEY_SNAPSHOT_SCHEMA,
-            &chio_core::canonical::CanonicalBytes::from_serializable(&unsigned.signing_body())
-                .unwrap(),
-        )
-        .unwrap();
-    let mut fields = unsigned.into_fields();
-    fields.signature = signature;
-    let snapshot = IdpKeySnapshot::new(fields).unwrap();
-    snapshot
-        .verify_signature(&exchange_keypair().public_key())
-        .unwrap();
-    snapshot.digest().unwrap()
 }
 
 fn idp_jwk(kid: &str) -> Value {
@@ -307,7 +279,6 @@ impl Rng for CountingRng {
 
 struct StubKeys {
     keys: Vec<Jwk>,
-    snapshot_digest: Sha256Digest,
     failure: Option<RootExchangeError>,
     any_kid: bool,
     calls: AtomicUsize,
@@ -320,7 +291,6 @@ impl StubKeys {
                 .iter()
                 .map(|key| serde_json::from_value(key.clone()).unwrap())
                 .collect(),
-            snapshot_digest: snapshot_digest(keys),
             failure: None,
             any_kid: false,
             calls: AtomicUsize::new(0),
@@ -346,10 +316,7 @@ impl IdpKeyLookup for StubKeys {
         self.keys
             .iter()
             .find(|key| self.any_kid || key.kid.as_str() == kid)
-            .map(|jwk| IdpKey {
-                jwk: jwk.clone(),
-                snapshot_digest: self.snapshot_digest,
-            })
+            .map(|jwk| IdpKey { jwk: jwk.clone() })
             .ok_or(RootExchangeError::UnknownKid)
     }
 }
@@ -479,10 +446,6 @@ async fn id_jag_exchange_prepares_a_root_consistent_with_its_anchor() {
         Some(ClaimValue::Plain(
             chio_core::root_authority::Text::new(CLIENT_ID).unwrap()
         ))
-    );
-    assert_eq!(
-        prepared.context().anchor.key_snapshot_digest,
-        Some(snapshot_digest(&[idp_jwk(IDP_KID)]))
     );
     assert_eq!(harness.keys.calls.load(Ordering::SeqCst), 1);
     assert_eq!(prepared.openings().len(), 2);

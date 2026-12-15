@@ -514,7 +514,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         "chio.swarm.route-plan-receipt-signature.v1",
         "swarm_route_plan_receipt_signature",
     ),
-    signing_wrapper("chio.tee-bless-audit.v1", "tee_bless_audit"),
     signing_wrapper("chio.tee-capture-frame.v1", "tee_capture_frame"),
     signing_wrapper("chio.trace-observation.v1", "trace_observation"),
     (
@@ -551,10 +550,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     (
         "chio.root-policy.v1",
         Some(("root_policy", "root-authority-v1")),
-    ),
-    (
-        "chio.idp-key-snapshot.v1",
-        Some(("idp_key_snapshot", "root-authority-v1")),
     ),
     (
         "chio.revocation-request.v1",

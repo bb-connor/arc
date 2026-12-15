@@ -17,8 +17,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
-use chio_attest_verify::VerifiedAttestation;
 use chio_chaos::{chaos_iterations, ChaosError};
+use chio_core_types::canonical::canonical_json_bytes;
+use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
+use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_core_types::receipt::metadata::DECISION_MODEL_WITNESS_METADATA_KEY;
 use chio_guards::{
     DecisionModelBinding, PredicateDagGuard, ScoreError, ScoreSource, Scores,
@@ -31,9 +33,11 @@ use chio_kernel::{
 use chio_loadgen::{LoadgenConfig, StackHarness, StoreBacking};
 use chio_predicate_dag::ATOM_WORDS;
 use chio_test_support::prelude::*;
-use chio_weights::{weights_hash_of, ModelCard, StringSet, VerifiedModelCard};
-use chrono::{TimeZone, Utc};
-use sha2::{Digest, Sha256};
+use chio_weights::{
+    verify_signed_model_card_at, weights_hash_of, ModelCard, StringSet, TrustedModelCardKeys,
+    VerifiedModelCard,
+};
+use chrono::{DateTime, TimeZone, Utc};
 
 /// Default round count for the fast PR tier. The nightly lane raises
 /// `CHIO_CHAOS_ITERATIONS`.
@@ -261,7 +265,13 @@ fn deny_on_atom_zero() -> Vec<u8> {
     bytes
 }
 
-fn verified_card(artifact: &[u8]) -> VerifiedModelCard {
+/// Sign the card under a generated OperatorConfig publisher and verify it
+/// under the pinned publisher set, as a host would before loading.
+fn verified_card(
+    artifact: &[u8],
+    publisher: &Keypair,
+    trusted: &TrustedModelCardKeys,
+) -> VerifiedModelCard {
     let card = ModelCard::new(
         weights_hash_of(artifact),
         StringSet::new(["tool:*"]),
@@ -276,19 +286,17 @@ fn verified_card(artifact: &[u8]) -> VerifiedModelCard {
             .test_unwrap(),
     )
     .test_unwrap();
-    let mut subject_digest_sha256 = [0u8; 32];
-    subject_digest_sha256.copy_from_slice(&Sha256::digest(card.to_canonical_json().test_unwrap()));
-    VerifiedModelCard {
-        card,
-        attestation: VerifiedAttestation {
-            subject_digest_sha256,
-            certificate_identity: "https://example.com/issuer".into(),
-            certificate_oidc_issuer: "https://token.example.com".into(),
-            rekor_log_index: 7,
-            rekor_inclusion_verified: true,
-            signed_at: std::time::SystemTime::UNIX_EPOCH,
-        },
-    }
+    let signer = RoleSigner::new(AuthorityRole::OperatorConfig, Arc::new(publisher.clone()));
+    let envelope = SignedExportEnvelope::sign(card, &signer).test_unwrap();
+    let bytes = canonical_json_bytes(&envelope).test_unwrap();
+    verify_signed_model_card_at(&bytes, trusted, card_now()).test_expect("verify the model card")
+}
+
+/// A fixed authority reading inside the card's validity window.
+fn card_now() -> DateTime<Utc> {
+    Utc.with_ymd_and_hms(2026, 7, 1, 0, 0, 0)
+        .single()
+        .test_unwrap()
 }
 
 /// A score source that is down: it counts every call and never returns scores.
@@ -320,9 +328,11 @@ fn chaos_decision_model_scorer_outage_denies_with_a_fallback_witness() {
     let mut harness = StackHarness::boot(&config).test_expect("boot stack");
 
     let artifact = deny_on_atom_zero();
+    let publisher = Keypair::generate();
+    let trusted = TrustedModelCardKeys::new([publisher.public_key()]).test_unwrap();
     let calls = Arc::new(AtomicU64::new(0));
     let guard = PredicateDagGuard::load(
-        &verified_card(&artifact),
+        &verified_card(&artifact, &publisher, &trusted),
         &artifact,
         Box::new(UnavailableScores {
             calls: Arc::clone(&calls),
@@ -332,6 +342,8 @@ fn chaos_decision_model_scorer_outage_denies_with_a_fallback_witness() {
             requested_tools: StringSet::new(Vec::<String>::new()),
         },
         1_000,
+        &trusted,
+        card_now(),
     )
     .test_expect("load the decision model");
     harness.add_guard(Box::new(guard));

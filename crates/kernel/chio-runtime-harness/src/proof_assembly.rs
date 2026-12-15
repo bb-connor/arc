@@ -1,14 +1,11 @@
 use std::path::Path;
 
 use crate::admission_loop::RuntimeLoopbackAdmissionOutput;
-use crate::buyer_closure::build_runtime_loopback_buyer_closure;
 use crate::evidence_io::{
     canonical_sha256_json, write_json_string, write_runtime_json_artifact,
     write_runtime_json_artifact_string,
 };
-use crate::proof_parity::{
-    materialize_final_runtime_proof_parity_report, ExpectedBuyerClosureParity,
-};
+use crate::proof_parity::materialize_final_runtime_proof_parity_report;
 use crate::scenario::RuntimeLoopbackStep;
 use crate::RuntimeLoopbackError;
 
@@ -42,6 +39,7 @@ pub(crate) fn step_admission_binding(
 }
 
 pub(crate) fn assemble_runtime_loopback_outputs(
+    seeds: &chio_attest_loopback::LoopbackRoleSeeds,
     run_id: &str,
     steps: &[RuntimeLoopbackStep],
     out_dir: &Path,
@@ -55,7 +53,6 @@ pub(crate) fn assemble_runtime_loopback_outputs(
         mut evidence_paths,
         mut evidence_manifest_entries,
         live_tool_receipts,
-        live_treaty_contexts,
     } = admission;
     let mut step_evidence = Vec::new();
     let mut source_records = Vec::new();
@@ -82,86 +79,36 @@ pub(crate) fn assemble_runtime_loopback_outputs(
             })
             .collect::<Result<Vec<_>, _>>()?;
         proof_checks.push("runtime_kernel_receipts.captured".to_string());
-        let baseline_package =
-            chio_attest_loopback::proof_package_from_runtime_receipts(live_tool_receipts.clone())
-                .map_err(|error| {
-                RuntimeLoopbackError::message(format!(
-                    "Chio runtime proof package build from live receipts: {error}"
-                ))
-            })?;
-        let baseline_receipt_hashes = baseline_package
+        let package = chio_attest_loopback::proof_package_from_runtime_receipts(
+            seeds,
+            live_tool_receipts.clone(),
+        )
+        .map_err(|error| {
+            RuntimeLoopbackError::message(format!(
+                "Chio runtime proof package build from live receipts: {error}"
+            ))
+        })?;
+        let package_receipt_hashes = package
             .tool_receipts
             .iter()
             .map(|receipt| {
                 canonical_sha256_json(receipt, "Chio runtime package receipt canonical hash")
             })
             .collect::<Result<Vec<_>, _>>()?;
-        if baseline_receipt_hashes != captured_receipt_hashes {
+        if package_receipt_hashes != captured_receipt_hashes {
             return Err(RuntimeLoopbackError::message(
                 "Chio runtime proof package did not preserve captured live receipts".to_string(),
             ));
         }
         proof_checks.push("runtime_live_receipts.bound_to_proof_package".to_string());
-        let buyer_closure_step = steps.iter().enumerate().find(|(index, step)| {
-            step.admission_bundle.destructive
-                && step.admission_bundle.governance_receipt_id.is_some()
-                && live_treaty_contexts
-                    .get(*index)
-                    .and_then(Option::as_ref)
-                    .is_some()
-        });
-        let (mut package, buyer_closure) = if let Some((index, step)) = buyer_closure_step {
-            let treaty_context = live_treaty_contexts
-                .get(index)
-                .and_then(Option::as_ref)
-                .ok_or_else(|| {
-                    RuntimeLoopbackError::message(format!(
-                        "Chio runtime buyer closure missing treaty context for step {index}"
-                    ))
-                })?;
-            let (package, closure) = build_runtime_loopback_buyer_closure(
-                index,
-                step,
-                treaty_context,
-                &baseline_package,
-                now_unix_ms,
-            )?;
-            proof_checks.push("runtime_treaty_buyer_closure.bound".to_string());
-            (package, Some(closure))
-        } else {
-            (baseline_package, None)
-        };
-        if package.selective_disclosure_proof.subject_sha256_hex
-            == static_baseline
-                .package
-                .selective_disclosure_proof
-                .subject_sha256_hex
-        {
-            package.selective_disclosure_proof =
-                static_baseline.package.selective_disclosure_proof.clone();
-        }
-        let package_receipt_hashes = package
-            .tool_receipts
-            .iter()
-            .map(|receipt| {
-                canonical_sha256_json(receipt, "Chio runtime final package receipt hash")
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        if package_receipt_hashes != captured_receipt_hashes {
-            return Err(RuntimeLoopbackError::message(
-                "Chio runtime final proof package did not preserve captured live receipts"
-                    .to_string(),
-            ));
-        }
         let context = chio_attest_loopback::verification_context();
         let trust_bundle_document =
-            chio_attest_loopback::verifier_trust_bundle_document_for_package(&package).map_err(
-                |error| {
+            chio_attest_loopback::verifier_trust_bundle_document_for_package(seeds, &package)
+                .map_err(|error| {
                     RuntimeLoopbackError::message(format!(
                         "Chio runtime verifier trust bundle build: {error}"
                     ))
-                },
-            )?;
+                })?;
         let trust_bundle =
             chio_attest_buyer_core::trust_bundle::ChioVerifierTrustBundle::from_document(
                 trust_bundle_document.clone(),
@@ -382,63 +329,6 @@ pub(crate) fn assemble_runtime_loopback_outputs(
             });
         }
 
-        if let Some(closure) = buyer_closure.as_ref() {
-            write_runtime_json_artifact(
-                out_dir,
-                "cross_boundary_admission_report",
-                "cross-boundary-admission-report.json",
-                &closure.admission_report,
-                "Chio runtime buyer closure admission report JSON",
-                &mut evidence_manifest_entries,
-                &mut evidence_paths,
-            )?;
-            write_runtime_json_artifact(
-                out_dir,
-                "cross_kernel_continuation",
-                "cross-kernel-continuation.json",
-                &closure.continuation,
-                "Chio runtime buyer closure continuation JSON",
-                &mut evidence_manifest_entries,
-                &mut evidence_paths,
-            )?;
-            write_runtime_json_artifact(
-                out_dir,
-                "receipt_lineage_statement",
-                "receipt-lineage-statement.json",
-                &closure.lineage_statement,
-                "Chio runtime buyer closure lineage statement JSON",
-                &mut evidence_manifest_entries,
-                &mut evidence_paths,
-            )?;
-            write_runtime_json_artifact(
-                out_dir,
-                "receipt_lineage_bundle",
-                "receipt-lineage-bundle.json",
-                &closure.lineage_bundle,
-                "Chio runtime buyer closure lineage bundle JSON",
-                &mut evidence_manifest_entries,
-                &mut evidence_paths,
-            )?;
-            write_runtime_json_artifact(
-                out_dir,
-                "bilateral_invocation",
-                "bilateral-invocation.json",
-                &closure.bilateral_invocation,
-                "Chio runtime buyer closure bilateral invocation JSON",
-                &mut evidence_manifest_entries,
-                &mut evidence_paths,
-            )?;
-            write_runtime_json_artifact(
-                out_dir,
-                "bilateral_dsse_envelope",
-                "bilateral-dsse-envelope.json",
-                &closure.bilateral_dsse,
-                "Chio runtime buyer closure bilateral DSSE JSON",
-                &mut evidence_manifest_entries,
-                &mut evidence_paths,
-            )?;
-        }
-
         let proof_package_canonical_sha256 = canonical_sha256_json(
             &package_json_value,
             "Chio runtime proof package canonical hash",
@@ -456,77 +346,14 @@ pub(crate) fn assemble_runtime_loopback_outputs(
             &out_dir.join("buyer-auditor-proof-package.json"),
             &format!("{package_json}\n"),
         )?;
-        if let Some(closure) = buyer_closure.as_ref() {
-            let workflow_sha256 = workflow_receipt_sha256.clone().ok_or_else(|| {
-                RuntimeLoopbackError::message(
-                    "Chio runtime buyer packet missing workflow receipt hash".to_string(),
-                )
-            })?;
-            let verifier_sha256 = verifier_report_sha256.clone().ok_or_else(|| {
-                RuntimeLoopbackError::message(
-                    "Chio runtime buyer packet missing verifier report hash".to_string(),
-                )
-            })?;
-            let packet = chio_runtime_core::BuyerAttestationPacket {
-                schema: chio_runtime_core::CHIO_ATTEST_BUYER_ATTESTATION_PACKET_SCHEMA.to_string(),
-                packet_id: format!("buyer-packet:{}", run_id),
-                buyer_id: closure.continuation.source_kernel_id.clone(),
-                capability_id: closure.bilateral_invocation.capability_id.clone(),
-                treaty_scope_sha256: closure.admission_report.treaty_scope_sha256.clone(),
-                ladder_intersection_sha256: closure
-                    .admission_report
-                    .ladder_intersection_sha256
-                    .clone(),
-                cross_boundary_admission_report_sha256: closure.admission_report_sha256.clone(),
-                continuation_sha256: closure.bilateral_invocation.continuation_sha256.clone(),
-                receipt_lineage_statement_sha256: closure.lineage_statement_sha256.clone(),
-                bilateral_invocation_sha256: closure.bilateral_invocation_binding_sha256.clone(),
-                bilateral_dsse_sha256: closure.bilateral_dsse_sha256.clone(),
-                workflow_receipt_sha256: workflow_sha256,
-                proof_package_sha256: proof_package_canonical_sha256.clone(),
-                verifier_report_sha256: verifier_sha256,
-                budget_refs: vec![format!(
-                    "budget.reserve:{}",
-                    closure.bilateral_invocation.capability_id
-                )],
-                settlement_claimed: false,
-            };
-            write_runtime_json_artifact(
-                out_dir,
-                "buyer_attestation_packet",
-                "buyer-attestation-packet.json",
-                &packet,
-                "Chio runtime buyer attestation packet JSON",
-                &mut evidence_manifest_entries,
-                &mut evidence_paths,
-            )?;
-        }
-
-        let expected_buyer_closure_parity = buyer_closure
-            .as_ref()
-            .map(|closure| {
-                chio_runtime_core::bilateral_dsse_consistency_model(
-                    &closure.admission_report.consistency_model,
-                )
-                .map(|consistency_model| ExpectedBuyerClosureParity {
-                    step_index: closure.step_index,
-                    consistency_model: consistency_model.to_string(),
-                })
-                .map_err(|error| {
-                    RuntimeLoopbackError::message(format!(
-                        "Chio runtime proof parity DSSE consistency model: {error}"
-                    ))
-                })
-            })
-            .transpose()?;
         let final_parity_report = materialize_final_runtime_proof_parity_report(
+            seeds,
             run_id,
             now_unix_ms,
             &static_baseline.package,
             &static_baseline.report,
             &package,
             &context,
-            expected_buyer_closure_parity.as_ref(),
         )?;
         let parity_accepted = final_parity_report.accepted;
         parity_report = Some(final_parity_report);

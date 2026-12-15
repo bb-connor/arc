@@ -4,13 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chio_core::root_authority::{EnterpriseProviderIdentity, JwsAlgorithm};
+use chio_core::root_authority::EnterpriseProviderIdentity;
+
+use crate::jws_algorithm::JwsAlgorithm;
 
 use super::fetch::JwksFetcher;
-use super::source::{
-    ExchangeSigner, IdpKeySourceError, KeyResolutionError, KeySnapshotSink, PinnedIdpKeys,
-    RefreshPolicy,
-};
+use super::source::{IdpKeySourceError, KeyResolutionError, PinnedIdpKeys, RefreshPolicy};
 use crate::root_exchange::{IdpKey, IdpKeyLookup, RootExchangeError};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -43,8 +42,6 @@ impl IdpKeySources {
     pub fn from_providers(
         identities: &[EnterpriseProviderIdentity],
         fetcher: Arc<dyn JwksFetcher>,
-        signer: &ExchangeSigner,
-        sink: Arc<dyn KeySnapshotSink>,
         policy: RefreshPolicy,
     ) -> Result<Self, IdpKeySourcesError> {
         let mut providers = BTreeMap::new();
@@ -59,17 +56,11 @@ impl IdpKeySources {
                     identity.issuer.as_str().to_owned(),
                 ));
             }
-            let keys = PinnedIdpKeys::from_provider(
-                identity,
-                Arc::clone(&fetcher),
-                signer.clone(),
-                Arc::clone(&sink),
-                policy,
-            )
-            .map_err(|error| IdpKeySourcesError::Source {
-                provider: provider.clone(),
-                error,
-            })?;
+            let keys = PinnedIdpKeys::from_provider(identity, Arc::clone(&fetcher), policy)
+                .map_err(|error| IdpKeySourcesError::Source {
+                    provider: provider.clone(),
+                    error,
+                })?;
             providers.insert(
                 provider,
                 PinnedProvider {
@@ -122,13 +113,6 @@ impl IdpKeyLookup for IdpKeySources {
             .resolve(kid, alg, now)
             .await
             .map_err(exchange_error)?;
-        let snapshot_digest = resolved
-            .snapshot
-            .digest()
-            .map_err(|error| RootExchangeError::Canonicalization(error.to_string()))?;
-        Ok(IdpKey {
-            jwk: resolved.key,
-            snapshot_digest,
-        })
+        Ok(IdpKey { jwk: resolved.key })
     }
 }

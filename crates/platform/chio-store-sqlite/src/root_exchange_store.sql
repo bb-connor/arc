@@ -3,7 +3,7 @@ CREATE TABLE root_exchange_events (
         typeof(sequence) = 'integer' AND sequence BETWEEN 1 AND 9007199254740991
     ),
     mutation TEXT NOT NULL CHECK (
-        mutation IN ('mint', 'client_assertion', 'erase_openings', 'key_snapshot', 'prune')
+        mutation IN ('mint', 'client_assertion', 'erase_openings', 'prune')
     ),
     subject TEXT NOT NULL CHECK (
         typeof(subject) = 'text' AND length(subject) BETWEEN 1 AND 256
@@ -221,13 +221,6 @@ CREATE TABLE root_exchange_roots (
             AND provider_identity_digest NOT GLOB '*[^0-9a-f]*'
         )
     ),
-    key_snapshot_digest TEXT CHECK (
-        key_snapshot_digest IS NULL OR (
-            typeof(key_snapshot_digest) = 'text' AND length(key_snapshot_digest) = 64
-            AND instr(key_snapshot_digest, char(0)) = 0 AND octet_length(key_snapshot_digest) <= 256
-            AND key_snapshot_digest NOT GLOB '*[^0-9a-f]*'
-        )
-    ),
     context_digest TEXT NOT NULL UNIQUE CHECK (
         typeof(context_digest) = 'text' AND length(context_digest) = 64
         AND instr(context_digest, char(0)) = 0 AND octet_length(context_digest) <= 256
@@ -294,36 +287,6 @@ CREATE TRIGGER root_exchange_bearer_tokens_immutable
 BEFORE UPDATE ON root_exchange_bearer_tokens
 BEGIN
     SELECT RAISE(ABORT, 'bearer token mapping is immutable');
-END;
-
-CREATE TABLE root_exchange_key_snapshots (
-    snapshot_digest TEXT PRIMARY KEY CHECK (
-        typeof(snapshot_digest) = 'text' AND length(snapshot_digest) = 64
-        AND instr(snapshot_digest, char(0)) = 0 AND octet_length(snapshot_digest) <= 256
-        AND snapshot_digest NOT GLOB '*[^0-9a-f]*'
-    ),
-    issuer TEXT NOT NULL CHECK (
-        typeof(issuer) = 'text' AND length(issuer) BETWEEN 1 AND 2048
-        AND octet_length(issuer) <= 8192 AND instr(issuer, char(0)) = 0
-    ),
-    observed_at INTEGER NOT NULL CHECK (
-        typeof(observed_at) = 'integer' AND observed_at BETWEEN 0 AND 9007199254740991
-    ),
-    snapshot BLOB NOT NULL CHECK (
-        typeof(snapshot) = 'blob' AND length(snapshot) BETWEEN 1 AND 262144
-    )
-) WITHOUT ROWID;
-
-CREATE TRIGGER root_exchange_key_snapshots_immutable
-BEFORE UPDATE ON root_exchange_key_snapshots
-BEGIN
-    SELECT RAISE(ABORT, 'retained key snapshot is immutable');
-END;
-
-CREATE TRIGGER root_exchange_key_snapshots_no_delete
-BEFORE DELETE ON root_exchange_key_snapshots
-BEGIN
-    SELECT RAISE(ABORT, 'retained key snapshot is immutable');
 END;
 
 CREATE TABLE root_exchange_policies (

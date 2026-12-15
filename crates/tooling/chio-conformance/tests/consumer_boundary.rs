@@ -13,7 +13,7 @@ fn aggregate_restart(protocol: Protocol) -> TestResult {
     let mut consumer = fixture.open(protocol)?;
     let first = consumer.invoke(&request)?;
     assert_eq!(first.decision, "allow", "{:?}", first.receipt);
-    assert_eq!(first.receipt.kernel_key, fixture.signer.public_key());
+    fixture.assert_kernel_receipt(&first.receipt)?;
     assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
     assert!(!first.output.is_null());
     let quota = consumer
@@ -51,8 +51,7 @@ fn threshold_restart(protocol: Protocol) -> TestResult {
     assert_eq!(pending.output["status"], "pending_approval");
     let proposal: ThresholdApprovalProposal =
         serde_json::from_value(pending.output["proposal"].clone())?;
-    assert!(proposal.verify_integrity_embedded_key()?);
-    assert_eq!(proposal.body.policy_authority, fixture.signer.public_key());
+    fixture.assert_policy_proposal(&proposal)?;
     assert_eq!(proposal.body.request_id, request.request_id);
     assert_eq!(proposal.body.threshold, 2);
     assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);

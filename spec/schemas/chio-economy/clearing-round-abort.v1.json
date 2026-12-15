@@ -52,7 +52,7 @@
         "nextLifecycleFence": { "$ref": "#/$defs/positiveInteger" },
         "zeroDispatchProofDigest": { "$ref": "#/$defs/digest" },
         "authorityDigest": { "$ref": "#/$defs/digest" },
-        "frostBurnCheckpointDigest": { "$ref": "#/$defs/digest" },
+        "quorumBurnCheckpointDigest": { "$ref": "#/$defs/digest" },
         "dispositionAuthorityId": { "$ref": "#/$defs/text" },
         "dispositionAuthorityKeyEpoch": { "$ref": "#/$defs/positiveInteger" },
         "authorizedAtUnixMs": { "$ref": "#/$defs/positiveInteger" }

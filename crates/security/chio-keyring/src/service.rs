@@ -142,20 +142,10 @@ pub fn load_witness_seed_signer(path: impl AsRef<Path>) -> Result<RoleSigner> {
     load_role_seed_signer(path, AuthorityRole::KeyLogWitness)
 }
 
-#[cfg(test)]
-fn witness_signer_from_seed(bytes: &[u8]) -> Result<RoleSigner> {
-    role_signer_from_seed(bytes, AuthorityRole::KeyLogWitness)
-}
-
 /// Load an audit monitor seed from the same custody paths. The seed
 /// must carry its own `key_log_auditor` binding.
 pub fn load_auditor_seed_signer(path: impl AsRef<Path>) -> Result<RoleSigner> {
     load_role_seed_signer(path, AuthorityRole::KeyLogAuditor)
-}
-
-#[cfg(test)]
-fn auditor_signer_from_seed(bytes: &[u8]) -> Result<RoleSigner> {
-    role_signer_from_seed(bytes, AuthorityRole::KeyLogAuditor)
 }
 
 fn service_seed_error(error: SeedFileError) -> KeyringError {
