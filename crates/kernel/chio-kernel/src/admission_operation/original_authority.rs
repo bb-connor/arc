@@ -82,6 +82,7 @@ impl OriginalAdmissionAuthorities for UnavailableOriginalAdmissionAuthorities {
         _binding: &AdmissionOperationBindingV1,
         _usage: AdmissionAuthorityUse,
     ) -> Result<OriginalAdmissionAuthority, AdmissionOperationStoreError> {
+        { let bt = std::backtrace::Backtrace::force_capture().to_string(); let frames: Vec<&str> = bt.lines().filter(|l| l.contains("chio_") && !l.contains("backtrace")).take(16).map(str::trim).collect(); eprintln!("UNAVX {}", frames.join(" <- ")); }
         Err(AdmissionOperationStoreError::Unavailable(
             "original admission authority is unavailable".into(),
         ))
