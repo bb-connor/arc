@@ -96,13 +96,9 @@ pub fn parse_operators(source: &str, text: &str) -> Result<Vec<OperatorKeys>, St
     }
     text.split(',')
         .map(|tuple| {
-            let keys = tuple
-                .split(';')
-                .map(|key| {
-                    PublicKey::from_text(key.trim())
-                        .map_err(|error| format!("{source} contains invalid public key: {error}"))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+            let entries: Vec<&str> = tuple.split(';').map(str::trim).collect();
+            let keys = chio_core_types::crypto::parse_pk1_key_list(&entries)
+                .map_err(|error| format!("{source} refused: {error}"))?;
             match <[PublicKey; 3]>::try_from(keys) {
                 Ok([subject, receipt, checkpoint]) => Ok((subject, receipt, checkpoint)),
                 Err(_) => Err(format!(

@@ -515,25 +515,7 @@ fn parse_public_keys(
     env_name: &str,
     keys: &str,
 ) -> Result<Vec<chio_core_types::PublicKey>, CliError> {
-    if keys.trim().is_empty() {
-        return Err(verifier_context_invalid(format!(
-            "{env_name} must contain comma-separated public keys"
-        )));
-    }
-
-    keys.split(',')
-        .map(|key| {
-            let key = key.trim();
-            if key.is_empty() {
-                return Err(verifier_context_invalid(format!(
-                    "{env_name} must not contain empty public keys"
-                )));
-            }
-            chio_core_types::PublicKey::from_text(key).map_err(|error| {
-                verifier_context_invalid(format!("{env_name} contains invalid public key: {error}"))
-            })
-        })
-        .collect()
+    chio_proof_room::parse_env_pk1_list(env_name, keys).map_err(verifier_context_invalid)
 }
 
 fn required_public_keys_from_env(

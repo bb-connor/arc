@@ -192,36 +192,39 @@ fn optional_u64_from_env(env_name: &str) -> Result<Option<u64>, String> {
     }
 }
 
-fn parse_public_keys(env_name: &str, keys: &str) -> Result<Vec<PublicKey>, String> {
-    if keys.trim().is_empty() {
-        return Err(format!(
-            "{env_name} must contain comma-separated public keys"
-        ));
-    }
-
-    keys.split(',')
-        .map(|key| {
-            let key = key.trim();
-            if key.is_empty() {
-                return Err(format!("{env_name} must not contain empty public keys"));
-            }
-            PublicKey::from_text(key)
-                .map_err(|error| format!("{env_name} contains invalid public key: {error}"))
-        })
-        .collect()
+/// The one parser for comma-separated pk1 key pins read from the
+/// environment, shared by the proof verifier and the proof producers
+/// (collect, export). Entries go through the core-types pk1-list parse:
+/// an empty or blank list, any non-pk1 entry (hex included) and a repeated
+/// key refuse the whole list. Errors name `env_name`.
+pub fn parse_env_pk1_list(env_name: &str, value: &str) -> Result<Vec<PublicKey>, String> {
+    let entries: Vec<&str> = if value.trim().is_empty() {
+        Vec::new()
+    } else {
+        value.split(',').map(str::trim).collect()
+    };
+    chio_core_types::crypto::parse_pk1_key_list(&entries)
+        .map_err(|error| format!("{env_name} refused: {error}"))
 }
 
-/// Operator pins keyed by `KeyId`. Repeated keys are refused.
+/// [`parse_env_pk1_list`] over the variable `env_name`. Unset refuses.
+pub fn required_env_pk1_list(env_name: &str) -> Result<Vec<PublicKey>, String> {
+    match env::var(env_name) {
+        Ok(value) => parse_env_pk1_list(env_name, &value),
+        Err(env::VarError::NotPresent) => Err(format!("{env_name} must pin trusted public keys")),
+        Err(env::VarError::NotUnicode(_)) => Err(format!("{env_name} must be valid UTF-8")),
+    }
+}
+
+fn parse_public_keys(env_name: &str, keys: &str) -> Result<Vec<PublicKey>, String> {
+    parse_env_pk1_list(env_name, keys)
+}
+
+/// Operator pins keyed by `KeyId`. The list parse already refuses repeats.
 pub(crate) type PinnedKeys = BTreeMap<KeyId, PublicKey>;
 
-fn pinned_keys(env_name: &str, keys: Vec<PublicKey>) -> Result<PinnedKeys, String> {
-    let mut pinned = PinnedKeys::new();
-    for key in keys {
-        if pinned.insert(key.id(), key).is_some() {
-            return Err(format!("{env_name} repeats a public key"));
-        }
-    }
-    Ok(pinned)
+fn pinned_keys(keys: Vec<PublicKey>) -> PinnedKeys {
+    keys.into_iter().map(|key| (key.id(), key)).collect()
 }
 
 fn required_public_keys_from_env(env_name: &str, label: &str) -> Result<Vec<PublicKey>, String> {
@@ -640,7 +643,7 @@ pub(crate) fn proof_room_trusted_receipt_kernel_keys_from_env() -> Result<Pinned
 
 fn proof_room_pinned_keys_from_env(env_name: &str) -> Result<PinnedKeys, String> {
     match env::var(env_name) {
-        Ok(keys) => pinned_keys(env_name, parse_public_keys(env_name, &keys)?),
+        Ok(keys) => Ok(pinned_keys(parse_public_keys(env_name, &keys)?)),
         Err(env::VarError::NotPresent) => Ok(PinnedKeys::new()),
         Err(env::VarError::NotUnicode(_)) => Err(format!("{env_name} must be valid UTF-8")),
     }
