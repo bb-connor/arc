@@ -210,6 +210,7 @@ jobs:
         run: |
           source scripts/structural-gates.sh
           run_gate bash scripts/tests/run-structural-gates.test.sh
+          run_gate python3 scripts/run-script-tests.py --unwired
           run_gate ./scripts/check-release-inputs.sh
           run_gate python3 scripts/tests/check-release-source-gates.test.py
           run_gate python3 scripts/tests/check-release-draft-assets.test.py
