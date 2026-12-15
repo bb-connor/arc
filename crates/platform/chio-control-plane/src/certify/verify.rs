@@ -1,8 +1,6 @@
 use std::path::Path;
 
-use chio_core::crypto::{
-    parse_pinned_key_file_for_role, AuthorityRole, DisjointRoleKeys, RoleKeyResolver,
-};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleKeyResolver};
 use chio_core::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
 
 use crate::CliError;
@@ -24,14 +22,7 @@ pub const CERTIFIER_PINS_UNCONFIGURED: &str = "CERTIFIER_PINS_UNCONFIGURED";
 /// `Subject` role through the core pin parser. An unreadable, malformed or
 /// empty file refuses.
 pub fn load_certifier_pins(path: &Path) -> Result<DisjointRoleKeys, CliError> {
-    let refused = |reason: &dyn std::fmt::Display| {
-        CliError::cli_other_error(format!(
-            "certifier pin file {} refused: {reason}",
-            path.display()
-        ))
-    };
-    let text = std::fs::read_to_string(path).map_err(|error| refused(&error))?;
-    parse_pinned_key_file_for_role(&text, AuthorityRole::Subject).map_err(|error| refused(&error))
+    crate::load_pinned_key_file(path, AuthorityRole::Subject)
 }
 
 /// Verify a check against the operator's pinned certifiers. The key comes
