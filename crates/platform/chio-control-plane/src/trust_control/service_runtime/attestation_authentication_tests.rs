@@ -16,14 +16,17 @@ async fn authenticated_issuance_route_rejects_unsigned_matching_attestation(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let directory = chio_test_support::private_tempdir()?;
     let mut state = metrics_state("service-secret");
-    // The service's own enrolled Capability head signs issued capabilities.
+    // The service's own enrolled Capability head signs issued capabilities,
+    // on the one clock the service and its SQLite authority share.
+    let installed_at = state.finding_challenge_clock.unix_millis()?.as_secs();
     let _kernel = crate::issuance::test_authority_head::install_single_key_authority(
         &mut state.config,
         &directory.path().join("authority.sqlite3"),
         crate::test_keys::keypair(ISSUER_CAPABILITY_SEED),
-        std::sync::Arc::new(chio_security_types::clock::SystemClock),
-        chio_test_support::clock::unix_seconds(),
+        std::sync::Arc::clone(&state.finding_challenge_clock),
+        installed_at,
     )?;
+    state.finding_challenge_clock = state.config.authority_clock();
     state.config.access = crate::trust_control::caller_credentials::tests::test_access_with_roles(
         "service-secret",
         Some("workload-secret"),
