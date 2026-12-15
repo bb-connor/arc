@@ -465,8 +465,11 @@ fn proof_verify_delegation_requirement_rejects_root_only_swarm() {
 fn sign_swarm_task_graph_value(task_graph: &mut serde_json::Value) {
     let mut graph: SwarmTaskGraph =
         serde_json::from_value(task_graph.clone()).test_expect("task graph decodes");
-    graph.signature = sign_swarm_task_graph(&graph, &Keypair::from_seed(&[31u8; 32]))
-        .test_expect("task graph signs");
+    let signer = chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Swarm,
+        std::sync::Arc::new(Keypair::from_seed(&[31u8; 32])),
+    );
+    graph.signature = sign_swarm_task_graph(&graph, &signer).test_expect("task graph signs");
     *task_graph = serde_json::to_value(graph).test_expect("task graph encodes");
 }
 

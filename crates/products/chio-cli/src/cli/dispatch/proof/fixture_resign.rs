@@ -1,6 +1,10 @@
-//! Re-signing and digest rebinding for runtime-security proof fixtures.
+//! Re-signing and digest rebinding for proof fixtures.
 
 use super::*;
+use chio_core_types::crypto::{
+    registered_wrapper_schema_role, sign_wrapped_bytes, AuthorityRole, KeyId, RoleSigner,
+};
+use std::sync::Arc;
 
 /// Every fixture signer: the committed fixtures sign only with keys whose
 /// seed is one byte repeated.
@@ -13,13 +17,11 @@ fn fixture_signers() -> Vec<Keypair> {
 /// Passes after which re-signing and digest rebinding must have settled.
 const MAX_RESIGN_PASSES: usize = 8;
 
-/// Re-signs every swarm-authority, export-envelope and evidence-role artifact under `out`
-/// through the signing wrapper with the seed key its signer identity names,
-/// nested ones first. A stale signature on an artifact both verifiers read
-/// (task graph, route plan, join receipt) takes the swarm-authority domain
-/// in `swarm-authority/` fixtures and the runtime-security domain elsewhere.
-/// Every digest string that named a rewritten file, by file bytes or by
-/// canonical JSON, moves to the rewritten one until nothing changes.
+/// Re-signs every swarm-authority artifact, export envelope and signed
+/// evidence-role document under `out` with the seed key its signer identity
+/// names, nested ones first. Every digest string that named a rewritten
+/// file, by file bytes or by canonical JSON, moves to the rewritten one until
+/// nothing changes.
 pub(super) fn normalize_fixture_signatures(out: &Path) -> Result<(), CliError> {
     if !out.is_dir() {
         return Ok(());
@@ -118,8 +120,8 @@ fn evidence_role_signed(
     }
     let Some(Ok(signature)) = value
         .get("signature")
-        .and_then(serde_json::Value::as_str)
-        .map(chio_core::Signature::from_text)
+        .cloned()
+        .map(serde_json::from_value::<chio_core::Signature>)
     else {
         return Ok(None);
     };
@@ -136,7 +138,7 @@ fn evidence_role_signed(
     let signature =
         fixture_wrapped_signature(key, schema, &payload).map_err(|error| error.to_string())?;
     let mut signed = value.clone();
-    signed["signature"] = serde_json::Value::String(signature.to_text());
+    signed["signature"] = serde_json::to_value(signature).map_err(|error| error.to_string())?;
     Ok(Some(signed))
 }
 
@@ -164,10 +166,8 @@ fn sign_fixture_values(
             path.display()
         ))
     };
-    // The runtime-security profile is removed (#2054); only swarm,
-    // export-envelope and evidence-role artifacts are re-signed.
-    if let Some(swarm) = swarm_signed(value, signers).map_err(fail)? {
-        *value = swarm;
+    if let Some(signed) = swarm_signed(value, signers).map_err(fail)? {
+        *value = signed;
     } else if let Some(signed) = export_envelope_signed(value, signers).map_err(fail)? {
         *value = signed;
     } else if let Some(signed) = evidence_role_signed(value, signers).map_err(fail)? {
@@ -176,15 +176,10 @@ fn sign_fixture_values(
     Ok(())
 }
 
-/// Envelope members that name the signer key.
-const ENVELOPE_SIGNER_KEYS: &[&str] = &["signerKey", "signer_key"];
-/// Payload members that name the signer key when the envelope does not.
-const PAYLOAD_SIGNER_KEYS: &[&str] = &["chio_public_key", "chioPublicKey"];
-
-/// `value` signed as a payload envelope: one payload object whose `schema`
-/// is a registered wrapper id, a `signature`, and at most a signer key
-/// member, signed over the payload under that id. `None` when `value` is not
-/// such an envelope.
+/// `value` re-signed as a signed export envelope: exactly `body`, `signer`
+/// and `signature`, whose body `schema` has a registered signing role, signed
+/// over the body under that schema with the fixture key `signer` names.
+/// `None` when `value` is not such an envelope.
 fn export_envelope_signed(
     value: &serde_json::Value,
     signers: &[Keypair],
@@ -192,57 +187,39 @@ fn export_envelope_signed(
     let Some(object) = value.as_object() else {
         return Ok(None);
     };
-    if !object.contains_key("signature") {
+    if object.len() != 3 {
         return Ok(None);
     }
-    let mut payload = None;
-    for (name, member) in object {
-        if name == "signature" || ENVELOPE_SIGNER_KEYS.contains(&name.as_str()) {
-            continue;
-        }
-        if payload.is_some() {
-            return Ok(None);
-        }
-        payload = Some(member);
-    }
-    let Some(payload) = payload else {
+    let (Some(body), Some(signer), Some(_)) = (
+        object.get("body"),
+        object.get("signer"),
+        object.get("signature"),
+    ) else {
         return Ok(None);
     };
-    let Some(schema) = payload.get("schema").and_then(serde_json::Value::as_str) else {
+    let Some(schema) = body.get("schema").and_then(serde_json::Value::as_str) else {
         return Ok(None);
     };
-    if !chio_core_types::KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(&schema) {
-        return Ok(None);
-    }
-    let Some(signer) = ENVELOPE_SIGNER_KEYS
-        .iter()
-        .find_map(|name| object.get(*name))
-        .or_else(|| {
-            PAYLOAD_SIGNER_KEYS
-                .iter()
-                .find_map(|name| payload.get(*name))
-        })
-    else {
+    let Some(role) = registered_wrapper_schema_role(schema) else {
         return Ok(None);
     };
-    let signer_key: chio_core_types::PublicKey = crate::input::project(signer.clone())
-        .map_err(|error| format!("envelope signer key invalid: {error}"))?;
+    let signer: KeyId = crate::input::project(signer.clone())
+        .map_err(|error| format!("envelope signer id invalid: {error}"))?;
     let key = signers
         .iter()
-        .find(|key| key.public_key() == signer_key)
-        .ok_or_else(|| {
-            format!(
-                "no fixture key for envelope signer {}",
-                signer_key.to_text()
-            )
-        })?;
-    let canonical = chio_core_types::CanonicalBytes::from_serializable(payload)
+        .find(|key| key.public_key().id() == signer)
+        .ok_or_else(|| format!("no fixture key for envelope signer {}", signer.to_hex()))?;
+    let canonical = chio_core_types::CanonicalBytes::from_serializable(body)
         .map_err(|error| error.to_string())?;
-    let signature = key
-        .sign_wrapped(schema, &canonical)
-        .map_err(|error| error.to_string())?;
+    let outcome = sign_wrapped_bytes(
+        &RoleSigner::new(role, Arc::new(key.clone())),
+        schema,
+        &canonical,
+    )
+    .map_err(|error| error.to_string())?;
     let mut signed = value.clone();
-    signed["signature"] = serde_json::Value::String(signature.to_text());
+    signed["signature"] =
+        serde_json::to_value(outcome.signature).map_err(|error| error.to_string())?;
     Ok(Some(signed))
 }
 
@@ -250,23 +227,20 @@ fn swarm_artifact<T: serde::de::DeserializeOwned>(value: &serde_json::Value) -> 
     crate::input::project(value.clone()).ok()
 }
 
-/// Swarm artifacts sign under the Swarm role; the first fixture key the
-/// artifact's signer identity accepts signs it.
+/// The first fixture key, as a Swarm-role signer, that `sign` accepts.
 fn sign_with_any<T>(
     signers: &[Keypair],
     label: &str,
-    sign: impl Fn(
-        &chio_core_types::crypto::RoleSigner,
-    ) -> Result<T, chio_swarm_authority::SwarmAuthorityError>,
+    sign: impl Fn(&RoleSigner) -> Result<T, chio_swarm_authority::SwarmAuthorityError>,
 ) -> Result<T, String> {
     signers
         .iter()
         .find_map(|key| {
-            let signer = chio_core_types::crypto::RoleSigner::new(
-                chio_core_types::crypto::AuthorityRole::Swarm,
-                std::sync::Arc::new(key.clone()),
-            );
-            sign(&signer).ok()
+            sign(&RoleSigner::new(
+                AuthorityRole::Swarm,
+                Arc::new(key.clone()),
+            ))
+            .ok()
         })
         .ok_or_else(|| format!("no fixture key signs this {label}"))
 }

@@ -1,4 +1,4 @@
-3d5376d5b0c772250053c0eff0d7e17c0ca27be87bc2ad3e0c477c4a2a40f919  spec/schemas/MANIFEST.sha256
+caf4c1fc66fa57d02ccbe2303b32634b937e8c59d5c3703d755c1f966c08be09  spec/schemas/MANIFEST.sha256
 59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03  spec/schemas/VERSION
 e90c7bc3c555c335559650c71f7fda1e3c13d134a5ff8ceaa0041000536c2ea9  spec/schemas/chio-agent-web/v1/external-projection-manifest.schema.json
 1cd24132ad8f98fad89bb62aa756304c2dee0b51aacd69c922e0f786dce2abec  spec/schemas/chio-agent-web/v1/interop-verifier-report.schema.json
@@ -284,10 +284,10 @@ a80dcbf85529967e111b684b494635dc8f0b74f2f156cbc22f8658803f6cfa5b  spec/schemas/c
 248b9500a10146b3baf1e50f87b8398597a92a4f70996aba065d9ff4f47e8767  spec/schemas/chio-trust/v1/trust-root.schema.json
 a9d42131fc99c6c13d317684b8189a868214ecee0461146719171c1d9add661e  spec/schemas/chio-web3/v1/anchor-inclusion-proof.schema.json
 285fa25dab79438dc694cd6244ea0da11c53d07ed7cdd6a5f0323aff48fd9b87  spec/schemas/chio-web3/v1/anchor-proof-bundle.schema.json
-ded75c8666a8665110034d8c316a1d9a56e8bcab0cdaafbebb52992026ad2965  spec/schemas/chio-web3/v1/public-settlement-verifier-report.schema.json
+99da1f95200899eff7513d3c2df38d8dae6a8348aaf61afa0a57429fddea66c4  spec/schemas/chio-web3/v1/public-settlement-verifier-report.schema.json
 3fd2324cddeb7b8870f1ef83af6514f5f91a94eb30c091956ed431be8c2bec27  spec/schemas/chio-web3/v1/settlement-dispatch.schema.json
 25696b83903b05dcbbb7fd99a809a0580f3b13f008c152be72813acf4cfec6e0  spec/schemas/chio-web3/v1/settlement-execution-receipt.schema.json
-9ea974d69e79d0c57558399436510bfbfc821c4842fab0068b175e40221f4309  spec/schemas/chio-web3/v1/settlement-proof-bundle.schema.json
+5871b07f910a71b99fcb325134dacc5ecc3bf02e5d0a7005c7bbc117fa7fb1fd  spec/schemas/chio-web3/v1/settlement-proof-bundle.schema.json
 bb683a495fe2a47ae354209b6e62950a4176cfb225112b8463bde9a65c2213f4  spec/schemas/chio-wire/v1/agent-web/agent-web-proof-envelope-body.schema.json
 228fc964d1244a5daf17fcbf222cbb19a33c971a8f745fb3ca4c1633088fd9a0  spec/schemas/chio-wire/v1/agent/active-response-governed-intent.schema.json
 a52aa001c16dfe0527ba8c716925f04b29955e4a5757f3a6f837a15175f0a1f7  spec/schemas/chio-wire/v1/agent/governed-transaction-intent.schema.json
