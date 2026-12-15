@@ -2032,5 +2032,9 @@ use partner_door::{acceptance_instant, prepare_partner_door};
 #[path = "passport_handlers/issuer_authority.rs"]
 mod issuer_authority;
 
+#[path = "passport_handlers/trusted_partner_issuers.rs"]
+mod trusted_partner_issuers;
+use trusted_partner_issuers::load_trusted_partner_issuer_keys;
+
 #[cfg(test)]
 pub(crate) use issuer_authority::provisional_test_observer::observe_provisional_issuer_once;
