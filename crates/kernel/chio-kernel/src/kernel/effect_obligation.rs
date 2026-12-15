@@ -1,7 +1,6 @@
 //! One affine owner from the effect boundary through terminal commitment,
 //! buffered evidence, or the original durable saga's custody.
 
-use super::evaluation::DispatchMode;
 use super::publication_sync::PublicationGuard;
 use super::*;
 use crate::kernel::admission_coordinator::{DurableToolReturn, DurableToolReturnContext};
@@ -9,8 +8,6 @@ use crate::kernel::credential_reservation::DispatchCredentialReservation;
 use crate::kernel::responses::{PrepareToolOutputCostContext, PreparedResponse};
 
 pub(super) mod cancellation;
-#[cfg(test)]
-mod dispatch_gate_tests;
 pub(super) mod evidence;
 mod post_effect;
 mod preparation;
@@ -30,24 +27,6 @@ use recovery::{
 
 pub(in crate::kernel) type ObservedToolReturn =
     Result<((ToolServerOutput, Option<ToolInvocationCost>), Duration), KernelError>;
-
-/// Check after dispatch revalidation, while reservations can still be reversed.
-/// Neither evaluator can produce a native Allow permit. Waiting for the
-/// post-effect owner to refuse signing would already have spent the invocation.
-/// Durable returns have their own receipt path. Caller preparation does not
-/// dispatch a local tool.
-pub(in crate::kernel) fn require_dispatch_receipt_path(
-    mode: &DispatchMode,
-    admission: Option<&DurableToolAdmission>,
-) -> Result<(), KernelError> {
-    match (mode, admission) {
-        (DispatchMode::Kernel, None) => Err(KernelError::ReceiptSigningFailed(
-            "ordinary native receipt admission unavailable".into(),
-        )),
-        (DispatchMode::Kernel, Some(_))
-        | (DispatchMode::ReserveForCaller | DispatchMode::CallerStart, _) => Ok(()),
-    }
-}
 
 pub(in crate::kernel) struct PostEffectInputs<'a> {
     // Borrow the original selection and final dispatch verification through delivery.

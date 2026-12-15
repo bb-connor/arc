@@ -140,7 +140,6 @@ checked_chio_schema_roots = (
     "spec/schemas/chio-finding/",
     "spec/schemas/chio-lineage/",
     "spec/schemas/chio-oracle/",
-    "spec/schemas/chio-pheromone/",
     "spec/schemas/chio-proof-room/",
     "spec/schemas/chio-risk/",
     "spec/schemas/chio-runtime/",

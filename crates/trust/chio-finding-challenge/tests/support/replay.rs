@@ -90,7 +90,7 @@ impl ReplayCase {
 pub fn replay_case(world: &World, shape: &ReplayShape) -> Built<ReplayCase> {
     let (purchase_record, purchase_standing) =
         world.purchase_standing_shaped(StandingShape::Sound)?;
-    let purchase_record_envelope_sha256 = signed_envelope_sha256(&purchase_record)?;
+    let purchase_record_ref = purchase_record.body_ref()?;
     let recipe_preimage = shape
         .recipe_preimage
         .clone()
@@ -116,7 +116,7 @@ pub fn replay_case(world: &World, shape: &ReplayShape) -> Built<ReplayCase> {
         let observation = FindingReplayObservation {
             schema: FINDING_REPLAY_OBSERVATION_SCHEMA_V1.to_string(),
             recipe_digest: recipe_digest.clone(),
-            verifier_profile_digest: world.profile_envelope_sha256.clone(),
+            verifier_profile_ref: world.profile_ref,
             phase_id: phase.phase,
             runner_manifest_digest: HEX64.to_string(),
             resolved_input_bundle_digest: match phase.phase {
@@ -153,7 +153,7 @@ pub fn replay_case(world: &World, shape: &ReplayShape) -> Built<ReplayCase> {
                 "recipe_sha256": recipe_digest,
                 "replay_run_id": REPLAY_RUN_ID,
                 "runner_manifest_sha256": world.recipe.runner_manifest_sha256,
-                "verifier_profile_envelope_sha256": world.recipe.verifier_profile_envelope_sha256,
+                "verifier_profile_ref": world.recipe.verifier_profile_ref.to_hex(),
             })
         });
         let mut action = ToolCallAction::from_parameters(action_parameters)?;
@@ -206,11 +206,11 @@ pub fn replay_case(world: &World, shape: &ReplayShape) -> Built<ReplayCase> {
     let evidence = FindingChallengeEvidence::ReplayContradiction {
         reproduction,
         recipe_preimage,
-        purchase_record_envelope_sha256: purchase_record_envelope_sha256.clone(),
+        purchase_record_ref,
     };
     let authorization = world.buyer_authorization(FindingChallengeStanding::FinalizedPurchase {
         purchase_key: purchase_record.body.purchase_key.clone(),
-        purchase_record_envelope_sha256,
+        purchase_record_ref,
     });
     let affected = vec![world.affected_delivery(&receipt_reference(&world.evidence_receipts[0]))];
     let challenge = world.sign_challenge(authorization, evidence, affected)?;
@@ -225,10 +225,8 @@ pub fn replay_case(world: &World, shape: &ReplayShape) -> Built<ReplayCase> {
     let replay_authority_status =
         signed_authority_status(&replay_policy.policy, &world.authority_status, None)?;
 
-    let checkpoint_transparency = build_checkpoint_transparency(
-        core::slice::from_ref(&checkpoint),
-        std::slice::from_ref(&checkpoint.body.kernel_key),
-    )?;
+    let checkpoint_transparency =
+        transparency_for(core::slice::from_ref(&checkpoint), &world.replay_checkpoint)?;
     Ok(ReplayCase {
         challenge,
         purchase_record,

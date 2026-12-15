@@ -1711,13 +1711,6 @@
       "envelopeSchemaFile": "spec/schemas/chio-finding/v1/claim-allocation.schema.json"
     },
     {
-      "schema": "chio.finding.current-listing-assertion.v1",
-      "artifactKind": "finding_current_listing_assertion",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/finding/current-listing-assertion.schema.json",
-      "title": "Chio finding current listing assertion signed body"
-    },
-    {
       "schema": "chio.finding.failed-delivery.v1",
       "artifactKind": "finding_failed_delivery",
       "introducedBy": "finding-market-v1",
@@ -3038,62 +3031,6 @@
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/trust/passport-verifier-policy.schema.json",
       "title": "Chio passport verifier policy signed body"
-    },
-    {
-      "schema": "chio.pheromone-deposit.v1",
-      "artifactKind": "chio_pheromone_deposit",
-      "introducedBy": "chio-pheromone-transit/v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/pheromone/pheromone-deposit-body.schema.json",
-      "title": "chio.pheromone-deposit.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-pheromone/v1/deposit.schema.json"
-    },
-    {
-      "schema": "chio.pheromone-observation-cost-verifier-root.v1",
-      "artifactKind": "chio_pheromone_observation_cost_verifier_root",
-      "introducedBy": "chio-final-architecture/v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/pheromone/pheromone-observation-cost-verifier-root-body.schema.json",
-      "title": "chio.pheromone-observation-cost-verifier-root.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-pheromone/v1/observation-cost-verifier-root.schema.json"
-    },
-    {
-      "schema": "chio.pheromone-transit-policy.v1",
-      "artifactKind": "chio_pheromone_transit_policy",
-      "introducedBy": "chio-pheromone-transit/v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/pheromone/pheromone-transit-policy-body.schema.json",
-      "title": "chio.pheromone-transit-policy.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-pheromone/v1/transit-policy.schema.json"
-    },
-    {
-      "schema": "chio.pheromone.peer-directory-bundle.v1",
-      "artifactKind": "chio_pheromone_peer_directory_bundle",
-      "introducedBy": "chio-pheromone-relay-operations/v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/pheromone/pheromone-peer-directory-bundle-body.schema.json",
-      "title": "chio.pheromone.peer-directory-bundle.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-pheromone/v1/peer-directory-bundle.schema.json"
-    },
-    {
-      "schema": "chio.pheromone.relay-alert-assurance-archive-package-manifest.v1",
-      "artifactKind": "chio_pheromone_relay_alert_assurance_archive_package_manifest",
-      "introducedBy": "chio-pheromone-relay-alert-assurance-archive-package/v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/pheromone/pheromone-relay-alert-assurance-archive-package-manifest-body.schema.json",
-      "title": "chio.pheromone.relay-alert-assurance-archive-package-manifest.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-pheromone/v1/relay-alert-assurance-archive-package-manifest.schema.json"
-    },
-    {
-      "schema": "chio.pheromone.relay-alert-assurance-export-manifest.v1",
-      "artifactKind": "chio_pheromone_relay_alert_assurance_export_manifest",
-      "introducedBy": "chio-pheromone-relay-alert-assurance-export/v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/pheromone/pheromone-relay-alert-assurance-export-manifest-body.schema.json",
-      "title": "chio.pheromone.relay-alert-assurance-export-manifest.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-pheromone/v1/relay-alert-assurance-export-manifest.schema.json"
-    },
-    {
-      "schema": "chio.pheromone.relay-http-request.v1",
-      "artifactKind": "chio_pheromone_relay_http_request",
-      "introducedBy": "chio-pheromone-relay/v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/pheromone/pheromone-relay-http-request-body.schema.json",
-      "title": "chio.pheromone.relay-http-request.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-pheromone/v1/relay-http-request.schema.json"
     },
     {
       "schema": "chio.policy.activation-receipt-signature.v1",

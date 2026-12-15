@@ -10,13 +10,7 @@ fn checkpoint_equivocation_fails_before_membership() -> TestResult {
         &chio_core_types::CanonicalBytes::from_serializable(&fork.body)?,
     )?;
     let checkpoints = vec![fx.checkpoint.clone(), fork];
-    let transparency = build_checkpoint_transparency(
-        &checkpoints,
-        &checkpoints
-            .iter()
-            .map(|checkpoint| checkpoint.body.kernel_key.clone())
-            .collect::<Vec<_>>(),
-    )?;
+    let transparency = build_checkpoint_transparency(&checkpoints, &checkpoint_keys()?)?;
 
     assert_eq!(
         verify_checkpoint_membership(
@@ -25,6 +19,7 @@ fn checkpoint_equivocation_fails_before_membership() -> TestResult {
             &transparency,
             &fx.profile.body,
             &serde_json::from_str::<Finding>(&fx.raw_finding)?.evidence_checkpoint_ref,
+            &checkpoint_keys()?,
         ),
         Err(CheckpointMembershipError::TransparencyInvalid)
     );
@@ -44,6 +39,7 @@ fn checkpoint_transparency_records_must_match_the_signed_set() -> TestResult {
             &transparency,
             &fx.profile.body,
             &serde_json::from_str::<Finding>(&fx.raw_finding)?.evidence_checkpoint_ref,
+            &checkpoint_keys()?,
         ),
         Err(CheckpointMembershipError::TransparencyInvalid)
     );
