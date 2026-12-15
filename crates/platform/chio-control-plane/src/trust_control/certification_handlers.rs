@@ -4,20 +4,18 @@
 use super::report_validation::validate_caller;
 use super::*;
 
-/// The operator's pinned certifiers. A service with no certifier pin file
-/// refuses every certification write and consume with a named 503.
-fn certifier_pins(
+/// The configured registry, every entry verified under the certifier pins.
+/// A configured registry without pins is the named 503; any other load
+/// refusal is a 409.
+fn certification_registry_for_admin(
     state: &TrustServiceState,
-) -> Result<Arc<chio_core::crypto::DisjointRoleKeys>, Response> {
-    state.trusted_certifier_keys.clone().ok_or_else(|| {
-        plain_http_error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            &format!(
-                "{}: no trusted certifier keys file is configured; every certification write is refused",
-                crate::certify::CERTIFIER_PINS_UNCONFIGURED
-            ),
-        )
-    })
+) -> Result<CertificationRegistry, Response> {
+    if state.config.certification_registry_file.is_some() {
+        state.certifier_pins()?;
+    }
+    load_certification_registry_for_admin(state)
+        .map(|(_, registry)| registry)
+        .map_err(|error| plain_http_error(StatusCode::CONFLICT, &error.to_string()))
 }
 
 pub(crate) async fn handle_list_certifications(
@@ -27,14 +25,14 @@ pub(crate) async fn handle_list_certifications(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::CertificationsRead) {
         return response;
     }
-    match load_certification_registry_for_admin(&state) {
-        Ok((_, registry)) => Json(CertificationRegistryListResponse {
+    match certification_registry_for_admin(&state) {
+        Ok(registry) => Json(CertificationRegistryListResponse {
             configured: true,
             count: registry.artifacts.len(),
             artifacts: registry.artifacts.into_values().collect(),
         })
         .into_response(),
-        Err(error) => plain_http_error(StatusCode::CONFLICT, &error.to_string()),
+        Err(response) => response,
     }
 }
 
@@ -46,9 +44,9 @@ pub(crate) async fn handle_get_certification(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::CertificationsRead) {
         return response;
     }
-    let registry = match load_certification_registry_for_admin(&state) {
-        Ok((_, registry)) => registry,
-        Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
+    let registry = match certification_registry_for_admin(&state) {
+        Ok(registry) => registry,
+        Err(response) => return response,
     };
     match registry.get(&artifact_id) {
         Some(entry) => Json(entry.clone()).into_response(),
@@ -68,7 +66,7 @@ pub(crate) async fn handle_publish_certification(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::CertificationsWrite) {
         return response;
     }
-    let pins = match certifier_pins(&state) {
+    let pins = match state.certifier_pins() {
         Ok(pins) => pins,
         Err(response) => return response,
     };
@@ -95,9 +93,9 @@ pub(crate) async fn handle_resolve_certification(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::CertificationsRead) {
         return response;
     }
-    let registry = match load_certification_registry_for_admin(&state) {
-        Ok((_, registry)) => registry,
-        Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
+    let registry = match certification_registry_for_admin(&state) {
+        Ok(registry) => registry,
+        Err(response) => return response,
     };
     Json(registry.resolve(&tool_server_id)).into_response()
 }
@@ -106,9 +104,9 @@ pub(crate) async fn handle_public_resolve_certification(
     State(state): State<TrustServiceState>,
     AxumPath(tool_server_id): AxumPath<String>,
 ) -> Response {
-    let registry = match load_certification_registry_for_admin(&state) {
-        Ok((_, registry)) => registry,
-        Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
+    let registry = match certification_registry_for_admin(&state) {
+        Ok(registry) => registry,
+        Err(response) => return response,
     };
     Json(registry.resolve(&tool_server_id)).into_response()
 }
@@ -126,9 +124,9 @@ pub(crate) async fn handle_public_search_certifications(
     State(state): State<TrustServiceState>,
     Query(query): Query<CertificationPublicSearchQuery>,
 ) -> Response {
-    let registry = match load_certification_registry_for_admin(&state) {
-        Ok((_, registry)) => registry,
-        Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
+    let registry = match certification_registry_for_admin(&state) {
+        Ok(registry) => registry,
+        Err(response) => return response,
     };
     let metadata = match configured_public_certification_metadata(&state.config) {
         Ok(metadata) => metadata,
@@ -142,9 +140,9 @@ pub(crate) async fn handle_public_certification_transparency(
     State(state): State<TrustServiceState>,
     Query(query): Query<CertificationTransparencyQuery>,
 ) -> Response {
-    let registry = match load_certification_registry_for_admin(&state) {
-        Ok((_, registry)) => registry,
-        Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
+    let registry = match certification_registry_for_admin(&state) {
+        Ok(registry) => registry,
+        Err(response) => return response,
     };
     let metadata = match configured_public_certification_metadata(&state.config) {
         Ok(metadata) => metadata,
@@ -161,7 +159,7 @@ pub(crate) async fn handle_publish_certification_network(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::CertificationsWrite) {
         return response;
     }
-    let pins = match certifier_pins(&state) {
+    let pins = match state.certifier_pins() {
         Ok(pins) => pins,
         Err(response) => return response,
     };
@@ -243,7 +241,7 @@ pub(crate) async fn handle_consume_certification_marketplace(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::CertificationsWrite) {
         return response;
     }
-    let pins = match certifier_pins(&state) {
+    let pins = match state.certifier_pins() {
         Ok(pins) => pins,
         Err(response) => return response,
     };
@@ -267,7 +265,7 @@ pub(crate) async fn handle_revoke_certification(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::CertificationsWrite) {
         return response;
     }
-    let pins = match certifier_pins(&state) {
+    let pins = match state.certifier_pins() {
         Ok(pins) => pins,
         Err(response) => return response,
     };
@@ -298,7 +296,7 @@ pub(crate) async fn handle_dispute_certification(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::CertificationsWrite) {
         return response;
     }
-    let pins = match certifier_pins(&state) {
+    let pins = match state.certifier_pins() {
         Ok(pins) => pins,
         Err(response) => return response,
     };

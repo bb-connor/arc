@@ -33,10 +33,14 @@ pub(crate) async fn handle_underwriting_policy_input(
         }
     };
 
+    let certification_registry = match state.certification_registry_source() {
+        Ok(source) => source,
+        Err(response) => return response,
+    };
     match build_underwriting_policy_input(
         receipt_store,
         state.config.budget_db_path.as_deref(),
-        state.certification_registry_source(),
+        certification_registry,
         &query,
         chio_kernel::ReceiptReadContext::admin_service(),
         &state.config.receipt_trust,
@@ -76,10 +80,14 @@ pub(crate) async fn handle_underwriting_decision_report(
         }
     };
 
+    let certification_registry = match state.certification_registry_source() {
+        Ok(source) => source,
+        Err(response) => return response,
+    };
     match build_underwriting_decision_report_from_store(
         receipt_store,
         state.config.budget_db_path.as_deref(),
-        state.certification_registry_source(),
+        certification_registry,
         &query,
         read_context,
         &state.config.receipt_trust,
@@ -113,10 +121,14 @@ pub(crate) async fn handle_underwriting_simulation_report(
         }
     };
 
+    let certification_registry = match state.certification_registry_source() {
+        Ok(source) => source,
+        Err(response) => return response,
+    };
     match build_underwriting_simulation_report_from_store(
         receipt_store,
         state.config.budget_db_path.as_deref(),
-        state.certification_registry_source(),
+        certification_registry,
         &request,
         read_context,
         &state.config.receipt_trust,
@@ -178,12 +190,16 @@ pub(crate) async fn handle_issue_underwriting_decision(
         }
     };
 
+    let certification_registry = match state.certification_registry_source() {
+        Ok(source) => source,
+        Err(response) => return response,
+    };
     match issue_signed_underwriting_decision_detailed(
         receipt_store,
         state.config.budget_db_path.as_deref(),
         state.config.authority_seed_path.as_deref(),
         state.config.authority_db_path.as_deref(),
-        state.certification_registry_source(),
+        certification_registry,
         &request.query,
         request.supersedes_decision_id.as_deref(),
         chio_kernel::ReceiptReadContext::admin_service(),

@@ -129,9 +129,11 @@ verifies the signature with that key. A signer that is not pinned is refused
 with `CERTIFIER_NOT_PINNED`. The same check runs on every registry load, where
 one tampered or unpinned entry refuses the whole registry, and on every remote
 entry a network consume reads. Without a certifier pin file
-(`--trusted-certifier-keys-file`), registry reads refuse with
-`CERTIFIER_PINS_UNCONFIGURED`, and a trust-control service refuses every
-certification publish, revoke, dispute and consume with HTTP 503.
+(`--trusted-certifier-keys-file`), local registry commands refuse with
+`CERTIFIER_PINS_UNCONFIGURED`. A trust-control service with a certification
+registry but no certifier pin file answers every certification read and write,
+and every underwriting, credit and capital request that reads the registry,
+with HTTP 503 and `CERTIFIER_PINS_UNCONFIGURED`.
 
 ## Registry Model
 

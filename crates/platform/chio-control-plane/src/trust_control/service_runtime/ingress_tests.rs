@@ -305,7 +305,7 @@ async fn ingress_router_preserves_media_auth_method_and_enforces_body_bound(
 }
 
 #[tokio::test]
-async fn certification_publish_without_certifier_pins_is_unavailable(
+async fn certification_publish_and_reads_without_certifier_pins_are_unavailable(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("certifications.json");
@@ -327,6 +327,30 @@ async fn certification_publish_without_certifier_pins_is_unavailable(
     assert!(String::from_utf8(body.to_vec())?
         .contains(crate::certify::CERTIFIER_PINS_UNCONFIGURED));
     assert!(!path.exists(), "refused publish created a registry");
+
+    for read in [
+        CERTIFICATIONS_PATH.to_string(),
+        format!("{CERTIFICATIONS_PATH}/0000"),
+        format!("{CERTIFICATIONS_PATH}/resolve/ingress-tool"),
+        "/v1/public/certifications/resolve/ingress-tool".to_string(),
+    ] {
+        let response = send(
+            &router,
+            "GET",
+            &read,
+            "application/json",
+            "service-secret",
+            String::new(),
+        )
+        .await?;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{read}");
+        let body = String::from_utf8(
+            axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await?
+                .to_vec(),
+        )?;
+        assert!(body.contains(crate::certify::CERTIFIER_PINS_UNCONFIGURED), "{read}: {body}");
+    }
 
     let empty = temp.path().join("certifiers.json");
     std::fs::write(&empty, r#"{"signerPublicKeys":[]}"#)?;

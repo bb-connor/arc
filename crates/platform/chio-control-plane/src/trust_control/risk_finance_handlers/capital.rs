@@ -96,12 +96,16 @@ pub(crate) async fn handle_issue_capital_allocation_decision(
         Err(error) => return error.into_response(),
     };
 
+    let certification_registry = match state.certification_registry_source() {
+        Ok(source) => source,
+        Err(response) => return response,
+    };
     match issue_signed_capital_allocation_decision_detailed(
         receipt_store,
         state.config.budget_db_path.as_deref(),
         state.config.authority_seed_path.as_deref(),
         state.config.authority_db_path.as_deref(),
-        state.certification_registry_source(),
+        certification_registry,
         &request,
         capital_authority,
         &state.config.receipt_trust,

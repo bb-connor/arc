@@ -75,10 +75,14 @@ pub(crate) async fn handle_credit_facility_report(
         }
     };
 
+    let certification_registry = match state.certification_registry_source() {
+        Ok(source) => source,
+        Err(response) => return response,
+    };
     match build_credit_facility_report_from_store(
         receipt_store,
         state.config.budget_db_path.as_deref(),
-        state.certification_registry_source(),
+        certification_registry,
         state.config.issuance_policy.as_ref(),
         &query,
         &state.config.receipt_trust,
@@ -107,12 +111,16 @@ pub(crate) async fn handle_issue_credit_facility(
         }
     };
 
+    let certification_registry = match state.certification_registry_source() {
+        Ok(source) => source,
+        Err(response) => return response,
+    };
     match issue_signed_credit_facility_detailed(CreditIssuanceArgs {
         receipt_store,
         budget_db_path: state.config.budget_db_path.as_deref(),
         authority_seed_path: state.config.authority_seed_path.as_deref(),
         authority_db_path: state.config.authority_db_path.as_deref(),
-        certification_registry: state.certification_registry_source(),
+        certification_registry,
         issuance_policy: state.config.issuance_policy.as_ref(),
         query: &request.query,
         supersedes_artifact_id: request.supersedes_facility_id.as_deref(),
@@ -166,10 +174,14 @@ pub(crate) async fn handle_credit_bond_report(
         }
     };
 
+    let certification_registry = match state.certification_registry_source() {
+        Ok(source) => source,
+        Err(response) => return response,
+    };
     match build_credit_bond_report_from_store(
         receipt_store,
         state.config.budget_db_path.as_deref(),
-        state.certification_registry_source(),
+        certification_registry,
         state.config.issuance_policy.as_ref(),
         &query,
         &state.config.receipt_trust,
@@ -198,12 +210,16 @@ pub(crate) async fn handle_issue_credit_bond(
         }
     };
 
+    let certification_registry = match state.certification_registry_source() {
+        Ok(source) => source,
+        Err(response) => return response,
+    };
     match issue_signed_credit_bond_detailed(CreditIssuanceArgs {
         receipt_store,
         budget_db_path: state.config.budget_db_path.as_deref(),
         authority_seed_path: state.config.authority_seed_path.as_deref(),
         authority_db_path: state.config.authority_db_path.as_deref(),
-        certification_registry: state.certification_registry_source(),
+        certification_registry,
         issuance_policy: state.config.issuance_policy.as_ref(),
         query: &request.query,
         supersedes_artifact_id: request.supersedes_bond_id.as_deref(),
@@ -356,10 +372,14 @@ pub(crate) async fn handle_credit_backtest_report(
         }
     };
 
+    let certification_registry = match state.certification_registry_source() {
+        Ok(source) => source,
+        Err(response) => return response,
+    };
     match build_credit_backtest_report_from_store(
         receipt_store,
         state.config.budget_db_path.as_deref(),
-        state.certification_registry_source(),
+        certification_registry,
         state.config.issuance_policy.as_ref(),
         &query,
         &state.config.receipt_trust,
@@ -406,10 +426,14 @@ pub(crate) async fn handle_credit_provider_risk_package_report(
         }
     };
 
+    let certification_registry = match state.certification_registry_source() {
+        Ok(source) => source,
+        Err(response) => return response,
+    };
     match build_credit_provider_risk_package_from_store(
         receipt_store,
         state.config.budget_db_path.as_deref(),
-        state.certification_registry_source(),
+        certification_registry,
         state.config.issuance_policy.as_ref(),
         &keypair,
         &query,

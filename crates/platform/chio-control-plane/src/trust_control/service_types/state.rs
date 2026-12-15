@@ -272,21 +272,33 @@ impl TrustServiceState {
             })
     }
 
+    /// The certifier pins every certification entry is verified under. A
+    /// service without a certifier pin file is misconfigured: the named 503.
+    pub(crate) fn certifier_pins(
+        &self,
+    ) -> Result<Arc<chio_core::crypto::DisjointRoleKeys>, Response> {
+        self.trusted_certifier_keys
+            .clone()
+            .ok_or_else(certifier_pins_unavailable)
+    }
+
     /// The configured certification registry and the certifier pins its
     /// load verifies every entry under. No registry file is `None`; a
-    /// registry without pins refuses on load with the named error.
+    /// registry without pins is the named 503.
     pub(crate) fn certification_registry_source(
         &self,
-    ) -> Option<crate::certify::CertificationRegistrySource<'_>> {
-        self.config
-            .certification_registry_file
+    ) -> Result<Option<crate::certify::CertificationRegistrySource<'_>>, Response> {
+        let Some(path) = self.config.certification_registry_file.as_deref() else {
+            return Ok(None);
+        };
+        let pins = self
+            .trusted_certifier_keys
             .as_deref()
-            .map(|path| {
-                crate::certify::CertificationRegistrySource::new(
-                    path,
-                    self.trusted_certifier_keys.as_deref(),
-                )
-            })
+            .ok_or_else(certifier_pins_unavailable)?;
+        Ok(Some(crate::certify::CertificationRegistrySource::new(
+            path,
+            Some(pins),
+        )))
     }
 
     pub(crate) fn optional_budget_store(&self) -> Result<Option<SqliteBudgetStore>, &'static str> {
@@ -917,4 +929,15 @@ mod admission_bound_tests {
             "attacker must stay rate-limited in-window; eviction bypass regressed"
         );
     }
+}
+
+/// The named 503 for a service with no certifier pin file.
+fn certifier_pins_unavailable() -> Response {
+    plain_http_error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        &format!(
+            "{}: no trusted certifier keys file is configured; certification entries cannot be verified",
+            crate::certify::CERTIFIER_PINS_UNCONFIGURED
+        ),
+    )
 }
