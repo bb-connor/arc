@@ -15,10 +15,17 @@ use crate::demo::DemoAllowAllRevocationOracle;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
 use chio_core_types::crypto::{sha256_hex, Keypair};
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use chio_core_types::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     kinds::TrustLevel,
 };
+
+/// Store-side reference of the test governance receipt. The verifier only
+/// compares references; the store owner derives them from verified envelopes.
+fn governance_body_ref() -> SignedBodyRef {
+    SignedBodyRef::from_hex(&"ab".repeat(32)).unwrap()
+}
 
 fn emit_threat_matrix_code(code: &str) {
     if std::env::var_os("CHIO_THREAT_MATRIX_EMIT_CODE").is_some() {
@@ -87,7 +94,7 @@ fn happy_path_extensions(now_ms: u64) -> BilateralPredicateExtensions {
 fn treaty_bound_extensions(
     receipt: &ChioReceipt,
     now_ms: u64,
-    governance_digest: String,
+    governance_ref: SignedBodyRef,
 ) -> BilateralPredicateExtensions {
     BilateralPredicateExtensions {
         capability_lease_ref: Some(CapabilityLeaseRef {
@@ -114,10 +121,7 @@ fn treaty_bound_extensions(
         governance_receipt_ref: Some(GovernanceReceiptRef {
             receipt_id: "gov-1".to_string(),
             kernel_id: "did:chio:governance".to_string(),
-            digest: HashRecord {
-                alg: "sha256".to_string(),
-                value: governance_digest,
-            },
+            body_ref: governance_ref,
         }),
         consistency_anchor: Some("anchor-live".to_string()),
         consistency_model: Some("totally-ordered".to_string()),
@@ -282,14 +286,13 @@ fn strict_chio_verifier_rejects_treaty_mutation(
     let kp_b = Keypair::generate();
     let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
-    let governance_json = r#"{"governance":"receipt"}"#.to_string();
-    let governance_digest = sha256_hex(governance_json.as_bytes());
+    let governance_ref = governance_body_ref();
     let (_slice_envelope, receipt_store, lease_registry, mut governance_store, oracle, mut peers) =
         fixture(&kp_a, &kp_b, &receipt, now_ms);
     governance_store.insert(ResolvedGovernanceReceipt {
         receipt_id: "gov-1".to_string(),
         kernel_id: "did:chio:governance".to_string(),
-        canonical_json: governance_json,
+        body_ref: governance_ref,
     });
     insert_fresh_ladder_peers(&mut peers, &kp_a, &kp_b, now_ms);
     let mut envelope = sign_chio_bilateral_dsse_envelope(
@@ -300,7 +303,7 @@ fn strict_chio_verifier_rejects_treaty_mutation(
         "did:chio:org-b",
         "file_read",
         now_ms,
-        treaty_bound_extensions(&receipt, now_ms, governance_digest),
+        treaty_bound_extensions(&receipt, now_ms, governance_ref),
     )
     .unwrap();
     let (mut statement, _) = envelope.decode_statement().unwrap();
@@ -659,14 +662,13 @@ fn strict_chio_verifier_binds_treaty_request_hash_to_tool_args() {
     let kp_b = Keypair::generate();
     let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
-    let governance_json = r#"{"governance":"receipt"}"#.to_string();
-    let governance_digest = sha256_hex(governance_json.as_bytes());
+    let governance_ref = governance_body_ref();
     let (_slice_envelope, receipt_store, lease_registry, mut governance_store, oracle, mut peers) =
         fixture(&kp_a, &kp_b, &receipt, now_ms);
     governance_store.insert(ResolvedGovernanceReceipt {
         receipt_id: "gov-1".to_string(),
         kernel_id: "did:chio:governance".to_string(),
-        canonical_json: governance_json,
+        body_ref: governance_ref,
     });
     insert_fresh_ladder_peers(&mut peers, &kp_a, &kp_b, now_ms);
     let mut envelope = sign_chio_bilateral_dsse_envelope(
@@ -677,7 +679,7 @@ fn strict_chio_verifier_binds_treaty_request_hash_to_tool_args() {
         "did:chio:org-b",
         "file_read",
         now_ms,
-        treaty_bound_extensions(&receipt, now_ms, governance_digest),
+        treaty_bound_extensions(&receipt, now_ms, governance_ref),
     )
     .unwrap();
     let (mut statement, _) = envelope.decode_statement().unwrap();
@@ -761,14 +763,13 @@ fn strict_chio_verifier_accepts_treaty_ordered_consistency() {
     let kp_b = Keypair::generate();
     let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
-    let governance_json = r#"{"governance":"receipt"}"#.to_string();
-    let governance_digest = sha256_hex(governance_json.as_bytes());
+    let governance_ref = governance_body_ref();
     let (_slice_envelope, receipt_store, lease_registry, mut governance_store, oracle, mut peers) =
         fixture(&kp_a, &kp_b, &receipt, now_ms);
     governance_store.insert(ResolvedGovernanceReceipt {
         receipt_id: "gov-1".to_string(),
         kernel_id: "did:chio:governance".to_string(),
-        canonical_json: governance_json,
+        body_ref: governance_ref,
     });
     insert_fresh_ladder_peers(&mut peers, &kp_a, &kp_b, now_ms);
     let envelope = sign_chio_bilateral_dsse_envelope(
@@ -779,7 +780,7 @@ fn strict_chio_verifier_accepts_treaty_ordered_consistency() {
         "did:chio:org-b",
         "file_read",
         now_ms,
-        treaty_bound_extensions(&receipt, now_ms, governance_digest),
+        treaty_bound_extensions(&receipt, now_ms, governance_ref),
     )
     .unwrap();
     let mut base = config(
@@ -811,7 +812,7 @@ fn strict_chio_verifier_resolves_treaty_governance_refs_for_routine_class() {
     let kp_b = Keypair::generate();
     let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
-    let governance_digest = sha256_hex(br#"{"governance":"receipt"}"#);
+    let governance_ref = governance_body_ref();
     let (_slice_envelope, receipt_store, lease_registry, governance_store, oracle, mut peers) =
         fixture(&kp_a, &kp_b, &receipt, now_ms);
     insert_fresh_ladder_peers(&mut peers, &kp_a, &kp_b, now_ms);
@@ -823,7 +824,7 @@ fn strict_chio_verifier_resolves_treaty_governance_refs_for_routine_class() {
         "did:chio:org-b",
         "file_read",
         now_ms,
-        treaty_bound_extensions(&receipt, now_ms, governance_digest),
+        treaty_bound_extensions(&receipt, now_ms, governance_ref),
     )
     .unwrap();
     let base = config(
@@ -849,7 +850,7 @@ fn strict_chio_treaty_review_binds_live_material() {
     let kp_b = Keypair::generate();
     let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
-    let governance_digest = sha256_hex(br#"{"governance":"receipt"}"#);
+    let governance_ref = governance_body_ref();
     let envelope = sign_chio_bilateral_dsse_envelope(
         &receipt,
         &dsse_signer(&kp_a),
@@ -858,7 +859,7 @@ fn strict_chio_treaty_review_binds_live_material() {
         "did:chio:org-b",
         "file_read",
         now_ms,
-        treaty_bound_extensions(&receipt, now_ms, governance_digest),
+        treaty_bound_extensions(&receipt, now_ms, governance_ref),
     )
     .unwrap();
     let (statement, _) = envelope.decode_statement().unwrap();
@@ -968,7 +969,7 @@ fn strict_chio_treaty_review_binds_live_material() {
     );
 
     let mut wrong_governance = expected_governance_receipt_ref.clone();
-    wrong_governance.digest.value = "0".repeat(64);
+    wrong_governance.body_ref = SignedBodyRef::from_hex(&"0".repeat(64)).unwrap();
     let wrong_governance_review = TreatyBoundBilateralDsseReview {
         expected_treaty_binding: &expected_treaty_binding,
         expected_subject_name: &expected_subject_name,
@@ -1009,14 +1010,13 @@ fn strict_chio_verifier_binds_treaty_signers_to_authenticated_peers() {
     let kp_b = Keypair::generate();
     let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
-    let governance_json = r#"{"governance":"receipt"}"#.to_string();
-    let governance_digest = sha256_hex(governance_json.as_bytes());
+    let governance_ref = governance_body_ref();
     let (_slice_envelope, receipt_store, lease_registry, mut governance_store, oracle, mut peers) =
         fixture(&kp_a, &kp_b, &receipt, now_ms);
     governance_store.insert(ResolvedGovernanceReceipt {
         receipt_id: "gov-1".to_string(),
         kernel_id: "did:chio:governance".to_string(),
-        canonical_json: governance_json,
+        body_ref: governance_ref,
     });
     insert_fresh_ladder_peers(&mut peers, &kp_a, &kp_b, now_ms);
     let mut envelope = sign_chio_bilateral_dsse_envelope(
@@ -1027,7 +1027,7 @@ fn strict_chio_verifier_binds_treaty_signers_to_authenticated_peers() {
         "did:chio:org-b",
         "file_read",
         now_ms,
-        treaty_bound_extensions(&receipt, now_ms, governance_digest),
+        treaty_bound_extensions(&receipt, now_ms, governance_ref),
     )
     .unwrap();
     let (mut statement, _) = envelope.decode_statement().unwrap();
@@ -1063,17 +1063,16 @@ fn strict_chio_verifier_rejects_treaty_without_ordered_anchor() {
     let kp_b = Keypair::generate();
     let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
-    let governance_json = r#"{"governance":"receipt"}"#.to_string();
-    let governance_digest = sha256_hex(governance_json.as_bytes());
+    let governance_ref = governance_body_ref();
     let (_slice_envelope, receipt_store, lease_registry, mut governance_store, oracle, mut peers) =
         fixture(&kp_a, &kp_b, &receipt, now_ms);
     governance_store.insert(ResolvedGovernanceReceipt {
         receipt_id: "gov-1".to_string(),
         kernel_id: "did:chio:governance".to_string(),
-        canonical_json: governance_json,
+        body_ref: governance_ref,
     });
     insert_fresh_ladder_peers(&mut peers, &kp_a, &kp_b, now_ms);
-    let mut ext = treaty_bound_extensions(&receipt, now_ms, governance_digest);
+    let mut ext = treaty_bound_extensions(&receipt, now_ms, governance_ref);
     ext.consistency_anchor = None;
     let envelope = sign_chio_bilateral_dsse_envelope(
         &receipt,
@@ -1658,24 +1657,22 @@ fn scope_digest_hash_record_must_be_sha256() {
 }
 
 #[test]
-fn governance_digest_hash_record_must_be_sha256() {
+fn governance_body_ref_mismatch_is_refused() {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
     let receipt = sample_receipt(receipt_key());
     let now_ms = 1_734_000_000_000;
 
-    let governance_json = r#"{"governance":"receipt"}"#.to_string();
-    let governance_digest = sha256_hex(governance_json.as_bytes());
     let mut ext = happy_path_extensions(now_ms);
     ext.governance_receipt_ref = Some(GovernanceReceiptRef {
         receipt_id: "gov-1".to_string(),
         kernel_id: "did:chio:governance".to_string(),
-        digest: HashRecord {
-            alg: "sha256".to_string(),
-            value: governance_digest,
-        },
+        body_ref: governance_body_ref(),
     });
-    let mut envelope = sign_dsse_envelope_full(
+    // The store holds a receipt whose body differs from the one the
+    // predicate references.
+    let governance_ref = SignedBodyRef::from_hex(&"cd".repeat(32)).unwrap();
+    let envelope = sign_dsse_envelope_full(
         &receipt,
         &dsse_signer(&kp_a),
         host_keys(&dsse_signer(&kp_b)),
@@ -1686,20 +1683,6 @@ fn governance_digest_hash_record_must_be_sha256() {
         ext,
     )
     .unwrap();
-    let (mut statement, _) = envelope.decode_statement().unwrap();
-    statement
-        .predicate
-        .governance_receipt_ref
-        .as_mut()
-        .unwrap()
-        .digest
-        .alg = "blake3".to_string();
-    resign_envelope(
-        &mut envelope,
-        &kp_a,
-        &kp_b,
-        &statement.canonical_bytes().unwrap(),
-    );
     let mut receipt_store = InMemoryReceiptStore::new();
     receipt_store.insert(receipt.clone());
     let mut lease_registry = InMemoryLeaseRegistry::new();
@@ -1713,7 +1696,7 @@ fn governance_digest_hash_record_must_be_sha256() {
     governance_store.insert(ResolvedGovernanceReceipt {
         receipt_id: "gov-1".to_string(),
         kernel_id: "did:chio:governance".to_string(),
-        canonical_json: governance_json,
+        body_ref: governance_ref,
     });
     let oracle = DemoAllowAllRevocationOracle;
     let mut peers = PeerPinSet::new();
@@ -1742,7 +1725,7 @@ fn governance_digest_hash_record_must_be_sha256() {
 
     let err = verify_bilateral_cosign_invocation(&envelope, &cfg).unwrap_err();
     assert_eq!(err.code(), "governance.receipt_required_missing");
-    assert!(err.to_string().contains("sha256"));
+    assert!(err.to_string().contains("body_ref mismatch"));
 }
 
 // Test the binding boundary separately from DSSE decoding. The signed
@@ -1770,7 +1753,7 @@ fn bind_test_quorum_action(
         kernel("did:chio:org-b"),
         "file_read",
         epoch.now_unix_ms,
-        treaty_bound_extensions(&receipt, epoch.now_unix_ms, "d".repeat(64)),
+        treaty_bound_extensions(&receipt, epoch.now_unix_ms, governance_body_ref()),
     )
     .unwrap();
     predicate.co_sign = "n_of_m".to_string();

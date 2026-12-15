@@ -184,10 +184,9 @@ pub(super) fn build_proof_package_unchecked(
                     Some(GovernanceReceiptRef {
                         receipt_id: governance_receipt.body.receipt_id.clone(),
                         kernel_id: governance_receipt.body.authorizing_kernel.clone(),
-                        digest: HashRecord {
-                            alg: "sha256".to_string(),
-                            value: signed_governance_digest(governance_receipt)?,
-                        },
+                        body_ref: governance_receipt
+                            .body_ref()
+                            .map_err(|error| ChioPackageError::Governance(error.to_string()))?,
                     })
                 } else {
                     None

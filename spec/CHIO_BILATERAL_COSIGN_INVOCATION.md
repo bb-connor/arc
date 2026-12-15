@@ -232,18 +232,14 @@ predicate validates against the schema below.
     "governance_receipt_ref": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["receipt_id", "kernel_id", "digest"],
+      "required": ["receipt_id", "kernel_id", "body_ref"],
       "properties": {
         "receipt_id": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$" },
         "kernel_id": { "type": "string" },
-        "digest": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["alg", "value"],
-          "properties": {
-            "alg": { "type": "string", "enum": ["sha256"] },
-            "value": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
-          }
+        "body_ref": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "chio.signed-body-ref.v1 reference of the governance receipt: it binds the schema id, the signer key id and the canonical body, and never covers signature bytes."
         }
       },
       "description": "REQUIRED iff the action class is declared `receipt-backed` in the chio governance ladder manifest (see CHIO_LADDER.md section 3.3). Otherwise OPTIONAL."
@@ -421,7 +417,9 @@ verify_bilateral_cosign_invocation(envelope, pinned_epoch, peer_pin_set):
      issuer matches, and expires_at_unix_ms > pinned_epoch.now
                                                    -> capability.lease_expired_or_unknown
  15. if the local ladder intersection declares the class receipt-backed:
-       require pred.governance_receipt_ref present and resolves
+       require pred.governance_receipt_ref present, resolves to a verified
+       governance receipt with the same kernel_id, and that receipt's
+       signed-body reference equals governance_receipt_ref.body_ref
                                                    -> governance.receipt_required_missing
  16. if consistency_model == "totally-ordered": require consistency_anchor
        in {"chio-anchor","hash-chain"} and reconcilable with verifier view
@@ -452,7 +450,7 @@ The following codes MUST be surfaced verbatim. Each maps to a
 | `signature.server_b_invalid` | tool_server_b's signature does not verify under its passport key. |
 | `policy.verdict_disagreement` | The two kernels' policy verdicts disagree, or joint_disposition is inconsistent. |
 | `capability.lease_expired_or_unknown` | The named capability lease cannot be resolved or is past its `expires_at_unix_ms`. |
-| `governance.receipt_required_missing` | A receipt-backed class lacks a `governance_receipt_ref`. |
+| `governance.receipt_required_missing` | A receipt-backed class lacks a `governance_receipt_ref`, or the reference does not resolve to a verified receipt with the same `kernel_id` and `body_ref`. |
 | `consistency.anchor_unverified` | A `totally-ordered` predicate's anchor cannot be reconciled with the verifier's view. |
 | `consistency.quorum_underpopulated` | A `quorum-required` predicate's envelope lacks the declared quorum's signatures. |
 

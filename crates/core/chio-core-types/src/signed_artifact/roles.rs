@@ -8,6 +8,9 @@
 
 use crate::crypto::AuthorityRole::{self, *};
 
+/// Schema id of a governance receipt, signed by the governance authority.
+pub const GOVERNANCE_RECEIPT_SCHEMA_ID: &str = "chio.governance-receipt.v1";
+
 /// One row per schema id: the only role that may sign it.
 pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     // Receipt: Kernel receipts and the statements bound to them.
@@ -332,7 +335,7 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     // ReleaseBuilder: Release manifests, signed by the release builder key only.
     ("chio.release-manifest.v1", ReleaseBuilder),
     // GovernanceAuthority: Governance receipts and authority-bearing registry records.
-    ("chio.governance-receipt.v1", GovernanceAuthority),
+    (GOVERNANCE_RECEIPT_SCHEMA_ID, GovernanceAuthority),
     // Ruled role table (2026-12-12).
     ("chio.registry.governance-case.v1", GovernanceAuthority),
     ("chio.registry.governance-charter.v1", GovernanceAuthority),

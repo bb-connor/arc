@@ -24,6 +24,11 @@ fn test_seeds_json() -> serde_json::Value {
     })
 }
 
+fn canonical_string<T: serde::Serialize>(value: &T) -> Result<String, ChioPackageError> {
+    chio_core_types::canonical::canonical_json_string(value)
+        .map_err(|error| ChioPackageError::Canonical(error.to_string()))
+}
+
 fn test_seeds() -> LoopbackRoleSeeds {
     LoopbackRoleSeeds::from_json(&test_seeds_json().to_string()).expect("test role seeds parse")
 }
@@ -322,6 +327,53 @@ fn runtime_artifact_package_uses_supplied_envelopes_and_steps() {
     let report = verify_package(&package, &trust_bundle, &context)
         .expect("runtime artifact package verifies");
     assert!(report.accepted);
+}
+
+#[test]
+fn reissued_governance_receipt_keeps_its_body_ref() {
+    let package = fresh_proof_package(&test_seeds()).expect("fresh package builds");
+    let original = &package.governance_receipts[0];
+    let reissued = SignedGovernanceReceipt::sign(
+        original.body.clone(),
+        &role_signer(
+            AuthorityRole::GovernanceAuthority,
+            &test_seeds().governance_authority,
+        ),
+    )
+    .expect("governance receipt re-signs");
+
+    // Hedged signing gives new signature bytes but the same body reference.
+    assert_ne!(reissued.signature, original.signature);
+    assert_eq!(
+        reissued.body_ref().expect("reissued ref"),
+        original.body_ref().expect("original ref")
+    );
+}
+
+#[test]
+fn tampered_governance_receipt_body_fails_closed() {
+    let mut package = fresh_proof_package(&test_seeds()).expect("fresh package builds");
+    let trust_bundle = trust_bundle_for(&test_seeds(), &package);
+    let mut body = package.governance_receipts[0].body.clone();
+    body.expires_at_unix_ms -= 1;
+    // A validly signed receipt whose body differs from the one the
+    // bilateral envelope references.
+    package.governance_receipts[0] = SignedGovernanceReceipt::sign(
+        body,
+        &role_signer(
+            AuthorityRole::GovernanceAuthority,
+            &test_seeds().governance_authority,
+        ),
+    )
+    .expect("tampered governance receipt signs");
+    let context = verification_context();
+
+    let error = verify_package(&package, &trust_bundle, &context).unwrap_err();
+
+    assert!(
+        error.to_string().contains("body_ref mismatch"),
+        "expected governance body_ref refusal, got: {error}"
+    );
 }
 
 #[test]
