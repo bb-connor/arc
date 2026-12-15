@@ -114,7 +114,15 @@ impl Fixture {
         );
         kernel.enable_unsafe_ephemeral_financial_dispatch_for_development();
         let enrollment = TestAdmissionEnrollment::empty();
-        let (store, invocations) = install_threshold_store(&mut kernel, &enrollment)?;
+        // Only a direct invocation is pre-enrolled. A session request is
+        // admitted for real, so host custody keeps what the kernel retains.
+        let (store, invocations) = match origin {
+            FixtureOrigin::DirectLocal => install_threshold_store(&mut kernel, &enrollment)?,
+            FixtureOrigin::Unenrolled => install_threshold_store(
+                &mut kernel,
+                &crate::test_support::RetainedTestOrigins::new(),
+            )?,
+        };
         kernel.set_threshold_approval_requirement_resolver(StdArc::new(FixedThresholdRequirement(
             requirement.clone(),
         )));
@@ -608,10 +616,15 @@ fn pending_retry_rechecks_current_directory() -> TestResult {
 
 // A single registry supplies the store and both original-provider slots.
 // Installation alone never enrolls a request.
-fn install_threshold_store(
+fn install_threshold_store<O>(
     kernel: &mut ChioKernel,
-    enrollment: &StdArc<TestAdmissionEnrollment>,
-) -> TestResult<(StdArc<TestAdmissionOperationStore>, StdArc<AtomicU64>)> {
+    enrollment: &StdArc<O>,
+) -> TestResult<(StdArc<TestAdmissionOperationStore>, StdArc<AtomicU64>)>
+where
+    O: crate::admission_operation::OriginalAdmissionAuthorities
+        + crate::OriginalToolRecoveries
+        + 'static,
+{
     use super::durable_admission::{admission_test_fence, DurableAdmissionCheckingServer};
     let fence = admission_test_fence();
     let store = StdArc::new(TestAdmissionOperationStore::new(
