@@ -5,10 +5,11 @@ use role_authorities::role_authorities;
 use std::error::Error;
 
 use chio_core::capability::{
+    attenuation::scope_hash,
     scope::{ChioScope, Operation, ToolGrant},
     token::CapabilityToken,
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair};
 use chio_kernel::{
     ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection,
     Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
@@ -54,12 +55,18 @@ impl ToolServerConnection for EchoServer {
     }
 }
 
-fn make_config() -> Result<KernelConfig, Box<dyn std::error::Error>> {
+/// Pins `policy` as the root for capabilities the kernel's own Capability
+/// slot issues.
+fn make_config(policy: &ChioScope) -> Result<KernelConfig, Box<dyn std::error::Error>> {
+    let authorities = role_authorities(Keypair::generate())?;
+    let issuer = authorities
+        .key_id(AuthorityRole::Capability)
+        .ok_or("missing Capability slot")?;
     Ok(KernelConfig {
-        authorities: role_authorities(Keypair::generate())?,
+        capability_trust_roots: [(issuer, scope_hash(policy)?)].into(),
+        authorities,
         verify_only_keys: Default::default(),
         capability_issuers: Default::default(),
-        capability_trust_roots: Default::default(),
         max_delegation_depth: 5,
         policy_hash: "test-policy-hash".to_string(),
         allow_sampling: false,
@@ -115,14 +122,14 @@ fn make_request(request_id: &str, capability: &CapabilityToken) -> ToolCallReque
 }
 
 fn kernel_and_capability() -> Result<(ChioKernel, CapabilityToken), KernelError> {
-    let config = make_config().map_err(|error| KernelError::Internal(error.to_string()))?;
+    let scope = make_scope("srv", "echo");
+    let config = make_config(&scope).map_err(|error| KernelError::Internal(error.to_string()))?;
     let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())
         .map_err(|error| KernelError::Internal(error.to_string()))?;
     kernel.register_tool_server(Box::new(EchoServer::new("srv", &["echo"])));
 
     let agent_keypair = Keypair::generate();
-    let capability =
-        kernel.issue_capability(&agent_keypair.public_key(), make_scope("srv", "echo"), 300)?;
+    let capability = kernel.issue_capability(&agent_keypair.public_key(), scope, 300)?;
     Ok((kernel, capability))
 }
 

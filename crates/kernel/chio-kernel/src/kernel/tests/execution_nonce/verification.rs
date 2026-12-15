@@ -15,7 +15,7 @@ fn standalone_nonce_snapshot() -> KernelAuthoritySnapshot {
 #[test]
 fn allow_verdict_carries_signed_execution_nonce_and_verifies() {
     let (kernel, agent_kp, scope, _cfg) = kernel_with_nonce();
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-nonce-1", &cap, "read_file", "srv-a");
 
     let snapshot = kernel.authority_snapshot();
@@ -68,7 +68,7 @@ fn stale_nonce_is_rejected_after_ttl() {
 #[test]
 fn replayed_nonce_is_rejected_by_store() {
     let (kernel, agent_kp, scope, _cfg) = kernel_with_nonce();
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-nonce-replay", &cap, "read_file", "srv-a");
     let snapshot = kernel.authority_snapshot();
     let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
@@ -94,7 +94,7 @@ fn replayed_nonce_is_rejected_by_store() {
 #[test]
 fn mismatched_binding_is_rejected() {
     let (kernel, agent_kp, scope, _cfg) = kernel_with_nonce();
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-nonce-bind", &cap, "read_file", "srv-a");
     let snapshot = kernel.authority_snapshot();
     let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
@@ -154,7 +154,7 @@ fn disabled_mode_allows_tool_calls_without_nonce() {
     kernel.register_tool_server(Box::new(EchoServer::new("srv-a", vec!["read_file"])));
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-no-nonce-config", &cap, "read_file", "srv-a");
 
     let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
@@ -174,7 +174,7 @@ fn strict_nonce_mode_denies_dispatch_without_presented_nonce() {
         Box::new(InMemoryExecutionNonceStore::from_config(&cfg)),
     );
 
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-nonce-required", &cap, "read_file", "srv-a");
 
     let err = block_on_async_tool_dispatch(kernel.dispatch_tool_call_with_cost(&request, false))
@@ -195,7 +195,7 @@ fn strict_nonce_mode_denies_missing_nonce_before_server_lookup() {
         Box::new(InMemoryExecutionNonceStore::from_config(&cfg)),
     );
 
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let mut request = make_request("req-nonce-before-lookup", &cap, "read_file", "missing-srv");
     request.server_id = "missing-srv".to_string();
 
@@ -217,7 +217,7 @@ fn strict_nonce_mode_dispatches_once_with_presented_nonce() {
         Box::new(InMemoryExecutionNonceStore::from_config(&cfg)),
     );
 
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let mut request = make_request("req-nonce-dispatch-once", &cap, "read_file", "srv-a");
     let snapshot = kernel.authority_snapshot();
     request.execution_nonce = Some(mint_nonce_for_request(&snapshot, &cap, &request, &cfg));
@@ -239,7 +239,7 @@ fn strict_nonce_mode_dispatches_once_with_presented_nonce() {
 }
 
 #[test]
-fn strict_nonce_mode_nested_flow_operation_forwards_presented_nonce(
+fn strict_nonce_mode_nested_flow_operation_refuses_a_presented_nonce(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (mut kernel, agent_kp, scope, mut cfg) = kernel_with_nonce();
     cfg.require_nonce = true;
@@ -248,7 +248,7 @@ fn strict_nonce_mode_nested_flow_operation_forwards_presented_nonce(
         Box::new(InMemoryExecutionNonceStore::from_config(&cfg)),
     );
 
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let request_id = "req-nonce-nested-operation";
     let request = make_request(request_id, &cap, "read_file", "srv-a");
     let snapshot = kernel.authority_snapshot();
@@ -277,16 +277,21 @@ fn strict_nonce_mode_nested_flow_operation_forwards_presented_nonce(
     };
     let mut client = NoopNestedFlowClient;
 
-    let response = kernel.evaluate_tool_call_operation_with_nested_flow_client(
+    // A session request records no original authority snapshot, so a
+    // presented nonce cannot select the authorities it was minted under.
+    let refusal = kernel.evaluate_tool_call_operation_with_nested_flow_client(
         &context,
         &operation,
         &mut client,
-    )?;
+    );
 
-    assert_eq!(response.verdict, Verdict::Allow);
     assert!(
-        response.output.is_some(),
-        "valid nonce on nested-flow operation must reach dispatch"
+        matches!(
+            &refusal,
+            Err(KernelError::GuardDenied(reason))
+                if reason.contains("nonce continuation requires its original authority snapshot")
+        ),
+        "{refusal:?}"
     );
     Ok(())
 }
@@ -313,7 +318,7 @@ fn strict_nonce_mode_preflights_nonce_then_executes_once() {
     let mut grant = make_grant("srv-a", "read_file");
     grant.max_invocations = Some(1);
     let scope = make_scope(vec![grant]);
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-nonce-preflight", &cap, "read_file", "srv-a");
 
     let preflight = kernel.evaluate_tool_call_blocking(&request).unwrap();
@@ -414,9 +419,7 @@ fn strict_nonce_mode_payment_denial_does_not_consume_nonce() {
 
     let agent_kp = Keypair::generate();
     let grant = make_monetary_grant("cost-srv", "compute", 100, 1000, "USD");
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
     let mut request = ToolCallRequest {
         request_id: "req-nonce-payment-deny".to_string(),
         capability: cap,
@@ -503,13 +506,14 @@ fn strict_nonce_mode_request_id_mismatch_precedes_monetary_side_effects(
         Box::new(InMemoryExecutionNonceStore::from_config(&cfg)),
     );
     let agent_kp = Keypair::generate();
-    let cap = kernel.issue_capability(
-        &agent_kp.public_key(),
+    let cap = make_pinned_capability(
+        &kernel,
+        &agent_kp,
         make_scope(vec![make_monetary_grant(
             "cost-srv", "compute", 100, 1000, "USD",
         )]),
         3600,
-    )?;
+    );
     let request = ToolCallRequest {
         request_id: "req-nonce-bound-a".to_string(),
         capability: cap,
@@ -561,7 +565,7 @@ fn strict_nonce_mode_denies_dispatch_with_stale_nonce() {
         Box::new(InMemoryExecutionNonceStore::from_config(&cfg)),
     );
 
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let mut request = make_request("req-nonce-stale-dispatch", &cap, "read_file", "srv-a");
     let stale_issued_at =
         i64::try_from(current_unix_timestamp()).unwrap_or(i64::MAX) - cfg.nonce_ttl_secs as i64 - 1;
@@ -593,7 +597,7 @@ fn strict_nonce_mode_denies_dispatch_with_mismatched_binding() {
         Box::new(InMemoryExecutionNonceStore::from_config(&cfg)),
     );
 
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let mut request = make_request("req-nonce-binding-dispatch", &cap, "read_file", "srv-a");
     let mut wrong_binding = binding_for_request(&cap, &request);
     wrong_binding.tool_name = "write_file".to_string();
@@ -625,7 +629,7 @@ fn require_presented_nonce_denies_when_missing_in_strict_mode() {
     kernel.set_execution_nonce_store(cfg, store);
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-strict-missing", &cap, "read_file", "srv-a");
 
     assert!(kernel.execution_nonce_required());
@@ -657,7 +661,7 @@ fn require_presented_nonce_passes_when_valid() {
     let mut kernel = kernel;
     kernel.set_execution_nonce_store(strict_cfg.clone(), strict_store);
 
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let mut request = make_request("req-strict-ok", &cap, "read_file", "srv-a");
     let snapshot = kernel.authority_snapshot();
     request.execution_nonce = Some(mint_nonce_for_request(

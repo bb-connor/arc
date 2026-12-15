@@ -7,7 +7,8 @@ use chio_core_types::crypto::{sign_wrapped, verify_wrapped};
 use chio_core_types::receipt::{
     body::{
         chio_receipt_id, ChioReceipt, ChioReceiptBody, ChioReceiptIdInput,
-        CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA,
+        CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA, CHIO_KERNEL_TOOL_SERVER,
+        FINDING_POOL_MUTATION_TOOL_NAME,
     },
     decision::{Decision, ToolCallAction},
     kinds::{BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel},
@@ -234,8 +235,9 @@ fn reject_null_subject<T: serde::Serialize + serde::de::DeserializeOwned>(value:
 }
 
 /// CR-6: a finding-pool mutation receipt is the receipt body under its own
-/// FindingPool wrapper id. It never verifies as an ordinary receipt, and a
-/// Receipt-role signer cannot produce it.
+/// FindingPool wrapper id, selected by the body's kernel tool server and pool
+/// tool name. It never verifies as an ordinary receipt, and a Receipt-role
+/// signer cannot produce it.
 #[test]
 fn finding_pool_mutation_receipt_signs_only_under_its_own_schema() -> Result<()> {
     let key = Keypair::from_seed(&[34; 32]);
@@ -243,12 +245,18 @@ fn finding_pool_mutation_receipt_signs_only_under_its_own_schema() -> Result<()>
     let shared: Arc<Keypair> = Arc::new(key);
     let pool = RoleSigner::new(AuthorityRole::FindingPool, shared.clone());
     let content = || ReceiptSigningHandle::from_content_preimage(br#"{"ok":true}"#.to_vec());
+    let pool_body = || -> Result<ChioReceiptBody> {
+        let mut body = operation(&pin, None, "pool", None)?;
+        body.tool_server = CHIO_KERNEL_TOOL_SERVER.to_owned();
+        body.tool_name = FINDING_POOL_MUTATION_TOOL_NAME.to_owned();
+        Ok(body)
+    };
 
-    let receipt = ChioReceipt::sign_finding_pool_mutation_with_handle(
-        operation(&pin, None, "pool", None)?,
-        &pool,
-        content(),
-    )?;
+    let receipt = ChioReceipt::sign_with_handle(pool_body()?, &pool, content())?;
+    assert_eq!(
+        receipt.wrapper_schema(),
+        CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA
+    );
     let body = receipt.body();
     verify_wrapped(
         &pin,
@@ -260,11 +268,7 @@ fn finding_pool_mutation_receipt_signs_only_under_its_own_schema() -> Result<()>
 
     let receipt_role = RoleSigner::new(AuthorityRole::Receipt, shared);
     assert!(matches!(
-        ChioReceipt::sign_finding_pool_mutation_with_handle(
-            operation(&pin, None, "pool", None)?,
-            &receipt_role,
-            content(),
-        ),
+        ChioReceipt::sign_with_handle(pool_body()?, &receipt_role, content()),
         Err(Error::RoleRefusedSchema { .. })
     ));
     assert!(matches!(

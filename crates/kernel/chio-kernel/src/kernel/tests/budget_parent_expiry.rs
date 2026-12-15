@@ -21,7 +21,7 @@ impl Clock for CountingClock {
 }
 
 fn delegation_parent(kernel: &ChioKernel) -> CapabilityToken {
-    make_capability(
+    make_pinned_capability(
         kernel,
         &make_keypair(),
         make_scope(vec![make_grant("srv-a", "read_file")]),
@@ -114,7 +114,7 @@ fn lineage_registration_reads_trusted_time_after_acquiring_the_registry() {
         monotonic_nanos: AtomicU64::new(1),
     });
     let kernel = Arc::new(ChioKernel::new_with_clock(make_config(), clock.clone()).unwrap());
-    let parent = make_capability(
+    let parent = make_pinned_capability(
         &kernel,
         &make_keypair(),
         make_scope(vec![make_grant("srv-a", "read_file")]),

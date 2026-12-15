@@ -207,7 +207,9 @@ fn hosted_aggregate_family_uses_signed_root_lineage_before_enforcement(
     ) {
         Err(error) => error,
         Ok(_) => {
-            return Err(std::io::Error::other("mismatched signed root lineage was accepted").into());
+            return Err(
+                std::io::Error::other("mismatched signed root lineage was accepted").into(),
+            );
         }
     };
     assert!(mismatch_error.contains("does not match requested root"));
@@ -482,7 +484,10 @@ fn hosted_family_config(
     });
     if let Some(federation) = federation {
         for (role, key) in [
-            (AuthorityRole::FederationIdentity, federation.identity.clone()),
+            (
+                AuthorityRole::FederationIdentity,
+                federation.identity.clone(),
+            ),
             (AuthorityRole::ExemptDsse, federation.origin_dsse.clone()),
         ] {
             let keys = KeySet::from_untrusted_keys([key])?;
@@ -683,9 +688,7 @@ fn issue_and_use_capability() {
     let receipt_key = snapshot
         .resolve(AuthorityRole::Receipt, &receipt_id)
         .unwrap();
-    let response = kernel
-        .evaluate_tool_call_blocking(&request)
-        .unwrap();
+    let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
     assert_eq!(
         response.verdict,
         Verdict::Allow,
@@ -1279,7 +1282,7 @@ fn supplemental_authorization_is_rejected_before_dispatch_when_unconfigured() {
     let mut kernel = make_kernel(make_config());
     kernel.register_tool_server(Box::new(EchoServer::new("srv-a", vec!["read_file"])));
     let agent = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_grant("srv-a", "read_file")]),
@@ -1657,6 +1660,7 @@ fn delegated_tool_call_with_scope_escalation_denies() {
         child_kp.public_key(),
         child_scope.clone(),
         vec![link],
+        &[parent_kp.public_key()],
     );
 
     let response = kernel
@@ -1821,6 +1825,7 @@ fn delegated_tool_call_exceeding_configured_max_depth_denies() {
         child_kp.public_key(),
         child_scope,
         vec![root_to_parent, parent_to_child],
+        &[root_kp.public_key(), parent_kp.public_key()],
     );
 
     let response = kernel
@@ -1989,7 +1994,14 @@ fn dpop_required_grant_allows_when_valid_proof_provided() {
     let (kernel, cap) = make_dpop_kernel_and_cap(&agent_kp, server, tool);
 
     let arguments = serde_json::json!({"action": "read"});
-    let proof = make_dpop_proof(&agent_kp, &cap, server, tool, &arguments, "nonce-abc-001");
+    let proof = make_dpop_proof(
+        &agent_kp,
+        &cap,
+        server,
+        tool,
+        &arguments,
+        "dpop-allow-nonce-001",
+    );
 
     let request = ToolCallRequest {
         request_id: "req-dpop-allow".to_string(),
@@ -2073,7 +2085,7 @@ fn dpop_required_grant_denies_when_proof_has_wrong_tool_name() {
         server,
         "other_tool",
         &arguments,
-        "nonce-bad-001",
+        "dpop-wrong-tool-nonce",
     );
 
     let request = ToolCallRequest {

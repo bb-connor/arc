@@ -309,10 +309,10 @@
     "signedFiscalCharter": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["body", "signerKey", "signature"],
+      "required": ["body", "signer", "signature"],
       "properties": {
         "body": { "$ref": "#/$defs/fiscalCharterBody" },
-        "signerKey": { "$ref": "#/$defs/publicKey" },
+        "signer": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "signature": { "$ref": "#/$defs/signature" }
       }
     },
@@ -377,10 +377,10 @@
     "signedFiscalSchedule": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["body", "signerKey", "signature"],
+      "required": ["body", "signer", "signature"],
       "properties": {
         "body": { "$ref": "#/$defs/fiscalScheduleBody" },
-        "signerKey": { "$ref": "#/$defs/publicKey" },
+        "signer": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "signature": { "$ref": "#/$defs/signature" }
       }
     },
@@ -465,10 +465,10 @@
     "signedFiscalProposal": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["body", "signerKey", "signature"],
+      "required": ["body", "signer", "signature"],
       "properties": {
         "body": { "$ref": "#/$defs/fiscalProposalBody" },
-        "signerKey": { "$ref": "#/$defs/publicKey" },
+        "signer": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "signature": { "$ref": "#/$defs/signature" }
       }
     },
@@ -511,10 +511,10 @@
     "signedFiscalProposalAdmission": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["body", "signerKey", "signature"],
+      "required": ["body", "signer", "signature"],
       "properties": {
         "body": { "$ref": "#/$defs/fiscalProposalAdmissionBody" },
-        "signerKey": { "$ref": "#/$defs/publicKey" },
+        "signer": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "signature": { "$ref": "#/$defs/signature" }
       }
     },
@@ -547,10 +547,10 @@
     "signedFiscalApproval": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["body", "signerKey", "signature"],
+      "required": ["body", "signer", "signature"],
       "properties": {
         "body": { "$ref": "#/$defs/fiscalApprovalBody" },
-        "signerKey": { "$ref": "#/$defs/publicKey" },
+        "signer": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "signature": { "$ref": "#/$defs/signature" }
       }
     },
@@ -630,10 +630,10 @@
     "signedFiscalActivation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["body", "signerKey", "signature"],
+      "required": ["body", "signer", "signature"],
       "properties": {
         "body": { "$ref": "#/$defs/fiscalActivationBody" },
-        "signerKey": { "$ref": "#/$defs/publicKey" },
+        "signer": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "signature": { "$ref": "#/$defs/signature" }
       }
     },
@@ -682,10 +682,10 @@
     "signedFiscalConsumerReadiness": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["body", "signerKey", "signature"],
+      "required": ["body", "signer", "signature"],
       "properties": {
         "body": { "$ref": "#/$defs/fiscalConsumerReadinessBody" },
-        "signerKey": { "$ref": "#/$defs/publicKey" },
+        "signer": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "signature": { "$ref": "#/$defs/signature" }
       }
     },
@@ -804,10 +804,10 @@
     "signedFiscalContinuityCheckpoint": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["body", "signerKey", "signature"],
+      "required": ["body", "signer", "signature"],
       "properties": {
         "body": { "$ref": "#/$defs/fiscalContinuityCheckpointBody" },
-        "signerKey": { "$ref": "#/$defs/publicKey" },
+        "signer": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "signature": { "$ref": "#/$defs/signature" }
       }
     }
