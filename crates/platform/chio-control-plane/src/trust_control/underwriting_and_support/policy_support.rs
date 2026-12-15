@@ -4,7 +4,7 @@ use chio_kernel::receipt_store::{ReceiptTrustError, ReceiptTrustSource, TrustedK
 pub(crate) fn build_underwriting_policy_input(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    certification_registry_file: Option<&Path>,
+    certification_registry: Option<CertificationRegistrySource<'_>>,
     query: &UnderwritingPolicyInputQuery,
     read_context: chio_kernel::ReceiptReadContext,
     receipt_trust: &ReceiptTrustSource,
@@ -57,7 +57,7 @@ pub(crate) fn build_underwriting_policy_input(
         .tool_server
         .as_deref()
         .map(|tool_server| {
-            resolve_underwriting_certification_evidence(certification_registry_file, tool_server)
+            resolve_underwriting_certification_evidence(certification_registry, tool_server)
         })
         .transpose()
         .map_err(|error| TrustHttpError::internal(error.to_string()))?;
@@ -183,10 +183,10 @@ fn underwriting_reputation_from_behavioral_summary(
 }
 
 fn resolve_underwriting_certification_evidence(
-    certification_registry_file: Option<&Path>,
+    certification_registry: Option<CertificationRegistrySource<'_>>,
     tool_server_id: &str,
 ) -> Result<UnderwritingCertificationEvidence, CliError> {
-    let Some(path) = certification_registry_file else {
+    let Some(source) = certification_registry else {
         return Ok(UnderwritingCertificationEvidence {
             tool_server_id: tool_server_id.to_string(),
             state: UnderwritingCertificationState::Unavailable,
@@ -197,7 +197,7 @@ fn resolve_underwriting_certification_evidence(
         });
     };
 
-    let registry = CertificationRegistry::load(path)?;
+    let registry = source.load()?;
     let resolution = registry.resolve(tool_server_id);
     let current = resolution.current;
     let verdict = current

@@ -43,7 +43,8 @@ Verify one artifact:
 
 ```bash
 chio certify verify \
-  --input target/release-qualification/conformance/mcp_core/certification.json
+  --input target/release-qualification/conformance/mcp_core/certification.json \
+  --trusted-certifier-keys-file .chio/certifiers.json
 ```
 
 Publish into a local registry:
@@ -51,7 +52,8 @@ Publish into a local registry:
 ```bash
 chio certify registry publish \
   --input target/release-qualification/conformance/mcp_core/certification.json \
-  --certification-registry-file .chio/certifications.json
+  --certification-registry-file .chio/certifications.json \
+  --trusted-certifier-keys-file .chio/certifiers.json
 ```
 
 Resolve the current certification state for one tool server:
@@ -59,7 +61,8 @@ Resolve the current certification state for one tool server:
 ```bash
 chio certify registry resolve \
   --tool-server-id demo-server \
-  --certification-registry-file .chio/certifications.json
+  --certification-registry-file .chio/certifications.json \
+  --trusted-certifier-keys-file .chio/certifiers.json
 ```
 
 Use the trust-control service instead of a local file:
@@ -75,7 +78,8 @@ Publish across a configured discovery network:
 ```bash
 chio certify registry publish-network \
   --input target/release-qualification/conformance/mcp_core/certification.json \
-  --certification-discovery-file .chio/certification-network.json
+  --certification-discovery-file .chio/certification-network.json \
+  --trusted-certifier-keys-file .chio/certifiers.json
 ```
 
 Discover one tool server across multiple operators:
@@ -122,9 +126,12 @@ The artifact carries no public key. A verifier resolves the `signer` key id
 only from its own pinned certifier keys, a pin file of the form
 `{"signerPublicKeys": ["pk1...."]}` enrolled under the `subject` role, and
 verifies the signature with that key. A signer that is not pinned is refused
-with `CERTIFIER_NOT_PINNED`. A trust-control service without a certifier pin
-file refuses every certification publish with HTTP 503 and
-`CERTIFIER_PINS_UNCONFIGURED`.
+with `CERTIFIER_NOT_PINNED`. The same check runs on every registry load, where
+one tampered or unpinned entry refuses the whole registry, and on every remote
+entry a network consume reads. Without a certifier pin file
+(`--trusted-certifier-keys-file`), registry reads refuse with
+`CERTIFIER_PINS_UNCONFIGURED`, and a trust-control service refuses every
+certification publish, revoke, dispute and consume with HTTP 503.
 
 ## Registry Model
 

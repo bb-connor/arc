@@ -10,7 +10,7 @@ use crate::{load_or_create_authority_keypair, CliError};
 use super::artifact::{build_certification_body, sign_artifact};
 use super::helpers::{
     ensure_parent_dir, load_signed_certification_check, require_certification_discovery_path,
-    require_existing_dir,
+    require_certifier_keys_file, require_existing_dir,
 };
 use super::network;
 use super::types::{
@@ -131,7 +131,7 @@ pub fn cmd_certify_registry_publish_local(
 ) -> Result<(), CliError> {
     let pins = load_certifier_pins(certifier_keys_file)?;
     let artifact = load_signed_certification_check(input, &pins)?;
-    let entry = CertificationRegistry::update(registry_path, |registry| {
+    let entry = CertificationRegistry::update(registry_path, &pins, |registry| {
         registry.publish(artifact, &pins)
     })?;
     emit_registry_entry("published certification artifact", &entry, json_output)
@@ -143,9 +143,11 @@ pub fn cmd_certify_registry_publish_local(
 )]
 pub fn cmd_certify_registry_list_local(
     registry_path: &Path,
+    certifier_keys_file: &Path,
     json_output: bool,
 ) -> Result<(), CliError> {
-    let registry = CertificationRegistry::load(registry_path)?;
+    let pins = load_certifier_pins(certifier_keys_file)?;
+    let registry = CertificationRegistry::load(registry_path, &pins)?;
     let response = CertificationRegistryListResponse {
         configured: true,
         count: registry.artifacts.len(),
@@ -171,9 +173,11 @@ pub fn cmd_certify_registry_list_local(
 pub fn cmd_certify_registry_get_local(
     artifact_id: &str,
     registry_path: &Path,
+    certifier_keys_file: &Path,
     json_output: bool,
 ) -> Result<(), CliError> {
-    let registry = CertificationRegistry::load(registry_path)?;
+    let pins = load_certifier_pins(certifier_keys_file)?;
+    let registry = CertificationRegistry::load(registry_path, &pins)?;
     let entry = registry.get(artifact_id).cloned().ok_or_else(|| {
         CliError::attest_error(format!(
             "certification artifact `{artifact_id}` was not found"
@@ -189,9 +193,11 @@ pub fn cmd_certify_registry_get_local(
 pub fn cmd_certify_registry_resolve_local(
     tool_server_id: &str,
     registry_path: &Path,
+    certifier_keys_file: &Path,
     json_output: bool,
 ) -> Result<(), CliError> {
-    let registry = CertificationRegistry::load(registry_path)?;
+    let pins = load_certifier_pins(certifier_keys_file)?;
+    let registry = CertificationRegistry::load(registry_path, &pins)?;
     let response = registry.resolve(tool_server_id);
     if json_output {
         println!("{}", serde_json::to_string_pretty(&response)?);
@@ -219,11 +225,13 @@ pub fn cmd_certify_registry_resolve_local(
 pub fn cmd_certify_registry_revoke_local(
     artifact_id: &str,
     registry_path: &Path,
+    certifier_keys_file: &Path,
     reason: Option<&str>,
     revoked_at: Option<u64>,
     json_output: bool,
 ) -> Result<(), CliError> {
-    let entry = CertificationRegistry::update(registry_path, |registry| {
+    let pins = load_certifier_pins(certifier_keys_file)?;
+    let entry = CertificationRegistry::update(registry_path, &pins, |registry| {
         registry.revoke(artifact_id, reason, revoked_at)
     })?;
     emit_registry_entry("revoked certification artifact", &entry, json_output)
@@ -372,6 +380,7 @@ pub fn cmd_certify_registry_consume(
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
+    certifier_keys_file: Option<&Path>,
 ) -> Result<(), CliError> {
     let request = CertificationConsumptionRequest {
         tool_server_id: tool_server_id.to_string(),
@@ -385,8 +394,9 @@ pub fn cmd_certify_registry_consume(
             .consume_certification_marketplace(&request)?
     } else {
         let path = require_certification_discovery_path(discovery_path)?;
+        let pins = load_certifier_pins(require_certifier_keys_file(certifier_keys_file)?)?;
         let network = CertificationDiscoveryNetwork::load(path)?;
-        network::consume_public_certification_across_network(&network, &request)?
+        network::consume_public_certification_across_network(&network, &request, &pins)?
     };
     if json_output {
         println!("{}", serde_json::to_string_pretty(&response)?);
@@ -414,6 +424,7 @@ pub fn cmd_certify_registry_dispute(
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
+    certifier_keys_file: Option<&Path>,
 ) -> Result<(), CliError> {
     let request = CertificationDisputeRequest {
         state: parse_dispute_state(state)?,
@@ -431,7 +442,10 @@ pub fn cmd_certify_registry_dispute(
                     .to_string(),
             )
         })?;
-        CertificationRegistry::update(path, |registry| registry.dispute(artifact_id, &request))?
+        let pins = load_certifier_pins(require_certifier_keys_file(certifier_keys_file)?)?;
+        CertificationRegistry::update(path, &pins, |registry| {
+            registry.dispute(artifact_id, &request)
+        })?
     };
     emit_registry_entry("updated certification dispute state", &entry, json_output)
 }

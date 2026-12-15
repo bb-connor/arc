@@ -20,12 +20,13 @@ use super::types::{
     CertificationMarketplaceSearchQuery, CertificationMarketplaceTransparencyQuery,
     CertificationNetworkPublishPeerResult, CertificationNetworkPublishRequest,
     CertificationNetworkPublishResponse, CertificationPublicSearchResponse,
-    CertificationResolutionState, CertificationTransparencyResponse, CertificationVerdict,
-    SignedCertificationCheck,
+    CertificationResolutionResponse, CertificationResolutionState,
+    CertificationTransparencyResponse, CertificationVerdict, SignedCertificationCheck,
 };
 use super::validators::validate_public_certification_metadata;
 use super::verify::{
-    certification_artifact_id, load_certifier_pins, verify_signed_certification_check,
+    certification_artifact_id, load_certifier_pins, verify_certification_registry_entry,
+    verify_signed_certification_check,
 };
 
 pub fn discover_certifications_across_network(
@@ -329,6 +330,7 @@ pub fn transparency_public_certifications_across_network(
 pub fn consume_public_certification_across_network(
     network: &CertificationDiscoveryNetwork,
     request: &CertificationConsumptionRequest,
+    pins: &DisjointRoleKeys,
 ) -> Result<CertificationConsumptionResponse, crate::CliError> {
     let clock_now = unix_now()?;
     let mut decisions = Vec::new();
@@ -377,71 +379,10 @@ pub fn consume_public_certification_across_network(
                         &request.tool_server_id,
                     ) {
                         Ok(resolution) => {
-                            decision.resolution = Some(resolution.clone());
-                            let mut accepted = true;
-                            if resolution.state != CertificationResolutionState::Active {
-                                accepted = false;
-                                decision.reasons.push(format!(
-                                    "current listing state is {}",
-                                    match resolution.state {
-                                        CertificationResolutionState::Active => "active",
-                                        CertificationResolutionState::Superseded => "superseded",
-                                        CertificationResolutionState::Revoked => "revoked",
-                                        CertificationResolutionState::NotFound => "not-found",
-                                    }
-                                ));
-                            }
-                            let Some(current) = resolution.current else {
-                                decision.reasons.push(
-                                    "no current certification artifact is available".to_string(),
-                                );
-                                decisions.push(decision);
-                                continue;
-                            };
-                            if current.verdict != CertificationVerdict::Pass {
-                                accepted = false;
-                                decision
-                                    .reasons
-                                    .push("current certification verdict is not pass".to_string());
-                            }
-                            if let Some(dispute) = current.dispute.as_ref() {
-                                if matches!(
-                                    dispute.state,
-                                    CertificationDisputeState::Open
-                                        | CertificationDisputeState::UnderReview
-                                ) {
-                                    accepted = false;
-                                    decision.reasons.push(format!(
-                                        "current certification is disputed ({})",
-                                        dispute.state.label()
-                                    ));
-                                }
-                            }
-                            if !request.allowed_criteria_profiles.is_empty()
-                                && !request.allowed_criteria_profiles.iter().any(|profile| {
-                                    profile == &current.artifact.body.criteria_profile
-                                })
+                            if let Some(artifact_id) =
+                                admit_remote_resolution(&mut decision, resolution, request, pins)
                             {
-                                accepted = false;
-                                decision.reasons.push(format!(
-                                    "criteria profile `{}` is not allowed by consumption policy",
-                                    current.artifact.body.criteria_profile
-                                ));
-                            }
-                            if !request.allowed_evidence_profiles.is_empty()
-                                && !request.allowed_evidence_profiles.iter().any(|profile| {
-                                    profile == &current.artifact.body.evidence.evidence_profile
-                                })
-                            {
-                                accepted = false;
-                                decision.reasons.push(format!(
-                                    "evidence profile `{}` is not allowed by consumption policy",
-                                    current.artifact.body.evidence.evidence_profile
-                                ));
-                            }
-                            if accepted {
-                                admitted_artifact_ids.push(current.artifact_id.clone());
-                                decision.accepted = true;
+                                admitted_artifact_ids.push(artifact_id);
                             }
                         }
                         Err(error) => decision.reasons.push(error.to_string()),
@@ -466,6 +407,82 @@ pub fn consume_public_certification_across_network(
         admitted_artifact_ids,
         decisions,
     })
+}
+
+/// Decide one operator's current listing for the consumption request. The
+/// remote entry is verified against the certifier pins before any policy
+/// check, so an unpinned or tampered entry is refused. Returns the admitted
+/// artifact id.
+fn admit_remote_resolution(
+    decision: &mut CertificationConsumptionPeerDecision,
+    resolution: CertificationResolutionResponse,
+    request: &CertificationConsumptionRequest,
+    pins: &DisjointRoleKeys,
+) -> Option<String> {
+    decision.resolution = Some(resolution.clone());
+    let mut accepted = true;
+    if resolution.state != CertificationResolutionState::Active {
+        accepted = false;
+        decision.reasons.push(format!(
+            "current listing state is {}",
+            match resolution.state {
+                CertificationResolutionState::Active => "active",
+                CertificationResolutionState::Superseded => "superseded",
+                CertificationResolutionState::Revoked => "revoked",
+                CertificationResolutionState::NotFound => "not-found",
+            }
+        ));
+    }
+    let Some(current) = resolution.current else {
+        decision.reasons.push("no current certification artifact is available".to_string());
+        return None;
+    };
+    if let Err(error) = verify_certification_registry_entry(&current, pins) {
+        decision.reasons.push(error.to_string());
+        return None;
+    }
+    if current.verdict != CertificationVerdict::Pass {
+        accepted = false;
+        decision.reasons.push("current certification verdict is not pass".to_string());
+    }
+    if let Some(dispute) = current.dispute.as_ref() {
+        if matches!(
+            dispute.state,
+            CertificationDisputeState::Open | CertificationDisputeState::UnderReview
+        ) {
+            accepted = false;
+            decision.reasons.push(format!(
+                "current certification is disputed ({})",
+                dispute.state.label()
+            ));
+        }
+    }
+    if !request.allowed_criteria_profiles.is_empty()
+        && !request
+            .allowed_criteria_profiles
+            .iter()
+            .any(|profile| profile == &current.artifact.body.criteria_profile)
+    {
+        accepted = false;
+        decision.reasons.push(format!(
+            "criteria profile `{}` is not allowed by consumption policy",
+            current.artifact.body.criteria_profile
+        ));
+    }
+    if !request.allowed_evidence_profiles.is_empty()
+        && !request
+            .allowed_evidence_profiles
+            .iter()
+            .any(|profile| profile == &current.artifact.body.evidence.evidence_profile)
+    {
+        accepted = false;
+        decision.reasons.push(format!(
+            "evidence profile `{}` is not allowed by consumption policy",
+            current.artifact.body.evidence.evidence_profile
+        ));
+    }
+    decision.accepted = accepted;
+    accepted.then_some(current.artifact_id)
 }
 
 pub fn publish_certification_across_network(
@@ -642,3 +659,7 @@ pub fn cmd_certify_registry_publish_network(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "network/remote_consumption.rs"]
+mod remote_consumption;

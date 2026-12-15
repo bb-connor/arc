@@ -1139,7 +1139,7 @@ pub(crate) fn push_unique_capital_book_evidence(
 pub fn build_credit_facility_report(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    certification_registry_file: Option<&Path>,
+    certification_registry: Option<CertificationRegistrySource<'_>>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &ExposureLedgerQuery,
     receipt_trust: &ReceiptTrustSource,
@@ -1147,7 +1147,7 @@ pub fn build_credit_facility_report(
     build_credit_facility_report_from_store(
         receipt_store,
         budget_db_path,
-        certification_registry_file,
+        certification_registry,
         issuance_policy,
         query,
         receipt_trust,
@@ -1160,7 +1160,7 @@ pub struct CreditIssuanceArgs<'a> {
     pub budget_db_path: Option<&'a Path>,
     pub authority_seed_path: Option<&'a Path>,
     pub authority_db_path: Option<&'a Path>,
-    pub certification_registry_file: Option<&'a Path>,
+    pub certification_registry: Option<CertificationRegistrySource<'a>>,
     pub issuance_policy: Option<&'a crate::policy::ReputationIssuancePolicy>,
     pub query: &'a ExposureLedgerQuery,
     pub supersedes_artifact_id: Option<&'a str>,
@@ -1185,7 +1185,7 @@ pub fn list_credit_facilities(
 pub fn build_credit_bond_report(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    certification_registry_file: Option<&Path>,
+    certification_registry: Option<CertificationRegistrySource<'_>>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &ExposureLedgerQuery,
     receipt_trust: &ReceiptTrustSource,
@@ -1193,7 +1193,7 @@ pub fn build_credit_bond_report(
     build_credit_bond_report_from_store(
         receipt_store,
         budget_db_path,
-        certification_registry_file,
+        certification_registry,
         issuance_policy,
         query,
         receipt_trust,
@@ -1260,7 +1260,7 @@ pub fn list_credit_loss_lifecycle(
 pub fn build_credit_backtest_report(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    certification_registry_file: Option<&Path>,
+    certification_registry: Option<CertificationRegistrySource<'_>>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &CreditBacktestQuery,
     receipt_trust: &ReceiptTrustSource,
@@ -1268,7 +1268,7 @@ pub fn build_credit_backtest_report(
     build_credit_backtest_report_from_store(
         receipt_store,
         budget_db_path,
-        certification_registry_file,
+        certification_registry,
         issuance_policy,
         query,
         receipt_trust,
@@ -1281,7 +1281,7 @@ pub fn build_signed_credit_provider_risk_package(
     budget_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
-    certification_registry_file: Option<&Path>,
+    certification_registry: Option<CertificationRegistrySource<'_>>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &CreditProviderRiskPackageQuery,
     receipt_trust: &ReceiptTrustSource,
@@ -1291,7 +1291,7 @@ pub fn build_signed_credit_provider_risk_package(
     let package = build_credit_provider_risk_package_from_store(
         receipt_store,
         budget_db_path,
-        certification_registry_file,
+        certification_registry,
         issuance_policy,
         &keypair,
         query,
@@ -1306,7 +1306,7 @@ pub fn build_signed_credit_provider_risk_package(
 pub(crate) fn build_credit_backtest_report_from_store(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    certification_registry_file: Option<&Path>,
+    certification_registry: Option<CertificationRegistrySource<'_>>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &CreditBacktestQuery,
     receipt_trust: &ReceiptTrustSource,
@@ -1373,7 +1373,7 @@ pub(crate) fn build_credit_backtest_report_from_store(
         let facility = build_credit_facility_report_from_store(
             receipt_store,
             budget_db_path,
-            certification_registry_file,
+            certification_registry,
             issuance_policy,
             &exposure_query,
             receipt_trust,

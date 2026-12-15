@@ -996,7 +996,7 @@ pub fn build_signed_underwriting_policy_input(
     budget_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
-    certification_registry_file: Option<&Path>,
+    certification_registry: Option<CertificationRegistrySource<'_>>,
     query: &UnderwritingPolicyInputQuery,
     receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedUnderwritingPolicyInput, CliError> {
@@ -1005,7 +1005,7 @@ pub fn build_signed_underwriting_policy_input(
     let report = build_underwriting_policy_input(
         receipt_store,
         budget_db_path,
-        certification_registry_file,
+        certification_registry,
         query,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
         receipt_trust,
@@ -1017,14 +1017,14 @@ pub fn build_signed_underwriting_policy_input(
 pub fn build_underwriting_decision_report(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    certification_registry_file: Option<&Path>,
+    certification_registry: Option<CertificationRegistrySource<'_>>,
     query: &UnderwritingPolicyInputQuery,
     receipt_trust: &ReceiptTrustSource,
 ) -> Result<UnderwritingDecisionReport, CliError> {
     build_underwriting_decision_report_from_store(
         receipt_store,
         budget_db_path,
-        certification_registry_file,
+        certification_registry,
         query,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
         receipt_trust,
@@ -1035,7 +1035,7 @@ pub fn build_underwriting_decision_report(
 pub(crate) fn build_underwriting_decision_report_from_store(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    certification_registry_file: Option<&Path>,
+    certification_registry: Option<CertificationRegistrySource<'_>>,
     query: &UnderwritingPolicyInputQuery,
     read_context: chio_kernel::ReceiptReadContext,
     receipt_trust: &ReceiptTrustSource,
@@ -1044,7 +1044,7 @@ pub(crate) fn build_underwriting_decision_report_from_store(
     let input = build_underwriting_policy_input(
         receipt_store,
         budget_db_path,
-        certification_registry_file,
+        certification_registry,
         query,
         read_context,
         receipt_trust,
@@ -1059,14 +1059,14 @@ pub(crate) fn build_underwriting_decision_report_from_store(
 pub fn build_underwriting_simulation_report(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    certification_registry_file: Option<&Path>,
+    certification_registry: Option<CertificationRegistrySource<'_>>,
     request: &UnderwritingSimulationRequest,
     receipt_trust: &ReceiptTrustSource,
 ) -> Result<UnderwritingSimulationReport, CliError> {
     build_underwriting_simulation_report_from_store(
         receipt_store,
         budget_db_path,
-        certification_registry_file,
+        certification_registry,
         request,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
         receipt_trust,
@@ -1077,7 +1077,7 @@ pub fn build_underwriting_simulation_report(
 pub(crate) fn build_underwriting_simulation_report_from_store(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    certification_registry_file: Option<&Path>,
+    certification_registry: Option<CertificationRegistrySource<'_>>,
     request: &UnderwritingSimulationRequest,
     read_context: chio_kernel::ReceiptReadContext,
     receipt_trust: &ReceiptTrustSource,
@@ -1087,7 +1087,7 @@ pub(crate) fn build_underwriting_simulation_report_from_store(
     let input = build_underwriting_policy_input(
         receipt_store,
         budget_db_path,
-        certification_registry_file,
+        certification_registry,
         &request.query,
         read_context,
         receipt_trust,
@@ -1117,7 +1117,7 @@ pub fn issue_signed_underwriting_decision(
     budget_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
-    certification_registry_file: Option<&Path>,
+    certification_registry: Option<CertificationRegistrySource<'_>>,
     query: &UnderwritingPolicyInputQuery,
     supersedes_decision_id: Option<&str>,
     receipt_trust: &ReceiptTrustSource,
@@ -1127,7 +1127,7 @@ pub fn issue_signed_underwriting_decision(
         budget_db_path,
         authority_seed_path,
         authority_db_path,
-        certification_registry_file,
+        certification_registry,
         query,
         supersedes_decision_id,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
@@ -1142,7 +1142,7 @@ pub(crate) fn issue_signed_underwriting_decision_detailed(
     budget_db_path: Option<&Path>,
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
-    certification_registry_file: Option<&Path>,
+    certification_registry: Option<CertificationRegistrySource<'_>>,
     query: &UnderwritingPolicyInputQuery,
     supersedes_decision_id: Option<&str>,
     read_context: chio_kernel::ReceiptReadContext,
@@ -1156,7 +1156,7 @@ pub(crate) fn issue_signed_underwriting_decision_detailed(
     let report = build_underwriting_decision_report_from_store(
         receipt_store,
         budget_db_path,
-        certification_registry_file,
+        certification_registry,
         query,
         read_context.clone(),
         receipt_trust,

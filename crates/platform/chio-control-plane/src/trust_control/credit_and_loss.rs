@@ -5,7 +5,7 @@ use chio_kernel::receipt_store::ReceiptTrustSource;
 pub(crate) fn build_credit_provider_risk_package_from_store(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    certification_registry_file: Option<&Path>,
+    certification_registry: Option<CertificationRegistrySource<'_>>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     signer: &chio_core::crypto::RoleSigner,
     query: &CreditProviderRiskPackageQuery,
@@ -63,7 +63,7 @@ pub(crate) fn build_credit_provider_risk_package_from_store(
     let facility_report = build_credit_facility_report_from_store_with_context(
         receipt_store,
         budget_db_path,
-        certification_registry_file,
+        certification_registry,
         issuance_policy,
         &exposure_query,
         read_context.clone(),
@@ -72,7 +72,7 @@ pub(crate) fn build_credit_provider_risk_package_from_store(
     let underwriting_input = build_underwriting_policy_input(
         receipt_store,
         budget_db_path,
-        certification_registry_file,
+        certification_registry,
         &underwriting_input_query_from_exposure_query(&exposure_query),
         read_context.clone(),
         receipt_trust,
@@ -295,7 +295,7 @@ pub(crate) fn build_credit_scorecard_report_with_context(
 pub(crate) fn build_credit_facility_report_from_store(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    certification_registry_file: Option<&Path>,
+    certification_registry: Option<CertificationRegistrySource<'_>>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &ExposureLedgerQuery,
     receipt_trust: &ReceiptTrustSource,
@@ -303,7 +303,7 @@ pub(crate) fn build_credit_facility_report_from_store(
     build_credit_facility_report_from_store_with_context(
         receipt_store,
         budget_db_path,
-        certification_registry_file,
+        certification_registry,
         issuance_policy,
         query,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
@@ -314,7 +314,7 @@ pub(crate) fn build_credit_facility_report_from_store(
 fn build_credit_facility_report_from_store_with_context(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    certification_registry_file: Option<&Path>,
+    certification_registry: Option<CertificationRegistrySource<'_>>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &ExposureLedgerQuery,
     read_context: chio_kernel::ReceiptReadContext,
@@ -333,7 +333,7 @@ fn build_credit_facility_report_from_store_with_context(
     let underwriting_input = build_underwriting_policy_input(
         receipt_store,
         budget_db_path,
-        certification_registry_file,
+        certification_registry,
         &underwriting_input_query_from_exposure_query(&scorecard.filters),
         read_context,
         receipt_trust,
@@ -416,7 +416,7 @@ fn build_credit_facility_report_from_store_with_context(
 pub(crate) fn build_credit_bond_report_from_store(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    certification_registry_file: Option<&Path>,
+    certification_registry: Option<CertificationRegistrySource<'_>>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &ExposureLedgerQuery,
     receipt_trust: &ReceiptTrustSource,
@@ -441,7 +441,7 @@ pub(crate) fn build_credit_bond_report_from_store(
     let underwriting_input = build_underwriting_policy_input(
         receipt_store,
         budget_db_path,
-        certification_registry_file,
+        certification_registry,
         &underwriting_input_query_from_exposure_query(&scorecard.filters),
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
         receipt_trust,
@@ -450,7 +450,7 @@ pub(crate) fn build_credit_bond_report_from_store(
     let facility_policy = build_credit_facility_report_from_store(
         receipt_store,
         budget_db_path,
-        certification_registry_file,
+        certification_registry,
         issuance_policy,
         &scorecard.filters,
         receipt_trust,
@@ -581,7 +581,7 @@ pub(crate) fn issue_signed_credit_bond_detailed(
         budget_db_path,
         authority_seed_path,
         authority_db_path,
-        certification_registry_file,
+        certification_registry,
         issuance_policy,
         query,
         supersedes_artifact_id,
@@ -593,7 +593,7 @@ pub(crate) fn issue_signed_credit_bond_detailed(
     let report = build_credit_bond_report_from_store(
         receipt_store,
         budget_db_path,
-        certification_registry_file,
+        certification_registry,
         issuance_policy,
         query,
         receipt_trust,
@@ -1119,7 +1119,7 @@ pub(crate) fn issue_signed_credit_facility_detailed(
         budget_db_path,
         authority_seed_path,
         authority_db_path,
-        certification_registry_file,
+        certification_registry,
         issuance_policy,
         query,
         supersedes_artifact_id,
@@ -1131,7 +1131,7 @@ pub(crate) fn issue_signed_credit_facility_detailed(
     let report = build_credit_facility_report_from_store(
         receipt_store,
         budget_db_path,
-        certification_registry_file,
+        certification_registry,
         issuance_policy,
         query,
         receipt_trust,

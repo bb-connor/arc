@@ -20,6 +20,14 @@ pub const CERTIFIER_NOT_PINNED: &str = "CERTIFIER_NOT_PINNED";
 /// Refusal code for a publish on a service with no certifier pin file.
 pub const CERTIFIER_PINS_UNCONFIGURED: &str = "CERTIFIER_PINS_UNCONFIGURED";
 
+/// The named refusal for a registry read, write or publish with no certifier
+/// pins configured.
+pub(crate) fn certifier_pins_unconfigured() -> CliError {
+    CliError::attest_error(format!(
+        "{CERTIFIER_PINS_UNCONFIGURED}: no trusted certifier keys file is configured; certification registry entries cannot be verified"
+    ))
+}
+
 /// Read the operator's certifier pin file and enroll each key under the
 /// `Subject` role through the core pin parser. An unreadable, malformed or
 /// empty file refuses.
@@ -88,12 +96,13 @@ pub(crate) fn certification_artifact_id(
     Ok(statement.body_ref()?.to_hex())
 }
 
-/// Check a stored entry's structure and its binding to its artifact. The
-/// signature was verified against the certifier pins when it was published.
+/// Verify a registry entry, stored or remote: its artifact against the
+/// certifier pins, then its binding to that artifact.
 pub(crate) fn verify_certification_registry_entry(
     entry: &CertificationRegistryEntry,
+    pins: &DisjointRoleKeys,
 ) -> Result<(), CliError> {
-    validate_certification_artifact_body(&entry.artifact.body)?;
+    verify_signed_certification_check(&entry.artifact, pins)?;
     let expected_artifact_id = certification_artifact_id(&entry.artifact)?;
     if entry.artifact_id != expected_artifact_id {
         return Err(CliError::attest_error(format!(

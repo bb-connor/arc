@@ -21,13 +21,13 @@ use super::types::{
     CertificationTransparencyResponse, SignedCertificationCheck,
 };
 use super::verify::{
-    certification_artifact_id, verify_certification_registry_entry,
+    certification_artifact_id, certifier_pins_unconfigured, verify_certification_registry_entry,
     verify_signed_certification_check,
 };
 
 #[cfg(test)]
 #[path = "registry/fixtures.rs"]
-mod test_fixtures;
+pub(crate) mod test_fixtures;
 
 #[cfg(test)]
 #[path = "registry/revocation_capacity.rs"]
@@ -58,8 +58,30 @@ impl Default for CertificationRegistry {
     }
 }
 
+/// A certification registry file and the certifier pins every entry is
+/// verified under when it is loaded. Without pins the load refuses with
+/// `CERTIFIER_PINS_UNCONFIGURED`.
+#[derive(Clone, Copy)]
+pub struct CertificationRegistrySource<'a> {
+    path: &'a Path,
+    pins: Option<&'a DisjointRoleKeys>,
+}
+
+impl<'a> CertificationRegistrySource<'a> {
+    pub fn new(path: &'a Path, pins: Option<&'a DisjointRoleKeys>) -> Self {
+        Self { path, pins }
+    }
+
+    pub(crate) fn load(&self) -> Result<CertificationRegistry, CliError> {
+        let pins = self.pins.ok_or_else(certifier_pins_unconfigured)?;
+        CertificationRegistry::load(self.path, pins)
+    }
+}
+
 impl CertificationRegistry {
-    pub(crate) fn load(path: &Path) -> Result<Self, CliError> {
+    /// Load the registry at `path`, verifying every entry against `pins`.
+    /// A tampered or unpinned entry refuses the whole load.
+    pub(crate) fn load(path: &Path, pins: &DisjointRoleKeys) -> Result<Self, CliError> {
         match crate::signed_input::read_bounded(path) {
             Ok(bytes) => {
                 let registry: Self = crate::signed_input::decode(&bytes)?;
@@ -73,7 +95,7 @@ impl CertificationRegistry {
                     if key != &entry.artifact_id {
                         return Err(CliError::RecordBinding("artifact_id"));
                     }
-                    verify_certification_registry_entry(entry)?;
+                    verify_certification_registry_entry(entry, pins)?;
                 }
                 Ok(registry)
             }
@@ -93,9 +115,10 @@ impl CertificationRegistry {
     /// trust-control handlers and CLI commands do.
     pub(crate) fn update<R>(
         path: &Path,
+        pins: &DisjointRoleKeys,
         change: impl FnOnce(&mut Self) -> Result<R, CliError>,
     ) -> Result<R, RegistryUpdateError> {
-        crate::signed_input::update_registry(path, Self::load, change)
+        crate::signed_input::update_registry(path, |path| Self::load(path, pins), change)
     }
 
     /// Persists this copy under the writer lock without loading the file
