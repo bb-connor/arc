@@ -90,7 +90,7 @@ mod tests {
 
         fn compare_and_swap(
             &self,
-            _expected_checkpoint_digest: &str,
+            _expected_checkpoint_ref: chio_core::receipt::lineage::SignedBodyRef,
             _advance: &chio_fiscal::VerifiedFiscalContinuityAdvance,
         ) -> Result<SignedFiscalContinuityCheckpoint, FiscalStateAnchorError> {
             Err(FiscalStateAnchorError::Conflict)

@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chio_core::canonical::canonical_json_bytes;
+use chio_core::receipt::lineage::SignedBodyRef;
 use chio_egress_contract::{system_lookup, ContractLookup};
 use chio_fiscal::{
     FiscalCharterRegistry, FiscalGenesisPolicy, FiscalStateAnchor, FiscalStateAnchorError,
@@ -152,8 +153,8 @@ struct FiscalStateReadRequest<'a> {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct FiscalStateCasRequest<'a> {
-    expected_checkpoint_digest: &'a str,
+struct FiscalStateCasRequest {
+    expected_checkpoint_ref: SignedBodyRef,
     advance_proof: serde_json::Value,
 }
 
@@ -242,19 +243,19 @@ impl FiscalStateAnchor for RemoteFiscalStateAnchor {
 
     fn compare_and_swap(
         &self,
-        expected_checkpoint_digest: &str,
+        expected_checkpoint_ref: SignedBodyRef,
         advance: &VerifiedFiscalContinuityAdvance,
     ) -> Result<SignedFiscalContinuityCheckpoint, FiscalStateAnchorError> {
         advance
             .reverify(&self.policy, &self.charters)
             .map_err(|_| FiscalStateAnchorError::Divergence)?;
-        if expected_checkpoint_digest != advance.current().digest() {
+        if expected_checkpoint_ref != advance.current().body_ref() {
             return Err(FiscalStateAnchorError::Conflict);
         }
         let advance_proof = serde_json::from_slice(advance.canonical_proof_bytes())
             .map_err(|_| FiscalStateAnchorError::Divergence)?;
         let request = FiscalStateCasRequest {
-            expected_checkpoint_digest,
+            expected_checkpoint_ref,
             advance_proof,
         };
         let verified = self.verify_response(self.post(FISCAL_STATE_CAS_PATH, &request)?)?;

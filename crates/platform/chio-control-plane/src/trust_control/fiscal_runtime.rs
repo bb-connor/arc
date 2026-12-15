@@ -262,7 +262,7 @@ impl TrustFiscalRuntime {
         let proposal = self.verify_proposal_at(signed_proposal, &startup)?;
         let charter = current_charter(&startup)
             .map_err(|error| TrustFiscalOperationError::Startup(error.to_string()))?;
-        let activated_at = signed_activation.body.activated_at;
+        let activated_at = signed_activation.statement.body.activated_at;
         if activated_at > trusted_now(&startup)? {
             return Err(TrustFiscalOperationError::InvalidArtifact(
                 chio_fiscal::FiscalError::InvalidField("activation.activated_at"),
@@ -289,7 +289,7 @@ impl TrustFiscalRuntime {
                 chio_store_sqlite::fiscal_store::FiscalStoreError::Conflict,
             ));
         }
-        for signed_approval in &signed_activation.body.approvals {
+        for signed_approval in &signed_activation.approvals {
             let approval = VerifiedFiscalApproval::verify(
                 signed_approval.clone(),
                 &proposal,
@@ -303,7 +303,7 @@ impl TrustFiscalRuntime {
                 .map_err(TrustFiscalOperationError::Store)?;
         }
 
-        match (&proposal.body().target, &signed_activation.body.target) {
+        match (&proposal.body().target, &signed_activation.target) {
             (
                 FiscalProposalTarget::Schedule { candidate },
                 FiscalActivationTarget::Schedule { .. },
@@ -522,17 +522,17 @@ impl TrustFiscalRuntime {
             .map_err(TrustFiscalOperationError::Store)?;
         let mut verified = Vec::with_capacity(activations.len());
         for signed_activation in activations {
-            let activated_at = signed_activation.body.activated_at;
+            let activated_at = signed_activation.statement.body.activated_at;
             let charter = startup
                 .charters
                 .resolve(
-                    &signed_activation.body.charter_id,
-                    &signed_activation.body.charter_digest,
+                    &signed_activation.statement.body.charter_id,
+                    &signed_activation.statement.body.charter_ref,
                 )
                 .map_err(TrustFiscalOperationError::InvalidArtifact)?;
             let signed_proposal = proposals
                 .iter()
-                .find(|proposal| proposal.body.proposal_id == signed_activation.body.proposal_id)
+                .find(|proposal| proposal.body.proposal_id == signed_activation.statement.body.proposal_id)
                 .ok_or_else(|| {
                     TrustFiscalOperationError::Startup(
                         "activated fiscal proposal is missing".to_owned(),
@@ -556,7 +556,7 @@ impl TrustFiscalRuntime {
             .map_err(TrustFiscalOperationError::InvalidArtifact)?;
             let state = self
                 .store
-                .load_admission_state(&signed_activation.body.admission_id)
+                .load_admission_state(&signed_activation.statement.body.admission_id)
                 .map_err(TrustFiscalOperationError::Store)?;
             let trust = self.admission_trust(&charter, Some(&state))?;
             let admission = VerifiedFiscalProposalAdmission::verify(
@@ -564,10 +564,10 @@ impl TrustFiscalRuntime {
                 &proposal,
                 &charter,
                 &trust,
-                signed_activation.body.activated_at,
+                signed_activation.statement.body.activated_at,
             )
             .map_err(TrustFiscalOperationError::InvalidArtifact)?;
-            let rotation_predecessors = match &signed_activation.body.target {
+            let rotation_predecessors = match &signed_activation.target {
                 FiscalActivationTarget::Schedule { .. } => Vec::new(),
                 FiscalActivationTarget::CharterRotation {
                     successor_schedules,
@@ -866,7 +866,7 @@ mod tests {
 
         fn compare_and_swap(
             &self,
-            _expected_checkpoint_digest: &str,
+            _expected_checkpoint_ref: chio_core::receipt::lineage::SignedBodyRef,
             _advance: &chio_fiscal::VerifiedFiscalContinuityAdvance,
         ) -> Result<SignedFiscalContinuityCheckpoint, FiscalStateAnchorError> {
             Err(FiscalStateAnchorError::Conflict)
