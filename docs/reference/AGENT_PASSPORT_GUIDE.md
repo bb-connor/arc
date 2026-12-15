@@ -53,8 +53,10 @@ The passport is a bundle of independently verifiable reputation credentials.
 Each embedded credential is signed by the issuing operator key and identifies
 both issuer and subject as `did:chio` DIDs.
 
-Verification, evaluation, and presentation support same-subject passport
-bundles composed from multiple independently signed issuer credentials.
+`chio passport create` still produces a single-issuer passport from one local
+operator signing key and one local receipt corpus. Verification, evaluation,
+and presentation now also support same-subject passport bundles composed from
+multiple independently signed issuer credentials.
 
 Passport artifacts can now also carry typed
 `enterpriseIdentityProvenance` data. This is optional and only appears when
@@ -102,8 +104,35 @@ The shipped profile is:
   `chioCredentialContext.passportStatus` sidecar when the delivered passport is
   already published active with lifecycle distribution
 
-Only a running trust service issues passports. Start it with the issuance
-registry and lifecycle registry:
+Local CLI flow:
+
+```text
+chio passport issuance metadata \
+  --issuer-url https://trust.example.com \
+  --passport-status-url https://trust.example.com/v1/public/passport/statuses/resolve \
+  --passport-status-cache-ttl-secs 300
+
+chio passport issuance offer \
+  --input passport.json \
+  --output offer.json \
+  --issuer-url https://trust.example.com \
+  --passport-issuance-offers-file passport-issuance-offers.json \
+  --passport-statuses-file passport-statuses.json
+
+chio passport issuance token \
+  --offer offer.json \
+  --output token.json \
+  --passport-issuance-offers-file passport-issuance-offers.json
+
+chio passport issuance credential \
+  --offer offer.json \
+  --token token.json \
+  --output delivered-passport.json \
+  --passport-issuance-offers-file passport-issuance-offers.json \
+  --passport-statuses-file passport-statuses.json
+```
+
+Remote trust-control flow:
 
 ```text
 chio trust serve \
@@ -113,25 +142,6 @@ chio trust serve \
   --passport-issuance-offers-file passport-issuance-offers.json \
   --passport-statuses-file passport-statuses.json
 ```
-
-Then drive issuance through it with `--control-url`:
-
-```text
-chio --control-url https://trust.example.com passport issuance metadata
-
-chio --control-url https://trust.example.com --control-token <token> \
-  passport issuance offer --input passport.json --output offer.json
-
-chio --control-url https://trust.example.com \
-  passport issuance token --offer offer.json --output token.json
-
-chio --control-url https://trust.example.com \
-  passport issuance credential \
-  --offer offer.json --token token.json --output delivered-passport.json
-```
-
-Without `--control-url` each command refuses with
-`LOCAL_EXPORT_REQUIRES_TRUST_SERVICE` before it reads any input.
 
 Remote compatibility is bounded intentionally:
 
@@ -151,10 +161,37 @@ Remote compatibility is bounded intentionally:
 
 ## Create
 
-A passport's reputation credential is a Capability-role artifact, so only
-the trust service can issue one. `chio passport create` refuses with
-`LOCAL_EXPORT_REQUIRES_TRUST_SERVICE`; the trust-service passport-create route
-it will call through `--control-url` is not built yet (KNOWN GAP).
+```text
+chio \
+  --receipt-db receipts.sqlite3 \
+  --budget-db budgets.sqlite3 \
+  passport create \
+  --subject-public-key <agent-pk1-public-key> \
+  --trusted-receipt-key <kernel-receipt-pk1-public-key> \
+  --output passport.json \
+  --signing-seed-file authority-seed.txt \
+  --validity-days 30 \
+  --enterprise-identity enterprise-identity.json \
+  --receipt-log-url https://trust.example.com/v1/receipts \
+  --require-checkpoints
+```
+
+What this does:
+
+- assembles the local reputation corpus for the selected subject
+- computes a deterministic local scorecard
+- builds one signed `ChioReputationAttestation`
+- wraps it in an `AgentPassport`
+- optionally projects enterprise federation facts into typed
+  `enterpriseIdentityProvenance` on the credential and the passport bundle
+
+`--require-checkpoints` fails closed if any selected receipt lacks checkpoint
+coverage.
+
+`--subject-public-key` is the agent's ML-DSA-87 public key in `pk1.` text.
+`--trusted-receipt-key` names a kernel Receipt public key in `pk1.` text; repeat
+it for each kernel whose receipts the passport may count. Receipts signed by
+any other key are refused.
 
 ## Verify
 
@@ -375,13 +412,14 @@ remote trust-control admin APIs.
 ## Compare Against Live Local State
 
 ```text
-chio --control-url <url> --control-token <token> reputation compare \
-  --subject-public-key <agent-pk1> \
+chio reputation compare \
+  --trusted-receipt-key <kernel-receipt-pk1-public-key> \
+  --subject-public-key <agent-key-id-hex> \
   --passport passport.json
 ```
 
-This compares the portable passport artifact against the trust service's live
-reputation corpus and reports explicit per-credential drift as `local_minus_portable`.
+This compares the portable passport artifact against the live local reputation
+corpus and reports explicit per-credential drift as `local_minus_portable`.
 The same comparison contract is also available over trust-control through
 `POST /v1/reputation/compare/{subject_key}` and is now surfaced in the
 dashboard portable comparison panel.
@@ -412,7 +450,8 @@ Example:
 
 ```text
 chio --json --receipt-db receipts.sqlite3 reputation local \
-  --subject-public-key <agent-ed25519-hex>
+  --trusted-receipt-key <kernel-receipt-pk1-public-key> \
+  --subject-public-key <agent-key-id-hex>
 ```
 
 Use this when a verifier or operator needs to inspect imported remote trust
