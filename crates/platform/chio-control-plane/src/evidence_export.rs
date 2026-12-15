@@ -686,6 +686,7 @@ pub fn cmd_evidence_import(
     control_token: Option<&str>,
     json_output: bool,
     trust: &VerifierTrust,
+    receipt_trust: Option<&chio_kernel::receipt_store::ReceiptTrustSource>,
 ) -> Result<(), CliError> {
     let verified = verify_evidence_bundle(input, trust)?;
     verified.report.require_columns(trust)?;
@@ -700,7 +701,13 @@ pub fn cmd_evidence_import(
             ));
         }
         (Some(receipt_db), None) => {
-            let store = SqliteReceiptStore::open(receipt_db)?;
+            let receipt_trust = receipt_trust.ok_or_else(|| {
+                CliError::attest_error(
+                    "evidence import into --receipt-db requires the operator's receipt trust"
+                        .to_string(),
+                )
+            })?;
+            let store = SqliteReceiptStore::open(receipt_db, receipt_trust.clone())?;
             store.import_federated_evidence_share(&share_import)?
         }
         (None, Some(control_url)) => {

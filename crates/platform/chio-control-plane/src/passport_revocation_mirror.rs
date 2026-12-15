@@ -15,12 +15,12 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use chio_revocation_oracle::{
     verify_fresh_epoch_root, ConflictRecord, EpochRoot, FreshnessConfig, PartnerMirrorError,
-    PartnerMirrorRefusal, PassportRevocationLeaf, RevocationKey, SignedEpochRoot,
-    SqlitePartnerMirror, MAX_RECORDED_PARTNER_CONFLICTS, MAX_REVOCATION_SUBJECT_BYTES,
+    PassportRevocationLeaf, RevocationKey, SignedEpochRoot, SqlitePartnerMirror,
+    VerifiedEpochRoot, MAX_RECORDED_PARTNER_CONFLICTS, MAX_REVOCATION_SUBJECT_BYTES,
 };
 use chio_security_types::clock::Clock;
 
@@ -126,8 +126,11 @@ pub fn partner_revocation_mirror_path(
     Ok(registry.with_file_name(format!("{name}.partner-{partner_id}.revocations.sqlite3")))
 }
 
+/// The store applies under an exclusive borrow, and one mirror is shared by
+/// every door and sync of its partner, so each use takes the store lock.
 pub struct PartnerRevocationMirror {
-    store: SqlitePartnerMirror,
+    partner_id: String,
+    store: Mutex<SqlitePartnerMirror>,
 }
 
 impl PartnerRevocationMirror {
@@ -136,18 +139,35 @@ impl PartnerRevocationMirror {
     pub fn open(path: &Path, partner_id: &str) -> Result<Self, PartnerRevocationError> {
         let store = SqlitePartnerMirror::open(path, partner_id)
             .map_err(|error| mirror_error(partner_id, error))?;
-        Ok(Self { store })
+        Ok(Self {
+            partner_id: partner_id.to_owned(),
+            store: Mutex::new(store),
+        })
+    }
+
+    /// A poisoned lock fails closed: the mirror is unavailable.
+    fn store(&self) -> Result<MutexGuard<'_, SqlitePartnerMirror>, PartnerRevocationError> {
+        self.store.lock().map_err(|_| {
+            PartnerRevocationError::MirrorUnavailable(
+                self.partner_id.clone(),
+                "partner mirror lock poisoned".to_owned(),
+            )
+        })
     }
 
     #[must_use]
     pub fn partner_id(&self) -> &str {
-        self.store.partner_id()
+        &self.partner_id
     }
 
-    /// The root this mirror last accepted.
-    pub fn accepted(&self) -> Result<Option<SignedEpochRoot>, PartnerRevocationError> {
-        self.store
-            .accepted()
+    /// The root this mirror last accepted, verified against `partner`'s
+    /// pinned key on this read.
+    pub fn accepted(
+        &self,
+        partner: &RevocationPartner,
+    ) -> Result<Option<VerifiedEpochRoot>, PartnerRevocationError> {
+        self.store()?
+            .read_accepted(&passport_revocation_root_verifier(&partner.authority_public_key))
             .map_err(|error| mirror_error(self.partner_id(), error))
     }
 
@@ -158,30 +178,31 @@ impl PartnerRevocationMirror {
         &self,
         partner: &RevocationPartner,
         now_unix_ms: u64,
-    ) -> Result<SignedEpochRoot, PartnerRevocationError> {
+    ) -> Result<VerifiedEpochRoot, PartnerRevocationError> {
         self.fresh_view(partner, &[], now_unix_ms)
             .map(|(accepted, _)| accepted)
     }
 
-    /// Reads the accepted root, the mirror tree's root and the first of
-    /// `subjects` the tree holds, then requires that accepted root to verify
-    /// against `partner`'s pinned key, be fresh at `now_unix_ms` and equal the
-    /// tree.
+    /// Reads the accepted root, verified against `partner`'s pinned key and
+    /// equal to the mirror tree, and the first of `subjects` the tree holds,
+    /// then requires that root to be fresh at `now_unix_ms`.
     fn fresh_view(
         &self,
         partner: &RevocationPartner,
         subjects: &[RevocationKey],
         now_unix_ms: u64,
-    ) -> Result<(SignedEpochRoot, Option<RevocationKey>), PartnerRevocationError> {
+    ) -> Result<(VerifiedEpochRoot, Option<RevocationKey>), PartnerRevocationError> {
         let view = self
-            .store
-            .view(subjects)
+            .store()?
+            .view(
+                subjects,
+                &passport_revocation_root_verifier(&partner.authority_public_key),
+            )
             .map_err(|error| mirror_error(self.partner_id(), error))?;
         let accepted = view
             .accepted
             .ok_or_else(|| PartnerRevocationError::NoVerifiedRoot(self.partner_id().to_owned()))?;
-        verify_signature(partner, &accepted)?;
-        let root = &accepted.root;
+        let root = accepted.root();
         check_not_future(partner, root, now_unix_ms)?;
         let config = FreshnessConfig::with_offline_grace(partner.revocation_freshness_ttl_ms(), 0);
         verify_fresh_epoch_root(root, now_unix_ms.max(root.issued_at_unix_ms), config).map_err(
@@ -192,12 +213,6 @@ impl PartnerRevocationMirror {
                 ttl_ms: partner.revocation_freshness_ttl_ms(),
             },
         )?;
-        if !view.tree.same_tree(root) {
-            return Err(mirror_error(
-                self.partner_id(),
-                PartnerMirrorRefusal::Diverged,
-            ));
-        }
         Ok((accepted, view.revoked))
     }
 
@@ -241,9 +256,9 @@ impl PartnerRevocationMirror {
         let offered = source.signed_root()?;
         verify_signature(partner, &offered)?;
         let have = self
-            .accepted()?
-            .map_or(0, |accepted| leaf_count(&accepted.root));
-        let behind = leaf_count(&offered.root).saturating_sub(have);
+            .accepted(partner)?
+            .map_or(0, |accepted| accepted.root().leaf_count);
+        let behind = offered.root.leaf_count.saturating_sub(have);
         if behind > MAX_PARTNER_SYNC_LEAVES {
             return Err(PartnerRevocationError::TooFarBehind {
                 partner_id: partner.partner_id.clone(),
@@ -287,9 +302,10 @@ impl PartnerRevocationMirror {
         leaves: &[PassportRevocationLeaf],
         now_unix_ms: u64,
     ) -> Result<EpochRoot, PartnerRevocationError> {
-        verify_signature(partner, offered)?;
-        check_not_future(partner, &offered.root, now_unix_ms)?;
-        let error = match self.store.apply(offered, leaves, now_unix_ms) {
+        let offered = verify_signature(partner, offered)?;
+        check_not_future(partner, offered.root(), now_unix_ms)?;
+        let applied = self.store()?.apply(&offered, leaves, now_unix_ms);
+        let error = match applied {
             Ok(root) => return Ok(root),
             Err(error) => error,
         };
@@ -297,7 +313,7 @@ impl PartnerRevocationMirror {
             matches!(&error, PartnerMirrorError::Refused(refusal) if refusal.is_conflict());
         let error = mirror_error(self.partner_id(), error);
         if conflict {
-            self.record_conflict(&error, offered, now_unix_ms)?;
+            self.record_conflict(&error, &offered, now_unix_ms)?;
         }
         Err(error)
     }
@@ -307,13 +323,13 @@ impl PartnerRevocationMirror {
     fn record_conflict(
         &self,
         refusal: &PartnerRevocationError,
-        offered: &SignedEpochRoot,
+        offered: &VerifiedEpochRoot,
         now_unix_ms: u64,
     ) -> Result<(), PartnerRevocationError> {
-        match self
-            .store
-            .record_conflict(&refusal.to_string(), offered, now_unix_ms)
-        {
+        let recorded = self
+            .store()?
+            .record_conflict(&refusal.to_string(), offered, now_unix_ms);
+        match recorded {
             Ok(ConflictRecord::Recorded | ConflictRecord::AlreadyRecorded) => Ok(()),
             Ok(ConflictRecord::LogFull) => Err(PartnerRevocationError::ConflictLogFull(
                 self.partner_id().to_owned(),
@@ -397,19 +413,14 @@ fn mirror_error(partner_id: &str, error: impl Into<PartnerMirrorError>) -> Partn
     }
 }
 
-fn leaf_count(root: &EpochRoot) -> u64 {
-    crate::integer::count(root.leaf_count)
-}
-
 fn verify_signature(
     partner: &RevocationPartner,
     root: &SignedEpochRoot,
-) -> Result<(), PartnerRevocationError> {
+) -> Result<VerifiedEpochRoot, PartnerRevocationError> {
     chio_revocation_oracle::verify_epoch_root(
-        &root,
+        root,
         &passport_revocation_root_verifier(&partner.authority_public_key),
     )
-    .map(|_| ())
     .map_err(|_| PartnerRevocationError::UnverifiableRoot(partner.partner_id.clone()))
 }
 
