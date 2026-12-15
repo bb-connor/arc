@@ -102,3 +102,14 @@ pub(crate) fn run_large_stack_test(name: &str, test_fn: fn()) {
         .join()
         .expect("join large-stack test thread");
 }
+
+/// A signed export requested without `--control-url` is refused: only a
+/// running trust service signs exports.
+pub(crate) fn assert_local_export_refused(output: &std::process::Output) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && stderr.contains("LOCAL_EXPORT_REQUIRES_TRUST_SERVICE"),
+        "local export was not refused\nstdout:\n{}\nstderr:\n{stderr}",
+        String::from_utf8_lossy(&output.stdout),
+    );
+}

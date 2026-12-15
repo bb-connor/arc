@@ -1,4 +1,4 @@
-use super::{load_trusted_kernel_pubkey, ValidateError, EXIT_BAD_TENANT_SIG};
+use super::{load_trusted_receipt_key, ValidateError, EXIT_BAD_TENANT_SIG};
 use chio_core::crypto::{PUBLIC_KEY_LEN, PUBLIC_KEY_TEXT_LEN};
 use std::path::Path;
 
@@ -10,7 +10,7 @@ fn canonical_text() -> String {
 }
 
 fn assert_refused(path: &Path, expected: &str) -> TestResult {
-    let Err(error) = load_trusted_kernel_pubkey(path) else {
+    let Err(error) = load_trusted_receipt_key(path) else {
         return Err("accepted a noncanonical trusted kernel key file".into());
     };
     assert_eq!(error.exit_code(), EXIT_BAD_TENANT_SIG);
@@ -25,7 +25,7 @@ fn exact_kernel_key_text_preserves_all_public_bytes() -> TestResult {
     let text = canonical_text();
     assert_eq!(text.len(), PUBLIC_KEY_TEXT_LEN);
     std::fs::write(&path, &text)?;
-    let key = load_trusted_kernel_pubkey(&path)?;
+    let key = load_trusted_receipt_key(&path)?;
     assert_eq!(
         key.as_bytes().as_slice(),
         [0xfbu8, 0xff, 0x00].repeat(PUBLIC_KEY_LEN / 3).as_slice()

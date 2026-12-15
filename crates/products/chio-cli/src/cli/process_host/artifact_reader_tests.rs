@@ -41,7 +41,7 @@ pub(super) fn fifo_refusal(
     assert!(text.starts_with("pk1."));
     assert_eq!(text.len(), chio_core::crypto::PUBLIC_KEY_TEXT_LEN);
     std::fs::write(&key_path, &text)?;
-    let loaded = crate::load_trusted_kernel_pubkey(&key_path)?;
+    let loaded = crate::load_trusted_receipt_key(&key_path)?;
     assert_eq!(loaded.as_bytes(), pin.as_bytes());
     assert_eq!(loaded.to_text(), text);
     assert!(std::process::Command::new("mkfifo")

@@ -1195,18 +1195,7 @@ fn test_liability_market_auto_bind_rejects_stale_provider_and_out_of_envelope_qu
         ])
         .output()
         .expect("run stale auto-bind CLI");
-    assert!(
-        !stale_auto_bind.status.success(),
-        "stale auto-bind CLI unexpectedly succeeded\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&stale_auto_bind.stdout),
-        String::from_utf8_lossy(&stale_auto_bind.stderr)
-    );
-    let stale_stdout = String::from_utf8_lossy(&stale_auto_bind.stdout);
-    let stale_stderr = String::from_utf8_lossy(&stale_auto_bind.stderr);
-    assert!(
-        stale_stderr.contains("stale provider record"),
-        "unexpected stale auto-bind CLI failure\nstdout:\n{stale_stdout}\nstderr:\n{stale_stderr}"
-    );
+    assert_local_export_refused(&stale_auto_bind);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

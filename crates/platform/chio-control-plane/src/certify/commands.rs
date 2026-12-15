@@ -5,7 +5,7 @@ use std::path::Path;
 use chio_conformance::{load_results_from_dir, load_scenarios_from_dir};
 
 use crate::enterprise_federation::CertificationDiscoveryNetwork;
-use crate::{load_or_create_authority_keypair, CliError};
+use crate::CliError;
 
 use super::artifact::{build_certification_body, sign_artifact};
 use super::helpers::{
@@ -13,6 +13,7 @@ use super::helpers::{
     require_certifier_keys_file, require_existing_dir,
 };
 use super::network;
+use super::schema::CERTIFICATION_SCHEMA;
 use super::types::{
     CertificationConsumptionRequest, CertificationDisputeRequest, CertificationDisputeState,
     CertificationMarketplaceSearchQuery, CertificationMarketplaceTransparencyQuery,
@@ -93,8 +94,8 @@ pub fn cmd_certify_check(
         fs::write(report_output, &report_bytes)?;
     }
 
-    let signing_key = load_or_create_authority_keypair(signing_seed_file)?;
-    let artifact = sign_artifact(body, &signing_key)?;
+    let signer = crate::load_schema_role_signer(signing_seed_file, CERTIFICATION_SCHEMA)?;
+    let artifact = sign_artifact(body, &signer)?;
     ensure_parent_dir(output)?;
     fs::write(output, serde_json::to_vec_pretty(&artifact)?)?;
 

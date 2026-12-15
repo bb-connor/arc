@@ -4,15 +4,60 @@ use chio_core::receipt::{
     decision::ToolCallAction,
     kinds::*,
 };
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner};
+use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
+use chio_kernel_core::evidence_verify::CheckpointSigner;
 use chio_test_support::prelude::*;
 use serde_json::json;
 use std::process::Command;
+use std::sync::Arc;
 
 #[path = "support/private_fixture.rs"]
 mod private_fixture;
 
 #[path = "support/session_certificate_corruption.rs"]
 mod session_certificate_corruption;
+
+fn checkpoint_key() -> chio_core::Keypair {
+    chio_core::Keypair::from_seed(&[43; 32])
+}
+
+/// Open the store under the Receipt key and the seed-43 Checkpoint key.
+fn open_store(
+    database: &std::path::Path,
+    signer: &chio_core::Keypair,
+) -> Result<chio_store_sqlite::SqliteReceiptStore, Box<dyn std::error::Error>> {
+    let roles = Arc::new(DisjointRoleKeys::from_pins([
+        (AuthorityRole::Receipt, signer.public_key()),
+        (AuthorityRole::Checkpoint, checkpoint_key().public_key()),
+    ])?);
+    let trusted = TrustedKernelKeys::new([signer.public_key()], &roles)?;
+    Ok(
+        chio_store_sqlite::SqliteReceiptStore::open(database, ReceiptTrustSource::fixed(trusted))?
+            .with_checkpoint_signer_keys(roles),
+    )
+}
+
+fn checkpoint(
+    store: &chio_store_sqlite::SqliteReceiptStore,
+    max_batch: u64,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let signer = RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(checkpoint_key()));
+    store.create_next_receipt_checkpoint(max_batch, CheckpointSigner::new(&signer)?)?;
+    Ok(())
+}
+
+/// Checkpoint and Capability pins, each disjoint from the Receipt key.
+fn session_key_args() -> [String; 4] {
+    [
+        "--trusted-checkpoint-key".to_string(),
+        checkpoint_key().public_key().to_text(),
+        "--trusted-capability-key".to_string(),
+        chio_core::Keypair::from_seed(&[44; 32])
+            .public_key()
+            .to_text(),
+    ]
+}
 
 fn receipt(signer: &chio_core::Keypair, sequence: u64) -> ChioReceipt {
     ChioReceipt::sign(
@@ -36,9 +81,9 @@ fn receipt(signer: &chio_core::Keypair, sequence: u64) -> ChioReceipt {
             evidence: Vec::new(),
             metadata: Some(json!({"acp":{"sessionId":"target_%"}})),
             trust_level: TrustLevel::Verified,
-            kernel_key: signer.public_key(),
-            bbs_projection_version: None,
             tenant_id: None,
+            signer: signer.public_key().id(),
+            subject: None,
         },
         signer,
     )
@@ -51,17 +96,15 @@ fn long_session_generates_and_fully_verifies_then_refuses_incomplete_input(
     let root = tempfile::tempdir()?;
     let database = root.path().join("receipts.sqlite3");
     let seed = root.path().join("signer.seed");
-    let public_key = root.path().join("signer.pub");
     let certificate = root.path().join("certificate.json");
     let rejected = root.path().join("rejected.json");
     let signer = chio_core::Keypair::from_seed(&[42; 32]);
     private_fixture::write_private_file(&seed, "2a".repeat(32).as_bytes())?;
-    std::fs::write(&public_key, signer.public_key().to_hex())?;
-    let store = chio_store_sqlite::SqliteReceiptStore::open(&database)?;
+    let store = open_store(&database, &signer)?;
     for sequence in 1..=4_097 {
         store.append_chio_receipt_returning_seq(&receipt(&signer, sequence))?;
     }
-    store.create_next_receipt_checkpoint(4_097, &signer)?;
+    checkpoint(&store, 4_097)?;
     let generate = |path: &std::path::Path| {
         Command::new(env!("CARGO_BIN_EXE_chio"))
             .args(["--json", "--authority-seed-file"])
@@ -74,6 +117,7 @@ fn long_session_generates_and_fully_verifies_then_refuses_incomplete_input(
                 "--receipt-db",
             ])
             .arg(&database)
+            .args(session_key_args())
             .arg("--output")
             .arg(path)
             .output()
@@ -92,8 +136,9 @@ fn long_session_generates_and_fully_verifies_then_refuses_incomplete_input(
     let verified = Command::new(env!("CARGO_BIN_EXE_chio"))
         .args(["--json", "cert", "verify", "--certificate"])
         .arg(&certificate)
-        .arg("--trusted-kernel-pubkey")
-        .arg(&public_key)
+        .arg("--trusted-receipt-key")
+        .arg(signer.public_key().to_text())
+        .args(session_key_args())
         .args(["--full", "--receipt-db"])
         .arg(&database)
         .output()?;
@@ -129,13 +174,11 @@ fn explicit_profile_checks_are_bound_at_the_binary_entrypoint(
     let root = tempfile::tempdir()?;
     let database = root.path().join("receipts.sqlite3");
     let seed = root.path().join("signer.seed");
-    let public_key = root.path().join("signer.pub");
     let certificate = root.path().join("certificate.json");
     let profile = root.path().join("profile.json");
     let signer = chio_core::Keypair::from_seed(&[42; 32]);
     private_fixture::write_private_file(&seed, "2a".repeat(32).as_bytes())?;
-    std::fs::write(&public_key, signer.public_key().to_hex())?;
-    let store = chio_store_sqlite::SqliteReceiptStore::open(&database)?;
+    let store = open_store(&database, &signer)?;
     let mut body = receipt(&signer, 1).body();
     body.id.clear();
     body.decision = Some(chio_core::receipt::decision::Decision::Allow);
@@ -149,7 +192,7 @@ fn explicit_profile_checks_are_bound_at_the_binary_entrypoint(
         details: None,
     }];
     store.append_chio_receipt_returning_seq(&ChioReceipt::sign(body, &signer)?)?;
-    store.create_next_receipt_checkpoint(1, &signer)?;
+    checkpoint(&store, 1)?;
     let write_profile = |server: &str| {
         std::fs::write(&profile, json!({"budget_limit":1,"required_guards":["required-guard"],"tool_targets":[{"server_id":server,"tool_name":"read"}]}).to_string())
     };
@@ -165,6 +208,7 @@ fn explicit_profile_checks_are_bound_at_the_binary_entrypoint(
             "--receipt-db",
         ])
         .arg(&database)
+        .args(session_key_args())
         .arg("--profile")
         .arg(&profile)
         .arg("--output")
@@ -187,8 +231,9 @@ fn explicit_profile_checks_are_bound_at_the_binary_entrypoint(
         Command::new(env!("CARGO_BIN_EXE_chio"))
             .args(["--json", "cert", "verify", "--certificate"])
             .arg(&certificate)
-            .arg("--trusted-kernel-pubkey")
-            .arg(&public_key)
+            .arg("--trusted-receipt-key")
+            .arg(signer.public_key().to_text())
+            .args(session_key_args())
             .args(["--full", "--receipt-db"])
             .arg(&database)
             .arg("--profile")
@@ -212,5 +257,54 @@ fn explicit_profile_checks_are_bound_at_the_binary_entrypoint(
         !mismatch.status.success(),
         "a changed profile passed the binary full verification path"
     );
+    Ok(())
+}
+
+/// The three trusted key flags share one parser: an empty value, a key
+/// pinned for two roles, or the removed flag name is refused before any
+/// file is read.
+#[test]
+fn cert_verify_refuses_empty_overlapping_and_removed_trust_flags(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let receipt_key = chio_core::Keypair::from_seed(&[42; 32])
+        .public_key()
+        .to_text();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_chio"))
+            .args(["--json", "cert", "verify", "--certificate", "missing.json"])
+            .args(args)
+            .output()
+    };
+    for args in [
+        vec!["--trusted-receipt-key", ""],
+        vec![
+            "--trusted-receipt-key",
+            receipt_key.as_str(),
+            "--trusted-checkpoint-key",
+            "",
+        ],
+        vec![
+            "--trusted-receipt-key",
+            receipt_key.as_str(),
+            "--trusted-checkpoint-key",
+            receipt_key.as_str(),
+        ],
+        vec![
+            "--trusted-receipt-key",
+            receipt_key.as_str(),
+            "--trusted-capability-key",
+            receipt_key.as_str(),
+        ],
+        vec!["--trusted-kernel-pubkey", "signer.pub"],
+        vec![],
+    ] {
+        let output = run(&args)?;
+        assert!(!output.status.success(), "{args:?} was accepted");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !stderr.contains("missing.json"),
+            "{args:?} read the certificate before refusing: {stderr}"
+        );
+    }
     Ok(())
 }

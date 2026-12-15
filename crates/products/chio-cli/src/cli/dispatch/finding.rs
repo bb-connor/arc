@@ -8,6 +8,8 @@ use chio_control_plane::trust_control::finding_purchase_routes::{
 };
 use chio_finding_verifier::MAX_RAW_FINDING_BYTES;
 
+#[path = "finding/http.rs"]
+mod finding_http;
 #[path = "finding/verify.rs"]
 mod finding_verify;
 use finding_verify::cmd_finding_verify;
@@ -266,7 +268,7 @@ pub(super) fn require_finding_id(value: &str) -> Result<&str, CliError> {
     }
 }
 
-fn http_status_error(status: u16, response: ureq::Response) -> CliError {
+fn http_status_error(status: u16, response: finding_http::HttpResponse) -> CliError {
     let _ = response;
     CliError::transport_error(format!("finding request failed with HTTP {status}"))
 }
@@ -276,17 +278,14 @@ fn http_status_error(status: u16, response: ureq::Response) -> CliError {
 /// response body is the canonical artifact and never a reserialization.
 pub(super) fn fetch_finding_bytes(control_url: &str, finding_id: &str) -> Result<String, CliError> {
     let url = finding_endpoint(control_url, &format!("/v1/findings/{finding_id}"));
-    // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: operator CLI request to the --control-url venue the
-    // operator named
-    match ureq::get(&url)
-        .timeout(std::time::Duration::from_secs(30))
-        .call()
-    {
-        Ok(response) => read_bounded_response(response, MAX_RAW_FINDING_BYTES, "finding response"),
-        Err(ureq::Error::Status(status, _)) => Err(CliError::transport_error(format!(
+    match finding_http::get(&url) {
+        Ok(finding_http::Reply::Success(response)) => {
+            read_bounded_response(response, MAX_RAW_FINDING_BYTES, "finding response")
+        }
+        Ok(finding_http::Reply::Status(status, _)) => Err(CliError::transport_error(format!(
             "finding request failed with status {status}"
         ))),
-        Err(ureq::Error::Transport(error)) => Err(CliError::transport_error(format!(
+        Err(error) => Err(CliError::transport_error(format!(
             "transport request failed: {error}"
         ))),
     }
@@ -322,26 +321,19 @@ fn cmd_finding_publish(
 
     let accepted = finding_verify::strict_finding_ingress(artifact, "publish input")?;
     let endpoint = finding_endpoint(url, FINDING_PUBLISH_PATH);
-    // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: operator CLI request to the --control-url venue the
-    // operator named
-    let response = match ureq::post(&endpoint)
-        .timeout(std::time::Duration::from_secs(30))
-        .set(AUTHORIZATION_HEADER, &format!("Bearer {token}"))
-        .set("Content-Type", "application/json")
-        .send_string(&accepted.raw)
-    {
-        Ok(response) => response,
-        Err(ureq::Error::Status(status, response)) => {
+    let response = match finding_http::post_json(&endpoint, token, accepted.raw.as_bytes()) {
+        Ok(finding_http::Reply::Success(response)) => response,
+        Ok(finding_http::Reply::Status(status, response)) => {
             return Err(http_status_error(status, response))
         }
-        Err(ureq::Error::Transport(error)) => {
+        Err(error) => {
             return Err(CliError::transport_error(format!(
                 "transport request failed: {error}"
             )))
         }
     };
     let published: FindingPublishResponse = crate::input::json(&crate::input::read_stream(
-        response.into_reader(),
+        finding_http::into_reader(response),
         crate::input::MAX_DOCUMENT_BYTES,
     )?)?;
 
@@ -437,21 +429,16 @@ fn cmd_finding_search(
     })?;
     let endpoint = format!("{}?{encoded}", finding_endpoint(url, FINDING_SEARCH_PATH));
 
-    // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: operator CLI request to the --control-url venue the
-    // operator named
-    let body = match ureq::get(&endpoint)
-        .timeout(std::time::Duration::from_secs(30))
-        .call()
-    {
-        Ok(response) => read_bounded_response(
+    let body = match finding_http::get(&endpoint) {
+        Ok(finding_http::Reply::Success(response)) => read_bounded_response(
             response,
             crate::input::MAX_DOCUMENT_BYTES,
             "search response",
         )?,
-        Err(ureq::Error::Status(status, response)) => {
+        Ok(finding_http::Reply::Status(status, response)) => {
             return Err(http_status_error(status, response))
         }
-        Err(ureq::Error::Transport(error)) => {
+        Err(error) => {
             return Err(CliError::transport_error(format!(
                 "transport request failed: {error}"
             )))
@@ -517,7 +504,7 @@ struct FindingPurchaseErrorBody {
     message: String,
 }
 
-fn purchase_http_status_error(status: u16, response: ureq::Response) -> CliError {
+fn purchase_http_status_error(status: u16, response: finding_http::HttpResponse) -> CliError {
     let body = match read_bounded_response(
         response,
         FINDING_PURCHASE_ERROR_MAX_BYTES,
@@ -594,19 +581,12 @@ fn cmd_finding_buy(
 
     let request_bytes = chio_core::canonical_json_bytes(&request)?;
     let endpoint = finding_endpoint(url, &format!("/v1/findings/{finding_id}/purchase"));
-    // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: operator CLI request to the --control-url venue the
-    // operator named
-    let response = match ureq::post(&endpoint)
-        .timeout(std::time::Duration::from_secs(30))
-        .set(AUTHORIZATION_HEADER, &format!("Bearer {token}"))
-        .set("Content-Type", "application/json")
-        .send_bytes(&request_bytes)
-    {
-        Ok(response) => response,
-        Err(ureq::Error::Status(status, response)) => {
+    let response = match finding_http::post_json(&endpoint, token, &request_bytes) {
+        Ok(finding_http::Reply::Success(response)) => response,
+        Ok(finding_http::Reply::Status(status, response)) => {
             return Err(purchase_http_status_error(status, response))
         }
-        Err(ureq::Error::Transport(error)) => {
+        Err(error) => {
             return Err(CliError::transport_error(format!(
                 "transport request failed: {error}"
             )))
@@ -623,13 +603,12 @@ fn cmd_finding_buy(
 }
 
 fn read_bounded_response(
-    response: ureq::Response,
+    response: finding_http::HttpResponse,
     max_bytes: usize,
     label: &str,
 ) -> Result<String, CliError> {
     let mut bytes = Vec::new();
-    response
-        .into_reader()
+    finding_http::into_reader(response)
         .take(max_bytes.saturating_add(1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|error| CliError::transport_error(format!("failed to read {label}: {error}")))?;
@@ -1092,17 +1071,12 @@ fn cmd_finding_status(
         url,
         &format!("/v1/findings/status/{encoded_feed}/proof/{finding_id}"),
     );
-    // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: operator CLI request to the --control-url venue the
-    // operator named
-    let response = match ureq::get(&endpoint)
-        .timeout(std::time::Duration::from_secs(30))
-        .call()
-    {
-        Ok(response) => response,
-        Err(ureq::Error::Status(status, response)) => {
+    let response = match finding_http::get(&endpoint) {
+        Ok(finding_http::Reply::Success(response)) => response,
+        Ok(finding_http::Reply::Status(status, response)) => {
             return Err(http_status_error(status, response))
         }
-        Err(ureq::Error::Transport(error)) => {
+        Err(error) => {
             return Err(CliError::transport_error(format!(
                 "transport request failed: {error}"
             )))
@@ -1172,8 +1146,6 @@ fn cmd_finding_status(
     }
     Ok(())
 }
-
-const AUTHORIZATION_HEADER: &str = "Authorization";
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]

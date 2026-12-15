@@ -7,8 +7,11 @@ fn durable_runtime_refuses_noncurrent_and_damaged_tool_outcome_catalogs() -> Tes
     for (version, damage) in [(4, false), (2, false), (1, true)] {
         let directory = private_tempdir()?;
         let database = directory.path().join("outcome-catalog.db");
-        let runtime =
-            DurableAdmissionRuntime::open_with_clock(&database, chio_test_support::clock::clock())?;
+        let runtime = DurableAdmissionRuntime::open_with_clock(
+            &database,
+            &crate::test_keys::durable_kernel_keypair().public_key(),
+            chio_test_support::clock::clock(),
+        )?;
         drop(runtime);
         let expected = if damage {
             ToolOutcomeStoreError::Invariant(
@@ -35,10 +38,13 @@ fn durable_runtime_refuses_noncurrent_and_damaged_tool_outcome_catalogs() -> Tes
             connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
         }
         let image = std::fs::read(&database)?;
-        let error =
-            DurableAdmissionRuntime::open_with_clock(&database, chio_test_support::clock::clock())
-                .err()
-                .ok_or("invalid outcome catalog was accepted")?;
+        let error = DurableAdmissionRuntime::open_with_clock(
+            &database,
+            &crate::test_keys::durable_kernel_keypair().public_key(),
+            chio_test_support::clock::clock(),
+        )
+        .err()
+        .ok_or("invalid outcome catalog was accepted")?;
         let CliError::SqliteServingOwner(SqliteServingOwnerError::ToolOutcomeSchema(source)) =
             error
         else {

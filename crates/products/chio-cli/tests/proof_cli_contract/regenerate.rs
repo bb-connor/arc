@@ -11,7 +11,7 @@ fn single_fixture_root(fixture_id: &str, relative_path: &str) -> tempfile::TempD
         "schema": "chio.proof-room.fixture-root-catalog.v1",
         "fixtures": [{
             "id": fixture_id,
-            "kind": "negative-disclosure-crypto-context",
+            "kind": "proof-room",
             "path": format!("fixtures/proof-room/{relative_path}"),
             "description": "Single-fixture regeneration root"
         }]
@@ -26,7 +26,7 @@ fn single_fixture_root(fixture_id: &str, relative_path: &str) -> tempfile::TempD
 
 #[test]
 fn proof_fixture_regenerate_check_accepts_committed_fixtures() {
-    let root = single_fixture_root("crypto-context-stale-key", "crypto-context/stale-key");
+    let root = single_fixture_root("single-call-authority", "first-run/single-call-authority");
     let root_arg = utf8_path(root.path());
 
     let output = chio(&[
@@ -49,11 +49,11 @@ fn proof_fixture_regenerate_check_accepts_committed_fixtures() {
 
 #[test]
 fn proof_fixture_regenerate_restores_a_stale_fixture() {
-    let root = single_fixture_root("crypto-context-stale-key", "crypto-context/stale-key");
+    let root = single_fixture_root("single-call-authority", "first-run/single-call-authority");
     let root_arg = utf8_path(root.path());
     let report_path = root
         .path()
-        .join("crypto-context/stale-key/verifier-report.json");
+        .join("first-run/single-call-authority/verifier-report.json");
     let committed = std::fs::read(&report_path).test_expect("read committed report");
     std::fs::write(&report_path, b"{}\n").test_expect("stale the report");
 

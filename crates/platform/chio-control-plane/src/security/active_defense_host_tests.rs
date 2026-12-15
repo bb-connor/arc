@@ -301,7 +301,7 @@ impl HostFixture {
         let receipt_store = Arc::new(
             SqliteReceiptStore::open(
                 directory.path().join("receipts.sqlite"),
-                crate::test_keys::receipt_trust(&[crate::test_keys::public_key(RECEIPT_SEED)]),
+                crate::test_keys::receipt_trust(&[crate::test_keys::public_key(RECEIPT_SEED)]).unwrap_or_else(|error| panic!("test key fixture: {error}")),
             )
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
         );
@@ -319,7 +319,7 @@ impl HostFixture {
         );
         // Event producer 91 is independent of the executor's Receipt authority.
         let producer_key = crate::test_keys::public_key(91);
-        let signer = crate::test_keys::security_receipt_authority(RECEIPT_SEED);
+        let signer = crate::test_keys::security_receipt_authority(RECEIPT_SEED).unwrap_or_else(|error| panic!("test key fixture: {error}"));
         let indexed_evidence_store: Arc<dyn IndexedSecurityEvidenceStore> = receipt_store;
         let alert_health = Arc::clone(&alert_outbox);
         let tenant_id = TenantId::new("tenant-host-lifecycle")

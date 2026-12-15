@@ -269,7 +269,7 @@ def verify(binary, directory):
             "verify",
             "--input",
             str(directory / "receipts.ndjson"),
-            "--trusted-kernel-pubkey",
+            "--trusted-receipt-key",
             str(directory / "kernel.pub"),
         ],
         capture_output=True,

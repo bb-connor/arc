@@ -65,8 +65,18 @@
         "0.0.0.0:9090",
         "--receipt-store",
         "/var/lib/chio/receipts.db",
-        "--authority-seed-file",
-        "/etc/chio/seed/authority.seed"
+        "--kernel-receipt-seed-file",
+        "/etc/chio/seed/receipt/receipt.seed",
+        "--kernel-receipt-key",
+        "KERNEL_RECEIPT_KEY",
+        "--kernel-dispatch-seed-file",
+        "/etc/chio/seed/dispatch/dispatch.seed",
+        "--kernel-dispatch-key",
+        "KERNEL_DISPATCH_KEY",
+        "--kernel-capability-seed-file",
+        "/etc/chio/seed/capability/capability.seed",
+        "--kernel-capability-key",
+        "KERNEL_CAPABILITY_KEY"
       ],
       "environment": [
         { "name": "CHIO_LOG_LEVEL", "value": "info" }
@@ -84,8 +94,16 @@
           "readOnly": true
         },
         {
-          "sourceVolume": "chio-seed",
-          "containerPath": "/etc/chio/seed",
+          "sourceVolume": "chio-kernel-receipt-seed",
+          "containerPath": "/etc/chio/seed/receipt",
+          "readOnly": true
+        },        {
+          "sourceVolume": "chio-kernel-dispatch-seed",
+          "containerPath": "/etc/chio/seed/dispatch",
+          "readOnly": true
+        },        {
+          "sourceVolume": "chio-kernel-capability-seed",
+          "containerPath": "/etc/chio/seed/capability",
           "readOnly": true
         },
         {
@@ -132,12 +150,32 @@
       }
     },
     {
-      "name": "chio-seed",
+      "name": "chio-kernel-receipt-seed",
       "efsVolumeConfiguration": {
         "fileSystemId": "EFS_FILESYSTEM_ID",
         "transitEncryption": "ENABLED",
         "authorizationConfig": {
-          "accessPointId": "EFS_SEED_ACCESS_POINT_ID",
+          "accessPointId": "EFS_KERNEL_RECEIPT_SEED_ACCESS_POINT_ID",
+          "iam": "ENABLED"
+        }
+      }
+    },    {
+      "name": "chio-kernel-dispatch-seed",
+      "efsVolumeConfiguration": {
+        "fileSystemId": "EFS_FILESYSTEM_ID",
+        "transitEncryption": "ENABLED",
+        "authorizationConfig": {
+          "accessPointId": "EFS_KERNEL_DISPATCH_SEED_ACCESS_POINT_ID",
+          "iam": "ENABLED"
+        }
+      }
+    },    {
+      "name": "chio-kernel-capability-seed",
+      "efsVolumeConfiguration": {
+        "fileSystemId": "EFS_FILESYSTEM_ID",
+        "transitEncryption": "ENABLED",
+        "authorizationConfig": {
+          "accessPointId": "EFS_KERNEL_CAPABILITY_SEED_ACCESS_POINT_ID",
           "iam": "ENABLED"
         }
       }

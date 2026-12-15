@@ -1051,9 +1051,6 @@ fn test_provider_risk_package_export_surfaces() {
         issued_facility.body.facility_id
     );
 
-    chio_store_sqlite::SqliteCapabilityAuthority::open(&authority_db_path)
-        .expect("fixture owner initializes CLI signing authority");
-
     let cli_output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
         .args([
@@ -1078,25 +1075,8 @@ fn test_provider_risk_package_export_surfaces() {
         ])
         .output()
         .expect("run provider risk package CLI");
-    assert!(
-        cli_output.status.success(),
-        "provider risk package CLI failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&cli_output.stdout),
-        String::from_utf8_lossy(&cli_output.stderr)
-    );
-    let cli_report: SignedCreditProviderRiskPackage =
-        serde_json::from_slice(&cli_output.stdout).expect("parse provider risk package CLI");
-    assert!(cli_report
-        .verify_signature(&cli_report.signer_key)
-        .expect("verify provider risk package CLI signature"));
-    assert!(
-        cli_report
-            .body
-            .recent_loss_history
-            .summary
-            .returned_loss_events
-            >= 1
-    );
+
+    assert_local_export_refused(&cli_output);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

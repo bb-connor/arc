@@ -5,6 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use chio_core_types::crypto::Signer;
 use chio_kernel::{KernelError, NestedFlowBridge, ToolServerConnection, Verdict};
 use chio_process::ProcessRuntime;
 use serde_json::{json, Value};
@@ -75,7 +76,7 @@ async fn strict_nonce_call_completes_once_and_replays_after_reopening() -> Resul
             response.output.is_some(),
             "strict preflight was returned as a completed call"
         );
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        assert!(response.receipt.verify_signature(&support::receipt_key().public_key())?);
         assert_eq!(
             std::fs::read_to_string(directory.path().join("external.log"))?,
             "external-effect\n"
@@ -150,7 +151,7 @@ async fn strict_nonce_subprocess() -> Result {
     assert!(!crash, "strict preflight failed to reach the real tool");
     assert_eq!(response.verdict, Verdict::Deny);
     assert!(response.output.is_none());
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response.receipt.verify_signature(&support::receipt_key().public_key())?);
     let metadata = response
         .receipt
         .metadata
@@ -178,6 +179,7 @@ async fn strict_nonce_subprocess() -> Result {
     assert_eq!(runtime.process("root")?.tree_calls, 1);
     let projection: chio_kernel::admission_operation::AdmissionReceiptMetadataV1 =
         serde_json::from_value(metadata["admission_operation"].clone())?;
+    let snapshot = kernel.authority_snapshot();
     drop(runtime);
     drop(kernel);
     let authority = chio_store_sqlite::SqliteAuthorityStore::open_serving_with_clock(
@@ -203,12 +205,27 @@ async fn strict_nonce_subprocess() -> Result {
     chio_kernel::admission_operation::verify_operation_execution_nonce_at(
         &custody.signed_nonce,
         &projection.operation_id,
-        &support::issuer().public_key(),
+        &snapshot,
         &nonce.nonce.bound_to,
         i64::try_from(custody.verified_at_unix_ms / 1000)?,
     )?;
-    let receipts = chio_store_sqlite::SqliteReceiptStore::open(directory.join("receipts.db"))?;
-    receipts.create_next_receipt_checkpoint(1024, &support::issuer())?;
+    let checkpoint_signer = support::checkpoint_signer();
+    let checkpoint_keys = || -> Result<chio_core_types::crypto::DisjointRoleKeys> {
+        Ok(chio_core_types::crypto::DisjointRoleKeys::from_pins([(
+            chio_core_types::crypto::AuthorityRole::Checkpoint,
+            checkpoint_signer.public_key()?,
+        )])?)
+    };
+    let receipts = chio_store_sqlite::SqliteReceiptStore::open(
+        directory.join("receipts.db"),
+        support::receipt_trust()?,
+    )?
+    .with_export_signer_keys(std::sync::Arc::new(support::capability_keys()?))
+    .with_checkpoint_signer_keys(std::sync::Arc::new(checkpoint_keys()?));
+    receipts.create_next_receipt_checkpoint(
+        1024,
+        chio_kernel_core::evidence_verify::CheckpointSigner::new(&checkpoint_signer)?,
+    )?;
     let bundle = receipts.build_evidence_export_bundle(
         &chio_core_types::receipt::evidence::EvidenceExportQuery::admin_all(),
     )?;
@@ -229,7 +246,7 @@ async fn strict_nonce_subprocess() -> Result {
         .ok_or("unknown refusal has no checkpoint")?;
     chio_kernel_core::evidence_verify::validate_checkpoint(
         checkpoint,
-        std::slice::from_ref(&checkpoint.body.kernel_key),
+        &checkpoint_keys()?,
     )?;
     assert!(proof.verify(
         &chio_core_types::crypto::canonical_json_bytes(&response.receipt)?,

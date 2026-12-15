@@ -30,14 +30,19 @@ pub(crate) fn dispatch_certify(
             &signing_seed_file,
             json_output,
         ),
-        CertifyCommands::Verify { input } => certify::cmd_certify_verify(&input, json_output),
+        CertifyCommands::Verify {
+            input,
+            certifier_pins,
+        } => certify::cmd_certify_verify(&input, certifier_pins.required()?, json_output),
         CertifyCommands::Registry { command } => match command {
             CertifyRegistryCommands::Publish {
                 input,
                 certification_registry_file,
+                certifier_pins,
             } => admin::cmd_certify_registry_publish(
                 &input,
                 certification_registry_file.as_deref(),
+                &certifier_pins,
                 json_output,
                 control_url.as_deref(),
                 control_token.as_deref(),
@@ -46,6 +51,7 @@ pub(crate) fn dispatch_certify(
                 input,
                 certification_discovery_file,
                 operator_ids,
+                certifier_pins,
             } => certify::network::cmd_certify_registry_publish_network(
                 &input,
                 certification_discovery_file.as_deref(),
@@ -53,6 +59,7 @@ pub(crate) fn dispatch_certify(
                 json_output,
                 control_url.as_deref(),
                 control_token.as_deref(),
+                certifier_pins.required()?,
             ),
             CertifyRegistryCommands::List {
                 certification_registry_file,
@@ -128,6 +135,7 @@ pub(crate) fn dispatch_certify(
                 operator_ids,
                 allowed_criteria_profiles,
                 allowed_evidence_profiles,
+                certifier_pins,
             } => certify::cmd_certify_registry_consume(
                 certification_discovery_file.as_deref(),
                 &tool_server_id,
@@ -137,6 +145,7 @@ pub(crate) fn dispatch_certify(
                 json_output,
                 control_url.as_deref(),
                 control_token.as_deref(),
+                certifier_pins.optional(),
             ),
             CertifyRegistryCommands::Revoke {
                 artifact_id,
@@ -172,11 +181,7 @@ pub(crate) fn dispatch_certify(
     }
 }
 
-pub(crate) fn dispatch_cert(
-    command: CertCommands,
-    json_output: bool,
-    authority_seed_file: Option<PathBuf>,
-) -> Result<(), CliError> {
+pub(crate) fn dispatch_cert(command: CertCommands, json_output: bool) -> Result<(), CliError> {
     match command {
         CertCommands::Generate {
             session_id,
@@ -184,56 +189,37 @@ pub(crate) fn dispatch_cert(
             budget_limit,
             output,
             profile,
-        } if profile.is_none() => cert::cmd_cert_generate(
-            &session_id,
-            &cert_receipt_db,
-            budget_limit,
-            output.as_deref(),
-            authority_seed_file.as_deref(),
-            json_output,
-        ),
-        CertCommands::Generate {
-            session_id,
-            receipt_db: cert_receipt_db,
-            budget_limit,
-            output,
-            profile,
+            session_keys,
+            kernel_roles,
         } => cert::cmd_cert_generate_with_profile(cert::CertificateGenerateOptions {
             session_id: &session_id,
             receipt_db: &cert_receipt_db,
             budget_limit,
             output: output.as_deref(),
-            authority_seed_file: authority_seed_file.as_deref(),
+            kernel_roles: &kernel_roles,
+            session_keys: &session_keys,
             json_output,
             profile_path: profile.as_deref(),
         }),
         CertCommands::Verify {
             certificate,
-            trusted_kernel_pubkey,
+            receipt_keys,
+            session_keys,
             full,
             receipt_db: cert_receipt_db,
             profile,
-        } if profile.is_none() => cert::cmd_cert_verify(
-            &certificate,
-            full,
-            cert_receipt_db.as_deref(),
-            &trusted_kernel_pubkey,
-            json_output,
-        ),
-        CertCommands::Verify {
-            certificate,
-            trusted_kernel_pubkey,
-            full,
-            receipt_db: cert_receipt_db,
-            profile,
-        } => cert::cmd_cert_verify_with_profile(cert::CertificateVerifyOptions {
-            certificate_path: &certificate,
-            full,
-            receipt_db: cert_receipt_db.as_deref(),
-            trusted_kernel_pubkey: &trusted_kernel_pubkey,
-            json_output,
-            profile_path: profile.as_deref(),
-        }),
+        } => {
+            // Disjointness is checked before any file is read.
+            let trust = cert::CertificateTrust::new(&receipt_keys.receipt, &session_keys)?;
+            cert::cmd_cert_verify_with_profile(cert::CertificateVerifyOptions {
+                certificate_path: &certificate,
+                full,
+                receipt_db: cert_receipt_db.as_deref(),
+                trust: &trust,
+                json_output,
+                profile_path: profile.as_deref(),
+            })
+        }
         CertCommands::Inspect { certificate } => cert::cmd_cert_inspect(&certificate, json_output),
     }
 }

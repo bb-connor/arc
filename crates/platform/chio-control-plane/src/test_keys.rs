@@ -10,6 +10,15 @@ use chio_core::Keypair;
 /// `attestation_import_signers::test_fixture::attestation`).
 pub const TSA_SEED: u8 = 88;
 
+/// The durable-admission fixture kernel's Receipt seed.
+pub const DURABLE_KERNEL_SEED: u8 = 94;
+
+/// The fixture kernel's Receipt keypair: a durable admission store opened in
+/// tests is bound to its public key, and the fixture kernel signs with it.
+pub fn durable_kernel_keypair() -> Keypair {
+    keypair(DURABLE_KERNEL_SEED)
+}
+
 /// A deterministic keypair from a one-byte seed.
 pub fn keypair(seed: u8) -> Keypair {
     Keypair::from_seed(&[seed; 32])
@@ -76,36 +85,87 @@ pub fn write_pinned_key_file(path: &std::path::Path, seeds: &[u8]) {
         .unwrap_or_else(|error| panic!("write pinned key file: {error}"));
 }
 
+/// The error a fallible test-key fixture returns. Callers in tests decide
+/// how a broken fixture fails; this module never panics on their behalf.
+pub type TestKeysError = Box<dyn std::error::Error + Send + Sync>;
+
 /// A fixed Receipt trust source that trusts exactly `keys` as Receipt keys,
 /// for opening a receipt store whose writers sign with them.
-pub fn receipt_trust(keys: &[PublicKey]) -> chio_kernel::receipt_store::ReceiptTrustSource {
+///
+/// # Errors
+/// Refuse a repeated key or an empty set.
+pub fn receipt_trust(
+    keys: &[PublicKey],
+) -> Result<chio_kernel::receipt_store::ReceiptTrustSource, TestKeysError> {
     let pins = DisjointRoleKeys::from_pins(
         keys.iter()
             .cloned()
             .map(|key| (AuthorityRole::Receipt, key)),
-    )
-    .unwrap_or_else(|error| panic!("test Receipt pins are not disjoint: {error}"));
-    let trusted = chio_kernel::receipt_store::TrustedKernelKeys::new(keys.iter().cloned(), &pins)
-        .unwrap_or_else(|error| panic!("test Receipt trust: {error}"));
-    chio_kernel::receipt_store::ReceiptTrustSource::fixed(trusted)
+    )?;
+    let trusted = chio_kernel::receipt_store::TrustedKernelKeys::new(keys.iter().cloned(), &pins)?;
+    Ok(chio_kernel::receipt_store::ReceiptTrustSource::fixed(
+        trusted,
+    ))
 }
 
 /// A security receipt authority enrolled for `seed`'s Receipt key.
-pub fn security_receipt_authority(seed: u8) -> Arc<crate::security::SecurityReceiptAuthority> {
+///
+/// # Errors
+/// Refuse an enrollment whose signer does not hold the pinned key.
+pub fn security_receipt_authority(
+    seed: u8,
+) -> Result<Arc<crate::security::SecurityReceiptAuthority>, TestKeysError> {
     let authority = crate::security::SecurityReceiptAuthority::new(
         shared_role_signer(seed, AuthorityRole::Receipt),
         public_key(seed),
-    )
-    .unwrap_or_else(|error| panic!("test Receipt enrollment: {error}"));
-    Arc::new(authority)
+    )?;
+    Ok(Arc::new(authority))
 }
 
 /// Write the authority seed file a seed-file trust service reads, holding
 /// `seed`'s key, and return that keypair. The file is written private and
 /// atomically, as an operator provisions it; tests never generate a seed.
-pub fn write_authority_seed_file(path: &std::path::Path, seed: u8) -> Keypair {
+///
+/// # Errors
+/// Refuse a write that does not complete.
+pub fn write_authority_seed_file(
+    path: &std::path::Path,
+    seed: u8,
+) -> Result<Keypair, TestKeysError> {
     let keypair = keypair(seed);
-    crate::write_private_file_atomically(path, format!("{}\n", keypair.seed_hex()).as_bytes())
-        .unwrap_or_else(|error| panic!("write test authority seed file: {error}"));
-    keypair
+    crate::write_private_file_atomically(path, format!("{}\n", keypair.seed_hex()).as_bytes())?;
+    Ok(keypair)
+}
+
+/// Kernel installation inputs whose Receipt slot signs with `receipt`
+/// (Dispatch seed 42, Capability seed 43, Checkpoint seed 44).
+pub fn kernel_inputs(
+    receipt: Keypair,
+) -> Result<crate::KernelAuthorityInputs, chio_kernel::KernelAuthoritiesError> {
+    kernel_inputs_with_capability(receipt, keypair(43))
+}
+
+/// As [`kernel_inputs`], with `capability` in the Capability slot.
+pub fn kernel_inputs_with_capability(
+    receipt: Keypair,
+    capability: Keypair,
+) -> Result<crate::KernelAuthorityInputs, chio_kernel::KernelAuthoritiesError> {
+    let role = |role, seed| role_signer(seed, role);
+    let slots = chio_kernel::KernelAuthorities::new(
+        chio_kernel::KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(receipt)),
+            dispatch: role(AuthorityRole::Dispatch, 42),
+            capability: RoleSigner::new(AuthorityRole::Capability, Arc::new(capability)),
+            checkpoint: Some(role(AuthorityRole::Checkpoint, 44)),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        chio_kernel::AuthorityProfile::Checkpointing,
+    )?;
+    Ok(crate::KernelAuthorityInputs {
+        authorities: Arc::new(slots),
+        verify_only_keys: std::collections::BTreeMap::new(),
+        capability_issuers: chio_core::crypto::KeySet::default(),
+        capability_trust_roots: std::collections::BTreeMap::new(),
+    })
 }

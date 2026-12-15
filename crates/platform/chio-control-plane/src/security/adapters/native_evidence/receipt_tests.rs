@@ -198,7 +198,7 @@ fn invalid_post_sign_result_cannot_reach_append() {
 
 #[test]
 fn valid_resigning_of_the_same_body_cannot_replace_the_append_envelope() {
-    let signer = crate::test_keys::security_receipt_authority(73);
+    let signer = crate::test_keys::security_receipt_authority(73).unwrap_or_else(|error| panic!("test key fixture: {error}"));
     let request = request();
     let body = NativeSecurityReceiptSink::validate_request(&request).test_unwrap();
     let draft = NativeSecurityReceiptSink::expected_system_receipt(&body, signer.pinned().id())
@@ -221,7 +221,7 @@ fn valid_resigning_of_the_same_body_cannot_replace_the_append_envelope() {
 #[test]
 fn wrong_signature_on_an_otherwise_exact_record_is_not_a_proof() {
     let request = request();
-    let signer = crate::test_keys::security_receipt_authority(77);
+    let signer = crate::test_keys::security_receipt_authority(77).unwrap_or_else(|error| panic!("test key fixture: {error}"));
     let body = NativeSecurityReceiptSink::validate_request(&request).test_unwrap();
     let draft = NativeSecurityReceiptSink::expected_system_receipt(&body, signer.pinned().id())
         .test_unwrap();
@@ -248,7 +248,7 @@ fn wrong_signature_on_an_otherwise_exact_record_is_not_a_proof() {
 
 #[test]
 fn retained_proofs_reject_untrusted_keys_subjects_and_changed_metadata() {
-    let signer = crate::test_keys::security_receipt_authority(74);
+    let signer = crate::test_keys::security_receipt_authority(74).unwrap_or_else(|error| panic!("test key fixture: {error}"));
     let request = request();
     let body = NativeSecurityReceiptSink::validate_request(&request).test_unwrap();
     let draft = NativeSecurityReceiptSink::expected_system_receipt(&body, signer.pinned().id())
@@ -265,7 +265,7 @@ fn retained_proofs_reject_untrusted_keys_subjects_and_changed_metadata() {
     let mut extra = draft;
     extra.metadata.as_mut().test_unwrap()["extra"] = json!("unbound");
     let cases = [
-        (crate::test_keys::security_receipt_authority(75), valid),
+        (crate::test_keys::security_receipt_authority(75).unwrap_or_else(|error| panic!("test key fixture: {error}")), valid),
         (
             signer.clone(),
             ChioReceipt::sign(subject, &key).test_unwrap(),

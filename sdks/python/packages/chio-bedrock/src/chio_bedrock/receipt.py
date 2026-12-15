@@ -365,7 +365,7 @@ def verify_trusted_receipt(
     3. `action.parameter_hash` binds to the canonical hash of the
        caller-supplied `invocation_parameters`.
     4. The receipt's `kernel_key` (hex ed25519 public key) is a member of
-       the trusted-kernel-key set.
+       the trusted receipt key set.
 
     This verifier only requires public keys: callers configure a set of
     trusted kernel public keys and never hold the kernel's private

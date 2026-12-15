@@ -374,7 +374,7 @@ def exercise(binary, directory, base, image, profile):
                 "verify",
                 "--input",
                 directory / "receipts.ndjson",
-                "--trusted-kernel-pubkey",
+                "--trusted-receipt-key",
                 directory / "kernel.pub",
             )
         )

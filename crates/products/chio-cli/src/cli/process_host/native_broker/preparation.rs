@@ -181,13 +181,13 @@ impl Route {
     fn issue(
         &self,
         parent: &chio_core_types::capability::token::CapabilityToken,
-        subject: &chio_core_types::Keypair,
+        subject: &RoleSigner,
         binding: &str,
         invocation_id: String,
         body: Vec<u8>,
     ) -> Result<Value, ProcessError> {
         use chio_core_types::capability::scope::Operation;
-        let caller = subject.public_key();
+        let caller = subject.public_key()?;
         require_issuer(&self.signer, &self.quota.issuer, &caller, parent.subject)?;
         let now = self
             .clock
