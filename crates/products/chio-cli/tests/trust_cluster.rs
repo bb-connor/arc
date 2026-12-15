@@ -1602,7 +1602,7 @@ extensions:
         .post(format!("{base_url}/v1/capabilities/issue"))
         .header(AUTHORIZATION, bearer(service_token))
         .json(&json!({
-            "subjectPublicKey": subject.public_key(),
+            "subjectPublicKey": subject.public_key().to_text(),
             "scope": scope,
             "ttlSeconds": 120
         }))
@@ -1614,7 +1614,7 @@ extensions:
         .post(format!("{base_url}/v1/capabilities/issue"))
         .header(AUTHORIZATION, bearer(service_token))
         .json(&json!({
-            "subjectPublicKey": subject.public_key(),
+            "subjectPublicKey": subject.public_key().to_text(),
             "scope": scope,
             "ttlSeconds": 120,
             "runtimeAttestation": runtime_attestation
