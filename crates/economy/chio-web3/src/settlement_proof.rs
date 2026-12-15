@@ -4,7 +4,6 @@ use serde::Serialize;
 
 use crate::anchors::{AnchorInclusionProof, Web3OperatorPins};
 use crate::canonical::canonical_json_bytes;
-use crate::credit::CapitalBookEvidenceKind;
 use crate::crypto::{sha256_hex, KeyId, RoleKeyResolver};
 use crate::error::Web3ContractError;
 use crate::hashing::Hash;
@@ -133,7 +132,6 @@ pub fn verify_public_settlement_proof(
         verdict: "verified".to_string(),
         bundle_id: bundle.bundle_id.clone(),
         transaction_passport_id: bundle.transaction_passport_id.clone(),
-        commerce_order_id: bundle.commerce_order_id.clone(),
         recomputed_settlement_state: settlement_state_id(bundle.settlement_receipt.lifecycle_state)
             .to_string(),
         chain_context: PublicSettlementChainContext {
@@ -793,10 +791,6 @@ fn validate_bundle_header(bundle: &PublicSettlementProofBundle) -> Result<(), We
         &bundle.transaction_passport_id,
         "public_settlement.transaction_passport_id",
     )?;
-    ensure_non_empty(
-        &bundle.commerce_order_id,
-        "public_settlement.commerce_order_id",
-    )?;
     ensure_non_empty(&bundle.chain_id, "public_settlement.chain_id")?;
     if bundle.required_confirmations == 0 {
         return Err(Web3ContractError::InvalidProof(
@@ -1360,47 +1354,11 @@ fn validate_block_snapshot(
 }
 
 fn validate_order_binding(bundle: &PublicSettlementProofBundle) -> Result<(), Web3ContractError> {
-    validate_order_binding_tuple(bundle)?;
-
-    let mut has_order_ref = false;
-    for evidence_ref in &bundle
-        .settlement_receipt
-        .dispatch
-        .capital_instruction
-        .body
-        .evidence_refs
-    {
-        if evidence_ref.kind != CapitalBookEvidenceKind::CommerceOrder {
-            continue;
-        }
-        has_order_ref = true;
-        if evidence_ref.reference_id != bundle.commerce_order_id {
-            return Err(Web3ContractError::InvalidSettlement(
-                "public settlement commerce order evidence mismatch".to_string(),
-            ));
-        }
-    }
-
-    if !has_order_ref {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement commerce order evidence missing".to_string(),
-        ));
-    }
-    Ok(())
-}
-
-fn validate_order_binding_tuple(
-    bundle: &PublicSettlementProofBundle,
-) -> Result<(), Web3ContractError> {
     let binding = &bundle.order_binding;
     for (field, value) in [
         (
             "public_settlement.order_binding.transaction_passport_id",
             &binding.transaction_passport_id,
-        ),
-        (
-            "public_settlement.order_binding.commerce_order_id",
-            &binding.commerce_order_id,
         ),
         (
             "public_settlement.order_binding.chain_id",
@@ -1444,11 +1402,6 @@ fn validate_order_binding_tuple(
     if binding.transaction_passport_id != bundle.transaction_passport_id {
         return Err(Web3ContractError::InvalidSettlement(
             "public settlement order binding passport mismatch".to_string(),
-        ));
-    }
-    if binding.commerce_order_id != bundle.commerce_order_id {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement order binding commerce order mismatch".to_string(),
         ));
     }
     if binding.chain_id != bundle.chain_id {

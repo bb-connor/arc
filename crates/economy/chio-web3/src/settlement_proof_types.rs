@@ -16,7 +16,6 @@ pub struct PublicSettlementProofBundle {
     pub schema: String,
     pub bundle_id: String,
     pub transaction_passport_id: String,
-    pub commerce_order_id: String,
     pub order_binding: PublicSettlementOrderBinding,
     pub chain_id: String,
     pub settlement_receipt: Web3SettlementExecutionReceiptArtifact,
@@ -53,7 +52,6 @@ impl PublicSettlementProofBundle {
 #[serde(deny_unknown_fields)]
 pub struct PublicSettlementOrderBinding {
     pub transaction_passport_id: String,
-    pub commerce_order_id: String,
     pub chain_id: String,
     pub settlement_rail_id: String,
     pub custody_provider_id: String,
@@ -291,7 +289,6 @@ pub struct PublicSettlementVerifierReport {
     pub verdict: String,
     pub bundle_id: String,
     pub transaction_passport_id: String,
-    pub commerce_order_id: String,
     pub recomputed_settlement_state: String,
     pub chain_context: PublicSettlementChainContext,
     pub public_witness: PublicSettlementWitnessContext,

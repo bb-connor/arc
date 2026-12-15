@@ -507,7 +507,7 @@ mod tests {
         );
         assert_typed(
             map_public_settlement_proof_error(chio_web3::error::Web3ContractError::MissingField(
-                "public_settlement.commerce_order_id",
+                "public_settlement.chain_id",
             )),
             &TRANSACTION_ARTIFACT_SCHEMA_INVALID,
             30,
