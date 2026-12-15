@@ -420,3 +420,157 @@ fn commit_after_authenticated_submission_expiry_before_plan_expiry_is_definitive
     assert!(denied.retry.is_none(), "{denied:?}");
     assert_compensated(&governed);
 }
+
+fn state(governed: &Governed) -> (AdmissionOperationState, ReplayReservationState) {
+    let id = operation_id(&governed.prepared);
+    (
+        governed
+            .runtime
+            .operations
+            .load(&id)
+            .unwrap()
+            .unwrap()
+            .state(),
+        governed
+            .runtime
+            .approvals
+            .get_approval_reservation(&id)
+            .unwrap()
+            .unwrap()
+            .state(),
+    )
+}
+
+fn assert_not_stranded(governed: &Governed) {
+    assert_ne!(
+        state(governed).0,
+        AdmissionOperationState::ApprovalReserved,
+        "a fresh-chain path left the governed reservation in ApprovalReserved"
+    );
+}
+
+/// No fresh-chain path leaves a governed reservation in ApprovalReserved
+/// without an owner. A refused commit returns the owner, the exact retry
+/// commits, a cancel through the owner ends Cancelled, and a definitive denial
+/// compensates with its typed error.
+#[test]
+fn fresh_chain_never_leaves_a_governed_reservation_in_approval_reserved() {
+    // A refused commit returns the owner; the exact retry commits.
+    let mut retried = governed();
+    let mut tokens = retried.request.approval_tokens().to_vec();
+    let mut forged = tokens.first().unwrap().clone();
+    forged.id = "unsigned-extra-vote".to_owned();
+    tokens.push(forged);
+    let forged = request_with(
+        &retried.request,
+        retried
+            .request
+            .authorization()
+            .operator_capability()
+            .clone(),
+        tokens,
+    );
+    let owner = retried.owner.take().unwrap();
+    let failure = retried
+        .runtime
+        .kernel
+        .commit_fresh_active_response(&forged, owner)
+        .map(drop)
+        .unwrap_err();
+    // ApprovalReserved is legitimate only while an owner holds it.
+    retried.owner = Some(*failure.retry.expect("a refused commit returns the owner"));
+    assert_eq!(
+        state(&retried),
+        (
+            AdmissionOperationState::ApprovalReserved,
+            ReplayReservationState::Reserved
+        )
+    );
+    commit_original(retried);
+
+    // A cancel through the owner ends Cancelled.
+    let mut cancelled = governed();
+    let request = Arc::clone(&cancelled.request);
+    cancel(&mut cancelled, &request).unwrap();
+    assert_not_stranded(&cancelled);
+    assert_compensated(&cancelled);
+
+    // A definitive denial compensates and keeps its typed error.
+    let mut revoked = governed();
+    revoked
+        .runtime
+        .kernel
+        .revoke_capability(&revoked.artifacts.capability.id)
+        .unwrap();
+    let owner = revoked.owner.take().unwrap();
+    let denied = revoked
+        .runtime
+        .kernel
+        .commit_fresh_active_response(&revoked.request, owner)
+        .map(drop)
+        .unwrap_err();
+    assert!(
+        matches!(denied.error, KernelError::CapabilityRevoked(_)),
+        "{denied:?}"
+    );
+    assert!(denied.retry.is_none());
+    assert_not_stranded(&revoked);
+    assert_compensated(&revoked);
+}
+
+fn terminate_expired(governed: &Governed) -> Result<(), KernelError> {
+    let binding = governed
+        .prepared
+        .durable_dispatch_binding(governed.request.response_plan())
+        .unwrap();
+    governed
+        .runtime
+        .kernel
+        .terminate_expired_never_committed_governed_active_response(
+            governed.request.response_plan(),
+            &binding,
+        )
+}
+
+fn after_plan_expiry(governed: &Governed) -> chio_test_support::clock::ClockScope {
+    chio_test_support::clock::scope_unix_secs(
+        governed
+            .request
+            .response_plan()
+            .expires_at_unix_ms
+            .div_ceil(1_000),
+    )
+}
+
+#[test]
+fn expired_termination_refuses_before_plan_expiry() {
+    let governed = governed();
+    let before = preparation(&governed.runtime, &governed.prepared);
+    let refused = terminate_expired(&governed);
+    assert!(
+        matches!(refused, Err(KernelError::ActiveResponseNeverCommitted(_))),
+        "{refused:?}"
+    );
+    assert_eq!(preparation(&governed.runtime, &governed.prepared), before);
+    commit_original(governed);
+}
+
+#[test]
+fn expired_termination_refuses_a_committed_preparation() {
+    let mut governed = governed();
+    let owner = governed.owner.take().unwrap();
+    governed
+        .runtime
+        .kernel
+        .commit_fresh_active_response(&governed.request, owner)
+        .unwrap();
+    let committed = preparation(&governed.runtime, &governed.prepared);
+    let _expired = after_plan_expiry(&governed);
+    let refused = terminate_expired(&governed);
+    assert!(refused.is_err(), "a committed preparation must not close");
+    assert_eq!(
+        preparation(&governed.runtime, &governed.prepared),
+        committed
+    );
+    assert_eq!(governed.runtime.effects.executions(), 0);
+}

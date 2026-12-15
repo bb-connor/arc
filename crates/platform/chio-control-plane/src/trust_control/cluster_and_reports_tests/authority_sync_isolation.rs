@@ -12,11 +12,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const IMPORTER_URL: &str = "http://127.0.0.2:3300";
 const REVOKED: &str = "cap-revoked-before-authority-sync";
 const REVOKED_LATER: &str = "cap-revoked-while-authority-is-held";
-const UNPINNED: &str = "authority replication requires an out-of-band pinned anchor";
 const OUTSIDE_FRESHNESS: &str = "authority envelope outside freshness window";
-const NO_LIVE_ENVELOPE: &str = "no live authority envelope to relay";
+/// The exporter's HTTP refusal when its observer catalog holds no live
+/// envelope to relay.
+const EXPORT_UNAVAILABLE: &str = "cluster authority snapshot unavailable";
 const RELAY_REGRESSES: &str = "authority envelope replay regresses issuance time";
-const UNPINNED_STARTUP: &str = "clustered trust control requires an out-of-band pinned authority replication anchor in --authority-db; initialize it on the signing custodian with `chio federation authority replication-init` and pin it on every follower with `chio federation authority replication-pin` before starting";
+const UNENROLLED_STARTUP: &str = "SQLite authority requires an independently enrolled host";
 
 #[path = "authority_evidence_contract.rs"]
 mod authority_evidence_contract;
@@ -210,8 +211,6 @@ impl Drop for ServedPeer {
 
 #[derive(Clone, Copy, Debug)]
 enum AuthorityFault {
-    /// The importing node never had its replication anchor provisioned.
-    UnpinnedImporter,
     /// The importing node's clock trails the signing custodian's.
     LaggingImporterClock,
     /// The exporting follower holds a pinned anchor but no live envelope.
@@ -278,16 +277,6 @@ fn gated_replication_pair(
     let kernel;
 
     match fault {
-        AuthorityFault::UnpinnedImporter => {
-            let enrolled =
-                ClusterAuthority::new("unpinned-importer", provisioned_at, Some(&exporter_url));
-            kernel = Some(enrolled.install_custodian(
-                &mut exporter,
-                &exporter_authority,
-                &exporter_clock,
-            ));
-            authority = Some(enrolled);
-        }
         AuthorityFault::LaggingImporterClock => {
             let enrolled =
                 ClusterAuthority::new("lagging-importer", provisioned_at, Some(&exporter_url));
@@ -409,14 +398,13 @@ fn assert_recorded_refusal(
 ) {
     let recorded = peer_view(pair, |peer| peer.last_error.clone());
     let expected = match fault {
-        AuthorityFault::UnpinnedImporter => UNPINNED,
         AuthorityFault::LaggingImporterClock => OUTSIDE_FRESHNESS,
         AuthorityFault::RelayedEnvelopeRegresses => RELAY_REGRESSES,
         AuthorityFault::ExporterWithoutEnvelope => {
-            // The exporter refuses to serve an envelope it cannot authenticate,
+            // The exporter refuses to relay an envelope it never authenticated,
             // and the importer receives exactly that refusal over HTTP.
-            let refusal = AuthorityStoreError::Fence(NO_LIVE_ENVELOPE.to_string()).to_string();
-            let expected = CliError::cli_other_error(json!({ "error": refusal }).to_string());
+            let expected =
+                CliError::cli_other_error(json!({ "error": EXPORT_UNAVAILABLE }).to_string());
             let error = result.test_unwrap_err();
             assert!(
                 matches!(error, CliError::Chio(_)),
@@ -500,11 +488,6 @@ fn assert_snapshot_survives_refused_authority(fault: AuthorityFault) {
 }
 
 #[test]
-fn unpinned_importer_round_still_replicates_revocations() {
-    assert_round_survives_refused_authority(AuthorityFault::UnpinnedImporter);
-}
-
-#[test]
 fn lagging_importer_clock_round_still_replicates_revocations() {
     assert_round_survives_refused_authority(AuthorityFault::LaggingImporterClock);
 }
@@ -517,11 +500,6 @@ fn exporter_without_envelope_round_still_replicates_revocations() {
 #[test]
 fn relayed_envelope_regression_round_still_replicates_revocations() {
     assert_round_survives_refused_authority(AuthorityFault::RelayedEnvelopeRegresses);
-}
-
-#[test]
-fn unpinned_importer_snapshot_still_recovers_revocations() {
-    assert_snapshot_survives_refused_authority(AuthorityFault::UnpinnedImporter);
 }
 
 #[test]
@@ -613,7 +591,7 @@ fn authority_refusal_stays_reported_until_an_authority_import_succeeds() {
 }
 
 #[test]
-fn clustered_startup_refuses_an_unpinned_authority_database() {
+fn startup_refuses_an_authority_database_without_its_enrolled_anchor() {
     let directory = chio_test_support::private_tempdir().test_unwrap();
     let authority_db_path = directory.path().join("authority.sqlite3");
     let enrolled = ClusterAuthority::new(
@@ -630,23 +608,19 @@ fn clustered_startup_refuses_an_unpinned_authority_database() {
     );
     config.authority_db_path = Some(authority_db_path.clone());
 
-    let error = build_cluster_state(&config, config.listen, chio_test_support::clock::clock())
-        .test_unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        CliError::cli_other_error(UNPINNED_STARTUP).to_string()
-    );
-
-    // A single node replicates no signed authority, so it needs no anchor.
+    // No catalog opens without the operator's enrolled host, which carries
+    // the pinned anchor. A single node is refused the same way.
     let mut standalone = config.clone();
     standalone.access = crate::trust_control::caller_credentials::tests::test_access("token");
-    assert!(build_cluster_state(
-        &standalone,
-        standalone.listen,
-        chio_test_support::clock::clock()
-    )
-    .test_unwrap()
-    .is_none());
+    for config in [&config, &standalone] {
+        let error = build_cluster_state(config, config.listen, chio_test_support::clock::clock())
+            .test_unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            CliError::cli_other_error(UNENROLLED_STARTUP).to_string()
+        );
+    }
+    assert!(!authority_db_path.try_exists().test_unwrap());
 
     enrolled.configure_observer(
         &mut config,

@@ -31,8 +31,9 @@ clients; it does not open raw watches via `client-go`. The single reconciler
 
 ### Caller subject key provisioning
 
-Before creating a governed Job, provision an Ed25519 signing key for its agent
-and put only its 64-character hex public key in the Job annotation
+Before creating a governed Job, provision an ML-DSA-87 signing key for its
+agent and put only its public key, in canonical `pk1.` text (3,460 characters),
+in the Job annotation
 `chio.world/subject-public-key`. Supply the private key to the workload through
 your existing signer or secret custody mechanism; do not put it in Job metadata
 or derive it from a namespace, name or UID. The controller forwards the public
@@ -121,7 +122,7 @@ metadata:
   annotations:
     chio.world/scopes: "tools:search,tools:fetch"
     # Replace with the public key of the separately provisioned workload signer.
-    chio.world/subject-public-key: "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+    chio.world/subject-public-key: "pk1.<3,456 characters of unpadded base64url>"
 spec:
   template:
     spec:

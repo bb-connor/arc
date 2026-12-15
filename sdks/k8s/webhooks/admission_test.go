@@ -2,38 +2,54 @@ package main
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa87"
 )
 
 // kernelSigner emulates an authoritative Chio kernel that issues capability
 // tokens for testing. Tests instantiate a kernelSigner per scenario.
 type kernelSigner struct {
-	publicKey  ed25519.PublicKey
-	privateKey ed25519.PrivateKey
-	issuerHex  string
+	privateKey *mldsa87.PrivateKey
+	// publicKeyText is the pinned issuer key in canonical pk1. text.
+	publicKeyText string
+	// issuerHex is the issuer's key id: 64 lowercase hex characters.
+	issuerHex string
 }
 
 func newKernelSigner(t *testing.T) kernelSigner {
 	t.Helper()
 
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	publicKey, privateKey, err := mldsa87.GenerateKey(nil)
 	if err != nil {
 		t.Fatalf("failed to generate kernel signer key: %v", err)
 	}
+	text := publicKeyLabel + unpaddedBase64URL.EncodeToString(publicKey.Bytes())
+	_, keyID, err := parsePublicKeyText(text)
+	if err != nil {
+		t.Fatalf("failed to name kernel signer key: %v", err)
+	}
 
 	return kernelSigner{
-		publicKey:  publicKey,
-		privateKey: privateKey,
-		issuerHex:  hex.EncodeToString(publicKey),
+		privateKey:    privateKey,
+		publicKeyText: text,
+		issuerHex:     keyID,
 	}
+}
+
+// sign returns sig1. text over message: hedged ML-DSA-87 with an empty context.
+func (signer kernelSigner) sign(t *testing.T, message []byte) string {
+	t.Helper()
+	signature := make([]byte, mldsa87.SignatureSize)
+	if err := mldsa87.SignTo(signer.privateKey, message, nil, true, signature); err != nil {
+		t.Fatalf("failed to sign: %v", err)
+	}
+	return signatureLabel + unpaddedBase64URL.EncodeToString(signature)
 }
 
 // signedTokenWith builds and signs a capability token with the given scope and
@@ -66,7 +82,7 @@ func signedTokenWith(
 		t.Fatalf("failed to canonicalize token: %v", err)
 	}
 
-	body["signature"] = hex.EncodeToString(ed25519.Sign(signer.privateKey, signingWrapper(capabilitySchema, canonical)))
+	body["signature"] = signer.sign(t, signingWrapper(capabilitySchema, canonical))
 
 	encoded, err := json.Marshal(body)
 	if err != nil {
@@ -97,7 +113,7 @@ func signedToolToken(t *testing.T, signer kernelSigner, tool string, ops ...stri
 // requires the given scopes.
 func trustingConfig(t *testing.T, signer kernelSigner, scopes ...string) VerifierConfig {
 	t.Helper()
-	config, err := NewVerifierConfig([]string{signer.issuerHex}, scopes)
+	config, err := NewVerifierConfig([]string{signer.publicKeyText}, scopes)
 	if err != nil {
 		t.Fatalf("failed to build verifier config: %v", err)
 	}
@@ -197,7 +213,7 @@ func TestAdmissionFailsClosedWithUnsignedCapability(t *testing.T) {
 	if err := json.Unmarshal([]byte(token), &parsed); err != nil {
 		t.Fatalf("failed to parse token: %v", err)
 	}
-	parsed["signature"] = strings.Repeat("0", ed25519.SignatureSize*2)
+	parsed["signature"] = signatureLabel + strings.Repeat("A", unpaddedBase64URL.EncodedLen(mldsa87.SignatureSize))
 	tampered, err := json.Marshal(parsed)
 	if err != nil {
 		t.Fatalf("failed to marshal tampered token: %v", err)
@@ -305,7 +321,7 @@ func signedRawToken(t *testing.T, signer kernelSigner, signed, emitted map[strin
 	for key, value := range emitted {
 		out[key] = value
 	}
-	out["signature"] = hex.EncodeToString(ed25519.Sign(signer.privateKey, signingWrapper(capabilitySchema, canonical)))
+	out["signature"] = signer.sign(t, signingWrapper(capabilitySchema, canonical))
 	encoded, err := json.Marshal(out)
 	if err != nil {
 		t.Fatalf("failed to marshal token: %v", err)
@@ -374,7 +390,7 @@ func TestVerifyCapabilityRejectsUnknownSchema(t *testing.T) {
 func TestAdmissionFailsClosedWhenTrustedKeysMissing(t *testing.T) {
 	signer := newKernelSigner(t)
 	emptyConfig := VerifierConfig{
-		TrustedKernelKeys: map[string]struct{}{},
+		TrustedKernelKeys: map[string]*mldsa87.PublicKey{},
 		RequiredScopes:    []string{"tool:*:db:invoke"},
 	}
 	server := NewServer(emptyConfig, nil)
@@ -581,7 +597,7 @@ func TestLoadVerifierConfigFromEnvRejectsEmptyTrust(t *testing.T) {
 // requires explicit required scopes.
 func TestLoadVerifierConfigFromEnvRejectsEmptyScopes(t *testing.T) {
 	signer := newKernelSigner(t)
-	t.Setenv(EnvTrustedKernelKeys, signer.issuerHex)
+	t.Setenv(EnvTrustedKernelKeys, signer.publicKeyText)
 	t.Setenv(EnvRequiredScopes, "")
 
 	if _, err := LoadVerifierConfigFromEnv(); err == nil {
@@ -593,7 +609,7 @@ func TestLoadVerifierConfigFromEnvRejectsEmptyScopes(t *testing.T) {
 // config loader.
 func TestLoadVerifierConfigFromEnvAcceptsValid(t *testing.T) {
 	signer := newKernelSigner(t)
-	t.Setenv(EnvTrustedKernelKeys, signer.issuerHex)
+	t.Setenv(EnvTrustedKernelKeys, signer.publicKeyText)
 	t.Setenv(EnvRequiredScopes, "tool:*:db:invoke")
 
 	config, err := LoadVerifierConfigFromEnv()
@@ -639,7 +655,7 @@ func TestParseRequiredScopeRejectsAliasesAndShorthand(t *testing.T) {
 func TestVerifyCapabilityRefusesAlgorithmMember(t *testing.T) {
 	signer := newKernelSigner(t)
 	body := withSchema(schemaLessTokenBody(signer), capabilitySchema)
-	body["algorithm"] = "ed25519"
+	body["algorithm"] = "ml-dsa-87"
 	raw := signedRawToken(t, signer, body, body)
 
 	err := VerifyCapability(raw, AdmissionContext{}, trustingConfig(t, signer, "tool:*:db:invoke"), time.Now().UTC())
@@ -742,7 +758,7 @@ func TestVerifyCapabilityRefusesRawBodySignature(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to canonicalize token: %v", err)
 	}
-	body["signature"] = hex.EncodeToString(ed25519.Sign(signer.privateKey, canonical))
+	body["signature"] = signer.sign(t, canonical)
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		t.Fatalf("failed to marshal token: %v", err)
@@ -751,5 +767,44 @@ func TestVerifyCapabilityRefusesRawBodySignature(t *testing.T) {
 	err = VerifyCapability(string(encoded), AdmissionContext{}, trustingConfig(t, signer, "tool:*:db:invoke"), time.Now().UTC())
 	if err == nil || err.Error() != "webhook denies admission: capability signature verification failed" {
 		t.Fatalf("expected raw body signature refusal, got %v", err)
+	}
+}
+
+func TestNewVerifierConfigRefusesNonPK1Keys(t *testing.T) {
+	signer := newKernelSigner(t)
+	for _, key := range []string{
+		strings.Repeat("ab", 32),
+		signer.issuerHex,
+		strings.Replace(signer.publicKeyText, "pk1.", "PK1.", 1),
+		signer.publicKeyText + "=",
+	} {
+		if _, err := NewVerifierConfig([]string{key}, []string{"tool:*:db:invoke"}); err == nil {
+			t.Fatalf("expected %.16q... to be refused as a trusted kernel key", key)
+		}
+	}
+}
+
+func TestVerifyCapabilityRefusesPublicKeyAsIssuer(t *testing.T) {
+	signer := newKernelSigner(t)
+	body := withSchema(schemaLessTokenBody(signer), capabilitySchema)
+	body["issuer"] = signer.publicKeyText
+	raw := signedRawToken(t, signer, body, body)
+
+	err := VerifyCapability(raw, AdmissionContext{}, trustingConfig(t, signer, "tool:*:db:invoke"), time.Now().UTC())
+	if err == nil || !strings.Contains(err.Error(), "capability issuer is invalid") {
+		t.Fatalf("expected an issuer key id refusal, got %v", err)
+	}
+}
+
+func TestVerifyCapabilityRefusesCarriedKeyFromAnotherIssuer(t *testing.T) {
+	signer := newKernelSigner(t)
+	other := newKernelSigner(t)
+	body := withSchema(schemaLessTokenBody(other), capabilitySchema)
+	body["keys"] = map[string]string{other.issuerHex: other.publicKeyText}
+	raw := signedRawToken(t, other, body, body)
+
+	err := VerifyCapability(raw, AdmissionContext{}, trustingConfig(t, signer, "tool:*:db:invoke"), time.Now().UTC())
+	if err == nil || !strings.Contains(err.Error(), "not in the trusted kernel key set") {
+		t.Fatalf("a carried key must not confer trust, got %v", err)
 	}
 }
