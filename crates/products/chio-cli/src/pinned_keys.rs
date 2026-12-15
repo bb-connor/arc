@@ -69,6 +69,20 @@ fn receipt_selection(
 mod tests {
     use super::*;
 
+    #[test]
+    fn enrollment_refuses_a_key_repeated_under_one_role() {
+        let key = chio_core::Keypair::from_seed(&[5; 32]).public_key();
+        let pins = [
+            (AuthorityRole::Subject, key.clone()),
+            (AuthorityRole::Subject, key),
+        ];
+        let refused = match enroll_disjoint(pins, "schemaKeys") {
+            Ok(_) => panic!("a repeated key was enrolled"),
+            Err(error) => error,
+        };
+        assert_eq!(refused, "schemaKeys repeats one key under one role");
+    }
+
     fn write(dir: &tempfile::TempDir, name: &str, body: &str) -> std::path::PathBuf {
         let path = dir.path().join(name);
         std::fs::write(&path, body).unwrap();
@@ -142,8 +156,8 @@ pub(crate) fn schema_role_keys(
     enroll_disjoint(enrolled, source)
 }
 
-/// The one enrollment step for pinned role keys: a key repeated under the
-/// same role counts once, and a key under two roles is refused.
+/// The one enrollment step for pinned role keys: a key listed twice is
+/// refused, whether under the same role or under two roles.
 pub(crate) fn enroll_disjoint(
     pins: impl IntoIterator<Item = (AuthorityRole, PublicKey)>,
     source: &str,
@@ -151,10 +165,11 @@ pub(crate) fn enroll_disjoint(
     let mut enrolled = std::collections::BTreeMap::new();
     for (role, key) in pins {
         match enrolled.insert(key.id(), (role, key)) {
-            Some((existing, _)) if existing != role => {
-                return Err(format!("{source} enrolls one key for two roles"));
+            Some((existing, _)) if existing == role => {
+                return Err(format!("{source} repeats one key under one role"));
             }
-            _ => {}
+            Some(_) => return Err(format!("{source} enrolls one key for two roles")),
+            None => {}
         }
     }
     DisjointRoleKeys::from_pins(enrolled.into_values())
