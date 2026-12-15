@@ -454,26 +454,39 @@ const OTHER_ROLE_ROWS: &[(&str, AuthorityRole)] = &[
 
 const ROW_COUNT: usize = CAPABILITY_ROWS.len() + OTHER_ROLE_ROWS.len();
 
-#[allow(
-    clippy::indexing_slicing,
-    reason = "Evaluated only at compile time: each loop is bounded by its source slice length, the array length is their sum, and an out-of-bounds index fails the build."
-)]
+/// Join the Capability rows and the other-role rows into one table. Runs
+/// only at compile time and walks every slice with `split_first`, so it does
+/// no indexing. A Capability row among the other roles, or a row count that
+/// does not fill the table exactly, fails the build.
 const fn join_rows() -> [(&'static str, AuthorityRole); ROW_COUNT] {
     let mut rows = [("", Receipt); ROW_COUNT];
-    let mut index = 0;
-    while index < CAPABILITY_ROWS.len() {
-        rows[index] = (CAPABILITY_ROWS[index].0, Capability);
-        index += 1;
+    let mut free: &mut [(&'static str, AuthorityRole)] = &mut rows;
+    let mut capability = CAPABILITY_ROWS;
+    while let Some(((id, _), rest)) = capability.split_first() {
+        let Some((slot, tail)) = core::mem::replace(&mut free, &mut []).split_first_mut() else {
+            break;
+        };
+        *slot = (*id, Capability);
+        free = tail;
+        capability = rest;
     }
-    let mut other = 0;
-    while other < OTHER_ROLE_ROWS.len() {
+    let mut other = OTHER_ROLE_ROWS;
+    while let Some((row, rest)) = other.split_first() {
         assert!(
-            !matches!(OTHER_ROLE_ROWS[other].1, Capability),
+            !matches!(row.1, Capability),
             "a Capability row must declare its CapabilityUse in CAPABILITY_ROWS"
         );
-        rows[index + other] = OTHER_ROLE_ROWS[other];
-        other += 1;
+        let Some((slot, tail)) = core::mem::replace(&mut free, &mut []).split_first_mut() else {
+            break;
+        };
+        *slot = *row;
+        free = tail;
+        other = rest;
     }
+    assert!(
+        capability.is_empty() && other.is_empty() && free.is_empty(),
+        "the joined schema-to-role table must hold every row exactly once"
+    );
     rows
 }
 
