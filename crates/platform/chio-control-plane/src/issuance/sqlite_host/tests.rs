@@ -1,77 +1,17 @@
 use super::*;
+use crate::issuance::test_authority_head::{single_key_enrollment, TestAuthorityHead};
 use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
-use chio_kernel::authority::{
-    lifecycle::AuthorityKeyLifecycle, replication::AuthorityReplicationAnchor,
-};
-use chio_kernel::{AuthoritySnapshot, AuthorityTrustedKeySnapshot};
+use chio_kernel::AuthoritySnapshot;
 use chio_security_types::clock::FixedClock;
-use chio_store_sqlite::authority::{
-    AuthorityHeadSource, AuthorityPublication, AuthorityRotationGuard,
-};
-use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const PATH: &str = "operator/./authority.sqlite3";
 
-#[derive(Default)]
-struct Counts {
-    observations: AtomicUsize,
-    released: AtomicUsize,
-    signer_requests: AtomicUsize,
-    retired: AtomicBool,
-}
-
-struct Installation {
-    publication: Arc<AuthorityPublication>,
-    counts: Arc<Counts>,
-}
-
-struct Guard {
-    publication: Arc<AuthorityPublication>,
-    counts: Arc<Counts>,
-}
-
-impl Drop for Guard {
-    fn drop(&mut self) {
-        self.counts.released.fetch_add(1, SeqCst);
-    }
-}
-
-impl AuthorityRotationGuard for Guard {
-    fn require_current(
-        &self,
-        publication: &AuthorityPublication,
-    ) -> Result<(), AuthorityStoreError> {
-        if self.counts.retired.load(SeqCst) || !std::ptr::eq(publication, self.publication.as_ref())
-        {
-            return Err(AuthorityStoreError::Fence("stale test publication".into()));
-        }
-        Ok(())
-    }
-}
-
-impl AuthorityHeadSource for Installation {
-    fn observe_head(&self) -> Result<AuthorityHeadLease, AuthorityStoreError> {
-        self.counts.observations.fetch_add(1, SeqCst);
-        self.publication.acquire(Box::new(Guard {
-            publication: Arc::clone(&self.publication),
-            counts: Arc::clone(&self.counts),
-        }))
-    }
-}
-
-impl AuthoritySignerSource for Installation {
-    fn acquire(&self, _: &AuthorityHeadLease) -> Result<RoleSigner, AuthorityStoreError> {
-        self.counts.signer_requests.fetch_add(1, SeqCst);
-        Err(AuthorityStoreError::Fence("signing is unavailable".into()))
-    }
-}
-
 struct Inputs {
     local: Arc<AuthorityEnrollment>,
-    backend: Arc<Installation>,
+    backend: Arc<TestAuthorityHead>,
     clock: Arc<dyn Clock>,
     policy: AuthorityEnvelopeClockPolicy,
 }
@@ -79,28 +19,9 @@ struct Inputs {
 impl Inputs {
     fn new() -> TestResult<Self> {
         let issuer = Keypair::from_seed(&[38; 32]).public_key();
-        let key_id = issuer.id();
-        let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, issuer)])?;
-        let anchor = AuthorityReplicationAnchor::new(
-            "host-test".into(),
-            AuthoritySnapshot {
-                key_id,
-                generation: 1,
-                rotated_at: 10,
-                trusted_keys: vec![AuthorityTrustedKeySnapshot {
-                    key_id,
-                    generation: 1,
-                    activated_at: 10,
-                    lifecycle: AuthorityKeyLifecycle::Active,
-                }],
-            },
-        )?;
-        let enrollment = AuthorityEnrollment::new(anchor, keys)?;
-        let publication = AuthorityPublication::new(&enrollment, key_id, NonZeroU64::MIN)?;
-        let backend = Arc::new(Installation {
-            publication: Arc::new(publication),
-            counts: Arc::new(Counts::default()),
-        });
+        let (enrollment, publication) = single_key_enrollment("host-test", &issuer, 10)?;
+        // Refuses signing; concurrent guards on one publication are allowed.
+        let backend = TestAuthorityHead::new(publication, None, false);
         Ok(Self {
             local: Arc::new(enrollment.with_local_head(backend.clone())),
             backend,

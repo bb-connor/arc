@@ -16,7 +16,7 @@ const ACTIVE_RESPONSE_APPROVAL_CLEANUP_SCHEMA: &str =
     "chio.admission-cleanup.active-response-approval.v1";
 
 fn cold_kernel(fixture: &RealAdapterFixture) -> ChioKernel {
-    let mut kernel = ChioKernel::new_with_clock(
+    let kernel = ChioKernel::new_with_clock(
         KernelConfig {
             keypair: fixture.operator_authority.clone(),
             ca_public_keys: Vec::new(),
@@ -37,9 +37,6 @@ fn cold_kernel(fixture: &RealAdapterFixture) -> ChioKernel {
         },
         chio_test_support::clock::clock(),
     );
-    kernel
-        .set_active_response_submission_authority(fixture.submission_authority.public_key())
-        .unwrap_or_else(|error| panic!("install cold submission authority: {error}"));
     kernel
 }
 

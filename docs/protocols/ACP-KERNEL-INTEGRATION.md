@@ -185,7 +185,8 @@ pub trait ReceiptSigner: Send + Sync {
     ///
     /// Responsible for: generating receipt ID (UUIDv7), populating
     /// `capability_id` and `policy_hash`, building `ChioReceiptBody`,
-    /// signing with the kernel keypair, and appending to `ReceiptStore`.
+    /// signing with the kernel's Receipt-role key, and appending to
+    /// `ReceiptStore`.
     ///
     /// Errors surface as explicit degraded-attestation states. Unsigned
     /// fallback is opt-in only.
@@ -317,8 +318,9 @@ evidence.
 may hold the key in-process or call out to the kernel over an authenticated channel.
 
 **Receipt integrity.** Signed receipts carry the same properties as MCP/A2A
-receipts: Ed25519 signature over canonical JSON, embedded `kernel_key`,
-`content_hash` from the ACP-Client event, `policy_hash`, and inclusion in the Merkle
+receipts: an ML-DSA-87 signature over the signing wrapper of the canonical
+receipt body (schema `chio.receipt.v1`), a `signer` key id that verifiers
+resolve through their pinned Receipt-role keys, `content_hash` from the ACP-Client event, `policy_hash`, and inclusion in the Merkle
 checkpoint chain when a `ReceiptStore` is configured.
 
 **Compliance boundary honesty.** Chio may still enforce policy even when ACP-Client

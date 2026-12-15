@@ -1,3 +1,4 @@
+use chio_core::canonical::{CanonicalBytes, CanonicalJsonWitness};
 use chio_core::capability::{
     caveat::{CapabilitySecurityBinding, CAPABILITY_SECURITY_BINDING_SCHEMA},
     runtime_attestation::RuntimeAttestationEvidence,
@@ -6,7 +7,9 @@ use chio_core::capability::{
 };
 #[cfg(test)]
 use chio_core::crypto::Keypair;
-use chio_core::crypto::{ensure_schema_role, AuthorityRole, KeyId, PublicKey, RoleSigner, Signer};
+use chio_core::crypto::{
+    ensure_schema_role, AuthorityRole, KeyId, PublicKey, RoleSigner, Signer, SigningOutcome,
+};
 use std::sync::Arc;
 use uuid::{NoContext, Timestamp, Uuid};
 
@@ -20,6 +23,11 @@ pub mod replication;
 
 mod aggregate;
 pub use aggregate::validate_issued_aggregate_family_root_response;
+
+mod export;
+pub use export::{
+    ensure_capability_export_schema, sign_capability_export_with, CAPABILITY_EXPORT_SCHEMAS,
+};
 
 #[cfg(test)]
 mod expiry_tests;
@@ -428,6 +436,20 @@ pub trait CapabilityAuthority: Send + Sync {
     ) -> Result<CapabilityToken, KernelError> {
         Err(KernelError::CapabilityIssuanceDenied(
             "this authority does not support issuance with a security context".into(),
+        ))
+    }
+
+    /// Sign a Capability-role export under the selected head. Only an
+    /// authority that signs locally with its enrolled head opts in, and it
+    /// must refuse a schema [`ensure_capability_export_schema`] refuses. The
+    /// default refuses every export.
+    fn sign_capability_export(
+        &self,
+        _schema_id: &str,
+        _canonical: &CanonicalBytes<CanonicalJsonWitness>,
+    ) -> Result<SigningOutcome, KernelError> {
+        Err(KernelError::CapabilityIssuanceDenied(
+            "this authority does not sign Capability exports".into(),
         ))
     }
 }

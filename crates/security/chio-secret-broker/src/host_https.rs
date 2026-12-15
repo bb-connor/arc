@@ -103,17 +103,13 @@ impl HostHttpsServer {
             return Err(denied());
         }
         let mut key = private_bytes(&config.private_key_file, 16_384)?;
-        let mut tls =
-            ServerConfig::builder_with_provider(rustls::crypto::ring::default_provider().into())
-                .with_safe_default_protocol_versions()
-                .map_err(|_| denied())?
-                .with_no_client_auth()
-                .with_single_cert(
-                    vec![CertificateDer::from(config.certificate_der)],
-                    PrivatePkcs8KeyDer::from(std::mem::take(&mut *key)).into(),
-                )
-                .map_err(|_| denied())?;
-        tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+        let identity = chio_tls::Identity::new(
+            vec![CertificateDer::from(config.certificate_der)],
+            PrivatePkcs8KeyDer::from(std::mem::take(&mut *key)).into(),
+        )
+        .map_err(|_| denied())?;
+        let tls = chio_tls::chio_server(identity, chio_tls::ClientAuth::None, &[b"http/1.1"])
+            .map_err(|_| denied())?;
         let listener = TcpListener::bind(config.bind).map_err(|_| unavailable())?;
         Ok(Self {
             listener,
@@ -164,6 +160,12 @@ impl HostHttpsServer {
         let socket = DeadlineTcp { stream, deadline };
         let connection = ServerConnection::new(self.tls.clone()).map_err(|_| unavailable())?;
         let mut tls = StreamOwned::new(connection, socket);
+        while tls.conn.is_handshaking() {
+            tls.conn
+                .complete_io(&mut tls.sock)
+                .map_err(|_| unavailable())?;
+        }
+        chio_tls::ensure_negotiated(&tls.conn, chio_tls::Profile::Chio).map_err(|_| denied())?;
         let bytes = read_request(&mut tls, &self.bearer)?;
         let body = self.adapter.execute_json(&bytes)?;
         // Docker bounds raw output to 512 KiB. JSON escapes can expand each

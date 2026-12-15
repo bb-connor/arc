@@ -253,7 +253,8 @@ pub use approval::{
 };
 #[cfg(not(loom))]
 pub use authority::{
-    capability_security_binding, ensure_capability_issuance_supported,
+    capability_security_binding, ensure_capability_export_schema,
+    ensure_capability_issuance_supported, sign_capability_export_with,
     validate_issued_capability_response, validate_issued_capability_response_at,
     validate_issued_capability_response_with_binding,
     validate_issued_capability_response_with_binding_at, AuthoritySnapshot, AuthorityStatus,
@@ -670,6 +671,7 @@ pub use kernel::{
     ActiveResponseSubmissionProofBody, ActiveResponseSubmissionProofError, AgentId,
     AuthoritativeCorrelatedFindingEvidence, AutomaticActiveResponseDispatchFenceOutcome,
     AutomaticActiveResponsePermit, CapabilityId, CapabilityIssuanceAdmissionAuthority,
+    CapabilityIssuancePolicy,
     ChildReceiptLog, ChioKernel, ClientDenialCode, DispatchCommittedActiveResponseResume,
     FederationTreatyAdmissionBinding, FederationTreatyVerification, FreshActiveResponseCommit,
     FreshActiveResponseFailure, FreshActiveResponsePreparation, FreshAutomaticResponsePreparation,

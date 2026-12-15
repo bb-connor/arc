@@ -8,6 +8,11 @@
 use chio_core::root_authority::JwsAlgLabel;
 
 /// An admitted JWS algorithm. Parsing is exact and fails closed.
+///
+/// Sanctioned boundary (PQ plan section 3.1, boundary row 14, "External IdP JWT
+/// algorithms | IdPs"): external identity providers sign JWTs with RS256, PS256
+/// and ES256/ES384. Chio only VERIFIES those here, behind JwsAlgorithm; it never
+/// signs with a classical algorithm, and nothing outside the IdP JWT path uses them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum JwsAlgorithm {
     MlDsa87,

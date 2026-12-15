@@ -39,8 +39,23 @@ param appImage string = 'APP_IMAGE_PLACEHOLDER'
 @description('Chio sidecar container image.')
 param chioSidecarImage string = 'ghcr.io/backbay-labs/chio-sidecar:latest'
 
-@description('Key Vault URI that holds the authority signing seed, delivered to the sidecar as a mounted secret file.')
-param chioAuthoritySeedSecretUri string
+@description('Key Vault URI of the kernel receipt role seed file (`chio key generate --role receipt`), mounted as a secret file.')
+param chioKernelReceiptSeedSecretUri string
+
+@description('Enrolled pk1. public key of the kernel receipt role seed (`chio key show`).')
+param chioKernelReceiptKey string
+
+@description('Key Vault URI of the kernel dispatch role seed file (`chio key generate --role dispatch`), mounted as a secret file.')
+param chioKernelDispatchSeedSecretUri string
+
+@description('Enrolled pk1. public key of the kernel dispatch role seed (`chio key show`).')
+param chioKernelDispatchKey string
+
+@description('Key Vault URI of the kernel capability role seed file (`chio key generate --role capability`), mounted as a secret file.')
+param chioKernelCapabilitySeedSecretUri string
+
+@description('Enrolled pk1. public key of the kernel capability role seed (`chio key show`).')
+param chioKernelCapabilityKey string
 
 @description('User-assigned managed identity resource ID with Key Vault read access.')
 param userAssignedIdentityId string
@@ -74,8 +89,18 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
       }
       secrets: [
         {
-          name: 'chio-authority-seed'
-          keyVaultUrl: chioAuthoritySeedSecretUri
+          name: 'chio-kernel-receipt-seed'
+          keyVaultUrl: chioKernelReceiptSeedSecretUri
+          identity: userAssignedIdentityId
+        }
+        {
+          name: 'chio-kernel-dispatch-seed'
+          keyVaultUrl: chioKernelDispatchSeedSecretUri
+          identity: userAssignedIdentityId
+        }
+        {
+          name: 'chio-kernel-capability-seed'
+          keyVaultUrl: chioKernelCapabilitySeedSecretUri
           identity: userAssignedIdentityId
         }
       ]
@@ -141,8 +166,18 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
             // on revision recycle. For a durable audit trail, front a client-server
             // store or run on a per-instance-disk platform.
             '--allow-ephemeral-receipts'
-            '--authority-seed-file'
-            '/etc/chio/seed/authority.seed'
+            '--kernel-receipt-seed-file'
+            '/etc/chio/seed/receipt.seed'
+            '--kernel-receipt-key'
+            chioKernelReceiptKey
+            '--kernel-dispatch-seed-file'
+            '/etc/chio/seed/dispatch.seed'
+            '--kernel-dispatch-key'
+            chioKernelDispatchKey
+            '--kernel-capability-seed-file'
+            '/etc/chio/seed/capability.seed'
+            '--kernel-capability-key'
+            chioKernelCapabilityKey
           ]
           resources: {
             cpu: json('0.25')
@@ -160,7 +195,7 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
               mountPath: '/etc/chio/spec'
             }
             {
-              volumeName: 'chio-authority-seed'
+              volumeName: 'chio-kernel-seeds'
               mountPath: '/etc/chio/seed'
             }
           ]
@@ -207,14 +242,23 @@ resource containerApp 'Microsoft.App/containerApps@2024-03-01' = {
           storageType: 'AzureFile'
           storageName: specStorageName
         }
-        // Authority signing seed, delivered from Key Vault as a mounted file.
+        // Kernel role seed files, one Key Vault secret per role, each
+        // delivered as its own mounted file.
         {
-          name: 'chio-authority-seed'
+          name: 'chio-kernel-seeds'
           storageType: 'Secret'
           secrets: [
             {
-              secretRef: 'chio-authority-seed'
-              path: 'authority.seed'
+              secretRef: 'chio-kernel-receipt-seed'
+              path: 'receipt.seed'
+            }
+            {
+              secretRef: 'chio-kernel-dispatch-seed'
+              path: 'dispatch.seed'
+            }
+            {
+              secretRef: 'chio-kernel-capability-seed'
+              path: 'capability.seed'
             }
           ]
         }

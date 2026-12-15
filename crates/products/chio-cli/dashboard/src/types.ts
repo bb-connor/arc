@@ -1076,7 +1076,6 @@ export interface ProofRoomSettlementBondSnapshot {
 export interface ProofRoomSettlementChainSnapshot {
   observed_block_number?: number
   latest_block_number?: number
-  registry_root?: string
   escrow?: ProofRoomSettlementEscrowSnapshot
   bond?: ProofRoomSettlementBondSnapshot
 }
@@ -1114,7 +1113,6 @@ export interface ProofRoomPublicSettlementVerifierReport {
     settlement_path?: string
     settlement_reference?: string
     observed_block_number?: number
-    registry_root?: string
     escrow_id?: string
     bond_vault_contract?: string
     posted_bond_amount?: ProofRoomSettlementAmount

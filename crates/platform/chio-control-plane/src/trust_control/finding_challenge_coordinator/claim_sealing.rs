@@ -10,10 +10,12 @@ impl FindingChallengeCoordinator {
     fn checked_penalty_calculation(
         &self,
         collateral: &FindingCollateralFacts<'_>,
+        seller: &KeyId,
         listing_required_amount: &MonetaryAmount,
         now: u64,
     ) -> Result<FindingPenaltyCalculation, ChallengeCoordinatorError> {
-        let live_allocated_collateral = self.authenticated_live_collateral(collateral, now)?;
+        let live_allocated_collateral =
+            self.authenticated_live_collateral(collateral, seller, now)?;
         let open = self.outstanding_exposure(&collateral.bond_snapshot.body.allocation_id, now)?;
         let computed = collateral
             .base_finding_stake
@@ -56,6 +58,7 @@ impl FindingChallengeCoordinator {
         cutoff_slot: u64,
         claim_candidates: &[String],
         collateral: &FindingCollateralFacts<'_>,
+        seller: &KeyId,
         expected_penalty: &MonetaryAmount,
         community_fund_destination: &str,
         now: u64,
@@ -75,7 +78,8 @@ impl FindingChallengeCoordinator {
             .ok_or_else(|| {
                 ChallengeCoordinatorError::SlashArithmetic("verified harm overflowed".to_owned())
             })?;
-        let live_allocated_collateral = self.authenticated_live_collateral(collateral, now)?;
+        let live_allocated_collateral =
+            self.authenticated_live_collateral(collateral, seller, now)?;
         if expected_penalty.currency != collateral.base_finding_stake.currency
             || expected_penalty.units > live_allocated_collateral
         {
@@ -144,7 +148,13 @@ impl FindingChallengeCoordinator {
                 .ok_or_else(|| {
                     ChallengeCoordinatorError::UnknownPurchaseRecord(purchase_key.clone())
                 })?;
-            let signed: SignedFindingPurchaseRecord = chio_core::canonical::UntrustedJsonText::from_wire(&row.record_json, 64 * 1024 * 1024).and_then(|input| input.decode_signed()).map_err(ChallengeCoordinatorError::from)?;
+            let signed: SignedFindingPurchaseRecord =
+                chio_core::canonical::UntrustedJsonText::from_wire(
+                    &row.record_json,
+                    64 * 1024 * 1024,
+                )
+                .and_then(|input| input.decode_signed())
+                .map_err(ChallengeCoordinatorError::from)?;
             self.verify_purchase_record_from_retained_admission(identity, &signed, now)?;
             let record: &FindingPurchaseRecord = &signed.body;
             if record.finding_id != identity.finding_id
@@ -245,7 +255,13 @@ impl FindingChallengeCoordinator {
                 .ok_or_else(|| {
                     ChallengeCoordinatorError::UnknownPurchaseRecord(purchase_key.clone())
                 })?;
-            let signed: SignedFindingPurchaseRecord = chio_core::canonical::UntrustedJsonText::from_wire(&row.record_json, 64 * 1024 * 1024).and_then(|input| input.decode_signed()).map_err(ChallengeCoordinatorError::from)?;
+            let signed: SignedFindingPurchaseRecord =
+                chio_core::canonical::UntrustedJsonText::from_wire(
+                    &row.record_json,
+                    64 * 1024 * 1024,
+                )
+                .and_then(|input| input.decode_signed())
+                .map_err(ChallengeCoordinatorError::from)?;
             self.verify_purchase_record_from_retained_admission(identity, &signed, now)?;
         }
         Ok(())
@@ -289,7 +305,7 @@ impl FindingChallengeCoordinator {
                 "the supplied envelope is not the retained settled record".to_owned(),
             ));
         }
-        if self.envelope_digest(admission)? != record.venue_admission_envelope_sha256 {
+        if self.envelope_ref(admission)? != record.venue_admission_ref {
             return Err(ChallengeCoordinatorError::PurchaseStanding(
                 "the retained record names another venue admission".to_owned(),
             ));
@@ -298,17 +314,11 @@ impl FindingChallengeCoordinator {
         policy
             .validate("purchase_authority")
             .map_err(|error| ChallengeCoordinatorError::PurchaseStanding(error.to_string()))?;
-        let standing_pin = FindingAuthorityPin {
-            authority_id: policy.authority_id.clone(),
-            key_hex: policy.key.to_hex(),
-            key_epoch: policy.key_epoch,
-            valid_from: policy.valid_from,
-            valid_until: policy.valid_until,
-            revocation_status_ref: policy.revocation_status_ref.clone(),
-        };
+        let standing_pin = FindingAuthorityPin::for_policy(policy, &self.market_config)
+            .map_err(|error| ChallengeCoordinatorError::PurchaseStanding(error.to_string()))?;
         let (purchase_authority, purchase_authority_status) =
             self.resolve_live_role(&standing_pin, record.recorded_at, now, "purchase standing")?;
-        verify_signed_purchase_record(signed, &purchase_authority)
+        verify_signed_purchase_record(signed, &purchase_authority.id(), &self.market_config)
             .map_err(|error| ChallengeCoordinatorError::PurchaseStanding(error.to_string()))?;
         Ok(Some(purchase_authority_status))
     }
@@ -327,18 +337,17 @@ impl FindingChallengeCoordinator {
         let record = &signed.body;
         let admission = self
             .filings
-            .admission_by_envelope_sha256(&record.venue_admission_envelope_sha256)
+            .admission_by_ref(&record.venue_admission_ref)
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .ok_or(ChallengeCoordinatorError::UnknownAdmission)?;
-        if self.envelope_digest(&admission)? != record.venue_admission_envelope_sha256 {
+        if self.envelope_ref(&admission)? != record.venue_admission_ref {
             return Err(ChallengeCoordinatorError::AdmissionBinding(
-                "venue_admission_envelope_sha256",
+                "venue_admission_ref",
             ));
         }
-        let admission_digest = self.envelope_digest(&admission)?;
         let venue_policy = self
             .filings
-            .venue_policy_for_admission(&admission_digest)
+            .venue_policy_for_admission(&record.venue_admission_ref)
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .ok_or(ChallengeCoordinatorError::UnknownAdmission)?;
         let venue_authority = self.require_live_role(
@@ -347,12 +356,17 @@ impl FindingChallengeCoordinator {
             now,
             "historical venue",
         )?;
-        verify_signed_admission(&admission, &venue_authority, &self.venue_id)
-            .map_err(|error| ChallengeCoordinatorError::AdmissionEnvelope(error.to_string()))?;
+        verify_signed_admission(
+            &admission,
+            &venue_authority.id(),
+            &self.venue_id,
+            &self.market_config,
+        )
+        .map_err(|error| ChallengeCoordinatorError::AdmissionEnvelope(error.to_string()))?;
         if admission.body.finding_id != record.finding_id
             || admission.body.listing_id != record.listing_id
             || admission.body.backing_allocation_id != identity.allocation_id
-            || admission.body.backing_envelope_sha256 != record.seller_backing_envelope_sha256
+            || admission.body.backing_ref != record.seller_backing_ref
         {
             return Err(ChallengeCoordinatorError::AdmissionBinding(
                 "purchase_record",
@@ -362,17 +376,11 @@ impl FindingChallengeCoordinator {
         policy
             .validate("purchase_authority")
             .map_err(|error| ChallengeCoordinatorError::ArtifactValidation(error.to_string()))?;
-        let retained_pin = FindingAuthorityPin {
-            authority_id: policy.authority_id.clone(),
-            key_hex: policy.key.to_hex(),
-            key_epoch: policy.key_epoch,
-            valid_from: policy.valid_from,
-            valid_until: policy.valid_until,
-            revocation_status_ref: policy.revocation_status_ref.clone(),
-        };
+        let retained_pin = FindingAuthorityPin::for_policy(policy, &self.market_config)
+            .map_err(|error| ChallengeCoordinatorError::ArtifactValidation(error.to_string()))?;
         let purchase_authority =
             self.require_live_role(&retained_pin, record.recorded_at, now, "retained purchase")?;
-        verify_signed_purchase_record(signed, &purchase_authority)
+        verify_signed_purchase_record(signed, &purchase_authority.id(), &self.market_config)
             .map_err(|error| ChallengeCoordinatorError::ArtifactValidation(error.to_string()))
     }
 

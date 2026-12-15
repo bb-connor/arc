@@ -6,7 +6,7 @@ use super::{
 use super::{
     AdmissionArtifactRef, AttestedFindingAdmissionArtifacts, AttestedFindingBatchBinding,
     AttestedFindingResponsePolicySelection, AuthoritativeCorrelatedFindingEvidence, Digest32,
-    PortError, PortResult, PublicKey, RecordId, ResponsePlan,
+    PortError, PortResult, RecordId, ResponsePlan,
 };
 
 impl ReservedAttestedFindingResponsePlan {
@@ -77,10 +77,6 @@ impl ReservedAttestedFindingResponseBatch {
 /// private production coordinator can turn those artifacts into execution.
 pub trait AttestedFindingResponsePolicyPlanner: Send + Sync {
     fn ensure_ready(&self) -> PortResult<()>;
-
-    fn trusted_artifact_authority(&self) -> PortResult<PublicKey> {
-        Err(PortError::integrity_failure())
-    }
 
     fn select_response_policy(
         &self,
@@ -226,13 +222,11 @@ impl ReservedAttestedFindingResponsePlan {
     pub(super) fn bind_admission_artifacts(
         mut self,
         artifacts: &AttestedFindingAdmissionArtifacts,
-        authority: &PublicKey,
         now_unix_ms: u64,
     ) -> PortResult<(Self, Digest32)> {
-        let digest = artifacts.verify_authority_attestation(
+        let digest = artifacts.verify_admission_artifacts(
             self.admission_artifact_ref(),
             self.response_plan(),
-            authority,
             now_unix_ms,
         )?;
         if self

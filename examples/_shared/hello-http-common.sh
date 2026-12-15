@@ -101,22 +101,22 @@ ensure_chio_bin() {
   printf '%s\n' "${chio_bin}"
 }
 
-create_demo_signing_custody() {
-  local seed_path="$1"
-  python3 - "${seed_path}" <<'PY'
-import os
-from pathlib import Path
-import secrets
-import sys
-
-# Fresh private custody for this smoke run only. Refuse an existing pathname.
-path = Path(sys.argv[1])
-descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-with os.fdopen(descriptor, "w", encoding="ascii") as handle:
-    handle.write(secrets.token_hex(32) + "\n")
-    handle.flush()
-    os.fsync(handle.fileno())
-PY
+# Generate the sidecar kernel's Receipt, Dispatch and Capability role seed
+# files under a fresh private directory with `chio key generate`, and print
+# the api protect flags for them (each file and its enrolled key), one per
+# line. Refuses an existing directory.
+create_kernel_role_custody() {
+  local chio_bin="$1"
+  local dir="$2"
+  mkdir -m 700 "${dir}"
+  local role key
+  for role in receipt dispatch capability; do
+    "${chio_bin}" key generate --role "${role}" --out "${dir}/${role}.seed" >/dev/null
+    key="$("${chio_bin}" key show --seed-file "${dir}/${role}.seed" | awk '$1 == "public_key" { print $2 }')"
+    [[ -n "${key}" ]] || return 1
+    printf '%s\n%s\n%s\n%s\n' \
+      "--kernel-${role}-seed-file" "${dir}/${role}.seed" "--kernel-${role}-key" "${key}"
+  done
 }
 
 issue_demo_capability() {

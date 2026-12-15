@@ -26,7 +26,7 @@ CLI export requires an existing private kernel seed file. Library producers pass
 their existing kernel key directly. Remote collection remains a transport of
 evidence; package signing happens under explicitly configured local custody, and
 the seed never crosses that transport. Verify/import require one or more
---trusted-kernel-pubkey values. Every envelope, receipt and checkpoint signer must
+--trusted-receipt-key values. Every envelope, receipt and checkpoint signer must
 belong to that explicit set, supporting configured key rotation. Inclusion proofs
 also bind the receipt kernel key to the checkpoint kernel key.
 

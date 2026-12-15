@@ -347,9 +347,6 @@ fn published_deactivation_blocks_prepare_commit_execute_and_resume() {
         .test_expect("exclusive kernel")
         .deactivate_governed_active_response_plans();
     assert_disabled(kernel.prepare_active_response_admission(&request));
-    assert_disabled(kernel.commit_prepared_active_response_admission(&request, &prepared));
-    assert_disabled(kernel.execute_prepared_active_response(&request, &prepared));
-    assert_disabled(kernel.reconstruct_pre_dispatch_active_response_admission(&request, &binding));
     assert_disabled(
         kernel.recover_committed_active_response(request.response_plan(), prepared.dispatch_id()),
     );

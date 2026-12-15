@@ -1,8 +1,9 @@
 # chio-guard-registry
 
 Distributes Chio guard artifacts through OCI registries and a digest-addressed
-local cache. It validates artifact packaging and coordinates local Sigstore
-verification through `chio-attest-verify`. Kernel guard execution belongs to
+local cache. It validates artifact packaging and admits modules through the one
+guard module verifier in `chio-wasm-guards` (ML-DSA-87 under the GuardModule
+role, host-pinned keys). Kernel guard execution also belongs to
 `chio-wasm-guards`.
 
 ## Usage
@@ -24,8 +25,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 The sample uses default features and the crate's public reference parser.
 For retrieval, call `GuardRegistryClient::pull_guard_to_cache` with a cache,
-credentials, and optional Sigstore verification dependencies. Then apply
-`load_guard_with_policy` before admitting a cached module.
+credentials and a `GuardModuleExpectation` (name, version, signer pin and host
+`TrustedGuardModuleKeys`). Then call `load_guard_with_policy` with the same
+expectation on every load and build the backend from the returned admission.
 
 ## Features
 
@@ -40,19 +42,22 @@ credentials, and optional Sigstore verification dependencies. Then apply
   SHA-256 digest. Pull references reject tags accompanying a digest.
 - Artifact validation checks the pinned OCI manifest and descriptor bytes,
   sizes, media types, and WIT/module/guard-manifest layer order.
-- `GuardSigstoreVerifier::verify_bundle` requires independently verified Rekor
-  inclusion. Reporting APIs preserve unverified inclusion metadata.
-- `verify_dual_mode` invokes both supplied verifiers and requires matching
-  artifact digests, matching normalized identities, and verified Rekor inclusion.
-- `load_guard_with_policy` checks cache completeness and integrity before calling
-  the supplied signature verifier. Offline misses deny.
+- The config blob is the closed `chio.guard.config.v2` object. It carries the
+  publisher `signer` and the exact signed module statement (`module_signature`).
+  Unknown members, a missing signature and mismatched signers are refused.
+- The cache layout is closed: a directory holding any other file fails
+  validation.
+- Pull verifies the module before any cache write. `load_guard_with_policy`
+  checks completeness and integrity, then verifies the cached bytes on every
+  load, including a cache hit. Offline misses deny.
+- `GuardModuleAdmission` is built only from a verified module. Its digest must
+  equal the module layer descriptor digest
+  (`guard_module_admission_digest_mismatch` otherwise).
 
 ## Status
 
-OCI publication, pull, referrer discovery, cache validation, and offline load
-policy are implemented. Pulling without injected Sigstore dependencies can cache
-artifacts with `sigstore_verified = false`; callers must enforce load admission.
-Registry paths and signer annotations do not grant host-function capabilities.
+OCI publication, pull, cache validation and offline load admission are
+implemented. Registry paths do not grant host-function capabilities.
 The ignored Zot integration test requires Docker and downloads a registry image.
 Marketplace metadata does not perform payment or runtime policy activation.
 
@@ -61,6 +66,5 @@ Marketplace metadata does not perform payment or runtime policy activation.
 - [Architecture](ARCHITECTURE.md)
 - [Protocol trust boundaries](../../../spec/PROTOCOL.md#3-components-and-trust-boundaries)
 - [WASM guards](../chio-wasm-guards/README.md)
-- [Attestation verifier](../../trust/chio-attest-verify/README.md)
 
 [License](../../../LICENSE)

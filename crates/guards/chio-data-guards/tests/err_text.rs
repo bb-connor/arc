@@ -83,15 +83,15 @@ fn marker_request(tool: &str, arguments: Value) -> (ToolCallRequest, ChioScope) 
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: format!("cap-{MARKER}"),
-            issuer: keypair.public_key(),
-            subject: keypair.public_key(),
+            issuer: keypair.public_key().id(),
+            subject: Keypair::generate().public_key().id(),
             scope: scope.clone(),
             issued_at: 0,
             expires_at: u64::MAX,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &keypair,
+        &chio_core::crypto::RoleSigner::new(chio_core::crypto::AuthorityRole::Capability, std::sync::Arc::new(keypair.clone())),
     )
     .unwrap();
     let request = ToolCallRequest {

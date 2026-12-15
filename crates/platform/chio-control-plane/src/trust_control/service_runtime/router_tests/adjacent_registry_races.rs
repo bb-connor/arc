@@ -15,6 +15,7 @@ mod enterprise_provider_races;
 
 const HANG_GUARD: Duration = Duration::from_secs(30);
 const PAUSE_BOUND: Duration = HANG_GUARD;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 use chio_credentials::{
     CHIO_PASSPORT_OID4VCI_CREDENTIAL_CONFIGURATION_ID, CHIO_PASSPORT_OID4VCI_FORMAT,
 };
@@ -160,6 +161,7 @@ impl OffersFile {
             None,
             3_600,
             self.issued_at,
+            &fixture_issuer_keys(),
         )?;
         let request = Oid4vciTokenRequest {
             grant_type: chio_credentials::OID4VCI_PRE_AUTHORIZED_GRANT_TYPE.to_string(),
@@ -175,7 +177,13 @@ impl OffersFile {
     ) -> Result<String, Box<dyn std::error::Error>> {
         Ok(self
             .registry
-            .redeem_pre_authorized_code(&self.metadata, request, self.issued_at, 300)?
+            .redeem_pre_authorized_code(
+                &self.metadata,
+                request,
+                self.issued_at,
+                300,
+                &fixture_issuer_keys(),
+            )?
             .access_token)
     }
 
@@ -388,10 +396,18 @@ async fn issued_token(
     Ok(serde_json::from_str(&body)?)
 }
 
+/// The pinned Subject signer of every registry policy in these tests.
+fn policy_pins() -> std::sync::Arc<chio_core::crypto::DisjointRoleKeys> {
+    std::sync::Arc::new(crate::test_keys::pins(&[(
+        chio_core::crypto::AuthorityRole::Subject,
+        41,
+    )]))
+}
+
 fn policy(policy_id: &str) -> Result<SignedPassportVerifierPolicy, Box<dyn std::error::Error>> {
     let now = chio_test_support::clock::unix_seconds();
     Ok(chio_credentials::create_signed_passport_verifier_policy(
-        &Keypair::from_seed(&[41; 32]),
+        &crate::test_keys::role_signer(41, chio_core::crypto::AuthorityRole::Subject),
         policy_id,
         "verifier",
         now,
@@ -407,10 +423,11 @@ async fn an_unrelated_policy_upsert_cannot_restore_a_deleted_policy() -> TestRes
     let removed = policy("removed")?;
     let added = policy("unrelated")?;
     let mut initial = VerifierPolicyRegistry::default();
-    initial.upsert(removed)?;
+    initial.upsert(removed, policy_pins().as_ref())?;
     let bytes = canonical_json_bytes(&initial)?;
     let mut state = metrics_state("service-secret");
     state.config.verifier_policies_file = Some(path.clone());
+    state.trusted_passport_verifier_policy_keys = Some(policy_pins());
     std::fs::write(&path, &bytes)?;
     let (pause, mut opened) =
         crate::signed_input::read_pause::ReadPause::install(&path, HANG_GUARD)?;
@@ -494,15 +511,19 @@ async fn invalid_policy_preserves_the_original_400_body_and_leaves_bytes_unchang
     let path = directory.path().join("policies.json");
     let mut state = metrics_state("service-secret");
     state.config.verifier_policies_file = Some(path.clone());
+    state.trusted_passport_verifier_policy_keys = Some(policy_pins());
     let mut registry = VerifierPolicyRegistry::default();
-    registry.upsert(policy("kept")?)?;
+    registry.upsert(policy("kept")?, policy_pins().as_ref())?;
     std::fs::write(&path, canonical_json_bytes(&registry)?)?;
     let before = std::fs::read(&path)?;
     let mut document = policy("invalid")?;
     document.body.verifier = "substituted-verifier".to_string();
-    let expected = verify_signed_passport_verifier_policy(&document)
-        .err()
-        .ok_or("tampered policy was valid")?;
+    let expected = crate::passport_verifier::verify_trusted_passport_verifier_policy(
+        &document,
+        policy_pins().as_ref(),
+    )
+    .err()
+    .ok_or("tampered policy was valid")?;
     let response = handle_upsert_verifier_policy(
         State(state.clone()),
         AxumPath("invalid".to_string()),
@@ -561,6 +582,7 @@ async fn public_token_work_cannot_starve_unrelated_operator_mutation() -> TestRe
     let path = directory.path().join("operator-policies.json");
     let mut operator = first.state.clone();
     operator.config.verifier_policies_file = Some(path.clone());
+    operator.trusted_passport_verifier_policy_keys = Some(policy_pins());
     let document = policy("operator")?;
     let response = handle_upsert_verifier_policy(
         State(operator.clone()),
@@ -573,7 +595,12 @@ async fn public_token_work_cannot_starve_unrelated_operator_mutation() -> TestRe
     let statuses = directory.path().join("operator-passport-statuses.json");
     let passport = issuable_passport(first_offers.issued_at)?;
     let record = PassportStatusRegistry::update(&statuses, |registry| {
-        registry.publish(&passport, first_offers.issued_at, Default::default())
+        registry.publish(
+            &passport,
+            first_offers.issued_at,
+            Default::default(),
+            &fixture_issuer_keys(),
+        )
     })?;
     operator.config.passport_statuses_file = Some(statuses.clone());
     let revoked = handle_revoke_passport_status(
@@ -774,6 +801,7 @@ fn publish_offered_passport(
                 resolve_urls: vec![format!("{ADVERTISE_URL}/v1/passport/statuses/resolve")],
                 cache_ttl_secs: Some(300),
             },
+            &fixture_issuer_keys(),
         )
     })?;
     fixture.state.config.passport_statuses_file = Some(statuses.clone());

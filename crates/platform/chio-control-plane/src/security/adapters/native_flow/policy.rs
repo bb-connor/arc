@@ -49,7 +49,7 @@ impl PreparedInputs {
         #[derive(Serialize)]
         struct ManifestAttestation<'a> {
             manifest_digest: &'a str,
-            signer_key: &'a chio_core::PublicKey,
+            signer: &'a chio_core::crypto::KeyId,
             signature: &'a chio_core::Signature,
         }
         #[derive(Serialize)]
@@ -113,7 +113,7 @@ impl PreparedInputs {
                 bridge: &resolved.bridge,
                 manifest_attestation: ManifestAttestation {
                     manifest_digest,
-                    signer_key: &manifest.signer_key,
+                    signer: &manifest.manifest.signer,
                     signature: &manifest.signature,
                 },
                 runtime_egress: request.runtime_egress,

@@ -6,7 +6,7 @@ use std::sync::{Arc, Barrier, Mutex, MutexGuard};
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chio_core::crypto::{sha256_hex, Keypair};
+use chio_core::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use chio_core::economic_continuity::{
     verify_economic_state_batch_advance, verify_economic_state_view,
     EconomicAdmissionHandoffStateV1, EconomicAdmissionHandoffV1, EconomicAdmissionHandoffVerifier,
@@ -89,14 +89,27 @@ fn digest(label: &str) -> String {
     sha256_hex(label.as_bytes())
 }
 
+fn anchor_keypair() -> Keypair {
+    Keypair::from_seed(&[0x41; 32])
+}
+
+fn anchor_signer() -> RoleSigner {
+    RoleSigner::new(AuthorityRole::EconomicAnchor, Arc::new(anchor_keypair()))
+}
+
 fn pins() -> EconomicStateAnchorPins {
-    EconomicStateAnchorPins {
-        anchor_id: "anchor-1".to_owned(),
-        namespace: "economy-prod".to_owned(),
-        signer_key_id: "anchor-key-1".to_owned(),
-        signer_key_epoch: 1,
-        signer_public_key: Keypair::from_seed(&[0x41; 32]).public_key(),
-    }
+    let key = anchor_keypair().public_key();
+    let id = key.id();
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::EconomicAnchor, key)])
+        .expect("anchor role pin");
+    EconomicStateAnchorPins::new(
+        "anchor-1".to_owned(),
+        "economy-prod".to_owned(),
+        id,
+        1,
+        &keys,
+    )
+    .expect("anchor pins")
 }
 
 fn key() -> EconomicResourceKeyV1 {
@@ -124,7 +137,7 @@ fn head() -> TestResult<EconomicResourceHeadV1> {
         state,
         operation_id: None,
         effect_idempotency_key: None,
-        frost: None,
+        quorum: None,
         terminal_result: None,
         trusted_clock_high_water: 100,
         predecessor_digest: None,
@@ -150,11 +163,11 @@ fn signed_view(
         request_replays: Vec::new(),
         absent_request_keys: Vec::new(),
         observed_at: 100 + checkpoint_sequence,
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: anchor_keypair().public_key().id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    view.seal(&Keypair::from_seed(&[0x41; 32]))?;
+    view.seal(&anchor_signer(), &pins())?;
     Ok(view)
 }
 
@@ -234,11 +247,11 @@ fn verified_advance_for_operation(
         request_replays: Vec::new(),
         operation_id,
         issued_at: 101,
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: anchor_keypair().public_key().id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    batch.seal(&Keypair::from_seed(&[0x41; 32]))?;
+    batch.seal(&anchor_signer(), &pins())?;
     let advance = verify_economic_state_batch_advance(&current, batch, &pins(), &DirectVerifier)?;
     let committed = verify_economic_state_view(
         signed_view(
@@ -280,7 +293,7 @@ fn verified_advance_with_committed_base_effect(
         state: effect_state,
         operation_id: Some(slot.operation_id.clone()),
         effect_idempotency_key: Some(slot.idempotency_key.clone()),
-        frost: slot.frost.clone(),
+        quorum: slot.quorum.clone(),
         terminal_result: None,
         trusted_clock_high_water: 100,
         predecessor_digest: None,
@@ -317,11 +330,11 @@ fn verified_advance_with_committed_base_effect(
         request_replays: Vec::new(),
         operation_id: Some(operation.binding().operation_id().as_str().to_owned()),
         issued_at: 101,
-        signer_key_id: "anchor-key-1".to_owned(),
+        signer_key_id: anchor_keypair().public_key().id(),
         signer_key_epoch: 1,
         anchor_signature: String::new(),
     };
-    batch.seal(&Keypair::from_seed(&[0x41; 32]))?;
+    batch.seal(&anchor_signer(), &pins())?;
     Ok(verify_economic_state_batch_advance(
         &current,
         batch,
@@ -488,7 +501,7 @@ fn prepared_effect_slot(
         action_digest: digest("effect-action"),
         parameters_digest: binding.action_parameter_hash().as_str().to_owned(),
         resource_head_digest: digest("resource-head"),
-        frost: None,
+        quorum: None,
         idempotency_key: digest("idempotency-key"),
         state: EconomicEffectStateV1::Ready,
         terminal: None,
@@ -1676,7 +1689,7 @@ fn committed_effect_slot() -> TestResult<EconomicEffectSlotV1> {
         action_digest: digest("effect-action"),
         parameters_digest: digest("effect-parameters"),
         resource_head_digest: digest("resource-head"),
-        frost: None,
+        quorum: None,
         idempotency_key: digest("idempotency-key"),
         state: EconomicEffectStateV1::DispatchCommitted,
         terminal: None,

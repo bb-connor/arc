@@ -9,7 +9,7 @@ pub(crate) enum ChioRuntimeCommands {
         #[arg(long, value_name = "PATH")]
         body: PathBuf,
 
-        /// Hex-encoded 32-byte Ed25519 signing seed file.
+        /// Existing `operator_config` role seed file (`chio key generate --role operator_config`).
         #[arg(long = "signing-seed-file", value_name = "PATH")]
         signing_seed_file: PathBuf,
 

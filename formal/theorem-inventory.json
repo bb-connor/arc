@@ -435,7 +435,7 @@
       "rootImported": true,
       "claimClass": "symbolic_crypto",
       "mapsTo": ["P4"],
-      "notes": "Receipt signature theorem over the symbolic sign/verify model, not Ed25519 implementation proofs."
+      "notes": "Receipt signature theorem over the symbolic sign/verify model, not ML-DSA-87 implementation proofs."
     },
     {
       "id": "proof.receipt_immutability",

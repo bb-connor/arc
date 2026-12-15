@@ -33,8 +33,8 @@ impl ProtectSigners {
     pub(crate) fn load(config: &ProtectConfig) -> Result<Self, ProtectError> {
         let custody = config.role_custody.as_ref().ok_or_else(|| {
             ProtectError::Config(
-                "chio api protect requires role custody: a role seed directory and the \
-                 enrolled Receipt, Dispatch and Capability keys"
+                "chio api protect requires role custody: the Receipt, Dispatch and \
+                 Capability role seed files and their enrolled keys"
                     .into(),
             )
         })?;
@@ -48,17 +48,27 @@ impl ProtectSigners {
                 "role custody must enroll a distinct key for each role: {error}"
             ))
         })?;
-        let directory = chio_control_plane::RoleSeedDirectory::new(&custody.seed_dir);
-        let load = |role: AuthorityRole, pin: &PublicKey| {
-            directory
-                .load_pinned(role, pin, &enrolled)
+        let load = |path: &std::path::Path, role: AuthorityRole, pin: &PublicKey| {
+            chio_control_plane::load_pinned_role_seed_file(path, role, pin, &enrolled)
                 .map(Arc::new)
                 .map_err(|error| ProtectError::SigningCustody(Box::new(error)))
         };
         Self::assemble(
-            load(AuthorityRole::Receipt, &custody.receipt)?,
-            load(AuthorityRole::Dispatch, &custody.dispatch)?,
-            load(AuthorityRole::Capability, &custody.capability)?,
+            load(
+                &custody.receipt_seed_file,
+                AuthorityRole::Receipt,
+                &custody.receipt,
+            )?,
+            load(
+                &custody.dispatch_seed_file,
+                AuthorityRole::Dispatch,
+                &custody.dispatch,
+            )?,
+            load(
+                &custody.capability_seed_file,
+                AuthorityRole::Capability,
+                &custody.capability,
+            )?,
         )
     }
 
@@ -194,13 +204,13 @@ impl SqliteReceiptStore {
         keys: &dyn RoleKeyResolver,
     ) -> Result<(), ProtectError> {
         let projection = receipt.to_chio_receipt(signer)?;
-        if !receipt.verify_chio_receipt_projection(&projection)? {
+        // Verifies the HTTP receipt and the projection under `keys` and
+        // compares the exact bodies.
+        if !receipt.verify_chio_receipt_projection(&projection, keys)? {
             return Err(ProtectError::ReceiptSign(
-                "receipt projection does not carry the signed HTTP receipt body".into(),
+                "receipt projection does not verify under the pinned Receipt keys or does not carry the signed HTTP receipt body".into(),
             ));
         }
-        chio_http_core::verify_chio_receipt(&projection, keys)
-            .map_err(|error| ProtectError::ReceiptSign(error.to_string()))?;
         self.append_tool_receipt(&projection)
     }
 

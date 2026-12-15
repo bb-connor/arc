@@ -6,16 +6,25 @@ pub(super) fn market_config() -> FindingMarketConfig {
         venue: authority_pin(6, "venue"),
         listing: listing_authority_pin(),
         governance_root: authority_pin(1, "governance"),
+        governance_authority: authority_pin(60, "governance-authority"),
         authority_status: authority_pin(37, "authority-status"),
         verifier_report: authority_pin(15, "verifier-report"),
         collateral: authority_pin(4, "collateral"),
         purchase: authority_pin(16, "purchase"),
+        reservation_authority: authority_pin(91, "reservation"),
+        seller_capability_issuer: authority_pin(92, "seller-capability-issuer"),
         failed_delivery: authority_pin(17, "failed-delivery"),
         challenge_evaluator: authority_pin(31, "challenge-evaluator"),
         venue_finalization: authority_pin(32, "venue-finalization"),
         market_penalty: authority_pin(33, "market-penalty"),
         settlement_observer: authority_pin(34, "settlement-observer"),
         anchor_publisher: authority_pin(7, "anchor-publisher"),
+        bond_operator_key_id: keypair(96).public_key().id(),
+        anchor_operator: FindingAnchorOperatorPin {
+            subject: keypair(98).public_key().to_text(),
+            receipt: keypair(21).public_key().to_text(),
+            checkpoint: keypair(23).public_key().to_text(),
+        },
         max_snapshot_age_secs: 3_600,
         settlement_finality_requirement: chio_settle::FindingFinalityRequirement::Confirmations {
             min_depth: 64,
@@ -58,7 +67,13 @@ pub(super) fn market_config() -> FindingMarketConfig {
             evidence_sha256: sha256_hex(b"status-bond-venue-wedge"),
         },
         status_max_epoch_age_secs: 300,
-        fee_schedule_operator_keys: vec![keypair(39).public_key().to_hex()],
+        fee_schedule_operator_keys: vec![keypair(39).public_key().to_text()],
+        receipt_signer_keys: vec![keypair(21).public_key().to_text()],
+        dispatch_key: keypair(97).public_key().to_text(),
+        checkpoint_signer_keys: vec![keypair(23).public_key().to_text()],
+        // The Finding issuer. The seller that signs the listing and terms
+        // is the listing pin.
+        party_keys: vec![keypair(3).public_key().to_text()],
     }
 }
 
@@ -77,13 +92,13 @@ fn finding_market_config_rejects_fee_schedule_role_aliases() {
     let mut config = market_config();
     assert!(config.validate().is_ok());
 
-    config.fee_schedule_operator_keys = vec![config.listing.key_hex.clone()];
+    config.fee_schedule_operator_keys = vec![config.listing.public_key.clone()];
     assert!(config.validate().is_err());
 
-    config.fee_schedule_operator_keys = vec![config.collateral.key_hex.clone()];
+    config.fee_schedule_operator_keys = vec![config.collateral.public_key.clone()];
     assert!(config.validate().is_err());
 
-    let fee_operator = keypair(39).public_key().to_hex();
+    let fee_operator = keypair(39).public_key().to_text();
     config.fee_schedule_operator_keys = vec![fee_operator.clone(), fee_operator];
     assert!(config.validate().is_err());
 }

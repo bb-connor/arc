@@ -34,7 +34,6 @@ fn response_dispatch_refusal_lease_code_survives_kernel_operator_outbox_and_evid
         std::slice::from_ref(&fixture.finding),
         Arc::new(super::response_dry_run::DryRunFixturePolicy {
             artifacts: fixture.artifacts.clone(),
-            authority: fixture.submission_authority.public_key(),
         }),
         fixture.runtime.coordinator.clone(),
         fixture.clock.clone(),

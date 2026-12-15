@@ -24,7 +24,7 @@ use chio_kernel_core::evidence_verify::build_evidence_transparency_claims;
 use chio_store_sqlite::SqliteReceiptStore;
 
 use crate::policy::load_policy;
-use crate::{load_or_create_authority_keypair, CliError};
+use crate::CliError;
 
 mod authorities;
 pub use authorities::EvidenceExportAuthorities;
@@ -417,7 +417,8 @@ pub fn cmd_evidence_federation_policy_create(
     args: EvidenceFederationPolicyCreateArgs<'_>,
 ) -> Result<(), CliError> {
     let clock_now = unix_now()?;
-    let keypair = load_or_create_authority_keypair(args.signing_seed_file)?;
+    let signer = crate::load_schema_role_signer(args.signing_seed_file, FEDERATION_POLICY_SCHEMA)?;
+    let signer_public_key = chio_core::crypto::Signer::public_key(&signer)?;
     let created_at = clock_now;
     if created_at > args.expires_at {
         return Err(CliError::attest_error(
@@ -450,7 +451,7 @@ pub fn cmd_evidence_federation_policy_create(
         schema: FEDERATION_POLICY_SCHEMA.to_string(),
         issuer: args.issuer.to_string(),
         partner: args.partner.to_string(),
-        signer_public_key: keypair.public_key(),
+        signer_public_key: signer_public_key.clone(),
         created_at,
         expires_at: args.expires_at,
         query: EvidenceExportQuery {
@@ -464,11 +465,16 @@ pub fn cmd_evidence_federation_policy_create(
         require_proofs: args.require_proofs,
         purpose: args.purpose.map(ToOwned::to_owned),
     };
-    let signature = keypair.sign_wrapped(
+    let (outcome, _) = chio_core::crypto::sign_wrapped_for_identity(
+        &signer,
+        &signer_public_key,
         FEDERATION_POLICY_SCHEMA,
-        &chio_core::CanonicalBytes::from_serializable(&body)?,
+        &body,
     )?;
-    let policy = FederationPolicyDocument { body, signature };
+    let policy = FederationPolicyDocument {
+        body,
+        signature: outcome.signature,
+    };
     verify_federation_policy(&policy)?;
     fs::write(args.output, serde_json::to_vec_pretty(&policy)?)?;
 
@@ -481,7 +487,7 @@ pub fn cmd_evidence_federation_policy_create(
         println!("partner:             {}", policy.body.partner);
         println!(
             "signer_public_key:   {}",
-            policy.body.signer_public_key.to_hex()
+            policy.body.signer_public_key.id().to_hex()
         );
         println!("require_proofs:      {}", policy.body.require_proofs);
     }
@@ -582,9 +588,21 @@ pub fn cmd_evidence_export(
     )
 }
 
-/// Verifies the HTTP receipts tool receipts embed, for the package verifier.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct HttpReceiptProjection;
+/// Verifies the HTTP receipts tool receipts embed, for the package verifier,
+/// under the verifier's pinned Receipt keys.
+pub struct HttpReceiptProjection {
+    keys: chio_bundle_verify::PinnedKernels,
+}
+
+impl HttpReceiptProjection {
+    pub fn from_trust(
+        trust: &VerifierTrust,
+    ) -> Result<Self, chio_bundle_verify::BundleVerifyError> {
+        Ok(Self {
+            keys: chio_bundle_verify::PinnedKernels::from_trust(trust)?,
+        })
+    }
+}
 
 impl EmbeddedHttpReceiptVerifier for HttpReceiptProjection {
     fn verify_projection(
@@ -594,7 +612,7 @@ impl EmbeddedHttpReceiptVerifier for HttpReceiptProjection {
     ) -> Result<bool, EmbeddedHttpError> {
         let http: chio_http_core::HttpReceipt = serde_json::from_value(embedded.clone())
             .map_err(|error| EmbeddedHttpError::Decode(error.to_string()))?;
-        http.verify_chio_receipt_projection(receipt)
+        http.verify_chio_receipt_projection(receipt, &self.keys)
             .map_err(|error| EmbeddedHttpError::Projection(error.to_string()))
     }
 }
@@ -604,7 +622,8 @@ pub fn load_verified_evidence_package(
     input: &Path,
     trust: &VerifierTrust,
 ) -> Result<VerifiedPackage, CliError> {
-    Ok(verify_package(input, trust, Some(&HttpReceiptProjection))?)
+    let projection = HttpReceiptProjection::from_trust(trust)?;
+    Ok(verify_package(input, trust, Some(&projection))?)
 }
 
 /// Decode a remote import request. `value` comes from the route's
@@ -643,7 +662,8 @@ pub(crate) fn verify_import_package(
     package: &EvidenceImportPackage,
     trust: &VerifierTrust,
 ) -> Result<(), CliError> {
-    chio_bundle_verify::verify_decoded_bundle(package, trust, Some(&HttpReceiptProjection))?
+    let projection = HttpReceiptProjection::from_trust(trust)?;
+    chio_bundle_verify::verify_decoded_bundle(package, trust, Some(&projection))?
         .require_columns(trust)?;
     Ok(())
 }
@@ -655,10 +675,11 @@ fn verify_evidence_bundle(
     input: &Path,
     trust: &VerifierTrust,
 ) -> Result<chio_bundle_verify::VerifiedBundle, CliError> {
+    let projection = HttpReceiptProjection::from_trust(trust)?;
     Ok(chio_bundle_verify::verify_bundle(
         input,
         trust,
-        Some(&HttpReceiptProjection),
+        Some(&projection),
     )?)
 }
 
@@ -673,6 +694,7 @@ pub fn cmd_evidence_import(
     control_token: Option<&str>,
     json_output: bool,
     trust: &VerifierTrust,
+    receipt_trust: Option<&chio_kernel::receipt_store::ReceiptTrustSource>,
 ) -> Result<(), CliError> {
     let verified = verify_evidence_bundle(input, trust)?;
     verified.report.require_columns(trust)?;
@@ -687,7 +709,13 @@ pub fn cmd_evidence_import(
             ));
         }
         (Some(receipt_db), None) => {
-            let store = SqliteReceiptStore::open(receipt_db)?;
+            let receipt_trust = receipt_trust.ok_or_else(|| {
+                CliError::attest_error(
+                    "evidence import into --receipt-db requires the operator's receipt trust"
+                        .to_string(),
+                )
+            })?;
+            let store = SqliteReceiptStore::open(receipt_db, receipt_trust.clone())?;
             store.import_federated_evidence_share(&share_import)?
         }
         (None, Some(control_url)) => {
@@ -855,7 +883,7 @@ pub(crate) fn build_federated_share_import(
         exported_at: package.manifest.exported_at,
         issuer: federation_policy.body.issuer.clone(),
         partner: federation_policy.body.partner.clone(),
-        signer_public_key: federation_policy.body.signer_public_key.to_hex(),
+        signer_public_key: federation_policy.body.signer_public_key.to_text(),
         require_proofs: federation_policy.body.require_proofs,
         query_json: serde_json::to_string(&package.bundle.query)?,
         tool_receipts: package

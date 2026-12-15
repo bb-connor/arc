@@ -89,7 +89,7 @@ def verify(binary, directory, initialized, receipt):
                 "verify",
                 "--input",
                 str(directory / "denial.ndjson"),
-                "--trusted-kernel-pubkey",
+                "--trusted-receipt-key",
                 str(directory / "kernel.pub"),
             ],
             text=True,

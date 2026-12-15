@@ -202,7 +202,7 @@ python3 examples/reference-swarm/process-run.py \
 python3 examples/reference-swarm/process-collect.py \
   --chio /absolute/path/to/chio --evidence "$PWD/review-evidence" \
   --inputs "$PWD/review-host/inputs.json" \
-  --trusted-kernel-pubkey "$PWD/review-host/state/authority.db.kernel.pub" \
+  --trusted-receipt-key "$PWD/review-host/state/authority.db.kernel.pub" \
   --output "$PWD/repository-report.json"
 ```
 
@@ -256,7 +256,7 @@ using a kernel key and runtime ID copied from the operator's initialized state:
 chio process attest-run --state "$PWD/run-state" \
   --plan "$PWD/run-state/reference-run-plan.json" --out "$PWD/completed-run.json"
 chio process verify-run --artifact "$PWD/completed-run.json" \
-  --trusted-kernel-pubkey "$PWD/run-state/authority.db.kernel.pub" \
+  --trusted-receipt-key "$PWD/run-state/authority.db.kernel.pub" \
   --runtime-id "$INITIALIZED_RUNTIME_ID" \
   --trusted-launch-policy-signer "reference-reader=$READER_LAUNCH_POLICY_SIGNER"
 ```
@@ -310,7 +310,7 @@ chio process attest-call --state "$PWD/run-state" \
   --response writer/response.json --out "$PWD/writer-call.json"
 chio process verify-call --artifact "$PWD/writer-call.json" \
   --request writer/request.json --context writer/context.json \
-  --trusted-kernel-pubkey "$TRUSTED_KERNEL_PUBLIC_KEY_FILE" \
+  --trusted-receipt-key "$TRUSTED_KERNEL_PUBLIC_KEY_FILE" \
   --runtime-id "$INITIALIZED_RUNTIME_ID"
 ```
 
@@ -343,7 +343,7 @@ retained outcomes together:
 chio process attest-outcomes --state "$PWD/run-state" \
   --plan "$PWD/run-state/reference-run-plan.json" --out "$PWD/outcomes.json"
 chio process verify-outcomes --artifact "$PWD/outcomes.json" \
-  --trusted-kernel-pubkey "$PWD/operator-kernel.pub" --runtime-id "$RUNTIME_ID" \
+  --trusted-receipt-key "$PWD/operator-kernel.pub" --runtime-id "$RUNTIME_ID" \
   --trusted-launch-policy-signer "repo-reader=$READER_POLICY_PUBLIC_KEY"
 ```
 

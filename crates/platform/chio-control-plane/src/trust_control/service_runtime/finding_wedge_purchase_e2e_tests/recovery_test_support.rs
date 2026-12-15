@@ -1,6 +1,21 @@
+/// No `TrustedRecoveryAuthority` exists yet: none can hand the verifier the
+/// kernel's durable caller binding for the original delivery and the
+/// redemption (plan card: recovery trait methods receive the kernel binding,
+/// with durable capture of the original delivery binding at purchase time).
+/// Every test that needs the recovery verifier is gated on that card.
+fn recovery_verifier(
+    _authorities: &RecoveryVerificationAuthorities,
+) -> Result<MarketFindingRecoveryVerifier, AnyError> {
+    Err(missing("finding recovery needs durable caller binding"))
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules."
+)]
 fn legacy_custom_recovery_token(
-    subject: PublicKey,
-    issuer: &Keypair,
+    subject: KeyId,
+    issuer: &RoleSigner,
     token_id: &str,
     finding_id: &str,
     payload_sha256: &str,
@@ -11,7 +26,7 @@ fn legacy_custom_recovery_token(
     Ok(CapabilityToken::sign(
         CapabilityTokenBody {
             id: token_id.to_owned(),
-            issuer: issuer.public_key(),
+            issuer: issuer.public_key()?.id(),
             subject,
             scope: ChioScope {
                 grants: vec![ToolGrant {
@@ -59,7 +74,7 @@ fn assert_superseded_reservation_replays(lane: &Lane, web: &MarketWeb) -> TestRe
         unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
     )?;
     assert_eq!(
-        VerifiedReservationReceipt::from_signed(&replayed, &keypair(16).public_key())?.receipt_id(),
+        VerifiedReservationReceipt::from_signed(&replayed, &key_id(RESERVATION_SEED), market_role_keys().as_ref())?.receipt_id(),
         lane.purchase.handshake.reservation_id,
         "a response-loss retry must recover the committed reservation after supersession"
     );

@@ -6,9 +6,8 @@ the tenant each credential may act for, the internal listener, and, on
 clustered nodes, the node identity and pinned peers. A request without a
 matching credential, scope, and tenant authority is refused.
 
-Clients send a bearer secret with `--control-token`, `CHIO_CONTROL_TOKEN`, or
-`chio mcp serve-http --remote-authority-workload-token`. That secret is the
-secret of one credential in this file.
+Clients send a bearer secret with `--control-token` or `CHIO_CONTROL_TOKEN`.
+That secret is the secret of one credential in this file.
 
 ## File format
 
@@ -28,11 +27,12 @@ tenant_authority = "deployment"
 [cluster]
 node_id = "https://trust-a.example:8940"
 node_key_file = "/etc/chio/trust-node.seed"
+node_public_key = "<pk1. public key of this node>"
 
 [[cluster.peers]]
 node_id = "https://trust-b.example:8940"
 internal_url = "https://trust-b.example:8941"
-public_key = "<hex Ed25519 public key of the peer>"
+public_key = "<pk1. public key of the peer>"
 scopes = ["cluster:replicate", "cluster-openings:replicate"]
 ```
 
@@ -47,8 +47,9 @@ scopes = ["cluster:replicate", "cluster-openings:replicate"]
 | `credentials[].deployment` | Must equal the top-level `deployment`. |
 | `credentials[].tenant_authority` | `"deployment"` or `{ tenant = "<tenant id>" }`. |
 | `cluster.node_id` | This node's identity. Must equal `--advertise-url`. |
-| `cluster.node_key_file` | Private Ed25519 seed file of this node. |
-| `cluster.peers[]` | One entry per other node: its `node_id`, `internal_url`, hex Ed25519 `public_key`, and peer scopes. |
+| `cluster.node_key_file` | Private seed file of this node, bound to the `ClusterPeer` role. It derives the node's ML-DSA-87 signing key. |
+| `cluster.node_public_key` | This node's ML-DSA-87 public key in `pk1.` text. The key derived from `node_key_file` must match it. |
+| `cluster.peers[]` | One entry per other node: its `node_id`, `internal_url`, ML-DSA-87 `public_key` in `pk1.` text, and peer scopes. |
 
 ## Scopes
 
@@ -137,7 +138,7 @@ TLS settings apply to both listeners.
 
 ## Cluster peer authentication
 
-Clustered nodes authenticate to each other with Ed25519 signatures. Each request carries a signature by the sender's node key over:
+Clustered nodes authenticate to each other with ML-DSA-87 signatures under the `ClusterPeer` role. Each request carries a signature by the sender's node key over:
 
 - the scheme `chio.cluster.peer-signature.v1`
 - the deployment
@@ -253,8 +254,8 @@ chio trust serve --listen 127.0.0.1:8940 \
   --receipt-db /var/lib/chio/receipts.sqlite3
 ```
 
-The MCP edge then authenticates with `--control-token "$CHIO_CONTROL_TOKEN"`
-and `--remote-authority-workload-token`, operators pass the contents of
+The MCP edge then authenticates with `--control-token "$CHIO_CONTROL_TOKEN"`,
+operators pass the contents of
 `/run/secrets/operator` to `chio trust` commands with `--control-token`, and
 the tenant reader presents the contents of `/run/secrets/tenant-a-reader` as
 its bearer.
