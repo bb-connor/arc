@@ -24,7 +24,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
-zeroize = { workspace = true }
 tokio = { workspace = true, optional = true }
 rand = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
@@ -33,6 +32,7 @@ async-trait = { workspace = true, optional = true }
 chio-manifest = { workspace = true, optional = true }
 
 [dev-dependencies]
+chio-kernel = { workspace = true, features = ["test-support"] }
 chio-test-support = { workspace = true }
 async-trait = { workspace = true }
 chio-store-sqlite = { workspace = true }
