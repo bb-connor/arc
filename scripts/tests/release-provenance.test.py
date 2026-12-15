@@ -77,12 +77,12 @@ class ProvenanceControls(unittest.TestCase):
     def test_complete_subjects_bind_real_fixture_bytes_with_canonical_names(self):
         result = self.collect()
         lines = base64.b64decode(result['subjects']).decode().splitlines()
-        self.assertEqual(len(lines), 5)
+        self.assertEqual(len(lines), len(GATE.TARGETS))
         for line in lines:
             checksum, name = line.split('  ')
             self.assertEqual(checksum, GATE.digest(self.archives[name]))
             self.assertNotIn('/', name)
-        self.assertEqual(len(self.policy()), 5)
+        self.assertEqual(len(self.policy()), len(GATE.TARGETS))
 
     def test_every_metadata_field_is_bound_to_original_context(self):
         path = next(self.artifacts.glob('*/release-metadata.json')); original = path.read_text()

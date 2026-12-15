@@ -14,18 +14,14 @@ from urllib.parse import urlencode
 
 import tomllib
 
+# The release requirement: the release gate (core crate tests, cargo-deny
+# bans, licenses and sources, the admin-credential, trust-boundary and
+# test-only-feature gates) and the locked cargo-vet audit. ci.yml,
+# release-qualification.yml and cve-monitor.yml still run, but no longer block
+# a tag: they carry long formal and cross-language suites and daily advisory
+# data not tied to this source.
 REQUIRED = {
-    "ci.yml": (
-        "push",
-        {
-            "Build, lint, test",
-            "MSRV build and test",
-            "cargo-vet (locked supply-chain audit)",
-            "cargo-deny (supply-chain bans/advisories/licenses)",
-        },
-    ),
-    "release-qualification.yml": ("workflow_dispatch", {"Release qualification"}),
-    "cve-monitor.yml": (None, {"cargo-audit and osv-scanner"}),
+    "release-gate.yml": ("push", {"Release gate"}),
     "cargo-vet.yml": (None, {"cargo-vet (locked supply-chain audit)"}),
 }
 

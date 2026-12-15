@@ -68,11 +68,7 @@ jobs:
             archive: tar.gz
             bin_suffix: ""
             cross: false
-          - target: x86_64-pc-windows-msvc
-            runner: windows-latest
-            archive: zip
-            bin_suffix: ".exe"
-            cross: false
+          # x86_64-pc-windows-msvc is out of the release matrix: restore after a Windows PQ build is verified.
     steps:
       - name: Require dispatch to run from release tag
         if: github.event_name == 'workflow_dispatch'
@@ -851,7 +847,6 @@ jobs:
             echo "- linux aarch64 (gnu)"
             echo "- macOS x86_64"
             echo "- macOS aarch64 (Apple Silicon)"
-            echo "- windows x86_64 (msvc)"
           } > release/NOTES.md
           cat release/NOTES.md
 

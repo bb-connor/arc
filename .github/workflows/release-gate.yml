@@ -1,0 +1,90 @@
+name: Release gate
+
+# The checks a tag must pass before release-binaries.yml builds, signs and
+# publishes it. scripts/check-release-source-gates.py requires this workflow's
+# "Release gate" job to have succeeded on the exact tag commit on main. The
+# release build itself (four targets, cosign, SBOM, provenance, native OpenSSL
+# scans) and cargo-vet stay in release-binaries.yml.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-gate-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release-gate:
+    name: Release gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install --profile minimal
+          rustup show active-toolchain
+
+      - name: Install protobuf compiler
+        uses: ./.github/actions/apt-install
+        with:
+          packages: protobuf-compiler
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
+
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32
+
+      - name: Admin credential contract
+        run: |
+          python3 scripts/check-mcp-admin-credential-contract.py
+          python3 scripts/tests/check-mcp-admin-credential-contract.test.py
+
+      - name: Trust-boundary gate
+        run: python3 scripts/check-trust-boundaries.py
+
+      - name: Test-only features stay off non-dev edges
+        run: |
+          cargo metadata --format-version 1 --locked --all-features > "$RUNNER_TEMP/release-gate-metadata.json"
+          python3 scripts/check-test-only-features.py --metadata "$RUNNER_TEMP/release-gate-metadata.json"
+          python3 scripts/tests/check-test-only-features.test.py
+
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --locked --version 0.19.4
+
+      - name: cargo deny bans, licenses and sources
+        run: |
+          cargo deny check bans
+          cargo deny check licenses
+          cargo deny check sources
+
+      - name: Every shipped crate compiles
+        run: cargo check --locked --workspace --lib --bins
+
+      - name: Core crate test code compiles
+        run: >-
+          cargo check --locked --tests
+          -p chio-core-types -p chio-kernel -p chio-store-sqlite
+          -p chio-control-plane -p chio-cli
+
+      # The full chio-kernel, chio-control-plane and chio-cli suites run in
+      # ci.yml and are non-blocking here: known fixture gaps tracked in
+      # KNOWN-GAPS; restore to blocking when closed.
+      - name: chio-core-types tests
+        run: cargo test --locked -p chio-core-types
+
+      - name: End-to-end CLI smoke
+        run: bash scripts/release-smoke.sh

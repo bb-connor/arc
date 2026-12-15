@@ -1,4 +1,5 @@
 name: Release Qualification
+# Not a release requirement (see release-gate.yml): long cross-language qualification (Apalache, Lean, Kani, Aeneas, SDK parity, web3), run by dispatch.
 
 on:
   workflow_dispatch:
