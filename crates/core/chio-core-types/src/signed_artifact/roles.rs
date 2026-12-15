@@ -455,15 +455,17 @@ const OTHER_ROLE_ROWS: &[(&str, AuthorityRole)] = &[
 const ROW_COUNT: usize = CAPABILITY_ROWS.len() + OTHER_ROLE_ROWS.len();
 
 /// Join the Capability rows and the other-role rows into one table. Runs
-/// only at compile time and walks every slice with `split_first`, so it does
-/// no indexing. A Capability row among the other roles, or a row count that
+/// only at compile time and walks every slice with `split_first`, taking the
+/// free tail of the table by `swap`, so it does no indexing. A Capability row among the other roles, or a row count that
 /// does not fill the table exactly, fails the build.
 const fn join_rows() -> [(&'static str, AuthorityRole); ROW_COUNT] {
     let mut rows = [("", Receipt); ROW_COUNT];
     let mut free: &mut [(&'static str, AuthorityRole)] = &mut rows;
     let mut capability = CAPABILITY_ROWS;
     while let Some(((id, _), rest)) = capability.split_first() {
-        let Some((slot, tail)) = core::mem::replace(&mut free, &mut []).split_first_mut() else {
+        let mut current: &mut [(&'static str, AuthorityRole)] = &mut [];
+        core::mem::swap(&mut free, &mut current);
+        let Some((slot, tail)) = current.split_first_mut() else {
             break;
         };
         *slot = (*id, Capability);
@@ -476,7 +478,9 @@ const fn join_rows() -> [(&'static str, AuthorityRole); ROW_COUNT] {
             !matches!(row.1, Capability),
             "a Capability row must declare its CapabilityUse in CAPABILITY_ROWS"
         );
-        let Some((slot, tail)) = core::mem::replace(&mut free, &mut []).split_first_mut() else {
+        let mut current: &mut [(&'static str, AuthorityRole)] = &mut [];
+        core::mem::swap(&mut free, &mut current);
+        let Some((slot, tail)) = current.split_first_mut() else {
             break;
         };
         *slot = *row;
