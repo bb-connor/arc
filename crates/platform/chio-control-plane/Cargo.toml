@@ -17,6 +17,8 @@ name = "chio_control_plane"
 
 [features]
 default = []
+# Seeded key and role-signer fixtures for this crate's tests only.
+test-support = []
 
 [dependencies]
 async-trait = { workspace = true }
@@ -111,6 +113,7 @@ windows-sys = { version = "0.60.2", features = [
 ] }
 
 [dev-dependencies]
+chio-control-plane = { workspace = true, features = ["test-support"] }
 chio-pki = { workspace = true, features = ["fixtures"] }
 reqwest = { workspace = true, features = ["form", "json", "query", "rustls"] }
 tracing-subscriber = { workspace = true }
