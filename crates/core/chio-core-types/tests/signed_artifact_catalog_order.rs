@@ -83,6 +83,41 @@ const RETIRED: [&str; 54] = [
     "chio.runtime.execution-lease.v1",
 ];
 
+/// The body freeze gives these pinned ids, recorded without metadata, their
+/// registry kind and introduction.
+const FROZEN: [(&str, &str, &str); 6] = [
+    (
+        "chio.quorum.authorization.v1",
+        "quorum_authorization",
+        "signing-wrapper-v2",
+    ),
+    (
+        "chio.quorum.roster-acceptance.v1",
+        "quorum_roster_acceptance",
+        "signing-wrapper-v2",
+    ),
+    (
+        "chio.quorum.epoch-checkpoint.v1",
+        "quorum_epoch_checkpoint",
+        "signing-wrapper-v2",
+    ),
+    (
+        "chio.quorum.authorization-slot-checkpoint.v1",
+        "quorum_authorization_slot_checkpoint",
+        "signing-wrapper-v2",
+    ),
+    (
+        "chio.release-manifest.v1",
+        "release_manifest",
+        "signing-wrapper-v2",
+    ),
+    (
+        "chio.key-log.key-authorization.v1",
+        "key_log_key_authorization",
+        "signing-wrapper-v2",
+    ),
+];
+
 // Authenticate the entire original catalog before projecting the permitted
 // removals. In particular, never filter unexpected rows out of the live set.
 fn expected_catalog() -> Result<String, serde_json::Error> {
@@ -95,8 +130,17 @@ fn expected_catalog() -> Result<String, serde_json::Error> {
     for [schema, kind, introduced_by] in rows {
         let line = format!("{schema}\t{kind}\t{introduced_by}\n");
         original.push_str(&line);
-        if !RETIRED.contains(&schema.as_str()) {
-            expected.push_str(&line);
+        if RETIRED.contains(&schema.as_str()) {
+            continue;
+        }
+        match FROZEN.iter().find(|(id, _, _)| *id == schema) {
+            Some((_, frozen_kind, frozen_introduced_by)) => {
+                assert!(kind.is_empty() && introduced_by.is_empty(), "{schema}");
+                expected.push_str(&format!(
+                    "{schema}\t{frozen_kind}\t{frozen_introduced_by}\n"
+                ));
+            }
+            None => expected.push_str(&line),
         }
     }
     assert_eq!(
@@ -139,16 +183,16 @@ fn built_in_catalog_matches_pinned_rows_in_order() -> Result<(), serde_json::Err
     // f1-seal, CR-1, CR-6, B2, model-card, governance ladder and Bedrock IAM
     // principals appends.
     let Some(current) = serialized.strip_suffix(concat!(
-        "chio.authority-recovery.v1\t\t\n",
-        "chio.channel.reservation-payer.v1\t\t\n",
-        "chio.channel.reservation-authority.v1\t\t\n",
-        "chio.web3-escrow-release-key-offer.v1\t\t\n",
-        "chio.web3-bond-release-key-offer.v1\t\t\n",
-        "chio.seal.key-delegation.v1\t\t\n",
-        "chio.holder-key-binding.v1\t\t\n",
-        "chio.finding.pool-mutation-receipt.v1\t\t\n",
-        "chio.seal.operator-enrolment.v1\t\t\n",
-        "chio.weights.model-card.v1\t\t\n",
+        "chio.authority-recovery.v1\tauthority_recovery\tsigning-wrapper-v2\n",
+        "chio.channel.reservation-payer.v1\tchannel_reservation_payer\tsigning-wrapper-v2\n",
+        "chio.channel.reservation-authority.v1\tchannel_reservation_authority\tsigning-wrapper-v2\n",
+        "chio.web3-escrow-release-key-offer.v1\tweb3_escrow_release_key_offer\tsigning-wrapper-v2\n",
+        "chio.web3-bond-release-key-offer.v1\tweb3_bond_release_key_offer\tsigning-wrapper-v2\n",
+        "chio.seal.key-delegation.v1\tseal_key_delegation\tsigning-wrapper-v2\n",
+        "chio.holder-key-binding.v1\tholder_key_binding\tsigning-wrapper-v2\n",
+        "chio.finding.pool-mutation-receipt.v1\tfinding_pool_mutation_receipt\tsigning-wrapper-v2\n",
+        "chio.seal.operator-enrolment.v1\tseal_operator_enrolment\tsigning-wrapper-v2\n",
+        "chio.weights.model-card.v1\tweights_model_card\tsigning-wrapper-v2\n",
         "chio.federation.governance-ladder-manifest.v1\tchio_federation_governance_ladder_manifest\tchio-final-architecture/v1\n",
         "chio.bedrock.iam-principals.v1\tbedrock_iam_principals\tsigning-wrapper-v2\n",
     )) else {
