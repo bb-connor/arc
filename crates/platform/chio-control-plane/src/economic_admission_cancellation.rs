@@ -1,19 +1,21 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_core::economic_continuity::{
     EconomicNoEffectKindV1, EconomicStateAnchor, EconomicStateAnchorError, EconomicStateAnchorPins,
     VerifiedEconomicEffectCancellationAdvance,
 };
 use chio_kernel::admission_operation::{
     verified_economic_cancellation_projection, verify_economic_cancellation_terminal_replay,
-    AdmissionMutationSequencer, AdmissionOperationError, AdmissionOperationId,
-    AdmissionOperationState, AdmissionProjectionContext, AdmissionTerminal,
-    QualifiedAdmissionOperationStoreExt, SignedAdmissionTerminalProjectionV1, StoreMutationFence,
+    AdmissionAuthorityUse, AdmissionMutationSequencer, AdmissionOperationError,
+    AdmissionOperationId, AdmissionOperationState, AdmissionProjectionContext, AdmissionTerminal,
+    OriginalAdmissionAuthorities, QualifiedAdmissionOperationStoreExt,
+    SignedAdmissionTerminalProjectionV1, StoreMutationFence,
 };
 use chio_kernel::receipt_store::AnchoredAdmissionProjectionStore;
 use chio_kernel::ReceiptStoreError;
+use chio_kernel_core::ReceiptSigner;
 
 const MAX_CANCELLATION_LEASE_DURATION: Duration = Duration::from_secs(5 * 60);
 const I_JSON_MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
@@ -39,7 +41,8 @@ pub struct EconomicAdmissionCancellationCoordinator {
     operations: Arc<dyn AnchoredAdmissionProjectionStore>,
     pins: EconomicStateAnchorPins,
     active_fence: StoreMutationFence,
-    signer: Keypair,
+    receipt_signer: RoleSigner,
+    original_authorities: Arc<dyn OriginalAdmissionAuthorities>,
     lease_duration: Duration,
     mutation_sequencer: AdmissionMutationSequencer,
 }
@@ -50,10 +53,16 @@ impl EconomicAdmissionCancellationCoordinator {
         operations: Arc<dyn AnchoredAdmissionProjectionStore>,
         pins: EconomicStateAnchorPins,
         active_fence: StoreMutationFence,
-        signer: Keypair,
+        receipt_signer: RoleSigner,
+        original_authorities: Arc<dyn OriginalAdmissionAuthorities>,
         lease_duration: Duration,
     ) -> Result<Self, EconomicAdmissionCancellationError> {
         pins.validate()?;
+        if receipt_signer.role() != AuthorityRole::Receipt {
+            return Err(EconomicAdmissionCancellationError::InvalidConfiguration(
+                "cancellation projections must be signed by the Receipt role".to_owned(),
+            ));
+        }
         if lease_duration.is_zero() || lease_duration > MAX_CANCELLATION_LEASE_DURATION {
             return Err(EconomicAdmissionCancellationError::InvalidConfiguration(
                 "recovery lease duration must be bounded and nonzero".to_owned(),
@@ -68,7 +77,8 @@ impl EconomicAdmissionCancellationCoordinator {
             operations,
             pins,
             active_fence,
-            signer,
+            receipt_signer,
+            original_authorities,
             lease_duration,
             mutation_sequencer,
         })
@@ -122,12 +132,19 @@ impl EconomicAdmissionCancellationCoordinator {
                     "recovery lease expiry overflowed I-JSON".to_owned(),
                 )
             })?;
+        let receipt_signer = ReceiptSigner::new(&self.receipt_signer).map_err(|error| {
+            EconomicAdmissionCancellationError::InvalidConfiguration(error.to_string())
+        })?;
+        let coordinator_key = receipt_signer
+            .public_key()
+            .map_err(|_| AdmissionOperationError::ReceiptSigningIdentityUnavailable)?;
+        let original = self
+            .original_authorities
+            .resolve(operation.binding(), AdmissionAuthorityUse::Fresh)?;
         let lease = self.operations.claim_recovery(
             &operation_id,
             operation.version(),
-            &chio_kernel::admission_operation::execution_nonce_coordinator_id(
-                &self.signer.public_key(),
-            )?,
+            &chio_kernel::admission_operation::execution_nonce_coordinator_id(&coordinator_key)?,
             trusted_now_unix_ms,
             expires_at_unix_ms,
             &self.active_fence,
@@ -142,13 +159,14 @@ impl EconomicAdmissionCancellationCoordinator {
             store_fence: self.active_fence.clone(),
         };
         let projection = verified_economic_cancellation_projection(&operation, context, &advance)?;
-        let envelope = SignedAdmissionTerminalProjectionV1::from_verified(
-            &operation,
-            &projection,
-            &self.operations.admission_projection_capabilities(),
-            &self.signer,
-        )?;
-        let expected_terminal = envelope.verify_integrity_embedded_key()?.terminal()?;
+        let (envelope, expected_terminal) =
+            SignedAdmissionTerminalProjectionV1::from_verified_with_terminal(
+                &operation,
+                &projection,
+                &self.operations.admission_projection_capabilities(),
+                &receipt_signer,
+                &original,
+            )?;
         let batch_id = advance.batch().batch_id.clone();
         self.operations.stage_anchored_terminal_projection(
             advance.state_advance(),
