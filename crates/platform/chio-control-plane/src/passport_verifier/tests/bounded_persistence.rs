@@ -1,4 +1,5 @@
 use super::*;
+use chio_core::Keypair;
 use crate::signed_input::{ISSUANCE_RESERVE_BYTES, MAX_SIGNED_FILE_BYTES};
 use chio_credentials::{
     build_agent_passport, default_oid4vci_passport_issuer_metadata, issue_reputation_credential,

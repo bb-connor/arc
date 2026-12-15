@@ -3,11 +3,11 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chio_core::crypto::{AuthorityRole, RoleKeyResolver};
-use chio_core::{canonical_json_bytes, sha256_hex, Keypair};
+use chio_core::crypto::{AuthorityRole, KeySet, RoleKeyResolver};
+use chio_core::{canonical_json_bytes, sha256_hex};
 use chio_credentials::{
     build_oid4vci_passport_offer, ensure_signed_passport_verifier_policy_active,
-    issue_chio_passport_jwt_vc_json, issue_chio_passport_sd_jwt_vc, verify_agent_passport,
+    verify_agent_passport,
     verify_passport_presentation_challenge, verify_signed_passport_verifier_policy, AgentPassport,
     Oid4vciChioPassportStatusReference, Oid4vciCredentialIssuerMetadata, Oid4vciCredentialOffer,
     Oid4vciCredentialRequest, Oid4vciCredentialResponse, Oid4vciTokenRequest, Oid4vciTokenResponse,
@@ -53,6 +53,9 @@ mod adjacent_registry_transactions;
 
 /// No verifier policy signer is pinned: every registry policy is refused.
 pub const PASSPORT_VERIFIER_POLICY_SIGNERS_UNCONFIGURED: &str = "passport_verifier_policy_trusted_signers_unconfigured: no --trusted-passport-verifier-policy-key is configured; every registry verifier policy is refused";
+/// Both portable passport formats bind a holder key that an issuance offer
+/// does not carry yet. They are refused until CR-1 adds it.
+pub const PORTABLE_PASSPORT_ISSUANCE_UNAVAILABLE: &str = "portable_passport_issuance_unavailable: sd-jwt vc and jwt_vc_json passport issuance is refused until CR-1 binds the holder key to the offer";
 const VERIFIER_POLICY_REGISTRY_VERSION: &str = "chio.passport-verifier-policies.v1";
 const PASSPORT_STATUS_REGISTRY_VERSION: &str = "chio.passport-status-registry.v1";
 const PASSPORT_ISSUANCE_REGISTRY_VERSION: &str = "chio.passport-issuance-offers.v1";
@@ -950,7 +953,6 @@ impl PassportIssuanceOfferRegistry {
         access_token: &str,
         request: &Oid4vciCredentialRequest,
         now: u64,
-        portable_signing_keypair: Option<&Keypair>,
         portable_status_registry: Option<(&Path, &PassportStatusRegistry)>,
         keys: &dyn RoleKeyResolver,
     ) -> Result<Oid4vciCredentialResponse, CliError> {
@@ -1018,63 +1020,27 @@ impl PassportIssuanceOfferRegistry {
             })
             .transpose()?;
 
-        let response = if format == CHIO_PASSPORT_SD_JWT_VC_FORMAT {
-            let keypair = portable_signing_keypair.ok_or_else(|| {
-                CliError::cli_other_error(
-                    "portable sd-jwt vc issuance requires a signing keypair".to_string(),
-                )
-            })?;
-            let status_reference = portable_status_reference.clone();
-            let envelope = issue_chio_passport_sd_jwt_vc(
-                &record.passport,
-                &metadata.credential_issuer,
-                keypair,
-                now,
-                status_reference.clone(),
-            )
-            .map_err(|error| CliError::policy_error(error.to_string()))?;
-            Oid4vciCredentialResponse::new_portable_sd_jwt(
-                format.clone(),
-                envelope.compact,
-                envelope.passport_id,
-                envelope.subject_did,
-                status_reference,
-                envelope.issuer_jwk,
-            )
-            .map_err(|error| CliError::policy_error(error.to_string()))?
-        } else if format == CHIO_PASSPORT_JWT_VC_JSON_FORMAT {
-            let keypair = portable_signing_keypair.ok_or_else(|| {
-                CliError::cli_other_error(
-                    "portable jwt_vc_json issuance requires a signing keypair".to_string(),
-                )
-            })?;
-            let status_reference = portable_status_reference.clone();
-            let envelope = issue_chio_passport_jwt_vc_json(
-                &record.passport,
-                &metadata.credential_issuer,
-                keypair,
-                now,
-                status_reference.clone(),
-            )
-            .map_err(|error| CliError::policy_error(error.to_string()))?;
-            Oid4vciCredentialResponse::new_portable_jwt_vc_json(
-                format.clone(),
-                envelope.compact,
-                envelope.passport_id,
-                envelope.subject_did,
-                status_reference,
-                envelope.issuer_jwk,
-            )
-            .map_err(|error| CliError::policy_error(error.to_string()))?
-        } else {
-            Oid4vciCredentialResponse::new_with_status_reference(
-                format.clone(),
-                record.passport.clone(),
-                portable_status_reference,
-            )
-            .map_err(|error| CliError::policy_error(error.to_string()))?
-        };
-        response.validate(now, Some(&format), Some(expected_subject))?;
+        // A portable credential binds a holder key the offer does not carry
+        // yet; both portable formats stay refused until CR-1 lands it.
+        if format == CHIO_PASSPORT_SD_JWT_VC_FORMAT || format == CHIO_PASSPORT_JWT_VC_JSON_FORMAT {
+            return Err(CliError::policy_error(format!(
+                "{PORTABLE_PASSPORT_ISSUANCE_UNAVAILABLE}: format `{format}`"
+            )));
+        }
+        let response = Oid4vciCredentialResponse::new_with_status_reference(
+            format.clone(),
+            record.passport.clone(),
+            portable_status_reference,
+        )
+        .map_err(|error| CliError::policy_error(error.to_string()))?;
+        response.validate(
+            now,
+            Some(&format),
+            Some(expected_subject),
+            keys,
+            &KeySet::default(),
+            None,
+        )?;
         record.state = PassportIssuanceOfferState::CredentialIssued;
         record.credential_issued_at = Some(now);
         Ok(response)

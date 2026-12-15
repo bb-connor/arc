@@ -337,7 +337,6 @@ pub(crate) async fn handle_redeem_passport_issuance_credential(
                         &access_token,
                         &payload,
                         clock_now,
-                        signer,
                         state
                             .config
                             .passport_statuses_file

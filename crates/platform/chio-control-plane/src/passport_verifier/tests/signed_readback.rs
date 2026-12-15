@@ -1,4 +1,5 @@
 use super::*;
+use chio_core::Keypair;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

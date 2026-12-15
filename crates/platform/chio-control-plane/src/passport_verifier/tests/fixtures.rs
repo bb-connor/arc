@@ -1,6 +1,7 @@
 //! Signed passports for registry tests.
 
 use super::*;
+use chio_core::Keypair;
 use chio_test_support::prelude::*;
 use chio_credentials::{
     build_agent_passport, issue_reputation_credential, AttestationWindow, ChioCredentialEvidence,

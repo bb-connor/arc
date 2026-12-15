@@ -3,6 +3,7 @@
 
 use super::test_fixtures::passport_issued_at;
 use super::*;
+use chio_core::Keypair;
 use chio_test_support::prelude::*;
 use std::sync::{Arc, Barrier};
 use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
