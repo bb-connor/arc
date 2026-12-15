@@ -516,6 +516,13 @@ fn capability_cases() -> Vec<Value> {
     let subject_id = public(&subject).id();
 
     let valid_capability = delegated("cap-bindings-valid", 1710000250);
+    let direct_capability = sign(base_capability_body(
+        "cap-bindings-direct",
+        &issuer,
+        subject_id,
+        1710000200,
+        1710000800,
+    ));
     let expired_capability = sign(base_capability_body(
         "cap-bindings-expired",
         &issuer,
@@ -544,6 +551,13 @@ fn capability_cases() -> Vec<Value> {
     let verify_at = 1710000400;
 
     vec![
+        capability_case_value(
+            "valid_direct_capability",
+            "Capability is directly issued by the pinned issuer, inside its validity window and correctly signed.",
+            &direct_capability,
+            verify_at,
+            &trust,
+        ),
         capability_case_value(
             "valid_delegated_capability",
             "Capability is signed correctly and carries a valid delegation link. The binding helper verifies direct issuance only, so it refuses the chain.",
