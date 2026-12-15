@@ -19,9 +19,14 @@ const FINDING_PROFILE_GOVERNANCE_AUTHORITY_POLICY_PATH_ENV: &str =
 const FINDING_PROFILE_GOVERNANCE_AUTHORITY_STATUS_PATH_ENV: &str =
     "CHIO_FINDING_PROFILE_GOVERNANCE_AUTHORITY_STATUS_PATH";
 const FINDING_VERIFIER_PROFILE_REF_ENV: &str = "CHIO_FINDING_VERIFIER_PROFILE_REF";
-/// Public keys of the finding issuers, the authority-status signer and the
-/// status operator, enrolled under the finding schema role.
-const FINDING_ENROLLED_KEYS_ENV: &str = "CHIO_FINDING_ENROLLED_KEYS";
+/// Pinned Finding issuer keys, enrolled under the role of the Finding schema.
+const FINDING_ISSUER_KEYS_ENV: &str = "CHIO_FINDING_ISSUER_KEYS";
+/// Pinned authority-status signer keys, enrolled under the role of the
+/// authority-status schema.
+const FINDING_STATUS_AUTHORITY_KEYS_ENV: &str = "CHIO_FINDING_STATUS_AUTHORITY_KEYS";
+/// Pinned status-operator keys, enrolled under the role of the status-epoch
+/// schema. Read only when the status-liveness facet is required.
+const FINDING_STATUS_OPERATOR_KEYS_ENV: &str = "CHIO_FINDING_STATUS_OPERATOR_KEYS";
 const FINDING_VERIFIER_PROFILE_PATH_ENV: &str = "CHIO_FINDING_VERIFIER_PROFILE_PATH";
 const FINDING_TRUST_ROOT_SNAPSHOT_SHA256_ENV: &str = "CHIO_FINDING_TRUST_ROOT_SNAPSHOT_SHA256";
 const FINDING_RESOLVER_POLICY_SHA256_ENV: &str = "CHIO_FINDING_RESOLVER_POLICY_SHA256";
@@ -171,11 +176,40 @@ pub(super) fn cognition_market_proof_trust_from_env(
         &profile_governance_authority,
         &finding_verifier_authority,
     )?;
-    let keys = finding_role_keys(
-        profile_governance_key,
-        finding_verifier_key,
-        purchase_key,
-    )?;
+    let status_authority_keys = required_role_keys(FINDING_STATUS_AUTHORITY_KEYS_ENV)?;
+    let status_operator_keys = optional_env_pk1_list(FINDING_STATUS_OPERATOR_KEYS_ENV)?;
+    let keys = finding_role_keys(&[
+        FindingKeyEnrollment {
+            env_name: FINDING_PROFILE_GOVERNANCE_AUTHORITY_KEY_ENV,
+            schema: chio_finding::FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1,
+            keys: vec![profile_governance_key],
+        },
+        FindingKeyEnrollment {
+            env_name: FINDING_VERIFIER_AUTHORITY_KEY_ENV,
+            schema: chio_finding::FINDING_VERIFIER_REPORT_SCHEMA_V1,
+            keys: vec![finding_verifier_key],
+        },
+        FindingKeyEnrollment {
+            env_name: FINDING_PURCHASE_AUTHORITY_KEY_ENV,
+            schema: chio_finding::FINDING_PURCHASE_RECORD_SCHEMA_V1,
+            keys: vec![purchase_key],
+        },
+        FindingKeyEnrollment {
+            env_name: FINDING_ISSUER_KEYS_ENV,
+            schema: chio_finding::FINDING_SCHEMA_V1,
+            keys: required_role_keys(FINDING_ISSUER_KEYS_ENV)?,
+        },
+        FindingKeyEnrollment {
+            env_name: FINDING_STATUS_AUTHORITY_KEYS_ENV,
+            schema: chio_finding::FINDING_AUTHORITY_STATUS_SCHEMA_V1,
+            keys: status_authority_keys.clone(),
+        },
+        FindingKeyEnrollment {
+            env_name: FINDING_STATUS_OPERATOR_KEYS_ENV,
+            schema: chio_finding::FINDING_STATUS_EPOCH_SCHEMA_V1,
+            keys: status_operator_keys.clone().unwrap_or_default(),
+        },
+    ])?;
     let trusted_verifier_profile = finding_verifier_profile_from_env()?;
     chio_finding::verify_signed_profile(
         &trusted_verifier_profile,
@@ -228,6 +262,12 @@ pub(super) fn cognition_market_proof_trust_from_env(
         &status_authority.key,
         &finding_verifier_authority,
     )?;
+    require_pinned_key(
+        &status_authority.key,
+        FINDING_VERIFIER_STATUS_AUTHORITY_POLICY_PATH_ENV,
+        FINDING_STATUS_AUTHORITY_KEYS_ENV,
+        &status_authority_keys,
+    )?;
     if status_authority.key == profile_governance_authority {
         return Err(verifier_context_invalid(format!(
             "{FINDING_VERIFIER_STATUS_AUTHORITY_POLICY_PATH_ENV} key must differ from {FINDING_PROFILE_GOVERNANCE_AUTHORITY_KEY_ENV}"
@@ -272,6 +312,7 @@ pub(super) fn cognition_market_proof_trust_from_env(
     let status = if status_liveness_required {
         Some(cognition_market_status_trust_from_env(
             &status_authority,
+            status_operator_keys.as_deref(),
             keys.as_ref(),
             checked_at,
             max_age_secs,
@@ -399,6 +440,7 @@ fn require_independent_verifier_status_authority(
 /// envelope is deleted (role table D2, #2054).
 fn cognition_market_status_trust_from_env(
     status_authority: &chio_finding::FindingAuthorityKeyPolicy,
+    status_operator_keys: Option<&[chio_core_types::PublicKey]>,
     keys: &dyn chio_core_types::crypto::RoleKeyResolver,
     checked_at: u64,
     max_age_secs: u64,
@@ -415,6 +457,17 @@ fn cognition_market_status_trust_from_env(
             "Finding status operator authorization is invalid: {error}"
         ))
     })?;
+    let status_operator_keys = status_operator_keys.ok_or_else(|| {
+        verifier_feature_unsupported(format!(
+            "{FINDING_STATUS_OPERATOR_KEYS_ENV} must pin the status operator keys"
+        ))
+    })?;
+    require_pinned_key(
+        &status_operator_authorization.operator.key,
+        FINDING_STATUS_OPERATOR_AUTHORIZATION_PATH_ENV,
+        FINDING_STATUS_OPERATOR_KEYS_ENV,
+        status_operator_keys,
+    )?;
     let pinned_authorization_sha256 =
         required_sha256_env(FINDING_STATUS_OPERATOR_AUTHORIZATION_SHA256_ENV)?;
     if pinned_authorization_sha256 != chio_core_types::crypto::sha256_hex(&authorization_bytes) {
@@ -553,44 +606,41 @@ fn finding_schema_role(schema: &str) -> Result<chio_core_types::crypto::Authorit
     })
 }
 
-/// Deployment enrollment of every finding signer the cognition-market
-/// verifier resolves: each pinned key under the role of the schema it signs,
-/// and the enrolled finding issuer, authority-status and status-operator keys
-/// under the one role those three schemas share.
+/// One deployment-pinned key set: the env that pins it and the schema its
+/// keys sign.
+struct FindingKeyEnrollment {
+    env_name: &'static str,
+    schema: &'static str,
+    keys: Vec<chio_core_types::PublicKey>,
+}
+
+/// The one resolver every Finding signature in the proof resolves through.
+/// Each key is enrolled under the role the schema table gives the schema it
+/// signs, so it resolves only within that role and an unknown KeyId resolves
+/// to nothing. A key pinned by two envs is refused at load.
 fn finding_role_keys(
-    governance: chio_core_types::PublicKey,
-    verifier: chio_core_types::PublicKey,
-    purchase: chio_core_types::PublicKey,
+    enrollments: &[FindingKeyEnrollment],
 ) -> Result<Arc<chio_core_types::crypto::DisjointRoleKeys>, CliError> {
-    let enrolled_role = finding_schema_role(chio_finding::FINDING_SCHEMA_V1)?;
-    for schema in [
-        chio_finding::FINDING_AUTHORITY_STATUS_SCHEMA_V1,
-        chio_finding::FINDING_STATUS_EPOCH_SCHEMA_V1,
-    ] {
-        if finding_schema_role(schema)? != enrolled_role {
-            return Err(verifier_context_invalid(format!(
-                "{FINDING_ENROLLED_KEYS_ENV} cannot enroll one key set for {schema}"
-            )));
-        }
-    }
-    let mut pins = vec![
-        (
-            finding_schema_role(chio_finding::FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1)?,
-            governance,
-        ),
-        (
-            finding_schema_role(chio_finding::FINDING_VERIFIER_REPORT_SCHEMA_V1)?,
-            verifier,
-        ),
-        (
-            finding_schema_role(chio_finding::FINDING_PURCHASE_RECORD_SCHEMA_V1)?,
-            purchase,
-        ),
-    ];
-    for key in required_public_keys_from_env(FINDING_ENROLLED_KEYS_ENV, "enrolled Finding signer")? {
-        let pin = (enrolled_role, key);
-        if !pins.contains(&pin) {
-            pins.push(pin);
+    let mut pinned_by: Vec<(chio_core_types::crypto::KeyId, &'static str)> = Vec::new();
+    let mut pins = Vec::new();
+    for enrollment in enrollments {
+        let role = finding_schema_role(enrollment.schema)?;
+        for key in &enrollment.keys {
+            let id = key.id();
+            if let Some((_, other)) = pinned_by
+                .iter()
+                .find(|(pinned, env_name)| *pinned == id && *env_name != enrollment.env_name)
+            {
+                return Err(verifier_context_invalid(format!(
+                    "{} and {other} pin the same key",
+                    enrollment.env_name
+                )));
+            }
+            pinned_by.push((id, enrollment.env_name));
+            let pin = (role, key.clone());
+            if !pins.contains(&pin) {
+                pins.push(pin);
+            }
         }
     }
     chio_core_types::crypto::DisjointRoleKeys::from_pins(pins)
@@ -598,6 +648,36 @@ fn finding_role_keys(
         .map_err(|error| {
             verifier_context_invalid(format!("Finding signer enrollment is invalid: {error}"))
         })
+}
+
+/// The keys `env_name` pins, through the shared pk1 list parser.
+fn required_role_keys(env_name: &str) -> Result<Vec<chio_core_types::PublicKey>, CliError> {
+    chio_proof_room::required_env_pk1_list(env_name).map_err(verifier_context_invalid)
+}
+
+/// The keys `env_name` pins, or `None` when it is unset.
+fn optional_env_pk1_list(
+    env_name: &str,
+) -> Result<Option<Vec<chio_core_types::PublicKey>>, CliError> {
+    match std::env::var_os(env_name) {
+        None => Ok(None),
+        Some(_) => required_role_keys(env_name).map(Some),
+    }
+}
+
+/// Refuses a policy key id that the env pinning its role does not hold.
+fn require_pinned_key(
+    key: &chio_core_types::crypto::KeyId,
+    policy_env: &str,
+    keys_env: &str,
+    keys: &[chio_core_types::PublicKey],
+) -> Result<(), CliError> {
+    if keys.iter().any(|pinned| pinned.id() == *key) {
+        return Ok(());
+    }
+    Err(verifier_context_invalid(format!(
+        "{policy_env} key is not pinned in {keys_env}"
+    )))
 }
 
 fn parse_public_keys(
@@ -1131,3 +1211,75 @@ mod tests {
 #[allow(clippy::unwrap_used)]
 #[path = "env_input_classes_tests.rs"]
 mod rpc_tests;
+
+#[cfg(test)]
+mod finding_role_key_tests {
+    use super::*;
+    use chio_core_types::crypto::{AuthorityRole, Keypair, RoleKeyResolver};
+
+    fn key(seed: u8) -> chio_core_types::PublicKey {
+        Keypair::from_seed(&[seed; 32]).public_key()
+    }
+
+    fn issuer_enrollment(keys: Vec<chio_core_types::PublicKey>) -> FindingKeyEnrollment {
+        FindingKeyEnrollment {
+            env_name: FINDING_ISSUER_KEYS_ENV,
+            schema: chio_finding::FINDING_SCHEMA_V1,
+            keys,
+        }
+    }
+
+    #[test]
+    fn an_enrolled_key_resolves_only_under_its_schema_role() -> Result<(), CliError> {
+        let issuer = key(9);
+        let keys = finding_role_keys(&[issuer_enrollment(vec![issuer.clone()])])?;
+        let role = finding_schema_role(chio_finding::FINDING_SCHEMA_V1)?;
+        let other_role = if role == AuthorityRole::Receipt {
+            AuthorityRole::Checkpoint
+        } else {
+            AuthorityRole::Receipt
+        };
+        assert_eq!(keys.resolve(role, &issuer.id()), Some(issuer.clone()));
+        assert_eq!(keys.resolve(other_role, &issuer.id()), None);
+        assert_eq!(keys.resolve(role, &key(10).id()), None);
+        Ok(())
+    }
+
+    #[test]
+    fn one_key_in_two_role_envs_is_refused_at_load() {
+        let shared = key(9);
+        let result = finding_role_keys(&[
+            issuer_enrollment(vec![shared.clone()]),
+            FindingKeyEnrollment {
+                env_name: FINDING_STATUS_AUTHORITY_KEYS_ENV,
+                schema: chio_finding::FINDING_AUTHORITY_STATUS_SCHEMA_V1,
+                keys: vec![shared],
+            },
+        ]);
+        let Err(error) = result else {
+            panic!("a key pinned by two role envs must be refused");
+        };
+        let message = error.to_string();
+        assert!(message.contains(FINDING_ISSUER_KEYS_ENV));
+        assert!(message.contains(FINDING_STATUS_AUTHORITY_KEYS_ENV));
+    }
+
+    #[test]
+    fn a_policy_key_missing_from_its_role_env_is_refused() {
+        let pinned = [key(10)];
+        assert!(require_pinned_key(
+            &key(11).id(),
+            FINDING_VERIFIER_STATUS_AUTHORITY_POLICY_PATH_ENV,
+            FINDING_STATUS_AUTHORITY_KEYS_ENV,
+            &pinned,
+        )
+        .is_err());
+        assert!(require_pinned_key(
+            &key(10).id(),
+            FINDING_VERIFIER_STATUS_AUTHORITY_POLICY_PATH_ENV,
+            FINDING_STATUS_AUTHORITY_KEYS_ENV,
+            &pinned,
+        )
+        .is_ok());
+    }
+}
