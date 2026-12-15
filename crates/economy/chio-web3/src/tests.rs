@@ -25,7 +25,6 @@ use crate::crypto::{
     RoleSigner,
 };
 use crate::error::Web3ContractError;
-use crate::hashing::Hash;
 use crate::identity::{
     validate_web3_identity_binding, verify_web3_identity_binding, SignedWeb3IdentityBinding,
     Web3IdentityBindingCertificate, Web3KeyBindingPurpose, CHIO_KEY_BINDING_CERTIFICATE_SCHEMA,
@@ -569,7 +568,7 @@ fn sample_active_bond() -> crate::credit::SignedCreditBond {
                     mixed_currency_book: false,
                     confidence: crate::credit::CreditScorecardConfidence::High,
                     band: crate::credit::CreditScorecardBand::Prime,
-                    overall_score: 0.95,
+                    overall_score_ppm: chio_core_types::Ppm::from_const(950_000),
                     anomaly_count: 0,
                     probationary: false,
                 },
@@ -677,10 +676,8 @@ pub(super) fn sample_public_settlement_proof_bundle() -> PublicSettlementProofBu
     let settlement_receipt = sample_execution_receipt();
     let anchor = settlement_receipt.reconciled_anchor_proof.as_ref().unwrap();
     let witness = sample_public_settlement_witness_report(anchor.chain_anchor.as_ref().unwrap());
-    let chain_snapshot = serde_json::from_value(sample_public_settlement_chain_snapshot_json(
-        &anchor.checkpoint_statement.merkle_root,
-    ))
-    .unwrap();
+    let chain_snapshot =
+        serde_json::from_value(sample_public_settlement_chain_snapshot_json()).unwrap();
     PublicSettlementProofBundle {
         schema: CHIO_WEB3_SETTLEMENT_PROOF_BUNDLE_SCHEMA.to_string(),
         bundle_id: "public-settlement-proof-web3-1".to_string(),
@@ -859,7 +856,7 @@ fn verify_sample_public_settlement_proof_with_dispute_event_evidence(
     verify_public_settlement_proof(bundle, &trust, &fixture_keys())
 }
 
-fn sample_public_settlement_chain_snapshot_json(root: &Hash) -> serde_json::Value {
+fn sample_public_settlement_chain_snapshot_json() -> serde_json::Value {
     let mut snapshot = json!({
         "chain_id": "eip155:8453",
         "observed_block_number": 12_345_678,
