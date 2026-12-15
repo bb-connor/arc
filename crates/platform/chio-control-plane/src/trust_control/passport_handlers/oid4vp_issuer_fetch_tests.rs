@@ -167,11 +167,16 @@ pub(super) fn state_with(config: TrustServiceConfig, clock: Arc<dyn Clock>) -> T
     }
 }
 
+/// The seed of the operator-provisioned authority seed file a seed-file
+/// trust service reads; the service never creates it.
+const AUTHORITY_SEED: u8 = 0x57;
+
 pub(super) fn config_with(
     advertise_url: &str,
     seed_path: &std::path::Path,
     db_path: &std::path::Path,
 ) -> TrustServiceConfig {
+    crate::test_keys::write_authority_seed_file(seed_path, AUTHORITY_SEED).test_unwrap();
     TrustServiceConfig {
         transport: Default::default(),
         listen: "127.0.0.1:0".parse().test_unwrap(),
