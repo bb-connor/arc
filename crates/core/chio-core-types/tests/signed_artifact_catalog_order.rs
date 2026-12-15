@@ -10,7 +10,7 @@ const CATALOG_ROWS: usize = 448;
 /// has no registry entry.
 const CATALOG_SHA256: &str = "a2b93c0bad5433f26685768981506ccbdd9b104c548745eb6a7462137fbecbf8";
 
-const RETIRED: [&str; 47] = [
+const RETIRED: [&str; 54] = [
     // W3a retires two wrappers. The third id survives only on stored records.
     "chio.call_chain_continuation.v1",
     "chio.governed-upstream-call-chain-proof.v1",
@@ -70,6 +70,17 @@ const RETIRED: [&str; 47] = [
     "chio.pheromone.relay-http-request.v1",
     // No signer or verifier survives the pheromone hint retirement.
     "chio.finding.current-listing-assertion.v1",
+    // D2: production builds the status operator authorization unsigned.
+    "chio.finding-status-operator-authorization.v1",
+    // The risk comptroller crate is deleted; no risk signer survives.
+    "chio.risk.comptroller-report.v1",
+    "chio.risk.collateral-position-report.v1",
+    "chio.risk.guarantee-decision.v1",
+    "chio.risk.adjudication-jurisdiction-receipt.v1",
+    // D1: no producer signs the parametric policy.
+    "chio.parametric.policy.v1",
+    // Body tag with a registry row only; nothing signs it.
+    "chio.runtime.execution-lease.v1",
 ];
 
 // Authenticate the entire original catalog before projecting the permitted
@@ -121,11 +132,12 @@ fn built_in_catalog_matches_pinned_rows_in_order() -> Result<(), serde_json::Err
     );
     assert_eq!(
         chio_core_types::KNOWN_SIGNED_ARTIFACT_SCHEMAS.len(),
-        CATALOG_ROWS - RETIRED.len() + 9,
+        CATALOG_ROWS - RETIRED.len() + 12,
         "catalog row count changed"
     );
     // Preserve the original catalog digest and pin the CR-7, B3, CR-4,
-    // f1-seal, CR-1, CR-6 and B2 appends.
+    // f1-seal, CR-1, CR-6, B2, model-card, governance ladder and Bedrock IAM
+    // principals appends.
     let Some(current) = serialized.strip_suffix(concat!(
         "chio.authority-recovery.v1\t\t\n",
         "chio.channel.reservation-payer.v1\t\t\n",
@@ -134,12 +146,13 @@ fn built_in_catalog_matches_pinned_rows_in_order() -> Result<(), serde_json::Err
         "chio.web3-bond-release-key-offer.v1\t\t\n",
         "chio.seal.key-delegation.v1\t\t\n",
         "chio.holder-key-binding.v1\t\t\n",
-        "chio.finding.pool-mutation-receipt.v1		
-",
-        "chio.seal.operator-enrolment.v1		
-",
+        "chio.finding.pool-mutation-receipt.v1\t\t\n",
+        "chio.seal.operator-enrolment.v1\t\t\n",
+        "chio.weights.model-card.v1\t\t\n",
+        "chio.federation.governance-ladder-manifest.v1\tchio_federation_governance_ladder_manifest\tchio-final-architecture/v1\n",
+        "chio.bedrock.iam-principals.v1\tbedrock_iam_principals\tsigning-wrapper-v2\n",
     )) else {
-        panic!("expected the pending CR-7, B3, CR-4, f1-seal, CR-1, CR-6 and B2 rows last");
+        panic!("expected the pending CR-7, B3, CR-4, f1-seal, CR-1, CR-6, B2, model-card, governance ladder and Bedrock IAM principals rows last");
     };
     assert_eq!(
         current,

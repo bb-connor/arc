@@ -2565,7 +2565,7 @@ body. Issuance and verification use only `chio.checkpoint_statement.v1`.
 | `tree_size` | Positive integer | REQUIRED |
 | `merkle_root` | 32-octet hash | REQUIRED |
 | `issued_at` | Unsigned 64-bit integer | REQUIRED |
-| `kernel_key` | Public-key string ({{key-encoding}}) | REQUIRED |
+| `signer` | Key id, 64 lowercase hexadecimal characters | REQUIRED |
 | `previous_checkpoint_sha256` | String | OPTIONAL |
 | `chain_root` | 32-octet hash | OPTIONAL |
 {: #tab-checkpoint-fields title="Checkpoint Statement Body"}
@@ -2579,7 +2579,7 @@ body. Issuance and verification use only `chio.checkpoint_statement.v1`.
 | `tree_size` | Number of leaves in this batch, not a cumulative log size. |
 | `merkle_root` | Root of the receipt batch tree. |
 | `issued_at` | Positive Unix timestamp in seconds. |
-| `kernel_key` | Key used to verify the statement signature. |
+| `signer` | Id of the key that signed the statement, resolved under the Checkpoint role. |
 | `previous_checkpoint_sha256` | SHA-256 of the preceding canonical body, exactly 64 lowercase hexadecimal characters without `0x`. |
 | `chain_root` | Commitment to the checkpoint chain, subject to {{merkle-tree}}. |
 {: #tab-checkpoint-fields-meaning title="Checkpoint Statement Body Meanings"}
@@ -2603,12 +2603,10 @@ The signer MUST sign the signing wrapper ({{signing-wrapper}}) of the
 canonical typed encoding of `body` alone, without the envelope
 signature, under `chio.checkpoint_statement.v1`. A verifier MUST
 reconstruct that typed body, serialize it according to
-{{canonical-json}}, build its signing wrapper, and verify the signature
-using `kernel_key` over the wrapper. It does not require the received
-JSON bytes to equal the signed body bytes. The reference issuer uses
-Ed25519; the generic verifier dispatches on matching encoded key and
-signature suites. Its ordinary Ed25519 check does not imply the
-additional weak-key checks of a strict-verification profile.
+{{canonical-json}}, build its signing wrapper, resolve `signer` to a
+key it trusts under the Checkpoint role, and verify the ML-DSA-87
+signature with that key over the wrapper. It does not require the
+received JSON bytes to equal the signed body bytes.
 
 `tree_size` is represented as a machine-sized unsigned integer in the
 reference implementation. Checkpoint sequence numbers used as chain-tree
@@ -2652,10 +2650,11 @@ checkpoint number 1, batch start 1, and no predecessor digest. Those
 store-genesis rules are separate from standalone statement validation.
 
 A local store accepting a checkpoint MUST verify the covered receipts,
-require every receipt's `kernel_key` to equal the checkpoint's
-`kernel_key`, and require the rebuilt batch's leaf count and root to
-equal the signed `tree_size` and `merkle_root`. A mixed-signer receipt
-batch is invalid for this store profile.
+require every covered receipt to carry the same `signer`, reject a
+checkpoint whose `signer` also resolves as a trusted Receipt key, and
+require the rebuilt batch's leaf count and root to equal the signed
+`tree_size` and `merkle_root`. A mixed-signer receipt batch is invalid
+for this store profile.
 
 ## Predecessor and Consistency Proofs {#consistency-proofs}
 
@@ -2817,11 +2816,9 @@ explicitly; absence of a proof establishes no membership.
 ## Checkpoint Verification {#checkpoint-verification}
 
 A consumer that treats a checkpoint as evidence from an expected kernel
-MUST check its `kernel_key` against a separately configured trusted-key
-policy. Signature validity under a key carried in the statement does
-not establish that key's authority. This is a consumer-policy check;
-the reference standalone and checkpoint-set APIs do not take a
-trusted-key input. A stricter consumer profile can also require strict
+MUST resolve its `signer` through a separately configured trusted-key
+policy under the Checkpoint role. The statement carries only the key
+id, so it cannot establish the key's authority by itself. A stricter consumer profile can also require strict
 signature verification and signer validity intervals.
 
 A checkpoint-set verifier for this profile MUST validate every

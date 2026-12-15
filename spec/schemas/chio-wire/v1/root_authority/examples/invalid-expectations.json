@@ -195,12 +195,8 @@
     "keyword": "enum",
     "path": "/kind"
   },
-  "root-policy.alg-hs256.json": {
-    "keyword": "enum",
-    "path": "/rules/0/match/allowed_algs/0"
-  },
   "root-policy.alg-none.json": {
-    "keyword": "enum",
+    "keyword": "pattern",
     "path": "/rules/0/match/allowed_algs/0"
   },
   "root-policy.clock-skew-61.json": {
@@ -303,8 +299,8 @@
     "keyword": "additionalProperties",
     "path": "/rules/0"
   },
-  "root-policy.signature-oversized-der.json": {
-    "keyword": "pattern",
+  "root-policy.signature-oversized.json": {
+    "keyword": "maxLength",
     "path": "/signature"
   },
   "root-policy.static-bearer-with-provider-record.json": {

@@ -24,4 +24,20 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     ("chio.finding.pool-mutation-receipt.v1", None),
     // Cold-root seal statement, no role (f1-seal 5.3, w2a B2).
     ("chio.seal.operator-enrolment.v1", None),
+    // Model-card publisher statement under OperatorConfig (lead ruling).
+    ("chio.weights.model-card.v1", None),
+    // Live federation ladder manifest under GovernanceAuthority (lead
+    // ruling). Its hand-maintained registry row predates the catalog entry.
+    (
+        "chio.federation.governance-ladder-manifest.v1",
+        Some((
+            "chio_federation_governance_ladder_manifest",
+            "chio-final-architecture/v1",
+        )),
+    ),
+    // Operator IAM principal mapping under OperatorConfig (card a8s Part A).
+    (
+        "chio.bedrock.iam-principals.v1",
+        Some(("bedrock_iam_principals", "signing-wrapper-v2")),
+    ),
 ];
