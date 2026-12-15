@@ -189,14 +189,14 @@ fn issue_capability_records_lineage_snapshot() {
     let client = Client::builder().build().expect("build reqwest client");
     wait_for_trust_service(&client, &base_url, &mut service);
 
-    // Generate a fresh Ed25519 keypair for the subject (agent).
-    // We encode the public key as hex for the request body.
+    // Generate a fresh keypair for the subject (agent).
+    // The request body carries its pk1 text.
     let subject_kp = Keypair::generate();
-    let subject_hex = subject_kp.public_key().to_hex();
+    let subject_pk1 = subject_kp.public_key().to_text();
 
     // Issue a capability via the trust-control HTTP endpoint.
     let issue_body = serde_json::json!({
-        "subjectPublicKey": subject_hex,
+        "subjectPublicKey": subject_pk1,
         "scope": issue_scope(),
         "ttlSeconds": 3600
     });
@@ -249,8 +249,8 @@ fn issue_capability_records_lineage_snapshot() {
     );
     assert_eq!(
         lineage_json["subject_key"].as_str().unwrap_or(""),
-        subject_hex,
-        "lineage subject_key should match the agent's public key"
+        subject_kp.public_key().id().to_hex(),
+        "lineage subject_key should match the agent's key id"
     );
     assert_eq!(
         lineage_json["delegation_depth"].as_u64().unwrap_or(999),
@@ -427,7 +427,7 @@ fn issue_capability_rejects_conflicting_runtime_attestation_binding() {
         .post(format!("{base_url}/v1/capabilities/issue"))
         .header(AUTHORIZATION, bearer(service_token))
         .json(&serde_json::json!({
-            "subjectPublicKey": subject_kp.public_key().to_hex(),
+            "subjectPublicKey": subject_kp.public_key().to_text(),
             "scope": issue_scope(),
             "ttlSeconds": 120,
             "runtimeAttestation": conflicting_runtime_attestation(),

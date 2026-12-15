@@ -42,7 +42,7 @@ fn mcp_serve_http_wrapped_server_never_observes_inbound_bearer() {
             "--listen",
             &listen.to_string(),
             "--auth-jwt-public-key",
-            &jwt_signing_key.public_key().to_hex(),
+            &jwt_signing_key.public_key().to_text(),
             "--auth-jwt-issuer",
             issuer,
             "--auth-jwt-audience",

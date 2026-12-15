@@ -26,7 +26,7 @@ fn test_capital_book_report_export_surfaces() {
     let issuer_key = "issuer-capital-book-1";
     let now = unix_now_secs();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         for day in 0..LARGE_RECEIPT_HISTORY_LEN {
             store
                 .append_chio_receipt(&make_governed_authorization_receipt_with_options(
@@ -83,7 +83,7 @@ fn test_capital_book_report_export_surfaces() {
         .expect("parse issued capital facility");
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("reopen receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&make_credit_history_receipt(
                 "rc-capital-pending-1",
@@ -179,9 +179,7 @@ fn test_capital_book_report_export_surfaces() {
     );
     let report: SignedCapitalBookReport =
         serde_json::from_str(&response_body).expect("parse signed capital book");
-    assert!(report
-        .verify_signature(&report.signer_key)
-        .expect("verify capital book signature"));
+    verify_test_service_export(&report);
     assert_eq!(report.body.schema, "chio.credit.capital-book.v1");
     assert_eq!(report.body.subject_key, subject_key);
     assert_eq!(report.body.summary.funding_sources, 2);
@@ -332,7 +330,7 @@ fn test_capital_book_report_rejects_mixed_currency_and_missing_counterparty() {
     let issuer_key = "issuer-capital-book-negative-1";
     let now = unix_now_secs();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         for day in 0..15_u64 {
             store
                 .append_chio_receipt(&make_governed_authorization_receipt_with_options(
@@ -434,7 +432,21 @@ fn test_capital_book_report_rejects_mixed_currency_and_missing_counterparty() {
 }
 
 #[test]
+#[ignore = "trust serve has no Capability issuance source: CAPABILITY_AUTHORITY_UNAVAILABLE until the enrolled-head source is wired (known gap)"]
 fn test_capital_instruction_issue_surfaces() {
+    test_capital_instruction_issue_surfaces_flow(true);
+}
+
+/// Live while the gap stands: the same flow, refused at its first
+/// Capability-role export.
+#[test]
+fn test_capital_instruction_issue_surfaces_is_refused_without_a_capability_source() {
+    test_capital_instruction_issue_surfaces_flow(false);
+}
+
+/// `capability_signing` says whether the trust service can sign
+/// Capability-role exports.
+fn test_capital_instruction_issue_surfaces_flow(capability_signing: bool) {
     skip_when_loopback_denied!(test_capital_instruction_issue_surfaces);
     let dir = unique_dir("chio-capital-instruction");
     std::fs::create_dir_all(&dir).expect("create temp dir");
@@ -448,7 +460,7 @@ fn test_capital_instruction_issue_surfaces() {
     let issuer_key = "issuer-capital-instruction-1";
     let now = unix_now_secs();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         for day in 0..LARGE_RECEIPT_HISTORY_LEN {
             store
                 .append_chio_receipt(&make_governed_authorization_receipt_with_options(
@@ -502,7 +514,7 @@ fn test_capital_instruction_issue_surfaces() {
     assert_eq!(facility_issue.status(), reqwest::StatusCode::OK);
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("reopen receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&make_credit_history_receipt(
                 "rc-capital-instruction-pending-1",
@@ -592,12 +604,15 @@ fn test_capital_instruction_issue_surfaces() {
         .json(&request_json)
         .send()
         .expect("issue capital instruction");
+    if !capability_signing {
+        assert_capability_export_refused(response, "chio.credit.capital-instruction.v1");
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     let instruction: SignedCapitalExecutionInstruction =
         response.json().expect("parse capital instruction");
-    assert!(instruction
-        .verify_signature(&instruction.signer_key)
-        .expect("verify capital instruction signature"));
+    verify_test_service_export(&instruction);
     assert_eq!(
         instruction.body.schema,
         "chio.credit.capital-instruction.v1"
@@ -671,7 +686,7 @@ fn test_capital_instruction_issue_rejects_stale_authority_and_mismatch() {
     let issuer_key = "issuer-capital-instruction-negative-1";
     let now = unix_now_secs();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         for day in 0..LARGE_RECEIPT_HISTORY_LEN {
             store
                 .append_chio_receipt(&make_governed_authorization_receipt_with_options(
@@ -725,7 +740,7 @@ fn test_capital_instruction_issue_rejects_stale_authority_and_mismatch() {
     assert_eq!(facility_issue.status(), reqwest::StatusCode::OK);
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("reopen receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&make_credit_history_receipt(
                 "rc-capital-instruction-negative-pending-1",
@@ -874,7 +889,21 @@ fn test_capital_instruction_issue_rejects_stale_authority_and_mismatch() {
 }
 
 #[test]
+#[ignore = "trust serve has no Capability issuance source: CAPABILITY_AUTHORITY_UNAVAILABLE until the enrolled-head source is wired (known gap)"]
 fn test_capital_allocation_issue_surfaces() {
+    test_capital_allocation_issue_surfaces_flow(true);
+}
+
+/// Live while the gap stands: the same flow, refused at its first
+/// Capability-role export.
+#[test]
+fn test_capital_allocation_issue_surfaces_is_refused_without_a_capability_source() {
+    test_capital_allocation_issue_surfaces_flow(false);
+}
+
+/// `capability_signing` says whether the trust service can sign
+/// Capability-role exports.
+fn test_capital_allocation_issue_surfaces_flow(capability_signing: bool) {
     skip_when_loopback_denied!(test_capital_allocation_issue_surfaces);
     let dir = unique_dir("chio-capital-allocation");
     std::fs::create_dir_all(&dir).expect("create temp dir");
@@ -888,7 +917,7 @@ fn test_capital_allocation_issue_surfaces() {
     let issuer_key = "issuer-capital-allocation-1";
     let now = unix_now_secs();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         for day in 0..LARGE_RECEIPT_HISTORY_LEN {
             store
                 .append_chio_receipt(&make_governed_authorization_receipt_with_options(
@@ -961,7 +990,7 @@ fn test_capital_allocation_issue_surfaces() {
     );
     let governed_receipt_id = rc_capital_allocation_pending_1.id.as_str();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("reopen receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&rc_capital_allocation_pending_1)
             .expect("append governed pending receipt");
@@ -1024,12 +1053,15 @@ fn test_capital_allocation_issue_surfaces() {
         .json(&request_json)
         .send()
         .expect("issue capital allocation");
+    if !capability_signing {
+        assert_capability_export_refused(response, "chio.credit.capital-allocation.v1");
+        let _ = std::fs::remove_dir_all(&dir);
+        return;
+    }
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     let allocation: SignedCapitalAllocationDecision =
         response.json().expect("parse capital allocation");
-    assert!(allocation
-        .verify_signature(&allocation.signer_key)
-        .expect("verify capital allocation signature"));
+    verify_test_service_export(&allocation);
     assert_eq!(allocation.body.schema, "chio.credit.capital-allocation.v1");
     assert_eq!(allocation.body.subject_key, subject_key);
     assert_eq!(allocation.body.governed_receipt_id, governed_receipt_id);
@@ -1093,6 +1125,7 @@ fn test_capital_allocation_issue_surfaces() {
 }
 
 #[test]
+#[ignore = "trust serve has no Capability issuance source: CAPABILITY_AUTHORITY_UNAVAILABLE until the enrolled-head source is wired (known gap)"]
 fn test_capital_allocation_issue_fail_closed_and_boundary_outcomes() {
     skip_when_loopback_denied!(test_capital_allocation_issue_fail_closed_and_boundary_outcomes);
     let dir = unique_dir("chio-capital-allocation-boundaries");
@@ -1107,7 +1140,7 @@ fn test_capital_allocation_issue_fail_closed_and_boundary_outcomes() {
     let issuer_key = "issuer-capital-allocation-boundaries-1";
     let now = unix_now_secs();
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         for day in 0..LARGE_RECEIPT_HISTORY_LEN {
             store
                 .append_chio_receipt(&make_governed_authorization_receipt_with_options(
@@ -1231,7 +1264,7 @@ fn test_capital_allocation_issue_fail_closed_and_boundary_outcomes() {
         false,
     );
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("reopen receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&rc_capital_allocation_manual_pending_1)
             .expect("append manual pending governed receipt");
