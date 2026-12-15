@@ -374,10 +374,6 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.runtime-attestation-evidence.v1", AttestationAuthority),
     // Lead rulings, freeze tranche 2 (2026-12-12).
     (
-        "chio.finding.hosted-replication-check.v1",
-        AttestationAuthority,
-    ),
-    (
         "chio.finding.worker-attested-result.v1",
         AttestationAuthority,
     ),

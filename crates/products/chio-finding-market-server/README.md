@@ -3,7 +3,7 @@
 Runs the authenticated PostgreSQL finding market's loopback HTTP listener.
 The executable loads a hosted operator profile, checks runtime credentials,
 and builds the authentication and request boundaries from
-`chio-finding-hosted-edge`. It also provides replication freshness checks.
+`chio-finding-hosted-edge`. It signs nothing.
 
 ## Usage
 
@@ -28,10 +28,8 @@ environment variables named by the profile. Provide the database CA file and
 set `CHIO_FINDING_DEPLOYED_CANDIDATE_SHA` and
 `CHIO_FINDING_DEPLOYED_ARTIFACT_SHA256` to the profile's release identities.
 
-`--replication-check-once` runs one check round and exits, writing signed checks
-to PostgreSQL. It requires the profile's replicator URL and AuthorityStatus
-remote signer credentials. `--replication-check-interval-secs` accepts 5 through
-20 for continuous checks and conflicts with the one-shot flag.
+The profile's `kernelReceiptPublicKey` and market penalty `publicKey` are
+canonical `pk1.` text.
 
 ## Guarantees
 
@@ -42,17 +40,14 @@ remote signer credentials. `--replication-check-interval-secs` accepts 5 through
 - `deployed_release_identity` rejects candidate or artifact digest drift before
   the listener starts. HTTP requests receive configured limits of 4 MiB per
   body and 1024 concurrent requests through `HostedHttpServerState`.
-- `write_replication_check` requires writable PostgreSQL authority and the
-  expected configuration revision before appending a signed freshness check.
 
 SIGINT or SIGTERM triggers the listener's shutdown future. Errors return a
-failing exit code; replication loops stop after repeated complete round failures.
+failing exit code.
 
 ## Status
 
-This unpublished Unix binary implements listener startup and replication checks.
-Unit tests cover profile-file gates, release binding, writable authority modes,
-and concurrent tenant rounds. Deployment acceptance requires the configured
+This unpublished Unix binary implements listener startup. Unit tests cover
+profile-file gates and release binding. Deployment acceptance requires the configured
 proxy, PostgreSQL roles and schema, remote custody, and external route checks.
 
 ## Related
