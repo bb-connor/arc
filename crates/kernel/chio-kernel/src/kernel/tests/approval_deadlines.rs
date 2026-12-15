@@ -37,7 +37,7 @@ fn inverted_signed_window_has_one_refusal_independent_of_verifier_time() {
             GovernedApprovalTokenBody {
                 id: "inverted-token".into(),
                 approver: approver.public_key().id(),
-                subject: request.capability.subject.clone(),
+                subject: request.capability.subject,
                 governed_intent_hash: pending.parameter_hash.clone(),
                 request_id: pending.approval_id.clone(),
                 threshold_proposal_hash: None,

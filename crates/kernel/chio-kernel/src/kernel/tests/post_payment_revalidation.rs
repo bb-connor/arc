@@ -253,7 +253,7 @@ fn assert_clean_payment_unwind_receipt(
 ) -> Result<(), Box<dyn std::error::Error>> {
     assert!(response
         .receipt
-        .verify_signature(&kernel_receipt_key(&kernel))?);
+        .verify_signature(&kernel_receipt_key(kernel))?);
     let metadata = response
         .receipt
         .metadata
