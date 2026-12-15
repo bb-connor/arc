@@ -185,11 +185,11 @@ chio --receipt-db receipts.sqlite3 evidence import --input ./upstream-package \
   --trust ./verifier-trust.json
 
 chio --json --receipt-db receipts.sqlite3 reputation local \
-  --trusted-kernel-key <kernel-receipt-pk1-public-key> \
+  --trusted-receipt-key <kernel-receipt-pk1-public-key> \
   --subject-public-key <agent-key-id-hex>
 
 chio --json --receipt-db receipts.sqlite3 reputation compare \
-  --trusted-kernel-key <kernel-receipt-pk1-public-key> \
+  --trusted-receipt-key <kernel-receipt-pk1-public-key> \
   --subject-public-key <agent-key-id-hex> \
   --passport passport.json
 ```
