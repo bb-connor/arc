@@ -354,9 +354,6 @@ async fn serve_async_inner(
         crate::passport_verifier::load_trusted_passport_verifier_policy_keys(
             state.config.trusted_passport_verifier_policy_keys_file.as_deref(),
         )?;
-    crate::trust_control::attestation_import_signers::refuse_shared_attestation_key(
-        &state.config,
-    )?;
     state.config.require_current_receipt_trust(&selected)?;
     drop(selected);
     let controller = Arc::new(ShutdownController::install());
