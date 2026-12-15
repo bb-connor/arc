@@ -20,8 +20,8 @@ use chio_settle::{
 };
 use chio_web3_release::{authorize_bond_settlement, authorize_escrow_release};
 use devnet::{
-    advance_time, receipt_hash, rpc_call, runtime_devnet_prereqs_available, send_from_account,
-    Devnet, TestResult,
+    advance_time, devnet_unavailable_cause, receipt_hash, rpc_call, send_from_account, Devnet,
+    TestResult,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -65,8 +65,8 @@ fn write_scenario(root: &Path, id: &str, evidence: Value) -> TestResult {
 
 #[tokio::test]
 async fn web3_partner_qualification_emits_integrated_recovery_bundle() -> TestResult {
-    if !runtime_devnet_prereqs_available() {
-        eprintln!("skipping web3 partner qualification: node, ethers or ganache is unavailable");
+    if let Some(cause) = devnet_unavailable_cause() {
+        eprintln!("SKIP devnet_unavailable: web3 partner qualification: {cause}");
         return Ok(());
     }
     let root = output_root();
@@ -89,8 +89,7 @@ async fn web3_partner_qualification_emits_integrated_recovery_bundle() -> TestRe
         receipt_hash("e2e-release"),
         U256::from(1_000_000_u64),
     )?;
-    let release =
-        prepare_escrow_release(config, &escrow.dispatch, &offer, &authorization).await?;
+    let release = prepare_escrow_release(config, &escrow.dispatch, &offer, &authorization).await?;
     let release_receipt = send_from_account(config, release.call()).await?;
     let claim = prepare_escrow_claim(config, &escrow.dispatch, &accounts.beneficiary)?;
     let claim_tx = submit_call(config, &claim).await?;
@@ -150,9 +149,13 @@ async fn web3_partner_qualification_emits_integrated_recovery_bundle() -> TestRe
     {
         rpc_call(&config.rpc_url, "evm_mine", json!([])).await?;
     }
-    let reorg_finality =
-        inspect_finality_for_receipt(config, &create_receipt, 90, Some(create_receipt.observed_at))
-            .await?;
+    let reorg_finality = inspect_finality_for_receipt(
+        config,
+        &create_receipt,
+        90,
+        Some(create_receipt.observed_at),
+    )
+    .await?;
     assert_eq!(reorg_finality.status, SettlementFinalityStatus::Reorged);
     write_scenario(
         &root,
