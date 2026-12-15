@@ -184,8 +184,8 @@ chio --receipt-db receipts.sqlite3 evidence import --input ./upstream-package \
 chio --json --receipt-db receipts.sqlite3 reputation local \
   --subject-public-key <agent-ed25519-hex>
 
-chio --json --receipt-db receipts.sqlite3 reputation compare \
-  --subject-public-key <agent-ed25519-hex> \
+chio --json --control-url <url> --control-token <token> reputation compare \
+  --subject-public-key <agent-pk1> \
   --passport passport.json
 ```
 

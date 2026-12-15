@@ -328,11 +328,15 @@ See `crates/products/chio-cli/src/cli/types.rs:2727`. To compare live state agai
 portable passport:
 
 ```
-chio reputation compare \
-  --subject-public-key <hex> \
+chio --control-url <url> --control-token <token> reputation compare \
+  --subject-public-key <pk1> \
   --passport passport.json \
   --verifier-policy policy.json
 ```
+
+Compare runs only against a trust service: passport issuers verify under
+its Capability keys and pinned partner issuers, which the local CLI does
+not hold.
 
 The compare path returns per-dimension deltas plus a drift summary. Use it
 to detect staleness or federation-boundary discrepancies.

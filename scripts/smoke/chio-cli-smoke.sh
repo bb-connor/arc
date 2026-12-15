@@ -932,15 +932,16 @@ PY
     --policy "examples/policies/hushspec-reputation.yaml"
   json_assert "${ARTIFACT_ROOT}/identity/reputation-local.out" "payload['subjectKey'] == '${subject_hex}' and payload['scoringSource'] == 'issuance_policy'"
 
-  run_cmd "identity" "reputation-compare" "${CHIO_BIN}" \
+  # Passport issuers verify only under the trust service's keys, so a local
+  # compare refuses and points to --control-url.
+  run_cmd_expect_failure "identity" "reputation-compare-local-refused" "${CHIO_BIN}" \
     --format json \
     --receipt-db "${receipt_db}" \
-    --budget-db "${budget_db}" \
     reputation compare \
     --subject-public-key "${subject_hex}" \
     --passport "${passport}" \
     --verifier-policy "${verifier_policy}"
-  json_assert "${ARTIFACT_ROOT}/identity/reputation-compare.out" "payload['subjectMatches'] is True and payload['passportEvaluation']['accepted'] is True"
+  grep -q -- "--control-url" "${ARTIFACT_ROOT}/identity/reputation-compare-local-refused.err"
 }
 
 smoke_cert() {

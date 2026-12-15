@@ -1028,12 +1028,11 @@ pub(crate) enum ReputationCommands {
         policy: Option<PathBuf>,
     },
 
-    /// Compare the live local reputation corpus against a portable passport artifact.
+    /// Compare the trust service's reputation corpus against a portable
+    /// passport artifact. Requires --control-url.
     Compare {
-        #[command(flatten)]
-        receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
-        /// Subject Ed25519 public key in hex.
-        #[arg(long)]
+        /// Subject public key in canonical pk1. text.
+        #[arg(long, value_name = "PK1_PUBLIC_KEY")]
         subject_public_key: String,
         /// Passport JSON file to compare against live local state.
         #[arg(long)]
@@ -1044,9 +1043,6 @@ pub(crate) enum ReputationCommands {
         /// Optional upper bound for the evaluated local receipt window, in Unix seconds.
         #[arg(long)]
         until: Option<u64>,
-        /// Optional HushSpec policy file whose local reputation scoring config should be applied.
-        #[arg(long)]
-        local_policy: Option<PathBuf>,
         /// Optional YAML or JSON verifier policy used to evaluate the passport during comparison.
         #[arg(long)]
         verifier_policy: Option<PathBuf>,

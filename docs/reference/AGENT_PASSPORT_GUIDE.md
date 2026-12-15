@@ -406,13 +406,13 @@ remote trust-control admin APIs.
 ## Compare Against Live Local State
 
 ```text
-chio reputation compare \
-  --subject-public-key <agent-ed25519-hex> \
+chio --control-url <url> --control-token <token> reputation compare \
+  --subject-public-key <agent-pk1> \
   --passport passport.json
 ```
 
-This compares the portable passport artifact against the live local reputation
-corpus and reports explicit per-credential drift as `local_minus_portable`.
+This compares the portable passport artifact against the trust service's live
+reputation corpus and reports explicit per-credential drift as `local_minus_portable`.
 The same comparison contract is also available over trust-control through
 `POST /v1/reputation/compare/{subject_key}` and is now surfaced in the
 dashboard portable comparison panel.

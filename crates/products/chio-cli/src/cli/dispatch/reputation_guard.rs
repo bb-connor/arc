@@ -30,26 +30,26 @@ pub(crate) fn dispatch_reputation(
             receipt_trust: receipt_keys.select(control_url.as_deref())?.source(),
         }),
         ReputationCommands::Compare {
-            receipt_keys,
             subject_public_key,
             passport,
             since,
             until,
-            local_policy,
             verifier_policy,
         } => reputation::cmd_reputation_compare(reputation::ReputationCompareCommand {
             subject_public_key: &subject_public_key,
             passport_path: &passport,
             since,
             until,
-            local_policy_path: local_policy.as_deref(),
+            // The trust service applies its own configured local scoring.
+            local_policy_path: None,
             verifier_policy_path: verifier_policy.as_deref(),
             json_output,
             receipt_db_path: receipt_db.as_deref(),
             budget_db_path: budget_db.as_deref(),
             control_url: control_url.as_deref(),
             control_token: control_token.as_deref(),
-            receipt_trust: receipt_keys.select(control_url.as_deref())?.source(),
+            // Compare runs only against the service's enrolled Receipt set.
+            receipt_trust: None,
         }),
     }
 }
