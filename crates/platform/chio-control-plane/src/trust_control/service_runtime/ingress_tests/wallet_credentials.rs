@@ -42,7 +42,10 @@ impl WalletFixture {
             &chio_reputation::ReputationConfig::default(),
         );
         let credential = issue_reputation_credential(
-            &Keypair::from_seed(&[94; 32]),
+            &chio_core::crypto::RoleSigner::new(
+                chio_core::crypto::AuthorityRole::Capability,
+                std::sync::Arc::new(Keypair::from_seed(&[94; 32])),
+            ),
             scorecard,
             ChioCredentialEvidence {
                 query: AttestationWindow {
