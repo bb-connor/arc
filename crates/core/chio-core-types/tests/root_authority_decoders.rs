@@ -109,6 +109,9 @@ fn jwk_decode_admits_an_akp_key_with_alg_and_pub_only() {
 #[test]
 fn jwk_decode_refuses_okp_and_the_ed25519_curve() {
     // Members decode in name order, so each key carries one refused member.
+    // The refusal is serde's unknown-variant error on JwkKeyType and
+    // JwkCurve; no RootAuthorityShapeError variant exists for it, so the
+    // full message is the exact signal.
     let okp = json!({ "kid": "k-1", "kty": "OKP", "x": "AQAB" });
     assert_eq!(
         refused!(Jwk, okp),
