@@ -74,10 +74,9 @@ pub use receipt::{
     HTTP_RECEIPT_BODY_REF_DOMAIN,
 };
 pub use regulatory_api::{
-    handle_regulatory_receipts_signed, sign_regulatory_export, verify_regulatory_export,
-    RegulatorIdentity, RegulatoryApiError, RegulatoryReceiptExport, RegulatoryReceiptQueryResult,
-    RegulatoryReceiptSource, RegulatoryReceiptsQuery, SignedRegulatoryReceiptExport,
-    MAX_REGULATORY_EXPORT_LIMIT, REGULATORY_RECEIPT_EXPORT_SCHEMA,
+    handle_regulatory_receipts, RegulatorIdentity, RegulatoryApiError,
+    RegulatoryReceiptQueryResult, RegulatoryReceiptSource, RegulatoryReceiptsQuery,
+    MAX_REGULATORY_EXPORT_LIMIT,
 };
 pub use request::ChioHttpRequest;
 pub use routes::{

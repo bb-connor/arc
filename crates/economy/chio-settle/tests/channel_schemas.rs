@@ -80,7 +80,7 @@ fn funding_body() -> ChannelFundingEvidenceBodyV1 {
         max_token_base_units: "1500000".to_owned(),
         deadline_unix_secs: 2_000,
         operator: operator.clone(),
-        operator_key_hash: operator_key_hash.clone(),
+        operator_key_hash,
     };
     ChannelFundingEvidenceBodyV1 {
         schema: CHANNEL_FUNDING_EVIDENCE_SCHEMA.to_owned(),
@@ -119,15 +119,7 @@ fn funding_body() -> ChannelFundingEvidenceBodyV1 {
             token_address: terms.token_address.clone(),
             max_token_base_units: terms.max_token_base_units.clone(),
             deadline_unix_secs: terms.deadline_unix_secs,
-            operator: operator.clone(),
-        },
-        identity_observation: ChannelIdentityRegistryObservationV1 {
-            registry_contract: "0x6666666666666666666666666666666666666666".to_owned(),
             operator,
-            active: true,
-            operator_key_hash,
-            block_number: 100,
-            block_hash: block_hash.clone(),
         },
         token_observation: ChannelTokenObservationV1 {
             token_address: terms.token_address,
@@ -393,11 +385,10 @@ fn artifacts() -> Result<Vec<(&'static str, Value)>, Box<dyn Error>> {
         outcome_recorded_at_unix_ms: 1_700,
         terminalized_at_unix_ms: 1_750,
     };
-    let terminal_outcome = SignedChannelTerminalOutcomeCommitmentV1 {
-        kernel_signature: terminal_outcome_body.sign(&authority_key)?,
-        kernel_key: authority_key.public_key(),
-        body: terminal_outcome_body,
-    };
+    let terminal_outcome = SignedChannelTerminalOutcomeCommitmentV1::sign(
+        terminal_outcome_body,
+        &role_signer(AuthorityRole::Receipt, &authority_key),
+    )?;
     Ok(vec![
         ("channel-close.v1.json", serde_json::to_value(close)?),
         ("channel-dispute.v1.json", serde_json::to_value(dispute)?),
@@ -516,13 +507,12 @@ fn replay_schema_fixture(artifacts: &[(&'static str, Value)]) -> Result<Value, s
                 "openTrust": {},
                 "fundingAuthority": {},
                 "reservationAuthority": {},
-                "trustedKernelKey": Keypair::from_seed(&[36; 32]).public_key(),
+                "trustedKernelKeyId": Keypair::from_seed(&[36; 32]).public_key().id(),
                 "anchor": {
                     "anchorId": "schema-anchor",
                     "namespace": "schema-namespace",
-                    "signerKeyId": "schema-anchor-key",
-                    "signerKeyEpoch": 1,
-                    "signerPublicKey": Keypair::from_seed(&[37; 32]).public_key()
+                    "signerKeyId": Keypair::from_seed(&[37; 32]).public_key().id(),
+                    "signerKeyEpoch": 1
                 }
             },
             "authorityPinsDigest": digest("schema-replay-authorities"),
@@ -710,12 +700,12 @@ fn terminal_outcome_schema_and_wire_reject_noncanonical_or_unknown_fields() -> T
 
     let crypto_mutations = [
         (
-            mutate_string(&artifact, "/kernelKey", str::to_ascii_uppercase)?,
-            "public key text",
+            mutate_string(&artifact, "/signer", str::to_ascii_uppercase)?,
+            "invalid key id",
         ),
         (
-            mutate_string(&artifact, "/kernelKey", |value| format!("0x{value}"))?,
-            "public key text",
+            mutate_string(&artifact, "/signer", |value| format!("0x{value}"))?,
+            "invalid key id",
         ),
         (
             mutate_string(&artifact, "/kernelSignature", str::to_ascii_uppercase)?,

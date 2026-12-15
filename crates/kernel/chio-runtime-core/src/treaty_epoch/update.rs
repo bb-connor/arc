@@ -208,10 +208,21 @@ mod tests {
         let authority = Keypair::generate();
         let body = record()?;
         let mut bare = SignedTreatyEpochV1::sign(body.clone(), &operator(&authority))?;
+        // The closest a signer can come to the bare body: a JWS signing
+        // input whose payload is the canonical body, outside the wrapper.
+        let encoding = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let jws = format!(
+            "{}.{}",
+            base64::Engine::encode(&encoding, b"{}"),
+            base64::Engine::encode(
+                &encoding,
+                chio_core_types::crypto::canonical_json_bytes(&body)?
+            ),
+        );
         bare.signature = authority.sign_exempt(
             chio_core_types::crypto::ExemptFormat::JwsSigningInput,
-            &chio_core_types::crypto::canonical_json_bytes(&body)?,
-        );
+            jws.as_bytes(),
+        )?;
         assert!(matches!(
             verify_treaty_epoch_update(bare, &authority.public_key()),
             Err(TreatyEpochError::InvalidSignature)

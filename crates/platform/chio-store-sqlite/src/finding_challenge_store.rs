@@ -619,6 +619,15 @@ pub struct FindingEffectRootBindingRecord {
     pub bound_at: u64,
 }
 
+/// The pinned evaluator and the role keys that authenticate its signed outcome.
+#[derive(Clone, Copy)]
+pub struct FindingEvaluatorTrust<'a> {
+    /// The evaluator key the outcome must name.
+    pub authority: &'a KeyId,
+    /// Trusted role keys that resolve the evaluator.
+    pub keys: &'a dyn RoleKeyResolver,
+}
+
 #[derive(Clone)]
 pub struct SqliteFindingChallengeStore {
     connection: Arc<StoreConnection>,

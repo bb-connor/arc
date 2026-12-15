@@ -195,17 +195,20 @@ impl TestAuthorityHost {
             .map(|index| fixture_key(seed, index).public_key())
             .collect();
         let pins: Vec<_> = issuers.iter().map(PublicKey::id).collect();
+        let active_key = *pins
+            .first()
+            .ok_or_else(|| refused("fixture has no issuer keys"))?;
         let keys = DisjointRoleKeys::from_pins(
             issuers
                 .into_iter()
                 .map(|key| (AuthorityRole::Capability, key)),
         )?;
         let snapshot = AuthoritySnapshot {
-            key_id: pins[0],
+            key_id: active_key,
             generation: 1,
             rotated_at: activated_at,
             trusted_keys: vec![AuthorityTrustedKeySnapshot {
-                key_id: pins[0],
+                key_id: active_key,
                 generation: 1,
                 activated_at,
                 lifecycle: AuthorityKeyLifecycle::Active,
@@ -216,7 +219,7 @@ impl TestAuthorityHost {
         let enrollment = AuthorityEnrollment::new(anchor, keys)?;
         let active = Installation::new(
             &enrollment,
-            pins[0],
+            active_key,
             seed,
             0,
             NonZeroU64::MIN,

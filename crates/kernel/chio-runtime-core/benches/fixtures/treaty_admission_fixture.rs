@@ -3,7 +3,9 @@ use chio_core_types::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core_types::crypto::{canonical_json_bytes, sha256_hex, Keypair};
+use chio_core_types::crypto::{
+    canonical_json_bytes, sha256_hex, AuthorityRole, DisjointRoleKeys, KeySet, Keypair, RoleSigner,
+};
 use chio_core_types::receipt::{
     body::{ChioReceipt, ChioReceiptBody},
     decision::{Decision, ToolCallAction},
@@ -12,14 +14,17 @@ use chio_core_types::receipt::{
 };
 use chio_federation::bilateral_dsse::{
     sign_chio_bilateral_dsse_envelope, BilateralPredicateExtensions, CapabilityLeaseRef,
-    GovernanceReceiptRef, HashRecord, PolicyEvaluationSummary, PolicyVerdict, TreatyBindingRef,
+    GovernanceReceiptRef, HashRecord, PolicyEvaluationSummary, PolicyVerdict, ToolHostSigningKeys,
+    TreatyBindingRef,
 };
 use chio_federation::trust_establishment::{KernelTrustExchange, PeerHandshakeEnvelope};
 use chio_kernel::admission_operation::{
     runtime_participant::RuntimeParticipantAuthorityBindingV1, AdmissionIdentifier,
 };
+use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection,
+    AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
+    KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection,
     Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
@@ -37,6 +42,7 @@ use chio_runtime_core::{
     CHIO_TREATY_SCOPE_SCHEMA,
 };
 use chio_store_sqlite::{SqliteAuthorityStore, SqliteReceiptStore};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tempfile::{tempdir, TempDir};
@@ -140,10 +146,10 @@ impl TreatyPredispatchDenyFixture {
             source_binding,
         );
         let tool_invocations = Arc::new(AtomicU64::new(0));
-        let config = kernel_config();
+        let config = kernel_config()?;
         let peer_now_unix_secs = NOW_UNIX_MS / 1000;
         let origin_keypair = Keypair::from_seed(&[21_u8; 32]);
-        let trust = KernelTrustExchange::new("kernel.vendor-b", config.keypair.clone())
+        let trust = KernelTrustExchange::new("kernel.vendor-b", kernel_receipt_key())
             .with_trusted_peer("kernel.buyer", origin_keypair.public_key());
         let peer_envelope = PeerHandshakeEnvelope::sign(
             "kernel.buyer",
@@ -154,7 +160,7 @@ impl TreatyPredispatchDenyFixture {
         )?;
         let peer = trust.accept_envelope(&peer_envelope, "kernel.buyer", peer_now_unix_secs)?;
         let mut kernel =
-            ChioKernel::new_with_clock(config, clock).with_federation_peers(vec![peer]);
+            ChioKernel::new_with_clock(config, clock)?.with_federation_peers(vec![peer]);
         kernel.set_durable_admission_store(
             Arc::new(authority.admission_operation_store()),
             Arc::new(authority.tool_outcome_store()),
@@ -164,6 +170,7 @@ impl TreatyPredispatchDenyFixture {
         kernel.set_federation_local_kernel_id("kernel.vendor-b");
         kernel.set_receipt_store(Box::new(SqliteReceiptStore::open(
             receipt_directory.path().join("receipts.sqlite3"),
+            kernel_receipt_trust()?,
         )?))?;
         kernel.register_tool_server(Box::new(CountingToolServer {
             invocations: Arc::clone(&tool_invocations),
@@ -263,10 +270,38 @@ impl TreatyPredispatchDenyFixture {
     }
 }
 
-fn kernel_config() -> KernelConfig {
-    KernelConfig {
-        keypair: Keypair::from_seed(&[25_u8; 32]),
-        ca_public_keys: vec![Keypair::from_seed(&[23_u8; 32]).public_key()],
+/// The vendor kernel's Receipt key. It also signs the remote receipt the
+/// bilateral DSSE statement binds.
+fn kernel_receipt_key() -> Keypair {
+    Keypair::from_seed(&[25_u8; 32])
+}
+
+fn kernel_receipt_trust() -> Result<ReceiptTrustSource, Box<dyn std::error::Error>> {
+    let receipt = kernel_receipt_key().public_key();
+    let enrolled = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, receipt.clone())])?;
+    Ok(ReceiptTrustSource::fixed(TrustedKernelKeys::new([receipt], &enrolled)?))
+}
+
+fn kernel_config() -> Result<KernelConfig, Box<dyn std::error::Error>> {
+    let slot = |role, seed: u8| RoleSigner::new(role, Arc::new(Keypair::from_seed(&[seed; 32])));
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(kernel_receipt_key())),
+            dispatch: slot(AuthorityRole::Dispatch, 26),
+            capability: slot(AuthorityRole::Capability, 27),
+            checkpoint: Some(slot(AuthorityRole::Checkpoint, 28)),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )?;
+    Ok(KernelConfig {
+        authorities: Arc::new(authorities),
+        verify_only_keys: BTreeMap::new(),
+        capability_issuers: KeySet::from_untrusted_keys([
+            Keypair::from_seed(&[23_u8; 32]).public_key()
+        ])?,
+        capability_trust_roots: BTreeMap::new(),
         max_delegation_depth: 5,
         policy_hash: "policy-bench-treaty-deny".to_string(),
         allow_sampling: false,
@@ -281,7 +316,7 @@ fn kernel_config() -> KernelConfig {
         retention_config: None,
         memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
         deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    }
+    })
 }
 
 struct CountingToolServer {
@@ -408,10 +443,10 @@ impl TreatyArtifacts {
                 metadata: None,
                 trust_level: TrustLevel::default(),
                 tenant_id: None,
-                signer: signer_b.public_key().id(),
+                signer: kernel_receipt_key().public_key().id(),
                 subject: None,
             },
-            &signer_b,
+            &kernel_receipt_key(),
         )?;
         invocation.remote_receipt_sha256 = sha256_hex(&canonical_json_bytes(&receipt)?);
         let invocation_binding_sha256 = bilateral_invocation_binding_sha256(&invocation)?;
@@ -442,10 +477,15 @@ impl TreatyArtifacts {
         }
         let dsse_consistency_model =
             bilateral_dsse_consistency_model(&invocation.consistency_model)?.to_string();
+        let dsse_signer =
+            |key: &Keypair| RoleSigner::new(AuthorityRole::ExemptDsse, Arc::new(key.clone()));
         let dsse = sign_chio_bilateral_dsse_envelope(
             &receipt,
-            &signer_a,
-            &signer_b,
+            &dsse_signer(&signer_a),
+            ToolHostSigningKeys {
+                dsse: &dsse_signer(&signer_b),
+                receipt: &kernel_receipt_key().public_key(),
+            },
             &invocation.signer_kernel_ids[0],
             &invocation.signer_kernel_ids[1],
             "close_account",
