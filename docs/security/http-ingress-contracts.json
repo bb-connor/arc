@@ -1,7 +1,7 @@
 {
   "version": 1,
   "scope": "Framework request extraction, transport response decoding, non-JSON formats, and resolved shared-reader call sites. This supplements the direct serde census and never changes its raw-input baseline.",
-  "control_reader_sha256": "f2ec1eb0f22fd22ad42ff6308aa452a648b72dd4b6e854ea1318a16db1f45b88",
+  "control_reader_sha256": "b20f4c48712bc4c9f31d2b6036685479f11ed1530cb834b90581ac4c6a7c9a0b",
   "requests": [
     {
       "source": "crates/platform/chio-control-plane/src/trust_control/authority_handlers.rs",
@@ -327,118 +327,6 @@
     },
     {
       "source": "crates/platform/chio-control-plane/src/trust_control/certification_handlers.rs",
-      "owner": "handle_evaluate_generic_governance_case",
-      "format": "json",
-      "request_type": "GenericGovernanceCaseEvaluationRequest",
-      "disposition": "bounded-signed-json",
-      "reader": "signed",
-      "max_bytes": 1048576,
-      "router": "crates/platform/chio-control-plane/src/trust_control/service_runtime/router.rs::build_router",
-      "method": "POST",
-      "route": "GENERIC_GOVERNANCE_CASE_EVALUATE_PATH",
-      "authentication": "authorize_route enforces the ROUTE_TABLE row before any body read: a credential of either kind holding `registry:write` with deployment tenant authority. The handler repeats validate_caller with `registry:write` after typed extraction.",
-      "semantics": "The request issues or evaluates signed trust, governance or market artifacts; nested signed documents and authority numbers retain strict parsing before the existing signature and policy checks."
-    },
-    {
-      "source": "crates/platform/chio-control-plane/src/trust_control/certification_handlers.rs",
-      "owner": "handle_evaluate_generic_trust_activation",
-      "format": "json",
-      "request_type": "GenericTrustActivationEvaluationRequest",
-      "disposition": "bounded-signed-json",
-      "reader": "signed",
-      "max_bytes": 1048576,
-      "router": "crates/platform/chio-control-plane/src/trust_control/service_runtime/router.rs::build_router",
-      "method": "POST",
-      "route": "GENERIC_TRUST_ACTIVATION_EVALUATE_PATH",
-      "authentication": "authorize_route enforces the ROUTE_TABLE row before any body read: a credential of either kind holding `registry:write` with deployment tenant authority. The handler repeats validate_caller with `registry:write` after typed extraction.",
-      "semantics": "The request issues or evaluates signed trust, governance or market artifacts; nested signed documents and authority numbers retain strict parsing before the existing signature and policy checks."
-    },
-    {
-      "source": "crates/platform/chio-control-plane/src/trust_control/certification_handlers.rs",
-      "owner": "handle_evaluate_open_market_penalty",
-      "format": "json",
-      "request_type": "OpenMarketPenaltyEvaluationRequest",
-      "disposition": "bounded-signed-json",
-      "reader": "signed",
-      "max_bytes": 1048576,
-      "router": "crates/platform/chio-control-plane/src/trust_control/service_runtime/router.rs::build_router",
-      "method": "POST",
-      "route": "OPEN_MARKET_PENALTY_EVALUATE_PATH",
-      "authentication": "authorize_route enforces the ROUTE_TABLE row before any body read: a credential of either kind holding `registry:write` with deployment tenant authority. The handler repeats validate_caller with `registry:write` after typed extraction.",
-      "semantics": "The request issues or evaluates signed trust, governance or market artifacts; nested signed documents and authority numbers retain strict parsing before the existing signature and policy checks."
-    },
-    {
-      "source": "crates/platform/chio-control-plane/src/trust_control/certification_handlers.rs",
-      "owner": "handle_issue_generic_governance_case",
-      "format": "json",
-      "request_type": "GenericGovernanceCaseIssueRequest",
-      "disposition": "bounded-signed-json",
-      "reader": "signed",
-      "max_bytes": 1048576,
-      "router": "crates/platform/chio-control-plane/src/trust_control/service_runtime/router.rs::build_router",
-      "method": "POST",
-      "route": "GENERIC_GOVERNANCE_CASE_ISSUE_PATH",
-      "authentication": "authorize_route enforces the ROUTE_TABLE row before any body read: a credential of either kind holding `registry:write` with deployment tenant authority. The handler repeats validate_caller with `registry:write` after typed extraction.",
-      "semantics": "The request issues or evaluates signed trust, governance or market artifacts; nested signed documents and authority numbers retain strict parsing before the existing signature and policy checks."
-    },
-    {
-      "source": "crates/platform/chio-control-plane/src/trust_control/certification_handlers.rs",
-      "owner": "handle_issue_generic_governance_charter",
-      "format": "json",
-      "request_type": "GenericGovernanceCharterIssueRequest",
-      "disposition": "bounded-signed-json",
-      "reader": "signed",
-      "max_bytes": 1048576,
-      "router": "crates/platform/chio-control-plane/src/trust_control/service_runtime/router.rs::build_router",
-      "method": "POST",
-      "route": "GENERIC_GOVERNANCE_CHARTER_ISSUE_PATH",
-      "authentication": "authorize_route enforces the ROUTE_TABLE row before any body read: a credential of either kind holding `registry:write` with deployment tenant authority. The handler repeats validate_caller with `registry:write` after typed extraction.",
-      "semantics": "The request issues or evaluates signed trust, governance or market artifacts; nested signed documents and authority numbers retain strict parsing before the existing signature and policy checks."
-    },
-    {
-      "source": "crates/platform/chio-control-plane/src/trust_control/certification_handlers.rs",
-      "owner": "handle_issue_generic_trust_activation",
-      "format": "json",
-      "request_type": "GenericTrustActivationIssueRequest",
-      "disposition": "bounded-signed-json",
-      "reader": "signed",
-      "max_bytes": 1048576,
-      "router": "crates/platform/chio-control-plane/src/trust_control/service_runtime/router.rs::build_router",
-      "method": "POST",
-      "route": "GENERIC_TRUST_ACTIVATION_ISSUE_PATH",
-      "authentication": "authorize_route enforces the ROUTE_TABLE row before any body read: a credential of either kind holding `registry:write` with deployment tenant authority. The handler repeats validate_caller with `registry:write` after typed extraction.",
-      "semantics": "The request issues or evaluates signed trust, governance or market artifacts; nested signed documents and authority numbers retain strict parsing before the existing signature and policy checks."
-    },
-    {
-      "source": "crates/platform/chio-control-plane/src/trust_control/certification_handlers.rs",
-      "owner": "handle_issue_open_market_fee_schedule",
-      "format": "json",
-      "request_type": "OpenMarketFeeScheduleIssueRequest",
-      "disposition": "bounded-signed-json",
-      "reader": "signed",
-      "max_bytes": 1048576,
-      "router": "crates/platform/chio-control-plane/src/trust_control/service_runtime/router.rs::build_router",
-      "method": "POST",
-      "route": "OPEN_MARKET_FEE_SCHEDULE_ISSUE_PATH",
-      "authentication": "authorize_route enforces the ROUTE_TABLE row before any body read: a credential of either kind holding `registry:write` with deployment tenant authority. The handler repeats validate_caller with `registry:write` after typed extraction.",
-      "semantics": "The request issues or evaluates signed trust, governance or market artifacts; nested signed documents and authority numbers retain strict parsing before the existing signature and policy checks."
-    },
-    {
-      "source": "crates/platform/chio-control-plane/src/trust_control/certification_handlers.rs",
-      "owner": "handle_issue_open_market_penalty",
-      "format": "json",
-      "request_type": "OpenMarketPenaltyIssueRequest",
-      "disposition": "bounded-signed-json",
-      "reader": "signed",
-      "max_bytes": 1048576,
-      "router": "crates/platform/chio-control-plane/src/trust_control/service_runtime/router.rs::build_router",
-      "method": "POST",
-      "route": "OPEN_MARKET_PENALTY_ISSUE_PATH",
-      "authentication": "authorize_route enforces the ROUTE_TABLE row before any body read: a credential of either kind holding `registry:write` with deployment tenant authority. The handler repeats validate_caller with `registry:write` after typed extraction.",
-      "semantics": "The request issues or evaluates signed trust, governance or market artifacts; nested signed documents and authority numbers retain strict parsing before the existing signature and policy checks."
-    },
-    {
-      "source": "crates/platform/chio-control-plane/src/trust_control/certification_handlers.rs",
       "owner": "handle_publish_certification",
       "format": "json",
       "request_type": "SignedCertificationCheck",
@@ -660,104 +548,6 @@
       "route": "FISCAL_RESOLVE_PATH",
       "authentication": "authorize_route enforces the ROUTE_TABLE row before any body read: a credential of either kind holding `fiscal:write` with deployment tenant authority. The handler repeats validate_caller with `fiscal:write` after typed extraction.",
       "semantics": "Fiscal proposal, approval, activation or resolution input controls signed fiscal authority. Existing proposal verification, quorum, active binding and commit checks remain authoritative."
-    },
-    {
-      "source": "crates/platform/chio-control-plane/src/trust_control/frost/coordinator.rs",
-      "owner": "handle_cancel",
-      "format": "json",
-      "request_type": "FrostCoordinatorCancelRequest",
-      "disposition": "bounded-signed-json",
-      "reader": "signed",
-      "max_bytes": 1048576,
-      "router": "crates/platform/chio-control-plane/src/trust_control/frost/coordinator.rs::frost_coordinator_router",
-      "method": "POST",
-      "route": "FROST_COORDINATOR_CANCEL_PATH",
-      "authentication": "On the separate FROST router, original-byte validation precedes typed extraction and handler credential authentication. The control/store operations then check the coordinator or participant role, body-bound roster/lease and mutation fence as applicable.",
-      "semantics": "FROST coordinator input carries the authorization body, current lease or signer contribution. The coordinator retains credential-role, active-roster, slot, fence and cryptographic contribution checks before a store mutation."
-    },
-    {
-      "source": "crates/platform/chio-control-plane/src/trust_control/frost/coordinator.rs",
-      "owner": "handle_claim",
-      "format": "json",
-      "request_type": "FrostCoordinatorClaimRequest",
-      "disposition": "bounded-signed-json",
-      "reader": "signed",
-      "max_bytes": 1048576,
-      "router": "crates/platform/chio-control-plane/src/trust_control/frost/coordinator.rs::frost_coordinator_router",
-      "method": "POST",
-      "route": "FROST_COORDINATOR_CLAIM_PATH",
-      "authentication": "On the separate FROST router, original-byte validation precedes typed extraction and handler credential authentication. The control/store operations then check the coordinator or participant role, body-bound roster/lease and mutation fence as applicable.",
-      "semantics": "FROST coordinator input carries the authorization body, current lease or signer contribution. The coordinator retains credential-role, active-roster, slot, fence and cryptographic contribution checks before a store mutation."
-    },
-    {
-      "source": "crates/platform/chio-control-plane/src/trust_control/frost/coordinator.rs",
-      "owner": "handle_commitment",
-      "format": "json",
-      "request_type": "FrostCoordinatorCommitmentRequest",
-      "disposition": "bounded-signed-json",
-      "reader": "signed",
-      "max_bytes": 1048576,
-      "router": "crates/platform/chio-control-plane/src/trust_control/frost/coordinator.rs::frost_coordinator_router",
-      "method": "POST",
-      "route": "FROST_COORDINATOR_COMMITMENT_PATH",
-      "authentication": "On the separate FROST router, original-byte validation precedes typed extraction and handler credential authentication. The control/store operations then check the coordinator or participant role, body-bound roster/lease and mutation fence as applicable.",
-      "semantics": "FROST coordinator input carries the authorization body, current lease or signer contribution. The coordinator retains credential-role, active-roster, slot, fence and cryptographic contribution checks before a store mutation."
-    },
-    {
-      "source": "crates/platform/chio-control-plane/src/trust_control/frost/coordinator.rs",
-      "owner": "handle_complete",
-      "format": "json",
-      "request_type": "FrostCoordinatorCompleteRequest",
-      "disposition": "bounded-signed-json",
-      "reader": "signed",
-      "max_bytes": 1048576,
-      "router": "crates/platform/chio-control-plane/src/trust_control/frost/coordinator.rs::frost_coordinator_router",
-      "method": "POST",
-      "route": "FROST_COORDINATOR_COMPLETE_PATH",
-      "authentication": "On the separate FROST router, original-byte validation precedes typed extraction and handler credential authentication. The control/store operations then check the coordinator or participant role, body-bound roster/lease and mutation fence as applicable.",
-      "semantics": "FROST coordinator input carries the authorization body, current lease or signer contribution. The coordinator retains credential-role, active-roster, slot, fence and cryptographic contribution checks before a store mutation."
-    },
-    {
-      "source": "crates/platform/chio-control-plane/src/trust_control/frost/coordinator.rs",
-      "owner": "handle_package",
-      "format": "json",
-      "request_type": "FrostCoordinatorLeaseRequest",
-      "disposition": "bounded-signed-json",
-      "reader": "signed",
-      "max_bytes": 1048576,
-      "router": "crates/platform/chio-control-plane/src/trust_control/frost/coordinator.rs::frost_coordinator_router",
-      "method": "POST",
-      "route": "FROST_COORDINATOR_PACKAGE_PATH",
-      "authentication": "On the separate FROST router, original-byte validation precedes typed extraction and handler credential authentication. The control/store operations then check the coordinator or participant role, body-bound roster/lease and mutation fence as applicable.",
-      "semantics": "FROST coordinator input carries the authorization body, current lease or signer contribution. The coordinator retains credential-role, active-roster, slot, fence and cryptographic contribution checks before a store mutation."
-    },
-    {
-      "source": "crates/platform/chio-control-plane/src/trust_control/frost/coordinator.rs",
-      "owner": "handle_renew",
-      "format": "json",
-      "request_type": "FrostCoordinatorRenewRequest",
-      "disposition": "bounded-signed-json",
-      "reader": "signed",
-      "max_bytes": 1048576,
-      "router": "crates/platform/chio-control-plane/src/trust_control/frost/coordinator.rs::frost_coordinator_router",
-      "method": "POST",
-      "route": "FROST_COORDINATOR_RENEW_PATH",
-      "authentication": "On the separate FROST router, original-byte validation precedes typed extraction and handler credential authentication. The control/store operations then check the coordinator or participant role, body-bound roster/lease and mutation fence as applicable.",
-      "semantics": "FROST coordinator input carries the authorization body, current lease or signer contribution. The coordinator retains credential-role, active-roster, slot, fence and cryptographic contribution checks before a store mutation."
-    },
-    {
-      "source": "crates/platform/chio-control-plane/src/trust_control/frost/coordinator.rs",
-      "owner": "handle_share",
-      "format": "json",
-      "request_type": "FrostCoordinatorShareRequest",
-      "disposition": "bounded-signed-json",
-      "reader": "signed",
-      "max_bytes": 1048576,
-      "router": "crates/platform/chio-control-plane/src/trust_control/frost/coordinator.rs::frost_coordinator_router",
-      "method": "POST",
-      "route": "FROST_COORDINATOR_SHARE_PATH",
-      "authentication": "On the separate FROST router, original-byte validation precedes typed extraction and handler credential authentication. The control/store operations then check the coordinator or participant role, body-bound roster/lease and mutation fence as applicable.",
-      "semantics": "FROST coordinator input carries the authorization body, current lease or signer contribution. The coordinator retains credential-role, active-roster, slot, fence and cryptographic contribution checks before a store mutation."
     },
     {
       "source": "crates/platform/chio-control-plane/src/trust_control/passport_handlers.rs",
@@ -1687,7 +1477,7 @@
   ],
   "router_compositions": {
     "crates/platform/chio-control-plane/src/trust_control/service_runtime/router.rs::build_router": {
-      "sha256": "890cf4082cbf8da2d3b9e6192db0834d299233dfe7889f9655fb2209c36f72ee",
+      "sha256": "025397c5f151935dd6c2d4fb4c54204bcec929515d513844841a13ee4b608144",
       "merges": {
         "finding_market_routes": "802d9fd0e181fe667edacb380510d4b99f95f27629fa2471c2dc6a978e999b7b"
       },
@@ -1696,9 +1486,6 @@
     "crates/platform/chio-control-plane/src/trust_control/service_runtime/router.rs::build_internal_router": {
       "sha256": "104d120f83d399cb2b2b532fc42c4212960c36a36b78c158818628e8d13b0947",
       "route_table": true
-    },
-    "crates/platform/chio-control-plane/src/trust_control/frost/coordinator.rs::frost_coordinator_router": {
-      "sha256": "d3769f52a1d86dd68a9afe535470c7b3ec2dc08e6b10373205425a1159429b45"
     }
   },
   "manual_reader_closures": [
