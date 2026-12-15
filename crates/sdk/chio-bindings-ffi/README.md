@@ -94,6 +94,10 @@ wrapper over the Rust signer in `chio-binding-helpers`.
   signing. It returns the JSON `{schema_id, canonical_json, key_id,
   signature}`. Signing is hedged, so signature bytes differ on every call.
 
+- `chio_is_valid_public_key`, `chio_is_valid_signature` and
+  `chio_is_valid_key_id` return `"true"` or `"false"` for the exact canonical
+  `pk1.`, `sig1.` and lowercase-hex KeyId text.
+
 A seed is read in place and never copied into a returned buffer. There is no
 custody issuance export.
 

@@ -861,3 +861,47 @@ fn seed_buffers_of_the_wrong_length_are_refused_and_zeroed() {
     assert_eq!(null.status, CHIO_FFI_STATUS_NULL_ARGUMENT);
     chio_buffer_free(null.data);
 }
+
+#[test]
+fn text_checks_accept_only_canonical_forms() {
+    let seed = [9_u8; CHIO_FFI_SEED_LEN];
+    let public_key = check(
+        chio_public_key_from_seed(seed.as_ptr(), seed.len()),
+        CHIO_FFI_ERROR_NONE,
+    );
+    let key = c_string(&public_key);
+    let key_id = check(chio_key_id(key.as_ptr()), CHIO_FFI_ERROR_NONE);
+    let schema = c_string("chio.receipt.v1");
+    let body = c_string("{}");
+    let role = c_string("receipt");
+    let signed = check(
+        chio_sign_json(
+            schema.as_ptr(),
+            body.as_ptr(),
+            role.as_ptr(),
+            seed.as_ptr(),
+            seed.len(),
+        ),
+        CHIO_FFI_ERROR_NONE,
+    );
+    let signed: serde_json::Value = match serde_json::from_str(&signed) {
+        Ok(value) => value,
+        Err(error) => panic!("signed output must be json: {error}"),
+    };
+    let signature = signed["signature"].as_str().unwrap_or_default().to_string();
+    let cases: [(&str, extern "C" fn(*const c_char) -> ChioFfiResult, &str); 6] = [
+        (public_key.as_str(), chio_is_valid_public_key, "true"),
+        ("PK1.short", chio_is_valid_public_key, "false"),
+        (signature.as_str(), chio_is_valid_signature, "true"),
+        (public_key.as_str(), chio_is_valid_signature, "false"),
+        (key_id.as_str(), chio_is_valid_key_id, "true"),
+        ("0xABC", chio_is_valid_key_id, "false"),
+    ];
+    for (text, check_text, expected) in cases {
+        let text = c_string(text);
+        assert_eq!(
+            check(check_text(text.as_ptr()), CHIO_FFI_ERROR_NONE),
+            expected
+        );
+    }
+}

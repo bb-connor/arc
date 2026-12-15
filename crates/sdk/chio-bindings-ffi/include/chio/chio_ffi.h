@@ -177,6 +177,12 @@ ChioFfiResult chio_sign_json(const char *schema_id,
                              const uint8_t *seed,
                              size_t seed_len);
 
+ChioFfiResult chio_is_valid_public_key(const char *text);
+
+ChioFfiResult chio_is_valid_signature(const char *text);
+
+ChioFfiResult chio_is_valid_key_id(const char *text);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus
