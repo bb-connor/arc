@@ -39,7 +39,9 @@
             "parameter_hash": {
               "type": "string"
             },
-            "parameters": {}
+            "parameters": {
+              "$comment": "Lead ruling (PQ cutover regen), the single approved no-shrink exception: tool call arguments are arbitrary by contract (serde_json::Value); the cutover typing was an artifact of five test fixtures, so this location is free-form."
+            }
           }
         },
         "actor_chain": {
