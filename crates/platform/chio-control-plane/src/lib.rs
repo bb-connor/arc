@@ -277,7 +277,7 @@ pub fn load_or_create_authority_keypair(path: &Path) -> Result<Keypair, CliError
 }
 
 mod export_registration;
-pub use export_registration::{ExportAuthorityRegistration, EXPORT_REGISTRATION_MAX_BYTES};
+pub use export_registration::ExportAuthorityRegistration;
 mod pinned_key_file;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_keys;
