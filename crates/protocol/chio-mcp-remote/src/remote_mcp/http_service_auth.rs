@@ -505,9 +505,9 @@ fn build_remote_auth_mode(
         return Ok(RemoteAuthMode::JwtBearer {
             verifier: Arc::new(JwtBearerVerifier {
                 clock: config.clock.clone(),
-                key_source: JwtVerificationKeySource::Static(
-                    load_local_auth_server_signer(seed_path)?.public_key()?,
-                ),
+                key_source: JwtVerificationKeySource::Static(local_auth_server_public_key(
+                    seed_path,
+                )?),
                 issuer: Some(expected_bearer_issuer(config, local_addr, None)?),
                 audience: config.auth_jwt_audience.clone(),
                 required_scopes: config.auth_scopes.clone(),
@@ -715,6 +715,14 @@ fn load_local_auth_server_signer(
         })
 }
 
+/// The local authorization server's public key, from its role seed file.
+fn local_auth_server_public_key(
+    seed_path: &std::path::Path,
+) -> Result<chio_core::crypto::PublicKey, CliError> {
+    let signer = load_local_auth_server_signer(seed_path)?;
+    Ok(chio_core::crypto::Signer::public_key(&signer)?)
+}
+
 fn build_local_auth_server(
     config: &RemoteServeHttpConfig,
     local_addr: SocketAddr,
@@ -729,7 +737,7 @@ fn build_local_auth_server(
     };
     let clients = build_client_registry(&config.auth_clients)?;
     let signing_key = Arc::new(load_local_auth_server_signer(seed_path)?);
-    let signing_public_key = signing_key.public_key()?;
+    let signing_public_key = chio_core::crypto::Signer::public_key(signing_key.as_ref())?;
     let issuer = resolve_local_auth_issuer(config, local_addr)?.ok_or_else(|| {
         CliError::cli_other_error("failed to resolve local auth issuer".to_string())
     })?;
