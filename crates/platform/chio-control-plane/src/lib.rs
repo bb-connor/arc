@@ -71,7 +71,6 @@ pub mod revocation_partner;
 pub mod scim_lifecycle;
 pub mod security;
 pub use chio_transaction_passport as transaction_passport;
-pub mod transaction_passport_risk;
 pub mod trust_control;
 pub use keyring_runtime::{
     key_log_verification_migration_posture_digest, load_keyring_runtime_composition,
