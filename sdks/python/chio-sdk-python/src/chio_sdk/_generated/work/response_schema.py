@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -273,7 +273,7 @@ class Settlement(BaseModel):
     kind: Literal["not_applicable"]
 
 
-class Settlement5(BaseModel):
+class Settlement7(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -368,7 +368,7 @@ class CommandRef(BaseModel):
     command_digest: WorkDigest
 
 
-class Result12(BaseModel):
+class Result13(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -376,7 +376,7 @@ class Result12(BaseModel):
     slot: DelegationRecord
 
 
-class Result13(BaseModel):
+class Result14(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -384,7 +384,7 @@ class Result13(BaseModel):
     revision: SafeInteger
 
 
-class Result14(BaseModel):
+class Result15(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -392,7 +392,7 @@ class Result14(BaseModel):
     permit: DelegationRecord
 
 
-class Result15(BaseModel):
+class Result16(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -400,7 +400,7 @@ class Result15(BaseModel):
     bundle_sha256: WorkDigest
 
 
-class Result18(BaseModel):
+class Result19(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -677,7 +677,7 @@ class Recovery3(BaseModel):
     value: RecoveryLink
 
 
-class Settlement3(BaseModel):
+class Settlement5(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -685,7 +685,7 @@ class Settlement3(BaseModel):
     owner_ref: OwnerOperationRef
 
 
-class Value9(BaseModel):
+class Value10(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -693,7 +693,7 @@ class Value9(BaseModel):
     agreement_digest: WorkDigest
 
 
-class Settlement4(BaseModel):
+class Settlement6(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -701,7 +701,7 @@ class Settlement4(BaseModel):
     source: WorkId
     revision: SafeInteger
     observed_at: SafeInteger
-    value: Value9
+    value: Value10
 
 
 class BilateralDelivery1(BaseModel):
@@ -712,7 +712,7 @@ class BilateralDelivery1(BaseModel):
     owner_ref: OwnerOperationRef
 
 
-class Value10(BaseModel):
+class Value11(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -728,7 +728,7 @@ class BilateralDelivery2(BaseModel):
     source: WorkId
     revision: SafeInteger
     observed_at: SafeInteger
-    value: Value10
+    value: Value11
 
 
 class Acceptance(BaseModel):
@@ -755,7 +755,7 @@ class CatalogPage(BaseModel):
     next: CatalogCursor | None = None
 
 
-class Result16(BaseModel):
+class Result17(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -771,7 +771,7 @@ class Outcome(BaseModel):
     owner_operation_ref: OwnerOperationRef
 
 
-class Outcome12(BaseModel):
+class Outcome14(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -871,7 +871,7 @@ class View(BaseModel):
         ResultReference | ResultReference1 | ResultReference2 | ResultReference3
     )
     recovery: Recovery | Recovery2 | Recovery3 | Recovery4
-    settlement: Settlement | Settlement3 | Settlement4 | Settlement5
+    settlement: Settlement | Settlement5 | Settlement6 | Settlement7
     bilateral_delivery: (
         BilateralDelivery | BilateralDelivery1 | BilateralDelivery2 | BilateralDelivery3
     )
@@ -885,7 +885,7 @@ class Body(BaseModel):
     prepared: Prepared
 
 
-class Result6(BaseModel):
+class Result7(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -893,7 +893,7 @@ class Result6(BaseModel):
     view: View
 
 
-class Result8(BaseModel):
+class Result9(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -901,7 +901,7 @@ class Result8(BaseModel):
     prepared: Prepared
 
 
-class Result9(BaseModel):
+class Result10(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -909,7 +909,7 @@ class Result9(BaseModel):
     page: CatalogPage
 
 
-class Result10(BaseModel):
+class Result11(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -917,7 +917,7 @@ class Result10(BaseModel):
     profile: Profile
 
 
-class Result17(BaseModel):
+class Result18(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -925,13 +925,13 @@ class Result17(BaseModel):
     view: View
 
 
-class Outcome10(BaseModel):
+class Outcome12(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
     kind: Literal["applied"]
     revision: SafeInteger
-    result: Result12 | Result13 | Result14 | Result15 | Result16 | Result17 | Result18
+    result: Result13 | Result14 | Result15 | Result16 | Result17 | Result18 | Result19
 
 
 class CommandResult(BaseModel):
@@ -939,10 +939,10 @@ class CommandResult(BaseModel):
         extra="forbid",
     )
     command_ref: CommandRef
-    outcome: Outcome10 | Outcome | Outcome12
+    outcome: Outcome12 | Outcome | Outcome14
 
 
-class Body193(BaseModel):
+class Body203(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -950,7 +950,7 @@ class Body193(BaseModel):
     result: CommandResult
 
 
-class Result7(BaseModel):
+class Result8(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -958,12 +958,12 @@ class Result7(BaseModel):
     result: CommandResult
 
 
-class Body194(BaseModel):
+class Body204(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
     kind: Literal["query"]
-    result: Result6 | Result7 | Result8 | Result9 | Result10 | Result
+    result: Result7 | Result8 | Result9 | Result10 | Result11 | Result
 
 
 class WorkResponseV1(BaseModel):
@@ -972,4 +972,4 @@ class WorkResponseV1(BaseModel):
     )
     schema_: Literal["chio.work.response.v1"] = Field(..., alias="schema")
     version: Literal[1]
-    body: Body | Body193 | Body194
+    body: Body | Body203 | Body204

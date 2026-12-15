@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -62,7 +62,7 @@ from .return_admission_schema import ArtifactInfluence, ArtifactRecipient, Artif
 from .return_contract_schema import ArtifactInfluence, ArtifactRecipient, ArtifactReference, ArtifactSink, ArtifactSink22, ArtifactSink23, ArtifactSink24, ModelContext, OpaqueId, RecoveryDigest32, RecoveryDigest32Item, ReturnContractV1, SafeInteger, Scope
 from .review_document_schema import OpaqueId, Operation, RecoveryDigest32, RecoveryDigest32Item, RecoveryEffectAdmissionUnresolvedV1, RecoveryEffectAwaitingApprovalV1, RecoveryEffectAwaitingCallerReportV1, RecoveryEffectClosedBeforeEffectV1, RecoveryEffectCompleteV1, RecoveryEffectFailedAfterEffectV1, RecoveryEffectInFlightV1, RecoveryEffectNeverAdmittedV1, RecoveryEffectPartialV1, RecoveryEffectUnknownV1, RecoveryReviewDocumentV1, RefusalCode, SafeInteger, Scope
 from .review_request_schema import OpaqueId, Operation, RecoveryDigest32, RecoveryDigest32Item, RecoveryEffectAdmissionUnresolvedV1, RecoveryEffectAwaitingApprovalV1, RecoveryEffectAwaitingCallerReportV1, RecoveryEffectClosedBeforeEffectV1, RecoveryEffectCompleteV1, RecoveryEffectFailedAfterEffectV1, RecoveryEffectInFlightV1, RecoveryEffectNeverAdmittedV1, RecoveryEffectPartialV1, RecoveryEffectUnknownV1, RecoveryReviewRequestV1, RefusalCode, SafeInteger, Scope
-from .scoped_endorsement_schema import OpaqueId, RecoveryDigest32, RecoveryDigest32Item, SafeInteger, Scope, ScopedEndorsementV1, Target, Target26
+from .scoped_endorsement_schema import OpaqueId, RecoveryDigest32, RecoveryDigest32Item, SafeInteger, Scope, ScopedEndorsementV1, Target, Target29
 from .semantic_action_schema import OpaqueId, Output, RecoveryDigest32, RecoveryDigest32Item, SafeInteger, Scope, SemanticActionV1, SemanticInputVersion, SemanticNativeSource
 from .semantic_annotation_schema import OpaqueId, RecoveryDigest32, RecoveryDigest32Item, SafeInteger, Scope, SemanticAnnotationV1, SemanticInputVersion
 from .semantic_audience_schema import Completeness, Cursor, OpaqueId, Pagination, RecoveryDigest32, RecoveryDigest32Item, SafeInteger, Scope, SemanticAudienceV1
@@ -366,7 +366,7 @@ __all__ = [
     "Target10",
     "Target11",
     "Target12",
-    "Target26",
+    "Target29",
     "TargetLabel",
     "Template",
 ]

@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -77,7 +77,7 @@ class FeeTerminal(BaseModel):
     )
     amount: Amount
     event: str | Event
-    fee_schedule_ref: str
+    fee_schedule_envelope_sha256: str
     instruction_sha256: str
     observation_sha256: str
     payer: str
@@ -98,19 +98,6 @@ class PurchaseAuthority(BaseModel):
     valid_until: int
 
 
-class ReservationAuthority(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    authority_id: str
-    key: str
-    key_epoch: int
-    revocation_status_ref: str
-    rotation_policy_ref: str
-    valid_from: int
-    valid_until: int
-
-
 class ChioFindingAdmissionV1SignedBody(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -118,32 +105,31 @@ class ChioFindingAdmissionV1SignedBody(BaseModel):
     admission_id: str
     audit_pool: AuditPool
     backing_allocation_id: str
-    backing_ref: str
+    backing_envelope_sha256: str
     capability_scope: str
     challenge_administration_pool: ChallengeAdministrationPool
     community_fund_destination: str
     expires_at: int
     failed_delivery_authority: FailedDeliveryAuthority
-    fee_schedule_ref: str
+    fee_schedule_envelope_sha256: str
     fee_terminals: list[FeeTerminal]
-    finding_artifact_ref: str
+    finding_artifact_sha256: str
     finding_id: str
     issued_at: int
+    listing_envelope_sha256: str
     listing_id: str
-    listing_ref: str
     metadata_url: str
     payee_destination: str
-    pricing_hint_ref: str
-    profile_ref: str
+    pricing_hint_envelope_sha256: str
+    profile_envelope_sha256: str
     publisher_operator_id: str
     purchase_authority: PurchaseAuthority
-    reservation_authority: ReservationAuthority
     schema_: Literal["chio.finding.admission.v1"] = Field(..., alias="schema")
-    seller_authorization_ref: str
+    seller_authorization_envelope_sha256: str
     server_id: str
     status_feed_operator_ref: str
-    terms_ref: str
+    terms_envelope_sha256: str
     venue: str
     venue_id: str
+    verifier_report_envelope_sha256: str
     verifier_report_id: str
-    verifier_report_ref: str

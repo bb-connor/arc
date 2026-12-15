@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -20,7 +20,14 @@ class Outcome(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
+    currency: str | None = None
+    elapsed_secs: int | None = None
+    limit_secs: int | None = None
+    limit_units: int | None = None
+    reason: str | None = None
+    spent_units: int | None = None
     status: str
+    step_index: int | None = None
 
 
 class Cost(BaseModel):
@@ -36,19 +43,19 @@ class Step(BaseModel):
         extra="forbid",
     )
     allowed: bool
-    bilateral_dsse_sha256: str
-    consistency_anchor: str
-    cost: Cost
+    bilateral_dsse_sha256: str | None = None
+    consistency_anchor: str | None = None
+    cost: Cost | None = None
     destructive: bool | None = None
     duration_ms: int
     governance_receipt_id: str | None = None
     outcome: str
-    output_hash: str
+    output_hash: str | None = None
     parent_receipt_sha256: str | None = None
     server_id: str
     step_index: int
     tool_name: str
-    tool_receipt_id: str
+    tool_receipt_id: str | None = None
 
 
 class TotalCost(BaseModel):
@@ -71,9 +78,9 @@ class ChioWorkflowReceiptSignedBody(BaseModel):
     kernel_key: str
     outcome: Outcome
     schema_: Literal["chio.workflow-receipt.v1"] = Field(..., alias="schema")
-    session_id: str
+    session_id: str | None = None
     skill_id: str
     skill_version: str
     started_at: int
     steps: list[Step]
-    total_cost: TotalCost
+    total_cost: TotalCost | None = None

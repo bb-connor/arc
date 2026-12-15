@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -11,11 +11,11 @@
 from __future__ import annotations
 
 from .join_inputs_schema import ArtifactVersionRef, OpaqueId, Parent, RecoveryDigest32, RecoveryDigest32Item, Scope, WorkDigest, WorkId, WorkJoinInputsV1
-from .request_schema import Action, Action10, Action5, Action6, Action7, Action8, Action9, Body, Body189, Body190, CatalogCursor, CatalogRef, Command, CommandRef, Commitment, DelegationRecord, DraftRef, FundingRef, GraphRecord, Handle, NewWorkItem, OpaqueId, PolicyGeneration, Preparation, PreparationRef, ProfileRef, Proposal, Proposal1, Proposal2, Proposal3, Proposal4, Proposal5, Query, Query25, Query26, Query27, Query28, RecoveryDigest32, RecoveryDigest32Item, SafeInteger, Terms, Terms29, WorkDigest, WorkId, WorkRequestV1, WorkSlotId
-from .response_schema import Acceptance, Acceptance1, Acceptance2, Acceptance3, Acceptance4, Artifact, Artifact10, Artifact11, Artifact7, Artifact8, Artifact9, ArtifactVersionRef, BilateralDelivery, BilateralDelivery1, BilateralDelivery2, BilateralDelivery3, BindingField, Body, Body193, Body194, CatalogCursor, CatalogPage, CatalogRef, CommandRef, CommandResult, Condition, Control, Decision, DelegationRecord, DraftRef, Effect, Enforcement, Execution, Execution1, Execution2, Execution3, Handle, OpaqueId, Operation, Outcome, Outcome10, Outcome12, OwnerOperationRef, PolicyGeneration, PreparationRef, Prepared, Prepared1, Prepared2, Prepared3, Profile, ProfileRef, Recovery, Recovery2, Recovery3, Recovery4, RecoveryDigest32, RecoveryDigest32Item, RecoveryEffectAdmissionUnresolvedV1, RecoveryEffectAwaitingApprovalV1, RecoveryEffectAwaitingCallerReportV1, RecoveryEffectClosedBeforeEffectV1, RecoveryEffectCompleteV1, RecoveryEffectFailedAfterEffectV1, RecoveryEffectInFlightV1, RecoveryEffectNeverAdmittedV1, RecoveryEffectPartialV1, RecoveryEffectUnknownV1, RecoveryLink, RecoveryOperation, RefusalCode, Rejection, RejectionCode, Release, Release10, Release12, Release13, Release14, Release15, Result, Result10, Result12, Result13, Result14, Result15, Result16, Result17, Result18, Result6, Result7, Result8, Result9, ResultReference, ResultReference1, ResultReference2, ResultReference3, SafeInteger, Scope, Settlement, Settlement3, Settlement4, Settlement5, State, Value, Value10, Value9, View, WorkDigest, WorkId, WorkResponseV1, WorkSlotId
-from .work_dispatch_permit_schema import Acceptance, Body, Body201, Body202, ChioWorkDispatchPermitSignedBody, Clause, Contract, Effect, Offer, Selection, Slot
+from .request_schema import Action, Action10, Action5, Action6, Action7, Action8, Action9, Body, Body199, Body200, CatalogCursor, CatalogRef, Command, CommandRef, Commitment, DelegationRecord, DraftRef, FundingRef, GraphRecord, Handle, NewWorkItem, OpaqueId, PolicyGeneration, Preparation, PreparationRef, ProfileRef, Proposal, Proposal1, Proposal2, Proposal3, Proposal4, Proposal5, Query, Query25, Query26, Query27, Query28, RecoveryDigest32, RecoveryDigest32Item, SafeInteger, Terms, Terms29, WorkDigest, WorkId, WorkRequestV1, WorkSlotId
+from .response_schema import Acceptance, Acceptance1, Acceptance2, Acceptance3, Acceptance4, Artifact, Artifact10, Artifact11, Artifact7, Artifact8, Artifact9, ArtifactVersionRef, BilateralDelivery, BilateralDelivery1, BilateralDelivery2, BilateralDelivery3, BindingField, Body, Body203, Body204, CatalogCursor, CatalogPage, CatalogRef, CommandRef, CommandResult, Condition, Control, Decision, DelegationRecord, DraftRef, Effect, Enforcement, Execution, Execution1, Execution2, Execution3, Handle, OpaqueId, Operation, Outcome, Outcome12, Outcome14, OwnerOperationRef, PolicyGeneration, PreparationRef, Prepared, Prepared1, Prepared2, Prepared3, Profile, ProfileRef, Recovery, Recovery2, Recovery3, Recovery4, RecoveryDigest32, RecoveryDigest32Item, RecoveryEffectAdmissionUnresolvedV1, RecoveryEffectAwaitingApprovalV1, RecoveryEffectAwaitingCallerReportV1, RecoveryEffectClosedBeforeEffectV1, RecoveryEffectCompleteV1, RecoveryEffectFailedAfterEffectV1, RecoveryEffectInFlightV1, RecoveryEffectNeverAdmittedV1, RecoveryEffectPartialV1, RecoveryEffectUnknownV1, RecoveryLink, RecoveryOperation, RefusalCode, Rejection, RejectionCode, Release, Release10, Release12, Release13, Release14, Release15, Result, Result10, Result11, Result13, Result14, Result15, Result16, Result17, Result18, Result19, Result7, Result8, Result9, ResultReference, ResultReference1, ResultReference2, ResultReference3, SafeInteger, Scope, Settlement, Settlement5, Settlement6, Settlement7, State, Value, Value10, Value11, View, WorkDigest, WorkId, WorkResponseV1, WorkSlotId
+from .work_dispatch_permit_schema import Acceptance, Body, Body211, Body212, ChioWorkDispatchPermitSignedBody, Clause, Contract, Effect, Offer, Selection, Slot
 from .work_offer_schema import Body, ChioWorkOfferSignedBody, Effect
-from .work_selection_schema import Body, Body205, ChioWorkSelectionSignedBody, Effect, Offer
+from .work_selection_schema import Body, Body215, ChioWorkSelectionSignedBody, Effect, Offer
 from .work_subdivision_schema import Acceptance, Body, Child, ChioWorkSubdivisionSignedBody, Clause, Contract, Effect
 
 __all__ = [
@@ -44,13 +44,13 @@ __all__ = [
     "BilateralDelivery3",
     "BindingField",
     "Body",
-    "Body189",
-    "Body190",
-    "Body193",
-    "Body194",
-    "Body201",
-    "Body202",
-    "Body205",
+    "Body199",
+    "Body200",
+    "Body203",
+    "Body204",
+    "Body211",
+    "Body212",
+    "Body215",
     "CatalogCursor",
     "CatalogPage",
     "CatalogRef",
@@ -84,8 +84,8 @@ __all__ = [
     "OpaqueId",
     "Operation",
     "Outcome",
-    "Outcome10",
     "Outcome12",
+    "Outcome14",
     "OwnerOperationRef",
     "Parent",
     "PolicyGeneration",
@@ -137,14 +137,14 @@ __all__ = [
     "Release15",
     "Result",
     "Result10",
-    "Result12",
+    "Result11",
     "Result13",
     "Result14",
     "Result15",
     "Result16",
     "Result17",
     "Result18",
-    "Result6",
+    "Result19",
     "Result7",
     "Result8",
     "Result9",
@@ -156,16 +156,16 @@ __all__ = [
     "Scope",
     "Selection",
     "Settlement",
-    "Settlement3",
-    "Settlement4",
     "Settlement5",
+    "Settlement6",
+    "Settlement7",
     "Slot",
     "State",
     "Terms",
     "Terms29",
     "Value",
     "Value10",
-    "Value9",
+    "Value11",
     "View",
     "WorkDigest",
     "WorkId",

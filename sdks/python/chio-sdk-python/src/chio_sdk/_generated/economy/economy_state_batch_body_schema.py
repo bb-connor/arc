@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -92,14 +92,14 @@ class RequestReplay(BaseModel):
     request: Request
 
 
-class Quorum(BaseModel):
+class Frost(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
     actionDigest: str
     authorizationId: str
     authorizationSlotId: str
-    signerSetDigest: str
+    signedEnvelopeDigest: str
 
 
 class AdmissionHandoff2(BaseModel):
@@ -112,6 +112,82 @@ class AdmissionHandoff2(BaseModel):
     storeFence: StoreFence
 
 
+class Key(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    boundCoverageBodyDigest: str
+    evidenceRangeDigest: str
+    parametricPolicyBodyDigest: str
+    subjectKey: str
+    triggerPredicateBodyDigest: str
+    windowEnd: int
+    windowStart: int
+
+
+class Identity(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    claimId: str
+    key: Key
+    triggerInstanceId: str
+
+
+class PayoutAmount(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    currency: str
+    units: int
+
+
+class PayoutMode(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: str
+    windowSeconds: int
+
+
+class PayoutRail(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    destinationAccountDigest: str
+    kind: str
+    railId: str
+
+
+class TriggerMagnitude(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: str
+    value: int
+
+
+class Claim(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    beneficiaryId: str
+    contestDeadline: int
+    coverageAuthorityId: str
+    fundingFacilityId: str
+    identity: Identity
+    lifecycleFence: int
+    openedAt: int
+    payerId: str
+    payoutAmount: PayoutAmount
+    payoutMode: PayoutMode
+    payoutRail: PayoutRail
+    schema_: str = Field(..., alias="schema")
+    state: str
+    triggerMagnitude: TriggerMagnitude
+    version: int
+
+
 class Disposition(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -119,6 +195,15 @@ class Disposition(BaseModel):
     kind: str
     round_id: str
     satisfaction_digest: str | None = None
+
+
+class EscrowReference(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    chainId: str
+    escrowContract: str
+    escrowId: str
 
 
 class IntentProgressItem(BaseModel):
@@ -146,12 +231,50 @@ class LastTransition(BaseModel):
     satisfaction_digest: str | None = None
 
 
+class AdmissionHandoff3(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    lifecycleFence: int
+    operationVersion: int
+    state: str
+    storeFence: StoreFence
+
+
+class Provider(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    qualificationDigest: str
+    targetId: str
+    targetKeyEpoch: int
+
+
 class Value(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
+    actionDigest: str | None = None
+    admissionHandoff: AdmissionHandoff3 | None = None
+    authenticatedClockUnixMs: int | None = None
     cancellation: str | None = None
-    notAccepted: bool | None = None
+    channelId: str | None = None
+    idempotencyKey: str | None = None
+    issuedAt: int | None = None
+    operationId: str | None = None
+    parametersDigest: str | None = None
+    provider: Provider | None = None
+    request: Request | None = None
+    reservationDigest: str | None = None
+    reservationId: str | None = None
+    reservationProposalDigest: str | None = None
+    schema_: str | None = Field(None, alias="schema")
+    serviceBindingDigest: str | None = None
+    sourceChannelHeadDigest: str | None = None
+    sourceCheckpointDigest: str | None = None
+    sourceCheckpointSequence: int | None = None
+    sourceEffectHeadDigest: str | None = None
+    sourceEscrowHeadDigest: str | None = None
 
 
 class Proof(BaseModel):
@@ -184,17 +307,170 @@ class Terminal(BaseModel):
     result_id: str | None = None
 
 
-class Value3(BaseModel):
+class SequenceRange(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    abortDigest: str | None = None
+    first: int
+    last: int
+
+
+class Window(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    endAt: int
+    startAt: int
+
+
+class Range(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    anchorEpoch: int
+    checkpointAt: int
+    checkpointId: str
+    checkpointRoot: str
+    expectedCount: int
+    indexNamespace: str
+    queryIndexRoot: str
+    rangeProofDigest: str
+    selectedMemberRoot: str
+    sequenceRange: SequenceRange
+    signerKeyEpoch: int
+    sourceId: str
+    sourceKind: str
+    sourcePrefixCutoff: int
+    subjectKey: str
+    window: Window
+
+
+class EvidenceManifest(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    ranges: list[Range]
+
+
+class Identity3(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    claimId: str
+    key: Key
+    triggerInstanceId: str
+
+
+class Magnitude(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: str
+    value: int
+
+
+class CoverageAmount(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    currency: str
+    units: int
+
+
+class EvaluatorAuthority(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    authorityId: str
+    keyEpoch: int
+    keyId: str
+
+
+class Amount(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    currency: str
+    units: int
+
+
+class PayoutSchedule(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    amount: Amount
+    kind: str
+
+
+class Predicate(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: str
+    minEvents: int
+    thresholdBps: int
+
+
+class Body(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    beneficiaryId: str
+    boundCoverageBodyDigest: str
+    boundCoverageEnvelopeDigest: str
+    coverageAmount: CoverageAmount
+    coverageAuthorityId: str
+    effectiveFrom: int
+    effectiveUntil: int
+    evaluatorAuthority: EvaluatorAuthority
+    fundingFacilityId: str
+    issuedAt: int
+    maxCheckpointLagSeconds: int
+    payerId: str
+    payoutMode: PayoutMode
+    payoutRail: PayoutRail
+    payoutSchedule: PayoutSchedule
+    preActionAuthorityDigest: str
+    predicate: Predicate
+    schema_: str = Field(..., alias="schema")
+    subjectKey: str
+    windowAnchor: int
+    windowSeconds: int
+
+
+class SignedPolicy(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    body: Body
+    signature: str
+    signerKey: str
+
+
+class Trigger(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    evidenceManifest: EvidenceManifest
+    identity: Identity3
+    magnitude: Magnitude
+    schema_: str = Field(..., alias="schema")
+    signedPolicy: SignedPolicy
+
+
+class Value4(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
     actionDigest: str | None = None
     admissionHandoff: AdmissionHandoff2 | None = None
     anchorId: str | None = None
     atomDigest: str | None = None
+    channelId: str | None = None
+    claim: Claim | None = None
     disposition: Disposition | None = None
     effectKind: str | None = None
+    escrowReference: EscrowReference | None = None
     fence: int | None = None
     finalizationDigest: str | None = None
     firstDispatchOperationId: str | None = None
@@ -204,9 +480,12 @@ class Value3(BaseModel):
     intentProgress: list[IntentProgressItem] | None = None
     lastTransition: LastTransition | None = None
     lastTransitionDigest: str | None = None
+    latestSequence: int | None = None
+    latestStateDigest: str | None = None
     lifecycleFence: int | None = None
     namespace: str | None = None
     obligationId: str | None = None
+    openDigest: str | None = None
     operationId: str | None = None
     outputManifestDigest: str | None = None
     parametersDigest: str | None = None
@@ -225,8 +504,12 @@ class Value3(BaseModel):
     schema_: str | None = Field(None, alias="schema")
     slotId: str | None = None
     state: str | None = None
+    stateVersion: int | None = None
+    status: str | None = None
     target: Target | None = None
     terminal: Terminal | None = None
+    trigger: Trigger | None = None
+    trustedOpenedAt: int | None = None
     version: int | None = None
 
 
@@ -235,7 +518,16 @@ class State(BaseModel):
         extra="forbid",
     )
     storage: str
-    value: Value3
+    value: Value4
+
+
+class TerminalResult(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    result: Result
+    resultDigest: str
+    resultId: str
 
 
 class NextHead(BaseModel):
@@ -244,18 +536,19 @@ class NextHead(BaseModel):
     )
     anchorId: str
     effectIdempotencyKey: str | None = None
+    frost: Frost | None = None
     headVersion: int
     lifecycleFence: int
     lifecycleState: str
     namespace: str
     operationId: str | None = None
     predecessorDigest: str | None = None
-    quorum: Quorum | None = None
     resourceKey: ResourceKey
     resourceVersion: int
     schema_: str = Field(..., alias="schema")
     state: State
     stateDigest: str
+    terminalResult: TerminalResult | None = None
     trustedClockHighWater: int
 
 
@@ -301,7 +594,7 @@ class ChioEconomyStateBatchV1SignedBody(BaseModel):
     namespace: str
     nextHeadsRoot: str
     operationId: str | None = None
-    previousCheckpointDigest: str | None = None
+    previousCheckpointDigest: str
     requestReplays: list[RequestReplay]
     schema_: Literal["chio.economy.state-batch.v1"] = Field(..., alias="schema")
     signerKeyEpoch: int

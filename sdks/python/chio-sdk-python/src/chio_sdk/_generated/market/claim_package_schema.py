@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -272,7 +272,7 @@ class SupportBoundary40(BaseModel):
     underwritingDecisionsAuthoritative: bool
 
 
-class Body65(BaseModel):
+class Body67(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -290,7 +290,7 @@ class Exposure11(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body65
+    body: Body67
     signature: str
     signerKey: str
 
@@ -455,7 +455,7 @@ class SupportBoundary42(BaseModel):
     subjectScopedOnly: bool
 
 
-class Body66(BaseModel):
+class Body68(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -474,7 +474,7 @@ class Scorecard16(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body66
+    body: Body68
     signature: str
     signerKey: str
 
@@ -492,7 +492,7 @@ class SupportBoundary43(BaseModel):
     signedScorecardAuthoritative: bool
 
 
-class Body64(BaseModel):
+class Body66(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -514,12 +514,12 @@ class RiskPackage(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body64
+    body: Body66
     signature: str
     signerKey: str
 
 
-class Body63(BaseModel):
+class Body65(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -538,7 +538,7 @@ class QuoteRequest(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body63
+    body: Body65
     signature: str
     signerKey: str
 
@@ -577,7 +577,7 @@ class QuotedTerms(BaseModel):
     quotedPremiumAmount: QuotedPremiumAmount
 
 
-class Body62(BaseModel):
+class Body64(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -594,7 +594,7 @@ class QuoteResponse(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body62
+    body: Body64
     signature: str
     signerKey: str
 
@@ -615,7 +615,7 @@ class SelectedPremiumAmount(BaseModel):
     units: int
 
 
-class Body61(BaseModel):
+class Body63(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -635,7 +635,7 @@ class Placement(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body61
+    body: Body63
     signature: str
     signerKey: str
 
@@ -648,7 +648,7 @@ class PremiumAmount(BaseModel):
     units: int
 
 
-class Body60(BaseModel):
+class Body62(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -669,7 +669,7 @@ class BoundCoverage(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body60
+    body: Body62
     signature: str
     signerKey: str
 
@@ -713,7 +713,7 @@ class SupportBoundary44(BaseModel):
     underwritingDecisionsAuthoritative: bool
 
 
-class Body67(BaseModel):
+class Body69(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -731,7 +731,7 @@ class Exposure12(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body67
+    body: Body69
     signature: str
     signerKey: str
 
@@ -826,7 +826,7 @@ class Report8(BaseModel):
     supportBoundary: SupportBoundary45
 
 
-class Body68(BaseModel):
+class Body70(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -844,7 +844,7 @@ class LossEvent(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body68
+    body: Body70
     signature: str
     signerKey: str
 

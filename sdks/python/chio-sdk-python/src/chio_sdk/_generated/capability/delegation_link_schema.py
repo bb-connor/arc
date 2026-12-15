@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -36,10 +36,9 @@ class Attenuation(BaseModel):
     )
     constraint: Constraint | None = None
     max_invocations: int | None = None
-    new_expires_at: int | None = None
     operation: str | None = None
-    server_id: str | None = None
-    tool_name: str | None = None
+    server_id: str
+    tool_name: str
     type: str
 
 
@@ -66,9 +65,11 @@ class ChioDelegationLinkSignedBody(BaseModel):
     )
     aggregate_budget: AggregateBudget | None = None
     attenuations: list[Attenuation] | None = None
-    capability_id: str
+    capability_id: str | None = None
     cumulative_approval: CumulativeApproval | None = None
-    delegatee: str
-    delegator: str
-    scope_hash: str
-    timestamp: int
+    delegatee: str | None = None
+    delegator: str | None = None
+    fixture: str | None = None
+    n: int | None = None
+    scope_hash: str | None = None
+    timestamp: int | None = None

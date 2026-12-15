@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -21,7 +21,7 @@ class DenyRatio(BaseModel):
         extra="forbid",
     )
     state: str
-    value_ppm: int
+    value: float
 
 
 class BoundaryPressure(BaseModel):
@@ -38,7 +38,7 @@ class CompositeScore(BaseModel):
         extra="forbid",
     )
     state: str
-    value_ppm: int
+    value: float
 
 
 class BudgetReductionRate(BaseModel):
@@ -46,7 +46,7 @@ class BudgetReductionRate(BaseModel):
         extra="forbid",
     )
     state: str
-    value_ppm: int
+    value: float
 
 
 class ScopeReductionRate(BaseModel):
@@ -54,7 +54,7 @@ class ScopeReductionRate(BaseModel):
         extra="forbid",
     )
     state: str
-    value_ppm: int
+    value: float
 
 
 class Score(BaseModel):
@@ -62,7 +62,7 @@ class Score(BaseModel):
         extra="forbid",
     )
     state: str
-    value_ppm: int
+    value: float
 
 
 class TtlReductionRate(BaseModel):
@@ -70,7 +70,7 @@ class TtlReductionRate(BaseModel):
         extra="forbid",
     )
     state: str
-    value_ppm: int
+    value: float
 
 
 class DelegationHygiene(BaseModel):
@@ -89,7 +89,7 @@ class ActivityRatio(BaseModel):
         extra="forbid",
     )
     state: str
-    value_ppm: int
+    value: float
 
 
 class HistoryDepth(BaseModel):
@@ -126,7 +126,7 @@ class CancellationRate(BaseModel):
         extra="forbid",
     )
     state: str
-    value_ppm: int
+    value: float
 
 
 class CompletionRate(BaseModel):
@@ -134,7 +134,7 @@ class CompletionRate(BaseModel):
         extra="forbid",
     )
     state: str
-    value_ppm: int
+    value: float
 
 
 class IncompletionRate(BaseModel):
@@ -142,7 +142,7 @@ class IncompletionRate(BaseModel):
         extra="forbid",
     )
     state: str
-    value_ppm: int
+    value: float
 
 
 class Reliability(BaseModel):
@@ -161,7 +161,7 @@ class AverageUtilization(BaseModel):
         extra="forbid",
     )
     state: str
-    value_ppm: int
+    value: float
 
 
 class FitScore(BaseModel):
@@ -169,7 +169,7 @@ class FitScore(BaseModel):
         extra="forbid",
     )
     state: str
-    value_ppm: int
+    value: float
 
 
 class ResourceStewardship(BaseModel):
@@ -197,7 +197,7 @@ class Scorecard(BaseModel):
     composite_score: CompositeScore
     computed_at: int
     delegation_hygiene: DelegationHygiene
-    effective_weight_sum_ppm: int
+    effective_weight_sum: int
     history_depth: HistoryDepth
     incident_correlation: IncidentCorrelation
     least_privilege: LeastPrivilege
@@ -219,10 +219,10 @@ class ChioPortableReputationSummarySignedBody(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    acceptedImportedSignalCount: int | None = None
-    effectiveScorePpm: int
+    acceptedImportedSignalCount: int
+    effectiveScore: float
     expiresAt: int
-    importedSignalCount: int | None = None
+    importedSignalCount: int
     issuedAt: int
     issuerOperatorId: str
     probationary: bool

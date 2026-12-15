@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -60,7 +60,7 @@ from .correlated_finding_receipt_body_v1_schema import ChioCorrelatedFindingRece
 from .correlated_finding_v1_schema import ChioCorrelatedFindingV1, Digest, DigestItem, Identifier, Identifiers, Time
 from .declassification_consumption_receipt_body_v1_schema import ChioDeclassificationConsumptionReceiptBodyV1
 from .declassification_grant_body_schema import ChioDeclassificationGrantV1SignedBody, Owners, TargetLabel
-from .declassification_grant_schema import Body, Body154, Digest32, Digest32Item, FlowIdentifier, SignedDeclassificationGrant, TargetLabel
+from .declassification_grant_schema import Body, Body157, Digest32, Digest32Item, FlowIdentifier, SignedDeclassificationGrant, TargetLabel
 from .declassification_outcome_receipt_body_v1_schema import ChioDeclassificationOutcomeReceiptBodyV1, ToState
 from .detector_health_receipt_body_v1_schema import ChioDetectorHealthReceiptBodyV1, Digest, DigestItem, GroupBinding, GroupBinding1, GroupBinding2, Header, HealthKind, Identifier, Policy, Time, Watermark, Watermark1, Watermark2, Watermark3
 from .effect_transition_receipt_body_v1_schema import ChioEffectTransitionReceiptBodyV1, Effect, Header, JsonSafePositiveInteger, Kind, Outcome, Outcome2, Outcome3, Outcome4, Outcome5, Outcome6, Outcome7, Target, Target4, Target6, Target7, Target8
@@ -90,10 +90,10 @@ from .lift_rollback_completion_receipt_body_v1_schema import ChioLiftOrRollbackC
 from .mcp_cage_launch_policy_body_schema import Annotations, ChioMcpCageLaunchPolicyV1SignedBody, EnterpriseMigration, EnvironmentVariable, ExecutionIdentity, Head, InputSchema, Key, Limits, Manifest, NetworkDestination, OperatorCeilings, ReadPath, Receipt, RequiredPermissions, Runtime, RuntimeFile, SignedManifest, SupplementaryGid, Tool, WritePath
 from .mcp_cage_launch_policy_v1_schema import AbsoluteCanonicalPath, BrokerBinding, BrokerBinding1, BrokerBinding2, BrokerPeerIdentity, ChioSignedMcpCageLaunchPolicyV1, Digest, EnterpriseMigration, EnvironmentVariable, Identifier, Limits, MigrationHead, MigrationKey, NativeSyscallProfile, NonzeroDigest32, NonzeroDigest32Item, OperatorCeilings, PolicyBody, PublicKey, ReceiptRuntime, Runtime, Signature, TargetArgvItem
 from .response_completion_receipt_body_v1_schema import ChioResponseCompletionReceiptBodyV1, CompletionOutcome, CompletionOutcome1, CompletionOutcome2, CompletionOutcome3, DispatchApproval, DispatchApproval1, DispatchApproval2, Effect, ExecutionDispatch, FinalState, Header
-from .response_effect_v1_schema import CanonicalContributionItem, ChioResponseEffectV1, Digest, DigestItem, Identifier, Kind, Target, Target21, Target22, Target23, Target24
+from .response_effect_v1_schema import CanonicalContributionItem, ChioResponseEffectV1, Digest, DigestItem, Identifier, Kind, Target, Target24, Target25, Target26, Target27
 from .response_plan_receipt_body_v1_schema import ChioResponsePlanReceiptBodyV1
 from .response_plan_v1_schema import ApprovalRequirement, ApprovalRequirement1, ApprovalRequirement2, ChioResponsePlanV1, Digest, DigestItem, ExecutionBinding, Identifier, Mode, OperatorCapability, SchemaVersion, Time
-from .response_state_transition_receipt_body_v1_schema import Cause, ChioResponseStateTransitionReceiptBodyV1, Digest, DigestItem, Header, Header4, Identifier, Policy, Response, State, Time
+from .response_state_transition_receipt_body_v1_schema import Cause, ChioResponseStateTransitionReceiptBodyV1, Digest, DigestItem, Header, Header5, Identifier, Policy, Response, State, Time
 from .scheduler_health_receipt_body_v1_schema import ChioSchedulerHealthReceiptBodyV1
 from .security_event_body_v1_schema import ChioSecurityEventBodyV1, EventKind, Identifier, Severity, Subject, Time, TrustClass
 from .signed_security_event_envelope_v1_schema import ChioSignedSecurityEventProvenanceEnvelopeV1, PublicKey, Signature
@@ -128,7 +128,7 @@ __all__ = [
     "AuthorizeHoldRequest",
     "Bindings",
     "Body",
-    "Body154",
+    "Body157",
     "BodyItem",
     "BrokerBinding",
     "BrokerBinding1",
@@ -317,7 +317,7 @@ __all__ = [
     "Hash",
     "Head",
     "Header",
-    "Header4",
+    "Header5",
     "HeaderName",
     "HeaderNames",
     "HealthKind",
@@ -453,10 +453,10 @@ __all__ = [
     "SupplementaryGid",
     "SyscallArgumentConstraint",
     "Target",
-    "Target21",
-    "Target22",
-    "Target23",
     "Target24",
+    "Target25",
+    "Target26",
+    "Target27",
     "Target4",
     "Target6",
     "Target7",

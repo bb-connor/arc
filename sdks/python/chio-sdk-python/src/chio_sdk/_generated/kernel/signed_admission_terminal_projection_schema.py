@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -14,6 +14,20 @@ from __future__ import annotations
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class AuthorizationConsumption(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    authorizationReceiptId: str
+    consumedAtUnixMs: int
+    consumerReceiptId: str
+    parameterHash: str
+    requestId: str
+    sessionId: str
+    tenantId: str | None = None
+    toolCallId: str
 
 
 class StoreFence(BaseModel):
@@ -82,6 +96,9 @@ class Attachment(BaseModel):
     BudgetHoldId: str | None = None
     ChannelReservationDigest: str | None = None
     ChannelReservationProposalDigest: str | None = None
+    ExecutionNonceId: str | None = None
+    ExecutionNonceIssuanceDigest: str | None = None
+    ExecutionNoncePreflightDigest: str | None = None
     PaymentParticipantId: str | None = None
     SupplementalAuthorizationDigest: str | None = None
     ThresholdProposalHash: str | None = None
@@ -187,6 +204,9 @@ class Attachment1(BaseModel):
     BudgetHoldId: str | None = None
     ChannelReservationDigest: str | None = None
     ChannelReservationProposalDigest: str | None = None
+    ExecutionNonceId: str | None = None
+    ExecutionNonceIssuanceDigest: str | None = None
+    ExecutionNoncePreflightDigest: str | None = None
     PaymentParticipantId: str | None = None
     SupplementalAuthorizationDigest: str | None = None
     ThresholdProposalHash: str | None = None
@@ -286,16 +306,15 @@ class ChioSignedAdmissionTerminalProjectionSignedBody(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    authorization_consumption: None = None
-    context: Context | None = None
-    manifest_json: str | None = None
+    authorization_consumption: AuthorizationConsumption | None = None
+    context: Context
+    manifest_json: str
     observer: Observer | None = None
-    operation_id: str | None = None
-    projection_json: str | None = None
-    records: list[Record] | None = None
+    projection_json: str
+    records: list[Record]
     schema_: Literal["chio.signed-admission-terminal-projection.v1"] = Field(
         ..., alias="schema"
     )
-    signer_key: str | None = None
-    source_operation: SourceOperation | None = None
-    terminal_operation: TerminalOperation | None = None
+    signer_key: str
+    source_operation: SourceOperation
+    terminal_operation: TerminalOperation

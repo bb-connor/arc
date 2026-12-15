@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -22,7 +22,7 @@ from .budget_snapshot_anchor_commitment_schema import ChioBudgetSnapshotAnchorCo
 from .caller_delivery_report_body_schema import ChioCallerDeliveryReportV1SignedBody, Executor, Output, RealizedCost
 from .caller_delivery_report_schema import ChioSignedCallerDeliveryReport, RealizedCost, Report
 from .caller_dispatch_authorization_body_schema import ChioCallerDispatchAuthorizationV1SignedBody, Committed, DispatchCommit, DispatchLaunch, Executor, Invocation, ProviderAttempt, StoreFence
-from .caller_dispatch_authorization_schema import Authorization, CallerDigest, CallerDispatchLaunch, CallerExecutor, CallerIdentifier, CallerPositiveInteger, CallerPublicKey, CallerSignature, ChioSignedCallerDispatchAuthorization, Committed, DispatchCommit, Invocation, LaunchRef, NativeLaunch, ProviderAttempt, StoreFence, WorkerProfile
+from .caller_dispatch_authorization_schema import Authorization, CallerDigest, CallerDispatchLaunch, CallerExecutor, CallerIdentifier, CallerKeyId, CallerPositiveInteger, CallerPublicKey, CallerSignature, ChioSignedCallerDispatchAuthorization, Committed, DispatchCommit, Invocation, LaunchRef, NativeLaunch, ProviderAttempt, StoreFence, WorkerProfile
 from .capability_list_schema import ChioKernelmessageCapabilityList
 from .capability_revoked_schema import ChioKernelmessageCapabilityRevoked
 from .checkpoint_statement_schema import ChioCheckpointStatementSignedBody
@@ -34,20 +34,22 @@ from .execution_nonce_body_schema import BoundTo, ChioExecutionNonceSignedBody
 from .execution_nonce_schema import BoundTo, ChioSignedExecutionNonce, Nonce, Schema
 from .heartbeat_schema import ChioKernelmessageHeartbeat
 from .operation_execution_nonce_body_schema import BoundTo, ChioOperationExecutionNonceSignedBody, Nonce
-from .session_anchor_schema import AuthContext, ChioSessionAnchorSignedBody, EnterpriseIdentity, FederatedClaims, Method, ProofBinding
+from .session_anchor_schema import AttributeSources, AuthContext, ChioSessionAnchorSignedBody, EnterpriseIdentity, FederatedClaims, Method, ProofBinding
 from .session_compliance_certificate_schema import ChioSessionComplianceCertificateSignedBody
-from .signed_admission_terminal_projection_schema import Attachment, Attachment1, Binding, Binding7, BrokerAttempt, ChioSignedAdmissionTerminalProjectionSignedBody, Context, DispatchCommit, DispatchCommit4, DispatchLaunch, EconomicMutation, Incident, Observer, ParticipantRequirements, Pending, ProviderAttempt, Receipt, Record, RequestBinding, RequestBinding1, SourceOperation, StoreFence, TerminalOperation, TerminalReplay
+from .signed_admission_terminal_projection_schema import Attachment, Attachment1, AuthorizationConsumption, Binding, Binding7, BrokerAttempt, ChioSignedAdmissionTerminalProjectionSignedBody, Context, DispatchCommit, DispatchCommit4, DispatchLaunch, EconomicMutation, Incident, Observer, ParticipantRequirements, Pending, ProviderAttempt, Receipt, Record, RequestBinding, RequestBinding1, SourceOperation, StoreFence, TerminalOperation, TerminalReplay
 from .signer_readiness_probe_schema import ChioSignerReadinessProbeSignedBody
 from .stop_operator_config_approval_schema import ChioStopOperatorConfigApprovalSignedBody
 from .stop_operator_config_schema import ChioStopOperatorConfigSignedBody, Permissions, Principal, Roster, Scope
 from .tool_call_chunk_schema import ChioKernelmessageToolCallChunk
-from .tool_call_response_schema import ChioKernelmessageToolCallResponse, Detail, Error, Error10, Error11, Error12, Error13, Error14, Result, Result22, Result23, Result24, Result25
+from .tool_call_response_schema import ChioKernelmessageToolCallResponse, Detail, Error, Error10, Error11, Error12, Error13, Error14, Result, Result23, Result24, Result25, Result26
 
 __all__ = [
     "Attachment",
     "Attachment1",
+    "AttributeSources",
     "AuthContext",
     "Authorization",
+    "AuthorizationConsumption",
     "Binding",
     "Binding7",
     "Body",
@@ -57,6 +59,7 @@ __all__ = [
     "CallerDispatchLaunch",
     "CallerExecutor",
     "CallerIdentifier",
+    "CallerKeyId",
     "CallerPositiveInteger",
     "CallerPublicKey",
     "CallerSignature",
@@ -141,10 +144,10 @@ __all__ = [
     "RequestBinding",
     "RequestBinding1",
     "Result",
-    "Result22",
     "Result23",
     "Result24",
     "Result25",
+    "Result26",
     "Roster",
     "Schema",
     "Scope",

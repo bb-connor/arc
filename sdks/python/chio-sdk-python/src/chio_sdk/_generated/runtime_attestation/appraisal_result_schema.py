@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -21,9 +21,11 @@ class NormalizedAssertions(BaseModel):
         extra="forbid",
     )
     attestationType: str
+    hardwareModel: str | None = None
     runtimeIdentity: str
-    workloadIdentityScheme: str
-    workloadIdentityUri: str
+    secureBoot: str | None = None
+    workloadIdentityScheme: str | None = None
+    workloadIdentityUri: str | None = None
 
 
 class NormalizedClaim(BaseModel):
@@ -43,6 +45,9 @@ class VendorClaims(BaseModel):
         extra="forbid",
     )
     attestationType: str
+    audiences: list[str] | None = None
+    hardwareModel: str | None = None
+    secureBoot: str | None = None
 
 
 class Claims(BaseModel):
@@ -113,7 +118,7 @@ class Appraisal(BaseModel):
     policy: Policy
     schema_: str = Field(..., alias="schema")
     verifier: Verifier
-    workloadIdentity: WorkloadIdentity
+    workloadIdentity: WorkloadIdentity | None = None
 
 
 class ExporterPolicyOutcome(BaseModel):
@@ -122,6 +127,7 @@ class ExporterPolicyOutcome(BaseModel):
     )
     accepted: bool
     effectiveTier: str
+    reason: str | None = None
     trustPolicyConfigured: bool
 
 
@@ -130,7 +136,7 @@ class Subject(BaseModel):
         extra="forbid",
     )
     runtimeIdentity: str
-    workloadIdentity: WorkloadIdentity
+    workloadIdentity: WorkloadIdentity | None = None
 
 
 class ChioRuntimeAttestationAppraisalResultSignedBody(BaseModel):

@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -36,7 +36,7 @@ class ChioFindingPurchaseRecordV1SignedBody(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    accepted_bid_ref: str
+    accepted_bid_envelope_sha256: str
     accepted_price: AcceptedPrice
     authoritative_payment_operation_id: str
     buyer: str
@@ -52,5 +52,5 @@ class ChioFindingPurchaseRecordV1SignedBody(BaseModel):
     realized_spend: RealizedSpend
     recorded_at: int
     schema_: Literal["chio.finding.purchase-record.v1"] = Field(..., alias="schema")
-    seller_backing_ref: str
-    venue_admission_ref: str
+    seller_backing_envelope_sha256: str
+    venue_admission_envelope_sha256: str

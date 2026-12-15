@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -62,7 +62,11 @@ class Scope(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
+    allowedActorKinds: list[str] | None = None
+    allowedAdmissionClasses: list[str] | None = None
+    allowedListingOperatorIds: list[str] | None = None
     namespace: str
+    policyReference: str | None = None
 
 
 class ChioRegistryMarketFeeScheduleSignedBody(BaseModel):
@@ -71,9 +75,10 @@ class ChioRegistryMarketFeeScheduleSignedBody(BaseModel):
     )
     bondRequirements: list[BondRequirement]
     disputeFee: DisputeFee
-    expiresAt: int
+    expiresAt: int | None = None
     feeScheduleId: str
     governingOperatorId: str
+    governingOperatorName: str | None = None
     issuedAt: int
     issuedBy: str
     marketParticipationFee: MarketParticipationFee

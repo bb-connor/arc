@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -150,7 +150,7 @@ class SupportBoundary(BaseModel):
     sourceOfFundsAuthoritative: bool
 
 
-class Body134(BaseModel):
+class Body136(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -168,7 +168,7 @@ class CapitalBook(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body134
+    body: Body136
     signature: str
     signerKey: str
 
@@ -326,7 +326,7 @@ class Report(BaseModel):
     terms: Terms
 
 
-class Body141(BaseModel):
+class Body143(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -342,7 +342,7 @@ class Bond(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body141
+    body: Body143
     signature: str
     signerKey: str
 
@@ -442,7 +442,7 @@ class SupportBoundary80(BaseModel):
     underwritingDecisionsAuthoritative: bool
 
 
-class Body147(BaseModel):
+class Body149(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -460,7 +460,7 @@ class Exposure26(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body147
+    body: Body149
     signature: str
     signerKey: str
 
@@ -625,7 +625,7 @@ class SupportBoundary82(BaseModel):
     subjectScopedOnly: bool
 
 
-class Body148(BaseModel):
+class Body150(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -644,7 +644,7 @@ class Scorecard31(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body148
+    body: Body150
     signature: str
     signerKey: str
 
@@ -662,7 +662,7 @@ class SupportBoundary83(BaseModel):
     signedScorecardAuthoritative: bool
 
 
-class Body146(BaseModel):
+class Body148(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -684,12 +684,12 @@ class RiskPackage(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body146
+    body: Body148
     signature: str
     signerKey: str
 
 
-class Body145(BaseModel):
+class Body147(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -708,7 +708,7 @@ class QuoteRequest(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body145
+    body: Body147
     signature: str
     signerKey: str
 
@@ -747,7 +747,7 @@ class QuotedTerms(BaseModel):
     quotedPremiumAmount: QuotedPremiumAmount
 
 
-class Body144(BaseModel):
+class Body146(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -764,7 +764,7 @@ class QuoteResponse(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body144
+    body: Body146
     signature: str
     signerKey: str
 
@@ -785,7 +785,7 @@ class SelectedPremiumAmount(BaseModel):
     units: int
 
 
-class Body143(BaseModel):
+class Body145(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -804,7 +804,7 @@ class Placement(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body143
+    body: Body145
     signature: str
     signerKey: str
 
@@ -817,7 +817,7 @@ class PremiumAmount(BaseModel):
     units: int
 
 
-class Body142(BaseModel):
+class Body144(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -838,7 +838,7 @@ class BoundCoverage(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body142
+    body: Body144
     signature: str
     signerKey: str
 
@@ -882,7 +882,7 @@ class SupportBoundary84(BaseModel):
     underwritingDecisionsAuthoritative: bool
 
 
-class Body149(BaseModel):
+class Body151(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -900,7 +900,7 @@ class Exposure27(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body149
+    body: Body151
     signature: str
     signerKey: str
 
@@ -987,7 +987,7 @@ class Report18(BaseModel):
     supportBoundary: SupportBoundary85
 
 
-class Body150(BaseModel):
+class Body152(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -1005,12 +1005,12 @@ class LossEvent(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body150
+    body: Body152
     signature: str
     signerKey: str
 
 
-class Body140(BaseModel):
+class Body142(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -1033,7 +1033,7 @@ class Claim(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body140
+    body: Body142
     signature: str
     signerKey: str
 
@@ -1046,7 +1046,7 @@ class CoveredAmount(BaseModel):
     units: int
 
 
-class Body139(BaseModel):
+class Body141(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -1064,12 +1064,12 @@ class ProviderResponse(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body139
+    body: Body141
     signature: str
     signerKey: str
 
 
-class Body138(BaseModel):
+class Body140(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -1085,12 +1085,12 @@ class Dispute(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body138
+    body: Body140
     signature: str
     signerKey: str
 
 
-class Body137(BaseModel):
+class Body139(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -1108,7 +1108,7 @@ class Adjudication(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body137
+    body: Body139
     signature: str
     signerKey: str
 
@@ -1144,7 +1144,7 @@ class SupportBoundary86(BaseModel):
     externalExecutionAuthoritative: bool
 
 
-class Body151(BaseModel):
+class Body153(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -1175,7 +1175,7 @@ class CapitalInstruction(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body151
+    body: Body153
     signature: str
     signerKey: str
 
@@ -1188,7 +1188,7 @@ class PayoutAmount(BaseModel):
     units: int
 
 
-class Body136(BaseModel):
+class Body138(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -1204,12 +1204,12 @@ class PayoutInstruction(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body136
+    body: Body138
     signature: str
     signerKey: str
 
 
-class Body135(BaseModel):
+class Body137(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -1226,7 +1226,7 @@ class PayoutReceipt(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body135
+    body: Body137
     signature: str
     signerKey: str
 
@@ -1265,7 +1265,7 @@ class Topology(BaseModel):
     payer: Payer
 
 
-class Body132(BaseModel):
+class Body134(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -1287,7 +1287,7 @@ class SettlementInstruction(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body132
+    body: Body134
     signature: str
     signerKey: str
 

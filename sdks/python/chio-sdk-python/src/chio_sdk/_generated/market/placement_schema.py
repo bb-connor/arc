@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -320,7 +320,7 @@ class SupportBoundary93(BaseModel):
     subjectScopedOnly: bool
 
 
-class Body170(BaseModel):
+class Body179(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -339,7 +339,7 @@ class Scorecard34(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body170
+    body: Body179
     signature: str
     signerKey: str
 
@@ -357,7 +357,7 @@ class SupportBoundary94(BaseModel):
     signedScorecardAuthoritative: bool
 
 
-class Body168(BaseModel):
+class Body177(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -379,12 +379,12 @@ class RiskPackage(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body168
+    body: Body177
     signature: str
     signerKey: str
 
 
-class Body167(BaseModel):
+class Body176(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -403,7 +403,7 @@ class QuoteRequest(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body167
+    body: Body176
     signature: str
     signerKey: str
 
@@ -442,7 +442,7 @@ class QuotedTerms(BaseModel):
     quotedPremiumAmount: QuotedPremiumAmount
 
 
-class Body166(BaseModel):
+class Body175(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -459,7 +459,7 @@ class QuoteResponse(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body166
+    body: Body175
     signature: str
     signerKey: str
 

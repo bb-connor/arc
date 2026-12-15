@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -12,9 +12,9 @@ from __future__ import annotations
 
 from .appraisal_report_schema import Appraisal, Artifact, ChioRuntimeAttestationAppraisalReportSignedBody, Claims, Evidence, NormalizedAssertions, NormalizedClaim, Policy, PolicyOutcome, Reason, VendorClaims, Verifier
 from .appraisal_result_schema import Appraisal, ChioRuntimeAttestationAppraisalResultSignedBody, Claims, Evidence, ExporterPolicyOutcome, NormalizedAssertions, NormalizedClaim, Policy, Reason, Subject, VendorClaims, Verifier, WorkloadIdentity
-from .evidence_schema import AwsNitro, AzureMaa, ChioRuntimeAttestationEvidenceSignedBody, Claims, Pcrs, WorkloadIdentity
+from .evidence_schema import AwsNitro, AzureMaa, ChioRuntimeAttestationEvidenceSignedBody, Claims, EnterpriseVerifier, Pcrs, WorkloadIdentity
 from .reference_values_schema import ChioRuntimeAttestationReferenceValuesSignedBody, Measurements
-from .trust_bundle_schema import Body, Body200, ChioRuntimeAttestationTrustBundleSignedBody, Descriptor, Measurements, ReferenceValue
+from .trust_bundle_schema import Body, Body210, ChioRuntimeAttestationTrustBundleSignedBody, Descriptor, Measurements, ReferenceValue
 from .verifier_descriptor_schema import ChioRuntimeAttestationVerifierDescriptorSignedBody
 
 __all__ = [
@@ -23,7 +23,7 @@ __all__ = [
     "AwsNitro",
     "AzureMaa",
     "Body",
-    "Body200",
+    "Body210",
     "ChioRuntimeAttestationAppraisalReportSignedBody",
     "ChioRuntimeAttestationAppraisalResultSignedBody",
     "ChioRuntimeAttestationEvidenceSignedBody",
@@ -32,6 +32,7 @@ __all__ = [
     "ChioRuntimeAttestationVerifierDescriptorSignedBody",
     "Claims",
     "Descriptor",
+    "EnterpriseVerifier",
     "Evidence",
     "ExporterPolicyOutcome",
     "Measurements",

@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -14,7 +14,7 @@ from .aggregate_budget_root_body_schema import ChioAggregateBudgetRootV1SignedBo
 from .aggregate_budget_root_schema import AggregateRootKeyId, AggregateRootSignature, Body, ChioAggregateBudgetRootBinding
 from .aggregate_invocation_budget_schema import ChioAggregateInvocationBudget, ChioAggregateInvocationBudget1, ChioAggregateInvocationBudget2
 from .capabilities_schema import ChioCapabilityNegotiationV1
-from .capability_body_schema import AggregateBudget, AggregateInvocationBudget, Attenuation, AttenuationProof, Binding, Body, Caveat, ChioCapabilityV1SignedBody, Constraint, CumulativeApproval, CumulativeApproval1, DelegationChainItem, Grant, MaxCostPerInvocation, MaxTotalCost, NormalizedSubsetProof, PromptGrant, ResourceGrant, RootBinding, Scope, ScopeAttenuation, SubsetRelation
+from .capability_body_schema import AggregateBudget, AggregateInvocationBudget, Attenuation, AttenuationProof, Binding, Body, Body21, ChioCapabilityV1SignedBody, Constraint, Constraint2, CumulativeApproval, CumulativeApproval1, CumulativeApprovalRootBinding, DelegationChainItem, Grant, MaxCostPerInvocation, MaxTotalCost, NormalizedSubsetProof, PromptGrant, ResourceGrant, RootBinding, Scope, ScopeAttenuation, Settlement, SubsetRelation, Threshold, Value
 from .cumulative_approval_root_body_schema import ChioCumulativeApprovalRootV1SignedBody, Threshold
 from .cumulative_approval_root_schema import Body, ChioCumulativeApprovalRootBinding, CumulativeRootKeyId, CumulativeRootMonetaryAmount, CumulativeRootSignature
 from .delegation_link_schema import AggregateBudget, Attenuation, Binding, ChioDelegationLinkSignedBody, Constraint, CumulativeApproval
@@ -27,7 +27,7 @@ from .security_binding_schema import ChioCapabilitySecurityBinding, SecurityBind
 from .supplemental_authorization_schema import ChioOpaqueSupplementalAuthorization
 from .threshold_approval_proposal_body_schema import ChioThresholdApprovalProposalV1SignedBody
 from .threshold_approval_proposal_schema import ChioThresholdApprovalProposal, ThresholdProposalPublicKey, ThresholdProposalSignature
-from .token_schema import Attenuation, AttenuationProof, AttenuationWitness, Caveat, ChioCapabilitytoken, ChioScope, Constraint, CumulativeApprovalDelegableConstraint, CumulativeApprovalDirectConstraint, DelegationLink, GenericConstraint, GrantKind, GrantSubsetRelation, Kind, MonetaryAmount, Operation, PromptGrant, RequireApprovalAboveConstraint, ResourceGrant, ScopeAttenuation, Subset, ToolGrant, Value, Value12, Value13
+from .token_schema import Attenuation, AttenuationProof, AttenuationWitness, Caveat, ChioCapabilitytoken, ChioScope, Constraint, CumulativeApprovalDelegableConstraint, CumulativeApprovalDirectConstraint, DelegationLink, GenericConstraint, GrantKind, GrantSubsetRelation, Kind, MonetaryAmount, Operation, PromptGrant, RequireApprovalAboveConstraint, ResourceGrant, ScopeAttenuation, Subset, ToolGrant, Value, Value13, Value14
 from .verified_approval_set_schema import ChioVerifiedApprovalSetBody, TokenDigest
 
 __all__ = [
@@ -40,6 +40,7 @@ __all__ = [
     "AttenuationWitness",
     "Binding",
     "Body",
+    "Body21",
     "Caveat",
     "ChioAggregateBudgetRootBinding",
     "ChioAggregateBudgetRootV1SignedBody",
@@ -64,10 +65,12 @@ __all__ = [
     "ChioThresholdApprovalProposalV1SignedBody",
     "ChioVerifiedApprovalSetBody",
     "Constraint",
+    "Constraint2",
     "CumulativeApproval",
     "CumulativeApproval1",
     "CumulativeApprovalDelegableConstraint",
     "CumulativeApprovalDirectConstraint",
+    "CumulativeApprovalRootBinding",
     "CumulativeRootKeyId",
     "CumulativeRootMonetaryAmount",
     "CumulativeRootSignature",
@@ -93,6 +96,7 @@ __all__ = [
     "Scope",
     "ScopeAttenuation",
     "SecurityBindingText",
+    "Settlement",
     "Subset",
     "SubsetRelation",
     "Threshold",
@@ -101,6 +105,6 @@ __all__ = [
     "TokenDigest",
     "ToolGrant",
     "Value",
-    "Value12",
     "Value13",
+    "Value14",
 ]

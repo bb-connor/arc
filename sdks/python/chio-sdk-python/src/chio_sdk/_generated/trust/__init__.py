@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -10,9 +10,9 @@
 
 from __future__ import annotations
 
-from .agent_passport_presentation_response_schema import ActivityRatio, AverageUtilization, BoundaryPressure, BudgetReductionRate, CancellationRate, Challenge, ChioAgentPassportPresentationResponseSignedBody, CompletionRate, CompositeScore, Credential, CredentialSubject, DelegationHygiene, DenyRatio, Evidence, FitScore, HistoryDepth, IncidentCorrelation, IncompletionRate, LeastPrivilege, Metrics, Passport, Policy, Proof, Query, Reliability, ResourceStewardship, ScopeReductionRate, Score, Score2, Score3, Specialization, TtlReductionRate
+from .agent_passport_presentation_response_schema import ActivityRatio, AverageUtilization, BoundaryPressure, BudgetReductionRate, CancellationRate, Challenge, ChioAgentPassportPresentationResponseSignedBody, CompletionRate, CompositeScore, Credential, CredentialSubject, DelegationHygiene, DenyRatio, Evidence, FitScore, HistoryDepth, IncidentCorrelation, IncompletionRate, LeastPrivilege, Metrics, Passport, Policy, PolicyRef, Proof, Query, Reliability, ResourceStewardship, ScopeReductionRate, Score, Score2, Score3, Specialization, TtlReductionRate
 from .fincred_premium_history_body_schema import Artifact, AuditPathItem, Body, ChioFincredPremiumHistoryV1SignedBody, Claims, CommittedLeaf, CredentialSubject, Evidence, IndexProof, Leaf, LowerBoundary, QueryKey, QuotedAmount, SourceCompletenessAttestation, SourceDisclosure, UpperBoundary, Window
-from .fincred_settlement_reliability_body_schema import Artifact, AuditPathItem, Body, ChioFincredSettlementReliabilityV1SignedBody, Claims, CommittedLeaf, CredentialSubject, Evidence, IndexProof, IndexProof2, IndexProof3, Leaf, Leaf2, Leaf3, LeafProof, LeafProof1, LowerBoundary, LowerBoundary2, QueryKey, QueryKey2, QueryKey3, Role, SourceArtifactDigest, SourceCompletenessAttestation, SourceDisclosure, SourceEvidenceClass, SourceFamily, UpperBoundary, UpperBoundary2, Window, Window3
+from .fincred_settlement_reliability_body_schema import Artifact, AuditPathItem, Body, ChioFincredSettlementReliabilityV1SignedBody, Claims, CommittedLeaf, CredentialSubject, Evidence, IndexProof, IndexProof2, IndexProof3, Leaf, Leaf2, Leaf3, LeafProof, LeafProof1, LowerBoundary, LowerBoundary2, QueryKey, QueryKey2, QueryKey3, Role, SourceArtifactDigest, SourceCompletenessAttestation, SourceDisclosure, SourceEvidenceClass, SourceFamily, UpperBoundary, UpperBoundary2, Window, Window5
 from .fincred_source_checkpoint_body_schema import ChioFincredSourceCheckpointV1SignedBody, IndexProof, Leaf, Leaf5, LeafProof, LeafProof3, LowerBoundary, QueryKey, UpperBoundary, Window
 from .fincred_source_completeness_attestation_body_schema import AuditPathItem, ChioFincredSourceCompletenessAttestationV1SignedBody, CommittedLeaf, IndexProof, Leaf, LowerBoundary, QueryKey, UpperBoundary, Window
 from .fincred_source_member_body_schema import ChioFincredSourceMemberV1SignedBody, QueryKey
@@ -102,6 +102,7 @@ __all__ = [
     "Passport",
     "PassportStatusDistribution",
     "Policy",
+    "PolicyRef",
     "Proof",
     "Query",
     "QueryKey",
@@ -129,5 +130,5 @@ __all__ = [
     "UpperBoundary",
     "UpperBoundary2",
     "Window",
-    "Window3",
+    "Window5",
 ]

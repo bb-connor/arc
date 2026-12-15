@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
+# Schema sha256: 5876feceb7fe70926a36c32819eafca5ce52ffec0bcb1807ebd2f4034fd1ad84
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -54,21 +54,21 @@ class ChioFindingBondBackingV1SignedBody(BaseModel):
     allocation_id: str
     appeal_horizon_secs: int
     audit_horizon_secs: int
-    authorization_ref: str
+    authorization_envelope_sha256: str
     bond_class: str
     claim_horizon_secs: int
     collateral_authority: str
     expires_at: int
     fee_requirement_sha256: str
-    fee_schedule_ref: str
+    fee_schedule_envelope_sha256: str
     finding_id: str
     issued_at: int
     listing_id: str
     locked_amount: LockedAmount
     maximum_sale_exposure: MaximumSaleExposure
-    profile_ref: str
+    profile_envelope_sha256: str
     schema_: Literal["chio.finding.bond-backing.v1"] = Field(..., alias="schema")
     seller: str
     settlement_buffer_secs: int
-    terms_ref: str
+    terms_envelope_sha256: str
     vault: Vault
