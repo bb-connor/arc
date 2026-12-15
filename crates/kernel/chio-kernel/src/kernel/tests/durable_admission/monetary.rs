@@ -79,12 +79,14 @@ impl BudgetedFixture {
         assert!(verified.matches_verified_token_body(&request.capability));
         self.enrollment
             .enroll_budgeted_local(
-                kernel,
-                self.snapshot.clone(),
-                &self.policy,
-                request,
+                crate::kernel::admission_coordinator::EnrollmentInput {
+                    kernel,
+                    snapshot: self.snapshot.clone(),
+                    policy: &self.policy,
+                    request,
+                    subject,
+                },
                 &verified,
-                subject,
                 self.expected_payment,
             )
             .expect("enroll exact budgeted admission");

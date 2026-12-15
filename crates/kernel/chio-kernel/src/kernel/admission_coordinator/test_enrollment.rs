@@ -32,6 +32,16 @@ use chio_core_types::crypto::{AuthorityRole, PublicKey};
 use chio_kernel_core::VerifiedCapability;
 use std::sync::OnceLock;
 
+/// The kernel, authority snapshot, issuance policy, request and independent
+/// subject every test pre-enrollment starts from.
+pub(in crate::kernel) struct EnrollmentInput<'a> {
+    pub(in crate::kernel) kernel: &'a ChioKernel,
+    pub(in crate::kernel) snapshot: Arc<KernelAuthoritySnapshot>,
+    pub(in crate::kernel) policy: &'a ChioScope,
+    pub(in crate::kernel) request: &'a ToolCallRequest,
+    pub(in crate::kernel) subject: &'a PublicKey,
+}
+
 pub(in crate::kernel) struct TestAdmissionEnrollment {
     plain: OnceLock<corroboration::PlainOriginal>,
     expected_hook: Option<PostInvocationHookIdentity>,
@@ -140,14 +150,17 @@ impl TestAdmissionEnrollment {
     /// The caller declares the payment participant before any budget mutation.
     pub(in crate::kernel) fn enroll_budgeted_local(
         &self,
-        kernel: &ChioKernel,
-        snapshot: Arc<KernelAuthoritySnapshot>,
-        policy: &ChioScope,
-        request: &ToolCallRequest,
+        input: EnrollmentInput<'_>,
         verified: &VerifiedCapability,
-        subject: &PublicKey,
         expected_payment: bool,
     ) -> Result<(), KernelError> {
+        let EnrollmentInput {
+            kernel,
+            snapshot,
+            policy,
+            request,
+            subject,
+        } = input;
         self.enroll(
             kernel,
             snapshot,

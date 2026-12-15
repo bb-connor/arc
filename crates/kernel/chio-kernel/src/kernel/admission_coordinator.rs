@@ -14,7 +14,7 @@ mod authority_profile;
 mod test_enrollment;
 #[cfg(test)]
 pub(in crate::kernel) use test_enrollment::{
-    CumulativeEnrollment, CumulativeProfile, TestAdmissionEnrollment,
+    CumulativeEnrollment, CumulativeProfile, EnrollmentInput, TestAdmissionEnrollment,
 };
 #[path = "admission_coordinator/dpop_acquisition.rs"]
 mod dpop_acquisition;
@@ -639,8 +639,7 @@ struct ToolAdmissionBindingInput<'a, 'g> {
     security_binding: Option<&'a crate::admission_operation::AdmissionSecurityBindingV1>,
     authority_profile: &'a crate::admission_operation::AdmissionAuthorityProfileV1,
     signing_identity: &'a crate::FrozenSignerIdentityV1,
-    admitted_receipt_metadata:
-        Option<&'a crate::admission_operation::AdmittedReceiptMetadata>,
+    admitted_receipt_metadata: Option<&'a crate::admission_operation::AdmittedReceiptMetadata>,
     namespace: AuthenticatedRequestNamespace,
     participants: ToolAdmissionParticipants,
     effect_class: SideEffectClass,
