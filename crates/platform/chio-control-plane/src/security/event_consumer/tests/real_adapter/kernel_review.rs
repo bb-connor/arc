@@ -10,7 +10,7 @@ use chio_kernel::security_admission_operation::{
     AdmissionOperationCompareAndSwap, AdmissionOperationCreateOutcome, AdmissionOperationError,
     AdmissionOperationStoreProfile,
 };
-use chio_test_support::prelude::TestResultOk;
+use chio_test_support::prelude::{TestResultErr, TestResultOk};
 
 struct AnchorReadFault {
     inner: Arc<SqliteSecurityAdmissionOperationStore>,

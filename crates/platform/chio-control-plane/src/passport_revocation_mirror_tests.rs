@@ -16,7 +16,8 @@ use super::{
 };
 use crate::passport_revocation::passport_revocation_oracle_path;
 use crate::passport_revocation_feed::{
-    passport_revocation_leaves_page, sign_passport_revocation_root, PassportRevocationLeavesPage,
+    passport_revocation_leaves_page, passport_revocation_root_verifier,
+    sign_passport_revocation_root, PassportRevocationLeavesPage,
     MAX_PASSPORT_REVOCATION_PAGE_LEAVES, PASSPORT_REVOCATION_LEAVES_SCHEMA,
 };
 use crate::revocation_partner::{RevocationPartner, RevocationPartnerRegistry};
@@ -364,7 +365,11 @@ fn an_older_epoch_is_refused_as_a_rollback_and_recorded() -> TestResult {
         })
     );
     assert_eq!(accepted(&b)?, current);
-    let conflicts = b.store.lock().map_err(|_| "mirror lock poisoned")?.conflicts()?;
+    let conflicts = b
+        .store
+        .lock()
+        .map_err(|_| "mirror lock poisoned")?
+        .conflicts()?;
     assert_eq!(conflicts.len(), 1);
     assert_eq!(conflicts[0].offered_root, old);
     assert_eq!(conflicts[0].accepted_root.as_ref(), Some(&current));
@@ -395,7 +400,11 @@ fn an_older_attestation_of_the_same_epoch_is_refused_and_recorded() -> TestResul
             .into(),
         })
     );
-    let conflicts = b.store.lock().map_err(|_| "mirror lock poisoned")?.conflicts()?;
+    let conflicts = b
+        .store
+        .lock()
+        .map_err(|_| "mirror lock poisoned")?
+        .conflicts()?;
     assert_eq!(conflicts.len(), 1);
     assert_eq!(conflicts[0].offered_root, earlier);
     Ok(())
@@ -439,8 +448,23 @@ fn leaves_that_do_not_rebuild_the_signed_root_are_refused_and_recorded() -> Test
         })
     );
     assert_eq!(b.accepted(&partner())?, None);
-    assert_eq!(b.store.lock().map_err(|_| "mirror lock poisoned")?.view(&[])?.tree.leaf_count, 0);
-    let conflicts = b.store.lock().map_err(|_| "mirror lock poisoned")?.conflicts()?;
+    assert_eq!(
+        b.store
+            .lock()
+            .map_err(|_| "mirror lock poisoned")?
+            .view(
+                &[],
+                &passport_revocation_root_verifier(&authority().public_key())
+            )?
+            .tree
+            .leaf_count,
+        0
+    );
+    let conflicts = b
+        .store
+        .lock()
+        .map_err(|_| "mirror lock poisoned")?
+        .conflicts()?;
     assert_eq!(conflicts.len(), 1);
     assert_eq!(conflicts[0].accepted_root, None);
     assert_eq!(conflicts[0].offered_root.root.leaf_count, 1);
@@ -478,7 +502,11 @@ fn two_signed_roots_for_one_epoch_are_refused_as_equivocation_and_recorded() -> 
         })
     );
     assert_eq!(accepted(&b)?, current);
-    let conflicts = b.store.lock().map_err(|_| "mirror lock poisoned")?.conflicts()?;
+    let conflicts = b
+        .store
+        .lock()
+        .map_err(|_| "mirror lock poisoned")?
+        .conflicts()?;
     assert_eq!(conflicts.len(), 1);
     assert_eq!(conflicts[0].accepted_root.as_ref(), Some(&current));
     assert_eq!(conflicts[0].offered_root.root.root_hash, [7; 32]);
@@ -626,7 +654,18 @@ fn a_page_whose_seq_skips_is_refused_and_the_mirror_is_unchanged() -> TestResult
         ))
     );
     assert_eq!(accepted(&b)?, before);
-    assert_eq!(b.store.lock().map_err(|_| "mirror lock poisoned")?.view(&[])?.tree.leaf_count, 1);
+    assert_eq!(
+        b.store
+            .lock()
+            .map_err(|_| "mirror lock poisoned")?
+            .view(
+                &[],
+                &passport_revocation_root_verifier(&authority().public_key())
+            )?
+            .tree
+            .leaf_count,
+        1
+    );
     assert_eq!(
         b.apply(
             &partner(),
@@ -776,7 +815,14 @@ fn a_repeated_conflicting_root_is_recorded_once_and_the_log_is_bounded() -> Test
             Err(equivocation.clone())
         );
     }
-    assert_eq!(b.store.lock().map_err(|_| "mirror lock poisoned")?.conflicts()?.len(), 1);
+    assert_eq!(
+        b.store
+            .lock()
+            .map_err(|_| "mirror lock poisoned")?
+            .conflicts()?
+            .len(),
+        1
+    );
 
     let bound = usize::try_from(MAX_RECORDED_PARTNER_CONFLICTS)?;
     for index in 1..bound {
@@ -787,7 +833,14 @@ fn a_repeated_conflicting_root_is_recorded_once_and_the_log_is_bounded() -> Test
             Err(equivocation.clone())
         );
     }
-    assert_eq!(b.store.lock().map_err(|_| "mirror lock poisoned")?.conflicts()?.len(), bound);
+    assert_eq!(
+        b.store
+            .lock()
+            .map_err(|_| "mirror lock poisoned")?
+            .conflicts()?
+            .len(),
+        bound
+    );
     assert_eq!(
         b.apply(&partner(), &equivocate([9; 32])?, &[], 11_000),
         Err(PartnerRevocationError::ConflictLogFull(PARTNER.to_owned()))
@@ -796,7 +849,14 @@ fn a_repeated_conflicting_root_is_recorded_once_and_the_log_is_bounded() -> Test
         b.apply(&partner(), &repeated, &[], 11_000),
         Err(equivocation)
     );
-    assert_eq!(b.store.lock().map_err(|_| "mirror lock poisoned")?.conflicts()?.len(), bound);
+    assert_eq!(
+        b.store
+            .lock()
+            .map_err(|_| "mirror lock poisoned")?
+            .conflicts()?
+            .len(),
+        bound
+    );
     Ok(())
 }
 

@@ -1,6 +1,6 @@
 // Actual native authority, resolver, committed caller start and durable executor.
 use super::*;
-use chio_core::crypto::{AuthorityRole, RoleSigner};
+use chio_core::crypto::{AuthorityRole, RoleSigner, Signer};
 use chio_kernel::caller_delivery::CallerExecutorIdentityV1;
 use chio_kernel::tool_outcome::ToolOutcomeStore;
 use chio_kernel::{CallerExecutionReport, CallerStartCredentials, CallerStartResponse};

@@ -103,7 +103,7 @@ fn response_dry_run_verification_refuses_tampering_wrong_trust_and_configuration
             "{substitution}"
         );
     }
-    let wrong_signer = Keypair::from_seed(&[72; 32]).public_key();
+    let wrong_signer = test_keys::public_key(72);
     for (key, config) in [
         (&wrong_signer, report.configuration_digest),
         (&signer, Digest32::new([12; 32])),

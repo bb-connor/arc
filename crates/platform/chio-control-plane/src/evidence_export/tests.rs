@@ -107,7 +107,7 @@ fn export_selection(
     signer: std::sync::Arc<chio_core::crypto::RoleSigner>,
     receipt_keys: &[chio_core::crypto::PublicKey],
 ) -> authorities::ExportSelection {
-    let signer_pin = signer.public_key().test_unwrap();
+    let signer_pin = chio_core::crypto::Signer::public_key(signer.as_ref()).test_unwrap();
     authorities::EvidenceExportAuthorities {
         signer,
         signer_pin: &signer_pin,

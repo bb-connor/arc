@@ -1,7 +1,7 @@
 // Native caller crash boundaries use real stores, process death and an external
 // effect marker. The parent never reconstructs a live admission or permission.
 use super::*;
-use chio_core::crypto::AuthorityRole;
+use chio_core::crypto::{AuthorityRole, Signer};
 use chio_kernel::caller_delivery::{CallerExecutorIdentityV1, SignedCallerDispatchAuthorizationV1};
 use chio_kernel::{CallerExecutionReport, CallerStartCredentials, CallerStartResponse};
 use chio_store_sqlite::caller_execution_ledger::{
