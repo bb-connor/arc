@@ -151,21 +151,28 @@ fn canonical_request_signature_binds_schema_key_and_recipient() -> TestResult {
         "chio.cluster.peer-signature.v1"
     );
     verify_wrapped_bytes(&node, CLUSTER_PEER_SIGNATURE_SCHEME, &body, &signature)?;
-    assert!(verify_wrapped_bytes(
-        &node,
-        CLUSTER_PEER_SIGNATURE_SCHEME,
-        &payload("https://other.example")?,
-        &signature
-    )
-    .is_err());
-    assert!(verify_wrapped_bytes(
-        &untrusted(),
-        CLUSTER_PEER_SIGNATURE_SCHEME,
-        &body,
-        &signature
-    )
-    .is_err());
-    assert!(verify_wrapped_bytes(&node, CHIO_RECEIPT_SCHEMA, &body, &signature).is_err());
+    assert!(matches!(
+        verify_wrapped_bytes(
+            &node,
+            CLUSTER_PEER_SIGNATURE_SCHEME,
+            &payload("https://other.example")?,
+            &signature
+        ),
+        Err(chio_core::Error::SignatureRejected)
+    ));
+    assert!(matches!(
+        verify_wrapped_bytes(
+            &untrusted(),
+            CLUSTER_PEER_SIGNATURE_SCHEME,
+            &body,
+            &signature
+        ),
+        Err(chio_core::Error::SignatureRejected)
+    ));
+    assert!(matches!(
+        verify_wrapped_bytes(&node, CHIO_RECEIPT_SCHEMA, &body, &signature),
+        Err(chio_core::Error::SignatureRejected)
+    ));
     assert_eq!(backend.signs.load(SeqCst), 1);
     Ok(())
 }

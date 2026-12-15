@@ -2,10 +2,15 @@ use super::*;
 
 #[test]
 fn production_response_coordinator_rejects_a_kernel_without_governed_runtime() {
-    let kernel = Arc::new(chio_kernel::ChioKernel::new_with_clock(
+    let authorities =
+        chio_kernel::KernelAuthorities::derive_local(&chio_kernel::LocalRootSeed::new([0x92; 32]))
+            .unwrap_or_else(|error| panic!("kernel authorities: {error}"));
+    let kernel = chio_kernel::ChioKernel::new_with_clock(
         chio_kernel::KernelConfig {
-            keypair: Keypair::generate(),
-            ca_public_keys: Vec::new(),
+            authorities: Arc::new(authorities),
+            verify_only_keys: Default::default(),
+            capability_issuers: Default::default(),
+            capability_trust_roots: Default::default(),
             max_delegation_depth: 5,
             policy_hash: "ungoverned-response-test-policy".to_string(),
             allow_sampling: false,
@@ -22,9 +27,11 @@ fn production_response_coordinator_rejects_a_kernel_without_governed_runtime() {
             deadlines: chio_kernel::HotPathDeadlineConfig::default(),
         },
         chio_test_support::clock::clock(),
-    ));
+    )
+    .map(Arc::new)
+    .unwrap_or_else(|error| panic!("ungoverned kernel: {error}"));
     let executor = chio_kernel::ActiveResponseExecutorAuthorityIdentity::new(
-        Keypair::from_seed(&[92_u8; 32]).public_key(),
+        crate::test_keys::public_key(92),
         1,
     )
     .unwrap_or_else(|error| panic!("executor identity: {error}"));

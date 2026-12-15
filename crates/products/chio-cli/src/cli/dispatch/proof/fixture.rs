@@ -2,13 +2,7 @@
 mod catalog_paths;
 use super::*;
 pub(super) use catalog_paths::negative_destination;
-use chio_core_types::{
-    receipt::body::{ChioReceipt, ChioReceiptBody},
-    receipt::decision::{Decision, ToolCallAction},
-    receipt::kinds::{BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel},
-    receipt::metadata::ActorRef,
-    Keypair,
-};
+use chio_core_types::{receipt::body::ChioReceipt, Keypair};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
@@ -36,9 +30,7 @@ mod fixture_paths;
 use fixture_paths::proof_fixture_source_root;
 #[path = "fixture_receipt_evidence.rs"]
 mod fixture_receipt_evidence;
-use fixture_receipt_evidence::{
-    generate_minimal_receipt_evidence, write_terminal_receipt_evidence, RECEIPT_EVIDENCE_SCHEMA,
-};
+use fixture_receipt_evidence::generate_minimal_receipt_evidence;
 
 const PROOF_FIXTURE_ROOT_ENV: &str = "CHIO_PROOF_FIXTURE_ROOT";
 const PROOF_FIXTURE_CATALOG_FILE: &str = "catalog.json";
@@ -372,7 +364,6 @@ fn materialize_proof_fixture(
     let expected_failure = proof_fixture_expected_failure(
         descriptor,
         verify_path.as_deref(),
-        verifier_report_path.as_deref(),
         preflight_plan_path.as_deref(),
     )?;
     let expected_verdict = expected_failure.as_ref().map(|_| "failed");
@@ -597,7 +588,6 @@ fn refresh_manifest_artifact_ref(
 fn proof_fixture_expected_failure(
     descriptor: &ProofFixtureDescriptor,
     verify_path: Option<&Path>,
-    verifier_report_path: Option<&Path>,
     preflight_plan_path: Option<&Path>,
 ) -> Result<Option<String>, CliError> {
     if descriptor.kind == "workflow-preflight" {
@@ -865,7 +855,7 @@ fn proof_fixture(fixture_id: &str) -> Result<ProofFixtureDescriptor, CliError> {
 }
 
 pub(super) fn proof_fixtures() -> Result<Vec<ProofFixtureDescriptor>, CliError> {
-    let mut fixtures = if let Some(catalog) = installed_fixture_catalog()? {
+    let fixtures = if let Some(catalog) = installed_fixture_catalog()? {
         catalog.fixtures
     } else {
         parse_fixture_catalog(
@@ -2659,7 +2649,6 @@ fn lineage_node_schema(kind: &str) -> &'static str {
         "bbs_proof" => "chio.selective-disclosure.proof.v1",
         "passport_presentation" => "chio.transaction.passport.v1",
         "governed_intent" => "chio.runtime.governed-intent.v1",
-        "approval_token" => "chio.enterprise.approval-case.v1",
         "runtime_assurance" => "chio.runtime.terminal-receipt.v1",
         _ => "chio.receipt.v1",
     }
@@ -2680,7 +2669,6 @@ fn lineage_node_source_table(kind: &str) -> &'static str {
         "bbs_proof" => "bbs_proofs",
         "passport_presentation" => "passport_presentations",
         "governed_intent" => "governed_intents",
-        "approval_token" => "approval_cases",
         "runtime_assurance" => "runtime_assurances",
         _ => "receipts",
     }
@@ -2863,25 +2851,6 @@ fn resolve_graph_artifact_path(root: &Path, path: &str) -> Result<PathBuf, CliEr
         "proof fixture graph artifact missing: {}",
         direct.display()
     )))
-}
-
-fn replace_json_string(value: &mut serde_json::Value, from: &str, to: &str) {
-    match value {
-        serde_json::Value::String(text) if text == from => {
-            *text = to.to_string();
-        }
-        serde_json::Value::Array(items) => {
-            for item in items {
-                replace_json_string(item, from, to);
-            }
-        }
-        serde_json::Value::Object(entries) => {
-            for item in entries.values_mut() {
-                replace_json_string(item, from, to);
-            }
-        }
-        _ => {}
-    }
 }
 
 fn read_json_value(path: &Path) -> Result<serde_json::Value, CliError> {

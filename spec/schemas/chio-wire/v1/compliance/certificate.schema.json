@@ -16,10 +16,10 @@
     "guards_compliant",
     "invocation_count",
     "issued_at",
-    "kernel_key",
     "last_receipt_at",
     "receipt_count",
     "receipt_set_digest",
+    "receipt_signer",
     "schema",
     "scope_compliant",
     "session_id"
@@ -94,9 +94,9 @@
                 "chain_root",
                 "checkpoint_seq",
                 "issued_at",
-                "kernel_key",
                 "merkle_root",
                 "schema",
+                "signer",
                 "tree_size"
               ],
               "properties": {
@@ -115,9 +115,6 @@
                 "issued_at": {
                   "type": "integer"
                 },
-                "kernel_key": {
-                  "type": "string"
-                },
                 "merkle_root": {
                   "type": "string"
                 },
@@ -126,6 +123,10 @@
                 },
                 "schema": {
                   "type": "string"
+                },
+                "signer": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
                 },
                 "tree_size": {
                   "type": "integer"
@@ -163,9 +164,6 @@
     "issued_at": {
       "type": "integer"
     },
-    "kernel_key": {
-      "type": "string"
-    },
     "last_receipt_at": {
       "type": "integer"
     },
@@ -174,6 +172,10 @@
     },
     "receipt_set_digest": {
       "type": "string"
+    },
+    "receipt_signer": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
     },
     "schema": {
       "const": "chio.compliance.certificate.v1"

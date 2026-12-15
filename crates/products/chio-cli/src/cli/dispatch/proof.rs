@@ -9,10 +9,9 @@ use artifacts::*;
 use std::collections::{BTreeMap, BTreeSet};
 use transaction_error::{
     artifact_digest_mismatch, artifact_schema_invalid, claim_rejected, graph_not_closed,
-    map_disclosure_lineage_proof_error, map_proof_error,
-    map_public_settlement_proof_error, map_runtime_proof_error, map_swarm_proof_error,
-    proof_verify_exit_code, required_claim_missing, runtime_proof_rejected,
-    verifier_feature_unsupported,
+    map_disclosure_lineage_proof_error, map_proof_error, map_public_settlement_proof_error,
+    map_runtime_proof_error, map_swarm_proof_error, proof_verify_exit_code, required_claim_missing,
+    runtime_proof_rejected,
 };
 
 #[path = "proof/env.rs"]
@@ -1603,8 +1602,6 @@ struct GraphArtifactPaths {
 
 #[derive(serde::Deserialize)]
 struct GraphArtifactNode {
-    #[serde(default)]
-    id: Option<String>,
     path: String,
     role: String,
     #[serde(default)]

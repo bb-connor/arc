@@ -33,6 +33,10 @@ mod cluster_and_reports_tests {
     #[path = "structured_authority.rs"]
     mod structured_authority;
 
+    #[path = "authority_custody.rs"]
+    mod authority_custody;
+    use authority_custody::*;
+
     #[path = "authority_lifecycle.rs"]
     mod authority_lifecycle;
     #[path = "authority_replication.rs"]
@@ -84,10 +88,13 @@ mod cluster_and_reports_tests {
             .test_unwrap()
             .map(Arc::new);
         let selected = config.receipt_trust.snapshot().test_unwrap();
+        let receipt_store_keys =
+            service_runtime::ServiceReceiptStoreKeys::load(&config).test_unwrap();
         let receipt_store = service_runtime::open_service_receipt_store(
             config.receipt_db_path.as_deref(),
             config.receipt_trust.clone(),
             &selected,
+            &receipt_store_keys,
         )
         .test_unwrap();
         // A served test peer is a receiver whose nonce cache predates every

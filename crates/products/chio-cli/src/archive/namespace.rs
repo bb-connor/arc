@@ -66,7 +66,7 @@ mod tests {
                 mode: 0o600,
             });
             let error =
-                super::super::write_entries_to_fresh_dir(&out, "test", &entries).unwrap_err();
+                super::super::write_entries_to_existing_dir(&out, "test", &entries).unwrap_err();
             assert!(error.to_string().contains("namespace"), "{error}");
             assert!(!out.exists());
         }

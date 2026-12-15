@@ -56,22 +56,6 @@ pub(crate) fn local_receipt_store(
         .map_err(CliError::from)
 }
 
-pub(crate) fn load_existing_kernel_checkpoint_keypair(
-    path: &Path,
-) -> Result<chio_core::Keypair, CliError> {
-    let seed_hex = std::fs::read_to_string(path).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            CliError::cli_other_error(format!(
-                "receipt checkpoint create requires an existing kernel seed file: {}",
-                path.display()
-            ))
-        } else {
-            CliError::Io(error)
-        }
-    })?;
-    chio_core::Keypair::from_seed_hex(seed_hex.trim()).map_err(CliError::from)
-}
-
 pub(crate) fn cmd_receipt_health(
     report_trust: ReportReceiptTrust,
     backend: QueryBackend<'_>,
@@ -136,10 +120,12 @@ pub(crate) fn cmd_receipt_checkpoint_create(
     backend: QueryBackend<'_>,
 ) -> Result<(), CliError> {
     let store = local_receipt_store(report_trust, &backend, "receipt checkpoint create")?;
-    let checkpoint = chio_core::crypto::RoleSigner::new(
-        chio_core::crypto::AuthorityRole::Checkpoint,
-        std::sync::Arc::new(load_existing_kernel_checkpoint_keypair(kernel_seed_file)?),
-    );
+    // The kernel's Checkpoint role seed file; the hex seed form is gone.
+    let checkpoint = chio_control_plane::load_role_seed(
+        kernel_seed_file,
+        chio_control_plane::SeedBinding::Role(chio_core::crypto::AuthorityRole::Checkpoint),
+    )?
+    .role_signer(chio_core::crypto::AuthorityRole::Checkpoint)?;
     let signer = chio_kernel_core::evidence_verify::CheckpointSigner::new(&checkpoint)
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
     let report = store.create_next_receipt_checkpoint(max_batch, signer)?;

@@ -36,10 +36,13 @@ fn fresh_governed_rejects_automatic_and_both_resume_origins() -> TestResult {
         ActiveResponseExecutionOrigin::CommittedDispatch,
     ] {
         raw.origin = origin;
-        assert!(harness
-            .executor
-            .execute_checked(&raw, DispatchMode::FreshGoverned)
-            .is_err());
+        assert!(matches!(
+            harness
+                .executor
+                .execute_checked(&raw, DispatchMode::FreshGoverned),
+            Err(ActiveResponseExecutorError::RejectedBeforeCommit(reason))
+                if reason == "fresh governed execution requires a fresh governed admission"
+        ));
     }
     assert_eq!(
         harness.executor.store.load_dispatch(&ResponseDispatchKey {
@@ -48,10 +51,13 @@ fn fresh_governed_rejects_automatic_and_both_resume_origins() -> TestResult {
         })?,
         ResponseDispatchLoadOutcome::Missing
     );
-    assert!(harness
-        .executor
-        .execute_checked(&harness.automatic_request(), DispatchMode::FreshGoverned)
-        .is_err());
+    assert!(matches!(
+        harness
+            .executor
+            .execute_checked(&harness.automatic_request(), DispatchMode::FreshGoverned),
+        Err(ActiveResponseExecutorError::RejectedBeforeCommit(reason))
+                if reason == "fresh governed execution requires a fresh governed admission"
+    ));
     assert_eq!(harness.effect_executions(), 0);
     Ok(())
 }

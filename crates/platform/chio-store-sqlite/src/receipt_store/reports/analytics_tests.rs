@@ -929,15 +929,17 @@ fn every_supported_analytics_filter_reaches_the_receipts_through_an_index() {
         }
     }
 
-    // The unfiltered report is the shape no index can narrow, which is why the
-    // receipt ceiling exists rather than an index.
+    // The unfiltered report narrows only by the trusted kernel key set. Every
+    // receipt a trusted key signed still lies inside that range, which is why
+    // the receipt ceiling exists rather than a narrower index.
     let unfiltered = dimension_plans(&connection, &admin_query());
-    assert!(
-        unfiltered
-            .iter()
-            .any(|(_, plan)| plan.iter().any(|step| is_receipt_table_scan(step))),
-        "the unfiltered report is expected to scan: {unfiltered:?}"
-    );
+    for (dimension, plan) in &unfiltered {
+        assert_eq!(
+            plan.first().map(String::as_str),
+            Some("SEARCH r USING INDEX idx_chio_tool_receipts_kernel_key (kernel_key_id=?)"),
+            "unfiltered/{dimension} must walk only the trusted signer range: {plan:?}"
+        );
+    }
 }
 
 #[test]

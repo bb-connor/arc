@@ -2,8 +2,6 @@ use chio_control_plane::test_keys;
 use chio_control_plane::trust_control::{
     caller_credentials::TrustAccess, serve, TrustServiceConfig,
 };
-use chio_core::crypto::AuthorityRole;
-use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
@@ -26,11 +24,8 @@ pub fn service() -> TestResult<Service> {
     std::fs::write(&cert, format!("{}{}", fixture.leaf_pem, fixture.root_pem))?;
     chio_pki::write_private_new(&key, fixture.leaf_key_pem.as_bytes())?;
     let listen = TcpListener::bind("127.0.0.1:0")?.local_addr()?;
-    let receipt_pins = test_keys::pins(&[(AuthorityRole::Receipt, 71)]);
-    let receipt_trust = ReceiptTrustSource::fixed(TrustedKernelKeys::new(
-        [test_keys::public_key(71)],
-        &receipt_pins,
-    )?);
+    let receipt_trust = test_keys::receipt_trust(&[test_keys::public_key(71)])
+        .map_err(|error| error.to_string())?;
     let mut config = TrustServiceConfig {
         transport: Default::default(),
         listen,
@@ -64,6 +59,7 @@ pub fn service() -> TestResult<Service> {
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         trusted_certifier_keys_file: None,
+        trusted_checkpoint_keys_file: None,
         certification_discovery_file: None,
         issuance_policy: None,
         runtime_assurance_policy: None,

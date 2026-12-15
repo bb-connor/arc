@@ -24,9 +24,8 @@ use crate::CliError;
 #[path = "durable_admission/windows.rs"]
 mod windows;
 
-#[path = "durable_admission/retention.rs"]
-mod retention;
-pub use retention::{IndependentToolCustody, RetainedToolOrigins};
+// One implementation of host custody, in the kernel.
+pub use chio_kernel::admission_operation::{IndependentToolCustody, RetainedToolOrigins};
 
 #[path = "durable_admission/enrolled.rs"]
 mod enrolled;

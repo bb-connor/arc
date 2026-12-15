@@ -7,8 +7,8 @@ use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use chio_finding::{
     compute_admission_id, compute_allocation_id, compute_authorization_id, compute_finding_id,
     compute_profile_id, compute_report_id, compute_terms_id, finding_checkpoint_log_id,
-    sign_finding, verify_finding, Finding, FindingAdmission, FindingAuthorityKeyPolicy, FindingBackingRequirement,
-    FindingBondBacking, FindingBondClass, FindingChallengeBondLimit,
+    sign_finding, verify_finding, Finding, FindingAdmission, FindingAuthorityKeyPolicy,
+    FindingBackingRequirement, FindingBondBacking, FindingBondClass, FindingChallengeBondLimit,
     FindingChallengeVerifierProfile, FindingCheckpointLogPolicy, FindingClaimedVerdict,
     FindingCollateralVault, FindingDescriptor, FindingEvidenceClass, FindingFacetKind,
     FindingFacetOutcome, FindingFacetResult, FindingFeeEvent, FindingFeeTerminalBinding,
@@ -236,7 +236,8 @@ fn generate_verifier_profile(out: &Path) -> Result<(), CliError> {
 
 fn generate_market_terms(out: &Path) -> Result<(), CliError> {
     let seller = schema_signer(FINDING_MARKET_TERMS_SCHEMA_V1, 2)?;
-    let signed = SignedExportEnvelope::sign(terms_body(key_id(2))?, &seller).map_err(fixture_error)?;
+    let signed =
+        SignedExportEnvelope::sign(terms_body(key_id(2))?, &seller).map_err(fixture_error)?;
     write_pretty_json(&out.join("terms.json"), &signed)
 }
 

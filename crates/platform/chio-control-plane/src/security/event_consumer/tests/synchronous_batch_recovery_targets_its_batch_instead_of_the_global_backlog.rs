@@ -31,7 +31,7 @@ fn synchronous_batch_recovery_targets_its_batch_instead_of_the_global_backlog() 
             inner: Arc::clone(&store),
             global_scan_called: Arc::clone(&global_scan_called),
         }),
-        Arc::new(TestFindingAuthority::new(&findings)),
+        Arc::new(FixtureFindingAuthority::new(&findings)),
         Arc::new(RecordingResponsePolicy),
         Arc::clone(&coordinator) as Arc<dyn AttestedFindingResponseCoordinator>,
         Arc::new(FixedClock(10_002)),

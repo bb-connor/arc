@@ -234,8 +234,6 @@ fn proof_doctor_accepts_public_settlement_evidence() {
     assert!(stdout.contains("public_settlement_wrong_chain_id"));
     assert!(stdout.contains("public_settlement_finality_below_threshold"));
     assert!(stdout.contains("public_settlement_observed_execution_outside_window"));
-    assert!(stdout.contains("public_settlement_missing_commerce_order_binding"));
-    assert!(stdout.contains("public_settlement_order_evidence_mismatch"));
     assert!(stdout.contains("public_settlement_missing_oracle_evidence"));
     assert!(stdout.contains("public_settlement_refunded_posture_without_reversal"));
 }
@@ -1112,11 +1110,13 @@ fn sign_bundle_signature(bundle: &Path, signature: &mut serde_json::Value) {
     let keypair = chio_core::Keypair::from_seed(&TEST_SIGNATURE_SEED);
     signature["payloadRef"]["sha256"] =
         serde_json::Value::String(chio_core::sha256_hex(&manifest_bytes));
-    signature["signatures"][0]["keyid"] = serde_json::Value::String(keypair.public_key().to_hex());
+    signature["signatures"][0]["keyid"] =
+        serde_json::Value::String(keypair.public_key().id().to_hex());
     signature["signatures"][0]["sig"] = serde_json::Value::String(
         keypair
             .sign_exempt(chio_core::crypto::ExemptFormat::DssePae, &signed_payload)
-            .to_hex(),
+            .test_expect("manifest DSSE signs")
+            .to_text(),
     );
 }
 

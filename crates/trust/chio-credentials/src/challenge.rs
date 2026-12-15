@@ -144,6 +144,45 @@ pub fn issue_reputation_credential_with_enterprise_identity(
     issued_at: u64,
     valid_until: u64,
 ) -> Result<ReputationCredential, CredentialError> {
+    let issuer = issuer_signer.public_key()?;
+    let (unsigned, canonical) = reputation_credential_signing_body(
+        &issuer,
+        scorecard,
+        evidence,
+        enterprise_identity_provenance,
+        issued_at,
+        valid_until,
+    )?;
+    let outcome = chio_core::crypto::sign_wrapped_bytes(
+        issuer_signer,
+        REPUTATION_CREDENTIAL_SCHEMA,
+        &canonical,
+    )?;
+    complete_reputation_credential(unsigned, issued_at, outcome)
+}
+
+/// The unsigned reputation credential for `issuer` and the exact canonical
+/// bytes its proof signs under [`REPUTATION_CREDENTIAL_SCHEMA`]. An issuer
+/// that holds its key behind a fenced authority signs these bytes and then
+/// calls [`complete_reputation_credential`].
+///
+/// # Errors
+/// Refuse a window that ends before it starts, invalid enterprise
+/// provenance, and a subject key that is not a key id.
+pub fn reputation_credential_signing_body(
+    issuer: &PublicKey,
+    scorecard: LocalReputationScorecard,
+    evidence: ChioCredentialEvidence,
+    enterprise_identity_provenance: Option<EnterpriseIdentityProvenance>,
+    issued_at: u64,
+    valid_until: u64,
+) -> Result<
+    (
+        UnsignedReputationCredential,
+        CanonicalBytes<CanonicalJsonWitness>,
+    ),
+    CredentialError,
+> {
     if issued_at > valid_until {
         return Err(CredentialError::InvalidCredentialValidityWindow);
     }
@@ -151,7 +190,7 @@ pub fn issue_reputation_credential_with_enterprise_identity(
         provenance.validate()?;
     }
 
-    let issuer = DidChio::for_public_key(&issuer_signer.public_key()?);
+    let issuer = DidChio::for_public_key(issuer);
     let subject_did = DidChio::from_key_id(KeyId::from_hex(&scorecard.subject_key)?);
     let unsigned = UnsignedReputationCredential {
         context: vec![
@@ -169,14 +208,34 @@ pub fn issue_reputation_credential_with_enterprise_identity(
         evidence,
         enterprise_identity_provenance,
     };
+    let canonical = CanonicalBytes::from_serializable(&unsigned)?;
+    Ok((unsigned, canonical))
+}
 
-    let (outcome, _) =
-        chio_core::crypto::sign_wrapped(issuer_signer, REPUTATION_CREDENTIAL_SCHEMA, &unsigned)?;
+/// Attach the proof `outcome` carries to `unsigned`. The outcome must come
+/// from the credential's issuer key and verify over exactly the bytes
+/// [`reputation_credential_signing_body`] returned.
+///
+/// # Errors
+/// Refuse an outcome from any key but the issuer's, and a signature that
+/// does not verify under [`REPUTATION_CREDENTIAL_SCHEMA`].
+pub fn complete_reputation_credential(
+    unsigned: UnsignedReputationCredential,
+    issued_at: u64,
+    outcome: SigningOutcome,
+) -> Result<ReputationCredential, CredentialError> {
+    let issuer = DidChio::from_str(&unsigned.issuer)?;
     if outcome.public_key.id() != *issuer.key_id() {
         return Err(chio_core::Error::SignerKeyMismatch.into());
     }
+    let canonical = CanonicalBytes::from_serializable(&unsigned)?;
+    chio_core::crypto::verify_wrapped_bytes(
+        &outcome.public_key,
+        REPUTATION_CREDENTIAL_SCHEMA,
+        &canonical,
+        &outcome.signature,
+    )?;
     Ok(ReputationCredential {
-        unsigned,
         proof: CredentialProof {
             proof_type: PROOF_TYPE.to_string(),
             created: rfc3339_from_unix(issued_at)?,
@@ -184,6 +243,7 @@ pub fn issue_reputation_credential_with_enterprise_identity(
             verification_method: issuer.verification_method_id(),
             proof_value: outcome.signature,
         },
+        unsigned,
     })
 }
 

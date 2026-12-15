@@ -4,7 +4,6 @@ use chio_core::{
     capability::token::CapabilityToken,
     crypto::{canonical_json_bytes, sha256_hex},
     receipt::body::ChioReceipt,
-    PublicKey,
 };
 use chio_kernel::admission_operation::{
     verify_operation_execution_nonce_at, AdmissionOperationId, AdmissionOperationState,
@@ -36,12 +35,35 @@ fn operation_id(receipt: &ChioReceipt) -> Result<Option<AdmissionOperationId>, C
     Ok(Some(reference.operation_id().clone()))
 }
 
+/// How execution nonce custody can be checked.
+#[derive(Clone, Copy)]
+pub(super) enum NonceTrust<'a> {
+    /// The host's live kernel authority selection.
+    Live(&'a chio_kernel::KernelAuthoritySnapshot),
+    /// Pinned public keys only: nonce custody cannot be verified yet.
+    Offline,
+}
+
+/// The authority selection nonce custody verifies under. Offline
+/// verification holds only pinned public keys and refuses by name.
+fn nonce_snapshot(
+    trust: NonceTrust<'_>,
+) -> Result<&chio_kernel::KernelAuthoritySnapshot, CliError> {
+    match trust {
+        NonceTrust::Live(snapshot) => Ok(snapshot),
+        NonceTrust::Offline => Err(error(format!(
+            "{}: offline verification cannot check execution nonce custody",
+            super::receipt_evidence::PROCESS_NONCE_EVIDENCE_OFFLINE_UNVERIFIABLE
+        ))),
+    }
+}
+
 pub(super) fn verify(
     evidence: Option<&Evidence>,
     receipt: &ChioReceipt,
     response: &Value,
     cap: &CapabilityToken,
-    key: &PublicKey,
+    trust: NonceTrust<'_>,
     observed_at: u64,
 ) -> Result<Option<String>, CliError> {
     let nonce = crate::process_response_verify::response_nonce(response)?;
@@ -62,6 +84,7 @@ pub(super) fn verify(
         }
         return Ok(None);
     };
+    let snapshot = nonce_snapshot(trust)?;
     let operation =
         AdmissionOperationV1::from_persisted(evidence.operation.clone()).map_err(error)?;
     let binding = operation.binding();
@@ -132,14 +155,14 @@ pub(super) fn verify(
     verify_operation_execution_nonce_at(
         &evidence.signed_nonce,
         binding.operation_id(),
-        key,
+        snapshot,
         &expected,
         i64::try_from(evidence.verified_at_unix_ms / 1000).map_err(error)?,
     )
     .map_err(error)?;
     let reservation = json!({
         "schema": "chio.admission-execution-nonce-reservation.v1",
-        "operation_id": binding.operation_id(), "issuer": key,
+        "operation_id": binding.operation_id(), "issuer": snapshot.dispatch_key(),
         "signed_nonce": evidence.signed_nonce,
     });
     let digest = sha256_hex(&canonical_json_bytes(&reservation).map_err(error)?);
@@ -180,4 +203,24 @@ pub(super) fn export(
     store
         .load_execution_nonce_evidence(id, &fence, now)
         .map_err(error)
+}
+
+#[cfg(test)]
+mod offline_tests {
+    use super::*;
+
+    #[test]
+    fn offline_nonce_custody_is_refused_by_name() {
+        let refused = match nonce_snapshot(NonceTrust::Offline) {
+            Ok(_) => panic!("offline nonce custody was accepted"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            refused.contains(&format!(
+                "{}: offline verification cannot check execution nonce custody",
+                super::super::receipt_evidence::PROCESS_NONCE_EVIDENCE_OFFLINE_UNVERIFIABLE
+            )),
+            "{refused}"
+        );
+    }
 }

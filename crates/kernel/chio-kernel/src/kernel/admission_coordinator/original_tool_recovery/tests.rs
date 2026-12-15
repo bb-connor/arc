@@ -7,6 +7,7 @@ use crate::admission_operation::{
     AdmissionOperationBindingInputV1, AdmissionOperationKind, AdmissionParticipantRequirements,
     AdmissionRequestBindingV1, AuthenticatedRequestNamespace, SideEffectClass,
 };
+use crate::kernel::admission_coordinator::test_asserts::assert_fenced;
 use crate::kernel::{
     ChioKernel, GovernedValidationContext, KernelConfig, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES,
@@ -24,6 +25,46 @@ use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_core_types::crypto::{canonical_json_bytes, KeyId, Keypair, RoleSigner};
 use chio_core_types::sha256_hex;
 use chio_kernel_core::{verify_capability, verify_capability_full, FixedClock, NoopBudgetRegistry};
+
+/// A store-level refusal before any credential is issued.
+#[track_caller]
+fn assert_store_fenced<T>(result: Result<T, AdmissionOperationStoreError>) {
+    let error = result.err();
+    assert!(
+        matches!(error, Some(AdmissionOperationStoreError::Fenced)),
+        "{error:?}"
+    );
+}
+
+/// The presented request differs from the retained admission material.
+#[track_caller]
+fn assert_request_differs<T>(result: Result<T, crate::KernelError>) {
+    let error = result.err();
+    assert!(
+        matches!(&error, Some(crate::KernelError::AdmissionRecovery(failure))
+        if matches!(
+            failure.as_ref(),
+            crate::admission_operation::AdmissionRecoveryError::Store(
+                AdmissionOperationStoreError::Invariant(detail)
+            ) if detail == "request differs from its retained admission material"
+        )),
+        "{error:?}"
+    );
+}
+
+#[track_caller]
+fn assert_governed_denied<T>(result: Result<T, crate::KernelError>, expected: &str) {
+    let error = result.err();
+    assert!(
+        matches!(&error, Some(crate::KernelError::GovernedTransactionDenied(detail))
+            if detail == expected),
+        "expected {expected:?}, got {error:?}"
+    );
+}
+
+const APPROVAL_MISMATCH: &str = "approval evidence does not match the admitted tool request";
+const APPROVAL_BINDING_CHANGED: &str =
+    "tool approval policy, tenant, capability or request binding changed";
 
 #[path = "tests/corroboration.rs"]
 mod corroboration;
@@ -276,18 +317,10 @@ fn tool_recovery_separates_fresh_and_historical_evidence() -> TestResult {
     assert!(std::ptr::eq(original, fixture.original.as_ref()));
     assert!(verified.same_verified_body(&fixture.admission));
     historical.require_original_historical(binding, request, &prior)?;
-    assert!(historical
-        .require_original_fresh(binding, request, &current)
-        .is_err());
-    assert!(fresh
-        .require_original_historical(binding, request, &prior)
-        .is_err());
-    assert!(fresh
-        .require_original_fresh(binding, request, &prior)
-        .is_err());
-    assert!(historical
-        .require_original_historical(binding, request, &current)
-        .is_err());
+    assert_fenced(historical.require_original_fresh(binding, request, &current));
+    assert_fenced(fresh.require_original_historical(binding, request, &prior));
+    assert_fenced(fresh.require_original_fresh(binding, request, &prior));
+    assert_fenced(historical.require_original_historical(binding, request, &current));
     Ok(())
 }
 
@@ -303,22 +336,22 @@ fn tool_recovery_refuses_crossed_namespace_request_and_authority_slots() -> Test
     assert_ne!(other.operation_id(), fixture.binding.operation_id());
     let other_authority =
         OriginalAdmissionAuthority::for_test(&other, fixture.original.clone(), Fresh)?;
-    assert!(fresh
-        .require_original_fresh(&other, request, &other_authority)
-        .is_err());
+    assert_fenced(fresh.require_original_fresh(&other, request, &other_authority));
     let mut changed = request.clone();
     changed.arguments = serde_json::json!({"document": "B"});
-    assert!(fresh
-        .require_original_fresh(&fixture.binding, &changed, &fixture.authority(Fresh)?)
-        .is_err());
-    assert!(historical
-        .require_original_historical(&fixture.binding, &changed, &fixture.authority(Historical)?)
-        .is_err());
+    assert_request_differs(fresh.require_original_fresh(
+        &fixture.binding,
+        &changed,
+        &fixture.authority(Fresh)?,
+    ));
+    assert_request_differs(historical.require_original_historical(
+        &fixture.binding,
+        &changed,
+        &fixture.authority(Historical)?,
+    ));
     for other in [snapshot(15, 12, 13)?, snapshot(11, 15, 13)?] {
         let swapped = OriginalAdmissionAuthority::for_test(&fixture.binding, other, Fresh)?;
-        assert!(fresh
-            .require_original_fresh(&fixture.binding, request, &swapped)
-            .is_err());
+        assert_fenced(fresh.require_original_fresh(&fixture.binding, request, &swapped));
     }
     Ok(())
 }
@@ -352,15 +385,14 @@ fn tool_recovery_rejects_partial_or_crossed_capability_authority() -> TestResult
             key(13).public_key(),
         ),
     ] {
-        assert!(OriginalToolRecovery::for_test(
+        assert_store_fenced(OriginalToolRecovery::for_test(
             &fixture.binding,
             original,
             admission,
             issuer,
             &fixture.retained,
             AdmissionAuthorityUse::Fresh,
-        )
-        .is_err());
+        ));
     }
     Ok(())
 }
@@ -379,20 +411,17 @@ fn tool_recovery_checks_the_signature_even_with_a_matching_body_and_row() -> Tes
         .matches_verified_token_body(&changed.capability));
     let (binding, retained) = enroll(&fixture.original, &changed, "tenant-a")?;
     retained.validate_binding(&binding)?;
-    assert!(OriginalToolRecovery::for_test(
+    assert_store_fenced(OriginalToolRecovery::for_test(
         &binding,
         fixture.original.clone(),
         fixture.admission.clone(),
         key(13).public_key(),
         &retained,
         AdmissionAuthorityUse::Fresh,
-    )
-    .is_err());
+    ));
     let fresh = fixture.recover(AdmissionAuthorityUse::Fresh)?;
     let authority = fixture.authority(AdmissionAuthorityUse::Fresh)?;
-    assert!(fresh
-        .require_original_fresh(&fixture.binding, &changed, &authority)
-        .is_err());
+    assert_request_differs(fresh.require_original_fresh(&fixture.binding, &changed, &authority));
     Ok(())
 }
 
@@ -496,9 +525,7 @@ fn fresh_attempt_requires_independent_original_even_without_governance() -> Test
     let authority = fixture.authority(Fresh)?;
     let stripped = fixture.recover(Fresh)?;
     stripped.require_original_fresh(binding, &fixture.request, &authority)?;
-    assert!(stripped
-        .require_original_attempt_fresh(binding, &authority)
-        .is_err());
+    assert_fenced(stripped.require_original_attempt_fresh(binding, &authority));
 
     let enrolled = fixture.with_attempt(Fresh, None)?;
     let (request, governed) = enrolled.require_original_attempt_fresh(binding, &authority)?;
@@ -507,20 +534,19 @@ fn fresh_attempt_requires_independent_original_even_without_governance() -> Test
         canonical_json_bytes(request)?,
         canonical_json_bytes(&fixture.request)?
     );
-    assert!(enrolled
-        .require_original_attempt_fresh(binding, &fixture.authority(Historical)?)
-        .is_err());
-    assert!(fixture
-        .with_attempt(Historical, None)?
-        .require_original_attempt_fresh(binding, &authority)
-        .is_err());
+    assert_fenced(
+        enrolled.require_original_attempt_fresh(binding, &fixture.authority(Historical)?),
+    );
+    assert_fenced(
+        fixture
+            .with_attempt(Historical, None)?
+            .require_original_attempt_fresh(binding, &authority),
+    );
 
     let mut crossed = fixture.with_attempt(Fresh, None)?;
     crossed.attempt.as_mut().ok_or("missing attempt")?.binding =
         enroll(&fixture.original, &fixture.request, "tenant-b")?.0;
-    assert!(crossed
-        .require_original_attempt_fresh(binding, &authority)
-        .is_err());
+    assert_fenced(crossed.require_original_attempt_fresh(binding, &authority));
     Ok(())
 }
 
@@ -538,14 +564,17 @@ fn fresh_attempt_rechecks_the_original_signed_vote_and_governed_admission() -> T
         .request_for_revalidation()
         .approval_token
         .is_none());
-    assert!(fixture
-        .recover(Fresh)?
-        .require_original_attempt_fresh(binding, &authority)
-        .is_err());
-    assert!(fixture
-        .with_attempt(Fresh, None)?
-        .require_original_attempt_fresh(binding, &authority)
-        .is_err());
+    assert_fenced(
+        fixture
+            .recover(Fresh)?
+            .require_original_attempt_fresh(binding, &authority),
+    );
+    assert_governed_denied(
+        fixture
+            .with_attempt(Fresh, None)?
+            .require_original_attempt_fresh(binding, &authority),
+        APPROVAL_MISMATCH,
+    );
 
     let enrolled = fixture.with_attempt(Fresh, Some(validated.clone()))?;
     let (request, governed) = enrolled.require_original_attempt_fresh(binding, &authority)?;
@@ -563,9 +592,10 @@ fn fresh_attempt_rechecks_the_original_signed_vote_and_governed_admission() -> T
         .retained
         .validate_request_material(&fixture.request)?;
     let crossed = fixture.with_attempt(Fresh, Some(validated))?;
-    assert!(crossed
-        .require_original_attempt_fresh(&fixture.binding, &authority)
-        .is_err());
+    assert_governed_denied(
+        crossed.require_original_attempt_fresh(&fixture.binding, &authority),
+        APPROVAL_MISMATCH,
+    );
 
     // Preserve the approved body, but attach the first vote's signature.
     fixture
@@ -580,9 +610,12 @@ fn fresh_attempt_rechecks_the_original_signed_vote_and_governed_admission() -> T
         .signature
         .clone();
     let invalid = fixture.with_attempt(Fresh, Some(second))?;
-    assert!(invalid
-        .require_original_attempt_fresh(&fixture.binding, &authority)
-        .is_err());
+    // The second vote's body under the first vote's signature fails its own
+    // signature check before any evidence comparison.
+    assert_governed_denied(
+        invalid.require_original_attempt_fresh(&fixture.binding, &authority),
+        "signature verification failed",
+    );
     Ok(())
 }
 
@@ -602,9 +635,10 @@ fn fresh_attempt_refuses_a_signed_vote_bound_to_another_tenant() -> TestResult {
     let authority = fixture.authority(Fresh)?;
     let recovery = fixture.with_attempt(Fresh, Some(validated))?;
     recovery.require_original_fresh(&fixture.binding, &fixture.request, &authority)?;
-    assert!(recovery
-        .require_original_attempt_fresh(&fixture.binding, &authority)
-        .is_err());
+    assert_governed_denied(
+        recovery.require_original_attempt_fresh(&fixture.binding, &authority),
+        APPROVAL_BINDING_CHANGED,
+    );
     Ok(())
 }
 
@@ -636,9 +670,8 @@ fn fresh_attempt_never_returns_a_dispatch_credential() -> TestResult {
     let authority = fixture.authority(Fresh)?;
     let recovery = fixture.with_attempt(Fresh, None)?;
     recovery.require_original_fresh(&fixture.binding, &fixture.request, &authority)?;
-    assert!(recovery
-        .require_original_attempt_fresh(&fixture.binding, &authority)
-        .is_err());
+    // The retained attempt carries an execution nonce, a dispatch credential.
+    assert_fenced(recovery.require_original_attempt_fresh(&fixture.binding, &authority));
     Ok(())
 }
 
@@ -653,8 +686,9 @@ fn fresh_attempt_refuses_a_signed_vote_bound_to_another_policy() -> TestResult {
     let authority = fixture.authority(Fresh)?;
     let recovery = fixture.with_attempt(Fresh, Some(validated))?;
     recovery.require_original_fresh(&fixture.binding, &fixture.request, &authority)?;
-    assert!(recovery
-        .require_original_attempt_fresh(&fixture.binding, &authority)
-        .is_err());
+    assert_governed_denied(
+        recovery.require_original_attempt_fresh(&fixture.binding, &authority),
+        APPROVAL_BINDING_CHANGED,
+    );
     Ok(())
 }

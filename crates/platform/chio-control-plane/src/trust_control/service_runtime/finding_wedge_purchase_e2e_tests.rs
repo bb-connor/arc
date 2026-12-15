@@ -656,6 +656,7 @@ fn market_state(
         trusted_partner_issuers_file: None,
         trusted_passport_verifier_policy_keys_file: None,
         trusted_certifier_keys_file: None,
+        trusted_checkpoint_keys_file: None,
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         certification_discovery_file: None,
@@ -4359,7 +4360,8 @@ async fn wedge_purchase_recovery_grant_redelivers_without_charging() -> TestResu
         &lane.purchase.capability,
         market_role_keys().as_ref(),
         &chio_security_types::clock::SystemClock,
-    )?;
+    )
+    .map_err(|error| format!("original capability does not verify: {error:?}"))?;
     let verified = verify_finding_recovery_context(
         &RecoveryVerificationInputs {
             marker: &marker,

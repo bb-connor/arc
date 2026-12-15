@@ -13,14 +13,15 @@ use chio_core_types::receipt::metadata::{
 use chio_finding::{
     build_status_non_inclusion_proof_input, compute_profile_id, compute_report_id,
     compute_status_epoch_id, derive_purchase_key, finding_checkpoint_log_id,
-    FindingAuthorityKeyPolicy, FindingChallengeVerifierProfile, FindingCheckpointLogPolicy, FindingClaimedVerdict,
-    FindingFacetKind, FindingFacetOutcome, FindingFacetResult, FindingPredicate,
-    FindingPurchaseRecord, FindingReceiptRole, FindingReceiptSignerRole, FindingRecipeEnvironment,
-    FindingRecipePhase, FindingRecipePhaseKind, FindingReplayRecipeInput, FindingResourceCaps,
-    FindingStatusEpoch, FindingVerifierReport, SignedFindingChallengeVerifierProfile,
-    FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1, FINDING_PURCHASE_RECORD_SCHEMA_V1,
-    FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1, FINDING_SCHEMA_V1, FINDING_STATUS_EPOCH_SCHEMA_V1,
-    FINDING_STATUS_PROOF_INPUT_SCHEMA_V1, FINDING_VERIFIER_REPORT_SCHEMA_V1,
+    FindingAuthorityKeyPolicy, FindingChallengeVerifierProfile, FindingCheckpointLogPolicy,
+    FindingClaimedVerdict, FindingFacetKind, FindingFacetOutcome, FindingFacetResult,
+    FindingPredicate, FindingPurchaseRecord, FindingReceiptRole, FindingReceiptSignerRole,
+    FindingRecipeEnvironment, FindingRecipePhase, FindingRecipePhaseKind, FindingReplayRecipeInput,
+    FindingResourceCaps, FindingStatusEpoch, FindingVerifierReport,
+    SignedFindingChallengeVerifierProfile, FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1,
+    FINDING_PURCHASE_RECORD_SCHEMA_V1, FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1, FINDING_SCHEMA_V1,
+    FINDING_STATUS_EPOCH_SCHEMA_V1, FINDING_STATUS_PROOF_INPUT_SCHEMA_V1,
+    FINDING_VERIFIER_REPORT_SCHEMA_V1,
 };
 use chio_open_market::purchase_verification::{
     derive_payment_operation_id, derive_purchase_intent_id,
@@ -143,7 +144,10 @@ pub(super) fn generate_cognition_market_qualified_profile(out: &Path) -> Result<
         issued_at: ISSUED_AT.to_string(),
         not_before: None,
         expires_at: None,
-        issuer: format!("did:chio:{}", keypair(PASSPORT_SIGNER_SEED).public_key().id().to_hex()),
+        issuer: format!(
+            "did:chio:{}",
+            keypair(PASSPORT_SIGNER_SEED).public_key().id().to_hex()
+        ),
         evidence_graph_sha256: sha256_hex(&evidence_graph),
         evidence_graph_path: EVIDENCE_GRAPH_PATH.to_string(),
         claim_set_sha256: claim_set_id,

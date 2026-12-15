@@ -38,12 +38,12 @@ fn harness() -> (
     Arc<AtomicU64>,
 ) {
     let edge = ChioA2aEdge::new(A2aEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
-    let config = test_kernel_config();
+    let (config, issuer) = test_kernel_config();
     let subject = Keypair::generate();
-    let capability = capability_for_tool(&config.keypair, &subject, "test-srv", "echo");
+    let capability = capability_for_tool(&issuer, &subject, "test-srv", "echo");
     let execution = A2aKernelExecutionContext {
         capability,
-        agent_id: subject.public_key().to_hex(),
+        agent_id: subject.public_key().id().to_hex(),
         dpop_proof: None,
         execution_nonce: None,
         governed_intent: None,
@@ -59,7 +59,7 @@ fn harness() -> (
         samples: Mutex::new(VecDeque::new()),
         fail: AtomicBool::new(false),
     });
-    let mut kernel = ChioKernel::new_with_clock(config, clock.clone());
+    let mut kernel = ChioKernel::new_with_clock(config, clock.clone()).test_unwrap();
     let calls = Arc::new(AtomicU64::new(0));
     kernel.register_tool_server(Box::new(authorization_projection::CountedToolServer {
         server: "test-srv".into(),

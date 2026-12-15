@@ -269,42 +269,73 @@ fn corrupt_archive_source(sql: &str) -> (tempfile::TempDir, SqliteReceiptStore, 
         .remove(0)
         .receipt;
     let connection = Connection::open(archive).unwrap();
-    connection
-        .execute_batch(
-            "DROP TRIGGER IF EXISTS chio_tool_receipts_reject_update;
-        DROP TRIGGER IF EXISTS chio_tool_receipts_reject_delete;
-        DROP TRIGGER IF EXISTS chio_child_receipts_reject_update;
-        DROP TRIGGER IF EXISTS chio_child_receipts_reject_delete;",
-        )
-        .unwrap();
+    // Restore the immutability triggers byte for byte, so the archive still
+    // authenticates and only the projection validator can catch the edit.
+    let mut guards = Vec::new();
+    for name in [
+        "chio_tool_receipts_reject_update",
+        "chio_tool_receipts_reject_delete",
+        "chio_child_receipts_reject_update",
+        "chio_child_receipts_reject_delete",
+    ] {
+        let guard: String = connection
+            .query_row(
+                "SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = ?1",
+                [name],
+                |row| row.get(0),
+            )
+            .unwrap();
+        connection
+            .execute_batch(&format!("DROP TRIGGER {name}"))
+            .unwrap();
+        guards.push(guard);
+    }
     connection.execute_batch(sql).unwrap();
+    for guard in guards {
+        connection.execute_batch(&guard).unwrap();
+    }
     (directory, store, receipt.id)
+}
+
+/// A tampered archive is refused by receipt trust: the signed artifact that
+/// covers it no longer verifies, before any projection check runs.
+fn refused(outcome: &Result<(), ReceiptStoreError>) -> bool {
+    matches!(
+        outcome,
+        Err(ReceiptStoreError::ReceiptTrust(
+            chio_kernel::receipt_store::ReceiptTrustError::UnverifiedReceiptInSignedArtifact { .. }
+        ))
+    )
+}
+
+fn export_refused(outcome: Result<(), EvidenceExportError>) -> bool {
+    match outcome {
+        Err(EvidenceExportError::ReceiptStore(error)) => refused(&Err(error)),
+        _ => false,
+    }
 }
 
 #[test]
 fn retained_projection_tool_deletion_cannot_silently_shorten_queries_or_exports() {
     let (_directory, store, id) =
         corrupt_archive_source("DELETE FROM chio_tool_receipts WHERE seq = 1");
-    assert!(matches!(
-        store.query_receipts(&ReceiptQuery::default().local_operator_admin()),
-        Err(ReceiptStoreError::Conflict(_))
-    ));
-    assert!(matches!(
-        store.load_chio_receipt_with_context(
+    let outcome = store
+        .query_receipts(&ReceiptQuery::default().local_operator_admin())
+        .map(|_| ());
+    assert!(refused(&outcome), "{outcome:?}");
+    let outcome = store
+        .load_chio_receipt_with_context(
             &id,
-            &chio_kernel::ReceiptReadContext::authenticated_tenant("a")
-        ),
-        Err(ReceiptStoreError::Conflict(_))
-    ));
-    assert!(matches!(
-        store.load_retained_chio_receipt(&id),
-        Err(ReceiptStoreError::Conflict(_))
-    ));
-    assert!(matches!(
-        store.build_evidence_export_bundle(&EvidenceExportQuery::admin_all()),
-        Err(EvidenceExportError::ReceiptStore(
-            ReceiptStoreError::Conflict(_)
-        ))
+            &chio_kernel::ReceiptReadContext::authenticated_tenant("a"),
+        )
+        .map(|_| ());
+    assert!(refused(&outcome), "{outcome:?}");
+    let outcome = store.load_retained_chio_receipt(&id).map(|_| ());
+    assert!(refused(&outcome), "{outcome:?}");
+    assert!(export_refused(
+        store
+            .build_evidence_export_bundle(&EvidenceExportQuery::admin_all())
+            .map(|_| ())
     ));
 }
 
@@ -312,11 +343,10 @@ fn retained_projection_tool_deletion_cannot_silently_shorten_queries_or_exports(
 fn retained_projection_child_deletion_cannot_silently_shorten_export() {
     let (_directory, store, _) =
         corrupt_archive_source("DELETE FROM chio_child_receipts WHERE seq = 1");
-    assert!(matches!(
-        store.build_evidence_export_bundle(&EvidenceExportQuery::admin_all()),
-        Err(EvidenceExportError::ReceiptStore(
-            ReceiptStoreError::Conflict(_)
-        ))
+    assert!(export_refused(
+        store
+            .build_evidence_export_bundle(&EvidenceExportQuery::admin_all())
+            .map(|_| ())
     ));
 }
 
@@ -355,14 +385,13 @@ fn retained_projection_filter_drift_rejects_before_filtering_or_counting() {
 #[test]
 fn retained_projection_signed_payload_substitution_cannot_bypass_claim_commitment() {
     let (_directory, store, _) = corrupt_archive_source("UPDATE chio_tool_receipts SET raw_json = (SELECT raw_json FROM chio_tool_receipts WHERE seq = 2) WHERE seq = 1");
-    assert!(matches!(
-        store.query_receipts(&ReceiptQuery::default().local_operator_admin()),
-        Err(ReceiptStoreError::Conflict(_))
-    ));
-    assert!(matches!(
-        store.build_evidence_export_bundle(&EvidenceExportQuery::admin_all()),
-        Err(EvidenceExportError::ReceiptStore(
-            ReceiptStoreError::Conflict(_)
-        ))
+    let outcome = store
+        .query_receipts(&ReceiptQuery::default().local_operator_admin())
+        .map(|_| ());
+    assert!(refused(&outcome), "{outcome:?}");
+    assert!(export_refused(
+        store
+            .build_evidence_export_bundle(&EvidenceExportQuery::admin_all())
+            .map(|_| ())
     ));
 }

@@ -141,6 +141,12 @@ pub struct TrustServiceConfig {
     /// refuses every certification publish with `CERTIFIER_PINS_UNCONFIGURED`;
     /// an unreadable, malformed or empty file refuses to start.
     pub trusted_certifier_keys_file: Option<PathBuf>,
+    /// Pinned kernel checkpoint keys (pk1, Checkpoint role), read by
+    /// [`crate::load_pinned_key_file`] once at startup and installed on the
+    /// service receipt store. `None` refuses every checkpoint-dependent read
+    /// and write with `CHECKPOINT_KEYS_UNCONFIGURED`; an unreadable,
+    /// malformed or empty file refuses to start.
+    pub trusted_checkpoint_keys_file: Option<PathBuf>,
     pub certification_discovery_file: Option<PathBuf>,
     pub issuance_policy: Option<crate::policy::ReputationIssuancePolicy>,
     pub runtime_assurance_policy: Option<crate::policy::RuntimeAssuranceIssuancePolicy>,
@@ -564,6 +570,7 @@ mod service_config_tests {
             trusted_partner_issuers_file: None,
             trusted_passport_verifier_policy_keys_file: None,
             trusted_certifier_keys_file: None,
+            trusted_checkpoint_keys_file: None,
             passport_issuance_offers_file: None,
             certification_registry_file: None,
             certification_discovery_file: None,

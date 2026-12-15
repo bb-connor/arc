@@ -6,18 +6,6 @@ const UNRESOLVED: &str = "authority replication from the elected leader is unres
 #[path = "authority_majority_contract.rs"]
 mod authority_majority_contract;
 
-/// A wall-clock substitute the test advances explicitly.
-struct SteppedClock(std::sync::atomic::AtomicU64);
-
-impl Clock for SteppedClock {
-    fn read(
-        &self,
-    ) -> Result<chio_security_types::clock::ClockReading, chio_security_types::clock::ClockError>
-    {
-        FixedClock::new(self.0.load(Ordering::SeqCst)).read()
-    }
-}
-
 async fn health_json(state: &TrustServiceState) -> (StatusCode, Value) {
     use tower::ServiceExt;
     let response = crate::trust_control::trust_control_health::install_health_routes(Router::new())
@@ -43,6 +31,8 @@ async fn health_json(state: &TrustServiceState) -> (StatusCode, Value) {
 struct RecoveredCustodian {
     _directory: tempfile::TempDir,
     _exporter: ServedPeer,
+    _kernel: crate::issuance::test_authority_head::TestKernelInstallation,
+    authority: ClusterAuthority,
     state: TrustServiceState,
     old_issuer: PublicKey,
     new_issuer: PublicKey,
@@ -57,32 +47,6 @@ fn recovered_lowest_url_custodian() -> RecoveredCustodian {
     let now = unix_timestamp_now().test_unwrap();
     let custodian_path = directory.path().join("old-custodian.sqlite3");
     let recovered_path = directory.path().join("recovered.sqlite3");
-    let recovery_root = Keypair::generate();
-    let custodian =
-        SqliteCapabilityAuthority::open_with_clock(&custodian_path, fixed_clock(now)).test_unwrap();
-    let old_issuer = custodian.status().test_unwrap().public_key;
-    let anchor = custodian
-        .initialize_replication_with_recovery(
-            "lowest-url-recovery",
-            Some(&recovery_root.public_key()),
-        )
-        .test_unwrap();
-    let replica =
-        SqliteCapabilityAuthority::open_with_clock(&recovered_path, fixed_clock(now)).test_unwrap();
-    replica.pin_replication_anchor(&anchor).test_unwrap();
-    replica
-        .apply_signed_snapshot(&custodian.signed_snapshot().test_unwrap())
-        .test_unwrap();
-    let recovered =
-        SqliteCapabilityAuthority::open_with_clock(&recovered_path, fixed_clock(now + 1))
-            .test_unwrap();
-    recovered.recover_authority(&recovery_root).test_unwrap();
-    let new_issuer = recovered.status().test_unwrap().public_key;
-    assert!(!recovered
-        .status()
-        .test_unwrap()
-        .trusted_public_keys
-        .contains(&old_issuer));
     let (first_listener, first_url) = ServedPeer::reserve();
     let (second_listener, second_url) = ServedPeer::reserve();
     let ((former_listener, former_url), (listener, recovered_url)) = if first_url < second_url {
@@ -92,6 +56,23 @@ fn recovered_lowest_url_custodian() -> RecoveredCustodian {
     };
     assert!(former_url < recovered_url);
     let (third_listener, third_url) = ServedPeer::reserve_on("127.0.0.2:0");
+    let authority = ClusterAuthority::new("lowest-url-recovery", now, Some(&former_url));
+    let mut state = state_with_cluster(
+        &former_url,
+        &[recovered_url.as_str(), third_url.as_str()],
+        None,
+        None,
+        None,
+    );
+    let kernel = authority.install_custodian(&mut state, &custodian_path, &NodeClock::at(now));
+    let old_issuer = authority_store(&state).status().test_unwrap().public_key;
+    // Recovery has no authorized signing path. The exporter instead holds an
+    // enrolled off-host history that revokes the former custodian's issuer.
+    let recovered = authority_clock_contract::revoking_extension(
+        &authority,
+        &signed_envelope(&state),
+        now + 1,
+    );
     let mut exporter_state = state_with_cluster(
         &recovered_url,
         &[former_url.as_str(), third_url.as_str()],
@@ -99,18 +80,21 @@ fn recovered_lowest_url_custodian() -> RecoveredCustodian {
         None,
         None,
     );
-    exporter_state.config.authority_db_path = Some(recovered_path);
-    exporter_state.finding_challenge_clock = fixed_clock(now + 1);
-    let exporter = ServedPeer::serve(listener, recovered_url, exporter_state, None);
-    let mut state = state_with_cluster(
-        &former_url,
-        &[exporter.url.as_str(), third_url.as_str()],
-        None,
-        None,
-        None,
+    authority.install_observer(
+        &mut exporter_state,
+        &recovered_path,
+        &NodeClock::at(now + 1),
+        true,
     );
-    state.config.authority_db_path = Some(custodian_path);
-    state.finding_challenge_clock = fixed_clock(now);
+    let replica = authority_store(&exporter_state);
+    replica.apply_signed_snapshot(&recovered).test_unwrap();
+    let new_issuer = replica.status().test_unwrap().public_key;
+    assert!(!replica
+        .status()
+        .test_unwrap()
+        .trusted_public_keys
+        .contains(&old_issuer));
+    let exporter = ServedPeer::serve(listener, recovered_url, exporter_state, None);
     assert_authority_freshness_refused(sync_peer(&state, &exporter.url));
     assert_eq!(
         current_leader_url(&state).as_deref(),
@@ -119,6 +103,8 @@ fn recovered_lowest_url_custodian() -> RecoveredCustodian {
     RecoveredCustodian {
         _directory: directory,
         _exporter: exporter,
+        _kernel: kernel,
+        authority,
         state,
         old_issuer,
         new_issuer,
@@ -189,7 +175,7 @@ async fn final_f11_repair_lowest_url_former_custodian_is_not_ready() {
 async fn final_f11_repair_lowest_url_former_custodian_cannot_issue_revoked_key() {
     let fixture = recovered_lowest_url_custodian();
     let payload = IssueCapabilityRequest {
-        subject_public_key: Keypair::generate().public_key().to_text(),
+        subject_public_key: crate::test_keys::pk1(ISSUED_SUBJECT_SEED),
         scope: ChioScope::default(),
         ttl_seconds: 60,
         runtime_attestation: None,
@@ -214,7 +200,7 @@ async fn assert_missing_custody_refuses_issue(state: TrustServiceState, seed: &s
         State(state),
         workload_headers(),
         Json(IssueCapabilityRequest {
-            subject_public_key: Keypair::generate().public_key().to_text(),
+            subject_public_key: crate::test_keys::pk1(ISSUED_SUBJECT_SEED),
             scope: ChioScope::default(),
             ttl_seconds: 60,
             runtime_attestation: None,
@@ -344,20 +330,8 @@ async fn assert_relays_preserve_admission(force_snapshot: bool) {
     let leader_path = directory.path().join("leader.sqlite3");
     let relay_path = directory.path().join("relay.sqlite3");
     let follower_path = directory.path().join("follower.sqlite3");
-    let leader_clock = Arc::new(SteppedClock(std::sync::atomic::AtomicU64::new(now)));
-    let leader_clock_dyn: Arc<dyn Clock> = leader_clock.clone();
-    let custodian =
-        SqliteCapabilityAuthority::open_with_clock(&leader_path, leader_clock_dyn.clone())
-            .test_unwrap();
-    let anchor = custodian
-        .initialize_replication("review-follower-relay")
-        .test_unwrap();
-    let relay =
-        SqliteCapabilityAuthority::open_with_clock(&relay_path, fixed_clock(now + 5)).test_unwrap();
-    relay.pin_replication_anchor(&anchor).test_unwrap();
-    let follower = SqliteCapabilityAuthority::open_with_clock(&follower_path, fixed_clock(now + 5))
-        .test_unwrap();
-    follower.pin_replication_anchor(&anchor).test_unwrap();
+    let leader_clock = NodeClock::at(now);
+    let replica_clock = NodeClock::at(now + 5);
 
     let (first_listener, first_url) = ServedPeer::reserve();
     let (second_listener, second_url) = ServedPeer::reserve();
@@ -367,6 +341,7 @@ async fn assert_relays_preserve_admission(force_snapshot: bool) {
         ((second_listener, second_url), (first_listener, first_url))
     };
     let (follower_listener, follower_url) = ServedPeer::reserve_on("127.0.0.2:0");
+    let authority = ClusterAuthority::new("review-follower-relay", now, Some(&leader_url));
     let mut leader_state = state_with_cluster(
         &leader_url,
         &[follower_url.as_str(), relay_url.as_str()],
@@ -374,8 +349,7 @@ async fn assert_relays_preserve_admission(force_snapshot: bool) {
         None,
         None,
     );
-    leader_state.config.authority_db_path = Some(leader_path.clone());
-    leader_state.finding_challenge_clock = leader_clock_dyn.clone();
+    let _kernel = authority.install_custodian(&mut leader_state, &leader_path, &leader_clock);
     let mut relay_state = state_with_cluster(
         &relay_url,
         &[follower_url.as_str(), leader_url.as_str()],
@@ -383,8 +357,8 @@ async fn assert_relays_preserve_admission(force_snapshot: bool) {
         None,
         None,
     );
-    relay_state.config.authority_db_path = Some(relay_path.clone());
-    relay_state.finding_challenge_clock = fixed_clock(now + 5);
+    authority.install_observer(&mut relay_state, &relay_path, &replica_clock, true);
+    let relay = authority_store(&relay_state);
     let leader = ServedPeer::serve(leader_listener, leader_url, leader_state, None);
     let relay_peer = ServedPeer::serve(relay_listener, relay_url, relay_state, None);
 
@@ -395,8 +369,8 @@ async fn assert_relays_preserve_admission(force_snapshot: bool) {
         None,
         None,
     );
-    state.config.authority_db_path = Some(follower_path);
-    state.finding_challenge_clock = fixed_clock(now + 5);
+    authority.install_observer(&mut state, &follower_path, &replica_clock, true);
+    let custodian = authority_store(&leader.state);
 
     let served_follower = ServedPeer::serve(follower_listener, follower_url, state.clone(), None);
     // Import progresses before either side can serve: L has no authenticated
@@ -420,7 +394,7 @@ async fn assert_relays_preserve_admission(force_snapshot: bool) {
         State(leader.state.clone()),
         workload_headers(),
         Json(IssueCapabilityRequest {
-            subject_public_key: Keypair::generate().public_key().to_text(),
+            subject_public_key: crate::test_keys::pk1(ISSUED_SUBJECT_SEED),
             scope: ChioScope::default(),
             ttl_seconds: 60,
             runtime_attestation: None,
@@ -449,14 +423,9 @@ async fn assert_relays_preserve_admission(force_snapshot: bool) {
     load_authority_status_for_state(&state).test_unwrap();
 
     // One second later G pulls a fresh envelope from the leader.
-    leader_clock.0.store(now + 1, Ordering::SeqCst);
+    leader_clock.set(now + 1);
     relay
-        .apply_signed_snapshot(
-            &SqliteCapabilityAuthority::open_with_clock(&leader_path, leader_clock_dyn.clone())
-                .test_unwrap()
-                .signed_snapshot()
-                .test_unwrap(),
-        )
+        .apply_signed_snapshot(&signed_envelope(&leader.state))
         .test_unwrap();
 
     // F's round continues with G. The import succeeds.
@@ -487,7 +456,7 @@ async fn assert_relays_preserve_admission(force_snapshot: bool) {
 
     // Opposite order also preserves the leader envelope and the relay peer
     // remains healthy because its older consistent view is not imported.
-    leader_clock.0.store(now + 2, Ordering::SeqCst);
+    leader_clock.set(now + 2);
     sync_peer(&state, &leader.url).test_unwrap();
     let regress = sync_peer(&state, &relay_peer.url);
     eprintln!("F sync from G holding an older relay: {regress:?}");
@@ -533,13 +502,19 @@ impl Clock for ThreadObservingClock {
 
 fn observed_follower() -> (ReplicationPair, Arc<ThreadObservingClock>) {
     let mut pair = replication_pair(AuthorityFault::LaggingImporterClock);
-    pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 60);
+    pair.importer_clock.set(pair.provisioned_at + 60);
     sync_peer(&pair.importer, &pair.exporter.url).test_unwrap();
     let clock = Arc::new(ThreadObservingClock {
         at: pair.provisioned_at + 60,
         readers: Mutex::new(Vec::new()),
     });
-    pair.importer.finding_challenge_clock = clock.clone();
+    let path = pair.importer.config.authority_db_path.clone().test_unwrap();
+    pair.authority.as_ref().test_unwrap().install_observer_port(
+        &mut pair.importer,
+        &path,
+        clock.clone(),
+        false,
+    );
     clock.readers.lock().test_unwrap().clear();
     (pair, clock)
 }
@@ -599,16 +574,23 @@ impl Clock for HeldReadClock {
 
 async fn assert_read_context_change_refused(lose_quorum: bool) {
     let mut pair = replication_pair(AuthorityFault::LaggingImporterClock);
-    pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 60);
+    pair.importer_clock.set(pair.provisioned_at + 60);
     sync_peer(&pair.importer, &pair.exporter.url).test_unwrap();
     let (entered_tx, entered) = std::sync::mpsc::channel();
     let (release, released) = std::sync::mpsc::channel();
-    pair.importer.finding_challenge_clock = Arc::new(HeldReadClock {
+    let held_clock: Arc<dyn Clock> = Arc::new(HeldReadClock {
         at: pair.provisioned_at + 60,
         entered: entered_tx,
         release: Mutex::new(released),
         first: std::sync::atomic::AtomicBool::new(true),
     });
+    let path = pair.importer.config.authority_db_path.clone().test_unwrap();
+    pair.authority.as_ref().test_unwrap().install_observer_port(
+        &mut pair.importer,
+        &path,
+        held_clock,
+        false,
+    );
     let worker_state = pair.importer.clone();
     let read = std::thread::spawn(move || load_authority_status_for_state(&worker_state));
     entered.recv_timeout(Duration::from_secs(30)).test_unwrap();
@@ -658,7 +640,11 @@ fn final_f11_repair_loaded_signer_rechecks_quorum_before_issuance() {
         },
     );
     assert!(matches!(
-        authority.issue_capability(&Keypair::generate().public_key(), ChioScope::default(), 60),
+        authority.issue_capability(
+            &crate::test_keys::public_key(ISSUED_SUBJECT_SEED),
+            ChioScope::default(),
+            60,
+        ),
         Err(chio_kernel::KernelError::CapabilityIssuanceDenied(reason)) if reason == UNRESOLVED
     ));
 }
@@ -709,7 +695,11 @@ fn final_f11_repair_signer_rechecks_term_before_artifact_return() {
     // underlying SQLite issue's first time read before its artifact returns.
     clock.remaining.store(4, Ordering::SeqCst);
     let issue = std::thread::spawn(move || {
-        authority.issue_capability(&Keypair::generate().public_key(), ChioScope::default(), 60)
+        authority.issue_capability(
+            &crate::test_keys::public_key(ISSUED_SUBJECT_SEED),
+            ChioScope::default(),
+            60,
+        )
     });
     entered.recv_timeout(Duration::from_secs(30)).test_unwrap();
     state
@@ -726,8 +716,11 @@ fn final_f11_repair_signer_rechecks_term_before_artifact_return() {
 }
 
 #[tokio::test]
-async fn final_f11_repair_revoked_local_seed_cannot_sign_discovery() {
+async fn final_f11_repair_converged_observer_cannot_sign_discovery() {
     let mut fixture = recovered_lowest_url_custodian();
+    // A third node observes the same enrollment. It converges on the
+    // exporter's history, which revokes the former custodian's issuer.
+    let follower_path = fixture._directory.path().join("discovery-follower.sqlite3");
     let mut follower = state_with_cluster(
         &fixture.third_url,
         &[fixture._exporter.url.as_str()],
@@ -735,8 +728,12 @@ async fn final_f11_repair_revoked_local_seed_cannot_sign_discovery() {
         None,
         None,
     );
-    follower.config.authority_db_path = fixture.state.config.authority_db_path.clone();
-    follower.finding_challenge_clock = fixed_clock(fixture.at + 1);
+    fixture.authority.install_observer(
+        &mut follower,
+        &follower_path,
+        &NodeClock::at(fixture.at + 1),
+        true,
+    );
     let served_follower = ServedPeer::serve(
         fixture.third_listener.take().test_unwrap(),
         fixture.third_url.clone(),
@@ -751,24 +748,20 @@ async fn final_f11_repair_revoked_local_seed_cannot_sign_discovery() {
     assert!(!admitted
         .trusted_public_keys
         .contains(&fixture.old_issuer.to_text()));
+    // An observer holds no signing custody and exports no raw key.
+    let refusal = resolve_public_registry_signing_key(
+        &follower.config,
+        &follower.finding_challenge_clock,
+    )
+    .err()
+    .test_unwrap();
     assert_eq!(
-        resolve_public_registry_signing_key(&follower.config, &follower.finding_challenge_clock)
-            .test_unwrap()
-            .public_key(),
-        fixture.old_issuer
+        refusal.to_string(),
+        CliError::cli_other_error("SQLite authority custody does not export a raw signing key")
+            .to_string()
     );
     follower.config.advertise_url = Some("https://trust.example.com".to_string());
     let response = handle_public_passport_verifier_discovery(State(follower)).await;
-    if response.status() == StatusCode::OK {
-        let signed: SignedPublicVerifierDiscovery = serde_json::from_slice(
-            &to_bytes(response.into_body(), 64 * 1024)
-                .await
-                .test_unwrap(),
-        )
-        .test_unwrap();
-        assert_eq!(signed.body.signer_public_key, fixture.old_issuer);
-        panic!("public discovery returned a document signed by the revoked former custodian");
-    }
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let body: Value = serde_json::from_slice(
         &to_bytes(response.into_body(), 64 * 1024)
@@ -789,15 +782,14 @@ async fn final_f11_repair_revoked_local_seed_cannot_sign_discovery() {
 #[tokio::test]
 async fn final_f11_repair_mutation_fence_uses_configured_clock_and_skew() {
     let mut pair = replication_pair(AuthorityFault::LaggingImporterClock);
-    let source = SqliteCapabilityAuthority::open_with_clock(
-        pair._directory.path().join("exporter-authority.sqlite3"),
-        fixed_clock(pair.provisioned_at + 60),
-    )
-    .test_unwrap();
-    source.rotate().test_unwrap();
-    pair.importer
-        .config
-        .authority_replication_max_future_skew_seconds = 60;
+    let authority = pair.authority.as_ref().test_unwrap();
+    authority.rotate(
+        &pair.exporter.state,
+        pair.kernel.as_ref().test_unwrap(),
+        SUCCESSOR_SEED,
+        None,
+    );
+    authority.set_future_skew(&mut pair.importer, 60);
     sync_peer(&pair.importer, &pair.exporter.url).test_unwrap();
     assert_eq!(
         load_authority_status_for_state(&pair.importer)
@@ -815,7 +807,13 @@ async fn final_f11_repair_mutation_fence_uses_configured_clock_and_skew() {
     assert!(
         !reopened
             .trusted_public_keys
-            .contains(&source.status().test_unwrap().public_key.to_text()),
+            .contains(
+                &authority_store(&pair.exporter.state)
+                    .status()
+                    .test_unwrap()
+                    .public_key
+                    .to_text()
+            ),
         "skew activated the successor early"
     );
 }
@@ -823,26 +821,8 @@ async fn final_f11_repair_mutation_fence_uses_configured_clock_and_skew() {
 #[tokio::test]
 async fn final_f11_repair_follower_cannot_publish_refused_leader_state() {
     let mut fixture = recovered_lowest_url_custodian();
-    let old_path = fixture
-        .state
-        .config
-        .authority_db_path
-        .as_ref()
-        .test_unwrap();
-    let old =
-        SqliteCapabilityAuthority::open_with_clock(old_path, fixed_clock(fixture.at)).test_unwrap();
-    let anchor = old.replication_anchor().test_unwrap();
-    let old_envelope = old.signed_snapshot().test_unwrap();
+    let old_envelope = signed_envelope(&fixture.state);
     let follower_path = fixture._directory.path().join("third-follower.sqlite3");
-    let follower_authority =
-        SqliteCapabilityAuthority::open_with_clock(&follower_path, fixed_clock(fixture.at))
-            .test_unwrap();
-    follower_authority
-        .pin_replication_anchor(&anchor)
-        .test_unwrap();
-    follower_authority
-        .apply_signed_snapshot(&old_envelope)
-        .test_unwrap();
     let source_url = cluster_self_url(&fixture.state).test_unwrap();
     let source = ServedPeer::serve(
         fixture.former_listener.take().test_unwrap(),
@@ -857,7 +837,15 @@ async fn final_f11_repair_follower_cannot_publish_refused_leader_state() {
         None,
         None,
     );
-    follower.config.authority_db_path = Some(follower_path);
+    fixture.authority.install_observer(
+        &mut follower,
+        &follower_path,
+        &NodeClock::at(fixture.at),
+        true,
+    );
+    authority_store(&follower)
+        .apply_signed_snapshot(&old_envelope)
+        .test_unwrap();
     let sync = sync_peer(&follower, &source.url);
     match sync {
         Ok(()) => {}
@@ -878,16 +866,12 @@ async fn final_f11_repair_peer_identity_alias_cannot_grant_elected_serving_or_is
     let directory = chio_test_support::private_tempdir().test_unwrap();
     let now = unix_timestamp_now().test_unwrap();
     let path = directory.path().join("authority.sqlite3");
-    let authority =
-        SqliteCapabilityAuthority::open_with_clock(&path, fixed_clock(now)).test_unwrap();
-    authority
-        .initialize_replication("alias-source-identity")
-        .test_unwrap();
     let (own_listener, own_url) = ServedPeer::reserve();
     let (alias_listener, alias_url) = ServedPeer::reserve_on("127.0.0.2:0");
+    let enrolled = ClusterAuthority::new("alias-source-identity", now, Some(&own_url));
     let mut state = state_with_cluster(&own_url, &[&alias_url], None, None, None);
-    state.config.authority_db_path = Some(path);
-    state.finding_challenge_clock = fixed_clock(now);
+    let _kernel = enrolled.install_custodian(&mut state, &path, &NodeClock::at(now));
+    let authority = authority_store(&state);
     // Both actual loopback listeners serve clones of ONE logical service.
     state.cluster = build_cluster_state(
         &state.config,
@@ -921,7 +905,7 @@ async fn final_f11_repair_peer_identity_alias_cannot_grant_elected_serving_or_is
         State(state.clone()),
         workload_headers(),
         Json(IssueCapabilityRequest {
-            subject_public_key: Keypair::generate().public_key().to_text(),
+            subject_public_key: crate::test_keys::pk1(ISSUED_SUBJECT_SEED),
             scope: ChioScope::default(),
             ttl_seconds: 60,
             runtime_attestation: None,
@@ -988,7 +972,7 @@ async fn final_f11_repair_peer_identity_distinct_node_establishes_signed_quorum(
     head.assert_published(&admitted);
     let authority = load_capability_authority(&source.state).test_unwrap();
     let issued = authority
-        .issue_capability(&Keypair::generate().public_key(), ChioScope::default(), 60)
+        .issue_capability(&crate::test_keys::public_key(ISSUED_SUBJECT_SEED), ChioScope::default(), 60)
         .test_unwrap();
     head.assert_issued(&source.state, &issued);
     follower
@@ -1032,7 +1016,7 @@ async fn final_f11_repair_peer_identity_distinct_node_establishes_signed_quorum(
     recovered_head.assert_published(&recovered);
     let issued = load_capability_authority(&source.state)
         .test_unwrap()
-        .issue_capability(&Keypair::generate().public_key(), ChioScope::default(), 60)
+        .issue_capability(&crate::test_keys::public_key(ISSUED_SUBJECT_SEED), ChioScope::default(), 60)
         .test_unwrap();
     recovered_head.assert_issued(&source.state, &issued);
 }
@@ -1040,46 +1024,51 @@ async fn final_f11_repair_peer_identity_distinct_node_establishes_signed_quorum(
 #[tokio::test]
 async fn final_f11_repair_peer_identity_mismatch_preserves_newer_signed_convergence() {
     let pair = replication_pair(AuthorityFault::LaggingImporterClock);
-    let peer = pair._importer_peer.as_ref().test_unwrap();
-    let source_path = pair
-        .exporter
-        .state
-        .config
-        .authority_db_path
-        .as_ref()
-        .test_unwrap();
-    let peer_path = peer.state.config.authority_db_path.as_ref().test_unwrap();
-    let source = SqliteCapabilityAuthority::open_with_clock(
-        source_path,
-        pair.exporter.state.finding_challenge_clock.clone(),
-    )
-    .test_unwrap();
-    let old = source.status().test_unwrap();
-    // The operator authorizes this distinct peer with a copy of current
-    // custody; its genuine signed extension remains importable despite an
-    // incorrect advertised identity. No agreement is fabricated.
-    rusqlite::Connection::open(peer_path)
-        .test_unwrap()
-        .execute(
-            "UPDATE authority_state SET seed_hex = ?1 WHERE singleton_id = 1",
-            [source.local_keypair().test_unwrap().seed_hex()],
+    let authority = pair.authority.as_ref().test_unwrap();
+    let old = authority_store(&pair.importer).status().test_unwrap();
+    // The elected peer serves a genuine extension that the enrolled keys
+    // signed off-host. The observer imports it despite the peer's incorrect
+    // advertised identity. No import confirmation is fabricated.
+    let enrollment = authority.chain.enrollment();
+    let anchor = enrollment.anchor();
+    let base = signed_envelope(&pair.importer);
+    let proof = base.proof.as_ref().test_unwrap();
+    let at = pair.provisioned_at + 1;
+    let mut transitions = proof.transitions.clone();
+    transitions.push(
+        chio_kernel::authority::replication::SignedAuthorityTransition::sign(
+            anchor,
+            &base.snapshot,
+            &proof.chain_commitment,
+            &crate::test_keys::public_key(SUCCESSOR_SEED),
+            at,
+            &crate::test_keys::capability_signer(CUSTODY_SEED),
+            enrollment.keys(),
         )
-        .test_unwrap();
-    let peer_authority = SqliteCapabilityAuthority::open_with_clock(
-        peer_path,
-        peer.state.finding_challenge_clock.clone(),
+        .test_unwrap(),
+    );
+    let extension = chio_kernel::authority::replication::SignedAuthoritySnapshot::sign(
+        anchor,
+        transitions,
+        at,
+        &crate::test_keys::capability_signer(SUCCESSOR_SEED),
+        enrollment.keys(),
     )
     .test_unwrap();
-    let newer = peer_authority.rotate().test_unwrap();
-    assert_ne!(newer.public_key, old.public_key);
-    peer.state
+    *pair
+        .exporter
+        .authority_snapshot_override
+        .lock()
+        .test_unwrap() = Some(extension);
+    pair.exporter
+        .state
         .cluster
         .as_ref()
         .test_unwrap()
         .lock()
         .test_unwrap()
         .self_url = "http://127.0.0.3:3300".to_string();
-    let result = sync_peer(&pair.exporter.state, &peer.url).test_unwrap_err();
+    let result = sync_peer(&pair.importer, &pair.exporter.url).test_unwrap_err();
     assert!(
         matches!(result, CliError::Chio(_)),
         "unexpected identity refusal: {result}"
@@ -1092,18 +1081,22 @@ async fn final_f11_repair_peer_identity_mismatch_preserves_newer_signed_converge
         .to_string()
     );
     let converged = public_authority_status(
-        &pair.exporter.state.config,
-        &pair.exporter.state.finding_challenge_clock,
+        &pair.importer.config,
+        &pair.importer.finding_challenge_clock,
     )
     .test_unwrap();
     assert_eq!(converged.generation, Some(2));
-    assert_eq!(converged.public_key, Some(newer.public_key.to_text()));
-    assert!(with_peer_state(&pair.exporter.state, &peer.url, |peer| peer
-        .authority_agreement_confirmation
+    assert_eq!(
+        converged.public_key,
+        Some(crate::test_keys::public_key(SUCCESSOR_SEED).to_text())
+    );
+    assert_ne!(converged.public_key, Some(old.public_key.to_text()));
+    assert!(with_peer_state(&pair.importer, &pair.exporter.url, |peer| peer
+        .authority_import_confirmation
         .is_none())
     .test_unwrap());
     assert_unresolved(
-        handle_authority_status(State(pair.exporter.state.clone()), workload_headers()).await,
+        handle_authority_status(State(pair.importer.clone()), workload_headers()).await,
     )
     .await;
 }

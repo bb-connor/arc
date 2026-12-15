@@ -234,6 +234,18 @@ impl FreshActiveResponsePreparation {
         let _gate = installed.dispatch_gate.lock().map_err(|_| {
             active_response_internal("active-response executor dispatch gate is poisoned")
         })?;
+        self.cancel_under_gate(kernel, request, reason)
+    }
+
+    /// Cancel the exact reservation and sign its compensation through the
+    /// selection's retained terminal slot. The caller holds the dispatch gate.
+    pub(super) fn cancel_under_gate(
+        &self,
+        kernel: &ChioKernel,
+        request: &ActiveResponseAdmissionRequest,
+        reason: &str,
+    ) -> Result<(), KernelError> {
+        let selection = &self.selection;
         let (in_use, key) = selection.pin_issuance()?;
         self.original_authority()
             .require_binding(kernel, request, &selection.binding()?)?;

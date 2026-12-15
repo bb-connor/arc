@@ -325,10 +325,12 @@ pub(super) fn observe(
         "attest_retained_call",
         parameters,
     )?;
+    let snapshot = host.kernel.authority_snapshot();
     verify_with_broker_config(
         &signed,
         &evidence,
-        key,
+        &host.evidence_keys()?,
+        super::super::nonce_evidence::NonceTrust::Live(&snapshot),
         host.runtime.runtime_id(),
         Some(&host.record.config),
         None,

@@ -7,10 +7,10 @@ use chio_credentials::{
     build_agent_passport, build_portable_jwks, inspect_chio_passport_sd_jwt_vc_unverified,
     issue_chio_passport_sd_jwt_vc, issue_reputation_credential, passport_artifact_id,
     respond_to_oid4vp_request, sign_holder_key_binding, verify_oid4vp_direct_post_response,
-    AttestationWindow, ChioCredentialEvidence, PortableHolder, Oid4vpDcqlQuery, Oid4vpRequestObject, Oid4vpRequestedCredential,
-    CHIO_PASSPORT_SD_JWT_VC_FORMAT, CHIO_PASSPORT_SD_JWT_VC_TYPE,
-    OID4VP_CLIENT_ID_SCHEME_REDIRECT_URI, OID4VP_RESPONSE_MODE_DIRECT_POST_JWT,
-    OID4VP_RESPONSE_TYPE_VP_TOKEN,
+    AttestationWindow, ChioCredentialEvidence, Oid4vpDcqlQuery, Oid4vpRequestObject,
+    Oid4vpRequestedCredential, PortableHolder, CHIO_PASSPORT_SD_JWT_VC_FORMAT,
+    CHIO_PASSPORT_SD_JWT_VC_TYPE, OID4VP_CLIENT_ID_SCHEME_REDIRECT_URI,
+    OID4VP_RESPONSE_MODE_DIRECT_POST_JWT, OID4VP_RESPONSE_TYPE_VP_TOKEN,
 };
 use futures_util::FutureExt;
 use std::io::{Read, Write};
@@ -79,8 +79,11 @@ fn empty_config() -> TrustServiceConfig {
         passport_statuses_file: None,
         revocation_partners_file: None,
         trusted_partner_issuers_file: None,
+        runtime_attestation_import_signers_file: None,
+        trust_service_attestation_seed_path: None,
         trusted_passport_verifier_policy_keys_file: None,
         trusted_certifier_keys_file: None,
+        trusted_checkpoint_keys_file: None,
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         certification_discovery_file: None,
@@ -98,8 +101,8 @@ fn empty_config() -> TrustServiceConfig {
     }
 }
 
-fn jwks_body(issuer: &str, key: &PublicKey) -> String {
-    let jwks = build_portable_jwks(issuer, std::slice::from_ref(key)).test_unwrap();
+fn jwks_body(key: &PublicKey) -> String {
+    let jwks = build_portable_jwks(std::slice::from_ref(key));
     serde_json::to_string(&jwks).test_unwrap()
 }
 
@@ -260,13 +263,7 @@ fn strict_fetch_refuses_a_private_resolution() {
 #[test]
 fn dns_resolution_is_pinned_to_the_checked_addresses_once() {
     let issuer_keypair = Keypair::generate();
-    let server = RecordingServer::start(
-        "200 OK",
-        jwks_body(
-            "https://remote.issuer.example",
-            &issuer_keypair.public_key(),
-        ),
-    );
+    let server = RecordingServer::start("200 OK", jwks_body(&issuer_keypair.public_key()));
     let server_addr = server.addr;
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&calls);
@@ -293,13 +290,7 @@ fn dns_resolution_is_pinned_to_the_checked_addresses_once() {
 #[test]
 fn fetch_returns_only_the_pinned_loopback_keys() {
     let issuer_keypair = Keypair::generate();
-    let server = RecordingServer::start(
-        "200 OK",
-        jwks_body(
-            "https://remote.issuer.example",
-            &issuer_keypair.public_key(),
-        ),
-    );
+    let server = RecordingServer::start("200 OK", jwks_body(&issuer_keypair.public_key()));
     let agent = loopback_fetch_agent(server.addr);
     let keys =
         fetch_portable_issuer_jwks(&agent, "http://remote.issuer.example/.well-known/jwks.json")
@@ -454,13 +445,7 @@ async fn offload_leaves_the_async_worker_free_while_the_remote_stalls() {
 #[test]
 fn healthy_fetch_runs_dns_through_decode_on_a_single_worker() {
     let issuer_keypair = Keypair::generate();
-    let server = RecordingServer::start(
-        "200 OK",
-        jwks_body(
-            "https://remote.issuer.example",
-            &issuer_keypair.public_key(),
-        ),
-    );
+    let server = RecordingServer::start("200 OK", jwks_body(&issuer_keypair.public_key()));
     let server_addr = server.addr;
     let pool = BoundedWorkerPool::new(1, 1);
 
@@ -750,7 +735,10 @@ fn allowlisted_remote_issuer_verifies_end_to_end() {
         identity_assertion: None,
     };
     let response_jwt = respond_to_oid4vp_request(
-        &RoleSigner::new(AuthorityRole::ExemptJws, std::sync::Arc::new(holder_jws.clone())),
+        &RoleSigner::new(
+            AuthorityRole::ExemptJws,
+            std::sync::Arc::new(holder_jws.clone()),
+        ),
         &envelope.compact,
         &request,
         &binding,
@@ -792,10 +780,7 @@ fn allowlisted_remote_issuer_verifies_end_to_end() {
 
     // The bounded pinned fetch returns the issuer's published key over a
     // loopback listener standing in for the remote JWKS endpoint.
-    let server = RecordingServer::start(
-        "200 OK",
-        jwks_body(issuer_url, &issuer_keypair.public_key()),
-    );
+    let server = RecordingServer::start("200 OK", jwks_body(&issuer_keypair.public_key()));
     let agent = loopback_fetch_agent(server.addr);
     let fetched =
         fetch_portable_issuer_jwks(&agent, "http://remote.issuer.example/.well-known/jwks.json")

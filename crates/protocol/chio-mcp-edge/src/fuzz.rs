@@ -20,20 +20,21 @@
 //! fuzzing would miss: it exercises both the JSON parser and the downstream
 //! method-dispatch state machine on the same byte stream.
 //!
-//! The kernel and edge fixtures are deterministic. The kernel keypair is derived
-//! from a fixed 32-byte seed via [`Keypair::from_seed`], and the edge is rebuilt
-//! fresh on every iteration so libFuzzer-injected sequences cannot poison
-//! cross-iteration state.
+//! The kernel and edge fixtures are deterministic. The kernel Receipt key
+//! comes from a fixed 32-byte seed via [`Keypair::from_seed`], and every other
+//! role key is derived from it. The edge is rebuilt fresh on every iteration
+//! so libFuzzer-injected sequences cannot poison cross-iteration state.
 
 use std::sync::OnceLock;
 
 use chio_core::capability::scope::ChioScope;
 use chio_core::crypto::Keypair;
-use chio_kernel::{ChioKernel, KernelConfig, DEFAULT_CHECKPOINT_BATCH_SIZE};
+use chio_kernel::test_support::edge;
+use chio_kernel::ChioKernel;
 
 use crate::{ChioMcpEdge, McpEdgeConfig};
 
-/// Deterministic 32-byte seed for the fuzz-only kernel keypair. Fixed so the
+/// Deterministic 32-byte seed for the fuzz-only kernel Receipt key. Fixed so the
 /// corpus surface is stable across libFuzzer runs.
 const FUZZ_KERNEL_SEED: [u8; 32] = [
     0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f, 0x30,
@@ -46,12 +47,17 @@ const FUZZ_AGENT_SEED: [u8; 32] = [
     0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60,
 ];
 
-/// Cached agent identifier (hex-encoded public key) for the fuzz fixture.
+/// Cached agent identifier (key id text) for the fuzz fixture.
 /// Built once per process so successive iterations see a stable identifier.
 fn agent_id() -> &'static str {
     static AGENT_ID: OnceLock<String> = OnceLock::new();
     AGENT_ID
-        .get_or_init(|| Keypair::from_seed(&FUZZ_AGENT_SEED).public_key().to_hex())
+        .get_or_init(|| {
+            Keypair::from_seed(&FUZZ_AGENT_SEED)
+                .public_key()
+                .id()
+                .to_hex()
+        })
         .as_str()
 }
 
@@ -60,27 +66,12 @@ fn agent_id() -> &'static str {
 /// the kernel; sharing a single kernel across iterations would require
 /// cloning, which is not part of the trust-boundary surface we want to
 /// exercise.
-fn make_kernel() -> ChioKernel {
-    let keypair = Keypair::from_seed(&FUZZ_KERNEL_SEED);
-    let config = KernelConfig {
-        keypair,
-        ca_public_keys: vec![],
-        max_delegation_depth: 5,
-        policy_hash: "fuzz-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    };
-    ChioKernel::new(config)
+fn make_kernel() -> Option<ChioKernel> {
+    let authorities = edge::role_authorities(Keypair::from_seed(&FUZZ_KERNEL_SEED)).ok()?;
+    let mut config = edge::test_kernel_config(authorities);
+    config.max_delegation_depth = 5;
+    config.policy_hash = "fuzz-policy".to_string();
+    ChioKernel::new(config).ok()
 }
 
 /// Build a fresh [`ChioMcpEdge`] fixture for one fuzz iteration.
@@ -90,7 +81,7 @@ fn make_kernel() -> ChioKernel {
 /// here, but we propagate `Option` rather than `unwrap`/`expect` so the
 /// crate's `unwrap_used = "deny"` lint stays satisfied.
 fn make_edge() -> Option<ChioMcpEdge> {
-    let kernel = make_kernel();
+    let kernel = make_kernel()?;
     let agent_id_str = agent_id().to_string();
     // `ChioScope::default()` is empty; capabilities are empty too. The fuzz
     // target probes the JSON-RPC method dispatcher itself, which on the

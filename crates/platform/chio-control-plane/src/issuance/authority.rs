@@ -11,8 +11,10 @@ use chio_store_sqlite::SqliteReceiptStore;
 use crate::policy::{ReputationIssuancePolicy, RuntimeAssuranceIssuancePolicy};
 use crate::CliError;
 
-use super::reputation::{enforce_reputation_policy, trust_error, ReputationInspectionContext};
-use super::scope::enforce_runtime_assurance_policy;
+use super::reputation::{
+    enforce_reputation_policy, trust_error, GatedIssuance, ReputationInspectionContext,
+};
+use super::scope::{enforce_runtime_assurance_credential, enforce_runtime_assurance_policy};
 
 /// Install the reputation and runtime-assurance issuance gates on `kernel`.
 /// The kernel's Capability role signer stays the only issuer. With neither
@@ -58,7 +60,10 @@ pub(crate) fn capability_issuance_policy(
         receipt_trust,
         budget_db_path,
     )?
-    .map(|gate| Arc::new(gate) as Arc<dyn chio_kernel::CapabilityIssuancePolicy>))
+    .map(|gate| {
+        let gate: Arc<dyn chio_kernel::CapabilityIssuancePolicy> = Arc::new(gate);
+        gate
+    }))
 }
 
 /// The receipt history a reputation policy reads, under its own enrollment.
@@ -121,7 +126,11 @@ impl CapabilityIssuanceGate {
         ttl_seconds: u64,
     ) -> Result<(), KernelError> {
         if let Some(gate) = &self.reputation {
-            self.authorize_reputation(gate, subject, scope, ttl_seconds)?;
+            self.authorize_reputation(
+                gate,
+                subject,
+                GatedIssuance::Capability { scope, ttl_seconds },
+            )?;
         }
         if let Some(policy) = &self.runtime_assurance_policy {
             // The kernel issues without attestation evidence, so the request
@@ -131,12 +140,33 @@ impl CapabilityIssuanceGate {
         Ok(())
     }
 
+    /// Deny unless every configured policy admits a reputation credential for
+    /// `subject` valid for `validity_seconds`. The credential grants no scope:
+    /// each gate resolves the subject's tier and holds the validity to that
+    /// tier's lifetime ceiling. A policy that cannot be evaluated denies.
+    pub(crate) fn authorize_reputation_credential(
+        &self,
+        subject: &PublicKey,
+        validity_seconds: u64,
+    ) -> Result<(), KernelError> {
+        if let Some(gate) = &self.reputation {
+            self.authorize_reputation(
+                gate,
+                subject,
+                GatedIssuance::Credential { validity_seconds },
+            )?;
+        }
+        if let Some(policy) = &self.runtime_assurance_policy {
+            enforce_runtime_assurance_credential(validity_seconds, policy)?;
+        }
+        Ok(())
+    }
+
     fn authorize_reputation(
         &self,
         gate: &ReputationGate,
         subject: &PublicKey,
-        scope: &ChioScope,
-        ttl_seconds: u64,
+        request: GatedIssuance<'_>,
     ) -> Result<(), KernelError> {
         let read_context = chio_kernel::ReceiptReadContext::local_operator_admin_all();
         let context = ReputationInspectionContext::new(
@@ -160,8 +190,7 @@ impl CapabilityIssuanceGate {
             .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))?;
         enforce_reputation_policy(
             subject,
-            scope,
-            ttl_seconds,
+            request,
             &gate.policy,
             Some(&store),
             gate.budget_db_path.as_deref(),
@@ -181,5 +210,13 @@ impl chio_kernel::CapabilityIssuancePolicy for CapabilityIssuanceGate {
         ttl_seconds: u64,
     ) -> Result<(), KernelError> {
         CapabilityIssuanceGate::authorize(self, subject, scope, ttl_seconds)
+    }
+
+    fn authorize_reputation_credential(
+        &self,
+        subject: &PublicKey,
+        validity_seconds: u64,
+    ) -> Result<(), KernelError> {
+        CapabilityIssuanceGate::authorize_reputation_credential(self, subject, validity_seconds)
     }
 }

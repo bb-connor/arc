@@ -6,7 +6,8 @@ use super::*;
 pub(super) fn verify(
     evidence: &Evidence,
     caps: &BTreeMap<String, CapabilityToken>,
-    key: &PublicKey,
+    keys: &super::super::super::receipt_evidence::KernelEvidenceKeys,
+    nonce: super::super::super::nonce_evidence::NonceTrust<'_>,
 ) -> Result<BTreeMap<String, String>, CliError> {
     let bundle = &evidence.authority;
     let workers = evidence.runner["plan"]["workers"]
@@ -38,14 +39,14 @@ pub(super) fn verify(
             &call.request,
             &call.context,
             &call.response,
-            key,
+            &keys.receipt,
         )?;
         let id = super::super::super::nonce_evidence::verify(
             Some(&call.nonce),
             &receipt,
             &call.response,
             cap,
-            key,
+            nonce,
             bundle.now_unix_ms,
         )?
         .ok_or_else(|| error("missing completed execution nonce"))?;
@@ -53,7 +54,8 @@ pub(super) fn verify(
             nonce_ids.insert(id),
             "execution nonce reused across workers",
         )?;
-        call.receipt_log.verify(&receipt, key, bundle.now_unix_ms)?;
+        call.receipt_log
+            .verify(&receipt, &keys.roles, bundle.now_unix_ms)?;
         require(
             receipt.decision == Some(Decision::Allow)
                 && receipt.timestamp >= evidence.bootstrap.timestamp

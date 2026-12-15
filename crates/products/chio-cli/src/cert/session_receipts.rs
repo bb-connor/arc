@@ -1,8 +1,8 @@
 //! Exact conversion of a sealed authenticated reader result, without filtering.
 
+use super::trust::CertificateTrust;
 use crate::CliError;
 use chio_acp_proxy::{ComplianceCoverage, ComplianceReceiptEntry};
-use super::trust::CertificateTrust;
 use chio_kernel::receipt_query::ReceiptReadContext;
 use chio_store_sqlite::RetainedSessionReceipts;
 use std::path::Path;
@@ -22,9 +22,11 @@ pub(super) fn load_session_receipts(
         path,
         session_id,
         &context,
-        &receipt_trust,
-        trust.roles(),
-        trust.roles(),
+        chio_store_sqlite::SessionReadTrust {
+            receipts: &receipt_trust,
+            checkpoints: trust.roles(),
+            capability_issuers: trust.roles(),
+        },
     )
     .map_err(|source| {
         let message = if trust.has_capability_keys() {

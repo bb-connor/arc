@@ -661,22 +661,23 @@ jobs:
             --label "Cryptographic wire bounds" \
             --list-output "${wire_list_output}" \
             --run-output "${wire_run_output}" \
+            export_envelope_and_body_require_named_fields \
+            oversized_text_is_refused_before_decoding \
             deeply_nested_key_wire_returns_an_error_without_crashing \
             deeply_nested_signature_wire_returns_an_error_without_crashing \
             deeply_nested_key_json_returns_an_error_without_crashing \
             deeply_nested_signature_json_returns_an_error_without_crashing \
-            nested_hybrids_reject_before_decoding_inner_material \
-            oversized_ecdsa_wire_signatures_are_rejected \
-            oversized_hex_rejects_before_decoding_invalid_digits \
-            valid_ed25519_and_hybrid_transport_encodings_round_trip \
-            ecdsa_and_hybrid_wire_bounds_preserve_maximal_encodings \
-            p256_borrowed_hex_matches_wire_encoding_for_every_byte \
+            wrong_length_precedes_wrong_label \
+            wrong_label_padding_whitespace_and_case_are_refused \
+            nonzero_trailing_bits_are_refused \
+            hex_and_legacy_prefixed_forms_are_refused \
+            malformed_text_is_refused_without_panicking \
+            arbitrary_text_is_refused_without_panicking \
+            arbitrary_text_at_the_exact_lengths_never_panics \
+            text_round_trips_for_keys_and_signatures \
             hash_wire_size_is_checked_before_hex_decoding \
             hash_serde_borrows_input_and_preserves_prefixed_wire_format \
-            serde_accepts_borrowed_and_owned_strings_without_requesting_a_copy \
-            malformed_unicode_and_prefixes_reject_without_panicking \
-            prefixed_hex_wire_round_trips_when_decoding_succeeds \
-            malformed_hex_within_the_bound_classifies_as_invalid_hex
+            serde_accepts_borrowed_and_owned_strings_without_requesting_a_copy
 
       - name: Portable crypto feature builds
         run: |

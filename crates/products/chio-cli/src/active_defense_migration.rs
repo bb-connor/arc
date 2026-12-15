@@ -562,7 +562,6 @@ fn verify_registered_manifest(
     let signed = SignedManifest {
         manifest: manifest.clone(),
         signature: registration.signed_envelope.signature.clone(),
-        signer_key: registration.signed_envelope.signer_key.clone(),
     };
     verify_manifest(&signed, registered_key).map_err(ShadowMigrationError::Manifest)?;
 

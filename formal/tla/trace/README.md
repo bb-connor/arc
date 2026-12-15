@@ -40,9 +40,11 @@ kernel-assigned source sequence and fields unchanged. Callback reordering is
 not assumed away; the recorder validates a complete contiguous sequence and
 sorts it before signing. The assumption also requires mutation-free recording.
 The kernel supplies and the recorder cross-checks the signed depth limit. It
-does not assert that an observed decision is safe. The nightly observer is
-deterministic, test-only, and checked against
-`fixtures/native-conformance-observer-key.txt`.
+does not assert that an observed decision is safe. Observations are unsigned;
+each nested receipt verifies under the kernel Receipt pin. The native runner
+writes the Receipt key of its generated kernel with
+`--trace-receipt-key-output`, and the checked fixtures pin
+`fixtures/trusted-receipt-key.txt`.
 
 ## Formal Input
 

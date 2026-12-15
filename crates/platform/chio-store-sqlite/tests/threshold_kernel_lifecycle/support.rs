@@ -102,13 +102,14 @@ impl Fixture {
         Ok(fixture)
     }
 
-    /// Open the receipt store under this fixture's pinned Receipt and
-    /// Checkpoint keys.
+    /// Open the receipt store under this fixture's pinned Receipt,
+    /// Checkpoint and Capability keys.
     fn open_receipts(&self) -> TestResult<SqliteReceiptStore> {
         let pins = || {
             chio_core::crypto::DisjointRoleKeys::from_pins([
                 (AuthorityRole::Receipt, self.receipt.public_key()),
                 (AuthorityRole::Checkpoint, self.checkpoint.public_key()),
+                (AuthorityRole::Capability, self.signer.public_key()),
             ])
         };
         let trusted = chio_kernel::receipt_store::TrustedKernelKeys::new(
@@ -119,7 +120,8 @@ impl Fixture {
             self.directory.path().join("receipts.db"),
             chio_kernel::receipt_store::ReceiptTrustSource::fixed(trusted),
         )?
-        .with_checkpoint_signer_keys(Arc::new(pins()?)))
+        .with_checkpoint_signer_keys(Arc::new(pins()?))
+        .with_export_signer_keys(Arc::new(pins()?)))
     }
 
     pub fn database(&self) -> PathBuf {
@@ -176,7 +178,11 @@ impl Fixture {
             authorities: Arc::new(authorities),
             verify_only_keys: Default::default(),
             capability_issuers: KeySet::from_untrusted_keys([self.signer.public_key()])?,
-            capability_trust_roots: Default::default(),
+            // The operator policy every fixture capability is issued under.
+            capability_trust_roots: std::collections::BTreeMap::from([(
+                self.signer.public_key().id(),
+                chio_core::capability::attenuation::scope_hash(&policy_scope())?,
+            )]),
             max_delegation_depth: 5,
             policy_hash: policy_hash.into(),
             allow_sampling: false,
@@ -253,27 +259,7 @@ impl Fixture {
         let agent = self.agent.public_key();
         let capability = runtime.kernel.issue_capability(
             &agent,
-            ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: "collector-server".into(),
-                    tool_name: "mutate".into(),
-                    operations: vec![Operation::Invoke],
-                    constraints: vec![Constraint::RequireCumulativeApprovalAbove {
-                        threshold: MonetaryAmount {
-                            units: 100,
-                            currency: "USD".into(),
-                        },
-                        approval_budget_id: "collection-budget".into(),
-                        approval_budget_epoch: 1,
-                        cumulative_approval_root_binding: None,
-                    }],
-                    max_invocations: None,
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
-                }],
-                ..ChioScope::default()
-            },
+            policy_scope(),
             600,
         )?;
         assert_eq!(capability.subject, agent.id());
@@ -444,4 +430,29 @@ pub fn open_holds(fixture: &Fixture) -> TestResult<i64> {
         [],
         |row| row.get(0),
     )?)
+}
+
+/// The scope the fixture kernel's Capability issuer is pinned to.
+fn policy_scope() -> ChioScope {
+    ChioScope {
+        grants: vec![ToolGrant {
+            server_id: "collector-server".into(),
+            tool_name: "mutate".into(),
+            operations: vec![Operation::Invoke],
+            constraints: vec![Constraint::RequireCumulativeApprovalAbove {
+                threshold: MonetaryAmount {
+                    units: 100,
+                    currency: "USD".into(),
+                },
+                approval_budget_id: "collection-budget".into(),
+                approval_budget_epoch: 1,
+                cumulative_approval_root_binding: None,
+            }],
+            max_invocations: None,
+            max_cost_per_invocation: None,
+            max_total_cost: None,
+            dpop_required: None,
+        }],
+        ..ChioScope::default()
+    }
 }

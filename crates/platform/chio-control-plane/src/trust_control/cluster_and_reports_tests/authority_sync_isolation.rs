@@ -4,6 +4,7 @@
 use super::*;
 use chio_kernel::AuthorityStoreError;
 use chio_security_types::clock::{Clock, FixedClock};
+use crate::issuance::test_authority_head::TestKernelInstallation;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 // Sort after every loopback exporter so the importing follower consistently
@@ -11,11 +12,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const IMPORTER_URL: &str = "http://127.0.0.2:3300";
 const REVOKED: &str = "cap-revoked-before-authority-sync";
 const REVOKED_LATER: &str = "cap-revoked-while-authority-is-held";
-const UNPINNED: &str = "authority replication requires an out-of-band pinned anchor";
 const OUTSIDE_FRESHNESS: &str = "authority envelope outside freshness window";
-const NO_LIVE_ENVELOPE: &str = "follower has no authenticated live envelope to relay";
+/// The exporter's HTTP refusal when its observer catalog holds no live
+/// envelope to relay.
+const EXPORT_UNAVAILABLE: &str = "cluster authority snapshot unavailable";
 const RELAY_REGRESSES: &str = "authority envelope replay regresses issuance time";
-const UNPINNED_STARTUP: &str = "clustered trust control requires an out-of-band pinned authority replication anchor in --authority-db; initialize it on the signing custodian with `chio federation authority replication-init` and pin it on every follower with `chio federation authority replication-pin` before starting";
+const UNENROLLED_STARTUP: &str = "SQLite authority requires an independently enrolled host";
 
 #[path = "authority_evidence_contract.rs"]
 mod authority_evidence_contract;
@@ -209,8 +211,6 @@ impl Drop for ServedPeer {
 
 #[derive(Clone, Copy, Debug)]
 enum AuthorityFault {
-    /// The importing node never had its replication anchor provisioned.
-    UnpinnedImporter,
     /// The importing node's clock trails the signing custodian's.
     LaggingImporterClock,
     /// The exporting follower holds a pinned anchor but no live envelope.
@@ -227,6 +227,9 @@ struct ReplicationPair {
     importer: TrustServiceState,
     exporter_revocations: SqliteRevocationStore,
     provisioned_at: u64,
+    importer_clock: NodeClock,
+    authority: Option<ClusterAuthority>,
+    kernel: Option<TestKernelInstallation>,
 }
 
 fn fixed_clock(unix_seconds: u64) -> Arc<dyn Clock> {
@@ -268,77 +271,73 @@ fn gated_replication_pair(
     );
     importer.config.authority_db_path = Some(importer_authority.clone());
     let mut authority_snapshot_override = None;
+    let exporter_clock = NodeClock::at(provisioned_at);
+    let importer_clock = NodeClock::at(provisioned_at);
+    let authority;
+    let kernel;
 
     match fault {
-        AuthorityFault::UnpinnedImporter => {
-            SqliteCapabilityAuthority::open(&exporter_authority)
-                .test_unwrap()
-                .initialize_replication("unpinned-importer")
-                .test_unwrap();
-            drop(SqliteCapabilityAuthority::open(&importer_authority).test_unwrap());
-        }
         AuthorityFault::LaggingImporterClock => {
-            let custodian = SqliteCapabilityAuthority::open_with_clock(
+            let enrolled =
+                ClusterAuthority::new("lagging-importer", provisioned_at, Some(&exporter_url));
+            kernel = Some(enrolled.install_custodian(
+                &mut exporter,
                 &exporter_authority,
-                fixed_clock(provisioned_at),
-            )
-            .test_unwrap();
-            let anchor = custodian
-                .initialize_replication("lagging-importer")
+                &exporter_clock,
+            ));
+            let envelope = signed_envelope(&exporter);
+            enrolled.install_observer(&mut importer, &importer_authority, &importer_clock, true);
+            authority_store(&importer)
+                .apply_signed_snapshot(&envelope)
                 .test_unwrap();
-            let envelope = custodian.signed_snapshot().test_unwrap();
-            let follower = SqliteCapabilityAuthority::open_with_clock(
-                &importer_authority,
-                fixed_clock(provisioned_at),
-            )
-            .test_unwrap();
-            follower.pin_replication_anchor(&anchor).test_unwrap();
-            follower.apply_signed_snapshot(&envelope).test_unwrap();
             // The custodian now signs a full minute ahead of the importer's clock.
-            exporter.finding_challenge_clock = fixed_clock(provisioned_at + 60);
-            importer.finding_challenge_clock = fixed_clock(provisioned_at + 1);
+            exporter_clock.set(provisioned_at + 60);
+            importer_clock.set(provisioned_at + 1);
+            authority = Some(enrolled);
         }
         AuthorityFault::ExporterWithoutEnvelope => {
-            let anchor = SqliteCapabilityAuthority::open(&importer_authority)
-                .test_unwrap()
-                .initialize_replication("exporter-without-envelope")
-                .test_unwrap();
-            SqliteCapabilityAuthority::open(&exporter_authority)
-                .test_unwrap()
-                .pin_replication_anchor(&anchor)
-                .test_unwrap();
+            // The importer holds custody. The exporter holds only the enrolled
+            // anchor and never authenticated a live envelope.
+            let enrolled = ClusterAuthority::new(
+                "exporter-without-envelope",
+                provisioned_at,
+                Some(&importer_url),
+            );
+            kernel = Some(enrolled.install_custodian(
+                &mut importer,
+                &importer_authority,
+                &importer_clock,
+            ));
+            enrolled.install_observer(&mut exporter, &exporter_authority, &exporter_clock, true);
+            authority = Some(enrolled);
         }
         AuthorityFault::RelayedEnvelopeRegresses => {
             let issued_at = provisioned_at;
-            let custodian = SqliteCapabilityAuthority::open_with_clock(
+            let enrolled = ClusterAuthority::new(
+                "relayed-envelope-regresses",
+                issued_at,
+                Some(&exporter_url),
+            );
+            kernel = Some(enrolled.install_custodian(
+                &mut exporter,
                 &exporter_authority,
-                fixed_clock(issued_at),
-            )
-            .test_unwrap();
-            let anchor = custodian
-                .initialize_replication("relayed-envelope-regresses")
+                &exporter_clock,
+            ));
+            let relayed = signed_envelope(&exporter);
+            enrolled.install_observer(&mut importer, &importer_authority, &importer_clock, true);
+            exporter_clock.set(issued_at + 5);
+            importer_clock.set(issued_at + 5);
+            let current = signed_envelope(&exporter);
+            authority_store(&importer)
+                .apply_signed_snapshot(&current)
                 .test_unwrap();
-            let relayed = custodian.signed_snapshot().test_unwrap();
-            let follower = SqliteCapabilityAuthority::open_with_clock(
-                &importer_authority,
-                fixed_clock(issued_at + 5),
-            )
-            .test_unwrap();
-            follower.pin_replication_anchor(&anchor).test_unwrap();
-            let current = SqliteCapabilityAuthority::open_with_clock(
-                &exporter_authority,
-                fixed_clock(issued_at + 5),
-            )
-            .test_unwrap()
-            .signed_snapshot()
-            .test_unwrap();
-            follower.apply_signed_snapshot(&current).test_unwrap();
             // Custody-aware election keeps the exporter eligible to lead.
             // Return its genuine older envelope so import, rather than safe
             // prefix agreement with a nonleader, exercises replay refusal.
             authority_snapshot_override = Some(relayed);
-            exporter.finding_challenge_clock = fixed_clock(issued_at + 10);
-            importer.finding_challenge_clock = fixed_clock(issued_at + 10);
+            exporter_clock.set(issued_at + 10);
+            importer_clock.set(issued_at + 10);
+            authority = Some(enrolled);
         }
     }
 
@@ -369,6 +368,9 @@ fn gated_replication_pair(
         importer,
         exporter_revocations,
         provisioned_at,
+        importer_clock,
+        authority,
+        kernel,
     }
 }
 
@@ -396,14 +398,13 @@ fn assert_recorded_refusal(
 ) {
     let recorded = peer_view(pair, |peer| peer.last_error.clone());
     let expected = match fault {
-        AuthorityFault::UnpinnedImporter => UNPINNED,
         AuthorityFault::LaggingImporterClock => OUTSIDE_FRESHNESS,
         AuthorityFault::RelayedEnvelopeRegresses => RELAY_REGRESSES,
         AuthorityFault::ExporterWithoutEnvelope => {
-            // The exporter refuses to serve an envelope it cannot authenticate,
+            // The exporter refuses to relay an envelope it never authenticated,
             // and the importer receives exactly that refusal over HTTP.
-            let refusal = AuthorityStoreError::Fence(NO_LIVE_ENVELOPE.to_string()).to_string();
-            let expected = CliError::cli_other_error(json!({ "error": refusal }).to_string());
+            let expected =
+                CliError::cli_other_error(json!({ "error": EXPORT_UNAVAILABLE }).to_string());
             let error = result.test_unwrap_err();
             assert!(
                 matches!(error, CliError::Chio(_)),
@@ -487,11 +488,6 @@ fn assert_snapshot_survives_refused_authority(fault: AuthorityFault) {
 }
 
 #[test]
-fn unpinned_importer_round_still_replicates_revocations() {
-    assert_round_survives_refused_authority(AuthorityFault::UnpinnedImporter);
-}
-
-#[test]
 fn lagging_importer_clock_round_still_replicates_revocations() {
     assert_round_survives_refused_authority(AuthorityFault::LaggingImporterClock);
 }
@@ -504,11 +500,6 @@ fn exporter_without_envelope_round_still_replicates_revocations() {
 #[test]
 fn relayed_envelope_regression_round_still_replicates_revocations() {
     assert_round_survives_refused_authority(AuthorityFault::RelayedEnvelopeRegresses);
-}
-
-#[test]
-fn unpinned_importer_snapshot_still_recovers_revocations() {
-    assert_snapshot_survives_refused_authority(AuthorityFault::UnpinnedImporter);
 }
 
 #[test]
@@ -529,7 +520,7 @@ fn relayed_envelope_regression_snapshot_still_recovers_revocations() {
 #[test]
 fn authority_refusal_stays_reported_until_an_authority_import_succeeds() {
     let (gate, held) = AuthorityGate::holding(2);
-    let mut pair = gated_replication_pair(AuthorityFault::LaggingImporterClock, Some(gate.clone()));
+    let pair = gated_replication_pair(AuthorityFault::LaggingImporterClock, Some(gate.clone()));
     let refusal =
         CliError::from(AuthorityStoreError::Fence(OUTSIDE_FRESHNESS.to_string())).to_string();
     let progress = pair
@@ -593,17 +584,21 @@ fn authority_refusal_stays_reported_until_an_authority_import_succeeds() {
 
     // Once the importer's clock reaches the signer's, an authority import
     // succeeds and only then is the refusal resolved.
-    pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 120);
+    pair.importer_clock.set(pair.provisioned_at + 120);
     sync_peer(&pair.importer, &pair.exporter.url).test_unwrap();
     assert_eq!(peer_view(&pair, |peer| peer.last_error.clone()), None);
     assert_eq!(*progress.borrow(), 3);
 }
 
 #[test]
-fn clustered_startup_refuses_an_unpinned_authority_database() {
+fn startup_refuses_an_authority_database_without_its_enrolled_anchor() {
     let directory = chio_test_support::private_tempdir().test_unwrap();
     let authority_db_path = directory.path().join("authority.sqlite3");
-    drop(SqliteCapabilityAuthority::open(&authority_db_path).test_unwrap());
+    let enrolled = ClusterAuthority::new(
+        "startup-pin",
+        chio_test_support::clock::unix_seconds(),
+        None,
+    );
     let mut config = base_config();
     crate::trust_control::caller_credentials::tests::set_test_peers_with_secret(
         &mut config,
@@ -613,30 +608,28 @@ fn clustered_startup_refuses_an_unpinned_authority_database() {
     );
     config.authority_db_path = Some(authority_db_path.clone());
 
-    let error = build_cluster_state(&config, config.listen, chio_test_support::clock::clock())
-        .test_unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        CliError::cli_other_error(UNPINNED_STARTUP).to_string()
-    );
-
-    // A single node replicates no signed authority, so it needs no anchor.
+    // No catalog opens without the operator's enrolled host, which carries
+    // the pinned anchor. A single node is refused the same way.
     let mut standalone = config.clone();
     standalone.access = crate::trust_control::caller_credentials::tests::test_access("token");
-    assert!(build_cluster_state(
-        &standalone,
-        standalone.listen,
-        chio_test_support::clock::clock()
-    )
-    .test_unwrap()
-    .is_none());
+    for config in [&config, &standalone] {
+        let error = build_cluster_state(config, config.listen, chio_test_support::clock::clock())
+            .test_unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            CliError::cli_other_error(UNENROLLED_STARTUP).to_string()
+        );
+    }
+    assert!(!authority_db_path.try_exists().test_unwrap());
 
-    SqliteCapabilityAuthority::open(&authority_db_path)
-        .test_unwrap()
-        .initialize_replication("startup-pin")
-        .test_unwrap();
+    enrolled.configure_observer(
+        &mut config,
+        &authority_db_path,
+        chio_test_support::clock::clock(),
+        true,
+    );
     assert!(
-        build_cluster_state(&config, config.listen, chio_test_support::clock::clock())
+        build_cluster_state(&config, config.listen, config.authority_clock())
             .test_unwrap()
             .is_some()
     );
@@ -644,7 +637,7 @@ fn clustered_startup_refuses_an_unpinned_authority_database() {
 
 #[test]
 fn final_f11_refused_authority_is_degraded_until_a_signed_import_recovers() {
-    let mut pair = replication_pair(AuthorityFault::LaggingImporterClock);
+    let pair = replication_pair(AuthorityFault::LaggingImporterClock);
     assert_authority_freshness_refused(sync_peer(&pair.importer, &pair.exporter.url));
     assert!(importer_revoked(&pair), "revocations must keep progressing");
     assert!(peer_view(&pair, |peer| peer.health.is_reachable()));
@@ -653,7 +646,7 @@ fn final_f11_refused_authority_is_degraded_until_a_signed_import_recovers() {
     update_peer_reachable(&pair.importer, &pair.exporter.url);
     assert_eq!(peer_view(&pair, |peer| peer.health.label()), "degraded");
 
-    pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 120);
+    pair.importer_clock.set(pair.provisioned_at + 120);
     sync_peer(&pair.importer, &pair.exporter.url).test_unwrap();
     assert_eq!(peer_view(&pair, |peer| peer.health.label()), "healthy");
     assert_eq!(peer_view(&pair, |peer| peer.authority_error.clone()), None);
@@ -673,8 +666,8 @@ fn assert_authority_freshness_refused(result: Result<(), CliError>) {
 
 #[tokio::test]
 async fn final_f11_follower_does_not_serve_issuer_trust_after_envelope_expiry() {
-    let mut pair = replication_pair(AuthorityFault::LaggingImporterClock);
-    pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 300);
+    let pair = replication_pair(AuthorityFault::LaggingImporterClock);
+    pair.importer_clock.set(pair.provisioned_at + 300);
     let response = handle_authority_status(State(pair.importer), workload_headers()).await;
     assert_eq!(
         response.status(),
@@ -688,14 +681,16 @@ async fn final_f11_known_stale_follower_refuses_authority_reads_and_reports_heal
     use tower::ServiceExt;
 
     let pair = replication_pair(AuthorityFault::LaggingImporterClock);
-    let custodian = SqliteCapabilityAuthority::open_with_clock(
-        pair._directory.path().join("exporter-authority.sqlite3"),
-        fixed_clock(pair.provisioned_at + 60),
-    )
-    .test_unwrap();
-    let compromised = custodian.status().test_unwrap().public_key;
-    custodian.rotate().test_unwrap();
-    custodian.revoke_issuer(&compromised).test_unwrap();
+    let authority = pair.authority.as_ref().test_unwrap();
+    let custodian = &pair.exporter.state;
+    let compromised = authority_store(custodian).status().test_unwrap().public_key;
+    authority.rotate(
+        custodian,
+        pair.kernel.as_ref().test_unwrap(),
+        SUCCESSOR_SEED,
+        None,
+    );
+    authority.revoke(custodian, &compromised.id());
     assert_authority_freshness_refused(sync_peer(&pair.importer, &pair.exporter.url));
     assert!(importer_revoked(&pair));
     let response = handle_authority_status(State(pair.importer.clone()), workload_headers()).await;
@@ -835,18 +830,16 @@ async fn final_f11_inspection_rechecks_authority_head_after_work() {
     let directory = chio_test_support::private_tempdir().test_unwrap();
     let mut state = state_with_cluster(IMPORTER_URL, &[], None, None, None);
     let path = directory.path().join("authority.sqlite3");
-    SqliteCapabilityAuthority::open_with_clock(&path, state.finding_challenge_clock.clone())
-        .test_unwrap();
-    state.config.authority_db_path = Some(path);
+    let now = unix_timestamp_now().test_unwrap();
+    let authority = Arc::new(ClusterAuthority::new("inspection-head", now, None));
+    let _kernel = authority.install_custodian(&mut state, &path, &NodeClock::at(now));
+    let rotating = Arc::clone(&authority);
     assert_inspection_refused(
-        inspect_authority_state(&state, |state| {
-            SqliteCapabilityAuthority::open_with_clock(
-                state.config.authority_db_path.as_ref().test_unwrap(),
-                state.finding_challenge_clock.clone(),
-            )
-            .test_unwrap()
-            .rotate()
-            .test_unwrap();
+        inspect_authority_state(&state, move |state| {
+            rotating
+                .chain
+                .rotate(&authority_store(state), SUCCESSOR_SEED, None)
+                .test_unwrap();
             Ok(())
         })
         .await,
@@ -866,9 +859,9 @@ async fn final_f11_inspection_sync_guard_rechecks_authority_head() {
     let directory = chio_test_support::private_tempdir().test_unwrap();
     let mut state = state_with_cluster(IMPORTER_URL, &[], None, None, None);
     let path = directory.path().join("sync-authority.sqlite3");
-    SqliteCapabilityAuthority::open_with_clock(&path, state.finding_challenge_clock.clone())
-        .test_unwrap();
-    state.config.authority_db_path = Some(path);
+    let now = unix_timestamp_now().test_unwrap();
+    let authority = ClusterAuthority::new("inspection-sync-head", now, None);
+    let _kernel = authority.install_custodian(&mut state, &path, &NodeClock::at(now));
     let result = tokio::task::spawn_blocking(move || {
         let _permit = state
             .authority_inspection_lane
@@ -876,13 +869,10 @@ async fn final_f11_inspection_sync_guard_rechecks_authority_head() {
             .try_acquire_owned()
             .test_unwrap();
         inspect_authority_state_blocking(&state, |state| {
-            SqliteCapabilityAuthority::open_with_clock(
-                state.config.authority_db_path.as_ref().test_unwrap(),
-                state.finding_challenge_clock.clone(),
-            )
-            .test_unwrap()
-            .rotate()
-            .test_unwrap();
+            authority
+                .chain
+                .rotate(&authority_store(state), SUCCESSOR_SEED, None)
+                .test_unwrap();
             Ok(())
         })
     })
