@@ -4,6 +4,8 @@
 //! admission. This custody only keeps what the kernel retained and resolves
 //! it again; it has no constructor for an authority, recovery or enrollment.
 
+pub mod edge;
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 

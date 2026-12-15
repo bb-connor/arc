@@ -17,15 +17,14 @@ use chio_core::capability::{
     scope::{ChioScope, Constraint, ModelMetadata, ModelSafetyTier, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner, Signer};
 use chio_core::session::SessionId;
+use chio_kernel::test_support::edge;
 use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ToolServerConnection,
-    Verdict as KernelVerdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-    DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    ChioKernel, KernelError, NestedFlowBridge, ToolServerConnection, Verdict as KernelVerdict,
 };
 use chio_manifest::{
-    sign_manifest, BridgeSecurityMetadata, LatencyHint, RuntimeToolTopology, ToolDefinition,
+    BridgeSecurityMetadata, LatencyHint, RuntimeToolTopology, ToolDefinition,
     ToolFlowDeclaration, ToolManifest, VerifiedManifestRegistry, TOOL_MANIFEST_SCHEMA,
 };
 use serde_json::{json, Value};
@@ -244,37 +243,20 @@ fn unix_now() -> u64 {
     current_unix_timestamp()
 }
 
-fn test_kernel() -> (Keypair, ChioKernel) {
+fn test_kernel() -> (RoleSigner, ChioKernel) {
     test_kernel_with_server(Box::new(MockToolServer))
 }
 
-fn test_kernel_with_server(server: Box<dyn ToolServerConnection>) -> (Keypair, ChioKernel) {
-    let keypair = Keypair::generate();
-    let config = KernelConfig {
-        ca_public_keys: vec![keypair.public_key()],
-        keypair: keypair.clone(),
-        max_delegation_depth: 8,
-        policy_hash: "policy-cross-protocol-test".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    };
-    let mut kernel = ChioKernel::new(config);
+/// The kernel's Capability slot is the returned issuer. The default echo
+/// scope is pinned; a test that signs another scope pins it itself.
+fn test_kernel_with_server(server: Box<dyn ToolServerConnection>) -> (RoleSigner, ChioKernel) {
+    let (mut kernel, issuer) = edge::test_kernel_with_issuer().unwrap();
+    edge::pin_capability_scope(&kernel, &tool_scope("test-srv", "echo", vec![])).unwrap();
     kernel.register_tool_server(server);
-    (keypair, kernel)
+    (issuer, kernel)
 }
 
 fn test_manifest_registry() -> VerifiedManifestRegistry {
-    let signer = Keypair::from_seed(&[61; 32]);
     let manifest = ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.to_string(),
         server_id: "test-srv".to_string(),
@@ -287,18 +269,13 @@ fn test_manifest_registry() -> VerifiedManifestRegistry {
             .collect(),
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_text(),
+        signer: edge::manifest_signer_id(61),
     };
-    let signed = sign_manifest(&manifest, &signer).unwrap();
-    let mut registry = VerifiedManifestRegistry::default();
-    registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::local())
-        .unwrap();
-    registry
+    edge::signed_manifest_registry(&[manifest], "test-srv", 61, RuntimeToolTopology::local())
+        .unwrap()
 }
 
 fn flow_manifest_registry() -> VerifiedManifestRegistry {
-    let signer = Keypair::from_seed(&[41; 32]);
     let manifest = ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.to_string(),
         server_id: "test-srv".to_string(),
@@ -322,18 +299,14 @@ fn flow_manifest_registry() -> VerifiedManifestRegistry {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_text(),
+        signer: edge::manifest_signer_id(41),
     };
-    let signed = sign_manifest(&manifest, &signer).unwrap();
-    let mut registry = VerifiedManifestRegistry::default();
-    registry
-        .register_public_only(signed, &signer.public_key(), RuntimeToolTopology::remote())
-        .unwrap();
-    registry
+    edge::signed_manifest_registry(&[manifest], "test-srv", 41, RuntimeToolTopology::remote())
+        .unwrap()
 }
 
 fn boundary_request(bridge_security: BridgeSecurityMetadata) -> CrossProtocolExecutionRequest {
-    let issuer = Keypair::generate();
+    let issuer = edge::seeded_role_signer(AuthorityRole::Capability, 71);
     let subject = Keypair::generate();
     CrossProtocolExecutionRequest {
         origin_request_id: "cross-protocol-security-origin".to_string(),
@@ -458,7 +431,7 @@ fn cross_protocol_routing_preserves_registry_admitted_flow_canonical_bytes() {
 }
 
 fn capability_for_tool(
-    issuer: &Keypair,
+    issuer: &RoleSigner,
     subject: &Keypair,
     server_id: &str,
     tool_name: &str,
@@ -466,8 +439,14 @@ fn capability_for_tool(
     capability_for_tool_with_constraints(issuer, subject, server_id, tool_name, vec![])
 }
 
+fn tool_scope(server_id: &str, tool_name: &str, constraints: Vec<Constraint>) -> ChioScope {
+    let mut scope = edge::invoke_scope(server_id, tool_name);
+    scope.grants[0].constraints = constraints;
+    scope
+}
+
 fn capability_for_tool_with_constraints(
-    issuer: &Keypair,
+    issuer: &RoleSigner,
     subject: &Keypair,
     server_id: &str,
     tool_name: &str,
@@ -477,22 +456,9 @@ fn capability_for_tool_with_constraints(
     CapabilityToken::sign(
         CapabilityTokenBody {
             id: format!("cap-{server_id}-{tool_name}"),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
-            scope: ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: server_id.to_string(),
-                    tool_name: tool_name.to_string(),
-                    operations: vec![Operation::Invoke],
-                    constraints,
-                    max_invocations: None,
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
-                }],
-                resource_grants: vec![],
-                prompt_grants: vec![],
-            },
+            issuer: issuer.public_key().unwrap().id(),
+            subject: subject.public_key().id(),
+            scope: tool_scope(server_id, tool_name, constraints),
             issued_at: now.saturating_sub(30),
             expires_at: now + 300,
             delegation_chain: vec![],
@@ -536,7 +502,7 @@ fn attenuate_scope_for_tool_narrows_wildcard_parent_grants() {
 
 #[test]
 fn parent_capability_hash_commits_to_signed_token_not_id_only() {
-    let issuer = Keypair::generate();
+    let issuer = edge::seeded_role_signer(AuthorityRole::Capability, 71);
     let subject = Keypair::generate();
     let first = capability_for_tool(&issuer, &subject, "test-srv", "echo");
     let mut second = capability_for_tool(&issuer, &subject, "test-srv", "echo");
@@ -551,7 +517,7 @@ fn parent_capability_hash_commits_to_signed_token_not_id_only() {
 
 #[test]
 fn capability_envelope_serializes_without_parent_capability_token() {
-    let issuer = Keypair::generate();
+    let issuer = edge::seeded_role_signer(AuthorityRole::Capability, 71);
     let subject = Keypair::generate();
     let capability = capability_for_tool(&issuer, &subject, "test-srv", "echo");
     let capability_ref =
@@ -1240,6 +1206,12 @@ fn orchestrator_capability_envelope_uses_selected_native_fallback_target() {
 fn orchestrator_preserves_model_metadata_for_model_constrained_grant() {
     let (issuer, kernel) = test_kernel();
     let subject = Keypair::generate();
+    let constraints = vec![Constraint::ModelConstraint {
+        allowed_model_ids: vec!["gpt-5".to_string()],
+        min_safety_tier: Some(ModelSafetyTier::High),
+    }];
+    edge::pin_capability_scope(&kernel, &tool_scope("test-srv", "echo", constraints.clone()))
+        .unwrap();
     let registry = test_manifest_registry();
     let orchestrator = CrossProtocolOrchestrator::new(&kernel, &registry);
 
@@ -1260,10 +1232,7 @@ fn orchestrator_preserves_model_metadata_for_model_constrained_grant() {
                     &subject,
                     "test-srv",
                     "echo",
-                    vec![Constraint::ModelConstraint {
-                        allowed_model_ids: vec!["gpt-5".to_string()],
-                        min_safety_tier: Some(ModelSafetyTier::High),
-                    }],
+                    constraints,
                 ),
                 source_envelope: json!({
                     "message": {"role":"user"},
