@@ -91,6 +91,9 @@ pub(crate) enum TrustCommands {
         #[arg(long = "federation-identity-key", value_name = "PK1")]
         federation_identity_keys: Vec<String>,
 
+        #[command(flatten)]
+        pin_files: TrustServicePinFiles,
+
         /// Optional file-backed SCIM lifecycle registry for external IdP provisioning and deprovisioning.
         #[arg(long)]
         scim_lifecycle_file: Option<PathBuf>,
@@ -754,6 +757,12 @@ pub(crate) enum TrustRuntimeAttestationAppraisalCommands {
         /// JSON or YAML file containing a RuntimeAttestationImportedAppraisalPolicy payload.
         #[arg(long)]
         policy_file: PathBuf,
+
+        /// pk1 pin file (`{"signerPublicKeys":[...]}`) of the appraisal
+        /// result signers to accept. Required for a local import; with
+        /// `--control-url` the service applies its own pinned signers.
+        #[arg(long, value_name = "PATH")]
+        import_signers_file: Option<PathBuf>,
     },
 }
 
@@ -1743,4 +1752,33 @@ pub(crate) enum TrustConfigCommands {
         #[arg(long)]
         tenant: Option<String>,
     },
+}
+
+/// Pin and seed files `chio trust serve` passes to the service unparsed. The
+/// service loads each once at startup through its own pin-file loader.
+#[derive(clap::Args, Clone, Debug, Default)]
+pub(crate) struct TrustServicePinFiles {
+    /// pk1 pin file (`{"signerPublicKeys":[...]}`) of the signers whose
+    /// runtime-attestation appraisal results the service imports. Without it
+    /// every import is refused.
+    #[arg(long = "runtime-attestation-import-signers-file", value_name = "PATH")]
+    pub(crate) runtime_attestation_import_signers: Option<PathBuf>,
+
+    /// pk1 pin file of the Subject keys that sign registry verifier policies.
+    /// Without it every registry verifier policy is refused.
+    #[arg(
+        long = "trusted-passport-verifier-policy-keys-file",
+        value_name = "PATH"
+    )]
+    pub(crate) trusted_passport_verifier_policy_keys: Option<PathBuf>,
+
+    /// Trusted-partner issuer pins (pk1, Capability role) per partner id. The
+    /// challenge and federated-issue doors also accept these issuers.
+    #[arg(long = "trusted-partner-issuers-file", value_name = "PATH")]
+    pub(crate) trusted_partner_issuers: Option<PathBuf>,
+
+    /// `chio-seed.v1` file bound to the TrustServiceAttestation role. Discovery
+    /// and transparency documents sign with it.
+    #[arg(long = "trust-service-attestation-seed-file", value_name = "PATH")]
+    pub(crate) trust_service_attestation_seed: Option<PathBuf>,
 }

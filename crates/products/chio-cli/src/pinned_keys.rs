@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use chio_core::crypto::{parse_pinned_key_file, AuthorityRole, DisjointRoleKeys};
+use chio_core::crypto::{parse_pinned_key_file, AuthorityRole, DisjointRoleKeys, PublicKey};
 use chio_kernel::receipt_store::TrustedKernelKeys;
 
 use crate::CliError;
@@ -15,12 +15,14 @@ use crate::CliError;
 /// A pin file is a short key list.
 const PINNED_KEY_FILE_MAX_BYTES: usize = 64 * 1024;
 
-/// The pinned Receipt keys named by `flag`. An unreadable, malformed, empty
-/// or duplicated list is refused with an error that names the flag.
-pub(crate) fn trusted_receipt_keys_from_file(
+/// The keys pinned by the file `flag` names, enrolled under `role`. An
+/// unreadable, malformed, empty or duplicated list is refused with an error
+/// that names the flag.
+pub(crate) fn pinned_role_keys_from_file(
     path: &Path,
     flag: &str,
-) -> Result<TrustedKernelKeys, CliError> {
+    role: AuthorityRole,
+) -> Result<(Vec<PublicKey>, DisjointRoleKeys), CliError> {
     let text =
         crate::input::read_text_bounded(path, PINNED_KEY_FILE_MAX_BYTES).map_err(|error| {
             CliError::policy_error(format!(
@@ -31,14 +33,18 @@ pub(crate) fn trusted_receipt_keys_from_file(
     let keys = parse_pinned_key_file(&text).map_err(|error| {
         CliError::policy_error(format!("{flag} is not a pk1 pin file: {error}"))
     })?;
-    let roles = DisjointRoleKeys::from_pins(
-        keys.iter()
-            .cloned()
-            .map(|key| (AuthorityRole::Receipt, key)),
-    )
-    .map_err(|error| {
-        CliError::policy_error(format!("{flag} is not a disjoint pin set: {error}"))
-    })?;
+    let roles = DisjointRoleKeys::from_pins(keys.iter().cloned().map(|key| (role, key))).map_err(
+        |error| CliError::policy_error(format!("{flag} is not a disjoint pin set: {error}")),
+    )?;
+    Ok((keys, roles))
+}
+
+/// The pinned Receipt keys named by `flag`.
+pub(crate) fn trusted_receipt_keys_from_file(
+    path: &Path,
+    flag: &str,
+) -> Result<TrustedKernelKeys, CliError> {
+    let (keys, roles) = pinned_role_keys_from_file(path, flag, AuthorityRole::Receipt)?;
     TrustedKernelKeys::new(keys, &roles)
         .map_err(|error| CliError::policy_error(format!("{flag} selection is invalid: {error}")))
 }

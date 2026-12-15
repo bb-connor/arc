@@ -113,8 +113,9 @@ pub(crate) use types_cli::{
     TrustEmergencyCommands, TrustEvidenceShareCommands, TrustExposureLedgerCommands,
     TrustFederationPolicyCommands, TrustLiabilityMarketCommands, TrustLiabilityProviderCommands,
     TrustProviderCommands, TrustProviderRiskPackageCommands,
-    TrustRuntimeAttestationAppraisalCommands, TrustUnderwritingAppealCommands,
-    TrustUnderwritingDecisionCommands, TrustUnderwritingInputCommands, WorkflowCommands,
+    TrustRuntimeAttestationAppraisalCommands, TrustServicePinFiles,
+    TrustUnderwritingAppealCommands, TrustUnderwritingDecisionCommands,
+    TrustUnderwritingInputCommands, WorkflowCommands,
 };
 pub(crate) use types_cli::{
     FindingChallengeClassArg, FindingCommands, FindingOperatorCommands, FindingPackageCommands,

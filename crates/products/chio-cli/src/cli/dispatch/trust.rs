@@ -51,6 +51,7 @@ pub(crate) fn dispatch_trust(
             enterprise_providers_file,
             federation_policies_file,
             federation_identity_keys,
+            pin_files,
             scim_lifecycle_file,
             verifier_policies_file,
             verifier_challenge_db,
@@ -81,6 +82,7 @@ pub(crate) fn dispatch_trust(
             enterprise_providers_file.as_deref(),
             federation_policies_file.as_deref(),
             &federation_identity_keys,
+            pin_files,
             scim_lifecycle_file.as_deref(),
             verifier_policies_file.as_deref(),
             verifier_challenge_db.as_deref(),
@@ -361,15 +363,18 @@ pub(crate) fn dispatch_trust(
                 control_url.as_deref(),
                 control_token.as_deref(),
             ),
-            TrustRuntimeAttestationAppraisalCommands::Import { input, policy_file } => {
-                cmd_trust_runtime_attestation_appraisal_import(
-                    &input,
-                    &policy_file,
-                    json_output,
-                    control_url.as_deref(),
-                    control_token.as_deref(),
-                )
-            }
+            TrustRuntimeAttestationAppraisalCommands::Import {
+                input,
+                policy_file,
+                import_signers_file,
+            } => cmd_trust_runtime_attestation_appraisal_import(
+                &input,
+                &policy_file,
+                import_signers_file.as_deref(),
+                json_output,
+                control_url.as_deref(),
+                control_token.as_deref(),
+            ),
         },
         TrustCommands::BehavioralFeed {
             receipt_keys,
