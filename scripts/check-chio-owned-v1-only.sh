@@ -151,19 +151,15 @@ while IFS= read -r line; do
     continue
   fi
 
-  # Attest, federation, and pheromone are independently-versioned subsystems
+  # Attest and federation are independently-versioned subsystems
   # that ship inside the Chio repo but are not the v1 Chio-owned wire / SDK /
   # receipt surface this scan is intended to gate. Their schema IDs use their
-  # own version numbering (chio.attest.*.vN, chio.federation.*.vN,
-  # chio.pheromone.*.vN) and may legitimately advance past v1 ahead of the v1
-  # wire surface.
+  # own version numbering (chio.attest.*.vN, chio.federation.*.vN) and may
+  # legitimately advance past v1 ahead of the v1 wire surface.
   if [[ "$text" =~ chio\.attest\.[A-Za-z0-9_.-]+\.v[2-9][0-9]* ]]; then
     continue
   fi
   if [[ "$text" =~ chio\.federation\.[A-Za-z0-9_.-]+\.v[2-9][0-9]* ]]; then
-    continue
-  fi
-  if [[ "$text" =~ chio\.pheromone\.[A-Za-z0-9_.-]+\.v[2-9][0-9]* ]]; then
     continue
   fi
 

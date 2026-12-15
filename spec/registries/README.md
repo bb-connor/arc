@@ -31,6 +31,7 @@ A registry change is complete when:
 - `proposed` - claim defined but not yet implemented.
 - `enforced` - kernel emits the claim and verifiers can check it.
 - `deprecated` - kept for v1 compatibility; new code uses successor.
+- `fixture-only` - the verifier no longer reaches a verified result for this claim (for example a D2-retired signed path); only fixtures exercise it. The row carries a `status_reason`.
 
 `theorem-inventory.v1.json[*].status`:
 - `proposed` - theorem statement drafted; proof in progress.

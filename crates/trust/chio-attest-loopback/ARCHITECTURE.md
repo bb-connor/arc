@@ -7,9 +7,11 @@ matching verifier material. It re-exports the buyer core and federation
 authority document APIs so test harnesses can construct and verify artifacts
 through one library. It owns fixture orchestration and runtime-input checks.
 
-Public constants pin workflow identity and generation time. Public keypair
-helpers expose committed buyer/vendor seeds. This trust environment belongs
-to repository tests and the bounded loopback harness.
+Public constants pin workflow identity and generation time. Role seeds come
+from caller configuration as a `LoopbackRoleSeeds` document, one seed per
+role holder, and leave the crate only as role-bound signers and the local
+authority signing-keys document. This trust environment belongs to
+repository tests and the bounded loopback harness.
 
 ## Structure
 
@@ -17,6 +19,7 @@ to repository tests and the bounded loopback harness.
 | --- | --- |
 | `lib` | Vendor fixtures, authority documents, proof generation, public API |
 | `package` | Receipt/lease/DSSE/step assembly and aggregate signing |
+| `role_seeds` | `LoopbackRoleSeeds` config parsing and role-bound signers |
 | `runtime_validation` | Supplied receipt, envelope, and workflow-step checks |
 | `tests` | Accepted fixture and semantic negative cases |
 | `fixtures/` | Serialized package, trust bundle, context, verifier report |

@@ -14,17 +14,22 @@ three-vendor scenario: a buyer, two providers, and an auditor. It exercises:
 
 ## Run
 
-From the repository root:
+From the repository root. Every command requires `--role-seeds PATH`, a
+`chio.attest-loopback.role-seeds.v1` document; the test-only seeds that
+reproduce the committed fixtures are in
+`crates/trust/chio-attest-loopback/fixtures/test-role-seeds.json`:
 
 ```bash
+SEEDS=crates/trust/chio-attest-loopback/fixtures/test-role-seeds.json
+
 # Print the buyer-auditor proof package JSON to stdout:
-cargo run --bin generate-chio-proof-package --quiet
+cargo run --bin generate-chio-proof-package --quiet -- --role-seeds "$SEEDS"
 
 # Write all fixtures to a directory:
-cargo run --bin generate-chio-proof-package --quiet -- --out-dir /tmp/chio-3vendor-out
+cargo run --bin generate-chio-proof-package --quiet -- --role-seeds "$SEEDS" --out-dir /tmp/chio-3vendor-out
 
 # Print the verifier report instead:
-cargo run --bin generate-chio-proof-package --quiet -- --report
+cargo run --bin generate-chio-proof-package --quiet -- --role-seeds "$SEEDS" --report
 ```
 
 ## Regenerate committed fixtures
@@ -33,11 +38,12 @@ The committed fixtures under `fixtures/` are produced by
 `generate-chio-three-vendor-fixtures`:
 
 ```bash
-cargo run --bin generate-chio-three-vendor-fixtures --quiet
+cargo run --bin generate-chio-three-vendor-fixtures --quiet -- \
+  --role-seeds crates/trust/chio-attest-loopback/fixtures/test-role-seeds.json
 ```
 
-Running this command re-writes every JSON file under `fixtures/` using the
-same deterministic seed as the checked-in corpus. Run it after changing the
+Running this command with the test-only role seeds reproduces the keys of
+the checked-in corpus. Run it after changing the
 loopback library or the fixture schemas to keep the committed files in sync.
 
 ## Fixture layout

@@ -184,6 +184,33 @@ pub(crate) struct ReceiptVerificationReport {
     pub failures: u64,
 }
 
+/// The configured Receipt and Checkpoint pins as one resolver. A key pinned
+/// under both roles is refused.
+pub(crate) fn coverage_keys(
+    config: &ComplianceConfig,
+) -> Result<chio_core::crypto::DisjointRoleKeys, ComplianceBundleError> {
+    let receipt_keys = config
+        .trusted_kernel_keys
+        .as_ref()
+        .ok_or(ComplianceBundleError::CoverageMismatch)?;
+    let checkpoint_keys = config
+        .trusted_checkpoint_keys
+        .as_ref()
+        .map(|keys| keys.iter().map(|(_, key)| key))
+        .into_iter()
+        .flatten();
+    chio_core::crypto::DisjointRoleKeys::from_pins(
+        receipt_keys
+            .keys()
+            .map(|key| (chio_core::crypto::AuthorityRole::Receipt, key.clone()))
+            .chain(
+                checkpoint_keys
+                    .map(|key| (chio_core::crypto::AuthorityRole::Checkpoint, key.clone())),
+            ),
+    )
+    .map_err(|_| ComplianceBundleError::CoverageMismatch)
+}
+
 pub(crate) fn validate_set(
     session_id: &str,
     entries: &[ComplianceReceiptEntry],
@@ -315,27 +342,7 @@ pub(crate) fn validate_set_with_report(
     // Receipt verification above resolved the receipt signers among the
     // configured Receipt keys. The retained checkpoint validates under the
     // separately pinned Checkpoint keys, which may share no key with them.
-    let receipt_keys = config
-        .trusted_kernel_keys
-        .as_ref()
-        .ok_or(ComplianceBundleError::CoverageMismatch)?;
-    let checkpoint_keys = config
-        .trusted_checkpoint_keys
-        .as_ref()
-        .map(|keys| keys.iter().map(|(_, key)| key))
-        .into_iter()
-        .flatten();
-    let keys = chio_core::crypto::DisjointRoleKeys::from_pins(
-        receipt_keys
-            .keys()
-            .map(|key| (chio_core::crypto::AuthorityRole::Receipt, key.clone()))
-            .chain(
-                checkpoint_keys
-                    .map(|key| (chio_core::crypto::AuthorityRole::Checkpoint, key.clone())),
-            ),
-    )
-    .map_err(|_| ComplianceBundleError::CoverageMismatch)?;
-    coverage.validate(session_id, entries, &keys, issued_at)?;
+    coverage.validate(session_id, entries, &coverage_keys(config)?, issued_at)?;
     let applicable_status = |configured: bool| {
         if !configured {
             ComplianceCheckStatus::NotEvaluated

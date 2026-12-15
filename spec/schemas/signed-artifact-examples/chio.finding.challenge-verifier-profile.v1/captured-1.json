@@ -5,15 +5,6 @@
   "allowed_runner_manifests": [
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   ],
-  "bbs_projection_issuer": {
-    "issuer_fingerprint": "bbs-issuer-fp",
-    "key_epoch": 1,
-    "key_hex": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-    "registry_ref": "registry/bbs-issuers",
-    "revocation_status_ref": "revocations/bbs",
-    "valid_from": 1700000000,
-    "valid_until": 1900000000
-  },
   "checkpoint_logs": [
     {
       "log_id": "local-log-52168a9c192c6d153a2f0b1ce4f4144cd40ef9d86ad3fefc7f4caa1adb5ae969",

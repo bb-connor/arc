@@ -39,10 +39,10 @@ run env CHIO_WEB3_E2E_OUTPUT_DIR="${output_root_abs}" \
 
 run jq empty \
   "${output_root}/partner-qualification.json" \
-  "${output_root}/scenarios/fx-dual-sign-settlement.json" \
+  "${output_root}/scenarios/release-authorization-settlement.json" \
   "${output_root}/scenarios/timeout-refund-recovery.json" \
   "${output_root}/scenarios/reorg-recovery.json" \
-  "${output_root}/scenarios/bond-impair-recovery.json" \
+  "${output_root}/scenarios/bond-settlement-recovery.json" \
   "${output_root}/scenarios/bond-expiry-recovery.json"
 
 printf 'web3 end-to-end qualification complete; log written to %s\n' "${log_path}" | tee -a "${log_path}"

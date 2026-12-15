@@ -1047,7 +1047,7 @@ fn patch_integrity_rejects_forbidden_patterns() {
             max_deletions: 20,
             forbidden_patterns: vec!["TODO".to_string()],
             require_balance: false,
-            max_imbalance_ratio: 2.0,
+            max_imbalance_ratio_millis: 2_000,
         }),
         ..Rules::default()
     });
@@ -1072,7 +1072,7 @@ fn patch_integrity_rejects_imbalanced_changes() {
             max_deletions: 20,
             forbidden_patterns: Vec::new(),
             require_balance: true,
-            max_imbalance_ratio: 1.5,
+            max_imbalance_ratio_millis: 1_500,
         }),
         ..Rules::default()
     });
@@ -1085,7 +1085,7 @@ fn patch_integrity_rejects_imbalanced_changes() {
     assert_eq!(result.decision, Decision::Deny);
     assert_eq!(
         result.matched_rule.as_deref(),
-        Some("rules.patch_integrity.max_imbalance_ratio")
+        Some("rules.patch_integrity.max_imbalance_ratio_millis")
     );
 }
 
