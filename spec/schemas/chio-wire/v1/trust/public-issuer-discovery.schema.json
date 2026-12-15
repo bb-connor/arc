@@ -13,10 +13,9 @@
     "jwksUri",
     "metadataSha256",
     "metadataUrl",
-    "passportStatusDistribution",
     "publishedAt",
     "schema",
-    "signer",
+    "signerPublicKey",
     "version"
   ],
   "properties": {
@@ -89,7 +88,7 @@
     "schema": {
       "const": "chio.public-issuer-discovery.v1"
     },
-    "signer": {
+    "signerPublicKey": {
       "type": "string"
     },
     "version": {

@@ -1,16 +1,16 @@
 {
-  "attempt_refs": [
+  "attempt_envelope_sha256s": [
     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
   ],
-  "audit_epoch_ref": "543821ea3951d8a9b753592511bbfc174cfa7e0d28771b5823e566f234ba6eba",
-  "audit_report_id": "e915596ca5ba9bf81fdaf83792db5b083b5bab188c046da695aa9fa9d1644038",
+  "audit_epoch_envelope_sha256": "ff53e3e959b51eadddc1b40e86bac4152686790a3bda33b57caa07c421421713",
+  "audit_report_id": "809144d0313e93c5aecaadb702e9617b897d72015615f94724fd75a71d4a5df7",
   "missed_attempts": [
     {
       "finding_id": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
       "reason": "retained replay inputs expired before the attempt"
     }
   ],
-  "outcome_refs": [
+  "outcome_envelope_digests": [
     "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"
   ],
   "reported_at": 1750050000,

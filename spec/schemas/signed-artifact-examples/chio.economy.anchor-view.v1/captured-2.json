@@ -1,200 +1,347 @@
 {
   "absentRequestKeys": [],
   "absentResourceKeys": [],
-  "anchorId": "anchor-1",
-  "checkpointDigest": "aeb3c7ef1526212a2719823bd344c48ac9c3a730b9d87733473dcfae5c074747",
+  "anchorId": "parametric-anchor",
+  "checkpointDigest": "760e8f71ee93aba9a96d81e753c5788d11c3caa9bebe54634b5ce3336a679674",
   "checkpointSequence": 10,
   "heads": [
     {
-      "anchorId": "anchor-1",
-      "effectIdempotencyKey": "f6c6df1bcb60ea93daa4c045b00b4c77c5b98be9635bd840fcb75c79e7a213cd",
-      "headVersion": 5,
-      "lifecycleFence": 5,
-      "lifecycleState": "dispatching",
-      "namespace": "economy-prod",
-      "operationId": "235da20603e37e75f17230c0376fdfa45e4ffcc65854f1d348eff7ce884bd811",
-      "predecessorDigest": "95838f0b6f461022db8fecfcc069977a9b3c4bc463bbe368c99f38b39ac43898",
-      "resourceKey": {
-        "resourceFamily": "clearing_round",
-        "resourceId": "round-1",
-        "scopeId": "clearing-governance"
-      },
-      "resourceVersion": 5,
-      "schema": "chio.economy.resource-head.v1",
-      "state": {
-        "storage": "inline",
-        "value": {
-          "fence": 5,
-          "finalizationDigest": "a883c8b3a11e5bee0f7a7300e75bd4eb2bc6c52e7ef0244a884c595b2dc0ba4b",
-          "firstDispatchOperationId": "235da20603e37e75f17230c0376fdfa45e4ffcc65854f1d348eff7ce884bd811",
-          "governanceScopeId": "clearing-governance",
-          "inputManifestDigest": "c5d344a761aa2054ed87b39127cd35e7fd0164ff6f150ba41ac49c4bfe2af501",
-          "intentProgress": [
-            {
-              "activeEffectSlotId": "7f5cf760b291893921c944ce836b3a138a39e370591bd76de2401d0829163c29",
-              "ambiguityCount": 0,
-              "attemptCount": 1,
-              "intentDigest": "9a7d4ff6347c1ee4494c2e764ec0a9341871cf31e0a4541166250ead7a419387",
-              "intentId": "76d133b40681345c85bde43a556957fdddac181803a6ba79d889be14ce2ef892",
-              "noEffectCount": 0,
-              "reconciliationCount": 0
-            }
-          ],
-          "lastTransitionDigest": "febf9276c2c2cac1840dcc254f784d84af6e017264da7f8ec6b5cfa18435e4b0",
-          "outputManifestDigest": "972bffe6e2f410510e9b51a343ceb44ca7ee866fce6c8aed1cd8ffad82d93b9b",
-          "participantAcceptanceCount": 3,
-          "participantAcceptanceRoot": "5d1e93862dc82b6c6ebaf7456341189d14a4c0848015d355719706ffcbf94f8b",
-          "reservationCount": 2,
-          "reservationRoot": "0e94a45f540c2421301cd68d86324bb00ff285220fe1cd2ec4a8b49598a2f163",
-          "roundCoreDigest": "0e666495dd1022cbe1d166c8f2d1c426f53448ee3ba3437da96b3370882a9362",
-          "roundId": "round-1",
-          "rowVersion": 5,
-          "schema": "chio.clearing.round-lifecycle.v1",
-          "state": "dispatching"
-        }
-      },
-      "stateDigest": "3df75778dcc5267ad75c4b6bdf9bfa12f5b5e3c34f08477f1481dfc4d415f027",
-      "trustedClockHighWater": 120001
-    },
-    {
-      "anchorId": "anchor-1",
-      "effectIdempotencyKey": "f6c6df1bcb60ea93daa4c045b00b4c77c5b98be9635bd840fcb75c79e7a213cd",
+      "anchorId": "parametric-anchor",
       "headVersion": 2,
       "lifecycleFence": 2,
-      "lifecycleState": "dispatch_committed",
-      "namespace": "economy-prod",
-      "operationId": "235da20603e37e75f17230c0376fdfa45e4ffcc65854f1d348eff7ce884bd811",
-      "predecessorDigest": "3cc8bba9fa871f7fac284504cdf144c462c0bbf899ef920bd85c4fbdec7db47e",
+      "lifecycleState": "contested",
+      "namespace": "parametric-market",
+      "predecessorDigest": "38f9f4b7e5d0519fe9b0739d1075ffe402ab8d2c9c44d75016796947c3db3b2d",
       "resourceKey": {
-        "resourceFamily": "effect_slot",
-        "resourceId": "7f5cf760b291893921c944ce836b3a138a39e370591bd76de2401d0829163c29",
-        "scopeId": "clearing-governance"
+        "resourceFamily": "parametric_claim",
+        "resourceId": "06eba18f9fe36011915ca6ab1f26d21594ce070976a0d2649e8877ce43e1e7c1",
+        "scopeId": "31e41aacafafde0d3ce2df71f1f9d786c12b0bb7312ca5f963382ef3594a2cdb"
       },
       "resourceVersion": 2,
       "schema": "chio.economy.resource-head.v1",
       "state": {
         "storage": "inline",
         "value": {
-          "actionDigest": "fa3fcad6e3fec4af5e4c62d8a5c0d28e57ac675b7ad92e2fdfdc3e37d264037d",
-          "admissionHandoff": {
-            "lifecycleFence": 9,
-            "operationVersion": 6,
-            "state": "dispatch_committed",
-            "storeFence": {
-              "lease_id": "admission-lease-1",
-              "owner_epoch": 4,
-              "store_uuid": "admission-store-primary"
+          "claim": {
+            "beneficiaryId": "subject-1",
+            "contestDeadline": 1700011060,
+            "contestDigest": "abababababababababababababababababababababababababababababababab",
+            "coverageAuthorityId": "carrier-alpha",
+            "fundingFacilityId": "cfd-1",
+            "identity": {
+              "claimId": "06eba18f9fe36011915ca6ab1f26d21594ce070976a0d2649e8877ce43e1e7c1",
+              "key": {
+                "boundCoverageBodyDigest": "31e41aacafafde0d3ce2df71f1f9d786c12b0bb7312ca5f963382ef3594a2cdb",
+                "evidenceRangeDigest": "24bc7aec2232449f72d9a60e6163694cc4d60412e02b59e727c45dc5aaf16b5f",
+                "parametricPolicyBodyDigest": "02b812f829db95147b1d2cc18715866d40616bba684c15f755be805a91fd1b7e",
+                "subjectKey": "subject-1",
+                "triggerPredicateBodyDigest": "e6524dc1fd11af2baa80e907307ab95c087b814bd25bb98730ccf58c28e0d87c",
+                "windowEnd": 1700011000,
+                "windowStart": 1700010000
+              },
+              "triggerInstanceId": "57402a738263dab4dde1a8e16cfbcd56b3a5cc1336e79ead1ab890f56827078a"
+            },
+            "lifecycleFence": 2,
+            "openedAt": 1700011000,
+            "payerId": "operator-treasury-1",
+            "payoutAmount": {
+              "currency": "USD",
+              "units": 1000
+            },
+            "payoutMode": {
+              "kind": "contestable",
+              "windowSeconds": 60
+            },
+            "payoutRail": {
+              "destinationAccountDigest": "2222222222222222222222222222222222222222222222222222222222222222",
+              "kind": "web3",
+              "railId": "web3-primary"
+            },
+            "schema": "chio.parametric.claim-record.v1",
+            "state": "contested",
+            "triggerMagnitude": {
+              "kind": "basis_points",
+              "value": 5000
+            },
+            "version": 2
+          },
+          "schema": "chio.parametric.claim-opening-state.v1",
+          "trigger": {
+            "evidenceManifest": {
+              "ranges": [
+                {
+                  "anchorEpoch": 1,
+                  "checkpointAt": 1700011010,
+                  "checkpointId": "checkpoint-1-7",
+                  "checkpointRoot": "a5d5f95325cf51e76a6c838594a33a6bed23e91b41dc51cd4605ff390081308f",
+                  "expectedCount": 2,
+                  "indexNamespace": "subject-time-sequence-v1",
+                  "queryIndexRoot": "c46bcf2aad8bc843b2156d1d227c4624936d9957f3697baa9128122d0a3a11cf",
+                  "rangeProofDigest": "91cce1c0a1dbe3aa31361ca37c4d4455f06a88d99c4a5c001344c855a1ccbba3",
+                  "selectedMemberRoot": "7a39d263cd531084f0bb3faea82f8118af4fd6760c87b4d0b0a32d1c78d0a0cd",
+                  "sequenceRange": {
+                    "first": 10,
+                    "last": 11
+                  },
+                  "signerKeyEpoch": 7,
+                  "sourceId": "kernel-receipts",
+                  "sourceKind": "receipt_store",
+                  "sourcePrefixCutoff": 12,
+                  "subjectKey": "subject-1",
+                  "window": {
+                    "endAt": 1700011000,
+                    "startAt": 1700010000
+                  }
+                }
+              ]
+            },
+            "identity": {
+              "claimId": "06eba18f9fe36011915ca6ab1f26d21594ce070976a0d2649e8877ce43e1e7c1",
+              "key": {
+                "boundCoverageBodyDigest": "31e41aacafafde0d3ce2df71f1f9d786c12b0bb7312ca5f963382ef3594a2cdb",
+                "evidenceRangeDigest": "24bc7aec2232449f72d9a60e6163694cc4d60412e02b59e727c45dc5aaf16b5f",
+                "parametricPolicyBodyDigest": "02b812f829db95147b1d2cc18715866d40616bba684c15f755be805a91fd1b7e",
+                "subjectKey": "subject-1",
+                "triggerPredicateBodyDigest": "e6524dc1fd11af2baa80e907307ab95c087b814bd25bb98730ccf58c28e0d87c",
+                "windowEnd": 1700011000,
+                "windowStart": 1700010000
+              },
+              "triggerInstanceId": "57402a738263dab4dde1a8e16cfbcd56b3a5cc1336e79ead1ab890f56827078a"
+            },
+            "magnitude": {
+              "kind": "basis_points",
+              "value": 5000
+            },
+            "schema": "chio.parametric.fired-trigger-record.v1",
+            "signedPolicy": {
+              "body": {
+                "beneficiaryId": "subject-1",
+                "boundCoverageBodyDigest": "31e41aacafafde0d3ce2df71f1f9d786c12b0bb7312ca5f963382ef3594a2cdb",
+                "boundCoverageEnvelopeDigest": "f4cdd64f9219776d1d964f67ea3f562c1b1ecc4309366a3f1b00eb9ae0aabd31",
+                "coverageAmount": {
+                  "currency": "USD",
+                  "units": 10000
+                },
+                "coverageAuthorityId": "carrier-alpha",
+                "effectiveFrom": 1700010000,
+                "effectiveUntil": 1700020000,
+                "evaluatorAuthority": {
+                  "authorityId": "evaluator-1",
+                  "keyEpoch": 3,
+                  "keyId": "evaluator-key-1"
+                },
+                "fundingFacilityId": "cfd-1",
+                "issuedAt": 1700000172,
+                "maxCheckpointLagSeconds": 120,
+                "payerId": "operator-treasury-1",
+                "payoutMode": {
+                  "kind": "contestable",
+                  "windowSeconds": 60
+                },
+                "payoutRail": {
+                  "destinationAccountDigest": "2222222222222222222222222222222222222222222222222222222222222222",
+                  "kind": "web3",
+                  "railId": "web3-primary"
+                },
+                "payoutSchedule": {
+                  "amount": {
+                    "currency": "USD",
+                    "units": 1000
+                  },
+                  "kind": "fixed"
+                },
+                "preActionAuthorityDigest": "3333333333333333333333333333333333333333333333333333333333333333",
+                "predicate": {
+                  "kind": "guard_denial_rate",
+                  "minEvents": 2,
+                  "thresholdBps": 5000
+                },
+                "schema": "chio.parametric.policy.v1",
+                "subjectKey": "subject-1",
+                "windowAnchor": 1700010000,
+                "windowSeconds": 1000
+              },
+              "signature": "31eebd30211173c8f26c036b990f6240421f8814b313b3444d67d1ace660545859e0bb2f5229d9319b61af2325a0b568b2d4a09183a5e54fc559c2851aa04807",
+              "signerKey": "197f6b23e16c8532c6abc838facd5ea789be0c76b2920334039bfa8b3d368d61"
             }
           },
-          "anchorId": "anchor-1",
-          "effectKind": "settlement_dispatch",
-          "idempotencyKey": "f6c6df1bcb60ea93daa4c045b00b4c77c5b98be9635bd840fcb75c79e7a213cd",
-          "namespace": "economy-prod",
-          "operationId": "235da20603e37e75f17230c0376fdfa45e4ffcc65854f1d348eff7ce884bd811",
-          "parametersDigest": "9a7d4ff6347c1ee4494c2e764ec0a9341871cf31e0a4541166250ead7a419387",
-          "request": {
-            "requestBindingDigest": "879efb116579354006250fdfcaacb1ebe910c1994bfafa8328ae78a029a9be32",
-            "requestId": "settlement-request-1",
-            "requestNamespaceDigest": "c45e80273ec656c3038422ea1da2869d4c99d60ae38f37e366e373c5d735b88d"
-          },
-          "resourceHeadDigest": "95838f0b6f461022db8fecfcc069977a9b3c4bc463bbe368c99f38b39ac43898",
-          "resourceKey": {
-            "resourceFamily": "clearing_round",
-            "resourceId": "round-1",
-            "scopeId": "clearing-governance"
-          },
-          "schema": "chio.economy.effect-slot.v1",
-          "slotId": "7f5cf760b291893921c944ce836b3a138a39e370591bd76de2401d0829163c29",
-          "state": "dispatch_committed",
-          "target": {
-            "qualificationDigest": "ab04e03f6ec6ebc4286422612a8b857f99d4c8d90406f2ad486e36f3ae6c6872",
-            "targetId": "settlement-rail",
-            "targetKeyEpoch": 2
-          }
+          "trustedOpenedAt": 1700011000
         }
       },
-      "stateDigest": "76690d95c72ba5747a123da63c46bc09a74e7f406dcb9db3338962c2376a6ef7",
-      "trustedClockHighWater": 120002
+      "stateDigest": "60ee5d13fc5e5b9ab5c1c2ca24de580171554e03f0eaf414262f65a9d7ce6314",
+      "trustedClockHighWater": 1700011010
     },
     {
-      "anchorId": "anchor-1",
-      "headVersion": 5,
-      "lifecycleFence": 2,
-      "lifecycleState": "clearing_reserved",
-      "namespace": "economy-prod",
-      "predecessorDigest": "90027978bf16d30cb8ade2c20cbef26ea88b992492a9b296a29e993ca20f1687",
+      "anchorId": "parametric-anchor",
+      "headVersion": 1,
+      "lifecycleFence": 1,
+      "lifecycleState": "fired",
+      "namespace": "parametric-market",
       "resourceKey": {
-        "resourceFamily": "obligation_disposition",
-        "resourceId": "10ce1174462cdf64208de1f53f7de491c437ec66d11000256385c618d188bb4b",
-        "scopeId": "clearing-governance"
+        "resourceFamily": "parametric_trigger",
+        "resourceId": "57402a738263dab4dde1a8e16cfbcd56b3a5cc1336e79ead1ab890f56827078a",
+        "scopeId": "31e41aacafafde0d3ce2df71f1f9d786c12b0bb7312ca5f963382ef3594a2cdb"
       },
-      "resourceVersion": 6,
+      "resourceVersion": 1,
       "schema": "chio.economy.resource-head.v1",
       "state": {
         "storage": "inline",
         "value": {
-          "atomDigest": "f4b156629e11d6dd168e7bba369291151879408d9d7c17e1139c144439b9c07b",
-          "disposition": {
-            "kind": "clearing_reserved",
-            "round_id": "round-1"
+          "claim": {
+            "beneficiaryId": "subject-1",
+            "contestDeadline": 1700011060,
+            "coverageAuthorityId": "carrier-alpha",
+            "fundingFacilityId": "cfd-1",
+            "identity": {
+              "claimId": "06eba18f9fe36011915ca6ab1f26d21594ce070976a0d2649e8877ce43e1e7c1",
+              "key": {
+                "boundCoverageBodyDigest": "31e41aacafafde0d3ce2df71f1f9d786c12b0bb7312ca5f963382ef3594a2cdb",
+                "evidenceRangeDigest": "24bc7aec2232449f72d9a60e6163694cc4d60412e02b59e727c45dc5aaf16b5f",
+                "parametricPolicyBodyDigest": "02b812f829db95147b1d2cc18715866d40616bba684c15f755be805a91fd1b7e",
+                "subjectKey": "subject-1",
+                "triggerPredicateBodyDigest": "e6524dc1fd11af2baa80e907307ab95c087b814bd25bb98730ccf58c28e0d87c",
+                "windowEnd": 1700011000,
+                "windowStart": 1700010000
+              },
+              "triggerInstanceId": "57402a738263dab4dde1a8e16cfbcd56b3a5cc1336e79ead1ab890f56827078a"
+            },
+            "lifecycleFence": 1,
+            "openedAt": 1700011000,
+            "payerId": "operator-treasury-1",
+            "payoutAmount": {
+              "currency": "USD",
+              "units": 1000
+            },
+            "payoutMode": {
+              "kind": "contestable",
+              "windowSeconds": 60
+            },
+            "payoutRail": {
+              "destinationAccountDigest": "2222222222222222222222222222222222222222222222222222222222222222",
+              "kind": "web3",
+              "railId": "web3-primary"
+            },
+            "schema": "chio.parametric.claim-record.v1",
+            "state": "contest_open",
+            "triggerMagnitude": {
+              "kind": "basis_points",
+              "value": 5000
+            },
+            "version": 1
           },
-          "lastTransition": {
-            "authority_digest": "46429151551f0838951c47a72386563c759a15b17504f56e79d60fe40ef327d1",
-            "kind": "reserve_clearing",
-            "round_id": "round-1"
+          "schema": "chio.parametric.claim-opening-state.v1",
+          "trigger": {
+            "evidenceManifest": {
+              "ranges": [
+                {
+                  "anchorEpoch": 1,
+                  "checkpointAt": 1700011010,
+                  "checkpointId": "checkpoint-1-7",
+                  "checkpointRoot": "a5d5f95325cf51e76a6c838594a33a6bed23e91b41dc51cd4605ff390081308f",
+                  "expectedCount": 2,
+                  "indexNamespace": "subject-time-sequence-v1",
+                  "queryIndexRoot": "c46bcf2aad8bc843b2156d1d227c4624936d9957f3697baa9128122d0a3a11cf",
+                  "rangeProofDigest": "91cce1c0a1dbe3aa31361ca37c4d4455f06a88d99c4a5c001344c855a1ccbba3",
+                  "selectedMemberRoot": "7a39d263cd531084f0bb3faea82f8118af4fd6760c87b4d0b0a32d1c78d0a0cd",
+                  "sequenceRange": {
+                    "first": 10,
+                    "last": 11
+                  },
+                  "signerKeyEpoch": 7,
+                  "sourceId": "kernel-receipts",
+                  "sourceKind": "receipt_store",
+                  "sourcePrefixCutoff": 12,
+                  "subjectKey": "subject-1",
+                  "window": {
+                    "endAt": 1700011000,
+                    "startAt": 1700010000
+                  }
+                }
+              ]
+            },
+            "identity": {
+              "claimId": "06eba18f9fe36011915ca6ab1f26d21594ce070976a0d2649e8877ce43e1e7c1",
+              "key": {
+                "boundCoverageBodyDigest": "31e41aacafafde0d3ce2df71f1f9d786c12b0bb7312ca5f963382ef3594a2cdb",
+                "evidenceRangeDigest": "24bc7aec2232449f72d9a60e6163694cc4d60412e02b59e727c45dc5aaf16b5f",
+                "parametricPolicyBodyDigest": "02b812f829db95147b1d2cc18715866d40616bba684c15f755be805a91fd1b7e",
+                "subjectKey": "subject-1",
+                "triggerPredicateBodyDigest": "e6524dc1fd11af2baa80e907307ab95c087b814bd25bb98730ccf58c28e0d87c",
+                "windowEnd": 1700011000,
+                "windowStart": 1700010000
+              },
+              "triggerInstanceId": "57402a738263dab4dde1a8e16cfbcd56b3a5cc1336e79ead1ab890f56827078a"
+            },
+            "magnitude": {
+              "kind": "basis_points",
+              "value": 5000
+            },
+            "schema": "chio.parametric.fired-trigger-record.v1",
+            "signedPolicy": {
+              "body": {
+                "beneficiaryId": "subject-1",
+                "boundCoverageBodyDigest": "31e41aacafafde0d3ce2df71f1f9d786c12b0bb7312ca5f963382ef3594a2cdb",
+                "boundCoverageEnvelopeDigest": "f4cdd64f9219776d1d964f67ea3f562c1b1ecc4309366a3f1b00eb9ae0aabd31",
+                "coverageAmount": {
+                  "currency": "USD",
+                  "units": 10000
+                },
+                "coverageAuthorityId": "carrier-alpha",
+                "effectiveFrom": 1700010000,
+                "effectiveUntil": 1700020000,
+                "evaluatorAuthority": {
+                  "authorityId": "evaluator-1",
+                  "keyEpoch": 3,
+                  "keyId": "evaluator-key-1"
+                },
+                "fundingFacilityId": "cfd-1",
+                "issuedAt": 1700000172,
+                "maxCheckpointLagSeconds": 120,
+                "payerId": "operator-treasury-1",
+                "payoutMode": {
+                  "kind": "contestable",
+                  "windowSeconds": 60
+                },
+                "payoutRail": {
+                  "destinationAccountDigest": "2222222222222222222222222222222222222222222222222222222222222222",
+                  "kind": "web3",
+                  "railId": "web3-primary"
+                },
+                "payoutSchedule": {
+                  "amount": {
+                    "currency": "USD",
+                    "units": 1000
+                  },
+                  "kind": "fixed"
+                },
+                "preActionAuthorityDigest": "3333333333333333333333333333333333333333333333333333333333333333",
+                "predicate": {
+                  "kind": "guard_denial_rate",
+                  "minEvents": 2,
+                  "thresholdBps": 5000
+                },
+                "schema": "chio.parametric.policy.v1",
+                "subjectKey": "subject-1",
+                "windowAnchor": 1700010000,
+                "windowSeconds": 1000
+              },
+              "signature": "31eebd30211173c8f26c036b990f6240421f8814b313b3444d67d1ace660545859e0bb2f5229d9319b61af2325a0b568b2d4a09183a5e54fc559c2851aa04807",
+              "signerKey": "197f6b23e16c8532c6abc838facd5ea789be0c76b2920334039bfa8b3d368d61"
+            }
           },
-          "lifecycleFence": 2,
-          "obligationId": "10ce1174462cdf64208de1f53f7de491c437ec66d11000256385c618d188bb4b",
-          "schema": "chio.obligation.disposition.v1",
-          "version": 2
+          "trustedOpenedAt": 1700011000
         }
       },
-      "stateDigest": "4d3967b10424a7252dd655b78c0eec210652dd7d9cc2f9d83ec8df0575153b78",
-      "trustedClockHighWater": 120001
-    },
-    {
-      "anchorId": "anchor-1",
-      "headVersion": 5,
-      "lifecycleFence": 2,
-      "lifecycleState": "clearing_reserved",
-      "namespace": "economy-prod",
-      "predecessorDigest": "64e2d49f0765b426a978b062e3faea7650f29f44fe8afb35565be80f851ac860",
-      "resourceKey": {
-        "resourceFamily": "obligation_disposition",
-        "resourceId": "93ea4aa60517497f9fcb3c7bbf517759e41e5f513e6d82677cadb8e9ee32df7b",
-        "scopeId": "clearing-governance"
-      },
-      "resourceVersion": 6,
-      "schema": "chio.economy.resource-head.v1",
-      "state": {
-        "storage": "inline",
-        "value": {
-          "atomDigest": "62615150fdc9d4de7c98ddb2fd75e78531e5873dc0d29d242f083844b446f222",
-          "disposition": {
-            "kind": "clearing_reserved",
-            "round_id": "round-1"
-          },
-          "lastTransition": {
-            "authority_digest": "c0b40f5293a4c7618e03fb4a8ded71d8623891d53be3c516de73f021548d24bb",
-            "kind": "reserve_clearing",
-            "round_id": "round-1"
-          },
-          "lifecycleFence": 2,
-          "obligationId": "93ea4aa60517497f9fcb3c7bbf517759e41e5f513e6d82677cadb8e9ee32df7b",
-          "schema": "chio.obligation.disposition.v1",
-          "version": 2
-        }
-      },
-      "stateDigest": "27ebe2c6c7a3156ce898c4f34a0dc5e3efedecbfba09a8b375bcfc343afaa758",
-      "trustedClockHighWater": 120001
+      "stateDigest": "6b7ad26c46dc11c4131a98a82478ed7b37a90d892212af75ecdcb667c2d9f9ee",
+      "trustedClockHighWater": 1700011000
     }
   ],
-  "headsRoot": "bad378d6bab37e233ece73d801c226ea76f11be49e713724a18b3bad577caa93",
-  "namespace": "economy-prod",
-  "observedAt": 120002,
+  "headsRoot": "bb1d2422917d9d44233308830aa8f176a7252f69b97c246db5375507f73a62c0",
+  "namespace": "parametric-market",
+  "observedAt": 1700011009,
   "requestReplays": [],
   "requestReplaysRoot": "9ba93a2f0a4cfdb86bc80876acad09fbffd2c5db58b6088779d643a65467676d",
   "schema": "chio.economy.anchor-view.v1",
   "signerKeyEpoch": 1,
-  "signerKeyId": "762f35d901399b3c4a36c5de253a4b547d12a7932c2148f2f3eec5984013da53"
+  "signerKeyId": "parametric-anchor-key"
 }

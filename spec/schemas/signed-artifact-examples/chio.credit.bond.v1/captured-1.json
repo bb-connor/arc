@@ -54,7 +54,7 @@
       "matchingDecisions": 0,
       "matchingReceipts": 1,
       "mixedCurrencyBook": false,
-      "overallScorePpm": 950000,
+      "overallScore": 0.95,
       "probationary": false,
       "returnedDecisions": 0,
       "returnedReceipts": 1

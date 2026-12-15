@@ -361,6 +361,8 @@
     {"file": "spec/schemas/fiscal-defs.v1.schema.json", "pointer": "/$defs/signedFiscalSchedule/properties/signer", "def": "keyId"},
     {"file": "spec/schemas/signature.v1.json", "pointer": "/properties/public_key", "def": "publicKey"},
     {"file": "spec/schemas/signature.v1.json", "pointer": "/properties/signature", "def": "signature"},
+    {"file": "spec/schemas/signed-artifact-schemas.json", "artifact": "chio.compliance.certificate.v1", "override": "/coverage", "pointer": "/properties/checkpoint/properties/body/properties/signer", "def": "keyId"},
+    {"file": "spec/schemas/signed-artifact-schemas.json", "artifact": "chio.compliance.certificate.v1", "override": "/receipt_signer", "pointer": "", "def": "keyId"},
     {"file": "spec/schemas/signed-artifact-schemas.json", "artifact": "chio.fincred.settlement-reliability.v1", "override": "/evidence/sourceCompletenessAttestations", "pointer": "/items/properties/body/properties/checkpointAuthorityKey", "def": "keyId"},
     {"file": "spec/schemas/signed-artifact-schemas.json", "artifact": "chio.fincred.settlement-reliability.v1", "override": "/evidence/sourceCompletenessAttestations", "pointer": "/items/properties/body/properties/committedLeaves/items/properties/leaf/properties/queryKey/properties/subject", "def": "didChio"},
     {"file": "spec/schemas/signed-artifact-schemas.json", "artifact": "chio.fincred.settlement-reliability.v1", "override": "/evidence/sourceCompletenessAttestations", "pointer": "/items/properties/body/properties/lowerBoundary/oneOf/1/properties/leafProof/properties/leaf/properties/queryKey/properties/subject", "def": "didChio"},

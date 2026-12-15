@@ -9,6 +9,7 @@
     "capability_id",
     "currency",
     "iou_id",
+    "issuer_key",
     "receipt_id",
     "receipt_timestamp",
     "schema",
@@ -26,6 +27,9 @@
       "type": "string"
     },
     "iou_id": {
+      "type": "string"
+    },
+    "issuer_key": {
       "type": "string"
     },
     "receipt_id": {

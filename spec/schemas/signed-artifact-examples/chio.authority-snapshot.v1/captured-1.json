@@ -1,34 +1,32 @@
 {
-  "anchorDigest": "c4585d90667f56c63e78668325f86a443740269fdc9c89406f787ff95c878eb3",
-  "chainCommitment": "2f752e6271f16f3bebad3e1c2a8d53089d001ab5084991fe454baafa6174384e",
-  "expiresAt": 420,
-  "issuedAt": 120,
+  "anchorDigest": "47af16f6acebf383c809106fda70d01e9ce38e5eb03f885dcfec672809529b35",
+  "chainCommitment": "4ecb5dda5924d1e16e4ca5579aad61360fe87ecae6ce29596d93beb5dc659091",
+  "expiresAt": 401,
+  "issuedAt": 101,
   "schema": "chio.authority-snapshot.v1",
-  "signer": "522ec67fc9542e10750a4b3d9931f2e632ca1449c06cd98492bf032119910593",
   "snapshot": {
     "generation": 2,
-    "keyId": "15fd997bfceb271fbb8f0a6115a9792c4efbfe2daae6704cab045157b49829c0",
-    "rotatedAt": 110,
+    "publicKeyHex": "5d4e4d9a08cd52257f4dfa649cd9cd06a0ae6c47fa14b9dc1ae39825b400fa02",
+    "rotatedAt": 101,
     "trustedKeys": [
       {
         "activatedAt": 100,
         "generation": 1,
-        "keyId": "522ec67fc9542e10750a4b3d9931f2e632ca1449c06cd98492bf032119910593",
         "lifecycle": {
-          "issueUntil": 110,
-          "state": "verificationOnly",
-          "verifyUntil": 3710
-        }
+          "at": 101,
+          "state": "revoked"
+        },
+        "publicKeyHex": "d6194c27891425ff0712b03fa8e2df6d6cf6c218d6a19a98acf2640ad3ac6f7f"
       },
       {
-        "activatedAt": 110,
+        "activatedAt": 101,
         "generation": 2,
-        "keyId": "15fd997bfceb271fbb8f0a6115a9792c4efbfe2daae6704cab045157b49829c0",
         "lifecycle": {
           "state": "active"
-        }
+        },
+        "publicKeyHex": "5d4e4d9a08cd52257f4dfa649cd9cd06a0ae6c47fa14b9dc1ae39825b400fa02"
       }
     ]
   },
-  "streamId": "authority-role-tests"
+  "streamId": "recoverable"
 }

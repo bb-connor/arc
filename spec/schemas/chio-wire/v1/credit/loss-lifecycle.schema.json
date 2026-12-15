@@ -6,7 +6,6 @@
   "additionalProperties": false,
   "required": [
     "bondId",
-    "description",
     "eventId",
     "eventKind",
     "issuedAt",
@@ -44,6 +43,25 @@
         "supportBoundary"
       ],
       "properties": {
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "description"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "generatedAt": {
           "type": "integer"
         },
@@ -51,7 +69,6 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "amount",
             "bondId",
             "eventKind"
           ],
@@ -89,16 +106,9 @@
           "required": [
             "agentSubject",
             "bondId",
-            "capabilityId",
             "currentBondLifecycleState",
-            "currentDelinquentAmount",
             "eventAmount",
-            "facilityId",
-            "outstandingDelinquentAmount",
-            "projectedBondLifecycleState",
-            "releaseableReserveAmount",
-            "toolName",
-            "toolServer"
+            "projectedBondLifecycleState"
           ],
           "properties": {
             "agentSubject": {
@@ -114,6 +124,38 @@
               "type": "string"
             },
             "currentDelinquentAmount": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "currency",
+                "units"
+              ],
+              "properties": {
+                "currency": {
+                  "type": "string"
+                },
+                "units": {
+                  "type": "integer"
+                }
+              }
+            },
+            "currentRecoveredAmount": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "currency",
+                "units"
+              ],
+              "properties": {
+                "currency": {
+                  "type": "string"
+                },
+                "units": {
+                  "type": "integer"
+                }
+              }
+            },
+            "currentReleasedReserveAmount": {
               "type": "object",
               "additionalProperties": false,
               "required": [

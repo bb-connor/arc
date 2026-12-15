@@ -7,7 +7,7 @@
   "required": [
     "accepted_at",
     "allocation_id",
-    "backing_ref",
+    "backing_envelope_sha256",
     "bond_ref",
     "finding_id",
     "live",
@@ -21,7 +21,7 @@
     "allocation_id": {
       "type": "string"
     },
-    "backing_ref": {
+    "backing_envelope_sha256": {
       "type": "string"
     },
     "bond_ref": {

@@ -67,19 +67,19 @@
       "reason": "at least one evaluated facet failed"
     }
   ],
-  "finding_artifact_ref": "7d0f667cd664047dc1fd4b99192bd99d59b0168155651371feff4e402f307412",
-  "finding_id": "49cbe16bb5cf9efcb9d8654690bd5809d6c374b960f7a6853061afdf2bbac8a7",
-  "replay_recipe_input_sha256": "983b1f875ab3c5fd78345676da01dd504272f1ae6a93247bf39c409f857a15e9",
-  "report_id": "3d0af5cc5eca8245edc73034fe3053bbeb59434b8aeaa273d31d7dfebedad3ee",
-  "resolved_evidence_bundle_sha256": "751a30535a7d49dfa02c5c73de661da59c214bd8cd0c22db8049ff7178ba6128",
+  "finding_artifact_sha256": "3860e13fcf9051896ba30f19c362f9ae51b0733c33c125a60e39b0dc095a15c8",
+  "finding_id": "a5c8a5154fb925cb65f0ca7d6a40d5cc8ad313197a9f4f9d463d09c6b30a8ef6",
+  "replay_recipe_input_sha256": "d745cb38bbeeb0331c297981c65d4edef87240ad51f20ec0ddbeda2286014304",
+  "report_id": "aaca400d9b4a20b8cd432dcacb6d328dea10a1cef291a9acd1db5cbb013ba55b",
+  "resolved_evidence_bundle_sha256": "4bbc8222929a27759c34069ccd5260790bbdb678cfc5ed03b368b2403650e108",
   "resolver_policy_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "schema": "chio.finding.verifier-report.v1",
-  "status_proof_input_sha256": "314a58a6961ce04b5d959efe063411673b6803c50c641b3d800588ed9861c810",
+  "status_proof_input_sha256": "31599b4ea60f1c2dc955c2fa61d3b685dbfc4e4ed14d1e6d4a57f33784aaa730",
   "trust_root_snapshot_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "trusted_time_input_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-  "verifier_authority": "e551b8d5d6e2fd1c2a08b1ba308570add992f04430a2f2ca57380437be59ae3f",
+  "verifier_authority": "d9bf2148748a85c89da5aad8ee0b0fc2d105fd39d41a4c796536354f0ae2900c",
   "verifier_implementation_id": "chio-finding-verifier/0.1",
   "verifier_key_epoch": 1,
-  "verifier_profile_id": "ff79a1f806825db6fecd8a2e895f7c917c7cca7b71880cf8fcd1cc6299dc4156",
-  "verifier_profile_ref": "b7305073f532347fe865f4225b4bd7ca5df174b2089ab61dea7def8d3fba0ca7"
+  "verifier_profile_envelope_sha256": "d47c27a083c866ef4ee3642cd971493e7c85cf07606ab6b949c314536cb3d4d9",
+  "verifier_profile_id": "aa5714542ad477e014a5cde08554d868b282ff3dd37b7c8969f3930bfd5b846a"
 }

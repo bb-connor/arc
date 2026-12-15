@@ -8,10 +8,8 @@
     "agreedDiscountBps",
     "agreedPrice",
     "agreementId",
-    "assignmentAuthorityRef",
+    "assignmentAuthorityDigest",
     "buyerId",
-    "buyerKey",
-    "buyerKeyEpoch",
     "buyerSettlementDestinationRef",
     "claimDigest",
     "claimId",
@@ -28,9 +26,7 @@
     "offerId",
     "operationId",
     "schema",
-    "sellerId",
-    "sellerKey",
-    "sellerKeyEpoch"
+    "sellerId"
   ],
   "properties": {
     "agreedDiscountBps": {
@@ -55,17 +51,11 @@
     "agreementId": {
       "type": "string"
     },
-    "assignmentAuthorityRef": {
+    "assignmentAuthorityDigest": {
       "type": "string"
     },
     "buyerId": {
       "type": "string"
-    },
-    "buyerKey": {
-      "type": "string"
-    },
-    "buyerKeyEpoch": {
-      "type": "integer"
     },
     "buyerSettlementDestinationRef": {
       "type": "string"
@@ -117,12 +107,6 @@
     },
     "sellerId": {
       "type": "string"
-    },
-    "sellerKey": {
-      "type": "string"
-    },
-    "sellerKeyEpoch": {
-      "type": "integer"
     }
   }
 }

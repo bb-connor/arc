@@ -4,55 +4,47 @@
     "https://chio.world/credentials/v1"
   ],
   "credentialSubject": {
-    "id": "did:chio:5cce086fd1bd9c032f82a84a769f21702c72657998a237bc45c93b92826fa90f",
+    "id": "did:chio:201ab6d694a0cb9c430238c675cb2c925dfd20ba9dbb3c5353370c70d45f5ada",
     "metrics": {
       "boundary_pressure": {
         "deny_ratio": {
-          "state": "known",
-          "value_ppm": 100000
+          "state": "unknown"
         },
-        "policies_observed": 1,
-        "receipts_observed": 3
+        "policies_observed": 0,
+        "receipts_observed": 0
       },
       "composite_score": {
-        "state": "known",
-        "value_ppm": 820000
+        "state": "unknown"
       },
-      "computed_at": 1710000000,
+      "computed_at": 999880,
       "delegation_hygiene": {
         "budget_reduction_rate": {
-          "state": "known",
-          "value_ppm": 1000000
+          "state": "unknown"
         },
-        "delegations_observed": 1,
+        "delegations_observed": 0,
         "scope_reduction_rate": {
-          "state": "known",
-          "value_ppm": 1000000
+          "state": "unknown"
         },
         "score": {
-          "state": "known",
-          "value_ppm": 900000
+          "state": "unknown"
         },
         "ttl_reduction_rate": {
-          "state": "known",
-          "value_ppm": 1000000
+          "state": "unknown"
         }
       },
-      "effective_weight_sum_ppm": 900000,
+      "effective_weight_sum": 0,
       "history_depth": {
-        "active_days": 3,
+        "active_days": 0,
         "activity_ratio": {
-          "state": "known",
-          "value_ppm": 1000000
+          "state": "unknown"
         },
-        "first_seen": 1709900000,
-        "last_seen": 1710000000,
-        "receipt_count": 3,
+        "first_seen": null,
+        "last_seen": null,
+        "receipt_count": 0,
         "score": {
-          "state": "known",
-          "value_ppm": 700000
+          "state": "unknown"
         },
-        "span_days": 3
+        "span_days": 0
       },
       "incident_correlation": {
         "incidents_observed": null,
@@ -61,101 +53,57 @@
         }
       },
       "least_privilege": {
-        "capabilities_observed": 1,
+        "capabilities_observed": 0,
         "score": {
-          "state": "known",
-          "value_ppm": 800000
+          "state": "unknown"
         }
       },
       "reliability": {
         "cancellation_rate": {
-          "state": "known",
-          "value_ppm": 0
+          "state": "unknown"
         },
         "completion_rate": {
-          "state": "known",
-          "value_ppm": 1000000
+          "state": "unknown"
         },
         "incompletion_rate": {
-          "state": "known",
-          "value_ppm": 0
+          "state": "unknown"
         },
-        "receipts_observed": 3,
+        "receipts_observed": 0,
         "score": {
-          "state": "known",
-          "value_ppm": 950000
+          "state": "unknown"
         }
       },
       "resource_stewardship": {
         "average_utilization": {
-          "state": "known",
-          "value_ppm": 600000
+          "state": "unknown"
         },
-        "capped_grants_observed": 1,
+        "capped_grants_observed": 0,
         "fit_score": {
-          "state": "known",
-          "value_ppm": 900000
+          "state": "unknown"
         }
       },
       "specialization": {
-        "distinct_tools": 2,
+        "distinct_tools": 0,
         "score": {
-          "state": "known",
-          "value_ppm": 500000
+          "state": "unknown"
         }
       },
-      "subject_key": "5cce086fd1bd9c032f82a84a769f21702c72657998a237bc45c93b92826fa90f"
+      "subject_key": "201ab6d694a0cb9c430238c675cb2c925dfd20ba9dbb3c5353370c70d45f5ada"
     }
   },
-  "enterpriseIdentityProvenance": {
-    "attributeSources": {
-      "groups": "groups",
-      "principal": "sub",
-      "roles": "roles"
-    },
-    "clientId": "client-123",
-    "federationMethod": "jwt",
-    "groups": [
-      "eng",
-      "ops"
-    ],
-    "objectId": "object-123",
-    "organizationId": "org-123",
-    "principal": "oidc:https://issuer.enterprise.example#sub:user-123",
-    "providerId": "enterprise-login",
-    "providerKind": "oidc_jwks",
-    "providerRecordId": "enterprise-login",
-    "roles": [
-      "operator"
-    ],
-    "sourceSubject": "user-123",
-    "subjectKey": "enterprise-subject-key",
-    "tenantId": "tenant-123",
-    "trustMaterialRef": "jwks:enterprise-login"
-  },
   "evidence": {
-    "checkpointRoots": [
-      "abc123"
-    ],
-    "lineageRecords": 1,
+    "checkpointRoots": [],
+    "lineageRecords": 0,
     "query": {
-      "since": 1709900000,
-      "until": 1710000000
+      "until": 999880
     },
-    "receiptCount": 3,
-    "receiptIds": [
-      "rcpt-1",
-      "rcpt-2",
-      "rcpt-3"
-    ],
-    "receiptLogUrls": [
-      "https://trust.example.com/v1/receipts"
-    ],
+    "receiptCount": 0,
+    "receiptIds": [],
     "uncheckpointedReceipts": 0
   },
-  "expirationDate": "2024-03-10T16:00:00Z",
-  "issuanceDate": "2024-03-09T16:00:00Z",
-  "issuer": "did:chio:36eb3afbe289b9b16a7f89d0a911085b44b3147dfed1e5976b5a46bd4555865f",
+  "expirationDate": "1970-01-13T13:46:40Z",
+  "issuanceDate": "1970-01-12T13:44:40Z",
+  "issuer": "did:chio:53308a8f0bc72c35c31bf7137739ada9897e0a414deb0dfa855202e98965ae97",
   "type": [
     "VerifiableCredential",
     "ChioReputationAttestation"

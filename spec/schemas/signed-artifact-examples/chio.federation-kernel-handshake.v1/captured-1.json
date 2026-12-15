@@ -1,15 +1,13 @@
 {
   "capabilities": {
     "features": {
-      "delegation_chain_binding": true,
-      "governed_active_response_plan": true,
-      "threshold_governed_approvals": true
+      "aggregate_invocation_budget": true
     },
     "schema": "chio.capabilities.v1"
   },
   "conformanceTier": "bronze",
   "localKernelId": "kernel.org-b",
-  "nonce": "nonce-b",
+  "nonce": "nonce-aggregate-enabled",
   "remoteKernelId": "kernel.org-a",
   "schema": "chio.federation-kernel-handshake.v1",
   "timestamp": 1800000000

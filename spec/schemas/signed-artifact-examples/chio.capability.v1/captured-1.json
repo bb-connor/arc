@@ -1,11 +1,22 @@
 {
   "attenuation_proof": {
-    "childScopeHash": "0d08df8c37cd2d18c1021f843d32b5edd2de8d5ee3bacf875613fa3314ee87e1",
+    "childScopeHash": "708a540dc4634ca686adc88dd962dbf1235e82d1bf98e896dc55793c72aad21a",
     "normalizedSubsetProof": {
-      "normalizedChildScope": "{\"grants\":[{\"constraints\":[{\"type\":\"path_prefix\",\"value\":\"/workspace\"},{\"type\":\"governed_intent_required\"},{\"type\":\"model_constraint\",\"value\":{\"allowed_model_ids\":[\"model-a\"],\"min_safety_tier\":\"standard\"}}],\"max_invocations\":1,\"operations\":[\"invoke\"],\"server_id\":\"srv\",\"tool_name\":\"read\"}],\"prompt_grants\":[{\"operations\":[\"get\"],\"prompt_name\":\"summarize\"}],\"resource_grants\":[{\"operations\":[\"read\"],\"uri_pattern\":\"file:///workspace/*\"}]}",
-      "normalizedParentScope": "{\"grants\":[{\"constraints\":[{\"type\":\"path_prefix\",\"value\":\"/workspace\"},{\"type\":\"governed_intent_required\"},{\"type\":\"model_constraint\",\"value\":{\"allowed_model_ids\":[\"model-a\"],\"min_safety_tier\":\"standard\"}}],\"max_invocations\":1,\"operations\":[\"invoke\",\"delegate\"],\"server_id\":\"srv\",\"tool_name\":\"read\"},{\"constraints\":[{\"type\":\"path_prefix\",\"value\":\"/workspace\"},{\"type\":\"governed_intent_required\"},{\"type\":\"model_constraint\",\"value\":{\"allowed_model_ids\":[\"model-a\"],\"min_safety_tier\":\"standard\"}}],\"max_invocations\":1,\"operations\":[\"invoke\",\"delegate\"],\"server_id\":\"srv\",\"tool_name\":\"other\"}],\"prompt_grants\":[{\"operations\":[\"get\",\"delegate\"],\"prompt_name\":\"summarize\"}],\"resource_grants\":[{\"operations\":[\"read\",\"delegate\"],\"uri_pattern\":\"file:///workspace/*\"}]}",
+      "cumulativeApproval": {
+        "bindings": [
+          {
+            "approval_budget_epoch": 7,
+            "approval_budget_id": "budget-1",
+            "currency": "USD",
+            "root_binding_digest": "7a0935fb7fe6cc68743d06891bd66268050d02e94b6c12e5a6d31ead11d7963c"
+          }
+        ]
+      },
+      "normalizedChildScope": "{\"grants\":[{\"constraints\":[{\"type\":\"require_cumulative_approval_above\",\"value\":{\"approval_budget_epoch\":7,\"approval_budget_id\":\"budget-1\",\"cumulative_approval_root_binding\":{\"body\":{\"approval_budget_epoch\":7,\"approval_budget_id\":\"budget-1\",\"root_capability_hash\":\"c8cb4ca99b8a150ea4bb126a0b414b68c594118260529a6cbf4d9c8e46003a74\",\"root_capability_id\":\"cap-root\",\"root_expires_at\":1000,\"root_grant_hash\":\"ceb49b370810ae2179e552d8b7a071db1820c565182d1a5f119b2ce08ce035d5\",\"root_issuer\":\"492eb92685202e9a3cbea322534ee401133135563b0037bf41f715468efdb055\",\"root_scope_hash\":\"debb851617e2fdac8dc3f557efef08e861bab1ecbaddb6a0a991496ae1b2168c\",\"root_subject\":\"7d59ee415497b42b598e58b3faa76ccb05578603fb4f3fc852ce0467eea9aa4d\",\"schema\":\"chio.cumulative-approval-root.v1\",\"signer_key_epoch\":0,\"threshold\":{\"currency\":\"USD\",\"units\":100}},\"signature\":\"2ff452f9933337d2c8e52c43cd0817c46e2c75a927630b3bdfabd5c3c678837db5a9d191e1f4306f8d88213c0a68ab223e6df04238f52ac58634585705c08f0e\"},\"threshold\":{\"currency\":\"USD\",\"units\":80}}}],\"operations\":[\"invoke\"],\"server_id\":\"server\",\"tool_name\":\"tool\"}]}",
+      "normalizedParentScope": "{\"grants\":[{\"constraints\":[{\"type\":\"require_cumulative_approval_above\",\"value\":{\"approval_budget_epoch\":7,\"approval_budget_id\":\"budget-1\",\"cumulative_approval_root_binding\":{\"body\":{\"approval_budget_epoch\":7,\"approval_budget_id\":\"budget-1\",\"root_capability_hash\":\"c8cb4ca99b8a150ea4bb126a0b414b68c594118260529a6cbf4d9c8e46003a74\",\"root_capability_id\":\"cap-root\",\"root_expires_at\":1000,\"root_grant_hash\":\"ceb49b370810ae2179e552d8b7a071db1820c565182d1a5f119b2ce08ce035d5\",\"root_issuer\":\"492eb92685202e9a3cbea322534ee401133135563b0037bf41f715468efdb055\",\"root_scope_hash\":\"debb851617e2fdac8dc3f557efef08e861bab1ecbaddb6a0a991496ae1b2168c\",\"root_subject\":\"7d59ee415497b42b598e58b3faa76ccb05578603fb4f3fc852ce0467eea9aa4d\",\"schema\":\"chio.cumulative-approval-root.v1\",\"signer_key_epoch\":0,\"threshold\":{\"currency\":\"USD\",\"units\":100}},\"signature\":\"2ff452f9933337d2c8e52c43cd0817c46e2c75a927630b3bdfabd5c3c678837db5a9d191e1f4306f8d88213c0a68ab223e6df04238f52ac58634585705c08f0e\"},\"threshold\":{\"currency\":\"USD\",\"units\":100}}}],\"operations\":[\"invoke\",\"delegate\"],\"server_id\":\"server\",\"tool_name\":\"tool\"}]}",
       "restrictedPredicates": [
-        "tool:srv:read:removed_operation:Delegate"
+        "tool:server:tool:constraint:RequireCumulativeApprovalAbove { threshold: MonetaryAmount { units: 80, currency: \"USD\" }, approval_budget_id: \"budget-1\", approval_budget_epoch: 7, cumulative_approval_root_binding: Some(CumulativeApprovalRootBinding { body: CumulativeApprovalRootBindingBody { schema: \"chio.cumulative-approval-root.v1\", signer_key_epoch: 0, root_capability_id: \"cap-root\", root_capability_hash: \"c8cb4ca99b8a150ea4bb126a0b414b68c594118260529a6cbf4d9c8e46003a74\", root_issuer: PublicKey { material: Ed25519 { verifying_key: VerifyingKey(CompressedEdwardsY: [73, 46, 185, 38, 133, 32, 46, 154, 60, 190, 163, 34, 83, 78, 228, 1, 19, 49, 53, 86, 59, 0, 55, 191, 65, 247, 21, 70, 142, 253, 176, 85]), EdwardsPoint{\n\tX: FieldElement51([21385587565812, 2237434027605535, 326414353439880, 1344153637914221, 1252480169209837]),\n\tY: FieldElement51([1399275678470703, 986165418753396, 918005953186102, 125669364260836, 402046057361318]),\n\tZ: FieldElement51([890128551687402, 520363077817792, 1721482640791109, 28387635208400, 1524323076674834]),\n\tT: FieldElement51([7193520521028, 511778259422919, 1214535280066889, 20799238188600, 755698137411914])\n}) } }, root_subject: PublicKey { material: Ed25519 { verifying_key: VerifyingKey(CompressedEdwardsY: [125, 89, 238, 65, 84, 151, 180, 43, 89, 142, 88, 179, 250, 167, 108, 203, 5, 87, 134, 3, 251, 79, 63, 200, 82, 206, 4, 103, 238, 169, 170, 77]), EdwardsPoint{\n\tX: FieldElement51([1546928098465605, 817421652484396, 1494668126529067, 1472190990303805, 546059903745729]),\n\tY: FieldElement51([1674926170062953, 1711412494976653, 48422757063975, 324925459977537, 1090552687879175]),\n\tZ: FieldElement51([1289091901420191, 40801172939843, 1722667384377638, 1252437843663927, 76579169637459]),\n\tT: FieldElement51([1185570905689195, 1853582716052906, 168404232201809, 1475752852038830, 2162632608908353])\n}) } }, root_scope_hash: \"debb851617e2fdac8dc3f557efef08e861bab1ecbaddb6a0a991496ae1b2168c\", root_grant_hash: \"ceb49b370810ae2179e552d8b7a071db1820c565182d1a5f119b2ce08ce035d5\", approval_budget_id: \"budget-1\", approval_budget_epoch: 7, threshold: MonetaryAmount { units: 100, currency: \"USD\" }, root_expires_at: 1000 }, signature: Signature { material: Ed25519 { inner: ed25519::Signature { R: 0x2ff452f9933337d2c8e52c43cd0817c46e2c75a927630b3bdfabd5c3c678837d, s: 0xb5a9d191e1f4306f8d88213c0a68ab223e6df04238f52ac58634585705c08f0e } } } }) }",
+        "tool:server:tool:removed_operation:Delegate"
       ],
       "subsetRelations": [
         {
@@ -13,97 +24,79 @@
           "grantKind": "tool",
           "parentIndex": 0,
           "subset": true
-        },
-        {
-          "childIndex": 0,
-          "grantKind": "resource",
-          "parentIndex": 0,
-          "subset": true
-        },
-        {
-          "childIndex": 0,
-          "grantKind": "prompt",
-          "parentIndex": 0,
-          "subset": true
         }
       ]
     },
-    "parentScopeHash": "2aec60015e12aeaa9b76db69224c14669c08fa932442ebcaf154d5642bfb7a47"
+    "parentScopeHash": "a92a80a68a013806ea065b91c73591534279fa00793cc1adb7944111b3f64e54"
   },
   "delegation_chain": [
     {
-      "attenuations": [
-        {
-          "server_id": "srv",
-          "tool_name": "other",
-          "type": "remove_tool"
-        }
-      ],
-      "capability_id": "cap-parent",
-      "delegatee": "1c6cd1060b9d897383e35d61e6237a78c2912ad6c6b1854057cc50e8d6576107",
-      "delegator": "5cce086fd1bd9c032f82a84a769f21702c72657998a237bc45c93b92826fa90f",
-      "scope_hash": "2aec60015e12aeaa9b76db69224c14669c08fa932442ebcaf154d5642bfb7a47",
-      "signature": "sig1.jIn6yFLClyEbJBpByqzTs2TUEtfdgVUYLr6m6xho67SVS00kvlNvSXk2y6k-BKgvZociX0whsjmTmYBCee4Tupa-eKsAFNQY1hQchuRhns7D_dKC0MSoxSdiswYM2tDWeCtx8d9Q5AJUOtEwkpRSJkl0nvAtTNImq35E0uRcof3SXgSviJ6kcE55CQY-zfC7oF0zjwGH6fYJwqXYN0F8Q54JZedpOkZ7Pkl4430PQOGzMHOCkN4p_P26bcxQecMWi_MMvlnG37Eh4h19Kj1UmdIFnMgPMf8cabWjeXnb4fPA93WC_BmeoW7vG7u6N2afZLrPqyJ869Csk0RuiuHwsUrAQgkFZLhVE4P1jo7lX9RbAOaQpecgHL2KjYBRI5WnSrgTxfHdcOSFpqo9h5dY4JDga_vPNyGTDRvTa8P7O9p9UqD7VkDozVXZdd_R8ReErYcioTK1WIaCnRKxUM2ogDTutE_bL7xmeiKcR3joLoHTdGMhKWltFdnmH9lKI5latXlM-VxoCDN52Cn1mm74JVwzq921wzeEA4fk0DIN3s-6dC7I7bcVSZozApMwhb6q1NcTAcLLAREqNT38TmkPFwnlsytBZ1V0fDbN_Nyf8EHwnf-bx8KOoPwCLi4LltJnGPhXx6xQ2TWAD077gHZ96RvrTtmWKDFQnQkKneWJvWhFy3scGnmAcFPCRqeFxnbWm4XaaOxX1_m7R_vLquM43JRPffEhpzul-vaUx_OeGoJkFpu_3JdBeVqzTyulhQs1cLabRueDtxbk7zN-rPWLsY_kmD-JqxyR11RTNa9r5BDxzCZCaFKEJwE6axMqVh4RkcgTTMAwDNnY5KeWd3xi97ZlNhc1niWFzJ_lWrXo4hANVbjlZ_tX78S6oHN0EaG4ybonG3t85Gt58AABgbCBgafq0A_FKHq12KHsJazppXllU9Hzrll28T3omc4kwlJNRrEg-4vEaRj_971TxM4FiJJsbayQdmSNzSUypHkP0pvh21ByuZsZkdlzgtJX8sUaTACa3idzTuLb_3rnwtrLsJ4bBUzyVjKIZ0X7xw54fkRppKQoUWr32OmJLEa0IxXkqVk9DXJBWQ0KWOATykWhaTQYTgoMOuiSZB5T-qHaf1IhIjcFp5oYP5alzjdOEu-3LGV8AjUKyZAM0rQaWFWKvvV9x2sodWxkA_UwlpEC7XpH5ir-b0yOVY5HV77mSMDVRoPGwZgVYf01p_c82X9lsu--63L5v5vXtiNAvJ5YYkYDxBJZbkTVZ_9WlGoR0OI7LRRDeXn0MIalgTwIAi-6vZib572BvOnvt2iIrMsg2DjEsCzoiwlon75WbOUMkn_x1rxCb2AfM_Gbnn8XX6RQuWCBWS0ZAuCxLffIlK0OFJfwELE_3s2ZWhvwZkzakOvTWkfx7GW604U50iJ3iVRTL06FBx3N7bWweSVdXkt1-sGHF0nQXEShz6wpMDvS1qAmHfjvJ87fX20ZOBahW30KUFCzo42jMcb79FzdUY8a8_TjoN_sa0GRgAzsUxyJ38fhl8Zl_X7r6MzLNgw1elVD7_3apjT0EUndqCN3q0boF4zLbcHT8w2mb5WQjvJxarzqgoSD3aI9PHJw4I16s4n4nEffgvvqmv5sPPIaywWY0pd_Wgrro3WycOINoixhsSmIEgjaxFAVoq1P7iUMiAG304nS4QqHt9YinLMK-P8Q7mOl2pHQ4QOViJsT9yVdgqBWYCanD5rc889RiOXNrsDYPsI5d73Ws-zRmXAFe2kJWkpf0_ZbwVYbNL44KlDltr-tiToROn7qJ24Q4chKvb0grgEMbbLBOk2hcFqPEl1hD5rpRwID6Bib-mpl92m4VkZcLNLx1etVpFnFVqsO9Gv3TRwgJz_HaXVlanbmvc-rdyVWCrAd8z6DlcHEhDoiO56nWmb8sLm9H0Fz6N9ETLPBf_XIgTtHP-3r7IGj1UQuqUIFNLuUePVZR1xaAkhUBKw-7YobM88fSmTC9aXa2W34t6MtU1myWB-ZQvOu9ozqNbqWpLqUnNUpZoOrk9OoyK5ErgSpkn0JXumnnLC-GXzJfIwaGxYjUCS3stPgxeK3kJc7NfEl_bwFDh_yNOztRaPepBwXjshu2wj1Kdr5bwngNNsmlJto1Pjh4GSdAkzDfViSLeIrY-_02GvtDN4e7vMuVzRs_NLHqQoQVhroU-i7j_oEovZpUKf8Fd5PTaPMnxadAwRHvq5oyqQWEwSANw7j0IpGkPaBwnNYd-JbkXp5QKG6MWAETwvIEoybunO5jXQn1tz0uDa9FcNCY9qquWBj2kflD7drkATFIjqbNeYxjjrx1xdO8ynmVEE8VHbjjUSVnYQf1Ta2V6zjwFr8Dgyfrop1tLahxfCsvAxDXkMc3LAvMTCns9DCd16mH_qsXDl_K0JQ6BcOD8oOrvTnDrKgxR_6o2G6zjNcHl2I6h4sztJw-QGpI1Hqow2XPQYHctpID17PhrzeYm_7DArJbbZDaBUceEtb8GEPPC8xuNRNbYsfzWTr1Q_IMCd5vXY0HfAYQbw3hpFtAKnGuJL4SZ08YSMrEJZnMo_fr4RjpJYezlLBdedjCs-xAE3nivLF3SNoWWSzioyLUbca8da-RnM-CrPcJ9Vb07HEqwqGXdxoA4dHGpLAOkXg47QeXTrMimx3bFGeURCnAK_WG7CNVxAG4LtzmTnQrpkSFmRtnNDynhav5ec8ZHfCiJ8Os5H3o6NkhfpWB12KxlEcTPSFZ2lwUoLq8IraA1lUAEk1WBTCPhg9PwYXpMltl0hIcFQd_QeOuSNAwet0yTO2-0IVqaHhZJYX3dyA1B5Ravvr1v-FAfwNWOLRvb5Y6dGEaS91MS-XaQWp6yCaZXPelCX40dFJkvv_LCLqnl-iCWc1NG8XYw3QAeUvoS1q03gX1Dq2IBQ-dPGve3oiGGFYXUcz4wexUN9V_vH2c9WAEqjVWevNQyzJv4lTs5TApCn1SAQ6P1-80UNODRgo9kieaWvoqMF7MZxo--Y2tRzGr0JYXJAnE7BwKxSH-uhLJ82Kdj56HUSA2x56GYwRH9stdEb0-EsEAbBG75biReKOynCPPbGFLpgrws71zjyejh9nYM1hjXrEDrP3qphn9koNIhYXEeYyPOnlyJS3C5nTHN9KzdEefTdtG3DP0QGvkRrbshqeZjq5SpvDa0jrDmdfOxSd4ulO5qaTB0iokjp8gsY7LqjVmtpFLafS6JPEjhXVVD6wNGxgpaRFxXR86xxhB2QIa56ODXVLn2eUi2J8HOZ1bASl0TyDkV_Bpm8A-8HGsyPBrO5tkXRF3yMmiqeCuLP8gDonKg_r92jgPxJA849G7h27bF0vo-cF-icBI5hyoElrHFHS1_B4J05i1BTFTsJ26Lgg-UKSOtAbkGwa8VcuhViZK3U740b1yEQb8H-zxzvJ2ytnsYhlAzjC8mF8BID7XlsrdYbbJ8HTE0lYcYWHku5TUAIpotw5x3ffSRFa2h7iOcJqJWwK6LDWO5Cux95GCsy3sEBgYu6GfeJ0RfIiz9Q_ND0PWlmSvb1JH5jQkJ4iFp8u-4eXlk532bBdXljbGEO4SKW5mtuc60rjh9s30Xtd59Ww-nLIftIZm6VdTTpxXjzSqHeseLJrK-Jkn54Q5B67IgcRmEjCgHGJbPw6HKJ7r8QbTaLP5hIKE9-hcDBVhCAc70rvzqND6qX0gtBUzxiUqUu4E5ajaw6Rfsnn5qW9Mn1xtuLY2XtE-K9iZR1TgfFMXYB0UySysUEAbrERuqvMbP5VIhUEhIosediWlG3CUKd3onzs1ps9Vv7heaH9dS4VWr-KUrjnsyum-ApIAMhvCq5AIngYcMuatACSX2ZARgjtMc4A5LheGNSvApQ2tSD0K1F-mt89H13hgdyEJrwd7OV7karRDXIjGAEyzdSriw-JWkUYQmZRdBsNIfNVMQrh_2bmKmYvBfV3jB8xIeD2CGx8sqDo68fq6yvmpyiQ8y61K1J16XyXsa1n4AtT8uWL8XSDRZzB8sMHbO1WYSW-zmoknUtVXeXJ2QX7_5ck_NcuU_whp0vvwi-JfxspzkYh7MhQLM25qKANXFxZcg2wgOUbTwGlojbt5plcyxoa9T1TT14nIUSL48i2JLVylwqckedNfRNgKANcJgFbEuvEeP9jGCAOr2ylDKSpfoGFnyEBkxmSBseqmcJz3uvv_DOEBk_syRuKSarTeoFPOkMYGpnaPBh6DshbbrndPZoWTAq3QddiiKhraakLid1chw20ZfbiyDZKfFAqKZVD4F126rwjtLA5c7_2MBfE5R_I6v-i43lugX3P2VldXr1kS3H5ZuvuoefM47NY86OkqB4R8symZ64kjum3E6csQEW2izv75DyE9ttWpTv5vWBSuw_So_VC0d3S330D6nKsozKUWpb_wUXFE70ZqjOavKMgdlXUeYkP5oKIsZU2hlLeyRb_LDnl6EntisZNISr67fhROrOsxaUvUGJJBANm2a-bjlrnUaAfsTIK6a0xMn5fuKMH3W9SVrKvW4lYDn3suXW54fmy2PxZt2zo-qlrQv5bN51jjnUXHNIaLKa7as0fVdbSXx0gEIcKQp3wl28LAHZrq3Q79ZI0Io-NMmqmO8FW-oq7yVG_wPSC5_PrDvgekVEdwMoD09m7CMX44pby5xLeWpabSEEFSYft01OgDH_wAVIvXzUEeIi66Tluq-B4Y9SSe6Cdt8IFbLWSYT-C8hrvaOhYwJ7FwWWo8eiaC47XOcSBy1H3RcBH7mFokr-8jsvR5Qa_7_91zcDBp-4c8eMgoTxTuAqeVCmei4nR8nsnZqtxUq1v5YsCaq7oDKgerkeER3Pvxe6oVH4dwogqCjbe5a2gC5BhFwhIQ2EE41AVqkLbAm2CO4cLj1ee3zPomO36bqTH7rXfTdS7NKtqUfg0MOa8icTUYNr8tPPsD_VcY-1djFKRLIjjIM5Q5SaSac6VUQyr1tp24cnU8saK6JU5WkEepTO15Ov9GTqpLdUh0QtJ1V9OLv8SEgHFzriatrg_Vv3-wJD6f7IrNcbeNG8s8k-RoikQHHxinetzf8TFNPbX3x57-T4kVGvbv8PWBG7oQkmaMCY0E_omXRLKUbEglVMBlHsIFrNEzvWV3EtfqPSfPRU5mU4kTKKb0l_MbEurR_GncO-2Fau1Y5SH_m7g9lsCWsERBEI9KfKIKZ7WkmQ87aikOwp9MLtcPFoy9dcXMa1K2fWPRVUnuTscbLISsjOENgzbzq3n5DUShdp5Yuitpb4M-SPX0tbkxczlb2nfDdudn3WsF-mgz7gT-yIzWbeu20HrIvBlO5h1mCfIT8fq5nQPN_eOMnWOE6fUBJsXayZ5ao-aD72-fDITIKtq0eWiJZAOCiqP-ndgI0A-wExkB0UKv6O7XLJ5a1yrnr8IeS6bcdOjlwjp_qIIN-NwWbJdNzLAiuRq3Y5ia-BLMswmYbKAsKTHEZ5ZgunnDvr7MXh01wj0603Hi8t7xxdIWnZweaIqHHBBefNGJ80CW9W8WaSUH8b_0hg5GI8Nucvml4aEZFyx7LjUlXo_WEwoY-lowmYczZCP2riMZqHSlEMgd0NeJAoANVrKF3fbWbWXs3_DIlCPl8rco2PenJCi6nhqJtaTBX9thVRseyYH41p7OanyjG1Y961jNG6RMcQp1Fh8hYGVqjr1Wg1_q2_N4eOzPQVUAlcMgLrSgFU0kWgYiuP4uNzpugZRHc31kXP8l-xqo13MUjOl-Je0cX4DA-zewngXC70AZEvVbgVW8epNN_klNe0u0NsbCmsPT4a2-g0L1fhyDdEvHzp6k0QX--4_Zz1l25Q-bxd1rflRurn66o8rwTH-5XFWNcpJjDzh8onNTVVPw4hblwNIifoisByOUOIm135LCZokQzAYjaG63yvJHq8c7CXawaxhiOdGhf1NnUC8eF-3OyExlkijfJKibPrtDhEqq1orFB8ugzJwo04Qd_vzzYreemk2TXVdAK7csX2C_obMZK8FTe8cPFW8SMcn3Aa69u5nh1_N_iG82w9yzDsGNy58d_aP6TcMHjVZq7nhCkBdYmaYusby9yI2PVhaXG-ytN33FSduySNFkrjM8PcJCg1Hc3Z7iKC10QoMM2yuursWN3OntMYAAAAAAAAAAAAAAAAHERwgJzI5Pw",
-      "timestamp": 1710000000
+      "capability_id": "cap-root",
+      "cumulative_approval": {
+        "bindings": [
+          {
+            "approval_budget_epoch": 7,
+            "approval_budget_id": "budget-1",
+            "currency": "USD",
+            "root_binding_digest": "7a0935fb7fe6cc68743d06891bd66268050d02e94b6c12e5a6d31ead11d7963c"
+          }
+        ]
+      },
+      "delegatee": "8ac58431656b887a101d677486b69e230e2d6a98fd57a47e2a352b1f91f2c5e3",
+      "delegator": "7d59ee415497b42b598e58b3faa76ccb05578603fb4f3fc852ce0467eea9aa4d",
+      "scope_hash": "a92a80a68a013806ea065b91c73591534279fa00793cc1adb7944111b3f64e54",
+      "signature": "273a8c488d85ffd691599337d6ecfb183744aa941cd6fb24cbd3b1f1a107d924c4b21ae90fa52f137f7bc987a4eb4aed1718403a4c82a987452f9e43f4a33705",
+      "timestamp": 200
     }
   ],
-  "expires_at": 1710003600,
-  "id": "cap-strict",
-  "issued_at": 1710000000,
-  "issuer": "f4ceb29aabd108dab739e7f8bd03cbff6df7d046f170e21be230045662969d43",
+  "expires_at": 1000,
+  "id": "cap-witness",
+  "issued_at": 100,
+  "issuer": "492eb92685202e9a3cbea322534ee401133135563b0037bf41f715468efdb055",
   "schema": "chio.capability.v1",
   "scope": {
     "grants": [
       {
         "constraints": [
           {
-            "type": "path_prefix",
-            "value": "/workspace"
-          },
-          {
-            "type": "governed_intent_required"
-          },
-          {
-            "type": "model_constraint",
+            "type": "require_cumulative_approval_above",
             "value": {
-              "allowed_model_ids": [
-                "model-a"
-              ],
-              "min_safety_tier": "standard"
+              "approval_budget_epoch": 7,
+              "approval_budget_id": "budget-1",
+              "cumulative_approval_root_binding": {
+                "body": {
+                  "approval_budget_epoch": 7,
+                  "approval_budget_id": "budget-1",
+                  "root_capability_hash": "c8cb4ca99b8a150ea4bb126a0b414b68c594118260529a6cbf4d9c8e46003a74",
+                  "root_capability_id": "cap-root",
+                  "root_expires_at": 1000,
+                  "root_grant_hash": "ceb49b370810ae2179e552d8b7a071db1820c565182d1a5f119b2ce08ce035d5",
+                  "root_issuer": "492eb92685202e9a3cbea322534ee401133135563b0037bf41f715468efdb055",
+                  "root_scope_hash": "debb851617e2fdac8dc3f557efef08e861bab1ecbaddb6a0a991496ae1b2168c",
+                  "root_subject": "7d59ee415497b42b598e58b3faa76ccb05578603fb4f3fc852ce0467eea9aa4d",
+                  "schema": "chio.cumulative-approval-root.v1",
+                  "signer_key_epoch": 0,
+                  "threshold": {
+                    "currency": "USD",
+                    "units": 100
+                  }
+                },
+                "signature": "2ff452f9933337d2c8e52c43cd0817c46e2c75a927630b3bdfabd5c3c678837db5a9d191e1f4306f8d88213c0a68ab223e6df04238f52ac58634585705c08f0e"
+              },
+              "threshold": {
+                "currency": "USD",
+                "units": 80
+              }
             }
           }
         ],
-        "max_invocations": 1,
         "operations": [
           "invoke"
         ],
-        "server_id": "srv",
-        "tool_name": "read"
-      }
-    ],
-    "prompt_grants": [
-      {
-        "operations": [
-          "get"
-        ],
-        "prompt_name": "summarize"
-      }
-    ],
-    "resource_grants": [
-      {
-        "operations": [
-          "read"
-        ],
-        "uri_pattern": "file:///workspace/*"
+        "server_id": "server",
+        "tool_name": "tool"
       }
     ]
   },
-  "scope_attenuations": [
-    {
-      "server_id": "srv",
-      "tool_name": "other",
-      "type": "remove_tool"
-    }
-  ],
-  "subject": "1c6cd1060b9d897383e35d61e6237a78c2912ad6c6b1854057cc50e8d6576107"
+  "subject": "8ac58431656b887a101d677486b69e230e2d6a98fd57a47e2a352b1f91f2c5e3"
 }

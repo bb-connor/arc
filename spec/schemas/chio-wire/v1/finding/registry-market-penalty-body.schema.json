@@ -30,6 +30,9 @@
     "action": {
       "type": "string"
     },
+    "activationId": {
+      "type": "string"
+    },
     "bondClass": {
       "type": "string"
     },
@@ -46,8 +49,7 @@
         "additionalProperties": false,
         "required": [
           "kind",
-          "referenceId",
-          "sha256"
+          "referenceId"
         ],
         "properties": {
           "kind": {
@@ -61,6 +63,9 @@
           }
         }
       }
+    },
+    "expiresAt": {
+      "type": "integer"
     },
     "feeScheduleId": {
       "type": "string"
@@ -103,6 +108,12 @@
       "const": "chio.registry.market-penalty.v1"
     },
     "state": {
+      "type": "string"
+    },
+    "subjectOperatorId": {
+      "type": "string"
+    },
+    "supersedesPenaltyId": {
       "type": "string"
     },
     "updatedAt": {

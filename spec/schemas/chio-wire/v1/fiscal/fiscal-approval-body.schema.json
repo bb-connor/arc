@@ -5,21 +5,21 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
+    "admissionDigest",
     "admissionId",
-    "admissionRef",
     "approvalExpiresAt",
     "approvalId",
     "approvedAt",
+    "proposalDigest",
     "proposalId",
-    "proposalRef",
     "schema",
     "signerKeyId"
   ],
   "properties": {
-    "admissionId": {
+    "admissionDigest": {
       "type": "string"
     },
-    "admissionRef": {
+    "admissionId": {
       "type": "string"
     },
     "approvalExpiresAt": {
@@ -31,10 +31,10 @@
     "approvedAt": {
       "type": "integer"
     },
-    "proposalId": {
+    "proposalDigest": {
       "type": "string"
     },
-    "proposalRef": {
+    "proposalId": {
       "type": "string"
     },
     "schema": {

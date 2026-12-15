@@ -1,7 +1,7 @@
 {
   "dimensions": [],
   "filters": {
-    "agentSubject": "subject-1",
+    "agentSubject": "subject",
     "decisionLimit": 50,
     "receiptLimit": 100
   },
@@ -29,7 +29,7 @@
   },
   "reputation": {
     "acceptedImportedSignalCount": 0,
-    "effectiveScorePpm": 950000,
+    "effectiveScore": 0.95,
     "importedSignalCount": 0,
     "probationary": false
   },
@@ -44,7 +44,7 @@
     "matchingDecisions": 0,
     "matchingReceipts": 1,
     "mixedCurrencyBook": false,
-    "overallScorePpm": 950000,
+    "overallScore": 0.95,
     "probationary": false,
     "returnedDecisions": 0,
     "returnedReceipts": 1

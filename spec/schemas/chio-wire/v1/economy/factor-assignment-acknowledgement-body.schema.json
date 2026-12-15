@@ -31,7 +31,8 @@
     "resultingDispositionVersion",
     "resultingResourceFence",
     "resultingSnapshotVersion",
-    "schema"
+    "schema",
+    "statusProofDigest"
   ],
   "properties": {
     "acknowledgedAtUnixMs": {
@@ -114,6 +115,9 @@
     },
     "schema": {
       "const": "chio.factor.assignment-acknowledgement.v1"
+    },
+    "statusProofDigest": {
+      "type": "string"
     }
   }
 }

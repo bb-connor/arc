@@ -68,17 +68,17 @@
       "reason": "evaluated under the pinned verifier profile"
     }
   ],
-  "finding_artifact_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "finding_artifact_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "finding_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-  "report_id": "14732cb68efe3469ba7ae3221ef3d85ab4cc0cfb045f95da25df961996b0f4fb",
+  "report_id": "fca3e0c0e15921c334ab431c40010ecc8e881423c529b29766513c3b39fcc186",
   "resolved_evidence_bundle_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "resolver_policy_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "schema": "chio.finding.verifier-report.v1",
   "trust_root_snapshot_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "trusted_time_input_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-  "verifier_authority": "e551b8d5d6e2fd1c2a08b1ba308570add992f04430a2f2ca57380437be59ae3f",
+  "verifier_authority": "d9bf2148748a85c89da5aad8ee0b0fc2d105fd39d41a4c796536354f0ae2900c",
   "verifier_implementation_id": "chio-finding-verifier/0.1",
   "verifier_key_epoch": 1,
-  "verifier_profile_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-  "verifier_profile_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  "verifier_profile_envelope_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "verifier_profile_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 }

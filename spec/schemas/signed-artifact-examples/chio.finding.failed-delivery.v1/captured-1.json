@@ -1,13 +1,13 @@
 {
-  "accepted_bid_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "accepted_bid_envelope_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "authoritative_payment_operation_id": "payment-operation-42",
-  "buyer": "0e3fea50cf451c29be1c9f27554170edf155f59f1ee09b32f7b6f7457ab462b4",
+  "buyer": "31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc",
   "currency": "USD",
   "deny_checkpoint_ref": "checkpoints/venue-wedge/9001",
   "deny_checkpoint_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "deny_receipt_id": "deny-receipt-42",
   "deny_receipt_sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
-  "failed_delivery_id": "960a8427cc6223a948834fe1acdbb6e36786ca3fe57d596b7bd556a246bd6c93",
+  "failed_delivery_id": "845afd41516df03105494624a942a5b4e948d00d564d4ae1353f19dff7cf6e3c",
   "finding_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "hold_attempt_reference": "hold-attempt-42",
   "listing_id": "finding-listing-01",
@@ -18,6 +18,6 @@
   "release_terminal": "released",
   "reservation_id": "reservation-42",
   "schema": "chio.finding.failed-delivery.v1",
-  "seller_backing_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-  "venue_admission_ref": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+  "seller_backing_envelope_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "venue_admission_envelope_sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
 }

@@ -4,16 +4,25 @@
     "artifact": {
       "claims": {
         "normalizedAssertions": {
-          "attestationType": "sgx"
+          "attestationType": "sgx",
+          "runtimeIdentity": "spiffe://chio/runtime/caller"
         },
         "normalizedClaims": [
           {
             "category": "platform",
             "code": "attestation_type",
-            "confidence": "verified",
+            "confidence": "derived",
             "freshness": "evidence_window",
             "provenance": "vendor_claims",
             "value": "sgx"
+          },
+          {
+            "category": "identity",
+            "code": "runtime_identity",
+            "confidence": "derived",
+            "freshness": "evidence_window",
+            "provenance": "evidence_envelope",
+            "value": "spiffe://chio/runtime/caller"
           }
         ],
         "vendorClaims": {
@@ -21,26 +30,26 @@
         }
       },
       "evidence": {
-        "evidenceSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-        "expiresAt": 1800000000,
-        "issuedAt": 1749000000,
+        "evidenceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expiresAt": 1793192250,
+        "issuedAt": 1793191945,
         "schema": "chio.runtime-attestation.azure-maa.jwt.v1",
-        "verifier": "https://maa.cognition-market.test"
+        "verifier": "https://maa.contoso.test"
       },
       "policy": {
-        "effectiveTier": "attested",
+        "effectiveTier": "none",
         "reasonCodes": [
-          "evidence_verified"
+          "policy_rejected"
         ],
         "reasons": [
           {
-            "code": "evidence_verified",
-            "description": "The verifier accepted the evidence and Chio derived a portable appraisal.",
-            "disposition": "pass",
-            "group": "verification"
+            "code": "policy_rejected",
+            "description": "Local Chio policy rejected the appraisal outcome or prevented trust widening.",
+            "disposition": "deny",
+            "group": "policy"
           }
         ],
-        "verdict": "accepted"
+        "verdict": "rejected"
       },
       "schema": "chio.runtime-attestation.appraisal-artifact.v1",
       "verifier": {
@@ -48,50 +57,59 @@
         "verifierFamily": "azure_maa"
       }
     },
-    "effectiveTier": "attested",
+    "effectiveTier": "none",
     "evidence": {
-      "evidenceSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-      "expiresAt": 1800000000,
-      "issuedAt": 1749000000,
+      "evidenceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expiresAt": 1793192250,
+      "issuedAt": 1793191945,
       "schema": "chio.runtime-attestation.azure-maa.jwt.v1",
-      "verifier": "https://maa.cognition-market.test"
+      "verifier": "https://maa.contoso.test"
     },
     "normalizedAssertions": {
-      "attestationType": "sgx"
+      "attestationType": "sgx",
+      "runtimeIdentity": "spiffe://chio/runtime/caller"
     },
     "normalizedClaims": [
       {
         "category": "platform",
         "code": "attestation_type",
-        "confidence": "verified",
+        "confidence": "derived",
         "freshness": "evidence_window",
         "provenance": "vendor_claims",
         "value": "sgx"
+      },
+      {
+        "category": "identity",
+        "code": "runtime_identity",
+        "confidence": "derived",
+        "freshness": "evidence_window",
+        "provenance": "evidence_envelope",
+        "value": "spiffe://chio/runtime/caller"
       }
     ],
     "reasonCodes": [
-      "evidence_verified"
+      "policy_rejected"
     ],
     "reasons": [
       {
-        "code": "evidence_verified",
-        "description": "The verifier accepted the evidence and Chio derived a portable appraisal.",
-        "disposition": "pass",
-        "group": "verification"
+        "code": "policy_rejected",
+        "description": "Local Chio policy rejected the appraisal outcome or prevented trust widening.",
+        "disposition": "deny",
+        "group": "policy"
       }
     ],
     "schema": "chio.runtime-attestation.appraisal.v1",
     "vendorClaims": {
       "attestationType": "sgx"
     },
-    "verdict": "accepted",
+    "verdict": "rejected",
     "verifierFamily": "azure_maa"
   },
-  "generatedAt": 1750000000,
+  "generatedAt": 1793191950,
   "policyOutcome": {
-    "accepted": true,
-    "effectiveTier": "basic",
-    "reason": "matched attestation trust rule `cognition-market-runtime`",
+    "accepted": false,
+    "effectiveTier": "none",
+    "reason": "runtime attestation evidence is not authenticated by a pinned authority",
     "trustPolicyConfigured": true
   },
   "schema": "chio.runtime-attestation.appraisal-report.v1"

@@ -1,17 +1,17 @@
 {
-  "allocation_id": "712014a93e3f11a9bce7dccaabf56397737bfeaa89945ffcb8a3d6c36c803cf3",
+  "allocation_id": "9de1fce0b7a07a080f8ccbf37514930142bf0897c4537ce94868aa01861e2be1",
   "appeal_horizon_secs": 259200,
   "audit_horizon_secs": 2592000,
-  "authorization_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "authorization_envelope_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
   "bond_class": "listing",
   "claim_horizon_secs": 604800,
-  "collateral_authority": "1c6cd1060b9d897383e35d61e6237a78c2912ad6c6b1854057cc50e8d6576107",
+  "collateral_authority": "ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c",
   "expires_at": 1900000000,
-  "fee_requirement_sha256": "c7c26a61de7e05e5060a25d1a838fcf737b5ce4ab199121f9e5f41c721e4e501",
-  "fee_schedule_ref": "533a113c6ffc88091f9e7d6f80299b6dff8a8a60eec34ff82a04800ffd65c8c4",
-  "finding_id": "49cbe16bb5cf9efcb9d8654690bd5809d6c374b960f7a6853061afdf2bbac8a7",
+  "fee_requirement_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+  "fee_schedule_envelope_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+  "finding_id": "4546b5252e9b3ee87bd38c9348683715b885b0e3fd8fab7cb04f3a8d84435daa",
   "issued_at": 1700000000,
-  "listing_id": "finding-listing-01",
+  "listing_id": "listing-42",
   "locked_amount": {
     "currency": "USD",
     "units": 500
@@ -20,11 +20,11 @@
     "currency": "USD",
     "units": 450
   },
-  "profile_ref": "b7305073f532347fe865f4225b4bd7ca5df174b2089ab61dea7def8d3fba0ca7",
+  "profile_envelope_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
   "schema": "chio.finding.bond-backing.v1",
-  "seller": "5af5eb5003b0245fe320369b226f5f1bafec94f136398157572d8b4421a94939",
+  "seller": "511c34a1a2cb521df16bb246b8de8e7997ce235c7e76b22a3d7503a24819dd8a",
   "settlement_buffer_secs": 86400,
-  "terms_ref": "1921e6cbab43379e6d29fd571e8283ed9a2dd6046551f9e81fc17bacc12ad556",
+  "terms_envelope_sha256": "197787157b3d26c00eecd2b1418f5f21bec4197d89e3f2370d9ce72f4837f9a0",
   "vault": {
     "venue_ledger": {
       "ledger_account": "vault:finding-collateral",

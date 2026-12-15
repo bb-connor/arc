@@ -7,7 +7,7 @@
   "required": [
     "authorization_id",
     "expires_at",
-    "finding_artifact_ref",
+    "finding_artifact_sha256",
     "finding_id",
     "issued_at",
     "issuer",
@@ -26,7 +26,7 @@
     "expires_at": {
       "type": "integer"
     },
-    "finding_artifact_ref": {
+    "finding_artifact_sha256": {
       "type": "string"
     },
     "finding_id": {

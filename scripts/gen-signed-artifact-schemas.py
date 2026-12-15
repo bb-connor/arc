@@ -42,7 +42,10 @@ fewest bodies that together show every member, every JSON type at every
 location and every absent optional member any recorded body shows, so the
 subset infers the same schema as the whole recording. Ties go to the
 smaller body, then to the lower digest. An id with no recorded body keeps
-its existing examples. The import refuses a body that carries a member
+its existing examples, and so does every id the control file's
+`keepCutover` list names: its examples stay the ones committed at the
+cutover, so its generated schema cannot lose a member that a narrower
+recording lacks. The import refuses a body that carries a member
 named like key material (`seed`, `secret`, `private`, `password`,
 `passphrase`, `mnemonic`) or a string holding a PEM block, because a
 recorded body must hold only test fixtures and public values.
@@ -808,11 +811,12 @@ def import_captures(root: Path, capture_dir: Path) -> dict[str, bytes | None]:
     """Example files to write (bytes) or delete (None) for recorded ids."""
     overrides = {entry["schema"]: entry.get("overrides", {}) for entry in load_control(root)}
     allowances = load_secret_allowances(root)
+    keep = load_keep_cutover(root)
     ids = sorted(set(load_wrapper_ids(root)) | set(overrides))
     changes: dict[str, bytes | None] = {}
     for sid in ids:
         recorded = capture_dir / escape_schema_id(sid)
-        if not recorded.is_dir():
+        if sid in keep or not recorded.is_dir():
             continue
         if sid in UNCAPTURED_WRAPPER_IDS:
             raise GenerationError(
@@ -861,8 +865,10 @@ def load_json(root: Path, rel: Path | str) -> Any:
 
 def load_control(root: Path) -> list[dict[str, Any]]:
     control = load_json(root, CONTROL)
-    if not isinstance(control, dict) or set(control) != {"schema", "artifacts", "secretShapedMembers"}:
-        raise GenerationError(f"{CONTROL}: expected exactly the members schema, artifacts and secretShapedMembers")
+    if not isinstance(control, dict) or set(control) != {"schema", "artifacts", "secretShapedMembers", "keepCutover"}:
+        raise GenerationError(
+            f"{CONTROL}: expected exactly the members schema, artifacts, secretShapedMembers and keepCutover"
+        )
     allowed = control["secretShapedMembers"]
     if not isinstance(allowed, dict) or not all(
         isinstance(v, list) and v == sorted(set(v)) and all(isinstance(x, str) and x.startswith("/") for x in v)
@@ -910,7 +916,26 @@ def load_control(root: Path) -> list[dict[str, Any]]:
             isinstance(k, str) and (k == "" or k.startswith("/")) for k in overrides
         ):
             raise GenerationError(f"{sid}: overrides must map JSON pointers to fragments")
+    keep = control["keepCutover"]
+    if not (
+        isinstance(keep, dict)
+        and set(keep) == {"$comment", "ids"}
+        and isinstance(keep["$comment"], str)
+        and keep["$comment"]
+        and isinstance(keep["ids"], list)
+        and all(isinstance(sid, str) for sid in keep["ids"])
+        and keep["ids"] == sorted(set(keep["ids"]))
+    ):
+        raise GenerationError(f"{CONTROL}: keepCutover must hold a $comment and a sorted, unique ids list")
+    unknown_keep = sorted(set(keep["ids"]) - set(ids))
+    if unknown_keep:
+        raise GenerationError(f"{CONTROL}: keepCutover names ids without an artifact entry: {unknown_keep}")
     return entries
+
+
+def load_keep_cutover(root: Path) -> set[str]:
+    load_control(root)
+    return set(load_json(root, CONTROL)["keepCutover"]["ids"])
 
 
 def load_wrapper_ids(root: Path) -> list[str]:

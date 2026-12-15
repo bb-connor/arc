@@ -8,35 +8,34 @@
     "admission_id",
     "audit_pool",
     "backing_allocation_id",
-    "backing_ref",
+    "backing_envelope_sha256",
     "capability_scope",
     "challenge_administration_pool",
     "community_fund_destination",
     "expires_at",
     "failed_delivery_authority",
-    "fee_schedule_ref",
+    "fee_schedule_envelope_sha256",
     "fee_terminals",
-    "finding_artifact_ref",
+    "finding_artifact_sha256",
     "finding_id",
     "issued_at",
+    "listing_envelope_sha256",
     "listing_id",
-    "listing_ref",
     "metadata_url",
     "payee_destination",
-    "pricing_hint_ref",
-    "profile_ref",
+    "pricing_hint_envelope_sha256",
+    "profile_envelope_sha256",
     "publisher_operator_id",
     "purchase_authority",
-    "reservation_authority",
     "schema",
-    "seller_authorization_ref",
+    "seller_authorization_envelope_sha256",
     "server_id",
     "status_feed_operator_ref",
-    "terms_ref",
+    "terms_envelope_sha256",
     "venue",
     "venue_id",
-    "verifier_report_id",
-    "verifier_report_ref"
+    "verifier_report_envelope_sha256",
+    "verifier_report_id"
   ],
   "properties": {
     "admission_id": {
@@ -69,7 +68,7 @@
     "backing_allocation_id": {
       "type": "string"
     },
-    "backing_ref": {
+    "backing_envelope_sha256": {
       "type": "string"
     },
     "capability_scope": {
@@ -141,7 +140,7 @@
         }
       }
     },
-    "fee_schedule_ref": {
+    "fee_schedule_envelope_sha256": {
       "type": "string"
     },
     "fee_terminals": {
@@ -152,7 +151,7 @@
         "required": [
           "amount",
           "event",
-          "fee_schedule_ref",
+          "fee_schedule_envelope_sha256",
           "instruction_sha256",
           "observation_sha256",
           "payer",
@@ -204,7 +203,7 @@
               }
             ]
           },
-          "fee_schedule_ref": {
+          "fee_schedule_envelope_sha256": {
             "type": "string"
           },
           "instruction_sha256": {
@@ -225,7 +224,7 @@
         }
       }
     },
-    "finding_artifact_ref": {
+    "finding_artifact_sha256": {
       "type": "string"
     },
     "finding_id": {
@@ -234,10 +233,10 @@
     "issued_at": {
       "type": "integer"
     },
-    "listing_id": {
+    "listing_envelope_sha256": {
       "type": "string"
     },
-    "listing_ref": {
+    "listing_id": {
       "type": "string"
     },
     "metadata_url": {
@@ -246,10 +245,10 @@
     "payee_destination": {
       "type": "string"
     },
-    "pricing_hint_ref": {
+    "pricing_hint_envelope_sha256": {
       "type": "string"
     },
-    "profile_ref": {
+    "profile_envelope_sha256": {
       "type": "string"
     },
     "publisher_operator_id": {
@@ -291,46 +290,10 @@
         }
       }
     },
-    "reservation_authority": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "authority_id",
-        "key",
-        "key_epoch",
-        "revocation_status_ref",
-        "rotation_policy_ref",
-        "valid_from",
-        "valid_until"
-      ],
-      "properties": {
-        "authority_id": {
-          "type": "string"
-        },
-        "key": {
-          "type": "string"
-        },
-        "key_epoch": {
-          "type": "integer"
-        },
-        "revocation_status_ref": {
-          "type": "string"
-        },
-        "rotation_policy_ref": {
-          "type": "string"
-        },
-        "valid_from": {
-          "type": "integer"
-        },
-        "valid_until": {
-          "type": "integer"
-        }
-      }
-    },
     "schema": {
       "const": "chio.finding.admission.v1"
     },
-    "seller_authorization_ref": {
+    "seller_authorization_envelope_sha256": {
       "type": "string"
     },
     "server_id": {
@@ -339,7 +302,7 @@
     "status_feed_operator_ref": {
       "type": "string"
     },
-    "terms_ref": {
+    "terms_envelope_sha256": {
       "type": "string"
     },
     "venue": {
@@ -348,10 +311,10 @@
     "venue_id": {
       "type": "string"
     },
-    "verifier_report_id": {
+    "verifier_report_envelope_sha256": {
       "type": "string"
     },
-    "verifier_report_ref": {
+    "verifier_report_id": {
       "type": "string"
     }
   }

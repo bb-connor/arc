@@ -67,7 +67,7 @@
             "required": [
               "body",
               "signature",
-              "signer"
+              "signerKey"
             ],
             "properties": {
               "body": {
@@ -101,13 +101,16 @@
               "signature": {
                 "type": "string"
               },
-              "signer": {
+              "signerKey": {
                 "type": "string"
               }
             }
           },
           "expiresAt": {
             "type": "integer"
+          },
+          "note": {
+            "type": "string"
           },
           "principalId": {
             "type": "string"
@@ -117,6 +120,9 @@
           }
         }
       }
+    },
+    "completionFlowRowId": {
+      "type": "string"
     },
     "counterpartyId": {
       "type": "string"
@@ -169,6 +175,9 @@
           "type": "integer"
         }
       }
+    },
+    "governedReceiptId": {
+      "type": "string"
     },
     "instructionId": {
       "type": "string"
@@ -249,11 +258,13 @@
       "required": [
         "custodyProviderId",
         "kind",
-        "railId",
-        "sourceAccountRef"
+        "railId"
       ],
       "properties": {
         "custodyProviderId": {
+          "type": "string"
+        },
+        "destinationAccountRef": {
           "type": "string"
         },
         "jurisdiction": {

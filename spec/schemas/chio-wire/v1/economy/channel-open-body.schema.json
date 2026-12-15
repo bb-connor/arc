@@ -7,8 +7,8 @@
   "required": [
     "body",
     "keyEpoch",
-    "signer",
-    "signerId"
+    "signerId",
+    "signerKey"
   ],
   "properties": {
     "body": {
@@ -46,10 +46,10 @@
     "keyEpoch": {
       "type": "integer"
     },
-    "signer": {
+    "signerId": {
       "type": "string"
     },
-    "signerId": {
+    "signerKey": {
       "type": "string"
     }
   }

@@ -1,31 +1,32 @@
 {
   "budget": {
-    "action": "preserve",
-    "rationale": "bounded underwriting approved the existing ceiling"
+    "action": "reduce",
+    "ceilingFactor": 0.8,
+    "rationale": "fixture decision for uwd-report-2"
   },
-  "decisionId": "uwd-b5c1af569c61a98846d61476e895a7f6ac0fb513407fe1ea4a8d11a3002c0d0d",
+  "decisionId": "uwd-report-2",
   "evaluation": {
-    "generatedAt": 99,
+    "generatedAt": 1700000199,
     "input": {
       "certification": {
         "artifactId": "cert-1",
-        "checkedAt": 99,
-        "publishedAt": 99,
+        "checkedAt": 1700000110,
+        "publishedAt": 1700000111,
         "state": "active",
         "toolServerId": "server-1",
         "verdict": "pass"
       },
       "filters": {
-        "agentSubject": "did:chio:b2b7138c31c7997dafd50971ec7154e8e775043af765f0e448ec8b200fdae0d2",
-        "receiptLimit": 10
+        "agentSubject": "subject-underwriting",
+        "receiptLimit": 100
       },
-      "generatedAt": 99,
+      "generatedAt": 1700000120,
       "receipts": {
         "actionableMeteredReceipts": 0,
         "actionableSettlementReceipts": 0,
         "allowCount": 2,
-        "approvalReceipts": 2,
-        "approvedReceipts": 2,
+        "approvalReceipts": 1,
+        "approvedReceipts": 1,
         "callChainReceipts": 0,
         "cancelledCount": 0,
         "denyCount": 0,
@@ -35,38 +36,30 @@
         "matchingReceipts": 2,
         "meteredReceipts": 0,
         "pendingSettlementReceipts": 0,
-        "receiptRefs": [
-          {
-            "kind": "receipt",
-            "locator": "receipt:unresolved",
-            "observedAt": 98,
-            "referenceId": "unresolved-receipt"
-          }
-        ],
         "returnedReceipts": 2,
-        "runtimeAssuranceReceipts": 2,
+        "runtimeAssuranceReceipts": 1,
         "sharedEvidenceProofRequiredCount": 0,
         "sharedEvidenceReferenceCount": 0
       },
       "reputation": {
         "acceptedImportedSignalCount": 0,
-        "effectiveScorePpm": 930000,
+        "effectiveScore": 0.94,
         "importedSignalCount": 0,
         "probationary": false,
-        "resolvedTier": "trusted",
-        "subjectKey": "did:chio:b2b7138c31c7997dafd50971ec7154e8e775043af765f0e448ec8b200fdae0d2"
+        "resolvedTier": "prime",
+        "subjectKey": "subject-underwriting"
       },
       "runtimeAssurance": {
         "governedReceipts": 2,
         "highestTier": "verified",
-        "latestEvidenceSha256": "unresolved-runtime-evidence",
+        "latestEvidenceSha256": "sha256-attest",
         "latestSchema": "chio.runtime-attestation.enterprise.v1",
         "latestVerifier": "verifier.chio",
         "latestVerifierFamily": "enterprise_verifier",
         "observedVerifierFamilies": [
           "enterprise_verifier"
         ],
-        "runtimeAssuranceReceipts": 2
+        "runtimeAssuranceReceipts": 1
       },
       "schema": "chio.underwriting.policy-input.v1",
       "taxonomy": {
@@ -94,34 +87,36 @@
         "version": "chio.underwriting.taxonomy.v1"
       }
     },
-    "outcome": "approve",
+    "outcome": "reduce_ceiling",
     "policy": {
-      "denyReputationScoreBelowPpm": 250000,
+      "denyReputationScoreBelow": 0.25,
       "maximumReceiptAgeSeconds": 2592000,
-      "minimumApproveReputationScorePpm": 600000,
+      "minimumApproveReputationScore": 0.6,
       "minimumApproveRuntimeAssuranceTier": "verified",
       "minimumReceiptHistory": 1,
       "minimumStepUpRuntimeAssuranceTier": "attested",
-      "reduceCeilingFactorPpm": 500000,
+      "reduceCeilingFactor": 0.5,
       "requireActiveToolCertification": true,
       "requireComplianceScoreReference": false,
       "schema": "chio.underwriting.decision-policy.v1",
       "version": "chio.underwriting.decision-policy.default.v1"
     },
     "riskClass": "baseline",
-    "schema": "chio.underwriting.decision-report.v1"
+    "schema": "chio.underwriting.decision-report.v1",
+    "suggestedCeilingFactor": 0.8
   },
-  "issuedAt": 100,
+  "issuedAt": 1700000200,
   "lifecycleState": "active",
   "premium": {
-    "basisPoints": 100,
+    "basisPoints": 500,
     "quotedAmount": {
       "currency": "USD",
-      "units": 100
+      "units": 300
     },
-    "rationale": "premium output is derived from the bounded decision schedule",
+    "rationale": "fixture premium for uwd-report-2",
     "state": "quoted"
   },
   "reviewState": "approved",
-  "schema": "chio.underwriting.decision.v1"
+  "schema": "chio.underwriting.decision.v1",
+  "supersedesDecisionId": "uwd-report-1"
 }

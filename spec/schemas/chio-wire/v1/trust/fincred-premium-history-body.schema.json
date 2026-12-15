@@ -95,7 +95,7 @@
             "required": [
               "body",
               "signature",
-              "signer"
+              "signerKey"
             ],
             "properties": {
               "body": {
@@ -311,7 +311,7 @@
               "signature": {
                 "type": "string"
               },
-              "signer": {
+              "signerKey": {
                 "type": "string"
               }
             }

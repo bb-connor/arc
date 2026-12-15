@@ -1,15 +1,4 @@
 {
-  "attenuations": [
-    {
-      "max_invocations": 8,
-      "server_id": "docs",
-      "tool_name": "read",
-      "type": "reduce_budget"
-    }
-  ],
-  "capability_id": "parent",
-  "delegatee": "9ca4b7234554b34150a3486849f980d0c1babe8d043705ac3f3bf61d6302f309",
-  "delegator": "1d2771442614ef4894fd2fe6215e82384ac8eb5343cdbe848c560b43b9aa8d95",
-  "scope_hash": "bb02dab7764f384d7e154cce68eecce867d55400c08d653cabe101be608f0494",
-  "timestamp": 10
+  "fixture": "signing-wrapper",
+  "n": 1
 }

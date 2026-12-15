@@ -1,39 +1,51 @@
 {
-  "expiresAt": 2,
-  "facilityId": "facility:working-capital",
-  "issuedAt": 1,
+  "expiresAt": 1794414359,
+  "facilityId": "cfd-phase114-negative-1793204759",
+  "issuedAt": 1793204759,
   "lifecycleState": "active",
   "report": {
     "disposition": "grant",
     "filters": {
-      "agentSubject": "did:chio:debtor",
-      "capabilityId": "factor-result-capability",
-      "toolName": "priced_call",
-      "toolServer": "tools.seller.example"
+      "agentSubject": "subject-liability-market-auto-bind-negative-1",
+      "decisionLimit": 50,
+      "receiptLimit": 200
     },
-    "generatedAt": 1,
+    "findings": [
+      {
+        "code": "facility_granted",
+        "description": "score, runtime assurance, and bounded exposure satisfied Chio auto-allocation policy",
+        "evidenceRefs": [
+          {
+            "kind": "reputation_inspection",
+            "locator": "reputation:subject-liability-market-auto-bind-negative-1",
+            "referenceId": "subject-liability-market-auto-bind-negative-1"
+          }
+        ]
+      }
+    ],
+    "generatedAt": 1793204748,
     "prerequisites": {
       "certificationMet": true,
       "certificationRequired": false,
       "manualReviewRequired": false,
-      "minimumRuntimeAssuranceTier": "verified",
+      "minimumRuntimeAssuranceTier": "attested",
       "runtimeAssuranceMet": true
     },
     "schema": "chio.credit.facility-report.v1",
     "scorecard": {
-      "anomalyCount": 0,
+      "anomalyCount": 1,
       "band": "prime",
-      "confidence": "high",
+      "confidence": "medium",
       "currencies": [
         "USD"
       ],
-      "matchingDecisions": 1,
-      "matchingReceipts": 1,
+      "matchingDecisions": 0,
+      "matchingReceipts": 128,
       "mixedCurrencyBook": false,
-      "overallScorePpm": 1000000,
+      "overallScore": 0.96,
       "probationary": false,
-      "returnedDecisions": 1,
-      "returnedReceipts": 1
+      "returnedDecisions": 0,
+      "returnedReceipts": 128
     },
     "supportBoundary": {
       "bondExecutionSupported": false,
@@ -42,15 +54,16 @@
     },
     "terms": {
       "capitalSource": "operator_internal",
-      "concentrationCapBps": 10000,
+      "concentrationCapBps": 3000,
       "creditLimit": {
         "currency": "USD",
-        "units": 500
+        "units": 1000000
       },
-      "reserveRatioBps": 0,
-      "ttlSeconds": 1,
-      "utilizationCeilingBps": 10000
+      "reserveRatioBps": 1500,
+      "ttlSeconds": 1209600,
+      "utilizationCeilingBps": 8000
     }
   },
-  "schema": "chio.credit.facility.v1"
+  "schema": "chio.credit.facility.v1",
+  "supersedesFacilityId": "cfd-a739b9b32b93172372a4839a8a8c14c37b7f0c2fd2711d0b2d49c9977d50fbdf"
 }
