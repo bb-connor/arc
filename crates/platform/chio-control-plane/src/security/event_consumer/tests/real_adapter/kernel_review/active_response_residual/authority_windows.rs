@@ -373,3 +373,50 @@ fn original_leaf_revocation_in_installed_view_compensates_governed_commit() {
 fn original_leaf_revocation_in_installed_view_fences_automatic_termination() {
     exercise_installed_view_leaf_revocation(false);
 }
+
+#[test]
+fn coordinator_closes_a_never_committed_governed_preparation_only_after_plan_expiry() {
+    let (_initial_time, fixture) = stable_fixture(true);
+    let request = fixture.native_request();
+    let prepared = fixture
+        .runtime
+        .kernel
+        .prepare_active_response_admission(request)
+        .test_unwrap();
+    let binding = prepared
+        .durable_dispatch_binding(request.response_plan())
+        .test_unwrap();
+    let plan = request.response_plan();
+
+    let before = real_adapter_budget_and_replay_snapshot(&fixture.paths);
+    let early = fixture
+        .runtime
+        .coordinator
+        .terminate_never_committed(plan, &binding, None);
+    assert!(
+        early.as_ref().is_err_and(|error| {
+            !crate::security::event_consumer::recovery::is_definitively_never_committed(error)
+        }),
+        "{early:?}"
+    );
+    let operation = fixture
+        .runtime
+        .admission_operations
+        .load(operation_id(&prepared))
+        .test_unwrap()
+        .test_unwrap();
+    assert_eq!(operation.state(), AdmissionOperationState::ApprovalReserved);
+    assert_eq!(
+        real_adapter_budget_and_replay_snapshot(&fixture.paths),
+        before
+    );
+
+    let _expired =
+        chio_test_support::clock::scope_unix_secs(plan.expires_at_unix_ms.div_ceil(1_000));
+    fixture
+        .runtime
+        .coordinator
+        .terminate_never_committed(plan, &binding, None)
+        .test_unwrap();
+    assert_compensated(&fixture, &prepared);
+}
