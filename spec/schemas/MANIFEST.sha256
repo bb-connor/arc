@@ -1,4 +1,4 @@
-3be3bee24a9da4c965f84b9033105cf4e089f0634d82c8e85bfb1040486d6eca  spec/schemas/MANIFEST.sha256
+ad3aca5696a719a4d7d4e0b2795827ff1289b34f0f77819323a59a047242714c  spec/schemas/MANIFEST.sha256
 59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03  spec/schemas/VERSION
 e90c7bc3c555c335559650c71f7fda1e3c13d134a5ff8ceaa0041000536c2ea9  spec/schemas/chio-agent-web/v1/external-projection-manifest.schema.json
 1cd24132ad8f98fad89bb62aa756304c2dee0b51aacd69c922e0f786dce2abec  spec/schemas/chio-agent-web/v1/interop-verifier-report.schema.json
@@ -255,7 +255,7 @@ bf066678f4f0ef31631c842086ed2569f063b75a8e8c493a3c77ead6cb20efd4  spec/schemas/c
 9fd8cf45e2245c9e514fadff11700aa5bf899c2d9db2d7fb34cb121ba6996309  spec/schemas/chio-transaction/v1/response-digest.schema.json
 658ffe072e697deb2874f0043b019801ef408aea926a6d0b05ceb82fc5928d49  spec/schemas/chio-transaction/v1/runtime-security-report.schema.json
 06f09878785e174f4aa47e3372d624b7d858a943e3f035f906462546a4076ee8  spec/schemas/chio-transaction/v1/transaction-passport.schema.json
-3809efece10681d9cc2a673d387428a6b1d5dcd40a4384890ddfe200528441f9  spec/schemas/chio-transaction/v1/verifier-policy.schema.json
+f58edbe2fa16f2f405f10f948040432e4dd13b32bc79fd87169b233ddb9bff93  spec/schemas/chio-transaction/v1/verifier-policy.schema.json
 e8f2778d4f47b5da0d4a9ed05fb924fde328ef9984ab3a3f49ef26a52a0d9309  spec/schemas/chio-transaction/v1/verifier-report.schema.json
 d24ddeb9ab605a42e546b513bbae7af39e083f192e943c38d325ec517427d09b  spec/schemas/chio-transparency/v1/inclusion-proof.schema.json
 0378d7df1d95bde83b57909280e3704016abc7d4836c52507f5196767f2ae5b0  spec/schemas/chio-transparency/v1/receipt-inclusion-proof.schema.json

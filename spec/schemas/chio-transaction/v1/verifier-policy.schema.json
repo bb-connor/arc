@@ -51,14 +51,6 @@
         "enum": ["trust_anchored", "transparency_preview", "not_present"]
       },
       "uniqueItems": true
-    },
-    "required_commerce_states": {
-      "type": "array",
-      "items": {
-        "type": "string",
-        "enum": ["authorized", "fulfilled", "settled", "disputed", "refunded"]
-      },
-      "uniqueItems": true
     }
   }
 }
