@@ -559,5 +559,28 @@ pub extern "C" fn chio_sign_json(
     })
 }
 
+// Strict text checks: "true" or "false" for the exact canonical forms.
+fn text_check(valid: bool) -> ChioFfiResult {
+    ok_string(if valid { "true" } else { "false" }.to_string())
+}
+
+#[no_mangle]
+pub extern "C" fn chio_is_valid_public_key(text: *const c_char) -> ChioFfiResult {
+    read_strings!(text);
+    text_check(helpers::is_valid_public_key(text))
+}
+
+#[no_mangle]
+pub extern "C" fn chio_is_valid_signature(text: *const c_char) -> ChioFfiResult {
+    read_strings!(text);
+    text_check(helpers::is_valid_signature(text))
+}
+
+#[no_mangle]
+pub extern "C" fn chio_is_valid_key_id(text: *const c_char) -> ChioFfiResult {
+    read_strings!(text);
+    text_check(helpers::is_valid_key_id(text))
+}
+
 #[cfg(test)]
 mod tests;
