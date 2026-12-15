@@ -706,32 +706,38 @@ pub(crate) async fn handle_create_passport_challenge(
 /// Refusal reason for a passport verification with no verifier policy.
 const PASSPORT_VERIFICATION_MISSING_POLICY: &str =
     "passport verification requires a verifier policy";
-/// Refusal reason for a passport credential issued outside this service.
+/// Refusal reason for a passport credential from an unpinned issuer.
 const PASSPORT_FOREIGN_ISSUER: &str =
-    "passport credential issuer is not a trust-control Capability authority key";
+    "passport credential issuer is neither a trust-control authority key nor a pinned partner issuer key";
 
 /// The resolver a presentation verifies under: this service's own authority
-/// keys, each pinned for `Capability`. A credential whose issuer is any other
-/// key is refused with a named 400 before verification; a pinned federated
-/// issuer set is not supported.
-fn own_capability_issuer_keys(
+/// keys and the keys pinned in `trusted_partner_issuers_file`, each pinned
+/// for `Capability`. A credential whose issuer is any other key is refused
+/// with a named 400 before verification. An unreadable or malformed pin file
+/// refuses the door.
+fn presentation_issuer_keys(
     state: &TrustServiceState,
     presentation: &PassportPresentationResponse,
 ) -> Result<DisjointRoleKeys, Response> {
-    let authority_keys = resolve_public_oid4vp_verifier_trusted_public_keys(
+    let mut issuer_keys = resolve_public_oid4vp_verifier_trusted_public_keys(
         &state.config,
         &state.config.authority_clock(),
     )
     .map_err(|error| plain_http_error(StatusCode::CONFLICT, &error.to_string()))?;
+    if let Some(path) = state.config.trusted_partner_issuers_file.as_deref() {
+        let partner_keys = load_trusted_partner_issuer_keys(path, &issuer_keys)
+            .map_err(|error| plain_http_error(StatusCode::CONFLICT, &error.to_string()))?;
+        issuer_keys.extend(partner_keys);
+    }
     for credential in &presentation.passport.credentials {
         let issuer = DidChio::from_str(&credential.unsigned.issuer)
             .map_err(|_| plain_http_error(StatusCode::BAD_REQUEST, PASSPORT_FOREIGN_ISSUER))?;
-        if !authority_keys.iter().any(|key| &key.id() == issuer.key_id()) {
+        if !issuer_keys.iter().any(|key| &key.id() == issuer.key_id()) {
             return Err(plain_http_error(StatusCode::BAD_REQUEST, PASSPORT_FOREIGN_ISSUER));
         }
     }
     DisjointRoleKeys::from_pins(
-        authority_keys
+        issuer_keys
             .into_iter()
             .map(|key| (AuthorityRole::Capability, key)),
     )
@@ -777,7 +783,7 @@ fn verify_passport_challenge_payload(
             "passport verifier policy requires active lifecycle enforcement, but the trust-control service is missing --passport-statuses-file",
         ));
     }
-    let issuer_keys = own_capability_issuer_keys(state, &payload.presentation)?;
+    let issuer_keys = presentation_issuer_keys(state, &payload.presentation)?;
     let mut verification = match verify_passport_presentation_response(
         &payload.presentation,
         challenge,
@@ -1642,7 +1648,7 @@ pub(crate) async fn execute_federated_issue(
         ));
     }
 
-    let issuer_keys = own_capability_issuer_keys(state, &payload.presentation)?;
+    let issuer_keys = presentation_issuer_keys(state, &payload.presentation)?;
     let mut verification = match verify_passport_presentation_response(
         &payload.presentation,
         &payload.expected_challenge,
