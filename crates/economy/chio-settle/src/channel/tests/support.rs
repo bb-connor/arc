@@ -1178,10 +1178,9 @@ fn terminal_advance_fixture_with_charge(
     )
     .map_err(|error| ChannelError::Canonicalization(error.to_string()))?;
     let signed_receipt = receipt.clone();
-    let receipt_digest = chio_core::crypto::sha256_hex(
-        &chio_core::canonical::canonical_json_bytes(&receipt)
-            .map_err(|error| ChannelError::Canonicalization(error.to_string()))?,
-    );
+    let receipt_digest = chio_core::receipt::receipt_body_ref(&receipt)
+        .map_err(|error| ChannelError::Canonicalization(error.to_string()))?
+        .to_hex();
     let obligation = (actual_charge.units > 0)
         .then(|| {
             ObligationAtomV1::new(ObligationAtomInputV1 {
