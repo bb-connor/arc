@@ -15,9 +15,9 @@
       "canonical_digest": "sha256:partial-signature-001"
     },
     "signature": {
-      "algorithm": "ed25519",
+      "algorithm": "ml-dsa-87",
       "key_id": "did:chio:authority:home#signing",
-      "bytes": "ed25519:truncated"
+      "bytes": "sig1.truncated"
     }
   },
   "notes": ["algebra-oracle: signed_payload_identity_is_total"]
