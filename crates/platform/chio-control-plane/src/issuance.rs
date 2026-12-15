@@ -1,16 +1,16 @@
 mod attestation;
 mod authority;
+mod host_issuer;
 mod reputation;
 mod scope;
 mod selection;
-mod service_authority;
 mod sqlite_host;
 mod types;
 
+pub(crate) use self::authority::capability_issuance_policy;
 pub use self::authority::configure_capability_issuance_policy;
-pub(crate) use self::service_authority::{
-    wrap_capability_authority, wrap_capability_authority_with_deferred_lineage,
-    wrap_capability_authority_with_receipt_store,
+pub(crate) use self::host_issuer::{
+    host_capability_issuer, host_capability_issuer_with_receipt_store,
 };
 pub use self::selection::{
     CapabilityIssuanceSource, CapabilityRotationGuard, PreparedSqliteRotation,

@@ -71,6 +71,8 @@ pub struct CapabilityIssuanceSource {
     view: CapabilityIssuerView,
     sqlite: Option<Arc<sqlite::SqliteSource>>,
     clock: Arc<dyn Clock>,
+    /// The one configured issuance policy, consulted before every signing.
+    policy: Option<Arc<dyn chio_kernel::CapabilityIssuancePolicy>>,
     acquire: Box<dyn Fn() -> Result<IssuanceBatch, KernelError> + Send + Sync>,
 }
 
@@ -99,6 +101,7 @@ impl CapabilityIssuanceSource {
             view: view.clone(),
             sqlite: None,
             clock: kernel.authority_clock(),
+            policy: None,
             acquire: Box::new(move || {
                 let selected = acquire()?;
                 let snapshot = view
@@ -155,6 +158,7 @@ impl CapabilityIssuanceSource {
             view: self.view.clone(),
             sqlite: self.sqlite.clone(),
             clock: self.clock(),
+            policy: self.policy.clone(),
             acquire: Box::new(move || {
                 let mut batch = parent.select()?;
                 batch.authority = admit(
@@ -166,6 +170,26 @@ impl CapabilityIssuanceSource {
                 Ok(batch)
             }),
         })
+    }
+
+    /// Bind the one configured issuance policy, built once at service start.
+    #[must_use]
+    pub(crate) fn with_issuance_policy(
+        self: &Arc<Self>,
+        policy: Option<Arc<dyn chio_kernel::CapabilityIssuancePolicy>>,
+    ) -> Arc<Self> {
+        let parent = Arc::clone(self);
+        Arc::new(Self {
+            view: self.view.clone(),
+            sqlite: self.sqlite.clone(),
+            clock: self.clock(),
+            policy,
+            acquire: Box::new(move || parent.select()),
+        })
+    }
+
+    pub(super) fn issuance_policy(&self) -> Option<Arc<dyn chio_kernel::CapabilityIssuancePolicy>> {
+        self.policy.clone()
     }
 
     pub(super) fn select(&self) -> Result<IssuanceBatch, KernelError> {

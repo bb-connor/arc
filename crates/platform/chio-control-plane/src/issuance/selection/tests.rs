@@ -279,3 +279,37 @@ fn startup_observes_only_verified_heads_under_both_guards() -> TestResult {
     assert!(!invoked.load(SeqCst));
     Ok(())
 }
+
+struct DenyingPolicy(AtomicUsize);
+impl chio_kernel::CapabilityIssuancePolicy for DenyingPolicy {
+    fn authorize(
+        &self,
+        _subject: &PublicKey,
+        _scope: &ChioScope,
+        _ttl_seconds: u64,
+    ) -> Result<(), KernelError> {
+        self.0.fetch_add(1, SeqCst);
+        Err(KernelError::CapabilityIssuanceDenied(
+            "test policy denies".to_string(),
+        ))
+    }
+}
+
+#[test]
+fn host_issuer_refuses_before_signing_when_the_policy_denies() -> TestResult {
+    let (kernel, slots) = kernel()?;
+    let host = TestHead::new(slots);
+    let policy = Arc::new(DenyingPolicy(AtomicUsize::new(0)));
+    let source = Arc::new(host.source(&kernel))
+        .with_issuance_policy(Some(Arc::clone(&policy) as Arc<dyn chio_kernel::CapabilityIssuancePolicy>));
+    let issuer = crate::issuance::host_capability_issuer(source, None, None, false);
+    let subject = Keypair::from_seed(&[44; 32]).public_key();
+    match issuer.issue_capability(&subject, ChioScope::default(), 60) {
+        Err(KernelError::CapabilityIssuanceDenied(message)) => {
+            assert_eq!(message, "test policy denies");
+        }
+        other => return Err(format!("policy denial expected, got {other:?}").into()),
+    }
+    assert_eq!(policy.0.load(SeqCst), 1);
+    Ok(())
+}
