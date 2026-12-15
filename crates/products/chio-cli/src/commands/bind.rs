@@ -46,7 +46,7 @@
 
 use std::path::Path;
 
-use chio_core::PublicKey;
+use chio_core::crypto::parse_pk1_key_list;
 use chio_weights::bundle::{verify_signed_model_card, TrustedModelCardKeys};
 
 use crate::CliError;
@@ -63,14 +63,8 @@ pub(crate) fn cmd_bind(
     json_output: bool,
 ) -> Result<(), CliError> {
     let weights_binding_mode = parse_weights_binding_mode(weights_binding_mode)?;
-    let keys = publisher_keys
-        .iter()
-        .map(|key| {
-            PublicKey::from_text(key).map_err(|error| {
-                CliError::cli_other_error(format!("invalid --publisher-key `{key}`: {error}"))
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let keys = parse_pk1_key_list(publisher_keys)
+        .map_err(|error| CliError::cli_other_error(format!("invalid --publisher-key: {error}")))?;
     let trusted = TrustedModelCardKeys::new(keys).map_err(|e| {
         CliError::cli_other_error(format!("model card publisher keys [{}]: {e}", e.urn()))
     })?;
