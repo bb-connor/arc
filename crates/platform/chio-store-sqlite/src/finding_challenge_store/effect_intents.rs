@@ -84,13 +84,11 @@ impl SqliteFindingChallengeStore {
         &self,
         intent_key: &str,
         liability_key: &str,
-        merkle_root: &str,
         evidence_hash: &str,
         now: u64,
     ) -> Result<FindingChallengeWriteOutcome, FindingChallengeStoreError> {
         require_hex64(intent_key, "intent_key")?;
         require_hex64(liability_key, "liability_key")?;
-        require_chain_hash(merkle_root, "merkle_root")?;
         require_chain_hash(evidence_hash, "evidence_hash")?;
         require_trusted_time(now, "now")?;
         let mut connection = self.connection()?;
@@ -99,7 +97,6 @@ impl SqliteFindingChallengeStore {
             .ok_or(FindingChallengeStoreError::NotFound)?;
         if let Some(existing) = load_effect_root_binding_tx(&transaction, intent_key)? {
             if existing.liability_key == liability_key
-                && existing.merkle_root == merkle_root
                 && existing.evidence_hash == evidence_hash
             {
                 return Ok(FindingChallengeWriteOutcome::ExistingSame);
@@ -110,7 +107,6 @@ impl SqliteFindingChallengeStore {
                 &existing,
                 intent_key,
                 liability_key,
-                merkle_root,
                 evidence_hash,
                 now,
             )? {
@@ -135,13 +131,12 @@ impl SqliteFindingChallengeStore {
             .execute(
                 r#"
                 INSERT INTO effect_root_bindings (
-                    intent_key, liability_key, merkle_root, evidence_hash, bound_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5)
+                    intent_key, liability_key, evidence_hash, bound_at
+                ) VALUES (?1, ?2, ?3, ?4)
                 "#,
                 params![
                     intent_key,
                     liability_key,
-                    merkle_root,
                     evidence_hash,
                     sqlite_i64(now, "now")?,
                 ],
@@ -158,18 +153,16 @@ impl SqliteFindingChallengeStore {
     }
 
     /// Confirm publication of the exact proof bound to one root intent.
-    /// The observed root and evidence hash are required again at the
-    /// terminal transition so a caller cannot confirm a different root
+    /// The observed evidence hash is required again at the terminal
+    /// transition so a caller cannot confirm a different proof
     /// through the generic effect lifecycle.
     pub fn confirm_effect_root(
         &self,
         intent_key: &str,
-        merkle_root: &str,
         evidence_hash: &str,
         now: u64,
     ) -> Result<FindingChallengeWriteOutcome, FindingChallengeStoreError> {
         require_hex64(intent_key, "intent_key")?;
-        require_chain_hash(merkle_root, "merkle_root")?;
         require_chain_hash(evidence_hash, "evidence_hash")?;
         require_trusted_time(now, "now")?;
         let mut connection = self.connection()?;
@@ -182,7 +175,6 @@ impl SqliteFindingChallengeStore {
             )
         })?;
         if intent.kind != FindingEffectIntentKind::RootIntent
-            || binding.merkle_root != merkle_root
             || binding.evidence_hash != evidence_hash
         {
             return Err(FindingChallengeStoreError::Conflict(

@@ -336,19 +336,35 @@ impl SqliteKeyLogStore {
     }
 
     /// Verify `seal` over the local witnessed checkpoint its head names,
-    /// then store it. Nothing is written when any check fails. The same
-    /// evidence again is a no-op; other evidence for a sealed checkpoint is
-    /// refused.
+    /// then store it and the key state replayed under it: a seal can make
+    /// a `Recover` take effect. Nothing is written when any check fails.
+    /// The same evidence again is a no-op; other evidence for a sealed
+    /// checkpoint is refused.
     pub fn attach_seal(&self, seal: SealEvidence) -> Result<()> {
         let mut connection = self.connection()?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let checkpoints = load_checkpoints_from(&transaction)?
-            .into_iter()
-            .map(|stored| stored.checkpoint)
+        let mut snapshot = OperatorHistory::read(&transaction)?;
+        self.verify_write_history(&transaction, &snapshot)?;
+        let checkpoints = snapshot
+            .checkpoints
+            .iter()
+            .map(|stored| stored.checkpoint.clone())
             .collect::<Vec<_>>();
         let checkpoint = seal.retained_checkpoint(&checkpoints)?;
         seal.verify_over(&self.policy, checkpoint)?;
         SealTable::Store.store(&transaction, &seal)?;
+        snapshot.seals = SealTable::Store.load(&transaction)?;
+        let history = WitnessedActivationSet::verify_complete(
+            &snapshot.events,
+            &checkpoints,
+            &snapshot.activation_commits,
+            &self.policy,
+        )?;
+        let state = self.replay_sealed(&snapshot.events, &checkpoints, &snapshot.seals, &history)?;
+        let head = derive_head(&state, &snapshot.events, merkle_root(&snapshot.events)?)?;
+        persist_state(&transaction, &head)?;
+        snapshot.persisted_head = Some(head);
+        self.verify_operator_history(&snapshot)?;
         transaction.commit()?;
         Ok(())
     }

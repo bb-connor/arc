@@ -9,15 +9,15 @@ use chio_core_types::{sha256, AuthorityRole, RoleSigner};
 use chio_keyring::{
     ActiveKeyAuthorization, KeyLogAuthorizations, KeyLogOperation, KeyStatus, KeyringError,
     KeyringSigningRouter, LogPosition, RecoveryAuthorization, RecoveryAuthorizerId,
-    SignedKeyLogEvent, WitnessRosterId,
+    SignedKeyLogEvent, SqliteKeyLogWitness, WitnessId, WitnessRosterId,
 };
 
 #[path = "support/log.rs"]
 mod log_fixture;
 mod support;
 
-use log_fixture::{seal_evidence, LogFixture, RECOVERY_IDS, ROSTER_ID};
-use support::{keypair, private_tempdir, trusted_temp_path, LOG_ROLE_SCHEMA};
+use log_fixture::{seal_evidence, FixedClock, LogFixture, RECOVERY_IDS, ROSTER_ID, WITNESS_IDS};
+use support::{keypair, private_tempdir, role_signer, trusted_temp_path, LOG_ROLE_SCHEMA};
 
 /// Genesis of `old` and a `Suspend` of it by the quorum.
 fn suspended(fixture: &LogFixture) -> (SignedKeyLogEvent, SignedKeyLogEvent) {
@@ -496,5 +496,63 @@ fn sealed_recover_lifts_it() {
     assert_eq!(
         old.deactivated_position,
         Some(LogPosition::from_tree_size(2))
+    );
+}
+
+#[test]
+fn a_witness_takes_an_event_past_a_sealed_recover_and_keeps_its_seal() {
+    // The sync page carries the seal over the `Recover`. The third witness
+    // verifies it under the pinned cold root, retains it across a restart
+    // and signs the next head. The same page without its seal is refused.
+    let fixture = LogFixture::new();
+    let directory = private_tempdir().test_unwrap();
+    let store = fixture.store_with_genesis(&trusted_temp_path(&directory, "keylog.sqlite"), 4_000);
+    let suspend = fixture.suspend(&fixture.genesis(), &fixture.old.public_key(), 2_000);
+    fixture.append_witnessed(&store, &suspend);
+    let recover = fixture.recover(&suspend, &fixture.old.public_key(), 3_000);
+    let head = fixture.append_witnessed(&store, &recover);
+    store.attach_seal(seal_evidence(&head)).test_unwrap();
+    let mut next_body = fixture.suspend_body(&recover, &fixture.new.public_key(), 3_500);
+    next_body.event_id = chio_keyring::EventId::new("event.suspend.recovered").test_unwrap();
+    let next = SignedKeyLogEvent {
+        authorizations: KeyLogAuthorizations::recovery(fixture.quorum(&next_body, &[0, 1])),
+        body: next_body,
+    };
+    let candidate = store.append_event(&next, &fixture.operator).test_unwrap();
+    let response = store.synchronization_response(None).test_unwrap();
+    assert_eq!(
+        response.seal.as_ref().map(|seal| seal.head.checkpoint_sequence),
+        Some(2)
+    );
+
+    let witness = |name: &str| {
+        let path = trusted_temp_path(&directory, name);
+        let id = WitnessId::new(WITNESS_IDS[2]).test_unwrap();
+        let signer = role_signer(AuthorityRole::KeyLogWitness, 22);
+        let clock = Arc::new(FixedClock(4_000));
+        if path.exists() {
+            SqliteKeyLogWitness::open(path, fixture.policy(), id, signer, clock)
+        } else {
+            SqliteKeyLogWitness::provision(path, fixture.policy(), id, signer, clock)
+        }
+        .test_unwrap()
+    };
+    let mut stripped = response.clone();
+    stripped.seal = None;
+    assert!(witness("stripped.sqlite")
+        .sign_candidate(&candidate, &stripped)
+        .is_err());
+
+    witness("witness.sqlite")
+        .sign_candidate(&candidate, &response)
+        .test_unwrap();
+    let reopened = witness("witness.sqlite");
+    assert_eq!(
+        reopened
+            .pin()
+            .test_unwrap()
+            .test_unwrap()
+            .checkpoint_sequence,
+        3
     );
 }

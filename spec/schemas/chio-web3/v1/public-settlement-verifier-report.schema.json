@@ -47,7 +47,6 @@
         "settlement_path",
         "settlement_reference",
         "observed_block_number",
-        "registry_root",
         "escrow_id",
         "bond_vault_contract",
         "posted_bond_amount",
@@ -63,10 +62,6 @@
         "settlement_path": { "enum": ["release_authorization"] },
         "settlement_reference": { "type": "string", "minLength": 1 },
         "observed_block_number": { "type": "integer", "minimum": 0 },
-        "registry_root": {
-          "type": "string",
-          "pattern": "^0x[0-9a-fA-F]{64}$"
-        },
         "escrow_id": { "type": "string", "minLength": 1 },
         "bond_vault_contract": { "type": "string", "minLength": 1 },
         "posted_bond_amount": { "$ref": "#/$defs/money" },

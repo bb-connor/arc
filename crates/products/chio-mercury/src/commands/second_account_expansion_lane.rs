@@ -214,11 +214,13 @@ fn build_second_account_expansion_profile(
 
 pub(super) fn export_second_account_expansion(
     output: &Path,
+    authorities: &MercuryAuthorities,
 ) -> Result<MercurySecondAccountExpansionExportSummary, CliError> {
     ensure_empty_directory(output)?;
 
     let renewal_qualification_dir = output.join("renewal-qualification");
-    let renewal_qualification = export_renewal_qualification(&renewal_qualification_dir)?;
+    let renewal_qualification =
+        export_renewal_qualification(&renewal_qualification_dir, authorities)?;
     let workflow_id = renewal_qualification.workflow_id.clone();
 
     let profile = build_second_account_expansion_profile(&workflow_id)?;
@@ -786,8 +788,9 @@ pub(super) fn export_second_account_expansion(
 pub fn cmd_mercury_second_account_expansion_export(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
-    let summary = export_second_account_expansion(output)?;
+    let summary = export_second_account_expansion(output, authorities)?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -834,11 +837,12 @@ pub fn cmd_mercury_second_account_expansion_export(
 pub fn cmd_mercury_second_account_expansion_validate(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
     ensure_empty_directory(output)?;
 
     let second_account_expansion_dir = output.join("second-account-expansion");
-    let summary = export_second_account_expansion(&second_account_expansion_dir)?;
+    let summary = export_second_account_expansion(&second_account_expansion_dir, authorities)?;
     let validation_report_file = output.join("validation-report.json");
     let decision_record = MercurySecondAccountExpansionDecisionRecord {
         workflow_id: summary.workflow_id.clone(),

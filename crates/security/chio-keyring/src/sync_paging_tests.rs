@@ -209,7 +209,8 @@ fn log_of_4096_mldsa_events_syncs_completely_over_pages() {
     let mut pages = 0_usize;
     while events.len() < LOG_EVENTS {
         let page =
-            synchronization_page(base.as_ref(), &log.events, &log.checkpoints, &[]).test_unwrap();
+            synchronization_page(base.as_ref(), &log.events, &log.checkpoints, &[], &[])
+                .test_unwrap();
         let bytes = canonical_json_bytes(&page).test_unwrap();
         assert!(bytes.len() <= MAX_CANONICAL_RECORD_BYTES);
         assert_eq!(
@@ -260,7 +261,8 @@ fn log_of_4096_mldsa_events_syncs_completely_over_pages() {
     assert_eq!(checkpoints, log.checkpoints);
 
     let tail =
-        synchronization_page(base.as_ref(), &log.events, &log.checkpoints, &[]).test_unwrap();
+        synchronization_page(base.as_ref(), &log.events, &log.checkpoints, &[], &[])
+            .test_unwrap();
     assert!(tail.event_envelopes.is_empty() && tail.checkpoints.is_empty());
 
     let verified =

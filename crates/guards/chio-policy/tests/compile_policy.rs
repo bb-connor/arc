@@ -110,7 +110,7 @@ extensions:
     threat_intel:
       enabled: true
       pattern_db: "{}"
-      similarity_threshold: 0.8
+      similarity_threshold_ppm: 800000
       top_k: 1
   origins:
     default_behavior: deny

@@ -1552,30 +1552,6 @@
           "crate_group": "trust"
         },
         {
-          "path": "crates/trust/chio-pheromone-relay/Cargo.toml",
-          "sha256": "f1c6c8d188f021871b247c4c2f15c5d48e3a95ce6bd9a5323fb48f452e072e84",
-          "lines": 37,
-          "inspection": "manifest_inventory",
-          "crate_name": "chio-pheromone-relay",
-          "crate_group": "trust"
-        },
-        {
-          "path": "crates/trust/chio-pheromone-runtime/Cargo.toml",
-          "sha256": "935763a5d25fa4745abd03faf49c51534f8bd38d905cdb27c91bed219cc4ab23",
-          "lines": 29,
-          "inspection": "manifest_inventory",
-          "crate_name": "chio-pheromone-runtime",
-          "crate_group": "trust"
-        },
-        {
-          "path": "crates/trust/chio-pheromone/Cargo.toml",
-          "sha256": "2849398ab9fb833c71dbd8d05169ee4ef1daedab54860b1fa50b449b9c9cde4c",
-          "lines": 25,
-          "inspection": "manifest_inventory",
-          "crate_name": "chio-pheromone",
-          "crate_group": "trust"
-        },
-        {
           "path": "crates/trust/chio-replay-corpus/Cargo.toml",
           "sha256": "1acf5b0f554f9befd3699fec4615ed74f6302242c2b095b5bbf8dd1718123074",
           "lines": 29,
@@ -2076,7 +2052,7 @@
     }
   },
   "repository": "https://github.com/bb-connor/arc.git",
-  "publication_note": "Original three inspection views retain their historical commits, including the local main view whose files match its hosted parent. Revision 2 views pin the roadmap and owner sources plus the 158-crate manifest inventory. Branch union is not a merged/default build or qualification claim.",
+  "publication_note": "Original three inspection views retain their historical commits, including the local main view whose files match its hosted parent. Revision 2 views pin the roadmap and owner sources plus the 155-crate manifest inventory. Branch union is not a merged/default build or qualification claim.",
   "revision": 2,
   "revision_2_research_date": "2026-10-09",
   "baseline_assumption": "Unified roadmap and constituent programs complete at their declared qualified scope, including post-success-test programs; current completion is not asserted."

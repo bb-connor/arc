@@ -9,8 +9,8 @@ else, is the target shape. Measured by `scripts/check-wire-schemas.py` on
 numbers and is what the gate enforces. This list is for the owners of the
 declaring crates and is not itself gated.
 
-198 values are declared in more than one file, 197 of them across
-crate boundaries; 55 of the 198 reuse one constant name, the rest carry
+196 values are declared in more than one file, 195 of them across
+crate boundaries; 53 of the 196 reuse one constant name, the rest carry
 different names for the same bytes.
 
 ## `chio.receipt.v1` (6 declarations, 5 crates)
@@ -202,11 +202,10 @@ different names for the same bytes.
 - `crates/kernel/chio-runtime-proof-parity/src/lib.rs:10` `CHIO_RUNTIME_PROOF_REGENERATION_REPORT_SCHEMA`
 - `crates/kernel/chio-runtime/src/lib.rs:100` `CHIO_RUNTIME_PROOF_REGENERATION_REPORT_SCHEMA`
 
-## `chio.runtime.trust-floor-state.v1` (3 declarations, 3 crates)
+## `chio.runtime.trust-floor-state.v1` (2 declarations, 2 crates)
 
 - `crates/kernel/chio-runtime-core/src/schema.rs:19` `CHIO_RUNTIME_TRUST_FLOOR_STATE_SCHEMA`
 - `crates/kernel/chio-runtime/src/lib.rs:109` `CHIO_RUNTIME_TRUST_FLOOR_STATE_SCHEMA`
-- `crates/trust/chio-pheromone/src/lib.rs:44` `RUNTIME_TRUST_FLOOR_STATE_SCHEMA`
 
 ## `chio.runtime.trusted-time-proof.v1` (3 declarations, 3 crates)
 
@@ -893,16 +892,6 @@ different names for the same bytes.
 
 - `crates/kernel/chio-runtime-core/src/schema.rs:18` `CHIO_RUNTIME_PEER_WEIGHTS_SCHEMA`
 - `crates/kernel/chio-runtime/src/lib.rs:108` `CHIO_RUNTIME_PEER_WEIGHTS_SCHEMA`
-
-## `chio.runtime.pheromone-policy-decision.v1` (2 declarations, 2 crates)
-
-- `crates/kernel/chio-runtime-core/src/schema.rs:16` `CHIO_RUNTIME_PHEROMONE_POLICY_DECISION_SCHEMA`
-- `crates/kernel/chio-runtime/src/lib.rs:106` `CHIO_RUNTIME_PHEROMONE_POLICY_DECISION_SCHEMA`
-
-## `chio.runtime.pheromone-policy.v1` (2 declarations, 2 crates)
-
-- `crates/kernel/chio-runtime-core/src/schema.rs:15` `CHIO_RUNTIME_PHEROMONE_POLICY_SCHEMA`
-- `crates/kernel/chio-runtime/src/lib.rs:105` `CHIO_RUNTIME_PHEROMONE_POLICY_SCHEMA`
 
 ## `chio.runtime.proof-drift-report.v1` (2 declarations, 2 crates)
 

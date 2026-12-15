@@ -26,7 +26,6 @@ members = [
     "crates/security/chio-quarantine",
     "crates/security/chio-keyring",
     "crates/security/chio-security-kernel",
-    "crates/security/chio-active-response-authority",
     "crates/security/chio-secure-ipc",
     "crates/security/chio-tls",
     "crates/security/chio-pki",
@@ -125,7 +124,6 @@ members = [
     "crates/kernel/chio-runtime-core",
     "crates/kernel/chio-runtime-proof-parity",
     "crates/kernel/chio-runtime",
-    "crates/trust/chio-pheromone",
     "crates/trust/chio-revocation-oracle",
     "crates/trust/chio-reputation",
     "crates/trust/chio-selective-disclosure",
@@ -585,7 +583,6 @@ chio-openai-adapter = { version = "=0.1.0", path = "crates/protocol/chio-openai-
 chio-openapi = { version = "=0.1.0", path = "crates/protocol/chio-openapi" }
 chio-openapi-mcp-bridge = { version = "=0.1.0", path = "crates/protocol/chio-openapi-mcp-bridge" }
 chio-otel-receipt-exporter = { version = "=0.1.0", path = "crates/observability/chio-otel-receipt-exporter" }
-chio-pheromone = { version = "=0.1.0", path = "crates/trust/chio-pheromone" }
 chio-policy = { version = "=0.1.0", path = "crates/guards/chio-policy" }
 chio-proof-room = { version = "=0.1.0", path = "crates/products/chio-proof-room" }
 chio-provider-adapter-core = { version = "=0.1.0", path = "crates/protocol/chio-provider-adapter-core" }
@@ -603,7 +600,6 @@ chio-settle = { version = "=0.1.0", path = "crates/economy/chio-settle" }
 chio-security-types = { version = "=0.1.0", path = "crates/security/chio-security-types" }
 chio-security-kernel = { version = "=0.1.0", path = "crates/security/chio-security-kernel" }
 chio-semantic-contracts = { version = "=0.1.0", path = "crates/security/chio-semantic-contracts" }
-chio-active-response-authority = { version = "=0.1.0", path = "crates/security/chio-active-response-authority" }
 chio-secure-ipc = { version = "=0.1.0", path = "crates/security/chio-secure-ipc" }
 chio-tls = { version = "=0.1.0", path = "crates/security/chio-tls" }
 chio-pki = { version = "=0.1.0", path = "crates/security/chio-pki" }

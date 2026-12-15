@@ -74,7 +74,13 @@ async fn readiness_consults_the_store_reachability_signal() {
     assert_eq!(state.readiness_status().await, SidecarStatus::Healthy);
 
     let (temp_dir, db_path) = temp_receipt_db();
-    let store = SqliteReceiptStore::open(&db_path).test_unwrap();
+    let store = SqliteReceiptStore::open(
+        &db_path,
+        crate::proxy::test_custody::signers()
+            .receipt_trust()
+            .test_unwrap(),
+    )
+    .test_unwrap();
     store.core.flush_receipt_writes().test_unwrap();
     assert!(
         store.is_reachable(),
@@ -88,7 +94,13 @@ async fn readiness_consults_the_store_reachability_signal() {
 #[tokio::test]
 async fn reachability_probe_touches_the_write_path_and_persists_nothing() {
     let (temp_dir, db_path) = temp_receipt_db();
-    let store = SqliteReceiptStore::open(&db_path).test_unwrap();
+    let store = SqliteReceiptStore::open(
+        &db_path,
+        crate::proxy::test_custody::signers()
+            .receipt_trust()
+            .test_unwrap(),
+    )
+    .test_unwrap();
     store.core.flush_receipt_writes().test_unwrap();
 
     // A healthy store probes reachable, and the probe rolls back: exercising the
