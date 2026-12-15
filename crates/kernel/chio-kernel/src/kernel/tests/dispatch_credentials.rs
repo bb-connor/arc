@@ -1,6 +1,6 @@
 use super::*;
-use crate::kernel::evaluation::EvaluationAuthority;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::kernel::evaluation::EvaluationAuthority;
 use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
 use chio_core_types::receipt::authoritative_spend::PresentedNonceView;
 
@@ -205,7 +205,7 @@ pub(super) fn post_dispatch_approval_commit_fixture(
         invocations: std::sync::Arc::clone(&invocations),
     }));
     let agent = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_grant(server, tool)]),
@@ -399,8 +399,8 @@ pub(super) fn request_with_replayed_approval(
     let server = "dispatch-credentials-server";
     let tool = "execute";
     let agent = make_keypair();
-    let (mut kernel, capability, store) =
-        super::support_monetary::make_dpop_kernel_and_cap_with_store(&agent, server, tool);
+    let (mut kernel, capability, store, enroll) =
+        super::support_monetary::make_dpop_kernel_and_cap_with_enrollment(&agent, server, tool);
     let arguments = serde_json::json!({"operation": "settle"});
     let mut request =
         make_request_with_arguments(request_id, &capability, tool, server, arguments.clone());
@@ -428,6 +428,7 @@ pub(super) fn request_with_replayed_approval(
         &arguments,
         &format!("dpop-{request_id}"),
     ));
+    enroll(&kernel, &request)?;
     kernel.consume_governed_approval_for_dispatch(&request)?;
     Ok((kernel, agent, capability, request, store))
 }
@@ -458,7 +459,7 @@ fn request_with_panicking_execution_nonce_store(
     let agent = make_keypair();
     let mut kernel = make_kernel(make_config());
     kernel.register_tool_server(Box::new(EchoServer::new(server, vec![tool])));
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_grant(server, tool)]),
@@ -546,7 +547,7 @@ fn recording_dispatch_inputs(
     let mut kernel = make_kernel(make_config());
     kernel.register_tool_server(Box::new(EchoServer::new(server, vec![tool])));
     let agent = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_grant(server, tool)]),
@@ -1002,13 +1003,14 @@ fn default_governed_approval_replay_store_accepts_once_and_denies_replay(
         ChioKernel::new_with_clock(make_monetary_config(), chio_test_support::clock::clock())?;
     kernel.register_tool_server(Box::new(MonetaryCostServer::new(server, 1, "USD")));
     let agent = make_keypair();
-    let capability = kernel.issue_capability(
-        &agent.public_key(),
+    let capability = make_pinned_capability(
+        &kernel,
+        &agent,
         make_scope(vec![make_governed_monetary_grant(
             server, tool, 10, 100, "USD", 1,
         )]),
         300,
-    )?;
+    );
     let request_id = "default-approval-replay-request";
     let approver = install_dispatch_test_approver(&mut kernel)?;
     let intent = make_governed_intent(
@@ -1269,7 +1271,7 @@ fn terminal_allow_persistence_rechecks_revocation_at_append_boundary(
     let kernel = make_kernel(make_config());
     let receipt_snapshot = kernel.authority_snapshot();
     let agent = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_grant(server, tool)]),
@@ -1317,7 +1319,7 @@ fn allow_receipt_append_linearizes_with_concurrent_revocation(
     let mut kernel = make_kernel(make_config());
     let receipt_snapshot = kernel.authority_snapshot();
     let agent = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_grant("revocation-linearization-server", "write")]),
@@ -1413,7 +1415,7 @@ fn installing_runtime_trace_observer_starts_sequence_at_one(
     let mut kernel = make_kernel(make_config());
     let receipt_snapshot = kernel.authority_snapshot();
     let agent = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_grant("late-observer-server", "read")]),
@@ -1435,7 +1437,7 @@ fn installing_runtime_trace_observer_starts_sequence_at_one(
 
     let observer = std::sync::Arc::new(CapturingRuntimeTraceObserver::default());
     kernel.set_runtime_trace_observer(observer.clone());
-    let observed_capability = make_capability(
+    let observed_capability = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_grant("late-observer-server", "write")]),
@@ -1510,8 +1512,8 @@ async fn hosted_post_dispatch_approval_commit_failure_records_terminal_receipt(
         .to_string()
         .contains("marker retention outcome unknown"));
     assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1);
+    super::post_effect_receipts::await_receipt_log_len(&fixture.kernel, 1);
     let receipt_log = fixture.kernel.receipt_log();
-    assert_eq!(receipt_log.len(), 1);
     let receipt = receipt_log
         .get(0)
         .ok_or_else(|| std::io::Error::other("terminal commit-failure receipt missing"))?;
@@ -1572,8 +1574,8 @@ async fn nested_post_dispatch_approval_commit_failure_records_terminal_receipt(
         .to_string()
         .contains("injected post-dispatch approval commit failure"));
     assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1);
+    super::post_effect_receipts::await_receipt_log_len(&fixture.kernel, 1);
     let receipt_log = fixture.kernel.receipt_log();
-    assert_eq!(receipt_log.len(), 1);
     let receipt = receipt_log
         .get(0)
         .ok_or_else(|| std::io::Error::other("nested terminal commit-failure receipt missing"))?;
@@ -1597,7 +1599,7 @@ async fn hosted_revocation_during_dispatch_prevents_allow_finalization(
     let (started, released, release_notify, invocations) =
         install_revocation_window_server(&mut kernel, server, tool);
     let agent = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_grant(server, tool)]),
@@ -1634,7 +1636,7 @@ async fn nested_revocation_during_dispatch_prevents_allow_finalization(
     let (started, released, release_notify, invocations) =
         install_revocation_window_server(&mut kernel, server, tool);
     let agent = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_grant(server, tool)]),

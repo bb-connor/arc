@@ -32,9 +32,7 @@ fn reconcile_kernel_and_cap() -> (ChioKernel, Keypair, CapabilityToken, Executio
     // worst-case 100; a second (needing 100 more -> 200 > 150) is blocked until
     // the first frees its unspent slack.
     let grant = make_monetary_grant("cost-srv", "compute", 100, 150, "USD");
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
     (kernel, agent_kp, cap, cfg)
 }
 

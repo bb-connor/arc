@@ -39,7 +39,7 @@ async fn dropping_async_evaluate_after_monetary_dispatch_retains_budget_and_paym
     let agent_kp = Keypair::generate();
     let mut grant = make_monetary_grant("cost-srv", "compute", 100, 1000, "USD");
     grant.max_invocations = Some(1);
-    let cap = kernel.issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)?;
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
     let request = ToolCallRequest {
         request_id: "req-drop-after-admission".to_string(),
         capability: cap.clone(),
@@ -139,7 +139,7 @@ fn dropping_nested_evaluate_after_monetary_dispatch_retains_budget_and_payment_h
     let agent_kp = Keypair::generate();
     let mut grant = make_monetary_grant("cost-srv", "compute", 100, 1000, "USD");
     grant.max_invocations = Some(1);
-    let cap = kernel.issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)?;
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
     let session_id = kernel.open_session(agent_kp.public_key().id().to_hex(), vec![cap.clone()])?;
     kernel.activate_session(&session_id)?;
     let context = make_operation_context(
