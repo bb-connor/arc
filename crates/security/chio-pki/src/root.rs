@@ -138,6 +138,12 @@ impl RootCa {
         pem::certificate(self.certificate.as_ref())
     }
 
+    /// SHA-256 of `certificate_der`, the same pin form as
+    /// [`IssuedLeaf::certificate_sha256`].
+    pub fn certificate_sha256(&self) -> [u8; 32] {
+        Sha256::digest(self.certificate.as_ref()).into()
+    }
+
     /// PKCS#8 PEM, seed-only form.
     pub fn private_key_pem(&self) -> Zeroizing<String> {
         self.issuer.key().pkcs8_pem()
@@ -167,7 +173,7 @@ impl fmt::Debug for RootCa {
         f.debug_struct("RootCa")
             .field(
                 "certificate_sha256",
-                &Hex(&Sha256::digest(self.certificate.as_ref())),
+                &Hex(&self.certificate_sha256()),
             )
             .finish_non_exhaustive()
     }

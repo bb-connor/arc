@@ -207,6 +207,14 @@ impl HostedPostgresConfig {
         Ok(self)
     }
 
+    /// Connection options with `verify-full` TLS: the server certificate
+    /// chain and host name are checked, against `ca_certificate_path` when set.
+    ///
+    /// The TLS configuration is sqlx's own, on rustls's aws-lc provider. It
+    /// prefers the `X25519MLKEM768` hybrid group and can still negotiate a
+    /// classical group if the server offers nothing else. sqlx gives no way
+    /// to read the negotiated group, so this crate cannot refuse a classical
+    /// key exchange. See `docs/security/database-transport.md`.
     fn connect_options(&self) -> Result<PgConnectOptions, HostedMarketStoreError> {
         let mut options = PgConnectOptions::from_str(&self.database_url)
             .map_err(|_| HostedMarketStoreError::Configuration)?
