@@ -70,7 +70,7 @@ use chio_credentials::{
     ensure_signed_passport_verifier_policy_active, evaluate_portable_reputation,
     inspect_chio_passport_sd_jwt_vc_unverified, inspect_oid4vp_direct_post_response,
     verify_oid4vp_direct_post_response,
-    verify_passport_presentation_response_with_policy,
+    verify_passport_presentation_response,
     verify_signed_oid4vp_request_object, verify_signed_passport_verifier_policy,
     AgentPassport, EnterpriseIdentityProvenance, Oid4vciCredentialIssuerMetadata,
     Oid4vciCredentialRequest, Oid4vciCredentialResponse, Oid4vciTokenRequest, Oid4vciTokenResponse,
