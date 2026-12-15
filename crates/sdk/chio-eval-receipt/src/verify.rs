@@ -112,6 +112,7 @@ pub enum BundleError {
     InvalidReceiptPayload(String),
     UnresolvedReceiptSigner,
     InvalidReceiptSignature(String),
+    InvalidReceiptParameterHash(String),
     InvalidPartnerReview(String),
     Canonicalization(String),
 }
@@ -139,6 +140,12 @@ impl std::fmt::Display for BundleError {
             Self::UnresolvedReceiptSigner => formatter.write_str("unresolved Receipt signer"),
             Self::InvalidReceiptSignature(scenario_id) => {
                 write!(formatter, "invalid receipt signature for {scenario_id}")
+            }
+            Self::InvalidReceiptParameterHash(scenario_id) => {
+                write!(
+                    formatter,
+                    "receipt parameter hash mismatch for {scenario_id}"
+                )
             }
             Self::InvalidPartnerReview(detail) => {
                 write!(formatter, "invalid partner review: {detail}")
@@ -292,11 +299,17 @@ fn verify_chio_receipt_payload(
     let is_valid = receipt
         .verify_signature(&pinned)
         .map_err(|_| BundleError::InvalidReceiptSignature(scenario_id.to_owned()))?;
-    if is_valid {
-        Ok(())
-    } else {
-        Err(BundleError::InvalidReceiptSignature(scenario_id.to_owned()))
+    if !is_valid {
+        return Err(BundleError::InvalidReceiptSignature(scenario_id.to_owned()));
     }
+    // The signature binds parameter_hash, not the parameters themselves, so the
+    // hash must also match the parameters the receipt carries.
+    if !matches!(receipt.action.verify_hash(), Ok(true)) {
+        return Err(BundleError::InvalidReceiptParameterHash(
+            scenario_id.to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 fn is_allowed_local_fixture_receipt(scenario_id: &str, payload: &str) -> bool {
@@ -1017,11 +1030,15 @@ mod tests {
     }
 
     fn signed_chio_receipt_payload() -> Result<String, BundleError> {
-        let keypair = chio_core_types::crypto::Keypair::from_seed(&[42u8; 32]);
         let action = ToolCallAction::from_parameters(json!({
             "scenario_id": "capability-subset-001-read-exact", "path":"README.md"
         }))
         .map_err(|err| BundleError::Canonicalization(err.to_string()))?;
+        signed_chio_receipt_payload_with(action)
+    }
+
+    fn signed_chio_receipt_payload_with(action: ToolCallAction) -> Result<String, BundleError> {
+        let keypair = chio_core_types::crypto::Keypair::from_seed(&[42u8; 32]);
         let body = ChioReceiptBody {
             id: "receipt-capability-subset-001-read-exact".to_owned(),
             timestamp: 1_777_680_000,
@@ -1214,15 +1231,26 @@ mod tests {
         let keys = vector_pins()?;
         for case in receipt_vector_cases()? {
             let id = case["id"].as_str().ok_or(BundleError::WrongType("id"))?;
-            let signature_valid = case["expected"]["signature_valid"] == true;
+            // The corpus records evidence for a valid receipt and a refusal
+            // code otherwise. A case refused for its parameter hash is
+            // refused here by name; every other refusal is a signature one.
+            let valid = case["expected"].get("evidence").is_some();
+            let receipt: ChioReceipt = serde_json::from_value(case["receipt"].clone())
+                .map_err(|err| BundleError::Json(err.to_string()))?;
+            let bad_parameter_hash = !matches!(receipt.action.verify_hash(), Ok(true));
             for payload in [
                 to_json(&case["receipt"])?,
                 to_pretty_json(&case["receipt"])?,
             ] {
                 let result =
                     verify_fixture_bundle(&signed_bundle_with_receipt_payload(&payload)?, &keys);
-                if signature_valid {
+                if valid {
                     assert!(result.is_ok(), "vector {id}: {result:?}");
+                } else if bad_parameter_hash {
+                    assert!(
+                        matches!(result, Err(BundleError::InvalidReceiptParameterHash(_))),
+                        "vector {id}: {result:?}"
+                    );
                 } else {
                     assert!(
                         matches!(result, Err(BundleError::InvalidReceiptSignature(_))),
@@ -1231,6 +1259,24 @@ mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn validly_signed_receipt_with_a_bad_parameter_hash_is_refused() -> Result<(), BundleError> {
+        // The signature binds parameter_hash; the parameters it names differ.
+        let action: ToolCallAction = serde_json::from_value(json!({
+            "parameters": {"scenario_id": "capability-subset-001-read-exact", "path": "README.md"},
+            "parameter_hash": "0".repeat(64),
+        }))
+        .map_err(|err| BundleError::Json(err.to_string()))?;
+        let payload = signed_chio_receipt_payload_with(action)?;
+        let result =
+            verify_fixture_bundle(&signed_bundle_with_receipt_payload(&payload)?, &pins()?);
+        assert!(
+            matches!(result, Err(BundleError::InvalidReceiptParameterHash(_))),
+            "{result:?}"
+        );
         Ok(())
     }
 
