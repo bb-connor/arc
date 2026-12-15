@@ -271,8 +271,6 @@ mod tests {
         let argv0 = "generate-chio-three-vendor-fixtures".to_string();
         for args in [
             vec!["--sign-transit-policy", "transit-policy-body.json", "out.json"],
-            vec!["--pheromone-out-dir", "pheromone"],
-            vec!["--pheromone-package", "package.json", "pheromone"],
             vec!["--relay-directory-out-dir", "relay"],
         ] {
             let args = std::iter::once(argv0.clone())
