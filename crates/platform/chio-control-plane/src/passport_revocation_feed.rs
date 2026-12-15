@@ -205,10 +205,7 @@ pub fn sign_passport_revocation_root(
         });
     }
     json_safe("epoch", root.epoch)?;
-    json_safe(
-        "leaf_count",
-        u64::try_from(root.leaf_count).unwrap_or(u64::MAX),
-    )?;
+    json_safe("leaf_count", root.leaf_count)?;
     json_safe("issued_at_unix_ms", now_unix_ms)?;
     let attested = EpochRoot {
         issued_at_unix_ms: now_unix_ms,
