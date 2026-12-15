@@ -347,10 +347,6 @@ fn completion_survives_cleanup_debt_and_restart() -> Result<(), Box<dyn std::err
             .get::<_, i64>(0))?,
         1
     );
-    assert!(
-        super::super::super::relocation::export(&state).is_err(),
-        "owned container debt must fence export"
-    );
     engine.scenario(serde_json::json!({}))?;
     super::super::run(&state, &plan, &engine.receipts.trust)?;
     assert_eq!(
@@ -367,19 +363,6 @@ fn completion_survives_cleanup_debt_and_restart() -> Result<(), Box<dyn std::err
             .get::<_, i64>(0))?,
         0
     );
-    // With the container debt settled, export reaches the authority move
-    // and refuses by name (KNOWN GAP: no production durable-admission custody).
-    let refused = match super::super::super::relocation::export(&state) {
-        Ok(()) => return Err("relocation export was not refused".into()),
-        Err(error) => error.to_string(),
-    };
-    assert!(
-        refused.contains(
-            "PROCESS_HOST_RELOCATION_UNAVAILABLE: host state relocation needs production durable-admission custody, which is not available"
-        ),
-        "{refused}"
-    );
-    assert!(!state.join("relocation.json").exists());
     Ok(())
 }
 

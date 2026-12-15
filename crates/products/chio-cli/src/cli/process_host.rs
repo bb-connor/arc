@@ -355,12 +355,12 @@ pub(crate) enum ProcessCommands {
         #[arg(long)]
         process: String,
     },
-    /// Retire the stopped host where it is and write the manifest that lets a copy be imported elsewhere.
+    /// Move a stopped host's state. Refused: PROCESS_HOST_RELOCATION_UNAVAILABLE (known gap).
     Export {
         #[arg(long)]
         state: PathBuf,
     },
-    /// Re-anchor a copied host state directory at its new location and verify it against its manifest.
+    /// Re-anchor a copied host state directory. Refused: PROCESS_HOST_RELOCATION_UNAVAILABLE (known gap).
     Import {
         #[arg(long)]
         state: PathBuf,
