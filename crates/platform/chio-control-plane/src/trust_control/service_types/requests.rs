@@ -211,9 +211,18 @@ pub struct WalletExchangeStatusResponse {
     pub identity_assertion: Option<ChioIdentityAssertion>,
 }
 
+/// The OID4VP direct-post form. `holder_key_binding` (JSON of a
+/// `SignedHolderKeyBinding`) and `holder_keys` (JSON of a `KeySet` holding
+/// exactly the subject key and the holder key) are required (CR-1); they are
+/// optional here only so the handler can refuse their absence with a named
+/// 400 reason.
 #[derive(Debug, Deserialize)]
 pub struct Oid4vpDirectPostForm {
     pub response: String,
+    #[serde(default)]
+    pub holder_key_binding: Option<String>,
+    #[serde(default)]
+    pub holder_keys: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
