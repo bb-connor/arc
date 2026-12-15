@@ -199,11 +199,11 @@
           "enum": [
             "RSA",
             "EC",
-            "OKP"
+            "AKP"
           ]
         },
         "alg": {
-          "$ref": "#/$defs/JwsAlgorithm"
+          "$ref": "#/$defs/JwsAlgLabel"
         },
         "use": {
           "type": "string",
@@ -226,8 +226,7 @@
           "enum": [
             "P-256",
             "P-384",
-            "P-521",
-            "Ed25519"
+            "P-521"
           ]
         },
         "x": {
@@ -238,6 +237,11 @@
         "y": {
           "type": "string",
           "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_-]+$"
+        },
+        "pub": {
+          "type": "string",
+          "maxLength": 3456,
           "pattern": "^[A-Za-z0-9_-]+$"
         },
         "x5c": {
@@ -299,6 +303,11 @@
                   "required": [
                     "y"
                   ]
+                },
+                {
+                  "required": [
+                    "pub"
+                  ]
                 }
               ]
             }
@@ -332,17 +341,13 @@
                   "required": [
                     "e"
                   ]
+                },
+                {
+                  "required": [
+                    "pub"
+                  ]
                 }
               ]
-            },
-            "properties": {
-              "crv": {
-                "enum": [
-                  "P-256",
-                  "P-384",
-                  "P-521"
-                ]
-              }
             }
           }
         },
@@ -350,7 +355,7 @@
           "if": {
             "properties": {
               "kty": {
-                "const": "OKP"
+                "const": "AKP"
               }
             },
             "required": [
@@ -359,8 +364,8 @@
           },
           "then": {
             "required": [
-              "crv",
-              "x"
+              "alg",
+              "pub"
             ],
             "not": {
               "anyOf": [
@@ -376,35 +381,29 @@
                 },
                 {
                   "required": [
+                    "crv"
+                  ]
+                },
+                {
+                  "required": [
+                    "x"
+                  ]
+                },
+                {
+                  "required": [
                     "y"
                   ]
                 }
               ]
-            },
-            "properties": {
-              "crv": {
-                "const": "Ed25519"
-              }
             }
           }
         }
       ]
     },
-    "JwsAlgorithm": {
+    "JwsAlgLabel": {
       "type": "string",
-      "enum": [
-        "RS256",
-        "RS384",
-        "RS512",
-        "PS256",
-        "PS384",
-        "PS512",
-        "ES256",
-        "ES384",
-        "ES512",
-        "EdDSA"
-      ],
-      "description": "Asymmetric JWS algorithms. `none` and the HMAC algorithms are never admitted."
+      "pattern": "^[A-Z0-9-]{1,16}$",
+      "description": "A bounded JWS alg label. The protocol boundary decides which labels are admitted and how each verifies."
     }
   }
 }
