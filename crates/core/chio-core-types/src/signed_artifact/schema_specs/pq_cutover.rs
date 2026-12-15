@@ -26,4 +26,13 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     ("chio.seal.operator-enrolment.v1", None),
     // Model-card publisher statement under OperatorConfig (lead ruling).
     ("chio.weights.model-card.v1", None),
+    // Live federation ladder manifest under GovernanceAuthority (lead
+    // ruling). Its hand-maintained registry row predates the catalog entry.
+    (
+        "chio.federation.governance-ladder-manifest.v1",
+        Some((
+            "chio_federation_governance_ladder_manifest",
+            "chio-final-architecture/v1",
+        )),
+    ),
 ];

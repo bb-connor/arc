@@ -100,8 +100,9 @@ const DECISION_AND_MONEY_CAPABILITY_SCHEMAS: [&str; 9] = [
     "chio.underwriting.decision.v1",
 ];
 
-const GOVERNANCE_AUTHORITY_SCHEMAS: [&str; 6] = [
+const GOVERNANCE_AUTHORITY_SCHEMAS: [&str; 7] = [
     "chio.governance-receipt.v1",
+    "chio.federation.governance-ladder-manifest.v1",
     "chio.registry.governance-charter.v1",
     "chio.registry.governance-case.v1",
     "chio.registry.market-penalty.v1",
@@ -1425,7 +1426,7 @@ fn role_table_matches_the_card() {
         (SlotAnchor, 1),
         (FederationIdentity, 4),
         (ReleaseBuilder, 1),
-        (GovernanceAuthority, 6),
+        (GovernanceAuthority, 7),
         (OperatorConfig, 8),
         (SecretBroker, 7),
         (AttestationAuthority, 3),
@@ -1447,7 +1448,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 288);
+    assert_eq!(schema_role_rows().len(), 289);
 }
 
 #[test]
@@ -1728,9 +1729,9 @@ fn role_rows_and_lists_partition_the_registry() {
             unsigned.len(),
             sealed.len()
         ),
-        (288, 2, 0, 63, 49, 2)
+        (289, 2, 0, 63, 49, 2)
     );
-    assert_eq!(registry.len(), 404);
+    assert_eq!(registry.len(), 405);
 }
 
 #[test]

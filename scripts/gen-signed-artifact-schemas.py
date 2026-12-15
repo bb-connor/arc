@@ -507,6 +507,7 @@ UNCAPTURED_WRAPPER_IDS: tuple[str, ...] = (
     "chio.enterprise.data-governance-report.v1",
     "chio.enterprise.evidence-export-bundle.v1",
     "chio.enterprise.telemetry-projection.v1",
+    "chio.federation.governance-ladder-manifest.v1",
     "chio.fincred.credit-scorecard.v1",
     "chio.fincred.exposure-history.v1",
     "chio.fincred.loss-history.v1",

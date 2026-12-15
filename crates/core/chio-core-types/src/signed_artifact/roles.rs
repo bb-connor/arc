@@ -338,6 +338,9 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     // listing signer.
     ("chio.registry.namespace.v1", GovernanceAuthority),
     ("chio.registry.trust-activation.v1", GovernanceAuthority),
+    // Lead ruling: the federation ladder manifest declares which governance
+    // action classes need which quorum.
+    ("chio.federation.governance-ladder-manifest.v1", GovernanceAuthority),
     // OperatorConfig: Operator configuration that checks other roles' keys.
     ("chio.runtime.verifier-trust-bundle.v1", OperatorConfig),
     ("chio.mcp.cage-launch-policy.v1", OperatorConfig),
