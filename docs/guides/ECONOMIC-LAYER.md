@@ -403,13 +403,8 @@ OID4VCI issuance and OID4VP request flows are wired under
 ### 7.5 Recipe: issue and present a passport
 
 ```
-# Create a passport from local receipts and lineage
-chio passport create \
-  --subject-public-key <hex> \
-  --output passport.json \
-  --signing-seed-file ./authority.seed \
-  --validity-days 30 \
-  --since <unix-ts> --until <unix-ts>
+# Passports are issued by the trust service (the CLI create route is a
+# KNOWN GAP); start from a passport.json the service issued.
 
 # Verify signatures on every embedded credential
 chio passport verify --input passport.json
@@ -540,11 +535,8 @@ See section 5.5.
 # Local score
 chio reputation local --subject-public-key <hex>
 
-# Signed reputation credential embedded in a passport
-chio passport create \
-  --subject-public-key <hex> \
-  --output passport.json \
-  --signing-seed-file authority.seed
+# The trust service issues the passport that carries the signed
+# reputation credential (the CLI create route is a KNOWN GAP).
 
 # Share passport; verifier evaluates:
 chio passport evaluate --input passport.json --policy policy.yaml

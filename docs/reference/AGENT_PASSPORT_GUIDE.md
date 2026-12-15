@@ -53,10 +53,8 @@ The passport is a bundle of independently verifiable reputation credentials.
 Each embedded credential is signed by the issuing operator key and identifies
 both issuer and subject as `did:chio` DIDs.
 
-`chio passport create` still produces a single-issuer passport from one local
-operator signing key and one local receipt corpus. Verification, evaluation,
-and presentation now also support same-subject passport bundles composed from
-multiple independently signed issuer credentials.
+Verification, evaluation, and presentation support same-subject passport
+bundles composed from multiple independently signed issuer credentials.
 
 Passport artifacts can now also carry typed
 `enterpriseIdentityProvenance` data. This is optional and only appears when
@@ -153,31 +151,10 @@ Remote compatibility is bounded intentionally:
 
 ## Create
 
-```text
-chio \
-  --receipt-db receipts.sqlite3 \
-  --budget-db budgets.sqlite3 \
-  passport create \
-  --subject-public-key <agent-ed25519-hex> \
-  --output passport.json \
-  --signing-seed-file authority-seed.txt \
-  --validity-days 30 \
-  --enterprise-identity enterprise-identity.json \
-  --receipt-log-url https://trust.example.com/v1/receipts \
-  --require-checkpoints
-```
-
-What this does:
-
-- assembles the local reputation corpus for the selected subject
-- computes a deterministic local scorecard
-- builds one signed `ChioReputationAttestation`
-- wraps it in an `AgentPassport`
-- optionally projects enterprise federation facts into typed
-  `enterpriseIdentityProvenance` on the credential and the passport bundle
-
-`--require-checkpoints` fails closed if any selected receipt lacks checkpoint
-coverage.
+A passport's reputation credential is a Capability-role artifact, so only
+the trust service can issue one. `chio passport create` refuses with
+`LOCAL_EXPORT_REQUIRES_TRUST_SERVICE`; the trust-service passport-create route
+it will call through `--control-url` is not built yet (KNOWN GAP).
 
 ## Verify
 

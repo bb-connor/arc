@@ -29,43 +29,10 @@ pub(crate) enum PassportCommands {
         validity_days: u32,
     },
 
-    /// Create a single-issuer Agent Passport from local receipt and lineage data.
-    Create {
-        /// Subject public key in canonical pk1. text.
-        #[arg(long, value_name = "PK1_PUBLIC_KEY")]
-        subject_public_key: String,
-        /// Trusted receipt signer in canonical pk1. text. Repeat for each kernel key.
-        #[arg(
-            long = "trusted-receipt-key",
-            value_name = "PK1_PUBLIC_KEY",
-            required = true
-        )]
-        trusted_receipt_keys: Vec<String>,
-        /// Output path for the passport JSON.
-        #[arg(long)]
-        output: PathBuf,
-        /// Persistent seed file used to sign the embedded reputation credential.
-        #[arg(long)]
-        signing_seed_file: PathBuf,
-        /// Passport validity period in days.
-        #[arg(long, default_value_t = 30)]
-        validity_days: u32,
-        /// Optional lower bound for the attested receipt window, in Unix seconds.
-        #[arg(long)]
-        since: Option<u64>,
-        /// Optional upper bound for the attested receipt window, in Unix seconds.
-        #[arg(long)]
-        until: Option<u64>,
-        /// Optional receipt log service endpoint(s) to embed in attestation evidence.
-        #[arg(long = "receipt-log-url")]
-        receipt_log_urls: Vec<String>,
-        /// Fail if any selected receipt lacks checkpoint coverage.
-        #[arg(long, default_value_t = false)]
-        require_checkpoints: bool,
-        /// Optional enterprise identity context JSON to embed as portable provenance.
-        #[arg(long)]
-        enterprise_identity: Option<PathBuf>,
-    },
+    /// Create a passport. Refused: its reputation credential is signed only
+    /// by the trust service's Capability authority (passport create over
+    /// --control-url is a KNOWN GAP until the service route lands).
+    Create,
 
     /// Verify a passport and every embedded credential without external glue code.
     Verify {

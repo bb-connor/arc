@@ -630,6 +630,23 @@ fn publish_passport_status(passport_path: &Path, registry_path: &Path) -> serde_
 }
 
 #[test]
+fn passport_create_refuses_without_trust_service() {
+    // A passport's reputation credential is a Capability-role artifact that
+    // only the trust service signs; the CLI holds no Capability key.
+    let output = Command::new(env!("CARGO_BIN_EXE_chio"))
+        .current_dir(workspace_root())
+        .args(["passport", "create"])
+        .output()
+        .expect("run passport create");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success() && stderr.contains("LOCAL_EXPORT_REQUIRES_TRUST_SERVICE"),
+        "local passport create was not refused\nstdout={}\nstderr={stderr}",
+        String::from_utf8_lossy(&output.stdout),
+    );
+}
+
+#[test]
 fn passport_create_verify_and_present_roundtrip() {
     let receipt_db_path = unique_path("passport", ".sqlite3");
     let passport_path = unique_path("passport", ".json");
