@@ -13,7 +13,10 @@ fn transfer_keeps_the_exact_owner_until_the_next_phase() -> PortResult<()> {
         Ok((input.0, input))
     })?;
     assert_eq!(projection, 17);
-    assert!(prepare.take().is_err());
+    assert!(matches!(
+        prepare.take(),
+        Err(error) if error.kind() == PortErrorKind::IntegrityFailure
+    ));
     let commit = Transfer::new(prepare.into_output()?);
     commit.apply(|input| {
         assert!(Arc::ptr_eq(&input, &owner));
@@ -28,10 +31,16 @@ fn callback_runs_unlocked_and_reentry_cannot_reuse_input() -> PortResult<()> {
     let step = Transfer::new(TestPhase(1));
     step.apply(|phase| {
         assert!(step.input.try_lock().is_ok());
-        assert!(step.take().is_err());
+        assert!(matches!(
+            step.take(),
+            Err(error) if error.kind() == PortErrorKind::IntegrityFailure
+        ));
         Ok(((), TestPhase(phase.0 + 1)))
     })?;
-    assert!(step.apply(|phase| Ok(((), phase))).is_err());
+    assert!(matches!(
+        step.apply(|phase| Ok(((), phase))),
+        Err(error) if error.kind() == PortErrorKind::IntegrityFailure
+    ));
     assert_eq!(step.into_output()?.0, 2);
     Ok(())
 }
@@ -44,13 +53,25 @@ fn failed_or_cancelled_step_cannot_yield_a_commit() -> PortResult<()> {
         result.err().map(|error| error.kind()),
         Some(PortErrorKind::Unavailable)
     );
-    assert!(failed.take().is_err());
-    assert!(failed.into_output().is_err());
+    assert!(matches!(
+        failed.take(),
+        Err(error) if error.kind() == PortErrorKind::IntegrityFailure
+    ));
+    assert!(matches!(
+        failed.into_output(),
+        Err(error) if error.kind() == PortErrorKind::IntegrityFailure
+    ));
 
     let cancelled = Transfer::<_, TestPhase>::new(TestPhase(2));
     assert_eq!(cancelled.take()?.0, 2);
-    assert!(cancelled.apply(|phase| Ok(((), phase))).is_err());
-    assert!(cancelled.into_output().is_err());
+    assert!(matches!(
+        cancelled.apply(|phase| Ok(((), phase))),
+        Err(error) if error.kind() == PortErrorKind::IntegrityFailure
+    ));
+    assert!(matches!(
+        cancelled.into_output(),
+        Err(error) if error.kind() == PortErrorKind::IntegrityFailure
+    ));
     Ok(())
 }
 
@@ -113,4 +134,40 @@ fn only_a_proven_prewrite_failure_is_terminal() -> PortResult<()> {
         PortErrorKind::Unavailable
     );
     Ok(())
+}
+
+#[test]
+fn a_returned_owner_is_held_again_for_exactly_one_next_phase() -> PortResult<()> {
+    let step = Transfer::<_, TestPhase>::new(TestPhase(4));
+    let result: PortResult<()> = step.apply(|phase| {
+        step.restore(phase)?;
+        Err(PortError::unavailable())
+    });
+    assert!(matches!(result, Err(error) if error.kind() == PortErrorKind::Unavailable));
+    assert!(step.holds_input());
+    assert_eq!(
+        step.restore(TestPhase(5)).err().map(|error| error.kind()),
+        Some(PortErrorKind::IntegrityFailure)
+    );
+    step.apply(|phase| Ok(((), phase)))?;
+    assert!(!step.holds_input());
+    assert_eq!(
+        step.restore(TestPhase(6)).err().map(|error| error.kind()),
+        Some(PortErrorKind::IntegrityFailure)
+    );
+    assert_eq!(step.into_output()?.0, 4);
+    Ok(())
+}
+
+#[test]
+fn a_compensated_denial_is_never_committed_and_keeps_its_cause() {
+    let error = never_committed(KernelError::GovernedTransactionDenied(
+        "private refusal".to_string(),
+    ));
+    assert!(is_definitively_never_committed(&error));
+    assert!(matches!(
+        std::error::Error::source(&error).and_then(|source| source.downcast_ref::<KernelError>()),
+        Some(KernelError::GovernedTransactionDenied(_))
+    ));
+    assert!(!format!("{error:?} {error}").contains("private refusal"));
 }

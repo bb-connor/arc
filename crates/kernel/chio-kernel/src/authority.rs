@@ -333,17 +333,11 @@ fn validate_issued_response_at(
             capability.expires_at
         )));
     }
-    let lifetime = capability
-        .expires_at
-        .checked_sub(capability.issued_at)
-        .ok_or_else(|| {
-            KernelError::CapabilityIssuanceFailed(
-                "issued capability lifetime is reversed".to_string(),
-            )
-        })?;
-    if lifetime > requested_ttl_seconds {
+    // verify_signature has already refused an empty or reversed window.
+    if capability.expires_at > capability.issued_at.saturating_add(requested_ttl_seconds) {
         return Err(KernelError::CapabilityIssuanceFailed(format!(
-            "issued capability lifetime {lifetime} exceeds requested TTL {requested_ttl_seconds}"
+            "issued capability lifetime {} exceeds requested TTL {requested_ttl_seconds}",
+            capability.expires_at.saturating_sub(capability.issued_at)
         )));
     }
     let actual_security_binding = capability.security_binding().map_err(|error| {
@@ -801,9 +795,11 @@ pub(crate) mod tests {
         )?
         .0
         .signature;
+        // Authentication succeeds, then the empty or reversed window refuses.
         assert!(matches!(
             token.verify_signature(&issuer.public_key()),
-            Err(chio_core::error::Error::AttenuationViolation { .. })
+            Err(chio_core::error::Error::AttenuationViolation { reason })
+                if reason == "capability issuance must precede expiry"
         ));
         Ok(())
     }
@@ -1115,7 +1111,6 @@ pub(crate) mod tests {
                 Err(KernelError::CapabilityIssuanceFailed(message)) if message == reason
             ));
         }
-        // A reversed signed window is refused before any issuance check.
         assert!(matches!(
             validate_issued_capability_response_at(
                 &reversed,
