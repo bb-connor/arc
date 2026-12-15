@@ -660,15 +660,61 @@ fn temporal_golden() -> TestResult<String> {
     Ok(format!("{}\n", serde_json::to_string_pretty(&golden)?))
 }
 
+/// The golden without its hedged signatures, which differ on every run.
+fn unsigned_golden(mut golden: serde_json::Value) -> TestResult<serde_json::Value> {
+    let fields = golden.as_object_mut().ok_or("golden object")?;
+    fields
+        .remove("authorization_canonical")
+        .ok_or("authorization_canonical")?;
+    for signed in ["authorization", "report", "receipt"] {
+        fields[signed]
+            .as_object_mut()
+            .ok_or(signed)?
+            .remove("signature")
+            .ok_or(signed)?;
+    }
+    Ok(golden)
+}
+
 /// Set `CHIO_WRITE_TEMPORAL_GOLDEN=1` to rewrite the committed chio-temporal
-/// golden vector from this generator.
+/// golden vector from this generator. The check verifies every committed
+/// signature under the fixture pins, then compares everything else.
 #[test]
 fn temporal_golden_is_the_generator_output() -> TestResult {
     let generated = temporal_golden()?;
     if std::env::var_os("CHIO_WRITE_TEMPORAL_GOLDEN").is_some() {
         std::fs::write(TEMPORAL_GOLDEN, &generated)?;
     }
-    assert_eq!(std::fs::read_to_string(TEMPORAL_GOLDEN)?, generated);
+    let committed: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(TEMPORAL_GOLDEN)?)?;
+    let fixture = fixture()?;
+    let authorization = SignedCallerDispatchAuthorizationV1::from_canonical_bytes(
+        committed["authorization_canonical"]
+            .as_str()
+            .ok_or("authorization_canonical")?
+            .as_bytes(),
+    )?;
+    assert_eq!(
+        serde_json::to_value(&authorization)?,
+        committed["authorization"]
+    );
+    verify(&fixture, &authorization, 1_100)?;
+    SignedCallerDeliveryReportV1::from_canonical_bytes(&canonical_json_bytes(
+        &committed["report"],
+    )?)?
+    .verify(
+        &authorization,
+        &fixture.snapshot,
+        &fixture.expected_executor,
+        &fixture.expected_invocation,
+    )?;
+    let receipt: chio_core::receipt::body::ChioReceipt =
+        serde_json::from_value(committed["receipt"].clone())?;
+    assert!(receipt.verify_signature(&fixture.dispatch.public_key())?);
+    assert_eq!(
+        unsigned_golden(committed)?,
+        unsigned_golden(serde_json::from_str(&generated)?)?
+    );
     Ok(())
 }
 

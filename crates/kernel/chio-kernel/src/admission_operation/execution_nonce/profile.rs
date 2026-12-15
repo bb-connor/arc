@@ -280,11 +280,11 @@ mod tests {
         assert_eq!(snapshot.dispatch_key(), &backend.original.public_key());
         let (operation, _, nonce) = operation_case()?;
         let body = signing_body(&operation, &nonce)?;
+        // The Dispatch role signer pins its installed key and refuses the
+        // rotated backend before the nonce profile sees an outcome.
         assert_eq!(
             sign_operation_nonce(&snapshot, &body),
-            Err(AdmissionOperationStoreError::Invariant(
-                "operation nonce signer differs from selected Dispatch key".into()
-            ))
+            Err(invalid(chio_core_types::Error::SignerKeyMismatch))
         );
         assert!(backend.rotated.load(Ordering::SeqCst));
         assert_eq!(snapshot.dispatch_key(), &backend.original.public_key());
