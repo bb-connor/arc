@@ -67,14 +67,14 @@ use tracing::{error, info, warn};
 use url::Url;
 use zeroize::{Zeroize, Zeroizing};
 
+use chio_control_plane::issuance::configure_capability_issuance_policy;
 use chio_control_plane::policy::{load_policy, LoadedPolicy};
 use chio_control_plane::trust_control::{
     self, ChildReceiptQuery, RevocationQuery, ToolReceiptQuery,
 };
 use chio_control_plane::{
-    authority_public_key_from_seed_file, configure_budget_store,
-    configure_capability_issuance_policy, configure_receipt_store, configure_revocation_store,
-    durable_admission_sidecar_path,
+    authority_public_key_from_seed_file, configure_budget_store, configure_receipt_store,
+    configure_revocation_store, durable_admission_sidecar_path,
     enterprise_federation::{
         EnterpriseProviderKind, EnterpriseProviderRecord, EnterpriseProviderRegistry,
     },

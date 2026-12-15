@@ -295,7 +295,7 @@ impl RemoteSessionFactory {
                     server_id: self.config.server_id.clone(),
                     server_name: self.config.server_name.clone(),
                     server_version: self.config.server_version.clone(),
-                    public_key: admitted_manifest.manifest.public_key.clone(),
+                    signer: admitted_manifest.manifest.signer,
                 },
                 Box::new(chio_mcp_adapter::adapter::SerializedMcpTransport::from_arc(
                     Arc::clone(transport),
@@ -313,7 +313,7 @@ impl RemoteSessionFactory {
                 server_id: self.config.server_id.clone(),
                 server_name: self.config.server_name.clone(),
                 server_version: self.config.server_version.clone(),
-                public_key: admitted_manifest.manifest.public_key.clone(),
+                signer: admitted_manifest.manifest.signer,
             },
             self.manifest_registry.as_ref(),
             self.config.native_launch_factory.prepare_launch(

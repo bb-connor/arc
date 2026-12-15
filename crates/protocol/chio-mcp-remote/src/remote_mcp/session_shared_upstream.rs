@@ -85,7 +85,7 @@ impl SharedUpstreamOwner {
             server_id: config.server_id.clone(),
             server_name: config.server_name.clone(),
             server_version: config.server_version.clone(),
-            signer: admitted_manifest.signer,
+            signer: admitted_manifest.manifest.signer,
         };
         let launch_transport = || -> Result<(Arc<dyn McpTransport>, McpAdapter), CliError> {
             let native_launch = config.native_launch_factory.prepare_launch(
