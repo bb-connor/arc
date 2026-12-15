@@ -151,8 +151,7 @@ pub struct CapabilityLeaseRef {
 }
 
 /// SHA-256 hash record (`{"alg":"sha256","value":"<hex>"}`) used by
-/// `tool_args_hash`, `capability_lease_ref.scope_digest`, and
-/// `governance_receipt_ref.digest` per spec §5.
+/// `tool_args_hash` and `capability_lease_ref.scope_digest` per spec §5.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct HashRecord {
@@ -206,8 +205,9 @@ pub struct GovernanceReceiptRef {
     pub receipt_id: String,
     /// `did:chio` identifier of the kernel that issued the receipt.
     pub kernel_id: String,
-    /// SHA-256 of the canonical-JSON of the resolved receipt body.
-    pub digest: HashRecord,
+    /// Signed-body reference of the governance receipt. It never covers
+    /// signature bytes, so re-signing the same body keeps the reference.
+    pub body_ref: chio_core_types::receipt::lineage::SignedBodyRef,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

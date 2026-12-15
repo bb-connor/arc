@@ -25,7 +25,7 @@ use crate::error::ChioPackageError;
 use crate::oracle::OfflineRevocationOracle;
 use crate::proof_package::{package_sha256, verify_claims, ChioProofPackage, PROOF_PACKAGE_SCHEMA};
 use crate::trust_bundle::ChioVerifierTrustBundle;
-use crate::validation::{authority_window, canonical_sha256, canonical_string};
+use crate::validation::{authority_window, canonical_sha256};
 
 pub const VERIFIER_REPORT_SCHEMA: &str = "chio.attest.verifier-report.v1";
 
@@ -240,11 +240,11 @@ fn verify_package_inner(
                 receipt.body.receipt_id
             )));
         }
-        verify_trusted_governance_receipt(receipt, trust_bundle)?;
+        let body_ref = verify_trusted_governance_receipt(receipt, trust_bundle)?;
         governance_store.insert(ResolvedGovernanceReceipt {
             receipt_id: receipt.body.receipt_id.clone(),
             kernel_id: receipt.body.authorizing_kernel.clone(),
-            canonical_json: canonical_string(receipt)?,
+            body_ref,
         });
     }
     verify_destructive_steps(package, trust_bundle, &lease_scope_digests)?;
@@ -1002,10 +1002,12 @@ fn verify_trusted_capability_lease(
         .map_err(|error| ChioPackageError::Governance(error.to_string()))
 }
 
+/// Verifies the receipt under the pinned governance authority and returns
+/// the signed-body reference of the verified statement.
 fn verify_trusted_governance_receipt(
     receipt: &SignedGovernanceReceipt,
     trust_bundle: &ChioVerifierTrustBundle,
-) -> Result<(), ChioPackageError> {
+) -> Result<chio_core_types::receipt::lineage::SignedBodyRef, ChioPackageError> {
     let authority = trust_bundle
         .governance_authority(&receipt.body.authorizing_kernel)
         .ok_or_else(|| {
@@ -1071,7 +1073,7 @@ fn verify_trusted_governance_receipt(
         AuthorityRole::GovernanceAuthority,
     )
     .and_then(|()| receipt.clone().verify(&role_keys))
-    .map(|_| ())
+    .map(|verified| verified.body_ref())
     .map_err(|error| ChioPackageError::Governance(error.to_string()))
 }
 
