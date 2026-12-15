@@ -516,22 +516,7 @@ fn test_behavioral_feed_export_surfaces() {
         ])
         .output()
         .expect("run behavioral feed CLI");
-    assert!(
-        cli_output.status.success(),
-        "behavioral feed CLI failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&cli_output.stdout),
-        String::from_utf8_lossy(&cli_output.stderr)
-    );
-    let cli_feed: SignedBehavioralFeed =
-        serde_json::from_slice(&cli_output.stdout).expect("parse behavioral feed CLI json");
-    assert!(cli_feed
-        .verify_signature(&cli_feed.signer_key)
-        .expect("verify behavioral feed CLI signature"));
-    assert_eq!(cli_feed.body.schema, "chio.behavioral-feed.v1");
-    assert_eq!(cli_feed.body.filters.receipt_limit, Some(200));
-    assert_eq!(cli_feed.body.governed_actions.commerce_receipts, 1);
-    assert_eq!(cli_feed.body.privacy.returned_receipts, 2);
-    assert_eq!(cli_feed.signer_key, feed.signer_key);
+    assert_local_export_refused(&cli_output);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -559,48 +544,12 @@ fn test_runtime_attestation_appraisal_export_surfaces() {
     let authority_db_path = dir.join("authority.sqlite3");
     let budget_db_path = dir.join("budgets.sqlite3");
     let attestation_path = dir.join("runtime-attestation.json");
-    let policy_path = dir.join("runtime-policy.yaml");
     let attestation = sample_google_runtime_attestation();
     std::fs::write(
         &attestation_path,
         serde_json::to_vec_pretty(&attestation).expect("serialize attestation"),
     )
     .expect("write attestation file");
-    std::fs::write(
-        &policy_path,
-        r#"hushspec: "0.1.0"
-name: runtime-appraisal
-rules:
-  tool_access:
-    enabled: true
-    allow: ["payments.charge"]
-extensions:
-  runtime_assurance:
-    tiers:
-      baseline:
-        minimum_attestation_tier: none
-        max_scope:
-          operations: ["invoke"]
-          ttl_seconds: 60
-      verified:
-        minimum_attestation_tier: attested
-        max_scope:
-          operations: ["invoke"]
-          ttl_seconds: 300
-    trusted_verifiers:
-      google_prod:
-        schema: chio.runtime-attestation.google-confidential-vm.jwt.v1
-        verifier: https://confidentialcomputing.googleapis.com
-        verifier_family: google_attestation
-        effective_tier: verified
-        max_evidence_age_seconds: 120
-        allowed_attestation_types: [confidential_vm]
-        required_assertions:
-          hardwareModel: GCP_AMD_SEV
-          secureBoot: enabled
-"#,
-    )
-    .expect("write runtime policy file");
 
     let listen = reserve_listen_addr();
     let service_token = "runtime-appraisal-token";
@@ -713,13 +662,6 @@ extensions:
         RuntimeAssuranceTier::None
     );
 
-    // The HTTP helper uses its fixed seed; this CLI invocation explicitly
-    // selects a separate SQLite authority. Pin each configured source.
-    let cli_signer = chio_store_sqlite::SqliteCapabilityAuthority::open(&authority_db_path)
-        .expect("initialize private CLI authority")
-        .local_keypair()
-        .expect("load configured CLI signing key")
-        .public_key();
     let cli_output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
         .args([
@@ -731,36 +673,10 @@ extensions:
             "export",
             "--input",
             attestation_path.to_str().expect("attestation path"),
-            "--policy-file",
-            policy_path.to_str().expect("policy path"),
         ])
         .output()
         .expect("run runtime appraisal CLI");
-    assert!(
-        cli_output.status.success(),
-        "runtime appraisal CLI failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&cli_output.stdout),
-        String::from_utf8_lossy(&cli_output.stderr)
-    );
-    let cli_report: SignedRuntimeAttestationAppraisalReport =
-        serde_json::from_slice(&cli_output.stdout).expect("parse runtime appraisal CLI json");
-    assert!(cli_report
-        .verify_signature(&cli_report.signer_key)
-        .expect("verify runtime appraisal CLI signature"));
-    assert!(cli_report.body.policy_outcome.trust_policy_configured);
-    assert!(!cli_report.body.policy_outcome.accepted);
-    assert!(cli_report
-        .body
-        .policy_outcome
-        .reason
-        .as_deref()
-        .is_some_and(|reason| reason.contains("authenticated")));
-    assert_eq!(
-        cli_report.body.policy_outcome.effective_tier,
-        RuntimeAssuranceTier::None
-    );
-    assert_eq!(cli_report.signer_key, cli_signer);
-    assert_eq!(cli_report.body.appraisal, report.body.appraisal);
+    assert_local_export_refused(&cli_output);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -789,7 +705,6 @@ fn test_runtime_attestation_appraisal_result_import_export_surfaces() {
     let budget_db_path = dir.join("budgets.sqlite3");
     let attestation_path = dir.join("runtime-attestation.json");
     let signed_result_path = dir.join("signed-appraisal-result.json");
-    let runtime_policy_path = dir.join("runtime-policy.yaml");
     let import_policy_path = dir.join("import-policy.json");
     let rejecting_policy_path = dir.join("rejecting-import-policy.json");
     let attestation = sample_google_runtime_attestation();
@@ -798,41 +713,6 @@ fn test_runtime_attestation_appraisal_result_import_export_surfaces() {
         serde_json::to_vec_pretty(&attestation).expect("serialize attestation"),
     )
     .expect("write attestation file");
-    std::fs::write(
-        &runtime_policy_path,
-        r#"hushspec: "0.1.0"
-name: runtime-appraisal-result
-rules:
-  tool_access:
-    enabled: true
-    allow: ["payments.charge"]
-extensions:
-  runtime_assurance:
-    tiers:
-      baseline:
-        minimum_attestation_tier: none
-        max_scope:
-          operations: ["invoke"]
-          ttl_seconds: 60
-      verified:
-        minimum_attestation_tier: attested
-        max_scope:
-          operations: ["invoke"]
-          ttl_seconds: 300
-    trusted_verifiers:
-      google_prod:
-        schema: chio.runtime-attestation.google-confidential-vm.jwt.v1
-        verifier: https://confidentialcomputing.googleapis.com
-        verifier_family: google_attestation
-        effective_tier: verified
-        max_evidence_age_seconds: 120
-        allowed_attestation_types: [confidential_vm]
-        required_assertions:
-          hardwareModel: GCP_AMD_SEV
-          secureBoot: enabled
-"#,
-    )
-    .expect("write runtime policy file");
 
     let listen = reserve_listen_addr();
     let service_token = "runtime-appraisal-result-token";
@@ -949,9 +829,6 @@ extensions:
         vec![RuntimeAttestationImportReasonCode::ExporterPolicyRejected]
     );
 
-    chio_store_sqlite::SqliteCapabilityAuthority::open(&authority_db_path)
-        .expect("fixture owner initializes CLI signing authority");
-
     let cli_export_output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
         .args([
@@ -965,53 +842,15 @@ extensions:
             "did:chio:test:cli-exporter",
             "--input",
             attestation_path.to_str().expect("attestation path"),
-            "--policy-file",
-            runtime_policy_path.to_str().expect("runtime policy path"),
         ])
         .output()
         .expect("run appraisal result export CLI");
-    assert!(
-        cli_export_output.status.success(),
-        "runtime appraisal result export CLI failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&cli_export_output.stdout),
-        String::from_utf8_lossy(&cli_export_output.stderr)
-    );
-    let cli_result: SignedRuntimeAttestationAppraisalResult =
-        serde_json::from_slice(&cli_export_output.stdout)
-            .expect("parse appraisal result export CLI json");
-    assert!(cli_result
-        .verify_signature(&cli_result.signer_key)
-        .expect("verify appraisal result export CLI signature"));
-    assert!(
-        cli_result
-            .body
-            .exporter_policy_outcome
-            .trust_policy_configured
-    );
-    assert!(!cli_result.body.exporter_policy_outcome.accepted);
-    assert_eq!(
-        cli_result.body.exporter_policy_outcome.effective_tier,
-        RuntimeAssuranceTier::None
-    );
-    assert_eq!(
-        cli_result.body.appraisal.policy.verdict,
-        RuntimeAttestationAppraisalVerdict::Rejected
-    );
-    assert_eq!(
-        cli_result.body.appraisal.policy.effective_tier,
-        RuntimeAssuranceTier::None
-    );
-    assert!(cli_result
-        .body
-        .appraisal
-        .claims
-        .normalized_claims
-        .iter()
-        .all(|claim| { claim.confidence == RuntimeAttestationNormalizedClaimConfidence::Derived }));
+
+    assert_local_export_refused(&cli_export_output);
 
     let rejecting_policy = RuntimeAttestationImportedAppraisalPolicy {
         trusted_issuers: vec!["did:chio:test:remote-exporter".to_string()],
-        trusted_signer_keys: vec![cli_result.signer_key.to_hex()],
+        trusted_signer_keys: vec![exported.signer_key.to_hex()],
         allowed_verifier_families: vec![
             chio_core::appraisal::AttestationVerifierFamily::GoogleAttestation,
         ],
@@ -1030,6 +869,34 @@ extensions:
     )
     .expect("write rejecting policy file");
 
+    // A local import accepts only the pinned appraisal result signers.
+    let import_signers_path = dir.join("import-signers.json");
+    std::fs::write(
+        &import_signers_path,
+        serde_json::json!({ "signerPublicKeys": [exported.signer_key.to_text()] }).to_string(),
+    )
+    .expect("write import signer pins");
+    let unpinned_import_output = Command::new(env!("CARGO_BIN_EXE_chio"))
+        .current_dir(workspace_root())
+        .args([
+            "--json",
+            "trust",
+            "appraisal",
+            "import",
+            "--input",
+            signed_result_path.to_str().expect("signed result path"),
+            "--policy-file",
+            rejecting_policy_path
+                .to_str()
+                .expect("rejecting policy path"),
+        ])
+        .output()
+        .expect("run unpinned appraisal import CLI");
+    assert!(!unpinned_import_output.status.success());
+    assert!(
+        String::from_utf8_lossy(&unpinned_import_output.stderr).contains("--import-signers-file")
+    );
+
     let cli_import_output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
         .args([
@@ -1043,6 +910,8 @@ extensions:
             rejecting_policy_path
                 .to_str()
                 .expect("rejecting policy path"),
+            "--import-signers-file",
+            import_signers_path.to_str().expect("import signers path"),
         ])
         .output()
         .expect("run appraisal import CLI");

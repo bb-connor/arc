@@ -91,8 +91,9 @@ fixtures and opens no network listener.
 ## Dependencies and verification
 
 Transaction-passport and domain crates implement evidence verification for
-runtime, swarm, commerce, enterprise, risk, trust-market, web3, disclosure, and
-agent-web claims. Selective-disclosure enables BBS support. Core types provide
+swarm, risk, web3 settlement and disclosure claims. A policy that requires a
+removed family (runtime-security, trust-market, commerce-order,
+enterprise-export or agent-web) is refused with that family's registered code. Selective-disclosure enables BBS support. Core types provide
 cryptography and strict JSON; Jsonschema checks artifact shapes. Axum, Tokio,
 Tower HTTP, and `chio-http-serve` provide routing, static files, connection
 limits, and shutdown. SHA-256 hashes raw manifest and artifact bytes.

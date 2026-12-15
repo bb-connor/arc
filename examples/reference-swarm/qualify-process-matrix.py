@@ -202,7 +202,7 @@ def main():
                     folder / "evidence",
                     "--inputs",
                     folder / "inputs.json",
-                    "--trusted-kernel-pubkey",
+                    "--trusted-receipt-key",
                     folder / "state/authority.db.kernel.pub",
                     "--output",
                     folder / "repository-report.json",

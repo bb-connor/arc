@@ -47,9 +47,7 @@ done
 
 for stage in \
   single-call-authority \
-  commerce-transaction-passport \
-  recursive-runtime-swarm \
-  disclosure-and-agent-web-envelope; do
+  recursive-runtime-swarm; do
   if [[ ! -d "$out/stages/$stage/proof-room-bundle" ]]; then
     echo "launch-acceptance missing stage bundle: $stage" >&2
     exit 1
@@ -105,73 +103,15 @@ if nested_output_catalogs:
 
 expected_stages = {
     "single-call-authority",
-    "commerce-transaction-passport",
     "recursive-runtime-swarm",
-    "disclosure-and-agent-web-envelope",
 }
 expected_copy_claims = {
-    "The trust network for autonomous commerce",
     "Proof layer",
-    "Emerging agent web",
     "Every action",
     "Single agent call",
     "Multi-swarm coordination",
     "Verifiable authority",
     "Recursive delegation",
-    "Lineage",
-    "Selective disclosure",
-    "Settlement context",
-    "Across trust boundaries",
-    "Autonomous commerce",
-}
-expected_agent_web_protocols = {
-    "a2a",
-    "acp-client",
-    "acp-commerce",
-    "ag-ui",
-    "ap2",
-    "asyncapi",
-    "bbs",
-    "browser-automation",
-    "cloudevents",
-    "dsse",
-    "gmail-api",
-    "google-calendar-api",
-    "graphql-http",
-    "in-toto",
-    "kubernetes-admission",
-    "mcp",
-    "oauth2",
-    "oci",
-    "openapi",
-    "openid-connect",
-    "rpa",
-    "scim",
-    "sd-jwt-vc",
-    "sigstore",
-    "slack",
-    "slsa-provenance",
-    "spiffe",
-    "standard-webhooks",
-    "vc",
-    "x402",
-}
-expected_agent_web_negative_ids = {
-    "agent-web-external-digest-mismatch",
-    "agent-web-missing-required-signature",
-    "agent-web-unsupported-claim-not-limited",
-    "agent-web-sidecar-claim-marked-native",
-    "agent-web-x402-detached-from-order",
-    "agent-web-ap2-detached-from-order",
-    "agent-web-oci-tag-only-ref",
-    "agent-web-slsa-unverified-provenance",
-}
-expected_disclosure_negative_ids = {
-    "disclosure-lineage-forbidden-disclosed-field",
-    "disclosure-lineage-undeclared-hidden-predicate",
-    "disclosure-lineage-projection-manifest-id-mismatch",
-    "disclosure-lineage-privacy-profile-not-bound-to-transaction",
-    "disclosure-lineage-nonce-replay",
 }
 expected_swarm_negative_ids = {
     "recursive-runtime-swarm-route-plan-mismatch",
@@ -182,31 +122,11 @@ expected_product_negative_ids = {
     "product-plugin-cached-verdict",
     "product-playground-unsupported-claim",
 }
-expected_commerce_trust_network_claims = {
-    "claim.commerce.trust_market_context_bound",
-    "claim.trust_market.provider_discovery_bound",
-    "claim.trust_market.provider_selection_bound",
-}
 expected_negative_control_floor = {
     "NC-01 stale capability": ("catalog", "stale-capability"),
     "NC-02 policy hash mismatch": ("catalog", "policy-hash-mismatch"),
     "NC-03 stale continuation": ("catalog", "recursive-runtime-swarm-stale-continuation"),
     "NC-04 route plan mismatch": ("catalog", "recursive-runtime-swarm-route-plan-mismatch"),
-    "NC-05 over disclosure": ("catalog", "disclosure-lineage-excess-disclosed-field"),
-    "NC-06 settlement not binding order": ("catalog", "public-settlement-missing-commerce-order-binding"),
-    "NC-07 unreconciled reserves": (
-        "path",
-        "fixtures/proof-room/enterprise-export/valid-autonomous-commerce/negatives/catalog/enterprise-risk-reserve-state-missing/transaction-passport.json",
-    ),
-    "NC-08 double reserve": (
-        "path",
-        "fixtures/proof-room/enterprise-export/valid-autonomous-commerce/negatives/catalog/enterprise-double-consumed-reserve/transaction-passport.json",
-    ),
-    "NC-09 open appeal blocks closure": (
-        "path",
-        "fixtures/proof-room/enterprise-export/valid-autonomous-commerce/negatives/catalog/enterprise-open-appeal-facility-closure/transaction-passport.json",
-    ),
-    "NC-10 projection digest mismatch": ("catalog", "agent-web-external-digest-mismatch"),
     "NC-11 missing execution lease": (
         "path",
         "fixtures/proof-room/runtime-security/negatives/missing-execution-lease.json",
@@ -220,11 +140,6 @@ expected_negative_control_floor = {
         "path",
         "fixtures/proof-room/workflow-preflight/broader-child-scope/preflight-plan.json",
     ),
-    "NC-15 enterprise over discloses PII": (
-        "path",
-        "fixtures/proof-room/enterprise-export/valid-autonomous-commerce/negatives/catalog/enterprise-pii-overdisclosure/transaction-passport.json",
-    ),
-    "NC-16 webhook signature as authorization": ("catalog", "agent-web-unsupported-claim-not-limited"),
 }
 registered_claims = {
     claim["id"]
@@ -281,23 +196,6 @@ recursive_child_tasks = [
 ]
 if len(recursive_child_tasks) < 3:
     raise SystemExit("recursive-runtime-swarm stage must include at least 3 child tasks")
-commerce_stage_report = json.loads(
-    (
-        root
-        / "stages/commerce-transaction-passport/proof-room-bundle/verifier/report.json"
-    ).read_text()
-)
-commerce_stage_claims = set(commerce_stage_report.get("verified_claims", []))
-commerce_stage_claims.update(
-    claim.get("claim_id")
-    for claim in commerce_stage_report.get("claimResults", [])
-    if claim.get("status") == "verified"
-)
-if not expected_commerce_trust_network_claims <= commerce_stage_claims:
-    missing = expected_commerce_trust_network_claims - commerce_stage_claims
-    raise SystemExit(
-        f"commerce-transaction-passport stage missing trust-network claims: {sorted(missing)}"
-    )
 for stage in report.get("stages", []):
     fixture_id = stage.get("fixture_id")
     if stage.get("verifier_report_verdict") != "verified":
@@ -308,26 +206,8 @@ for stage in report.get("stages", []):
         raise SystemExit(f"stage CLI-vs-Proof Room verdict parity missing: {fixture_id}")
 if not non_claims.get("non_claims"):
     raise SystemExit("non-claims are empty")
-agent_web_gate = report.get("agent_web_exit_gate")
-if not isinstance(agent_web_gate, dict):
-    raise SystemExit("acceptance report missing Agent Web exit gate")
-if agent_web_gate.get("verdict") != "verified":
-    raise SystemExit("Agent Web exit gate did not verify")
-if agent_web_gate.get("standards_signoff_path") != "docs/standards/CHIO_AGENT_WEB_STANDARDS_SIGNOFF.json":
-    raise SystemExit("Agent Web exit gate missing standards sign-off path")
-if agent_web_gate.get("standards_signoff_status") != "approved":
-    raise SystemExit("Agent Web exit gate standards sign-off was not approved")
-if set(agent_web_gate.get("standards_signoff_terms", [])) != {"standard", "compatible", "native", "universal"}:
-    raise SystemExit("Agent Web exit gate standards sign-off terms mismatch")
-if set(agent_web_gate.get("source_protocols", [])) < expected_agent_web_protocols:
-    missing = expected_agent_web_protocols - set(agent_web_gate.get("source_protocols", []))
-    raise SystemExit(f"Agent Web exit gate missing protocols: {sorted(missing)}")
-if set(agent_web_gate.get("negative_case_ids", [])) < expected_agent_web_negative_ids:
-    missing = expected_agent_web_negative_ids - set(agent_web_gate.get("negative_case_ids", []))
-    raise SystemExit(f"Agent Web exit gate missing negatives: {sorted(missing)}")
-if not expected_disclosure_negative_ids <= negative_catalog_ids:
-    missing = expected_disclosure_negative_ids - negative_catalog_ids
-    raise SystemExit(f"launch acceptance missing disclosure negatives: {sorted(missing)}")
+if "agent_web_exit_gate" in report:
+    raise SystemExit("acceptance report still carries the removed Agent Web exit gate")
 if not expected_swarm_negative_ids <= negative_catalog_ids:
     missing = expected_swarm_negative_ids - negative_catalog_ids
     raise SystemExit(f"launch acceptance missing swarm negatives: {sorted(missing)}")

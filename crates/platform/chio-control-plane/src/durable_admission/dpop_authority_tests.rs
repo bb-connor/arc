@@ -13,11 +13,11 @@ use serde_json::json;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn unattached_kernel(
-    runtime: &DurableAdmissionRuntime,
+    _runtime: &DurableAdmissionRuntime,
     clock: Arc<dyn Clock>,
 ) -> Result<ChioKernel, Box<dyn std::error::Error>> {
     kernel_from_inputs(
-        crate::kernel_builder::tests::inputs(runtime.kernel_keypair())?,
+        crate::kernel_builder::tests::inputs(crate::test_keys::durable_kernel_keypair())?,
         clock,
     )
 }
@@ -58,6 +58,7 @@ fn attach_refuses_mismatched_dpop_descriptor_without_replacing_activation() -> T
     let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(1_800_000_000));
     let runtime = DurableAdmissionRuntime::open_with_clock(
         &directory.path().join("authority.db"),
+        &crate::test_keys::durable_kernel_keypair().public_key(),
         clock.clone(),
     )?;
     let authority = runtime

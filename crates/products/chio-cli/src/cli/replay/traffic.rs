@@ -9,19 +9,22 @@ use super::*;
 
 /// Dispatch `chio replay traffic` against the supplied [`TrafficArgs`].
 ///
-/// Per-frame pipeline: NDJSON parse, schema-version gate, optional tenant-sig
-/// verify, invocation validate. When `--against` is supplied, routes
+/// Per-frame pipeline: NDJSON parse, schema-version gate, tenant-sig verify,
+/// invocation validate. `--tenant-pubkey` is required: a frame is never
+/// reported as passing on structure alone. When `--against` is supplied, routes
 /// through [`run_traffic_replay`] instead.
 pub(crate) fn cmd_replay_traffic(args: &TrafficArgs) -> Result<(), CliError> {
     if let Some(against_str) = args.against.as_deref() {
         return cmd_replay_traffic_with_against(args, against_str);
     }
-    let pubkey = match args.tenant_pubkey.as_deref() {
-        Some(path) => Some(load_tenant_pubkey(path).map_err(|e| {
-            CliError::cli_other_error(format!("failed to load tenant pubkey: {e}"))
-        })?),
-        None => None,
+    let Some(tenant_pubkey_path) = args.tenant_pubkey.as_deref() else {
+        return finish_replay_failure(
+            EXIT_BAD_TENANT_SIG,
+            "chio replay traffic requires --tenant-pubkey".to_string(),
+        );
     };
+    let pubkey = load_tenant_pubkey(tenant_pubkey_path)
+        .map_err(|e| CliError::cli_other_error(format!("failed to load tenant pubkey: {e}")))?;
 
     let iter = open_ndjson(&args.from).map_err(|e| {
         CliError::cli_io_error(format!(
@@ -48,8 +51,8 @@ pub(crate) fn cmd_replay_traffic(args: &TrafficArgs) -> Result<(), CliError> {
     for record in iter {
         total = total.saturating_add(1);
         match record {
-            Ok(record) => match validate_frame(&record.frame, &args.schema, pubkey.as_ref()) {
-                Ok(()) => {
+            Ok(record) => match validate_frame(&record.frame, &args.schema, &pubkey) {
+                Ok(_verified) => {
                     passes = passes.saturating_add(1);
                     if !args.json {
                         writeln!(
@@ -243,7 +246,9 @@ pub(crate) fn finish_replay_failure(_code: i32, message: String) -> Result<(), C
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod replay_traffic_tests {
     use super::*;
-    use ed25519_dalek::{Signer, SigningKey};
+    use crate::replay_cli::frame_fixture::{
+        signed_frame, tenant_key, write_capture, write_tenant_pubkey,
+    };
 
     fn assert_replay_error(err: CliError, expected_message: &str) {
         match err {
@@ -262,78 +267,14 @@ mod replay_traffic_tests {
         }
     }
 
-    fn signing_keypair() -> SigningKey {
-        SigningKey::from_bytes(&[7u8; 32])
-    }
-
-    fn canonical_invocation() -> serde_json::Value {
-        use chio_tool_call_fabric::{Principal, ProvenanceStamp, ProviderId, ToolInvocation};
-        use std::time::SystemTime;
-        let invocation = ToolInvocation {
-            provider: ProviderId::OpenAi,
-            tool_name: "search".to_string(),
-            arguments: br#"{"q":"hello"}"#.to_vec(),
-            provenance: ProvenanceStamp {
-                provider: ProviderId::OpenAi,
-                request_id: "req_abc".to_string(),
-                api_version: "2025-10-01".to_string(),
-                principal: Principal::OpenAiOrg {
-                    org_id: "org_42".to_string(),
-                },
-                received_at: SystemTime::UNIX_EPOCH,
-            },
-            bridge_security: None,
-        };
-        let bytes = chio_core::canonical::canonical_json_bytes(&invocation).unwrap();
-        serde_json::from_slice(&bytes).unwrap()
-    }
-
-    fn signed_frame(kp: &SigningKey) -> chio_tee_frame::Frame {
-        use base64::Engine;
-        let mut frame = chio_tee_frame::Frame {
-            schema_version: chio_tee_frame::SCHEMA_VERSION.to_string(),
-            event_id: "01H7ZZZZZZZZZZZZZZZZZZZZZZ".to_string(),
-            ts: "2026-04-25T18:02:11.418Z".to_string(),
-            tee_id: "tee-prod-1".to_string(),
-            upstream: chio_tee_frame::Upstream {
-                system: chio_tee_frame::UpstreamSystem::Openai,
-                operation: "responses.create".to_string(),
-                api_version: "2025-10-01".to_string(),
-            },
-            invocation: canonical_invocation(),
-            provenance: chio_tee_frame::Provenance {
-                otel: chio_tee_frame::Otel {
-                    trace_id: "0".repeat(32),
-                    span_id: "0".repeat(16),
-                },
-                supply_chain: None,
-            },
-            request_blob_sha256: "a".repeat(64),
-            response_blob_sha256: "b".repeat(64),
-            redaction_pass_id: chio_replay_corpus::DEFAULT_REDACTION_PASS_ID.to_string(),
-            verdict: chio_tee_frame::Verdict::Allow,
-            deny_reason: None,
-            would_have_blocked: false,
-            tenant_sig: format!("ed25519:{}", "A".repeat(86)),
-        };
-        let payload = signing_payload(&frame).unwrap();
-        let sig = kp.sign(&payload);
-        let encoded = base64::engine::general_purpose::STANDARD.encode(sig.to_bytes());
-        frame.tenant_sig = format!("ed25519:{encoded}");
-        frame
-    }
+    const EVENT_ID: &str = "01H7ZZZZZZZZZZZZZZZZZZZZZZ";
 
     #[test]
     fn full_pipeline_passes_on_signed_frame() {
-        let kp = signing_keypair();
-        let frame = signed_frame(&kp);
+        let kp = tenant_key(7);
         let dir = tempfile::tempdir().unwrap();
-        let ndjson_path = dir.path().join("capture.ndjson");
-        let line = serde_json::to_string(&frame).unwrap();
-        std::fs::write(&ndjson_path, format!("{line}\n")).unwrap();
-
-        let pk_path = dir.path().join("tenant.pub");
-        std::fs::write(&pk_path, kp.verifying_key().to_bytes()).unwrap();
+        let ndjson_path = write_capture(dir.path(), &[signed_frame(&kp, EVENT_ID)]);
+        let pk_path = write_tenant_pubkey(dir.path(), &kp);
 
         let args = TrafficArgs {
             from: ndjson_path,
@@ -342,22 +283,19 @@ mod replay_traffic_tests {
             json: true,
             against: None,
             run_id: None,
+            kernel_roles: crate::KernelRoleSeedFiles::default(),
         };
         cmd_replay_traffic(&args).unwrap();
     }
 
     #[test]
     fn pipeline_surfaces_first_failure_when_signature_tampered() {
-        let kp = signing_keypair();
-        let mut frame = signed_frame(&kp);
+        let kp = tenant_key(7);
+        let mut frame = signed_frame(&kp, EVENT_ID);
         frame.tee_id = "tee-prod-2".to_string();
         let dir = tempfile::tempdir().unwrap();
-        let ndjson_path = dir.path().join("capture.ndjson");
-        let line = serde_json::to_string(&frame).unwrap();
-        std::fs::write(&ndjson_path, format!("{line}\n")).unwrap();
-
-        let pk_path = dir.path().join("tenant.pub");
-        std::fs::write(&pk_path, kp.verifying_key().to_bytes()).unwrap();
+        let ndjson_path = write_capture(dir.path(), &[frame]);
+        let pk_path = write_tenant_pubkey(dir.path(), &kp);
 
         let args = TrafficArgs {
             from: ndjson_path,
@@ -366,19 +304,16 @@ mod replay_traffic_tests {
             json: true,
             against: None,
             run_id: None,
+            kernel_roles: crate::KernelRoleSeedFiles::default(),
         };
         let err = cmd_replay_traffic(&args).unwrap_err();
         assert_replay_error(err, "tenant signature verification failed");
     }
 
     #[test]
-    fn pipeline_skips_signature_when_pubkey_absent() {
-        let kp = signing_keypair();
-        let frame = signed_frame(&kp);
+    fn pipeline_refuses_without_tenant_pubkey() {
         let dir = tempfile::tempdir().unwrap();
-        let ndjson_path = dir.path().join("capture.ndjson");
-        let line = serde_json::to_string(&frame).unwrap();
-        std::fs::write(&ndjson_path, format!("{line}\n")).unwrap();
+        let ndjson_path = write_capture(dir.path(), &[signed_frame(&tenant_key(7), EVENT_ID)]);
 
         let args = TrafficArgs {
             from: ndjson_path,
@@ -387,8 +322,10 @@ mod replay_traffic_tests {
             json: true,
             against: None,
             run_id: None,
+            kernel_roles: crate::KernelRoleSeedFiles::default(),
         };
-        cmd_replay_traffic(&args).unwrap();
+        let err = cmd_replay_traffic(&args).unwrap_err();
+        assert_replay_error(err, "requires --tenant-pubkey");
     }
 
     #[test]
@@ -400,10 +337,11 @@ mod replay_traffic_tests {
         let args = TrafficArgs {
             from: ndjson_path,
             schema: "chio-tee-frame.v1".to_string(),
-            tenant_pubkey: None,
+            tenant_pubkey: Some(write_tenant_pubkey(dir.path(), &tenant_key(7))),
             json: true,
             against: None,
             run_id: None,
+            kernel_roles: crate::KernelRoleSeedFiles::default(),
         };
         let err = cmd_replay_traffic(&args).unwrap_err();
         assert_replay_error(err, "ndjson");

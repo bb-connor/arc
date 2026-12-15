@@ -3,18 +3,19 @@
 pub mod supplemental;
 
 use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use chio_core_types::capability::attenuation::{
-    compute_attenuation_witness, delegate, scope_hash, AttenuationProof,
+    compute_attenuation_witness, delegate, scope_hash, AttenuationProof, DelegationLink,
+    DelegationParent,
 };
 use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core_types::capability::token::{
     CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody,
 };
 use chio_core_types::crypto::{
-    sha256_hex, AuthorityRole, DisjointRoleKeys, KeySet, Keypair, RoleSigner,
+    sha256_hex, AuthorityRole, DisjointRoleKeys, KeySet, Keypair, PublicKey, RoleSigner, Signer,
 };
 use chio_core_types::ScopeAttenuation;
 use chio_kernel::admission_operation::{
@@ -23,6 +24,7 @@ use chio_kernel::admission_operation::{
 use chio_kernel::dpop::authority::{DpopReplayAuthority, DpopReplayAuthorityInput};
 use chio_kernel::dpop::replay_source::{DpopReplaySourceBinding, DpopReplaySourcePort};
 use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
+use chio_kernel::test_support::RetainedTestOrigins;
 use chio_kernel::{
     AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
     ToolServerConnection,
@@ -39,6 +41,20 @@ pub fn issuer() -> Keypair {
 pub fn parent_key() -> Keypair {
     Keypair::from_seed(&[32; 32])
 }
+/// The root process's Subject signer, as an operator seed file provides it.
+pub fn parent_signer() -> Arc<RoleSigner> {
+    Arc::new(RoleSigner::new(
+        AuthorityRole::Subject,
+        Arc::new(parent_key()),
+    ))
+}
+/// A fresh Subject signer standing in for one operator-provisioned file.
+pub fn subject_signer(seed: u8) -> Arc<RoleSigner> {
+    Arc::new(RoleSigner::new(
+        AuthorityRole::Subject,
+        Arc::new(Keypair::from_seed(&[seed; 32])),
+    ))
+}
 pub fn receipt_key() -> Keypair {
     Keypair::from_seed(&[83; 32])
 }
@@ -47,6 +63,34 @@ pub fn dispatch_key() -> Keypair {
 }
 pub fn approver_key() -> Keypair {
     Keypair::from_seed(&[87; 32])
+}
+/// A Checkpoint-role key, distinct from every kernel slot.
+pub fn checkpoint_signer() -> RoleSigner {
+    RoleSigner::new(
+        AuthorityRole::Checkpoint,
+        Arc::new(Keypair::from_seed(&[89; 32])),
+    )
+}
+
+/// Retained tool originals for one kernel directory. A reopened kernel in
+/// the same test process resolves the originals its predecessor retained.
+pub fn retained_origins(path: &Path) -> Result<Arc<RetainedTestOrigins>> {
+    static ORIGINS: OnceLock<Mutex<BTreeMap<PathBuf, Arc<RetainedTestOrigins>>>> = OnceLock::new();
+    let mut origins = ORIGINS
+        .get_or_init(Default::default)
+        .lock()
+        .map_err(|_| "retained origins lock poisoned")?;
+    Ok(origins
+        .entry(path.to_path_buf())
+        .or_insert_with(RetainedTestOrigins::new)
+        .clone())
+}
+/// The host's Manifest-role key for native servers such as mailboxes.
+pub fn manifest_signer() -> RoleSigner {
+    RoleSigner::new(
+        AuthorityRole::Manifest,
+        Arc::new(Keypair::from_seed(&[88; 32])),
+    )
 }
 
 /// This fixed test enrollment survives reopen independently of the journal.
@@ -190,17 +234,21 @@ fn kernel_with_artifacts_and_clock(
         issuer().public_key(),
         scope_hash(&scope(&["append", "read"]))?,
     )?;
-    let receipts = SqliteReceiptStore::open(path.join("receipts.db"), receipt_trust)?;
+    let receipts = SqliteReceiptStore::open(path.join("receipts.db"), receipt_trust)?
+        .with_export_signer_keys(Arc::new(capability_keys()?));
     // Match the production host's startup barrier. A reopened writer verifies
     // its persisted head asynchronously and must stay closed until that ends.
     receipts.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
     kernel.set_receipt_store(Box::new(receipts))?;
     kernel.set_revocation_store(Box::new(authority.revocation_store()));
     kernel.set_budget_store(Box::new(authority.budget_store()));
+    let origins = retained_origins(path)?;
     kernel.set_durable_admission_store(
         Arc::new(authority.admission_operation_store()),
         Arc::new(authority.tool_outcome_store()),
         authority.mutation_fence(),
+        origins.clone(),
+        origins,
     )?;
     if let Some(dpop_authority) = dpop_authority {
         kernel.set_operation_owned_dpop_authority(dpop_authority)?;
@@ -348,16 +396,38 @@ pub fn limits(max_calls: u32) -> ProcessLimits {
 
 pub fn child(
     parent: &CapabilityToken,
-    parent_key: &Keypair,
+    parent_key: &RoleSigner,
     id: &str,
-    child_key: &Keypair,
+    child_key: &PublicKey,
     scope: ChioScope,
 ) -> Result<CapabilityToken> {
+    let chain = delegation_chain(parent, parent_key, child_key, &scope)?;
+    signed_child(parent, parent_key, id, child_key, scope, chain)
+}
+
+/// The parent's chain plus one Subject-signed hop from `parent_key` to
+/// `child_key`, anchored at the kernel's pinned root scope.
+pub fn delegation_chain(
+    parent: &CapabilityToken,
+    parent_key: &RoleSigner,
+    child_key: &PublicKey,
+    scope: &ChioScope,
+) -> Result<Vec<DelegationLink>> {
+    // The root's own scope anchors a plain root; a delegated parent keeps
+    // the anchor its first hop recorded.
+    let trusted_scope_hash = match parent.delegation_chain.first() {
+        Some(first) => first.scope_hash.clone(),
+        None => scope_hash(&parent.scope)?,
+    };
     let receipt = delegate(
-        parent,
-        &scope,
+        DelegationParent {
+            token: parent,
+            issuer_key: &issuer().public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
+        scope,
         parent_key,
-        &child_key.public_key(),
+        child_key,
         ScopeAttenuation {
             budget_share_bps: Some(parent.budget_share_bps.unwrap_or(10_000).min(1_000)),
             ..Default::default()
@@ -365,15 +435,36 @@ pub fn child(
         parent.issued_at,
         [11; 16],
     )?;
-    Ok(CapabilityToken::sign_attenuated(
+    Ok(receipt.complete_chain())
+}
+
+/// Issue a child over `chain` under the kernel's Capability key.
+/// `parent_key` is the parent Subject that signed the final hop.
+pub fn signed_child(
+    parent: &CapabilityToken,
+    parent_key: &RoleSigner,
+    id: &str,
+    child_key: &PublicKey,
+    scope: ChioScope,
+    chain: Vec<DelegationLink>,
+) -> Result<CapabilityToken> {
+    // The unsigned key table carries exactly the distinct link delegators.
+    let mut delegators: BTreeMap<_, _> = parent
+        .keys
+        .iter()
+        .flat_map(|keys| keys.iter().map(|(id, key)| (*id, key.clone())))
+        .collect();
+    let parent_public = parent_key.public_key()?;
+    delegators.insert(parent_public.id(), parent_public);
+    Ok(CapabilityToken::sign_attenuated_with_keys(
         CapabilityTokenAttenuationBody {
             body: CapabilityTokenBody {
                 id: id.to_owned(),
-                issuer: issuer().public_key(),
-                subject: child_key.public_key(),
+                issuer: issuer().public_key().id(),
+                subject: child_key.id(),
                 issued_at: parent.issued_at,
                 expires_at: parent.expires_at,
-                delegation_chain: receipt.complete_chain(),
+                delegation_chain: chain,
                 aggregate_invocation_budget: parent.aggregate_invocation_budget.clone(),
                 scope: scope.clone(),
             },
@@ -386,6 +477,15 @@ pub fn child(
             },
             budget_share_bps: Some(parent.budget_share_bps.unwrap_or(10_000).min(1_000)),
         },
-        &issuer(),
+        KeySet::from_untrusted_entries(delegators)?,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer())),
     )?)
+}
+
+/// Capability-role keys a host passes to verify dynamic children.
+pub fn capability_keys() -> Result<DisjointRoleKeys> {
+    Ok(DisjointRoleKeys::from_pins([(
+        AuthorityRole::Capability,
+        issuer().public_key(),
+    )])?)
 }

@@ -162,9 +162,9 @@ and `delegate`. Any other operation, and any two-part scope, is rejected.
 
 Set one of these environment variables on the admission controller deployment:
 
-- `CHIO_TRUSTED_ISSUER_KEY`: a single hex-encoded Ed25519 public key for the
-  Chio authority that signs workload capability tokens
-- `CHIO_TRUSTED_ISSUER_KEYS`: a comma-separated list of trusted issuer keys for
+- `CHIO_TRUSTED_ISSUER_KEY`: one ML-DSA-87 public key in `pk1.` text for the
+  Chio Capability authority that signs workload capability tokens
+- `CHIO_TRUSTED_ISSUER_KEYS`: a comma-separated list of `pk1.` issuer keys for
   rotation or multi-authority deployments
 
 If both are present, the controller trusts the union of those keys.

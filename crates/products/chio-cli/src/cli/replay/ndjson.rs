@@ -1,5 +1,5 @@
 // Line-buffered NDJSON iterator for `chio replay traffic`.
-// Yields strongly-typed `chio_tee_frame::Frame` records; malformed lines
+// Yields strongly-typed `chio_tee_frame::UnverifiedFrame` records; malformed lines
 // surface as [`NdjsonError`] without panicking. Schema validation and
 // signature verification are layered on top in `cli/replay/validate.rs`.
 
@@ -46,12 +46,12 @@ pub struct FrameRecord {
     /// 1-based line number in the source NDJSON stream.
     pub line: u64,
     /// Decoded frame.
-    pub frame: chio_tee_frame::Frame,
+    pub frame: chio_tee_frame::UnverifiedFrame,
 }
 
-/// Iterator over `chio_tee_frame::Frame` records read from an NDJSON
+/// Iterator over `chio_tee_frame::UnverifiedFrame` records read from an NDJSON
 /// stream. Blank lines (zero-length after trim) are skipped silently;
-/// every other line must decode into a typed [`Frame`] or the iterator
+/// every other line must decode into a typed [`chio_tee_frame::UnverifiedFrame`] or the iterator
 /// yields a structured [`NdjsonError`].
 ///
 /// The iterator does NOT validate the schema beyond serde's
@@ -131,7 +131,7 @@ impl<R: std::io::BufRead> Iterator for FrameIter<R> {
             if slice.iter().all(|b| b.is_ascii_whitespace()) {
                 continue;
             }
-            let frame: chio_tee_frame::Frame = match crate::input::decode(slice, MAX_LINE_BYTES) {
+            let frame: chio_tee_frame::UnverifiedFrame = match crate::input::decode(slice, MAX_LINE_BYTES) {
                 Ok(f) => f,
                 Err(error) => {
                     return Some(Err(NdjsonError::Parse {
@@ -165,36 +165,10 @@ mod replay_ndjson_tests {
     use super::*;
 
     fn good_frame_json() -> String {
-        // Mirrors the `good_frame()` helper in chio-tee-frame's test
-        // suite. Crockford-base32 ULID, RFC3339 ms-precision timestamp,
-        // 64-char lower-hex blob hashes, `Allow` verdict so the
-        // deny-reason gate stays clean.
-        let frame = chio_tee_frame::Frame {
-            schema_version: chio_tee_frame::SCHEMA_VERSION.to_string(),
-            event_id: "01H7ZZZZZZZZZZZZZZZZZZZZZZ".to_string(),
-            ts: "2026-04-25T18:02:11.418Z".to_string(),
-            tee_id: "tee-prod-1".to_string(),
-            upstream: chio_tee_frame::Upstream {
-                system: chio_tee_frame::UpstreamSystem::Openai,
-                operation: "responses.create".to_string(),
-                api_version: "2025-10-01".to_string(),
-            },
-            invocation: serde_json::json!({"tool":"noop"}),
-            provenance: chio_tee_frame::Provenance {
-                otel: chio_tee_frame::Otel {
-                    trace_id: "0".repeat(32),
-                    span_id: "0".repeat(16),
-                },
-                supply_chain: None,
-            },
-            request_blob_sha256: "a".repeat(64),
-            response_blob_sha256: "b".repeat(64),
-            redaction_pass_id: chio_replay_corpus::DEFAULT_REDACTION_PASS_ID.to_string(),
-            verdict: chio_tee_frame::Verdict::Allow,
-            deny_reason: None,
-            would_have_blocked: false,
-            tenant_sig: format!("ed25519:{}", "A".repeat(86)),
-        };
+        let frame = crate::replay_cli::frame_fixture::signed_frame(
+            &crate::replay_cli::frame_fixture::tenant_key(7),
+            "01H7ZZZZZZZZZZZZZZZZZZZZZZ",
+        );
         serde_json::to_string(&frame).unwrap()
     }
 

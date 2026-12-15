@@ -197,7 +197,7 @@ def verified_receipts(binary, data, key):
             "verify",
             "--input",
             private / "receipts.ndjson",
-            "--trusted-kernel-pubkey",
+            "--trusted-receipt-key",
             private / "kernel.pub",
         )
     verification_evidence(verification, len(receipts))

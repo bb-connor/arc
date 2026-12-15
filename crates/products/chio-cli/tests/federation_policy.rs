@@ -34,6 +34,16 @@ use chio_store_sqlite::{SqliteBudgetStore, SqliteReceiptStore};
 use chio_test_support::loopback::{reserve_listen_addr, skip_when_loopback_bind_denied};
 use reqwest::blocking::Client;
 
+/// The enrolled own-organization FederationIdentity key that signs every
+/// policy record in these tests.
+fn federation_identity() -> Keypair {
+    Keypair::from_seed(&[61; 32])
+}
+
+fn federation_identity_key() -> String {
+    federation_identity().public_key().to_text()
+}
+
 fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -102,6 +112,8 @@ fn spawn_trust_service(
             federation_policies_file
                 .to_str()
                 .expect("federation policies file path"),
+            "--federation-identity-key",
+            &federation_identity_key(),
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -225,8 +237,7 @@ fn make_policy_record(
         visibility_only_without_activation: true,
         note: Some("permissionless federation policy".to_string()),
     };
-    let signing_key = Keypair::generate();
-    let policy = SignedFederatedOpenAdmissionPolicy::sign(artifact, &signing_key)
+    let policy = SignedFederatedOpenAdmissionPolicy::sign(artifact, &federation_identity())
         .expect("sign open-admission policy");
     FederationAdmissionPolicyRecord {
         schema: FEDERATION_ADMISSION_POLICY_RECORD_SCHEMA.to_string(),
@@ -434,6 +445,8 @@ fn federation_policy_cli_supports_upsert_list_get_and_delete() {
             input_path.to_str().expect("policy input path"),
             "--federation-policies-file",
             registry_path.to_str().expect("registry path"),
+            "--federation-identity-key",
+            &federation_identity_key(),
         ])
         .output()
         .expect("run federation policy upsert");
@@ -464,6 +477,8 @@ fn federation_policy_cli_supports_upsert_list_get_and_delete() {
             "list",
             "--federation-policies-file",
             registry_path.to_str().expect("registry path"),
+            "--federation-identity-key",
+            &federation_identity_key(),
         ])
         .output()
         .expect("run federation policy list");
@@ -492,6 +507,8 @@ fn federation_policy_cli_supports_upsert_list_get_and_delete() {
             "policy-cli",
             "--federation-policies-file",
             registry_path.to_str().expect("registry path"),
+            "--federation-identity-key",
+            &federation_identity_key(),
         ])
         .output()
         .expect("run federation policy get");
@@ -517,6 +534,8 @@ fn federation_policy_cli_supports_upsert_list_get_and_delete() {
             "policy-cli",
             "--federation-policies-file",
             registry_path.to_str().expect("registry path"),
+            "--federation-identity-key",
+            &federation_identity_key(),
         ])
         .output()
         .expect("run federation policy delete");
@@ -529,6 +548,49 @@ fn federation_policy_cli_supports_upsert_list_get_and_delete() {
     let delete_body: serde_json::Value =
         serde_json::from_slice(&delete.stdout).expect("parse delete output");
     assert_eq!(delete_body["deleted"], true);
+}
+
+#[test]
+fn federation_policy_cli_refuses_a_record_outside_the_enrolled_keys() {
+    let temporary = chio_test_support::private_tempdir().expect("private authority fixture");
+    let dir = temporary.path();
+    let registry_path = dir.join("federation-policies.json");
+    let input_path = dir.join("policy.json");
+    let record = make_policy_record(
+        "policy-unenrolled",
+        vec![GenericTrustAdmissionClass::PublicUntrusted],
+        FederationAdmissionAntiSybilControls::default(),
+        None,
+    );
+    fs::write(
+        &input_path,
+        serde_json::to_vec_pretty(&record).expect("serialize policy input"),
+    )
+    .expect("write policy input");
+    let other_key = Keypair::from_seed(&[62; 32]).public_key().to_text();
+
+    for pins in [
+        vec![],
+        vec!["--federation-identity-key", other_key.as_str()],
+    ] {
+        let mut args = vec![
+            "trust",
+            "federation-policy",
+            "upsert",
+            "--input",
+            input_path.to_str().expect("policy input path"),
+            "--federation-policies-file",
+            registry_path.to_str().expect("registry path"),
+        ];
+        args.extend(pins);
+        let upsert = Command::new(env!("CARGO_BIN_EXE_chio"))
+            .current_dir(workspace_root())
+            .args(&args)
+            .output()
+            .expect("run federation policy upsert");
+        assert!(!upsert.status.success(), "{args:?} must be refused");
+        assert!(!registry_path.exists(), "nothing is written on refusal");
+    }
 }
 
 #[test]

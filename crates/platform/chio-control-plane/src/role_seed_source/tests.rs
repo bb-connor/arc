@@ -27,20 +27,23 @@ fn role_seed_directory_returns_none_for_an_absent_role_and_err_for_a_wrong_bindi
         })
     })?;
     assert!(absent.is_none());
-    assert!(directory
-        .read_slot(role, |_, _| present(AuthorityRole::Receipt, b'1'))
-        .is_err());
-    assert!(directory
-        .read_slot(role, |_, _| Err(CliError::Io(
+    assert!(matches!(
+        directory.read_slot(role, |_, _| present(AuthorityRole::Receipt, b'1')),
+        Err(SeedSourceError)
+    ));
+    assert!(matches!(
+        directory.read_slot(role, |_, _| Err(CliError::Io(
             std::io::ErrorKind::PermissionDenied.into()
-        )))
-        .is_err());
-    assert!(directory
-        .read_slot(role, |_, binding| Err(CliError::MissingSeed {
+        ))),
+        Err(SeedSourceError)
+    ));
+    assert!(matches!(
+        directory.read_slot(role, |_, binding| Err(CliError::MissingSeed {
             binding,
             path: "other.seed".into()
-        }))
-        .is_err());
+        })),
+        Err(SeedSourceError)
+    ));
     Ok(())
 }
 
@@ -50,13 +53,15 @@ fn directory_cannot_read_unrelated_roles_or_implicitly_use_the_working_directory
     let empty = RoleSeedDirectory::new("");
     for role in AuthorityRole::ALL {
         if !AuthorityProfile::All.requires(role) {
-            assert!(directory
-                .read_slot(role, |_, _| panic!("unexpected read"))
-                .is_err());
+            assert!(matches!(
+                directory.read_slot(role, |_, _| panic!("unexpected read")),
+                Err(SeedSourceError)
+            ));
         }
-        assert!(empty
-            .read_slot(role, |_, _| panic!("unexpected read"))
-            .is_err());
+        assert!(matches!(
+            empty.read_slot(role, |_, _| panic!("unexpected read")),
+            Err(SeedSourceError)
+        ));
     }
 }
 
@@ -110,12 +115,13 @@ fn directory_preserves_every_requested_identity() -> Result<(), Box<dyn std::err
             .ok_or(SeedSourceError)?;
         assert_eq!(signer.role(), role);
         assert_eq!(signer.public_key()?.id(), expected);
-        assert!(directory
-            .read_slot(role, |path, _| Err(CliError::MissingSeed {
+        assert!(matches!(
+            directory.read_slot(role, |path, _| Err(CliError::MissingSeed {
                 binding: SeedBinding::KeyLogBootstrap,
                 path: path.into()
-            }))
-            .is_err());
+            })),
+            Err(SeedSourceError)
+        ));
     }
     Ok(())
 }
@@ -155,16 +161,31 @@ fn pinned_loader_uses_the_requested_role_filename_and_binding() -> Result<(), Cl
 
 #[test]
 fn empty_directory_and_exempt_roles_refuse_before_reading() -> Result<(), CliError> {
-    for (dir, role) in [
-        ("", AuthorityRole::OperatorConfig),
-        ("operator", AuthorityRole::ExemptJws),
-        ("operator", AuthorityRole::ExemptDsse),
+    for (dir, role, message) in [
+        (
+            "",
+            AuthorityRole::OperatorConfig,
+            "a role seed directory is required",
+        ),
+        (
+            "operator",
+            AuthorityRole::ExemptJws,
+            "exempt signing roles cannot use the pinned wrapper loader",
+        ),
+        (
+            "operator",
+            AuthorityRole::ExemptDsse,
+            "exempt signing roles cannot use the pinned wrapper loader",
+        ),
     ] {
         let expected = present(role, b'7')?.public_key();
         let enrolled = DisjointRoleKeys::from_pins([(role, expected.clone())])?;
-        assert!(RoleSeedDirectory::new(dir)
+        match RoleSeedDirectory::new(dir)
             .read_pinned(role, &expected, &enrolled, |_, _| panic!("unexpected read"))
-            .is_err());
+        {
+            Ok(_) => return Err(CliError::cli_other_error(format!("{role:?} was loaded"))),
+            Err(error) => assert!(error.to_string().contains(message), "{error}"),
+        }
     }
     Ok(())
 }

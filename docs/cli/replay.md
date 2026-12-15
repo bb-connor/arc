@@ -1,7 +1,7 @@
 # `chio replay`
 
 Re-evaluate a captured receipt log (or tee NDJSON stream) against the
-current build. Re-verifies every Ed25519 signature, recomputes the Merkle
+current build. Re-verifies every ML-DSA-87 signature, recomputes the Merkle
 root incrementally, and reports the first divergence by byte offset and
 JSON pointer.
 
@@ -128,7 +128,7 @@ verbatim.
 | ---- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | 0    | clean match         | Every receipt (or tee frame) verifies, the Merkle root recomputes, and matches `--expect-root` if supplied.                              |
 | 10   | verdict drift       | A receipt's allow / deny decision differs from what the current build issues for the same input. Also fires when `--expect-root` mismatches. |
-| 20   | signature mismatch  | Ed25519 verification failed on at least one receipt's or frame's `tenant_sig`.                                                           |
+| 20   | signature mismatch  | ML-DSA-87 verification failed on at least one receipt or frame `tenant_sig`, or the required trust key was not supplied.                |
 | 30   | parse error         | Malformed JSON or a missing required field. Structural failure before schema validation.                                                 |
 | 40   | schema mismatch     | Unsupported `schema_version`, or schema validation failed against the canonical-JSON schema set.                                     |
 | 50   | redaction mismatch  | The recorded `redaction_pass_id` is unavailable, or rerunning the redaction manifest produces a different result.                        |
@@ -149,7 +149,8 @@ mode reuses it without modification.
 | `--expect-root` hex differs from computed  | 10   |
 | Verdict flipped (allow -> deny or inverse) | 10   |
 | Guard set added or removed                 | 10   |
-| `tenant_sig` Ed25519 verification failed   | 20   |
+| `tenant_sig` verification failed           | 20   |
+| `--tenant-pubkey` not supplied             | 20   |
 | NDJSON line not parseable as JSON          | 30   |
 | Required field missing                     | 30   |
 | `schema_version` unknown                   | 40   |
@@ -194,8 +195,10 @@ The interplay with the tee-replay subsystem:
   (`crates/trust/chio-tee/`) writes NDJSON capture files in
   `verdict-only`, `shadow`, and `enforce` modes. See the tee replay
   harness contract in `spec/PROTOCOL.md`.
-- The goldens-replay subsystem owns the consumer. `chio replay --from-tee <capture.ndjson>`
-  re-verifies every frame's `tenant_sig`, re-derives the verdict, and
+- The goldens-replay subsystem owns the consumer. `chio replay --from-tee <capture.ndjson>
+  --tenant-pubkey <file>` re-verifies every frame's `tenant_sig` under
+  the pinned `CaptureFrame` key (one canonical `pk1.` key, no trailing
+  newline), re-derives the verdict, and
   recomputes the root. The exit-code registry is the goldens-replay subsystem's; the tee-replay subsystem does not
   define new codes.
 - Graduation path: a captured tee session graduates into the goldens

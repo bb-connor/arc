@@ -15,6 +15,14 @@ fn trust_serve_help_names_the_access_config_and_no_shared_secret_flag() {
     );
     let stdout = String::from_utf8(output.stdout).expect("help output is utf8");
     assert!(stdout.contains("--access-config"), "{stdout}");
+    for pin_file in [
+        "--runtime-attestation-import-signers-file",
+        "--trusted-passport-verifier-policy-keys-file",
+        "--trusted-partner-issuers-file",
+        "--trust-service-attestation-seed-file",
+    ] {
+        assert!(stdout.contains(pin_file), "{pin_file} missing: {stdout}");
+    }
     for removed in [
         "--service-token",
         "--tenant-read-token",

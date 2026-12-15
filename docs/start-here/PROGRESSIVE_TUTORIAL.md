@@ -98,10 +98,9 @@ dedicated admin token for its admin endpoints. Reusing one value across
 roles is refused, and so is a wrapped command that differs from the one the
 policy binds.
 
-The edge also pins the trust service's current capability authority key,
-presents a fourth credential, the workload token, which the trust service
-accepts only for capability issuance, and keeps its session state in a
-database whose resumable sessions are signed with a dedicated keyring.
+The edge issues capabilities from its own local authority and keeps its
+session state in a database whose resumable sessions are signed with a
+dedicated keyring.
 
 ```bash
 python3 - <<'PY' > tutorial-resume-hmac-keyring.json
@@ -112,14 +111,9 @@ print(json.dumps({"schema": "chio.remote-mcp.resume-hmac-keyring.v1",
                   "previous": []}, indent=2))
 PY
 chmod 0600 tutorial-resume-hmac-keyring.json
-AUTHORITY_KEY="$(curl --silent --fail \
-  --header "Authorization: Bearer demo-control-token" \
-  http://127.0.0.1:8940/v1/authority \
-  | python3 -c 'import json, sys; print(json.load(sys.stdin)["publicKey"])')"
 chio \
   --control-url http://127.0.0.1:8940 \
   --control-token demo-control-token \
-  --control-authority-public-key "$AUTHORITY_KEY" \
   mcp serve-http \
   --policy tutorial-policy.yaml \
   --server-id tutorial-echo \
@@ -128,7 +122,6 @@ chio \
   --listen 127.0.0.1:8931 \
   --auth-token demo-token \
   --admin-token demo-admin-token \
-  --remote-authority-workload-token demo-workload-token \
   --session-db "$PWD/tutorial-sessions.sqlite3" \
   --resume-hmac-keyring "$PWD/tutorial-resume-hmac-keyring.json" \
   --signed-manifest "$PWD/tutorial-security/signed-manifest.json" \

@@ -79,6 +79,7 @@ pub(super) fn assemble_transaction_passport(
     passport_id: &str,
     issued_at: &str,
     out: &Path,
+    issuer: &chio_core::crypto::RoleSigner,
     json_output: bool,
 ) -> Result<(), CliError> {
     if passport_id.trim().is_empty() {
@@ -117,29 +118,18 @@ pub(super) fn assemble_transaction_passport(
     write_json_line_file(&evidence_graph_path, &graph)?;
     let evidence_graph_bytes = crate::input::read(&evidence_graph_path)?;
 
-    let keypair = super::collect::proof_collect_bundle_signer_from_env()?;
     let mut passport = serde_json::json!({
         "schema": TRANSACTION_PASSPORT_SCHEMA,
         "id": passport_id,
         "issued_at": issued_at,
-        "issuer": format!("did:chio:{}", keypair.public_key().to_hex()),
         "evidence_graph_sha256": chio_core::sha256_hex(&evidence_graph_bytes),
         "evidence_graph_path": "evidence-graph.json",
         "claim_set_sha256": claim_set_sha256,
         "claim_set_path": "claim-set.json",
         "verifier_policy_sha256": chio_core::sha256_hex(&verifier_policy_bytes),
-        "verifier_policy_path": "verifier-policy.json",
-        "signature": ""
+        "verifier_policy_path": "verifier-policy.json"
     });
-    let typed_passport: chio_control_plane::transaction_passport::TransactionPassport =
-        crate::input::project(passport.clone())?;
-    passport["signature"] = serde_json::Value::String(
-        chio_control_plane::transaction_passport::sign_transaction_passport(
-            &typed_passport,
-            &keypair,
-        )
-        .map_err(map_proof_error)?,
-    );
+    sign_transaction_passport_value(&mut passport, issuer)?;
     let passport_path = out.join("transaction-passport.json");
     write_json_line_file(&passport_path, &passport)?;
 

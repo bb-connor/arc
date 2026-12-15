@@ -286,6 +286,84 @@ pub const TRANSACTION_NEGATIVE_CASE_MISMATCH: ErrorCodeSpec = ErrorCodeSpec {
     consumed_by: &["chio-transaction-passport", "chio-cli", "chio-proof-room"],
 };
 
+pub const TRANSACTION_RUNTIME_SECURITY_CLAIMS_REMOVED: ErrorCodeSpec = ErrorCodeSpec {
+    urn: "urn:chio:error:transaction:runtime-security-claims-removed",
+    domain: Domain::Transaction,
+    severity: Severity::Error,
+    summary: "The verifier policy requires runtime-security claims, and that claim family was removed from Chio.",
+    help: "Remove the runtime-security claims from the verifier policy. No Chio verifier checks them, so a policy that requires them is refused.",
+    string_code: "CHIO-TRANSACTION-RUNTIME-SECURITY-CLAIMS-REMOVED",
+    jsonrpc_code: None,
+    since: "0.1.0",
+    stability: "stable",
+    consumed_by: &["chio-cli", "chio-proof-room"],
+};
+
+pub const TRANSACTION_TRUST_MARKET_CLAIMS_REMOVED: ErrorCodeSpec = ErrorCodeSpec {
+    urn: "urn:chio:error:transaction:trust-market-claims-removed",
+    domain: Domain::Transaction,
+    severity: Severity::Error,
+    summary: "The verifier policy requires trust-market claims, and that claim family was removed from Chio.",
+    help: "Remove the trust-market claims from the verifier policy. No Chio verifier checks them, so a policy that requires them is refused.",
+    string_code: "CHIO-TRANSACTION-TRUST-MARKET-CLAIMS-REMOVED",
+    jsonrpc_code: None,
+    since: "0.1.0",
+    stability: "stable",
+    consumed_by: &["chio-cli", "chio-proof-room"],
+};
+
+pub const TRANSACTION_COMMERCE_ORDER_CLAIMS_REMOVED: ErrorCodeSpec = ErrorCodeSpec {
+    urn: "urn:chio:error:transaction:commerce-order-claims-removed",
+    domain: Domain::Transaction,
+    severity: Severity::Error,
+    summary: "The verifier policy requires commerce-order claims, and that claim family was removed from Chio.",
+    help: "Remove the commerce-order claims from the verifier policy. No Chio verifier checks them, so a policy that requires them is refused.",
+    string_code: "CHIO-TRANSACTION-COMMERCE-ORDER-CLAIMS-REMOVED",
+    jsonrpc_code: None,
+    since: "0.1.0",
+    stability: "stable",
+    consumed_by: &["chio-cli", "chio-proof-room"],
+};
+
+pub const TRANSACTION_ENTERPRISE_EXPORT_CLAIMS_REMOVED: ErrorCodeSpec = ErrorCodeSpec {
+    urn: "urn:chio:error:transaction:enterprise-export-claims-removed",
+    domain: Domain::Transaction,
+    severity: Severity::Error,
+    summary: "The verifier policy requires enterprise-export claims, and that claim family was removed from Chio.",
+    help: "Remove the enterprise-export claims from the verifier policy. No Chio verifier checks them, so a policy that requires them is refused.",
+    string_code: "CHIO-TRANSACTION-ENTERPRISE-EXPORT-CLAIMS-REMOVED",
+    jsonrpc_code: None,
+    since: "0.1.0",
+    stability: "stable",
+    consumed_by: &["chio-cli", "chio-proof-room"],
+};
+
+pub const TRANSACTION_AGENT_WEB_CLAIMS_REMOVED: ErrorCodeSpec = ErrorCodeSpec {
+    urn: "urn:chio:error:transaction:agent-web-claims-removed",
+    domain: Domain::Transaction,
+    severity: Severity::Error,
+    summary: "The verifier policy requires agent-web claims, and that claim family was removed from Chio.",
+    help: "Remove the agent-web claims from the verifier policy. No Chio verifier checks them, so a policy that requires them is refused.",
+    string_code: "CHIO-TRANSACTION-AGENT-WEB-CLAIMS-REMOVED",
+    jsonrpc_code: None,
+    since: "0.1.0",
+    stability: "stable",
+    consumed_by: &["chio-cli", "chio-proof-room"],
+};
+
+pub const TRANSACTION_RISK_CLAIMS_REMOVED: ErrorCodeSpec = ErrorCodeSpec {
+    urn: "urn:chio:error:transaction:risk-claims-removed",
+    domain: Domain::Transaction,
+    severity: Severity::Error,
+    summary: "The verifier policy requires risk claims, and that claim family was removed from Chio.",
+    help: "Remove the risk claims from the verifier policy. No Chio verifier checks them, so a policy that requires them is refused.",
+    string_code: "CHIO-TRANSACTION-RISK-CLAIMS-REMOVED",
+    jsonrpc_code: None,
+    since: "0.1.0",
+    stability: "stable",
+    consumed_by: &["chio-cli", "chio-proof-room"],
+};
+
 pub const CAPABILITY_SCOPE_EXCEEDED: ErrorCodeSpec = ErrorCodeSpec {
     urn: "urn:chio:error:capability:scope-exceeded",
     domain: Domain::Capability,
@@ -4143,6 +4221,12 @@ pub static ERROR_CODES: &[ErrorCodeSpec] = &[
     TRANSACTION_VERIFIER_FEATURE_UNSUPPORTED,
     TRANSACTION_VERIFIER_CONTEXT_INVALID,
     TRANSACTION_NEGATIVE_CASE_MISMATCH,
+    TRANSACTION_RUNTIME_SECURITY_CLAIMS_REMOVED,
+    TRANSACTION_TRUST_MARKET_CLAIMS_REMOVED,
+    TRANSACTION_COMMERCE_ORDER_CLAIMS_REMOVED,
+    TRANSACTION_ENTERPRISE_EXPORT_CLAIMS_REMOVED,
+    TRANSACTION_AGENT_WEB_CLAIMS_REMOVED,
+    TRANSACTION_RISK_CLAIMS_REMOVED,
     CAPABILITY_SCOPE_EXCEEDED,
     CAPABILITY_EXPIRED,
     CAPABILITY_REVOKED,

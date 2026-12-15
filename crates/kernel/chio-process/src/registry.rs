@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use chio_core_types::capability::token::CapabilityToken;
-use chio_core_types::crypto::{AuthorityRole, Keypair};
+use chio_core_types::crypto::{AuthorityRole, PublicKey, RoleKeyResolver, RoleSigner};
 use chio_kernel::admission_operation::DurableAdmissionMode;
 use chio_kernel::{ChioKernel, ToolInvocationContext};
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,9 @@ pub struct ChildSubmission<'a> {
     pub budget_share_bps: u16,
     /// Host-selected ceiling for dynamic workers in this pinned run profile.
     pub max_submissions: u32,
+    /// Keys the issued child's issuer signature resolves under the
+    /// Capability role. `None` refuses the submission.
+    pub capability_keys: Option<&'a dyn RoleKeyResolver>,
 }
 
 impl ProcessRegistry {
@@ -63,11 +66,12 @@ impl ProcessRegistry {
                 .ok_or(ProcessError::Configuration(
                     "a qualified durable admission store is required",
                 ))?;
-        let kernel_key = kernel
-            .key_id(AuthorityRole::Receipt)
-            .ok_or(ProcessError::Configuration(
-                "the kernel has no Receipt signing identity",
-            ))?;
+        let kernel_key =
+            kernel
+                .key_id(AuthorityRole::Receipt)
+                .ok_or(ProcessError::Configuration(
+                    "the kernel has no Receipt signing identity",
+                ))?;
         let store = Store::open(
             path.as_ref(),
             authority,
@@ -90,10 +94,26 @@ impl ProcessRegistry {
         self.with_store(|store| store.process(id))
     }
 
-    /// Install private subject keys for an explicitly enabled native delegation
-    /// service. Existing key bindings cannot change. Never expose them to guests.
-    pub fn provision_signers(&self, keys: &[(String, &Keypair)]) -> Result<(), ProcessError> {
+    /// Bind processes to their operator-provisioned Subject signers for an
+    /// explicitly enabled native delegation service. The journal stores key
+    /// ids only; the signers stay in this run's memory and are never exposed
+    /// to guests. Existing key bindings cannot change.
+    pub fn provision_signers(
+        &self,
+        keys: &[(String, Arc<RoleSigner>)],
+    ) -> Result<(), ProcessError> {
         self.with_store(|store| store.provision_signers(keys))
+    }
+
+    /// Name the bounded pool of operator-provisioned Subject signers a spawn
+    /// template's dynamic children consume. Each identity serves one child
+    /// for life; a consumed identity is recorded durably and never reissued.
+    pub fn add_spawn_pool(
+        &self,
+        template: &str,
+        signers: Vec<Arc<RoleSigner>>,
+    ) -> Result<(), ProcessError> {
+        self.with_store(|store| store.add_spawn_pool(template, signers))
     }
 
     /// Use a persisted process key inside the trusted host. The callback is
@@ -101,7 +121,7 @@ impl ProcessRegistry {
     pub fn with_process_signer<T>(
         &self,
         process: &str,
-        sign: impl FnOnce(&CapabilityToken, &Keypair) -> T,
+        sign: impl FnOnce(&CapabilityToken, &RoleSigner) -> T,
     ) -> Result<T, ProcessError> {
         self.with_store(|store| store.with_process_signer(process, sign))
     }
@@ -115,7 +135,7 @@ impl ProcessRegistry {
         process: &str,
         operation_key: &str,
         binding: &str,
-        prepare: impl FnOnce(&CapabilityToken, &Keypair) -> Result<Value, ProcessError>,
+        prepare: impl FnOnce(&CapabilityToken, &RoleSigner) -> Result<Value, ProcessError>,
     ) -> Result<Value, ProcessError> {
         self.with_store(|store| store.prepare_invocation(process, operation_key, binding, prepare))
     }
@@ -125,16 +145,19 @@ impl ProcessRegistry {
         self.with_store(|store| store.caller(context))
     }
 
-    /// Commit a signed child, its key and work binding in one transaction.
-    /// Issuance must use the supplied parent and subject keys and the host's
-    /// selected scope. The existing child-attachment checks remain mandatory.
+    /// Commit a signed child, its identity and work binding in one
+    /// transaction. The child's subject is the template pool's next
+    /// unconsumed identity; an exhausted pool refuses with
+    /// SPAWN_IDENTITY_POOL_EXHAUSTED. Issuance must use the supplied parent
+    /// signer, subject key and the host's selected scope. The existing
+    /// child-attachment checks remain mandatory.
     pub fn submit_child(
         &self,
         submission: ChildSubmission<'_>,
         issue: impl FnOnce(
             &CapabilityToken,
-            &Keypair,
-            &Keypair,
+            &RoleSigner,
+            &PublicKey,
         ) -> Result<CapabilityToken, ProcessError>,
     ) -> Result<ChildWork, ProcessError> {
         self.with_store(|store| store.submit_child(submission, issue))

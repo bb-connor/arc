@@ -27,7 +27,10 @@ pub(crate) fn verify_proof_room_report(
     if report.fixture_id != fixture_id {
         return Err(("proof-room.ui-report.fixture-mismatch".to_string()).into());
     }
-    if report.verdict != "verified" && report.verdict != "failed" {
+    if !matches!(
+        report.verdict.as_str(),
+        "verified" | "failed" | structural_check::STRUCTURAL_CHECK_VERDICT
+    ) {
         return Err(("proof-room.ui-report.verdict-not-verified".to_string()).into());
     }
     if report.verdict != source_verifier_verdict {
@@ -93,7 +96,7 @@ pub(crate) fn verify_rendered_claims(
         }
         if !matches!(
             rendered_claim.verdict.as_str(),
-            "verified" | "failed" | "unsupported"
+            "verified" | "failed" | "unsupported" | structural_check::STRUCTURALLY_CHECKED_STATUS
         ) {
             return Err((format!(
                 "proof-room.ui-report.rendered-claim-verdict-invalid: {}",
@@ -108,11 +111,13 @@ pub(crate) fn verify_rendered_claims(
             ))
             .into());
         }
-        if rendered_claim.verdict == "verified"
-            && !manifest_claim
-                .required_artifacts
-                .iter()
-                .any(|artifact| artifact == &rendered_claim.source)
+        if matches!(
+            rendered_claim.verdict.as_str(),
+            "verified" | structural_check::STRUCTURALLY_CHECKED_STATUS
+        ) && !manifest_claim
+            .required_artifacts
+            .iter()
+            .any(|artifact| artifact == &rendered_claim.source)
         {
             return Err((format!(
                 "proof-room.ui-report.rendered-claim-source-unbacked: {} -> {}",

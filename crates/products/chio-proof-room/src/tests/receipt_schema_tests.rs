@@ -1,9 +1,18 @@
 use crate::{input, validate_json_artifact_schema, ProofRoomError, CHIO_RECEIPT_SCHEMA};
 
-const RECEIPT: &[u8] = include_bytes!(concat!(
+const ANCHOR_PROOF_BUNDLE: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../fixtures/proof-room/commerce-payments/offline-psp-valid/authority-receipts/receipt-intent-commerce-001.json"
+    "/../../../fixtures/proof-room/public-settlement/valid-offline-finality/anchor-proof-bundle.json"
 ));
+
+/// The closed receipt the shipped settlement anchor proof carries.
+fn receipt() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    let bundle: serde_json::Value = serde_json::from_slice(ANCHOR_PROOF_BUNDLE)?;
+    let receipt = bundle
+        .pointer("/primary_proof/receipt")
+        .ok_or("anchor proof bundle has no receipt")?;
+    Ok(serde_json::to_vec(receipt)?)
+}
 
 fn assert_receipt_shape_refusal(bytes: &[u8]) {
     let Err(ProofRoomError::Validation(message)) =
@@ -18,8 +27,9 @@ fn assert_receipt_shape_refusal(bytes: &[u8]) {
 }
 
 #[test]
-fn closed_receipt_without_schema_is_accepted() -> Result<(), ProofRoomError> {
-    validate_json_artifact_schema(RECEIPT, CHIO_RECEIPT_SCHEMA, "receipt")
+fn closed_receipt_without_schema_is_accepted() -> Result<(), Box<dyn std::error::Error>> {
+    validate_json_artifact_schema(&receipt()?, CHIO_RECEIPT_SCHEMA, "receipt")?;
+    Ok(())
 }
 
 #[test]
@@ -29,7 +39,7 @@ fn advertised_receipt_schema_alone_is_refused() {
 
 #[test]
 fn closed_receipt_with_schema_member_is_refused() -> Result<(), Box<dyn std::error::Error>> {
-    let mut value: serde_json::Value = input::decode(RECEIPT)?;
+    let mut value: serde_json::Value = input::decode(&receipt()?)?;
     value["schema"] = serde_json::json!(CHIO_RECEIPT_SCHEMA);
     assert_receipt_shape_refusal(&serde_json::to_vec(&value)?);
     Ok(())
@@ -58,7 +68,8 @@ fn other_artifact_schema_still_requires_an_exact_match() -> Result<(), ProofRoom
 
 #[test]
 fn receipt_with_duplicate_parameter_member_is_refused() -> Result<(), Box<dyn std::error::Error>> {
-    let text = std::str::from_utf8(RECEIPT)?;
+    let receipt = receipt()?;
+    let text = std::str::from_utf8(&receipt)?;
     let bytes = text.replacen(
         r#""parameters":{"#,
         r#""parameters":{"order_id":"forged","#,
