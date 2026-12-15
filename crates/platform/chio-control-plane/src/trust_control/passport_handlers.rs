@@ -1553,10 +1553,13 @@ pub(crate) async fn execute_federated_issue(
         Ok(instant) => instant,
         Err(response) => return Err(response),
     };
-    if let Err(error) =
-        chio_credentials::verify_agent_passport(&payload.presentation.passport, first_seen)
-    {
-        return Err(plain_http_error(StatusCode::FORBIDDEN, &error.to_string()));
+    // The lineage lease is released before the partner sync below.
+    let verified = presentation_issuer_keys(state, &payload.presentation).and_then(|keys| {
+        chio_credentials::verify_agent_passport(&payload.presentation.passport, &keys, first_seen)
+            .map_err(|error| plain_http_error(StatusCode::FORBIDDEN, &error.to_string()))
+    });
+    if let Err(response) = verified {
+        return Err(response);
     }
     let binding = PartnerPassportBinding::Native(payload.presentation.passport.clone());
     let partner_door = match prepare_partner_door(state, binding).await {
@@ -1768,8 +1771,17 @@ pub(crate) async fn execute_federated_issue(
             ))
         }
     };
-    let subject_public_key = subject_did.public_key();
-    let subject_public_key_hex = subject_public_key.to_hex();
+    // The verified presentation carries the subject's key in its side table.
+    let subject_public_key = match subject_did.resolve(&payload.presentation.keys) {
+        Ok(bound) => bound.public_key().clone(),
+        Err(error) => {
+            return Err(plain_http_error(
+                StatusCode::BAD_REQUEST,
+                &error.to_string(),
+            ))
+        }
+    };
+    let subject_public_key_text = subject_public_key.to_text();
     let mut enterprise_audit = None;
     let mut scim_lifecycle_record = None;
     if let Some(identity) = payload.enterprise_identity.as_ref() {
@@ -1790,8 +1802,11 @@ pub(crate) async fn execute_federated_issue(
             .zip(provider_registry.as_ref())
             .and_then(|(provider_id, registry)| registry.validated_provider(provider_id));
         let lane_active = identity.provider_record_id.is_some();
-        let mut audit =
-            build_enterprise_admission_audit(identity, &subject_public_key_hex, validated_provider);
+        let mut audit = build_enterprise_admission_audit(
+            identity,
+            &subject_public_key_text,
+            validated_provider,
+        );
         if identity.provider_id.trim().is_empty() {
             audit.decision_reason = Some("enterprise identity is missing provider_id".to_string());
             return Err(enterprise_admission_response(
@@ -1904,11 +1919,22 @@ pub(crate) async fn execute_federated_issue(
     match authority {
         Ok(authority) => {
             if let Some(policy) = payload.delegation_policy.as_ref() {
-                if !authority
-                    .trusted_public_keys()
-                    .iter()
-                    .any(|key| key == &policy.body.signer_public_key)
-                {
+                let signer = &policy.body.signer_public_key;
+                let trusted = match own_capability_lineage(&state.config) {
+                    Ok(Some(own)) => own
+                        .resolve(AuthorityRole::Capability, &signer.id())
+                        .is_some_and(|key| &key == signer),
+                    Ok(None) => {
+                        return Err(plain_http_error(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            CAPABILITY_AUTHORITY_UNAVAILABLE,
+                        ))
+                    }
+                    Err(reason) => {
+                        return Err(plain_http_error(StatusCode::SERVICE_UNAVAILABLE, reason))
+                    }
+                };
+                if !trusted {
                     return Err(plain_http_error(
                         StatusCode::FORBIDDEN,
                         "federated delegation policy signer is not trusted by the local capability authority",
@@ -1916,7 +1942,7 @@ pub(crate) async fn execute_federated_issue(
                 }
             }
             match authority.issue_capability(
-                subject_public_key,
+                &subject_public_key,
                 payload.capability.scope.clone(),
                 payload.capability.ttl,
             ) {
@@ -1945,7 +1971,7 @@ pub(crate) async fn execute_federated_issue(
                         };
                         let anchor_snapshot = match build_federated_delegation_anchor_snapshot(
                             policy,
-                            &subject_public_key_hex,
+                            &subject_public_key_text,
                             &payload.expected_challenge,
                             now,
                             upstream_parent.as_ref().map(|(_, snapshot)| snapshot),
@@ -1995,7 +2021,7 @@ pub(crate) async fn execute_federated_issue(
                     }
                     Ok(FederatedIssueResponse {
                         subject: verification.subject.clone(),
-                        subject_public_key: subject_public_key_hex,
+                        subject_public_key: subject_public_key_text,
                         verification,
                         capability,
                         enterprise_identity_provenance: payload
