@@ -248,10 +248,13 @@ impl Fixture {
         &self,
         request: &AdmissionAuthorityRequest,
     ) -> TestResult<AdmissionAuthorityResponse> {
-        let response = ureq::post(&format!("{}{INTERNAL_ADMISSION_AUTHORITY_PATH}", self.url))
-            .set("authorization", "Bearer recovery-rpc-secret")
+        let response = ureq::post(format!("{}{INTERNAL_ADMISSION_AUTHORITY_PATH}", self.url))
+            .header("authorization", "Bearer recovery-rpc-secret")
             .send_json(serde_json::to_value(request)?)?;
-        Ok(crate::json_input::read(response.into_reader(), 64 * 1024)?)
+        Ok(crate::json_input::read(
+            response.into_body().into_reader(),
+            64 * 1024,
+        )?)
     }
 }
 
@@ -565,7 +568,7 @@ fn remote_recovery_rpc_transport_retains_actual_native_source() -> TestResult {
         .err()
         .ok_or("stopped authority listener returned a recovery page")?;
     assert!(
-        has_source::<ureq::Transport>(&error),
+        has_source::<ureq::Error>(&error),
         "recovery RPC discarded the actual native transport cause"
     );
     assert_eq!(
@@ -624,7 +627,7 @@ fn remote_recovery_rpc_stop_drains_and_closes_an_established_connection() -> Tes
         })
         .err()
         .ok_or("stopped authority served the established connection again")?;
-    assert!(has_source::<ureq::Transport>(&error));
+    assert!(has_source::<ureq::Error>(&error));
     assert_eq!(
         error.kind(),
         chio_kernel::admission_operation::RemoteRecoveryFailureKind::Unavailable
@@ -842,15 +845,15 @@ fn remote_recovery_guard_requires_service_auth_current_fence_and_original_claim(
             action,
             &serde_json::Value::Null,
         )?;
-        let error = ureq::post(&format!(
+        let error = ureq::post(format!(
             "{}{INTERNAL_ADMISSION_AUTHORITY_PATH}",
             fixture.url
         ))
-        .set("authorization", "Bearer wrong-service-token")
+        .header("authorization", "Bearer wrong-service-token")
         .send_json(serde_json::to_value(&request)?)
         .err()
         .ok_or("recovery RPC accepted an invalid service token")?;
-        assert!(matches!(error, ureq::Error::Status(401, _)));
+        assert!(matches!(error, ureq::Error::StatusCode(401)));
         let mut stale = request;
         stale
             .expected_fence

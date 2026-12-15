@@ -13,7 +13,7 @@ pub fn prepare(
         (Some(certificate), Some(key)) => {
             let key = crate::read_private_signing_custody(key, 64 * 1024)?;
             let certificate = read_certificate(certificate)?;
-            PreparedServerTransport::from_pem(&certificate, &key)
+            PreparedServerTransport::from_pem(config.tls_profile, &certificate, &key)
                 .map_err(|error| std::io::Error::other(error).into())
         }
         _ => Ok(PreparedServerTransport::default()),
@@ -91,6 +91,7 @@ mod tests {
             tls_cert: Some(cert),
             tls_key: Some(key.clone()),
             allow_plaintext: false,
+            tls_profile: chio_http_serve::ListenerProfile::Chio,
         };
         for input in [
             "-----BEGIN PRIVATE KEY-----PRIVATE-MARKER\n",
@@ -121,15 +122,16 @@ mod tests {
     #[test]
     fn private_tls_custody_is_required_and_loads_a_matching_identity() -> TestResult {
         let directory = chio_test_support::private_tempdir()?;
-        let identity = rcgen::generate_simple_self_signed(vec!["localhost".into()])?;
+        let identity = chio_pki::fixtures::chio_fixture(&["localhost"])?;
         let cert = directory.path().join("cert.pem");
         let key = directory.path().join("key.pem");
-        std::fs::write(&cert, identity.cert.pem())?;
-        std::fs::write(&key, identity.key_pair.serialize_pem())?;
+        std::fs::write(&cert, &identity.leaf_pem)?;
+        std::fs::write(&key, &identity.leaf_key_pem)?;
         let config = ServerTransportConfig {
             tls_cert: Some(cert),
             tls_key: Some(key.clone()),
             allow_plaintext: false,
+            tls_profile: chio_http_serve::ListenerProfile::Chio,
         };
         let address = "0.0.0.0:0".parse()?;
         #[cfg(unix)]

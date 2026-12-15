@@ -184,7 +184,7 @@ impl FindingChallengeCoordinator {
             lock_id: &lock.lock_id,
             challenge_id,
             owner_hex: &owner_hex,
-            schedule_envelope_sha256: &lock.fee_schedule_envelope_sha256,
+            schedule_envelope_sha256: &lock.fee_schedule_ref.to_hex(),
             amount_units: lock.amount.units,
             currency: &lock.amount.currency,
             pool_principal_id: &pool.principal_id,

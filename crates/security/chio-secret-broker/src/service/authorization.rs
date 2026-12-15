@@ -53,6 +53,7 @@ impl BrokerService {
         verify_request_proof(
             &request.proof,
             &request.capability,
+            request.subject_key()?,
             &request.request,
             now_unix_seconds,
             self.config.maximum_clock_skew_seconds,
@@ -376,7 +377,7 @@ impl BrokerService {
             request_digest,
             request_canonical_digest: broker_execute_request_registration_digest(request)?,
             proof_digest: proof_digest(&request.proof)?,
-            proof_key_id: request.proof.body.authority_key.to_hex(),
+            proof_key_id: request.proof.body.signer,
             proof_nonce: request.proof.body.nonce.clone(),
             nonce_expires_at_unix_seconds,
             quotas: authenticated.quotas.clone(),

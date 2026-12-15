@@ -1,11 +1,13 @@
 use super::*;
+use chio_core::Keypair;
 use crate::signed_input::{ISSUANCE_RESERVE_BYTES, MAX_SIGNED_FILE_BYTES};
 use chio_credentials::{
     build_agent_passport, default_oid4vci_passport_issuer_metadata, issue_reputation_credential,
     AttestationWindow, ChioCredentialEvidence, OID4VCI_PRE_AUTHORIZED_GRANT_TYPE,
 };
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 const ISSUED_AT: u64 = 1_710_000_000;
 const OFFER_TTL: u64 = 3_600;
@@ -13,7 +15,7 @@ const OFFER_TTL: u64 = 3_600;
 fn passport() -> Result<AgentPassport, Box<dyn std::error::Error>> {
     let subject = Keypair::from_seed(&[93; 32]);
     let scorecard = chio_reputation::compute_local_scorecard(
-        &subject.public_key().to_hex(),
+        &subject.public_key().id().to_hex(),
         ISSUED_AT,
         &chio_reputation::LocalReputationCorpus::default(),
         &chio_reputation::ReputationConfig::default(),
@@ -78,7 +80,14 @@ fn count_exceeding(
 
 fn template() -> Result<PassportIssuanceOfferRecord, Box<dyn std::error::Error>> {
     let mut seed = PassportIssuanceOfferRegistry::default();
-    Ok(seed.issue_offer(&metadata()?, passport()?, None, OFFER_TTL, ISSUED_AT)?)
+    Ok(seed.issue_offer(
+        &metadata()?,
+        passport()?,
+        None,
+        OFFER_TTL,
+        ISSUED_AT,
+        &fixture_issuer_keys(),
+    )?)
 }
 
 fn oversize_error(limit: usize) -> String {
@@ -116,6 +125,92 @@ fn offer_registry_save_over_read_cap_is_refused_and_prior_file_survives() -> Tes
     Ok(())
 }
 
+fn token_request(record: &PassportIssuanceOfferRecord) -> TestResult<Oid4vciTokenRequest> {
+    Ok(Oid4vciTokenRequest {
+        grant_type: OID4VCI_PRE_AUTHORIZED_GRANT_TYPE.into(),
+        pre_authorized_code: record.offer.pre_authorized_code()?.to_string(),
+    })
+}
+
+#[test]
+fn a_tampered_stored_offer_is_refused_at_redeem() -> TestResult {
+    let directory = chio_test_support::private_tempdir()?;
+    let path = directory.path().join("offers.json");
+    let mut registry = PassportIssuanceOfferRegistry::default();
+    let record = registry.issue_offer(
+        &metadata()?,
+        passport()?,
+        None,
+        OFFER_TTL,
+        ISSUED_AT,
+        &fixture_issuer_keys(),
+    )?;
+    let stored = registry
+        .offers
+        .get_mut(&record.offer_id)
+        .ok_or("the issued offer is stored")?;
+    let credential = stored
+        .passport
+        .credentials
+        .first_mut()
+        .ok_or("a passport carries a credential")?;
+    credential.unsigned.evidence.receipt_count += 1;
+    registry.save(&path)?;
+
+    // Load checks structure only; the passport is checked before any use.
+    let mut loaded = PassportIssuanceOfferRegistry::load(&path)?;
+    let refused = loaded.redeem_pre_authorized_code(
+        &metadata()?,
+        &token_request(&record)?,
+        ISSUED_AT + 10,
+        300,
+        &fixture_issuer_keys(),
+    );
+    assert!(refused.is_err(), "a tampered stored offer must be refused");
+    let untouched = loaded
+        .offers
+        .get(&record.offer_id)
+        .ok_or("the refused offer stays stored")?;
+    assert_eq!(untouched.state, PassportIssuanceOfferState::Offered);
+    assert!(untouched.access_token.is_none());
+    Ok(())
+}
+
+#[test]
+fn a_stored_offer_from_an_unpinned_issuer_is_refused_at_redeem() -> TestResult {
+    let mut registry = PassportIssuanceOfferRegistry::default();
+    let record = registry.issue_offer(
+        &metadata()?,
+        passport()?,
+        None,
+        OFFER_TTL,
+        ISSUED_AT,
+        &fixture_issuer_keys(),
+    )?;
+    let unpinned = chio_core::crypto::DisjointRoleKeys::from_pins([(
+        chio_core::crypto::AuthorityRole::Capability,
+        Keypair::from_seed(&[95; 32]).public_key(),
+    )])?;
+    let refused = registry.redeem_pre_authorized_code(
+        &metadata()?,
+        &token_request(&record)?,
+        ISSUED_AT + 10,
+        300,
+        &unpinned,
+    );
+    assert!(refused.is_err(), "an unpinned issuer's offer must be refused");
+    let issue_refused = PassportIssuanceOfferRegistry::default().issue_offer(
+        &metadata()?,
+        passport()?,
+        None,
+        OFFER_TTL,
+        ISSUED_AT,
+        &unpinned,
+    );
+    assert!(issue_refused.is_err(), "an unpinned issuer's passport is never offered");
+    Ok(())
+}
+
 #[test]
 fn issuing_prunes_expired_offers_so_the_registry_stays_loadable() -> TestResult {
     let directory = chio_test_support::private_tempdir()?;
@@ -130,7 +225,14 @@ fn issuing_prunes_expired_offers_so_the_registry_stays_loadable() -> TestResult 
         record.state = PassportIssuanceOfferState::CredentialIssued;
         record.credential_issued_at = Some(ISSUED_AT);
     }
-    let record = registry.issue_offer(&metadata()?, passport()?, None, 1_000, later)?;
+    let record = registry.issue_offer(
+        &metadata()?,
+        passport()?,
+        None,
+        1_000,
+        later,
+        &fixture_issuer_keys(),
+    )?;
     assert_eq!(registry.offers.len(), 1);
     registry.save_for_issuance(&path)?;
     let loaded = PassportIssuanceOfferRegistry::load(&path);
@@ -188,6 +290,7 @@ fn live_registry_at_cap_refuses_issuance_but_redemption_still_persists() -> Test
         },
         ISSUED_AT + 10,
         300,
+        &fixture_issuer_keys(),
     )?;
     assert!(!token.access_token.is_empty());
     loaded.save(&path)?;

@@ -12,7 +12,7 @@ use super::{
     UnixBrokerEndpoint, UnixStream,
 };
 #[cfg(all(test, target_os = "linux"))]
-use super::{BrokerIpcHandler, Ed25519Backend, Keypair, Write};
+use super::{BrokerIpcHandler, Keypair, Write};
 
 /// A privileged preparation may retain one descriptor while the kernel performs
 /// final authorization and capture. This is separate from the ordinary frame

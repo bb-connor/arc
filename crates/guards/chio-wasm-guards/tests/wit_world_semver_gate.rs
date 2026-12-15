@@ -24,7 +24,7 @@ fn write_manifest(
     manifest.push_str(
         "wasm_path: guard.wasm\n\
          wasm_sha256: 0000000000000000000000000000000000000000000000000000000000000000\n\
-         allow_unsigned: true\n",
+         signer: \"1111111111111111111111111111111111111111111111111111111111111111\"\n",
     );
 
     std::fs::write(dir.path().join(MANIFEST_FILENAME), manifest)?;

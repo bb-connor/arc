@@ -2,6 +2,7 @@
 //! non-queued lane, so a slow challenge store or status registry read never
 //! holds an async worker.
 use super::*;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner};
 use chio_credentials::{
     build_agent_passport, create_passport_presentation_challenge_with_reference,
     issue_reputation_credential, respond_to_passport_presentation_challenge, AttestationWindow,
@@ -19,6 +20,8 @@ const HANG_GUARD: Duration = Duration::from_secs(30);
 const PAUSE_BOUND: Duration = Duration::from_secs(10);
 const SELF_URL: &str = "http://127.0.0.1:1";
 const VERIFIER: &str = "https://verifier.example.test";
+const HOLDER_SEED: u8 = 61;
+const ISSUER_SEED: u8 = 62;
 
 struct PausedStatusRegistry(crate::signed_input::read_pause::ReadPause);
 
@@ -42,7 +45,8 @@ struct HolderSubmissions {
     directory: tempfile::TempDir,
     state: TrustServiceState,
     challenge_db: PathBuf,
-    holder: Keypair,
+    holder: RoleSigner,
+    issuer_keys: DisjointRoleKeys,
     passport: AgentPassport,
     now: u64,
 }
@@ -56,15 +60,15 @@ impl HolderSubmissions {
         state.config.verifier_challenge_db_path = Some(challenge_db.clone());
         state.config.passport_statuses_file = Some(directory.path().join("passport-statuses"));
         let now = unix_timestamp_now().test_unwrap();
-        let holder = Keypair::from_seed(&[61; 32]);
+        let holder = crate::test_keys::role_signer(HOLDER_SEED, AuthorityRole::Subject);
         let scorecard = chio_reputation::compute_local_scorecard(
-            &holder.public_key().to_hex(),
+            &crate::test_keys::key_id(HOLDER_SEED).to_hex(),
             now,
             &chio_reputation::LocalReputationCorpus::default(),
             &chio_reputation::ReputationConfig::default(),
         );
         let credential = issue_reputation_credential(
-            &Keypair::from_seed(&[62; 32]),
+            &crate::test_keys::capability_signer(ISSUER_SEED),
             scorecard,
             ChioCredentialEvidence {
                 query: AttestationWindow {
@@ -90,6 +94,7 @@ impl HolderSubmissions {
             state,
             challenge_db,
             holder,
+            issuer_keys: crate::test_keys::pins(&[(AuthorityRole::Capability, ISSUER_SEED)]),
             passport,
             now,
         }
@@ -128,6 +133,7 @@ impl HolderSubmissions {
             &self.holder,
             &self.passport,
             &challenge,
+            &self.issuer_keys,
             self.now,
         )
         .test_unwrap();

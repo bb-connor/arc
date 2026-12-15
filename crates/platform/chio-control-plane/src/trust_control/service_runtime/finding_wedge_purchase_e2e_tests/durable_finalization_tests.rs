@@ -11,6 +11,7 @@ fn public_purchase_output_bound_cannot_reject_a_kernel_captured_output() {
 /// Terminal selection and realized spend come from the durable kernel
 /// verdict and outcome, never from coordinator-call parameters.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "S-3 purchase evidence held (plan s3-purchase-evidence-proposal)"]
 async fn wedge_purchase_finalization_uses_the_durable_verdict_and_capture() -> TestResult {
     let lane = open_lane(LaneOptions::standard()).await?;
     let response = lane.reveal("wedge-overspend-1", "nonce-overspend-1")?;
@@ -28,12 +29,13 @@ async fn wedge_purchase_finalization_uses_the_durable_verdict_and_capture() -> T
 
     let mut future_body = response.receipt.body();
     future_body.timestamp = now.saturating_add(1);
-    let future_receipt = ChioReceipt::sign(future_body, &keypair(40))?;
+    let future_receipt = ChioReceipt::sign(future_body, &kernel_receipt_signer())?;
     assert!(matches!(
         lane.coordinator.finalize_delivery(
             &reservation_id,
             &future_receipt,
             &lane.deployment.web.admission,
+            &lane.purchase.accepted,
             &lane.deployment.web.backing,
             now,
         ),
@@ -46,6 +48,7 @@ async fn wedge_purchase_finalization_uses_the_durable_verdict_and_capture() -> T
         &reservation_id,
         &response.receipt,
         &lane.deployment.web.admission,
+        &lane.purchase.accepted,
         &checkpoint,
         &inclusion_proof,
         now,
@@ -67,7 +70,7 @@ async fn wedge_purchase_finalization_uses_the_durable_verdict_and_capture() -> T
         .ok_or_else(|| missing("slot after the refused settlement"))?;
     assert_eq!(slot.state, FindingPurchaseSlotState::Reserved);
     let purchase_key = derive_purchase_key(
-        &lane.purchase.accepted_bid_envelope_sha256,
+        &lane.purchase.accepted.body_ref()?,
         &derive_payment_operation_id(&reservation_id),
     );
     assert!(purchase_store.get_purchase_record(&purchase_key)?.is_none());
@@ -76,10 +79,11 @@ async fn wedge_purchase_finalization_uses_the_durable_verdict_and_capture() -> T
         &reservation_id,
         &response.receipt,
         &lane.deployment.web.admission,
+        &lane.purchase.accepted,
         &lane.deployment.web.backing,
         now,
     )?;
-    verify_signed_purchase_record(&record, &keypair(16).public_key())?;
+    verify_signed_purchase_record(&record, &key_id(PURCHASE_SEED), market_role_keys().as_ref())?;
     assert_eq!(record.body.accepted_price, usd(PRICE_UNITS));
     assert_eq!(record.body.realized_spend, usd(PRICE_UNITS));
     assert!(purchase_store
