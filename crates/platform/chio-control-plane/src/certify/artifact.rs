@@ -4,7 +4,7 @@ use std::path::Path;
 use chio_conformance::{
     generate_markdown_report, CompatibilityReport, ResultStatus, ScenarioDescriptor, ScenarioResult,
 };
-use chio_core::{canonical_json_bytes, sha256_hex, Keypair};
+use chio_core::{canonical_json_bytes, sha256_hex};
 
 use crate::CliError;
 
@@ -281,16 +281,13 @@ pub(crate) fn evaluate_all_pass_profile(
 
 pub(crate) fn sign_artifact(
     body: CertificationCheckBody,
-    keypair: &Keypair,
+    signer: &dyn chio_core::crypto::Signer,
 ) -> Result<SignedCertificationCheck, CliError> {
-    let signature = keypair.sign_wrapped(
-        CERTIFICATION_SCHEMA,
-        &chio_core::CanonicalBytes::from_serializable(&body)?,
-    )?;
+    let (outcome, _) = chio_core::crypto::sign_wrapped(signer, CERTIFICATION_SCHEMA, &body)?;
     Ok(SignedCertificationCheck {
         body,
-        signer: keypair.public_key().id(),
-        signature,
+        signer: outcome.public_key.id(),
+        signature: outcome.signature,
     })
 }
 

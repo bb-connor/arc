@@ -4,7 +4,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use chio_control_plane::{configure_capability_authority, policy, DurableAdmissionRuntime};
+use chio_control_plane::{policy, DurableAdmissionRuntime};
 use chio_control_plane::{prepare_private_directory, PreparedPrivateDirectory};
 use chio_core_types::capability::attenuation::scope_hash;
 use chio_kernel::admission_operation::DurableAdmissionMode;
@@ -36,6 +36,9 @@ pub(super) const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 pub(super) struct Config {
     pub schema: String,
     pub policy: PathBuf,
+    /// The root process's existing Subject role seed file
+    /// (`chio key generate --role subject`). The host never creates it.
+    pub root_subject_seed_file: PathBuf,
     #[serde(default)]
     pub servers: Vec<Server>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -93,7 +96,14 @@ pub(super) struct SpawnTemplate {
     pub id: String,
     pub tools: Vec<Route>,
     pub max_budget_share_bps: u16,
+    /// The bounded pool of existing Subject role seed files this template's
+    /// dynamic children consume, one per child for life. An exhausted pool
+    /// refuses with SPAWN_IDENTITY_POOL_EXHAUSTED; files are never reused.
+    pub subject_seed_files: Vec<PathBuf>,
 }
+
+/// Most identities one spawn template's pool may name.
+pub(super) const MAX_SPAWN_POOL: usize = 128;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -119,6 +129,8 @@ fn default_request_timeout_seconds() -> u64 {
 pub(super) struct Child {
     pub id: String,
     pub parent: String,
+    /// This child's existing Subject role seed file. The host never creates it.
+    pub subject_seed_file: PathBuf,
     pub tools: Vec<Route>,
     pub budget_share_bps: u16,
 }
@@ -322,6 +334,23 @@ impl Config {
                     "invalid spawn template identity, routes or budget share",
                 ));
             }
+            if template.subject_seed_files.is_empty()
+                || template.subject_seed_files.len() > MAX_SPAWN_POOL
+                || template
+                    .subject_seed_files
+                    .iter()
+                    .collect::<BTreeSet<_>>()
+                    .len()
+                    != template.subject_seed_files.len()
+                || template
+                    .subject_seed_files
+                    .iter()
+                    .any(|path| !path.is_absolute())
+            {
+                return Err(error(
+                    "spawn template subject_seed_files must name 1 to 128 distinct absolute seed files",
+                ));
+            }
             let mut routes = BTreeSet::new();
             for route in &template.tools {
                 if !servers.contains(route.server_id.as_str())
@@ -461,10 +490,10 @@ impl Lease {
 
 pub(super) struct KernelAssembly {
     pub kernel: ChioKernel,
-    pub key: chio_core_types::crypto::Keypair,
+    /// The kernel's Capability signer, for delegated child capabilities.
+    pub key: chio_core_types::crypto::RoleSigner,
     pub authority: DurableAdmissionRuntime,
     pub receipts: Arc<chio_store_sqlite::SqliteReceiptStore>,
-    pub keyring: Option<super::keyring::HostKeyring>,
 }
 
 pub(super) fn kernel(
@@ -473,6 +502,7 @@ pub(super) fn kernel(
     initializing: bool,
     keyring_config: Option<&super::keyring::Config>,
     enrollment: &ReceiptEnrollment,
+    kernel_roles: &crate::KernelRoleSeedFiles,
 ) -> Result<KernelAssembly, CliError> {
     lease.require_lock()?;
     enrollment.require_files(&lease.directory, initializing)?;
@@ -483,6 +513,7 @@ pub(super) fn kernel(
         keyring_config,
         Arc::new(chio_security_types::clock::SystemClock),
         &enrollment.trust,
+        kernel_roles,
     )?;
     enrollment.require_key(
         assembled
@@ -494,6 +525,25 @@ pub(super) fn kernel(
     Ok(assembled)
 }
 
+/// Refusal for a host config with a keyring. KNOWN GAP: the kernel freezes
+/// each authority slot's key at installation, so a key-log rotation would
+/// leave the host's Capability slot on the retired key. Follow-up (a), owned
+/// by L7: at issuance entry compare the router's signing_epoch with the
+/// installed epoch and, under one lock, call reload_authorities with
+/// verify_only_keys from the key-log retirement window.
+pub(super) const PROCESS_HOST_KEYRING_ROTATION_UNSUPPORTED: &str =
+    "PROCESS_HOST_KEYRING_ROTATION_UNSUPPORTED";
+
+/// Refuse a keyring before any host state is opened.
+pub(super) fn refuse_keyring<T>(keyring_config: Option<&T>) -> Result<(), CliError> {
+    match keyring_config {
+        Some(_) => Err(error(format!(
+            "{PROCESS_HOST_KEYRING_ROTATION_UNSUPPORTED}: the process host cannot follow key-log rotation of its Capability slot; remove the keyring section"
+        ))),
+        None => Ok(()),
+    }
+}
+
 pub(super) fn kernel_with_clock(
     directory: &Path,
     loaded: policy::LoadedPolicy,
@@ -501,7 +551,9 @@ pub(super) fn kernel_with_clock(
     keyring_config: Option<&super::keyring::Config>,
     clock: Arc<dyn chio_security_types::clock::Clock>,
     receipt_trust: &ReceiptTrustSource,
+    kernel_roles: &crate::KernelRoleSeedFiles,
 ) -> Result<KernelAssembly, CliError> {
+    refuse_keyring(keyring_config)?;
     let selected = receipt_trust.snapshot().map_err(error)?;
     if loaded.default_capabilities.len() != 1 {
         return Err(error(
@@ -519,20 +571,23 @@ pub(super) fn kernel_with_clock(
     let root_scope = loaded.default_capabilities[0].scope.clone();
     let issuance = loaded.issuance_policy.clone();
     let assurance = loaded.runtime_assurance_policy.clone();
-    let authority =
-        DurableAdmissionRuntime::open_with_clock(&directory.join("authority.db"), clock.clone())?;
-    let key = authority.kernel_keypair();
-    let mut kernel = chio_control_plane::build_kernel_with_clock(loaded, &key, clock);
-    let keyring = keyring_config
-        .map(|config| {
-            super::keyring::HostKeyring::open(
-                config,
-                directory,
-                initializing,
-                kernel.authority_clock(),
-            )
-        })
-        .transpose()?;
+    // The host kernel signs with the operator's role seed files; its durable
+    // store is bound to the enrolled Receipt key. No key lives under --state.
+    let purpose = "chio process host";
+    let receipt_key = kernel_roles.receipt_key(purpose)?.clone();
+    let authority = DurableAdmissionRuntime::open_with_clock(
+        &directory.join("authority.db"),
+        &receipt_key,
+        clock.clone(),
+    )?;
+    let key = kernel_roles.capability_signer(purpose)?;
+    let capability_key = key.public_key()?;
+    let mut kernel = chio_control_plane::build_kernel_with_clock(
+        loaded,
+        kernel_roles.kernel_inputs(purpose)?,
+        clock,
+    )
+    .map_err(error)?;
     kernel.set_execution_nonce_store(
         ExecutionNonceConfig {
             require_nonce: true,
@@ -540,21 +595,15 @@ pub(super) fn kernel_with_clock(
         },
         Box::new(OperationOwnedNonceOnly),
     );
-    kernel.set_capability_trust_root(key.public_key(), scope_hash(&root_scope).map_err(error)?);
+    kernel
+        .set_capability_trust_root(capability_key, scope_hash(&root_scope).map_err(error)?)
+        .map_err(error)?;
     receipt_trust.require_current(&selected).map_err(error)?;
-    let receipts = Arc::new(match keyring_config {
-        Some(config) => chio_store_sqlite::SqliteReceiptStore::open_for_finding_pool_with_clock(
-            directory.join("receipts.db"),
-            &config.receipt_anchor_directory,
-            kernel.authority_clock(),
-            receipt_trust.clone(),
-        )?,
-        None => chio_store_sqlite::SqliteReceiptStore::open_with_clock(
-            directory.join("receipts.db"),
-            kernel.authority_clock(),
-            receipt_trust.clone(),
-        )?,
-    });
+    let receipts = Arc::new(chio_store_sqlite::SqliteReceiptStore::open_with_clock(
+        directory.join("receipts.db"),
+        kernel.authority_clock(),
+        receipt_trust.clone(),
+    )?);
     receipts.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
     receipts.require_current_receipt_trust(&selected)?;
     kernel
@@ -567,51 +616,22 @@ pub(super) fn kernel_with_clock(
         super::swarm::install(directory, &authority, &mut kernel)?;
     }
     authority.attach(&mut kernel, dpop_authority.as_ref())?;
-    if let Some(keyring) = &keyring {
-        let governed = keyring.authority()?;
-        kernel.set_capability_trust_root(
-            governed.authority_public_key()?,
-            scope_hash(&root_scope).map_err(error)?,
-        );
-        kernel.set_capability_authority(
-            chio_control_plane::issuance::wrap_capability_authority_with_clock(
-                governed,
-                issuance,
-                assurance,
-                Some(&directory.join("receipts.db")),
-                Some(receipt_trust),
-                None,
-                kernel.authority_clock(),
-            ),
-        );
-        if !initializing {
-            let registry =
-                chio_process::ProcessRegistry::open(directory.join("process.db"), &kernel)
-                    .map_err(error)?;
-            keyring.evidence(&registry.process("root").map_err(error)?.capability)?;
-        }
-    } else {
-        configure_capability_authority(
-            &mut kernel,
-            &key,
-            None,
-            None,
-            Some(&directory.join("receipts.db")),
-            Some(receipt_trust),
-            None,
-            None,
-            None,
-            issuance,
-            assurance,
-        )?;
-    }
+    // The kernel's Capability role file is the only issuer; the reputation
+    // and runtime-assurance gates still apply.
+    crate::configure_capability_issuance_policy(
+        &mut kernel,
+        issuance,
+        assurance,
+        Some(&directory.join("receipts.db")),
+        Some(receipt_trust),
+        None,
+    )?;
     receipts.require_current_receipt_trust(&selected)?;
     Ok(KernelAssembly {
         kernel,
         key,
         authority,
         receipts,
-        keyring,
     })
 }
 
@@ -629,13 +649,16 @@ pub(super) struct Host {
             reason = "retains key custody until the host lease is released"
         )
     )]
-    pub keyring: Option<super::keyring::HostKeyring>,
     #[cfg(target_os = "linux")]
     pub receipts: Arc<chio_store_sqlite::SqliteReceiptStore>,
     #[cfg(target_os = "linux")]
     pub authority: DurableAdmissionRuntime,
     #[cfg(target_os = "linux")]
     pub lifecycle: Option<Arc<super::lifecycle::Service>>,
+    /// The operator's kernel role files: checkpointing and swarm signing
+    /// load their roles from here when they run.
+    #[cfg(target_os = "linux")]
+    kernel_roles: crate::KernelRoleSeedFiles,
     // Fields drop in declaration order. A replacement host cannot acquire the
     // lease while this host still owns a key selector or receipt writer.
     pub lease: Arc<Lease>,
@@ -658,6 +681,7 @@ impl Host {
         path: &Path,
         connect: bool,
         receipt_trust: &ReceiptTrustSource,
+        kernel_roles: &crate::KernelRoleSeedFiles,
     ) -> Result<Self, CliError> {
         let (lease, enrollment) = Lease::for_kernel(path, false, receipt_trust)?;
         let record = read_current_record(&lease.directory.path().join("host.json"))?;
@@ -682,7 +706,6 @@ impl Host {
             key: issuer,
             authority,
             receipts: _receipts,
-            keyring,
         } = kernel(
             &lease,
             policy,
@@ -693,14 +716,17 @@ impl Host {
                 .as_ref()
                 .and_then(|broker| broker.keyring.as_ref()),
             &enrollment,
+            kernel_roles,
         )?;
         let lifecycle = if connect && !record.config.spawn_templates.is_empty() {
+            let registry = chio_process::ProcessRegistry::open(
+                lease.directory.path().join("process.db"),
+                &kernel,
+            )
+            .map_err(error)?;
+            super::provision::install_process_signers(&record.config, &registry)?;
             Some(Arc::new(super::lifecycle::Service::new(
-                chio_process::ProcessRegistry::open(
-                    lease.directory.path().join("process.db"),
-                    &kernel,
-                )
-                .map_err(error)?,
+                registry,
                 record.config.spawn_templates.clone(),
                 record.config.supervised_children,
                 issuer,
@@ -777,6 +803,9 @@ impl Host {
                     .map_err(error)?,
                 None => runtime,
             };
+        if !record.config.spawn_templates.is_empty() || record.config.native_broker.is_some() {
+            super::provision::install_process_signers(&record.config, &runtime.registry())?;
+        }
         enrollment.require_files(&lease.directory, false)?;
         enrollment.require_key(kernel.key_id(chio_core_types::AuthorityRole::Receipt))?;
         lease.require_lock()?;
@@ -786,7 +815,6 @@ impl Host {
             record,
             runtime,
             kernel,
-            keyring,
             _broker_service: broker_service,
             #[cfg(target_os = "linux")]
             receipts: _receipts,
@@ -794,15 +822,24 @@ impl Host {
             authority,
             #[cfg(target_os = "linux")]
             lifecycle,
+            #[cfg(target_os = "linux")]
+            kernel_roles: kernel_roles.clone(),
         })
     }
 
     /// Seal the already committed tail through the host's existing writer.
     #[cfg(target_os = "linux")]
     pub fn checkpoint_receipts(&self) -> Result<(), CliError> {
-        let key = self.authority.kernel_keypair();
+        // Refuses with KERNEL_CHECKPOINT_ROLE_REQUIRED without the pair.
+        let signer = self
+            .kernel_roles
+            .checkpoint_signer("receipt checkpointing")?;
+        let checkpoint =
+            chio_kernel_core::evidence_verify::CheckpointSigner::new(&signer).map_err(error)?;
         loop {
-            let report = self.receipts.create_next_receipt_checkpoint(1024, &key)?;
+            let report = self
+                .receipts
+                .create_next_receipt_checkpoint(1024, checkpoint)?;
             if !report.created {
                 if report.latest_committed_entry_seq != report.latest_checkpointed_entry_seq {
                     return Err(error("receipt log tail is not checkpointed"));
@@ -834,6 +871,24 @@ mod tests {
             super::error("host state lacks its process ABI").to_string()
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_keyring_config_is_refused_by_name_before_any_state_opens() {
+        assert!(super::refuse_keyring::<()>(None).is_ok());
+        let refused = match super::refuse_keyring(Some(&())) {
+            Ok(()) => panic!("a keyring config was accepted"),
+            Err(error) => error.to_string(),
+        };
+        assert_eq!(
+            refused,
+            super::error(format!(
+                "{}: the process host cannot follow key-log rotation of its Capability slot; remove the keyring section",
+                super::PROCESS_HOST_KEYRING_ROTATION_UNSUPPORTED
+            ))
+            .to_string()
+        );
+        assert!(refused.contains("PROCESS_HOST_KEYRING_ROTATION_UNSUPPORTED: "));
     }
 
     #[test]

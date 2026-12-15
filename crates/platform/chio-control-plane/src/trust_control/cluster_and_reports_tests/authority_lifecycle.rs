@@ -110,8 +110,11 @@ fn kg2_build_kernel_follows_both_import_paths_and_retains_receipt_evidence() -> 
         &policy,
         "kernel:\n  allow_ephemeral_receipt_log: true\n  allow_ephemeral_revocation_store: true\n",
     )?;
-    let admission = crate::DurableAdmissionRuntime::open(&root.path().join("admission.db"))?;
-    let receipt_signer = admission.kernel_keypair();
+    let admission = crate::DurableAdmissionRuntime::open(
+        &root.path().join("admission.db"),
+        &crate::test_keys::durable_kernel_keypair().public_key(),
+    )?;
+    let receipt_signer = crate::test_keys::durable_kernel_keypair();
     let mut kernel = crate::build_kernel(crate::policy::load_policy(&policy)?, &receipt_signer);
     admission.attach(&mut kernel, None)?;
     let fault = Arc::new(FaultClock {

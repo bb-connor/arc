@@ -27,6 +27,21 @@ impl VerifiedProofRoomBundle {
     pub fn manifest_sha256(&self) -> &str {
         &self.manifest_sha256
     }
+    /// `verified`, or [`crate::structural_check::STRUCTURAL_CHECK_VERDICT`]
+    /// when any claim of the bundle was checked structurally only.
+    #[must_use]
+    pub fn verdict(&self) -> &'static str {
+        if self
+            .manifest
+            .claims
+            .iter()
+            .any(|claim| claim.result == crate::structural_check::STRUCTURALLY_CHECKED_STATUS)
+        {
+            crate::structural_check::STRUCTURAL_CHECK_VERDICT
+        } else {
+            "verified"
+        }
+    }
     pub(crate) fn manifest(&self) -> &ProofRoomBundleManifest {
         &self.manifest
     }

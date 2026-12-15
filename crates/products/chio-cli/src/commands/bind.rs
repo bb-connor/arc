@@ -1,50 +1,43 @@
-//! `chio bind <provider> --card <path>` subcommand.
+//! `chio bind <provider> --card <path> --publisher-key <pk1.>` subcommand.
 //!
-//! Loads a model card from disk, optionally verifies the cosign bundle
-//! through `chio_attest_verify::SigstoreVerifier::verify_bundle`, and
-//! prints the resolved `(weights_hash, allowed_capability_set)` so an
+//! Verifies a signed model card (`chio.weights.model-card.v1`, an ML-DSA-87
+//! `OperatorConfig` signature) against the operator's pinned publisher keys
+//! and prints the resolved `(weights_hash, allowed_capability_set)` so an
 //! operator can sanity check before promoting `policy.weights_card_required`
 //! to `required` or `required_with_pin`.
 //!
 //! # CLI shape
 //!
 //! ```text
-//! chio bind <provider> --card <path>
-//!     [--bundle <path>] [--issuer-san-regex <regex>] [--issuer-oidc <url>]
+//! chio bind <provider> --card <path> --publisher-key <pk1.>...
 //!     [--weights-binding-mode not_required|required|required_with_pin|unavailable]
 //! ```
 //!
-//! - `--card` (required): path to the canonical-JSON encoded
-//!   [`chio_weights::ModelCard`].
-//! - `--bundle` (optional): path to the cosign bundle. When supplied,
-//!   `--issuer-san-regex` and `--issuer-oidc` MUST also be supplied.
-//! - `--issuer-san-regex` (required with `--bundle`): SAN regex pinned on
-//!   the cosign certificate. Forwarded verbatim to
-//!   `chio_attest_verify::ExpectedIdentity::certificate_identity_regexp`.
-//! - `--issuer-oidc` (required with `--bundle`): OIDC issuer expected on
-//!   the cosign certificate.
-//! - `--weights-binding-mode` defaults to `not_required`. `required` and
-//!   `required_with_pin` require a cosign bundle and issuer pins.
+//! - `--card` (required): path to the canonical-JSON signed model card
+//!   envelope.
+//! - `--publisher-key` (required, repeatable): a trusted model publisher
+//!   key in `pk1.` text. With no key every card is refused.
+//! - `--weights-binding-mode` defaults to `not_required`.
 //!
 //! # Output
 //!
-//! Human-readable summary to stdout when the card loads cleanly:
+//! Human-readable summary to stdout when the card verifies:
 //!
 //! ```text
 //! provider: <provider>
 //! card: <path>
+//! signer: <publisher KeyId>
+//! body_digest: <hex>
 //! card_version: 1
 //! issuer: <issuer URI>
 //! weights_hash: <64-char lowercase hex>
 //! allowed_capability_set:
-//!   - <scope>
 //!   - <scope>
 //! banned_tools:
 //!   - <tool>
 //! training_data_class: <class>
 //! issued_at: <RFC 3339 UTC>
 //! expires_at: <RFC 3339 UTC>
-//! cosign: skipped|verified
 //! weights_binding_mode: <mode>
 //! ```
 //!
@@ -53,85 +46,46 @@
 
 use std::path::Path;
 
-use chio_attest_verify::{ExpectedIdentity, SigstoreVerifier};
-use chio_weights::bundle::verify_model_card_bundle;
-use chio_weights::card::ModelCard;
-use chrono::Utc;
+use chio_core::crypto::parse_pk1_key_list;
+use chio_weights::bundle::{verify_signed_model_card, TrustedModelCardKeys};
 
 use crate::CliError;
 
 /// Entry point for `chio bind <provider> --card <path>`.
 ///
-/// Returns `Ok(())` only when the card loads cleanly. When `bundle_path`
-/// is supplied, also verifies the cosign bundle through `chio-attest-verify`
-/// before printing the resolved binding summary.
+/// Returns `Ok(())` only when the signed card verifies under one of the
+/// pinned publisher keys and is live now.
 pub(crate) fn cmd_bind(
     provider: &str,
     card_path: &Path,
-    bundle_path: Option<&Path>,
-    issuer_san_regex: Option<&str>,
-    issuer_oidc: Option<&str>,
+    publisher_keys: &[String],
     weights_binding_mode: &str,
     json_output: bool,
 ) -> Result<(), CliError> {
     let weights_binding_mode = parse_weights_binding_mode(weights_binding_mode)?;
-    if matches!(weights_binding_mode, "required" | "required_with_pin") && bundle_path.is_none() {
-        return Err(CliError::cli_other_error(format!(
-            "--weights-binding-mode {weights_binding_mode} requires --bundle"
-        )));
-    }
+    let keys = parse_pk1_key_list(publisher_keys)
+        .map_err(|error| CliError::cli_other_error(format!("invalid --publisher-key: {error}")))?;
+    let trusted = TrustedModelCardKeys::new(keys).map_err(|e| {
+        CliError::cli_other_error(format!("model card publisher keys [{}]: {e}", e.urn()))
+    })?;
 
-    let card_bytes = std::fs::read(card_path).map_err(|e| {
+    let envelope = std::fs::read(card_path).map_err(|e| {
         CliError::cli_other_error(format!(
             "failed to read model card from {:?}: {e}",
             card_path
         ))
     })?;
-    let card = ModelCard::from_canonical_json(&card_bytes).map_err(|e| {
-        CliError::cli_other_error(format!("model card validation failed [{}]: {e}", e.urn()))
+    let verified = verify_signed_model_card(&envelope, &trusted).map_err(|e| {
+        CliError::cli_other_error(format!("model card verification failed [{}]: {e}", e.urn()))
     })?;
-
-    let cosign_status = match bundle_path {
-        Some(bp) => {
-            let regex = issuer_san_regex.ok_or_else(|| {
-                CliError::cli_other_error(
-                    "--bundle requires --issuer-san-regex for the cosign cert SAN pin",
-                )
-            })?;
-            let oidc = issuer_oidc.ok_or_else(|| {
-                CliError::cli_other_error(
-                    "--bundle requires --issuer-oidc for the cosign cert OIDC issuer pin",
-                )
-            })?;
-            let bundle = std::fs::read(bp).map_err(|e| {
-                CliError::cli_other_error(format!(
-                    "failed to read cosign bundle from {:?}: {e}",
-                    bp
-                ))
-            })?;
-            let expected = ExpectedIdentity {
-                certificate_identity_regexp: regex.to_string(),
-                certificate_oidc_issuer: oidc.to_string(),
-            };
-            let verifier = SigstoreVerifier::with_embedded_root().map_err(|e| {
-                CliError::cli_other_error(format!("sigstore trust root unavailable: {e}"))
-            })?;
-            verify_model_card_bundle(&verifier, &card_bytes, &bundle, &expected, Utc::now())
-                .map_err(|e| {
-                    CliError::cli_other_error(format!(
-                        "cosign bundle verify failed [{}]: {e}",
-                        e.urn()
-                    ))
-                })?;
-            "verified"
-        }
-        None => "skipped",
-    };
+    let card = verified.card();
 
     if json_output {
         let payload = serde_json::json!({
             "provider": provider,
             "card_path": card_path.display().to_string(),
+            "signer": verified.signer().to_hex(),
+            "body_digest": verified.body_digest(),
             "card_version": card.card_version,
             "issuer": card.issuer,
             "weights_hash": card.weights_hash,
@@ -143,7 +97,6 @@ pub(crate) fn cmd_bind(
             "training_data_class": card.training_data_class,
             "issued_at": card.issued_at.to_rfc3339(),
             "expires_at": card.expires_at.to_rfc3339(),
-            "cosign": cosign_status,
             "weights_binding_mode": weights_binding_mode,
         });
         let s = serde_json::to_string_pretty(&payload).map_err(CliError::Json)?;
@@ -153,6 +106,8 @@ pub(crate) fn cmd_bind(
 
     println!("provider: {provider}");
     println!("card: {}", card_path.display());
+    println!("signer: {}", verified.signer().to_hex());
+    println!("body_digest: {}", verified.body_digest());
     println!("card_version: {}", card.card_version);
     println!("issuer: {}", card.issuer);
     println!("weights_hash: {}", card.weights_hash);
@@ -167,7 +122,6 @@ pub(crate) fn cmd_bind(
     println!("training_data_class: {}", card.training_data_class);
     println!("issued_at: {}", card.issued_at.to_rfc3339());
     println!("expires_at: {}", card.expires_at.to_rfc3339());
-    println!("cosign: {cosign_status}");
     println!("weights_binding_mode: {weights_binding_mode}");
 
     Ok(())

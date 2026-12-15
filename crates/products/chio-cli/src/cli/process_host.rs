@@ -56,29 +56,38 @@ mod stop_control;
 #[path = "process_host/swarm.rs"]
 mod swarm;
 
+/// The host's independent key inputs: the Receipt keys its receipts verify
+/// under and the kernel's own role seed files with their enrolled keys.
 #[derive(clap::Args)]
-pub(crate) struct ProcessReceiptKeys {
+pub(crate) struct ProcessHostKeys {
     /// Trusted Receipt signer in canonical pk1. text. Repeat for each enrolled key.
     #[arg(
-        long = "trusted-kernel-key",
+        long = "trusted-receipt-key",
         value_name = "PK1_PUBLIC_KEY",
         required = true
     )]
-    trusted_kernel_keys: Vec<String>,
+    trusted_receipt_keys: Vec<String>,
+
+    /// The host kernel's role seed files and enrolled keys.
+    #[command(flatten)]
+    kernel_roles: crate::KernelRoleSeedFiles,
 }
 
 #[cfg(unix)]
-impl ProcessReceiptKeys {
+impl ProcessHostKeys {
     fn with_source(
         &self,
-        run: impl FnOnce(&chio_kernel::receipt_store::ReceiptTrustSource) -> Result<(), CliError>,
+        run: impl FnOnce(
+            &chio_kernel::receipt_store::ReceiptTrustSource,
+            &crate::KernelRoleSeedFiles,
+        ) -> Result<(), CliError>,
     ) -> Result<(), CliError> {
         // Keep the operator's controller alive for the entire host operation.
         let (_controller, source) = crate::runtime_cli::receipt_trust::operator_receipt_trust(
-            &self.trusted_kernel_keys,
+            &self.trusted_receipt_keys,
             None,
         )?;
-        run(&source)
+        run(&source, &self.kernel_roles)
     }
 }
 
@@ -87,7 +96,7 @@ pub(crate) enum ProcessCommands {
     /// Sign one provider request with the host's retained process proof key.
     PrepareBrokerCall {
         #[command(flatten)]
-        receipt_keys: ProcessReceiptKeys,
+        receipt_keys: ProcessHostKeys,
         #[arg(long)]
         state: PathBuf,
         #[arg(long)]
@@ -104,7 +113,7 @@ pub(crate) enum ProcessCommands {
     /// Observe finished workers, issued graphs, call outcomes and durable family usage (Linux).
     AttestOutcomes {
         #[command(flatten)]
-        receipt_keys: ProcessReceiptKeys,
+        receipt_keys: ProcessHostKeys,
         #[arg(long)]
         state: PathBuf,
         #[arg(long)]
@@ -117,7 +126,7 @@ pub(crate) enum ProcessCommands {
         #[arg(long)]
         artifact: PathBuf,
         #[arg(long)]
-        trusted_kernel_pubkey: PathBuf,
+        trusted_receipt_key: PathBuf,
         #[arg(long)]
         runtime_id: String,
         /// External operator pin for each native server, repeated as SERVER=PUBLIC_KEY.
@@ -127,7 +136,7 @@ pub(crate) enum ProcessCommands {
     /// Observe one retained call and its continuation custody while stopped (Linux).
     AttestCall {
         #[command(flatten)]
-        receipt_keys: ProcessReceiptKeys,
+        receipt_keys: ProcessHostKeys,
         #[arg(long)]
         state: PathBuf,
         #[arg(long)]
@@ -144,7 +153,7 @@ pub(crate) enum ProcessCommands {
         #[arg(long)]
         artifact: PathBuf,
         #[arg(long)]
-        trusted_kernel_pubkey: PathBuf,
+        trusted_receipt_key: PathBuf,
         #[arg(long)]
         runtime_id: String,
         /// Original caller request, independently retained by the verifier.
@@ -163,7 +172,7 @@ pub(crate) enum ProcessCommands {
     /// Attest completed fixed fan-out results and the retained aggregate usage (Linux).
     AttestRun {
         #[command(flatten)]
-        receipt_keys: ProcessReceiptKeys,
+        receipt_keys: ProcessHostKeys,
         #[arg(long)]
         state: PathBuf,
         #[arg(long)]
@@ -176,7 +185,7 @@ pub(crate) enum ProcessCommands {
         #[arg(long)]
         artifact: PathBuf,
         #[arg(long)]
-        trusted_kernel_pubkey: PathBuf,
+        trusted_receipt_key: PathBuf,
         #[arg(long)]
         runtime_id: String,
         /// External operator pin for each native server, repeated as SERVER=PUBLIC_KEY.
@@ -210,7 +219,7 @@ pub(crate) enum ProcessCommands {
     /// Initialize an empty private state directory from a host configuration.
     Init {
         #[command(flatten)]
-        receipt_keys: ProcessReceiptKeys,
+        receipt_keys: ProcessHostKeys,
         #[arg(long)]
         config: PathBuf,
         #[arg(long)]
@@ -225,7 +234,7 @@ pub(crate) enum ProcessCommands {
     /// Serve authenticated workers until SIGINT or SIGTERM, then drain calls.
     Serve {
         #[command(flatten)]
-        receipt_keys: ProcessReceiptKeys,
+        receipt_keys: ProcessHostKeys,
         #[arg(long)]
         state: PathBuf,
         /// Socket in a separate private directory exposed to worker sandboxes.
@@ -242,6 +251,14 @@ pub(crate) enum ProcessCommands {
         /// Refuse governed containment while stopped.
         #[arg(long)]
         forbid_containment: bool,
+        /// The kernel's enrolled Receipt key. Required only when no host is
+        /// serving: the offline append opens the authority database bound to it.
+        #[arg(
+            long = "kernel-receipt-key",
+            value_name = "PK1_PUBLIC_KEY",
+            value_parser = crate::cert::parse_trusted_pk1
+        )]
+        kernel_receipt_key: Option<chio_core::crypto::PublicKey>,
     },
     /// Resume a stopped kernel, naming the stopped head's epoch.
     Resume {
@@ -249,16 +266,32 @@ pub(crate) enum ProcessCommands {
         state: PathBuf,
         #[arg(long)]
         expected_epoch: u64,
+        /// The kernel's enrolled Receipt key. Required only when no host is
+        /// serving: the offline append opens the authority database bound to it.
+        #[arg(
+            long = "kernel-receipt-key",
+            value_name = "PK1_PUBLIC_KEY",
+            value_parser = crate::cert::parse_trusted_pk1
+        )]
+        kernel_receipt_key: Option<chio_core::crypto::PublicKey>,
     },
     /// Report the durable stop state of the host's kernel.
     StopStatus {
         #[arg(long)]
         state: PathBuf,
+        /// The kernel's enrolled Receipt key. Required only when no host is
+        /// serving: the offline append opens the authority database bound to it.
+        #[arg(
+            long = "kernel-receipt-key",
+            value_name = "PK1_PUBLIC_KEY",
+            value_parser = crate::cert::parse_trusted_pk1
+        )]
+        kernel_receipt_key: Option<chio_core::crypto::PublicKey>,
     },
     /// Run a declared worker application with persistent, bounded restart attempts (Linux).
     Run {
         #[command(flatten)]
-        receipt_keys: ProcessReceiptKeys,
+        receipt_keys: ProcessHostKeys,
         #[arg(long)]
         state: PathBuf,
         #[arg(long)]
@@ -267,7 +300,7 @@ pub(crate) enum ProcessCommands {
     /// Issue a private connection descriptor while the host is stopped.
     Credential {
         #[command(flatten)]
-        receipt_keys: ProcessReceiptKeys,
+        receipt_keys: ProcessHostKeys,
         #[arg(long)]
         state: PathBuf,
         #[arg(long)]
@@ -281,7 +314,7 @@ pub(crate) enum ProcessCommands {
     /// Revoke a process's worker credentials while the host is stopped.
     Revoke {
         #[command(flatten)]
-        receipt_keys: ProcessReceiptKeys,
+        receipt_keys: ProcessHostKeys,
         #[arg(long)]
         state: PathBuf,
         #[arg(long)]
@@ -290,7 +323,7 @@ pub(crate) enum ProcessCommands {
     /// Permanently revoke the issued capability and its descendants while stopped.
     RevokeCapability {
         #[command(flatten)]
-        receipt_keys: ProcessReceiptKeys,
+        receipt_keys: ProcessHostKeys,
         #[arg(long)]
         state: PathBuf,
         #[arg(long)]
@@ -299,7 +332,7 @@ pub(crate) enum ProcessCommands {
     /// Permanently cancel a process subtree while the host is stopped.
     Cancel {
         #[command(flatten)]
-        receipt_keys: ProcessReceiptKeys,
+        receipt_keys: ProcessHostKeys,
         #[arg(long)]
         state: PathBuf,
         #[arg(long)]
@@ -329,8 +362,8 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
             } => {
                 #[cfg(target_os = "linux")]
                 {
-                    receipt_keys.with_source(|receipt_trust| {
-                        call_evidence::export_outcomes(&state, &plan, &out, receipt_trust)
+                    receipt_keys.with_source(|receipt_trust, kernel_roles| {
+                        call_evidence::export_outcomes(&state, &plan, &out, receipt_trust, kernel_roles)
                     })
                 }
                 #[cfg(not(target_os = "linux"))]
@@ -341,12 +374,12 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
             }
             ProcessCommands::VerifyOutcomes {
                 artifact,
-                trusted_kernel_pubkey,
+                trusted_receipt_key,
                 runtime_id,
                 trusted_launch_policy_signer,
             } => call_evidence::verify_outcomes(
                 &artifact,
-                &trusted_kernel_pubkey,
+                &trusted_receipt_key,
                 &runtime_id,
                 &trusted_launch_policy_signer,
             ),
@@ -360,14 +393,14 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
             } => {
                 #[cfg(target_os = "linux")]
                 {
-                    receipt_keys.with_source(|receipt_trust| {
+                    receipt_keys.with_source(|receipt_trust, kernel_roles| {
                         call_evidence::export(
                             &state,
                             &request,
                             &context,
                             &response,
                             &out,
-                            receipt_trust,
+                            receipt_trust, kernel_roles
                         )
                     })
                 }
@@ -379,7 +412,7 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
             }
             ProcessCommands::VerifyCall {
                 artifact,
-                trusted_kernel_pubkey,
+                trusted_receipt_key,
                 runtime_id,
                 request,
                 context,
@@ -387,7 +420,7 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
                 trusted_keylog_verifier,
             } => call_evidence::verify_file(
                 &artifact,
-                &trusted_kernel_pubkey,
+                &trusted_receipt_key,
                 &runtime_id,
                 &request,
                 &context,
@@ -402,8 +435,8 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
             } => {
                 #[cfg(target_os = "linux")]
                 {
-                    receipt_keys.with_source(|receipt_trust| {
-                        run_evidence::export(&state, &plan, &out, receipt_trust)
+                    receipt_keys.with_source(|receipt_trust, kernel_roles| {
+                        run_evidence::export(&state, &plan, &out, receipt_trust, kernel_roles)
                     })
                 }
                 #[cfg(not(target_os = "linux"))]
@@ -414,12 +447,12 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
             }
             ProcessCommands::VerifyRun {
                 artifact,
-                trusted_kernel_pubkey,
+                trusted_receipt_key,
                 runtime_id,
                 trusted_launch_policy_signer,
             } => run_evidence::verify_file(
                 &artifact,
-                &trusted_kernel_pubkey,
+                &trusted_receipt_key,
                 &runtime_id,
                 &trusted_launch_policy_signer,
             ),
@@ -440,40 +473,52 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
                 state,
                 aggregate_invocations,
                 swarm_plan,
-            } => receipt_keys.with_source(|receipt_trust| {
+            } => receipt_keys.with_source(|receipt_trust, kernel_roles| {
                 provision::init(
                     &config,
                     &state,
                     aggregate_invocations,
                     swarm_plan.as_deref(),
-                    receipt_trust,
+                    receipt_trust, kernel_roles
                 )
             }),
             ProcessCommands::Serve {
                 receipt_keys,
                 state,
                 socket,
-            } => receipt_keys.with_source(|receipt_trust| {
-                serving::serve(&state, &socket, receipt_trust)
+            } => receipt_keys.with_source(|receipt_trust, kernel_roles| {
+                serving::serve(&state, &socket, receipt_trust, kernel_roles)
             }),
             ProcessCommands::Stop {
                 state,
                 reason,
                 forbid_containment,
+                kernel_receipt_key,
             } => stop_control::run(
                 &state,
                 stop_control::Action::Stop {
                     reason,
                     allow_containment: !forbid_containment,
                 },
+                kernel_receipt_key.as_ref(),
             ),
             ProcessCommands::Resume {
                 state,
                 expected_epoch,
-            } => stop_control::run(&state, stop_control::Action::Resume { expected_epoch }),
-            ProcessCommands::StopStatus { state } => {
-                stop_control::run(&state, stop_control::Action::Status)
-            }
+                kernel_receipt_key,
+            } => stop_control::run(
+                &state,
+                stop_control::Action::Resume { expected_epoch },
+                kernel_receipt_key.as_ref(),
+            ),
+            ProcessCommands::StopStatus {
+                state,
+                kernel_receipt_key,
+            } => stop_control::run(
+                &state,
+                stop_control::Action::Status,
+                kernel_receipt_key.as_ref(),
+            ),
             ProcessCommands::PrepareBrokerCall {
                 receipt_keys,
                 state,
@@ -482,7 +527,7 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
                 capability,
                 request,
                 out,
-            } => receipt_keys.with_source(|receipt_trust| {
+            } => receipt_keys.with_source(|receipt_trust, kernel_roles| {
                 native_broker::prepare_call(
                     &state,
                     &process,
@@ -490,7 +535,7 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
                     &capability,
                     &request,
                     &out,
-                    receipt_trust,
+                    receipt_trust, kernel_roles
                 )
             }),
             ProcessCommands::Run {
@@ -500,8 +545,8 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
             } => {
                 #[cfg(target_os = "linux")]
                 {
-                    receipt_keys.with_source(|receipt_trust| {
-                        runner::run(&state, &plan, receipt_trust)
+                    receipt_keys.with_source(|receipt_trust, kernel_roles| {
+                        runner::run(&state, &plan, receipt_trust, kernel_roles)
                     })
                 }
                 #[cfg(not(target_os = "linux"))]
@@ -516,15 +561,15 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
                 process,
                 socket,
                 out,
-            } => receipt_keys.with_source(|receipt_trust| {
-                provision::credential(&state, &process, &socket, &out, receipt_trust)
+            } => receipt_keys.with_source(|receipt_trust, kernel_roles| {
+                provision::credential(&state, &process, &socket, &out, receipt_trust, kernel_roles)
             }),
             ProcessCommands::Revoke {
                 receipt_keys,
                 state,
                 process,
-            } => receipt_keys.with_source(|receipt_trust| {
-                let host = state::Host::open(&state, false, receipt_trust)?;
+            } => receipt_keys.with_source(|receipt_trust, kernel_roles| {
+                let host = state::Host::open(&state, false, receipt_trust, kernel_roles)?;
                 let count = chio_process::worker::WorkerService::new(host.runtime.clone())
                     .revoke_credentials(&process)
                     .map_err(state::error)?;
@@ -535,8 +580,8 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
                 receipt_keys,
                 state,
                 process,
-            } => receipt_keys.with_source(|receipt_trust| {
-                let host = state::Host::open(&state, false, receipt_trust)?;
+            } => receipt_keys.with_source(|receipt_trust, kernel_roles| {
+                let host = state::Host::open(&state, false, receipt_trust, kernel_roles)?;
                 let capability = host
                     .runtime
                     .process(&process)
@@ -555,8 +600,8 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
                 receipt_keys,
                 state,
                 process,
-            } => receipt_keys.with_source(|receipt_trust| {
-                let host = state::Host::open(&state, false, receipt_trust)?;
+            } => receipt_keys.with_source(|receipt_trust, kernel_roles| {
+                let host = state::Host::open(&state, false, receipt_trust, kernel_roles)?;
                 let count = host.runtime.cancel(&process).map_err(state::error)?;
                 println!("{}", serde_json::json!({"cancelled_processes": count}));
                 Ok(())
@@ -580,7 +625,7 @@ mod state_clock_tests;
 
 #[cfg(all(test, unix))]
 mod receipt_args_tests {
-    use super::{CliError, ProcessCommands, ProcessReceiptKeys};
+    use super::{CliError, ProcessCommands, ProcessHostKeys};
     use chio_core::crypto::{PublicKey, PUBLIC_KEY_LEN};
     use clap::{error::ErrorKind, Parser};
 
@@ -594,11 +639,11 @@ mod receipt_args_tests {
         command: &str,
         options: &[&str],
         keys: &[&str],
-    ) -> Result<ProcessReceiptKeys, clap::Error> {
+    ) -> Result<ProcessHostKeys, clap::Error> {
         let mut args = vec!["process", command, "--state", "host"];
         args.extend_from_slice(options);
         for key in keys {
-            args.extend(["--trusted-kernel-key", *key]);
+            args.extend(["--trusted-receipt-key", *key]);
         }
         use ProcessCommands::*;
         match Process::try_parse_from(args)?.command {
@@ -669,7 +714,7 @@ mod receipt_args_tests {
                 panic!("{command} accepted missing Receipt keys");
             };
             assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
-            assert!(error.to_string().contains("--trusted-kernel-key"));
+            assert!(error.to_string().contains("--trusted-receipt-key"));
             let keys = parse_keys(command, options, &[&first.to_text(), &second.to_text()])?;
             keys.with_source(|source| {
                 let selected = source.snapshot().map_err(super::state::error)?;
@@ -693,14 +738,15 @@ mod receipt_args_tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let key = PublicKey::from_bytes(&[3; PUBLIC_KEY_LEN])?.to_text();
         for keys in [
-            ProcessReceiptKeys {
-                trusted_kernel_keys: Vec::new(),
+            ProcessHostKeys {
+                trusted_receipt_keys: Vec::new(),
+                kernel_roles: crate::KernelRoleSeedFiles::default(),
             },
             parse_keys("init", &["--config", "config"], &["invalid"])?,
             parse_keys("serve", &["--socket", "socket"], &[&key, &key])?,
         ] {
             assert!(matches!(
-                keys.with_source(|_| panic!("host operation reached before enrollment")),
+                keys.with_source(|_, _| panic!("host operation reached before enrollment")),
                 Err(CliError::Chio(_))
             ));
         }
@@ -715,7 +761,7 @@ mod receipt_args_tests {
             "verify-run",
             "--artifact",
             "artifact",
-            "--trusted-kernel-pubkey",
+            "--trusted-receipt-key",
             "pin",
             "--runtime-id",
             "runtime",

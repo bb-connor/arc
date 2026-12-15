@@ -441,7 +441,8 @@ pub fn generate_runtime_provider_health_report(
 pub fn generate_runtime_provider_health_report_with_model_cards(
     profile: &RuntimeSupervisorProfile,
     bindings: &RuntimeProviderBindingsDocument,
-    model_cards_by_id: &std::collections::BTreeMap<String, chio_weights::card::ModelCard>,
+    model_cards_by_id: &std::collections::BTreeMap<String, chio_weights::bundle::VerifiedModelCard>,
+    trusted: &chio_weights::bundle::TrustedModelCardKeys,
     now_unix_ms: u64,
 ) -> Result<RuntimeProviderHealthReport, ChioRuntimeError> {
     wrap_runtime(
@@ -449,6 +450,7 @@ pub fn generate_runtime_provider_health_report_with_model_cards(
             profile,
             bindings,
             model_cards_by_id,
+            trusted,
             now_unix_ms,
         ),
     )
@@ -457,7 +459,8 @@ pub fn generate_runtime_provider_health_report_with_model_cards(
 pub fn generate_runtime_provider_health_report_with_model_card_evidence(
     profile: &RuntimeSupervisorProfile,
     bindings: &RuntimeProviderBindingsDocument,
-    model_cards_by_id: &std::collections::BTreeMap<String, chio_weights::card::ModelCard>,
+    model_cards_by_id: &std::collections::BTreeMap<String, chio_weights::bundle::VerifiedModelCard>,
+    trusted: &chio_weights::bundle::TrustedModelCardKeys,
     loaded_weights_evidence: &[RuntimeProviderLoadedWeightsEvidence],
     now_unix_ms: u64,
 ) -> Result<RuntimeProviderHealthReport, ChioRuntimeError> {
@@ -466,6 +469,7 @@ pub fn generate_runtime_provider_health_report_with_model_card_evidence(
             profile,
             bindings,
             model_cards_by_id,
+            trusted,
             loaded_weights_evidence,
             now_unix_ms,
         ),

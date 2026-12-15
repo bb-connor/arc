@@ -469,7 +469,7 @@ pub(super) fn verify_file(
     broker_config: Option<&Path>,
     keylog_verifier: Option<&Path>,
 ) -> Result<(), CliError> {
-    let key = crate::load_trusted_kernel_pubkey(key).map_err(error)?;
+    let key = crate::load_trusted_receipt_key(key).map_err(error)?;
     let signed = crate::receipt_verify::verify_original_receipt(&text(path)?, &key)?;
     let evidence: Evidence = crate::input::project(signed.action.parameters.clone())?;
     let expected_request: Value = crate::process_response_verify::read_document(request)?;

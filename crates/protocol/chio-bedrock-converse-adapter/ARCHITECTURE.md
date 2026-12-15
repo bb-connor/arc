@@ -17,6 +17,11 @@ The synchronous lift and lower APIs support recorded inputs without services.
 
 adapter.rs owns native content conversion and the ProviderAdapter implementation.
 iam_principals.rs loads signed mappings and resolves caller identities.
+The mapping body type lives in chio-tool-call-fabric (bedrock_iam.rs), so the
+signing CLI and this adapter share one type. Loading refuses an empty trusted
+set before any read, refuses an untrusted signer before evaluating any
+signature, and verifies under the `OperatorConfig` role. An empty trusted set
+refuses every file.
 streaming.rs validates captured ConverseStream event sequences.
 transport.rs owns outbound provider request wiring and mock transport support.
 loaded_weights.rs implements the explicit unavailable-model-bytes contract.

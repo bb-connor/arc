@@ -30,7 +30,7 @@ Groups:
   guard               guard new, build, inspect, test, pack, install
   mcp                 chio mcp serve stdio allow and deny flow
   http-api            trust serve and api protect hello examples
-  identity            did, passport create/verify, reputation local/compare
+  identity            did, passport create refusal, reputation local/compare
   cert                cert generate and verify from seeded ACP receipts
   certify             certify check, verify, registry publish/list/resolve/revoke
   backstops           targeted cargo integration tests
@@ -880,7 +880,6 @@ smoke_identity() {
   local budget_db="${dir}/budgets.sqlite3"
   local subject_file="${dir}/subject.txt"
   local passport="${dir}/passport.json"
-  local seed="${dir}/passport-seed.txt"
   local verifier_policy="${dir}/passport-verifier.yaml"
   mkdir -p "${dir}"
 
@@ -894,34 +893,13 @@ smoke_identity() {
     did resolve --public-key "${subject_hex}"
   json_assert "${ARTIFACT_ROOT}/identity/did-resolve.out" "payload['id'].startswith('did:chio:')"
 
-  run_cmd "identity" "passport-create" "${CHIO_BIN}" \
+  # Only the trust service issues passports (the CLI create route is a
+  # KNOWN GAP), so a local create refuses and writes nothing.
+  run_cmd_expect_failure "identity" "passport-create-local-refused" "${CHIO_BIN}" \
     --format json \
-    --receipt-db "${receipt_db}" \
-    --budget-db "${budget_db}" \
-    passport create \
-    --subject-public-key "${subject_hex}" \
-    --output "${passport}" \
-    --signing-seed-file "${seed}"
-  [[ -f "${passport}" ]]
-
-  run_cmd "identity" "passport-verify" "${CHIO_BIN}" \
-    --format json \
-    passport verify --input "${passport}"
-  json_assert "${ARTIFACT_ROOT}/identity/passport-verify.out" "payload['credentialCount'] >= 1 and payload['issuerCount'] >= 1"
-
-  python3 - "${passport}" "${verifier_policy}" <<'PY'
-import json
-import sys
-from pathlib import Path
-
-passport = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-issuer = passport["credentials"][0]["issuer"]
-score = passport["credentials"][0]["credentialSubject"]["metrics"]["composite_score"]["value"]
-Path(sys.argv[2]).write_text(
-    f'issuerAllowlist:\n  - "{issuer}"\nminCompositeScore: {max(score - 0.01, 0.0)}\nminReceiptCount: 2\nminLineageRecords: 1\n',
-    encoding="utf-8",
-)
-PY
+    passport create
+  grep -q "LOCAL_EXPORT_REQUIRES_TRUST_SERVICE" "${ARTIFACT_ROOT}/identity/passport-create-local-refused.err"
+  [[ ! -f "${passport}" ]]
 
   run_cmd "identity" "reputation-local" "${CHIO_BIN}" \
     --format json \
@@ -932,15 +910,16 @@ PY
     --policy "examples/policies/hushspec-reputation.yaml"
   json_assert "${ARTIFACT_ROOT}/identity/reputation-local.out" "payload['subjectKey'] == '${subject_hex}' and payload['scoringSource'] == 'issuance_policy'"
 
-  run_cmd "identity" "reputation-compare" "${CHIO_BIN}" \
+  # Passport issuers verify only under the trust service's keys, so a local
+  # compare refuses and points to --control-url.
+  run_cmd_expect_failure "identity" "reputation-compare-local-refused" "${CHIO_BIN}" \
     --format json \
     --receipt-db "${receipt_db}" \
-    --budget-db "${budget_db}" \
     reputation compare \
     --subject-public-key "${subject_hex}" \
     --passport "${passport}" \
     --verifier-policy "${verifier_policy}"
-  json_assert "${ARTIFACT_ROOT}/identity/reputation-compare.out" "payload['subjectMatches'] is True and payload['passportEvaluation']['accepted'] is True"
+  grep -q -- "--control-url" "${ARTIFACT_ROOT}/identity/reputation-compare-local-refused.err"
 }
 
 smoke_cert() {

@@ -154,8 +154,9 @@ pub(super) fn serve(
     state: &Path,
     socket: &Path,
     receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
+    kernel_roles: &crate::KernelRoleSeedFiles,
 ) -> Result<(), CliError> {
-    let host = Host::open(state, true, receipt_trust)?;
+    let host = Host::open(state, true, receipt_trust, kernel_roles)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
         .enable_all()

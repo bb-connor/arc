@@ -68,27 +68,6 @@ impl ProofRoomError {
             return (error.code() == "runtime_proof_regeneration_report_hash_mismatch")
                 .then_some("runtime proof regeneration report hash mismatch");
         }
-        if let Some(error) = source.downcast_ref::<chio_commerce_order::CommerceOrderError>() {
-            use chio_commerce_order::CommerceOrderError;
-            return match error {
-                CommerceOrderError::ReplayFailed(reason)
-                    if reason.starts_with("authority receipt kernel key untrusted: ") =>
-                {
-                    Some("authority receipt kernel key untrusted")
-                }
-                CommerceOrderError::PaymentFailed(reason)
-                    if reason == "payment signer untrusted" =>
-                {
-                    Some("payment signer untrusted")
-                }
-                CommerceOrderError::PaymentFailed(reason)
-                    if reason == "payment transfer group mismatch" =>
-                {
-                    Some("payment transfer group mismatch")
-                }
-                _ => None,
-            };
-        }
         if let Some(error) = source.downcast_ref::<chio_web3::error::Web3ContractError>() {
             use chio_web3::error::Web3ContractError;
             return match error {
@@ -111,26 +90,6 @@ impl ProofRoomError {
             use chio_transaction_passport::TransactionPassportError;
             return match error {
                 TransactionPassportError::Input(_) => Some("proof-room.schema-violation: artifact"),
-                TransactionPassportError::AgentWebClaimFailed(reason)
-                    if reason == "missing Standard Webhooks verifier secret" =>
-                {
-                    Some("missing Standard Webhooks verifier secret")
-                }
-                TransactionPassportError::RiskComptrollerClaimFailed(reason) => {
-                    match reason.as_str() {
-                        "risk facility lifecycle authority missing" => {
-                            Some("risk facility lifecycle authority missing")
-                        }
-                        "risk facility lifecycle evidence missing" => {
-                            Some("risk facility lifecycle evidence missing")
-                        }
-                        "risk reserve ledger receipt missing" => {
-                            Some("risk reserve ledger receipt missing")
-                        }
-                        "risk claim outside coverage" => Some("risk claim outside coverage"),
-                        _ => None,
-                    }
-                }
                 _ => None,
             };
         }
@@ -145,12 +104,7 @@ fn validation_public_reason(message: &str) -> Option<&'static str> {
         return Some("loopback egress target denied");
     }
     match message {
-        "proof-room.commerce-invalid: CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS must pin trusted commerce event authority receipt kernel keys" => Some("CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS must pin trusted commerce event authority receipt kernel keys"),
-        "proof-room.commerce-invalid: CHIO_COMMERCE_TRUSTED_PROVIDER_KEYS must pin trusted commerce provider keys" => Some("CHIO_COMMERCE_TRUSTED_PROVIDER_KEYS must pin trusted commerce provider keys"),
-        "proof-room.disclosure-lineage-invalid: CHIO_DISCLOSURE_TRUSTED_LINEAGE_SIGNER_KEYS must pin trusted disclosure lineage signer keys" => Some("CHIO_DISCLOSURE_TRUSTED_LINEAGE_SIGNER_KEYS must pin trusted disclosure lineage signer keys"),
         "proof-room.public-settlement-invalid: CHIO_PUBLIC_SETTLEMENT_ALLOWED_CHAIN_IDS must pin trusted public settlement chain IDs" => Some("CHIO_PUBLIC_SETTLEMENT_ALLOWED_CHAIN_IDS must pin trusted public settlement chain IDs"),
-        "proof-room.source-verifier.failed: enterprise export claim failed: telemetry projection passport mismatch" => Some("telemetry projection passport mismatch"),
-        "proof-room.source-verifier.failed: enterprise export claim failed: telemetry SIEM event missing receipt" => Some("telemetry SIEM event missing receipt"),
         _ => None,
     }
 }
@@ -173,10 +127,7 @@ mod tests {
     #[test]
     fn public_reasons_require_the_expected_owner_and_complete_literal() {
         for (message, reason) in [
-            ("proof-room.commerce-invalid: CHIO_COMMERCE_TRUSTED_PROVIDER_KEYS must pin trusted commerce provider keys", "CHIO_COMMERCE_TRUSTED_PROVIDER_KEYS must pin trusted commerce provider keys"),
-            ("proof-room.disclosure-lineage-invalid: CHIO_DISCLOSURE_TRUSTED_LINEAGE_SIGNER_KEYS must pin trusted disclosure lineage signer keys", "CHIO_DISCLOSURE_TRUSTED_LINEAGE_SIGNER_KEYS must pin trusted disclosure lineage signer keys"),
-            ("proof-room.source-verifier.failed: enterprise export claim failed: telemetry projection passport mismatch", "telemetry projection passport mismatch"),
-            ("proof-room.source-verifier.failed: enterprise export claim failed: telemetry SIEM event missing receipt", "telemetry SIEM event missing receipt"),
+            ("proof-room.public-settlement-invalid: CHIO_PUBLIC_SETTLEMENT_ALLOWED_CHAIN_IDS must pin trusted public settlement chain IDs", "CHIO_PUBLIC_SETTLEMENT_ALLOWED_CHAIN_IDS must pin trusted public settlement chain IDs"),
         ] {
             assert_eq!(
                 ProofRoomError::Validation(message.into()).public_reason(),

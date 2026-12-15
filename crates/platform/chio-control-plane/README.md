@@ -14,11 +14,14 @@ own tool-server registration, service configuration, and runtime adapters.
 Build a kernel with a local joint admission authority and durable receipt store.
 This offline example uses the existing `tempfile` development dependency and a
 Unix filesystem with private temporary directories. All state is temporary.
+`operator_kernel_inputs` and `operator_receipt_key` stand for the embedding
+application's loading of its Receipt, Dispatch and Capability role seed files
+(for example with `load_pinned_role_seed_file`) and their enrolled keys.
 
-```rust
+```rust,ignore
 use chio_control_plane::{
     build_kernel, configure_receipt_store, policy::load_policy,
-    DurableAdmissionRuntime,
+    DurableAdmissionRuntime, KernelAuthorityInputs,
 };
 use std::os::unix::fs::PermissionsExt;
 
@@ -29,10 +32,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let policy_path = state.path().join("policy.yaml");
     std::fs::write(&policy_path, "{}\n")?;
     let policy = load_policy(&policy_path)?;
+    // The kernel's role signers come from operator role seed files; the
+    // durable store is bound to the enrolled Receipt key.
+    let inputs: KernelAuthorityInputs = operator_kernel_inputs()?;
+    let receipt_key = operator_receipt_key()?;
     let admission = DurableAdmissionRuntime::open(
         &state.path().join("admission.sqlite3"),
+        &receipt_key,
     )?;
-    let mut kernel = build_kernel(policy, &admission.kernel_keypair());
+    let mut kernel = build_kernel(policy, inputs)?;
     admission.attach(&mut kernel, None)?;
     configure_receipt_store(
         &mut kernel,

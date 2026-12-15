@@ -65,7 +65,7 @@ Unix sockets and host OS isolation supply transport and process containment.
 
 `chio-kernel` mediates effects and admission recovery.
 `chio-core-types` supplies capabilities, attenuation, canonical JSON, and hashes.
-`rusqlite` persists the process journal; `zeroize` supports secret handling.
+`rusqlite` persists the process journal, which holds key ids and no secret material.
 Optional Tokio, random, hex, and base64 dependencies support worker transport.
 Optional `chio-manifest` and `async-trait` support native mailbox tools.
 
