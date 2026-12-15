@@ -225,7 +225,12 @@ fn native_capture_store_diagnostic_success_preserves_output_and_replay() -> Test
     assert!(
         matches!(&response.output, Some(chio_kernel::ToolCallOutput::Value(value)) if value == &fixture.request.arguments)
     );
-    assert!(crate::security::adapters::tests::native_flow::support::receipt_verifies(&fixture.kernel, &response.receipt)?);
+    assert!(
+        crate::security::adapters::tests::native_flow::support::receipt_verifies(
+            &fixture.kernel,
+            &response.receipt
+        )?
+    );
     assert_eq!(
         chio_core::canonical_json_bytes(&response.receipt)?,
         chio_core::canonical_json_bytes(&replay.receipt)?
