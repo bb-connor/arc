@@ -616,7 +616,7 @@ pub(super) fn kernel_with_clock(
     let receipts = Arc::new(chio_store_sqlite::SqliteReceiptStore::open_with_clock(
         directory.join("receipts.db"),
         kernel.authority_clock(),
-        receipt_trust.clone(),
+        chio_control_plane::kernel_receipt_store_trust(&kernel, receipt_trust.clone())?,
     )?);
     receipts.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
     receipts.require_current_receipt_trust(&selected)?;
