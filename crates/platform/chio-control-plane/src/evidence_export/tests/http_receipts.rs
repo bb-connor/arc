@@ -121,11 +121,13 @@ fn package_rejects_tampered_embedded_http_receipt() {
         ))
         .test_unwrap();
     http.response_status = 503;
-    assert!(chio_http_core::verify_http_receipt(
-        &http,
-        &crate::test_keys::pins(&[(AuthorityRole::Receipt, PACKAGE_SEED)]),
-    )
-    .is_err());
+    assert!(matches!(
+        chio_http_core::verify_http_receipt(
+            &http,
+            &crate::test_keys::pins(&[(AuthorityRole::Receipt, PACKAGE_SEED)]),
+        ),
+        Err(chio_http_core::ReceiptVerifyError::SignatureInvalid)
+    ));
     let receipt = resign_embedded_http(projected.body(), http);
     let expected = format!(
         "HTTP receipt projection verification failed: {}",
@@ -163,11 +165,13 @@ fn package_rejects_forged_embedded_http_signature_with_valid_id() {
         .test_unwrap();
     http.signature = http_receipt(Verdict::deny("outside capability scope", "scope")).signature;
     assert!(http.receipt_id_valid().test_unwrap());
-    assert!(chio_http_core::verify_http_receipt(
-        &http,
-        &crate::test_keys::pins(&[(AuthorityRole::Receipt, PACKAGE_SEED)]),
-    )
-    .is_err());
+    assert!(matches!(
+        chio_http_core::verify_http_receipt(
+            &http,
+            &crate::test_keys::pins(&[(AuthorityRole::Receipt, PACKAGE_SEED)]),
+        ),
+        Err(chio_http_core::ReceiptVerifyError::SignatureInvalid)
+    ));
     let receipt = resign_embedded_http(projected.body(), http);
     let expected = format!(
         "HTTP receipt projection verification failed: {}",
