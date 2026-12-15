@@ -88,12 +88,14 @@ impl PaymentOrigin {
     ) -> Result<VerifiedCapability, KernelError> {
         let verified = self.verify(kernel, request)?;
         self.enrollment.enroll_budgeted_local(
-            kernel,
-            self.snapshot.clone(),
-            &self.policy,
-            request,
+            crate::kernel::admission_coordinator::EnrollmentInput {
+                kernel,
+                snapshot: self.snapshot.clone(),
+                policy: &self.policy,
+                request,
+                subject: &self.subject,
+            },
             &verified,
-            &self.subject,
             true,
         )?;
         Ok(verified)
@@ -297,7 +299,9 @@ fn assert_cost_terminal(
             serde_json::json!({"paid_output": true})
         ))
     );
-    assert!(response.receipt.verify_signature(&kernel_receipt_key(kernel))?);
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(kernel))?);
     assert_eq!(
         store.operation().state(),
         AdmissionOperationState::Completed
@@ -517,7 +521,9 @@ fn review_payment_live_prepaid_refusal_signs_deny_after_confirmed_refund() -> Te
     kernel.add_post_invocation_hook(Box::new(PrepaymentRefusalHook(store.clone())));
     let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(response.verdict, Verdict::Deny);
-    assert!(response.receipt.verify_signature(&kernel_receipt_key(&kernel))?);
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(&kernel))?);
     assert_eq!(
         store.operation().state(),
         AdmissionOperationState::CompensatedBeforeDispatch

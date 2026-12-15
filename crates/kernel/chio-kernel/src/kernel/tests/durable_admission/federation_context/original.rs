@@ -148,11 +148,13 @@ pub(super) fn configured_fixture(
     let dsse = keys.origin_dsse.public_key();
     let enroll = |pins: (&PublicKey, &PublicKey)| {
         enrollment.enroll_federated_case(
-            &kernel,
-            snapshot.clone(),
-            &policy,
-            &request,
-            &subject,
+            crate::kernel::admission_coordinator::EnrollmentInput {
+                kernel: &kernel,
+                snapshot: snapshot.clone(),
+                policy: &policy,
+                request: &request,
+                subject: &subject,
+            },
             &verifier,
             pins,
         )

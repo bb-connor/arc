@@ -240,7 +240,12 @@ fn an_oversized_detached_authorization_is_refused_before_parsing() -> Outcome {
     let error = read_detached_authorization(&path)
         .err()
         .ok_or("an oversized document was accepted")?;
-    assert!(error.to_string().contains("exceeds"), "{error}");
+    assert!(
+        error
+            .to_string()
+            .contains("urn:chio:error:attest:signed-json-too-large"),
+        "{error}"
+    );
     Ok(())
 }
 

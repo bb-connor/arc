@@ -24,14 +24,17 @@ impl TestAdmissionEnrollment {
     /// profile. It deliberately supplies no refusal or replay attempt.
     pub(in crate::kernel) fn enroll_federated_return<'a>(
         &self,
-        kernel: &'a ChioKernel,
-        snapshot: Arc<KernelAuthoritySnapshot>,
-        policy: &ChioScope,
-        request: &'a ToolCallRequest,
-        subject: &PublicKey,
+        input: EnrollmentInput<'a>,
         verifier: &Arc<dyn RuntimeAdmissionHook>,
         (identity, dsse): (&PublicKey, &PublicKey),
     ) -> Result<impl FnOnce() -> Result<ToolCallResponse, KernelError> + 'a, KernelError> {
+        let EnrollmentInput {
+            kernel,
+            snapshot,
+            policy,
+            request,
+            subject,
+        } = input;
         let mismatch = DurableAdmissionRuntime::authority_mismatch;
         let now = kernel.read_authority_time()?.as_secs();
         let peer = kernel

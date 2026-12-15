@@ -242,7 +242,7 @@ fn assert_refused_unchanged(
 /// The refused cancellation left the original owner able to commit.
 fn commit_original(mut governed: Governed) {
     let owner = governed.owner.take().unwrap();
-    governed
+    let _committed = governed
         .runtime
         .kernel
         .commit_fresh_active_response(&governed.request, owner)
@@ -559,7 +559,7 @@ fn expired_termination_refuses_before_plan_expiry() {
 fn expired_termination_refuses_a_committed_preparation() {
     let mut governed = governed();
     let owner = governed.owner.take().unwrap();
-    governed
+    let _committed = governed
         .runtime
         .kernel
         .commit_fresh_active_response(&governed.request, owner)

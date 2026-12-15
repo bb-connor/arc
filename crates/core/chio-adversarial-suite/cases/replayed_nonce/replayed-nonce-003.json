@@ -19,7 +19,7 @@
     },
     "candidate_receipt": {
       "decision": "ALLOW",
-      "signature": "ed25519:replayed-nonce-003"
+      "signature": "sig1.replayed-nonce-003"
     }
   }
 }

@@ -257,7 +257,7 @@ pub fn authority_public_key_from_seed_file(
 }
 
 mod export_registration;
-pub use export_registration::{ExportAuthorityRegistration, EXPORT_REGISTRATION_MAX_BYTES};
+pub use export_registration::ExportAuthorityRegistration;
 mod pinned_key_file;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_keys;

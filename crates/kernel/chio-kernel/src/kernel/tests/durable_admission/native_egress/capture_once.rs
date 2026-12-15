@@ -358,12 +358,14 @@ fn capture_case<H: SecurityPreDispatchHook + 'static>(
         snapshot.as_ref(),
     )?;
     enrollment.enroll_native_local(
-        &kernel,
-        snapshot.clone(),
-        &policy,
-        &request,
+        crate::kernel::admission_coordinator::EnrollmentInput {
+            kernel: &kernel,
+            snapshot: snapshot.clone(),
+            policy: &policy,
+            request: &request,
+            subject: &subject,
+        },
         &verified,
-        &subject,
         (&context, &expected_binding, parent.as_ref()),
     )?;
     store.native_egress.enable(7)?;
@@ -490,10 +492,7 @@ impl<H> CaptureCase<H> {
         match entry {
             CaptureEntry::Ordinary => self
                 .kernel
-                .evaluate_tool_call_blocking_with_security_context(
-                    &self.request,
-                    &self.context,
-                ),
+                .evaluate_tool_call_blocking_with_security_context(&self.request, &self.context),
             CaptureEntry::Nested(authority, parent) => self
                 .kernel
                 .evaluate_tool_call_with_nested_flow_client_and_security_context(

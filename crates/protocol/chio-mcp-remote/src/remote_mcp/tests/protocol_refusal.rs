@@ -4,7 +4,9 @@ use super::*;
 use chio_core::capability::scope::{ChioScope, Constraint, Operation, ToolGrant};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::kinds::{BoundaryClass, ReceiptKind};
-use chio_kernel::{ChioKernel, KernelConfig, KernelError, ReceiptStore, ToolServerConnection};
+use chio_kernel::receipt_store::ReceiptTrustSource;
+use chio_kernel::test_support::edge;
+use chio_kernel::{ChioKernel, KernelError, ReceiptStore, ToolServerConnection};
 use chio_manifest::ToolManifest;
 use chio_mcp_adapter::edge::ingress::mcp_inbox;
 use chio_mcp_adapter::edge::{ChioMcpEdge, McpEdgeConfig};
@@ -12,6 +14,12 @@ use chio_store_sqlite::SqliteReceiptStore;
 use std::sync::atomic::AtomicUsize;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// Receipt trust pinned to the kernel's Receipt key.
+fn receipt_trust(signer: &Keypair) -> TestResult<ReceiptTrustSource> {
+    let keys = edge::receipt_trust(signer.public_key()).map_err(|error| error.to_string())?;
+    Ok(ReceiptTrustSource::fixed(keys))
+}
 
 struct CountedTool(Arc<AtomicUsize>);
 
@@ -38,32 +46,23 @@ fn edge_fixture(
     path: &std::path::Path,
     constraint: Constraint,
     invalid_matcher: bool,
-) -> TestResult<(ChioMcpEdge, Arc<AtomicUsize>)> {
+) -> TestResult<(ChioMcpEdge, Arc<AtomicUsize>, Keypair)> {
     let signer = Keypair::generate();
-    let config = KernelConfig {
-        keypair: signer.clone(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 5,
-        policy_hash: "protocol-refusal-policy".into(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: false,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    };
-    let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock());
-    kernel.set_receipt_store(Box::new(SqliteReceiptStore::open(path)?))?;
+    let authorities = edge::role_authorities(signer.clone()).map_err(|error| error.to_string())?;
+    let mut config = edge::test_kernel_config(authorities);
+    config.max_delegation_depth = 5;
+    config.policy_hash = "protocol-refusal-policy".into();
+    config.allow_ephemeral_receipt_log = false;
+    let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())?;
+    kernel.set_receipt_store(Box::new(SqliteReceiptStore::open(
+        path,
+        receipt_trust(&signer)?,
+    )?))?;
     let calls = Arc::new(AtomicUsize::new(0));
     kernel.register_tool_server(Box::new(CountedTool(calls.clone())));
     let agent = Keypair::generate();
-    let mut capability = kernel.issue_capability(
+    let mut capability = edge::make_pinned_capability(
+        &kernel,
         &agent.public_key(),
         ChioScope {
             grants: vec![ToolGrant {
@@ -80,7 +79,8 @@ fn edge_fixture(
             prompt_grants: vec![],
         },
         300,
-    )?;
+    )
+    .map_err(|error| error.to_string())?;
     if invalid_matcher {
         capability.scope.grants[0].constraints = vec![Constraint::RegexMatch("(".into())];
     }
@@ -107,17 +107,18 @@ fn edge_fixture(
         }],
         server_tools: vec![],
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        signer: edge::manifest_signer_id(1),
     };
     Ok((
         ChioMcpEdge::new(
             McpEdgeConfig::default(),
             kernel,
-            agent.public_key().to_hex(),
+            agent.public_key().id().to_hex(),
             vec![capability],
             vec![manifest],
         )?,
         calls,
+        signer,
     ))
 }
 
@@ -198,7 +199,7 @@ fn protocol_refusal_original_ingress_is_durable_without_logging_or_dispatch() ->
     ] {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("receipts.db");
-        let (mut edge, calls) = edge_fixture(&path, constraint, invalid_matcher)?;
+        let (mut edge, calls, signer) = edge_fixture(&path, constraint, invalid_matcher)?;
         let mut params = params;
         params
             .as_object_mut()
@@ -214,7 +215,7 @@ fn protocol_refusal_original_ingress_is_durable_without_logging_or_dispatch() ->
             "refusal lacked retained evidence: {response}"
         );
         let receipt: ChioReceipt = serde_json::from_value(evidence["receipt"].clone())?;
-        assert!(receipt.verify_integrity_embedded_key()?);
+        assert!(receipt.verify_signature(&signer.public_key())?);
         assert!(receipt.action.verify_hash()?);
         assert_eq!(receipt.receipt_kind, ReceiptKind::TraceObservation);
         assert_eq!(receipt.boundary_class, BoundaryClass::DetectOnly);
@@ -241,7 +242,7 @@ fn protocol_refusal_original_ingress_is_durable_without_logging_or_dispatch() ->
             assert!(!encoded.contains(raw));
         }
         drop(edge);
-        let reopened = SqliteReceiptStore::open(&path)?;
+        let reopened = SqliteReceiptStore::open(&path, receipt_trust(&signer)?)?;
         let retained = reopened
             .load_chio_receipt(&receipt.id)?
             .ok_or("retained refusal")?;
@@ -249,7 +250,7 @@ fn protocol_refusal_original_ingress_is_durable_without_logging_or_dispatch() ->
             canonical_json_bytes(&retained)?,
             canonical_json_bytes(&receipt)?
         );
-        assert!(retained.verify_integrity_embedded_key()?);
+        assert!(retained.verify_signature(&signer.public_key())?);
         let conn = rusqlite::Connection::open_with_flags(
             &path,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
@@ -266,7 +267,8 @@ fn protocol_refusal_original_ingress_is_durable_without_logging_or_dispatch() ->
 fn protocol_refusal_failed_persistence_keeps_denial_and_reports_unavailable() -> TestResult {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("receipts.db");
-    let (mut edge, calls) = edge_fixture(&path, Constraint::PathPrefix("/allowed/".into()), false)?;
+    let (mut edge, calls, _signer) =
+        edge_fixture(&path, Constraint::PathPrefix("/allowed/".into()), false)?;
     let conn = rusqlite::Connection::open(&path)?;
     conn.execute_batch("CREATE TRIGGER fail_refusal BEFORE INSERT ON chio_tool_receipts BEGIN SELECT RAISE(ABORT, 'test refusal writer failure'); END;")?;
     drop(conn);

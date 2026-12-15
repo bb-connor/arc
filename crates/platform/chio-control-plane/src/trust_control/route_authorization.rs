@@ -243,6 +243,7 @@ pub static ROUTE_TABLE: &[RouteRule] = &[
     route!(Post, METERED_BILLING_RECONCILE_PATH, Public, Deployment, Some(Scope::SettlementWrite), DeploymentOnly),
     route!(Post, PASSPORT_CHALLENGES_PATH, Public, Caller, Some(Scope::PassportWrite), DeploymentOnly),
     route!(Post, PASSPORT_CHALLENGE_VERIFY_PATH, Public, Caller, Some(Scope::PassportWrite), DeploymentOnly),
+    route!(Post, PASSPORT_CREATE_PATH, Public, Caller, Some(Scope::PassportWrite), DeploymentOnly),
     route!(Post, PASSPORT_ISSUANCE_CREDENTIAL_PATH, Public, WalletHolder, None, NotApplicable),
     route!(Post, PASSPORT_ISSUANCE_OFFERS_PATH, Public, Caller, Some(Scope::PassportWrite), DeploymentOnly),
     route!(Post, PASSPORT_ISSUANCE_TOKEN_PATH, Public, WalletHolder, None, NotApplicable),

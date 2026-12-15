@@ -9,7 +9,6 @@ async fn mediated_authorization_reserves_hold_and_mints_non_authoritative_receip
     let cap =
         issue_cost_bearing_capability(&kernel, &agent, "cost-srv", "compute", 100, 1000, "USD");
     let cap_id = cap.id.clone();
-    let signer_pub = signer.public_key();
     let state = mediated_test_state(signer, Arc::clone(&budget), Vec::new());
 
     let body = serde_json::json!({
@@ -49,7 +48,7 @@ async fn mediated_authorization_reserves_hold_and_mints_non_authoritative_receip
     let nonce: SignedExecutionNonce =
         serde_json::from_value(json["execution_nonce"].clone()).unwrap();
     assert!(
-        is_authoritative_spend_receipt(&receipt, &[signer_pub], &nonce).is_err(),
+        authoritative_spend(&receipt, &nonce).is_err(),
         "a reserved authorization receipt must not be an authoritative spend"
     );
 
@@ -940,7 +939,6 @@ async fn mediated_durable_hold_rejects_request_id_reuse_across_restart() {
 async fn reconcile_settles_reserved_hold_and_frees_budget() {
     let signer = Keypair::generate();
     let agent = Keypair::generate();
-    let signer_pub = signer.public_key();
     let budget: Arc<dyn BudgetStore> = Arc::new(InMemoryBudgetStore::new());
     let kernel = issuing_kernel(&signer, Arc::clone(&budget), &[]);
     // max_per 100, max_total 150: one reservation reserves 100, a second
@@ -988,10 +986,7 @@ async fn reconcile_settles_reserved_hold_and_frees_budget() {
     // The returned receipt is an authoritative mediated spend bound to the nonce.
     let receipt: ChioReceipt = serde_json::from_value(reconciled["receipt"].clone()).unwrap();
     let nonce: SignedExecutionNonce = serde_json::from_value(nonce_json).unwrap();
-    assert_eq!(
-        is_authoritative_spend_receipt(&receipt, &[signer_pub], &nonce),
-        Ok(())
-    );
+    assert_eq!(authoritative_spend(&receipt, &nonce), Ok(()));
 
     // The freed difference admits an authorization that was blocked before.
     let after_body = serde_json::json!({
