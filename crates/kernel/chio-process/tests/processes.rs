@@ -728,6 +728,47 @@ async fn a_duplicate_while_dispatch_is_live_does_not_create_a_second_effect() ->
     Ok(())
 }
 
+/// Hedged ML-DSA signs the same body to different bytes, so idempotence
+/// compares the signed body, never the signature.
+#[test]
+fn a_resigned_body_is_idempotent_and_a_different_body_conflicts() -> Result {
+    let dir = tempfile::tempdir()?;
+    let kernel = kernel(dir.path(), server(&Arc::new(AtomicUsize::new(0))))?;
+    let runtime = ProcessRuntime::open(dir.path().join("process.db"), kernel.clone())?;
+    let issuer = RoleSigner::new(AuthorityRole::Capability, Arc::new(support::issuer()));
+    let cap =
+        kernel.issue_capability(&parent_key().public_key(), scope(&["append", "read"]), 300)?;
+    let resigned =
+        chio_core_types::capability::token::CapabilityToken::sign(cap.body(), &issuer)?;
+    assert_ne!(resigned.signature, cap.signature);
+    runtime.create_root("root", &cap, support::limits(20))?;
+    runtime.create_root("root", &resigned, support::limits(20))?;
+    let other =
+        kernel.issue_capability(&parent_key().public_key(), scope(&["append", "read"]), 300)?;
+    assert!(matches!(
+        runtime.create_root("root", &other, support::limits(20)),
+        Err(ProcessError::Conflict)
+    ));
+
+    let key = Keypair::generate();
+    let narrow = scope(&["read"]);
+    let chain = support::delegation_chain(&cap, &parent_key(), &key, &narrow)?;
+    let issue = |chain| {
+        support::signed_child(&cap, &parent_key(), "child", &key, narrow.clone(), chain)
+    };
+    let first = issue(chain.clone())?;
+    let again = issue(chain)?;
+    assert_ne!(first.signature, again.signature);
+    runtime.spawn("root", "child", &first)?;
+    runtime.spawn("root", "child", &again)?;
+    let different = child(&cap, &parent_key(), "child", &key, narrow)?;
+    assert!(matches!(
+        runtime.spawn("root", "child", &different),
+        Err(ProcessError::Conflict)
+    ));
+    Ok(())
+}
+
 #[test]
 fn process_count_depth_and_identity_reuse_are_bounded() -> Result {
     let dir = tempfile::tempdir()?;

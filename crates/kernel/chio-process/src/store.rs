@@ -114,7 +114,8 @@ impl Store {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(existing) = read_process(&tx, id)? {
             if existing.parent_id.is_some()
-                || digest(&existing.capability)? != digest(capability)?
+                || digest(&existing.capability.signing_body())?
+                    != digest(&capability.signing_body())?
                 || existing.limits != limits
             {
                 return Err(ProcessError::Conflict);
@@ -155,7 +156,8 @@ impl Store {
         let process =
             read_process(&tx, id)?.ok_or_else(|| ProcessError::NotFound(id.to_owned()))?;
         require_running(&process)?;
-        if digest(&process.capability)? != digest(&request.capability)?
+        if digest(&process.capability.signing_body())?
+            != digest(&request.capability.signing_body())?
             || request.agent_id != process.capability.subject.to_hex()
         {
             return Err(ProcessError::Conflict);
@@ -316,7 +318,8 @@ fn attach_child(
     validate(&parent.capability, capability)?;
     if let Some(existing) = read_process(tx, child_id)? {
         if existing.parent_id.as_deref() != Some(parent_id)
-            || digest(&existing.capability)? != digest(capability)?
+            || digest(&existing.capability.signing_body())?
+                != digest(&capability.signing_body())?
         {
             return Err(ProcessError::Conflict);
         }
