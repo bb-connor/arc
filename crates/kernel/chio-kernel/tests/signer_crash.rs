@@ -32,10 +32,10 @@ mod authorities {
     };
 }
 
-#[path = "support/role_authorities.rs"]
-mod role_authorities;
 #[path = "support/receipt_snapshot.rs"]
 mod receipt_snapshot;
+#[path = "support/role_authorities.rs"]
+mod role_authorities;
 use receipt_snapshot::receipt_snapshot;
 
 const KERNEL_SEED: [u8; 32] = [
@@ -94,7 +94,7 @@ async fn aborted_signing_task_fails_closed_without_hanging() {
 
     let (body1, content1) = make_body(1, &keypair);
     let queued = handle
-        .try_sign(Arc::clone(&snapshot), body1, content1)
+        .try_sign(Arc::clone(&snapshot), body1, content1, None)
         .expect("first request queues before task runs");
     assert!(handle.is_spawned());
 
@@ -103,7 +103,9 @@ async fn aborted_signing_task_fails_closed_without_hanging() {
     let blocked_snapshot = Arc::clone(&snapshot);
     let blocked_producer = tokio::spawn(async move {
         let (body2, content2) = make_body(2, &blocked_keypair);
-        blocked_handle.sign(blocked_snapshot, body2, content2).await
+        blocked_handle
+            .sign(blocked_snapshot, body2, content2, None)
+            .await
     });
 
     handle.abort_for_crash_recovery_test();
@@ -128,7 +130,7 @@ async fn aborted_signing_task_fails_closed_without_hanging() {
     let (body3, content3) = make_body(3, &keypair);
     let post_abort = tokio::time::timeout(
         Duration::from_secs(1),
-        handle.sign(snapshot, body3, content3),
+        handle.sign(snapshot, body3, content3, None),
     )
     .await
     .expect("post-abort producer resolves without hanging");

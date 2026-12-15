@@ -16,10 +16,6 @@
 crate = "chio-attest-verify"
 path  = "crates/trust/chio-attest-verify"
 
-[targets.response_authority_protocol]
-crate = "chio-control-plane"
-path  = "crates/platform/chio-control-plane"
-
 [targets.response_lifecycle]
 crate = "chio-quarantine"
 path  = "crates/security/chio-quarantine"
@@ -131,10 +127,6 @@ path  = "crates/kernel/chio-kernel"
 [targets.rollback_anchor_slots]
 crate = "chio-store-sqlite"
 path  = "crates/platform/chio-store-sqlite"
-
-[targets.commerce_receipt_verify]
-crate = "chio-commerce-order"
-path  = "crates/platform/chio-commerce-order"
 
 [targets.decision_model_artifact]
 crate = "chio-predicate-dag"

@@ -4,19 +4,18 @@
 mod support;
 
 use chio_core_types::receipt::decision::Decision;
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
 use chio_core_types::{DeliveryResult, FindingMediaTypeCheck};
 use chio_finding::{
-    compute_challenge_id, signed_envelope_sha256, FindingChallengeAuthorization,
-    FindingChallengeEvidence, FindingChallengeStanding, FindingChallengeVerdict,
+    compute_challenge_id, FindingChallengeAuthorization, FindingChallengeEvidence,
+    FindingChallengeStanding, FindingChallengeVerdict,
 };
 use chio_finding_challenge::{
     evaluate_finding_challenge, FindingChallengeInadmissible, FindingChallengeReason,
 };
 
 use support::{
-    digest_case, expect_inadmissible, expect_reason, keypair, outcome_for, venue_digest_case,
-    world, DenyShape, DenySigner, TestResult, EVALUATED_AT, HEX64_THIRD,
+    digest_case, expect_inadmissible, expect_reason, fixed_ref, keypair, outcome_for, sign_as,
+    venue_digest_case, world, DenyShape, DenySigner, TestResult, EVALUATED_AT, HEX64_THIRD,
 };
 
 #[test]
@@ -48,35 +47,34 @@ fn admission_pinned_failed_delivery_rotation_overrides_the_reusable_profile() ->
     let rotated_authority = keypair(91);
     let mut admission_policy = world.profile.body.failed_delivery_authority.clone();
     admission_policy.authority_id = "authority-failed-delivery-admission".to_string();
-    admission_policy.key = rotated_authority.public_key();
+    admission_policy.key = rotated_authority.public_key().id();
     admission_policy.key_epoch += 1;
 
-    case.failed_delivery =
-        SignedExportEnvelope::sign(case.failed_delivery.body.clone(), &rotated_authority)?;
-    let failed_delivery_envelope_sha256 = signed_envelope_sha256(&case.failed_delivery)?;
+    case.failed_delivery = sign_as(case.failed_delivery.body.clone(), &rotated_authority)?;
+    let failed_delivery_ref = case.failed_delivery.body_ref()?;
     let FindingChallengeEvidence::DigestMismatch {
-        failed_delivery_envelope_sha256: challenged_digest,
+        failed_delivery_ref: challenged_digest,
         ..
     } = &mut case.challenge.body.evidence
     else {
         return Err("digest case must contain digest-mismatch evidence".into());
     };
-    *challenged_digest = failed_delivery_envelope_sha256.clone();
+    *challenged_digest = failed_delivery_ref;
     let FindingChallengeAuthorization::BuyerSubmission(submission) =
         &mut case.challenge.body.authorization
     else {
         return Err("digest case must be buyer authorized".into());
     };
     let FindingChallengeStanding::FailedDelivery {
-        failed_delivery_envelope_sha256: standing_digest,
+        failed_delivery_ref: standing_digest,
         ..
     } = &mut submission.standing
     else {
         return Err("digest case must carry failed-delivery standing".into());
     };
-    *standing_digest = failed_delivery_envelope_sha256;
+    *standing_digest = failed_delivery_ref;
     case.challenge.body.challenge_id = compute_challenge_id(&case.challenge.body)?;
-    case.challenge = SignedExportEnvelope::sign(case.challenge.body.clone(), &world.buyer)?;
+    case.challenge = sign_as(case.challenge.body.clone(), &world.buyer)?;
     case.failed_delivery_authority_status = world.status_for_policy(&admission_policy, None)?;
 
     let evidence = case.evidence();
@@ -98,8 +96,7 @@ fn revoked_failed_delivery_authority_cannot_establish_standing() -> TestResult {
     let mut case = digest_case(&world, &DenyShape::seller_origin())?;
     let mut status = case.failed_delivery_authority_status.body.clone();
     status.revoked_from = Some(case.failed_delivery.body.recorded_at);
-    case.failed_delivery_authority_status =
-        SignedExportEnvelope::sign(status, &world.authority_status)?;
+    case.failed_delivery_authority_status = sign_as(status, &world.authority_status)?;
     let evidence = case.evidence();
     let evaluation = evaluate_finding_challenge(&world.input(&case.challenge, &evidence));
 
@@ -115,8 +112,7 @@ fn stale_failed_delivery_status_cannot_establish_standing() -> TestResult {
     let mut case = digest_case(&world, &DenyShape::seller_origin())?;
     let mut status = case.failed_delivery_authority_status.body.clone();
     status.observed_at = EVALUATED_AT - 3_601;
-    case.failed_delivery_authority_status =
-        SignedExportEnvelope::sign(status, &world.authority_status)?;
+    case.failed_delivery_authority_status = sign_as(status, &world.authority_status)?;
     let evidence = case.evidence();
     let evaluation = evaluate_finding_challenge(&world.input(&case.challenge, &evidence));
 
@@ -148,26 +144,26 @@ fn failed_delivery_must_bind_the_challenged_admission_and_backing() -> TestResul
     let world = world()?;
     let mut foreign_admission = digest_case(&world, &DenyShape::seller_origin())?;
     foreign_admission.rewrite_failed_delivery(&world, |terminal| {
-        terminal.venue_admission_envelope_sha256 = HEX64_THIRD.to_string();
+        terminal.venue_admission_ref = fixed_ref(HEX64_THIRD);
     })?;
     let evidence = foreign_admission.evidence();
     let evaluation =
         evaluate_finding_challenge(&world.input(&foreign_admission.challenge, &evidence));
     expect_inadmissible(
         &evaluation,
-        &FindingChallengeInadmissible::StandingBindingMismatch("venue_admission_envelope_sha256"),
+        &FindingChallengeInadmissible::StandingBindingMismatch("venue_admission_ref"),
     )?;
 
     let mut foreign_backing = digest_case(&world, &DenyShape::seller_origin())?;
     foreign_backing.rewrite_failed_delivery(&world, |terminal| {
-        terminal.seller_backing_envelope_sha256 = HEX64_THIRD.to_string();
+        terminal.seller_backing_ref = fixed_ref(HEX64_THIRD);
     })?;
     let evidence = foreign_backing.evidence();
     let evaluation =
         evaluate_finding_challenge(&world.input(&foreign_backing.challenge, &evidence));
     expect_inadmissible(
         &evaluation,
-        &FindingChallengeInadmissible::StandingBindingMismatch("seller_backing_envelope_sha256"),
+        &FindingChallengeInadmissible::StandingBindingMismatch("seller_backing_ref"),
     )
 }
 
@@ -200,7 +196,7 @@ fn revoked_delivery_receipt_key_cannot_establish_a_mismatch() -> TestResult {
     let mut case = digest_case(&world, &DenyShape::seller_origin())?;
     let mut status = case.delivery_authority_status.body.clone();
     status.revoked_from = Some(case.deny_receipt.receipt.timestamp);
-    case.delivery_authority_status = SignedExportEnvelope::sign(status, &world.authority_status)?;
+    case.delivery_authority_status = sign_as(status, &world.authority_status)?;
     let evidence = case.evidence();
     let evaluation = evaluate_finding_challenge(&world.input(&case.challenge, &evidence));
 

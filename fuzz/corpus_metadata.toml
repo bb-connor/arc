@@ -1107,54 +1107,6 @@ sha256    = "3bb2fb507e390be6cde44195dda32bb545a10c7ebb9ea90696e3074a60f1b506"
 source    = "hand_curated_coverage"
 
 [[seed]]
-target    = "commerce_receipt_verify"
-path      = "fuzz/corpus/commerce_receipt_verify/duplicate-key.bin"
-sha256    = "4b91b3bd6bddc70029d62a190838884e30a2ac1c466492593ff5f0492353d8af"
-source    = "hand_curated_coverage"
-
-[[seed]]
-target    = "commerce_receipt_verify"
-path      = "fuzz/corpus/commerce_receipt_verify/non-canonical-number.bin"
-sha256    = "f35a8dd690f9500f583f5088958fa095ab8745f812fe19c03ccfb90ef2472226"
-source    = "hand_curated_coverage"
-
-[[seed]]
-target    = "commerce_receipt_verify"
-path      = "fuzz/corpus/commerce_receipt_verify/tampered-parameters-mandate.bin"
-sha256    = "fc26624f80da20cf9afb6ab78399f35f8b07b992755ffeaf2316e9572c14d6a2"
-source    = "hand_curated_coverage"
-
-[[seed]]
-target    = "commerce_receipt_verify"
-path      = "fuzz/corpus/commerce_receipt_verify/truncated.bin"
-sha256    = "4c67db2ff219b3c09962299b6afde3e0963eb6bcb78b4000488b5863da113f3d"
-source    = "hand_curated_coverage"
-
-[[seed]]
-target    = "commerce_receipt_verify"
-path      = "fuzz/corpus/commerce_receipt_verify/valid-dispatch.bin"
-sha256    = "47b9d6dd653ed22c90cf674732d05363651486bbbeed2d8d81706286e2de0058"
-source    = "hand_curated_coverage"
-
-[[seed]]
-target    = "commerce_receipt_verify"
-path      = "fuzz/corpus/commerce_receipt_verify/valid-intent-resigned.bin"
-sha256    = "da760c9c1953d04c6c743086dd88996485ebcccdc63171fe65bf78f9e1379a94"
-source    = "hand_curated_coverage"
-
-[[seed]]
-target    = "commerce_receipt_verify"
-path      = "fuzz/corpus/commerce_receipt_verify/wrong-action-hash-dispatch.bin"
-sha256    = "3c6db0564df049ce178a83c4ff9eb56f756e2880829d01d72f8d1eee00943e5c"
-source    = "hand_curated_coverage"
-
-[[seed]]
-target    = "commerce_receipt_verify"
-path      = "fuzz/corpus/commerce_receipt_verify/wrong-action-hash-unsigned.bin"
-sha256    = "0e3defc0031ed999b6572b9c1714ddd5ff3211eb0e59ab5144f61424515b28dd"
-source    = "hand_curated_coverage"
-
-[[seed]]
 target    = "decision_model_artifact"
 path      = "fuzz/corpus/decision_model_artifact/valid-two-rules.cdm"
 sha256    = "123990d439923ef7ad79a60d7b092b777cb82385ad240158fef9cff6867353ea"
@@ -1203,36 +1155,6 @@ sha256    = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 source    = "hand_curated_coverage"
 
 [[seed]]
-target = "response_authority_protocol"
-path = "fuzz/corpus/response_authority_protocol/0"
-sha256 = "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
-source = "hand_curated_coverage"
-
-[[seed]]
-target = "response_authority_protocol"
-path = "fuzz/corpus/response_authority_protocol/1"
-sha256 = "4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a"
-source = "hand_curated_coverage"
-
-[[seed]]
-target = "response_authority_protocol"
-path = "fuzz/corpus/response_authority_protocol/2"
-sha256 = "dbc1b4c900ffe48d575b5da5c638040125f65db0fe3e24494b76ea986457d986"
-source = "hand_curated_coverage"
-
-[[seed]]
-target = "response_authority_protocol"
-path = "fuzz/corpus/response_authority_protocol/3"
-sha256 = "084fed08b978af4d7d196a7446a86b58009e636b611db16211b65a9aadff29c5"
-source = "hand_curated_coverage"
-
-[[seed]]
-target = "response_authority_protocol"
-path = "fuzz/corpus/response_authority_protocol/4"
-sha256 = "e52d9c508c502347344d8c07ad91cbd6068afc75ff6292f062a09ca381c89e71"
-source = "hand_curated_coverage"
-
-[[seed]]
 target = "response_lifecycle"
 path = "fuzz/corpus/response_lifecycle/0"
 sha256 = "18ff07a0c8afcc4d93df77abc62742bc67a1a295be53dce98c00cfc23f0bcd51"
@@ -1248,12 +1170,6 @@ source = "hand_curated_coverage"
 target = "response_lifecycle"
 path = "fuzz/corpus/response_lifecycle/2"
 sha256 = "84ea664b1a91cc42aee5938aad3cd35fa68f8d6f5314c48b6cbaf11d1ee07288"
-source = "hand_curated_coverage"
-
-[[seed]]
-target = "response_authority_protocol"
-path = "fuzz/corpus/response_authority_protocol/timestamp-overflow"
-sha256 = "12a3ae445661ce5dee78d0650d33362dec29c4f82af05e7e57fb595bbbacf0ca"
 source = "hand_curated_coverage"
 
 [[seed]]

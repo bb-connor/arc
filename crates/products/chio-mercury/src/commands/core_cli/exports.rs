@@ -2,6 +2,7 @@ use super::super::*;
 
 pub(super) fn export_supervised_live_qualification(
     output: &Path,
+    authorities: &MercuryAuthorities,
 ) -> Result<
     (
         MercurySupervisedLiveQualificationReport,
@@ -16,8 +17,13 @@ pub(super) fn export_supervised_live_qualification(
     let supervised_live = export_supervised_live_capture(
         &supervised_live_dir,
         MercurySupervisedLiveCapture::sample(MercurySupervisedLiveMode::Live),
+        authorities,
     )?;
-    let pilot = export_pilot_scenario(&pilot_dir, MercuryPilotScenario::gold_release_control())?;
+    let pilot = export_pilot_scenario(
+        &pilot_dir,
+        MercuryPilotScenario::gold_release_control(),
+        authorities,
+    )?;
 
     let qualification_report = MercurySupervisedLiveQualificationReport {
         workflow_id: supervised_live.workflow_id.clone(),
@@ -46,22 +52,18 @@ pub(super) fn export_supervised_live_qualification(
 
 pub(super) fn export_downstream_review(
     output: &Path,
+    authorities: &MercuryAuthorities,
 ) -> Result<MercuryDownstreamReviewExportSummary, CliError> {
     ensure_empty_directory(output)?;
 
     let qualification_dir = output.join("qualification");
     let (qualification_report, reviewer_package) =
-        export_supervised_live_qualification(&qualification_dir)?;
-    let keys = run_kernel_key_set(
-        &qualification_report
-            .supervised_live
-            .export
-            .kernel_public_key,
-    );
+        export_supervised_live_qualification(&qualification_dir, authorities)?;
+    let keys = authorities.pins()?;
     let proof_package_path = qualification_dir.join("supervised-live/proof-package.json");
     let proof_package: MercuryProofPackage = read_json_file(&proof_package_path)?;
     proof_package
-        .verify_with_trusted_kernel_keys(unix_now(), &keys)
+        .verify_with_trusted_kernel_keys(unix_now(), &keys.receipts, &keys.checkpoints)
         .map_err(mercury_verify_error)?;
 
     let reviewer_package_path = qualification_dir.join("reviewer-package.json");
@@ -80,7 +82,7 @@ pub(super) fn export_downstream_review(
         false,
     )?;
     let internal_inquiry_report = internal_inquiry
-        .verify_with_trusted_kernel_keys(unix_now(), &keys)
+        .verify_with_trusted_kernel_keys(unix_now(), &keys.receipts, &keys.checkpoints)
         .map_err(mercury_verify_error)?;
     let internal_inquiry_path = internal_dir.join("inquiry-package.json");
     let internal_inquiry_report_path = internal_dir.join("inquiry-verification.json");
@@ -107,7 +109,7 @@ pub(super) fn export_downstream_review(
         false,
     )?;
     let external_inquiry_report = external_inquiry
-        .verify_with_trusted_kernel_keys(unix_now(), &keys)
+        .verify_with_trusted_kernel_keys(unix_now(), &keys.receipts, &keys.checkpoints)
         .map_err(mercury_verify_error)?;
     let external_inquiry_path = external_dir.join("inquiry-package.json");
     let external_inquiry_report_path = external_dir.join("inquiry-verification.json");
@@ -278,22 +280,18 @@ pub(super) fn export_downstream_review(
 
 pub(crate) fn export_governance_workbench(
     output: &Path,
+    authorities: &MercuryAuthorities,
 ) -> Result<MercuryGovernanceWorkbenchExportSummary, CliError> {
     ensure_empty_directory(output)?;
 
     let qualification_dir = output.join("qualification");
     let (qualification_report, reviewer_package) =
-        export_supervised_live_qualification(&qualification_dir)?;
-    let keys = run_kernel_key_set(
-        &qualification_report
-            .supervised_live
-            .export
-            .kernel_public_key,
-    );
+        export_supervised_live_qualification(&qualification_dir, authorities)?;
+    let keys = authorities.pins()?;
     let proof_package_path = qualification_dir.join("supervised-live/proof-package.json");
     let proof_package: MercuryProofPackage = read_json_file(&proof_package_path)?;
     proof_package
-        .verify_with_trusted_kernel_keys(unix_now(), &keys)
+        .verify_with_trusted_kernel_keys(unix_now(), &keys.receipts, &keys.checkpoints)
         .map_err(mercury_verify_error)?;
 
     let reviewer_package_path = qualification_dir.join("reviewer-package.json");
@@ -313,7 +311,7 @@ pub(crate) fn export_governance_workbench(
         false,
     )?;
     let workflow_owner_inquiry_report = workflow_owner_inquiry
-        .verify_with_trusted_kernel_keys(unix_now(), &keys)
+        .verify_with_trusted_kernel_keys(unix_now(), &keys.receipts, &keys.checkpoints)
         .map_err(mercury_verify_error)?;
     let workflow_owner_inquiry_path = workflow_owner_dir.join("inquiry-package.json");
     let workflow_owner_inquiry_report_path = workflow_owner_dir.join("inquiry-verification.json");
@@ -330,7 +328,7 @@ pub(crate) fn export_governance_workbench(
         false,
     )?;
     let control_team_inquiry_report = control_team_inquiry
-        .verify_with_trusted_kernel_keys(unix_now(), &keys)
+        .verify_with_trusted_kernel_keys(unix_now(), &keys.receipts, &keys.checkpoints)
         .map_err(mercury_verify_error)?;
     let control_team_inquiry_path = control_team_dir.join("inquiry-package.json");
     let control_team_inquiry_report_path = control_team_dir.join("inquiry-verification.json");
@@ -440,6 +438,7 @@ pub(super) fn export_mercury_run(
     steps: &[MercuryPilotStep],
     bundle_manifests: &[MercuryBundleManifest],
     inquiry: Option<PilotInquiryConfig<'_>>,
+    authorities: &MercuryAuthorities,
 ) -> Result<MercuryExportRunPaths, CliError> {
     fs::create_dir_all(run_dir)?;
 
@@ -454,8 +453,13 @@ pub(super) fn export_mercury_run(
 
     write_json_file(&input_file, input_value)?;
     let bundle_manifest_paths = write_bundle_manifests(&bundle_manifest_dir, bundle_manifests)?;
-    let kernel =
-        populate_mercury_receipt_store(&receipt_db, capability_id, steps, bundle_manifests)?;
+    populate_mercury_receipt_store(
+        &receipt_db,
+        capability_id,
+        steps,
+        bundle_manifests,
+        authorities,
+    )?;
     evidence_export::cmd_evidence_export(
         &evidence_dir,
         None,
@@ -470,26 +474,23 @@ pub(super) fn export_mercury_run(
         Some(&receipt_db),
         None,
         None,
-        &kernel,
+        evidence_export::EvidenceExportAuthorities {
+            signer: Arc::clone(&authorities.receipt),
+            signer_pin: &authorities.receipt_pin,
+            receipt_trust: &authorities.receipt_trust,
+            checkpoint_keys: std::slice::from_ref(&authorities.checkpoint_pin),
+        },
     )?;
 
-    let trust = chio_core::root_authority::VerifierTrust {
-        schema: chio_core::root_authority::CHIO_VERIFIER_TRUST_SCHEMA.to_string(),
-        kernels: vec![chio_core::root_authority::PinnedKernel {
-            receipt: kernel.public_key(),
-            checkpoint: None,
-        }],
-        exchange_keys: Vec::new(),
-        root_policy_keys: Vec::new(),
-        idp_keys: Default::default(),
-        pep_keys: Default::default(),
-        checkpoint_trust_anchor: None,
-        required_columns: Vec::new(),
-    };
-    let keys = trusted_kernel_key_set(&trust)?;
-    let proof_package = build_proof_package(&evidence_dir, &bundle_manifest_paths, &trust)?;
+    let keys = authorities.pins()?;
+    let proof_package = build_proof_package(
+        &evidence_dir,
+        &bundle_manifest_paths,
+        &authorities.verifier_trust(),
+        &keys,
+    )?;
     let proof_report = proof_package
-        .verify_with_trusted_kernel_keys(unix_now(), &keys)
+        .verify_with_trusted_kernel_keys(unix_now(), &keys.receipts, &keys.checkpoints)
         .map_err(mercury_verify_error)?;
     write_json_file(&proof_package_file, &proof_package)?;
     write_verification_report(&proof_verification_file, &proof_report)?;
@@ -502,7 +503,7 @@ pub(super) fn export_mercury_run(
             config.verifier_equivalent,
         )?;
         let inquiry_report = inquiry_package
-            .verify_with_trusted_kernel_keys(unix_now(), &keys)
+            .verify_with_trusted_kernel_keys(unix_now(), &keys.receipts, &keys.checkpoints)
             .map_err(mercury_verify_error)?;
         write_json_file(&inquiry_package_file, &inquiry_package)?;
         write_verification_report(&inquiry_verification_file, &inquiry_report)?;
@@ -515,7 +516,7 @@ pub(super) fn export_mercury_run(
     };
 
     Ok(MercuryExportRunPaths {
-        kernel_public_key: kernel.public_key().to_hex(),
+        kernel_public_key: authorities.receipt_pin.to_text(),
         input_file: input_file.display().to_string(),
         receipt_db: receipt_db.display().to_string(),
         evidence_dir: evidence_dir.display().to_string(),
@@ -533,6 +534,7 @@ pub(super) fn export_mercury_run(
 pub(super) fn export_pilot_scenario(
     output: &Path,
     scenario: MercuryPilotScenario,
+    authorities: &MercuryAuthorities,
 ) -> Result<MercuryPilotExportSummary, CliError> {
     scenario
         .validate()
@@ -552,6 +554,7 @@ pub(super) fn export_pilot_scenario(
             redaction_profile: Some("design-partner-default"),
             verifier_equivalent: false,
         }),
+        authorities,
     )?)?;
     let rollback = MercuryPilotRunPaths::from_export(export_mercury_run(
         &output.join("rollback"),
@@ -561,6 +564,7 @@ pub(super) fn export_pilot_scenario(
         &scenario.rollback_variant,
         std::slice::from_ref(&scenario.rollback_bundle_manifest),
         None,
+        authorities,
     )?)?;
 
     let summary = MercuryPilotExportSummary {
@@ -579,6 +583,7 @@ pub(super) fn export_pilot_scenario(
 pub(super) fn export_supervised_live_capture(
     output: &Path,
     capture: MercurySupervisedLiveCapture,
+    authorities: &MercuryAuthorities,
 ) -> Result<MercurySupervisedLiveExportSummary, CliError> {
     capture
         .validate()
@@ -600,6 +605,7 @@ pub(super) fn export_supervised_live_capture(
         &capture.steps,
         &capture.bundle_manifests,
         inquiry,
+        authorities,
     )?;
 
     let summary = MercurySupervisedLiveExportSummary {
@@ -612,4 +618,94 @@ pub(super) fn export_supervised_live_capture(
     };
     write_json_file(&output.join("supervised-live-summary.json"), &summary)?;
     Ok(summary)
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::commands::shared::authority_fixtures::{
+        authorities, custody, pin, registration, CAPABILITY, CHECKPOINT, RECEIPT, SUBJECT,
+    };
+
+    fn exported_proof_package(label: &str) -> (PathBuf, MercuryProofPackage) {
+        let dir = unique_temp_dir(label);
+        let scenario = MercuryPilotScenario::gold_release_control();
+        let paths = export_mercury_run(
+            &dir,
+            "events.json",
+            &scenario.primary_path,
+            "cap-mercury-test",
+            &scenario.primary_path,
+            std::slice::from_ref(&scenario.primary_bundle_manifest),
+            None,
+            &authorities(),
+        )
+        .expect("export under registered custody");
+        let package = read_json_file(Path::new(&paths.proof_package_file)).expect("proof package");
+        (dir, package)
+    }
+
+    #[test]
+    fn mercury_without_seed_refuses() {
+        let dir = unique_temp_dir("mercury-no-seed");
+        fs::create_dir_all(&dir).unwrap();
+        let pins = dir.join("pins.json");
+        let registration = serde_json::json!({
+            "capability": pin(CAPABILITY),
+            "subject": pin(SUBJECT),
+            "receipt": pin(RECEIPT),
+            "checkpoint": pin(CHECKPOINT),
+        });
+        fs::write(&pins, registration.to_string()).unwrap();
+        let refused = MercuryAuthorities::load(&dir, &pins);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(refused.is_err(), "an export without seed custody refuses");
+    }
+
+    #[test]
+    fn export_cannot_pin_itself() {
+        // A seed that is not the registered key cannot sign under that pin.
+        let registered = [CAPABILITY, SUBJECT, RECEIPT, CHECKPOINT];
+        let substituted = [CAPABILITY, SUBJECT, 0x5e, CHECKPOINT];
+        assert!(
+            MercuryAuthorities::assemble(registration(registered), custody(substituted)).is_err()
+        );
+
+        // The package verifies only under the operator's independent pins.
+        let (dir, package) = exported_proof_package("mercury-cannot-pin-itself");
+        let pins = authorities().pins().unwrap();
+        assert!(package
+            .verify_with_trusted_kernel_keys(unix_now(), &pins.receipts, &pins.checkpoints)
+            .is_ok());
+        let other = MercuryPins::new([pin(0x5e)], [pin(0x5f)]).unwrap();
+        let refused = package
+            .verify_with_trusted_kernel_keys(unix_now(), &other.receipts, &other.checkpoints)
+            .map_err(mercury_verify_error)
+            .expect_err("an unpinned signer is refused");
+        let _ = fs::remove_dir_all(dir);
+        assert!(
+            refused.to_string().contains("bundle-trust-missing"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn checkpoint_substitution_fails_even_with_valid_receipts() {
+        let (dir, package) = exported_proof_package("mercury-checkpoint-substitution");
+        // The Receipt pin is correct; only the Checkpoint pin names another key.
+        let substituted = MercuryPins::new([pin(RECEIPT)], [pin(0x6c)]).unwrap();
+        let refused = package
+            .verify_with_trusted_kernel_keys(
+                unix_now(),
+                &substituted.receipts,
+                &substituted.checkpoints,
+            )
+            .map_err(mercury_verify_error)
+            .expect_err("a checkpoint outside the Checkpoint pin is refused");
+        // Pinning the Receipt key as the Checkpoint key is refused outright.
+        assert!(MercuryPins::new([pin(RECEIPT)], [pin(RECEIPT)]).is_err());
+        let _ = fs::remove_dir_all(dir);
+        assert!(refused.to_string().contains("checkpoint"), "{refused}");
+    }
 }

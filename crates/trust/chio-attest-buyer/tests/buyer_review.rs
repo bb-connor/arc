@@ -141,8 +141,21 @@ fn chio_buyer_review_legacy_replay_api_stays_inside_attest_buyer(
         artifacts: Vec::new(),
     };
 
-    let report =
-        verify_buyer_attestation_review_package_with_proof_replay_json(&package, &[], "{}", "{}")?;
+    let receipt_key = chio_core_types::crypto::Keypair::from_seed(&[7; 32]).public_key();
+    let enrolled = chio_core_types::crypto::DisjointRoleKeys::from_pins([(
+        chio_core_types::crypto::AuthorityRole::Receipt,
+        receipt_key.clone(),
+    )])?;
+    let trusted_receipt_keys =
+        chio_kernel::receipt_store::TrustedKernelKeys::new([receipt_key], &enrolled)?;
+
+    let report = verify_buyer_attestation_review_package_with_proof_replay_json(
+        &package,
+        &[],
+        "{}",
+        "{}",
+        &trusted_receipt_keys,
+    )?;
 
     assert!(!report.accepted);
     assert_eq!(

@@ -5,12 +5,14 @@
 use chio_arena::{
     parse_scenario_str, promote_to_adversarial_suite, ArenaReceipt, ArenaRun, ScenarioVerdict,
 };
-use chio_core::crypto::{sha256_hex, Keypair};
+use chio_core::crypto::sha256_hex;
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     kinds::TrustLevel,
 };
 use serde_json::{json, Value};
+
+mod support;
 
 fn scenario_toml() -> &'static str {
     r#"
@@ -43,7 +45,7 @@ expect_verdict = "deny"
 }
 
 fn arena_receipt() -> Result<ArenaReceipt, Box<dyn std::error::Error>> {
-    let keypair = Keypair::generate();
+    let signer = support::receipt_signer();
     let action = ToolCallAction::from_parameters(json!({"path": "/tmp/suite-1.txt"}))?;
     let receipt = ChioReceipt::sign(
         ChioReceiptBody {
@@ -69,10 +71,10 @@ fn arena_receipt() -> Result<ArenaReceipt, Box<dyn std::error::Error>> {
             metadata: None,
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: support::receipt_pin().id(),
+            subject: None,
         },
-        &keypair,
+        &signer,
     )?;
     Ok(ArenaReceipt {
         step_id: "step-1".to_string(),
@@ -151,7 +153,7 @@ fn skips_allow_receipts() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn arena_receipt_allow() -> Result<ArenaReceipt, Box<dyn std::error::Error>> {
-    let keypair = Keypair::generate();
+    let signer = support::receipt_signer();
     let action = ToolCallAction::from_parameters(json!({"path": "/tmp/ok.txt"}))?;
     let receipt = ChioReceipt::sign(
         ChioReceiptBody {
@@ -174,10 +176,10 @@ fn arena_receipt_allow() -> Result<ArenaReceipt, Box<dyn std::error::Error>> {
             metadata: None,
             trust_level: TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: support::receipt_pin().id(),
+            subject: None,
         },
-        &keypair,
+        &signer,
     )?;
     Ok(ArenaReceipt {
         step_id: "step-1".to_string(),

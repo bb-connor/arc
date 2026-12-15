@@ -399,10 +399,10 @@ pub fn lower_policy(spec: &HushSpec) -> LoweredPolicy {
             opaque(
                 &mut atoms,
                 "patch_integrity",
-                "max_imbalance_ratio",
+                "max_imbalance_ratio_millis",
                 0,
-                rule.max_imbalance_ratio.to_string(),
-                "floating-point cross-field ratio",
+                rule.max_imbalance_ratio_millis.to_string(),
+                "cross-field ratio",
             );
         }
     }
@@ -784,9 +784,9 @@ pub fn lower_policy(spec: &HushSpec) -> LoweredPolicy {
         opaque(
             &mut atoms,
             "velocity",
-            "burst_factor",
+            "burst_factor_millis",
             0,
-            rule.burst_factor.to_string(),
+            rule.burst_factor_millis.to_string(),
             "stateful rate-window predicate",
         );
     }

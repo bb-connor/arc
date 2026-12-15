@@ -242,7 +242,6 @@ chio-anchor = { version = "=0.1.0", path = "crates/economy/chio-anchor" }
 chio-anthropic-tools-adapter = { version = "=0.1.0", path = "crates/protocol/chio-anthropic-tools-adapter" }
 chio-api-protect = { version = "=0.1.0", path = "crates/products/chio-api-protect" }
 chio-appraisal = { version = "=0.1.0", path = "crates/economy/chio-appraisal" }
-chio-agent-web-interop = { version = "=0.1.0", path = "crates/platform/chio-agent-web-interop" }
 chio-arena = { version = "=0.1.0", path = "crates/core/chio-arena" }
 chio-attest-buyer = { version = "=0.1.0", path = "crates/trust/chio-attest-buyer" }
 chio-attest-buyer-core = { version = "=0.1.0", path = "crates/trust/chio-attest-buyer-core" }
@@ -265,7 +264,6 @@ chio-cohere-tools-adapter = { version = "=0.1.0", path = "crates/protocol/chio-c
 chio-config = { version = "=0.1.0", path = "crates/platform/chio-config" }
 chio-bundle-verify = { version = "=0.1.0", path = "crates/tooling/chio-bundle-verify" }
 chio-conformance = { version = "=0.1.0", path = "crates/tooling/chio-conformance" }
-chio-commerce-order = { version = "=0.1.0", path = "crates/platform/chio-commerce-order" }
 chio-control-plane = { version = "=0.1.0", path = "crates/platform/chio-control-plane" }
 chio-core = { version = "=0.1.0", path = "crates/core/chio-core" }
 chio-core-types = { version = "=0.1.0", path = "crates/core/chio-core-types" }
@@ -295,7 +293,6 @@ chio-edge-metrics = { version = "=0.1.0", path = "crates/protocol/chio-edge-metr
 chio-egress-contract = { version = "=0.1.0", path = "crates/protocol/chio-egress-contract" }
 chio-errors = { version = "=0.1.0", path = "crates/core/chio-errors" }
 chio-flow = { version = "=0.1.0", path = "crates/security/chio-flow" }
-chio-enterprise-export = { version = "=0.1.0", path = "crates/platform/chio-enterprise-export" }
 chio-eval-receipt = { version = "=0.1.0", path = "crates/sdk/chio-eval-receipt" }
 chio-external-guards = { version = "=0.1.0", path = "crates/guards/chio-external-guards" }
 chio-federation = { version = "=0.1.0", path = "crates/trust/chio-federation" }
@@ -335,7 +332,6 @@ chio-openai-adapter = { version = "=0.1.0", path = "crates/protocol/chio-openai-
 chio-openapi = { version = "=0.1.0", path = "crates/protocol/chio-openapi" }
 chio-openapi-mcp-bridge = { version = "=0.1.0", path = "crates/protocol/chio-openapi-mcp-bridge" }
 chio-otel-receipt-exporter = { version = "=0.1.0", path = "crates/observability/chio-otel-receipt-exporter" }
-chio-pheromone = { version = "=0.1.0", path = "crates/trust/chio-pheromone" }
 chio-policy = { version = "=0.1.0", path = "crates/guards/chio-policy" }
 chio-proof-room = { version = "=0.1.0", path = "crates/products/chio-proof-room" }
 chio-provider-adapter-core = { version = "=0.1.0", path = "crates/protocol/chio-provider-adapter-core" }
@@ -343,7 +339,6 @@ chio-provider-conformance = { version = "=0.1.0", path = "crates/protocol/chio-p
 chio-replay-corpus = { version = "=0.1.0", path = "crates/trust/chio-replay-corpus" }
 chio-reputation = { version = "=0.1.0", path = "crates/trust/chio-reputation" }
 chio-revocation-oracle = { version = "=0.1.0", path = "crates/trust/chio-revocation-oracle" }
-chio-risk-comptroller = { version = "=0.1.0", path = "crates/platform/chio-risk-comptroller" }
 chio-rollback-anchor = { version = "=0.1.0", path = "crates/platform/chio-rollback-anchor" }
 chio-runtime = { version = "=0.1.0", path = "crates/kernel/chio-runtime" }
 chio-runtime-core = { version = "=0.1.0", path = "crates/kernel/chio-runtime-core" }
@@ -354,7 +349,6 @@ chio-settle = { version = "=0.1.0", path = "crates/economy/chio-settle" }
 chio-security-types = { version = "=0.1.0", path = "crates/security/chio-security-types" }
 chio-security-kernel = { version = "=0.1.0", path = "crates/security/chio-security-kernel" }
 chio-semantic-contracts = { version = "=0.1.0", path = "crates/security/chio-semantic-contracts" }
-chio-active-response-authority = { version = "=0.1.0", path = "crates/security/chio-active-response-authority" }
 chio-secure-ipc = { version = "=0.1.0", path = "crates/security/chio-secure-ipc" }
 chio-tls = { version = "=0.1.0", path = "crates/security/chio-tls" }
 chio-pki = { version = "=0.1.0", path = "crates/security/chio-pki" }
@@ -367,7 +361,6 @@ chio-trace-validate = { version = "=0.1.0", path = "crates/tooling/chio-trace-va
 chio-store-sqlite = { version = "=0.1.0", path = "crates/platform/chio-store-sqlite" }
 chio-swarm-authority = { version = "=0.1.0", path = "crates/kernel/chio-swarm-authority" }
 chio-transaction-passport = { version = "=0.1.0", path = "crates/platform/chio-transaction-passport" }
-chio-trust-market-context = { version = "=0.1.0", path = "crates/platform/chio-trust-market-context" }
 chio-tee = { version = "=0.1.0", path = "crates/trust/chio-tee" }
 chio-tee-frame = { version = "=0.1.0", path = "crates/trust/chio-tee-frame" }
 chio-test-support = { version = "=0.1.0", path = "crates/tooling/chio-test-support" }

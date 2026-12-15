@@ -157,7 +157,7 @@ pub(super) fn compile_rule_guards(
                 max_deletions: pi.max_deletions,
                 forbidden_patterns: pi.forbidden_patterns.clone(),
                 require_balance: pi.require_balance,
-                max_imbalance_ratio: pi.max_imbalance_ratio,
+                max_imbalance_ratio: f64::from(pi.max_imbalance_ratio_millis) / 1_000.0,
             };
             builder.add(
                 PatchIntegrityGuard::with_config(config)
@@ -327,10 +327,10 @@ fn compile_velocity_rule(
     rule: &VelocityRule,
 ) -> (Option<VelocityConfig>, Option<AgentVelocityConfig>) {
     let window_secs = rule.window_secs.max(1);
-    let burst_factor = if rule.burst_factor.is_finite() && rule.burst_factor > 0.0 {
-        rule.burst_factor
-    } else {
+    let burst_factor = if rule.burst_factor_millis == 0 {
         1.0
+    } else {
+        f64::from(rule.burst_factor_millis) / 1_000.0
     };
 
     let velocity_cfg =

@@ -17,9 +17,17 @@ use chio_swarm_authority::SwarmBudgetPool;
 use serde_json::Value;
 
 use crate::finding_purchase::{
-    FindingPoolDelivery, FindingPoolFunding, FindingPurchaseContextView, VerifiedFindingPurchase,
+    FindingCallerBinding, FindingPoolFunding, FindingPurchaseContextView, VerifiedFindingPurchase,
 };
 use crate::ChioKernel;
+
+/// A lookup grants no mutation authority. Only the pending case carries
+/// the frozen inputs needed to settle under a renewed original authority.
+pub(crate) enum FindingPoolDelivery<T> {
+    NonPool,
+    Exact,
+    Pending(T),
+}
 
 /// Maximum time a pool reservation may remain unclaimed before a durable
 /// purchase admission must take ownership of it.
@@ -1004,7 +1012,7 @@ impl ChioKernel {
             structural_time,
         )?;
         let purchase = self
-            .verify_purchase_context_for_pool(&request.purchase_context, &purchaser_key)
+            .verify_purchase_context_for_pool(None, &request.purchase_context, &purchaser_key)
             .map_err(FindingPoolDebitError::Allocation)?;
         require_identifier(&purchase.purchase_intent_id, "purchase_intent_id")?;
         require_identifier(&purchase.reservation_id, "reservation_id")?;
@@ -1086,6 +1094,7 @@ impl ChioKernel {
             )?,
         };
         if let Err(reason) = self.verify_purchase_admission_for_pool(
+            None,
             &request.purchase_context,
             &purchase,
             trusted_now_unix_ms / 1_000,
@@ -1321,6 +1330,7 @@ impl ChioKernel {
     /// ledger or missing reservation never determines the funding route.
     fn funding_ledger(
         &self,
+        binding: &FindingCallerBinding<'_>,
         purchase: &VerifiedFindingPurchase,
         operation_id: &str,
         tenant_id: Option<&str>,
@@ -1330,12 +1340,15 @@ impl ChioKernel {
         if operation_id.is_empty() {
             return Err(FindingPoolLedgerError::DurableAdmissionRequired);
         }
+        // Funding is authenticated for the bound caller's own operation.
+        if binding.durable_operation_id != operation_id || binding.tenant_id != tenant_id {
+            return Err(FindingPoolLedgerError::PoolBindingConflict);
+        }
         // Self-pay requires the independently enrolled Subject.
         if caller.to_text() != purchase.payer_key_hex {
             return Err(FindingPoolLedgerError::PoolBindingConflict);
         }
-        let funding =
-            self.verified_finding_pool_funding(purchase, operation_id, tenant_id, caller)?;
+        let funding = self.verified_finding_pool_funding(binding, purchase, caller)?;
         let ledger = self.finding_pool_ledger();
         match funding {
             FindingPoolFunding::NonPool => {
@@ -1375,6 +1388,7 @@ impl ChioKernel {
     /// lifecycle. This runs only after all immediate dispatch revalidation.
     pub(crate) fn claim_finding_pool_delivery(
         &self,
+        binding: &FindingCallerBinding<'_>,
         purchase: &VerifiedFindingPurchase,
         tenant_id: Option<&str>,
         trusted_now_unix_ms: u64,
@@ -1384,8 +1398,13 @@ impl ChioKernel {
     ) -> Result<(), FindingPoolLedgerError> {
         let durable_admission_operation_id = durable_admission_operation_id
             .ok_or(FindingPoolLedgerError::DurableAdmissionRequired)?;
-        let Some((ledger, allocation_body_ref)) =
-            self.funding_ledger(purchase, durable_admission_operation_id, tenant_id, caller)?
+        let Some((ledger, allocation_body_ref)) = self.funding_ledger(
+            binding,
+            purchase,
+            durable_admission_operation_id,
+            tenant_id,
+            caller,
+        )?
         else {
             return require_fresh();
         };
@@ -1532,6 +1551,7 @@ impl ChioKernel {
 
     fn prepare_finding_pool_terminal<'a>(
         &'a self,
+        binding: &FindingCallerBinding<'_>,
         operation_id: &'a str,
         tenant_id: Option<&'a str>,
         purchase: &'a VerifiedFindingPurchase,
@@ -1539,7 +1559,7 @@ impl ChioKernel {
         caller: &PublicKey,
     ) -> Result<Option<PreparedFindingPoolTerminal<'a>>, FindingPoolLedgerError> {
         let Some((ledger, allocation_body_ref)) =
-            self.funding_ledger(purchase, operation_id, tenant_id, caller)?
+            self.funding_ledger(binding, purchase, operation_id, tenant_id, caller)?
         else {
             return Ok(None);
         };
@@ -1559,20 +1579,29 @@ impl ChioKernel {
     /// terms for the atomic writer, without pretending to verify a replay.
     pub(crate) fn require_finding_pool_delivery_terminal<'a>(
         &'a self,
+        binding: &FindingCallerBinding<'_>,
         operation_id: &'a str,
         tenant_id: Option<&'a str>,
         purchase: &'a VerifiedFindingPurchase,
         disposition: &crate::tool_outcome::SettlementDispositionV1,
         caller: &PublicKey,
     ) -> Result<Option<PreparedFindingPoolTerminal<'a>>, crate::KernelError> {
-        self.prepare_finding_pool_terminal(operation_id, tenant_id, purchase, disposition, caller)
-            .map_err(pool_terminal_error)
+        self.prepare_finding_pool_terminal(
+            binding,
+            operation_id,
+            tenant_id,
+            purchase,
+            disposition,
+            caller,
+        )
+        .map_err(pool_terminal_error)
     }
 
     /// Only a previously verified admission receipt may reach this read.
     /// The ledger must authenticate its own mutation evidence independently.
     pub(crate) fn lookup_finding_pool_delivery_terminal<'a>(
         &'a self,
+        binding: &FindingCallerBinding<'_>,
         operation_id: &'a str,
         tenant_id: Option<&'a str>,
         purchase: &'a VerifiedFindingPurchase,
@@ -1586,6 +1615,7 @@ impl ChioKernel {
             ));
         }
         let Some(pending) = self.require_finding_pool_delivery_terminal(
+            binding,
             operation_id,
             tenant_id,
             purchase,
@@ -1676,6 +1706,7 @@ impl ChioKernel {
     pub(crate) fn revalidate_finding_pool_delivery_terminal<'a>(
         &self,
         pending: PreparedFindingPoolTerminal<'a>,
+        binding: &FindingCallerBinding<'_>,
         caller: &PublicKey,
     ) -> Result<RevalidatedFindingPoolTerminal<'a>, crate::KernelError> {
         // A Historical lookup can identify a pending claim. It is never
@@ -1688,6 +1719,7 @@ impl ChioKernel {
         }
         let (ledger, allocation) = self
             .funding_ledger(
+                binding,
                 pending.purchase,
                 pending.operation_id,
                 pending.tenant_id,
@@ -1726,6 +1758,7 @@ impl ChioKernel {
     #[cfg(test)]
     pub(crate) fn settle_finding_pool_delivery(
         &self,
+        binding: &FindingCallerBinding<'_>,
         operation_id: &str,
         tenant_id: Option<&str>,
         purchase: &VerifiedFindingPurchase,
@@ -1733,6 +1766,7 @@ impl ChioKernel {
         caller: &PublicKey,
     ) -> Result<bool, FindingPoolLedgerError> {
         let Some(pending) = self.prepare_finding_pool_terminal(
+            binding,
             operation_id,
             tenant_id,
             purchase,

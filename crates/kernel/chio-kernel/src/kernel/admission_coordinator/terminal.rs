@@ -2,10 +2,13 @@ use chio_core_types::crypto::AuthorityRole;
 use chio_kernel_core::VerifiedCapability;
 use serde::Serialize;
 
+use super::finding_caller::BoundFindingCaller;
 use super::*;
 use crate::admission_operation::{AdmissionAuthorityUse, OriginalAdmissionAuthority};
 use crate::finding_denial::{record_finding_denial, FindingDenial};
-use crate::finding_purchase::{FindingPoolDelivery, PurchaseSubjectUse};
+#[cfg(feature = "finding-market")]
+use crate::finding_pool::FindingPoolDelivery;
+use crate::finding_purchase::PurchaseSubjectUse;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
 use crate::kernel::construction::federation::FederationAuthority;
 use crate::kernel::delivery_contract;
@@ -413,6 +416,7 @@ struct DurableEvaluationContract {
 // Replaying a completed delivery must authenticate its retained evidence
 // before committing a pool terminal. The settlement callback can outlive
 // the current grant, so recheck authority before publishing the receipt.
+#[cfg(feature = "finding-market")]
 fn verified_replay_settlement<T>(
     verify_receipt: impl FnOnce() -> Result<(), KernelError>,
     verify_recovery: impl FnOnce() -> Result<(), KernelError>,
@@ -439,7 +443,25 @@ fn verified_replay_settlement<T>(
     Ok(true)
 }
 
-#[cfg(test)]
+// Without the market lane no pool terminal exists, and a retained purchase
+// is refused before any freshness check or publication.
+#[cfg(not(feature = "finding-market"))]
+fn verified_replay_without_pool(
+    verify_receipt: impl FnOnce() -> Result<(), KernelError>,
+    verify_recovery: impl FnOnce() -> Result<(), KernelError>,
+    refuse_purchase: impl FnOnce() -> Result<(), KernelError>,
+    require_fresh: impl FnOnce() -> Result<(), KernelError>,
+    publish: impl FnOnce() -> Result<(), KernelError>,
+) -> Result<bool, KernelError> {
+    verify_receipt()?;
+    verify_recovery()?;
+    refuse_purchase()?;
+    require_fresh()?;
+    publish()?;
+    Ok(true)
+}
+
+#[cfg(all(test, feature = "finding-market"))]
 #[path = "terminal/verified_replay_tests.rs"]
 mod verified_replay_tests;
 
@@ -447,16 +469,18 @@ impl ChioKernel {
     /// Resolve the buyer through the original enrollment even when the
     /// admission already contains a verified purchase snapshot. A signed
     /// receipt alone does not authenticate its payer.
-    fn terminal_purchase_caller(
+    fn terminal_purchase_caller<'a>(
         &self,
-        original: (&KernelAuthoritySnapshot, &VerifiedCapability),
+        original: (&KernelAuthoritySnapshot, &'a VerifiedCapability),
         admission: &DurableToolAdmission,
-        request: &ToolCallRequest,
+        request: &'a ToolCallRequest,
         usage: PurchaseSubjectUse,
-    ) -> Result<chio_core::PublicKey, KernelError> {
+    ) -> Result<(BoundFindingCaller<'a>, chio_core::PublicKey), KernelError> {
         let bound = self.bound_finding_admission(original, admission, request, usage)?;
-        self.resolve_finding_purchase_caller(&bound.binding(), usage)
-            .map_err(KernelError::FindingDenied)
+        let caller = self
+            .resolve_finding_purchase_caller(&bound.binding(), usage)
+            .map_err(KernelError::FindingDenied)?;
+        Ok((bound, caller))
     }
 
     pub(super) fn completed_durable_tool_response(
@@ -662,6 +686,7 @@ impl ChioKernel {
         let ResolvedToolOutcomeV1::Resolved {
             resolved_output: expected_output,
             resolved_output_size_bytes,
+            #[cfg(feature = "finding-market")]
             settlement_disposition,
             ..
         } = tool_return.outcome.disposition()
@@ -737,66 +762,82 @@ impl ChioKernel {
         } else {
             expected_non_admission_metadata
         };
+        let verify_receipt = || {
+            self.validate_completed_durable_receipt(
+                admission,
+                request,
+                &tool_return,
+                CompletedDurableReceiptExpectation {
+                    original: &original,
+                    verified,
+                    content_hash: &receipt_visible_content.content_hash,
+                    non_admission_metadata: expected_non_admission_metadata,
+                    decision: &expected_decision,
+                    post_invocation_evidence: &post_invocation_evidence,
+                },
+                &receipt,
+            )
+        };
+        let verify_recovery = || {
+            self.revalidate_completed_recovery_status(
+                matched_grant_index,
+                request,
+                recovery.as_ref(),
+                recovery_status.as_ref(),
+                self.read_authority_time()?.get() / 1_000,
+            )
+            .map_err(|reason| {
+                KernelError::DurableAdmission(format!(
+                    "finding recovery terminal status revalidation failed: {reason}"
+                ))
+            })
+        };
+        let require_fresh = || {
+            runtime
+                .fresh_terminal_authority(admission, &original)
+                .map(|_| ())
+        };
+        let publish = || {
+            self.materialize_durable_admission_receipt(&receipt)?;
+            self.mirror_durable_admission_receipt(&receipt)
+        };
+        #[cfg(feature = "finding-market")]
         let publish_followups = verified_replay_settlement(
-            || {
-                self.validate_completed_durable_receipt(
-                    admission,
-                    request,
-                    &tool_return,
-                    CompletedDurableReceiptExpectation {
-                        original: &original,
-                        verified,
-                        content_hash: &receipt_visible_content.content_hash,
-                        non_admission_metadata: expected_non_admission_metadata,
-                        decision: &expected_decision,
-                        post_invocation_evidence: &post_invocation_evidence,
-                    },
-                    &receipt,
-                )
-            },
-            || {
-                self.revalidate_completed_recovery_status(
-                    matched_grant_index,
-                    request,
-                    recovery.as_ref(),
-                    recovery_status.as_ref(),
-                    self.read_authority_time()?.get() / 1_000,
-                )
-                .map_err(|reason| {
-                    KernelError::DurableAdmission(format!(
-                        "finding recovery terminal status revalidation failed: {reason}"
-                    ))
-                })
-            },
+            verify_receipt,
+            verify_recovery,
             || match purchase.as_ref() {
-                Some(purchase) => self.lookup_finding_pool_delivery_terminal(
-                    admission.operation.binding().operation_id().as_str(),
-                    tenant_id,
-                    purchase,
-                    settlement_disposition,
-                    &self.terminal_purchase_caller(
+                Some(purchase) => {
+                    let (bound, caller) = self.terminal_purchase_caller(
                         (snapshot, verified),
                         admission,
                         request,
                         PurchaseSubjectUse::Historical,
-                    )?,
-                    &receipt,
-                ),
+                    )?;
+                    self.lookup_finding_pool_delivery_terminal(
+                        &bound.binding(),
+                        admission.operation.binding().operation_id().as_str(),
+                        tenant_id,
+                        purchase,
+                        settlement_disposition,
+                        &caller,
+                        &receipt,
+                    )
+                }
                 None => Ok(FindingPoolDelivery::NonPool),
             },
-            || {
-                runtime
-                    .fresh_terminal_authority(admission, &original)
-                    .map(|_| ())
-            },
+            require_fresh,
             |pending| {
-                let caller = self.terminal_purchase_caller(
+                let (bound, caller) = self.terminal_purchase_caller(
                     (snapshot, verified),
                     admission,
                     request,
                     PurchaseSubjectUse::Fresh,
                 )?;
-                let checked = self.revalidate_finding_pool_delivery_terminal(pending, &caller)?;
+                let checked = self.revalidate_finding_pool_delivery_terminal(
+                    pending,
+                    &bound.binding(),
+                    &caller,
+                )?;
                 let applied = self.settle_finding_pool_delivery_terminal(checked, || {
                     runtime
                         .fresh_terminal_authority(admission, &original)
@@ -808,10 +849,18 @@ impl ChioKernel {
                 }
                 Ok(applied)
             },
-            || {
-                self.materialize_durable_admission_receipt(&receipt)?;
-                self.mirror_durable_admission_receipt(&receipt)
+            publish,
+        )?;
+        #[cfg(not(feature = "finding-market"))]
+        let publish_followups = verified_replay_without_pool(
+            verify_receipt,
+            verify_recovery,
+            || match purchase.as_ref() {
+                Some(_) => Err(Self::finding_pool_delivery_unavailable()),
+                None => Ok(()),
             },
+            require_fresh,
+            publish,
         )?;
         if publish_followups {
             if let Some(binding) = recovery.as_ref() {
@@ -1078,7 +1127,8 @@ impl ChioKernel {
             request,
             AdmissionAuthorityUse::Fresh,
         )?;
-        let enrollment = runtime.fresh_terminal_enrollment(admission.operation.binding(), &original)?;
+        let enrollment =
+            runtime.fresh_terminal_enrollment(admission.operation.binding(), &original)?;
         let (enrolled_snapshot, enrolled) =
             enrollment.require_original_fresh(admission.operation.binding(), request, &original)?;
         if !verified.same_verified_body(enrolled) {
@@ -1416,13 +1466,14 @@ impl ChioKernel {
         let pending_pool = match purchase.as_ref() {
             Some(binding) => {
                 mutation_lock.call_unlocked(&admission.operation, &lease, || {
-                    let caller = self.terminal_purchase_caller(
+                    let (bound, caller) = self.terminal_purchase_caller(
                         (snapshot, verified),
                         admission,
                         request,
                         PurchaseSubjectUse::Fresh,
                     )?;
                     self.require_finding_pool_delivery_terminal(
+                        &bound.binding(),
                         pool_operation.as_str(),
                         pool_tenant_id,
                         binding,
@@ -1589,6 +1640,17 @@ impl ChioKernel {
             store_fence: runtime.fence.clone(),
         };
         runtime.fresh_terminal_authority(admission, &original)?;
+        let capture_caller = purchase
+            .as_ref()
+            .map(|_| {
+                self.terminal_purchase_caller(
+                    (snapshot, verified),
+                    admission,
+                    request,
+                    PurchaseSubjectUse::Fresh,
+                )
+            })
+            .transpose()?;
         let payment_terminal = payment_plan
             .map(|plan| {
                 self.settle_durable_payment(
@@ -1599,7 +1661,9 @@ impl ChioKernel {
                         journal: plan.journal,
                         disposition: &settlement_disposition,
                         context: &context,
-                        purchase: purchase.as_ref(),
+                        purchase: purchase
+                            .as_ref()
+                            .zip(capture_caller.as_ref().map(|(bound, _)| bound.binding())),
                         trusted_now_unix_ms,
                     },
                     &mut mutation_lock,
@@ -1611,13 +1675,13 @@ impl ChioKernel {
             // and mandate again, then revalidate this exact recovery claim
             // on relock before crossing the ledger's commit boundary.
             let checked = mutation_lock.call_unlocked(&admission.operation, &lease, || {
-                let caller = self.terminal_purchase_caller(
+                let (bound, caller) = self.terminal_purchase_caller(
                     (snapshot, verified),
                     admission,
                     request,
                     PurchaseSubjectUse::Fresh,
                 )?;
-                self.revalidate_finding_pool_delivery_terminal(pending, &caller)
+                self.revalidate_finding_pool_delivery_terminal(pending, &bound.binding(), &caller)
             })??;
             if !self.settle_finding_pool_delivery_terminal(checked, || {
                 runtime

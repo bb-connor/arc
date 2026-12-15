@@ -159,13 +159,5 @@ name = "chio-sqlite-file-identity"
 reason = "calls into C: all four unit tests open SQLite through rusqlite (sqlite3_threadsafe is the first foreign call); nothing runs once they are set aside"
 
 [[ineligible]]
-name = "chio-active-response-authority"
-reason = "its two reachable unsafe sites are reached only by the ignored process-boundary helper test, and the third is in the daemon binary; under Miri none of its unsafe code executes"
-
-[[ineligible]]
 name = "chio-guard-sdk-macros"
 reason = "its single unsafe site has no unit test reaching it, and Miri does not run proc-macro crate tests"
-
-[[ineligible]]
-name = "chio-commerce-order"
-reason = "the word unsafe appears only in a comment; the crate has no unsafe code"

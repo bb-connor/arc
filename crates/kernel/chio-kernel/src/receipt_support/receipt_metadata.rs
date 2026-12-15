@@ -544,6 +544,20 @@ pub(crate) fn governed_request_metadata(
     )
 }
 
+/// Check presence before any optional intent or call-chain handling. A null or
+/// malformed value still presents a retired proof and never means absence.
+pub(crate) fn presents_retired_call_chain_proof(request: &ToolCallRequest) -> bool {
+    request
+        .governed_intent
+        .as_ref()
+        .and_then(|intent| intent.context.as_ref())
+        .and_then(serde_json::Value::as_object)
+        .is_some_and(|context| {
+            context.contains_key("callChainContinuation")
+                || context.contains_key("callChainUpstreamProof")
+        })
+}
+
 fn governed_request_metadata_with_payee_binding(
     request: &ToolCallRequest,
     attestation_trust_policy: Option<&AttestationTrustPolicy>,
@@ -552,6 +566,11 @@ fn governed_request_metadata_with_payee_binding(
     payee_binding: Option<&VerifiedGovernedPayeeBinding>,
     approval: ReceiptApprovalEvidence<'_>,
 ) -> Result<Option<serde_json::Value>, KernelError> {
+    // Validation refuses a retired proof before any allow. Its refusal
+    // receipt cannot bind an intent that has no canonical form.
+    if presents_retired_call_chain_proof(request) {
+        return Ok(None);
+    }
     // Share one verification result between the approval and payee projections.
     let approval = approval.verify(request)?;
     let economic_authorization = governed_economic_authorization_metadata(

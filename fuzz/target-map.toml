@@ -383,20 +383,6 @@ triggers = [
 seeds    = "fuzz/corpus/rollback_anchor_slots"
 notes    = "Rollback anchor slot images: marker, length, checksum and canonical JSON record decode; torn and forged slots are rejected without panics and accepted slots re-encode to themselves."
 
-[targets.commerce_receipt_verify]
-crate    = "chio-commerce-order"
-path     = "fuzz/fuzz_targets/commerce_receipt_verify.rs"
-triggers = [
-    "crates/platform/chio-commerce-order/**",
-    "crates/core/chio-core-types/src/receipt/decision.rs",
-    "fixtures/proof-room/commerce-payments/offline-psp-valid/**",
-    "scripts/gen-commerce-receipt-fuzz-seeds.py",
-    "fuzz/fuzz_targets/commerce_receipt_verify.rs",
-    "fuzz/corpus/commerce_receipt_verify/**",
-]
-seeds    = "fuzz/corpus/commerce_receipt_verify"
-notes    = "Commerce authority receipts through order replay and settlement verification: bounded signed decode, re-signed action mutations, and the action hash mismatch versus encoding fault error classes; no input may panic."
-
 [targets.decision_model_artifact]
 crate    = "chio-predicate-dag"
 path     = "fuzz/fuzz_targets/decision_model_artifact.rs"
@@ -437,13 +423,6 @@ triggers = [
 ]
 seeds    = "fuzz/corpus/fuzz_tool_action"
 notes    = "Tool action classification and guard verdicts for egress, shell, SQL, memory, MCP, and HTTP authority projection."
-
-[targets.response_authority_protocol]
-crate = "chio-control-plane"
-path = "fuzz/fuzz_targets/response_authority_protocol.rs"
-triggers = ["crates/platform/chio-control-plane/src/security/active_response_authority*", "crates/platform/chio-control-plane/src/security/active_response_authority/**", "crates/security/chio-security-types/src/clock*", "fuzz/fuzz_targets/response_authority_protocol.rs", "fuzz/corpus/response_authority_protocol/**"]
-seeds = "fuzz/corpus/response_authority_protocol"
-notes = "Production canonical authenticated request verification, with signed valid seeds, identity and freshness substitutions."
 
 [targets.response_lifecycle]
 crate = "chio-quarantine"

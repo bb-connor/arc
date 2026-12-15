@@ -91,13 +91,14 @@ fn review_target_current_finding_status_withholds_resolved_output() -> TestResul
     request.governed_intent = Some(intent);
     // The selected DPoP profile supplies no original operation and tenant
     // enrollment. Never fill that gap from the first callback or store row.
-    kernel.set_finding_purchase_verifier(Arc::new(PurchaseVerifier::new(
+    let purchase_verifier = Arc::new(PurchaseVerifier::new(
         payer,
         &request,
         None,
         output_digest,
         proof,
-    )?));
+    )?);
+    kernel.set_finding_purchase_verifier(purchase_verifier.clone());
     let rail = Arc::new(RailCalls::default());
     rail.capture_pending.store(true, Ordering::SeqCst);
     kernel.set_payment_adapter(Box::new(RecoveryRail {
@@ -163,6 +164,8 @@ fn review_target_current_finding_status_withholds_resolved_output() -> TestResul
         1
     );
     assert!(rail.refunds.lock().map_err(|_| "refund lock")?.is_empty());
+    // The host fenced the capture on the kernel's own admitted purchase.
+    assert!(purchase_verifier.captures() >= 1);
     Ok(())
 }
 

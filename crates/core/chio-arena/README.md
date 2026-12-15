@@ -64,7 +64,9 @@ guards, tool servers, and requests in the calling harness.
   typed errors for mismatches and kernel failures. The harness owns matching
   each request's server, tool, arguments, and agent content to its scenario step.
 - `write_arena_bundle` checks scenario identity and receipt step membership,
-  canonicalizes receipt data, and writes replay artifacts with `arena.json`.
+  canonicalizes receipt data, signs each frame with the caller's CaptureFrame
+  signer, verifies it under the caller's independently pinned CaptureFrame
+  keys, and writes replay artifacts with `arena.json`.
 
 ## Status
 

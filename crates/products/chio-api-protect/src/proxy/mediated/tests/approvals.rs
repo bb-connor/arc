@@ -1,5 +1,6 @@
 //! Actual approval routes over retained SQLite state and native replay custody.
 use super::*;
+use crate::proxy::test_custody::VerifiesUnderCustody as _;
 use chio_kernel::admission_operation::governed_approval_claim::GovernedApprovalAuthorityBindingV1;
 use chio_kernel::admission_operation::{AdmissionIdentifier, StoreMutationFence};
 use chio_kernel::caller_delivery::{CallerExecutorIdentityV1, SignedCallerDispatchAuthorizationV1};
@@ -108,7 +109,10 @@ impl ApprovalHarness {
             self.directory.path().join("locks"),
             Arc::new(self.clock.clone()),
         )?;
-        let durable = DurableAdmissionStores::serving(&authority);
+        let durable = DurableAdmissionStores::serving(
+            &authority,
+            crate::proxy::test_custody::original_admission_custody(),
+        );
         let budget = durable.budget_store.clone();
         let revocation: Arc<dyn chio_kernel::RevocationStore> =
             Arc::new(chio_store_sqlite::SqliteRevocationStore::open(
@@ -118,7 +122,7 @@ impl ApprovalHarness {
         let evidence = Arc::new(chio_store_sqlite::SqliteReceiptStore::open(&evidence_path)?);
         let policy_hash = chio_core_types::sha256_hex(policy.as_bytes());
         let mut kernel = build_mediation_kernel(
-            &self.signer,
+            &crate::proxy::test_custody::signers_with_capability(&self.signer),
             super::super::MediationBudget::Durable(durable),
             super::super::MediationPolicy {
                 dpop_replay_authority: None,
@@ -190,7 +194,7 @@ impl ApprovalHarness {
         capability: &CapabilityToken,
     ) -> TestResult<ApprovalRequest> {
         let (status, body) = post_json_with_bearer(state.clone(), "/approvals/submit", &serde_json::json!({
-            "capability": capability, "requested_by": self.subject.public_key().to_hex(),
+            "capability": capability, "requested_by": self.subject.public_key().to_text(),
             "tool_server": "approval-server", "tool_name": "effect", "parameters": {"value": "A"}, "ttl_seconds": 300,
         }), Some(MEDIATED_CONTROL_TOKEN)).await;
         assert_eq!(status, StatusCode::CREATED, "{body}");
@@ -211,8 +215,8 @@ impl ApprovalHarness {
         let token = GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: format!("vote-{}", pending.approval_id),
-                approver: self.approver.public_key(),
-                subject: self.subject.public_key(),
+                approver: self.approver.public_key().id(),
+                subject: self.subject.public_key().id(),
                 governed_intent_hash: pending.parameter_hash.clone(),
                 request_id: pending.approval_id.clone(),
                 threshold_proposal_hash: None,
@@ -220,7 +224,10 @@ impl ApprovalHarness {
                 expires_at: pending.expires_at,
                 decision: GovernedApprovalDecision::Approved,
             },
-            &self.approver,
+            &chio_core_types::RoleSigner::new(
+                chio_core_types::AuthorityRole::Subject,
+                Arc::new(self.approver.clone()),
+            ),
         )?;
         let (status, body) = post_json_with_bearer(state, &format!("/approvals/{}/respond", pending.approval_id),
             &serde_json::json!({"outcome": "approved", "approver": self.approver.public_key(), "token": token}), Some(MEDIATED_CONTROL_TOKEN)).await;
@@ -269,11 +276,11 @@ async fn ap23_signed_approval_survives_restart_and_dispatches_exact_call_once() 
     assert_eq!(reserved["status"], "reserved", "{reserved}");
     assert_eq!(
         reserved["receipt"]["metadata"]["governed_transaction"]["approval"]["approver_key"],
-        harness.approver.public_key().to_hex(),
+        harness.approver.public_key().id().to_hex(),
         "{reserved}"
     );
     let receipt: ChioReceipt = serde_json::from_value(reserved["receipt"].clone())?;
-    assert!(receipt.verify_integrity_embedded_key()?);
+    assert!(receipt.verifies_under_custody());
     let (status, started) = post_json_with_bearer(
         state.clone(),
         "/v1/caller/start",
@@ -329,7 +336,7 @@ async fn ap23_signed_approval_survives_restart_and_dispatches_exact_call_once() 
     assert!(bundle
         .tool_receipts
         .iter()
-        .all(|row| row.receipt.verify_integrity_embedded_key().unwrap_or(false)));
+        .all(|row| row.receipt.verifies_under_custody()));
     drop(store);
     drop(state);
     // A replay against an operation awaiting its caller report is refused
@@ -379,7 +386,13 @@ async fn ap23_approval_rejects_changed_roster_tenant_and_request_bindings() -> T
     }
     let mut changed_capability = capability.body();
     changed_capability.expires_at -= 1;
-    let changed_capability = CapabilityToken::sign(changed_capability, &harness.signer)?;
+    let changed_capability = CapabilityToken::sign(
+        changed_capability,
+        &chio_core_types::RoleSigner::new(
+            chio_core_types::AuthorityRole::Capability,
+            Arc::new(harness.signer.clone()),
+        ),
+    )?;
     let mut changed = body.clone();
     changed["capability"] = serde_json::to_value(changed_capability)?;
     let (status, denied) = post_evaluate(state.clone(), &changed).await;
@@ -534,7 +547,7 @@ async fn ap23_submit_rejects_invalid_subject_and_unsigned_or_unlisted_decisions(
     let capability = harness.capability(&state).await?;
     for requested_by in [
         "not-a-public-key".to_owned(),
-        harness.approver.public_key().to_hex(),
+        harness.approver.public_key().to_text(),
     ] {
         let (status, rejected) = post_json_with_bearer(state.clone(), "/approvals/submit", &serde_json::json!({
             "capability": capability, "requested_by": requested_by,
@@ -559,8 +572,8 @@ async fn ap23_submit_rejects_invalid_subject_and_unsigned_or_unlisted_decisions(
     let token = GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: "unlisted-decision".into(),
-            approver: harness.signer.public_key(),
-            subject: harness.subject.public_key(),
+            approver: harness.signer.public_key().id(),
+            subject: harness.subject.public_key().id(),
             governed_intent_hash: pending.parameter_hash.clone(),
             request_id: pending.approval_id.clone(),
             threshold_proposal_hash: None,
@@ -568,7 +581,10 @@ async fn ap23_submit_rejects_invalid_subject_and_unsigned_or_unlisted_decisions(
             expires_at: pending.expires_at,
             decision: GovernedApprovalDecision::Approved,
         },
-        &harness.signer,
+        &chio_core_types::RoleSigner::new(
+            chio_core_types::AuthorityRole::Subject,
+            Arc::new(harness.signer.clone()),
+        ),
     )?;
     let (status, rejected) = post_json_with_bearer(state.clone(), &format!("/approvals/{}/respond", pending.approval_id), &serde_json::json!({"outcome": "approved", "approver": harness.signer.public_key(), "token": token}), Some(MEDIATED_CONTROL_TOKEN)).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{rejected}");
@@ -592,7 +608,7 @@ async fn ap23_approval_submission_rejects_original_duplicate_arguments() -> Test
     let body = format!(
         r#"{{"capability":{},"requested_by":"{}","tool_server":"approval-server","tool_name":"effect","parameters":{{"value":"A","value":"B"}}}}"#,
         serde_json::to_string(&capability)?,
-        harness.subject.public_key().to_hex()
+        harness.subject.public_key().to_text()
     );
     let request = with_loopback_peer(
         Request::builder()

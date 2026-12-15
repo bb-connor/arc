@@ -285,7 +285,7 @@ if not has_treaty_dsse:
     raise SystemExit("proof package did not carry a treaty-bound bilateral DSSE")
 
 for path in workflow.get("evidencePaths", []):
-    if path in {"regenerated-proof-package.json", "pheromone-deposit.json"}:
+    if path == "regenerated-proof-package.json":
         raise SystemExit(f"placeholder aggregate evidence path survived: {path}")
 PY
 }

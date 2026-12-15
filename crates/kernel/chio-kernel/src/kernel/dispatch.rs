@@ -1016,6 +1016,7 @@ impl ChioKernel {
             )?;
             let now_unix_ms = self.require_live_payment_authority(request, now_unix_ms)?;
             self.claim_finding_pool_delivery(
+                binding,
                 purchase,
                 tenant,
                 now_unix_ms,

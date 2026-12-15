@@ -5,7 +5,6 @@ fn anchor_binding_reconciliation_is_exact_and_idempotent() {
     open_liability(&fixture, &head);
     let intent_key = digest("anchor-intent");
     let intent_digest = digest("anchor-commitment");
-    let merkle_root = chain_hash("anchor-root");
     let evidence_hash = chain_hash("anchor-evidence");
     fixture
         .store
@@ -26,7 +25,6 @@ fn anchor_binding_reconciliation_is_exact_and_idempotent() {
                 &intent_key,
                 &head.liability_key,
                 &intent_digest,
-                &merkle_root,
                 &evidence_hash,
                 NOW + 1,
             )
@@ -43,7 +41,7 @@ fn anchor_binding_reconciliation_is_exact_and_idempotent() {
         .expect("dispatch reconstructed anchor");
     fixture
         .store
-        .confirm_effect_root(&intent_key, &merkle_root, &evidence_hash, NOW + 3)
+        .confirm_effect_root(&intent_key, &evidence_hash, NOW + 3)
         .expect("confirm reconstructed anchor");
     assert_eq!(
         fixture
@@ -52,7 +50,6 @@ fn anchor_binding_reconciliation_is_exact_and_idempotent() {
                 &intent_key,
                 &head.liability_key,
                 &intent_digest,
-                &merkle_root,
                 &evidence_hash,
                 NOW + 4,
             )
@@ -64,7 +61,6 @@ fn anchor_binding_reconciliation_is_exact_and_idempotent() {
             &intent_key,
             &head.liability_key,
             &digest("different-anchor-commitment"),
-            &merkle_root,
             &evidence_hash,
             NOW + 5,
         ),

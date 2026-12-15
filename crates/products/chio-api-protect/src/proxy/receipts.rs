@@ -43,9 +43,9 @@ pub(crate) fn build_manual_receipt(
             trust_level: chio_core_types::receipt::kinds::TrustLevel::Mediated,
             capability_id,
             metadata,
-            kernel_key: state.signer_keypair.public_key(),
+            kernel_key: state.signers.receipt_key().clone(),
         },
-        &state.signer_keypair,
+        state.signers.receipt(),
     )
     .map_err(|error| ProtectError::ReceiptSign(error.to_string()))
 }

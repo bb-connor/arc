@@ -362,7 +362,7 @@ mod tests {
     use super::*;
     use rcgen::{
         generate_simple_self_signed, BasicConstraints, CertificateParams, CertifiedKey, IsCa,
-        KeyPair,
+        Issuer, KeyPair,
     };
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -383,12 +383,12 @@ mod tests {
     ) -> Result<HostedTlsConfig, Box<dyn std::error::Error>> {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let CertifiedKey { cert, key_pair } =
+        let CertifiedKey { cert, signing_key } =
             generate_simple_self_signed([subject_alt_name.to_owned()])?;
         let certificate_path = directory.join("certificate.pem");
         let private_key_path = directory.join("private-key.pem");
         std::fs::write(&certificate_path, cert.pem())?;
-        std::fs::write(&private_key_path, key_pair.serialize_pem())?;
+        std::fs::write(&private_key_path, signing_key.serialize_pem())?;
         std::fs::set_permissions(&certificate_path, std::fs::Permissions::from_mode(0o644))?;
         std::fs::set_permissions(&private_key_path, std::fs::Permissions::from_mode(0o600))?;
         Ok(HostedTlsConfig {
@@ -420,10 +420,16 @@ mod tests {
             intermediate_params.not_after = rcgen::date_time_ymd(2019, 1, 1);
         }
         let intermediate_key = KeyPair::generate()?;
-        let intermediate = intermediate_params.signed_by(&intermediate_key, &root, &root_key)?;
+        let intermediate = intermediate_params.signed_by(
+            &intermediate_key,
+            &Issuer::from_params(&root_params, &root_key),
+        )?;
         let leaf_params = CertificateParams::new(vec!["market.example".to_owned()])?;
         let leaf_key = KeyPair::generate()?;
-        let leaf = leaf_params.signed_by(&leaf_key, &intermediate, &intermediate_key)?;
+        let leaf = leaf_params.signed_by(
+            &leaf_key,
+            &Issuer::from_params(&intermediate_params, &intermediate_key),
+        )?;
         let certificate_path = directory.join("certificate-chain.pem");
         let private_key_path = directory.join("private-key.pem");
         let chain = if include_intermediate {
