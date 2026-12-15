@@ -22,7 +22,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use chio_core::canonical::canonical_json_bytes;
 use chio_core::capability::token::CapabilityToken;
-use chio_core::crypto::{sha256_hex, Keypair, PublicKey, Signature as Ed25519Signature};
+use chio_core::crypto::{sha256_hex, Keypair, PublicKey, Signature as ChioSignature};
 use chio_core::session::{
     ChioIdentityAssertion, EnterpriseFederationMethod, EnterpriseIdentityContext,
     OAuthBearerFederatedClaims, RequestOwnershipSnapshot, SessionAuthContext, SessionAuthMethod,
@@ -295,6 +295,8 @@ struct RemoteSessionFactory {
     /// The kernel installation every session kernel uses, from the
     /// operator's role seed files.
     kernel_authorities: Arc<chio_kernel::KernelAuthorities>,
+    /// The snapshot of that installation the edge verifies its own records with.
+    kernel_snapshot: Arc<chio_kernel::KernelAuthoritySnapshot>,
     session_store_lease: Option<Arc<RemoteSessionStoreLifecycleLease>>,
     resume_hmac_keyring: Option<Arc<RemoteSessionHmacKeyring>>,
     /// The configured provider registry, bound into every auth contract.
@@ -742,7 +744,10 @@ impl Default for RemoteSessionOwnershipSnapshot {
 struct RemoteSession {
     clock: RemoteClock,
     session_id: String,
+    /// The agent's public key in `pk1.` text; resume reissues to it.
     agent_id: String,
+    /// The capability subject: the agent key's id in hex, as the kernel binds it.
+    agent_subject: String,
     capabilities: Vec<RemoteSessionCapability>,
     issued_capabilities: Vec<CapabilityToken>,
     auth_context: SessionAuthContext,

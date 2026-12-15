@@ -107,6 +107,17 @@ impl RemoteSessionFactory {
             .map(Arc::new);
         // Every session kernel installs these; the edge never mints a kernel key.
         let kernel_authorities = Arc::new(config.kernel_authorities()?);
+        // Verifies the edge's own completed results: Receipt and Dispatch pins.
+        let kernel_snapshot = Arc::new(
+            chio_kernel::KernelAuthoritySnapshot::new(
+                Arc::clone(&kernel_authorities),
+                &std::collections::BTreeMap::new(),
+                &chio_core::crypto::KeySet::default(),
+            )
+            .map_err(|error| {
+                CliError::cli_other_error(format!("hosted kernel authority error: {error}"))
+            })?,
+        );
         let durable_admission = match (
             loaded_policy.kernel.durable_admission_mode,
             config.control_url.as_deref(),
@@ -155,6 +166,7 @@ impl RemoteSessionFactory {
             runtime_contract_fingerprint,
             durable_admission,
             kernel_authorities,
+            kernel_snapshot,
             session_store_lease,
             resume_hmac_keyring,
             enterprise_provider_registry,
@@ -198,6 +210,11 @@ impl RemoteSessionFactory {
         kernel
             .bind_tool_approval_intent(request)
             .map_err(Into::into)
+    }
+
+    /// The kernel's authority snapshot, for verifying the edge's own records.
+    pub(super) fn kernel_snapshot(&self) -> &chio_kernel::KernelAuthoritySnapshot {
+        &self.kernel_snapshot
     }
 
     /// One session kernel over the operator's kernel role files. With no role
@@ -357,7 +374,7 @@ impl RemoteSessionFactory {
         &self,
         auth_context: SessionAuthContext,
     ) -> Result<Arc<RemoteSession>, CliError> {
-        let session_id = Keypair::generate().public_key().to_hex();
+        let session_id = Keypair::generate().public_key().id().to_hex();
         let loaded_policy = load_policy(&self.config.policy_path)?;
         let dpop_authority = self.config.dpop_replay_authority.clone();
         let auth_mode_fingerprint = self.auth_contract_fingerprint(&auth_context)?;
@@ -428,7 +445,7 @@ impl RemoteSessionFactory {
             upstream_server.clone(),
         )));
 
-        let agent_id = agent_pk.to_hex();
+        let agent_id = agent_pk.to_text();
         let capabilities: Vec<CapabilityToken> =
             issue_default_capabilities(&kernel, &agent_pk, &default_capabilities)?;
         let session_capabilities = capabilities
@@ -454,7 +471,7 @@ impl RemoteSessionFactory {
                 logging_enabled: true,
             },
             kernel,
-            agent_id.clone(),
+            agent_pk.id().to_hex(),
             capabilities.clone(),
             Arc::clone(&self.manifest_registry),
         )?;
@@ -632,7 +649,7 @@ impl RemoteSessionFactory {
             upstream_server.clone(),
         )));
 
-        let agent_public_key = PublicKey::from_hex(&record.agent_id)?;
+        let agent_public_key = PublicKey::from_text(&record.agent_id)?;
         let issued_capabilities = match record.policy_fingerprint.as_deref() {
             Some(stored)
                 if stored == policy_fingerprint
@@ -647,7 +664,7 @@ impl RemoteSessionFactory {
                     && record
                         .issued_capabilities
                         .iter()
-                        .all(|capability| capability.subject == agent_public_key) =>
+                        .all(|capability| capability.subject == agent_public_key.id()) =>
             {
                 record.issued_capabilities.clone()
             }
@@ -676,7 +693,7 @@ impl RemoteSessionFactory {
                 logging_enabled: true,
             },
             kernel,
-            record.agent_id.clone(),
+            agent_public_key.id().to_hex(),
             issued_capabilities.clone(),
             Arc::clone(&self.manifest_registry),
         )?;
