@@ -2,6 +2,7 @@ use super::*;
 
 #[path = "forwarded_authority_term.rs"]
 mod forwarded_authority_term;
+use chio_core::crypto::{DisjointRoleKeys, RoleSigner, Signer};
 use chio_kernel::authority::lifecycle::AuthorityLifecycleChange;
 use chio_kernel::authority::replication::{
     AuthorityReplicationAnchor, SignedAuthoritySnapshot, SignedAuthorityTransition,
@@ -14,25 +15,23 @@ struct MajorityCluster {
     minority: Option<ServedPeer>,
     minority_url: String,
     at: u64,
-    leader_clock: Arc<SteppedClock>,
-    minority_clock: Arc<SteppedClock>,
+    leader_clock: NodeClock,
+    minority_clock: NodeClock,
+    authority: ClusterAuthority,
+    _kernel: crate::issuance::test_authority_head::TestKernelInstallation,
 }
 
 fn majority_cluster() -> MajorityCluster {
     let directory = chio_test_support::private_tempdir().test_unwrap();
     let at = unix_timestamp_now().test_unwrap();
-    let leader_clock = Arc::new(SteppedClock(std::sync::atomic::AtomicU64::new(at)));
-    let minority_clock = Arc::new(SteppedClock(std::sync::atomic::AtomicU64::new(at)));
+    let leader_clock = NodeClock::at(at);
+    let minority_clock = NodeClock::at(at);
+    let majority_clock = NodeClock::at(at);
     let (leader_listener, leader_url) = ServedPeer::reserve();
     let (majority_listener, majority_url) = ServedPeer::reserve_on("127.0.0.2:0");
     let (minority_listener, minority_url) = ServedPeer::reserve_on("127.0.0.3:0");
     let leader_path = directory.path().join("leader.sqlite3");
-    let owner =
-        SqliteCapabilityAuthority::open_with_clock(&leader_path, fixed_clock(at)).test_unwrap();
-    let anchor = owner
-        .initialize_replication("authority-majority-contract")
-        .test_unwrap();
-    let envelope = owner.signed_snapshot().test_unwrap();
+    let authority = ClusterAuthority::new("authority-majority-contract", at, Some(&leader_url));
     let mut leader = state_with_cluster(
         &leader_url,
         &[&majority_url, &minority_url],
@@ -40,24 +39,19 @@ fn majority_cluster() -> MajorityCluster {
         None,
         None,
     );
-    leader.config.authority_db_path = Some(leader_path);
-    leader.finding_challenge_clock = leader_clock.clone();
+    let kernel = authority.install_custodian(&mut leader, &leader_path, &leader_clock);
+    let envelope = signed_envelope(&leader);
     let mut peers = Vec::new();
-    for (name, url, other) in [
-        ("majority", &majority_url, &minority_url),
-        ("minority", &minority_url, &majority_url),
+    for (name, url, other, clock) in [
+        ("majority", &majority_url, &minority_url, &majority_clock),
+        ("minority", &minority_url, &majority_url, &minority_clock),
     ] {
         let path = directory.path().join(format!("{name}.sqlite3"));
-        let authority =
-            SqliteCapabilityAuthority::open_with_clock(&path, fixed_clock(at)).test_unwrap();
-        authority.pin_replication_anchor(&anchor).test_unwrap();
-        authority.apply_signed_snapshot(&envelope).test_unwrap();
         let mut state = state_with_cluster(url, &[&leader_url, other], None, None, None);
-        state.config.authority_db_path = Some(path);
-        state.finding_challenge_clock = fixed_clock(at);
-        if name == "minority" {
-            state.finding_challenge_clock = minority_clock.clone();
-        }
+        authority.install_observer(&mut state, &path, clock, true);
+        authority_store(&state)
+            .apply_signed_snapshot(&envelope)
+            .test_unwrap();
         peers.push(state);
     }
     let leader = ServedPeer::serve(leader_listener, leader_url, leader, None);
@@ -80,6 +74,8 @@ fn majority_cluster() -> MajorityCluster {
         at,
         leader_clock,
         minority_clock,
+        authority,
+        _kernel: kernel,
     }
 }
 
@@ -94,7 +90,7 @@ async fn assert_admitted_read_and_issue(state: &TrustServiceState) {
         State(state.clone()),
         workload_headers(),
         Json(IssueCapabilityRequest {
-            subject_public_key: Keypair::generate().public_key().to_text(),
+            subject_public_key: crate::test_keys::pk1(ISSUED_SUBJECT_SEED),
             scope: ChioScope::default(),
             ttl_seconds: 60,
             runtime_attestation: None,
@@ -119,9 +115,10 @@ async fn assert_admitted_read_and_issue(state: &TrustServiceState) {
 fn retire_old_issuer(
     anchor: &AuthorityReplicationAnchor,
     current: &SignedAuthoritySnapshot,
-    signer: &Keypair,
+    signer: &RoleSigner,
     retired_key: &PublicKey,
     at: u64,
+    policy: &DisjointRoleKeys,
 ) -> SignedAuthoritySnapshot {
     let proof = current.proof.as_ref().test_unwrap();
     let mut transitions = proof.transitions.clone();
@@ -131,15 +128,16 @@ fn retire_old_issuer(
             &current.snapshot,
             &proof.chain_commitment,
             AuthorityLifecycleChange::Retire {
-                public_key_hex: retired_key.to_hex(),
+                key_id: retired_key.id(),
             },
-            &signer.public_key(),
+            &signer.public_key().test_unwrap(),
             at,
             signer,
+            policy,
         )
         .test_unwrap(),
     );
-    SignedAuthoritySnapshot::sign(anchor, transitions, at, signer).test_unwrap()
+    SignedAuthoritySnapshot::sign(anchor, transitions, at, signer, policy).test_unwrap()
 }
 
 fn known_head(state: &TrustServiceState, peer_url: &str) -> Option<String> {
@@ -305,7 +303,7 @@ async fn final_f11_majority_known_signed_fork_survives_minority_transport_loss()
             State(cluster.leader.state.clone()),
             workload_headers(),
             Json(IssueCapabilityRequest {
-                subject_public_key: Keypair::generate().public_key().to_text(),
+                subject_public_key: crate::test_keys::pk1(ISSUED_SUBJECT_SEED),
                 scope: ChioScope::default(),
                 ttl_seconds: 60,
                 runtime_attestation: None,
@@ -324,49 +322,50 @@ async fn final_f11_majority_known_newer_survives_replay_refusal_and_transport_lo
         .state
         .config
         .authority_db_path
-        .as_ref()
+        .clone()
         .test_unwrap();
-    let source = SqliteCapabilityAuthority::open_with_clock(source_path, fixed_clock(cluster.at))
-        .test_unwrap();
-    let old = source.status().test_unwrap();
-    let old_key = source.local_keypair().test_unwrap();
+    let old = authority_store(&cluster.leader.state).status().test_unwrap();
+    // A genuine enrolled successor extends the leader's history off-host. The
+    // minority authenticates and serves it; the leader never signed it.
+    let enrollment = cluster.authority.chain.enrollment();
+    let anchor = enrollment.anchor();
+    let current = signed_envelope(&cluster.leader.state);
+    let proof = current.proof.as_ref().test_unwrap();
+    let transition = SignedAuthorityTransition::sign(
+        anchor,
+        &current.snapshot,
+        &proof.chain_commitment,
+        &crate::test_keys::public_key(SUCCESSOR_SEED),
+        cluster.at + 1,
+        &crate::test_keys::capability_signer(CUSTODY_SEED),
+        enrollment.keys(),
+    )
+    .test_unwrap();
+    let mut transitions = proof.transitions.clone();
+    transitions.push(transition);
+    let extension = SignedAuthoritySnapshot::sign(
+        anchor,
+        transitions,
+        cluster.at + 1,
+        &crate::test_keys::capability_signer(SUCCESSOR_SEED),
+        enrollment.keys(),
+    )
+    .test_unwrap();
+    assert_ne!(old.public_key, crate::test_keys::public_key(SUCCESSOR_SEED));
+    cluster.minority_clock.set(cluster.at + 1);
     let minority = cluster.minority.as_ref().test_unwrap();
-    let path = minority
-        .state
-        .config
-        .authority_db_path
-        .as_ref()
+    authority_store(&minority.state)
+        .apply_signed_snapshot(&extension)
         .test_unwrap();
-    rusqlite::Connection::open(path)
-        .test_unwrap()
-        .execute(
-            "UPDATE authority_state SET seed_hex = ?1 WHERE singleton_id = 1",
-            [old_key.seed_hex()],
-        )
-        .test_unwrap();
-    let peer_clock = fixed_clock(cluster.at + 1);
-    let remote = SqliteCapabilityAuthority::open_with_clock(path, peer_clock).test_unwrap();
-    let next = remote.rotate().test_unwrap();
-    let extension = remote.signed_snapshot().test_unwrap();
-    assert_ne!(old.public_key, next.public_key);
-    cluster
-        .minority_clock
-        .0
-        .store(cluster.at + 1, Ordering::SeqCst);
-    cluster
-        .leader_clock
-        .0
-        .store(cluster.at + 2, Ordering::SeqCst);
-    // A newer signed envelope is authenticated, but actual import still refuses
-    // its older issue time relative to the owner's latest exported envelope.
-    SqliteCapabilityAuthority::open_with_clock(source_path, fixed_clock(cluster.at + 2))
-        .test_unwrap()
-        .signed_snapshot()
-        .test_unwrap();
+    cluster.leader_clock.set(cluster.at + 2);
+    // The owner exports a later envelope of its own older head. A newer signed
+    // envelope is authenticated, but an issuer never imports a peer envelope.
+    signed_envelope(&cluster.leader.state);
     let inspection =
         chio_store_sqlite::authority::SqliteAuthorityInspection::open_existing_with_clock(
-            source_path,
+            &source_path,
             fixed_clock(cluster.at + 2),
+            cluster.authority.chain.enrollment(),
         )
         .test_unwrap();
     assert_eq!(
@@ -379,7 +378,7 @@ async fn final_f11_majority_known_newer_survives_replay_refusal_and_transport_lo
     let rejected = sync_peer(&cluster.leader.state, &cluster.minority_url).test_unwrap_err();
     assert!(
         matches!(rejected, CliError::AuthorityStore(AuthorityStoreError::Fence(reason))
-        if reason == "authority envelope replay regresses issuance time")
+        if reason == "an authority issuer cannot import a peer envelope")
     );
     let known = known_head(&cluster.leader.state, &cluster.minority_url).test_unwrap();
     assert_eq!(

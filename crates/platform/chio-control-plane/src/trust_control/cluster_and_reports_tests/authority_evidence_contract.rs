@@ -6,18 +6,6 @@ const UNRESOLVED: &str = "authority replication from the elected leader is unres
 #[path = "authority_majority_contract.rs"]
 mod authority_majority_contract;
 
-/// A wall-clock substitute the test advances explicitly.
-struct SteppedClock(std::sync::atomic::AtomicU64);
-
-impl Clock for SteppedClock {
-    fn read(
-        &self,
-    ) -> Result<chio_security_types::clock::ClockReading, chio_security_types::clock::ClockError>
-    {
-        FixedClock::new(self.0.load(Ordering::SeqCst)).read()
-    }
-}
-
 async fn health_json(state: &TrustServiceState) -> (StatusCode, Value) {
     use tower::ServiceExt;
     let response = crate::trust_control::trust_control_health::install_health_routes(Router::new())
@@ -189,7 +177,7 @@ async fn final_f11_repair_lowest_url_former_custodian_is_not_ready() {
 async fn final_f11_repair_lowest_url_former_custodian_cannot_issue_revoked_key() {
     let fixture = recovered_lowest_url_custodian();
     let payload = IssueCapabilityRequest {
-        subject_public_key: Keypair::generate().public_key().to_text(),
+        subject_public_key: crate::test_keys::pk1(ISSUED_SUBJECT_SEED),
         scope: ChioScope::default(),
         ttl_seconds: 60,
         runtime_attestation: None,
@@ -214,7 +202,7 @@ async fn assert_missing_custody_refuses_issue(state: TrustServiceState, seed: &s
         State(state),
         workload_headers(),
         Json(IssueCapabilityRequest {
-            subject_public_key: Keypair::generate().public_key().to_text(),
+            subject_public_key: crate::test_keys::pk1(ISSUED_SUBJECT_SEED),
             scope: ChioScope::default(),
             ttl_seconds: 60,
             runtime_attestation: None,
@@ -344,20 +332,8 @@ async fn assert_relays_preserve_admission(force_snapshot: bool) {
     let leader_path = directory.path().join("leader.sqlite3");
     let relay_path = directory.path().join("relay.sqlite3");
     let follower_path = directory.path().join("follower.sqlite3");
-    let leader_clock = Arc::new(SteppedClock(std::sync::atomic::AtomicU64::new(now)));
-    let leader_clock_dyn: Arc<dyn Clock> = leader_clock.clone();
-    let custodian =
-        SqliteCapabilityAuthority::open_with_clock(&leader_path, leader_clock_dyn.clone())
-            .test_unwrap();
-    let anchor = custodian
-        .initialize_replication("review-follower-relay")
-        .test_unwrap();
-    let relay =
-        SqliteCapabilityAuthority::open_with_clock(&relay_path, fixed_clock(now + 5)).test_unwrap();
-    relay.pin_replication_anchor(&anchor).test_unwrap();
-    let follower = SqliteCapabilityAuthority::open_with_clock(&follower_path, fixed_clock(now + 5))
-        .test_unwrap();
-    follower.pin_replication_anchor(&anchor).test_unwrap();
+    let leader_clock = NodeClock::at(now);
+    let replica_clock = NodeClock::at(now + 5);
 
     let (first_listener, first_url) = ServedPeer::reserve();
     let (second_listener, second_url) = ServedPeer::reserve();
@@ -367,6 +343,7 @@ async fn assert_relays_preserve_admission(force_snapshot: bool) {
         ((second_listener, second_url), (first_listener, first_url))
     };
     let (follower_listener, follower_url) = ServedPeer::reserve_on("127.0.0.2:0");
+    let authority = ClusterAuthority::new("review-follower-relay", now, Some(&leader_url));
     let mut leader_state = state_with_cluster(
         &leader_url,
         &[follower_url.as_str(), relay_url.as_str()],
@@ -374,8 +351,7 @@ async fn assert_relays_preserve_admission(force_snapshot: bool) {
         None,
         None,
     );
-    leader_state.config.authority_db_path = Some(leader_path.clone());
-    leader_state.finding_challenge_clock = leader_clock_dyn.clone();
+    let _kernel = authority.install_custodian(&mut leader_state, &leader_path, &leader_clock);
     let mut relay_state = state_with_cluster(
         &relay_url,
         &[follower_url.as_str(), leader_url.as_str()],
@@ -383,8 +359,8 @@ async fn assert_relays_preserve_admission(force_snapshot: bool) {
         None,
         None,
     );
-    relay_state.config.authority_db_path = Some(relay_path.clone());
-    relay_state.finding_challenge_clock = fixed_clock(now + 5);
+    authority.install_observer(&mut relay_state, &relay_path, &replica_clock, true);
+    let relay = authority_store(&relay_state);
     let leader = ServedPeer::serve(leader_listener, leader_url, leader_state, None);
     let relay_peer = ServedPeer::serve(relay_listener, relay_url, relay_state, None);
 
@@ -395,8 +371,8 @@ async fn assert_relays_preserve_admission(force_snapshot: bool) {
         None,
         None,
     );
-    state.config.authority_db_path = Some(follower_path);
-    state.finding_challenge_clock = fixed_clock(now + 5);
+    authority.install_observer(&mut state, &follower_path, &replica_clock, true);
+    let custodian = authority_store(&leader.state);
 
     let served_follower = ServedPeer::serve(follower_listener, follower_url, state.clone(), None);
     // Import progresses before either side can serve: L has no authenticated
@@ -420,7 +396,7 @@ async fn assert_relays_preserve_admission(force_snapshot: bool) {
         State(leader.state.clone()),
         workload_headers(),
         Json(IssueCapabilityRequest {
-            subject_public_key: Keypair::generate().public_key().to_text(),
+            subject_public_key: crate::test_keys::pk1(ISSUED_SUBJECT_SEED),
             scope: ChioScope::default(),
             ttl_seconds: 60,
             runtime_attestation: None,
@@ -449,14 +425,9 @@ async fn assert_relays_preserve_admission(force_snapshot: bool) {
     load_authority_status_for_state(&state).test_unwrap();
 
     // One second later G pulls a fresh envelope from the leader.
-    leader_clock.0.store(now + 1, Ordering::SeqCst);
+    leader_clock.set(now + 1);
     relay
-        .apply_signed_snapshot(
-            &SqliteCapabilityAuthority::open_with_clock(&leader_path, leader_clock_dyn.clone())
-                .test_unwrap()
-                .signed_snapshot()
-                .test_unwrap(),
-        )
+        .apply_signed_snapshot(&signed_envelope(&leader.state))
         .test_unwrap();
 
     // F's round continues with G. The import succeeds.
@@ -487,7 +458,7 @@ async fn assert_relays_preserve_admission(force_snapshot: bool) {
 
     // Opposite order also preserves the leader envelope and the relay peer
     // remains healthy because its older consistent view is not imported.
-    leader_clock.0.store(now + 2, Ordering::SeqCst);
+    leader_clock.set(now + 2);
     sync_peer(&state, &leader.url).test_unwrap();
     let regress = sync_peer(&state, &relay_peer.url);
     eprintln!("F sync from G holding an older relay: {regress:?}");
@@ -533,13 +504,19 @@ impl Clock for ThreadObservingClock {
 
 fn observed_follower() -> (ReplicationPair, Arc<ThreadObservingClock>) {
     let mut pair = replication_pair(AuthorityFault::LaggingImporterClock);
-    pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 60);
+    pair.importer_clock.set(pair.provisioned_at + 60);
     sync_peer(&pair.importer, &pair.exporter.url).test_unwrap();
     let clock = Arc::new(ThreadObservingClock {
         at: pair.provisioned_at + 60,
         readers: Mutex::new(Vec::new()),
     });
-    pair.importer.finding_challenge_clock = clock.clone();
+    let path = pair.importer.config.authority_db_path.clone().test_unwrap();
+    pair.authority.as_ref().test_unwrap().install_observer_port(
+        &mut pair.importer,
+        &path,
+        clock.clone(),
+        false,
+    );
     clock.readers.lock().test_unwrap().clear();
     (pair, clock)
 }
@@ -599,16 +576,23 @@ impl Clock for HeldReadClock {
 
 async fn assert_read_context_change_refused(lose_quorum: bool) {
     let mut pair = replication_pair(AuthorityFault::LaggingImporterClock);
-    pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 60);
+    pair.importer_clock.set(pair.provisioned_at + 60);
     sync_peer(&pair.importer, &pair.exporter.url).test_unwrap();
     let (entered_tx, entered) = std::sync::mpsc::channel();
     let (release, released) = std::sync::mpsc::channel();
-    pair.importer.finding_challenge_clock = Arc::new(HeldReadClock {
+    let held_clock: Arc<dyn Clock> = Arc::new(HeldReadClock {
         at: pair.provisioned_at + 60,
         entered: entered_tx,
         release: Mutex::new(released),
         first: std::sync::atomic::AtomicBool::new(true),
     });
+    let path = pair.importer.config.authority_db_path.clone().test_unwrap();
+    pair.authority.as_ref().test_unwrap().install_observer_port(
+        &mut pair.importer,
+        &path,
+        held_clock,
+        false,
+    );
     let worker_state = pair.importer.clone();
     let read = std::thread::spawn(move || load_authority_status_for_state(&worker_state));
     entered.recv_timeout(Duration::from_secs(30)).test_unwrap();
@@ -658,7 +642,11 @@ fn final_f11_repair_loaded_signer_rechecks_quorum_before_issuance() {
         },
     );
     assert!(matches!(
-        authority.issue_capability(&Keypair::generate().public_key(), ChioScope::default(), 60),
+        authority.issue_capability(
+            &crate::test_keys::public_key(ISSUED_SUBJECT_SEED),
+            ChioScope::default(),
+            60,
+        ),
         Err(chio_kernel::KernelError::CapabilityIssuanceDenied(reason)) if reason == UNRESOLVED
     ));
 }
@@ -709,7 +697,11 @@ fn final_f11_repair_signer_rechecks_term_before_artifact_return() {
     // underlying SQLite issue's first time read before its artifact returns.
     clock.remaining.store(4, Ordering::SeqCst);
     let issue = std::thread::spawn(move || {
-        authority.issue_capability(&Keypair::generate().public_key(), ChioScope::default(), 60)
+        authority.issue_capability(
+            &crate::test_keys::public_key(ISSUED_SUBJECT_SEED),
+            ChioScope::default(),
+            60,
+        )
     });
     entered.recv_timeout(Duration::from_secs(30)).test_unwrap();
     state
@@ -766,7 +758,7 @@ async fn final_f11_repair_revoked_local_seed_cannot_sign_discovery() {
                 .test_unwrap(),
         )
         .test_unwrap();
-        assert_eq!(signed.body.signer_public_key, fixture.old_issuer);
+        assert_eq!(signed.body.signer, fixture.old_issuer.id());
         panic!("public discovery returned a document signed by the revoked former custodian");
     }
     assert_eq!(response.status(), StatusCode::CONFLICT);
@@ -789,15 +781,14 @@ async fn final_f11_repair_revoked_local_seed_cannot_sign_discovery() {
 #[tokio::test]
 async fn final_f11_repair_mutation_fence_uses_configured_clock_and_skew() {
     let mut pair = replication_pair(AuthorityFault::LaggingImporterClock);
-    let source = SqliteCapabilityAuthority::open_with_clock(
-        pair._directory.path().join("exporter-authority.sqlite3"),
-        fixed_clock(pair.provisioned_at + 60),
-    )
-    .test_unwrap();
-    source.rotate().test_unwrap();
-    pair.importer
-        .config
-        .authority_replication_max_future_skew_seconds = 60;
+    let authority = pair.authority.as_ref().test_unwrap();
+    authority.rotate(
+        &pair.exporter.state,
+        pair.kernel.as_ref().test_unwrap(),
+        SUCCESSOR_SEED,
+        None,
+    );
+    authority.set_future_skew(&mut pair.importer, 60);
     sync_peer(&pair.importer, &pair.exporter.url).test_unwrap();
     assert_eq!(
         load_authority_status_for_state(&pair.importer)
@@ -815,7 +806,13 @@ async fn final_f11_repair_mutation_fence_uses_configured_clock_and_skew() {
     assert!(
         !reopened
             .trusted_public_keys
-            .contains(&source.status().test_unwrap().public_key.to_text()),
+            .contains(
+                &authority_store(&pair.exporter.state)
+                    .status()
+                    .test_unwrap()
+                    .public_key
+                    .to_text()
+            ),
         "skew activated the successor early"
     );
 }
@@ -878,16 +875,12 @@ async fn final_f11_repair_peer_identity_alias_cannot_grant_elected_serving_or_is
     let directory = chio_test_support::private_tempdir().test_unwrap();
     let now = unix_timestamp_now().test_unwrap();
     let path = directory.path().join("authority.sqlite3");
-    let authority =
-        SqliteCapabilityAuthority::open_with_clock(&path, fixed_clock(now)).test_unwrap();
-    authority
-        .initialize_replication("alias-source-identity")
-        .test_unwrap();
     let (own_listener, own_url) = ServedPeer::reserve();
     let (alias_listener, alias_url) = ServedPeer::reserve_on("127.0.0.2:0");
+    let enrolled = ClusterAuthority::new("alias-source-identity", now, Some(&own_url));
     let mut state = state_with_cluster(&own_url, &[&alias_url], None, None, None);
-    state.config.authority_db_path = Some(path);
-    state.finding_challenge_clock = fixed_clock(now);
+    let _kernel = enrolled.install_custodian(&mut state, &path, &NodeClock::at(now));
+    let authority = authority_store(&state);
     // Both actual loopback listeners serve clones of ONE logical service.
     state.cluster = build_cluster_state(
         &state.config,
@@ -921,7 +914,7 @@ async fn final_f11_repair_peer_identity_alias_cannot_grant_elected_serving_or_is
         State(state.clone()),
         workload_headers(),
         Json(IssueCapabilityRequest {
-            subject_public_key: Keypair::generate().public_key().to_text(),
+            subject_public_key: crate::test_keys::pk1(ISSUED_SUBJECT_SEED),
             scope: ChioScope::default(),
             ttl_seconds: 60,
             runtime_attestation: None,
@@ -988,7 +981,7 @@ async fn final_f11_repair_peer_identity_distinct_node_establishes_signed_quorum(
     head.assert_published(&admitted);
     let authority = load_capability_authority(&source.state).test_unwrap();
     let issued = authority
-        .issue_capability(&Keypair::generate().public_key(), ChioScope::default(), 60)
+        .issue_capability(&crate::test_keys::public_key(ISSUED_SUBJECT_SEED), ChioScope::default(), 60)
         .test_unwrap();
     head.assert_issued(&source.state, &issued);
     follower
@@ -1032,7 +1025,7 @@ async fn final_f11_repair_peer_identity_distinct_node_establishes_signed_quorum(
     recovered_head.assert_published(&recovered);
     let issued = load_capability_authority(&source.state)
         .test_unwrap()
-        .issue_capability(&Keypair::generate().public_key(), ChioScope::default(), 60)
+        .issue_capability(&crate::test_keys::public_key(ISSUED_SUBJECT_SEED), ChioScope::default(), 60)
         .test_unwrap();
     recovered_head.assert_issued(&source.state, &issued);
 }

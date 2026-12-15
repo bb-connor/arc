@@ -1,4 +1,5 @@
 use super::*;
+use chio_core::crypto::RoleSigner;
 
 const UNRESOLVED_AUTHORITY_TRUST: &str =
     "authority replication from the elected leader is unresolved";
@@ -39,22 +40,22 @@ fn final_f11_control_config_requires_explicit_bounded_authority_skew() {
 async fn final_f11_configured_one_second_skew_recovers_regular_and_snapshot_imports() {
     for force_snapshot in [false, true] {
         let mut pair = replication_pair(AuthorityFault::LaggingImporterClock);
-        let custodian = SqliteCapabilityAuthority::open_with_clock(
-            pair._directory.path().join("exporter-authority.sqlite3"),
-            fixed_clock(pair.provisioned_at + 60),
-        )
-        .test_unwrap();
-        let compromised = custodian.status().test_unwrap().public_key;
-        custodian.rotate().test_unwrap();
-        custodian.retire_issuer(&compromised).test_unwrap();
-        pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 59);
+        let authority = pair.authority.as_ref().test_unwrap();
+        let custodian = &pair.exporter.state;
+        let compromised = authority_store(custodian).status().test_unwrap().public_key;
+        authority.rotate(
+            custodian,
+            pair.kernel.as_ref().test_unwrap(),
+            SUCCESSOR_SEED,
+            None,
+        );
+        authority.retire(custodian, &compromised.id());
+        pair.importer_clock.set(pair.provisioned_at + 59);
         assert_authority_freshness_refused(sync_peer(&pair.importer, &pair.exporter.url));
         assert!(importer_revoked(&pair));
         assert_eq!(peer_view(&pair, |peer| peer.health.label()), "degraded");
 
-        pair.importer
-            .config
-            .authority_replication_max_future_skew_seconds = 1;
+        authority.set_future_skew(&mut pair.importer, 1);
         update_peer_state(&pair.importer, &pair.exporter.url, |peer| {
             peer.force_snapshot = force_snapshot
         });
@@ -68,15 +69,19 @@ async fn final_f11_configured_one_second_skew_recovers_regular_and_snapshot_impo
             status.trusted_public_keys.is_empty(),
             "skew must not activate the successor before its signed activation instant"
         );
-        pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 60);
+        pair.importer_clock.set(pair.provisioned_at + 60);
         let status = load_authority_status_for_state(&pair.importer).test_unwrap();
         assert_eq!(
             status.trusted_public_keys,
-            vec![custodian.status().test_unwrap().public_key.to_hex()]
+            vec![authority_store(custodian)
+                .status()
+                .test_unwrap()
+                .public_key
+                .to_text()]
         );
 
         // A configured future-issue tolerance never extends the signed expiry.
-        pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 360);
+        pair.importer_clock.set(pair.provisioned_at + 360);
         assert_authority_status_refused(
             load_authority_status_for_state(&pair.importer),
             &freshness_refusal_reason(),
@@ -91,8 +96,8 @@ async fn final_f11_configured_one_second_skew_recovers_regular_and_snapshot_impo
 
 #[tokio::test]
 async fn final_f11_follower_confirmation_is_bound_to_process_leader_and_term() {
-    let mut pair = replication_pair(AuthorityFault::LaggingImporterClock);
-    pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 60);
+    let pair = replication_pair(AuthorityFault::LaggingImporterClock);
+    pair.importer_clock.set(pair.provisioned_at + 60);
     sync_peer(&pair.importer, &pair.exporter.url).test_unwrap();
     load_authority_status_for_state(&pair.importer).test_unwrap();
 
@@ -181,8 +186,8 @@ async fn final_f11_follower_confirmation_is_bound_to_process_leader_and_term() {
 
 #[tokio::test]
 async fn final_f11_failed_snapshot_fetch_invalidates_authority_confirmation() {
-    let mut pair = replication_pair(AuthorityFault::LaggingImporterClock);
-    pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 60);
+    let pair = replication_pair(AuthorityFault::LaggingImporterClock);
+    pair.importer_clock.set(pair.provisioned_at + 60);
     sync_peer(&pair.importer, &pair.exporter.url).test_unwrap();
     load_authority_status_for_state(&pair.importer).test_unwrap();
 
@@ -215,7 +220,7 @@ async fn final_f11_failed_snapshot_fetch_invalidates_authority_confirmation() {
     load_authority_status_for_state(&pair.importer).test_unwrap();
 }
 
-fn register_public_request(state: &mut TrustServiceState, signer: &Keypair, now: u64) -> String {
+fn register_public_request(state: &mut TrustServiceState, signer: &RoleSigner, now: u64) -> String {
     state.config.advertise_url = Some("https://trust.example.com".into());
     state.config.verifier_challenge_db_path = Some(
         state
@@ -250,15 +255,9 @@ fn register_public_request(state: &mut TrustServiceState, signer: &Keypair, now:
 #[tokio::test]
 async fn final_f11_public_issuer_trust_reads_require_current_leader_confirmation() {
     let mut pair = replication_pair(AuthorityFault::LaggingImporterClock);
-    pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 60);
+    pair.importer_clock.set(pair.provisioned_at + 60);
     sync_peer(&pair.importer, &pair.exporter.url).test_unwrap();
-    let signer = SqliteCapabilityAuthority::open_with_clock(
-        pair._directory.path().join("exporter-authority.sqlite3"),
-        fixed_clock(pair.provisioned_at + 60),
-    )
-    .test_unwrap()
-    .current_keypair()
-    .test_unwrap();
+    let signer = crate::test_keys::capability_signer(CUSTODY_SEED);
     let request_id = register_public_request(&mut pair.importer, &signer, pair.provisioned_at);
 
     for after_restart in [false, true] {
@@ -268,14 +267,14 @@ async fn final_f11_public_issuer_trust_reads_require_current_leader_confirmation
             });
             update_peer_reachable(&pair.importer, &pair.exporter.url);
         } else {
-            pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 59);
+            pair.importer_clock.set(pair.provisioned_at + 59);
             assert!(matches!(
                 sync_peer(&pair.importer, &pair.exporter.url),
                 Err(CliError::AuthorityStore(AuthorityStoreError::Clock(
                     chio_security_types::clock::ClockError::WallClockRegression
                 )))
             ));
-            pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 60);
+            pair.importer_clock.set(pair.provisioned_at + 60);
         }
         let mut stale_paths = Vec::new();
         for (path, response) in [
@@ -321,19 +320,14 @@ async fn final_f11_public_issuer_trust_reads_require_current_leader_confirmation
 #[tokio::test]
 async fn final_f11_public_verification_does_not_activate_future_successor() {
     let mut pair = replication_pair(AuthorityFault::LaggingImporterClock);
-    let source = SqliteCapabilityAuthority::open_with_clock(
-        pair._directory.path().join("exporter-authority.sqlite3"),
-        fixed_clock(pair.provisioned_at + 60),
-    )
-    .test_unwrap();
-    let retired = source.status().test_unwrap().public_key;
-    source.rotate().test_unwrap();
-    source.retire_issuer(&retired).test_unwrap();
-    let successor = source.current_keypair().test_unwrap();
-    pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 59);
-    pair.importer
-        .config
-        .authority_replication_max_future_skew_seconds = 1;
+    let authority = pair.authority.as_ref().test_unwrap();
+    let source = &pair.exporter.state;
+    let retired = authority_store(source).status().test_unwrap().public_key;
+    authority.rotate(source, pair.kernel.as_ref().test_unwrap(), SUCCESSOR_SEED, None);
+    authority.retire(source, &retired.id());
+    let successor = crate::test_keys::capability_signer(SUCCESSOR_SEED);
+    pair.importer_clock.set(pair.provisioned_at + 59);
+    authority.set_future_skew(&mut pair.importer, 1);
     sync_peer(&pair.importer, &pair.exporter.url).test_unwrap();
     let request_id = register_public_request(&mut pair.importer, &successor, pair.provisioned_at);
     let jwks = handle_passport_issuer_jwks(State(pair.importer.clone())).await;
@@ -352,7 +346,7 @@ async fn final_f11_public_verification_does_not_activate_future_successor() {
         StatusCode::OK,
         "JWKS activated a future successor"
     );
-    pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 60);
+    pair.importer_clock.set(pair.provisioned_at + 60);
     let request =
         handle_public_get_oid4vp_request(State(pair.importer.clone()), AxumPath(request_id)).await;
     assert_eq!(request.status(), StatusCode::OK);
@@ -361,7 +355,7 @@ async fn final_f11_public_verification_does_not_activate_future_successor() {
 #[tokio::test(flavor = "current_thread")]
 async fn final_f11_public_issuer_reads_refuse_saturated_public_admission() {
     let mut pair = replication_pair(AuthorityFault::LaggingImporterClock);
-    pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 60);
+    pair.importer_clock.set(pair.provisioned_at + 60);
     pair.importer.config.advertise_url = Some("https://trust.example.com".into());
     sync_peer(&pair.importer, &pair.exporter.url).test_unwrap();
     let held = pair
@@ -425,16 +419,23 @@ fn health_request() -> axum::http::Request<axum::body::Body> {
 async fn final_f11_cancelled_health_keeps_independent_admission_until_inspection_ends() {
     use tower::ServiceExt;
     let mut pair = replication_pair(AuthorityFault::LaggingImporterClock);
-    pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 60);
+    pair.importer_clock.set(pair.provisioned_at + 60);
     sync_peer(&pair.importer, &pair.exporter.url).test_unwrap();
     let (entered_tx, mut entered) = tokio::sync::mpsc::unbounded_channel();
     let (release, release_rx) = std::sync::mpsc::channel();
-    pair.importer.finding_challenge_clock = Arc::new(HeldHealthClock {
+    let held_clock: Arc<dyn Clock> = Arc::new(HeldHealthClock {
         at: pair.provisioned_at + 60,
         held: std::sync::atomic::AtomicBool::new(false),
         entered: entered_tx,
         release: Mutex::new(release_rx),
     });
+    let path = pair.importer.config.authority_db_path.clone().test_unwrap();
+    pair.authority.as_ref().test_unwrap().install_observer_port(
+        &mut pair.importer,
+        &path,
+        held_clock,
+        false,
+    );
     let lane = pair.importer.authority_health_lane.clone();
     let router = crate::trust_control::trust_control_health::install_health_routes(Router::new())
         .with_state(pair.importer.clone());
@@ -548,7 +549,7 @@ async fn final_f11_former_signing_custodian_refuses_missed_root_recovery() {
     assert!(!status.trusted_public_keys.contains(&old_issuer.to_text()));
     assert_eq!(
         status.trusted_public_keys,
-        vec![recovered.status().test_unwrap().public_key.to_hex()]
+        vec![recovered.status().test_unwrap().public_key.to_text()]
     );
 }
 
@@ -657,31 +658,24 @@ async fn final_f11_former_custodian_cannot_refresh_leader_confirmation_by_resign
 
 #[tokio::test]
 async fn final_f11_new_import_waits_for_matching_leader_envelope_confirmation() {
-    let mut pair = replication_pair(AuthorityFault::LaggingImporterClock);
-    pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 60);
+    let pair = replication_pair(AuthorityFault::LaggingImporterClock);
+    pair.importer_clock.set(pair.provisioned_at + 60);
     sync_peer(&pair.importer, &pair.exporter.url).test_unwrap();
     load_authority_status_for_state(&pair.importer).test_unwrap();
-    let source = SqliteCapabilityAuthority::open_with_clock(
-        pair._directory.path().join("exporter-authority.sqlite3"),
-        fixed_clock(pair.provisioned_at + 60),
-    )
-    .test_unwrap();
-    source.rotate().test_unwrap();
-    let next = source.signed_snapshot().test_unwrap();
+    let authority = pair.authority.as_ref().test_unwrap();
+    authority.rotate(
+        &pair.exporter.state,
+        pair.kernel.as_ref().test_unwrap(),
+        SUCCESSOR_SEED,
+        None,
+    );
+    let next = signed_envelope(&pair.exporter.state);
     // Force the concurrent import/read window: the verified durable update
     // committed, but this leader's ephemeral confirmation still names the
     // previous envelope. A reader must not combine those different views.
-    SqliteCapabilityAuthority::open_with_clock(
-        pair.importer
-            .config
-            .authority_db_path
-            .as_ref()
-            .test_unwrap(),
-        pair.importer.finding_challenge_clock.clone(),
-    )
-    .test_unwrap()
-    .apply_signed_snapshot(&next)
-    .test_unwrap();
+    authority_store(&pair.importer)
+        .apply_signed_snapshot(&next)
+        .test_unwrap();
     assert_authority_status_refused(
         load_authority_status_for_state(&pair.importer),
         UNRESOLVED_AUTHORITY_TRUST,
@@ -720,41 +714,37 @@ impl Clock for HeldAuthorityViewClock {
 #[tokio::test(flavor = "current_thread")]
 async fn final_f11_public_jwks_refuses_unconfirmed_view_change_then_recovers() {
     let mut pair = replication_pair(AuthorityFault::LaggingImporterClock);
-    pair.importer.finding_challenge_clock = fixed_clock(pair.provisioned_at + 60);
+    pair.importer_clock.set(pair.provisioned_at + 60);
     pair.importer.config.advertise_url = Some("https://trust.example.com".into());
     sync_peer(&pair.importer, &pair.exporter.url).test_unwrap();
     let previous = load_authority_status_for_state(&pair.importer).test_unwrap();
-    let source = SqliteCapabilityAuthority::open_with_clock(
-        pair._directory.path().join("exporter-authority.sqlite3"),
-        fixed_clock(pair.provisioned_at + 60),
-    )
-    .test_unwrap();
-    source.rotate().test_unwrap();
-    let next = source.signed_snapshot().test_unwrap();
+    let authority = pair.authority.as_ref().test_unwrap();
+    authority.rotate(
+        &pair.exporter.state,
+        pair.kernel.as_ref().test_unwrap(),
+        SUCCESSOR_SEED,
+        None,
+    );
+    let next = signed_envelope(&pair.exporter.state);
     let (entered_tx, mut entered) = tokio::sync::mpsc::unbounded_channel();
     let (release, release_rx) = std::sync::mpsc::channel();
-    pair.importer.finding_challenge_clock = Arc::new(HeldAuthorityViewClock {
+    let held_clock: Arc<dyn Clock> = Arc::new(HeldAuthorityViewClock {
         at: pair.provisioned_at + 60,
         reads: std::sync::atomic::AtomicUsize::new(0),
         entered: entered_tx,
         release: Mutex::new(release_rx),
     });
+    let path = pair.importer.config.authority_db_path.clone().test_unwrap();
+    authority.install_observer_port(&mut pair.importer, &path, held_clock, false);
     let response = tokio::spawn(handle_passport_issuer_jwks(State(pair.importer.clone())));
     tokio::time::timeout(Duration::from_secs(30), entered.recv())
         .await
         .test_unwrap()
         .test_unwrap();
-    SqliteCapabilityAuthority::open_with_clock(
-        pair.importer
-            .config
-            .authority_db_path
-            .as_ref()
-            .test_unwrap(),
-        fixed_clock(pair.provisioned_at + 60),
-    )
-    .test_unwrap()
-    .apply_signed_snapshot(&next)
-    .test_unwrap();
+    authority
+        .observer_store(&path, fixed_clock(pair.provisioned_at + 60))
+        .apply_signed_snapshot(&next)
+        .test_unwrap();
     release.send(()).test_unwrap();
     let response = response.await.test_unwrap();
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
@@ -783,7 +773,7 @@ async fn final_f11_public_jwks_refuses_unconfirmed_view_change_then_recovers() {
     let keys: BTreeSet<_> = jwks
         .keys
         .iter()
-        .map(|entry| entry.jwk.to_public_key().test_unwrap().to_hex())
+        .map(|entry| entry.jwk.to_public_key().test_unwrap().to_text())
         .collect();
     assert_eq!(
         keys,
@@ -796,12 +786,8 @@ async fn final_f11_public_jwks_refuses_unconfirmed_view_change_then_recovers() {
 fn final_f11_cluster_startup_does_not_substitute_a_native_clock_for_its_owner() {
     let directory = chio_test_support::private_tempdir().test_unwrap();
     let path = directory.path().join("owned-clock-authority.sqlite3");
-    let owner_clock = fixed_clock(100);
-    let authority =
-        SqliteCapabilityAuthority::open_with_clock(&path, owner_clock.clone()).test_unwrap();
-    authority
-        .initialize_replication("cluster-clock-owner")
-        .test_unwrap();
+    let owner_clock = NodeClock::at(100);
+    let enrolled = ClusterAuthority::new("cluster-clock-owner", 100, None);
     let mut config = base_config();
     crate::trust_control::caller_credentials::tests::set_test_peers_with_secret(
         &mut config,
@@ -809,8 +795,9 @@ fn final_f11_cluster_startup_does_not_substitute_a_native_clock_for_its_owner() 
         "https://node-a",
         &["https://node-b"],
     );
-    config.authority_db_path = Some(path);
-    build_cluster_state(&config, config.listen, owner_clock).test_unwrap();
+    enrolled.configure_observer(&mut config, &path, owner_clock.port(), true);
+    let authority = enrolled.observer_store(&path, owner_clock.port());
+    build_cluster_state(&config, config.listen, owner_clock.port()).test_unwrap();
     assert!(
         authority.status().is_ok(),
         "cluster startup replaced its owner clock and advanced the persisted local floor"
