@@ -1,7 +1,7 @@
 use super::*;
 use crate::evaluator::DurableAdmissionStores;
-use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair};
-use chio_core_types::receipt::authoritative_spend::NotAuthoritativeReason;
+use chio_core_types::crypto::Keypair;
+use test_custody::authoritative_spend;
 use chio_kernel::budget_store::{BudgetStore, InMemoryBudgetStore};
 use chio_kernel::CallerExecutionReport;
 use chio_test_support::prelude::*;
@@ -23,24 +23,6 @@ mod boundary_tests;
 mod reconcile_numbers;
 #[path = "../tests/subject_identity.rs"]
 mod subject_identity;
-
-/// Check a mediated spend receipt under the sidecar's pinned Receipt and
-/// Dispatch keys, the test custody seeds every mediated state signs with.
-fn authoritative_spend(
-    receipt: &ChioReceipt,
-    nonce: &SignedExecutionNonce,
-) -> Result<(), NotAuthoritativeReason> {
-    let dispatch = test_custody::pin(test_custody::DISPATCH);
-    let keys = DisjointRoleKeys::from_pins([
-        (
-            AuthorityRole::Receipt,
-            test_custody::pin(test_custody::RECEIPT),
-        ),
-        (AuthorityRole::Dispatch, dispatch.clone()),
-    ])
-    .test_unwrap();
-    is_authoritative_spend_receipt(receipt, &keys, &dispatch.id(), nonce)
-}
 
 /// Build an ephemeral kernel used only to mint capabilities in tests. It
 /// shares the budget store with the state's mediation kernel; cost is never
@@ -387,7 +369,6 @@ use chio_core_types::capability::governance::{
     GovernedTransactionIntent, MeteredBillingContext, MeteredBillingQuote, MeteredSettlementMode,
 };
 use chio_core_types::capability::scope::{Constraint, MonetaryAmount};
-use chio_core_types::receipt::authoritative_spend::is_authoritative_spend_receipt;
 use chio_kernel::dpop::{sign_dpop_proof, DpopProof, DpopProofBody, DPOP_SCHEMA};
 
 fn issue_governed_capability(
