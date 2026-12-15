@@ -1,9 +1,9 @@
 {
-  "authority_id": "venue",
-  "key": "8a875fff1eb38451577acd5afee405456568dd7c89e090863a0557bc7af49f17",
+  "authority_id": "checkpoint-signer",
+  "key": "522ec67fc9542e10750a4b3d9931f2e632ca1449c06cd98492bf032119910593",
   "key_epoch": 1,
-  "observed_at": 1750000002,
-  "revoked_from": 1,
+  "observed_at": 105,
+  "revoked_from": null,
   "schema": "chio.finding.authority-status.v1",
-  "status_ref": "revocations/finding-market"
+  "status_ref": "revocations/checkpoint-signer"
 }

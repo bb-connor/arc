@@ -1,5 +1,5 @@
 {
-  "eventId": "portable-negative-event-d7baccd8dd83e7a1fb173a57a028654907d58aa6b6424eb6b64827c3a173cf93",
+  "eventId": "portable-negative-event-3344383fb528153a0d5a686866a1d3008fa67786a1f3d9437884cefd5cde3ced",
   "evidenceRefs": [
     {
       "kind": "external",
@@ -13,6 +13,6 @@
   "observedAt": 1700000090,
   "publishedAt": 1700000100,
   "schema": "chio.portable-negative-event.v1",
-  "severity": 0.4,
-  "subjectKey": "f0e79eab73e19f316386ec08c6078ce08d77f110137b3c3c85671e0918e1ddfb"
+  "severityPpm": 400000,
+  "subjectKey": "a58eb1d220460881ca03526869ad77e04b770e9906f0cad1ae98ad596e3c1d79"
 }

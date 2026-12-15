@@ -1,11 +1,11 @@
 {
-  "admissionDigest": "5abdfc0e9783215883127470ec8289aa9d6206d7617af48dd3da74a66383348b",
-  "admissionId": "0f332fb697c69224992d06a5e9d9aa544e0afc007c6800f178a2d76d32cdff24",
+  "admissionId": "e9c6dfe5d81a30218162d6216a503aa10f514722f3d9aaea84e9a56e1d3e0a4d",
+  "admissionRef": "3d98899913e56f65dfe496f56ea2a6af9b4e340c16512c789583a84120ceb71c",
   "approvalExpiresAt": 106,
-  "approvalId": "1a9c03ed878a8018b397651a6a8b8ad3e0b4945d4dca5f90ee3ff613ee01e6cd",
+  "approvalId": "e6853337f325c8048b1ea790adfd0a72956f03db1338186a5c50bcad30c689a5",
   "approvedAt": 56,
-  "proposalDigest": "5a11aa974e3c7fc90caf82ad61687086a84587b21a1710d72ec638b0a6c2101a",
-  "proposalId": "2b4a886d64d1f11e2fb7442d30a6861927f340569d97cb1df72afd52b3ff27b0",
+  "proposalId": "90b47695d3cb4468a2218416382ed3108a8541ae4c82cf1f1b1dbc6c90a397c6",
+  "proposalRef": "350494e573296269356171db8bdbf19a6d15a485fe0315b0e28a798eeead0a84",
   "schema": "chio.fiscal.approval.v1",
-  "signerKeyId": "34750f98bd59fcfc946da45aaabe933be154a4b5094e1c4abf42866505f3c97e"
+  "signerKeyId": "f4ceb29aabd108dab739e7f8bd03cbff6df7d046f170e21be230045662969d43"
 }

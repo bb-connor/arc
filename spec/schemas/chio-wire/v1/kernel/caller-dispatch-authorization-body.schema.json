@@ -9,9 +9,9 @@
     "executor",
     "expires_at_unix_ms",
     "invocation",
-    "kernel_public_key",
     "not_before_unix_ms",
-    "schema"
+    "schema",
+    "signer"
   ],
   "properties": {
     "committed": {
@@ -181,14 +181,14 @@
         }
       }
     },
-    "kernel_public_key": {
-      "type": "string"
-    },
     "not_before_unix_ms": {
       "type": "integer"
     },
     "schema": {
       "const": "chio.caller-dispatch-authorization.v1"
+    },
+    "signer": {
+      "type": "string"
     }
   }
 }

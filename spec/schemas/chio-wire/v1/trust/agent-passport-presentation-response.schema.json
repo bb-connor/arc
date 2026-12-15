@@ -21,9 +21,6 @@
         "verifier"
       ],
       "properties": {
-        "challengeId": {
-          "type": "string"
-        },
         "expiresAt": {
           "type": "string"
         },
@@ -58,14 +55,14 @@
                 "type": "string"
               }
             },
-            "minCompositeScore": {
-              "type": "number"
+            "minCompositeScorePpm": {
+              "type": "integer"
             },
             "minReceiptCount": {
               "type": "integer"
             },
-            "minReliability": {
-              "type": "number"
+            "minReliabilityPpm": {
+              "type": "integer"
             },
             "requireActiveLifecycle": {
               "type": "boolean"
@@ -78,18 +75,6 @@
             },
             "requireReceiptLogUrls": {
               "type": "boolean"
-            }
-          }
-        },
-        "policyRef": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "policyId"
-          ],
-          "properties": {
-            "policyId": {
-              "type": "string"
             }
           }
         },
@@ -154,7 +139,7 @@
                       "composite_score",
                       "computed_at",
                       "delegation_hygiene",
-                      "effective_weight_sum",
+                      "effective_weight_sum_ppm",
                       "history_depth",
                       "incident_correlation",
                       "least_privilege",
@@ -177,14 +162,15 @@
                             "type": "object",
                             "additionalProperties": false,
                             "required": [
-                              "state"
+                              "state",
+                              "value_ppm"
                             ],
                             "properties": {
                               "state": {
                                 "type": "string"
                               },
-                              "value": {
-                                "type": "number"
+                              "value_ppm": {
+                                "type": "integer"
                               }
                             }
                           },
@@ -200,14 +186,15 @@
                         "type": "object",
                         "additionalProperties": false,
                         "required": [
-                          "state"
+                          "state",
+                          "value_ppm"
                         ],
                         "properties": {
                           "state": {
                             "type": "string"
                           },
-                          "value": {
-                            "type": "number"
+                          "value_ppm": {
+                            "type": "integer"
                           }
                         }
                       },
@@ -229,13 +216,14 @@
                             "type": "object",
                             "additionalProperties": false,
                             "required": [
-                              "state"
+                              "state",
+                              "value_ppm"
                             ],
                             "properties": {
                               "state": {
                                 "type": "string"
                               },
-                              "value": {
+                              "value_ppm": {
                                 "type": "integer"
                               }
                             }
@@ -247,13 +235,14 @@
                             "type": "object",
                             "additionalProperties": false,
                             "required": [
-                              "state"
+                              "state",
+                              "value_ppm"
                             ],
                             "properties": {
                               "state": {
                                 "type": "string"
                               },
-                              "value": {
+                              "value_ppm": {
                                 "type": "integer"
                               }
                             }
@@ -262,14 +251,15 @@
                             "type": "object",
                             "additionalProperties": false,
                             "required": [
-                              "state"
+                              "state",
+                              "value_ppm"
                             ],
                             "properties": {
                               "state": {
                                 "type": "string"
                               },
-                              "value": {
-                                "type": "number"
+                              "value_ppm": {
+                                "type": "integer"
                               }
                             }
                           },
@@ -277,21 +267,22 @@
                             "type": "object",
                             "additionalProperties": false,
                             "required": [
-                              "state"
+                              "state",
+                              "value_ppm"
                             ],
                             "properties": {
                               "state": {
                                 "type": "string"
                               },
-                              "value": {
+                              "value_ppm": {
                                 "type": "integer"
                               }
                             }
                           }
                         }
                       },
-                      "effective_weight_sum": {
-                        "type": "number"
+                      "effective_weight_sum_ppm": {
+                        "type": "integer"
                       },
                       "history_depth": {
                         "type": "object",
@@ -313,28 +304,23 @@
                             "type": "object",
                             "additionalProperties": false,
                             "required": [
-                              "state"
+                              "state",
+                              "value_ppm"
                             ],
                             "properties": {
                               "state": {
                                 "type": "string"
                               },
-                              "value": {
+                              "value_ppm": {
                                 "type": "integer"
                               }
                             }
                           },
                           "first_seen": {
-                            "type": [
-                              "integer",
-                              "null"
-                            ]
+                            "type": "integer"
                           },
                           "last_seen": {
-                            "type": [
-                              "integer",
-                              "null"
-                            ]
+                            "type": "integer"
                           },
                           "receipt_count": {
                             "type": "integer"
@@ -343,14 +329,15 @@
                             "type": "object",
                             "additionalProperties": false,
                             "required": [
-                              "state"
+                              "state",
+                              "value_ppm"
                             ],
                             "properties": {
                               "state": {
                                 "type": "string"
                               },
-                              "value": {
-                                "type": "number"
+                              "value_ppm": {
+                                "type": "integer"
                               }
                             }
                           },
@@ -399,14 +386,15 @@
                             "type": "object",
                             "additionalProperties": false,
                             "required": [
-                              "state"
+                              "state",
+                              "value_ppm"
                             ],
                             "properties": {
                               "state": {
                                 "type": "string"
                               },
-                              "value": {
-                                "type": "number"
+                              "value_ppm": {
+                                "type": "integer"
                               }
                             }
                           }
@@ -427,13 +415,14 @@
                             "type": "object",
                             "additionalProperties": false,
                             "required": [
-                              "state"
+                              "state",
+                              "value_ppm"
                             ],
                             "properties": {
                               "state": {
                                 "type": "string"
                               },
-                              "value": {
+                              "value_ppm": {
                                 "type": "integer"
                               }
                             }
@@ -442,13 +431,14 @@
                             "type": "object",
                             "additionalProperties": false,
                             "required": [
-                              "state"
+                              "state",
+                              "value_ppm"
                             ],
                             "properties": {
                               "state": {
                                 "type": "string"
                               },
-                              "value": {
+                              "value_ppm": {
                                 "type": "integer"
                               }
                             }
@@ -457,13 +447,14 @@
                             "type": "object",
                             "additionalProperties": false,
                             "required": [
-                              "state"
+                              "state",
+                              "value_ppm"
                             ],
                             "properties": {
                               "state": {
                                 "type": "string"
                               },
-                              "value": {
+                              "value_ppm": {
                                 "type": "integer"
                               }
                             }
@@ -475,14 +466,15 @@
                             "type": "object",
                             "additionalProperties": false,
                             "required": [
-                              "state"
+                              "state",
+                              "value_ppm"
                             ],
                             "properties": {
                               "state": {
                                 "type": "string"
                               },
-                              "value": {
-                                "type": "number"
+                              "value_ppm": {
+                                "type": "integer"
                               }
                             }
                           }
@@ -501,14 +493,15 @@
                             "type": "object",
                             "additionalProperties": false,
                             "required": [
-                              "state"
+                              "state",
+                              "value_ppm"
                             ],
                             "properties": {
                               "state": {
                                 "type": "string"
                               },
-                              "value": {
-                                "type": "number"
+                              "value_ppm": {
+                                "type": "integer"
                               }
                             }
                           },
@@ -519,14 +512,15 @@
                             "type": "object",
                             "additionalProperties": false,
                             "required": [
-                              "state"
+                              "state",
+                              "value_ppm"
                             ],
                             "properties": {
                               "state": {
                                 "type": "string"
                               },
-                              "value": {
-                                "type": "number"
+                              "value_ppm": {
+                                "type": "integer"
                               }
                             }
                           }
@@ -547,14 +541,15 @@
                             "type": "object",
                             "additionalProperties": false,
                             "required": [
-                              "state"
+                              "state",
+                              "value_ppm"
                             ],
                             "properties": {
                               "state": {
                                 "type": "string"
                               },
-                              "value": {
-                                "type": "number"
+                              "value_ppm": {
+                                "type": "integer"
                               }
                             }
                           }
@@ -576,6 +571,7 @@
                   "query",
                   "receiptCount",
                   "receiptIds",
+                  "receiptLogUrls",
                   "uncheckpointedReceipts"
                 ],
                 "properties": {
@@ -592,6 +588,7 @@
                     "type": "object",
                     "additionalProperties": false,
                     "required": [
+                      "since",
                       "until"
                     ],
                     "properties": {

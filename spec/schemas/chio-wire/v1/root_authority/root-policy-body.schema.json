@@ -4,6 +4,16 @@
   "title": "chio.root-policy.v1 signed body",
   "type": "object",
   "additionalProperties": false,
+  "required": [
+    "disclosure",
+    "exchange_keys",
+    "policy_id",
+    "policy_key",
+    "rules",
+    "schema",
+    "valid_from",
+    "valid_until"
+  ],
   "properties": {
     "disclosure": {
       "type": "object",
@@ -72,12 +82,6 @@
         "type": "string"
       }
     },
-    "fixture": {
-      "type": "string"
-    },
-    "n": {
-      "type": "integer"
-    },
     "policy_id": {
       "type": "string"
     },
@@ -136,28 +140,6 @@
                     }
                   }
                 }
-              },
-              "resource_grants": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "operations",
-                    "uri_pattern"
-                  ],
-                  "properties": {
-                    "operations": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "uri_pattern": {
-                      "type": "string"
-                    }
-                  }
-                }
               }
             }
           },
@@ -177,19 +159,7 @@
               "crm.read"
             ],
             "properties": {
-              "crm.admin": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
               "crm.read": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "crm.write": {
                 "type": "array",
                 "items": {
                   "type": "string"
@@ -216,14 +186,11 @@
               "claims": {
                 "type": "object",
                 "additionalProperties": false,
+                "required": [
+                  "client_id"
+                ],
                 "properties": {
                   "client_id": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "scope": {
                     "type": "array",
                     "items": {
                       "type": "string"
@@ -253,9 +220,6 @@
             "additionalProperties": false,
             "properties": {
               "client_id": {
-                "type": "string"
-              },
-              "scope": {
                 "type": "string"
               }
             }

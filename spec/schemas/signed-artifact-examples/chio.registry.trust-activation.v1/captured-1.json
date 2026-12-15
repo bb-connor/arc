@@ -1,6 +1,6 @@
 {
-  "activationId": "activation-9bad99e5bfe85caf588102aae895a13407fc9ce2f303160cd2fcdc12445b49cc",
-  "admissionClass": "bond_backed",
+  "activationId": "activation-fd77ffdfe03be589e68fa0607408bb1d05c0e3ed02fa1fe0a747894c78481d67",
+  "admissionClass": "reviewable",
   "disposition": "approved",
   "eligibility": {
     "allowedActorKinds": [
@@ -12,36 +12,39 @@
     "allowedStatuses": [
       "active"
     ],
-    "policyReference": "policy/open-market/default",
-    "requireBondBacking": true,
+    "policyReference": "policy/open-registry/default",
+    "requireBondBacking": false,
     "requireFreshListing": true,
     "requiredListingOperatorIds": [
-      "http://127.0.0.2:3300"
+      "origin-a"
     ]
   },
-  "expiresAt": 1750900000,
-  "listingId": "governance-authority-listing",
-  "listingPublishedAt": 1749999000,
-  "listingSha256": "9ed0ec598e02f541f48d0ff601fbf27aa3fb9f2b2e8c432aca3fb3de5184d0eb",
-  "localOperatorId": "http://127.0.0.2:3300",
-  "namespace": "http://127.0.0.2:3300",
-  "requestedAt": 1750000000,
+  "expiresAt": 500,
+  "listingId": "listing-artifact-1",
+  "listingPublishedAt": 110,
+  "listingSha256": "e239e64b204828ec18c31b39933f461fceda2bcba9ee296e07edca398fe4365e",
+  "localOperatorId": "origin-a",
+  "localOperatorName": "Origin A",
+  "namespace": "https://registry.chio.example",
+  "note": "approved",
+  "requestedAt": 120,
   "requestedBy": "ops@chio.example",
   "reviewContext": {
     "freshness": {
-      "ageSecs": 0,
-      "generatedAt": 1749999000,
+      "ageSecs": 5,
+      "generatedAt": 100,
       "maxAgeSecs": 300,
       "state": "fresh",
-      "validUntil": 1751000000
+      "validUntil": 400
     },
     "publisher": {
-      "operatorId": "http://127.0.0.2:3300",
-      "registryUrl": "http://127.0.0.2:3300",
+      "operatorId": "origin-a",
+      "operatorName": "Operator origin-a",
+      "registryUrl": "https://origin-a.chio.example",
       "role": "origin"
     }
   },
-  "reviewedAt": 1750000001,
+  "reviewedAt": 121,
   "reviewedBy": "reviewer@chio.example",
   "schema": "chio.registry.trust-activation.v1"
 }

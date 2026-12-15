@@ -1,0 +1,14 @@
+{
+  "allowed_capability_set": [
+    "tool:read"
+  ],
+  "banned_tools": [
+    "tool:exec"
+  ],
+  "card_version": "1",
+  "expires_at": "2026-06-01T09:00:00Z",
+  "issued_at": "2026-05-02T09:00:00Z",
+  "issuer": "https://issuer.example",
+  "training_data_class": "local-fixture",
+  "weights_hash": "a7343e166ea3bdbcfd583008356b7801e267bac38baefa2ef09282acc3864473"
+}

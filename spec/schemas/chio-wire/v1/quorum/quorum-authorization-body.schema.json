@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chio-protocol.dev/schemas/chio-wire/v1/quorum/quorum-authorization-body.schema.json",
+  "title": "chio.quorum.authorization.v1 signed body",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "actionDigest",
+    "authorizationId",
+    "domain",
+    "expiresAt",
+    "issuedAt",
+    "keyEpoch",
+    "ladderActionClass",
+    "ladderContractDigest",
+    "quorumM",
+    "quorumN",
+    "quorumScope",
+    "resourceFence",
+    "resourceId",
+    "resourceVersion",
+    "rosterDigest",
+    "schema",
+    "scopeId"
+  ],
+  "properties": {
+    "actionDigest": {
+      "type": "string"
+    },
+    "authorizationId": {
+      "type": "string"
+    },
+    "domain": {
+      "type": "string"
+    },
+    "expiresAt": {
+      "type": "integer"
+    },
+    "issuedAt": {
+      "type": "integer"
+    },
+    "keyEpoch": {
+      "type": "integer"
+    },
+    "ladderActionClass": {
+      "type": "string"
+    },
+    "ladderContractDigest": {
+      "type": "string"
+    },
+    "quorumM": {
+      "type": "integer"
+    },
+    "quorumN": {
+      "type": "integer"
+    },
+    "quorumScope": {
+      "type": "string"
+    },
+    "resourceFence": {
+      "type": "integer"
+    },
+    "resourceId": {
+      "type": "string"
+    },
+    "resourceVersion": {
+      "type": "integer"
+    },
+    "rosterDigest": {
+      "type": "string"
+    },
+    "schema": {
+      "type": "string"
+    },
+    "scopeId": {
+      "type": "string"
+    }
+  }
+}

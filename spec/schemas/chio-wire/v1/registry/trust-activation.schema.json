@@ -14,10 +14,14 @@
     "listingPublishedAt",
     "listingSha256",
     "localOperatorId",
+    "localOperatorName",
     "namespace",
+    "note",
     "requestedAt",
     "requestedBy",
     "reviewContext",
+    "reviewedAt",
+    "reviewedBy",
     "schema"
   ],
   "properties": {
@@ -39,7 +43,8 @@
         "allowedStatuses",
         "policyReference",
         "requireBondBacking",
-        "requireFreshListing"
+        "requireFreshListing",
+        "requiredListingOperatorIds"
       ],
       "properties": {
         "allowedActorKinds": {
@@ -148,6 +153,7 @@
           "additionalProperties": false,
           "required": [
             "operatorId",
+            "operatorName",
             "registryUrl",
             "role"
           ],

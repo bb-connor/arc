@@ -3,13 +3,13 @@
   "clearingAuthorityKeyEpoch": 13,
   "finalizedAtUnixMs": 550,
   "governanceScopeId": "clearing-governance",
-  "outputManifestDigest": "bdef2c04a42711fccbeb1e1d2b18028371af42fdc9eac42e1e81bb2d5209bf44",
+  "outputManifestDigest": "aa19e67d430507e373e9e7a464115036fd2ba2fd63cd3778744ae9a3b9b7c632",
   "participantAcceptanceCount": 3,
-  "participantAcceptanceRoot": "d4414a6c464a70bae57e893d17e99635533a90b175382bf7ea9dd7c7eadfa524",
-  "roundCoreDigest": "a698cce5d9ccf489b3d08ee346a090cf3472ca0e5534fec703c786dd2cfb128d",
+  "participantAcceptanceRoot": "7992293a749e858dbd9809664d810221994980f305a3caf307d9f32d0f0cb515",
+  "roundCoreDigest": "7bffc285082306f1dc3bfd7209094d80c589c248e6036ff71649d1ffd2cc9df8",
   "roundId": "round-1",
   "schema": "chio.clearing.round-finalization.v1",
   "sourceLifecycleFence": 3,
-  "sourceLifecycleHeadDigest": "523e62f1bb3083be3744aa9166b496c89297cc3bf0ecc4e501abe32293b3f074",
+  "sourceLifecycleHeadDigest": "e5b84ab1f7426b8fd51ed4b13c662c52670ed912db54648d63048f3a2631740c",
   "sourceLifecycleVersion": 3
 }

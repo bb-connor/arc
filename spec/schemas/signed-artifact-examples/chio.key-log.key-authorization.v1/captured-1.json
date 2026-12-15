@@ -1,0 +1,7 @@
+{
+  "authorizer_key_id": "36eb3afbe289b9b16a7f89d0a911085b44b3147dfed1e5976b5a46bd4555865f",
+  "event_body_hash": "0xda9ee157f1e8b8ec27e073188776acf63817b650ca0f834fa19c0dbff35d5800",
+  "log_id": "log.foreign.test",
+  "schema": "chio.key-log.key-authorization.v1",
+  "slot": "bootstrap"
+}

@@ -1,38 +1,39 @@
 {
-  "description": "MCP server adapted to Chio protocol",
-  "name": "Wrapped HTTP Mock",
-  "public_key": "274ec2dc6967da722832d739accc3768f629cf7c268cde7d6a062ad92d574555",
-  "required_permissions": {
-    "native_syscall_profile": "native_standard_v1"
-  },
+  "name": "Groq generateContent",
   "schema": "chio.manifest.v1",
-  "server_id": "wrapped-http-mock",
+  "server_id": "groq-1",
+  "signer": "0ffc639e4f1d8e0ea58009d21da3435bdbb8ab3d4a9460fd0031203897eda0e5",
   "tools": [
     {
       "annotations": {
         "destructive": false,
-        "idempotent": false,
+        "idempotent": true,
         "read_only": true,
         "requires_approval": false
       },
-      "description": "Echo JSON\n\nReturn structured JSON",
+      "description": "Read weather",
+      "flow": {
+        "egress": true,
+        "input_clearance": {
+          "compartments": [],
+          "kind": "known",
+          "owners": {}
+        },
+        "output_label": {
+          "compartments": [],
+          "kind": "known",
+          "owners": {}
+        }
+      },
       "input_schema": {
         "properties": {
-          "message": {
+          "city": {
             "type": "string"
           }
         },
         "type": "object"
       },
-      "name": "echo_json",
-      "output_schema": {
-        "properties": {
-          "echo": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      }
+      "name": "get_weather"
     }
   ],
   "version": "0.1.0"

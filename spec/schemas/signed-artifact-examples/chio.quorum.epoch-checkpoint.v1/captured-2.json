@@ -1,0 +1,14 @@
+{
+  "activationFence": 2,
+  "activeRosterDigest": "97d8aba0931d682534be549d26d2310c09b5f7523862306aa7fba38c04b73d0b",
+  "anchorId": "epoch",
+  "anchorKeyId": "c230f032cfd8b35a28ecdbb187945f827f9411f59aaa89cd8d3a4de122aa78bb",
+  "checkpointSequence": 2,
+  "clockHighWater": 101,
+  "keyEpoch": 2,
+  "predecessorCheckpointId": "fd7d747e74cc07f23eb790a70e33aeadedfbb0990583dca8bc3e302743db096c",
+  "rotationAuthorizationId": "08c39af4902d393573736285b73c7be3243ad64c0f46e4b035786f3b39646995",
+  "rotationSignerSetDigest": "d3755763507a1f2f7fa60b6921bb0f7ef0daa430b3f0680ec5de9d864749fb20",
+  "schema": "chio.quorum.epoch-checkpoint.v1",
+  "scopeId": "treaty-1"
+}

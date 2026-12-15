@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chio-protocol.dev/schemas/chio-wire/v1/trust/weights-model-card-body.schema.json",
+  "title": "chio.weights.model-card.v1 signed body",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "allowed_capability_set",
+    "banned_tools",
+    "card_version",
+    "expires_at",
+    "issued_at",
+    "issuer",
+    "training_data_class",
+    "weights_hash"
+  ],
+  "properties": {
+    "allowed_capability_set": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "banned_tools": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "card_version": {
+      "type": "string"
+    },
+    "expires_at": {
+      "type": "string"
+    },
+    "issued_at": {
+      "type": "string"
+    },
+    "issuer": {
+      "type": "string"
+    },
+    "training_data_class": {
+      "type": "string"
+    },
+    "weights_hash": {
+      "type": "string"
+    }
+  }
+}

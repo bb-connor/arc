@@ -1,16 +1,17 @@
 {
-  "agentId": "agent-alpha",
-  "issuedAt": 120,
-  "listingId": "listing-1",
+  "agentId": "a9b6e1f78e23be7bc7f2a157e18da435e73089478c636919f9b3796c65207972",
+  "issuedAt": 1739999000,
+  "listingId": "finding-listing-02",
   "maxPricePerCall": {
     "currency": "USD",
-    "units": 50
+    "units": 5000
   },
+  "payoutDestination": "0x1111111111111111111111111111111111111111",
   "requestedScope": {
-    "capabilityScopePrefix": "tools:search",
-    "maxInvocations": 10,
-    "serverId": "demo-server",
-    "toolName": "search"
+    "capabilityScopePrefix": "finding://",
+    "maxInvocations": 1,
+    "serverId": "finding-provider",
+    "toolName": "finding.reveal"
   },
   "schema": "chio.marketplace.bid-request.v1",
   "windowSeconds": 300

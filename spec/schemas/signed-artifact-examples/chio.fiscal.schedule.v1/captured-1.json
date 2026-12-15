@@ -1,6 +1,6 @@
 {
-  "charterDigest": "f76e1a5ef30e1f07ff77a01392f38769e05add0cdcb7b1ef823cf894acce712d",
-  "charterId": "37c947b64c761551d4808e7d56b6a0a765761e68171abe73347c892b71c6c5c1",
+  "charterId": "7f73dce1da19bdba413b06dd497da8b9ca21af0559de131ec7c178eac3177d25",
+  "charterRef": "ca43b515a52cfa01d8733115777359a1ea4a00e945b8053c216cbc2e39d42a05",
   "domain": "tier_limits",
   "issuedAt": 20,
   "issuedBy": "operator.example",
@@ -25,10 +25,10 @@
     ],
     "kind": "tier_limits"
   },
-  "scheduleId": "566bdd8cdb06837b490e2de760838ca7eaf3cb4a3b39b2c6aa32a5a42af4b266",
+  "scheduleId": "6e6b552f4efa2b96ef23c680758da058452130ffa2b52c5dc3420fd16585da1a",
   "schema": "chio.fiscal.schedule.v1",
   "sequence": 2,
-  "supersedesScheduleId": "7311aab2ee6e24180aa11978a12eb0f46762ecb856aa8f844193a087b945d725",
+  "supersedesScheduleId": "a9f234f061b11d6593c1857dc88fa36355bf6cede6bf80d527cfca59d2662c78",
   "validFrom": 20,
   "validUntil": 90
 }

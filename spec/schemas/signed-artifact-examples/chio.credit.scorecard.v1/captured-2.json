@@ -1,0 +1,60 @@
+{
+  "dimensions": [],
+  "filters": {
+    "agentSubject": "did:chio:e5dda405934ee5d3116055f55cc7adf86d101db5c6cfc7565fbbdaa15f3af78f",
+    "decisionLimit": 50,
+    "receiptLimit": 100,
+    "since": 100,
+    "until": 200
+  },
+  "generatedAt": 200,
+  "positions": [
+    {
+      "activeQuotedPremiumUnits": 0,
+      "currency": "USD",
+      "failedUnits": 0,
+      "governedMaxExposureUnits": 0,
+      "pendingUnits": 0,
+      "provisionalLossUnits": 0,
+      "quotedPremiumUnits": 0,
+      "recoveredUnits": 0,
+      "reservedUnits": 0,
+      "settledUnits": 0
+    }
+  ],
+  "probation": {
+    "probationary": false,
+    "receiptCount": 0,
+    "spanDays": 0,
+    "targetReceiptCount": 0,
+    "targetSpanDays": 0
+  },
+  "reputation": {
+    "acceptedImportedSignalCount": 0,
+    "effectiveScorePpm": 500000,
+    "importedSignalCount": 0,
+    "probationary": false
+  },
+  "schema": "chio.credit.scorecard.v1",
+  "summary": {
+    "anomalyCount": 0,
+    "band": "standard",
+    "confidence": "low",
+    "currencies": [
+      "USD"
+    ],
+    "matchingDecisions": 2,
+    "matchingReceipts": 0,
+    "mixedCurrencyBook": false,
+    "overallScorePpm": 500000,
+    "probationary": false,
+    "returnedDecisions": 2,
+    "returnedReceipts": 0
+  },
+  "supportBoundary": {
+    "capitalAllocationSupported": false,
+    "crossCurrencyNettingSupported": false,
+    "facilityPolicySupported": false,
+    "subjectScopedOnly": true
+  }
+}

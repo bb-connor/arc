@@ -13,10 +13,11 @@
     }
   ],
   "epoch": 3,
-  "expiresAtUnixMs": 200,
-  "hasMore": false,
+  "expiresAtUnixMs": 250000,
+  "hasMore": true,
   "issuedAtUnixMs": 80,
   "keyEpoch": 11,
+  "nextCursor": "cursor-2",
   "rangeEndSequence": 1,
   "rangeStartSequence": 1,
   "schema": "chio.clearing.input-manifest.v1",

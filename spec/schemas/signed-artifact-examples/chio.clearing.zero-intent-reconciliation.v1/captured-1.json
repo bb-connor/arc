@@ -1,14 +1,14 @@
 {
   "atomBindings": [
     {
-      "expectedHeadDigest": "e8ae82850abe6fde3de74182ed338aa0cc2af6414960fb36fad0632f6232cefb",
+      "expectedHeadDigest": "2562100a8c5a42d587b41ab2a2db88dd5435fea5212a6d29dd9018c988082fc3",
       "expectedLifecycleFence": 2,
       "expectedResourceVersion": 5,
       "obligationId": "10ce1174462cdf64208de1f53f7de491c437ec66d11000256385c618d188bb4b",
       "sourceSequence": 2
     },
     {
-      "expectedHeadDigest": "20170ebc4ba77e59c08afaee097b49e8a7e22ea76db8c32f7af5870564324483",
+      "expectedHeadDigest": "9460b8870c63ec819c070861f26ad6f8a86b571ff98a2cffb90a69d977205a6d",
       "expectedLifecycleFence": 2,
       "expectedResourceVersion": 5,
       "obligationId": "93ea4aa60517497f9fcb3c7bbf517759e41e5f513e6d82677cadb8e9ee32df7b",
@@ -19,19 +19,19 @@
   "dispositionAuthorityId": "obligation-authority",
   "dispositionAuthorityKeyEpoch": 11,
   "emptyIntentRoot": "81d3b401b593c3392e7a2db7693c3478f5669e8331fd0d63ea8731f932722da3",
-  "finalizationDigest": "86a0667a47c197e38d9c8b6589ceb7106f959f8c0c42bd09c6ba3305e1d60430",
+  "finalizationDigest": "75ad1f7dc880e6f9c65049822ead6c8a013a7ad4796060b564ce28a6d29fe9e5",
   "nextLifecycleFence": 5,
   "nextLifecycleVersion": 5,
   "outcome": "netted_without_rail",
-  "outputManifestDigest": "cd84800603397cb6426b6dc7899b26a4654fde4eb415d3e1df1a6e45a726ef24",
-  "reconciledAtUnixMs": 504,
+  "outputManifestDigest": "13a2183161306dc0f484e1b341fb902613645068c7637b8f0d5117413d509e23",
+  "reconciledAtUnixMs": 120004,
   "reservationCount": 2,
   "reservationRoot": "5568169d269d465c3e802cb5a83b1e644a5d541578bb312d94c538b352aa2a80",
-  "roundCoreDigest": "b037529afb332163ef014cdb9d4f0d170984cf2c7b5739e2a9e18c56bfddbf74",
+  "roundCoreDigest": "c5fccbdb73549657b7efa6171a6a8b4eaded4018d1aa6c088d525a9bd5f289bb",
   "roundId": "round-1",
   "schema": "chio.clearing.zero-intent-reconciliation.v1",
   "settlementIntentCount": 0,
   "sourceLifecycleFence": 4,
-  "sourceLifecycleHeadDigest": "dd4414910300c012fc670aca6750eb29bfc7c3fcfcf8cb0bc17cd27da907a2f1",
+  "sourceLifecycleHeadDigest": "e3547ee7ee6fa06754267cc39edef03b8b2e010900763cb3375f1168f2452c96",
   "sourceLifecycleVersion": 4
 }

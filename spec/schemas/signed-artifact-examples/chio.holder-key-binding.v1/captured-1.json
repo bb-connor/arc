@@ -1,0 +1,10 @@
+{
+  "expiresAt": 1710000300,
+  "holderKeyId": "4626d7ef33691c95e22ec25619dd6a65718f71adfb3913de38b26f91e0094398",
+  "issuer": "https://trust.example.com",
+  "notBefore": 1710000150,
+  "passportId": "b299323742b89cf47aaf9149ec2f1eb9d6c227c7a18bbe490383b9a0d2c640ca",
+  "purpose": "credential-issuer",
+  "schema": "chio.holder-key-binding.v1",
+  "subject": "did:chio:ee9ed08f1852ba5eb9c35fd4e7f5345b191b6326dec57ec6dab526f3ca979fb2"
+}

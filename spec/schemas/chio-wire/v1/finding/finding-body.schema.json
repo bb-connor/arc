@@ -95,9 +95,6 @@
     "payload_sha256": {
       "type": "string"
     },
-    "price_hint_ref": {
-      "type": "string"
-    },
     "replay_recipe_sha256": {
       "type": "string"
     },

@@ -1,22 +1,24 @@
 {
-  "activationId": "activation-2b2f19d15b66a8c42415e9c1fdca9cc232912c189fa800cb49a91c816f41663e",
-  "caseId": "prior-case-1",
+  "activationId": "activation-47a4dc7eca3318b3c3593db870b5c3354dc7738d722efa25c33672d87b63f08c",
+  "appealOfCaseId": "case-missing",
+  "caseId": "case-640a4d0ba186b71717abb0f84534d15bcc62043fba1d023e45890f9f872400a2",
   "charterId": "charter-b771ccbb4aebab61e343e01ecfecf76a557bdcb82cd970cde56e660ab47f7c6c",
   "evidenceRefs": [
     {
       "kind": "external",
-      "referenceId": "prior-incident"
+      "referenceId": "appeal-1"
     }
   ],
   "expiresAt": 500,
   "governingOperatorId": "origin-a",
   "issuedBy": "governance@chio.example",
-  "kind": "freeze",
-  "listingId": "different-listing",
+  "kind": "appeal",
+  "listingId": "listing-artifact-1",
   "namespace": "https://registry.chio.example",
-  "openedAt": 120,
+  "note": "appeal",
+  "openedAt": 140,
   "schema": "chio.registry.governance-case.v1",
-  "state": "resolved",
+  "state": "open",
   "subjectOperatorId": "origin-a",
-  "updatedAt": 121
+  "updatedAt": 140
 }

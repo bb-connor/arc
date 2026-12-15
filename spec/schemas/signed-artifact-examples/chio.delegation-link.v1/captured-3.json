@@ -1,15 +1,19 @@
 {
+  "aggregate_budget": {
+    "max_invocations": 9,
+    "root_binding_digest": "cda7f92bebf3254043710313d6db37842a6a925fe0ea33d6c883b7085e02435c"
+  },
   "attenuations": [
     {
-      "operation": "read_result",
-      "server_id": "*",
-      "tool_name": "*",
+      "operation": "delegate",
+      "server_id": "server",
+      "tool_name": "tool",
       "type": "remove_operation"
     }
   ],
-  "capability_id": "cap-parent",
-  "delegatee": "31ad763a04f4b219e4c7ecf9ce179642ed3abb4d0c0e93129d63a89a0a7bb2f7",
-  "delegator": "625f00b4a935b96f27ee73babed6f27023f9d6b0e27b8dd023498ba89e673690",
-  "scope_hash": "fbd8c4fbfb8795566cf6b3764b20a1f03d1bd8f392544bd130f86deabf9c74d9",
-  "timestamp": 1500
+  "capability_id": "cap-bound-root",
+  "delegatee": "528411c88a24f8adffe477ab0ada48776fb02863e18879b0402c97c1b9925d4b",
+  "delegator": "516a837e296102ade4a36f66a15307c600d8dd63fcef648d682aa95e83ae6a13",
+  "scope_hash": "67dd8174da205f59dcbe7c68d04c86ad30d5e8651b8bd33477492ec22322bfa0",
+  "timestamp": 200
 }

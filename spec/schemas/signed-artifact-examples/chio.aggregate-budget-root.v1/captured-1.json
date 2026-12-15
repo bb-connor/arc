@@ -1,10 +1,10 @@
 {
-  "max_invocations": 0,
-  "root_capability_hash": "cebb03b873180d7f942fdf858b49556bdcba3e73a558f82b705edcc7e68fae9a",
-  "root_capability_id": "cap-zero",
+  "max_invocations": 4,
+  "root_capability_hash": "5b46c49b59ddc004891f45ee899556a4511306409bbcd49635d135745c60cc3a",
+  "root_capability_id": "",
   "root_expires_at": 1000,
-  "root_issuer": "83066e8ce2c918b7509d2b21c06dd34d780909bc500867d233c065a4b07295dd",
+  "root_issuer": "455014f70d10a29893d7bb75f23d6544a26479f2c83290ca61bb0b0146d6d457",
   "root_scope_hash": "67dd8174da205f59dcbe7c68d04c86ad30d5e8651b8bd33477492ec22322bfa0",
-  "root_subject": "c96dbbf36d148aaef151d56f5b95b5898cabfc9ae2a04e97d1002d6c68a9d927",
+  "root_subject": "78ac594d1be65cd1fa105d941ae86436c72aa9febc8c29103b6031c28acb3b6d",
   "schema": "chio.aggregate-budget-root.v1"
 }

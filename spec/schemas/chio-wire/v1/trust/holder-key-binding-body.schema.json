@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chio-protocol.dev/schemas/chio-wire/v1/trust/holder-key-binding-body.schema.json",
+  "title": "chio.holder-key-binding.v1 signed body",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "expiresAt",
+    "holderKeyId",
+    "issuer",
+    "notBefore",
+    "passportId",
+    "purpose",
+    "schema",
+    "subject"
+  ],
+  "properties": {
+    "expiresAt": {
+      "type": "integer"
+    },
+    "holderKeyId": {
+      "type": "string"
+    },
+    "issuer": {
+      "type": "string"
+    },
+    "notBefore": {
+      "type": "integer"
+    },
+    "passportId": {
+      "type": "string"
+    },
+    "purpose": {
+      "type": "string"
+    },
+    "schema": {
+      "const": "chio.holder-key-binding.v1"
+    },
+    "subject": {
+      "type": "string"
+    }
+  }
+}

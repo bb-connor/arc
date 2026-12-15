@@ -1,6 +1,8 @@
 {
   "all_signatures_valid": true,
-  "anomalies": [],
+  "anomalies": [
+    "missing guard"
+  ],
   "budget_compliant": true,
   "chain_continuous": true,
   "checks": {
@@ -9,37 +11,19 @@
     "tenant": "not_evaluated",
     "tool_targets": "passed"
   },
-  "compliance_profile_digest": "9921d9ae9bee1d0d2b24cfa2461a66939f7cac09d3535f78952261364df1598f",
+  "compliance_profile_digest": "54e5a57419f1989359197a2acee550d0996abcf36212bfde0bfc468588bed247",
   "coverage": {
-    "archived_through_entry_seq": 0,
-    "checkpoint": {
-      "body": {
-        "batch_end_seq": 1,
-        "batch_start_seq": 1,
-        "chain_root": "0xa67901a1b9493c9139126655f789deaa45130cd42b2dd9553505b67a8dd534c3",
-        "checkpoint_seq": 1,
-        "issued_at": 1793202718,
-        "kernel_key": "197f6b23e16c8532c6abc838facd5ea789be0c76b2920334039bfa8b3d368d61",
-        "merkle_root": "0xcbef8c63114bda1fab2f82c5937f884993f4d404b4686cdf73db0e07dd9f9fa2",
-        "schema": "chio.checkpoint_statement.v1",
-        "tree_size": 1
-      },
-      "signature": "a16706c4b57e88f0f6ae3c1457b5ed888dc73cc859c05b35c28b77a6888259a8ce0ab86a5525d99fe3fb84ff580027c7111356c346324f401f44de015a8cf604"
-    },
-    "kind": "retained_snapshot_reference",
-    "session_id": "target_%",
-    "snapshot_end_entry_seq": 1,
-    "tenant_id": null
+    "kind": "supplied_receipt_set"
   },
-  "first_receipt_at": 1,
+  "first_receipt_at": 1797344886,
   "guards_compliant": true,
-  "invocation_count": 1,
-  "issued_at": 1793202718,
-  "kernel_key": "197f6b23e16c8532c6abc838facd5ea789be0c76b2920334039bfa8b3d368d61",
-  "last_receipt_at": 1,
-  "receipt_count": 1,
-  "receipt_set_digest": "64828a4633b6a3e47043efca15718886596e4d464991dcb89ae12b17bbd9dc4d",
+  "invocation_count": 2,
+  "issued_at": 1797344888,
+  "last_receipt_at": 1797344887,
+  "receipt_count": 2,
+  "receipt_set_digest": "ece8f1d3896c14a4bbdb82ddf05c7ce43550ba40e35eccad02fe7da87d58ee40",
+  "receipt_signer": "0932a955a4c30e91e9cd6a572d8ed8e848014dd1dcb1671680d82e8f0c4b39f3",
   "schema": "chio.compliance.certificate.v1",
   "scope_compliant": true,
-  "session_id": "target_%"
+  "session_id": "session-good"
 }

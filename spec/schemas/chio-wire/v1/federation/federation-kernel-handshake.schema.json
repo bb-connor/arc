@@ -25,9 +25,6 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "accepts_anchor_batch_v1": {
-              "type": "boolean"
-            },
             "aggregate_invocation_budget": {
               "type": "boolean"
             },

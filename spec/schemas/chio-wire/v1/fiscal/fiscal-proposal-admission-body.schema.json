@@ -10,12 +10,12 @@
     "admissionSequence",
     "admittedAt",
     "governingOperatorId",
-    "predecessorCharterDigest",
     "predecessorCharterId",
+    "predecessorCharterRef",
     "predecessorCharterSequence",
-    "proposalDigest",
     "proposalExpiresAt",
     "proposalId",
+    "proposalRef",
     "schema",
     "signerKeyEpoch",
     "signerKeyId"
@@ -36,22 +36,22 @@
     "governingOperatorId": {
       "type": "string"
     },
-    "predecessorCharterDigest": {
+    "predecessorCharterId": {
       "type": "string"
     },
-    "predecessorCharterId": {
+    "predecessorCharterRef": {
       "type": "string"
     },
     "predecessorCharterSequence": {
       "type": "integer"
     },
-    "proposalDigest": {
-      "type": "string"
-    },
     "proposalExpiresAt": {
       "type": "integer"
     },
     "proposalId": {
+      "type": "string"
+    },
+    "proposalRef": {
       "type": "string"
     },
     "schema": {

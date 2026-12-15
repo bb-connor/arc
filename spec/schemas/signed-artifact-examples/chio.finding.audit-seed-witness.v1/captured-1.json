@@ -1,7 +1,7 @@
 {
-  "audit_authority": "197f6b23e16c8532c6abc838facd5ea789be0c76b2920334039bfa8b3d368d61",
+  "audit_authority": "1a550c75771be8947b31d432bc913e61ce617f9475f7be1f2ebc306e14c92d01",
   "eligible_snapshot_at": 1700000100,
-  "eligible_snapshot_digest": "0870543dc187db190421e3fbdd007be0136bf77e3c5a125c0b88af34c7ad48d6",
+  "eligible_snapshot_digest": "619d312ca9f751b949a6aaa8baafd2ee8f04a5e5d52bd60b1e54bd5df961ca04",
   "epoch_index": 1,
   "seed_commitment": "8c9bbd19b3109e14939583524977bedcf613f0ecefd523bf811344ca9d89fa8e",
   "seed_witnessed_at": 1700000200

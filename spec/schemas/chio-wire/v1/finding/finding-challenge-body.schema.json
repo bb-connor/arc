@@ -7,17 +7,17 @@
   "required": [
     "affected_deliveries",
     "authorization",
-    "backing_envelope_sha256",
+    "backing_ref",
     "challenge_id",
     "evidence",
     "filed_at",
-    "finding_artifact_sha256",
+    "finding_artifact_ref",
     "finding_id",
     "listing_id",
-    "profile_envelope_sha256",
+    "profile_ref",
     "schema",
-    "terms_envelope_sha256",
-    "venue_admission_envelope_sha256"
+    "terms_ref",
+    "venue_admission_ref"
   ],
   "properties": {
     "affected_deliveries": {
@@ -71,7 +71,7 @@
                 "amount",
                 "beneficiary_pool_principal_id",
                 "event",
-                "fee_schedule_envelope_sha256",
+                "fee_schedule_ref",
                 "payer",
                 "rail_destination"
               ],
@@ -98,7 +98,7 @@
                 "event": {
                   "type": "string"
                 },
-                "fee_schedule_envelope_sha256": {
+                "fee_schedule_ref": {
                   "type": "string"
                 },
                 "payer": {
@@ -116,7 +116,7 @@
                 "amount",
                 "class",
                 "expiry",
-                "fee_schedule_envelope_sha256",
+                "fee_schedule_ref",
                 "lock_id"
               ],
               "properties": {
@@ -142,7 +142,7 @@
                 "expiry": {
                   "type": "integer"
                 },
-                "fee_schedule_envelope_sha256": {
+                "fee_schedule_ref": {
                   "type": "string"
                 },
                 "lock_id": {
@@ -153,22 +153,35 @@
             "standing": {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "failed_delivery"
-              ],
               "properties": {
                 "failed_delivery": {
                   "type": "object",
                   "additionalProperties": false,
                   "required": [
-                    "failed_delivery_envelope_sha256",
-                    "failed_delivery_id"
+                    "failed_delivery_id",
+                    "failed_delivery_ref"
                   ],
                   "properties": {
-                    "failed_delivery_envelope_sha256": {
+                    "failed_delivery_id": {
                       "type": "string"
                     },
-                    "failed_delivery_id": {
+                    "failed_delivery_ref": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "finalized_purchase": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "purchase_key",
+                    "purchase_record_ref"
+                  ],
+                  "properties": {
+                    "purchase_key": {
+                      "type": "string"
+                    },
+                    "purchase_record_ref": {
                       "type": "string"
                     }
                   }
@@ -181,15 +194,15 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "audit_epoch_envelope_sha256",
-            "authorization_digest",
+            "audit_epoch_ref",
+            "authorization_ref",
             "selection_digest"
           ],
           "properties": {
-            "audit_epoch_envelope_sha256": {
+            "audit_epoch_ref": {
               "type": "string"
             },
-            "authorization_digest": {
+            "authorization_ref": {
               "type": "string"
             },
             "selection_digest": {
@@ -199,7 +212,7 @@
         }
       }
     },
-    "backing_envelope_sha256": {
+    "backing_ref": {
       "type": "string"
     },
     "challenge_id": {
@@ -215,7 +228,7 @@
           "required": [
             "deny_checkpoint_ref",
             "deny_receipt_ref",
-            "failed_delivery_envelope_sha256"
+            "failed_delivery_ref"
           ],
           "properties": {
             "deny_checkpoint_ref": {
@@ -250,7 +263,7 @@
                 }
               }
             },
-            "failed_delivery_envelope_sha256": {
+            "failed_delivery_ref": {
               "type": "string"
             }
           }
@@ -261,7 +274,7 @@
           "required": [
             "challenged_checkpoint_ref",
             "challenged_evidence_receipt_refs",
-            "purchase_record_envelope_sha256"
+            "purchase_record_ref"
           ],
           "properties": {
             "challenged_checkpoint_ref": {
@@ -299,8 +312,74 @@
                 }
               }
             },
-            "purchase_record_envelope_sha256": {
+            "purchase_record_ref": {
               "type": "string"
+            }
+          }
+        },
+        "replay_contradiction": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "purchase_record_ref",
+            "recipe_preimage",
+            "reproduction"
+          ],
+          "properties": {
+            "purchase_record_ref": {
+              "type": "string"
+            },
+            "recipe_preimage": {
+              "type": "string"
+            },
+            "reproduction": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "checkpoint_ref",
+                  "observation_bytes",
+                  "receipt_ref"
+                ],
+                "properties": {
+                  "checkpoint_ref": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "checkpoint_ref",
+                      "checkpoint_sha256"
+                    ],
+                    "properties": {
+                      "checkpoint_ref": {
+                        "type": "string"
+                      },
+                      "checkpoint_sha256": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "observation_bytes": {
+                    "type": "string"
+                  },
+                  "receipt_ref": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "receipt_id",
+                      "receipt_sha256"
+                    ],
+                    "properties": {
+                      "receipt_id": {
+                        "type": "string"
+                      },
+                      "receipt_sha256": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         }
@@ -309,7 +388,7 @@
     "filed_at": {
       "type": "integer"
     },
-    "finding_artifact_sha256": {
+    "finding_artifact_ref": {
       "type": "string"
     },
     "finding_id": {
@@ -318,16 +397,16 @@
     "listing_id": {
       "type": "string"
     },
-    "profile_envelope_sha256": {
+    "profile_ref": {
       "type": "string"
     },
     "schema": {
       "const": "chio.finding.challenge.v1"
     },
-    "terms_envelope_sha256": {
+    "terms_ref": {
       "type": "string"
     },
-    "venue_admission_envelope_sha256": {
+    "venue_admission_ref": {
       "type": "string"
     }
   }

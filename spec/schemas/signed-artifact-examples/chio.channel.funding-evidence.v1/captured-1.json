@@ -5,7 +5,7 @@
       "currency": "USD",
       "protocolMinorUnitDecimals": 2,
       "schema": "chio.channel.asset-binding.v1",
-      "settlementPolicyDigest": "fe44fa1b875434fdeb14615cbf21cc87b56033d039708f45746a0fc51eeb8509",
+      "settlementPolicyDigest": "d77bc25cb4290d582a59fa5f910fadbfb8b1dae2b085c6eaf74a3557b5460794",
       "tokenAddress": "0x1111111111111111111111111111111111111111",
       "tokenDecimals": 6,
       "tokenSymbol": "USDC"
@@ -69,14 +69,6 @@
       "tokenAddress": "0x1111111111111111111111111111111111111111"
     },
     "evidenceExpiresAtUnixMs": 1900,
-    "identityObservation": {
-      "active": true,
-      "blockHash": "0x3d6aa32dcaba8a32c6f3a0e58d30792223fad6db9a3dc31b190d48bd4470e109",
-      "blockNumber": 100,
-      "operator": "0x4444444444444444444444444444444444444444",
-      "operatorKeyHash": "0xc9736463f555cdb7d2a78cfd7aa8b8c4f09d906d78f8dab9228eda30a28c2818",
-      "registryContract": "0x6666666666666666666666666666666666666666"
-    },
     "schema": "chio.channel.funding-evidence.v1",
     "tokenObservation": {
       "allowed": true,
@@ -89,6 +81,6 @@
     }
   },
   "keyEpoch": 4,
-  "signerId": "funding-authority",
-  "signerKey": "31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc"
+  "signer": "e7d971398ef899fd072ecd07c18344eb87aaa42f5e8c405a42012dc30d079184",
+  "signerId": "funding-authority"
 }

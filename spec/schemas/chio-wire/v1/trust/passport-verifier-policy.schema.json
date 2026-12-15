@@ -10,7 +10,7 @@
     "policy",
     "policyId",
     "schema",
-    "signerPublicKey",
+    "signer",
     "verifier"
   ],
   "properties": {
@@ -30,12 +30,6 @@
         "requireReceiptLogUrls"
       ],
       "properties": {
-        "minCompositeScore": {
-          "type": "number"
-        },
-        "minReceiptCount": {
-          "type": "integer"
-        },
         "requireActiveLifecycle": {
           "type": "boolean"
         },
@@ -56,7 +50,7 @@
     "schema": {
       "const": "chio.passport-verifier-policy.v1"
     },
-    "signerPublicKey": {
+    "signer": {
       "type": "string"
     },
     "verifier": {

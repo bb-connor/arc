@@ -4,13 +4,21 @@
   "title": "chio.capability.v1 signed body",
   "type": "object",
   "additionalProperties": false,
+  "required": [
+    "expires_at",
+    "id",
+    "issued_at",
+    "issuer",
+    "schema",
+    "scope",
+    "subject"
+  ],
   "properties": {
     "aggregate_invocation_budget": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "max_invocations",
-        "root_binding",
         "scope"
       ],
       "properties": {
@@ -92,11 +100,25 @@
           "additionalProperties": false,
           "required": [
             "normalizedChildScope",
-            "normalizedParentScope",
-            "restrictedPredicates",
-            "subsetRelations"
+            "normalizedParentScope"
           ],
           "properties": {
+            "aggregateBudget": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "max_invocations",
+                "root_binding_digest"
+              ],
+              "properties": {
+                "max_invocations": {
+                  "type": "integer"
+                },
+                "root_binding_digest": {
+                  "type": "string"
+                }
+              }
+            },
             "cumulativeApproval": {
               "type": "object",
               "additionalProperties": false,
@@ -182,6 +204,25 @@
     "budget_share_bps": {
       "type": "integer"
     },
+    "caveats": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "predicate"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "predicate": {
+            "type": "string"
+          }
+        }
+      }
+    },
     "delegation_chain": {
       "type": "array",
       "items": {
@@ -191,6 +232,7 @@
           "capability_id",
           "delegatee",
           "delegator",
+          "scope_hash",
           "signature",
           "timestamp"
         ],
@@ -217,8 +259,6 @@
               "type": "object",
               "additionalProperties": false,
               "required": [
-                "server_id",
-                "tool_name",
                 "type"
               ],
               "properties": {
@@ -234,12 +274,18 @@
                       "type": "string"
                     },
                     "value": {
-                      "type": "integer"
+                      "type": "string"
                     }
                   }
                 },
                 "max_invocations": {
                   "type": "integer"
+                },
+                "new_expires_at": {
+                  "type": "integer"
+                },
+                "operation": {
+                  "type": "string"
                 },
                 "server_id": {
                   "type": "string"
@@ -313,9 +359,6 @@
     "expires_at": {
       "type": "integer"
     },
-    "fixture": {
-      "type": "string"
-    },
     "id": {
       "type": "string"
     },
@@ -324,9 +367,6 @@
     },
     "issuer": {
       "type": "string"
-    },
-    "n": {
-      "type": "integer"
     },
     "root_anchor": {
       "$ref": "../root_authority/root-anchor.schema.json"
@@ -352,181 +392,7 @@
               "constraints": {
                 "type": "array",
                 "items": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "type"
-                  ],
-                  "properties": {
-                    "type": {
-                      "type": "string"
-                    },
-                    "value": {
-                      "anyOf": [
-                        {
-                          "type": "integer"
-                        },
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "object",
-                          "additionalProperties": false,
-                          "properties": {
-                            "allowed_model_ids": {
-                              "type": "array",
-                              "items": {
-                                "type": "string"
-                              }
-                            },
-                            "approval_budget_epoch": {
-                              "type": "integer"
-                            },
-                            "approval_budget_id": {
-                              "type": "string"
-                            },
-                            "cumulative_approval_root_binding": {
-                              "type": "object",
-                              "additionalProperties": false,
-                              "required": [
-                                "body",
-                                "signature"
-                              ],
-                              "properties": {
-                                "body": {
-                                  "type": "object",
-                                  "additionalProperties": false,
-                                  "required": [
-                                    "approval_budget_epoch",
-                                    "approval_budget_id",
-                                    "root_capability_hash",
-                                    "root_capability_id",
-                                    "root_expires_at",
-                                    "root_grant_hash",
-                                    "root_issuer",
-                                    "root_scope_hash",
-                                    "root_subject",
-                                    "schema",
-                                    "signer_key_epoch",
-                                    "threshold"
-                                  ],
-                                  "properties": {
-                                    "approval_budget_epoch": {
-                                      "type": "integer"
-                                    },
-                                    "approval_budget_id": {
-                                      "type": "string"
-                                    },
-                                    "root_capability_hash": {
-                                      "type": "string"
-                                    },
-                                    "root_capability_id": {
-                                      "type": "string"
-                                    },
-                                    "root_expires_at": {
-                                      "type": "integer"
-                                    },
-                                    "root_grant_hash": {
-                                      "type": "string"
-                                    },
-                                    "root_issuer": {
-                                      "type": "string"
-                                    },
-                                    "root_scope_hash": {
-                                      "type": "string"
-                                    },
-                                    "root_subject": {
-                                      "type": "string"
-                                    },
-                                    "schema": {
-                                      "type": "string"
-                                    },
-                                    "signer_key_epoch": {
-                                      "type": "integer"
-                                    },
-                                    "threshold": {
-                                      "type": "object",
-                                      "additionalProperties": false,
-                                      "required": [
-                                        "currency",
-                                        "units"
-                                      ],
-                                      "properties": {
-                                        "currency": {
-                                          "type": "string"
-                                        },
-                                        "units": {
-                                          "type": "integer"
-                                        }
-                                      }
-                                    }
-                                  }
-                                },
-                                "signature": {
-                                  "type": "string"
-                                }
-                              }
-                            },
-                            "finding_id": {
-                              "type": "string"
-                            },
-                            "listing_id": {
-                              "type": "string"
-                            },
-                            "max_recoveries": {
-                              "type": "integer"
-                            },
-                            "min_safety_tier": {
-                              "type": "string"
-                            },
-                            "original_capability_id": {
-                              "type": "string"
-                            },
-                            "original_delivery_receipt_id": {
-                              "type": "string"
-                            },
-                            "purchase_key": {
-                              "type": "string"
-                            },
-                            "recovery_id": {
-                              "type": "string"
-                            },
-                            "settlement": {
-                              "type": "object",
-                              "additionalProperties": false,
-                              "required": [
-                                "mode"
-                              ],
-                              "properties": {
-                                "mode": {
-                                  "type": "string"
-                                }
-                              }
-                            },
-                            "threshold": {
-                              "type": "object",
-                              "additionalProperties": false,
-                              "required": [
-                                "currency",
-                                "units"
-                              ],
-                              "properties": {
-                                "currency": {
-                                  "type": "string"
-                                },
-                                "units": {
-                                  "type": "integer"
-                                }
-                              }
-                            },
-                            "threshold_units": {
-                              "type": "integer"
-                            }
-                          }
-                        }
-                      ]
-                    }
-                  }
+                  "$ref": "token.schema.json#/$defs/constraint"
                 }
               },
               "dpop_required": {
@@ -634,12 +500,31 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "operation",
-          "server_id",
-          "tool_name",
           "type"
         ],
         "properties": {
+          "constraint": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "value"
+            ],
+            "properties": {
+              "type": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            }
+          },
+          "max_invocations": {
+            "type": "integer"
+          },
+          "new_expires_at": {
+            "type": "integer"
+          },
           "operation": {
             "type": "string"
           },

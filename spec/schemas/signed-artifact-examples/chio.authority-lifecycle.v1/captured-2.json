@@ -1,14 +1,14 @@
 {
-  "anchorDigest": "3b9c0bd1b7a2cf1968f6cfaf010d828ab4721249310bcd0d4dcf333b2fe81ec8",
+  "anchorDigest": "c4585d90667f56c63e78668325f86a443740269fdc9c89406f787ff95c878eb3",
   "change": {
-    "operation": "rotate",
-    "verifyUntil": 3701
+    "operation": "recover"
   },
   "generation": 2,
-  "issuerSetDigest": "0fd77254aeccc12e12d1bb653bd032155939bb4e919c83d5d1dec8587bd312b6",
-  "previousCommitment": "3b9c0bd1b7a2cf1968f6cfaf010d828ab4721249310bcd0d4dcf333b2fe81ec8",
-  "publicKeyHex": "25a8761035d6a99a2db3a4176584e4049d8358105c74d6bb6f8f1872405b03d1",
-  "rotatedAt": 101,
+  "issuerSetDigest": "2e0009ba2af4a8804ed3a0b8a5e609529f5f5f2871195df36d95f2f4af88780e",
+  "keyId": "15fd997bfceb271fbb8f0a6115a9792c4efbfe2daae6704cab045157b49829c0",
+  "previousCommitment": "c4585d90667f56c63e78668325f86a443740269fdc9c89406f787ff95c878eb3",
+  "rotatedAt": 110,
   "schema": "chio.authority-lifecycle.v1",
-  "streamId": "rollback"
+  "signer": "522ec67fc9542e10750a4b3d9931f2e632ca1449c06cd98492bf032119910593",
+  "streamId": "authority-role-tests"
 }

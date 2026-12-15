@@ -72,9 +72,10 @@
       "required": [
         "namespace",
         "ownerId",
+        "ownerName",
         "registeredAt",
         "registryUrl",
-        "signerPublicKey"
+        "signer"
       ],
       "properties": {
         "namespace": {
@@ -92,7 +93,7 @@
         "registryUrl": {
           "type": "string"
         },
-        "signerPublicKey": {
+        "signer": {
           "type": "string"
         }
       }
@@ -111,7 +112,11 @@
       "additionalProperties": false,
       "required": [
         "actorId",
-        "actorKind"
+        "actorKind",
+        "displayName",
+        "homepageUrl",
+        "metadataUrl",
+        "resolutionUrl"
       ],
       "properties": {
         "actorId": {

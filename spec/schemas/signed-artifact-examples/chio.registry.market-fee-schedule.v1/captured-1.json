@@ -2,33 +2,34 @@
   "bondRequirements": [
     {
       "bondClass": "listing",
-      "collateralReferenceKind": "external_reference",
+      "collateralReferenceKind": "credit_bond",
       "requiredAmount": {
         "currency": "USD",
-        "units": 499
+        "units": 1
       },
       "slashable": true
     }
   ],
   "disputeFee": {
     "currency": "USD",
-    "units": 25
+    "units": 1
   },
-  "feeScheduleId": "market-fee-schedule-ed2915b8044dfe7d9ca4c2c044b36d0024f9e0e8fe1b871d7e2d118a8ec53723",
-  "governingOperatorId": "https://market.seller.example",
-  "issuedAt": 1700000000,
-  "issuedBy": "governance@seller.example",
+  "expiresAt": 1900000000,
+  "feeScheduleId": "finding-verifier-schedule",
+  "governingOperatorId": "venue-operator",
+  "issuedAt": 1699000000,
+  "issuedBy": "venue-operator",
   "marketParticipationFee": {
     "currency": "USD",
-    "units": 3
+    "units": 1
   },
-  "namespace": "https://market.seller.example",
+  "namespace": "dev.chio.cognition-market",
   "publicationFee": {
     "currency": "USD",
-    "units": 5
+    "units": 1
   },
   "schema": "chio.registry.market-fee-schedule.v1",
   "scope": {
-    "namespace": "https://market.seller.example"
+    "namespace": "dev.chio.cognition-market"
   }
 }

@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": [
     "action_hash",
-    "agent_key",
+    "agent_key_id",
     "capability_id",
     "issued_at",
     "nonce",
@@ -19,7 +19,7 @@
     "action_hash": {
       "type": "string"
     },
-    "agent_key": {
+    "agent_key_id": {
       "type": "string"
     },
     "capability_id": {

@@ -1,7 +1,7 @@
 {
   "approvalThreshold": 2,
   "approvalTtlSeconds": 20,
-  "charterId": "3fd026472ce462901a1b79f4a5e408aa4ee39801b1107d7e2ca95acfe19fdf43",
+  "charterId": "5488b4fc61d0ee1f4edb28fcbd0ca4f90bee3443f2d2784323c150bd378fe16d",
   "expiresAt": 100,
   "governedDomains": [
     "tier_limits",
@@ -13,18 +13,17 @@
   "governingOperatorId": "operator.example",
   "issuedAt": 10,
   "issuedBy": "operator.example",
-  "predecessorCharterDigest": "1111111111111111111111111111111111111111111111111111111111111111",
+  "issuerKeyId": "42d8b872179dd3f6c4c190fff45cf8cff64913accc3e9eab7a225e1bbcb76834",
+  "predecessorCharterRef": "1111111111111111111111111111111111111111111111111111111111111111",
   "proposalTtlSeconds": 30,
   "schema": "chio.fiscal.charter.v1",
   "sequence": 2,
   "signerSet": [
     {
-      "keyId": "34750f98bd59fcfc946da45aaabe933be154a4b5094e1c4abf42866505f3c97e",
-      "publicKey": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+      "keyId": "36eb3afbe289b9b16a7f89d0a911085b44b3147dfed1e5976b5a46bd4555865f"
     },
     {
-      "keyId": "6a3803d5f059902a1c6dafbc9ba4729212f7caac08634cc3ae76b27529f03827",
-      "publicKey": "8139770ea87d175f56a35466c34c7ecccb8d8a91b4ee37a25df60f5b8fc9b394"
+      "keyId": "5af5eb5003b0245fe320369b226f5f1bafec94f136398157572d8b4421a94939"
     }
   ],
   "timelockSeconds": 10

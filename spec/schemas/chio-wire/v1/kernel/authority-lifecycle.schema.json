@@ -9,10 +9,11 @@
     "change",
     "generation",
     "issuerSetDigest",
+    "keyId",
     "previousCommitment",
-    "publicKeyHex",
     "rotatedAt",
     "schema",
+    "signer",
     "streamId"
   ],
   "properties": {
@@ -29,9 +30,6 @@
         "operation": {
           "type": "string"
         },
-        "publicKeyHex": {
-          "type": "string"
-        },
         "verifyUntil": {
           "type": "integer"
         }
@@ -43,10 +41,10 @@
     "issuerSetDigest": {
       "type": "string"
     },
-    "previousCommitment": {
+    "keyId": {
       "type": "string"
     },
-    "publicKeyHex": {
+    "previousCommitment": {
       "type": "string"
     },
     "rotatedAt": {
@@ -54,6 +52,9 @@
     },
     "schema": {
       "const": "chio.authority-lifecycle.v1"
+    },
+    "signer": {
+      "type": "string"
     },
     "streamId": {
       "type": "string"

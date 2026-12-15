@@ -8,15 +8,14 @@
     "activatedAt",
     "activationId",
     "activationNotBefore",
-    "admissionDigest",
     "admissionId",
+    "admissionRef",
     "approvalSetDigest",
-    "approvals",
-    "charterDigest",
     "charterId",
+    "charterRef",
     "issuedBy",
-    "proposalDigest",
     "proposalId",
+    "proposalRef",
     "schema",
     "target"
   ],
@@ -30,92 +29,28 @@
     "activationNotBefore": {
       "type": "integer"
     },
-    "admissionDigest": {
+    "admissionId": {
       "type": "string"
     },
-    "admissionId": {
+    "admissionRef": {
       "type": "string"
     },
     "approvalSetDigest": {
       "type": "string"
     },
-    "approvals": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "body",
-          "signature",
-          "signerKey"
-        ],
-        "properties": {
-          "body": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "admissionDigest",
-              "admissionId",
-              "approvalExpiresAt",
-              "approvalId",
-              "approvedAt",
-              "proposalDigest",
-              "proposalId",
-              "schema",
-              "signerKeyId"
-            ],
-            "properties": {
-              "admissionDigest": {
-                "type": "string"
-              },
-              "admissionId": {
-                "type": "string"
-              },
-              "approvalExpiresAt": {
-                "type": "integer"
-              },
-              "approvalId": {
-                "type": "string"
-              },
-              "approvedAt": {
-                "type": "integer"
-              },
-              "proposalDigest": {
-                "type": "string"
-              },
-              "proposalId": {
-                "type": "string"
-              },
-              "schema": {
-                "type": "string"
-              },
-              "signerKeyId": {
-                "type": "string"
-              }
-            }
-          },
-          "signature": {
-            "type": "string"
-          },
-          "signerKey": {
-            "type": "string"
-          }
-        }
-      }
-    },
-    "charterDigest": {
+    "charterId": {
       "type": "string"
     },
-    "charterId": {
+    "charterRef": {
       "type": "string"
     },
     "issuedBy": {
       "type": "string"
     },
-    "proposalDigest": {
+    "proposalId": {
       "type": "string"
     },
-    "proposalId": {
+    "proposalRef": {
       "type": "string"
     },
     "schema": {
@@ -131,118 +66,19 @@
         "kind": {
           "type": "string"
         },
-        "predecessorCharterDigest": {
+        "predecessorCharterRef": {
           "type": "string"
         },
         "scheduleId": {
           "type": "string"
         },
-        "successorCharterDigest": {
+        "successorCharterRef": {
           "type": "string"
         },
         "successorSchedules": {
           "type": "array",
           "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "body",
-              "signature",
-              "signerKey"
-            ],
-            "properties": {
-              "body": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": [
-                  "charterDigest",
-                  "charterId",
-                  "domain",
-                  "issuedAt",
-                  "issuedBy",
-                  "params",
-                  "scheduleId",
-                  "schema",
-                  "sequence",
-                  "supersedesScheduleId",
-                  "validFrom",
-                  "validUntil"
-                ],
-                "properties": {
-                  "charterDigest": {
-                    "type": "string"
-                  },
-                  "charterId": {
-                    "type": "string"
-                  },
-                  "domain": {
-                    "type": "string"
-                  },
-                  "issuedAt": {
-                    "type": "integer"
-                  },
-                  "issuedBy": {
-                    "type": "string"
-                  },
-                  "params": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": [
-                      "ceilings",
-                      "kind"
-                    ],
-                    "properties": {
-                      "ceilings": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "additionalProperties": false,
-                          "required": [
-                            "currency",
-                            "units"
-                          ],
-                          "properties": {
-                            "currency": {
-                              "type": "string"
-                            },
-                            "units": {
-                              "type": "integer"
-                            }
-                          }
-                        }
-                      },
-                      "kind": {
-                        "type": "string"
-                      }
-                    }
-                  },
-                  "scheduleId": {
-                    "type": "string"
-                  },
-                  "schema": {
-                    "type": "string"
-                  },
-                  "sequence": {
-                    "type": "integer"
-                  },
-                  "supersedesScheduleId": {
-                    "type": "string"
-                  },
-                  "validFrom": {
-                    "type": "integer"
-                  },
-                  "validUntil": {
-                    "type": "integer"
-                  }
-                }
-              },
-              "signature": {
-                "type": "string"
-              },
-              "signerKey": {
-                "type": "string"
-              }
-            }
+            "type": "string"
           }
         },
         "supersedesScheduleId": {

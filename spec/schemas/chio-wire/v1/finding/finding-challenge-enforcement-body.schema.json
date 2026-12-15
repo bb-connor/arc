@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": [
     "amount",
-    "bond_snapshot_envelope_sha256",
+    "bond_snapshot_ref",
     "destinations",
     "deterministic_allocation_digest",
     "effect_intents",
@@ -21,12 +21,12 @@
     "finding_id",
     "liability_key",
     "listing_id",
-    "outcome_envelope_sha256",
     "outcome_id",
+    "outcome_ref",
     "penalty_authority_id",
-    "penalty_envelope_sha256",
     "penalty_key",
     "penalty_key_epoch",
+    "penalty_ref",
     "penalty_revocation_status_ref",
     "penalty_valid_from",
     "penalty_valid_until",
@@ -52,7 +52,7 @@
         }
       }
     },
-    "bond_snapshot_envelope_sha256": {
+    "bond_snapshot_ref": {
       "type": "string"
     },
     "destinations": {
@@ -142,16 +142,13 @@
     "listing_id": {
       "type": "string"
     },
-    "outcome_envelope_sha256": {
-      "type": "string"
-    },
     "outcome_id": {
       "type": "string"
     },
-    "penalty_authority_id": {
+    "outcome_ref": {
       "type": "string"
     },
-    "penalty_envelope_sha256": {
+    "penalty_authority_id": {
       "type": "string"
     },
     "penalty_key": {
@@ -159,6 +156,9 @@
     },
     "penalty_key_epoch": {
       "type": "integer"
+    },
+    "penalty_ref": {
+      "type": "string"
     },
     "penalty_revocation_status_ref": {
       "type": "string"

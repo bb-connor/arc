@@ -3,11 +3,7 @@
   "audience": {
     "compartments": [],
     "kind": "known",
-    "owners": {
-      "owner-a": [
-        "owner-a"
-      ]
-    }
+    "owners": {}
   },
   "completeness": "complete",
   "domain_version": 1,

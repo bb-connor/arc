@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chio-protocol.dev/schemas/chio-wire/v1/quorum/quorum-epoch-checkpoint-body.schema.json",
+  "title": "chio.quorum.epoch-checkpoint.v1 signed body",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "activationFence",
+    "activeRosterDigest",
+    "anchorId",
+    "anchorKeyId",
+    "checkpointSequence",
+    "clockHighWater",
+    "keyEpoch",
+    "schema",
+    "scopeId"
+  ],
+  "properties": {
+    "activationFence": {
+      "type": "integer"
+    },
+    "activeRosterDigest": {
+      "type": "string"
+    },
+    "anchorId": {
+      "type": "string"
+    },
+    "anchorKeyId": {
+      "type": "string"
+    },
+    "checkpointSequence": {
+      "type": "integer"
+    },
+    "clockHighWater": {
+      "type": "integer"
+    },
+    "keyEpoch": {
+      "type": "integer"
+    },
+    "predecessorCheckpointId": {
+      "type": "string"
+    },
+    "rotationAuthorizationId": {
+      "type": "string"
+    },
+    "rotationSignerSetDigest": {
+      "type": "string"
+    },
+    "schema": {
+      "const": "chio.quorum.epoch-checkpoint.v1"
+    },
+    "scopeId": {
+      "type": "string"
+    }
+  }
+}

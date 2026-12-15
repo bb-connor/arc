@@ -1,11 +1,11 @@
 {
   "anchor": {
-    "checkpoint_hash": "0xed6306d7ba83793f08eb1fe1f7c87945369c42fc58239c06a5331293bbcd43d8",
+    "checkpoint_hash": "0xb76935cfcf4e702976ee6ede0623a1320a3696fa21070197d752618451d8fa1f",
     "checkpoint_sequence": 1,
     "type": "key_log_checkpoint"
   },
   "anchor_id": "timestamp.router.v1",
   "anchored_at": 3010,
-  "artifact_hash": "0x4b8b9c9ef221c8ee9e82a0a6cbbd992f32080fd3e8cad673bd2f4186fbc8fbbd",
+  "artifact_hash": "0xd5924f500498ec3094ea823225d887da7d499fab398c6efd8b3a7d4ee2ea4ac0",
   "schema": "chio.key-log.artifact-time-anchor.v1"
 }

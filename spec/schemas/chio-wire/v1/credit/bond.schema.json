@@ -33,6 +33,7 @@
         "exposure",
         "filters",
         "generatedAt",
+        "latestFacilityId",
         "prerequisites",
         "schema",
         "scorecard",
@@ -205,7 +206,7 @@
             "matchingDecisions",
             "matchingReceipts",
             "mixedCurrencyBook",
-            "overallScore",
+            "overallScorePpm",
             "probationary",
             "returnedDecisions",
             "returnedReceipts"
@@ -235,8 +236,8 @@
             "mixedCurrencyBook": {
               "type": "boolean"
             },
-            "overallScore": {
-              "type": "number"
+            "overallScorePpm": {
+              "type": "integer"
             },
             "probationary": {
               "type": "boolean"

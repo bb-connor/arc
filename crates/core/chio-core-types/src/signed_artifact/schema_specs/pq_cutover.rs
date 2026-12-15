@@ -1,7 +1,8 @@
 //! Wrapper schema ids the post-quantum cutover adds. Each id has a row in
 //! `roles.rs` or is a cold-root seal schema with no role. The body freeze
 //! gave each id its registry kind, its generated body schema and its
-//! `registry.json` row.
+//! `registry.json` row, except the ids still listed in
+//! `tests/support/pending_body_freeze.rs`, which wait for a recorded body.
 
 use super::super::SignedArtifactSchemaSpec;
 
@@ -42,19 +43,10 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         "chio.channel.reservation-authority.v1",
         Some(("channel_reservation_authority", "signing-wrapper-v2")),
     ),
-    (
-        "chio.web3-escrow-release-key-offer.v1",
-        Some(("web3_escrow_release_key_offer", "signing-wrapper-v2")),
-    ),
-    (
-        "chio.web3-bond-release-key-offer.v1",
-        Some(("web3_bond_release_key_offer", "signing-wrapper-v2")),
-    ),
+    ("chio.web3-escrow-release-key-offer.v1", None),
+    ("chio.web3-bond-release-key-offer.v1", None),
     // Cold-root seal statement, no role (f1-seal, w2a B1).
-    (
-        "chio.seal.key-delegation.v1",
-        Some(("seal_key_delegation", "signing-wrapper-v2")),
-    ),
+    ("chio.seal.key-delegation.v1", None),
     (
         "chio.holder-key-binding.v1",
         Some(("holder_key_binding", "signing-wrapper-v2")),
@@ -64,10 +56,7 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         Some(("finding_pool_mutation_receipt", "signing-wrapper-v2")),
     ),
     // Cold-root seal statement, no role (f1-seal 5.3, w2a B2).
-    (
-        "chio.seal.operator-enrolment.v1",
-        Some(("seal_operator_enrolment", "signing-wrapper-v2")),
-    ),
+    ("chio.seal.operator-enrolment.v1", None),
     // Model-card publisher statement under OperatorConfig (lead ruling).
     (
         "chio.weights.model-card.v1",

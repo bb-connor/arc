@@ -218,6 +218,9 @@
       "overrides": {
         "/root_anchor": {
           "$ref": "../root_authority/root-anchor.schema.json"
+        },
+        "/scope/grants/*/constraints/*": {
+          "$ref": "token.schema.json#/$defs/constraint"
         }
       }
     },
@@ -614,12 +617,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/credit/exposure-ledger.schema.json",
       "title": "Chio credit exposure ledger signed body",
       "overrides": {
-        "/decisions": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
-        },
         "/receipts": {
           "type": "array",
           "items": {
@@ -803,8 +800,7 @@
       "title": "chio.economy.state-batch.v1 signed body",
       "envelopeSchemaFile": "spec/schemas/chio-economy/state-batch.v1.json",
       "overrides": {
-        "/transitions/*/nextHead/state/value/terminal/result/value": {},
-        "/transitions/*/nextHead/terminalResult/result/value": {}
+        "/transitions/*/nextHead/state/value/terminal/result/value": {}
       }
     },
     {
@@ -3069,7 +3065,11 @@
       "introducedBy": "schema-registry/v1/receipt-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/receipt/receipt-body.schema.json",
       "title": "chio.receipt.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-wire/v1/receipt/record.schema.json"
+      "envelopeSchemaFile": "spec/schemas/chio-wire/v1/receipt/record.schema.json",
+      "overrides": {
+        "/body/action/parameters": {},
+        "/body/metadata": {}
+      }
     },
     {
       "schema": "chio.receipt_lineage_statement.v1",
@@ -3396,20 +3396,6 @@
       "envelopeSchemaFile": "spec/schemas/chio-runtime/v1/verifier-trust-bundle.schema.json"
     },
     {
-      "schema": "chio.seal.key-delegation.v1",
-      "artifactKind": "seal_key_delegation",
-      "introducedBy": "signing-wrapper-v2",
-      "schemaFile": "spec/schemas/chio-wire/v1/seal/seal-key-delegation-body.schema.json",
-      "title": "chio.seal.key-delegation.v1 signed body"
-    },
-    {
-      "schema": "chio.seal.operator-enrolment.v1",
-      "artifactKind": "seal_operator_enrolment",
-      "introducedBy": "signing-wrapper-v2",
-      "schemaFile": "spec/schemas/chio-wire/v1/seal/seal-operator-enrolment-body.schema.json",
-      "title": "chio.seal.operator-enrolment.v1 signed body"
-    },
-    {
       "schema": "chio.session-compliance-certificate.v1",
       "artifactKind": "session_compliance_certificate",
       "introducedBy": "signing-wrapper-v1",
@@ -3625,20 +3611,6 @@
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/runtime/wasm-module.schema.json",
       "title": "Chio wasm module signed body"
-    },
-    {
-      "schema": "chio.web3-bond-release-key-offer.v1",
-      "artifactKind": "web3_bond_release_key_offer",
-      "introducedBy": "signing-wrapper-v2",
-      "schemaFile": "spec/schemas/chio-wire/v1/economy/web3-bond-release-key-offer-body.schema.json",
-      "title": "chio.web3-bond-release-key-offer.v1 signed body"
-    },
-    {
-      "schema": "chio.web3-escrow-release-key-offer.v1",
-      "artifactKind": "web3_escrow_release_key_offer",
-      "introducedBy": "signing-wrapper-v2",
-      "schemaFile": "spec/schemas/chio-wire/v1/economy/web3-escrow-release-key-offer-body.schema.json",
-      "title": "chio.web3-escrow-release-key-offer.v1 signed body"
     },
     {
       "schema": "chio.weights.model-card.v1",

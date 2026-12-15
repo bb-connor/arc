@@ -16,10 +16,10 @@
     "guards_compliant",
     "invocation_count",
     "issued_at",
-    "kernel_key",
     "last_receipt_at",
     "receipt_count",
     "receipt_set_digest",
+    "receipt_signer",
     "schema",
     "scope_compliant",
     "session_id"
@@ -74,80 +74,8 @@
         "kind"
       ],
       "properties": {
-        "archived_through_entry_seq": {
-          "type": "integer"
-        },
-        "checkpoint": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "body",
-            "signature"
-          ],
-          "properties": {
-            "body": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "batch_end_seq",
-                "batch_start_seq",
-                "chain_root",
-                "checkpoint_seq",
-                "issued_at",
-                "kernel_key",
-                "merkle_root",
-                "schema",
-                "tree_size"
-              ],
-              "properties": {
-                "batch_end_seq": {
-                  "type": "integer"
-                },
-                "batch_start_seq": {
-                  "type": "integer"
-                },
-                "chain_root": {
-                  "type": "string"
-                },
-                "checkpoint_seq": {
-                  "type": "integer"
-                },
-                "issued_at": {
-                  "type": "integer"
-                },
-                "kernel_key": {
-                  "type": "string"
-                },
-                "merkle_root": {
-                  "type": "string"
-                },
-                "previous_checkpoint_sha256": {
-                  "type": "string"
-                },
-                "schema": {
-                  "type": "string"
-                },
-                "tree_size": {
-                  "type": "integer"
-                }
-              }
-            },
-            "signature": {
-              "type": "string"
-            }
-          }
-        },
         "kind": {
           "type": "string"
-        },
-        "session_id": {
-          "type": "string"
-        },
-        "snapshot_end_entry_seq": {
-          "type": "integer"
-        },
-        "tenant_id": {
-          "type": "null"
         }
       }
     },
@@ -163,9 +91,6 @@
     "issued_at": {
       "type": "integer"
     },
-    "kernel_key": {
-      "type": "string"
-    },
     "last_receipt_at": {
       "type": "integer"
     },
@@ -173,6 +98,9 @@
       "type": "integer"
     },
     "receipt_set_digest": {
+      "type": "string"
+    },
+    "receipt_signer": {
       "type": "string"
     },
     "schema": {

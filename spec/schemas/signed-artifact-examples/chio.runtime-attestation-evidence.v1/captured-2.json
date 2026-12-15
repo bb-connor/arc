@@ -1,13 +1,17 @@
 {
   "claims": {
-    "azureMaa": {
-      "attestationType": "sgx"
+    "awsNitro": {
+      "digest": "sha384:nitro-measurement",
+      "moduleId": "nitro-enclave-1",
+      "pcrs": {
+        "0": "0123"
+      }
     }
   },
-  "evidence_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
-  "expires_at": 1800000000,
-  "issued_at": 1749000000,
-  "schema": "chio.runtime-attestation.azure-maa.jwt.v1",
+  "evidence_sha256": "nitro-digest-1",
+  "expires_at": 200,
+  "issued_at": 100,
+  "schema": "chio.runtime-attestation.aws-nitro-attestation.v1",
   "tier": "attested",
-  "verifier": "https://maa.cognition-market.test"
+  "verifier": "https://nitro.aws.example/"
 }

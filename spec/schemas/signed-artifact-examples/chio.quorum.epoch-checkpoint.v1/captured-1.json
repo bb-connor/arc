@@ -1,0 +1,11 @@
+{
+  "activationFence": 1,
+  "activeRosterDigest": "fe351c5a05a79b9b762e7539dd58272ba0596bad6a230c2db76125264b9a0ba4",
+  "anchorId": "epoch",
+  "anchorKeyId": "c230f032cfd8b35a28ecdbb187945f827f9411f59aaa89cd8d3a4de122aa78bb",
+  "checkpointSequence": 1,
+  "clockHighWater": 90,
+  "keyEpoch": 1,
+  "schema": "chio.quorum.epoch-checkpoint.v1",
+  "scopeId": "B"
+}

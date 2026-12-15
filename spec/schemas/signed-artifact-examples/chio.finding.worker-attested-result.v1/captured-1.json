@@ -43,7 +43,7 @@
     "schema": "chio.finding.worker-result.v1",
     "tenantId": "tenant-a"
   },
-  "rootfsSha256": "8888888888888888888888888888888888888888888888888888888888888888",
+  "rootfsSha256": "",
   "schema": "chio.finding.worker-attested-result.v1",
   "tenantId": "tenant-a",
   "workerBinarySha256": "4444444444444444444444444444444444444444444444444444444444444444"

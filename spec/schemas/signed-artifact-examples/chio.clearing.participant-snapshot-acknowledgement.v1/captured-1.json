@@ -1,9 +1,9 @@
 {
   "acceptedAtUnixMs": 90,
   "algorithmVersion": "balance_match.v1",
-  "expiresAtUnixMs": 600,
+  "expiresAtUnixMs": 250000,
   "keyEpoch": 1,
   "participantId": "B",
-  "participantSnapshotDigest": "84756e8e170e5cdce1b8eccc02b6a38e8b7485dac5460c2069edb05969b81afa",
+  "participantSnapshotDigest": "bbba4df7745d257c14c163a2eedecec7fba4c35d123dbd857cbef3ee5bc87c6e",
   "schema": "chio.clearing.participant-snapshot-acknowledgement.v1"
 }
