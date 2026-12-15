@@ -968,6 +968,8 @@ pub struct KernelInputs<'a> {
     pub threshold_requirement: &'a ThresholdApprovalRequirement,
     pub finding: &'a AuthoritativeCorrelatedFindingEvidence,
     pub operator_authority: PublicKey,
+    /// The operator policy the capability issuer is pinned to.
+    pub operator_scope: &'a ChioScope,
     pub threshold_policy_authority: PublicKey,
 }
 
@@ -980,6 +982,7 @@ impl ActiveResponseArtifacts {
             threshold_requirement: &self.threshold_requirement,
             finding: &self.finding,
             operator_authority: self.operator_authority.public_key(),
+            operator_scope: &self.capability.scope,
             threshold_policy_authority: self.threshold_policy_authority.public_key(),
         }
     }
@@ -1033,7 +1036,10 @@ pub fn kernel_config(inputs: &KernelInputs<'_>) -> FixtureResult<KernelConfig> {
         ))?),
         verify_only_keys: BTreeMap::new(),
         capability_issuers: KeySet::from_untrusted_keys([inputs.operator_authority.clone()])?,
-        capability_trust_roots: BTreeMap::new(),
+        capability_trust_roots: BTreeMap::from([(
+            inputs.operator_authority.id(),
+            chio_core_types::capability::attenuation::scope_hash(inputs.operator_scope)?,
+        )]),
         max_delegation_depth: 5,
         policy_hash,
         allow_sampling: false,
