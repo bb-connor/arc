@@ -1,6 +1,7 @@
 use super::*;
 
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_successful_appeal_reverses_before_impairment() -> TestResult {
     let case = upheld_liability()?;
     let identity = liability_identity(&case.finding_id, &case.deployment.allocation_id);

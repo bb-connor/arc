@@ -7,6 +7,7 @@ use crate::admission_operation::{
     AdmissionOperationBindingInputV1, AdmissionOperationKind, AdmissionParticipantRequirements,
     AdmissionRequestBindingV1, AuthenticatedRequestNamespace, SideEffectClass,
 };
+use crate::kernel::admission_coordinator::test_asserts::assert_fenced;
 use crate::kernel::{
     ChioKernel, GovernedValidationContext, KernelConfig, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES,
@@ -24,22 +25,6 @@ use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_core_types::crypto::{canonical_json_bytes, KeyId, Keypair, RoleSigner};
 use chio_core_types::sha256_hex;
 use chio_kernel_core::{verify_capability, verify_capability_full, FixedClock, NoopBudgetRegistry};
-
-/// Recovery refused this evidence with a fenced store mutation.
-#[track_caller]
-fn assert_fenced<T>(result: Result<T, crate::KernelError>) {
-    let error = result.err();
-    assert!(
-        matches!(&error, Some(crate::KernelError::AdmissionRecovery(failure))
-        if matches!(
-            failure.as_ref(),
-            crate::admission_operation::AdmissionRecoveryError::Store(
-                AdmissionOperationStoreError::Fenced
-            )
-        )),
-        "{error:?}"
-    );
-}
 
 /// A store-level refusal before any credential is issued.
 #[track_caller]
