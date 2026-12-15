@@ -1254,12 +1254,14 @@ fn delivery_capture_finalizes_the_configured_pool_reservation() {
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
     assert!(kernel
         .claim_finding_pool_delivery(
-            &funding::admitted_caller().bind(None, "operation:test"),
+            crate::finding_purchase::FindingBuyer {
+                binding: &funding::admitted_caller().bind(None, "operation:test"),
+                key: &funding::buyer()
+            },
             &purchase(),
             None,
             12_345,
             Some("operation:test"),
-            &funding::buyer(),
             funding::renewal(&kernel, funding::Mandate::LocalDelivery),
         )
         .is_ok());
@@ -1307,12 +1309,14 @@ fn pool_funding_refuses_a_caller_bound_to_another_operation() {
     ] {
         assert_eq!(
             kernel.claim_finding_pool_delivery(
-                &binding,
+                crate::finding_purchase::FindingBuyer {
+                    binding: &binding,
+                    key: &funding::buyer()
+                },
                 &purchase(),
                 None,
                 12_345,
                 Some(operation),
-                &funding::buyer(),
                 || panic!("a foreign operation must refuse before renewal"),
             ),
             Err(FindingPoolLedgerError::PoolBindingConflict)
@@ -1327,12 +1331,14 @@ fn delivery_terminal_uses_the_persisted_nondecreasing_time_floor() {
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
     assert!(kernel
         .claim_finding_pool_delivery(
-            &funding::admitted_caller().bind(None, "operation:test"),
+            crate::finding_purchase::FindingBuyer {
+                binding: &funding::admitted_caller().bind(None, "operation:test"),
+                key: &funding::buyer()
+            },
             &purchase(),
             None,
             12_345,
             Some("operation:test"),
-            &funding::buyer(),
             funding::renewal(&kernel, funding::Mandate::LocalDelivery),
         )
         .is_ok());
@@ -1384,12 +1390,14 @@ fn live_terminal_exact_retry_preserves_floor_evidence_and_decision(
     let ledger = Arc::new(RecordingLedger::default());
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
     kernel.claim_finding_pool_delivery(
-        &funding::admitted_caller().bind(None, "operation:test"),
+        crate::finding_purchase::FindingBuyer {
+            binding: &funding::admitted_caller().bind(None, "operation:test"),
+            key: &funding::buyer(),
+        },
         &purchase(),
         None,
         12_345,
         Some("operation:test"),
-        &funding::buyer(),
         funding::renewal(&kernel, funding::Mandate::LocalDelivery),
     )?;
     assert!(kernel.settle_finding_pool_delivery(
@@ -1520,12 +1528,14 @@ fn pool_claim_rejects_wrong_buyer_before_lookup_renewal_or_floor(
         let other = Keypair::from_seed(&[seed; 32]).public_key();
         assert_eq!(
             kernel.claim_finding_pool_delivery(
-                &funding::admitted_caller().bind(None, "operation:test"),
+                crate::finding_purchase::FindingBuyer {
+                    binding: &funding::admitted_caller().bind(None, "operation:test"),
+                    key: &other
+                },
                 &purchase(),
                 None,
                 12_345,
                 Some("operation:test"),
-                &other,
                 || panic!("wrong caller reached renewal"),
             ),
             Err(FindingPoolLedgerError::PoolBindingConflict),
@@ -1553,12 +1563,14 @@ fn pool_claim_rechecks_after_lookup_and_immediately_before_claim(
         let mut observations = Vec::new();
         let refused = FindingPoolLedgerError::Storage(format!("renewal {refuse_at} refused"));
         let result = kernel.claim_finding_pool_delivery(
-            &funding::admitted_caller().bind(None, "operation:test"),
+            crate::finding_purchase::FindingBuyer {
+                binding: &funding::admitted_caller().bind(None, "operation:test"),
+                key: &funding::buyer(),
+            },
             &purchase(),
             None,
             12_345,
             Some("operation:test"),
-            &funding::buyer(),
             || {
                 observations.push((
                     ledger.purchase_lookups.load(Ordering::SeqCst),
@@ -1599,12 +1611,14 @@ fn pool_claim_after_callback_refusal_preserves_the_signed_claim_without_dispatch
     let mut observed = Vec::new();
     let refused = FindingPoolLedgerError::Storage("freshness lost after claim".into());
     let result = kernel.claim_finding_pool_delivery(
-        &funding::admitted_caller().bind(None, "operation:test"),
+        crate::finding_purchase::FindingBuyer {
+            binding: &funding::admitted_caller().bind(None, "operation:test"),
+            key: &funding::buyer(),
+        },
         &purchase(),
         None,
         12_345,
         Some("operation:test"),
-        &funding::buyer(),
         || {
             renew()?;
             let attempts = ledger.claim_attempts.load(Ordering::SeqCst);
@@ -1635,12 +1649,14 @@ fn pool_settlement_rejects_wrong_buyer_without_altering_the_signed_claim(
     let mut renew = funding::renewal(&kernel, funding::Mandate::LocalDelivery);
     let mut renewals = 0;
     kernel.claim_finding_pool_delivery(
-        &funding::admitted_caller().bind(None, "operation:test"),
+        crate::finding_purchase::FindingBuyer {
+            binding: &funding::admitted_caller().bind(None, "operation:test"),
+            key: &funding::buyer(),
+        },
         &purchase(),
         None,
         12_345,
         Some("operation:test"),
-        &funding::buyer(),
         || {
             renewals += 1;
             renew()
@@ -1687,12 +1703,14 @@ fn dispatch_claims_the_configured_pool_reservation() {
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
     assert!(kernel
         .claim_finding_pool_delivery(
-            &funding::admitted_caller().bind(None, "operation:test"),
+            crate::finding_purchase::FindingBuyer {
+                binding: &funding::admitted_caller().bind(None, "operation:test"),
+                key: &funding::buyer()
+            },
             &purchase(),
             None,
             12_345,
             Some("operation:test"),
-            &funding::buyer(),
             funding::renewal(&kernel, funding::Mandate::LocalDelivery),
         )
         .is_ok());
@@ -1722,12 +1740,14 @@ fn dispatch_claim_uses_the_persisted_nondecreasing_time_floor() {
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
     assert!(kernel
         .claim_finding_pool_delivery(
-            &funding::admitted_caller().bind(None, "operation:test"),
+            crate::finding_purchase::FindingBuyer {
+                binding: &funding::admitted_caller().bind(None, "operation:test"),
+                key: &funding::buyer()
+            },
             &purchase(),
             None,
             12_345,
             Some("operation:test"),
-            &funding::buyer(),
             funding::renewal(&kernel, funding::Mandate::LocalDelivery),
         )
         .is_ok());
@@ -1757,12 +1777,14 @@ fn dispatch_claim_uses_the_request_scoped_authenticated_tenant() {
     assert_eq!(tenant.as_deref(), Some("tenant-A"));
     assert!(kernel
         .claim_finding_pool_delivery(
-            &funding::admitted_caller().bind(tenant.as_deref(), "operation:test"),
+            crate::finding_purchase::FindingBuyer {
+                binding: &funding::admitted_caller().bind(tenant.as_deref(), "operation:test"),
+                key: &funding::buyer()
+            },
             &purchase(),
             tenant.as_deref(),
             12_345,
             Some("operation:test"),
-            &funding::buyer(),
             funding::renewal(&kernel, funding::Mandate::TenantDelivery),
         )
         .is_ok());
@@ -1785,12 +1807,14 @@ fn startup_reconciliation_does_not_complete_behind_an_active_outbox_lease() {
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
     assert!(kernel
         .claim_finding_pool_delivery(
-            &funding::admitted_caller().bind(None, "operation:test"),
+            crate::finding_purchase::FindingBuyer {
+                binding: &funding::admitted_caller().bind(None, "operation:test"),
+                key: &funding::buyer()
+            },
             &purchase(),
             None,
             12_345,
             Some("operation:test"),
-            &funding::buyer(),
             funding::renewal(&kernel, funding::Mandate::LocalDelivery),
         )
         .is_ok());
@@ -1814,12 +1838,14 @@ fn pre_dispatch_recovery_releases_the_bound_pool_claim() {
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
     assert!(kernel
         .claim_finding_pool_delivery(
-            &funding::admitted_caller().bind(None, "operation:test"),
+            crate::finding_purchase::FindingBuyer {
+                binding: &funding::admitted_caller().bind(None, "operation:test"),
+                key: &funding::buyer()
+            },
             &purchase(),
             None,
             12_345,
             Some("operation:test"),
-            &funding::buyer(),
             funding::renewal(&kernel, funding::Mandate::LocalDelivery),
         )
         .is_ok());
@@ -1849,12 +1875,14 @@ fn verified_post_commit_no_effect_releases_the_bound_pool_claim() {
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
     assert!(kernel
         .claim_finding_pool_delivery(
-            &funding::admitted_caller().bind(None, "operation:test"),
+            crate::finding_purchase::FindingBuyer {
+                binding: &funding::admitted_caller().bind(None, "operation:test"),
+                key: &funding::buyer()
+            },
             &purchase(),
             None,
             12_345,
             Some("operation:test"),
-            &funding::buyer(),
             funding::renewal(&kernel, funding::Mandate::LocalDelivery),
         )
         .is_ok());
@@ -1884,12 +1912,14 @@ fn unknown_dispatch_recovery_finalizes_the_bound_pool_claim() {
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
     assert!(kernel
         .claim_finding_pool_delivery(
-            &funding::admitted_caller().bind(None, "operation:test"),
+            crate::finding_purchase::FindingBuyer {
+                binding: &funding::admitted_caller().bind(None, "operation:test"),
+                key: &funding::buyer()
+            },
             &purchase(),
             None,
             12_345,
             Some("operation:test"),
-            &funding::buyer(),
             funding::renewal(&kernel, funding::Mandate::LocalDelivery),
         )
         .is_ok());
@@ -1920,12 +1950,14 @@ fn dispatch_rejects_a_pool_reservation_without_durable_admission() {
 
     assert_eq!(
         kernel.claim_finding_pool_delivery(
-            &funding::admitted_caller().bind(None, "operation:test"),
+            crate::finding_purchase::FindingBuyer {
+                binding: &funding::admitted_caller().bind(None, "operation:test"),
+                key: &funding::buyer()
+            },
             &purchase(),
             None,
             12_345,
             None,
-            &funding::buyer(),
             || panic!("a missing durable operation must refuse before renewal"),
         ),
         Err(FindingPoolLedgerError::DurableAdmissionRequired)
@@ -2040,12 +2072,14 @@ fn pending_pool_receipt_is_not_acknowledged_without_a_durable_store() {
     let first_kernel = kernel_with_ledger(Arc::clone(&ledger));
     assert!(first_kernel
         .claim_finding_pool_delivery(
-            &funding::admitted_caller().bind(None, "operation:test"),
+            crate::finding_purchase::FindingBuyer {
+                binding: &funding::admitted_caller().bind(None, "operation:test"),
+                key: &funding::buyer()
+            },
             &purchase(),
             None,
             12_345,
             Some("operation:test"),
-            &funding::buyer(),
             funding::renewal(&first_kernel, funding::Mandate::LocalDelivery),
         )
         .is_ok());
@@ -2087,12 +2121,14 @@ fn concurrent_pool_outbox_flushers_project_each_receipt_once() {
     );
     assert!(producer
         .claim_finding_pool_delivery(
-            &funding::admitted_caller().bind(None, "operation:test"),
+            crate::finding_purchase::FindingBuyer {
+                binding: &funding::admitted_caller().bind(None, "operation:test"),
+                key: &funding::buyer()
+            },
             &purchase(),
             None,
             12_345,
             Some("operation:test"),
-            &funding::buyer(),
             funding::renewal(&producer, funding::Mandate::LocalDelivery),
         )
         .is_ok());
@@ -2246,12 +2282,14 @@ fn pool_outbox_retry_after_durable_append_does_not_duplicate_projection() {
 
     assert!(kernel
         .claim_finding_pool_delivery(
-            &funding::admitted_caller().bind(None, "operation:test"),
+            crate::finding_purchase::FindingBuyer {
+                binding: &funding::admitted_caller().bind(None, "operation:test"),
+                key: &funding::buyer()
+            },
             &purchase(),
             None,
             12_345,
             Some("operation:test"),
-            &funding::buyer(),
             funding::renewal(&kernel, funding::Mandate::LocalDelivery),
         )
         .is_ok());
@@ -2353,12 +2391,14 @@ fn stable_pool_receipt_authority_survives_ordinary_kernel_key_rotation() {
     let first_kernel = kernel_with_keys(Arc::clone(&ledger), 91, 92);
     assert!(first_kernel
         .claim_finding_pool_delivery(
-            &funding::admitted_caller().bind(None, "operation:test"),
+            crate::finding_purchase::FindingBuyer {
+                binding: &funding::admitted_caller().bind(None, "operation:test"),
+                key: &funding::buyer()
+            },
             &purchase(),
             None,
             12_345,
             Some("operation:test"),
-            &funding::buyer(),
             funding::renewal(&first_kernel, funding::Mandate::LocalDelivery),
         )
         .is_ok());
@@ -2399,12 +2439,14 @@ fn delivery_zero_charge_releases_the_configured_pool_reservation() {
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
     assert!(kernel
         .claim_finding_pool_delivery(
-            &funding::admitted_caller().bind(None, "operation:test"),
+            crate::finding_purchase::FindingBuyer {
+                binding: &funding::admitted_caller().bind(None, "operation:test"),
+                key: &funding::buyer()
+            },
             &purchase(),
             None,
             12_345,
             Some("operation:test"),
-            &funding::buyer(),
             funding::renewal(&kernel, funding::Mandate::LocalDelivery),
         )
         .is_ok());
@@ -2438,12 +2480,14 @@ fn pool_terminal_rejects_a_divergent_settlement_amount() {
     let kernel = kernel_with_ledger(Arc::clone(&ledger));
     assert!(kernel
         .claim_finding_pool_delivery(
-            &funding::admitted_caller().bind(None, "operation:test"),
+            crate::finding_purchase::FindingBuyer {
+                binding: &funding::admitted_caller().bind(None, "operation:test"),
+                key: &funding::buyer()
+            },
             &purchase(),
             None,
             12_345,
             Some("operation:test"),
-            &funding::buyer(),
             funding::renewal(&kernel, funding::Mandate::LocalDelivery),
         )
         .is_ok());
@@ -3691,14 +3735,12 @@ pub(crate) mod funding {
                 Err(error) if error.code() == FindingDenialCode::AuthorityInvalid
             ));
         }
-        assert!(
-            matches!(Verifier(None).verify_funding(
+        assert!(matches!(Verifier(None).verify_funding(
                 &admitted.bind(Some("tenant-A"), "operation:test"),
                 &original,
                 &caller
             ),
-            Err(error) if error.code() == FindingDenialCode::Unavailable)
-        );
+            Err(error) if error.code() == FindingDenialCode::Unavailable));
         assert!(matches!(verifier.mark_capture_pending(
                 &admitted.bind(Some("tenant-A"), "operation:test"),
                 &original,
