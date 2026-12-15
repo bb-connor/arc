@@ -32,14 +32,17 @@ fn dispatches(id: &str) -> Option<usize> {
 impl TestAdmissionEnrollment {
     pub(in crate::kernel) fn enroll_federated_case(
         &self,
-        kernel: &ChioKernel,
-        snapshot: Arc<KernelAuthoritySnapshot>,
-        policy: &ChioScope,
-        request: &ToolCallRequest,
-        subject: &PublicKey,
+        input: EnrollmentInput<'_>,
         verifier: &Arc<dyn RuntimeAdmissionHook>,
         (identity, dsse): (&PublicKey, &PublicKey),
     ) -> Result<(VerifiedCapability, usize), KernelError> {
+        let EnrollmentInput {
+            kernel,
+            snapshot,
+            policy,
+            request,
+            subject,
+        } = input;
         let mismatch = DurableAdmissionRuntime::authority_mismatch;
         let count = dispatches(&request.request_id).ok_or_else(mismatch)?;
         let now = kernel.read_authority_time()?.as_secs();

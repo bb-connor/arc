@@ -41,14 +41,17 @@ fn claim_profile(request_id: &str, hook: &str, max_invocations: Option<u32>) -> 
 impl TestAdmissionEnrollment {
     pub(in crate::kernel) fn enroll_claiming_local(
         &self,
-        kernel: &ChioKernel,
-        snapshot: Arc<KernelAuthoritySnapshot>,
-        policy: &ChioScope,
-        request: &ToolCallRequest,
+        input: EnrollmentInput<'_>,
         verified: &VerifiedCapability,
-        subject: &PublicKey,
         verifier: Arc<dyn RuntimeAdmissionHook>,
     ) -> Result<(), KernelError> {
+        let EnrollmentInput {
+            kernel,
+            snapshot,
+            policy,
+            request,
+            subject,
+        } = input;
         let mismatch = DurableAdmissionRuntime::authority_mismatch;
         let installed = kernel
             .runtime_admission_hook
