@@ -191,6 +191,8 @@ struct Door {
     /// Every key that issued a credential in one of this door's passports,
     /// pinned for Capability when the holder builds a presentation.
     credential_issuers: Mutex<Vec<PublicKey>>,
+    /// Entries of the door's trusted-partner-issuer pin file.
+    pinned_partners: Vec<serde_json::Value>,
 }
 
 impl Door {
@@ -217,6 +219,7 @@ impl Door {
             partners: Vec::new(),
             feed,
             credential_issuers: Mutex::new(Vec::new()),
+            pinned_partners: Vec::new(),
         };
         door.add_partner(
             PARTNER,
@@ -226,6 +229,26 @@ impl Door {
             TTL_SECONDS,
         );
         door
+    }
+
+    /// Pins `issuers` for `partner_id` in the door's trusted-partner-issuer
+    /// file, so the challenge doors accept credentials they issued.
+    fn pin_partner_issuers(&mut self, partner_id: &str, issuers: &[&Keypair]) {
+        self.pinned_partners.push(serde_json::json!({
+            "partnerId": partner_id,
+            "issuerPublicKeys": issuers
+                .iter()
+                .map(|key| key.public_key().to_text())
+                .collect::<Vec<_>>(),
+        }));
+        let path = self.dir.path().join("trusted-partner-issuers.json");
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({ "partners": self.pinned_partners }))
+                .test_unwrap(),
+        )
+        .test_unwrap();
+        self.config.trusted_partner_issuers_file = Some(path);
     }
 
     fn registry(&self) -> std::path::PathBuf {
@@ -576,8 +599,9 @@ async fn the_federated_issue_door_refuses_a_partner_revoked_passport() {
 
 #[tokio::test]
 async fn the_native_door_refuses_a_filtered_view_of_a_partner_revoked_passport() {
-    let door = Door::new(0);
+    let mut door = Door::new(0);
     let outsider = Keypair::generate();
+    door.pin_partner_issuers("outsider", &[&outsider]);
     let passport = door.passport(&[&door.authority, &outsider]);
     let partner_credential = passport
         .credentials
@@ -632,6 +656,16 @@ async fn the_native_door_matches_a_passport_issued_under_a_rotated_partner_key()
         .revoke(credential_revocation_key(&digest), NOW_MS - 1_000);
     door.mirror(PARTNER, &door.feed.publish(NOW_MS), NOW_MS);
 
+    // The rotated key is not pinned yet: refused before the partner door.
+    let challenge = door.challenge(None, VALID_FROM, VALID_UNTIL);
+    assert_bad_request(
+        door.service_door(door.service_request(&passport, &challenge))
+            .await,
+        PASSPORT_FOREIGN_ISSUER,
+    )
+    .await;
+
+    door.pin_partner_issuers(PARTNER, &[&retired]);
     let challenge = door.challenge(None, VALID_FROM, VALID_UNTIL);
     let response = door
         .service_door(door.service_request(&passport, &challenge))
@@ -697,6 +731,7 @@ async fn every_matched_mirror_is_rechecked_at_the_acceptance_instant() {
     let mut door = Door::new(61_000);
     let other = Keypair::generate();
     door.add_partner(OTHER_PARTNER, OTHER_ISSUER, &other, &[&other], TTL_SECONDS);
+    door.pin_partner_issuers(OTHER_PARTNER, &[&other]);
     door.mirror(PARTNER, &door.feed.publish(NOW_MS), NOW_MS);
     let other_feed = PartnerFeed::new(door.dir.path(), OTHER_PARTNER, other.clone());
     door.sync
@@ -761,8 +796,9 @@ async fn the_door_fails_closed_when_a_stale_partner_cannot_sync() {
 
 #[tokio::test]
 async fn the_door_passes_issuers_outside_the_registry_and_services_without_one() {
-    let door = Door::new(0);
+    let mut door = Door::new(0);
     let outsider = Keypair::generate();
+    door.pin_partner_issuers("outsider", &[&outsider]);
     let passport = door.passport(&[&outsider]);
     let challenge = door.challenge(None, VALID_FROM, VALID_UNTIL);
     assert_admitted(
@@ -1434,11 +1470,15 @@ async fn assert_bad_request(response: Response, reason: &str) {
     );
 }
 
+/// An outsider with no pin is refused with the named 400 even when other
+/// partners are pinned.
 #[tokio::test]
 async fn a_presentation_with_a_foreign_credential_issuer_is_refused() {
-    let door = Door::new(0);
+    let mut door = Door::new(0);
+    let pinned = Keypair::generate();
+    door.pin_partner_issuers(PARTNER, &[&pinned]);
     let foreign = Keypair::generate();
-    let passport = door.passport(&[&door.authority, &foreign]);
+    let passport = door.passport(&[&door.authority, &pinned, &foreign]);
     let challenge = door.challenge(None, VALID_FROM, VALID_UNTIL);
     assert_bad_request(
         door.service_door(door.service_request(&passport, &challenge))
@@ -1478,5 +1518,64 @@ async fn a_presentation_without_a_verifier_policy_is_refused() {
         PASSPORT_VERIFICATION_MISSING_POLICY,
     )
     .await;
+    assert_eq!(door.sync.calls(), 0);
+}
+
+/// A pin file the loader refuses fails the challenge door closed with a 409
+/// naming the reason; the presentation is never verified.
+#[tokio::test]
+async fn a_refused_partner_issuer_pin_file_fails_the_door_closed() {
+    let door = Door::new(0);
+    let passport = door.passport(&[&door.authority]);
+    let pins = door.dir.path().join("trusted-partner-issuers.json");
+    let partner = Keypair::generate();
+    let cases: [(&str, Option<serde_json::Value>); 5] = [
+        ("unreadable", None),
+        (
+            "is not pk1 text",
+            Some(serde_json::json!({ "partners": [
+                { "partnerId": PARTNER, "issuerPublicKeys": [partner.public_key().id().to_hex()] }
+            ] })),
+        ),
+        (
+            "repeats partner",
+            Some(serde_json::json!({ "partners": [
+                { "partnerId": PARTNER, "issuerPublicKeys": [partner.public_key().to_text()] },
+                { "partnerId": PARTNER, "issuerPublicKeys": [Keypair::generate().public_key().to_text()] }
+            ] })),
+        ),
+        (
+            "pins the service's own authority key",
+            Some(serde_json::json!({ "partners": [
+                { "partnerId": PARTNER, "issuerPublicKeys": [door.authority.public_key().to_text()] }
+            ] })),
+        ),
+        (
+            "malformed",
+            Some(serde_json::json!({ "partners": [
+                { "partnerId": PARTNER, "issuerPublicKeys": [partner.public_key().to_text()], "extra": true }
+            ] })),
+        ),
+    ];
+    for (reason, body) in cases {
+        match body {
+            Some(body) => std::fs::write(&pins, serde_json::to_vec(&body).test_unwrap()).test_unwrap(),
+            None => {
+                let _ = std::fs::remove_file(&pins);
+            }
+        }
+        let mut state = door.state();
+        state.config.trusted_partner_issuers_file = Some(pins.clone());
+        let challenge = door.challenge(None, VALID_FROM, VALID_UNTIL);
+        let response = handle_verify_passport_challenge(
+            State(state),
+            service_headers(),
+            Json(door.service_request(&passport, &challenge)),
+        )
+        .await;
+        let (status, text) = response_parts(response).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{reason}: {text}");
+        assert!(text.contains(reason), "{reason}: {text}");
+    }
     assert_eq!(door.sync.calls(), 0);
 }
