@@ -1054,6 +1054,7 @@
   },
   "constructors": [
     "crates/core/chio-core-types/src/capability/attenuation.rs::verified_witness_parent::from_wire",
+    "crates/core/chio-core-types/src/crypto/pinned_keys.rs::parse_pinned_key_file::from_wire",
     "crates/core/chio-core-types/src/receipt/evidence.rs::validate_signed_token::from_wire",
     "crates/core/chio-core-types/src/receipt/evidence.rs::validate_synthetic_anchor::from_wire",
     "crates/core/chio-core-types/src/root_authority/verifier_trust.rs::load::from_wire",
@@ -1255,6 +1256,9 @@
     "crates/platform/chio-control-plane/src/trust_control/json_ingress.rs::from_request::from_wire",
     "crates/platform/chio-control-plane/src/trust_control/json_ingress.rs::validate_document::from_wire",
     "crates/platform/chio-control-plane/src/trust_control/json_ingress.rs::validate_signed::from_wire",
+    "crates/platform/chio-control-plane/src/trust_control/passport_handlers.rs::direct_post_holder_inputs::from_wire",
+    "crates/platform/chio-control-plane/src/trust_control/passport_handlers.rs::direct_post_holder_inputs::from_wire",
+    "crates/platform/chio-control-plane/src/trust_control/passport_handlers/trusted_partner_issuers.rs::load_trusted_partner_issuer_keys::from_wire",
     "crates/platform/chio-control-plane/src/trust_control/service_runtime/public_registry.rs::registry_get_json::from_wire",
     "crates/platform/chio-control-plane/src/trust_control/service_types/config.rs::from_policy_file::from_wire",
     "crates/platform/chio-control-plane/src/trust_control/service_types/requests.rs::ensure_requested_capability_within_parent_snapshot::from_wire",
@@ -5449,9 +5453,6 @@
     "crates/core/chio-core-types/src/crypto/key_set.rs": [
       "serialize::custom_deserialize"
     ],
-    "crates/core/chio-core-types/src/crypto/pinned_keys.rs": [
-      "parse_pinned_key_file::from_str"
-    ],
     "crates/core/chio-core-types/src/crypto/seal.rs": [
       "serialize::custom_deserialize",
       "serialize::custom_deserialize"
@@ -5838,13 +5839,6 @@
     ],
     "crates/platform/chio-control-plane/src/trust_control/finding_retraction_resolver.rs": [
       "verified_finding_parent::from_value"
-    ],
-    "crates/platform/chio-control-plane/src/trust_control/passport_handlers.rs": [
-      "direct_post_holder_inputs::from_str",
-      "direct_post_holder_inputs::from_str"
-    ],
-    "crates/platform/chio-control-plane/src/trust_control/passport_handlers/trusted_partner_issuers.rs": [
-      "load_trusted_partner_issuer_keys::from_str"
     ],
     "crates/platform/chio-control-plane/src/trust_control/service_runtime/admission_authority/recovery.rs": [
       "decode_payload::from_value"
@@ -17013,6 +17007,7 @@
   },
   "decoding_contracts": [
     "crates/core/chio-core-types/src/capability/attenuation.rs::verified_witness_parent::from_wire#1::decode_canonical",
+    "crates/core/chio-core-types/src/crypto/pinned_keys.rs::parse_pinned_key_file::from_wire#1::decode_document",
     "crates/core/chio-core-types/src/receipt/evidence.rs::validate_signed_token::from_wire#1::decode_signed",
     "crates/core/chio-core-types/src/receipt/evidence.rs::validate_synthetic_anchor::from_wire#1::decode_signed",
     "crates/core/chio-core-types/src/root_authority/verifier_trust.rs::load::from_wire#1::decode_signed+decode_signed",
@@ -17214,6 +17209,9 @@
     "crates/platform/chio-control-plane/src/trust_control/json_ingress.rs::from_request::from_wire#1::decode_signed",
     "crates/platform/chio-control-plane/src/trust_control/json_ingress.rs::validate_document::from_wire#1::decode_document",
     "crates/platform/chio-control-plane/src/trust_control/json_ingress.rs::validate_signed::from_wire#1::decode_signed",
+    "crates/platform/chio-control-plane/src/trust_control/passport_handlers.rs::direct_post_holder_inputs::from_wire#1::decode_signed",
+    "crates/platform/chio-control-plane/src/trust_control/passport_handlers.rs::direct_post_holder_inputs::from_wire#2::decode_document",
+    "crates/platform/chio-control-plane/src/trust_control/passport_handlers/trusted_partner_issuers.rs::load_trusted_partner_issuer_keys::from_wire#1::decode_document",
     "crates/platform/chio-control-plane/src/trust_control/service_runtime/public_registry.rs::registry_get_json::from_wire#1::decode_signed",
     "crates/platform/chio-control-plane/src/trust_control/service_types/config.rs::from_policy_file::from_wire#1::decode_signed",
     "crates/platform/chio-control-plane/src/trust_control/service_types/requests.rs::ensure_requested_capability_within_parent_snapshot::from_wire#1::decode_signed",
@@ -17541,6 +17539,7 @@
       "validate_schema_and_proof::shared-reader::crates/core/chio-core-types/src/capability/attenuation.rs::verified_witness_parent"
     ],
     "crates/core/chio-core-types/src/crypto/pinned_keys.rs": [
+      "parse_pinned_key_file::original-json-reader::UntrustedJsonText",
       "parse_pinned_key_file_for_role::shared-reader::crates/core/chio-core-types/src/crypto/pinned_keys.rs::parse_pinned_key_file"
     ],
     "crates/core/chio-core-types/src/receipt/evidence.rs": [
@@ -18871,6 +18870,7 @@
       "validate_signed::original-json-reader::UntrustedJsonText"
     ],
     "crates/platform/chio-control-plane/src/trust_control/passport_handlers.rs": [
+      "direct_post_holder_inputs::original-json-reader::UntrustedJsonText",
       "execute_federated_issue::shared-reader::crates/platform/chio-control-plane/src/trust_control/service_types/requests.rs::ensure_requested_capability_within_parent_snapshot",
       "handle_create_oid4vp_request::request-json::CreateOid4vpRequest",
       "handle_create_passport_challenge::request-json::CreatePassportChallengeRequest",
@@ -18888,6 +18888,7 @@
       "handle_verify_passport_challenge::request-json::VerifyPassportChallengeRequest"
     ],
     "crates/platform/chio-control-plane/src/trust_control/passport_handlers/trusted_partner_issuers.rs": [
+      "load_trusted_partner_issuer_keys::original-json-reader::UntrustedJsonText",
       "load_trusted_partner_issuers::shared-reader::crates/platform/chio-control-plane/src/trust_control/passport_handlers/trusted_partner_issuers.rs::load_trusted_partner_issuer_keys"
     ],
     "crates/platform/chio-control-plane/src/trust_control/receipt_handlers.rs": [
