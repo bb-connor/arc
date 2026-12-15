@@ -15,7 +15,7 @@
       "expires_at": "2026-04-30T15:05:00Z"
     },
     "unsigned_parent_id": "grant-partial-signature-004-parent",
-    "signature": "ed25519:partial-signature-004"
+    "signature": "sig1.partial-signature-004"
   },
   "notes": ["algebra-oracle: delegation_parent_binding_is_total"]
 }

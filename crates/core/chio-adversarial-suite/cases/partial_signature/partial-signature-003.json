@@ -14,7 +14,7 @@
       "capability_id": "cap-partial-signature-003"
     },
     "unsigned_nonce": "ps-003",
-    "signature": "ed25519:partial-signature-003"
+    "signature": "sig1.partial-signature-003"
   },
   "notes": ["algebra-oracle: nonce_binding_is_injective"]
 }

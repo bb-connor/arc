@@ -1198,12 +1198,13 @@ const FINDING_BUNDLE_VERIFY_REQUIRES_OPERATOR_PROFILE: &str =
 /// bundle verifier resolves through the operator's full role enrollment, so
 /// operator, buyer and seller client profiles cannot verify bundles yet.
 fn load_verification_profile(path: &Path) -> Result<FindingOperatorProfile, CliError> {
-    let bytes = zeroize::Zeroizing::new(read_file_bounded(path, 1024 * 1024)?);
+    const MAX_PROFILE_BYTES: usize = 1024 * 1024;
+    let bytes = zeroize::Zeroizing::new(read_file_bounded(path, MAX_PROFILE_BYTES)?);
     #[derive(serde::Deserialize)]
     struct Schema {
         schema: String,
     }
-    let schema: Schema = serde_json::from_slice(&bytes).map_err(|source| {
+    let schema: Schema = crate::input::decode(&bytes, MAX_PROFILE_BYTES).map_err(|source| {
         CliError::with_source(&chio_errors::_generated::error_codes::CLI_JSON, source)
     })?;
     match schema.schema.as_str() {
@@ -1458,4 +1459,38 @@ mod tests;
 
 fn unix_time() -> Result<u64, CliError> {
     crate::input::time::seconds()
+}
+
+#[cfg(test)]
+mod verification_profile_tests {
+    use super::*;
+    use chio_test_support::prelude::*;
+
+    fn load(bytes: &[u8]) -> Result<FindingOperatorProfile, CliError> {
+        let dir = tempfile::tempdir().test_unwrap();
+        let path = dir.path().join("profile.json");
+        std::fs::write(&path, bytes).test_unwrap();
+        load_verification_profile(&path)
+    }
+
+    #[test]
+    fn verification_profile_refuses_a_schema_member_given_twice() {
+        // Last-value-wins would select the client schema and name it; the
+        // strict reader refuses the document before any schema is chosen.
+        let text = format!(
+            r#"{{"schema":"{FINDING_OPERATOR_PROFILE_SCHEMA}","schema":"{FINDING_OPERATOR_CLIENT_PROFILE_SCHEMA}"}}"#
+        );
+        let error = load(text.as_bytes()).err().test_unwrap().to_string();
+        assert!(
+            !error.contains(FINDING_BUNDLE_VERIFY_REQUIRES_OPERATOR_PROFILE),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn verification_profile_refuses_an_oversized_file() {
+        let mut bytes = format!(r#"{{"schema":"{FINDING_OPERATOR_PROFILE_SCHEMA}"}}"#).into_bytes();
+        bytes.resize(1024 * 1024 + 1, b' ');
+        assert!(load(&bytes).is_err());
+    }
 }

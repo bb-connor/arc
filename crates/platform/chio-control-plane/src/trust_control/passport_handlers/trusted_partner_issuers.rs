@@ -9,13 +9,13 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use chio_core::canonical::UntrustedJsonText;
 use chio_core::crypto::{AuthorityRole, KeyId, PublicKey, RoleKeyResolver};
 use chio_core_types::crypto::parse_pk1_key_list;
 use chio_kernel::CapabilityIssuerLease;
 use serde::Deserialize;
 
 use super::{CliError, TrustServiceConfig, TrustServiceState};
+use crate::signed_input::{read_bounded_document, BoundedDocumentError};
 
 /// One ML-DSA-87 `pk1.` key is 3,460 characters. 1 MiB holds about 280
 /// pinned partner keys with their partner ids and JSON framing; a larger
@@ -62,15 +62,17 @@ pub(crate) fn load_trusted_partner_issuer_keys(
     path: &Path,
     own: &dyn RoleKeyResolver,
 ) -> Result<Vec<PublicKey>, TrustedPartnerIssuersError> {
-    let bytes =
-        crate::signed_input::read_bounded_with_limit(path, TRUSTED_PARTNER_ISSUERS_MAX_BYTES)
-            .map_err(|error| TrustedPartnerIssuersError::Unreadable(error.to_string()))?;
-    // Original-byte reader: the bound applies first, and a member given
-    // twice is refused rather than resolved to its last value.
     let file: TrustedPartnerIssuersFile =
-        UntrustedJsonText::from_wire(&bytes, TRUSTED_PARTNER_ISSUERS_MAX_BYTES)
-            .and_then(|input| input.decode_document())
-            .map_err(|error| TrustedPartnerIssuersError::Malformed(error.code().to_owned()))?;
+        read_bounded_document(path, TRUSTED_PARTNER_ISSUERS_MAX_BYTES).map_err(
+            |error| match error {
+                BoundedDocumentError::Unreadable(error) => {
+                    TrustedPartnerIssuersError::Unreadable(error.to_string())
+                }
+                BoundedDocumentError::Refused(error) => {
+                    TrustedPartnerIssuersError::Malformed(error.to_string())
+                }
+            },
+        )?;
     let mut partners = BTreeSet::new();
     let mut seen = BTreeSet::new();
     let mut keys = Vec::new();
