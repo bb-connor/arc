@@ -2057,7 +2057,7 @@ mod trusted_partner_issuers;
 pub(crate) use trusted_partner_issuers::load_trusted_partner_issuers;
 pub(crate) use trusted_partner_issuers::PresentationIssuerKeys;
 use trusted_partner_issuers::{
-    own_capability_lineage, passport_issuer_keys as issuer_key_set,
+    issuer_key_set, own_capability_lineage,
     CAPABILITY_AUTHORITY_UNAVAILABLE,
 };
 
