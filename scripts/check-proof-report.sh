@@ -78,8 +78,7 @@ TRACE_TRACKED_ARTIFACTS = {
     "formal/tla/trace/README.md",
     "formal/tla/trace/fixtures/revocation-good.ndjson",
     "formal/tla/trace/fixtures/allow-after-revoke.ndjson",
-    "formal/tla/trace/fixtures/trusted-observer-key.txt",
-    "formal/tla/trace/fixtures/native-conformance-observer-key.txt",
+    "formal/tla/trace/fixtures/trusted-receipt-key.txt",
     "formal/tla/trace/negative-registry.toml",
     "crates/kernel/chio-kernel/src/runtime_trace.rs",
     "crates/kernel/chio-kernel/src/lib.rs",
@@ -132,7 +131,7 @@ TRACE_GENERATED_ARTIFACTS = {
     "target/formal/receipt-trace/conformance.ndjson",
     "target/formal/receipt-trace/conformance.itf.json",
     "target/formal/receipt-trace/conformance-witness.itf.json",
-    "target/formal/receipt-trace/conformance-observer-key.txt",
+    "target/formal/receipt-trace/conformance-receipt-key.txt",
     "target/formal/receipt-trace/native-results.json",
     "target/formal/receipt-trace/native-report.md",
     "target/formal/receipt-trace/fixture-http.log",
@@ -941,7 +940,6 @@ else:
             "formal/tla/RevocationPropagation.tla",
             "formal/tla/trace/TraceCheckRevocationPropagation.tla",
             "formal/tla/trace/TraceEvaluateRevocationPropagation.tla",
-            "formal/tla/trace/fixtures/native-conformance-observer-key.txt",
             "formal/tla/trace/negative-registry.toml",
         }
     )

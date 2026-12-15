@@ -237,7 +237,7 @@ fn package_refuses_an_unwrapped_envelope_signature() {
     package.envelope.signature = package_keypair()
         .sign_exempt(
             chio_core_types::crypto::ExemptFormat::JwsSigningInput,
-            canonical.as_bytes(),
+            &jws_signing_input(&canonical),
         )
         .test_unwrap();
     let error = verify_decoded_package(&package, &package_trust(), None).test_unwrap_err();

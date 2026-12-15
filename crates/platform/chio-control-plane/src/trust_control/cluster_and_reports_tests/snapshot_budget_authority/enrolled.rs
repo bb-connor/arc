@@ -76,14 +76,14 @@ impl BudgetAnchorSource for Anchors {
 }
 
 fn kernel(issuer: Arc<Keypair>, clock: FixedClock) -> (ChioKernel, Arc<KernelAuthorities>) {
-    let role = |role| RoleSigner::new(role, Arc::new(Keypair::generate()));
+    let role = crate::test_keys::role_signer;
     let slots = Arc::new(
         KernelAuthorities::new(
             KernelAuthoritiesSpec {
-                receipt: role(AuthorityRole::Receipt),
-                dispatch: role(AuthorityRole::Dispatch),
+                receipt: role(0xd1, AuthorityRole::Receipt),
+                dispatch: role(0xd2, AuthorityRole::Dispatch),
                 capability: RoleSigner::new(AuthorityRole::Capability, issuer),
-                checkpoint: Some(role(AuthorityRole::Checkpoint)),
+                checkpoint: Some(role(0xd3, AuthorityRole::Checkpoint)),
                 finding_pool: None,
                 exempt_dsse: None,
             },
@@ -180,9 +180,9 @@ pub(super) fn install(
         .test_unwrap()
         .as_secs();
     let clock = FixedClock::new(at);
-    let backend = Arc::new(Keypair::generate());
+    let backend = Arc::new(crate::test_keys::keypair(0xd4));
     let issuer = backend.public_key();
-    let leader = Arc::new(Keypair::generate());
+    let leader = Arc::new(crate::test_keys::keypair(0xd5));
     for state in [&*source, &*target] {
         for peer in state.config.access.peers().iter() {
             assert_ne!(issuer.id(), peer.public_key.id());

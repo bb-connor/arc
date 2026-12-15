@@ -227,11 +227,29 @@ fn run_runtime_loopback_scenario_with_static_baseline(
             ))
         })?;
 
+    // One custody of retained originals for the run, over a durable fence:
+    // a binding retained by an earlier run stays fenced, never replaced.
+    let fence = chio_store_sqlite::retained_origin_fence::SqliteRetainedOriginFence::open(
+        store_dir.join("retained-origin-fence.sqlite3"),
+    )
+    .map_err(|error| {
+        RuntimeLoopbackError::message(format!(
+            "Chio runtime loopback retained origin fence: {error}"
+        ))
+    })?;
+    let origins = std::sync::Arc::new(chio_kernel::admission_operation::RetainedToolOrigins::new(
+        std::sync::Arc::new(chio_kernel::admission_operation::InProcessToolCustody::new(
+            std::sync::Arc::new(fence),
+        )),
+    ));
     let admission = execute_runtime_admission_loop(
         &steps,
         &keys,
-        &authority,
-        &receipt_store,
+        &crate::kernel::LoopbackStores {
+            authority: &authority,
+            receipt_store: &receipt_store,
+            origins: &origins,
+        },
         now_unix_ms,
         out_dir,
     )?;

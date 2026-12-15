@@ -4965,6 +4965,7 @@ dependencies = [
 name = "chio-spec-validate"
 version = "0.1.0"
 dependencies = [
+ "chio-core-types",
  "jsonschema",
  "serde_json",
 ]
@@ -5079,7 +5080,6 @@ dependencies = [
 name = "chio-tee-frame"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "chio-core-types",
  "chrono",
  "proptest",

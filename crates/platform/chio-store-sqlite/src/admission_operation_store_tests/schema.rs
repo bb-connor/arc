@@ -355,15 +355,13 @@ fn insert_sql_assignment_result(
             authority_configuration_digest,
             normalized_request_digest, normalized_request_json,
             claim_digest, claim_json, receipt_digest, receipt_json,
-            iou_digest, iou_json, offer_digest, offer_json,
-            bind_authorization_body_digest, bind_authorization_envelope_digest,
+            iou_ref, iou_json, offer_digest, offer_json,
+            bind_authorization_body_digest, bind_authorization_ref,
             bind_authorization_json, agreement_body_digest,
-            agreement_artifact_digest, agreement_seller_signature_digest,
-            agreement_buyer_signature_digest, agreement_json,
-            assignment_authorization_set_digest, status_proof_body_digest,
-            status_proof_envelope_digest, status_proof_json,
-            result_id, result_body_digest, result_envelope_digest,
-            result_signature_digest, result_json,
+            agreement_artifact_digest, agreement_seller_ref,
+            agreement_buyer_ref, agreement_json,
+            assignment_authorization_set_digest,
+            result_id, result_body_digest, result_ref, result_json,
             observed_head_sequence, observed_head_digest,
             resulting_head_sequence, resulting_head_digest,
             participant_digest, participant_commit_sequence,
@@ -371,9 +369,9 @@ fn insert_sql_assignment_result(
         ) VALUES (
             ?1, ?2, ?3, ?4, 1, ?5, ?6, ?7, X'01', ?8, X'02',
             ?9, X'08', ?10, X'09', ?11, X'03', ?12, ?13, X'04',
-            ?14, ?15, ?16, ?17, X'05', ?18, ?19, ?20, X'06',
-            ?21, ?22, ?23, ?24, X'07', 1, ?25, ?26, ?27, ?28,
-            ?29, ?30, ?31, ?32
+            ?14, ?15, ?16, ?17, X'05', ?18,
+            ?19, ?20, ?21, X'07', 1, ?22, ?23, ?24, ?25,
+            ?26, ?27, ?28, ?29
         )
         "#,
         params![
@@ -395,12 +393,9 @@ fn insert_sql_assignment_result(
             economic_digest(&format!("{}-seller-signature", participant.operation_id)),
             economic_digest(&format!("{}-buyer-signature", participant.operation_id)),
             economic_digest(&format!("{}-authorization-set", participant.operation_id)),
-            economic_digest(&format!("{}-status-body", participant.operation_id)),
-            economic_digest(&format!("{}-status-envelope", participant.operation_id)),
             economic_digest(&format!("{}-result-id", participant.operation_id)),
             economic_digest(&format!("{}-result-body", participant.operation_id)),
             economic_digest(&format!("{}-result-envelope", participant.operation_id)),
-            economic_digest(&format!("{}-result-signature", participant.operation_id)),
             &head.head_digest,
             resulting_head_sequence,
             resulting_head_digest,
@@ -486,7 +481,7 @@ fn fresh_provision_creates_the_operation_schema_after_serving_lease_schema() {
                  FROM pragma_table_info('obligation_assignment_results')
                  WHERE name IN (
                     'authority_configuration_digest', 'receipt_digest',
-                    'receipt_json', 'iou_digest', 'iou_json'
+                    'receipt_json', 'iou_ref', 'iou_json'
                  )),
                 (SELECT COUNT(*) = 6 FROM sqlite_master
                  WHERE type = 'trigger'
@@ -726,12 +721,10 @@ fn not_applied_assignment_result_retains_exact_artifacts_and_head() -> AnchoredT
         Vec<u8>,
         Vec<u8>,
         Vec<u8>,
-        Vec<u8>,
     ) = connection.query_row(
         r#"
         SELECT normalized_request_json, claim_json, receipt_json, iou_json, offer_json,
-               bind_authorization_json, agreement_json, status_proof_json,
-               result_json
+               bind_authorization_json, agreement_json, result_json
         FROM obligation_assignment_results
         WHERE operation_id = ?1
         "#,
@@ -746,7 +739,6 @@ fn not_applied_assignment_result_retains_exact_artifacts_and_head() -> AnchoredT
                 row.get(5)?,
                 row.get(6)?,
                 row.get(7)?,
-                row.get(8)?,
             ))
         },
     )?;
@@ -760,7 +752,6 @@ fn not_applied_assignment_result_retains_exact_artifacts_and_head() -> AnchoredT
             vec![3],
             vec![4],
             vec![5],
-            vec![6],
             vec![7],
         )
     );
@@ -956,7 +947,7 @@ fn unstamped_provisioned_admission_store_is_refused() -> AnchoredTestResult {
 }
 
 #[test]
-fn nonce_catalog_refuses_classical_only_issuer_definitions() -> AnchoredTestResult {
+fn nonce_catalog_refuses_weakened_issuer_definitions() -> AnchoredTestResult {
     for table in [
         "admission_execution_nonce_issuances",
         "admission_execution_nonce_reservations",
@@ -967,9 +958,10 @@ fn nonce_catalog_refuses_classical_only_issuer_definitions() -> AnchoredTestResu
         connection.execute_batch("PRAGMA writable_schema = ON")?;
         let changed = connection.execute(
             "UPDATE sqlite_schema SET sql = replace(sql,
-             'octet_length(issuer) BETWEEN 1 AND 4129',
-             'length(issuer) = 64 AND octet_length(issuer) <= 256')
-             WHERE type = 'table' AND name = ?1",
+             'octet_length(issuer) = 64 * octet_length(''0'') AND length(issuer) = 64',
+             'length(issuer) = 64')
+             WHERE type = 'table' AND name = ?1
+               AND instr(sql, 'octet_length(issuer) = 64 * octet_length(''0'')') > 0",
             [table],
         )?;
         connection.execute_batch("PRAGMA writable_schema = OFF")?;
@@ -979,7 +971,7 @@ fn nonce_catalog_refuses_classical_only_issuer_definitions() -> AnchoredTestResu
             fixture.store.original_authorities(),
         )
         .err()
-        .ok_or("retired nonce issuer catalog accepted")?;
+        .ok_or("weakened nonce issuer catalog accepted")?;
         assert!(
             matches!(error, AdmissionOperationStoreError::Invariant(ref detail)
             if detail.contains("schema differs from the canonical definition")),

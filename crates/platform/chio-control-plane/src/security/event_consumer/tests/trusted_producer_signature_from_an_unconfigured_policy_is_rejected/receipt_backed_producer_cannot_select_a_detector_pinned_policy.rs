@@ -544,7 +544,7 @@ fn receipt_producer_policy_pin_must_be_correlated_at_construction() {
         let (_directory, store, _connection) = open_policy_store("receipt-policy-coverage.sqlite");
         let attestor = Arc::new(crate::security::AttestedCorrelationWriter::new(
             Arc::new(ReadyReceiptSink),
-            Arc::new(TestFindingAuthority::new(&[])),
+            Arc::new(FixtureFindingAuthority::new(&[])),
             BTreeMap::new(),
         ));
         let planner = Arc::new(recovery_planner(

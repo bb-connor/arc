@@ -49,10 +49,22 @@ struct Fixture {
     operations: SqliteAdmissionOperationStore,
     outcomes: SqliteToolOutcomeStore,
     fence: StoreMutationFence,
+    /// Host custody the store resolves originals from. Kernels dispatching
+    /// against this store install the same instance.
+    origins: Arc<chio_kernel::test_support::RetainedTestOrigins>,
     _clock: ClockScope,
 }
 
 fn fixture() -> Fixture {
+    let origins = chio_kernel::test_support::RetainedTestOrigins::new();
+    fixture_with_originals(origins.clone(), origins)
+}
+
+/// A fixture whose store resolves originals from `originals`.
+fn fixture_with_originals(
+    originals: Arc<dyn chio_kernel::admission_operation::OriginalAdmissionAuthorities>,
+    origins: Arc<chio_kernel::test_support::RetainedTestOrigins>,
+) -> Fixture {
     let clock = chio_test_support::clock::scope_unix_secs(chio_test_support::clock::unix_seconds());
     let temp = tempfile::tempdir().expect("tempdir");
     secure_temp_directory(temp.path());
@@ -66,8 +78,13 @@ fn fixture() -> Fixture {
             .expect("secure directory");
     }
     SqliteAuthorityStore::provision(&database, &lock_root).expect("provision authority");
-    let authority =
-        crate::test_authority::open_serving(&database, &lock_root).expect("open authority");
+    let authority = SqliteAuthorityStore::open_serving_with_original_authorities(
+        &database,
+        &lock_root,
+        chio_test_support::clock::clock(),
+        originals,
+    )
+    .expect("open authority");
     let fence = authority.mutation_fence();
     let operations = authority.admission_operation_store();
     let outcomes = authority.tool_outcome_store();
@@ -79,6 +96,7 @@ fn fixture() -> Fixture {
         operations,
         outcomes,
         fence,
+        origins,
         _clock: clock,
     }
 }
@@ -1220,7 +1238,7 @@ fn compaction_clears_a_terminal_blob_and_reports_compacted_reads() {
             ToolOutcomeCompactionLimits::default(),
         )
         .expect("compact terminal blob");
-    assert_eq!(summary.compacted, 1);
+    assert_eq!(summary.compacted, 1, "{summary:?}");
     assert_eq!(summary.retained_live, 0);
 
     let (size_after, present_after) = blob_state(&fixture, &digest);
@@ -1396,7 +1414,7 @@ fn compaction_respects_the_retention_cutoff() {
             ToolOutcomeCompactionLimits::default(),
         )
         .expect("compaction at the cutoff");
-    assert_eq!(due.compacted, 1, "a payload past the cutoff is compacted");
+    assert_eq!(due.compacted, 1, "a payload past the cutoff is compacted: {due:?}");
     assert!(
         !blob_state(&fixture, &digest).1,
         "payload cleared past cutoff"

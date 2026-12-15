@@ -21,7 +21,10 @@ fn equal_replacements_cannot_take_the_original_owner() -> PortResult<()> {
     ));
     claim.require_pending()?;
     let original = claim.take(&Arc::clone(&kernel), &Arc::clone(&request))?;
-    assert!(claim.require_pending().is_err());
+    assert!(matches!(
+        claim.require_pending(),
+        Err(error) if error.kind() == PortErrorKind::Unavailable
+    ));
     assert!(Arc::ptr_eq(&original.0, &marker));
     assert!(claim.owner.try_lock().is_ok());
     assert!(matches!(
@@ -52,7 +55,10 @@ fn cancellation_and_execution_can_take_the_automatic_owner_only_once() {
         }
     });
     assert_eq!(calls.load(Ordering::SeqCst), 1);
-    assert!(claim.take(&kernel, &request).is_err());
+    assert!(matches!(
+        claim.take(&kernel, &request),
+        Err(error) if error.kind() == PortErrorKind::Unavailable
+    ));
 }
 
 #[test]
@@ -97,10 +103,16 @@ fn failed_consumption_does_not_restore_execution_authority() -> PortResult<()> {
         .take(&kernel, &request)
         .and_then(|taken| -> PortResult<()> {
             assert!(Arc::ptr_eq(&taken.0, &owner));
-            assert!(claim.take(&kernel, &request).is_err());
+            assert!(matches!(
+                claim.take(&kernel, &request),
+                Err(error) if error.kind() == PortErrorKind::Unavailable
+            ));
             Err(after_claim(KernelError::Internal("outcome unknown".into())))
         });
     assert!(matches!(refusal, Err(error) if error.kind() == PortErrorKind::Unavailable));
-    assert!(claim.take(&kernel, &request).is_err());
+    assert!(matches!(
+        claim.take(&kernel, &request),
+        Err(error) if error.kind() == PortErrorKind::Unavailable
+    ));
     Ok(())
 }

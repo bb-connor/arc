@@ -25,6 +25,11 @@ serde_json = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 
+[dev-dependencies]
+# Deterministic ML-DSA-87 signing keeps the checked trace fixtures
+# byte-stable. Test-only: kat must never reach a non-dev edge.
+chio-core-types = { workspace = true, features = ["kat"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

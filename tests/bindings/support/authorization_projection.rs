@@ -54,8 +54,30 @@ pub fn primitive<T: serde::de::DeserializeOwned>(name: &str) -> T {
             };
         }
     }
+    // The corpus still spells signatures as classical hex. Wire projection
+    // only needs the `sig1.` shape; nothing here verifies them.
+    replace_signatures(&mut instance);
     serde_json::from_value(instance)
         .unwrap_or_else(|error| panic!("protocol primitive {name}: {error}"))
+}
+
+fn replace_signatures(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            for (field, inner) in fields.iter_mut() {
+                if field == "signature" && inner.is_string() {
+                    let bytes = [7; chio_core::crypto::SIGNATURE_LEN];
+                    let signature = chio_core::crypto::Signature::from_bytes(&bytes)
+                        .unwrap_or_else(|error| panic!("fixture signature: {error}"));
+                    *inner = serde_json::json!(signature.to_text());
+                } else {
+                    replace_signatures(inner);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(replace_signatures),
+        _ => {}
+    }
 }
 
 pub fn complete_wire_request() -> chio_kernel::ToolCallRequest {

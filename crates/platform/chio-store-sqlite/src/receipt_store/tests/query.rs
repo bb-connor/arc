@@ -47,6 +47,7 @@ fn bounded_cost_page_and_count_queries_use_scope_appropriate_indexes() {
                         50_i64,
                         tenant,
                         "USD",
+                        test_trusted().id_json_array(),
                     ],
                     |row| row.get::<_, String>(3),
                 )
@@ -281,12 +282,28 @@ fn cost_attribution_report_aggregates_matching_corpus_and_limits_detail_rows() {
     let leaf_hex = leaf_kp.public_key().id().to_hex();
     let issuer_hex = issuer_kp.public_key().id().to_hex();
 
+    // A plain delegation passes one scope through every hop, and that scope
+    // must grant Delegate.
+    let delegable = ChioScope {
+        grants: vec![ToolGrant {
+            server_id: "shell".to_string(),
+            tool_name: "bash".to_string(),
+            operations: vec![Operation::Invoke, Operation::Delegate],
+            constraints: vec![],
+            max_invocations: None,
+            max_cost_per_invocation: None,
+            max_total_cost: None,
+            dpop_required: None,
+        }],
+        resource_grants: vec![],
+        prompt_grants: vec![],
+    };
     let root = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-root".to_string(),
             issuer: issuer_kp.public_key().id(),
             subject: root_kp.public_key().id(),
-            scope: ChioScope::default(),
+            scope: delegable.clone(),
             issued_at: 1_000,
             expires_at: 9_000,
             delegation_chain: vec![],
@@ -295,12 +312,13 @@ fn cost_attribution_report_aggregates_matching_corpus_and_limits_detail_rows() {
         &capability_role_signer(&issuer_kp),
     )
     .test_unwrap();
-    let child = CapabilityToken::sign(
+    let child = CapabilityToken::sign_with_keys(
         CapabilityTokenBody {
             id: "cap-child".to_string(),
-            issuer: root_kp.public_key().id(),
+            // The authority issuer issues every hop; root only delegates.
+            issuer: issuer_kp.public_key().id(),
             subject: leaf_kp.public_key().id(),
-            scope: ChioScope::default(),
+            scope: delegable.clone(),
             issued_at: 1_100,
             expires_at: 9_000,
             delegation_chain: vec![chio_core::capability::attenuation::DelegationLink::sign(
@@ -310,9 +328,7 @@ fn cost_attribution_report_aggregates_matching_corpus_and_limits_detail_rows() {
                     delegatee: leaf_kp.public_key().id(),
                     attenuations: Vec::new(),
                     timestamp: 1_100,
-                    scope_hash: chio_core::capability::attenuation::scope_hash(
-                        &ChioScope::default(),
-                    )
+                    scope_hash: chio_core::capability::attenuation::scope_hash(&delegable)
                     .test_unwrap(),
                     aggregate_budget: None,
                     cumulative_approval: None,
@@ -322,7 +338,8 @@ fn cost_attribution_report_aggregates_matching_corpus_and_limits_detail_rows() {
             .test_unwrap()],
             aggregate_invocation_budget: None,
         },
-        &capability_role_signer(&root_kp),
+        chio_core::crypto::KeySet::from_untrusted_keys([root_kp.public_key()]).test_unwrap(),
+        &capability_role_signer(&issuer_kp),
     )
     .test_unwrap();
 
