@@ -71,9 +71,6 @@ shadow mode.
 
 ## Evidence Links
 
-Internal self-assessment artifacts are maintained under `compliance/hitrust/`
-(see `compliance/hitrust/control-mapping.csv` for the per-control mapping).
-
 - P0 opened audit hard counts and the topology baseline.
 - P1 hardens this runbook and wires PagerDuty.
 - P2 records capacity and onboarding rehearsal evidence.

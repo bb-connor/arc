@@ -1,7 +1,7 @@
 # SP-3 Design: Retention without bricking (RFC-0007)
 
 - Date: 2026-07-07
-- Source spec: `docs/architecture/reliability/RFC-0007-retention-without-bricking.md` (the technical source of truth; this document records the implementation-cycle decisions only)
+- Source spec: `docs/internal/architecture/reliability/RFC-0007-retention-without-bricking.md` (the technical source of truth; this document records the implementation-cycle decisions only)
 - Program: reliability criticals, track B stage 2
 - Blocked by: SP-2 (RFC-0006). The implementation plan for this sub-project
   is written AFTER SP-2 lands, because rotation runs on the writer actor
@@ -115,7 +115,7 @@ migration last.
 
 ## Compliance and product-truth review (October 1, 2026)
 
-The [compliance and product-truth review](../../reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. One finding against this design's deployment:
+The [compliance and product-truth review](../../history/reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. One finding against this design's deployment:
 
 - **EV5, Medium.** No shipped binary configures retention or calls archival; `chio-config`'s
   `to_kernel_config` is unused; every read and export path reads only the live store, so an enabled

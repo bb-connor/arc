@@ -90,9 +90,8 @@ pnpm --dir contracts prepare:reviewed \
   --role-address 0x9C7BC14e8a4B054e98C6DB99B9f1Ea2797BAee7B
 ```
 
-`./scripts/qualify-web3-promotion.sh` checks local address reproducibility,
-approval handling and rollback evidence. `./scripts/qualify-web3-local.sh`
-also covers the runtime, end-to-end and operator checks. A manifest or
+`./scripts/qualify-web3-local.sh` covers the runtime, end-to-end and operator
+checks. A manifest or
 pending review scaffold grants no deployment authority.
 
 Base Sepolia rehearsal sends public transactions. Use only a dedicated

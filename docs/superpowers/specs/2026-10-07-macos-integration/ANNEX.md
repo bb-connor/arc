@@ -18,7 +18,7 @@ This annex implements [ADR-0038](../../../adr/ADR-0038-native-host-program.md)
 and NORTH-STAR-FLOWS for Darwin. It owns Darwin ports, launchd service
 deployment, Keychain custody selection, permission handling and distribution
 evidence. It creates no new task, recovery, credential, event, approval or stop
-contract. [PROGRAM-MAP](../../../architecture/PROGRAM-MAP.md) pins the owners;
+contract. [PROGRAM-MAP](../../../internal/architecture/PROGRAM-MAP.md) pins the owners;
 F means `main` after the #1160 merge commit (experimental; broker Linux-only).
 [HOST-CONTRACT](../2026-10-07-desktop-integration/HOST-CONTRACT.md) owns the
 shared deployment profiles.

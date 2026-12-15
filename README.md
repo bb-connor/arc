@@ -1,87 +1,78 @@
 <p align="center">
   <picture>
     <source media="(max-width: 500px)" srcset="docs/assets/hero-mobile.svg" />
-    <img src="docs/assets/hero.svg" alt="Chio: the kernel for tomorrow's computer. Research preview." width="900" />
+    <img src="docs/assets/hero.svg" alt="Chio: a post-quantum kernel for agentic computing. Research preview." width="900" />
   </picture>
 </p>
 
 <p align="center">
-  A Rust kernel for agentic operating systems.<br>
-  Build swarms. Exchange work. Keep control.
+  <strong>A post-quantum kernel for agentic computing.</strong><br>
+  Research preview.
 </p>
 
 <p align="center">
   <a href="https://www.chio.computer/docs">Docs</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;
-  <a href="https://www.chio.computer/whitepaper">Whitepaper</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;
-  <a href="spec/PROTOCOL.md">Protocol</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;
-  <a href="https://www.chio.computer/docs/reference/ietf-draft">IETF Draft</a>
+  <a href="https://www.chio.computer/docs/reference/ietf-draft">Internet-Draft</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;
+  <a href="https://www.chio.computer/whitepaper">White paper</a>&nbsp;&nbsp;&middot;&nbsp;&nbsp;
+  <a href="spec/PROTOCOL.md">Specification</a>
 </p>
 
 <br>
 
-An operating system sets the terms on which programs act: whose authority they carry,
-what they can reach, and which resources they may use. Agents need those boundaries
-wherever their work takes them.
+> In agentic computing, the program is no longer an input to the computer. It is an output of it.
+>
+> Swarms of agents compose their plans as they run, across every organization that joins the work. Chio is a kernel for programs no one has written yet.
 
-An agent’s next move is chosen by a model, shaped by what it reads. A document, a message,
-or a tool’s reply can change its course. Its work crosses machines and companies that no
-single operator controls.
+## What Chio is
 
-Chio puts a kernel at the point of action. An agent reaches its tools through calls the
-kernel admits. Authority travels as a signed capability that can only narrow as it passes
-from agent to agent. Budgets are reserved before dispatch. Decision models inside the kernel
-evaluate each governed call before it runs. Every decision, allowed or refused, leaves a
-signed receipt another company can verify for itself.
+A kernel mediates the exercise of delegated authority over its resources and records every decision it makes. Chio applies that idea to computation whose participants, dependencies and commitments appear while it runs.
 
-Independent kernels cooperate through treaties: signed agreements on what work they permit
-and what evidence they require. Each side keeps its own kernel, keys, and policy.
+- **Complete mediation.** No effect reaches the world except through a call the kernel has admitted. Admission precedes execution, and every failure is a refusal.
+- **Monotone authority.** Capabilities attenuate as they are delegated. A child can hold less than its parent, never more, however deep the swarm grows.
+- **Reserved spend.** Budget is a resource the kernel holds before work is dispatched and releases only against evidence. No agent can spend what was not set aside for it.
+- **Decisions as evidence.** Every admission and every refusal becomes a signed receipt, verifiable offline by anyone who holds the signer's key.
+- **Bounded judgment.** A pinned decision model can judge a call inside the kernel, but only among the actions policy admits. Its identity and verdict are written into the receipt.
+- **Sovereign kernels.** Organizations meet through treaties, never through a shared root of authority. Each keeps its own kernel, keys and policy, and decides for itself what foreign work it admits.
+- **Durable signatures.** Every decision is signed with ML-DSA-87, so the record stays binding after today's signatures can be forged.
 
-Their agents can fix your next bug while yours review the patch. The fix merges with both
-signatures, the history verifies offline, and one call revokes access. The permission can
-end. The evidence remains.
+The protocol is specified as an Internet-Draft, [draft-whelan-chio-protocol](https://www.chio.computer/docs/reference/ietf-draft). The white paper, [A Peer-to-Peer Economy of Verifiable Work](https://www.chio.computer/whitepaper), covers work commitments, settlement and their preservation properties.
 
 <p align="center">
   <picture>
     <source media="(max-width: 500px)" srcset="docs/assets/kernel-boundary-mobile.svg" />
-    <img src="docs/assets/kernel-boundary.svg" alt="Two swarms under two kernels: their swarm runs under their kernel, joined by a treaty over iroh to your kernel, and both kernels sign. Your swarm, each grant narrower than its parent, runs under your kernel: a trusted compute base of capabilities, delegation, guards, approvals, revocation, budgets, settlement, processes, keys, secrets, information flow and receipts around its decision models. Your kernel dispatches through the adapter, the one door into the sandbox, to files, commands and services, and signs each decision into a Merkle checkpoint. Below: supported harnesses and interfaces." width="900" />
+    <img src="docs/assets/kernel-boundary.svg" alt="Two swarms under two kernels, joined by a treaty. Each kernel admits its own swarm's calls through an adapter, signs each decision and commits it to a checkpoint." width="900" />
   </picture>
 </p>
 
-```ts
-import { Computer, USD } from "@chio-protocol/sdk";
-
-const project = await Computer.open("quickstart");
-const partners = await Computer.partners();     // every kernel you have paired with
-const issue = await project.issues.get(417);
-const escrow = await project.escrow(USD(25));   // held by your kernel, released only on evidence
-
-// Every partner's agents write a fix in their own fork, under their own treaty.
-const patches = await Promise.all(partners.map((partner) =>
-  partner.exec(issue, { on: project.fork(), budget: USD(5), under: partner.treaty })));
-
-// Then every partner attacks every other partner's patch with new failing tests.
-const trial = await project.crossExamine(patches, { attackers: partners, budget: USD(2) });
-
-const winner = trial.unbroken().smallest();     // no rival could break it
-await project.apply(winner.changes, { cosign: winner.partner });   // both kernels sign the merge
-
-await escrow.settle({
-  merged: USD(15),    // to the partner whose patch shipped
-  perBreak: USD(2),   // to any partner who broke a rival's patch
-});                   // paid for outcomes, not effort
-
-const evidence = await project.history.export();
-await evidence.verify();   // every agent, attack, and dollar
-```
-
-The [docs](https://www.chio.computer/docs) walk through the SDK in TypeScript, Python, and Rust.
-
-## Start building
+## Try it
 
 ```sh
-curl -fsSL https://www.chio.computer/install.sh | sh
+curl -fsSL https://www.chio.computer/install.sh | sh   # installs the chio binary
+chio init hello-chio                                     # scaffolds a governed demo project
 ```
 
-[Run a first request](https://www.chio.computer/docs/quickstart)&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Embed the kernel](https://www.chio.computer/docs/deployment/in-process)&nbsp;&nbsp;&middot;&nbsp;&nbsp;[Delegate between agents](https://www.chio.computer/docs/guides/delegate-between-agents)&nbsp;&nbsp;&middot;&nbsp;&nbsp;[The long tour](docs/start-here/OVERVIEW.md)
+The scaffolded project contains a policy, a tool server and a demo runner. Its README walks through one admitted call, one refused call and the resulting receipt. Enforced launch runs on a supported Linux host. To build from source instead, run `cargo install --locked --path crates/products/chio-cli`.
 
-Apache-2.0. See [LICENSE](LICENSE) and [CONTRIBUTING](CONTRIBUTING.md).
+Kernel keys are per-role seed files:
+
+```sh
+chio key generate --role receipt --out ./keys/receipt.seed
+```
+
+The [quickstart](https://www.chio.computer/docs/quickstart) and [guides](https://www.chio.computer/docs) cover the rest.
+
+## Repository
+
+| Path | Contents |
+| --- | --- |
+| [`crates/`](crates) | The Rust workspace: kernel, protocol adapters, economy, guards, security and the `chio` CLI |
+| [`sdks/`](sdks) | Client SDKs: TypeScript, Python, Go, Swift, JVM, .NET and C++ |
+| [`spec/`](spec) | The normative protocol specification |
+| [`formal/`](formal) | Formal models and proofs |
+| [`contracts/`](contracts) | Settlement contracts |
+| [`examples/`](examples) | Runnable examples |
+| [`docs/`](docs) | Architecture, operations and research notes |
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). Chio is licensed under [Apache-2.0](LICENSE).

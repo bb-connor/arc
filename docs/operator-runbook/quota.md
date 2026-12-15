@@ -1,7 +1,6 @@
 # Healthcare Pilot Quota Lane
 
-This page records quota lane sizing for the healthcare design-partner pilot. Capacity evidence is maintained under `compliance/hitrust/`
-(see `compliance/hitrust/control-mapping.csv` for the per-control mapping).
+This page records quota lane sizing for the healthcare design-partner pilot.
 
 ## Bound
 

@@ -13,7 +13,7 @@ client. Preserve fail-closed response decoding and the declared intent schema.
 Do not introduce a new transport, protocol, parser framework or authority path.
 
 **Base:** `28d826e3e6b73af22388fc4eb117b3d8184ba5cf`.
-**Sources:** F086 in `docs/reviews/2026-10-06-pr1160/findings.md` and the
+**Sources:** F086 in `docs/history/reviews/2026-10-06-pr1160/findings.md` and the
 preserved `hammer/arch-contracts` producers listed below.
 
 ## Constraints and review focus

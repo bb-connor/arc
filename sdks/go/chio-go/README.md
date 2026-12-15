@@ -49,7 +49,7 @@ cargo test -p chio-conformance --test mcp_core_go_live --test tasks_go_live --te
 Run the release qualification with:
 
 ```sh
-./scripts/check-chio-go-release.sh
+./scripts/check-sdk-release.sh go
 ```
 
 Release process details live in [RELEASING.md](./RELEASING.md).

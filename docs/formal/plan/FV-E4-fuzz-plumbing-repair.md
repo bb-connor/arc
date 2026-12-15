@@ -5,7 +5,7 @@ Theme: E - Verify the verification, and make lanes bite
 Effort: S
 Depends on: none
 Feeds: [FV-D4](FV-D4-wasm-noninterference.md) and [FV-B3](FV-B3-budget-conservation-law.md) (new fuzz targets land through this checklist), [FV-E5](FV-E5-lane-ratchets.md) (budget-cap posture), [FV-E1](FV-E1-spec-mutation-testing.md) (co-coverage replays depend on corpora being where the tools look)
-Related docs: [../GAP_ANALYSIS.md](../GAP_ANALYSIS.md) (G6), `docs/fuzzing/continuous.md`, `docs/fuzzing/mutants.md`, [FV-E3](FV-E3-pr-formal-smoke-tier.md)
+Related docs: [../GAP_ANALYSIS.md](../GAP_ANALYSIS.md) (G6), `docs/operations/testing/continuous.md`, `docs/operations/testing/mutants.md`, [FV-E3](FV-E3-pr-formal-smoke-tier.md)
 
 ## Summary
 
@@ -21,7 +21,7 @@ All verified this session:
 - `fuzz/tests/smoke.rs` contains 13 corpus smoke tests plus two inventory tests (`fuzz_workflow_matrix_matches_cargo_bins` at line 157, `all_matrix_targets_have_declared_smoke_posture` at line 162). `fuzz/` is a standalone cargo workspace excluded from `cargo test --workspace`; no CI job runs any of it.
 - `scripts/check-corpus-metadata.sh` enforces one `[[seed]]` entry per corpus file with sha256, source enum, and adversarial class/threat pairing, fail-closed; `grep -rn check-corpus-metadata .github/workflows/` finds nothing.
 - `fuzz/owners.toml` maps 20 targets; the workflow matrix has 25. Missing: `wasm_guard_escape`, `fuzz_policy_parse_compile`, `fuzz_sql_parser`, `fuzz_merkle_checkpoint`, `fuzz_tool_action`. `scripts/promote_fuzz_seed.sh` exits with "target not found in fuzz/owners.toml" (line 225) for all five, so a crash in any of them cannot be promoted.
-- Budget honesty: the contract is PR-hard-halt, scheduled-advisory. `cflite_pr.yml:10` ("the budget script is the hard halt") and `:68-70`, `mutants.yml:16-17` and `:139-141`, and `docs/fuzzing/continuous.md:18-19,39` state it, and `scripts/tests/fuzz-budget-hard-halt.test.sh` enforces the wording (it rejects an explicit warn on either PR budget step and requires the hard-halt text). But `scripts/check-fuzz-budget.sh:54` defaults `cap_mode` to warn (lines 110-113 continue on over-cap), neither PR budget step sets the variable at all, and the contract test is invoked by no workflow, so effective behavior is warn everywhere. The four scheduled lanes set warn explicitly and deliberately (`cflite_batch.yml:47`, `fuzz.yml:96`, `mutants.yml:348`, `mutants-fuzz-cocoverage.yml:110`). Separately, `continuous.md:60-62`'s claim that the script "counts only cflite_* minutes" is stale (the script sums five workflows, `check-fuzz-budget.sh:29`).
+- Budget honesty: the contract is PR-hard-halt, scheduled-advisory. `cflite_pr.yml:10` ("the budget script is the hard halt") and `:68-70`, `mutants.yml:16-17` and `:139-141`, and `docs/operations/testing/continuous.md:18-19,39` state it, and `scripts/tests/fuzz-budget-hard-halt.test.sh` enforces the wording (it rejects an explicit warn on either PR budget step and requires the hard-halt text). But `scripts/check-fuzz-budget.sh:54` defaults `cap_mode` to warn (lines 110-113 continue on over-cap), neither PR budget step sets the variable at all, and the contract test is invoked by no workflow, so effective behavior is warn everywhere. The four scheduled lanes set warn explicitly and deliberately (`cflite_batch.yml:47`, `fuzz.yml:96`, `mutants.yml:348`, `mutants-fuzz-cocoverage.yml:110`). Separately, `continuous.md:60-62`'s claim that the script "counts only cflite_* minutes" is stale (the script sums five workflows, `check-fuzz-budget.sh:29`).
 
 ## Current state
 
@@ -124,7 +124,7 @@ Verification: two layers. (1) One-off: for each of the five, run `scripts/promot
 
 ### Item 6: budget cap honesty
 
-The contract here is already decided; the defect is that it is not enforced in behavior. `docs/fuzzing/continuous.md:18-19,39` and both PR budget-step comments (`cflite_pr.yml:68-70`, `mutants.yml:139-141`) say PR-time budget gates hard halt because they are release qualification signals, the four scheduled lanes deliberately opt into warn for measurement continuity, and a dedicated contract test (`scripts/tests/fuzz-budget-hard-halt.test.sh`) rejects an explicit warn on either PR budget step and requires the hard-halt wording. Meanwhile neither PR budget step sets `GH_FUZZ_BUDGET_CAP_MODE` at all, so the script's warn default (`check-fuzz-budget.sh:54`) applies, and the contract test itself is invoked by no workflow. The absence-of-warn check is vacuous against a warn default.
+The contract here is already decided; the defect is that it is not enforced in behavior. `docs/operations/testing/continuous.md:18-19,39` and both PR budget-step comments (`cflite_pr.yml:68-70`, `mutants.yml:139-141`) say PR-time budget gates hard halt because they are release qualification signals, the four scheduled lanes deliberately opt into warn for measurement continuity, and a dedicated contract test (`scripts/tests/fuzz-budget-hard-halt.test.sh`) rejects an explicit warn on either PR budget step and requires the hard-halt wording. Meanwhile neither PR budget step sets `GH_FUZZ_BUDGET_CAP_MODE` at all, so the script's warn default (`check-fuzz-budget.sh:54`) applies, and the contract test itself is invoked by no workflow. The absence-of-warn check is vacuous against a warn default.
 
 Action: make behavior match the contract instead of rewording the contract to match behavior.
 
@@ -134,7 +134,7 @@ Action: make behavior match the contract instead of rewording the contract to ma
 | `mutants.yml` mutants-pr (when revived per [FV-E3](FV-E3-pr-formal-smoke-tier.md)) | `fail` (explicit, new) | Same contract; the contract test checks exactly this block. |
 | `cflite_batch.yml:47`, `fuzz.yml:96`, `mutants.yml:348` (nightly), `mutants-fuzz-cocoverage.yml:110` | `warn` (already explicit) | Deliberate, documented measurement-must-keep-flowing posture; unchanged. |
 
-In the same change: harden `scripts/tests/fuzz-budget-hard-halt.test.sh` to require the explicit `GH_FUZZ_BUDGET_CAP_MODE: fail` on both PR budget steps (not merely the absence of warn), and wire it into the required check job's structural-gates step alongside the other `scripts/tests/*.test.sh` invocations (`ci.yml:82-123`). The only comment fix left is `docs/fuzzing/continuous.md:60-62`, whose claim that the script "counts only cflite_* minutes" is stale (the script sums five workflows, `check-fuzz-budget.sh:29`).
+In the same change: harden `scripts/tests/fuzz-budget-hard-halt.test.sh` to require the explicit `GH_FUZZ_BUDGET_CAP_MODE: fail` on both PR budget steps (not merely the absence of warn), and wire it into the required check job's structural-gates step alongside the other `scripts/tests/*.test.sh` invocations (`ci.yml:82-123`). The only comment fix left is `docs/operations/testing/continuous.md:60-62`, whose claim that the script "counts only cflite_* minutes" is stale (the script sums five workflows, `check-fuzz-budget.sh:29`).
 
 Availability note: an over-cap trailing window is usually consumed by the scheduled lanes, and a hard halt on the PR gate then blocks fuzz-scoped PRs until the window drains. That trade is the documented, tested contract choice. If it proves too aggressive in practice, the escape is a deliberate contract revision (continuous.md, both step comments, and the contract test changed together in one PR), never a silent divergence between comment and configuration.
 
@@ -151,8 +151,8 @@ Verification: `cd fuzz && cargo test --test smoke` green; the posture lists and 
 1. Phase 1 - corpus consolidation (items 1, 2, 7). Files to modify: `fuzz/corpus_metadata.toml`, `fuzz/tests/smoke.rs`; files to add: `fuzz/corpus/eval_receipt_bundle/*`, `fuzz/corpus/federation_trust_establishment/*`, `fuzz/corpus/underwriting_policy_input/*`, `fuzz/corpus/revocation_oracle_merkle/*`; files to remove: the three orphan dirs (contents moved via `git mv`).
 2. Phase 2 - gates (items 4, 5). Files to modify: `.github/workflows/ci.yml` (one line in the structural-gates step), `fuzz/owners.toml`, `fuzz/tests/smoke.rs` (owners inventory test).
 3. Phase 3 - CI wiring for the fuzz test lane (item 3). Files to add or modify: `.github/workflows/formal-pr-smoke.yml` (new path-scoped job) or `.github/workflows/fuzz-smoke.yml`; `.github/workflows/nightly.yml` (nightly `fuzz-smoke` job).
-4. Phase 4 - budget posture (item 6). Files to modify: `.github/workflows/cflite_pr.yml`, `.github/workflows/mutants.yml` (PR budget steps gain explicit `fail`), `scripts/tests/fuzz-budget-hard-halt.test.sh` (require the explicit fail), `.github/workflows/ci.yml` (wire the contract test), `docs/fuzzing/continuous.md` (stale five-workflow sum note only). Scheduled lanes are untouched.
-5. Phase 5 - close the loop: update `docs/formal/GAP_ANALYSIS.md` G6 status; record in `docs/fuzzing/continuous.md` that this checklist is the definition of done for new targets (FV-D4's `wasm_guard_smith`, FV-B3's ledger-ops target).
+4. Phase 4 - budget posture (item 6). Files to modify: `.github/workflows/cflite_pr.yml`, `.github/workflows/mutants.yml` (PR budget steps gain explicit `fail`), `scripts/tests/fuzz-budget-hard-halt.test.sh` (require the explicit fail), `.github/workflows/ci.yml` (wire the contract test), `docs/operations/testing/continuous.md` (stale five-workflow sum note only). Scheduled lanes are untouched.
+5. Phase 5 - close the loop: update `docs/formal/GAP_ANALYSIS.md` G6 status; record in `docs/operations/testing/continuous.md` that this checklist is the definition of done for new targets (FV-D4's `wasm_guard_smith`, FV-B3's ledger-ops target).
 
 ## CI and gating changes
 
@@ -205,5 +205,5 @@ Verification: `cd fuzz && cargo test --test smoke` green; the posture lists and 
 - `fuzz/owners.toml`: five new target tables (item 5).
 - `fuzz/target-map.toml`: verify-only (seeds paths already correct for the merged targets); new targets from FV-D4/FV-B3 must add their table here plus owners, metadata, smoke posture, and budget-lane membership per this checklist.
 - `fuzz/tests/smoke.rs`: posture lists updated (item 7), owners inventory test added (item 5).
-- `docs/fuzzing/continuous.md` and `docs/fuzzing/mutants.md`: budget posture table and corrected workflow-sum claim (item 6).
+- `docs/operations/testing/continuous.md` and `docs/operations/testing/mutants.md`: budget posture table and corrected workflow-sum claim (item 6).
 - `docs/formal/GAP_ANALYSIS.md`: G6 closure note.

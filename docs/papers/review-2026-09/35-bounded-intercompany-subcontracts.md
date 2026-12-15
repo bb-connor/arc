@@ -132,7 +132,7 @@ journal unchanged. A's original parent package also replays offline.
 
 ## Qualification and current scope
 
-The [manifest](evidence/35-bounded-intercompany-subcontracts/manifest.json)
+The manifest
 records the final binary, source inventory, public artifacts and logs from
 this uncommitted checkout. All 234 artifacts from report 34 remain byte-for-byte
 intact. No commit, remote CI, merge, deployment or release is claimed.

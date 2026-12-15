@@ -1,7 +1,7 @@
 name: Release PyPI
 
 # Publishes Chio Python SDKs to PyPI on git tag push using OIDC Trusted
-# Publishing. See `docs/install/PUBLISHING.md` for tag format, trusted
+# Publishing. See `docs/internal/release/PUBLISHING.md` for tag format, trusted
 # publisher setup, and rollback procedures.
 #
 # Tag formats:

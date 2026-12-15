@@ -13,7 +13,7 @@ use std::process::Command;
 
 use crate::{
     broker_receipt_vectors, cage_vectors, eval_receipt_regen, fixtures, freeze_vectors,
-    hash_pinned, recovery_authority_vectors, vector_seeds, workspace_root, XtaskError,
+    recovery_authority_vectors, vector_seeds, workspace_root, XtaskError,
 };
 
 /// Passes after which a regeneration that has not converged is refused.
@@ -72,12 +72,6 @@ pub(crate) enum ClosedKind {
     /// Signature strings that are not a signature over the file's contents.
     /// `fail_closed_test` names the test proving a verifier refuses them.
     FixedPattern { fail_closed_test: &'static str },
-    /// Bytes pinned by a recorded digest; regenerating breaks the pin. The
-    /// signatures are not wrapper signatures.
-    HashPinned {
-        wrapper_signed: bool,
-        pin: &'static str,
-    },
     /// Captured from a host run the workspace cannot reproduce, signed under
     /// `wrapper_id`; the reading tests fail, never skip, when stale.
     ManualRecapture {
@@ -935,15 +929,6 @@ pub(crate) const CLOSED_SETS: &[ClosedEntry] = &[
                  by digest in fixture mode",
     },
     ClosedEntry {
-        pattern: "examples/eval-receipt-ingest/metr/out/**",
-        kind: ClosedKind::FixedPattern {
-            fail_closed_test: "chio-eval-receipt --test export_roundtrip \
-                               production_verifier_rejects_the_committed_placeholder_bundles",
-        },
-        reason: "fixed-pattern receipt payloads under a `test-sha256` bundle digest, not a \
-                 signature",
-    },
-    ClosedEntry {
         pattern: "fuzz/corpus/eval_receipt_bundle/**",
         kind: ClosedKind::FixedPattern {
             fail_closed_test: "chio-eval-receipt --test export_roundtrip \
@@ -965,17 +950,6 @@ pub(crate) const CLOSED_SETS: &[ClosedEntry] = &[
         },
         reason: "retained native process-worker evidence; private keys never leave the run, \
                  read by chio-cli process_host::call_evidence::outcomes_native",
-    },
-    ClosedEntry {
-        pattern: "examples/internet-of-agents-web3-network/app/tests/fixtures/good-bundle/**",
-        kind: ClosedKind::HashPinned {
-            wrapper_signed: false,
-            pin: "examples/internet-of-agents-web3-network/app/tests/fixtures/good-bundle/\
-                  bundle-manifest.json",
-        },
-        reason: "evidence console UI fixture compared by digest only; \
-                 hash_pinned::check_web3_good_bundle_unverified fails when a reader or \
-                 signature verifier appears",
     },
 ];
 
@@ -1235,9 +1209,6 @@ fn check_pass(root: &Path) -> Result<(), XtaskError> {
             failed.push(format!("{}: {error}", step.name));
         }
     }
-    if let Err(error) = hash_pinned::check_web3_good_bundle_unverified(root) {
-        failed.push(format!("web3 good-bundle: {error}"));
-    }
     if failed.is_empty() {
         Ok(())
     } else {
@@ -1411,13 +1382,6 @@ mod tests {
         for entry in CLOSED_SETS {
             let evidence: Vec<&str> = match entry.kind {
                 ClosedKind::FixedPattern { fail_closed_test } => vec![fail_closed_test],
-                ClosedKind::HashPinned {
-                    wrapper_signed,
-                    pin,
-                } => {
-                    assert!(!wrapper_signed, "{}", entry.pattern);
-                    vec![pin]
-                }
                 ClosedKind::ManualRecapture {
                     procedure,
                     wrapper_id,

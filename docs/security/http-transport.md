@@ -117,5 +117,5 @@ trusted middleware; backend details are absent from the wire response. Success
 confirms this backend's state and does not claim cluster convergence or cancel
 work already executing.
 
-See the [execution record](../reviews/2026-10-03-transport-revocation-execution.md)
+See the [execution record](../history/reviews/2026-10-03-transport-revocation-execution.md)
 for local qualification and the remaining hosted, platform and release gates.

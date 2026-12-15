@@ -240,8 +240,8 @@ not implemented here).
   payer/payee are explicit party bindings threaded from the claim subject; the
   protocol is never the payee.
 - **Comptroller `market_slash` lane**
-  ([../../crates/platform/chio-risk-comptroller/src/ledger.rs](../../crates/platform/chio-risk-comptroller/src/ledger.rs),
-  [../../crates/platform/chio-risk-comptroller/src/lib.rs](../../crates/platform/chio-risk-comptroller/src/lib.rs)):
+  (../../crates/platform/chio-risk-comptroller/src/ledger.rs,
+  ../../crates/platform/chio-risk-comptroller/src/lib.rs):
   Complies. Each `market_slash` entry must carry a signed sanction bridge with a
   predeclared `maximum_slash_units` cap (`units > maximum_slash_units` is
   rejected), evidence, authority, and jurisdiction refs; and the settlement
@@ -252,7 +252,7 @@ not implemented here).
 ### Additional admin surfaces (watch list)
 
 - **`ChioIdentityRegistry`**
-  ([../../contracts/src/ChioIdentityRegistry.sol](../../contracts/src/ChioIdentityRegistry.sol))
+  (../../contracts/src/ChioIdentityRegistry.sol)
   has an `admin` that can `deactivateOperator`, and **`ChioPriceResolver`**
   ([../../contracts/src/ChioPriceResolver.sol](../../contracts/src/ChioPriceResolver.sol))
   has an `admin` that can set prices. Neither can move escrowed or bonded funds,

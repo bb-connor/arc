@@ -113,7 +113,7 @@ manifest, produce its golden by running the gate with `--bless`.
 
 `--bless` is the only supported way to update goldens. It is gated by the
 rules documented in `spec/PROTOCOL.md` (allowed branch, environment, and an
-audit-log entry under `docs/replay-compat.md`). Direct edits to
+audit-log entry under `docs/operations/testing/replay-compat.md`). Direct edits to
 `tests/replay/goldens/**` are out of policy.
 
 The bless entry point is:

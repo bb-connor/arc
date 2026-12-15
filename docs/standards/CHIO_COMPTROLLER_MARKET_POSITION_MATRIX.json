@@ -45,7 +45,7 @@
       "id": "OPS4-01",
       "summary": "Economic control surfaces are externally operable and explicitly documented.",
       "witnesses": [
-        "docs/release/CHIO_COMPTROLLER_OPERATOR_RUNBOOK.md",
+        "docs/history/release/CHIO_COMPTROLLER_OPERATOR_RUNBOOK.md",
         "docs/standards/CHIO_OPERATOR_CONTROL_SURFACE_PROFILE.json",
         "scripts/qualify-comptroller-operator-surfaces.sh"
       ]
@@ -54,7 +54,7 @@
       "id": "PARTNER4-01",
       "summary": "Receipt, checkpoint, reconciliation, and settlement artifacts are packaged as partner-visible contract surfaces.",
       "witnesses": [
-        "docs/release/CHIO_COMPTROLLER_PARTNER_CONTRACTS.md",
+        "docs/history/release/CHIO_COMPTROLLER_PARTNER_CONTRACTS.md",
         "docs/standards/CHIO_PARTNER_RECEIPT_SETTLEMENT_CONTRACT_MATRIX.json",
         "scripts/qualify-comptroller-partner-contracts.sh"
       ]
@@ -63,7 +63,7 @@
       "id": "FED4-01",
       "summary": "Bounded multi-operator federation proof is explicitly packaged and reproducible.",
       "witnesses": [
-        "docs/release/CHIO_COMPTROLLER_FEDERATED_PROOF.md",
+        "docs/history/release/CHIO_COMPTROLLER_FEDERATED_PROOF.md",
         "docs/standards/CHIO_FEDERATED_OPERATOR_PROOF_MATRIX.json",
         "scripts/qualify-comptroller-federation.sh"
       ]

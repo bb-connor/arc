@@ -38,7 +38,7 @@ Behaviour:
     without a corresponding modification to docs/replay-compat.md.
   - Refuses to run if other unrelated paths (outside the bless allowlist of
     tests/replay/goldens/, tests/replay/.bless-audit.log, and
-    docs/replay-compat.md) are dirty.
+    docs/operations/testing/replay-compat.md) are dirty.
   - Invokes: cargo run --release -p chio-replay-gate -- --bless
 
 The full gate (TTY check, audit-log coupling, BLESS_REASON validation,
@@ -47,7 +47,7 @@ the binary itself; this wrapper provides a fast-fail user-friendly front
 end before the binary runs.
 
 After a successful bless, commit the goldens, the audit-log delta, and any
-docs/replay-compat.md update in a single commit. The audit-log <sha> column
+docs/operations/testing/replay-compat.md update in a single commit. The audit-log <sha> column
 is written as the placeholder `<commit-sha-pending>`; once the bless commit
 (or its squash-merge SHA) is known, run scripts/seal-bless-audit.sh to
 rewrite the placeholder rows to the real SHA on a follow-up commit.
@@ -149,7 +149,7 @@ dirty_paths_matching() {
   printf '%s\n' "$ALL_DIRTY_PATHS" | grep -E "$1" || true
 }
 
-# Replay-source paths whose modification requires a docs/replay-compat.md delta.
+# Replay-source paths whose modification requires a docs/operations/testing/replay-compat.md delta.
 SOURCE_PATTERN='^(crates/core/chio-core/src/|crates/core/chio-core-types/src/|crates/kernel/chio-kernel/src/receipt_support/)'
 SOURCE_DIRTY="$(dirty_paths_matching "$SOURCE_PATTERN")"
 
@@ -160,9 +160,9 @@ ALLOW_PATTERN='^(tests/replay/goldens/|tests/replay/\.bless-audit\.log$|docs/rep
 COMPAT_DIRTY="$(dirty_paths_matching '^docs/replay-compat\.md$')"
 
 if [ -n "$SOURCE_DIRTY" ] && [ -z "$COMPAT_DIRTY" ]; then
-  err "replay-relevant source files are dirty without a docs/replay-compat.md delta:"
+  err "replay-relevant source files are dirty without a docs/operations/testing/replay-compat.md delta:"
   printf '%s\n' "$SOURCE_DIRTY" | sed 's/^/  - /' >&2
-  err "Add an entry to docs/replay-compat.md describing the wire-level impact"
+  err "Add an entry to docs/operations/testing/replay-compat.md describing the wire-level impact"
   err "(or document why there is none) and re-run."
   exit 5
 fi
@@ -172,7 +172,7 @@ fi
 #    again as part of CHIO_BLESS gate logic step 4.
 #
 # Source paths are excluded from the outside-dirty list ONLY when the bless
-# is paired with a docs/replay-compat.md delta (the SOURCE_DIRTY-with-
+# is paired with a docs/operations/testing/replay-compat.md delta (the SOURCE_DIRTY-with-
 # COMPAT_DIRTY case is gated above). Without that pairing, source paths
 # are themselves "outside the allowlist" and should fail this check.
 if [ -n "$SOURCE_DIRTY" ] && [ -n "$COMPAT_DIRTY" ]; then
@@ -188,8 +188,8 @@ if [ -n "$OUTSIDE_DIRTY" ]; then
   err "working tree has changes outside the bless allowlist:"
   printf '%s\n' "$OUTSIDE_DIRTY" | sed 's/^/  - /' >&2
   err "Allowed paths: tests/replay/goldens/, tests/replay/.bless-audit.log,"
-  err "docs/replay-compat.md, plus replay-source paths when accompanied by a"
-  err "docs/replay-compat.md delta."
+  err "docs/operations/testing/replay-compat.md, plus replay-source paths when accompanied by a"
+  err "docs/operations/testing/replay-compat.md delta."
   err "Stash or commit unrelated changes and re-run."
   exit 6
 fi
@@ -202,7 +202,7 @@ export BLESS_REASON
 note "branch: $CURRENT_BRANCH"
 note "BLESS_REASON: $BLESS_REASON"
 if [ -n "$SOURCE_DIRTY" ]; then
-  note "replay-source delta detected (with docs/replay-compat.md update):"
+  note "replay-source delta detected (with docs/operations/testing/replay-compat.md update):"
   printf '%s\n' "$SOURCE_DIRTY" | sed "s/^/  $SCRIPT_NAME:   /" >&2
 fi
 note "invoking chio-replay-gate --bless"
@@ -215,7 +215,7 @@ note "bless complete. Review the diff and commit:"
 note "  - tests/replay/goldens/<changed-fixtures>"
 note "  - tests/replay/.bless-audit.log"
 if [ -n "$COMPAT_DIRTY" ]; then
-  note "  - docs/replay-compat.md"
+  note "  - docs/operations/testing/replay-compat.md"
 fi
 note "Then push and request CODEOWNERS review on tests/replay/goldens/."
 note ""

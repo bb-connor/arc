@@ -4,7 +4,7 @@
 > The measurements below are historical, not a current completion report.
 > Current delivery status and evidence live in the
 > [execution plan](../plans/2026-09-26-security-engineering-excellence.md) and
-> [execution ledger](../../../.superpowers/sdd/2026-09-25-security-assurance-closeout/progress.md).
+> execution ledger.
 > The user's standing directives govern execution: inline work, code-first
 > batching, focused verification, and no compatibility scaffolding for unshipped APIs.
 
@@ -389,7 +389,7 @@ September 29 implementation: `chio-cage-init` is now an isolated package with a
 The broker ceiling is 481. Hostile dependency injection and release-package
 selection gates pass. The aarch64 static artifact is measured separately from
 unperformed native x86 enforcement; see the
-[execution record](../../reviews/2026-09-29-security-module-boundaries-execution.md).
+[execution record](../../history/reviews/2026-09-29-security-module-boundaries-execution.md).
 The census below records the original motivation rather than current counts.
 
 **Census.** `chio-cage`, the package that ships the confinement helper binary
@@ -505,7 +505,7 @@ mechanically alongside it.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [gates and toolchain review](../../reviews/2026-10-01-execution-review-gates-toolchain.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [gates and toolchain review](../../history/reviews/2026-10-01-execution-review-gates-toolchain.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** Partial. H0, H5, H10 and H11 are built (the H0 self-test is red); H1, H3 and H4 work locally only; H2 and H9 exist as configuration and have never run; H6 is honestly incomplete; H7 is partial; H8 is deferred as planned.
 
