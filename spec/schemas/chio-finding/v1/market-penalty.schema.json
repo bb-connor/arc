@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": [
     "body",
-    "signerKey",
+    "signer",
     "signature"
   ],
   "properties": {
@@ -123,8 +123,9 @@
         }
       }
     },
-    "signerKey": {
-      "$ref": "#/$defs/ed25519PublicKey"
+    "signer": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
     },
     "signature": {
       "type": "string",

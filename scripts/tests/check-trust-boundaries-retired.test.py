@@ -47,7 +47,8 @@ class RetirementCalibration(unittest.TestCase):
     def test_retired_helpers_keep_original_baseline_debt_and_are_accepted(self):
         baseline = [path for path, row in self.catalog["decoder_file_contracts"].items()
                     if row["kind"] == "raw-input-baseline"]
-        self.assertEqual(len(baseline), 45)
+        # chio-kernel-browser pure.rs left the debt set when its raw decode became decode_signed.
+        self.assertEqual(len(baseline), 44)
         self.assertNotIn(MERCURY, self.found["decoder_census"])
         self.assertNotIn(BINDING, self.found["decoder_census"])
         self.assertIn(MERCURY, self.found["ingress_census"])
@@ -152,7 +153,8 @@ class RetirementCalibration(unittest.TestCase):
     def test_one_existing_consumer_pin_cannot_be_dropped(self):
         changed = copy.deepcopy(self.catalog)
         consumers = changed["retired_direct_readers"][BINDING]["consumers"]
-        self.assertEqual(len(consumers), 2)
+        # The PQ cutover deleted verify_receipt_json_with_trusted_signer_hex; one consumer remains.
+        self.assertEqual(len(consumers), 1)
         consumers.pop()
         self.assertIn("retired direct-reader consumer custody changed: " + BINDING,
                       self.retirement_errors(changed))

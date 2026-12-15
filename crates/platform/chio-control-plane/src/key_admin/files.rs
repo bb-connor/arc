@@ -3,6 +3,7 @@
 //! body, a detached authorization is one signature over a public statement.
 use std::path::Path;
 
+use chio_core_types::canonical::UntrustedJsonText;
 use chio_core_types::crypto::{KeyId, Signature};
 use chio_core_types::Hash;
 use chio_keyring::RecoveryAuthorizerId;
@@ -40,30 +41,19 @@ pub fn read_detached_authorization(path: &Path) -> Result<DetachedAuthorization,
 }
 
 /// Read one bounded public JSON document that names exactly `schema`. A
-/// document over the canonical record cap, with an unknown member or with
-/// another schema is refused.
+/// symlink, a document over the canonical record cap, a member given twice,
+/// an unknown member or another schema is refused.
 pub(super) fn read_public_document<T: DeserializeOwned>(
     path: &Path,
     schema: &str,
     schema_of: impl Fn(&T) -> &str,
 ) -> Result<T, CliError> {
-    let metadata = std::fs::symlink_metadata(path)?;
-    if !metadata.file_type().is_file() {
-        return Err(CliError::cli_io_error(format!(
-            "{} is not a regular file",
-            path.display()
-        )));
-    }
-    let limit = u64::try_from(chio_keyring::MAX_CANONICAL_RECORD_BYTES)
-        .map_err(|_| CliError::cli_other_error("record size limit does not fit u64"))?;
-    if metadata.len() > limit {
-        return Err(CliError::cli_other_error(format!(
-            "{} exceeds {} bytes",
-            path.display(),
-            chio_keyring::MAX_CANONICAL_RECORD_BYTES
-        )));
-    }
-    let bytes = std::fs::read(path)?;
+    // Regular file, no symlink followed, read one byte past the cap so an
+    // oversized document is refused rather than truncated.
+    let bytes = crate::signed_input::read_bounded_with_limit(
+        path,
+        chio_keyring::MAX_CANONICAL_RECORD_BYTES,
+    )?;
     if bytes.len() > chio_keyring::MAX_CANONICAL_RECORD_BYTES {
         return Err(CliError::cli_other_error(format!(
             "{} exceeds {} bytes",
@@ -71,9 +61,18 @@ pub(super) fn read_public_document<T: DeserializeOwned>(
             chio_keyring::MAX_CANONICAL_RECORD_BYTES
         )));
     }
-    let document: T = serde_json::from_slice(&bytes).map_err(|error| {
-        CliError::cli_other_error(format!("{} does not parse: {error}", path.display()))
-    })?;
+    // Original-byte reader: a member given twice is refused rather than
+    // resolved to its last value.
+    let document: T =
+        UntrustedJsonText::from_wire(&bytes, chio_keyring::MAX_CANONICAL_RECORD_BYTES)
+            .and_then(|input| input.decode_document())
+            .map_err(|error| {
+                CliError::cli_other_error(format!(
+                    "{} does not parse: {}",
+                    path.display(),
+                    error.code()
+                ))
+            })?;
     if schema_of(&document) != schema {
         return Err(CliError::cli_other_error(format!(
             "{} is not a {schema} document",

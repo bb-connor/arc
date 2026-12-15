@@ -137,25 +137,6 @@ impl OriginalActiveResponseAuthority<'_> {
         )
     }
 
-    /// Only a classified reserve can advance to a fresh dispatch. An equal
-    /// readback after a lost acknowledgement cannot issue a permit.
-    pub(in crate::kernel::active_response_coordinator) fn commit_reserved(
-        &self,
-        operation: &AdmissionOperation,
-        reservation: &GovernedActiveResponseReservation,
-    ) -> Result<AdmissionOperation, KernelError> {
-        if operation != self.operation || self.approval.state() != ReplayReservationState::Reserved
-        {
-            return Err(active_response_denied(
-                "active-response original reservation changed",
-            ));
-        }
-        let (committed, _) =
-            self.selection
-                .commit_reserved(operation, self.approval, Some(reservation))?;
-        Ok(committed)
-    }
-
     pub(in crate::kernel::active_response_coordinator) fn check_committed(
         &self,
         operation: &AdmissionOperation,

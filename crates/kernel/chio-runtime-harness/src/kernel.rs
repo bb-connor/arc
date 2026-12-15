@@ -316,6 +316,8 @@ fn pin_runtime_loopback_origin(
 pub(crate) struct LoopbackStores<'a> {
     pub(crate) authority: &'a chio_store_sqlite::SqliteAuthorityStore,
     pub(crate) receipt_store: &'a std::sync::Arc<chio_store_sqlite::SqliteReceiptStore>,
+    /// The run's custody of retained originals, shared by every step.
+    pub(crate) origins: &'a std::sync::Arc<chio_kernel::admission_operation::RetainedToolOrigins>,
 }
 
 pub(crate) fn execute_runtime_loopback_step(
@@ -391,15 +393,14 @@ pub(crate) fn execute_runtime_loopback_step(
                 "Chio runtime loopback receipt store install: {error}"
             ))
         })?;
-    // One process holds the originals the kernel retains during admission.
-    let origins = chio_kernel::test_support::RetainedTestOrigins::new();
+    // The run's custody holds the originals the kernel retains during admission.
     kernel
         .set_durable_admission_store(
             admission_store.clone(),
             outcome_store,
             fence.clone(),
-            origins.clone(),
-            origins,
+            stores.origins.clone(),
+            stores.origins.clone(),
         )
         .map_err(|error| {
             RuntimeLoopbackError::message(format!(

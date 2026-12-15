@@ -1,4 +1,5 @@
 use super::*;
+use chio_core::crypto::{DisjointRoleKeys, Signer};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CrashBoundary {
@@ -93,19 +94,28 @@ pub fn run_crash_reopen(boundary: CrashBoundary) -> Result<(), String> {
     let files = CrashFiles::new(boundary);
     let receipt = Keypair::generate();
     let receipt_key = receipt.public_key();
+    let config = kernel_config_with_receipt(receipt)?;
+    // The store records issued capability lineage under the Capability slot.
+    let issuer = config
+        .authorities
+        .capability()
+        .public_key()
+        .map_err(|error| format!("read Capability key: {error}"))?;
+    let issuers = Arc::new(
+        DisjointRoleKeys::from_pins([(AuthorityRole::Capability, issuer)])
+            .map_err(|error| format!("pin Capability key: {error}"))?,
+    );
     let sqlite_receipts = Arc::new(
         SqliteReceiptStore::open(&files.receipts, receipt_trust(receipt_key.clone())?)
-            .map_err(|error| format!("open receipt database: {error}"))?,
+            .map_err(|error| format!("open receipt database: {error}"))?
+            .with_export_signer_keys(issuers.clone()),
     );
     let sqlite_budget = Arc::new(
         SqliteBudgetStore::open(&files.budget)
             .map_err(|error| format!("open budget database: {error}"))?,
     );
-    let mut kernel = ChioKernel::new_with_clock(
-        kernel_config_with_receipt(receipt)?,
-        chio_test_support::clock::clock(),
-    )
-    .map_err(|error| error.to_string())?;
+    let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())
+        .map_err(|error| error.to_string())?;
     configure_ephemeral_dst_kernel(&mut kernel)?;
     let crash_store: Arc<dyn ReceiptStore> = Arc::new(CrashReceiptStore {
         inner: Arc::clone(&sqlite_receipts),
@@ -153,7 +163,8 @@ pub fn run_crash_reopen(boundary: CrashBoundary) -> Result<(), String> {
 
     let reopened_receipts =
         SqliteReceiptStore::open_existing(&files.receipts, receipt_trust(receipt_key)?)
-            .map_err(|error| format!("reopen receipt database: {error}"))?;
+            .map_err(|error| format!("reopen receipt database: {error}"))?
+            .with_export_signer_keys(issuers);
     let recovered = reopened_receipts
         .list_tool_receipts(8, Some(&capability.id), None, None, None)
         .map_err(|error| format!("read recovered receipts: {error}"))?;
@@ -228,6 +239,28 @@ pub fn run_child_flush_mutation(seed: u64, suppress_child_append: bool) -> Resul
     let session_id = kernel
         .open_session(agent.public_key().id().to_hex(), vec![capability.clone()])
         .map_err(|error| format!("open child session: {error}"))?;
+    // Session tool calls require an authenticated session tenant.
+    kernel
+        .set_session_auth_context(
+            &session_id,
+            SessionAuthContext::streamable_http_oauth_bearer_with_claims(
+                OAuthBearerSessionAuthInput {
+                    principal: Some("dst-agent".to_string()),
+                    issuer: Some("https://issuer.dst.example".to_string()),
+                    subject: Some("dst-agent".to_string()),
+                    audience: Some("chio-mcp".to_string()),
+                    scopes: vec!["mcp:invoke".to_string()],
+                    federated_claims: OAuthBearerFederatedClaims {
+                        tenant_id: Some("dst-tenant".to_string()),
+                        ..OAuthBearerFederatedClaims::default()
+                    },
+                    enterprise_identity: None,
+                    token_fingerprint: Some("dst-token".to_string()),
+                    origin: None,
+                },
+            ),
+        )
+        .map_err(|error| format!("authenticate child session: {error}"))?;
     kernel
         .activate_session(&session_id)
         .map_err(|error| format!("activate child session: {error}"))?;

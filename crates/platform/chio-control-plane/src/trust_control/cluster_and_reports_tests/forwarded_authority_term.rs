@@ -18,7 +18,7 @@ impl Operation {
                     State(state),
                     headers,
                     Json(IssueCapabilityRequest {
-                        subject_public_key: Keypair::generate().public_key().to_text(),
+                        subject_public_key: crate::test_keys::pk1(ISSUED_SUBJECT_SEED),
                         scope: ChioScope::default(),
                         ttl_seconds: 60,
                         runtime_attestation: None,

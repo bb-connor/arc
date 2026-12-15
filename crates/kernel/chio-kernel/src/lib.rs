@@ -255,12 +255,13 @@ pub use approval::{
 pub use authority::{
     capability_security_binding, ensure_capability_export_schema,
     ensure_capability_issuance_supported, sign_capability_export_with,
-    validate_issued_capability_response, validate_issued_capability_response_at,
-    validate_issued_capability_response_with_binding,
+    sign_reputation_credential_with, validate_issued_capability_response,
+    validate_issued_capability_response_at, validate_issued_capability_response_with_binding,
     validate_issued_capability_response_with_binding_at, AuthoritySnapshot, AuthorityStatus,
     AuthorityStoreError, AuthorityTrustedKeySnapshot, CapabilityAuthority,
     CapabilityAuthorityWorkloadBinding, CapabilityIssuanceContext, Clock, ClockError,
     GovernedCapabilityAuthority, LocalCapabilityAuthority, SystemClock,
+    REPUTATION_CREDENTIAL_SCHEMA,
 };
 #[cfg(not(loom))]
 pub use budget_store::{BudgetStore, BudgetStoreError, BudgetUsageRecord, InMemoryBudgetStore};
@@ -674,7 +675,7 @@ pub use kernel::{
     CapabilityIssuancePolicy,
     ChildReceiptLog, ChioKernel, ClientDenialCode, DispatchCommittedActiveResponseResume,
     FederationTreatyAdmissionBinding, FederationTreatyVerification, FreshActiveResponseCommit,
-    FreshActiveResponsePreparation, FreshAutomaticResponsePreparation,
+    FreshActiveResponseFailure, FreshActiveResponsePreparation, FreshAutomaticResponsePreparation,
     GovernedActiveResponseReservation, GovernedSecurityRuntimePublication,
     GovernedSecurityRuntimeStatus, Guard, GuardContext, GuardDecision, HotPathDeadlineConfig,
     HotPathStage, KernelBuildError, KernelConfig, KernelError, MemoryBudgetConfig,

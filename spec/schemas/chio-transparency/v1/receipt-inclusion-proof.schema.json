@@ -52,12 +52,7 @@
     "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "hash": { "type": "string", "pattern": "^(0x)?[0-9a-f]{64}$" },
     "canonicalHash": { "type": "string", "pattern": "^0x[0-9a-f]{64}$" },
-    "publicKey": {
-      "type": "string",
-      "minLength": 3460,
-      "maxLength": 3460,
-      "pattern": "^pk1\\.[A-Za-z0-9_-]*$"
-    },
+    "keyId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "signature": {
       "type": "string",
       "minLength": 6175,
@@ -75,7 +70,7 @@
         "tree_size",
         "merkle_root",
         "issued_at",
-        "kernel_key"
+        "signer"
       ],
       "properties": {
         "schema": { "const": "chio.checkpoint_statement.v1" },
@@ -85,7 +80,7 @@
         "tree_size": { "type": "integer", "minimum": 1 },
         "merkle_root": { "$ref": "#/$defs/canonicalHash" },
         "issued_at": { "type": "integer", "minimum": 1 },
-        "kernel_key": { "$ref": "#/$defs/publicKey" },
+        "signer": { "$ref": "#/$defs/keyId" },
         "previous_checkpoint_sha256": { "$ref": "#/$defs/sha256" },
         "chain_root": { "$ref": "#/$defs/canonicalHash" }
       },

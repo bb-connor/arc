@@ -10,10 +10,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use chio_core::capability::{
+    attenuation::scope_hash,
     scope::{ChioScope, MonetaryAmount, Operation, ToolGrant},
     token::CapabilityToken,
 };
-use chio_core::crypto::{sha256_hex, Keypair};
+use chio_core::crypto::{sha256_hex, AuthorityRole, Keypair};
 use chio_core::receipt::body::ChioReceipt;
 use chio_kernel::admission_operation::DurableAdmissionMode;
 use chio_kernel::settlement_observer::{run_observer, SettlementObserverStatus};
@@ -253,12 +254,18 @@ fn receipt_keypair() -> Keypair {
 }
 
 fn kernel_config() -> Result<KernelConfig, KernelError> {
+    let internal = |error: &dyn std::fmt::Display| KernelError::Internal(error.to_string());
+    let authorities = role_authorities(receipt_keypair()).map_err(|error| internal(&error))?;
+    // The test pins its own issuance policy as the Capability slot's root.
+    let issuer = authorities
+        .key_id(AuthorityRole::Capability)
+        .ok_or_else(|| internal(&"Capability slot"))?;
+    let root = scope_hash(&scope()).map_err(|error| internal(&error))?;
     Ok(KernelConfig {
-        authorities: role_authorities(receipt_keypair())
-            .map_err(|error| KernelError::Internal(error.to_string()))?,
+        authorities,
         verify_only_keys: Default::default(),
         capability_issuers: Default::default(),
-        capability_trust_roots: Default::default(),
+        capability_trust_roots: [(issuer, root)].into(),
         max_delegation_depth: 5,
         policy_hash: sha256_hex(b"settlement-routing-sqlite-test-policy"),
         allow_sampling: false,

@@ -52,10 +52,6 @@ pub enum WeightsError {
     #[error("model card signature rejected")]
     SignatureRejected,
 
-    /// A historical lineage record provides no publisher authorization.
-    #[error("legacy model card anchor cannot establish publisher authority")]
-    LegacyAnchorUnsupported,
-
     /// The supplied authority time precedes issuance.
     #[error("model card is not yet valid")]
     NotYetValid,
@@ -109,8 +105,7 @@ impl WeightsError {
             Self::TrustedSignersUnconfigured
             | Self::InvalidTrustedSigners
             | Self::SignerUntrusted
-            | Self::SignatureRejected
-            | Self::LegacyAnchorUnsupported => "urn:chio:error:weights:bundle-rejected",
+            | Self::SignatureRejected => "urn:chio:error:weights:bundle-rejected",
             Self::SchemaUnavailable => "urn:chio:error:weights:schema-rejected",
             Self::NotYetValid => chio_security_types::clock::ClockError::NotYetValid.code(),
             Self::Clock(error) => error.code(),

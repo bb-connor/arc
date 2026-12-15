@@ -35,7 +35,7 @@ describe the scenario, with no live kernel invocation.
 | --- | --- | --- |
 | `control-path export` | `--output <empty-dir> --role-seed-dir <dir> --authority-pins <file>` | Writes and reconciles the scenario package. |
 | `control-path validate` | `--output <empty-dir> --role-seed-dir <dir> --authority-pins <file>` | Exports under `control-path/` and writes validation and decision JSON. |
-| `siem-export` | `--receipt-db <path> --cursor-db <path>` | Polls receipts and delivers them to configured consumers until interrupted. |
+| `siem-export` | `--receipt-db <path> --cursor-db <path> --authority-pins <path>` | Polls receipts and delivers them to configured consumers until interrupted. |
 
 Global `--json` controls the two package commands' stdout. `control-path validate`
 generates its own package; it takes no existing package as input.
@@ -62,13 +62,13 @@ backends. Delivery follows the manager's at-least-once retry semantics.
 | `CHIO_SIEM_WEBHOOK_BEARER_TOKEN` | Optional webhook authentication secret. |
 | `CHIO_SIEM_ALERT_PAGERDUTY_ROUTING_KEY`, `CHIO_SIEM_ALERT_PAGERDUTY_ENDPOINT` | Enable PagerDuty and optionally override its endpoint. |
 | `CHIO_SIEM_ALERT_OPSGENIE_API_KEY`, `CHIO_SIEM_ALERT_OPSGENIE_ENDPOINT` | Enable OpsGenie and optionally override its endpoint. |
-| `CHIO_SIEM_TRUSTED_KERNEL_KEYS` | JSON array of independent Receipt `pk1.` pins, required when paging is enabled. |
 | `CHIO_SIEM_METRICS_ADDR` | Plain HTTP scrape address, default `127.0.0.1:9090`. |
 
-Signer configuration accepts 1 through 64 unique canonical `pk1.` keys within
-1 MiB. Invalid explicit configuration rejects SOC-only startup too; unset pins
-are allowed for SOC-only export. Pins must come from operator custody, and the
-same Receipt pins authenticate ingestion and paging. The metrics listener has no
+`--authority-pins` is required: the authority registration naming the
+capability, subject, receipt and checkpoint `pk1.` keys, the same file the
+export path pins. Its Receipt pin authenticates ingestion, paging and the
+receipt-log watchdog, and its Checkpoint pin verifies checkpoints. Without it
+serve refuses to start. Pins must come from operator custody. The metrics listener has no
 TLS or authentication; deployment networking must control access when rebinding.
 A scrape bind failure logs and leaves the export loop running.
 

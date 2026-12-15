@@ -61,6 +61,7 @@ pub mod fiscal_state_recovery;
 pub mod issuance;
 pub mod key_admin;
 mod keyring_runtime;
+pub mod passport_attestation;
 pub mod passport_revocation;
 pub mod passport_revocation_feed;
 pub mod passport_revocation_mirror;
@@ -275,6 +276,8 @@ pub fn load_or_create_authority_keypair(path: &Path) -> Result<Keypair, CliError
     }
 }
 
+mod export_registration;
+pub use export_registration::{ExportAuthorityRegistration, EXPORT_REGISTRATION_MAX_BYTES};
 mod pinned_key_file;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_keys;

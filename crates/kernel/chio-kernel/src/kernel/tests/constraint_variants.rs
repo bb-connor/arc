@@ -28,7 +28,7 @@ fn kernel_denies_memory_write_to_disallowed_store() {
         }],
         ..ChioScope::default()
     };
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     let allowed = make_request_with_arguments(
         "req-mem-allow",
@@ -86,7 +86,7 @@ fn kernel_allows_action_when_unaffected_by_new_constraint() {
         }],
         ..ChioScope::default()
     };
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     // No recipient/audience/to/channel keys are present so the
     // AudienceAllowlist constraint is not activated.
@@ -194,6 +194,14 @@ fn kg4_external_tokens_deny_before_sibling_fallback_without_tool_effects() {
                 constrained.server_id = "other-db".to_string();
             }
             grants.push(constrained);
+            // Pin the external issuer to this policy so only the
+            // constraint check can refuse it.
+            kernel
+                .set_capability_trust_root(
+                    issuer.public_key(),
+                    scope_hash(&make_scope(grants.clone())).unwrap(),
+                )
+                .unwrap();
             let cap = externally_signed_domain_capability(&issuer, &subject, grants);
             let request = make_request_with_arguments(
                 &cap.id,
@@ -315,7 +323,7 @@ fn kernel_allows_tool_call_when_model_is_in_allowlist() {
         }],
         ..ChioScope::default()
     };
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     let mut request = make_request_with_arguments(
         "req-model-allow",
@@ -363,7 +371,7 @@ fn kernel_denies_tool_call_when_model_is_not_in_allowlist() {
         }],
         ..ChioScope::default()
     };
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     let mut request = make_request_with_arguments(
         "req-model-deny",
@@ -544,7 +552,7 @@ fn kernel_denies_memory_write_matching_deny_pattern() {
         }],
         ..ChioScope::default()
     };
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     let benign = make_request_with_arguments(
         "req-benign",

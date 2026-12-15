@@ -3,6 +3,7 @@
 use chio_kernel::admission_operation::{AdmissionDigest, AdmissionIdentifier};
 use chio_kernel::dpop::authority::{DpopReplayAuthority, DpopReplayAuthorityInput};
 use chio_kernel::dpop::replay_source::{DpopReplaySourceBinding, DpopReplaySourcePort};
+use chio_kernel::test_support::RetainedTestOrigins;
 use chio_kernel::{dpop::DpopNonceStore, ChioKernel};
 use chio_store_sqlite::SqliteAuthorityStore;
 use std::{error::Error, sync::Arc};
@@ -86,10 +87,13 @@ impl ActivatedDpopAuthority {
             return Err("DPoP fixture source did not activate".into());
         }
         kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
+        let origins = RetainedTestOrigins::new();
         kernel.set_durable_admission_store(
             operations,
             Arc::new(authority.tool_outcome_store()),
             fence,
+            origins.clone(),
+            origins,
         )?;
         kernel.set_operation_owned_dpop_authority(domain.clone())?;
         Ok(Self {

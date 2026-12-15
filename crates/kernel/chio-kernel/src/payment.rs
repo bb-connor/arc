@@ -1022,7 +1022,7 @@ fn merge_json_values(
 
 #[cfg(test)]
 mod tests {
-    use super::test_http::spawn_once_json_server;
+    use super::test_http::{header_value, spawn_once_json_server};
     use super::*;
 
     fn hold_placed_payment_journal() -> PaymentJournalRecord {
@@ -1418,7 +1418,10 @@ mod tests {
 
         let request = request_rx.recv().expect("request should be captured");
         assert!(request.starts_with("POST /commerce/authorize HTTP/1.1"));
-        assert!(request.contains("Authorization: Bearer acp-secret"));
+        assert_eq!(
+            header_value(&request, "authorization"),
+            Some("Bearer acp-secret")
+        );
         assert!(request.contains(ACP_AUTHORIZE_REQUEST_SCHEMA));
         assert!(request.contains("\"request\":{"));
         assert!(request.contains("\"commerce\":{"));

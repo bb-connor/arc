@@ -1537,12 +1537,16 @@ mod capital_and_liability_tests {
         CapitalExecutionRail,
         TrustedCapitalAuthority,
     ) {
-        let treasury = chio_core::crypto::Keypair::generate();
-        let custodian = chio_core::crypto::Keypair::generate();
+        use chio_core::crypto::AuthorityRole;
+        const TREASURY_SEED: u8 = 81;
+        const CUSTODIAN_SEED: u8 = 82;
+        let treasury = crate::test_keys::keypair(TREASURY_SEED);
+        let custodian = crate::test_keys::keypair(CUSTODIAN_SEED);
         let authority_chain = vec![
             CapitalExecutionAuthorityStep::signed(
                 CapitalExecutionRole::OperatorTreasury,
-                &treasury,
+                &crate::test_keys::key_id(TREASURY_SEED),
+                &crate::test_keys::role_signer(TREASURY_SEED, AuthorityRole::Subject),
                 9,
                 30,
                 None,
@@ -1550,7 +1554,8 @@ mod capital_and_liability_tests {
             .test_unwrap(),
             CapitalExecutionAuthorityStep::signed(
                 CapitalExecutionRole::Custodian,
-                &custodian,
+                &crate::test_keys::key_id(CUSTODIAN_SEED),
+                &crate::test_keys::role_signer(CUSTODIAN_SEED, AuthorityRole::Subject),
                 9,
                 30,
                 None,
@@ -1594,7 +1599,7 @@ mod capital_and_liability_tests {
     fn capital_envelope_refuses_chain_signed_outside_trusted_capital_authority() {
         let (authority_chain, window, rail, _) = capital_authority_fixture();
         let foreign =
-            TrustedCapitalAuthority::new(vec![chio_core::crypto::Keypair::generate().public_key()])
+            TrustedCapitalAuthority::new(vec![crate::test_keys::public_key(83)])
                 .test_unwrap();
 
         let error =

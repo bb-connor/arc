@@ -1594,8 +1594,7 @@ fn verify_mutation_receipt(
     if mutation.schema != FINDING_POOL_MUTATION_SCHEMA_V1
         || receipt.capability_id != mutation.allocation_envelope_sha256
         || receipt.tenant_id.as_deref() != mutation.tenant_id.as_deref()
-        || receipt.tool_server != "chio-kernel"
-        || receipt.tool_name != "finding_pool_mutation"
+        || receipt.wrapper_schema() != CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA
         || receipt.decision != Some(chio_core::receipt::decision::Decision::Allow)
         || receipt.timestamp
             != parse_units(

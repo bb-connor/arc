@@ -3,12 +3,20 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use chio_core_types::canonical::UntrustedJsonText;
 use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
 use serde::Deserialize;
 
 use crate::{ChioPackageError, VENDORS};
 
 pub const LOOPBACK_ROLE_SEEDS_SCHEMA: &str = "chio.attest-loopback.role-seeds.v1";
+
+/// Largest accepted role-seeds document. Twelve role holders (six
+/// authorities plus a DSSE and a Receipt seed for each of the three vendors)
+/// at 64 hex characters are 768 bytes. Member names, vendor ids and two-space
+/// pretty printing bring the committed fixture to 1,319 bytes. 4 KiB leaves
+/// headroom for formatting and refuses anything larger.
+pub const ROLE_SEEDS_MAX_BYTES: usize = 4 * 1024;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -56,10 +64,16 @@ pub struct LoopbackRoleSeeds {
 
 impl LoopbackRoleSeeds {
     /// Parse a `chio.attest-loopback.role-seeds.v1` document. Vendors must
-    /// be listed in loopback step order, and no seed may repeat.
+    /// be listed in loopback step order, and no seed may repeat. The decode
+    /// is bounded and refuses duplicate members. Its error names only the
+    /// refusal rule, never the input, because the input holds seed material.
     pub fn from_json(json: &str) -> Result<Self, ChioPackageError> {
-        let document: RoleSeedsDocument = serde_json::from_str(json)
-            .map_err(|error| ChioPackageError::Json(error.to_string()))?;
+        let document: RoleSeedsDocument =
+            UntrustedJsonText::from_wire(json.as_bytes(), ROLE_SEEDS_MAX_BYTES)
+                .and_then(|input| input.decode_document())
+                .map_err(|error| {
+                    ChioPackageError::Json(format!("role seeds refused: {}", error.code()))
+                })?;
         if document.schema != LOOPBACK_ROLE_SEEDS_SCHEMA {
             return Err(ChioPackageError::UnsupportedSchema(document.schema));
         }
