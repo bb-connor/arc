@@ -2,7 +2,10 @@ use std::sync::Mutex;
 
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::crypto::Keypair;
-use chio_kernel::{ChioKernel, KernelConfig, KernelError, ToolServerConnection};
+use chio_kernel::test_support::edge::{
+    make_pinned_capability, role_authorities, test_kernel_config,
+};
+use chio_kernel::{ChioKernel, KernelError, ToolServerConnection};
 use chio_manifest::{ToolDefinition, ToolManifest};
 use chio_mcp_adapter::adapter::{McpAdapter, McpAdapterConfig};
 use chio_mcp_adapter::edge::{
@@ -39,48 +42,32 @@ impl ToolServerConnection for EchoServer {
 }
 
 fn make_edge() -> ChioMcpEdge {
-    let authority = Keypair::generate();
-    let config = KernelConfig {
-        keypair: authority.clone(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 5,
-        policy_hash: "edge-policy".to_string(),
-        allow_sampling: true,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    };
-    let mut kernel = ChioKernel::new(config);
+    let authorities = role_authorities(Keypair::generate()).test_expect("test authorities build");
+    let mut config = test_kernel_config(authorities);
+    config.allow_sampling = true;
+    let mut kernel = ChioKernel::new(config).test_expect("test kernel builds");
     kernel.register_tool_server(Box::new(EchoServer));
 
     let agent = Keypair::generate();
-    let capabilities = vec![kernel
-        .issue_capability(
-            &agent.public_key(),
-            ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: "srv".to_string(),
-                    tool_name: "echo_json".to_string(),
-                    operations: vec![Operation::Invoke],
-                    constraints: vec![],
-                    max_invocations: None,
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
-                }],
-                ..ChioScope::default()
-            },
-            300,
-        )
-        .test_unwrap()];
+    let capabilities = vec![make_pinned_capability(
+        &kernel,
+        &agent.public_key(),
+        ChioScope {
+            grants: vec![ToolGrant {
+                server_id: "srv".to_string(),
+                tool_name: "echo_json".to_string(),
+                operations: vec![Operation::Invoke],
+                constraints: vec![],
+                max_invocations: None,
+                max_cost_per_invocation: None,
+                max_total_cost: None,
+                dpop_required: None,
+            }],
+            ..ChioScope::default()
+        },
+        300,
+    )
+    .test_unwrap()];
     let manifest_key = Keypair::generate();
 
     ChioMcpEdge::new(

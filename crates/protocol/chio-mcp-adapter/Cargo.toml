@@ -42,6 +42,7 @@ arbitrary = { version = "1", features = ["derive"], optional = true }
 fuzz = ["dep:arbitrary"]
 
 [dev-dependencies]
+chio-kernel = { workspace = true, features = ["test-support"] }
 chio-test-support = { workspace = true }
 
 [lints]
