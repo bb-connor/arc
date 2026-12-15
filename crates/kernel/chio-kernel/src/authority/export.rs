@@ -49,7 +49,8 @@ mod tests {
     use super::*;
     use crate::authority::{CapabilityAuthority, GovernedCapabilityAuthority, SystemClock};
     use chio_core::capability::token::CHIO_CAPABILITY_SCHEMA;
-    use chio_core::crypto::{schema_role_rows, verify_wrapped_bytes, AuthorityRole, Keypair};
+    use chio_core::crypto::{verify_wrapped_bytes, AuthorityRole, Keypair};
+    use chio_core::signed_artifact::schema_role_rows;
     use std::sync::Arc;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
