@@ -449,10 +449,10 @@ fn assert_not_stranded(governed: &Governed) {
     );
 }
 
-/// No fresh-chain path leaves a governed reservation in ApprovalReserved. A
-/// refused commit returns the owner, the exact retry commits, a cancel through
-/// the owner ends Cancelled, and a definitive denial compensates with its
-/// typed error.
+/// No fresh-chain path leaves a governed reservation in ApprovalReserved
+/// without an owner. A refused commit returns the owner, the exact retry
+/// commits, a cancel through the owner ends Cancelled, and a definitive denial
+/// compensates with its typed error.
 #[test]
 fn fresh_chain_never_leaves_a_governed_reservation_in_approval_reserved() {
     // A refused commit returns the owner; the exact retry commits.
@@ -477,9 +477,15 @@ fn fresh_chain_never_leaves_a_governed_reservation_in_approval_reserved() {
         .commit_fresh_active_response(&forged, owner)
         .map(drop)
         .unwrap_err();
-    assert_not_stranded(&retried);
+    // ApprovalReserved is legitimate only while an owner holds it.
     retried.owner = Some(*failure.retry.expect("a refused commit returns the owner"));
-    assert_eq!(state(&retried).1, ReplayReservationState::Reserved);
+    assert_eq!(
+        state(&retried),
+        (
+            AdmissionOperationState::ApprovalReserved,
+            ReplayReservationState::Reserved
+        )
+    );
     commit_original(retried);
 
     // A cancel through the owner ends Cancelled.
@@ -542,7 +548,7 @@ fn expired_termination_refuses_before_plan_expiry() {
     let before = preparation(&governed.runtime, &governed.prepared);
     let refused = terminate_expired(&governed);
     assert!(
-        matches!(refused, Err(KernelError::GovernedTransactionDenied(_))),
+        matches!(refused, Err(KernelError::ActiveResponseNeverCommitted(_))),
         "{refused:?}"
     );
     assert_eq!(preparation(&governed.runtime, &governed.prepared), before);
@@ -551,7 +557,10 @@ fn expired_termination_refuses_before_plan_expiry() {
 
 #[test]
 fn expired_termination_closes_a_never_committed_preparation_once() {
-    let governed = governed();
+    let mut governed = governed();
+    // Expired termination is the path without the original preparation, as
+    // after a restart; dropping the owner releases its terminal slot.
+    drop(governed.owner.take());
     let _expired = after_plan_expiry(&governed);
     terminate_expired(&governed).unwrap();
     assert_compensated(&governed);
