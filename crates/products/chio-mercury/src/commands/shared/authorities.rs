@@ -2,27 +2,13 @@
 //! custody and the public registration is supplied separately, so an export
 //! never chooses the keys it is later verified under.
 
-use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
-use chio_control_plane::{CliError, RoleSeedDirectory};
+use chio_control_plane::{CliError, ExportAuthorityRegistration, RoleSeedDirectory};
 use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey, RoleSigner};
 use chio_core::root_authority::VerifierTrust;
 use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
-use serde::Deserialize;
-
-const MAX_REGISTRATION_BYTES: u64 = 32 * 1024;
-
-/// Public keys registered for Mercury exports, one per purpose.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Registration {
-    capability: PublicKey,
-    subject: PublicKey,
-    receipt: PublicKey,
-    checkpoint: PublicKey,
-}
 
 /// Independently pinned Receipt and Checkpoint keys for package verification.
 pub(crate) struct MercuryPins {
@@ -123,20 +109,7 @@ impl MercuryAuthorities {
     /// A missing seed, a key reused across purposes or a seed that differs
     /// from its pin refuses the export before anything is signed.
     pub(crate) fn load(seed_dir: &Path, pins: &Path) -> Result<Self, CliError> {
-        let mut bytes = Vec::new();
-        std::fs::File::open(pins)?
-            .take(MAX_REGISTRATION_BYTES + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > MAX_REGISTRATION_BYTES {
-            return Err(CliError::cli_other_error(
-                "authority registration exceeds 32 KiB",
-            ));
-        }
-        let registration: Registration = serde_json::from_slice(&bytes).map_err(|_| {
-            CliError::cli_other_error(
-                "authority registration must name exactly capability, subject, receipt and checkpoint pk1. keys",
-            )
-        })?;
+        let registration = ExportAuthorityRegistration::load(pins)?;
         let directory = RoleSeedDirectory::new(seed_dir);
         Self::assemble(registration, |role, pin, enrolled| {
             directory.load_pinned(role, pin, enrolled)
@@ -144,7 +117,7 @@ impl MercuryAuthorities {
     }
 
     pub(crate) fn assemble(
-        registration: Registration,
+        registration: ExportAuthorityRegistration,
         mut load: impl FnMut(
             AuthorityRole,
             &PublicKey,
@@ -223,8 +196,8 @@ pub(crate) mod tests {
         Keypair::from_seed(&[seed; 32]).public_key()
     }
 
-    pub(crate) fn registration(seeds: [u8; 4]) -> Registration {
-        Registration {
+    pub(crate) fn registration(seeds: [u8; 4]) -> ExportAuthorityRegistration {
+        ExportAuthorityRegistration {
             capability: pin(seeds[0]),
             subject: pin(seeds[1]),
             receipt: pin(seeds[2]),

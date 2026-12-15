@@ -40,14 +40,14 @@ DECODER_KINDS = {
 
 # The reviewed debt cohort survives scoped caller repairs and direct-site
 # migrations. Removing or promoting it requires an explicit source-gate review.
-RAW_INPUT_BASELINE_IDENTITIES_SHA256 = "049948d58a6c6c1ee334f7dd0886724dc786227068ee1df88b5be862318b2922"
+RAW_INPUT_BASELINE_IDENTITIES_SHA256 = "70b0b65ad3b78ca1a17bc54488b10075da4415886a0e2f41337bba558da06331"
 # Each retired helper names the inner reader that owns its single signed
 # decode and that reader's constructor. A distinct reader is private to the helper.
 RETIRED_DIRECT_HELPERS = {
     "crates/products/chio-mercury/src/commands/shared/utils.rs": (
         "read_json_file", "read_json_file_bounded", "from_wire"),
     "crates/sdk/chio-binding-helpers/src/receipt.rs": (
-        "parse_receipt_json", "parse_receipt_json", "new"),
+        "parse_receipt_json", "parse_receipt_json", "from_wire"),
     "crates/observability/chio-siem/src/manager.rs": (
         "decode_receipt_row", "decode_receipt_row", "new"),
     "crates/tooling/chio-trace-validate/src/decode.rs": (
@@ -63,11 +63,10 @@ RETIRED_DIRECT_FILES = {
         "verify_capability": "decode_signed", "verify_capability_with_context": "decode_signed"},
     "crates/sdk/chio-binding-helpers/src/canonical.rs": {"canonicalize_json_str": "decode_document"},
     "crates/sdk/chio-binding-helpers/src/capability.rs": {"parse_capability_json": "decode_signed"},
-    "crates/sdk/chio-binding-helpers/src/signing.rs": {"json_document": "decode_document"},
+    "crates/sdk/chio-binding-helpers/src/signing.rs": {"body": "decode_external"},
     "crates/sdk/chio-cpp-kernel-ffi/src/lib.rs": {
-        "sign_receipt_json_str": "decode_signed",
-        "sign_receipt_relaying_trusted_body_json_str": "decode_signed",
-        "verify_capability_json_str": "decode_signed", "verify_capability_with_context_json_str": "decode_signed"},
+        "receipt_body": "decode_signed",
+        "verify_capability": "decode_signed", "verify_capability_with_context": "decode_signed"},
 }
 
 
@@ -164,7 +163,9 @@ def retired_direct_contracts(catalog, found, files):
             if actual != expected:
                 errors.append(f"retired direct-reader contract changed: {path}")
             bound_path = ("crates/sdk/chio-binding-helpers/src/lib.rs"
-                          if path.startswith("crates/sdk/chio-binding-helpers/") else path)
+                          if path.startswith("crates/sdk/chio-binding-helpers/")
+                          else "crates/kernel/chio-kernel-browser/src/lib.rs"
+                          if path.startswith("crates/kernel/chio-kernel-browser/") else path)
             bound_hash = constant_hash(files.get(bound_path, ""), "MAX_JSON_INPUT_BYTES")
             if bound_hash is None or review.get("bound_source_sha256") != bound_hash:
                 errors.append(f"retired direct-reader bound constant changed: {path}")
@@ -467,14 +468,12 @@ def check(root, catalog):
         ):
             errors.append(f"proof implements Deserialize: {proof['type']}")
     for path, text in files.items():
-        if re.search(r"\.secret_bytes\s*\(", text) and path != catalog["frost_secret_owner"]:
-            errors.append(f"FROST plaintext extracted outside encrypted custody: {path}")
+        if re.search(r"\.secret_bytes\s*\(", text):
+            errors.append(f"FROST plaintext extracted after encrypted custody was retired: {path}")
         if "FrostAuthenticatedDkgPackage" in text:
             errors.append(f"removed shared FROST package reintroduced: {path}")
         if "with_strict_tenant_isolation" in text or "include_null_tenant" in text:
             errors.append(f"tenant compatibility fallback reintroduced: {path}")
-    if len(re.findall(r"\.secret_bytes\s*\(", files[catalog["frost_secret_owner"]])) != catalog["frost_secret_extraction_sites"]:
-        errors.append("encrypted custody FROST plaintext extraction inventory changed")
     return errors, found
 
 

@@ -61,5 +61,4 @@ not operate tools or settle purchases.
 
 - [Architecture](ARCHITECTURE.md)
 - [Protocol](../../../spec/PROTOCOL.md#643-transaction-passport-proof-root)
-- [chio-enterprise-export](../chio-enterprise-export/README.md)
 - [License](../../../LICENSE)
