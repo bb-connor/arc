@@ -78,6 +78,27 @@ impl GovernedApprovalReplayStore for RefuseLegacy {
     }
 }
 
+/// The operator policy every route request is issued under. Tests pin it
+/// independently of any submitted token, including after a kernel reopen.
+fn policy_scope(limits: &[u32]) -> ChioScope {
+    ChioScope {
+        grants: limits
+            .iter()
+            .map(|limit| ToolGrant {
+                server_id: "approval-server".into(),
+                tool_name: "tool".into(),
+                operations: vec![Operation::Invoke],
+                constraints: vec![Constraint::GovernedIntentRequired],
+                max_invocations: Some(*limit),
+                max_cost_per_invocation: None,
+                max_total_cost: None,
+                dpop_required: None,
+            })
+            .collect(),
+        ..Default::default()
+    }
+}
+
 struct Route {
     fixture: Fixture,
     binding: GovernedApprovalAuthorityBindingV1,
@@ -117,24 +138,11 @@ impl Route {
 
     fn request(&self, id: &str, limits: &[u32]) -> AnchoredTestResult<ToolCallRequest> {
         let agent = Keypair::generate();
+        let scope = policy_scope(limits);
+        crate::test_authority::pin_capability_scope(&self.kernel, &scope)?;
         let capability = self.kernel.issue_capability(
             &agent.public_key(),
-            ChioScope {
-                grants: limits
-                    .iter()
-                    .map(|limit| ToolGrant {
-                        server_id: "approval-server".into(),
-                        tool_name: "tool".into(),
-                        operations: vec![Operation::Invoke],
-                        constraints: vec![Constraint::GovernedIntentRequired],
-                        max_invocations: Some(*limit),
-                        max_cost_per_invocation: None,
-                        max_total_cost: None,
-                        dpop_required: None,
-                    })
-                    .collect(),
-                ..Default::default()
-            },
+            scope,
             300,
         )?;
         let arguments = serde_json::json!({"record": id});
