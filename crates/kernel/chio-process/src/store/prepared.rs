@@ -2,7 +2,8 @@
 use super::{read_process, require_running, Store};
 use crate::{ProcessError, MAX_STATE_BLOB_BYTES};
 use chio_core_types::capability::token::CapabilityToken;
-use chio_core_types::{canonical_json_bytes, sha256_hex, Keypair};
+use chio_core_types::crypto::RoleSigner;
+use chio_core_types::{canonical_json_bytes, sha256_hex};
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
 
@@ -12,7 +13,7 @@ impl Store {
         process_id: &str,
         operation_key: &str,
         binding: &str,
-        prepare: impl FnOnce(&CapabilityToken, &Keypair) -> Result<Value, ProcessError>,
+        prepare: impl FnOnce(&CapabilityToken, &RoleSigner) -> Result<Value, ProcessError>,
     ) -> Result<Value, ProcessError> {
         crate::validate_id(operation_key)?;
         if binding.len() != 64
@@ -51,16 +52,8 @@ impl Store {
         if count >= process.limits.max_calls {
             return Err(ProcessError::Limit("prepared invocations"));
         }
-        let seed = zeroize::Zeroizing::new(tx.query_row(
-            "SELECT seed_hex FROM process_delegation_keys WHERE process_id=?1",
-            [process_id],
-            |row| row.get::<_, String>(0),
-        )?);
-        let key = Keypair::from_seed_hex(&seed)?;
-        if key.public_key().id() != process.capability.subject {
-            return Err(ProcessError::Conflict);
-        }
-        let value = prepare(&process.capability, &key)?;
+        let key = super::children::process_signer(&tx, &self.signers, &process)?;
+        let value = prepare(&process.capability, key)?;
         let bytes = canonical_json_bytes(&value)?;
         if bytes.len() > MAX_STATE_BLOB_BYTES {
             return Err(ProcessError::Invalid("prepared invocation is too large"));

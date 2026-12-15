@@ -88,7 +88,7 @@ fn mcp_serve_http_adapted_server_call_binds_its_verified_cage_launch() {
         ),
         receipt_id,
     );
-    let launch_signer = chio_core::PublicKey::from_hex(
+    let launch_signer = chio_core::PublicKey::from_text(
         receipt_policy["trusted_signer_public_key"]
             .as_str()
             .expect("trusted cage receipt signer"),

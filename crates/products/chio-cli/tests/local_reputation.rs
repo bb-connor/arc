@@ -731,53 +731,15 @@ fn cli_reputation_local_surfaces_imported_trust_guardrails() {
 }
 
 #[test]
-fn cli_reputation_compare_reports_drift_against_fresh_passport() {
+fn cli_reputation_compare_refuses_without_trust_service() {
+    // Passport issuers verify only under the trust service's Capability keys
+    // and pinned partner issuers, so a local compare refuses before it reads
+    // the passport or the receipt store.
     let temporary = chio_test_support::private_tempdir().expect("private fixture directory");
     let dir = temporary.path();
     let receipt_db_path = dir.join("receipts.sqlite3");
-    let budget_db_path = dir.join("budgets.sqlite3");
     let passport_path = dir.join("passport.json");
-    let signing_seed_path = dir.join("authority-seed.txt");
-    let verifier_policy_path = dir.join("passport-verifier.yaml");
-
-    // The portable passport scorecard and the local scorecard must trust the
-    // same receipt-signing kernel key for the drift to be zero. Pre-create the
-    // signing keypair, sign the seeded receipts with it, and feed the same seed
-    // to `passport create` (--signing-seed-file) and `reputation compare`
-    // (--authority-seed-file).
-    let kernel_kp = Keypair::generate();
-    std::fs::write(&signing_seed_path, kernel_kp.seed_hex()).expect("write signing seed");
-    let subject_kp = Keypair::generate();
-    let subject_hex =
-        seed_subject_history(&receipt_db_path, &budget_db_path, &subject_kp, &kernel_kp);
-
-    create_passport(
-        &receipt_db_path,
-        &budget_db_path,
-        &subject_hex,
-        &passport_path,
-        &signing_seed_path,
-    );
-
-    let passport: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&passport_path).expect("read passport"))
-            .expect("parse passport");
-    let issuer_did = passport["credentials"][0]["issuer"]
-        .as_str()
-        .expect("issuer did")
-        .to_string();
-    let composite_score = passport["credentials"][0]["credentialSubject"]["metrics"]
-        ["composite_score"]["value"]
-        .as_f64()
-        .expect("composite score");
-    std::fs::write(
-        &verifier_policy_path,
-        format!(
-            "issuerAllowlist:\n  - \"{issuer_did}\"\nminCompositeScore: {}\nminReceiptCount: 2\nminLineageRecords: 1\n",
-            (composite_score - 0.01).max(0.0)
-        ),
-    )
-    .expect("write verifier policy");
+    let subject_hex = Keypair::generate().public_key().to_text();
 
     let output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
@@ -785,41 +747,26 @@ fn cli_reputation_compare_reports_drift_against_fresh_passport() {
             "--json",
             "--receipt-db",
             receipt_db_path.to_str().expect("receipt db path"),
-            "--budget-db",
-            budget_db_path.to_str().expect("budget db path"),
-            "--authority-seed-file",
-            signing_seed_path.to_str().expect("authority seed path"),
             "reputation",
             "compare",
             "--subject-public-key",
             &subject_hex,
             "--passport",
             passport_path.to_str().expect("passport path"),
-            "--verifier-policy",
-            verifier_policy_path.to_str().expect("verifier policy path"),
         ])
         .output()
         .expect("run chio reputation compare");
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        output.status.success(),
-        "chio reputation compare failed\nstdout:\n{}\nstderr:\n{}",
+        !output.status.success()
+            && stderr.contains("reputation compare verifies passport issuers")
+            && stderr.contains("use --control-url"),
+        "local compare was not refused\nstdout:\n{}\nstderr:\n{stderr}",
         String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
     );
-
-    let body: serde_json::Value =
-        serde_json::from_slice(&output.stdout).expect("parse reputation compare output");
-    assert_eq!(body["subjectKey"], subject_hex);
-    assert_eq!(body["subjectMatches"], true);
-    assert_eq!(body["passportEvaluation"]["accepted"], true);
-    assert_eq!(body["credentialDrifts"][0]["policyAccepted"], true);
-    assert_eq!(body["sharedEvidence"]["summary"]["matchingShares"], 0);
     assert!(
-        body["credentialDrifts"][0]["metrics"]["compositeScore"]["localMinusPortable"]
-            .as_f64()
-            .expect("composite drift")
-            .abs()
-            < 1e-9
+        !receipt_db_path.exists(),
+        "refusal opened the receipt store"
     );
 }
 

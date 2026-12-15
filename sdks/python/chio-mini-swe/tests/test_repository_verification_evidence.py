@@ -130,7 +130,7 @@ def native_report(monkeypatch):
     def authenticate(binary, *arguments):
         assert binary == "/fixture/chio"
         assert arguments[:4] == ("--json", "receipt", "verify", "--input")
-        assert arguments[5] == "--trusted-kernel-pubkey"
+        assert arguments[5] == "--trusted-receipt-key"
         assert arguments[4].read_bytes() == data
         assert arguments[6].read_bytes() == key
         calls.append((data, key))

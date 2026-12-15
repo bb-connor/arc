@@ -78,8 +78,9 @@ pub struct ExecutionNonce {
     /// Unix timestamp (seconds) when this nonce expires.
     /// Default: `now + 30`. Configurable via `ExecutionNonceConfig`.
     pub expires_at: u64,
-    /// The kernel's Ed25519 signature over canonical JSON of all fields
-    /// above. Tool servers verify this with the kernel's public key.
+    /// The kernel's ML-DSA-87 signature over the `chio.execution_nonce.v1`
+    /// signing wrapper of all fields above. Tool servers resolve the signer
+    /// through their pinned Dispatch-role keys.
     pub signature: Signature,
 }
 
@@ -812,9 +813,10 @@ pipeline.
 
 ### 4.2 Solution
 
-Require Ed25519 signatures on `.wasm` binaries. The signature is verified at
-load time before compilation. Unsigned modules are rejected unless the kernel
-is explicitly configured to allow them (development only).
+Require ML-DSA-87 signatures on `.wasm` binaries under the
+`chio.wasm-module.v1` signing wrapper. Only a GuardModule-role key may sign
+it. The signature is verified at load time before compilation. Unsigned
+modules are always rejected. There is no unsigned mode.
 
 ### 4.3 Type Signatures
 
@@ -828,23 +830,17 @@ pub struct SignedWasmModule {
     pub module_name: String,
     /// Version string (semver recommended).
     pub version: String,
-    /// Ed25519 public key of the signer.
-    pub signer: PublicKey,
-    /// Ed25519 signature over canonical JSON of
-    /// `{ module_hash, module_name, version, signer }`.
+    /// Key id of the publisher that signed the statement.
+    pub signer: KeyId,
+    /// ML-DSA-87 signature over the `chio.wasm-module.v1` wrapper of the
+    /// canonical `{ module_hash, module_name, signer, version }`.
     pub signature: Signature,
 }
 
-/// Configuration for WASM guard module signing.
-#[derive(Debug, Clone)]
-pub struct WasmSigningConfig {
-    /// Public keys of trusted WASM guard signers.
-    /// Modules signed by any of these keys are accepted.
-    pub trusted_signers: Vec<PublicKey>,
-    /// Whether to allow unsigned modules. Default: false.
-    /// Set to true only for development/testing.
-    pub allow_unsigned: bool,
-}
+/// Guard module publisher keys from host configuration
+/// (`trusted_guard_module_keys`). Never populated from a manifest,
+/// sidecar or downloaded config. An empty set is refused.
+pub struct TrustedGuardModuleKeys(KeySet);
 ```
 
 ### 4.4 Verification at Load Time
@@ -858,7 +854,7 @@ fn load_module(
     wasm_bytes: &[u8],
     fuel_limit: u64,
     signing_manifest: Option<&SignedWasmModule>,
-    signing_config: &WasmSigningConfig,
+    trusted_keys: &TrustedGuardModuleKeys,
 ) -> Result<(), WasmGuardError> {
     // 1. Module size check (existing)
     if wasm_bytes.len() > self.max_module_size {
@@ -876,12 +872,12 @@ fn load_module(
                     actual: actual_hash,
                 });
             }
-            // Verify signer is trusted
-            if !signing_config.trusted_signers.contains(&manifest.signer) {
-                return Err(WasmGuardError::UntrustedSigner(
-                    manifest.signer.clone(),
-                ));
-            }
+            // Resolve the signer key id among the host's trusted keys
+            let key = trusted_keys
+                .get(&manifest.signer)
+                .ok_or_else(|| WasmGuardError::GuardModuleSignerUntrusted(
+                    manifest.signer.to_hex(),
+                ))?;
             // Verify signature
             let body = SignedWasmModuleBody {
                 module_hash: manifest.module_hash.clone(),
@@ -889,17 +885,11 @@ fn load_module(
                 version: manifest.version.clone(),
                 signer: manifest.signer.clone(),
             };
-            if verify_wrapped(&manifest.signer, WASM_MODULE_SCHEMA, &body, &manifest.signature)
+            if verify_wrapped(key, WASM_MODULE_SCHEMA, &body, &manifest.signature)
                 .is_err()
             {
                 return Err(WasmGuardError::InvalidModuleSignature);
             }
-        }
-        None if signing_config.allow_unsigned => {
-            tracing::warn!(
-                "loading unsigned WASM guard module; \
-                 this is allowed in development but must not reach production"
-            );
         }
         None => {
             return Err(WasmGuardError::UnsignedModule);

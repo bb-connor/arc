@@ -174,6 +174,7 @@ fn host(path: &Path) -> Result<(Arc<ChioKernel>, ProcessRuntime)> {
     let mailbox = MailboxServer::open(
         path.join("mailboxes.db"),
         &kernel,
+        &support::manifest_signer(),
         vec![MailboxConfig {
             id: "jobs".into(),
             renewable_leases: false,
@@ -189,7 +190,7 @@ fn host(path: &Path) -> Result<(Arc<ChioKernel>, ProcessRuntime)> {
     kernel.set_capability_trust_root(
         support::issuer().public_key(),
         scope_hash(&combined_scope())?,
-    );
+    )?;
     kernel.register_tool_server(Box::new(mailbox));
     let kernel = Arc::new(kernel);
     let runtime = ProcessRuntime::open(path.join("process.db"), kernel.clone())?;
@@ -210,7 +211,9 @@ async fn call(
 
 fn allowed(response: &ToolCallResponse) -> Result<Value> {
     assert_eq!(response.verdict, Verdict::Allow, "{:?}", response.reason);
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(response
+        .receipt
+        .verify_signature(&support::receipt_key().public_key())?);
     match &response.output {
         Some(ToolCallOutput::Value(value)) => Ok(value.clone()),
         _ => Err("missing tool value".into()),
@@ -227,9 +230,9 @@ async fn mailbox_claims_do_not_fence_independent_resource_mutations() -> Result 
     for id in ["old", "replacement"] {
         let cap = support::child(
             &root,
-            &support::parent_key(),
+            &support::parent_signer(),
             id,
-            &Keypair::generate(),
+            &Keypair::generate().public_key(),
             combined_scope(),
         )?;
         runtime.spawn("root", id, &cap)?;
@@ -284,7 +287,9 @@ async fn mailbox_claims_do_not_fence_independent_resource_mutations() -> Result 
     )
     .await?;
     assert_eq!(superseded.verdict, Verdict::Deny);
-    assert!(superseded.receipt.verify_integrity_embedded_key()?);
+    assert!(superseded
+        .receipt
+        .verify_signature(&support::receipt_key().public_key())?);
 
     let update = json!({"expected_version": 0, "value": "replacement result"});
     let committed = call(

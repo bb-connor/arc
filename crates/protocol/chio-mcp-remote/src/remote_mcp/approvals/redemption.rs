@@ -88,13 +88,13 @@ impl ApprovalRedemption {
             || token.issued_at < record.created_at
             || token.expires_at > record.expires_at
             || !token.is_valid_at(now)
-            || !self.approvers.contains(&token.approver)
+            || !super::is_configured_approver(&self.approvers, &token.approver)
         {
             return Err(denied(
                 "token is not the current retained Approved decision for this call",
             ));
         }
-        if !token.verify_integrity_embedded_key().map_err(denied)? {
+        if !super::verify_approver_signature(token, &self.approvers).map_err(denied)? {
             return Err(denied("approval signature is invalid"));
         }
         let policy = load_policy(&self.policy_path).map_err(denied)?;

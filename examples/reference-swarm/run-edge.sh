@@ -66,7 +66,6 @@ exec "${CHIO_BIN}" \
   --listen "${EDGE_LISTEN}" \
   --auth-token "${CHIO_EDGE_TOKEN:-demo-token}" \
   --admin-token "${CHIO_ADMIN_TOKEN:-demo-admin-token}" \
-  --remote-authority-workload-token "${CHIO_WORKLOAD_TOKEN:-demo-workload-token}" \
   --session-db "${EDGE_SESSION_DB}" \
   --resume-hmac-keyring "${KEYRING}" \
   "${CHIO_LAUNCH_FLAGS[@]}" \

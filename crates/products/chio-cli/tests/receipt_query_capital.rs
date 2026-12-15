@@ -286,9 +286,6 @@ fn test_capital_book_report_export_surfaces() {
         |event| event.loss_event_id.as_deref() == Some(reserve_release.body.event_id.as_str())
     ));
 
-    chio_store_sqlite::SqliteCapabilityAuthority::open(&authority_db_path)
-        .expect("fixture owner initializes CLI signing authority");
-
     let cli_output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
         .args([
@@ -313,18 +310,8 @@ fn test_capital_book_report_export_surfaces() {
         ])
         .output()
         .expect("run capital book CLI");
-    assert!(
-        cli_output.status.success(),
-        "capital book CLI failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&cli_output.stdout),
-        String::from_utf8_lossy(&cli_output.stderr)
-    );
-    let cli_report: SignedCapitalBookReport =
-        serde_json::from_slice(&cli_output.stdout).expect("parse capital book CLI");
-    assert!(cli_report
-        .verify_signature(&cli_report.signer_key)
-        .expect("verify capital book CLI signature"));
-    assert_eq!(cli_report.body.summary.funding_sources, 2);
+
+    assert_local_export_refused(&cli_output);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -663,24 +650,9 @@ fn test_capital_instruction_issue_surfaces() {
             "--input-file",
             input_file.to_str().expect("capital instruction input file"),
         ])
-        .args(capital_authority_key_args())
         .output()
         .expect("run capital instruction CLI");
-    assert!(
-        cli_output.status.success(),
-        "capital instruction CLI failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&cli_output.stdout),
-        String::from_utf8_lossy(&cli_output.stderr)
-    );
-    let cli_instruction: SignedCapitalExecutionInstruction =
-        serde_json::from_slice(&cli_output.stdout).expect("parse capital instruction CLI");
-    assert!(cli_instruction
-        .verify_signature(&cli_instruction.signer_key)
-        .expect("verify capital instruction CLI signature"));
-    assert_eq!(
-        cli_instruction.body.action,
-        CapitalExecutionInstructionAction::LockReserve
-    );
+    assert_local_export_refused(&cli_output);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1113,24 +1085,9 @@ fn test_capital_allocation_issue_surfaces() {
             "--input-file",
             input_file.to_str().expect("capital allocation input file"),
         ])
-        .args(capital_authority_key_args())
         .output()
         .expect("run capital allocation CLI");
-    assert!(
-        cli_output.status.success(),
-        "capital allocation CLI failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&cli_output.stdout),
-        String::from_utf8_lossy(&cli_output.stderr)
-    );
-    let cli_allocation: SignedCapitalAllocationDecision =
-        serde_json::from_slice(&cli_output.stdout).expect("parse capital allocation CLI");
-    assert!(cli_allocation
-        .verify_signature(&cli_allocation.signer_key)
-        .expect("verify capital allocation CLI signature"));
-    assert_eq!(
-        cli_allocation.body.outcome,
-        CapitalAllocationDecisionOutcome::Allocate
-    );
+    assert_local_export_refused(&cli_output);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

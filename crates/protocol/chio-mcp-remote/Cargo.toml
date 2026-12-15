@@ -43,8 +43,11 @@ hmac = { workspace = true }
 reqwest = { workspace = true, features = ["form", "json", "query", "rustls"] }
 rusqlite = { workspace = true }
 rustix = { workspace = true }
+# External IdP JWT verification only (RS256/384/512, PS256/384/512), behind
+# JwsAlgorithm: PQ plan section 3.1, boundary row 14. Chio never signs with it.
 rsa = { version = "0.9", features = ["sha2"] }
-p256 = { version = "0.13", features = ["ecdsa"] }
+# External IdP JWT verification only (ES384), behind JwsAlgorithm: PQ plan
+# section 3.1, boundary row 14. Chio never signs with it.
 p384 = { version = "0.13", features = ["ecdsa"] }
 sha2 = { workspace = true }
 subtle = "2.6"
@@ -64,3 +67,5 @@ chio-siem = { workspace = true }
 chio-test-support = { workspace = true }
 reqwest = { workspace = true, features = ["blocking"] }
 tower = { workspace = true, features = ["util"] }
+# Test signers for IdP JWTs and the P-256 keys the verifier must refuse.
+p256 = { version = "0.13", features = ["ecdsa"] }

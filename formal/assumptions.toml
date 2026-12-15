@@ -3,7 +3,7 @@ registry_version = 1
 owner = "formal-verification"
 
 required_assumption_ids = [
-  "ASSUME-ED25519",
+  "ASSUME-ML-DSA-87",
   "ASSUME-SHA256",
   "ASSUME-CANONICAL-JSON",
   "ASSUME-OS-CLOCK",
@@ -23,7 +23,7 @@ required_assumption_ids = [
 ]
 
 assumptions = [
-  "ASSUME-ED25519|audited_crypto|Ed25519 verification and signing are assumed to satisfy standard unforgeability for trusted public keys.|P2,P3,P4",
+  "ASSUME-ML-DSA-87|audited_crypto|ML-DSA-87 (FIPS 204) verification and signing, through the audited aws-lc-rs implementation, are assumed to satisfy strong existential unforgeability under chosen-message attack for trusted public keys. The SLH-DSA-SHA2-256s (FIPS 205) seals on release manifests, the sealed archive and the cold root are assumed to satisfy the same property.|P2,P3,P4",
   "ASSUME-SHA256|audited_crypto|SHA-256 and Merkle hash collision resistance are assumed for concrete receipt, checkpoint, model-weight and TEE report-data bindings. Real-hash determinism and binding checks do not prove noncollision.|P4,P7",
   "ASSUME-CANONICAL-JSON|audited_serialization|The production canonicalizer is assumed to agree byte-for-byte with the mechanized UTF-8 renderer on Unicode scalar strings, normalized bounded integers, arbitrary finite arrays, and UTF-16-ordered objects. Float rendering and float-bearing compound receipt fields outside that domain remain assumed deterministic and byte-stable.|P4,P7,P10",
   "ASSUME-OS-CLOCK|audited_platform|The injected clock is assumed to report operator-accepted Unix time within the deployment tolerance.|P2,P3,P8",
