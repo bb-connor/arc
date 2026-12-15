@@ -94,9 +94,7 @@ fn a_shared_or_aliased_file_is_refused() -> TestResult {
     let directory = chio_test_support::private_tempdir()?;
     assert!(matches!(
         SqliteRetainedOriginFence::open(":memory:"),
-        Err(SqliteRetainedOriginFenceError::Path(
-            PrivateDbPathError::InvalidPath
-        ))
+        Err(SqliteRetainedOriginFenceError::InvalidPath)
     ));
     #[cfg(unix)]
     {
@@ -106,9 +104,7 @@ fn a_shared_or_aliased_file_is_refused() -> TestResult {
         std::os::unix::fs::symlink(&target, &link)?;
         assert!(matches!(
             SqliteRetainedOriginFence::open(&link),
-            Err(SqliteRetainedOriginFenceError::Path(
-                PrivateDbPathError::InvalidPath
-            ))
+            Err(SqliteRetainedOriginFenceError::InvalidPath)
         ));
     }
     Ok(())
