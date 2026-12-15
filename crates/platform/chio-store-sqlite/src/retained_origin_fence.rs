@@ -37,12 +37,26 @@ CREATE TABLE retained_origin_fence (
 
 #[derive(Debug, thiserror::Error)]
 pub enum SqliteRetainedOriginFenceError {
-    #[error(transparent)]
-    Path(#[from] PrivateDbPathError),
+    #[error("retained origin fence requires an owned, unaliased durable file")]
+    InvalidPath,
+    #[error("retained origin fence file identity changed")]
+    FileIdentityChanged,
+    #[error("retained origin fence filesystem error: {0}")]
+    Io(#[from] std::io::Error),
     #[error("retained origin fence schema refused: {0}")]
     Schema(#[from] SchemaVersionError),
     #[error("retained origin fence SQLite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
+}
+
+impl From<PrivateDbPathError> for SqliteRetainedOriginFenceError {
+    fn from(error: PrivateDbPathError) -> Self {
+        match error {
+            PrivateDbPathError::InvalidPath => Self::InvalidPath,
+            PrivateDbPathError::FileIdentityChanged => Self::FileIdentityChanged,
+            PrivateDbPathError::Io(error) => Self::Io(error),
+        }
+    }
 }
 
 /// Insert-only, owner-only SQLite record of reserved bindings.
