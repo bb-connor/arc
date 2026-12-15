@@ -227,7 +227,11 @@ fn validate_wait(
     acyclic(graph)
 }
 
-pub(super) fn manifest(templates: &[SpawnTemplate], supervised_children: bool) -> ToolManifest {
+pub(super) fn manifest(
+    templates: &[SpawnTemplate],
+    supervised_children: bool,
+    signer: chio_core_types::crypto::KeyId,
+) -> ToolManifest {
     let mut tools: Vec<_> = templates.iter().map(|template| ToolDefinition {
         name: format!("spawn_{}", template.id),
         description: "Start child work with this configured template and narrower authority. Keep a stable operation key when recovering.".to_owned(),
@@ -267,6 +271,7 @@ pub(super) fn manifest(templates: &[SpawnTemplate], supervised_children: bool) -
         tools,
         server_tools: Vec::new(),
         required_permissions: None,
+        signer,
     }
 }
 
@@ -278,10 +283,12 @@ impl ToolServerConnection for Connection {
         SERVER_ID
     }
     fn tool_names(&self) -> Vec<String> {
-        manifest(&self.0.templates, self.0.supervised_children, "")
-            .tools
-            .into_iter()
-            .map(|tool| tool.name)
+        // The initialized lifecycle manifest is retained with the host record.
+        self.0
+            .manifests
+            .iter()
+            .filter(|manifest| manifest.server_id == SERVER_ID)
+            .flat_map(|manifest| manifest.tools.iter().map(|tool| tool.name.clone()))
             .collect()
     }
     async fn invoke(

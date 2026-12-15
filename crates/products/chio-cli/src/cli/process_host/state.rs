@@ -43,8 +43,8 @@ pub(super) struct Config {
     pub servers: Vec<Server>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mailboxes: Vec<MailboxConfig>,
-    /// The existing `manifest` role seed file that signs the native mailbox
-    /// manifest. Required exactly when mailboxes are configured.
+    /// The existing `manifest` role seed file of the native mailbox and child
+    /// lifecycle servers. Required exactly when either is configured.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manifest_seed_file: Option<PathBuf>,
     pub limits: ProcessLimits,
@@ -286,9 +286,10 @@ impl Config {
         if !self.mailboxes.is_empty() {
             servers.insert(MAILBOX_SERVER_ID);
         }
-        if self.mailboxes.is_empty() != self.manifest_seed_file.is_none() {
+        let native_servers = !self.mailboxes.is_empty() || !self.spawn_templates.is_empty();
+        if native_servers == self.manifest_seed_file.is_none() {
             return Err(error(
-                "manifest_seed_file is required exactly when mailboxes are configured",
+                "manifest_seed_file is required exactly when mailboxes or spawn templates are configured",
             ));
         }
         let mut channels = BTreeSet::new();

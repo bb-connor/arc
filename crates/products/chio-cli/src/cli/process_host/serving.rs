@@ -34,6 +34,20 @@ pub(super) fn worker_service(host: &Host) -> Result<WorkerService, CliError> {
     Ok(service)
 }
 
+/// The host's Manifest-role signer for its native servers (mailboxes and
+/// child lifecycle), from the operator-provisioned manifest_seed_file.
+fn manifest_signer(config: &Config) -> Result<chio_core_types::crypto::RoleSigner, CliError> {
+    let path = config
+        .manifest_seed_file
+        .as_deref()
+        .ok_or_else(|| error("native mailbox and lifecycle servers require manifest_seed_file"))?;
+    Ok(chio_control_plane::load_role_seed(
+        path,
+        chio_control_plane::SeedBinding::Role(chio_core_types::crypto::AuthorityRole::Manifest),
+    )?
+    .role_signer(chio_core_types::crypto::AuthorityRole::Manifest)?)
+}
+
 pub(super) fn connect(
     config: &Config,
     kernel: &mut ChioKernel,
@@ -123,19 +137,10 @@ pub(super) fn connect(
         servers.push(Box::new(adapter));
     }
     if !config.mailboxes.is_empty() {
-        let manifest_seed_file = config
-            .manifest_seed_file
-            .as_deref()
-            .ok_or_else(|| error("mailboxes require manifest_seed_file"))?;
-        let manifest_signer = chio_control_plane::load_role_seed(
-            manifest_seed_file,
-            chio_control_plane::SeedBinding::Role(chio_core_types::crypto::AuthorityRole::Manifest),
-        )?
-        .role_signer(chio_core_types::crypto::AuthorityRole::Manifest)?;
         let server = MailboxServer::open(
             directory.join("mailboxes.db"),
             kernel,
-            &manifest_signer,
+            &manifest_signer(config)?,
             config.mailboxes.clone(),
         )
         .map_err(error)?
@@ -149,8 +154,13 @@ pub(super) fn connect(
         servers.push(Box::new(server));
     }
     if !config.spawn_templates.is_empty() {
-        let manifest =
-            super::lifecycle::manifest(&config.spawn_templates, config.supervised_children);
+        let manifest = super::lifecycle::manifest(
+            &config.spawn_templates,
+            config.supervised_children,
+            chio_core_types::crypto::Signer::public_key(&manifest_signer(config)?)
+                .map_err(error)?
+                .id(),
+        );
         chio_manifest::validate_manifest(&manifest).map_err(error)?;
         manifests.push(manifest);
     }
