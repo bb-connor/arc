@@ -39,12 +39,19 @@ fn resource_preparation_binds_original_caller_and_survives_restart(
     let loaded = chio_control_plane::policy::load_policy(&policy)?;
     let scope = loaded.default_capabilities[0].scope.clone();
     let clock = Arc::new(FixedClock::from_millis(3_600_000));
+    let roles = tempfile::tempdir()?;
+    let kernel_roles = crate::KernelRoleSeedFiles::fresh_for_tests(roles.path());
+    let receipt_key = kernel_roles.receipt_key.clone().ok_or("receipt key")?;
+    let receipt_trust = chio_control_plane::test_keys::receipt_trust(&[receipt_key])
+        .map_err(|error| -> Box<dyn std::error::Error> { error })?;
     let host = super::super::super::state::kernel_with_clock(
         directory.path(),
         loaded,
         true,
         None,
         clock.clone(),
+        &receipt_trust,
+        &kernel_roles,
     )?;
     let kernel = Arc::new(host.kernel);
     let path = directory.path().join("process.db");

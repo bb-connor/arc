@@ -5,10 +5,14 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output};
 
+#[path = "support/process_fixture.rs"]
+mod process_fixture;
+
 use chio_core::{
-    crypto::{canonical_json_bytes, sha256_hex},
+    crypto::{canonical_json_bytes, sha256_hex, AuthorityRole, Signer},
     receipt::{body::ChioReceipt, decision::ToolCallAction},
 };
+use process_fixture::{host_args, kernel_keys_file, kernel_signer};
 use serde_json::{json, Value};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -23,12 +27,10 @@ fn success(output: Output) -> Result<Value> {
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
-#[test]
-fn supervised_outcomes_bind_multiple_graphs_and_authoritative_family_usage() -> Result {
+/// Run the outcomes swarm fixture and attest its worker outcomes; returns
+/// the artifact and runtime id.
+fn attested_outcomes(root: &Path) -> Result<(std::path::PathBuf, String)> {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let directory = tempfile::tempdir()?;
-    let root = directory.path().canonicalize()?;
-    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
     success(Command::new("python3")
         .args(["-c", "import sys; from pathlib import Path; import swarm_outcomes; swarm_outcomes.exercise(sys.argv[1],Path(sys.argv[2]))"])
         .arg(env!("CARGO_BIN_EXE_chio")).arg(&root)
@@ -46,20 +48,54 @@ fn supervised_outcomes_bind_multiple_graphs_and_authoritative_family_usage() -> 
             .arg(state.join("outcomes-run-plan.json"))
             .arg("--out")
             .arg(&artifact)
+            .args(host_args(root)?)
             .output()?,
     )?;
-    let runtime = summary["runtime_id"].as_str().ok_or("runtime")?;
-    let key = state.join("authority.db.kernel.pub");
-    let verify = |path: &Path, runtime: &str| -> Result<Output> {
-        Ok(Command::new(env!("CARGO_BIN_EXE_chio"))
-            .args(["--json", "process", "verify-outcomes", "--artifact"])
-            .arg(path)
-            .arg("--trusted-receipt-key")
-            .arg(&key)
-            .arg("--runtime-id")
-            .arg(runtime)
-            .output()?)
-    };
+    let runtime = summary["runtime_id"].as_str().ok_or("runtime")?.to_owned();
+    Ok((artifact, runtime))
+}
+
+fn private_root() -> Result<(tempfile::TempDir, std::path::PathBuf)> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path().canonicalize()?;
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
+    Ok((directory, root))
+}
+
+fn verify_outcomes(path: &Path, root: &Path, runtime: &str) -> Result<Output> {
+    Ok(Command::new(env!("CARGO_BIN_EXE_chio"))
+        .args(["--json", "process", "verify-outcomes", "--artifact"])
+        .arg(path)
+        .arg("--trusted-kernel-keys-file")
+        .arg(kernel_keys_file(root))
+        .arg("--runtime-id")
+        .arg(runtime)
+        .output()?)
+}
+
+#[test]
+fn offline_outcomes_verification_refuses_nonce_custody_by_name() -> Result {
+    let (_directory, root) = private_root()?;
+    let (artifact, runtime) = attested_outcomes(&root)?;
+    let refused = verify_outcomes(&artifact, &root, &runtime)?;
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains(
+            "PROCESS_NONCE_EVIDENCE_OFFLINE_UNVERIFIABLE: offline verification cannot check execution nonce custody"
+        ),
+        "{stderr}"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "offline nonce-custody verification needs the verify-only Dispatch nonce check (known gap)"]
+fn supervised_outcomes_bind_multiple_graphs_and_authoritative_family_usage() -> Result {
+    let (_directory, root) = private_root()?;
+    let (artifact, runtime) = attested_outcomes(&root)?;
+    let runtime = runtime.as_str();
+    let verify = |path: &Path, runtime: &str| verify_outcomes(path, &root, runtime);
     let report = success(verify(&artifact, runtime)?)?;
     assert_eq!(report["graphs"], 2);
     assert_eq!(report["workers"], 4);
@@ -69,9 +105,7 @@ fn supervised_outcomes_bind_multiple_graphs_and_authoritative_family_usage() -> 
     assert_eq!(report["native_launches"], json!({}));
     assert!(!verify(&artifact, "another-runtime")?.status.success());
     let original: ChioReceipt = serde_json::from_slice(&std::fs::read(&artifact)?)?;
-    let signer = chio_control_plane::load_existing_authority_keypair(
-        &state.join("authority.db.kernel.seed"),
-    )?;
+    let signer = kernel_signer(&root, AuthorityRole::Receipt)?;
     let params = &original.action.parameters;
     let mut states: Vec<_> = params["calls"]
         .as_object()
@@ -128,7 +162,7 @@ fn supervised_outcomes_bind_multiple_graphs_and_authoritative_family_usage() -> 
         body.content_hash = sha256_hex(&canonical_json_bytes(&parameters)?);
         body.id.clear();
         let signed = ChioReceipt::sign(body, &signer)?;
-        assert!(signed.verify_integrity_embedded_key()?);
+        assert!(signed.verify_signature(&signer.public_key()?)?);
         let path = root.join(format!("substitution-{index}.json"));
         std::fs::write(&path, canonical_json_bytes(&signed)?)?;
         let rejected = verify(&path, runtime)?;

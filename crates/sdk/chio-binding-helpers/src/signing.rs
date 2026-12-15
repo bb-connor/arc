@@ -8,7 +8,6 @@ use chio_core::{
     Error,
 };
 use serde::Serialize;
-use zeroize::Zeroizing;
 
 use crate::{trust::resolve, Result};
 
@@ -37,7 +36,7 @@ pub fn is_valid_key_id(value: &str) -> bool {
 }
 
 #[must_use]
-pub fn public_key_from_seed(seed: &Zeroizing<[u8; 32]>) -> String {
+pub fn public_key_from_seed(seed: &[u8; crypto::SEED_LEN]) -> String {
     Keypair::from_seed(seed).public_key().to_text()
 }
 
@@ -84,6 +83,18 @@ fn evidence(
         key_id: id.to_hex(),
         signature: signature.to_text(),
     })
+}
+
+/// Sign under `role` with the key `seed` expands to. The role signer refuses
+/// a schema whose registered role is not `role`, before any signing.
+pub fn sign_json_with_seed(
+    schema_id: &str,
+    json: &str,
+    role: AuthorityRole,
+    seed: &[u8; crypto::SEED_LEN],
+) -> Result<WrappedJsonSignature> {
+    let signer = RoleSigner::new(role, std::sync::Arc::new(Keypair::from_seed(seed)));
+    sign_json(schema_id, json, &signer)
 }
 
 pub fn sign_json(schema_id: &str, json: &str, signer: &RoleSigner) -> Result<WrappedJsonSignature> {
@@ -159,7 +170,7 @@ mod tests {
 
     #[test]
     fn strict_text_roundtrip_and_malformed_refusals() -> Result<()> {
-        let seed = Zeroizing::new([9; 32]);
+        let seed = [9; 32];
         let text = public_key_from_seed(&seed);
         let id = key_id(&text)?;
         assert_eq!(text.len(), 3460);

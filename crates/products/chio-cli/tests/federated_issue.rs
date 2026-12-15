@@ -9,8 +9,6 @@ use evidence_fixtures::{create_evidence_federation_policy, write_kernel_trust_fi
 
 #[path = "support/private_fixture.rs"]
 mod private_fixture;
-#[path = "support/trust_access.rs"]
-mod trust_access;
 use private_fixture::write_private_file;
 
 #[path = "support/fixture_paths.rs"]
@@ -27,16 +25,24 @@ use chio_control_plane::scim_lifecycle::{
     CHIO_SCIM_USER_EXTENSION_SCHEMA, SCIM_CORE_USER_SCHEMA,
 };
 use chio_core::capability::scope::{ChioScope, MonetaryAmount, Operation, ToolGrant};
-use chio_core::crypto::Keypair;
+use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core::crypto::{AuthorityRole, Keypair};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     metadata::ReceiptAttributionMetadata,
 };
-use chio_kernel::{BudgetStore, CapabilityAuthority, LocalCapabilityAuthority, ReceiptStore};
-use chio_store_sqlite::{SqliteBudgetStore, SqliteReceiptStore};
+use chio_kernel::{BudgetStore, ReceiptStore};
+use chio_store_sqlite::SqliteBudgetStore;
 use chio_test_support::loopback::{reserve_listen_addr, skip_when_loopback_bind_denied};
 use enterprise_provider_fixtures::{enterprise_provider_record, scim_enterprise_provider_record};
 use reqwest::blocking::Client;
+use support::receipt_query::{
+    open_test_receipt_store, role_signer, test_capability_authority_keypair, test_kernel_keypair,
+    trusted_receipt_key_args, unix_now_secs,
+};
+use support::trust_access;
+
+mod support;
 
 struct ServerGuard {
     child: Child,
@@ -112,6 +118,7 @@ fn spawn_trust_service_with_verifier(
         "--access-config",
         &trust_access::write_access_config(service_token, &[]),
     ]);
+    command.args(trusted_receipt_key_args());
     if let Some(path) = enterprise_providers_file {
         command.args([
             "--enterprise-providers-file",
@@ -224,10 +231,10 @@ fn make_receipt(
             })),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: kernel_kp.public_key(),
-            bbs_projection_version: None,
+            signer: kernel_kp.public_key().id(),
+            subject: None,
         },
-        kernel_kp,
+        &role_signer(AuthorityRole::Receipt, kernel_kp),
     )
     .expect("sign receipt")
 }
@@ -237,11 +244,14 @@ fn seed_subject_history(
     budget_db_path: &Path,
     subject_kp: &Keypair,
 ) -> String {
-    let authority = LocalCapabilityAuthority::new(Keypair::generate());
-    let capability = authority
-        .issue_capability(
-            &subject_kp.public_key(),
-            ChioScope {
+    let authority = test_capability_authority_keypair();
+    let issued_at = unix_now_secs();
+    let capability = CapabilityToken::sign(
+        CapabilityTokenBody {
+            id: "federated-history-capability".to_string(),
+            issuer: authority.public_key().id(),
+            subject: subject_kp.public_key().id(),
+            scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "filesystem".to_string(),
                     tool_name: "read_file".to_string(),
@@ -261,17 +271,22 @@ fn seed_subject_history(
                 resource_grants: Vec::new(),
                 prompt_grants: Vec::new(),
             },
-            300,
-        )
-        .expect("issue capability");
+            issued_at,
+            expires_at: issued_at + 300,
+            delegation_chain: Vec::new(),
+            aggregate_invocation_budget: None,
+        },
+        &role_signer(AuthorityRole::Capability, &authority),
+    )
+    .expect("issue capability");
 
-    let receipt_store = SqliteReceiptStore::open(receipt_db_path).expect("open receipt store");
+    let receipt_store = open_test_receipt_store(receipt_db_path, &[]);
     receipt_store
         .record_capability_snapshot(&capability, None)
         .expect("record capability snapshot");
 
-    let subject_key = subject_kp.public_key().to_hex();
-    let issuer_key = authority.authority_public_key().unwrap().to_hex();
+    let subject_key = subject_kp.public_key().id().to_hex();
+    let issuer_key = authority.public_key().id().to_hex();
     receipt_store
         .append_chio_receipt(&make_receipt(
             "rep-1",
@@ -279,7 +294,7 @@ fn seed_subject_history(
             &subject_key,
             &issuer_key,
             1_700_000_000,
-            &Keypair::generate(),
+            &test_kernel_keypair(),
         ))
         .expect("append first receipt");
     receipt_store
@@ -289,7 +304,7 @@ fn seed_subject_history(
             &subject_key,
             &issuer_key,
             1_700_086_500,
-            &Keypair::generate(),
+            &test_kernel_keypair(),
         ))
         .expect("append second receipt");
 
@@ -1037,6 +1052,7 @@ fn trust_service_federated_issue_consumes_challenge_bound_passport_response() {
     let authority_public_key = Keypair::from_seed_hex(authority_seed.trim())
         .expect("authority keypair")
         .public_key()
+        .id()
         .to_hex();
     assert_eq!(chain[0]["issuer_key"], authority_public_key);
 }
@@ -1619,17 +1635,19 @@ fn trust_service_federated_issue_supports_multi_hop_imported_upstream_parent() {
             .trim(),
     )
     .expect("shared signer keypair");
-    let authority_public_key = authority_signer.public_key().to_hex();
+    let authority_issuer_key = authority_signer.public_key().id().to_hex();
     {
-        let store = SqliteReceiptStore::open(&a_receipt_db_path).expect("open a receipt store");
+        // The hop receipt is signed by org-alpha's kernel, which B imports
+        // under an explicitly pinned Receipt key.
+        let store = open_test_receipt_store(&a_receipt_db_path, &[]);
         store
             .append_chio_receipt(&make_receipt(
                 "fed-hop-a-1",
                 &first_capability_id,
                 &subject_hex,
-                &authority_public_key,
+                &authority_issuer_key,
                 1_700_100_000,
-                &authority_signer,
+                &test_kernel_keypair(),
             ))
             .expect("append federated hop receipt");
     }
@@ -1703,7 +1721,7 @@ fn trust_service_federated_issue_supports_multi_hop_imported_upstream_parent() {
     );
     wait_for_trust_service(&client, &base_url_b);
 
-    let import_trust_path = write_kernel_trust_file(&authority_public_key);
+    let import_trust_path = write_kernel_trust_file(&test_kernel_keypair().public_key().to_text());
     let import = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
         .args([

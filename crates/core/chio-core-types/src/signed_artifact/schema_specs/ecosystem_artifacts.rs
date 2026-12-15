@@ -1,6 +1,6 @@
 //! Signing-wrapper schemas owned by runtime, service and ecosystem artifacts.
 
-use super::super::SignedArtifactSchemaSpec;
+use super::super::{SignedArtifactSchemaSpec, GOVERNANCE_RECEIPT_SCHEMA_ID};
 
 pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     signing_wrapper(
@@ -329,7 +329,7 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         "finding_voluntary_retraction_receipt",
     ),
     (
-        "chio.governance-receipt.v1",
+        GOVERNANCE_RECEIPT_SCHEMA_ID,
         Some((
             "chio_federation_governance_receipt",
             "chio-final-architecture/v1",

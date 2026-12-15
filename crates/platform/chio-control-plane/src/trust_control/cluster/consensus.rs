@@ -123,8 +123,6 @@ pub(crate) async fn handle_internal_cluster_status(
     .into_response()
 }
 
-const UNPINNED_CLUSTER_AUTHORITY: &str = "clustered trust control requires an out-of-band pinned authority replication anchor in --authority-db; initialize it on the signing custodian with `chio federation authority replication-init` and pin it on every follower with `chio federation authority replication-pin` before starting";
-
 pub(crate) fn build_cluster_state(
     config: &TrustServiceConfig,
     local_addr: SocketAddr,
@@ -171,9 +169,7 @@ pub(crate) fn build_cluster_state(
         let authority = host.open_existing()?;
         // The operator's enrollment must pin the exact stream before any
         // election state can be restored from the catalog.
-        let anchor = authority
-            .pinned_replication_anchor()?
-            .ok_or_else(|| CliError::cli_other_error(UNPINNED_CLUSTER_AUTHORITY))?;
+        let anchor = authority.replication_anchor()?;
         host.enrollment().require_anchor(&anchor)?;
         let (status, fence) = authority.status_and_cluster_fence()?;
         if fence.authority_generation == status.generation

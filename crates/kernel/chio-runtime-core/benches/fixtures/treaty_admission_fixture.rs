@@ -6,6 +6,7 @@ use chio_core_types::capability::{
 use chio_core_types::crypto::{
     canonical_json_bytes, sha256_hex, AuthorityRole, DisjointRoleKeys, KeySet, Keypair, RoleSigner,
 };
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use chio_core_types::receipt::{
     body::{ChioReceipt, ChioReceiptBody},
     decision::{Decision, ToolCallAction},
@@ -14,7 +15,7 @@ use chio_core_types::receipt::{
 };
 use chio_federation::bilateral_dsse::{
     sign_chio_bilateral_dsse_envelope, BilateralPredicateExtensions, CapabilityLeaseRef,
-    GovernanceReceiptRef, HashRecord, PolicyEvaluationSummary, PolicyVerdict, ToolHostSigningKeys,
+    GovernanceReceiptRef, PolicyEvaluationSummary, PolicyVerdict, ToolHostSigningKeys,
     TreatyBindingRef,
 };
 use chio_federation::trust_establishment::{KernelTrustExchange, PeerHandshakeEnvelope};
@@ -501,10 +502,7 @@ impl TreatyArtifacts {
                 governance_receipt_ref: Some(GovernanceReceiptRef {
                     receipt_id: "gov-bench-treaty-deny".to_string(),
                     kernel_id: invocation.signer_kernel_ids[1].clone(),
-                    digest: HashRecord {
-                        alg: "sha256".to_string(),
-                        value: "6".repeat(64),
-                    },
+                    body_ref: SignedBodyRef::from_hex(&"6".repeat(64))?,
                 }),
                 consistency_anchor: Some("anchor-bench-treaty-deny".to_string()),
                 consistency_model: Some(dsse_consistency_model.clone()),

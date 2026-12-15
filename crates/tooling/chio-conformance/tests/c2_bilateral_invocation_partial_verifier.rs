@@ -30,6 +30,7 @@ use std::path::Path;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
 use chio_core::crypto::{sha256_hex, Keypair};
+use chio_core::receipt::lineage::SignedBodyRef;
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     kinds::TrustLevel,
@@ -40,8 +41,8 @@ use chio_federation::{
     bilateral::BilateralInvocationError, bilateral::InProcessCoSigner,
     bilateral::LocalBilateralInvocationFixtureRequest, bilateral_dsse::receipt_subject_name,
     bilateral_dsse::BilateralPredicateExtensions, bilateral_dsse::CapabilityLeaseRef,
-    bilateral_dsse::DsseEnvelope, bilateral_dsse::GovernanceReceiptRef, bilateral_dsse::HashRecord,
-    bilateral_dsse::Keyid, bilateral_dsse::PolicyEvaluationSummary, bilateral_dsse::PolicyVerdict,
+    bilateral_dsse::DsseEnvelope, bilateral_dsse::GovernanceReceiptRef, bilateral_dsse::Keyid,
+    bilateral_dsse::PolicyEvaluationSummary, bilateral_dsse::PolicyVerdict,
     bilateral_verifier::ActionClassKind, bilateral_verifier::DenyListRevocationOracle,
     bilateral_verifier::GovernanceReceiptStore, bilateral_verifier::InMemoryGovernanceReceiptStore,
     bilateral_verifier::InMemoryLeaseRegistry, bilateral_verifier::InMemoryReceiptStore,
@@ -50,7 +51,6 @@ use chio_federation::{
     bilateral_verifier::ResolvedGovernanceReceipt, bilateral_verifier::ResolvedLease,
     bilateral_verifier::RevocationOracle, bilateral_verifier::VerifierConfig,
 };
-use sha2::Digest;
 
 const ORG_A: &str = "did:chio:org-a";
 const ORG_B: &str = "did:chio:org-b";
@@ -751,26 +751,32 @@ fn step_15_receipt_backed_class_without_governance_ref_fails() {
 #[test]
 fn step_15_receipt_backed_class_with_resolvable_governance_ref_passes() {
     let setup = setup();
-    let governance_canonical = "{\"id\":\"gov-1\",\"kind\":\"approval\"}";
-    let mut hasher = sha2::Sha256::new();
-    hasher.update(governance_canonical.as_bytes());
-    let digest_hex = hex::encode(hasher.finalize());
+    let governance_body = serde_json::json!({
+        "schema": "chio.governance-receipt.v1",
+        "receiptId": "gov-1",
+        "authorizingKernel": ORG_A,
+        "caseKind": "destructive_authorization",
+        "authorizedLeaseId": LEASE_ID,
+    });
+    let body_ref = SignedBodyRef::from_export_parts(
+        "chio.governance-receipt.v1",
+        &Keypair::generate().public_key().id(),
+        &governance_body,
+    )
+    .unwrap();
 
     let mut governance_store = InMemoryGovernanceReceiptStore::new();
     governance_store.insert(ResolvedGovernanceReceipt {
         receipt_id: "gov-1".to_string(),
         kernel_id: ORG_A.to_string(),
-        canonical_json: governance_canonical.to_string(),
+        body_ref,
     });
 
     let mut ext = happy_extensions();
     ext.governance_receipt_ref = Some(GovernanceReceiptRef {
         receipt_id: "gov-1".to_string(),
         kernel_id: ORG_A.to_string(),
-        digest: HashRecord {
-            alg: "sha256".to_string(),
-            value: digest_hex,
-        },
+        body_ref,
     });
 
     let mut classes = BTreeMap::new();

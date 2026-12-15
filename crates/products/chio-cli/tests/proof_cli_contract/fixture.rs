@@ -149,24 +149,6 @@ fn collect_non_dotted_failure_codes(
     Ok(())
 }
 
-fn collect_fixture_failure_codes(path: &Path, codes: &mut BTreeSet<String>) -> std::io::Result<()> {
-    if path.is_dir() {
-        for entry in std::fs::read_dir(path)? {
-            collect_fixture_failure_codes(&entry?.path(), codes)?;
-        }
-        return Ok(());
-    }
-    if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
-        return Ok(());
-    }
-    let bytes = std::fs::read(path)?;
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-        return Ok(());
-    };
-    collect_fixture_failure_codes_in_value(&value, codes);
-    Ok(())
-}
-
 fn collect_non_dotted_failure_codes_in_value(
     path: &Path,
     value: &serde_json::Value,
@@ -188,27 +170,6 @@ fn collect_non_dotted_failure_codes_in_value(
         serde_json::Value::Array(values) => {
             for value in values {
                 collect_non_dotted_failure_codes_in_value(path, value, bad_codes);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn collect_fixture_failure_codes_in_value(value: &serde_json::Value, codes: &mut BTreeSet<String>) {
-    match value {
-        serde_json::Value::Object(object) => {
-            for key in ["expected_failure_code", "observed_failure_code"] {
-                if let Some(code) = object.get(key).and_then(|value| value.as_str()) {
-                    codes.insert(code.to_string());
-                }
-            }
-            for value in object.values() {
-                collect_fixture_failure_codes_in_value(value, codes);
-            }
-        }
-        serde_json::Value::Array(values) => {
-            for value in values {
-                collect_fixture_failure_codes_in_value(value, codes);
             }
         }
         _ => {}

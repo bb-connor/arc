@@ -26,25 +26,6 @@ const TERMINAL_RECEIPT_CATEGORIES: [&str; 3] = [
     "runtime_terminal_failure",
 ];
 
-#[cfg(test)]
-static FAIL_AFTER_FINAL_SIGNATURE_LINK_ONCE: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-#[cfg(test)]
-pub(super) fn fail_after_final_signature_link_once() {
-    FAIL_AFTER_FINAL_SIGNATURE_LINK_ONCE.store(true, std::sync::atomic::Ordering::SeqCst);
-}
-
-fn enforce_post_signature_link_test_hook() -> Result<(), CliError> {
-    #[cfg(test)]
-    if FAIL_AFTER_FINAL_SIGNATURE_LINK_ONCE.swap(false, std::sync::atomic::Ordering::SeqCst) {
-        return Err(CliError::cli_other_error(
-            "injected failure after final bundle signature link",
-        ));
-    }
-    Ok(())
-}
-
 #[derive(serde::Serialize)]
 struct ProofCollectReport {
     schema: &'static str,
@@ -197,7 +178,6 @@ fn seal_collected_proof_bundle_with_fixture_id(
         let pending_signature_path = bundle.join(PROOF_ROOM_PENDING_BUNDLE_SIGNATURE_PATH);
         let final_signature_path = bundle.join(PROOF_ROOM_BUNDLE_SIGNATURE_PATH);
         fs::hard_link(&pending_signature_path, &final_signature_path)?;
-        enforce_post_signature_link_test_hook()?;
         sync_collected_proof_room_bundle(bundle)?;
         fs::remove_file(&pending_signature_path)?;
         sync_collected_proof_room_bundle(bundle)?;
