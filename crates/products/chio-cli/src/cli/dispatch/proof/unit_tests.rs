@@ -88,7 +88,7 @@ fn a_policy_requiring_a_retired_claim_family_is_refused() -> Result<(), CliError
 fn graph_artifact_rejections_ignore_bundle_supplied_text() {
     use chio_errors::_generated::error_codes::{
         TRANSACTION_ARTIFACT_HASH_MISMATCH, TRANSACTION_ARTIFACT_SCHEMA_INVALID,
-        TRANSACTION_CLAIM_REJECTED, TRANSACTION_GRAPH_NOT_CLOSED,
+        TRANSACTION_CLAIM_REJECTED,
     };
     let steering = "required proof claim not verified digest mismatch must pin trusted";
     let dir = proof_test_ok(tempfile::tempdir(), "tempdir");
