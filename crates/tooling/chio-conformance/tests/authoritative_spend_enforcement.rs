@@ -43,6 +43,8 @@ fn mediated_receipt_is_authoritative_advisory_is_not() {
         declassification_grant: None,
     };
     let response = kernel.evaluate_tool_call_blocking(&request).unwrap();
+    let authorities = kernel.authority_snapshot();
+    let dispatch_id = authorities.dispatch_id();
     let nonce = response
         .execution_nonce
         .as_ref()
@@ -50,14 +52,24 @@ fn mediated_receipt_is_authoritative_advisory_is_not() {
 
     // Mediated path: authoritative.
     assert_eq!(
-        is_authoritative_spend_receipt(&response.receipt, &[signer.public_key()], nonce.as_ref()),
+        is_authoritative_spend_receipt(
+            &response.receipt,
+            authorities.as_ref(),
+            &dispatch_id,
+            nonce.as_ref()
+        ),
         Ok(())
     );
 
     // Advisory path: an AdvisoryEvaluation receipt (built exactly like the
     // sidecar advisory handler) fails the predicate - the visible-failure witness.
     let advisory = advisory_receipt(&signer, &response.receipt);
-    let result = is_authoritative_spend_receipt(&advisory, &[signer.public_key()], nonce.as_ref());
+    let result = is_authoritative_spend_receipt(
+        &advisory,
+        authorities.as_ref(),
+        &dispatch_id,
+        nonce.as_ref(),
+    );
     assert!(
         result.is_err(),
         "advisory receipt must not be authoritative: {result:?}"

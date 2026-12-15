@@ -27,11 +27,22 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use chio_core::capability::{
+    attenuation::scope_hash,
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
-use chio_kernel_browser::{evaluate_pure, BrowserClock, EvaluateRequestJson, ToolCallRequestJson};
+use chio_core::crypto::{AuthorityRole, Keypair};
+use chio_kernel_browser::{
+    EvaluateRequestJson, EvaluationVerdictJson, KernelConfigJson, PortableKernelCore,
+    ToolCallRequestJson,
+};
+use chio_kernel_core::Clock;
+
+// The browser crate's test-only subject proof signer, shared rather than copied.
+// It names chio-core-types by its package name, which this crate calls chio_core.
+extern crate chio_core as chio_core_types;
+#[path = "../../../../kernel/chio-kernel-browser/tests/support/proof.rs"]
+mod proof;
 
 #[allow(dead_code)]
 #[path = "../src/lib.rs"]
@@ -50,8 +61,6 @@ use verdict_matrix::driver::{
 use verdict_matrix::{Verdict, VerdictTuple};
 
 const MATRIX_SERVER_ID: &str = "verdict-matrix";
-const ISSUED_AT: u64 = 1_700_000_000;
-const EXPIRES_AT: u64 = 1_700_100_000;
 const REASON_NONE: &str = "urn:chio:error:none";
 const REASON_SCOPE_EXCEEDED: &str = "urn:chio:error:capability:scope-exceeded";
 const REASON_KERNEL_INTERNAL: &str = "urn:chio:error:kernel:internal-error";
@@ -125,7 +134,7 @@ fn collect_rust_kernel_report(scenarios: &[VerdictScenario]) -> DriverReport {
 fn collect_wasm_browser_report(scenarios: &[VerdictScenario]) -> DriverReport {
     // Mirrors the wasm-browser driver in
     // `crates/chio-conformance/verdict_matrix/drivers/wasm-browser/run.sh`.
-    // The browser kernel exposes `evaluate_pure`, which has a real
+    // The browser kernel exposes `PortableKernelCore::evaluate`, which has a real
     // capability-subset semantic but no revocation store, execution
     // nonce store, or guard pipeline. The native (non-wasm32) cargo
     // test surface reuses the same logic, so the diff against the
@@ -148,54 +157,10 @@ fn collect_wasm_browser_report(scenarios: &[VerdictScenario]) -> DriverReport {
             continue;
         }
 
-        let scope_set = scenario.script.capability_scopes.clone();
-        let scope_set_for_failure = scope_set.clone();
-        let subject = Keypair::generate();
-        let issuer = Keypair::generate();
-        let capability = match make_browser_capability(&scenario.id, &scope_set, &subject, &issuer)
-        {
-            Ok(capability) => capability,
-            Err(error) => panic!(
-                "failed to build browser capability for {}: {error}",
-                scenario.id
-            ),
-        };
-        let arguments: serde_json::Value = match serde_json::from_str(&scenario.script.input_json) {
-            Ok(arguments) => arguments,
-            Err(error) => panic!(
-                "failed to parse scenario {} input_json: {error}",
-                scenario.id
-            ),
-        };
-        let request = EvaluateRequestJson {
-            request: ToolCallRequestJson {
-                request_id: scenario.id.clone(),
-                tool_name: scenario.script.tool.clone(),
-                server_id: MATRIX_SERVER_ID.to_string(),
-                agent_id: subject.public_key().to_hex(),
-                arguments,
-                governed_intent: None,
-                approval_token: None,
-                approval_tokens: Vec::new(),
-                threshold_approval_proposal: None,
-                supplemental_authorization: None,
-            },
-            capability,
-            trusted_issuers_hex: vec![issuer.public_key().to_hex()],
-            clock_override_unix_secs: Some(ISSUED_AT + 1),
-            session_filesystem_roots: None,
-            peer_capabilities: None,
-            direct_root_capability: None,
-            capability_trust_roots: Default::default(),
-            parent_budget_snapshots: Vec::new(),
-        };
-        let clock = BrowserClock::new();
-        let core = match evaluate_pure(request, &clock) {
+        let scope_set_for_failure = scenario.script.capability_scopes.clone();
+        let core = match evaluate_browser_scenario(scenario) {
             Ok(core) => core,
-            Err(error) => panic!(
-                "wasm browser kernel rejected {}: {}",
-                scenario.id, error.message
-            ),
+            Err(error) => panic!("wasm browser kernel rejected {}: {error}", scenario.id),
         };
         let tuple = match core.capability_verdict.as_str() {
             "allow" => VerdictTuple {
@@ -228,11 +193,73 @@ fn collect_wasm_browser_report(scenarios: &[VerdictScenario]) -> DriverReport {
     }
 }
 
+/// Evaluate one scenario through a fresh [`PortableKernelCore`] that pins a
+/// fresh issuer, with a subject proof for the scenario's request.
+fn evaluate_browser_scenario(scenario: &VerdictScenario) -> Result<EvaluationVerdictJson, String> {
+    let subject = Keypair::generate();
+    let issuer = Keypair::generate();
+    let authority = proof::authority(&scenario.id);
+    let config = serde_json::json!({
+        "capability_issuers": [issuer.public_key().to_text()],
+        "proof_replay_authority": authority,
+    });
+    let settings =
+        KernelConfigJson::decode(&config.to_string()).map_err(|error| error.to_string())?;
+    let kernel = PortableKernelCore::new(settings).map_err(|error| error.message)?;
+    let now = chio_security_types::clock::SystemClock
+        .unix_millis()
+        .map_err(|error| error.to_string())?
+        .as_secs();
+    let capability = make_browser_capability(
+        &scenario.id,
+        &scenario.script.capability_scopes,
+        &subject,
+        &issuer,
+        now,
+    )?;
+    let pin = scope_hash(&capability.scope).map_err(|error| error.to_string())?;
+    let request = ToolCallRequestJson {
+        request_id: scenario.id.clone(),
+        tool_name: scenario.script.tool.clone(),
+        server_id: MATRIX_SERVER_ID.to_string(),
+        arguments: serde_json::from_str(&scenario.script.input_json)
+            .map_err(|error| format!("input_json: {error}"))?,
+        governed_intent: None,
+        approval_token: None,
+        approval_tokens: Vec::new(),
+        threshold_approval_proposal: None,
+        supplemental_authorization: None,
+    };
+    let caller_proof = proof::sign_subject_proof(
+        &subject,
+        authority,
+        &capability.id,
+        &request,
+        "matrix-instance-nonce",
+        now.saturating_add(1),
+    )
+    .map_err(|error| error.to_string())?;
+    kernel
+        .evaluate(EvaluateRequestJson {
+            request,
+            capability,
+            subject_key: Some(subject.public_key().to_text()),
+            caller_proof: Some(caller_proof),
+            session_filesystem_roots: None,
+            peer_capabilities: None,
+            direct_root_capability: None,
+            capability_trust_roots: [(issuer.public_key().id(), pin)].into_iter().collect(),
+            parent_budget_snapshots: Vec::new(),
+        })
+        .map_err(|error| error.message)
+}
+
 fn make_browser_capability(
     scenario_id: &str,
     labels: &[String],
     subject: &Keypair,
     issuer: &Keypair,
+    now: u64,
 ) -> Result<CapabilityToken, String> {
     let mut grants = Vec::new();
     for label in labels {
@@ -240,19 +267,20 @@ fn make_browser_capability(
     }
     let body = CapabilityTokenBody {
         id: format!("cap-{scenario_id}"),
-        issuer: issuer.public_key(),
-        subject: subject.public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope: ChioScope {
             grants,
             resource_grants: vec![],
             prompt_grants: vec![],
         },
-        issued_at: ISSUED_AT,
-        expires_at: EXPIRES_AT,
+        issued_at: now,
+        expires_at: now.saturating_add(300),
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    CapabilityToken::sign(body, issuer).map_err(|error| error.to_string())
+    CapabilityToken::sign(body, &proof::role(issuer, AuthorityRole::Capability))
+        .map_err(|error| error.to_string())
 }
 
 fn grant_from_label(label: &str) -> Result<ToolGrant, String> {

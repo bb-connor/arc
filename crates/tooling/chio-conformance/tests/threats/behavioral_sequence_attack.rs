@@ -6,11 +6,12 @@
 
 use std::sync::Arc;
 
+use crate::common::role_signer;
 use chio_core::capability::{
     scope::ChioScope,
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair};
 use chio_guards::{BehavioralSequenceGuard, SequencePolicy};
 use chio_http_session::{RecordParams, SessionJournal};
 use chio_kernel::{Guard, GuardContext, GuardDecision, ToolCallRequest, Verdict};
@@ -20,19 +21,19 @@ fn request_for(tool_name: &str) -> (ToolCallRequest, ChioScope, String, String) 
     let scope = ChioScope::default();
     let body = CapabilityTokenBody {
         id: "cap-sequence".to_string(),
-        issuer: kp.public_key(),
-        subject: kp.public_key(),
+        issuer: kp.public_key().id(),
+        subject: kp.public_key().id(),
         scope: scope.clone(),
         issued_at: 0,
         expires_at: u64::MAX,
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    let token = match CapabilityToken::sign(body, &kp) {
+    let token = match CapabilityToken::sign(body, &role_signer(&kp, AuthorityRole::Capability)) {
         Ok(token) => token,
         Err(error) => panic!("capability fixture must sign: {error}"),
     };
-    let agent_id = kp.public_key().to_hex();
+    let agent_id = kp.public_key().id().to_hex();
     let server_id = "srv-sequence".to_string();
     let request = ToolCallRequest {
         request_id: format!("req-{tool_name}"),

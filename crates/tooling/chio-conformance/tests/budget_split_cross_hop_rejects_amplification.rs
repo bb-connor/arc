@@ -25,11 +25,16 @@ use chio_core::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeySet, Keypair, PublicKey, RoleSigner};
 use chio_kernel_core::{
     verify_capability_with_budgets, BudgetRegistry, BudgetSplitError, CapabilityError, FixedClock,
     InMemoryBudgetRegistry,
 };
+use std::sync::Arc;
+
+fn subject_signer(key: &Keypair) -> RoleSigner {
+    RoleSigner::new(AuthorityRole::Subject, Arc::new(key.clone()))
+}
 
 fn grant(operations: Vec<Operation>) -> ToolGrant {
     ToolGrant {
@@ -51,8 +56,11 @@ fn scope_with(grants: Vec<ToolGrant>) -> ChioScope {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sign_attenuated_with_chain(
     issuer: &Keypair,
+    subject: &Keypair,
+    delegators: Vec<PublicKey>,
     id: &str,
     parent_scope: &ChioScope,
     child_scope: &ChioScope,
@@ -67,15 +75,15 @@ fn sign_attenuated_with_chain(
     };
     let body = CapabilityTokenBody {
         id: id.to_string(),
-        issuer: issuer.public_key(),
-        subject: Keypair::generate().public_key(),
+        issuer: issuer.public_key().id(),
+        subject: subject.public_key().id(),
         scope: child_scope.clone(),
         issued_at: 100,
         expires_at: 200,
         delegation_chain: chain,
         aggregate_invocation_budget: None,
     };
-    CapabilityToken::sign_attenuated(
+    CapabilityToken::sign_attenuated_with_keys(
         CapabilityTokenAttenuationBody {
             body,
             caveats: vec![],
@@ -83,7 +91,8 @@ fn sign_attenuated_with_chain(
             attenuation_proof: proof,
             budget_share_bps: Some(share),
         },
-        issuer,
+        KeySet::from_untrusted_keys(delegators).expect("delegator keys"),
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer.clone())),
     )
     .expect("token signs")
 }
@@ -91,6 +100,10 @@ fn sign_attenuated_with_chain(
 #[test]
 fn parent_5000_child_4000_two_grandchildren_3000_each_second_rejected() {
     let kp = Keypair::generate();
+    // The parent capability's subject, which delegates to the child.
+    let holder = Keypair::generate();
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, kp.public_key())])
+        .expect("capability pin");
 
     let parent_scope = scope_with(vec![grant(vec![
         Operation::Invoke,
@@ -112,19 +125,21 @@ fn parent_5000_child_4000_two_grandchildren_3000_each_second_rejected() {
     let parent_to_child_link = DelegationLink::sign(
         DelegationLinkBody {
             capability_id: parent_id.to_string(),
-            delegator: kp.public_key(),
-            delegatee: child_subject.public_key(),
+            delegator: holder.public_key().id(),
+            delegatee: child_subject.public_key().id(),
             attenuations: vec![],
             timestamp: 100,
-            scope_hash: Some(scope_hash(&parent_scope).unwrap()),
+            scope_hash: scope_hash(&parent_scope).unwrap(),
             aggregate_budget: None,
             cumulative_approval: None,
         },
-        &kp,
+        &subject_signer(&holder),
     )
     .expect("parent->child link signs");
     let child = sign_attenuated_with_chain(
         &kp,
+        &child_subject,
+        vec![holder.public_key()],
         child_id,
         &parent_scope,
         &descendant_scope,
@@ -135,7 +150,7 @@ fn parent_5000_child_4000_two_grandchildren_3000_each_second_rejected() {
     let clock = FixedClock::new(150);
 
     // Verify the child: first delegation under parent admits 4000 of 5000.
-    verify_capability_with_budgets(&child, &[kp.public_key()], &clock, &mut budgets)
+    verify_capability_with_budgets(&child, &keys, &clock, &mut budgets)
         .expect("child must verify (4000 bps fits 5000 bps parent share)");
 
     // Now register the child as a parent with share 4000 so subsequent
@@ -151,19 +166,21 @@ fn parent_5000_child_4000_two_grandchildren_3000_each_second_rejected() {
         let child_to_gc_link = DelegationLink::sign(
             DelegationLinkBody {
                 capability_id: child_id.to_string(),
-                delegator: child_subject.public_key(),
-                delegatee: gc_subject.public_key(),
+                delegator: child_subject.public_key().id(),
+                delegatee: gc_subject.public_key().id(),
                 attenuations: vec![],
                 timestamp: 110,
-                scope_hash: Some(scope_hash(&parent_scope).unwrap()),
+                scope_hash: scope_hash(&parent_scope).unwrap(),
                 aggregate_budget: None,
                 cumulative_approval: None,
             },
-            &child_subject,
+            &subject_signer(&child_subject),
         )
         .expect("child->grandchild link signs");
         sign_attenuated_with_chain(
             &kp,
+            &gc_subject,
+            vec![holder.public_key(), child_subject.public_key()],
             gc_id,
             &parent_scope,
             &descendant_scope,
@@ -176,13 +193,12 @@ fn parent_5000_child_4000_two_grandchildren_3000_each_second_rejected() {
     let grandchild_b = mk_grandchild("cap-grandchild-b");
 
     // First grandchild fits: 3000 <= 4000 remaining under child.
-    verify_capability_with_budgets(&grandchild_a, &[kp.public_key()], &clock, &mut budgets)
+    verify_capability_with_budgets(&grandchild_a, &keys, &clock, &mut budgets)
         .expect("first grandchild must verify (3000 bps fits 4000 bps child share)");
 
     // Second grandchild oversubscribes: 3000 + 3000 = 6000 > 4000.
-    let err =
-        verify_capability_with_budgets(&grandchild_b, &[kp.public_key()], &clock, &mut budgets)
-            .expect_err("second grandchild must be rejected by cross-hop sibling-sum enforcement");
+    let err = verify_capability_with_budgets(&grandchild_b, &keys, &clock, &mut budgets)
+        .expect_err("second grandchild must be rejected by cross-hop sibling-sum enforcement");
 
     match err {
         CapabilityError::BudgetSplitRejected(BudgetSplitError::OversubscribedSiblings {

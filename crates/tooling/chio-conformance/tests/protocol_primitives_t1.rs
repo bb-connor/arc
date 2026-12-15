@@ -5,7 +5,9 @@ use chio_core::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenAttenuationBody, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use std::sync::Arc;
+
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
 
 fn grant(operations: Vec<Operation>) -> ToolGrant {
     ToolGrant {
@@ -37,8 +39,8 @@ fn capability_unknown_schema_rejected() {
         CapabilityTokenAttenuationBody {
             body: CapabilityTokenBody {
                 id: "cap-attenuated".to_string(),
-                issuer: issuer.public_key(),
-                subject: subject.public_key(),
+                issuer: issuer.public_key().id(),
+                subject: subject.public_key().id(),
                 scope: child,
                 issued_at: 1,
                 expires_at: 2,
@@ -58,13 +60,13 @@ fn capability_unknown_schema_rejected() {
             },
             budget_share_bps: Some(10_000),
         },
-        &issuer,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer.clone())),
     )
     .unwrap();
 
     let mut bad = token;
     bad.schema = "chio.capability.v999".to_string();
-    assert!(bad.verify_integrity_embedded_key().is_err());
+    assert!(bad.verify_signature(&issuer.public_key()).is_err());
 }
 
 #[test]
@@ -84,8 +86,8 @@ fn forged_attenuation_proof_rejected() {
         CapabilityTokenAttenuationBody {
             body: CapabilityTokenBody {
                 id: "cap-attenuated".to_string(),
-                issuer: issuer.public_key(),
-                subject: subject.public_key(),
+                issuer: issuer.public_key().id(),
+                subject: subject.public_key().id(),
                 scope: child,
                 issued_at: 1,
                 expires_at: 2,
@@ -105,7 +107,7 @@ fn forged_attenuation_proof_rejected() {
             },
             budget_share_bps: None,
         },
-        &issuer,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer.clone())),
     );
     assert!(result.is_err());
 }

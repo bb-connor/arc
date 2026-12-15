@@ -9,9 +9,11 @@ use chio_test_support::duplicate_keys::assert_repeated_member_refused;
 use serde_json::json;
 use std::path::PathBuf;
 
+use crate::fixture_pins::{fixture_capital_authority, fixture_keys};
+
 use super::tests::{
-    fixture_capital_authority, fixture_keys, resign_dispatch_capital_instruction,
-    sample_anchor_inclusion_proof, sample_beneficiary_binding_for_address, sample_dispatch,
+    resign_dispatch_capital_instruction, sample_anchor_inclusion_proof,
+    sample_beneficiary_binding_for_address, sample_dispatch,
     sample_public_settlement_proof_bundle_with_chain_snapshot,
     sample_public_settlement_verifier_trust, verify_sample_public_settlement_proof,
 };
@@ -250,7 +252,7 @@ fn web3_dispatch_rejects_beneficiary_outside_signed_rail() {
     let mut dispatch = sample_dispatch();
     dispatch.beneficiary_address = "0x3333333333333333333333333333333333333333".to_string();
     assert!(matches!(
-        validate_web3_settlement_dispatch(&dispatch, &fixture_keys(), &fixture_capital_authority()),
+        validate_web3_settlement_dispatch(&dispatch, &fixture_keys().unwrap(), &fixture_capital_authority().unwrap()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("beneficiary_address must match")
     ));
@@ -263,7 +265,11 @@ fn web3_dispatch_rejects_beneficiary_outside_signed_rail() {
         .destination_account_ref = None;
     resign_dispatch_capital_instruction(&mut dispatch);
     assert!(matches!(
-        validate_web3_settlement_dispatch(&dispatch, &fixture_keys(), &fixture_capital_authority()),
+        validate_web3_settlement_dispatch(
+            &dispatch,
+            &fixture_keys().unwrap(),
+            &fixture_capital_authority().unwrap()
+        ),
         Err(Web3ContractError::MissingField(
             "web3_settlement_dispatch.capital_instruction.rail.destination_account_ref"
         ))
@@ -283,8 +289,8 @@ fn web3_dispatch_accepts_equivalent_mixed_case_signed_rail_beneficiary() {
 
     assert!(validate_web3_settlement_dispatch(
         &dispatch,
-        &fixture_keys(),
-        &fixture_capital_authority()
+        &fixture_keys().unwrap(),
+        &fixture_capital_authority().unwrap()
     )
     .is_ok());
 }
@@ -301,7 +307,7 @@ fn web3_dispatch_rejects_equal_malformed_evm_beneficiary_refs() {
     resign_dispatch_capital_instruction(&mut dispatch);
 
     assert!(matches!(
-        validate_web3_settlement_dispatch(&dispatch, &fixture_keys(), &fixture_capital_authority()),
+        validate_web3_settlement_dispatch(&dispatch, &fixture_keys().unwrap(), &fixture_capital_authority().unwrap()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("EVM address fields must be 0x-prefixed 20-byte hex values")
     ));
@@ -421,7 +427,7 @@ fn public_settlement_proof_requires_verifier_time_for_live_dispute_snapshot() {
     trust.verifier_now_unix_seconds = None;
 
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("public settlement dispute verifier time missing")
     ));

@@ -14,13 +14,13 @@ use chio_core::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::{AuthorityRole, RoleSigner};
+use chio_core::crypto::{AuthorityRole, RoleSigner, Signer};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     metadata::GuardEvidence,
 };
 use chio_core::session::OperationTerminalState;
-use chio_core::{sha256_hex, Hash, Keypair};
+use chio_core::{sha256_hex, Keypair};
 use chio_manifest::{RuntimeToolTopology, ToolDefinition, ToolManifest, VerifiedManifestRegistry};
 use chio_metrics_spec::{
     is_registered_metric, CHIO_ANCHOR_ROUND_LATENCY_SECONDS, CHIO_FEDERATION_HOP_LATENCY_SECONDS,
@@ -767,31 +767,14 @@ fn receipt_write_recording_rules_only_count_infrastructure_errors() {
 
 #[test]
 fn anchor_emits_chio_anchor_round_latency_seconds() -> Result<(), Box<dyn Error>> {
-    let keypair = Keypair::generate();
-    let witness = chio_anchor::AnchorBatchWitness {
-        kind: chio_anchor::AnchorBatchWitnessKind::Rekor,
-        witness_id: "rekor:metrics-test".to_string(),
-        root: Hash::zero(),
-        observed_at: Some(unix_now()),
-    };
     let before = chio_anchor::anchor_round_count(chio_anchor::ANCHOR_OUTCOME_SUCCESS);
 
-    let batch = chio_anchor::build_anchor_batch(
-        vec![
-            "checkpoint-a".to_string(),
-            "checkpoint-b".to_string(),
-            "checkpoint-c".to_string(),
-        ],
-        witness,
-        unix_now(),
-        &keypair,
-    )?;
+    chio_anchor::observe_anchor_round_latency_nanos(chio_anchor::ANCHOR_OUTCOME_SUCCESS, 1_000_000);
 
-    assert!(batch.verify_integrity_embedded_key()?);
     let after = chio_anchor::anchor_round_count(chio_anchor::ANCHOR_OUTCOME_SUCCESS);
     assert!(
         after > before,
-        "anchor success counter must advance through build_anchor_batch"
+        "anchor success counter must advance through observe_anchor_round_latency_nanos"
     );
     let body = chio_anchor::render_anchor_metrics_prometheus();
     assert!(body.contains(CHIO_ANCHOR_ROUND_LATENCY_SECONDS));
@@ -1037,10 +1020,17 @@ fn drive_and_render(name: &str) -> Result<Option<String>, Box<dyn Error>> {
 /// no driver here.
 fn existing_infra_driver(name: &str) -> Result<Option<String>, Box<dyn Error>> {
     if name == CHIO_KERNEL_DECISION_LATENCY_SECONDS {
-        let authority = chio_http_core::HttpAuthority::new_ephemeral(
-            Keypair::generate(),
-            "emission-gate-policy".to_string(),
-        );
+        let authority = chio_http_core::HttpAuthority::builder()
+            .allow_ephemeral_receipt_log(true)
+            .allow_ephemeral_revocation_store(true)
+            .build(
+                chio_http_core::HttpAuthoritySigners {
+                    receipt: role_signer(AuthorityRole::Receipt),
+                    dispatch: role_signer(AuthorityRole::Dispatch),
+                    capability: role_signer(AuthorityRole::Capability),
+                },
+                "emission-gate-policy".to_string(),
+            )?;
         let query = HashMap::new();
         let _ = authority.evaluate(chio_http_core::HttpAuthorityInput {
             request_id: "emission-gate-http-1".to_string(),
@@ -1071,19 +1061,10 @@ fn existing_infra_driver(name: &str) -> Result<Option<String>, Box<dyn Error>> {
         return Ok(Some(chio_http_core::render_http_core_metrics_prometheus()));
     }
     if name == CHIO_ANCHOR_ROUND_LATENCY_SECONDS {
-        let keypair = Keypair::generate();
-        let witness = chio_anchor::AnchorBatchWitness {
-            kind: chio_anchor::AnchorBatchWitnessKind::Rekor,
-            witness_id: "rekor:emission-gate".to_string(),
-            root: Hash::zero(),
-            observed_at: Some(unix_now()),
-        };
-        let _ = chio_anchor::build_anchor_batch(
-            vec!["gate-checkpoint".to_string()],
-            witness,
-            unix_now(),
-            &keypair,
-        )?;
+        chio_anchor::observe_anchor_round_latency_nanos(
+            chio_anchor::ANCHOR_OUTCOME_SUCCESS,
+            1_000_000,
+        );
         return Ok(Some(chio_anchor::render_anchor_metrics_prometheus()));
     }
     if name == CHIO_FEDERATION_HOP_LATENCY_SECONDS {

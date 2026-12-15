@@ -31,7 +31,7 @@ fn web3_checkpoint_verification_requires_valid_first_chain_root() {
     resign_checkpoint(&mut missing.checkpoint_statement, &checkpoint_keypair());
 
     assert!(matches!(
-        verify_anchor_inclusion_proof(&missing, &operator_pins(), &fixture_keys()),
+        verify_anchor_inclusion_proof(&missing, &operator_pins(), &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidProof(message))
             if message == "checkpoint 1 must carry chain_root"
     ));
@@ -41,7 +41,7 @@ fn web3_checkpoint_verification_requires_valid_first_chain_root() {
     resign_checkpoint(&mut incorrect.checkpoint_statement, &checkpoint_keypair());
 
     assert!(matches!(
-        verify_anchor_inclusion_proof(&incorrect, &operator_pins(), &fixture_keys()),
+        verify_anchor_inclusion_proof(&incorrect, &operator_pins(), &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("does not commit its own chain leaf")
     ));
@@ -65,7 +65,7 @@ fn first_checkpoint_requires_the_domain_separated_chain_leaf() {
     proof.checkpoint_statement.chain_root = Some(crate::merkle::leaf_hash(&leaf));
     resign_checkpoint(&mut proof.checkpoint_statement, &checkpoint_keypair());
     assert!(matches!(
-        verify_anchor_inclusion_proof(&proof, &operator_pins(), &fixture_keys()),
+        verify_anchor_inclusion_proof(&proof, &operator_pins(), &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidProof(reason))
             if reason.contains("does not commit its own chain leaf")
     ));
@@ -73,7 +73,7 @@ fn first_checkpoint_requires_the_domain_separated_chain_leaf() {
     preimage.extend_from_slice(&leaf);
     proof.checkpoint_statement.chain_root = Some(crate::merkle::leaf_hash(&preimage));
     resign_checkpoint(&mut proof.checkpoint_statement, &checkpoint_keypair());
-    verify_anchor_inclusion_proof(&proof, &operator_pins(), &fixture_keys()).unwrap();
+    verify_anchor_inclusion_proof(&proof, &operator_pins(), &fixture_keys().unwrap()).unwrap();
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn web3_checkpoint_verification_rejects_tree_size_outside_signed_batch_range() {
     resign_checkpoint(&mut proof.checkpoint_statement, &checkpoint_keypair());
 
     assert!(matches!(
-        verify_anchor_inclusion_proof(&proof, &operator_pins(), &fixture_keys()),
+        verify_anchor_inclusion_proof(&proof, &operator_pins(), &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("tree_size 2 does not match covered entry count 1")
     ));

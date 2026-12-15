@@ -25,6 +25,11 @@ use crate::crypto::{
     RoleSigner,
 };
 use crate::error::Web3ContractError;
+use crate::fixture_pins::{
+    beneficiary_keypair, bond_keypair, checkpoint_keypair, custodian_keypair,
+    fixture_capital_authority, fixture_keys, operator_keypair, operator_pins, receipt_keypair,
+    treasury_keypair, treasury_principal,
+};
 use crate::hashing::Hash;
 use crate::identity::{
     validate_web3_identity_binding, verify_web3_identity_binding, SignedWeb3IdentityBinding,
@@ -72,73 +77,8 @@ const SAMPLE_ESCROW_RUNTIME_CODEHASH: &str =
 const SAMPLE_BOND_VAULT_RUNTIME_CODEHASH: &str =
     "0x17f7936469584b38404765ac44bd7e2384337983e4bc6448a3500d0637711f09";
 
-fn operator_keypair() -> Keypair {
-    Keypair::from_seed(&[7u8; 32])
-}
-
-fn treasury_keypair() -> Keypair {
-    Keypair::from_seed(&[9u8; 32])
-}
-
-fn custodian_keypair() -> Keypair {
-    Keypair::from_seed(&[11u8; 32])
-}
-
-fn beneficiary_keypair() -> Keypair {
-    Keypair::from_seed(&[13u8; 32])
-}
-
-fn receipt_keypair() -> Keypair {
-    Keypair::from_seed(&[17; 32])
-}
-
-fn checkpoint_keypair() -> Keypair {
-    Keypair::from_seed(&[19; 32])
-}
-
-fn bond_keypair() -> Keypair {
-    Keypair::from_seed(&[21; 32])
-}
-
-fn treasury_principal() -> Keypair {
-    Keypair::from_seed(&[23; 32])
-}
-
 fn role_signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
     RoleSigner::new(role, std::sync::Arc::new(key.clone()))
-}
-
-// Host policy for the fixtures. No proof, binding or receipt supplies its own pins.
-pub(super) fn operator_pins() -> Web3OperatorPins {
-    Web3OperatorPins {
-        subject: operator_keypair().public_key().id(),
-        receipt: receipt_keypair().public_key().id(),
-        checkpoint: checkpoint_keypair().public_key().id(),
-    }
-}
-
-pub(super) fn fixture_keys() -> DisjointRoleKeys {
-    DisjointRoleKeys::from_pins([
-        (AuthorityRole::Subject, operator_keypair().public_key()),
-        (AuthorityRole::Subject, beneficiary_keypair().public_key()),
-        (AuthorityRole::Receipt, receipt_keypair().public_key()),
-        (AuthorityRole::Checkpoint, checkpoint_keypair().public_key()),
-        (AuthorityRole::Capability, treasury_keypair().public_key()),
-        (
-            AuthorityRole::TrustServiceAttestation,
-            bond_keypair().public_key(),
-        ),
-    ])
-    .unwrap()
-}
-
-// Only the treasury principal and custodian may approve capital steps.
-pub(super) fn fixture_capital_authority() -> TrustedCapitalAuthority {
-    TrustedCapitalAuthority::new(vec![
-        treasury_principal().public_key(),
-        custodian_keypair().public_key(),
-    ])
-    .unwrap()
 }
 
 fn signed_identity_binding(
@@ -755,7 +695,7 @@ fn sample_public_settlement_order_binding() -> PublicSettlementOrderBinding {
 pub(super) fn sample_public_settlement_verifier_trust() -> PublicSettlementVerifierTrust {
     let provenance = sample_public_settlement_deployment_provenance();
     PublicSettlementVerifierTrust {
-        trusted_capital_authority: fixture_capital_authority(),
+        trusted_capital_authority: fixture_capital_authority().unwrap(),
         trusted_capital_signer_keys: BTreeSet::from([treasury_keypair().public_key().id()]),
         trusted_anchor_kernel_keys: BTreeSet::from([operator_pins().checkpoint]),
         trusted_operators: vec![operator_pins()],
@@ -793,7 +733,7 @@ pub(super) fn verify_sample_public_settlement_proof(
     verify_public_settlement_proof(
         bundle,
         &sample_public_settlement_verifier_trust(),
-        &fixture_keys(),
+        &fixture_keys().unwrap(),
     )
 }
 
@@ -843,7 +783,7 @@ fn verify_sample_public_settlement_proof_with_dispute_event_evidence(
 ) -> Result<crate::settlement_proof::PublicSettlementVerifierReport, Web3ContractError> {
     let mut trust = sample_public_settlement_verifier_trust();
     trust.trusted_dispute_event_blocks = vec![event_block];
-    verify_public_settlement_proof(bundle, &trust, &fixture_keys())
+    verify_public_settlement_proof(bundle, &trust, &fixture_keys().unwrap())
 }
 
 fn sample_public_settlement_chain_snapshot_json() -> serde_json::Value {
@@ -944,15 +884,19 @@ fn trust_profile_requires_local_policy_activation() {
     let mut profile = sample_trust_profile();
     profile.local_policy_activation_required = false;
     assert!(matches!(
-        validate_web3_trust_profile(&profile, &operator_pins().subject, &fixture_keys()),
+        validate_web3_trust_profile(&profile, &operator_pins().subject, &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidBinding(_))
     ));
 }
 
 #[test]
 fn identity_binding_signature_verifies() {
-    verify_web3_identity_binding(&sample_binding(), &operator_pins().subject, &fixture_keys())
-        .unwrap();
+    verify_web3_identity_binding(
+        &sample_binding(),
+        &operator_pins().subject,
+        &fixture_keys().unwrap(),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -1034,7 +978,7 @@ fn anchor_role_resolution_requires_exact_keys_for_every_slot() {
             if role == self.0 {
                 Some(beneficiary_keypair().public_key())
             } else {
-                fixture_keys().resolve(role, id)
+                fixture_keys().unwrap().resolve(role, id)
             }
         }
     }
@@ -1081,7 +1025,7 @@ fn anchor_rejects_a_body_only_receipt_leaf_with_a_fresh_checkpoint_signature() {
     resign_checkpoint(&mut proof.checkpoint_statement, &checkpoint_keypair());
     validate_anchor_inclusion_proof(&proof).unwrap();
     assert!(
-        matches!(verify_anchor_inclusion_proof(&proof, &operator_pins(), &fixture_keys()),
+        matches!(verify_anchor_inclusion_proof(&proof, &operator_pins(), &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidProof(message))
             if message == "receipt inclusion Merkle proof verification failed")
     );
@@ -1103,7 +1047,7 @@ fn anchor_inclusion_proof_verifies_receipt_and_merkle_root() {
     verify_anchor_inclusion_proof(
         &sample_anchor_inclusion_proof(),
         &operator_pins(),
-        &fixture_keys(),
+        &fixture_keys().unwrap(),
     )
     .unwrap();
 }
@@ -1242,7 +1186,11 @@ fn web3_dispatch_requires_web3_rail_kind() {
     dispatch.capital_instruction.body.rail.kind = CapitalExecutionRailKind::Api;
     resign_dispatch_capital_instruction(&mut dispatch);
     assert!(matches!(
-        validate_web3_settlement_dispatch(&dispatch, &fixture_keys(), &fixture_capital_authority()),
+        validate_web3_settlement_dispatch(
+            &dispatch,
+            &fixture_keys().unwrap(),
+            &fixture_capital_authority().unwrap()
+        ),
         Err(Web3ContractError::InvalidSettlement(_))
     ));
 }
@@ -1260,7 +1208,7 @@ fn web3_dispatch_rejects_lowercase_settlement_currency() {
         .currency = "usd".to_string();
 
     assert!(matches!(
-        validate_web3_settlement_dispatch(&dispatch, &fixture_keys(), &fixture_capital_authority()),
+        validate_web3_settlement_dispatch(&dispatch, &fixture_keys().unwrap(), &fixture_capital_authority().unwrap()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("currency")
     ));
@@ -1272,7 +1220,7 @@ fn web3_dispatch_rejects_malformed_operator_key_hash() {
     dispatch.operator_key_hash = "0x1234".to_string();
 
     assert!(matches!(
-        validate_web3_settlement_dispatch(&dispatch, &fixture_keys(), &fixture_capital_authority()),
+        validate_web3_settlement_dispatch(&dispatch, &fixture_keys().unwrap(), &fixture_capital_authority().unwrap()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("operator_key_hash")
     ));
@@ -1285,7 +1233,7 @@ fn web3_dispatch_rejects_zero_operator_key_hash() {
         "0x0000000000000000000000000000000000000000000000000000000000000000".to_string();
 
     assert!(matches!(
-        validate_web3_settlement_dispatch(&dispatch, &fixture_keys(), &fixture_capital_authority()),
+        validate_web3_settlement_dispatch(&dispatch, &fixture_keys().unwrap(), &fixture_capital_authority().unwrap()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("operator_key_hash")
     ));
@@ -1297,7 +1245,7 @@ fn web3_dispatch_rejects_malformed_v2_settlement_token_address() {
     dispatch.settlement_token_address = "not-an-address".to_string();
 
     assert!(matches!(
-        validate_web3_settlement_dispatch(&dispatch, &fixture_keys(), &fixture_capital_authority()),
+        validate_web3_settlement_dispatch(&dispatch, &fixture_keys().unwrap(), &fixture_capital_authority().unwrap()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("settlement_token_address")
     ));
@@ -1309,7 +1257,11 @@ fn web3_dispatch_requires_completion_flow_binding_for_transfers() {
     dispatch.capital_instruction.body.completion_flow_row_id = None;
     resign_dispatch_capital_instruction(&mut dispatch);
     assert!(matches!(
-        validate_web3_settlement_dispatch(&dispatch, &fixture_keys(), &fixture_capital_authority()),
+        validate_web3_settlement_dispatch(
+            &dispatch,
+            &fixture_keys().unwrap(),
+            &fixture_capital_authority().unwrap()
+        ),
         Err(Web3ContractError::MissingField(
             "web3_settlement_dispatch.capital_instruction.completion_flow_row_id"
         ))
@@ -1323,7 +1275,11 @@ fn web3_dispatch_rejects_mismatched_completion_flow_binding() {
         Some("economic-completion-flow:other-receipt".to_string());
     resign_dispatch_capital_instruction(&mut dispatch);
     assert!(matches!(
-        validate_web3_settlement_dispatch(&dispatch, &fixture_keys(), &fixture_capital_authority()),
+        validate_web3_settlement_dispatch(
+            &dispatch,
+            &fixture_keys().unwrap(),
+            &fixture_capital_authority().unwrap()
+        ),
         Err(Web3ContractError::InvalidSettlement(_))
     ));
 }
@@ -1336,8 +1292,8 @@ fn merkle_settlement_receipt_requires_anchor_proof() {
         validate_web3_settlement_execution_receipt(
             &receipt,
             &operator_pins(),
-            &fixture_keys(),
-            &fixture_capital_authority()
+            &fixture_keys().unwrap(),
+            &fixture_capital_authority().unwrap()
         ),
         Err(Web3ContractError::InvalidSettlement(_))
     ));
@@ -1347,8 +1303,8 @@ fn merkle_settlement_receipt_requires_anchor_proof() {
 fn settlement_checks_operator_scope_without_chain_anchor() -> Result<(), Web3ContractError> {
     let sample = sample_execution_receipt();
     let pins = operator_pins();
-    let keys = fixture_keys();
-    let authority = fixture_capital_authority();
+    let keys = fixture_keys().unwrap();
+    let authority = fixture_capital_authority().unwrap();
     let verify = |scope: &str, include_anchor: bool| {
         let mut receipt = sample.clone();
         let proof = receipt
@@ -1399,7 +1355,7 @@ fn merkle_settlement_receipt_rejects_tampered_anchor_signature() {
     anchor_proof.checkpoint_statement.signature = anchor_proof.receipt.signature.clone();
 
     assert!(matches!(
-        validate_web3_settlement_execution_receipt(&receipt, &operator_pins(), &fixture_keys(), &fixture_capital_authority()),
+        validate_web3_settlement_execution_receipt(&receipt, &operator_pins(), &fixture_keys().unwrap(), &fixture_capital_authority().unwrap()),
         Err(Web3ContractError::ProofSignatureInvalid(message))
             if message.contains("checkpoint statement signature verification failed")
     ));
@@ -1413,7 +1369,7 @@ fn merkle_settlement_receipt_rejects_unrelated_anchor_receipt() {
     ));
 
     assert!(matches!(
-        validate_web3_settlement_execution_receipt(&receipt, &operator_pins(), &fixture_keys(), &fixture_capital_authority()),
+        validate_web3_settlement_execution_receipt(&receipt, &operator_pins(), &fixture_keys().unwrap(), &fixture_capital_authority().unwrap()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("anchor proof receipt must match governed receipt")
     ));
@@ -1426,7 +1382,7 @@ fn merkle_settlement_receipt_rejects_dispatch_anchor_key_hash_mismatch() {
         "0x8888888888888888888888888888888888888888888888888888888888888888".to_string();
 
     assert!(matches!(
-        validate_web3_settlement_execution_receipt(&receipt, &operator_pins(), &fixture_keys(), &fixture_capital_authority()),
+        validate_web3_settlement_execution_receipt(&receipt, &operator_pins(), &fixture_keys().unwrap(), &fixture_capital_authority().unwrap()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("dispatch operator_key_hash")
     ));
@@ -1440,7 +1396,7 @@ fn merkle_settlement_receipt_rejects_anchor_receipt_with_unrelated_content_hash(
     ));
 
     assert!(matches!(
-        validate_web3_settlement_execution_receipt(&receipt, &operator_pins(), &fixture_keys(), &fixture_capital_authority()),
+        validate_web3_settlement_execution_receipt(&receipt, &operator_pins(), &fixture_keys().unwrap(), &fixture_capital_authority().unwrap()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("anchor proof receipt content hash must bind settlement execution")
     ));
@@ -1454,8 +1410,8 @@ fn fx_sensitive_settlement_receipt_requires_oracle_evidence() {
         validate_web3_settlement_execution_receipt(
             &receipt,
             &operator_pins(),
-            &fixture_keys(),
-            &fixture_capital_authority()
+            &fixture_keys().unwrap(),
+            &fixture_capital_authority().unwrap()
         ),
         Err(Web3ContractError::InvalidSettlement(_))
     ));
@@ -1473,8 +1429,8 @@ fn escrow_locked_execution_receipt_records_zero_settled_amount() {
     validate_web3_settlement_execution_receipt(
         &receipt,
         &operator_pins(),
-        &fixture_keys(),
-        &fixture_capital_authority(),
+        &fixture_keys().unwrap(),
+        &fixture_capital_authority().unwrap(),
     )
     .unwrap();
 }
@@ -1497,8 +1453,8 @@ fn timed_out_settlement_receipt_allows_refund_after_execution_window() {
     validate_web3_settlement_execution_receipt(
         &receipt,
         &operator_pins(),
-        &fixture_keys(),
-        &fixture_capital_authority(),
+        &fixture_keys().unwrap(),
+        &fixture_capital_authority().unwrap(),
     )
     .unwrap();
 }
@@ -1514,7 +1470,7 @@ fn failed_settlement_receipt_rejects_non_transaction_failure_reference_with_amou
         "incident:provider-rejected-before-chain".to_string();
 
     assert!(matches!(
-        validate_web3_settlement_execution_receipt(&receipt, &operator_pins(), &fixture_keys(), &fixture_capital_authority()),
+        validate_web3_settlement_execution_receipt(&receipt, &operator_pins(), &fixture_keys().unwrap(), &fixture_capital_authority().unwrap()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("non-zero amount requires transaction reference")
     ));
@@ -1529,8 +1485,8 @@ fn failed_settlement_receipt_accepts_transaction_failure_reference_with_amount()
     validate_web3_settlement_execution_receipt(
         &receipt,
         &operator_pins(),
-        &fixture_keys(),
-        &fixture_capital_authority(),
+        &fixture_keys().unwrap(),
+        &fixture_capital_authority().unwrap(),
     )
     .unwrap();
 }
@@ -1542,7 +1498,7 @@ fn settlement_receipt_rejects_oracle_grant_currency_mismatch() {
     oracle_evidence.quote = "EUR".to_string();
     oracle_evidence.grant_currency = "EUR".to_string();
     assert!(matches!(
-        validate_web3_settlement_execution_receipt(&receipt, &operator_pins(), &fixture_keys(), &fixture_capital_authority()),
+        validate_web3_settlement_execution_receipt(&receipt, &operator_pins(), &fixture_keys().unwrap(), &fixture_capital_authority().unwrap()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("oracle conversion grant_currency must match settlement currency")
     ));
@@ -1620,8 +1576,8 @@ fn public_settlement_proof_is_deterministic_for_identical_inputs() {
     let bundle = sample_public_settlement_proof_bundle();
     let trust = sample_public_settlement_verifier_trust();
 
-    let first = verify_public_settlement_proof(&bundle, &trust, &fixture_keys()).unwrap();
-    let second = verify_public_settlement_proof(&bundle, &trust, &fixture_keys()).unwrap();
+    let first = verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()).unwrap();
+    let second = verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()).unwrap();
 
     assert_eq!(first, second);
 }
@@ -1702,7 +1658,7 @@ fn public_settlement_proof_binds_trust_market_refs_when_present() {
         slash_authority_ref: "did:chio:slash-authority".to_string(),
     });
 
-    let report = verify_public_settlement_proof(&bundle, &trust, &fixture_keys()).unwrap();
+    let report = verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()).unwrap();
 
     let trust_market_context = report.trust_market_context.unwrap();
     assert_eq!(
@@ -1770,7 +1726,7 @@ fn public_settlement_proof_rejects_trust_market_ref_mismatch_against_expected_co
     });
 
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("public settlement trust-market ref mismatch")
     ));
@@ -1853,7 +1809,7 @@ fn public_settlement_proof_rejects_verified_cache_stale_at_verifier_time() {
     );
 
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("public settlement verified-cache witness is stale")
     ));
@@ -2018,7 +1974,7 @@ fn public_settlement_proof_rejects_missing_trusted_signers() {
             _ => trust.trusted_beneficiary_identity_keys.clear(),
         }
         assert!(matches!(
-            verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
+            verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()),
             Err(Web3ContractError::EmptyTrustSet(missing)) if missing == label
         ));
     }
@@ -2039,13 +1995,13 @@ fn public_settlement_proof_rejects_split_and_ambiguous_operator_policy() {
         },
     ];
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidProof(message))
             if message == "public settlement operator keys are not trusted"
     ));
     trust.trusted_operators = vec![operator_pins(), operator_pins()];
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()),
         Err(Web3ContractError::DuplicateValue(_))
     ));
 }
@@ -2065,7 +2021,7 @@ fn public_settlement_proof_rejects_untrusted_capital_signer() {
     trust.trusted_capital_signer_keys = BTreeSet::from([custodian_keypair().public_key().id()]);
 
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("public settlement capital signer key is not trusted")
     ));
@@ -2078,7 +2034,7 @@ fn public_settlement_proof_rejects_untrusted_anchor_kernel() {
     trust.trusted_anchor_kernel_keys = BTreeSet::from([custodian_keypair().public_key().id()]);
 
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("public settlement anchor kernel key is not trusted")
     ));
@@ -2092,7 +2048,7 @@ fn public_settlement_proof_rejects_untrusted_beneficiary_identity() {
         BTreeSet::from([custodian_keypair().public_key().id()]);
 
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("public settlement beneficiary identity key is not trusted")
     ));
@@ -2105,7 +2061,7 @@ fn public_settlement_proof_rejects_missing_chain_allow_list() {
     trust.allowed_chain_ids.clear();
 
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("public settlement verifier chain allow-list missing")
     ));
@@ -2118,7 +2074,7 @@ fn public_settlement_proof_rejects_disallowed_chain_id() {
     trust.allowed_chain_ids = vec!["eip155:84532".to_string()];
 
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("public settlement chain id is not allowed")
     ));
@@ -2131,7 +2087,7 @@ fn public_settlement_proof_rejects_mainnet_when_policy_hold_enabled() {
     trust.mainnet_blocked = true;
 
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("public settlement mainnet chain is blocked by verifier policy")
     ));
@@ -2144,7 +2100,7 @@ fn public_settlement_proof_rejects_confirmations_below_verifier_minimum() {
     trust.minimum_confirmations = Some(bundle.required_confirmations + 1);
 
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("public settlement verifier minimum confirmations not met")
     ));
@@ -2160,7 +2116,7 @@ fn public_settlement_proof_rejects_wrong_chain_id() {
     trust.allowed_chain_ids.push("eip155:42161".to_string());
 
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidSettlement(message))
             if message.contains("settlement chain id mismatch")
     ));
@@ -2170,8 +2126,8 @@ fn public_settlement_proof_rejects_wrong_chain_id() {
 fn settlement_requires_capability_and_bond_roles_even_for_valid_signatures() {
     let mut dispatch = sample_dispatch();
     dispatch.bond = Some(sample_active_bond());
-    let authority = fixture_capital_authority();
-    validate_web3_settlement_dispatch(&dispatch, &fixture_keys(), &authority).unwrap();
+    let authority = fixture_capital_authority().unwrap();
+    validate_web3_settlement_dispatch(&dispatch, &fixture_keys().unwrap(), &authority).unwrap();
 
     for missing in [
         AuthorityRole::Capability,
@@ -2210,15 +2166,15 @@ fn settlement_requires_capability_and_bond_roles_even_for_valid_signatures() {
     ])
     .unwrap();
     assert!(matches!(
-        validate_web3_settlement_dispatch(&dispatch, &fixture_keys(), &overlapping),
+        validate_web3_settlement_dispatch(&dispatch, &fixture_keys().unwrap(), &overlapping),
         Err(Web3ContractError::DuplicateValue(_))
     ));
 }
 
 #[test]
 fn settlement_checks_each_subject_after_fresh_capital_signature() {
-    let authority = fixture_capital_authority();
-    let keys = fixture_keys();
+    let authority = fixture_capital_authority().unwrap();
+    let keys = fixture_keys().unwrap();
     let mut dispatch = sample_dispatch();
     let operator = operator_keypair();
     // A signed operator binding does not enroll the operator as a treasury principal.
@@ -2344,7 +2300,7 @@ fn public_settlement_proof_rejects_finality_below_threshold() {
     trust.minimum_confirmations = None;
 
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("settlement finality below threshold")
     ));
@@ -2369,7 +2325,7 @@ fn public_settlement_proof_rejects_missing_independent_head() {
     trust.independent_chain_head = None;
 
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("public settlement independent head missing")
     ));
@@ -2388,7 +2344,7 @@ fn public_settlement_proof_rejects_reorged_snapshot_when_independent_head_disagr
     });
 
     assert!(matches!(
-        verify_public_settlement_proof(&bundle, &trust, &fixture_keys()),
+        verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()),
         Err(Web3ContractError::SettlementDigestMismatch(message))
             if message.contains("public settlement independent head block hash mismatch")
     ));
@@ -2406,7 +2362,7 @@ fn public_settlement_proof_accepts_matching_independent_head() {
         latest_block_number: 12_345_701,
     });
 
-    assert!(verify_public_settlement_proof(&bundle, &trust, &fixture_keys()).is_ok());
+    assert!(verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()).is_ok());
 }
 
 #[test]
@@ -2616,7 +2572,7 @@ fn public_settlement_fixture_remains_verifiable() {
     ))
     .unwrap();
     let trust = sample_public_settlement_verifier_trust();
-    let report = verify_public_settlement_proof(&bundle, &trust, &fixture_keys()).unwrap();
+    let report = verify_public_settlement_proof(&bundle, &trust, &fixture_keys().unwrap()).unwrap();
 
     assert_eq!(report.finality_decision.status, "final");
 }
@@ -2662,24 +2618,34 @@ fn reference_artifacts_parse_and_validate() {
     ))
     .unwrap();
 
-    validate_web3_trust_profile(&trust_profile, &operator_pins().subject, &fixture_keys()).unwrap();
+    validate_web3_trust_profile(
+        &trust_profile,
+        &operator_pins().subject,
+        &fixture_keys().unwrap(),
+    )
+    .unwrap();
     verify_web3_identity_binding(
         &trust_profile.operator_binding,
         &operator_pins().subject,
-        &fixture_keys(),
+        &fixture_keys().unwrap(),
     )
     .unwrap();
     validate_web3_contract_package(&contract_package).unwrap();
     validate_web3_chain_configuration(&chain_configuration).unwrap();
     validate_anchor_inclusion_proof(&anchor_proof).unwrap();
-    verify_anchor_inclusion_proof(&anchor_proof, &operator_pins(), &fixture_keys()).unwrap();
-    validate_web3_settlement_dispatch(&dispatch, &fixture_keys(), &fixture_capital_authority())
+    verify_anchor_inclusion_proof(&anchor_proof, &operator_pins(), &fixture_keys().unwrap())
         .unwrap();
+    validate_web3_settlement_dispatch(
+        &dispatch,
+        &fixture_keys().unwrap(),
+        &fixture_capital_authority().unwrap(),
+    )
+    .unwrap();
     validate_web3_settlement_execution_receipt(
         &receipt,
         &operator_pins(),
-        &fixture_keys(),
-        &fixture_capital_authority(),
+        &fixture_keys().unwrap(),
+        &fixture_capital_authority().unwrap(),
     )
     .unwrap();
     validate_web3_qualification_matrix(&matrix).unwrap();
@@ -2733,8 +2699,12 @@ fn omit_verified_signature(envelope: &mut serde_json::Value) {
 }
 
 fn verified_dispatch_fields(dispatch: &Web3SettlementDispatchArtifact) -> serde_json::Value {
-    validate_web3_settlement_dispatch(dispatch, &fixture_keys(), &fixture_capital_authority())
-        .unwrap();
+    validate_web3_settlement_dispatch(
+        dispatch,
+        &fixture_keys().unwrap(),
+        &fixture_capital_authority().unwrap(),
+    )
+    .unwrap();
     let mut fields = serde_json::to_value(dispatch).unwrap();
     let instruction = fields.get_mut("capital_instruction").unwrap();
     omit_verified_signature(instruction);
@@ -2751,7 +2721,7 @@ fn verified_dispatch_fields(dispatch: &Web3SettlementDispatchArtifact) -> serde_
 
 fn verified_anchor_fields(proof: &AnchorInclusionProof) -> serde_json::Value {
     let pins = operator_pins();
-    let keys = fixture_keys();
+    let keys = fixture_keys().unwrap();
     verify_anchor_inclusion_proof(proof, &pins, &keys).unwrap();
     // The single-leaf root commits the entire signed receipt. Replay the
     // generator with that verified leaf so every root and proof byte is checked.
@@ -2773,8 +2743,12 @@ fn verified_reference_fields(name: &str, bytes: &[u8]) -> serde_json::Value {
     match name {
         "CHIO_WEB3_TRUST_PROFILE.json" => {
             let profile: Web3TrustProfile = parse_reference(bytes);
-            validate_web3_trust_profile(&profile, &operator_pins().subject, &fixture_keys())
-                .unwrap();
+            validate_web3_trust_profile(
+                &profile,
+                &operator_pins().subject,
+                &fixture_keys().unwrap(),
+            )
+            .unwrap();
             let mut fields = serde_json::to_value(profile).unwrap();
             omit_verified_signature(fields.get_mut("operator_binding").unwrap());
             fields
@@ -2790,8 +2764,8 @@ fn verified_reference_fields(name: &str, bytes: &[u8]) -> serde_json::Value {
             validate_web3_settlement_execution_receipt(
                 &receipt,
                 &operator_pins(),
-                &fixture_keys(),
-                &fixture_capital_authority(),
+                &fixture_keys().unwrap(),
+                &fixture_capital_authority().unwrap(),
             )
             .unwrap();
             let mut fields = serde_json::to_value(&receipt).unwrap();

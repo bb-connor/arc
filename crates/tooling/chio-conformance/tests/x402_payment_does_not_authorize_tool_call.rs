@@ -8,8 +8,12 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::collections::BTreeSet;
+
 use chio_web3::capability::scope::{Operation, ToolGrant};
-use chio_web3::crypto::PublicKey;
+use chio_web3::fixture_pins::{
+    beneficiary_keypair, fixture_capital_authority, fixture_keys, operator_pins, treasury_keypair,
+};
 use chio_web3::settlement_proof::{
     verify_public_settlement_proof, PublicSettlementIndependentChainHead,
     PublicSettlementProofBundle, PublicSettlementRuntimeCodehashTrust,
@@ -25,55 +29,19 @@ fn valid_settlement_bundle() -> PublicSettlementProofBundle {
 }
 
 fn trust_for(bundle: &PublicSettlementProofBundle) -> PublicSettlementVerifierTrust {
-    let capital_signer: PublicKey = bundle
-        .settlement_receipt
-        .dispatch
-        .capital_instruction
-        .signer_key
-        .clone();
-    let anchor_kernel: PublicKey = bundle
-        .settlement_receipt
-        .reconciled_anchor_proof
-        .as_ref()
-        .expect("verified bundle carries a reconciled anchor proof")
-        .checkpoint_statement
-        .kernel_key
-        .clone();
-    let beneficiary_identity: PublicKey = bundle
-        .chain_snapshot
-        .beneficiary_identity_binding
-        .as_ref()
-        .expect("verified bundle carries a beneficiary identity binding")
-        .certificate
-        .chio_public_key
-        .clone();
-    let oracle: PublicKey = bundle
-        .settlement_receipt
-        .oracle_evidence
-        .as_ref()
-        .expect("verified bundle carries oracle conversion evidence")
-        .oracle_public_key
-        .clone()
-        .expect("oracle conversion evidence carries a signing key");
-    let bundle_signer = PublicKey::from_hex(
-        &bundle
-            .bundle_signature
-            .as_ref()
-            .expect("verified fixture bundle carries its signature envelope")
-            .signer_key,
-    )
-    .expect("bundle signer key parses");
     let provenance = bundle
         .deployment_provenance
         .clone()
         .expect("verified fixture bundle carries deployment provenance");
 
     PublicSettlementVerifierTrust {
-        trusted_bundle_signer_keys: vec![bundle_signer],
-        trusted_capital_signer_keys: vec![capital_signer],
-        trusted_anchor_kernel_keys: vec![anchor_kernel],
-        trusted_beneficiary_identity_keys: vec![beneficiary_identity],
-        trusted_oracle_keys: vec![oracle],
+        trusted_capital_signer_keys: BTreeSet::from([treasury_keypair().public_key().id()]),
+        trusted_capital_authority: fixture_capital_authority().expect("fixture capital authority"),
+        trusted_anchor_kernel_keys: BTreeSet::from([operator_pins().checkpoint]),
+        trusted_beneficiary_identity_keys: BTreeSet::from([beneficiary_keypair()
+            .public_key()
+            .id()]),
+        trusted_operators: vec![operator_pins()],
         allowed_chain_ids: vec![bundle.chain_id.clone()],
         mainnet_blocked: false,
         minimum_confirmations: None,
@@ -102,7 +70,8 @@ fn trust_for(bundle: &PublicSettlementProofBundle) -> PublicSettlementVerifierTr
 fn verified_report() -> PublicSettlementVerifierReport {
     let bundle = valid_settlement_bundle();
     let trust = trust_for(&bundle);
-    let report = verify_public_settlement_proof(&bundle, &trust)
+    let keys = fixture_keys().expect("fixture role keys");
+    let report = verify_public_settlement_proof(&bundle, &trust, &keys)
         .expect("a genuine recomputing x402 settlement proof must verify");
     assert_eq!(report.verdict, "verified");
     assert_eq!(report.recomputed_settlement_state, "settled");

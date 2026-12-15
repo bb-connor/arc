@@ -63,7 +63,8 @@ fn a2a_discovery_rejects_redirect_to_internal_link_local() {
 
     let authority = format!("127.0.0.1:{}", local_addr.port());
     let agent_card_url = format!("http://{authority}/.well-known/agent-card.json");
-    let cfg = A2aAdapterConfig::new(&agent_card_url, "00".to_string())
+    let signer = chio_core::Keypair::generate().public_key().id();
+    let cfg = A2aAdapterConfig::new(&agent_card_url, signer)
         .with_egress_contract(loopback_only_contract(&authority))
         .with_timeout(Duration::from_secs(5));
 

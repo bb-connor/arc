@@ -1,13 +1,5 @@
 use super::*;
 
-fn receipt_pins(pin: &chio_core::crypto::PublicKey) -> TrustedKernelKeys {
-    TrustedKernelKeys::new(
-        [pin.clone()],
-        &DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, pin.clone())]).expect("pin"),
-    )
-    .expect("receipt pins")
-}
-
 fn decode_and_project(
     captured: &CapturedTrace,
 ) -> (
@@ -18,7 +10,7 @@ fn decode_and_project(
         chio_trace_validate::decode_observations(&captured.bytes).expect("decode trace");
     let projection = chio_trace_validate::project_revocation_trace(
         &observations,
-        &receipt_pins(&captured.receipt_pin),
+        &captured.trusted_receipt_keys().expect("receipt pins"),
     )
     .expect("project trace");
     (observations, projection)
