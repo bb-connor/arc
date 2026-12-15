@@ -46,7 +46,7 @@ jsonwebtoken = { workspace = true }
 rand_core = { workspace = true }
 rustix = { workspace = true, optional = true }
 sha2 = { workspace = true }
-x509-parser = { workspace = true, features = ["verify"] }
+x509-parser = { workspace = true, features = ["verify-aws"] }
 rusqlite = { workspace = true, optional = true }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
