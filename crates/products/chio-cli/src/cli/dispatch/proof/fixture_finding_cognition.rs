@@ -48,6 +48,7 @@ const LISTING_ID: &str = "listing-qualified-transaction";
 const RESERVATION_ID: &str = "reservation-qualified-transaction";
 
 const PASSPORT_SIGNER_SEED: u8 = 7;
+const TRANSACTION_PASSPORT_SCHEMA: &str = "chio.transaction-passport.v1";
 const PROFILE_GOVERNANCE_SEED: u8 = 8;
 const VERIFIER_SEED: u8 = 9;
 const PURCHASE_AUTHORITY_SEED: u8 = 11;
@@ -135,14 +136,14 @@ pub(super) fn generate_cognition_market_qualified_profile(out: &Path) -> Result<
         ]
     });
     let evidence_graph = canonical(&graph)?;
-    let root = keypair(PASSPORT_SIGNER_SEED);
+    let root = schema_signer(TRANSACTION_PASSPORT_SCHEMA, PASSPORT_SIGNER_SEED)?;
     let mut passport = TransactionPassport {
-        schema: "chio.transaction-passport.v1".to_string(),
+        schema: TRANSACTION_PASSPORT_SCHEMA.to_string(),
         id: "passport-cognition-market-qualified-profile".to_string(),
         issued_at: ISSUED_AT.to_string(),
         not_before: None,
         expires_at: None,
-        issuer: format!("did:chio:{}", root.public_key().id().to_hex()),
+        issuer: format!("did:chio:{}", keypair(PASSPORT_SIGNER_SEED).public_key().id().to_hex()),
         evidence_graph_sha256: sha256_hex(&evidence_graph),
         evidence_graph_path: EVIDENCE_GRAPH_PATH.to_string(),
         claim_set_sha256: claim_set_id,
