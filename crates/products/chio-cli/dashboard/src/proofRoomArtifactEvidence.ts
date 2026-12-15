@@ -1,12 +1,9 @@
 import type {
   ProofRoomBundleManifest,
-  ProofRoomCommerceEvidence,
   ProofRoomCryptoContextEvidence,
   ProofRoomDisclosureEvidence,
-  ProofRoomEnterpriseEvidence,
   ProofRoomRuntimeEvidence,
   ProofRoomSwarmEvidence,
-  ProofRoomTrustMarketEvidence,
 } from './types'
 
 export interface ProofRoomArtifactSourceRef {
@@ -370,27 +367,6 @@ export async function collectProofRoomArtifactEvidence<TEvidence extends object>
   return evidence as TEvidence
 }
 
-export const COMMERCE_EVIDENCE_SPECS: readonly ProofRoomArtifactEvidenceSpec<ProofRoomCommerceEvidence>[] = [
-  {
-    key: 'orderContext',
-    schema: 'chio.commerce.order-context.v1',
-    rendererHint: 'commerce-order-context',
-    label: 'commerce order context',
-  },
-  {
-    key: 'paymentLifecycle',
-    schema: 'chio.commerce.payment-lifecycle.v1',
-    rendererHint: 'commerce-payment-lifecycle',
-    label: 'commerce payment lifecycle',
-  },
-  {
-    key: 'eventLog',
-    schema: 'chio.commerce.event-log.v1',
-    rendererHint: 'commerce-event-log',
-    label: 'commerce event log',
-  },
-]
-
 export const DISCLOSURE_EVIDENCE_SPECS: readonly ProofRoomArtifactEvidenceSpec<ProofRoomDisclosureEvidence>[] = [
   {
     key: 'capsule',
@@ -523,95 +499,5 @@ export const SWARM_EVIDENCE_SPECS: readonly ProofRoomArtifactEvidenceSpec<ProofR
     schema: 'chio.swarm.revocation-epoch.v1',
     rendererHint: 'swarm-revocation-epoch',
     label: 'swarm revocation epoch',
-  },
-]
-
-export const ENTERPRISE_EVIDENCE_SPECS: readonly ProofRoomArtifactEvidenceSpec<ProofRoomEnterpriseEvidence>[] = [
-  {
-    key: 'exportBundle',
-    schema: 'chio.enterprise.evidence-export-bundle.v1',
-    rendererHint: 'enterprise-evidence-export-bundle',
-    label: 'enterprise evidence export bundle',
-  },
-  {
-    key: 'dataGovernanceReport',
-    schema: 'chio.enterprise.data-governance-report.v1',
-    rendererHint: 'enterprise-data-governance-report',
-    label: 'enterprise data governance report',
-  },
-  {
-    key: 'telemetryProjection',
-    schema: 'chio.enterprise.telemetry-projection.v1',
-    rendererHint: 'enterprise-telemetry-projection',
-    label: 'enterprise telemetry projection',
-  },
-  {
-    key: 'approvalCase',
-    schema: 'chio.enterprise.approval-case.v1',
-    rendererHint: 'enterprise-approval-case',
-    label: 'enterprise approval case',
-  },
-  {
-    key: 'controlEvidenceMap',
-    schema: 'chio.enterprise.control-evidence-map.v1',
-    rendererHint: 'enterprise-control-evidence-map',
-    label: 'enterprise control evidence map',
-  },
-]
-
-export const TRUST_MARKET_EVIDENCE_SPECS: readonly ProofRoomArtifactEvidenceSpec<ProofRoomTrustMarketEvidence>[] = [
-  {
-    key: 'discoverySnapshot',
-    schema: 'chio.commerce.provider-discovery-snapshot.v1',
-    rendererHint: 'provider-discovery-snapshot',
-    label: 'provider discovery snapshot',
-  },
-  {
-    key: 'providerSelection',
-    schema: 'chio.commerce.provider-selection-report.v1',
-    rendererHint: 'provider-selection-report',
-    label: 'provider selection report',
-  },
-  {
-    key: 'scorecard',
-    schema: 'chio.trust.scorecard-snapshot.v1',
-    rendererHint: 'trust-scorecard-snapshot',
-    label: 'trust scorecard snapshot',
-  },
-  {
-    key: 'reputationImport',
-    schema: 'chio.trust.reputation-import-report.v1',
-    rendererHint: 'reputation-import-report',
-    label: 'reputation import report',
-  },
-  {
-    key: 'slaCommitment',
-    schema: 'chio.commerce.sla-commitment.v1',
-    rendererHint: 'sla-commitment',
-    label: 'SLA commitment',
-  },
-  {
-    key: 'slaPerformance',
-    schema: 'chio.commerce.sla-performance-report.v1',
-    rendererHint: 'sla-performance-report',
-    label: 'SLA performance report',
-  },
-  {
-    key: 'collateralPosition',
-    schema: 'chio.risk.collateral-position-report.v1',
-    rendererHint: 'collateral-position-report',
-    label: 'collateral position report',
-  },
-  {
-    key: 'guaranteeDecision',
-    schema: 'chio.risk.guarantee-decision.v1',
-    rendererHint: 'guarantee-decision',
-    label: 'guarantee decision',
-  },
-  {
-    key: 'jurisdictionReceipt',
-    schema: 'chio.risk.adjudication-jurisdiction-receipt.v1',
-    rendererHint: 'adjudication-jurisdiction-receipt',
-    label: 'adjudication jurisdiction receipt',
   },
 ]
