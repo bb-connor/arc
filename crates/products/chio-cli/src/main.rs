@@ -123,8 +123,8 @@ pub(crate) use types_cli::{
 mod chio_types;
 use chio_types::{
     ChioAuthorityCommands, ChioRuntimeCommands, ChioRuntimeOpsCommands,
-    ChioRuntimeOpsRetentionCommands, ChioRuntimeOrchestrateCommands,
-    ChioTreatyCommands, ChioTrustBundleCommands,
+    ChioRuntimeOpsRetentionCommands, ChioRuntimeOrchestrateCommands, ChioTreatyCommands,
+    ChioTrustBundleCommands,
 };
 #[path = "cli/doctor.rs"]
 mod doctor_cli;

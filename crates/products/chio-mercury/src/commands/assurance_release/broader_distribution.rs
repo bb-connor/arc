@@ -3,11 +3,13 @@ use super::export_reference_distribution;
 
 pub(in crate::commands) fn export_broader_distribution(
     output: &Path,
+    authorities: &MercuryAuthorities,
 ) -> Result<MercuryBroaderDistributionExportSummary, CliError> {
     ensure_empty_directory(output)?;
 
     let reference_distribution_dir = output.join("reference-distribution");
-    let reference_distribution = export_reference_distribution(&reference_distribution_dir)?;
+    let reference_distribution =
+        export_reference_distribution(&reference_distribution_dir, authorities)?;
     let workflow_id = reference_distribution.workflow_id.clone();
 
     let profile = build_broader_distribution_profile(&workflow_id)?;

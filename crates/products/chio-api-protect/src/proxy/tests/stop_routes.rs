@@ -62,7 +62,7 @@ fn mint() -> Request<Body> {
         "POST",
         "/v1/capabilities/mint",
         serde_json::json!({
-            "subject": Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+            "subject": Keypair::from_seed(&[7; 32]).public_key().to_text(),
             "scopes": ["tools:search"],
             "job_uid": "job-uid-1",
         }),

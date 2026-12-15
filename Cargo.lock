@@ -2386,29 +2386,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chio-active-response-authority"
-version = "0.1.0"
-dependencies = [
- "chio-control-plane",
- "chio-core",
- "chio-secure-ipc",
- "chio-security-types",
- "chio-sqlite-file-identity",
- "chio-test-support",
- "hex",
- "libc",
- "nix",
- "rusqlite",
- "rustix",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 1.0.69",
- "zeroize",
-]
-
-[[package]]
 name = "chio-adversarial-suite"
 version = "0.1.0"
 dependencies = [
@@ -2484,6 +2461,7 @@ dependencies = [
  "chio-http-core",
  "chio-http-serve",
  "chio-kernel",
+ "chio-kernel-core",
  "chio-metrics-spec",
  "chio-openapi",
  "chio-pki",
@@ -2546,6 +2524,7 @@ version = "0.1.0"
 dependencies = [
  "chio-attest-buyer-core",
  "chio-core-types",
+ "chio-kernel",
  "chio-runtime-core",
  "serde",
  "serde_json",
@@ -5287,6 +5266,7 @@ dependencies = [
  "chio-core",
  "chio-guards",
  "chio-kernel",
+ "chio-kernel-core",
  "chio-metrics-spec",
  "chio-siem",
  "chio-store-sqlite",

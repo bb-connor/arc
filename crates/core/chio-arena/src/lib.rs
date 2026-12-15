@@ -47,9 +47,9 @@ pub use link::{
 };
 pub use promote::{
     promote_to_adversarial_suite, promote_to_fixtures, write_arena_bundle, AdversarialSuiteSummary,
-    ArenaBundleManifest, ArenaBundleSummary, ArenaManifestBundle, ArenaManifestVerdict,
-    ArenaPromotionGate, ArenaPromotionSummary, BlessEnv, ProcessBlessEnv, PromoteError,
-    ARENA_ADVERSARIAL_CASE_SCHEMA, ARENA_FIXTURE_SCHEMA, ARENA_MANIFEST_FILENAME,
+    ArenaBundleManifest, ArenaBundleSummary, ArenaCaptureAuthority, ArenaManifestBundle,
+    ArenaManifestVerdict, ArenaPromotionGate, ArenaPromotionSummary, BlessEnv, ProcessBlessEnv,
+    PromoteError, ARENA_ADVERSARIAL_CASE_SCHEMA, ARENA_FIXTURE_SCHEMA, ARENA_MANIFEST_FILENAME,
     ARENA_PROMOTE_CAP_DEFAULT,
 };
 pub use rng::{ArenaRng, RngError};
