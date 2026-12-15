@@ -179,6 +179,7 @@ pub(super) fn init(
     state: &Path,
     aggregate_invocations: Option<u32>,
     swarm_plan: Option<&Path>,
+    operator_config_seed_file: Option<&Path>,
     receipt_trust: &chio_kernel::receipt_store::ReceiptTrustSource,
     kernel_roles: &crate::KernelRoleSeedFiles,
 ) -> Result<(), CliError> {
@@ -295,17 +296,27 @@ pub(super) fn init(
         abi: chio_process::PROCESS_ABI.to_owned(),
         written_by: Some(super::state::code_identity()),
     };
+    let purpose = "chio process init";
+    let (receipt_signer, _) = kernel_roles.receipt_signer(purpose)?;
     if let Some(plan) = plan {
+        let profile_seed = operator_config_seed_file.ok_or_else(|| {
+            error("--swarm-plan requires --operator-config-seed-file to sign the swarm profile")
+        })?;
+        let signers = super::swarm::SwarmSigners {
+            receipt: &receipt_signer,
+            swarm: &kernel_roles.swarm_signer(purpose)?,
+            profile: &crate::load_schema_role_signer(profile_seed, super::swarm::SCHEMA)?,
+        };
         super::swarm::provision(
             &lease.directory,
             &record,
             &runtime,
-            &issuer,
+            &signers,
             &authority,
             plan,
         )?;
     } else {
-        super::swarm::bootstrap_host(&lease.directory, &record, &runtime, &issuer)?;
+        super::swarm::bootstrap_host(&lease.directory, &record, &runtime, &receipt_signer)?;
     }
     let encoded = canonical_json_bytes(&record).map_err(error)?;
     if encoded.len() as u64 > super::state::MAX_CONFIG_BYTES {

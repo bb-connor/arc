@@ -77,7 +77,17 @@ pub(crate) struct KernelRoleSeedFiles {
         value_parser = parse_trusted_pk1
     )]
     pub(crate) swarm_key: Option<PublicKey>,
+
+    /// The OperatorConfig pin file a process host's signed swarm profile
+    /// verifies under. Not a flag here: only the process host sets it, from
+    /// its own --trusted-operator-config-keys-file.
+    #[arg(skip)]
+    pub(crate) operator_config_pins: Option<PathBuf>,
 }
+
+/// Refusal when a swarm profile must verify without OperatorConfig pins.
+pub(crate) const PROCESS_SWARM_OPERATOR_CONFIG_PINS_REQUIRED: &str =
+    "PROCESS_SWARM_OPERATOR_CONFIG_PINS_REQUIRED";
 
 /// Refusal when a checkpointing command has no Checkpoint role pair.
 pub(crate) const KERNEL_CHECKPOINT_ROLE_REQUIRED: &str = "KERNEL_CHECKPOINT_ROLE_REQUIRED";
@@ -135,6 +145,32 @@ impl KernelRoleSeedFiles {
             KERNEL_CHECKPOINT_ROLE_REQUIRED,
             purpose,
         )
+    }
+
+    /// The kernel's enrolled Swarm key, the one swarm witness key. Refuses
+    /// with KERNEL_SWARM_ROLE_REQUIRED when the pair is absent.
+    pub(crate) fn swarm_key(&self, purpose: &str) -> Result<&PublicKey, CliError> {
+        match (&self.swarm_seed_file, &self.swarm_key) {
+            (Some(_), Some(key)) => Ok(key),
+            _ => Err(CliError::cli_other_error(format!(
+                "{KERNEL_SWARM_ROLE_REQUIRED}: {purpose} requires --kernel-swarm-seed-file and --kernel-swarm-key"
+            ))),
+        }
+    }
+
+    /// The pinned OperatorConfig keys a signed swarm profile verifies under.
+    pub(crate) fn operator_config_keys(&self) -> Result<DisjointRoleKeys, CliError> {
+        let path = self.operator_config_pins.as_deref().ok_or_else(|| {
+            CliError::cli_other_error(format!(
+                "{PROCESS_SWARM_OPERATOR_CONFIG_PINS_REQUIRED}: a swarm host requires --trusted-operator-config-keys-file"
+            ))
+        })?;
+        let (_, keys) = crate::pinned_keys::pinned_role_keys_from_file(
+            path,
+            "--trusted-operator-config-keys-file",
+            AuthorityRole::OperatorConfig,
+        )?;
+        Ok(keys)
     }
 
     /// The kernel's Swarm signer. Refuses with KERNEL_SWARM_ROLE_REQUIRED

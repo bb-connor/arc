@@ -71,6 +71,11 @@ pub(crate) struct ProcessHostKeys {
     /// The host kernel's role seed files and enrolled keys.
     #[command(flatten)]
     kernel_roles: crate::KernelRoleSeedFiles,
+
+    /// pk1 pin file of the OperatorConfig keys the host's signed swarm
+    /// profile verifies under. Required when swarm admission is on.
+    #[arg(long = "trusted-operator-config-keys-file", value_name = "PATH")]
+    trusted_operator_config_keys_file: Option<PathBuf>,
 }
 
 #[cfg(unix)]
@@ -87,7 +92,9 @@ impl ProcessHostKeys {
             &self.trusted_receipt_keys,
             None,
         )?;
-        run(&source, &self.kernel_roles)
+        let mut kernel_roles = self.kernel_roles.clone();
+        kernel_roles.operator_config_pins = self.trusted_operator_config_keys_file.clone();
+        run(&source, &kernel_roles)
     }
 }
 
@@ -230,6 +237,10 @@ pub(crate) enum ProcessCommands {
         /// Bind a bounded fan-out plan to this host's actual issued capabilities.
         #[arg(long, requires = "aggregate_invocations")]
         swarm_plan: Option<PathBuf>,
+        /// Existing `operator_config` role seed file that signs the swarm
+        /// profile. Required with --swarm-plan.
+        #[arg(long, requires = "swarm_plan")]
+        operator_config_seed_file: Option<PathBuf>,
     },
     /// Serve authenticated workers until SIGINT or SIGTERM, then drain calls.
     Serve {
@@ -473,12 +484,14 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
                 state,
                 aggregate_invocations,
                 swarm_plan,
+                operator_config_seed_file,
             } => receipt_keys.with_source(|receipt_trust, kernel_roles| {
                 provision::init(
                     &config,
                     &state,
                     aggregate_invocations,
                     swarm_plan.as_deref(),
+                    operator_config_seed_file.as_deref(),
                     receipt_trust, kernel_roles
                 )
             }),

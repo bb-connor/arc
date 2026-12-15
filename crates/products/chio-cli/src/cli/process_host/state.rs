@@ -622,7 +622,7 @@ pub(super) fn kernel_with_clock(
         .validate_web3_evidence_prerequisites()
         .map_err(error)?;
     if swarm_required && !initializing {
-        super::swarm::install(directory, &authority, &mut kernel)?;
+        super::swarm::install(directory, &authority, &mut kernel, kernel_roles)?;
     }
     authority.attach(&mut kernel, dpop_authority.as_ref())?;
     // The kernel's Capability role file is the only issuer; the reputation
@@ -804,12 +804,8 @@ impl Host {
                     .register_tool_server(Box::new(super::lifecycle::Connection(service.clone())));
             }
         }
-        let routes = super::swarm::host_routes(
-            lease.directory.path(),
-            &record,
-            &kernel,
-            &authority.kernel_keypair(),
-        )?;
+        let routes =
+            super::swarm::host_routes(lease.directory.path(), &record, &kernel, kernel_roles)?;
         let kernel = Arc::new(kernel);
         let broker_service = if connect {
             record
