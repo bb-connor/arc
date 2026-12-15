@@ -353,7 +353,10 @@ async fn serve_async_inner(
         crate::trust_control::attestation_import_signers::load_attestation_signer(&state.config)?;
     state.trusted_passport_verifier_policy_keys =
         crate::passport_verifier::load_trusted_passport_verifier_policy_keys(
-            state.config.trusted_passport_verifier_policy_keys_file.as_deref(),
+            state
+                .config
+                .trusted_passport_verifier_policy_keys_file
+                .as_deref(),
         )?;
     state.trusted_certifier_keys = state
         .config

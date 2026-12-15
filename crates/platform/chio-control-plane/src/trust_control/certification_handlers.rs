@@ -251,9 +251,11 @@ pub(crate) async fn handle_consume_certification_marketplace(
         Ok(values) => values,
         Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
     };
-    certification_result(crate::certify::network::consume_public_certification_across_network(
-        &network, &request, &pins,
-    ))
+    certification_result(
+        crate::certify::network::consume_public_certification_across_network(
+            &network, &request, &pins,
+        ),
+    )
     .into_response()
 }
 

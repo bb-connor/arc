@@ -1,5 +1,6 @@
 //! Time spent waiting for a blocking worker cannot extend wallet authority.
 use super::*;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 use axum::body::Body;
 use axum::http::Request;
 use chio_credentials::{
@@ -10,7 +11,6 @@ use chio_credentials::{
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Poll;
 use tower::ServiceExt;
-use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 const HANG_GUARD: Duration = Duration::from_secs(15);
@@ -432,7 +432,11 @@ fn final_wallet_queued_expiry_healthy_token_progresses_and_portable_credential_i
         registry.validate_credential_entitlement(
             "https://wallet.example.test",
             &wallet.token,
-            wallet.state.finding_challenge_clock.unix_millis()?.as_secs(),
+            wallet
+                .state
+                .finding_challenge_clock
+                .unix_millis()?
+                .as_secs(),
         )?;
         Ok(())
     })

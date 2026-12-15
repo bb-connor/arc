@@ -15,6 +15,7 @@ mod enterprise_provider_races;
 
 const HANG_GUARD: Duration = Duration::from_secs(30);
 const PAUSE_BOUND: Duration = HANG_GUARD;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 use chio_credentials::{
     CHIO_PASSPORT_OID4VCI_CREDENTIAL_CONFIGURATION_ID, CHIO_PASSPORT_OID4VCI_FORMAT,
 };
@@ -22,7 +23,6 @@ use chio_security_types::clock::{Clock, ClockError, ClockReading};
 use futures_util::FutureExt;
 use std::future::Future;
 use std::sync::mpsc;
-use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 /// An issuer clock whose first reading waits until the test releases it.
 /// Code redemption reads it while resolving the issuer metadata, after it has
@@ -524,13 +524,12 @@ async fn invalid_policy_preserves_the_original_400_body_and_leaves_bytes_unchang
     let before = std::fs::read(&path)?;
     let mut document = policy("invalid")?;
     document.body.verifier = "substituted-verifier".to_string();
-    let expected =
-        crate::passport_verifier::verify_trusted_passport_verifier_policy(
-            &document,
-            policy_pins().as_ref(),
-        )
-        .err()
-        .ok_or("tampered policy was valid")?;
+    let expected = crate::passport_verifier::verify_trusted_passport_verifier_policy(
+        &document,
+        policy_pins().as_ref(),
+    )
+    .err()
+    .ok_or("tampered policy was valid")?;
     let response = handle_upsert_verifier_policy(
         State(state.clone()),
         AxumPath("invalid".to_string()),

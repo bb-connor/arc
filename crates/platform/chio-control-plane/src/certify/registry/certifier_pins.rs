@@ -72,6 +72,9 @@ fn schema_registered_to_another_role_is_refused() -> Fallible<()> {
     else {
         return Err("a schema outside the Subject role must be refused".into());
     };
-    assert!(error.to_string().contains("may not sign this schema"), "{error}");
+    assert!(
+        error.to_string().contains("may not sign this schema"),
+        "{error}"
+    );
     Ok(())
 }

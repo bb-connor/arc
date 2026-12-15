@@ -526,12 +526,15 @@ fn validate_intent_submission(
     }
     // The source signature verifies in `require_authorized_voluntary_source`
     // under the market resolver.
-    let source_digest = source.body_ref().map(|reference| reference.to_hex()).map_err(|_| {
-        plain_http_error(
-            StatusCode::BAD_REQUEST,
-            "voluntary retraction source receipt is not canonical",
-        )
-    })?;
+    let source_digest = source
+        .body_ref()
+        .map(|reference| reference.to_hex())
+        .map_err(|_| {
+            plain_http_error(
+                StatusCode::BAD_REQUEST,
+                "voluntary retraction source receipt is not canonical",
+            )
+        })?;
     if source_digest != body.source_receipt_sha256 {
         return Err(plain_http_error(
             StatusCode::BAD_REQUEST,

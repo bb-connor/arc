@@ -80,7 +80,7 @@ impl Observer {
             Some(&admitted),
             Some(attestation.as_ref()),
         )
-            .test_expect_err("former local signer must not sign admitted replica discovery")
+        .test_expect_err("former local signer must not sign admitted replica discovery")
     }
 }
 

@@ -66,7 +66,9 @@ pub(super) fn verify_check_under_schema(
         &artifact.signature,
     )
     .map_err(|error| {
-        CliError::attest_error(format!("certification artifact signature is invalid: {error}"))
+        CliError::attest_error(format!(
+            "certification artifact signature is invalid: {error}"
+        ))
     })
 }
 

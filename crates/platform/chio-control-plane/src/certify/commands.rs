@@ -131,9 +131,8 @@ pub fn cmd_certify_registry_publish_local(
 ) -> Result<(), CliError> {
     let pins = load_certifier_pins(certifier_keys_file)?;
     let artifact = load_signed_certification_check(input, &pins)?;
-    let entry = CertificationRegistry::update(registry_path, |registry| {
-        registry.publish(artifact, &pins)
-    })?;
+    let entry =
+        CertificationRegistry::update(registry_path, |registry| registry.publish(artifact, &pins))?;
     emit_registry_entry("published certification artifact", &entry, json_output)
 }
 

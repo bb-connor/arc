@@ -61,7 +61,10 @@ fn remote_entry_from_an_unpinned_key_is_refused() -> Fallible<()> {
     assert_eq!(admitted, None);
     assert!(!decision.accepted);
     assert!(
-        decision.reasons.iter().any(|reason| reason.contains(CERTIFIER_NOT_PINNED)),
+        decision
+            .reasons
+            .iter()
+            .any(|reason| reason.contains(CERTIFIER_NOT_PINNED)),
         "{:?}",
         decision.reasons
     );
@@ -80,7 +83,10 @@ fn tampered_remote_entry_is_refused() -> Fallible<()> {
     assert_eq!(admitted, None);
     assert!(!decision.accepted);
     assert!(
-        decision.reasons.iter().any(|reason| reason.contains("signature is invalid")),
+        decision
+            .reasons
+            .iter()
+            .any(|reason| reason.contains("signature is invalid")),
         "{:?}",
         decision.reasons
     );

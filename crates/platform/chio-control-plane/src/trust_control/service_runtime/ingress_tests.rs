@@ -1,8 +1,8 @@
 //! Exercise the shipped router, including method selection and retained stores.
 use super::*;
-use chio_test_support::prelude::*;
 use axum::body::Body;
 use axum::http::Request;
+use chio_test_support::prelude::*;
 use tower::ServiceExt;
 
 #[path = "ingress_tests/authentication.rs"]
@@ -324,8 +324,7 @@ async fn certification_publish_without_certifier_pins_is_unavailable(
     .await?;
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     let body = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
-    assert!(String::from_utf8(body.to_vec())?
-        .contains(crate::certify::CERTIFIER_PINS_UNCONFIGURED));
+    assert!(String::from_utf8(body.to_vec())?.contains(crate::certify::CERTIFIER_PINS_UNCONFIGURED));
     assert!(!path.exists(), "refused publish created a registry");
 
     let empty = temp.path().join("certifiers.json");

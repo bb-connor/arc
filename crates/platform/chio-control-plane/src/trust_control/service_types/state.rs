@@ -31,8 +31,7 @@ pub(crate) struct TrustServiceState {
     pub(crate) trusted_partner_issuer_keys: Arc<[chio_core::crypto::PublicKey]>,
     /// Signers from `config.runtime_attestation_import_signers_file`, loaded
     /// once at startup. `None` refuses every appraisal import.
-    pub(crate) runtime_attestation_import_keys:
-        Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
+    pub(crate) runtime_attestation_import_keys: Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
     /// The TrustServiceAttestation signer from its role seed, loaded once at
     /// startup. Verifiers read its key here instead of reloading the seed.
     pub(crate) trust_service_attestation:

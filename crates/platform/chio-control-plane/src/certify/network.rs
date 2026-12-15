@@ -434,7 +434,9 @@ fn admit_remote_resolution(
         ));
     }
     let Some(current) = resolution.current else {
-        decision.reasons.push("no current certification artifact is available".to_string());
+        decision
+            .reasons
+            .push("no current certification artifact is available".to_string());
         return None;
     };
     if let Err(error) = verify_signed_certification_check(&current.artifact, pins)
@@ -445,7 +447,9 @@ fn admit_remote_resolution(
     }
     if current.verdict != CertificationVerdict::Pass {
         accepted = false;
-        decision.reasons.push("current certification verdict is not pass".to_string());
+        decision
+            .reasons
+            .push("current certification verdict is not pass".to_string());
     }
     if let Some(dispute) = current.dispute.as_ref() {
         if matches!(

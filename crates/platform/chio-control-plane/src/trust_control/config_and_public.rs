@@ -1009,7 +1009,9 @@ pub(crate) fn build_oid4vp_verifier_jwks_from_status(
     config: &TrustServiceConfig,
     status: &TrustAuthorityStatus,
 ) -> Result<PortableJwkSet, CliError> {
-    Ok(build_portable_jwks(&trusted_public_keys_from_status(status)?))
+    Ok(build_portable_jwks(&trusted_public_keys_from_status(
+        status,
+    )?))
 }
 
 pub(crate) fn now_unix_secs() -> Result<u64, chio_security_types::clock::ClockError> {
@@ -1160,7 +1162,8 @@ pub(crate) fn build_public_discovery_transparency_with_status(
     };
     let issuer =
         build_public_issuer_discovery_with_status(config, clock, Some(status), attestation)?;
-    let verifier = build_public_verifier_discovery_with_status(config, clock, Some(status), attestation)?;
+    let verifier =
+        build_public_verifier_discovery_with_status(config, clock, Some(status), attestation)?;
     let now = now_unix_secs()?;
     let publisher = config.advertise_url.as_deref().ok_or_else(|| {
         CliError::cli_other_error(

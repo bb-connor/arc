@@ -1,5 +1,6 @@
 //! Wallet access tokens must be entitled before the credential upload is polled.
 use super::*;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 use crate::passport_verifier::{PassportIssuanceOfferRegistry, PassportIssuanceOfferState};
 use chio_credentials::{
     build_agent_passport, default_oid4vci_passport_issuer_metadata, issue_reputation_credential,
@@ -8,7 +9,6 @@ use chio_credentials::{
     OID4VCI_PRE_AUTHORIZED_GRANT_TYPE,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
-use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 

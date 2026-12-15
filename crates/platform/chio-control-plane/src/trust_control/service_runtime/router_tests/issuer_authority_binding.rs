@@ -2,11 +2,11 @@
 //! live set before their surrounding file transaction persists any result.
 
 use super::*;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 use chio_credentials::{
     Oid4vciTokenResponse, CHIO_PASSPORT_SD_JWT_VC_CREDENTIAL_CONFIGURATION_ID,
     CHIO_PASSPORT_SD_JWT_VC_FORMAT, OID4VCI_PRE_AUTHORIZED_GRANT_TYPE,
 };
-use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 struct IssuerFixture {
     _directory: tempfile::TempDir,

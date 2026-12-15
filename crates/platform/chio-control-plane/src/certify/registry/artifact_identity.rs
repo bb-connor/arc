@@ -14,7 +14,10 @@ fn resigned_check_keeps_its_id_and_publishes_once() -> Fallible<()> {
     let second = resigned(&first)?;
     assert_eq!(first.body, second.body);
     assert_ne!(first.signature, second.signature);
-    assert_eq!(certification_artifact_id(&first)?, certification_artifact_id(&second)?);
+    assert_eq!(
+        certification_artifact_id(&first)?,
+        certification_artifact_id(&second)?
+    );
 
     let pins = certifier_pins()?;
     let mut registry = CertificationRegistry::default();
@@ -24,7 +27,9 @@ fn resigned_check_keeps_its_id_and_publishes_once() -> Fallible<()> {
     assert_eq!(republished.artifact, first);
     assert_eq!(registry.artifacts.len(), 1);
     assert_eq!(
-        registry.get(&published.artifact_id).map(|entry| entry.status),
+        registry
+            .get(&published.artifact_id)
+            .map(|entry| entry.status),
         Some(CertificationRegistryState::Active)
     );
     Ok(())
