@@ -45,10 +45,6 @@ const SCHEMA_ONLY_REJECTIONS: &[&str] = &[
     "enterprise-provider-identity.both-key-sources.json",
     "enterprise-provider-identity.introspection-with-jwks-url.json",
     "enterprise-provider-identity.no-key-source.json",
-    "idp-key-snapshot.ec-with-ed25519-curve.json",
-    "idp-key-snapshot.ec-without-y.json",
-    "idp-key-snapshot.okp-with-p256-curve.json",
-    "idp-key-snapshot.rsa-without-modulus.json",
     "presentation.too-many-ancestors.json",
     "root-policy.clock-skew-61.json",
     "root-policy.disclosure-default-inline.json",
@@ -87,7 +83,6 @@ fn decode_example(path: &Path) -> Result<(), String> {
         "enterprise-provider-identity" => decode::<
             root_authority_enterprise_provider_identity::ChioEnterpriseProviderIdentity,
         >(&text),
-        "idp-key-snapshot" => decode::<root_authority_idp_key_snapshot::ChioIdPKeySnapshot>(&text),
         "verifier-trust" => decode::<root_authority_verifier_trust::ChioVerifierTrust>(&text),
         "revocation-request" => {
             decode::<root_authority_revocation_request::ChioRevocationRequest>(&text)
@@ -150,12 +145,6 @@ fn generated_bindings_accept_exactly_the_pinned_schema_only_rejections() {
 /// member holding its signer key, and the wrapper id that signs it.
 const PLACEHOLDER_SIGNED_EXAMPLES: &[(&str, &str, &str, &str)] = &[
     ("root-policy", "", "policy_key", "chio.root-policy.v1"),
-    (
-        "idp-key-snapshot",
-        "",
-        "exchange_key",
-        "chio.idp-key-snapshot.v1",
-    ),
     (
         "revocation-request",
         "",

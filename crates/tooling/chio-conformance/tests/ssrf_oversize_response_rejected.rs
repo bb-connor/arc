@@ -47,7 +47,7 @@ fn bridge_construction_accepts_in_scope_url() {
         server_id: "svc".to_string(),
         server_name: "svc".to_string(),
         server_version: "1.0".to_string(),
-        public_key: Keypair::from_seed(&[44u8; 32]).public_key().to_hex(),
+        signer_public_key: Keypair::from_seed(&[44u8; 32]).public_key(),
         base_url: "https://api.example.com".to_string(),
         egress_contract: Some(tight_response_size_contract()),
     };
@@ -82,7 +82,7 @@ fn original_spec_rejections_retain_sources_and_never_project_a_bridge() {
     ];
     for input in inputs {
         let config = BridgeConfig {
-            public_key: Keypair::from_seed(&[44u8; 32]).public_key().to_hex(),
+            signer_public_key: Keypair::from_seed(&[44u8; 32]).public_key(),
             server_id: "svc".into(),
             server_name: "svc".into(),
             server_version: "1".into(),

@@ -51,11 +51,9 @@ use chio_mcp_adapter::edge::{AdapterError, ChioMcpEdge, McpEdgeConfig, McpTransp
 use chio_mcp_adapter::server::AdaptedMcpServer;
 use chio_mcp_adapter::transport::StdioMcpTransport;
 use hmac::{Hmac, Mac};
-use p256::ecdsa::{Signature as P256Signature, VerifyingKey as P256VerifyingKey};
-use p384::ecdsa::{Signature as P384Signature, VerifyingKey as P384VerifyingKey};
-use rsa::pkcs1v15::{Signature as RsaPkcs1v15Signature, VerifyingKey as RsaPkcs1v15VerifyingKey};
-use rsa::pss::{Signature as RsaPssSignature, VerifyingKey as RsaPssVerifyingKey};
-use rsa::signature::Verifier as _;
+use jws_algorithm::JwsAlgorithm;
+use p384::ecdsa::VerifyingKey as P384VerifyingKey;
+use root_exchange::jws::VerifyingKey as JwsVerifyingKey;
 use rsa::{BigUint, RsaPublicKey as JwtRsaPublicKey};
 use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize};
@@ -68,7 +66,6 @@ use url::Url;
 use zeroize::{Zeroize, Zeroizing};
 
 use chio_control_plane::policy::{load_policy, LoadedPolicy};
-use chio_control_plane::trust_control::service_runtime::remote_authority::build_pinned_remote_capability_authority_with_clock;
 use chio_control_plane::trust_control::{
     self, ChildReceiptQuery, RevocationQuery, ToolReceiptQuery,
 };
@@ -209,12 +206,6 @@ pub struct RemoteServeHttpConfig {
     /// the admission authority through it.
     pub control_internal_url: Option<String>,
     pub control_token: Option<String>,
-    /// Dedicated trust-control bearer used only for remote capability issuance.
-    pub remote_authority_workload_token: Option<String>,
-    /// Exact current capability-authority key expected from trust-control.
-    pub control_authority_public_key: Option<PublicKey>,
-    /// Exact trusted capability-authority key set expected from trust-control.
-    pub control_authority_trusted_public_keys: Vec<PublicKey>,
     pub public_base_url: Option<String>,
     pub auth_servers: Vec<String>,
     pub auth_authorization_endpoint: Option<String>,
@@ -324,9 +315,7 @@ impl SessionLifecyclePolicy {
 
     /// An unset variable takes its default. A set variable must be a positive
     /// decimal integer of milliseconds; anything else refuses the policy.
-    fn from_lookup(
-        lookup: impl Fn(&str) -> Option<std::ffi::OsString>,
-    ) -> Result<Self, CliError> {
+    fn from_lookup(lookup: impl Fn(&str) -> Option<std::ffi::OsString>) -> Result<Self, CliError> {
         let read = |name: &str, default: u64| -> Result<u64, CliError> {
             let Some(raw) = lookup(name) else {
                 return Ok(default);
@@ -341,10 +330,7 @@ impl SessionLifecyclePolicy {
                 })
         };
         Ok(Self {
-            idle_expiry_millis: read(
-                SESSION_IDLE_EXPIRY_ENV,
-                DEFAULT_SESSION_IDLE_EXPIRY_MILLIS,
-            )?,
+            idle_expiry_millis: read(SESSION_IDLE_EXPIRY_ENV, DEFAULT_SESSION_IDLE_EXPIRY_MILLIS)?,
             drain_grace_millis: read(SESSION_DRAIN_GRACE_ENV, DEFAULT_SESSION_DRAIN_GRACE_MILLIS)?,
             reaper_interval_millis: read(
                 SESSION_REAPER_INTERVAL_ENV,
@@ -651,9 +637,7 @@ impl RemoteHostedIsolationMode {
     fn identity_profile(self) -> RemoteHostedIdentityProfile {
         match self {
             Self::DedicatedPerSession => RemoteHostedIdentityProfile::StrongDedicatedSession,
-            Self::SharedHostedOwner => {
-                RemoteHostedIdentityProfile::WeakSharedHostedOwner
-            }
+            Self::SharedHostedOwner => RemoteHostedIdentityProfile::WeakSharedHostedOwner,
         }
     }
 
@@ -845,19 +829,6 @@ impl std::fmt::Debug for RemoteAuthMode {
             Self::IntrospectionBearer { .. } => f.write_str("IntrospectionBearer"),
         }
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum JwtSignatureAlgorithm {
-    EdDsa,
-    Rs256,
-    Rs384,
-    Rs512,
-    Ps256,
-    Ps384,
-    Ps512,
-    Es256,
-    Es384,
 }
 
 #[derive(Clone, Debug)]
@@ -1109,20 +1080,17 @@ struct JwkDocumentKey {
     n: Option<String>,
     #[serde(default)]
     e: Option<String>,
+    /// The ML-DSA-87 public key of an `AKP` key.
+    #[serde(default, rename = "pub")]
+    akp_public: Option<String>,
 }
 
+/// A JWKS key decoded into shared verification material. `alg_hint` is the
+/// key's own admitted `alg`, which a token must then match exactly.
 #[derive(Clone, Debug)]
 struct JwtResolvedJwkPublicKey {
-    key: JwtResolvedPublicKey,
-    alg_hint: Option<String>,
-}
-
-#[derive(Clone, Debug)]
-enum JwtResolvedPublicKey {
-    Ed25519(PublicKey),
-    Rsa(JwtRsaPublicKey),
-    P256(P256VerifyingKey),
-    P384(P384VerifyingKey),
+    key: JwsVerifyingKey,
+    alg_hint: Option<JwsAlgorithm>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
