@@ -21,6 +21,33 @@ fn digest(value: &str) -> AdmissionDigest {
         .unwrap_or_else(|error| panic!("invalid tool outcome test digest: {error}"))
 }
 
+/// One signed fixture capability per id. Signatures are hedged, so signing
+/// again would change every digest that covers the request.
+pub fn fixture_capability(capability_id: &str) -> chio_core::error::Result<CapabilityToken> {
+    static SIGNED: std::sync::Mutex<std::collections::BTreeMap<String, CapabilityToken>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let mut signed = SIGNED.lock().unwrap_or_else(|poison| poison.into_inner());
+    if let Some(capability) = signed.get(capability_id) {
+        return Ok(capability.clone());
+    }
+    let issuer = Keypair::from_seed(&[0x71; 32]);
+    let capability = CapabilityToken::sign(
+        CapabilityTokenBody {
+            id: capability_id.to_owned(),
+            issuer: issuer.public_key().id(),
+            subject: Keypair::from_seed(&[0x74; 32]).public_key().id(),
+            scope: ChioScope::default(),
+            issued_at: 1,
+            expires_at: 2,
+            delegation_chain: Vec::new(),
+            aggregate_invocation_budget: None,
+        },
+        &RoleSigner::new(AuthorityRole::Capability, std::sync::Arc::new(issuer)),
+    )?;
+    signed.insert(capability_id.to_owned(), capability.clone());
+    Ok(capability)
+}
+
 pub fn returned_value(
     operation: &AdmissionOperationV1,
     recording_fence: StoreMutationFence,
@@ -35,26 +62,12 @@ pub fn returned_value(
         .provider_attempt()
         .cloned()
         .ok_or(ToolOutcomeError::Binding("test_support.provider_attempt"))?;
-    let issuer = Keypair::from_seed(&[0x71; 32]);
-    let subject = Keypair::from_seed(&[0x74; 32]).public_key().id();
-    let capability = CapabilityToken::sign(
-        CapabilityTokenBody {
-            id: operation.binding().capability_id().as_str().to_owned(),
-            issuer: issuer.public_key().id(),
-            subject,
-            scope: ChioScope::default(),
-            issued_at: 1,
-            expires_at: 2,
-            delegation_chain: Vec::new(),
-            aggregate_invocation_budget: None,
-        },
-        &RoleSigner::new(AuthorityRole::Capability, std::sync::Arc::new(issuer)),
-    )
-    .map_err(|error| ToolOutcomeError::Canonical(error.to_string()))?;
+    let capability = fixture_capability(operation.binding().capability_id().as_str())
+        .map_err(|error| ToolOutcomeError::Canonical(error.to_string()))?;
     let request: ToolCallRequest = serde_json::from_value(json!({
         "request_id": operation.binding().request_id(),
         "capability": capability,
-        "agent_id": subject.to_hex(),
+        "agent_id": capability.subject.to_hex(),
         "arguments": {},
         "server_id": "tool-outcome-test-server",
         "tool_name": "tool-outcome-test-tool",

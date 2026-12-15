@@ -334,17 +334,11 @@ fn validate_issued_response_at(
             capability.expires_at
         )));
     }
-    let lifetime = capability
-        .expires_at
-        .checked_sub(capability.issued_at)
-        .ok_or_else(|| {
-            KernelError::CapabilityIssuanceFailed(
-                "issued capability lifetime is reversed".to_string(),
-            )
-        })?;
-    if lifetime > requested_ttl_seconds {
+    // verify_signature has already refused an empty or reversed window.
+    if capability.expires_at > capability.issued_at.saturating_add(requested_ttl_seconds) {
         return Err(KernelError::CapabilityIssuanceFailed(format!(
-            "issued capability lifetime {lifetime} exceeds requested TTL {requested_ttl_seconds}"
+            "issued capability lifetime {} exceeds requested TTL {requested_ttl_seconds}",
+            capability.expires_at.saturating_sub(capability.issued_at)
         )));
     }
     let actual_security_binding = capability.security_binding().map_err(|error| {
@@ -798,8 +792,9 @@ pub(crate) mod tests {
         )
     }
 
-    // Exercise response admission independently of local issuance, which
-    // already refuses empty and reversed validity intervals before signing.
+    // Local issuance refuses empty and reversed validity intervals before
+    // signing. Re-sign one directly: the signature is genuine, so only the
+    // signed-window check refuses it.
     fn resign_with_invalid_expiry(
         token: &mut CapabilityToken,
         expires_at: u64,
@@ -814,7 +809,12 @@ pub(crate) mod tests {
         )?
         .0
         .signature;
-        assert!(token.verify_signature(&issuer.public_key())?);
+        // Authentication succeeds, then the empty or reversed window refuses.
+        assert!(matches!(
+            token.verify_signature(&issuer.public_key()),
+            Err(chio_core::error::Error::AttenuationViolation { reason })
+                if reason == "capability issuance must precede expiry"
+        ));
         Ok(())
     }
 
@@ -967,8 +967,7 @@ pub(crate) mod tests {
         let issuer = Keypair::generate();
         let subject = Keypair::generate().public_key();
         let scope = tool_scope();
-        let mut capability = signed_response(&issuer, &subject, scope.clone(), 131, 132, None)?;
-        resign_with_invalid_expiry(&mut capability, 131, &issuer)?;
+        let capability = signed_response(&issuer, &subject, scope.clone(), 131, 132, None)?;
 
         let error = validate_issued_capability_response_at(
             &capability,
@@ -1112,7 +1111,6 @@ pub(crate) mod tests {
                 &widened,
                 "issued capability lifetime 61 exceeds requested TTL 60",
             ),
-            (&reversed, "issued capability lifetime is reversed"),
         ] {
             assert!(matches!(
                 validate_issued_capability_response_at(
@@ -1127,6 +1125,18 @@ pub(crate) mod tests {
                 Err(KernelError::CapabilityIssuanceFailed(message)) if message == reason
             ));
         }
+        assert!(matches!(
+            validate_issued_capability_response_at(
+                &reversed,
+                &subject,
+                &scope,
+                60,
+                &issuer.public_key(),
+                99,
+                30,
+            ),
+            Err(KernelError::InvalidSignature)
+        ));
         Ok(())
     }
 

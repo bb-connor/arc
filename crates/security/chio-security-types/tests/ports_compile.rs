@@ -153,13 +153,6 @@ impl SealedDecoyRegistryStore for FakePorts {
         unavailable!()
     }
 
-    fn load_by_public_ref(
-        &self,
-        _: &SealedPublicRefLookup,
-    ) -> PortResult<Option<SealedDecoyRecord>> {
-        unavailable!()
-    }
-
     fn compare_and_swap(&self, _: &SealedDecoyCasRequest) -> PortResult<SealedDecoyRecord> {
         unavailable!()
     }

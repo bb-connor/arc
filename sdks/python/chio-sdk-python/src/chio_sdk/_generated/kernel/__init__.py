@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: fb0611717f2ad2aeff942f9d1c86a3b150706318d21cab316babc3a8de369b56
+# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -33,7 +33,6 @@ from .execution_nonce_body_schema import BoundTo, ChioExecutionNonceSignedBody
 from .execution_nonce_schema import BoundTo, ChioSignedExecutionNonce, Nonce, Schema
 from .heartbeat_schema import ChioKernelmessageHeartbeat
 from .operation_execution_nonce_body_schema import BoundTo, ChioOperationExecutionNonceSignedBody, Nonce
-from .request_lineage_record_schema import ChioRequestLineageRecordSignedBody, SessionAnchor
 from .session_anchor_schema import AttributeSources, AuthContext, ChioSessionAnchorSignedBody, EnterpriseIdentity, FederatedClaims, Method, ProofBinding
 from .session_compliance_certificate_schema import ChioSessionComplianceCertificateSignedBody
 from .signed_admission_terminal_projection_schema import Attachment, Attachment3, AuthorizationConsumption, Binding, Binding8, BrokerAttempt, ChioSignedAdmissionTerminalProjectionSignedBody, Context, DispatchCommit, DispatchCommit6, DispatchLaunch, EconomicMutation, Incident, Observer, ParticipantRequirements, Pending, ProviderAttempt, Receipt, Record, RequestBinding, RequestBinding4, SourceOperation, StoreFence, TerminalOperation, TerminalReplay
@@ -85,7 +84,6 @@ __all__ = [
     "ChioKernelmessageToolCallChunk",
     "ChioKernelmessageToolCallResponse",
     "ChioOperationExecutionNonceSignedBody",
-    "ChioRequestLineageRecordSignedBody",
     "ChioSessionAnchorSignedBody",
     "ChioSessionComplianceCertificateSignedBody",
     "ChioSignedAdmissionTerminalProjectionSignedBody",
@@ -150,7 +148,6 @@ __all__ = [
     "Roster",
     "Schema",
     "Scope",
-    "SessionAnchor",
     "Settlements",
     "SharedEvidence",
     "Snapshot",

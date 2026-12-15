@@ -1016,12 +1016,14 @@ impl ChioKernel {
             )?;
             let now_unix_ms = self.require_live_payment_authority(request, now_unix_ms)?;
             self.claim_finding_pool_delivery(
-                binding,
+                crate::finding_purchase::FindingBuyer {
+                    binding,
+                    key: &buyer,
+                },
                 purchase,
                 tenant,
                 now_unix_ms,
                 Some(admission.operation_id()),
-                &buyer,
                 || {
                     use crate::finding_pool::FindingPoolLedgerError::PoolBindingConflict;
                     let current = self

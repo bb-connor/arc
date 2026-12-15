@@ -13,7 +13,7 @@ fn retired_continuation_cannot_downgrade_to_live_session_lineage() {
         vec!["delegate"],
         calls.clone(),
     )));
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent_kp,
         make_scope(vec![make_grant("srv-echo", "delegate")]),
@@ -137,7 +137,7 @@ fn retired_context_keys_reject_null_and_malformed_values_even_without_call_chain
     )));
     let mut grant = make_grant("srv-echo", "delegate");
     grant.max_invocations = Some(1);
-    let capability = make_capability(&kernel, &make_keypair(), make_scope(vec![grant]), 300);
+    let capability = make_pinned_capability(&kernel, &make_keypair(), make_scope(vec![grant]), 300);
     let mut intent = GovernedTransactionIntent {
         id: "intent-retired".into(),
         server_id: "srv-echo".into(),
