@@ -29,8 +29,9 @@ default = ["delegation"]
 finding-market = ["dep:chio-swarm-authority"]
 dhat-heap = []
 admission-test-support = []
-# Host custody fixture for tests that drive the real durable admission path.
-test-support = []
+# Host custody and real signed active-response fixtures for tests that drive
+# the real durable admission path. Production builds never enable it.
+test-support = ["dep:chio-test-support"]
 otel = ["dep:opentelemetry-semantic-conventions"]
 tokio-console-smoke = ["tokio/tracing"]
 # Recursive-delegation kernel integration. Default OFF for the
@@ -96,6 +97,7 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 opentelemetry-semantic-conventions = { workspace = true, optional = true }
 rusqlite = { workspace = true }
+chio-test-support = { workspace = true, optional = true }
 chio-underwriting = { workspace = true }
 chio-swarm-authority = { workspace = true, optional = true }
 url = { workspace = true }
