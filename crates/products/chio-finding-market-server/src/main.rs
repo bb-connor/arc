@@ -1,5 +1,4 @@
 use std::fs::{File, Metadata, OpenOptions};
-use std::future::Future;
 use std::io::Read as _;
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
@@ -7,21 +6,14 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chio_control_plane::trust_control::finding_hosted_profile::{
-    FindingHostedProfile, FindingHostedSigningRole,
-};
-use chio_core_types::receipt::lineage::SignedExportEnvelope;
+use chio_control_plane::trust_control::finding_hosted_profile::FindingHostedProfile;
 use chio_core_types::{canonical_json_bytes_from_str, PublicKey};
 use chio_finding_hosted_edge::{
     serve_hosted_market_loopback_with_shutdown, HostedAuthenticator, HostedEdgeMetrics,
     HostedHttpServerConfig, HostedHttpServerState, HostedReleaseIdentity,
     HOSTED_RELEASE_IDENTITY_SCHEMA,
 };
-use chio_finding_market_store_postgres::{
-    HostedAuthorityMode, HostedMarketAuthority, HostedMarketStoreError, HostedPostgresConfig,
-    HostedReplicationCheckBody, HostedTenantId, PostgresFindingMarketReplicator,
-    PostgresFindingMarketStore, HOSTED_REPLICATION_CHECK_SCHEMA,
-};
+use chio_finding_market_store_postgres::{HostedPostgresConfig, PostgresFindingMarketStore};
 use clap::Parser;
 use nix::libc;
 use zeroize::Zeroizing;
@@ -39,10 +31,6 @@ const DEPLOYED_ARTIFACT_SHA256_ENV: &str = "CHIO_FINDING_DEPLOYED_ARTIFACT_SHA25
 struct Args {
     #[arg(long)]
     profile: PathBuf,
-    #[arg(long, conflicts_with = "replication_check_interval_secs")]
-    replication_check_once: bool,
-    #[arg(long, value_parser = clap::value_parser!(u64).range(5..=20))]
-    replication_check_interval_secs: Option<u64>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -58,8 +46,6 @@ enum ServerError {
     Authentication(String),
     #[error("hosted server listener is unavailable: {0}")]
     Listener(std::io::Error),
-    #[error("hosted server replication freshness is unavailable: {0}")]
-    Replication(String),
 }
 
 #[tokio::main]
@@ -78,9 +64,6 @@ async fn run(args: Args) -> Result<(), ServerError> {
     profile
         .validate()
         .map_err(|error| ServerError::Profile(error.to_string()))?;
-    if args.replication_check_once || args.replication_check_interval_secs.is_some() {
-        return run_replication_checks(&profile, args.replication_check_interval_secs).await;
-    }
     if !profile.listen.ip().is_loopback() {
         return Err(ServerError::Profile(
             "listen address must be loopback".to_owned(),
@@ -126,10 +109,10 @@ async fn run(args: Args) -> Result<(), ServerError> {
         .map_err(|error| ServerError::Authentication(error.to_string()))?,
     );
     let release_identity = deployed_release_identity(&profile)?;
-    let kernel_receipt_key = PublicKey::from_hex(&profile.kernel_public_key_hex)
-        .map_err(|_| ServerError::Profile("kernel_public_key_hex is invalid".to_owned()))?;
-    let penalty_authority_key = PublicKey::from_hex(&profile.market.market_penalty.key_hex)
-        .map_err(|_| ServerError::Profile("market penalty key_hex is invalid".to_owned()))?;
+    let kernel_receipt_key = PublicKey::from_text(&profile.kernel_receipt_public_key)
+        .map_err(|_| ServerError::Profile("kernelReceiptPublicKey is invalid".to_owned()))?;
+    let penalty_authority_key = PublicKey::from_text(&profile.market.market_penalty.public_key)
+        .map_err(|_| ServerError::Profile("market penalty publicKey is invalid".to_owned()))?;
     let state = HostedHttpServerState::new(
         HostedHttpServerConfig {
             public_endpoint: profile.public_endpoint.clone(),
@@ -190,233 +173,6 @@ fn validate_deployed_binding(
         ));
     }
     Ok(())
-}
-
-async fn run_replication_checks(
-    profile: &FindingHostedProfile,
-    interval_secs: Option<u64>,
-) -> Result<(), ServerError> {
-    let database_url = Zeroizing::new(
-        std::env::var(&profile.database.replicator_url_env)
-            .map_err(|_| ServerError::Secret(profile.database.replicator_url_env.clone()))?,
-    );
-    let database_config = HostedPostgresConfig::new(database_url.to_string())
-        .and_then(|config| config.with_ca_certificate(&profile.database.ca_certificate_path))
-        .and_then(|config| config.with_max_connections(profile.database.max_connections.min(8)))
-        .and_then(|config| {
-            config.with_acquire_timeout(Duration::from_millis(
-                profile.database.acquire_timeout_millis,
-            ))
-        })
-        .map_err(|error| ServerError::Profile(error.to_string()))?;
-    let replicator = PostgresFindingMarketReplicator::connect(&database_config)
-        .await
-        .map_err(|error| ServerError::Replication(error.to_string()))?;
-    let signer = profile
-        .load_signer(FindingHostedSigningRole::AuthorityStatus)
-        .map_err(ServerError::Replication)?;
-    let initial = write_replication_checks(profile, &replicator, signer.clone()).await?;
-    let Some(interval_secs) = interval_secs else {
-        return initial.require_complete();
-    };
-    if initial.all_failed() {
-        return Err(ServerError::Replication(
-            "every tenant check failed in the initial round".to_owned(),
-        ));
-    }
-    if initial.has_failures() {
-        eprintln!(
-            "{}",
-            ServerError::Replication("a tenant check failed in the initial round".to_owned())
-        );
-    }
-    let mut consecutive_all_failed_rounds = 0_u8;
-    let mut interval = tokio::time::interval(Duration::from_secs(interval_secs));
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    interval.tick().await;
-    loop {
-        tokio::select! {
-            _ = interval.tick() => {
-                let round = write_replication_checks(profile, &replicator, signer.clone()).await?;
-                if round.all_failed() {
-                    consecutive_all_failed_rounds = consecutive_all_failed_rounds.saturating_add(1);
-                    if consecutive_all_failed_rounds >= 3 {
-                        return Err(ServerError::Replication(
-                            "every tenant check failed for three consecutive rounds".to_owned(),
-                        ));
-                    }
-                } else {
-                    consecutive_all_failed_rounds = 0;
-                }
-                if round.has_failures() {
-                    eprintln!(
-                        "{}",
-                        ServerError::Replication("a tenant check failed this round".to_owned())
-                    );
-                }
-            }
-            _ = shutdown_signal() => return Ok(()),
-        }
-    }
-}
-
-async fn write_replication_checks(
-    profile: &FindingHostedProfile,
-    replicator: &PostgresFindingMarketReplicator,
-    signer: Arc<dyn chio_core_types::SigningBackend>,
-) -> Result<ReplicationRoundOutcome, ServerError> {
-    let tenant_ids = profile
-        .tenants
-        .iter()
-        .filter(|tenant| tenant.enabled)
-        .map(|tenant| HostedTenantId::new(tenant.tenant_id.clone()))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| ServerError::Profile(error.to_string()))?;
-    let configuration_revision = profile.release.configuration_revision.clone();
-    let replicator = replicator.clone();
-    Ok(run_replication_round(tenant_ids, move |tenant_id| {
-        let configuration_revision = configuration_revision.clone();
-        let replicator = replicator.clone();
-        let signer = signer.clone();
-        async move {
-            write_replication_check(
-                &configuration_revision,
-                &tenant_id,
-                &replicator,
-                signer.as_ref(),
-            )
-            .await
-        }
-    })
-    .await)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ReplicationRoundOutcome {
-    attempted: usize,
-    succeeded: usize,
-}
-
-impl ReplicationRoundOutcome {
-    fn has_failures(self) -> bool {
-        self.succeeded != self.attempted
-    }
-
-    fn all_failed(self) -> bool {
-        self.attempted == 0 || self.succeeded == 0
-    }
-
-    fn require_complete(self) -> Result<(), ServerError> {
-        if self.has_failures() {
-            Err(ServerError::Replication(format!(
-                "{} of {} tenant checks succeeded",
-                self.succeeded, self.attempted
-            )))
-        } else {
-            Ok(())
-        }
-    }
-}
-
-async fn run_replication_round<F, Fut>(
-    tenant_ids: Vec<HostedTenantId>,
-    mut refresh: F,
-) -> ReplicationRoundOutcome
-where
-    F: FnMut(HostedTenantId) -> Fut,
-    Fut: Future<Output = Result<(), ServerError>> + Send + 'static,
-{
-    let mut jobs = tokio::task::JoinSet::new();
-    for tenant_id in tenant_ids {
-        jobs.spawn(refresh(tenant_id));
-    }
-    let attempted = jobs.len();
-    let mut succeeded = 0;
-    while let Some(result) = jobs.join_next().await {
-        if matches!(result, Ok(Ok(()))) {
-            succeeded += 1;
-        }
-    }
-    ReplicationRoundOutcome {
-        attempted,
-        succeeded,
-    }
-}
-
-async fn write_replication_check(
-    configuration_revision: &str,
-    tenant_id: &HostedTenantId,
-    replicator: &PostgresFindingMarketReplicator,
-    signer: &dyn chio_core_types::SigningBackend,
-) -> Result<(), ServerError> {
-    let retry_deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        let state = replicator
-            .authority_state(tenant_id)
-            .await
-            .map_err(|error| ServerError::Replication(error.to_string()))?;
-        if state.authority != HostedMarketAuthority::Postgres
-            || !accepts_postgres_mutations(state.mode)
-            || !state.mutations_enabled
-            || state.configuration_revision != configuration_revision
-        {
-            return Err(ServerError::Replication(
-                "tenant authority state does not accept postgres mutations".to_owned(),
-            ));
-        }
-        let projection_sha256 = replicator
-            .target_projection_sha256(tenant_id)
-            .await
-            .map_err(|error| ServerError::Replication(error.to_string()))?;
-        let checked_at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|error| ServerError::Replication(error.to_string()))?
-            .as_secs();
-        let check = SignedExportEnvelope::sign_with_backend(
-            HostedReplicationCheckBody {
-                schema: HOSTED_REPLICATION_CHECK_SCHEMA.to_owned(),
-                tenant_id: tenant_id.as_str().to_owned(),
-                source_authority: HostedMarketAuthority::Postgres,
-                authority_epoch: state.authority_epoch,
-                through_sequence: state.last_outbox_sequence,
-                source_projection_sha256: projection_sha256.clone(),
-                target_projection_sha256: projection_sha256,
-                lag_seconds: 0,
-                projection_difference_count: 0,
-                security_counter_count: 0,
-                checked_at,
-            },
-            signer,
-        )
-        .map_err(|error| ServerError::Replication(error.to_string()))?;
-        match replicator
-            .append_replication_check(
-                tenant_id,
-                &signer
-                    .public_key()
-                    .map_err(|error| ServerError::Replication(error.to_string()))?,
-                &check,
-            )
-            .await
-        {
-            Ok(_) => return Ok(()),
-            Err(HostedMarketStoreError::Conflict | HostedMarketStoreError::DigestMismatch)
-                if tokio::time::Instant::now() < retry_deadline =>
-            {
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            Err(error) => return Err(ServerError::Replication(error.to_string())),
-        }
-    }
-}
-
-fn accepts_postgres_mutations(mode: HostedAuthorityMode) -> bool {
-    matches!(
-        mode,
-        HostedAuthorityMode::RollbackWindow
-            | HostedAuthorityMode::Authoritative
-            | HostedAuthorityMode::Retired
-    )
 }
 
 #[cfg(unix)]
@@ -521,7 +277,6 @@ fn open_private_regular(path: &Path) -> Result<(File, Metadata), ServerError> {
 mod tests {
     use std::io::Write as _;
     use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
 
@@ -565,84 +320,6 @@ mod tests {
         assert!(
             validate_deployed_binding(&candidate, &artifact, &candidate, &"d".repeat(64)).is_err()
         );
-    }
-
-    #[test]
-    fn replication_freshness_covers_every_writable_postgres_mode() {
-        for mode in [
-            HostedAuthorityMode::RollbackWindow,
-            HostedAuthorityMode::Authoritative,
-            HostedAuthorityMode::Retired,
-        ] {
-            assert!(accepts_postgres_mutations(mode));
-        }
-        for mode in [HostedAuthorityMode::Shadow, HostedAuthorityMode::Frozen] {
-            assert!(!accepts_postgres_mutations(mode));
-        }
-    }
-
-    #[tokio::test]
-    async fn replication_round_attempts_every_tenant_after_one_fails() {
-        let tenants = ["tenant:first", "tenant:frozen", "tenant:last"]
-            .into_iter()
-            .map(|tenant| {
-                HostedTenantId::new(tenant)
-                    .unwrap_or_else(|error| panic!("test tenant failed: {error}"))
-            })
-            .collect();
-        let attempts = Arc::new(AtomicUsize::new(0));
-        let result = run_replication_round(tenants, {
-            let attempts = attempts.clone();
-            move |tenant| {
-                let attempts = attempts.clone();
-                async move {
-                    attempts.fetch_add(1, Ordering::SeqCst);
-                    if tenant.as_str() == "tenant:frozen" {
-                        Err(ServerError::Replication("forced".to_owned()))
-                    } else {
-                        Ok(())
-                    }
-                }
-            }
-        })
-        .await;
-        assert_eq!(
-            result,
-            ReplicationRoundOutcome {
-                attempted: 3,
-                succeeded: 2
-            }
-        );
-        assert!(result.has_failures());
-        assert!(!result.all_failed());
-        assert_eq!(attempts.load(Ordering::SeqCst), 3);
-    }
-
-    #[tokio::test]
-    async fn replication_round_reports_global_freshness_loss() {
-        let tenants = ["tenant:first", "tenant:second"]
-            .into_iter()
-            .map(|tenant| {
-                HostedTenantId::new(tenant)
-                    .unwrap_or_else(|error| panic!("test tenant failed: {error}"))
-            })
-            .collect();
-        let result = run_replication_round(tenants, |_| async {
-            Err(ServerError::Replication("forced".to_owned()))
-        })
-        .await;
-        assert_eq!(
-            result,
-            ReplicationRoundOutcome {
-                attempted: 2,
-                succeeded: 0
-            }
-        );
-        assert!(result.all_failed());
-        assert!(matches!(
-            result.require_complete(),
-            Err(ServerError::Replication(_))
-        ));
     }
 
     #[test]

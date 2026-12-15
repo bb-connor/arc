@@ -8,8 +8,7 @@
 //!
 //! A [`VerifiedModelCard`] authenticates the publisher statement. Consumers
 //! must also bind the loaded model with [`VerifiedModelCard::verify_weights`]
-//! and enforce the declared capability and tool constraints. Historical
-//! lineage records cannot authenticate a publisher.
+//! and enforce the declared capability and tool constraints.
 
 #![forbid(unsafe_code)]
 #![forbid(clippy::unwrap_used)]
@@ -18,7 +17,6 @@
 pub mod bundle;
 pub mod card;
 pub mod error;
-pub mod lineage;
 
 #[cfg(kani)]
 mod kani_public_harnesses;
@@ -29,9 +27,6 @@ pub use bundle::{
 };
 pub use card::{weights_hash_of, ModelCard, StringSet, CARD_VERSION_V1};
 pub use error::WeightsError;
-pub use lineage::{
-    anchor_model_card, verify_model_card_anchor, ModelCardLineageAnchor, MODEL_CARD_ANCHOR_SCHEMA,
-};
 
 // Unproved research obligations are opt-in and never part of mandatory enrollment.
 #[cfg(all(kani, feature = "kani-research"))]
