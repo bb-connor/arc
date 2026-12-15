@@ -13,7 +13,7 @@ use chio_core::crypto::{AuthorityRole, KeyId, PublicKey, RoleKeyResolver};
 use chio_kernel::CapabilityIssuerLease;
 use serde::Deserialize;
 
-use super::{CliError, TrustServiceConfig};
+use super::{CliError, TrustServiceConfig, TrustServiceState};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -121,6 +121,20 @@ pub(crate) fn own_capability_lineage(
         .verification_keys()
         .map(Some)
         .map_err(|_| CAPABILITY_AUTHORITY_UNAVAILABLE)
+}
+
+/// The one issuer set for every passport the trust service verifies,
+/// publishes or offers: the own Capability lineage (current head, configured
+/// issuers, retained keys) plus the pinned partner keys. No issuance source
+/// and an unavailable lineage are both the named authority-unavailable error.
+pub(crate) fn passport_issuer_keys(
+    state: &TrustServiceState,
+) -> Result<PresentationIssuerKeys, &'static str> {
+    let own = own_capability_lineage(&state.config)?.ok_or(CAPABILITY_AUTHORITY_UNAVAILABLE)?;
+    Ok(PresentationIssuerKeys::new(
+        Arc::clone(&state.trusted_partner_issuer_keys),
+        own,
+    ))
 }
 
 /// Loads and validates `config.trusted_partner_issuers_file` once at

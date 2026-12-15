@@ -446,8 +446,9 @@ impl PassportStatusRegistry {
         passport: &AgentPassport,
         published_at: u64,
         distribution: PassportStatusDistribution,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<PassportLifecycleRecord, CliError> {
-        let verification = verify_agent_passport(passport, published_at)
+        let verification = verify_agent_passport(passport, keys, published_at)
             .map_err(|error| CliError::policy_error(error.to_string()))?;
         self.version = PASSPORT_STATUS_REGISTRY_VERSION.to_string();
         if let Some(existing) = self.passports.get(&verification.passport_id) {
@@ -503,12 +504,15 @@ impl PassportStatusRegistry {
         Ok(record)
     }
 
+    /// The lifecycle of `passport`, whose credentials must verify under
+    /// `keys`.
     pub fn resolve_for_passport(
         &self,
         passport: &AgentPassport,
         at: u64,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<PassportLifecycleResolution, CliError> {
-        let verification = verify_agent_passport(passport, at)
+        let verification = verify_agent_passport(passport, keys, at)
             .map_err(|error| CliError::policy_error(error.to_string()))?;
         Ok(self
             .get(&verification.passport_id)
@@ -604,8 +608,9 @@ impl PassportStatusRegistry {
         &self,
         passport: &AgentPassport,
         at: u64,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<Oid4vciChioPassportStatusReference, CliError> {
-        let resolution = self.resolve_for_passport(passport, at)?;
+        let resolution = self.resolve_for_passport(passport, at, keys)?;
         resolution
             .validate()
             .map_err(|error| CliError::policy_error(error.to_string()))?;
@@ -672,11 +677,13 @@ impl PassportIssuanceOfferRegistry {
                         registry.version
                     )));
                 }
+                // Structure only: the embedded passport is verified under the
+                // issuer set whenever an offer is issued or redeemed.
                 for (key, record) in &registry.offers {
                     if key != &record.offer_id {
                         return Err(CliError::RecordBinding("offer_id"));
                     }
-                    verify_passport_issuance_offer_record(record)?;
+                    check_passport_issuance_offer_record_shape(record)?;
                 }
                 Ok(registry)
             }
@@ -766,6 +773,7 @@ impl PassportIssuanceOfferRegistry {
         credential_configuration_id: Option<&str>,
         ttl_secs: u64,
         now: u64,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<PassportIssuanceOfferRecord, CliError> {
         if ttl_secs == 0 {
             return Err(CliError::cli_other_error(
@@ -786,6 +794,7 @@ impl PassportIssuanceOfferRegistry {
             credential_configuration_id,
             &pre_authorized_code,
             &passport,
+            keys,
             expires_at,
         )?;
         let record = PassportIssuanceOfferRecord {
@@ -800,7 +809,7 @@ impl PassportIssuanceOfferRegistry {
             token_issued_at: None,
             credential_issued_at: None,
         };
-        verify_passport_issuance_offer_record(&record)?;
+        verify_passport_issuance_offer_record(&record, keys)?;
         self.offers.insert(offer_id, record.clone());
         Ok(record)
     }
@@ -811,6 +820,7 @@ impl PassportIssuanceOfferRegistry {
         request: &Oid4vciTokenRequest,
         now: u64,
         token_ttl_secs: u64,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<Oid4vciTokenResponse, CliError> {
         request.validate()?;
         metadata.validate()?;
@@ -836,6 +846,8 @@ impl PassportIssuanceOfferRegistry {
                 "pre-authorized code resolved to a missing issuance offer".to_string(),
             ));
         };
+        // A stored offer is acted on only after its passport verifies.
+        verify_passport_issuance_offer_record(record, keys)?;
         refresh_passport_issuance_offer_state(record, now);
         if normalize_credential_issuer(&record.offer.credential_issuer)?
             != normalize_credential_issuer(&metadata.credential_issuer)?
@@ -940,6 +952,7 @@ impl PassportIssuanceOfferRegistry {
         now: u64,
         portable_signing_keypair: Option<&Keypair>,
         portable_status_registry: Option<(&Path, &PassportStatusRegistry)>,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<Oid4vciCredentialResponse, CliError> {
         request.validate()?;
         metadata.validate()?;
@@ -952,6 +965,8 @@ impl PassportIssuanceOfferRegistry {
                 "access token resolved to a missing issuance offer".to_string(),
             ));
         };
+        // A stored offer is acted on only after its passport verifies.
+        verify_passport_issuance_offer_record(record, keys)?;
         refresh_passport_issuance_offer_state(record, now);
 
         let credential_configuration_id = request
@@ -998,6 +1013,7 @@ impl PassportIssuanceOfferRegistry {
                     registry,
                     &record.passport,
                     now,
+                    keys,
                 )
             })
             .transpose()?;
@@ -1839,7 +1855,9 @@ fn passport_lifecycle_is_stale(record: &PassportLifecycleRecord, at: u64) -> boo
         .is_some_and(|ttl| record.updated_at.saturating_add(ttl) < at)
 }
 
-fn verify_passport_issuance_offer_record(
+/// The stored shape of an offer record: id, offer and state invariants. It
+/// trusts nothing about the embedded passport.
+fn check_passport_issuance_offer_record_shape(
     record: &PassportIssuanceOfferRecord,
 ) -> Result<(), CliError> {
     if record.offer_id.trim().is_empty() {
@@ -1848,8 +1866,33 @@ fn verify_passport_issuance_offer_record(
         ));
     }
     record.offer.validate().map_err(CliError::from)?;
-    let verification =
-        verify_agent_passport(&record.passport, record.issued_at).map_err(CliError::from)?;
+    if record.state == PassportIssuanceOfferState::TokenIssued && record.access_token.is_none() {
+        return Err(CliError::cli_other_error(format!(
+            "passport issuance offer `{}` cannot be token-issued without an access_token",
+            record.offer_id
+        )));
+    }
+    if record.state == PassportIssuanceOfferState::CredentialIssued
+        && record.credential_issued_at.is_none()
+    {
+        return Err(CliError::cli_other_error(format!(
+            "passport issuance offer `{}` cannot be credential-issued without credential_issued_at",
+            record.offer_id
+        )));
+    }
+    Ok(())
+}
+
+/// An offer record the service may act on: its shape, its embedded passport
+/// verified under `keys` at the offer's issue time, and the offer context
+/// bound to that verified passport.
+fn verify_passport_issuance_offer_record(
+    record: &PassportIssuanceOfferRecord,
+    keys: &dyn RoleKeyResolver,
+) -> Result<(), CliError> {
+    check_passport_issuance_offer_record_shape(record)?;
+    let verification = verify_agent_passport(&record.passport, keys, record.issued_at)
+        .map_err(CliError::from)?;
     if let Some(context) = record.offer.chio_offer_context.as_ref() {
         if context.passport_id != verification.passport_id {
             return Err(CliError::cli_other_error(format!(
@@ -1869,20 +1912,6 @@ fn verify_passport_issuance_offer_record(
                 record.offer_id
             )));
         }
-    }
-    if record.state == PassportIssuanceOfferState::TokenIssued && record.access_token.is_none() {
-        return Err(CliError::cli_other_error(format!(
-            "passport issuance offer `{}` cannot be token-issued without an access_token",
-            record.offer_id
-        )));
-    }
-    if record.state == PassportIssuanceOfferState::CredentialIssued
-        && record.credential_issued_at.is_none()
-    {
-        return Err(CliError::cli_other_error(format!(
-            "passport issuance offer `{}` cannot be credential-issued without credential_issued_at",
-            record.offer_id
-        )));
     }
     Ok(())
 }

@@ -9,6 +9,7 @@ use axum::body::{to_bytes, Body};
 use axum::http::Request;
 use serde_json::{json, Value};
 use tower::ServiceExt;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -200,6 +201,7 @@ async fn a_revocation_while_another_writer_holds_the_registry_is_busy_and_change
             &passport,
             passport_fixture::PUBLISHED_AT,
             Default::default(),
+            &fixture_issuer_keys(),
         )
     })?;
     let certifications = directory.path().join("certifications.json");

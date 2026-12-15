@@ -22,6 +22,7 @@ use chio_security_types::clock::{Clock, ClockError, ClockReading};
 use futures_util::FutureExt;
 use std::future::Future;
 use std::sync::mpsc;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 /// An issuer clock whose first reading waits until the test releases it.
 /// Code redemption reads it while resolving the issuer metadata, after it has
@@ -160,6 +161,7 @@ impl OffersFile {
             None,
             3_600,
             self.issued_at,
+            &fixture_issuer_keys(),
         )?;
         let request = Oid4vciTokenRequest {
             grant_type: chio_credentials::OID4VCI_PRE_AUTHORIZED_GRANT_TYPE.to_string(),
@@ -175,7 +177,13 @@ impl OffersFile {
     ) -> Result<String, Box<dyn std::error::Error>> {
         Ok(self
             .registry
-            .redeem_pre_authorized_code(&self.metadata, request, self.issued_at, 300)?
+            .redeem_pre_authorized_code(
+                &self.metadata,
+                request,
+                self.issued_at,
+                300,
+                &fixture_issuer_keys(),
+            )?
             .access_token)
     }
 
@@ -594,7 +602,12 @@ async fn public_token_work_cannot_starve_unrelated_operator_mutation() -> TestRe
     let statuses = directory.path().join("operator-passport-statuses.json");
     let passport = issuable_passport(first_offers.issued_at)?;
     let record = PassportStatusRegistry::update(&statuses, |registry| {
-        registry.publish(&passport, first_offers.issued_at, Default::default())
+        registry.publish(
+            &passport,
+            first_offers.issued_at,
+            Default::default(),
+            &fixture_issuer_keys(),
+        )
     })?;
     operator.config.passport_statuses_file = Some(statuses.clone());
     let revoked = handle_revoke_passport_status(
@@ -795,6 +808,7 @@ fn publish_offered_passport(
                 resolve_urls: vec![format!("{ADVERTISE_URL}/v1/passport/statuses/resolve")],
                 cache_ttl_secs: Some(300),
             },
+            &fixture_issuer_keys(),
         )
     })?;
     fixture.state.config.passport_statuses_file = Some(statuses.clone());

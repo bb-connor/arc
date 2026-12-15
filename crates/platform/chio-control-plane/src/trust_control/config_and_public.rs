@@ -711,12 +711,13 @@ pub(crate) fn resolve_passport_lifecycle_for_service(
     config: &TrustServiceConfig,
     passport: &AgentPassport,
     at: u64,
+    keys: &dyn chio_core::crypto::RoleKeyResolver,
 ) -> Result<Option<PassportLifecycleResolution>, CliError> {
     let Some(_) = config.passport_statuses_file.as_deref() else {
         return Ok(None);
     };
     let (path, registry) = load_passport_status_registry_for_admin(config)?;
-    let mut lifecycle = registry.resolve_for_passport(passport, at)?;
+    let mut lifecycle = registry.resolve_for_passport(passport, at, keys)?;
     lifecycle.source = Some("registry:trust-control".to_string());
     crate::passport_revocation::check_presented_passport_revocation(&path, &lifecycle, passport)?;
     Ok(Some(lifecycle))
@@ -744,13 +745,16 @@ pub(crate) fn portable_passport_status_reference_for_service(
     config: &TrustServiceConfig,
     passport: &AgentPassport,
     at: u64,
+    keys: &dyn chio_core::crypto::RoleKeyResolver,
 ) -> Result<Option<chio_credentials::Oid4vciChioPassportStatusReference>, CliError> {
     let Some(_) = config.passport_statuses_file.as_deref() else {
         return Ok(None);
     };
     let (path, registry) = load_passport_status_registry_for_admin(config)?;
-    crate::passport_revocation::portable_passport_status_reference(&path, &registry, passport, at)
-        .map(Some)
+    crate::passport_revocation::portable_passport_status_reference(
+        &path, &registry, passport, at, keys,
+    )
+    .map(Some)
 }
 
 pub(crate) fn passport_presentation_transport_for_service(

@@ -7,6 +7,7 @@ use chio_credentials::{
     CHIO_PASSPORT_SD_JWT_VC_CREDENTIAL_CONFIGURATION_ID, CHIO_PASSPORT_SD_JWT_VC_FORMAT,
     OID4VCI_PRE_AUTHORIZED_GRANT_TYPE,
 };
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 struct IssuerFixture {
     _directory: tempfile::TempDir,
@@ -50,6 +51,7 @@ impl IssuerFixture {
             Some(CHIO_PASSPORT_SD_JWT_VC_CREDENTIAL_CONFIGURATION_ID),
             3_600,
             now,
+            &fixture_issuer_keys(),
         )?;
         let credential_token = registry
             .redeem_pre_authorized_code(
@@ -60,6 +62,7 @@ impl IssuerFixture {
                 },
                 now,
                 3_600,
+                &fixture_issuer_keys(),
             )?
             .access_token;
         let waiting = registry.issue_offer(
@@ -68,6 +71,7 @@ impl IssuerFixture {
             Some(CHIO_PASSPORT_SD_JWT_VC_CREDENTIAL_CONFIGURATION_ID),
             3_600,
             now,
+            &fixture_issuer_keys(),
         )?;
         let waiting_code = waiting.offer.pre_authorized_code()?.to_string();
         registry.save_for_issuance(&offers)?;

@@ -5,6 +5,7 @@ use super::test_fixtures::passport_issued_at;
 use super::*;
 use chio_test_support::prelude::*;
 use std::sync::{Arc, Barrier};
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 const ISSUED_AT: u64 = 1_730_000_000;
@@ -86,7 +87,7 @@ fn unrelated_offer_update_preserves_consumption_after_busy_retry_and_reopen() ->
         chio_credentials::default_oid4vci_passport_issuer_metadata("https://issuer.example.test")?;
     let passport = passport_issued_at(122, ISSUED_AT)?;
     let offered = PassportIssuanceOfferRegistry::update_for_issuance(&path, |registry| {
-        registry.issue_offer(&metadata, passport, None, 3_600, ISSUED_AT)
+        registry.issue_offer(&metadata, passport, None, 3_600, ISSUED_AT, &fixture_issuer_keys())
     })?;
     let request = Oid4vciTokenRequest {
         grant_type: chio_credentials::OID4VCI_PRE_AUTHORIZED_GRANT_TYPE.to_string(),
@@ -105,7 +106,13 @@ fn unrelated_offer_update_preserves_consumption_after_busy_retry_and_reopen() ->
         std::thread::spawn(move || {
             PassportIssuanceOfferRegistry::update(&path, |registry| {
                 let response =
-                    registry.redeem_pre_authorized_code(&metadata, &request, ISSUED_AT, 300)?;
+                    registry.redeem_pre_authorized_code(
+                        &metadata,
+                        &request,
+                        ISSUED_AT,
+                        300,
+                        &fixture_issuer_keys(),
+                    )?;
                 inside
                     .send(())
                     .map_err(|error| CliError::cli_other_error(error.to_string()))?;
@@ -130,7 +137,14 @@ fn unrelated_offer_update_preserves_consumption_after_busy_retry_and_reopen() ->
     let before = fs::read(&path)?;
     let create = || {
         PassportIssuanceOfferRegistry::update_for_issuance(&path, |registry| {
-            registry.issue_offer(&metadata, fresh.clone(), None, 3_600, ISSUED_AT)
+            registry.issue_offer(
+                &metadata,
+                fresh.clone(),
+                None,
+                3_600,
+                ISSUED_AT,
+                &fixture_issuer_keys(),
+            )
         })
     };
     assert!(matches!(
@@ -157,7 +171,13 @@ fn unrelated_offer_update_preserves_consumption_after_busy_retry_and_reopen() ->
     let before = fs::read(&path)?;
     assert!(matches!(
         PassportIssuanceOfferRegistry::update(&path, |registry| {
-            registry.redeem_pre_authorized_code(&metadata, &request, ISSUED_AT, 300)
+            registry.redeem_pre_authorized_code(
+                &metadata,
+                &request,
+                ISSUED_AT,
+                300,
+                &fixture_issuer_keys(),
+            )
         }),
         Err(RegistryTransactionError::Refused(error))
             if error.to_string() == CliError::cli_other_error("pre-authorized code has already been redeemed").to_string()

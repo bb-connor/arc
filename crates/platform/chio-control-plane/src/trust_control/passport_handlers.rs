@@ -215,6 +215,7 @@ pub(crate) async fn handle_create_passport_issuance_offer(
     let lane = state.operator_registry_write_lane.clone();
     run_registry_transaction(&lane, move || {
         PassportIssuanceOfferRegistry::update_for_issuance(&path, |registry| {
+            let keys = passport_issuer_keys_for_registry(&state)?;
             issuer_authority::run(&state, |state, signer| {
                 let metadata = issuer_authority::metadata(&state.config, signer)?;
                 if state.config.passport_statuses_file.is_some() {
@@ -225,6 +226,7 @@ pub(crate) async fn handle_create_passport_issuance_offer(
                         &state.config,
                         &payload.passport,
                         clock_now,
+                        &keys,
                     )
                     .map_err(RegistryOperationError::bad_request)?;
                 }
@@ -237,6 +239,7 @@ pub(crate) async fn handle_create_passport_issuance_offer(
                         payload.credential_configuration_id.as_deref(),
                         payload.ttl_seconds,
                         clock_now,
+                        &keys,
                     )
                     .map_err(RegistryOperationError::bad_request)
             })
@@ -260,12 +263,13 @@ pub(crate) async fn handle_redeem_passport_issuance_token(
     let lane = state.public_passport_issuance_lane.clone();
     run_registry_transaction(&lane, move || {
         PassportIssuanceOfferRegistry::update(&path, |registry| {
+            let keys = passport_issuer_keys_for_registry(&state)?;
             issuer_authority::run(&state, |state, signer| {
                 let metadata = issuer_authority::metadata(&state.config, signer)?;
                 let clock_now = super::json_ingress::wallet_time(&state.finding_challenge_clock)
                     .map_err(RegistryOperationError::authority)?;
                 let response = registry
-                    .redeem_pre_authorized_code(&metadata, &payload, clock_now, 300)
+                    .redeem_pre_authorized_code(&metadata, &payload, clock_now, 300, &keys)
                     .map_err(RegistryOperationError::bad_request)?;
                 registry.prune_dead(clock_now);
                 Ok(response)
@@ -305,6 +309,7 @@ pub(crate) async fn handle_redeem_passport_issuance_credential(
             registry
                 .validate_credential_entitlement(issuer, &access_token, clock_now)
                 .map_err(RegistryOperationError::invalid_entitlement)?;
+            let keys = passport_issuer_keys_for_registry(&state)?;
             issuer_authority::run(&state, |state, signer| {
                 let metadata = issuer_authority::metadata(&state.config, signer)?;
                 let portable_status_registry = state
@@ -338,6 +343,7 @@ pub(crate) async fn handle_redeem_passport_issuance_credential(
                             .passport_statuses_file
                             .as_deref()
                             .zip(portable_status_registry.as_ref()),
+                        &keys,
                     )
                     .map_err(RegistryOperationError::bad_request)?;
                 registry.prune_dead(clock_now);
@@ -411,10 +417,14 @@ pub(crate) async fn handle_publish_passport_status(
     if request.distribution.resolve_urls.is_empty() {
         request.distribution = default_passport_status_distribution(&state.config);
     }
+    let keys = match passport_issuer_keys(&state) {
+        Ok(keys) => keys,
+        Err(reason) => return plain_http_error(StatusCode::SERVICE_UNAVAILABLE, reason),
+    };
     let lane = state.operator_registry_write_lane.clone();
     run_registry_update(&lane, move || {
         PassportStatusRegistry::update(&path, |registry| {
-            registry.publish(&request.passport, clock_now, request.distribution)
+            registry.publish(&request.passport, clock_now, request.distribution, &keys)
         })
     })
     .await
@@ -720,23 +730,27 @@ const PASSPORT_FOREIGN_ISSUER: &str =
 /// validated at startup, then the own Capability lineage (current head and
 /// retained keys). A credential whose issuer does not resolve under
 /// Capability is refused with a named 400 before verification.
+/// The passport issuer set inside a registry transaction; an unavailable
+/// lineage is the named 503.
+fn passport_issuer_keys_for_registry(
+    state: &TrustServiceState,
+) -> Result<PresentationIssuerKeys, super::registry_write_lane::RegistryOperationError> {
+    passport_issuer_keys(state).map_err(|reason| {
+        super::registry_write_lane::RegistryOperationError::authority(plain_http_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            reason,
+        ))
+    })
+}
+
 fn presentation_issuer_keys(
     state: &TrustServiceState,
     presentation: &PassportPresentationResponse,
 ) -> Result<PresentationIssuerKeys, Response> {
     // No issuance source is server misconfiguration, not client input: the
     // same named 503 as an unavailable lineage.
-    let own = match own_capability_lineage(&state.config) {
-        Ok(Some(own)) => own,
-        Ok(None) => {
-            return Err(plain_http_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                CAPABILITY_AUTHORITY_UNAVAILABLE,
-            ));
-        }
-        Err(reason) => return Err(plain_http_error(StatusCode::SERVICE_UNAVAILABLE, reason)),
-    };
-    let keys = PresentationIssuerKeys::new(Arc::clone(&state.trusted_partner_issuer_keys), own);
+    let keys = passport_issuer_keys(state)
+        .map_err(|reason| plain_http_error(StatusCode::SERVICE_UNAVAILABLE, reason))?;
     for credential in &presentation.passport.credentials {
         let issuer = DidChio::from_str(&credential.unsigned.issuer)
             .map_err(|_| plain_http_error(StatusCode::BAD_REQUEST, PASSPORT_FOREIGN_ISSUER))?;
@@ -801,8 +815,12 @@ fn verify_passport_challenge_payload(
         Err(error) => return Err(plain_http_error(StatusCode::FORBIDDEN, &error.to_string())),
     };
     verification.policy_source = policy_source;
-    match resolve_passport_lifecycle_for_service(&state.config, &payload.presentation.passport, now)
-    {
+    match resolve_passport_lifecycle_for_service(
+        &state.config,
+        &payload.presentation.passport,
+        now,
+        &issuer_keys,
+    ) {
         Ok(lifecycle) => {
             verification.passport_lifecycle = lifecycle.clone();
             if let Some(policy_evaluation) = verification.policy_evaluation.as_mut() {
@@ -1667,8 +1685,12 @@ pub(crate) async fn execute_federated_issue(
         Err(error) => return Err(plain_http_error(StatusCode::FORBIDDEN, &error.to_string())),
     };
     verification.policy_source = policy_source;
-    match resolve_passport_lifecycle_for_service(&state.config, &payload.presentation.passport, now)
-    {
+    match resolve_passport_lifecycle_for_service(
+        &state.config,
+        &payload.presentation.passport,
+        now,
+        &issuer_keys,
+    ) {
         Ok(lifecycle) => {
             verification.passport_lifecycle = lifecycle.clone();
             if let Some(policy_evaluation) = verification.policy_evaluation.as_mut() {
@@ -2072,7 +2094,8 @@ mod issuer_authority;
 mod trusted_partner_issuers;
 pub(crate) use trusted_partner_issuers::load_trusted_partner_issuers;
 use trusted_partner_issuers::{
-    own_capability_lineage, PresentationIssuerKeys, CAPABILITY_AUTHORITY_UNAVAILABLE,
+    own_capability_lineage, passport_issuer_keys, PresentationIssuerKeys,
+    CAPABILITY_AUTHORITY_UNAVAILABLE,
 };
 
 #[cfg(test)]

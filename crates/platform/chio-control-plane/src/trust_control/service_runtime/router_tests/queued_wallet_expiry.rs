@@ -10,6 +10,7 @@ use chio_credentials::{
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Poll;
 use tower::ServiceExt;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 const HANG_GUARD: Duration = Duration::from_secs(15);
@@ -92,6 +93,7 @@ impl Wallet {
             Some(CHIO_PASSPORT_SD_JWT_VC_CREDENTIAL_CONFIGURATION_ID),
             ttl,
             now,
+            &fixture_issuer_keys(),
         )?;
         let token = registry
             .redeem_pre_authorized_code(
@@ -102,6 +104,7 @@ impl Wallet {
                 },
                 now,
                 ttl,
+                &fixture_issuer_keys(),
             )?
             .access_token;
         let waiting = registry.issue_offer(
@@ -110,6 +113,7 @@ impl Wallet {
             Some(CHIO_PASSPORT_SD_JWT_VC_CREDENTIAL_CONFIGURATION_ID),
             ttl,
             now,
+            &fixture_issuer_keys(),
         )?;
         let code = waiting.offer.pre_authorized_code()?.to_string();
         let expires_at = waiting.expires_at;
