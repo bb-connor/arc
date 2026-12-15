@@ -1,11 +1,12 @@
+use chio_core::crypto::KeyId;
+
 use super::{
     active_response_admission_artifact_payload_digest, active_response_submission_proof_digest,
     authorization_capability_hash, canonical_json_bytes, map_approval_coordinator_error,
     opaque_admission_artifact, sha256, ActiveResponseAdmissionRequest,
-    ActiveResponseAuthorizationRequest,
-    ActiveResponseSubmissionProof, AdmissionArtifactRef, CapabilityToken, Digest32,
-    GovernedApprovalRequest, GovernedApprovalToken, GovernedTransactionIntent, Hash,
-    OperatorCapabilityBinding, PortError, PortResult, RecordId,
+    ActiveResponseAuthorizationRequest, ActiveResponseSubmissionProof, AdmissionArtifactRef,
+    CapabilityToken, Digest32, GovernedApprovalRequest, GovernedApprovalToken,
+    GovernedTransactionIntent, Hash, OperatorCapabilityBinding, PortError, PortResult, RecordId,
     ResponseApprovalRequirement, ResponseEffectSpec, ResponsePlan, Serialize,
     ThresholdApprovalProposal,
 };
@@ -135,8 +136,8 @@ impl AttestedFindingAdmissionArtifacts {
     }
 
     /// Binds the artifacts to the reserved plan. The submission proof must
-    /// verify, carry the plan's action and tenant, and be live at admission
-    /// time inside the plan window. The kernel binds its submitter.
+    /// verify under the plan's pinned submitter key, carry the plan's action
+    /// and tenant, and be live at admission time inside the plan window.
     pub fn verify_admission_artifacts(
         &self,
         expected_ref: &AdmissionArtifactRef,
@@ -158,14 +159,18 @@ impl AttestedFindingAdmissionArtifacts {
                 let proof_digest =
                     active_response_submission_proof_digest(&payload.submission_proof)
                         .map_err(|_| PortError::integrity_failure())?;
+                // The reserved plan names its submitter by key id; the proof
+                // verifies only under that pinned key, never the key it carries.
+                let plan_submitter = KeyId::from_hex(response_plan.submitter.as_str())
+                    .map_err(|_| PortError::integrity_failure())?;
+                payload
+                    .submission_proof
+                    .verify_for_plan_submitter(&plan_submitter)
+                    .map_err(|_| PortError::integrity_failure())?;
                 let proof = &payload.submission_proof.body;
                 if &payload.artifact_ref != expected_ref
                     || proof.action_id.as_str() != response_plan.action_id.as_str()
                     || proof.tenant_id != response_plan.tenant_id
-                    || !payload
-                        .submission_proof
-                        .verify_integrity_embedded_key()
-                        .map_err(|_| PortError::integrity_failure())?
                     || proof.issued_at_unix_ms < response_plan.created_at_unix_ms
                     || proof.issued_at_unix_ms >= response_plan.expires_at_unix_ms
                     || proof.issued_at_unix_ms > admission_time_unix_ms
