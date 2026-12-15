@@ -3,11 +3,11 @@
 use std::path::Path;
 
 use chio_core::capability::{
-    attenuation::{DelegationLink, DelegationLinkBody},
+    attenuation::{scope_hash, DelegationLink, DelegationLinkBody},
     scope::ChioScope,
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair, PublicKey};
 use chio_core::receipt::evidence::{CapabilitySnapshot, CapabilitySnapshotProvenance};
 use chio_kernel::ReceiptStore;
 use chio_store_sqlite::SqliteReceiptStore;
@@ -19,15 +19,19 @@ pub(crate) fn make_capability_token(
 ) -> CapabilityToken {
     let body = CapabilityTokenBody {
         id: id.to_string(),
-        issuer: issuer_keypair.public_key(),
-        subject: subject_keypair.public_key(),
+        issuer: issuer_keypair.public_key().id(),
+        subject: subject_keypair.public_key().id(),
         scope: ChioScope::default(),
         issued_at: 1000,
         expires_at: 9999999999,
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    CapabilityToken::sign(body, issuer_keypair).expect("sign capability token")
+    CapabilityToken::sign(
+        body,
+        &super::receipt_query::role_signer(AuthorityRole::Capability, issuer_keypair),
+    )
+    .expect("sign capability token")
 }
 
 pub(crate) fn make_delegated_capability_token(
@@ -38,8 +42,8 @@ pub(crate) fn make_delegated_capability_token(
 ) -> CapabilityToken {
     let mut body = CapabilityTokenBody {
         id: id.to_string(),
-        issuer: delegator_keypair.public_key(),
-        subject: subject_keypair.public_key(),
+        issuer: delegator_keypair.public_key().id(),
+        subject: subject_keypair.public_key().id(),
         scope: parent.scope.clone(),
         issued_at: parent.issued_at.saturating_add(1),
         expires_at: parent.expires_at,
@@ -50,19 +54,23 @@ pub(crate) fn make_delegated_capability_token(
         DelegationLink::sign(
             DelegationLinkBody {
                 capability_id: parent.id.clone(),
-                delegator: delegator_keypair.public_key(),
-                delegatee: subject_keypair.public_key(),
+                delegator: delegator_keypair.public_key().id(),
+                delegatee: subject_keypair.public_key().id(),
                 attenuations: Vec::new(),
                 timestamp: body.issued_at,
-                scope_hash: None,
+                scope_hash: scope_hash(&body.scope).expect("hash delegated scope"),
                 aggregate_budget: None,
                 cumulative_approval: None,
             },
-            delegator_keypair,
+            &super::receipt_query::role_signer(AuthorityRole::Subject, delegator_keypair),
         )
         .expect("sign delegation link"),
     );
-    CapabilityToken::sign(body, delegator_keypair).expect("sign delegated capability token")
+    CapabilityToken::sign(
+        body,
+        &super::receipt_query::role_signer(AuthorityRole::Capability, delegator_keypair),
+    )
+    .expect("sign delegated capability token")
 }
 
 pub(crate) fn signed_snapshot(token: &CapabilityToken) -> CapabilitySnapshot {
@@ -84,8 +92,14 @@ pub(crate) fn signed_snapshot(token: &CapabilityToken) -> CapabilitySnapshot {
     }
 }
 
-pub(crate) fn prepopulate_lineage(db_path: &Path, entries: &[(&CapabilityToken, Option<&str>)]) {
-    let store = SqliteReceiptStore::open(db_path).expect("open receipt store for lineage");
+/// Records `entries` in the lineage table of a test store that trusts
+/// `capability_issuers` as capability issuers.
+pub(crate) fn prepopulate_lineage(
+    db_path: &Path,
+    capability_issuers: &[PublicKey],
+    entries: &[(&CapabilityToken, Option<&str>)],
+) {
+    let store = super::receipt_query::open_test_receipt_store(db_path, capability_issuers);
     for (token, parent_id) in entries {
         store
             .record_capability_snapshot(token, *parent_id)

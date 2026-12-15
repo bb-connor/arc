@@ -1,12 +1,14 @@
 use super::*;
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{registered_wrapper_schema_role, KeyId, Keypair, RoleSigner};
+use chio_core_types::crypto::{
+    registered_wrapper_schema_role, DisjointRoleKeys, KeyId, Keypair, RoleSigner,
+};
 use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use chio_finding::{
     compute_admission_id, compute_allocation_id, compute_authorization_id, compute_finding_id,
     compute_profile_id, compute_report_id, compute_terms_id, finding_checkpoint_log_id,
-    sign_finding, Finding, FindingAdmission, FindingAuthorityKeyPolicy, FindingBackingRequirement,
-    FindingBondBacking, FindingBondClass, FindingChallengeBondLimit,
+    sign_finding, verify_finding, Finding, FindingAdmission, FindingAuthorityKeyPolicy,
+    FindingBackingRequirement, FindingBondBacking, FindingBondClass, FindingChallengeBondLimit,
     FindingChallengeVerifierProfile, FindingCheckpointLogPolicy, FindingClaimedVerdict,
     FindingCollateralVault, FindingDescriptor, FindingEvidenceClass, FindingFacetKind,
     FindingFacetOutcome, FindingFacetResult, FindingFeeEvent, FindingFeeTerminalBinding,
@@ -149,20 +151,20 @@ fn keypair(seed: u8) -> Keypair {
     Keypair::from_seed(&[seed; 32])
 }
 
-/// The fixed key id of fixture key `seed`.
 fn key_id(seed: u8) -> KeyId {
     keypair(seed).public_key().id()
 }
 
-/// Fixture key `seed` as the role signer the registry assigns `schema`.
-pub(super) fn schema_signer(seed: u8, schema: &str) -> Result<RoleSigner, CliError> {
-    let role = registered_wrapper_schema_role(schema)
-        .ok_or_else(|| fixture_error(format!("{schema} is not a registered signed schema")))?;
-    Ok(RoleSigner::new(role, std::sync::Arc::new(keypair(seed))))
+/// Signer for `schema` under the role the schema table assigns it.
+pub(super) fn schema_signer(schema: &str, seed: u8) -> Result<RoleSigner, CliError> {
+    let role = registered_wrapper_schema_role(schema).ok_or_else(|| {
+        CliError::cli_other_error(format!("schema {schema} has no registered signing role"))
+    })?;
+    Ok(super::fixture_role_signer(role, &[seed; 32]))
 }
 
-/// The placeholder reference the goldens bind for every referenced body.
-pub(super) fn placeholder_ref() -> Result<SignedBodyRef, CliError> {
+/// Placeholder reference to a signed body the golden does not carry.
+fn placeholder_ref() -> Result<SignedBodyRef, CliError> {
     SignedBodyRef::from_hex(HEX64).map_err(fixture_error)
 }
 
@@ -204,8 +206,21 @@ pub(super) fn verified_fix_finding_draft() -> Finding {
 /// Content-addresses and signs `finding` with the verified-fix issuer key.
 pub(super) fn sign_verified_fix_finding(mut finding: Finding) -> Result<Finding, CliError> {
     finding.finding_id = compute_finding_id(&finding).map_err(fixture_error)?;
-    let issuer = schema_signer(VERIFIED_FIX_ISSUER_SEED[0], FINDING_SCHEMA_V1)?;
+    let issuer = schema_signer(FINDING_SCHEMA_V1, VERIFIED_FIX_ISSUER_SEED[0])?;
     sign_finding(finding, &issuer).map_err(fixture_error)
+}
+
+/// The statement reference of a verified-fix finding, from verifying it
+/// under the fixture issuer pinned for the finding schema's role.
+pub(super) fn verified_fix_finding_ref(finding: &Finding) -> Result<SignedBodyRef, CliError> {
+    let role = registered_wrapper_schema_role(FINDING_SCHEMA_V1).ok_or_else(|| {
+        CliError::cli_other_error(format!(
+            "schema {FINDING_SCHEMA_V1} has no registered signing role"
+        ))
+    })?;
+    let issuer = keypair(VERIFIED_FIX_ISSUER_SEED[0]);
+    let keys = DisjointRoleKeys::from_pins([(role, issuer.public_key())]).map_err(fixture_error)?;
+    verify_finding(finding, &issuer.public_key().id(), &keys).map_err(fixture_error)
 }
 
 fn generate_verified_fix(out: &Path) -> Result<(), CliError> {
@@ -214,41 +229,41 @@ fn generate_verified_fix(out: &Path) -> Result<(), CliError> {
 }
 
 fn generate_verifier_profile(out: &Path) -> Result<(), CliError> {
-    let governance = schema_signer(1, FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1)?;
+    let governance = schema_signer(FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1, 1)?;
     let signed = SignedExportEnvelope::sign(profile_body()?, &governance).map_err(fixture_error)?;
     write_pretty_json(&out.join("profile.json"), &signed)
 }
 
 fn generate_market_terms(out: &Path) -> Result<(), CliError> {
-    let seller = schema_signer(2, FINDING_MARKET_TERMS_SCHEMA_V1)?;
+    let seller = schema_signer(FINDING_MARKET_TERMS_SCHEMA_V1, 2)?;
     let signed =
         SignedExportEnvelope::sign(terms_body(key_id(2))?, &seller).map_err(fixture_error)?;
     write_pretty_json(&out.join("terms.json"), &signed)
 }
 
 fn generate_seller_authorization(out: &Path) -> Result<(), CliError> {
-    let issuer = schema_signer(3, FINDING_SELLER_AUTHORIZATION_SCHEMA_V1)?;
+    let issuer = schema_signer(FINDING_SELLER_AUTHORIZATION_SCHEMA_V1, 3)?;
     let signed = SignedExportEnvelope::sign(authorization_body(key_id(3), key_id(2))?, &issuer)
         .map_err(fixture_error)?;
     write_pretty_json(&out.join("authorization.json"), &signed)
 }
 
 fn generate_bond_backing(out: &Path) -> Result<(), CliError> {
-    let collateral = schema_signer(4, FINDING_BOND_BACKING_SCHEMA_V1)?;
+    let collateral = schema_signer(FINDING_BOND_BACKING_SCHEMA_V1, 4)?;
     let signed = SignedExportEnvelope::sign(backing_body(key_id(4), key_id(2))?, &collateral)
         .map_err(fixture_error)?;
     write_pretty_json(&out.join("backing.json"), &signed)
 }
 
 fn generate_verifier_report(out: &Path) -> Result<(), CliError> {
-    let verifier = schema_signer(15, FINDING_VERIFIER_REPORT_SCHEMA_V1)?;
+    let verifier = schema_signer(FINDING_VERIFIER_REPORT_SCHEMA_V1, 15)?;
     let signed =
         SignedExportEnvelope::sign(report_body(key_id(15))?, &verifier).map_err(fixture_error)?;
     write_pretty_json(&out.join("report.json"), &signed)
 }
 
 fn generate_venue_admission(out: &Path) -> Result<(), CliError> {
-    let venue = schema_signer(6, FINDING_ADMISSION_SCHEMA_V1)?;
+    let venue = schema_signer(FINDING_ADMISSION_SCHEMA_V1, 6)?;
     let signed =
         SignedExportEnvelope::sign(admission_body(key_id(6))?, &venue).map_err(fixture_error)?;
     write_pretty_json(&out.join("admission.json"), &signed)

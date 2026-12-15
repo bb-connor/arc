@@ -244,6 +244,10 @@ pub(super) fn map_public_settlement_proof_error(
             &TRANSACTION_ARTIFACT_SCHEMA_INVALID
         }
         Error::UnknownReference(_) => &TRANSACTION_GRAPH_NOT_CLOSED,
+        Error::EmptyTrustSet(_) => &TRANSACTION_VERIFIER_CONTEXT_INVALID,
+        Error::UnresolvedSigner { .. } | Error::SignerKeyMismatch | Error::RoleRefused { .. } => {
+            &TRANSACTION_SIGNATURE_INVALID
+        }
         Error::InvalidProof(message) if is_public_settlement_identity_not_bound_error(message) => {
             &TRANSACTION_IDENTITY_NOT_BOUND
         }
@@ -263,11 +267,7 @@ pub(super) fn map_public_settlement_proof_error(
         }
         Error::BindingSignatureInvalid(_)
         | Error::ProofSignatureInvalid(_)
-        | Error::SettlementSignatureInvalid(_)
-        | Error::UnresolvedSigner { .. }
-        | Error::SignerKeyMismatch
-        | Error::RoleRefused { .. } => &TRANSACTION_SIGNATURE_INVALID,
-        Error::EmptyTrustSet(_) => &TRANSACTION_VERIFIER_CONTEXT_INVALID,
+        | Error::SettlementSignatureInvalid(_) => &TRANSACTION_SIGNATURE_INVALID,
         Error::InvalidBinding(_)
         | Error::InvalidProof(_)
         | Error::InvalidSettlement(_)
@@ -358,10 +358,6 @@ pub(super) fn verifier_feature_unsupported(message: impl Into<String>) -> CliErr
 
 pub(super) fn verifier_context_invalid(message: impl Into<String>) -> CliError {
     CliError::registry_error(&TRANSACTION_VERIFIER_CONTEXT_INVALID, message)
-}
-
-pub(super) fn authorization_not_bound(message: impl Into<String>) -> CliError {
-    CliError::registry_error(&TRANSACTION_AUTHORIZATION_NOT_BOUND, message)
 }
 
 fn evidence_graph_artifact_spec(message: &str) -> &'static ErrorCodeSpec {
@@ -507,7 +503,7 @@ mod tests {
         );
         assert_typed(
             map_public_settlement_proof_error(chio_web3::error::Web3ContractError::MissingField(
-                "public_settlement.commerce_order_id",
+                "public_settlement.chain_id",
             )),
             &TRANSACTION_ARTIFACT_SCHEMA_INVALID,
             30,

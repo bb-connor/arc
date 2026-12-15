@@ -1,9 +1,10 @@
 use super::fixture_finding::{
     fixture_error, schema_signer, sign_verified_fix_finding, verified_fix_finding_draft,
+    verified_fix_finding_ref,
 };
 use super::*;
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{sha256_hex, DisjointRoleKeys, KeyId, Keypair};
+use chio_core_types::crypto::{sha256_hex, Keypair, Signature};
 use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
 use chio_core_types::receipt::metadata::{
     DeliveryResult, FindingDelivery, FindingDeliverySettlementMode, FindingMediaTypeCheck,
@@ -11,7 +12,7 @@ use chio_core_types::receipt::metadata::{
 };
 use chio_finding::{
     build_status_non_inclusion_proof_input, compute_profile_id, compute_report_id,
-    compute_status_epoch_id, derive_purchase_key, finding_checkpoint_log_id, verify_finding,
+    compute_status_epoch_id, derive_purchase_key, finding_checkpoint_log_id,
     FindingAuthorityKeyPolicy, FindingChallengeVerifierProfile, FindingCheckpointLogPolicy,
     FindingClaimedVerdict, FindingFacetKind, FindingFacetOutcome, FindingFacetResult,
     FindingPredicate, FindingPurchaseRecord, FindingReceiptRole, FindingReceiptSignerRole,
@@ -41,7 +42,6 @@ const STATUS_FEED_ID: &str = "finding-status/test";
 const RETRACTED_FINDING_ID: &str =
     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const RETRACTION_INTENT: &str = "1111111111111111111111111111111111111111111111111111111111111111";
-const HEX64: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const GENERATED_AT: u64 = 1_784_880_000;
 const CHECKED_AT: u64 = 1_784_880_030;
 const ISSUED_AT: &str = "2026-07-31T20:00:30Z";
@@ -49,9 +49,11 @@ const LISTING_ID: &str = "listing-qualified-transaction";
 const RESERVATION_ID: &str = "reservation-qualified-transaction";
 
 const PASSPORT_SIGNER_SEED: u8 = 7;
+const TRANSACTION_PASSPORT_SCHEMA: &str = "chio.transaction-passport.v1";
 const PROFILE_GOVERNANCE_SEED: u8 = 8;
 const VERIFIER_SEED: u8 = 9;
 const PURCHASE_AUTHORITY_SEED: u8 = 11;
+const RESERVATION_AUTHORITY_SEED: u8 = 24;
 const BUYER_SEED: u8 = 12;
 const PAYER_SEED: u8 = 13;
 const STATUS_OPERATOR_SEED: u8 = 42;
@@ -69,28 +71,6 @@ const DEPLOYMENT_PROFILE_PATH: &str = "deployment/verifier-profile.json";
 
 fn keypair(seed: u8) -> Keypair {
     Keypair::from_seed(&[seed; 32])
-}
-
-fn key_id(seed: u8) -> KeyId {
-    keypair(seed).public_key().id()
-}
-
-/// A fixed body reference built from one repeated hex byte.
-fn fixed_ref(byte: &str) -> Result<SignedBodyRef, CliError> {
-    SignedBodyRef::from_hex(&byte.repeat(32)).map_err(fixture_error)
-}
-
-/// The body reference of the signed verified-fix finding, checked under its
-/// own issuer.
-fn finding_ref(finding: &[u8]) -> Result<SignedBodyRef, CliError> {
-    let finding: chio_finding::Finding =
-        chio_core::canonical::UntrustedJsonText::from_wire(finding, MAX_FINDING_BYTES)?
-            .decode_canonical()?;
-    let issuer = keypair(9).public_key();
-    let role = chio_core_types::crypto::registered_wrapper_schema_role(FINDING_SCHEMA_V1)
-        .ok_or_else(|| fixture_error("the finding schema has no registered role"))?;
-    let keys = DisjointRoleKeys::from_pins([(role, issuer.clone())]).map_err(fixture_error)?;
-    verify_finding(&finding, &issuer.id(), &keys).map_err(fixture_error)
 }
 
 fn canonical<T: serde::Serialize>(value: &T) -> Result<Vec<u8>, CliError> {
@@ -157,14 +137,17 @@ pub(super) fn generate_cognition_market_qualified_profile(out: &Path) -> Result<
         ]
     });
     let evidence_graph = canonical(&graph)?;
-    let root = schema_signer(PASSPORT_SIGNER_SEED, "chio.transaction-passport.v1")?;
+    let root = schema_signer(TRANSACTION_PASSPORT_SCHEMA, PASSPORT_SIGNER_SEED)?;
     let mut passport = TransactionPassport {
-        schema: "chio.transaction-passport.v1".to_string(),
+        schema: TRANSACTION_PASSPORT_SCHEMA.to_string(),
         id: "passport-cognition-market-qualified-profile".to_string(),
         issued_at: ISSUED_AT.to_string(),
         not_before: None,
         expires_at: None,
-        issuer: format!("did:chio:{}", key_id(PASSPORT_SIGNER_SEED).to_hex()),
+        issuer: format!(
+            "did:chio:{}",
+            keypair(PASSPORT_SIGNER_SEED).public_key().id().to_hex()
+        ),
         evidence_graph_sha256: sha256_hex(&evidence_graph),
         evidence_graph_path: EVIDENCE_GRAPH_PATH.to_string(),
         claim_set_sha256: claim_set_id,
@@ -172,10 +155,8 @@ pub(super) fn generate_cognition_market_qualified_profile(out: &Path) -> Result<
         verifier_policy_sha256: policy_id,
         verifier_policy_path: VERIFIER_POLICY_PATH.to_string(),
         omission_policy: Vec::new(),
-        signature: chio_core_types::crypto::Signature::from_bytes(
-            &[0_u8; chio_core_types::SIGNATURE_LEN],
-        )
-        .map_err(fixture_error)?,
+        signature: Signature::from_bytes(&[0_u8; chio_core_types::SIGNATURE_LEN])
+            .map_err(fixture_error)?,
     };
     passport.signature = sign_transaction_passport(&passport, &root).map_err(fixture_error)?;
 
@@ -212,11 +193,15 @@ fn node(path: &str, role: &str, schema: &str, bytes: &[u8]) -> Value {
     })
 }
 
-fn finding_id(finding: &[u8]) -> Result<String, CliError> {
-    let finding: chio_finding::Finding =
+fn decode_finding(finding: &[u8]) -> Result<chio_finding::Finding, CliError> {
+    Ok(
         chio_core::canonical::UntrustedJsonText::from_wire(finding, MAX_FINDING_BYTES)?
-            .decode_canonical()?;
-    Ok(finding.finding_id)
+            .decode_canonical()?,
+    )
+}
+
+fn finding_id(finding: &[u8]) -> Result<String, CliError> {
+    Ok(decode_finding(finding)?.finding_id)
 }
 
 const MAX_FINDING_BYTES: usize = 1_048_576;
@@ -231,7 +216,7 @@ fn finding_bytes(recipe: &[u8]) -> Result<Vec<u8>, CliError> {
 fn profile_key_policy(seed: u8, authority_id: &str) -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
         authority_id: authority_id.to_owned(),
-        key: key_id(seed),
+        key: keypair(seed).public_key().id(),
         key_epoch: 1,
         valid_from: GENERATED_AT - 60,
         valid_until: GENERATED_AT + 600,
@@ -245,7 +230,7 @@ fn verifier_profile() -> Result<SignedFindingChallengeVerifierProfile, CliError>
     let mut profile = FindingChallengeVerifierProfile {
         schema: FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1.to_owned(),
         profile_id: String::new(),
-        governance_authority: key_id(PROFILE_GOVERNANCE_SEED),
+        governance_authority: keypair(PROFILE_GOVERNANCE_SEED).public_key().id(),
         operator: "qualified-market-operator".to_owned(),
         receipt_signers: vec![
             FindingReceiptSignerRole {
@@ -275,14 +260,17 @@ fn verifier_profile() -> Result<SignedFindingChallengeVerifierProfile, CliError>
         required_facets: Vec::new(),
         verifier_report_signer: FindingAuthorityKeyPolicy {
             authority_id: "qualified-finding-verifier".to_string(),
-            key: key_id(VERIFIER_SEED),
+            key: keypair(VERIFIER_SEED).public_key().id(),
             key_epoch: 1,
             valid_from: GENERATED_AT - 60,
             valid_until: GENERATED_AT + 600,
             rotation_policy_ref: "rotation/qualified-finding-verifier-v1".to_string(),
             revocation_status_ref: "revocations/qualified-finding-verifier-v1".to_string(),
         },
-        reservation_authority: profile_key_policy(24, "reservation-authority"),
+        reservation_authority: profile_key_policy(
+            RESERVATION_AUTHORITY_SEED,
+            "reservation-authority",
+        ),
         purchase_authority: profile_key_policy(PURCHASE_AUTHORITY_SEED, "purchase-authority"),
         failed_delivery_authority: profile_key_policy(23, "failed-delivery-authority"),
         issued_at: GENERATED_AT - 60,
@@ -290,8 +278,8 @@ fn verifier_profile() -> Result<SignedFindingChallengeVerifierProfile, CliError>
     };
     profile.profile_id = compute_profile_id(&profile).map_err(fixture_error)?;
     let governance = schema_signer(
-        PROFILE_GOVERNANCE_SEED,
         FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1,
+        PROFILE_GOVERNANCE_SEED,
     )?;
     SignedExportEnvelope::sign(profile, &governance).map_err(fixture_error)
 }
@@ -308,7 +296,8 @@ fn resource_caps() -> FindingResourceCaps {
 /// Signed non-inclusion proof: the operator map holds only an unrelated
 /// retraction, so `finding_id` is provably absent.
 fn status_proof_bytes(finding_id: &str) -> Result<Vec<u8>, CliError> {
-    let operator = schema_signer(STATUS_OPERATOR_SEED, FINDING_STATUS_EPOCH_SCHEMA_V1)?;
+    let operator = keypair(STATUS_OPERATOR_SEED);
+    let operator_signer = schema_signer(FINDING_STATUS_EPOCH_SCHEMA_V1, STATUS_OPERATOR_SEED)?;
     let mut map = FindingStatusSparseMap::new();
     let root = map
         .insert(RETRACTED_FINDING_ID, RETRACTION_INTENT)
@@ -323,7 +312,7 @@ fn status_proof_bytes(finding_id: &str) -> Result<Vec<u8>, CliError> {
         key_domain_nonce: FINDING_STATUS_KEY_DOMAIN_NONCE,
         map_epoch: root.map_epoch,
         operator_id: "qualified-status-operator".to_string(),
-        operator_key: key_id(STATUS_OPERATOR_SEED),
+        operator_key: operator.public_key().id(),
         operator_key_epoch: 1,
         root_hash: hex::encode(root.root_hash),
         tree_depth: FINDING_STATUS_SPARSE_DEPTH as u16,
@@ -339,7 +328,7 @@ fn status_proof_bytes(finding_id: &str) -> Result<Vec<u8>, CliError> {
         valid_until: GENERATED_AT + 600,
     };
     epoch.status_epoch_id = compute_status_epoch_id(&epoch).map_err(fixture_error)?;
-    let signed = SignedExportEnvelope::sign(epoch, &operator).map_err(fixture_error)?;
+    let signed = SignedExportEnvelope::sign(epoch, &operator_signer).map_err(fixture_error)?;
     let proof = build_status_non_inclusion_proof_input(&signed, finding_id, &sparse, CHECKED_AT)
         .map_err(fixture_error)?;
     canonical(&proof)
@@ -386,8 +375,18 @@ fn recipe_bytes(verifier_profile_ref: &SignedBodyRef) -> Result<Vec<u8>, CliErro
     canonical(&recipe)
 }
 
-fn finding_delivery(finding_id: &str) -> FindingDelivery {
-    FindingDelivery {
+/// Reference of the accepted bid the qualified purchase settles.
+fn accepted_bid_ref() -> Result<SignedBodyRef, CliError> {
+    SignedBodyRef::from_hex(&"ab".repeat(32)).map_err(fixture_error)
+}
+
+/// Reference of the venue admission the qualified purchase settles under.
+fn venue_admission_ref() -> Result<SignedBodyRef, CliError> {
+    SignedBodyRef::from_hex(&"cd".repeat(32)).map_err(fixture_error)
+}
+
+fn finding_delivery(finding_id: &str) -> Result<FindingDelivery, CliError> {
+    Ok(FindingDelivery {
         schema: FINDING_DELIVERY_SCHEMA.to_owned(),
         finding_id: finding_id.to_owned(),
         listing_id: LISTING_ID.to_owned(),
@@ -395,13 +394,13 @@ fn finding_delivery(finding_id: &str) -> FindingDelivery {
         digest_check: DeliveryResult::Matched,
         media_type_check: FindingMediaTypeCheck::Matched,
         settlement_mode: FindingDeliverySettlementMode::LocalReversibleHold,
-        accepted_bid_envelope_sha256: "ab".repeat(32),
-        venue_admission_envelope_sha256: "cd".repeat(32),
+        accepted_bid_envelope_sha256: accepted_bid_ref()?.to_hex(),
+        venue_admission_envelope_sha256: venue_admission_ref()?.to_hex(),
         reservation_id: RESERVATION_ID.to_owned(),
         purchase_intent_id: derive_purchase_intent_id(RESERVATION_ID),
         authoritative_payment_operation_id: derive_payment_operation_id(RESERVATION_ID),
         status_proof: None,
-    }
+    })
 }
 
 fn report_bytes(
@@ -411,8 +410,10 @@ fn report_bytes(
     verifier_profile_id: &str,
     verifier_profile_ref: &SignedBodyRef,
 ) -> Result<Vec<u8>, CliError> {
-    let verifier = schema_signer(VERIFIER_SEED, FINDING_VERIFIER_REPORT_SCHEMA_V1)?;
-    let finding_id = finding_id(finding)?;
+    let verifier = keypair(VERIFIER_SEED);
+    let decoded = decode_finding(finding)?;
+    let finding_artifact_ref = verified_fix_finding_ref(&decoded)?;
+    let finding_id = decoded.finding_id;
     let facets = FindingFacetKind::ALL
         .into_iter()
         .map(|facet| FindingFacetResult {
@@ -426,7 +427,7 @@ fn report_bytes(
         schema: FINDING_VERIFIER_REPORT_SCHEMA_V1.to_string(),
         report_id: String::new(),
         finding_id: finding_id.clone(),
-        finding_artifact_ref: finding_ref(finding)?,
+        finding_artifact_ref,
         verifier_profile_id: verifier_profile_id.to_owned(),
         verifier_profile_ref: *verifier_profile_ref,
         verifier_implementation_id: "chio-finding-verifier/0.1-qualified".to_string(),
@@ -434,23 +435,25 @@ fn report_bytes(
         replay_recipe_input_sha256: Some(sha256_hex(recipe)),
         status_proof_input_sha256: Some(sha256_hex(status)),
         finding_delivery_receipt_id: Some("89".repeat(32)),
-        finding_delivery: Some(finding_delivery(&finding_id)),
+        finding_delivery: Some(finding_delivery(&finding_id)?),
         trust_root_snapshot_sha256: "45".repeat(32),
         resolver_policy_sha256: "56".repeat(32),
         trusted_time_input_sha256: "67".repeat(32),
         facets,
         backing_allocation_id: Some("78".repeat(32)),
-        verifier_authority: key_id(VERIFIER_SEED),
+        verifier_authority: verifier.public_key().id(),
         verifier_key_epoch: 1,
         evaluation_time: CHECKED_AT,
     };
     report.report_id = compute_report_id(&report).map_err(fixture_error)?;
     report.validate().map_err(fixture_error)?;
-    canonical(&SignedExportEnvelope::sign(report, &verifier).map_err(fixture_error)?)
+    let verifier_signer = schema_signer(FINDING_VERIFIER_REPORT_SCHEMA_V1, VERIFIER_SEED)?;
+    canonical(&SignedExportEnvelope::sign(report, &verifier_signer).map_err(fixture_error)?)
 }
 
 fn purchase_record_bytes(finding_id: &str) -> Result<Vec<u8>, CliError> {
-    let delivery = finding_delivery(finding_id);
+    let delivery = finding_delivery(finding_id)?;
+    let accepted_bid_ref = accepted_bid_ref()?;
     let usd = |units| MonetaryAmount {
         units,
         currency: "USD".to_owned(),
@@ -458,20 +461,20 @@ fn purchase_record_bytes(finding_id: &str) -> Result<Vec<u8>, CliError> {
     let purchase = FindingPurchaseRecord {
         schema: FINDING_PURCHASE_RECORD_SCHEMA_V1.to_owned(),
         purchase_key: derive_purchase_key(
-            &fixed_ref("ab")?,
+            &accepted_bid_ref,
             &delivery.authoritative_payment_operation_id,
         ),
         purchase_intent_id: delivery.purchase_intent_id.clone(),
         authoritative_payment_operation_id: delivery.authoritative_payment_operation_id.clone(),
-        buyer: key_id(BUYER_SEED),
-        payer: key_id(PAYER_SEED),
+        buyer: keypair(BUYER_SEED).public_key().id(),
+        payer: keypair(PAYER_SEED).public_key().id(),
         finding_id: delivery.finding_id.clone(),
         listing_id: delivery.listing_id.clone(),
-        accepted_bid_ref: fixed_ref("ab")?,
-        venue_admission_ref: fixed_ref("cd")?,
+        accepted_bid_ref,
+        venue_admission_ref: venue_admission_ref()?,
         accepted_price: usd(50),
         realized_spend: usd(50),
-        seller_backing_ref: fixed_ref("ef")?,
+        seller_backing_ref: SignedBodyRef::from_hex(&"ef".repeat(32)).map_err(fixture_error)?,
         encumbrance_id: "encumbrance-qualified-transaction".to_owned(),
         delivery_receipt_id: "89".repeat(32),
         payment_reference: delivery.authoritative_payment_operation_id.clone(),
@@ -482,7 +485,7 @@ fn purchase_record_bytes(finding_id: &str) -> Result<Vec<u8>, CliError> {
     canonical(
         &SignedExportEnvelope::sign(
             purchase,
-            &schema_signer(PURCHASE_AUTHORITY_SEED, FINDING_PURCHASE_RECORD_SCHEMA_V1)?,
+            &schema_signer(FINDING_PURCHASE_RECORD_SCHEMA_V1, PURCHASE_AUTHORITY_SEED)?,
         )
         .map_err(fixture_error)?,
     )
