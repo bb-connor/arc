@@ -1020,12 +1020,6 @@
     },
     {
       "canonical_body": "{\"a\":1}",
-      "id": "chio.finding.hosted-replication-check.v1",
-      "schema_id": "chio.finding.hosted-replication-check.v1",
-      "wrapper_hex": "6368696f2e7369676e696e672d777261707065722e763200f7dd25cf4bec49cf51988f0e467920c9b63d75a384a9dcd83b16085eeaa017221aef1bda967813195cd03c331e17c38d5f4d0d720644b996731fd2fdd439ce33efb7a8298f905ae743dbe2152e162415f62a16d2d5ac5c78816dcd57114e7a574729b813988f1d0984cf6f38c4fcc9a37ea9fec3da351983536f72785d7ab707"
-    },
-    {
-      "canonical_body": "{\"a\":1}",
       "id": "chio.finding.hosted-replication-event.v1",
       "schema_id": "chio.finding.hosted-replication-event.v1",
       "wrapper_hex": "6368696f2e7369676e696e672d777261707065722e7632004b3dbebbf4da7d26a5074507ad99f2e3d5001e8f716ef44cd57e687ef7588c1fab7404520a3c669a89123510839f510fe2ba17f7013823205ad5c2cfd0a52541efb7a8298f905ae743dbe2152e162415f62a16d2d5ac5c78816dcd57114e7a574729b813988f1d0984cf6f38c4fcc9a37ea9fec3da351983536f72785d7ab707"
