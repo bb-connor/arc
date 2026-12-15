@@ -325,6 +325,8 @@ impl Door {
             &self.sync,
         )
             as Arc<dyn PartnerMirrorSync>));
+        // As at startup: the pin file is loaded and validated once.
+        state.trusted_partner_issuer_keys = load_trusted_partner_issuers(&self.config).test_unwrap();
         state
     }
 
@@ -1521,61 +1523,88 @@ async fn a_presentation_without_a_verifier_policy_is_refused() {
     assert_eq!(door.sync.calls(), 0);
 }
 
-/// A pin file the loader refuses fails the challenge door closed with a 409
-/// naming the reason; the presentation is never verified.
-#[tokio::test]
-async fn a_refused_partner_issuer_pin_file_fails_the_door_closed() {
+/// The trust service refuses to start on a pin file the loader refuses,
+/// one case per loader error, each with its named error.
+#[test]
+fn startup_refuses_every_rejected_partner_issuer_pin_file() {
+    use super::trusted_partner_issuers::{
+        load_trusted_partner_issuer_keys, TrustedPartnerIssuersError as E,
+    };
     let door = Door::new(0);
-    let passport = door.passport(&[&door.authority]);
     let pins = door.dir.path().join("trusted-partner-issuers.json");
-    let partner = Keypair::generate();
-    let cases: [(&str, Option<serde_json::Value>); 5] = [
-        ("unreadable", None),
-        (
-            "is not pk1 text",
-            Some(serde_json::json!({ "partners": [
-                { "partnerId": PARTNER, "issuerPublicKeys": [partner.public_key().id().to_hex()] }
-            ] })),
-        ),
-        (
-            "repeats partner",
-            Some(serde_json::json!({ "partners": [
-                { "partnerId": PARTNER, "issuerPublicKeys": [partner.public_key().to_text()] },
-                { "partnerId": PARTNER, "issuerPublicKeys": [Keypair::generate().public_key().to_text()] }
-            ] })),
-        ),
-        (
-            "pins the service's own authority key",
-            Some(serde_json::json!({ "partners": [
-                { "partnerId": PARTNER, "issuerPublicKeys": [door.authority.public_key().to_text()] }
-            ] })),
-        ),
+    let own = [door.authority.public_key()];
+    let partner = Keypair::generate().public_key();
+    let entry = |id: &str, keys: Vec<String>| {
+        serde_json::json!({ "partnerId": id, "issuerPublicKeys": keys })
+    };
+    let file = |partners: Vec<serde_json::Value>| serde_json::json!({ "partners": partners });
+    type Case = (&'static str, Option<serde_json::Value>, fn(&E) -> bool);
+    let cases: Vec<Case> = vec![
+        ("unreadable", None, |e| matches!(e, E::Unreadable(_))),
         (
             "malformed",
-            Some(serde_json::json!({ "partners": [
-                { "partnerId": PARTNER, "issuerPublicKeys": [partner.public_key().to_text()], "extra": true }
-            ] })),
+            Some(serde_json::json!({ "partners": [], "extra": true })),
+            |e| matches!(e, E::Malformed(_)),
+        ),
+        (
+            "empty partner id",
+            Some(file(vec![entry(" ", vec![partner.to_text()])])),
+            |e| matches!(e, E::EmptyPartnerId),
+        ),
+        (
+            "duplicate partner",
+            Some(file(vec![
+                entry(PARTNER, vec![partner.to_text()]),
+                entry(PARTNER, vec![Keypair::generate().public_key().to_text()]),
+            ])),
+            |e| matches!(e, E::DuplicatePartner(id) if id == PARTNER),
+        ),
+        (
+            "no issuer keys",
+            Some(file(vec![entry(PARTNER, Vec::new())])),
+            |e| matches!(e, E::NoIssuerKeys(id) if id == PARTNER),
+        ),
+        (
+            "hex issuer key",
+            Some(file(vec![entry(PARTNER, vec![partner.id().to_hex()])])),
+            |e| matches!(e, E::InvalidIssuerKey { partner_id, .. } if partner_id == PARTNER),
+        ),
+        (
+            "duplicate issuer key",
+            Some(file(vec![
+                entry(PARTNER, vec![partner.to_text()]),
+                entry(OTHER_PARTNER, vec![partner.to_text()]),
+            ])),
+            |e| matches!(e, E::DuplicateIssuerKey { partner_id, .. } if partner_id == OTHER_PARTNER),
+        ),
+        (
+            "own authority key",
+            Some(file(vec![entry(PARTNER, vec![door.authority.public_key().to_text()])])),
+            |e| matches!(e, E::OwnAuthorityKey { partner_id, .. } if partner_id == PARTNER),
         ),
     ];
-    for (reason, body) in cases {
+    for (case, body, named) in cases {
         match body {
-            Some(body) => std::fs::write(&pins, serde_json::to_vec(&body).test_unwrap()).test_unwrap(),
+            Some(body) => {
+                std::fs::write(&pins, serde_json::to_vec(&body).test_unwrap()).test_unwrap();
+            }
             None => {
                 let _ = std::fs::remove_file(&pins);
             }
         }
-        let mut state = door.state();
-        state.config.trusted_partner_issuers_file = Some(pins.clone());
-        let challenge = door.challenge(None, VALID_FROM, VALID_UNTIL);
-        let response = handle_verify_passport_challenge(
-            State(state),
-            service_headers(),
-            Json(door.service_request(&passport, &challenge)),
-        )
-        .await;
-        let (status, text) = response_parts(response).await;
-        assert_eq!(status, StatusCode::CONFLICT, "{reason}: {text}");
-        assert!(text.contains(reason), "{reason}: {text}");
+        let error = load_trusted_partner_issuer_keys(&pins, &own)
+            .err()
+            .unwrap_or_else(|| panic!("{case}: the loader accepted the pin file"));
+        assert!(named(&error), "{case}: {error}");
+        let mut config = door.config.clone();
+        config.trusted_partner_issuers_file = Some(pins.clone());
+        let startup = load_trusted_partner_issuers(&config)
+            .err()
+            .unwrap_or_else(|| panic!("{case}: startup accepted the pin file"));
+        assert_eq!(
+            startup.to_string(),
+            CliError::cli_other_error(error.to_string()).to_string(),
+            "{case}"
+        );
     }
-    assert_eq!(door.sync.calls(), 0);
 }

@@ -131,6 +131,7 @@ pub(super) fn state_with(config: TrustServiceConfig, clock: Arc<dyn Clock>) -> T
         revocation_store: None,
         passport_revocation_oracle: None,
         partner_revocation_door: Arc::new(crate::trust_control::PartnerRevocationDoor::strict()),
+        trusted_partner_issuer_keys: Default::default(),
         receipt_store: None,
         receipt_query_snapshots: None,
         receipt_query_lane: Arc::new(tokio::sync::Semaphore::new(4)),

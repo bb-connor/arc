@@ -711,10 +711,9 @@ const PASSPORT_FOREIGN_ISSUER: &str =
     "passport credential issuer is neither a trust-control authority key nor a pinned partner issuer key";
 
 /// The resolver a presentation verifies under: this service's own authority
-/// keys and the keys pinned in `trusted_partner_issuers_file`, each pinned
-/// for `Capability`. A credential whose issuer is any other key is refused
-/// with a named 400 before verification. An unreadable or malformed pin file
-/// refuses the door.
+/// keys and the partner issuer keys validated at startup, each pinned for
+/// `Capability`. A credential whose issuer is any other key is refused with
+/// a named 400 before verification.
 fn presentation_issuer_keys(
     state: &TrustServiceState,
     presentation: &PassportPresentationResponse,
@@ -724,11 +723,7 @@ fn presentation_issuer_keys(
         &state.config.authority_clock(),
     )
     .map_err(|error| plain_http_error(StatusCode::CONFLICT, &error.to_string()))?;
-    if let Some(path) = state.config.trusted_partner_issuers_file.as_deref() {
-        let partner_keys = load_trusted_partner_issuer_keys(path, &issuer_keys)
-            .map_err(|error| plain_http_error(StatusCode::CONFLICT, &error.to_string()))?;
-        issuer_keys.extend(partner_keys);
-    }
+    issuer_keys.extend(state.trusted_partner_issuer_keys.iter().cloned());
     for credential in &presentation.passport.credentials {
         let issuer = DidChio::from_str(&credential.unsigned.issuer)
             .map_err(|_| plain_http_error(StatusCode::BAD_REQUEST, PASSPORT_FOREIGN_ISSUER))?;
@@ -2040,7 +2035,7 @@ mod issuer_authority;
 
 #[path = "passport_handlers/trusted_partner_issuers.rs"]
 mod trusted_partner_issuers;
-use trusted_partner_issuers::load_trusted_partner_issuer_keys;
+pub(crate) use trusted_partner_issuers::load_trusted_partner_issuers;
 
 #[cfg(test)]
 pub(crate) use issuer_authority::provisional_test_observer::observe_provisional_issuer_once;
