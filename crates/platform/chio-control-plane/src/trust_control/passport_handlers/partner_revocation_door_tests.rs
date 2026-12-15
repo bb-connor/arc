@@ -599,6 +599,7 @@ impl Door {
             SqliteReceiptStore::open_with_clock(
                 self.dir.path().join("receipts.sqlite3"),
                 Arc::clone(&state.finding_challenge_clock),
+                state.config.receipt_trust.clone(),
             )
             .test_unwrap(),
         ));
@@ -1095,6 +1096,7 @@ fn with_receipts(door: &mut Door) -> Arc<chio_store_sqlite::SqliteReceiptStore> 
         chio_store_sqlite::SqliteReceiptStore::open_with_clock(
             path,
             door.clock.clone() as Arc<dyn Clock>,
+            door.config.receipt_trust.clone(),
         )
         .test_unwrap(),
     )
@@ -1170,19 +1172,19 @@ fn import_parent(
     expires_at: u64,
 ) -> String {
     use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-    let upstream = Keypair::generate();
+    const UPSTREAM_SEED: u8 = 0x49;
     let token = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "upstream-parent".to_owned(),
-            issuer: upstream.public_key(),
-            subject: door.holder.public_key(),
+            issuer: crate::test_keys::key_id(UPSTREAM_SEED),
+            subject: door.holder.public_key().id(),
             scope: chio_core::capability::scope::ChioScope::default(),
             issued_at: BASE_UNIX_SECS - 100,
             expires_at,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &upstream,
+        &crate::test_keys::capability_signer(UPSTREAM_SEED),
     )
     .test_unwrap();
     let snapshot = chio_core::receipt::evidence::CapabilitySnapshot {

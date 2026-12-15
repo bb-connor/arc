@@ -48,6 +48,9 @@ pub(super) use chio_kernel::security_admission_operation::{
     AdmissionOperationKind, AdmissionOperationState, AdmissionOperationStore,
     ReplayReservationState,
 };
+pub(super) use chio_kernel::test_support::active_response::{
+    self as kernel_fixture, FixtureFindingAuthority,
+};
 pub(super) use chio_kernel::threshold_approval::ThresholdApprovalProposalBody;
 pub(super) use chio_kernel::threshold_approval::ThresholdApprovalRequirement;
 pub(super) use chio_kernel::ActiveResponseCommittedDispatch;
@@ -539,35 +542,6 @@ pub(super) fn reverse_lexicographic_findings() -> Vec<AuthoritativeCorrelatedFin
     findings
 }
 
-pub(super) struct TestFindingAuthority {
-    pub(super) findings: BTreeMap<OpaqueReceiptRef, AuthoritativeCorrelatedFindingEvidence>,
-}
-
-impl TestFindingAuthority {
-    pub(super) fn new(findings: &[AuthoritativeCorrelatedFindingEvidence]) -> Self {
-        Self {
-            findings: findings
-                .iter()
-                .map(|finding| (finding.evidence_id().clone(), finding.clone()))
-                .collect(),
-        }
-    }
-}
-
-impl ActiveResponseFindingAuthority for TestFindingAuthority {
-    fn ensure_ready(&self) -> Result<(), ActiveResponseFindingAuthorityError> {
-        Ok(())
-    }
-
-    fn load_correlated_finding(
-        &self,
-        evidence_id: &OpaqueReceiptRef,
-    ) -> Result<Option<AuthoritativeCorrelatedFindingEvidence>, ActiveResponseFindingAuthorityError>
-    {
-        Ok(self.findings.get(evidence_id).cloned())
-    }
-}
-
 pub(super) fn response_policy_selection() -> AttestedFindingResponsePolicySelection {
     let canonical_contribution = CanonicalBody::new(b"{\"maximum_invocations\":1}".to_vec())
         .unwrap_or_else(|error| panic!("policy contribution: {error}"));
@@ -659,7 +633,6 @@ impl AttestedFindingResponseCoordinator for RecordingResponseCoordinator {
         Ok(AttestedFindingDispatchCommittedResume::NotDispatchCommitted)
     }
 
-
     fn terminate_never_committed(
         &self,
         _: &chio_security_types::ResponsePlan,
@@ -738,7 +711,6 @@ impl AttestedFindingResponseCoordinator for ArtifactEnforcingCoordinator {
     ) -> PortResult<AttestedFindingDispatchCommittedResume> {
         Ok(AttestedFindingDispatchCommittedResume::NotDispatchCommitted)
     }
-
 
     fn terminate_never_committed(
         &self,
@@ -1045,7 +1017,7 @@ pub(super) fn durable_test_planner(
         DurableAttestedFindingBatchPlanner::new(
             Arc::clone(store) as Arc<dyn AttestedFindingBatchStore>,
             Arc::clone(store) as Arc<dyn AttestedFindingResponseOutboxStore>,
-            Arc::new(TestFindingAuthority::new(std::slice::from_ref(&finding))),
+            Arc::new(FixtureFindingAuthority::new(std::slice::from_ref(&finding))),
             Arc::new(RecordingResponsePolicy),
             Arc::new(RecordingResponseCoordinator::default()),
             Arc::new(FixedClock(10_002)),
@@ -1457,7 +1429,6 @@ impl AttestedFindingResponseCoordinator for RecoveryCoordinator {
         ))
     }
 
-
     fn terminate_never_committed(
         &self,
         response_plan: &chio_security_types::ResponsePlan,
@@ -1556,7 +1527,7 @@ pub(super) fn recovery_planner(
     DurableAttestedFindingBatchPlanner::new(
         Arc::clone(&store) as Arc<dyn AttestedFindingBatchStore>,
         store as Arc<dyn AttestedFindingResponseOutboxStore>,
-        Arc::new(TestFindingAuthority::new(findings)),
+        Arc::new(FixtureFindingAuthority::new(findings)),
         policy,
         coordinator,
         clock,

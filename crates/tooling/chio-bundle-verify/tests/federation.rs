@@ -1,5 +1,7 @@
 //! Federation policy signatures and the export scope they bound.
 
+mod support;
+
 use chio_bundle_verify::federation::{
     ensure_query_within_federation_policy, verify_federation_policy,
 };
@@ -10,6 +12,7 @@ use chio_core_types::receipt::evidence::{
     FEDERATION_POLICY_SCHEMA,
 };
 use chio_test_support::prelude::*;
+use support::jws_signing_input;
 
 fn tenant(tenant: &str) -> EvidenceExportQuery {
     EvidenceExportQuery {
@@ -98,7 +101,10 @@ fn federation_policy_refuses_an_unwrapped_signature() {
     policy.body.signer_public_key = signer.public_key();
     let canonical = CanonicalBytes::from_serializable(&policy.body).test_unwrap();
     policy.signature = signer
-        .sign_exempt(ExemptFormat::JwsSigningInput, canonical.as_bytes())
+        .sign_exempt(
+            ExemptFormat::JwsSigningInput,
+            &jws_signing_input(&canonical),
+        )
         .test_unwrap();
     let error = verify_federation_policy(&policy).test_unwrap_err();
     assert!(error.message().contains("signature"), "{error}");

@@ -4359,7 +4359,8 @@ async fn wedge_purchase_recovery_grant_redelivers_without_charging() -> TestResu
         &lane.purchase.capability,
         market_role_keys().as_ref(),
         &chio_security_types::clock::SystemClock,
-    )?;
+    )
+    .map_err(|error| format!("original capability does not verify: {error:?}"))?;
     let verified = verify_finding_recovery_context(
         &RecoveryVerificationInputs {
             marker: &marker,

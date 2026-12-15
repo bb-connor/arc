@@ -7,6 +7,7 @@ use chio_security_types::ports::{
     DeclassificationEvidenceAckRequest, DeclassificationEvidenceRecord, ErrorCode,
     DECLASSIFICATION_EVIDENCE_INITIAL_RETRY_MS,
 };
+use chio_test_support::prelude::TestResultOk;
 use std::path::Path;
 
 type CommittedDispatch = Result<
@@ -55,11 +56,15 @@ fn security_store(path: &Path) -> Arc<SqliteSecurityStateStore> {
 }
 
 fn native_receipts(path: &Path) -> Arc<NativeSecurityReceiptSink> {
-    let store = chio_store_sqlite::SqliteReceiptStore::open(path)
-        .unwrap_or_else(|error| panic!("receipt store: {error}"));
+    let store = chio_store_sqlite::SqliteReceiptStore::open(
+        path,
+        crate::test_keys::receipt_trust(&[crate::test_keys::public_key(79)])
+            .test_expect("test key fixture"),
+    )
+    .unwrap_or_else(|error| panic!("receipt store: {error}"));
     Arc::new(NativeSecurityReceiptSink::new(
         Arc::new(store),
-        Arc::new(Keypair::from_seed(&[79; 32])),
+        crate::test_keys::security_receipt_authority(79).test_expect("test key fixture"),
     ))
 }
 

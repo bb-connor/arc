@@ -72,10 +72,10 @@ struct StagedTerminal {
 
 /// The flow's original selection: its kernel key signs receipts, and a
 /// separate fixed key holds the dispatch slot the coordinator id derives from.
-fn original_snapshot(flow: &ReservationFlow) -> TestResult<Arc<KernelAuthoritySnapshot>> {
+fn original_snapshot(kernel_key: &Keypair) -> TestResult<Arc<KernelAuthoritySnapshot>> {
     let slots = KernelAuthorities::new(
         KernelAuthoritiesSpec {
-            receipt: role_signer(AuthorityRole::Receipt, &flow.kernel_key),
+            receipt: role_signer(AuthorityRole::Receipt, kernel_key),
             dispatch: role_signer(AuthorityRole::Dispatch, &dispatch_key()),
             capability: role_signer(AuthorityRole::Capability, &Keypair::from_seed(&[38; 32])),
             checkpoint: None,
@@ -89,6 +89,27 @@ fn original_snapshot(flow: &ReservationFlow) -> TestResult<Arc<KernelAuthoritySn
         &std::collections::BTreeMap::new(),
         &chio_core::crypto::KeySet::default(),
     )?))
+}
+
+/// Store custody for every flow's operations: the original selection of the
+/// flows' fixed kernel key.
+struct FlowOriginals(Arc<KernelAuthoritySnapshot>);
+
+impl chio_kernel::admission_operation::OriginalAdmissionAuthorities for FlowOriginals {
+    fn resolve(
+        &self,
+        binding: &chio_kernel::admission_operation::AdmissionOperationBindingV1,
+        usage: AdmissionAuthorityUse,
+    ) -> Result<OriginalAdmissionAuthority, chio_kernel::admission_operation::AdmissionOperationStoreError>
+    {
+        OriginalAdmissionAuthority::for_test(binding, self.0.clone(), usage)
+    }
+}
+
+/// A fixture whose store resolves each flow operation's original.
+fn terminal_fixture() -> TestResult<Fixture> {
+    let kernel_key = reservation_flow_kernel_key();
+    fixture_with_originals(Arc::new(FlowOriginals(original_snapshot(&kernel_key)?)))
 }
 
 fn dispatch_key() -> Keypair {
@@ -496,7 +517,7 @@ fn stage_terminal(fixture: &Fixture, flow: &ReservationFlow) -> TestResult<Stage
         &outcome,
         &evaluation,
     )?;
-    let snapshot = original_snapshot(flow)?;
+    let snapshot = original_snapshot(&flow.kernel_key)?;
     let original = OriginalAdmissionAuthority::for_test(
         operation.binding(),
         snapshot.clone(),
@@ -505,7 +526,8 @@ fn stage_terminal(fixture: &Fixture, flow: &ReservationFlow) -> TestResult<Stage
     let receipt_signer = snapshot.authorities().receipt()?;
     let receipt = terminal_receipt(&operation, &context, flow, &outcome, &original)?;
     let raw_receipt = receipt.receipt();
-    let receipt_digest = chio_core::sha256_hex(&canonical_json_bytes(raw_receipt)?);
+    // The kernel and the channel verifier bind the receipt body ref.
+    let receipt_digest = chio_core::receipt::receipt_body_ref(raw_receipt)?.to_hex();
     let atom = ObligationAtomV1::new(ObligationAtomInputV1 {
         economic_intent_digest: flow.reservation.artifact().body.proposal_digest()?,
         source_receipt_id: raw_receipt.id.clone(),
@@ -781,7 +803,7 @@ fn projection_counts(
 #[test]
 fn anchored_terminal_consumes_live_reservation_atomically_and_replays_exactly() -> TestResult {
     let _runtime = chio_test_support::clock::scope_unix_secs(1);
-    let fixture = fixture()?;
+    let fixture = terminal_fixture()?;
     let flow = reservation_flow_with_state_version(&fixture.fence, "terminal-consumption", 5)?;
     let staged = stage_terminal(&fixture, &flow)?;
     let before: (i64, i64) = fixture.store.connection()?.query_row(
@@ -844,7 +866,7 @@ fn anchored_terminal_consumes_live_reservation_atomically_and_replays_exactly() 
 #[test]
 fn completed_channel_admits_and_publishes_its_successor_reservation() -> TestResult {
     let _runtime = chio_test_support::clock::scope_unix_secs(1);
-    let fixture = fixture()?;
+    let fixture = terminal_fixture()?;
     let flow = reservation_flow_with_state_version(&fixture.fence, "terminal-predecessor", 5)?;
     let staged = stage_terminal(&fixture, &flow)?;
     fixture
@@ -880,7 +902,7 @@ fn completed_channel_admits_and_publishes_its_successor_reservation() -> TestRes
 #[test]
 fn terminal_projection_conflict_rolls_back_every_local_projection() -> TestResult {
     let _runtime = chio_test_support::clock::scope_unix_secs(1);
-    let fixture = fixture()?;
+    let fixture = terminal_fixture()?;
     let flow = reservation_flow(&fixture.fence, "terminal-rollback")?;
     let staged = stage_terminal(&fixture, &flow)?;
     let terminal_commit_at = i64::try_from(TERMINAL_COMMIT_AT)?;
@@ -940,7 +962,7 @@ fn terminal_projection_conflict_rolls_back_every_local_projection() -> TestResul
 #[test]
 fn outcome_unknown_after_dispatch_keeps_the_reservation_live() -> TestResult {
     let _runtime = chio_test_support::clock::scope_unix_secs(1);
-    let fixture = fixture()?;
+    let fixture = terminal_fixture()?;
     let flow = reservation_flow(&fixture.fence, "terminal-unknown")?;
     let claimant = claimant()?;
     let operation = live_dispatch_committed(&fixture, &flow)?;
@@ -985,7 +1007,7 @@ fn outcome_unknown_after_dispatch_keeps_the_reservation_live() -> TestResult {
         &flow.kernel_key,
         &channel_action()?.parameters,
     )?;
-    let snapshot = original_snapshot(&flow)?;
+    let snapshot = original_snapshot(&flow.kernel_key)?;
     let original = OriginalAdmissionAuthority::for_test(
         operation.binding(),
         snapshot.clone(),

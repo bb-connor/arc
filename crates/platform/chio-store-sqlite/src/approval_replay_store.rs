@@ -7,9 +7,9 @@ use chio_settle::{ApprovalReplayOutcome, ApprovalReplayStore, SettlementError};
 use chio_sqlite_file_identity::{main_database_file_identity, SqliteFileIdentity};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 
+use crate::private_db_path::{self as path, PrivateDbPathError};
 use crate::{SchemaTransaction, SchemaVersionError};
 
-mod path;
 mod schema;
 
 use schema::{validate_state, SCHEMA, SCHEMA_KEY};
@@ -42,6 +42,16 @@ pub enum SqliteApprovalReplayStoreError {
     Io(#[from] std::io::Error),
     #[error("settlement replay clock failed: {0}")]
     Clock(#[from] ClockError),
+}
+
+impl From<PrivateDbPathError> for SqliteApprovalReplayStoreError {
+    fn from(error: PrivateDbPathError) -> Self {
+        match error {
+            PrivateDbPathError::InvalidPath => Self::InvalidPath,
+            PrivateDbPathError::FileIdentityChanged => Self::FileIdentityChanged,
+            PrivateDbPathError::Io(error) => Self::Io(error),
+        }
+    }
 }
 
 pub struct SqliteApprovalReplayStore {

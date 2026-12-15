@@ -1,4 +1,4 @@
-//! Operator cancellation and commit retry of a governed preparation whose
+//! Operator cancellation of a governed preparation whose
 //! threshold approval already committed, using real signed artifacts and SQLite
 //! stores.
 use super::*;
@@ -99,26 +99,30 @@ fn committed_approval_window(
     fixture: &RealAdapterFixture,
     fail_next: &AtomicBool,
 ) -> chio_kernel::PreparedActiveResponseAdmission {
-    let request = fixture.native_request();
-    let prepared = fixture
-        .runtime
-        .kernel
-        .prepare_active_response_admission(request)
-        .test_unwrap();
+    let Fresh {
+        request,
+        owner,
+        prepared,
+    } = prepare_fresh(&fixture.runtime.kernel, fixture.native_request());
     let id = operation_id(&prepared);
     fail_next.store(true, Ordering::Release);
     let commit = fixture
         .runtime
         .kernel
-        .commit_prepared_active_response_admission(request, &prepared);
+        .commit_fresh_active_response(&request, owner)
+        .test_expect_err("the injected dispatch commitment CAS refuses the commit");
     assert!(
         matches!(
-            &commit,
-            Err(chio_kernel::KernelError::Internal(reason))
+            &commit.error,
+            chio_kernel::KernelError::Internal(reason)
                 if reason.contains("transition acknowledgement is uncertain")
                     && reason.contains("injected dispatch commitment CAS failure")
         ),
         "{commit:?}"
+    );
+    assert!(
+        commit.retry.is_none(),
+        "a committed approval cannot hand back a retryable owner"
     );
     assert!(
         !fail_next.load(Ordering::Acquire),
@@ -283,7 +287,7 @@ fn at_plan_expiry(fixture: &RealAdapterFixture) -> chio_test_support::clock::Clo
 }
 
 #[test]
-fn committed_threshold_approval_retry_after_expiry_cannot_be_compensated() {
+fn committed_threshold_approval_cancel_after_expiry_cannot_be_compensated() {
     let fail_next = Arc::new(AtomicBool::new(false));
     let fixture = dispatch_commit_fault_fixture(&fail_next);
     let request = fixture.native_request().clone();
@@ -314,10 +318,10 @@ fn committed_threshold_approval_retry_after_expiry_cannot_be_compensated() {
     let _expired = at_plan_expiry(&fixture);
     assert!(!fail_next.load(Ordering::Acquire));
 
-    let retry = fixture
+    let cancel = fixture
         .runtime
         .kernel
-        .commit_prepared_active_response_admission(&request, &prepared);
+        .cancel_prepared_active_response_admission(&prepared, OPERATOR_CANCEL_REASON);
     let operation = fixture
         .runtime
         .admission_operations
@@ -327,7 +331,7 @@ fn committed_threshold_approval_retry_after_expiry_cannot_be_compensated() {
     assert_eq!(
         operation.state(),
         AdmissionOperationState::DispatchCommitted,
-        "a commit retry after expiry compensated an already committed approval: {retry:?}"
+        "a cancel after expiry compensated an already committed approval: {cancel:?}"
     );
     assert_eq!(
         operation.dispatch_state(),
@@ -349,7 +353,14 @@ fn committed_threshold_approval_retry_after_expiry_cannot_be_compensated() {
     assert_eq!(approval_rows(&fixture.paths), approvals_before);
     assert_eq!(fixture.runtime.executor.calls(), 0);
     assert_eq!(fixture.runtime.effects.executions(), 0);
-    assert!(retry.is_ok(), "{retry:?}");
+    assert!(
+        matches!(
+            &cancel,
+            Err(chio_kernel::KernelError::Internal(reason))
+                if reason.contains("after active-response dispatch commitment")
+        ),
+        "{cancel:?}"
+    );
 
     drop(fixture.runtime);
     let reopened = build_real_adapter_runtime(
@@ -742,42 +753,14 @@ fn operator_cancel_refuses_a_substituted_approval_binding_without_compensating()
     assert_refused_after_reconciliation(&fixture, &id, refused);
 }
 
-fn assert_retry_reconciled(
-    fixture: &RealAdapterFixture,
-    id: &str,
-    retry: Result<(), chio_kernel::KernelError>,
-) {
-    assert!(retry.is_ok(), "{retry:?}");
-    let operation = fixture
-        .runtime
-        .admission_operations
-        .load(id)
-        .test_unwrap()
-        .test_unwrap();
-    assert_eq!(
-        operation.state(),
-        AdmissionOperationState::DispatchCommitted
-    );
-    assert_eq!(
-        operation.dispatch_state(),
-        AdmissionDispatchState::Committed
-    );
-    assert_eq!(
-        terminal_receipt_actions(&fixture.runtime.admission_operations, id),
-        0
-    );
-    assert_eq!(fixture.runtime.executor.calls(), 0);
-    assert_eq!(fixture.runtime.effects.executions(), 0);
-}
-
 #[test]
-fn uncommitted_reserved_approval_retry_after_expiry_still_compensates() {
+fn uncommitted_reserved_approval_commit_after_expiry_still_compensates() {
     let fixture = real_adapter_fixture();
-    let prepared = fixture
-        .runtime
-        .kernel
-        .prepare_active_response_admission(fixture.native_request())
-        .test_unwrap();
+    let Fresh {
+        request,
+        owner,
+        prepared,
+    } = prepare_fresh(&fixture.runtime.kernel, fixture.native_request());
     let id = operation_id(&prepared).to_owned();
     assert_eq!(
         fixture
@@ -791,17 +774,22 @@ fn uncommitted_reserved_approval_retry_after_expiry_still_compensates() {
     );
     let _expired = at_plan_expiry(&fixture);
 
-    let retry = fixture
+    let denied = fixture
         .runtime
         .kernel
-        .commit_prepared_active_response_admission(fixture.native_request(), &prepared);
+        .commit_fresh_active_response(&request, owner)
+        .test_expect_err("an expired plan refuses the commit");
     assert!(
         matches!(
-            &retry,
-            Err(chio_kernel::KernelError::GovernedTransactionDenied(reason))
+            &denied.error,
+            chio_kernel::KernelError::GovernedTransactionDenied(reason)
                 if reason == "active-response authorization denied: compact response plan is not currently valid"
         ),
-        "{retry:?}"
+        "{denied:?}"
+    );
+    assert!(
+        denied.retry.is_none(),
+        "a compensated denial keeps no owner"
     );
     assert_eq!(
         fixture
@@ -832,7 +820,7 @@ fn uncommitted_reserved_approval_retry_after_expiry_still_compensates() {
 }
 
 #[test]
-fn committed_threshold_approval_retry_propagates_a_reconciliation_store_failure() {
+fn committed_threshold_approval_cancel_after_expiry_propagates_a_reconciliation_store_failure() {
     let fail_next = Arc::new(AtomicBool::new(false));
     let substitute = Arc::new(AtomicBool::new(false));
     let fixture = reconciliation_fault_fixture(&fail_next, &substitute);
@@ -856,10 +844,10 @@ fn committed_threshold_approval_retry_propagates_a_reconciliation_store_failure(
     let failed = fixture
         .runtime
         .kernel
-        .commit_prepared_active_response_admission(fixture.native_request(), &prepared);
+        .cancel_prepared_active_response_admission(&prepared, OPERATOR_CANCEL_REASON);
     assert!(
         !fail_next.load(Ordering::Acquire),
-        "the retry did not attempt reconciliation"
+        "the cancel did not attempt reconciliation"
     );
     assert!(
         matches!(&failed, Err(chio_kernel::KernelError::Internal(reason))
@@ -868,15 +856,15 @@ fn committed_threshold_approval_retry_propagates_a_reconciliation_store_failure(
     );
     assert_committed_window_retained(&fixture, &id, &operation, &approval);
 
-    let retry = fixture
+    let cancel = fixture
         .runtime
         .kernel
-        .commit_prepared_active_response_admission(fixture.native_request(), &prepared);
-    assert_retry_reconciled(&fixture, &id, retry);
+        .cancel_prepared_active_response_admission(&prepared, OPERATOR_CANCEL_REASON);
+    assert_refused_after_reconciliation(&fixture, &id, cancel);
 }
 
 #[test]
-fn committed_threshold_approval_retry_refuses_a_substituted_approval_binding() {
+fn committed_threshold_approval_cancel_after_expiry_refuses_a_substituted_approval_binding() {
     let fail_next = Arc::new(AtomicBool::new(false));
     let substitute = Arc::new(AtomicBool::new(false));
     let fixture = reconciliation_fault_fixture(&fail_next, &substitute);
@@ -900,7 +888,7 @@ fn committed_threshold_approval_retry_refuses_a_substituted_approval_binding() {
     let refused = fixture
         .runtime
         .kernel
-        .commit_prepared_active_response_admission(fixture.native_request(), &prepared);
+        .cancel_prepared_active_response_admission(&prepared, OPERATOR_CANCEL_REASON);
     assert!(
         matches!(&refused, Err(chio_kernel::KernelError::Internal(reason))
             if reason.contains("changed its exact binding")),
@@ -909,9 +897,9 @@ fn committed_threshold_approval_retry_refuses_a_substituted_approval_binding() {
     assert_committed_window_retained(&fixture, &id, &operation, &approval);
 
     substitute.store(false, Ordering::Release);
-    let retry = fixture
+    let cancel = fixture
         .runtime
         .kernel
-        .commit_prepared_active_response_admission(fixture.native_request(), &prepared);
-    assert_retry_reconciled(&fixture, &id, retry);
+        .cancel_prepared_active_response_admission(&prepared, OPERATOR_CANCEL_REASON);
+    assert_refused_after_reconciliation(&fixture, &id, cancel);
 }

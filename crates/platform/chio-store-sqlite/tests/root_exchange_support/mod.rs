@@ -139,7 +139,12 @@ pub fn loaded_policy(policy_id: &str) -> TestResult<LoadedRootPolicy> {
         "disclosure": { "default": "committed" },
         "valid_from": NOW - 1_000,
         "valid_until": NOW + 100_000,
-        "signature": "00".repeat(64)
+        // Any well-formed signature; the real one over the signing body
+        // replaces it below.
+        "signature": policy_keypair().sign_wrapped(
+            chio_core::root_authority::CHIO_ROOT_POLICY_SCHEMA,
+            &chio_core::canonical::CanonicalBytes::from_serializable(&"unsigned")?,
+        )?
     });
     let unsigned: RootPolicy = serde_json::from_value(value)?;
     let signature = policy_keypair().sign_wrapped(

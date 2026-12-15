@@ -18,15 +18,25 @@ fn valid_signed_receipt_cannot_supply_another_rows_totals() -> TestResult {
     let (_directory, store) = population(metered_metadata(), metered_metadata())?;
     let conn = store.connection()?;
     let mut statement = conn.prepare(
-        "SELECT older.seq, older.raw_json, newer.receipt_id AS stored_receipt_id
+        "SELECT older.seq, older.raw_json, older.kernel_key_id, older.receipt_id AS signed_id,
+                newer.receipt_id AS stored_receipt_id
          FROM chio_tool_receipts older JOIN chio_tool_receipts newer
            ON older.seq < newer.seq",
     )?;
     let mut rows = statement.query([])?;
     let row = rows.next()?.ok_or("missing crossed projection")?;
-    assert!(matches!(report_receipt(row, test_trusted()),
-        Err(ReceiptStoreError::Conflict(message)) if message == "report receipt ID disagrees with signed row"
-    ));
+    let signed_id: String = row.get("signed_id")?;
+    // The signer index check refuses the crossed row under the signed body's id.
+    let result = report_receipt(row, test_trusted());
+    assert!(
+        matches!(
+            &result,
+            Err(ReceiptStoreError::ReceiptTrust(
+                chio_kernel::receipt_store::ReceiptTrustError::StoredReceiptIdMismatch { receipt_id }
+            )) if receipt_id == &signed_id
+        ),
+        "{result:?}"
+    );
     assert!(rows.next()?.is_none());
     Ok(())
 }
@@ -145,8 +155,8 @@ pub(super) fn population(
                 "INSERT INTO chio_tool_receipts
              (receipt_id, timestamp, capability_id, tool_server, tool_name, subject_key,
               issuer_key, grant_index, decision_kind, policy_hash, content_hash, raw_json,
-              cost_currency, cost_charged_be, attempted_cost_be)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 'allow', ?8, ?9, ?10, ?11, ?12, ?13)",
+              cost_currency, cost_charged_be, attempted_cost_be, kernel_key_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 'allow', ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
                 params![
                     receipt.id,
                     i64::try_from(timestamp)?,
@@ -160,7 +170,8 @@ pub(super) fn population(
                     serde_json::to_string(&receipt)?,
                     cost.currency,
                     cost.charged,
-                    cost.attempted
+                    cost.attempted,
+                    receipt.signer.to_hex()
                 ],
             )?,
             1

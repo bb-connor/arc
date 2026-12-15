@@ -56,6 +56,12 @@ fn capability_signer() -> RoleSigner {
     )
 }
 
+/// The route agent. Every route kernel pins it as the DPoP Subject, so a
+/// reopened kernel verifies the same proofs.
+fn route_agent() -> Keypair {
+    Keypair::from_seed(&[0x64; 32])
+}
+
 /// `origins` is the host custody of retained tool originals. Pass the same
 /// instance to every kernel that reopens one serving store.
 fn kernel(
@@ -68,7 +74,10 @@ fn kernel(
             receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(signer)),
             dispatch: RoleSigner::new(AuthorityRole::Dispatch, Arc::new(Keypair::generate())),
             capability: capability_signer(),
-            checkpoint: None,
+            checkpoint: Some(RoleSigner::new(
+                AuthorityRole::Checkpoint,
+                Arc::new(Keypair::generate()),
+            )),
             finding_pool: None,
             exempt_dsse: None,
         },
@@ -77,7 +86,10 @@ fn kernel(
     let mut kernel = ChioKernel::new_with_clock(
         KernelConfig {
             authorities: Arc::new(authorities),
-            verify_only_keys: Default::default(),
+            verify_only_keys: std::collections::BTreeMap::from([(
+                AuthorityRole::Subject,
+                chio_core::crypto::KeySet::from_untrusted_keys([route_agent().public_key()])?,
+            )]),
             capability_issuers: Default::default(),
             capability_trust_roots: Default::default(),
             max_delegation_depth: 5,
@@ -108,6 +120,27 @@ fn kernel(
     Ok(kernel)
 }
 
+/// The operator policy every route request is issued under. Tests pin it
+/// independently of any submitted token, including after a kernel reopen.
+fn policy_scope(limits: &[u32]) -> ChioScope {
+    ChioScope {
+        grants: limits
+            .iter()
+            .map(|limit| ToolGrant {
+                server_id: "dpop-server".into(),
+                tool_name: "tool".into(),
+                operations: vec![Operation::Invoke],
+                constraints: vec![],
+                max_invocations: Some(*limit),
+                max_cost_per_invocation: None,
+                max_total_cost: None,
+                dpop_required: Some(true),
+            })
+            .collect(),
+        ..Default::default()
+    }
+}
+
 struct Route {
     fixture: Fixture,
     domain: DpopReplayAuthority,
@@ -133,7 +166,7 @@ impl Route {
             fixture,
             domain,
             signer,
-            agent: Keypair::generate(),
+            agent: route_agent(),
             kernel,
             calls,
             origins,
@@ -141,24 +174,11 @@ impl Route {
     }
 
     fn request(&self, id: &str, limits: &[u32]) -> AnchoredTestResult<ToolCallRequest> {
+        let scope = policy_scope(limits);
+        crate::test_authority::pin_capability_scope(&self.kernel, &scope)?;
         let capability = self.kernel.issue_capability(
             &self.agent.public_key(),
-            ChioScope {
-                grants: limits
-                    .iter()
-                    .map(|limit| ToolGrant {
-                        server_id: "dpop-server".into(),
-                        tool_name: "tool".into(),
-                        operations: vec![Operation::Invoke],
-                        constraints: vec![],
-                        max_invocations: Some(*limit),
-                        max_cost_per_invocation: None,
-                        max_total_cost: None,
-                        dpop_required: Some(true),
-                    })
-                    .collect(),
-                ..Default::default()
-            },
+            scope,
             300,
         )?;
         let arguments = serde_json::json!({"record": id});
@@ -351,7 +371,7 @@ fn missing_and_null_authority_proofs_refuse_decoding_before_any_claim_or_budget(
         (None, "missing field `replay_authority`"),
         (
             Some(serde_json::Value::Null),
-            "invalid type: null, expected struct DpopReplayAuthorityInput",
+            "invalid type: null, expected a JSON object",
         ),
     ] {
         let route = Route::new()?;

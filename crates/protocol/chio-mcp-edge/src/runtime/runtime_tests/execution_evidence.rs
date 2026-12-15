@@ -45,13 +45,14 @@ fn evidence_call(edge: &mut ChioMcpEdge) -> Value {
 #[test]
 fn execution_evidence_is_advertised_and_binds_real_kernel_result() {
     let (kernel, signer) = make_kernel();
+    let trust = edge::receipt_trust(signer.public_key()).unwrap();
     let agent = Keypair::generate();
     let capabilities = issue_capabilities(&kernel, &agent);
     let capability_id = capabilities[0].id.clone();
     let mut edge = ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -75,8 +76,8 @@ fn execution_evidence_is_advertised_and_binds_real_kernel_result() {
     assert_eq!(evidence["requestId"], "host-operation-7");
     assert_eq!(evidence["outputKind"], "value");
     assert_eq!(evidence["terminalState"], "completed");
-    assert_eq!(receipt.kernel_key, signer.public_key());
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    assert_eq!(receipt.signer, signer.public_key().id());
+    trust.verify_tool_receipt(&receipt).unwrap();
     assert_eq!(receipt.capability_id, capability_id);
     assert_eq!(receipt.tool_server, "srv");
     assert_eq!(receipt.tool_name, "read_file");
@@ -87,7 +88,7 @@ fn execution_evidence_is_advertised_and_binds_real_kernel_result() {
     );
     assert_eq!(
         receipt.metadata.as_ref().unwrap()["attribution"]["subject_key"],
-        agent.public_key().to_hex()
+        agent.public_key().id().to_hex()
     );
     assert_eq!(
         receipt.action.parameter_hash,
@@ -101,12 +102,12 @@ fn execution_evidence_is_advertised_and_binds_real_kernel_result() {
         receipt.content_hash,
         sha256_hex(&canonical_json_bytes(&json!({"forged": true})).unwrap())
     );
-    assert_ne!(receipt.kernel_key, Keypair::generate().public_key());
+    assert_ne!(receipt.signer, Keypair::generate().public_key().id());
 
     let mut substituted = receipt.clone();
     substituted.metadata.as_mut().unwrap()["receipt_context"]["request_id"] =
         json!("another-request");
-    assert!(!substituted.verify_integrity_embedded_key().unwrap());
+    assert!(trust.verify_tool_receipt(&substituted).is_err());
 }
 
 #[test]
@@ -128,7 +129,10 @@ fn execution_evidence_overwrites_upstream_metadata_and_preserves_hash_preimage()
         let receipt: ChioReceipt = serde_json::from_value(evidence["receipt"].clone()).unwrap();
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(evidence["output"], output);
-        assert!(receipt.verify_integrity_embedded_key().unwrap());
+        edge::kernel_receipt_trust(&edge.kernel)
+            .unwrap()
+            .verify_tool_receipt(&receipt)
+            .unwrap();
         assert_eq!(
             receipt.content_hash,
             sha256_hex(&canonical_json_bytes(&output).unwrap())
@@ -139,6 +143,7 @@ fn execution_evidence_overwrites_upstream_metadata_and_preserves_hash_preimage()
 #[test]
 fn execution_evidence_reports_kernel_denial_without_invoking_or_exposing_output() {
     let (mut kernel, signer) = make_kernel();
+    let trust = edge::receipt_trust(signer.public_key()).unwrap();
     let caller = Keypair::generate();
     let wrong_subject = Keypair::generate();
     let capabilities = issue_capabilities(&kernel, &wrong_subject);
@@ -150,7 +155,7 @@ fn execution_evidence_reports_kernel_denial_without_invoking_or_exposing_output(
     let mut edge = ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        caller.public_key().to_hex(),
+        caller.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -163,8 +168,8 @@ fn execution_evidence_reports_kernel_denial_without_invoking_or_exposing_output(
     assert_eq!(response["result"]["isError"], true);
     assert_eq!(evidence["outputKind"], "none");
     assert!(evidence["output"].is_null());
-    assert_eq!(receipt.kernel_key, signer.public_key());
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    assert_eq!(receipt.signer, signer.public_key().id());
+    trust.verify_tool_receipt(&receipt).unwrap();
     assert!(matches!(receipt.decision, Some(Decision::Deny { .. })));
     assert!(!response.to_string().contains("must not be read"));
 }
@@ -194,7 +199,10 @@ fn execution_evidence_does_not_project_streams_as_verified_values() {
     let receipt: ChioReceipt = serde_json::from_value(evidence["receipt"].clone()).unwrap();
     assert_eq!(evidence["outputKind"], "stream");
     assert!(evidence["output"].is_null());
-    assert!(receipt.verify_integrity_embedded_key().unwrap());
+    edge::kernel_receipt_trust(&edge.kernel)
+        .unwrap()
+        .verify_tool_receipt(&receipt)
+        .unwrap();
     assert_ne!(receipt.content_hash, sha256_hex(b"null"));
 }
 
