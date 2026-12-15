@@ -14,7 +14,25 @@ impl Fixture {
         let db = directory.path().join("receipts.sqlite3");
         let seed = directory.path().join("kernel.seed");
         let package = directory.path().join("package");
-        let signer = chio_control_plane::load_or_create_authority_keypair(&seed).test_unwrap();
+        // A fixed Receipt test key, provisioned as an owner-only role seed
+        // file the way `chio key generate --role receipt` writes it.
+        let seed_bytes = [57_u8; 32];
+        let signer = Keypair::from_seed(&seed_bytes);
+        let encoded = chio_keyring::seed_file::RoleSeed::encode(
+            chio_keyring::seed_file::SeedBinding::Role(chio_core::crypto::AuthorityRole::Receipt),
+            &seed_bytes,
+        );
+        {
+            use std::io::Write as _;
+            use std::os::unix::fs::OpenOptionsExt as _;
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&seed)
+                .test_unwrap();
+            file.write_all(&encoded).test_unwrap();
+        }
         let store = SqliteReceiptStore::open(&db).test_unwrap();
         for timestamp in [100, 101] {
             store

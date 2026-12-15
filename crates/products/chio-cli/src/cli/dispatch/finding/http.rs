@@ -1,7 +1,8 @@
-//! The finding commands' HTTP client: ureq 3 on the chio-tls `External`
-//! profile (TLS 1.3, hybrid key exchange, the Mozilla roots plus the
-//! operator roots). Redirects are refused and HTTP statuses come back to the
-//! caller, so every caller decides what a non-success status means.
+//! The finding commands' HTTP client: the shared control agent on the
+//! chio-tls Chio profile with the operator's pinned control roots, since the
+//! venue is a Chio service. Redirects are refused and HTTP statuses come
+//! back to the caller, so every caller decides what a non-success status
+//! means.
 
 use std::time::Duration;
 
@@ -30,21 +31,13 @@ impl std::fmt::Display for TransportFailure {
     }
 }
 
+/// The venue is a Chio service, so its client is the one control agent:
+/// the chio-tls Chio profile (ML-KEM-1024) trusting only the operator's
+/// pinned control roots (--control-tls-roots-file), redirects refused,
+/// https required except on loopback.
 fn agent() -> Result<ureq::Agent, TransportFailure> {
-    let tls = chio_egress_contract::BlockingContractTls::external(&[], None)
-        .map_err(|error| TransportFailure(format!("TLS configuration failed: {error}")))?;
-    // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: operator CLI request to the --control-url venue the
-    // operator named
-    Ok(ureq::Agent::new_with_config(
-        ureq::Agent::config_builder()
-            .timeout_global(Some(FINDING_REQUEST_TIMEOUT))
-            .max_redirects(0)
-            .max_redirects_will_error(true)
-            .proxy(None)
-            .http_status_as_error(false)
-            .tls_config(chio_egress_contract::ureq_tls_config(&tls))
-            .build(),
-    ))
+    chio_control_plane::trust_control::control_agent(FINDING_REQUEST_TIMEOUT)
+        .map_err(|error| TransportFailure(format!("TLS configuration failed: {error}")))
 }
 
 fn reply(result: Result<HttpResponse, ureq::Error>) -> Result<Reply, TransportFailure> {

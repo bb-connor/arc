@@ -1069,7 +1069,7 @@ async fn quickstart_router_serves_public_settlement_fixture_verifier_report(
     );
     assert_eq!(report["verdict"], "verified");
     assert_eq!(report["bundle_id"], "web3-settlement-proof-public-valid");
-    assert_eq!(report["commerce_order_id"], "order-public-settlement-valid");
+    assert!(report.get("commerce_order_id").is_none());
     assert_eq!(report["finality_decision"]["status"], "final");
     assert!(report["verified_claims"]
         .as_array()

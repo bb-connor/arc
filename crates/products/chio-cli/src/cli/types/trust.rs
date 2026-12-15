@@ -132,10 +132,17 @@ pub(crate) enum TrustCommands {
             requires_all = [
                 "fiscal_anchor_url",
                 "fiscal_anchor_token",
-                "fiscal_admission_signing_seed"
+                "fiscal_admission_signing_seed",
+                "fiscal_enrollment_file"
             ]
         )]
         fiscal_genesis_policy: Option<PathBuf>,
+
+        /// Fiscal enrollment (JSON): `schemaKeys`, the pk1 keys each signed
+        /// fiscal schema resolves under, and `charterRefs`, the admitted
+        /// charter body references.
+        #[arg(long, requires = "fiscal_genesis_policy")]
+        fiscal_enrollment_file: Option<PathBuf>,
 
         /// Independent HTTPS fiscal continuity anchor base URL.
         #[arg(long, requires_all = ["fiscal_genesis_policy", "fiscal_anchor_token"])]
@@ -345,8 +352,13 @@ pub(crate) enum TrustCommands {
         #[arg(long)]
         log: PathBuf,
 
-        /// Trusted observer public key. Repeat to trust multiple observers.
-        #[arg(long = "trusted-key", required = true)]
+        /// Kernel Receipt key in pk1. text that signed the observations.
+        /// Repeat for each enrolled key.
+        #[arg(
+            long = "trusted-receipt-key",
+            value_name = "PK1_PUBLIC_KEY",
+            required = true
+        )]
         trusted_keys: Vec<String>,
 
         /// Transition model used for projection and reachability.

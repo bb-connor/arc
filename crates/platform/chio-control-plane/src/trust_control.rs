@@ -354,6 +354,8 @@ mod risk_finance_handlers;
 pub mod route_authorization;
 #[path = "trust_control/service_runtime.rs"]
 pub mod service_runtime;
+/// The fiscal signer enrollment a trust service fiscal runtime is built with.
+pub use chio_fiscal::FiscalEnrollment;
 pub use service_runtime::client::{configure_control_tls, control_agent};
 #[path = "trust_control/service_types.rs"]
 mod service_types;

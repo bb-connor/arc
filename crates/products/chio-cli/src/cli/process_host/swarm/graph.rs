@@ -10,7 +10,7 @@ pub(super) fn build(
     runtime: &ProcessRuntime,
     record: &Record,
     routes: &BTreeMap<String, Route>,
-    issuer: &Keypair,
+    issuer: &RoleSigner,
     bootstrap_id: &str,
     now: u64,
     expires: u64,
@@ -23,7 +23,10 @@ pub(super) fn build(
     }
     let root = runtime.process("root").map_err(error)?;
     let parent_hash = scope_hash(&root.capability.scope).map_err(error)?;
-    let issuer_id = format!("did:chio:{}", issuer.public_key().to_hex());
+    let issuer_id = format!(
+        "did:chio:{}",
+        issuer.public_key().map_err(error)?.id().to_hex()
+    );
     let pool_id = format!("pool-{}", plan.graph_id);
     let epoch_id = format!("epoch-{}", plan.graph_id);
     let mut nodes = vec![SwarmGraphNode {
