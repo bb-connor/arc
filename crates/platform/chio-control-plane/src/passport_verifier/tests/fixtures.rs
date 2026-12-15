@@ -15,6 +15,16 @@ const ISSUER_SEED: u8 = 71;
 /// passports with.
 pub(crate) const FIXTURE_ISSUER_SEEDS: [u8; 4] = [4, 5, ISSUER_SEED, 94];
 
+/// The reputation-credential signer for a fixture issuer `seed`, under the
+/// role registered for the reputation credential schema.
+pub(crate) fn reputation_issuer(seed: u8) -> chio_core::crypto::RoleSigner {
+    let role = chio_core::crypto::registered_wrapper_schema_role(
+        chio_credentials::REPUTATION_CREDENTIAL_SCHEMA,
+    )
+    .test_expect("reputation credential schema has a registered role");
+    chio_core::crypto::RoleSigner::new(role, std::sync::Arc::new(Keypair::from_seed(&[seed; 32])))
+}
+
 /// The Capability pins a fixture passport verifies under: one key per
 /// fixture issuer seed.
 pub(crate) fn fixture_issuer_keys() -> chio_core::crypto::DisjointRoleKeys {
@@ -52,10 +62,7 @@ pub(crate) fn passport_from_issuers(
             &chio_reputation::ReputationConfig::default(),
         );
         credentials.push(issue_reputation_credential(
-            &chio_core::crypto::RoleSigner::new(
-                chio_core::crypto::AuthorityRole::Capability,
-                std::sync::Arc::new(Keypair::from_seed(&[*issuer_seed; 32])),
-            ),
+            &reputation_issuer(*issuer_seed),
             scorecard,
             ChioCredentialEvidence {
                 query: AttestationWindow {
