@@ -267,6 +267,8 @@ fn test_remote_config() -> RemoteServeHttpConfig {
         auth_access_token_ttl_secs: 600,
         receipt_db_path: None,
         revocation_db_path: None,
+        kernel_receipt_seed_file: None,
+        kernel_receipt_key: None,
         authority_seed_path: None,
         authority_db_path: None,
         budget_db_path: None,
@@ -316,15 +318,13 @@ fn hosted_edge_requires_a_session_credential_and_a_distinct_control_token() {
 
     let mut no_session_credential = config.clone();
     no_session_credential.auth_token = None;
-    let error =
-        session_core_authority_mode::validate_control_plane_config(&no_session_credential)
-            .expect_err("a hosted edge needs a session credential");
+    let error = session_core_authority_mode::validate_control_plane_config(&no_session_credential)
+        .expect_err("a hosted edge needs a session credential");
     assert!(error.to_string().contains("requires a session credential"));
 
     no_session_credential.auth_jwt_public_key = Some("jwt-public-key".to_string());
     assert!(
-        session_core_authority_mode::validate_control_plane_config(&no_session_credential)
-            .is_ok()
+        session_core_authority_mode::validate_control_plane_config(&no_session_credential).is_ok()
     );
 }
 
@@ -1522,6 +1522,8 @@ fn provider_profile_can_derive_standard_oidc_discovery_url_from_issuer() {
         auth_access_token_ttl_secs: 600,
         receipt_db_path: None,
         revocation_db_path: None,
+        kernel_receipt_seed_file: None,
+        kernel_receipt_key: None,
         authority_seed_path: None,
         authority_db_path: None,
         budget_db_path: None,
@@ -1698,6 +1700,8 @@ fn jwt_remote_auth_requires_separate_admin_token() {
         auth_access_token_ttl_secs: 600,
         receipt_db_path: None,
         revocation_db_path: None,
+        kernel_receipt_seed_file: None,
+        kernel_receipt_key: None,
         authority_seed_path: None,
         authority_db_path: None,
         budget_db_path: None,

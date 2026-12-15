@@ -223,6 +223,12 @@ pub struct RemoteServeHttpConfig {
     /// Operator-enrolled reader shared by session creation, recovery and local admin reads.
     pub receipt_trust: Option<chio_kernel::receipt_store::ReceiptTrustSource>,
     pub revocation_db_path: Option<PathBuf>,
+    /// The hosted kernel's Receipt role seed file. Operator approval and
+    /// session credential records sign with it.
+    pub kernel_receipt_seed_file: Option<PathBuf>,
+    /// The enrolled key of that file; the durable admission store is bound
+    /// to it.
+    pub kernel_receipt_key: Option<chio_core::PublicKey>,
     pub authority_seed_path: Option<PathBuf>,
     pub authority_db_path: Option<PathBuf>,
     pub budget_db_path: Option<PathBuf>,
@@ -1123,7 +1129,71 @@ use session_core_terminal_reason::{
 mod session_core_writer;
 use session_core_writer::BroadcastJsonRpcWriter;
 
+/// The hosted kernel's Receipt role signer with its enrolled key. Operator
+/// approval and session credential records (Receipt-role schemas) sign with it.
+pub(crate) struct KernelReceiptSigner {
+    signer: chio_core::crypto::RoleSigner,
+    key: chio_core::PublicKey,
+}
+
+impl KernelReceiptSigner {
+    /// The enrolled Receipt key.
+    pub(crate) fn public_key(&self) -> chio_core::PublicKey {
+        self.key.clone()
+    }
+
+    /// Sign `canonical` under `schema_id`; a signature from any key other
+    /// than the enrolled one is refused.
+    pub(crate) fn sign_wrapped(
+        &self,
+        schema_id: &str,
+        canonical: &chio_core::CanonicalBytes<chio_core::canonical::CanonicalJsonWitness>,
+    ) -> chio_core::error::Result<chio_core::crypto::Signature> {
+        let outcome = chio_core::crypto::sign_wrapped_bytes(&self.signer, schema_id, canonical)?;
+        if outcome.public_key.id() != self.key.id()
+            || outcome.public_key.as_bytes() != self.key.as_bytes()
+        {
+            return Err(chio_core::Error::SignerKeyMismatch);
+        }
+        Ok(outcome.signature)
+    }
+}
+
 impl RemoteServeHttpConfig {
+    /// The hosted kernel's enrolled Receipt key.
+    pub(crate) fn kernel_receipt_key(&self) -> Result<&chio_core::PublicKey, CliError> {
+        self.kernel_receipt_key.as_ref().ok_or_else(|| {
+            CliError::cli_other_error(
+                "hosted MCP durable admission requires --kernel-receipt-key".to_string(),
+            )
+        })
+    }
+
+    /// The hosted kernel's Receipt signer from its existing role seed file,
+    /// checked against the enrolled key. Nothing here creates a key.
+    pub(crate) fn kernel_receipt_signer(&self) -> Result<KernelReceiptSigner, CliError> {
+        let key = self.kernel_receipt_key()?;
+        let file = self.kernel_receipt_seed_file.as_deref().ok_or_else(|| {
+            CliError::cli_other_error(
+                "hosted MCP signing requires --kernel-receipt-seed-file".to_string(),
+            )
+        })?;
+        let enrolled = chio_core::crypto::DisjointRoleKeys::from_pins([(
+            chio_core::crypto::AuthorityRole::Receipt,
+            key.clone(),
+        )])?;
+        let signer = chio_control_plane::load_pinned_role_seed_file(
+            file,
+            chio_core::crypto::AuthorityRole::Receipt,
+            key,
+            &enrolled,
+        )?;
+        Ok(KernelReceiptSigner {
+            signer,
+            key: key.clone(),
+        })
+    }
+
     fn validate_receipt_enrollment(&self) -> Result<(), CliError> {
         if self.control_url.is_some()
             && (self.receipt_db_path.is_some() || self.receipt_trust.is_some())

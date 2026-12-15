@@ -733,6 +733,10 @@ pub(crate) enum McpCommands {
         #[command(flatten)]
         receipt_keys: crate::runtime_cli::LaunchReceiptKeys,
 
+        /// The hosted kernel's role seed files and enrolled keys.
+        #[command(flatten)]
+        kernel_roles: crate::KernelRoleSeedFiles,
+
         #[command(flatten)]
         transport: ServerTransportArgs,
         /// Path to the policy YAML file.

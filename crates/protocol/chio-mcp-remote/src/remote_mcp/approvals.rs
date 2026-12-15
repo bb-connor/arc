@@ -91,7 +91,10 @@ fn unbound(error: impl std::fmt::Display) -> Response {
     )
 }
 
-fn storage(state: &RemoteAppState, headers: &HeaderMap) -> Result<(Connection, Keypair), Response> {
+fn storage(
+    state: &RemoteAppState,
+    headers: &HeaderMap,
+) -> Result<(Connection, super::KernelReceiptSigner), Response> {
     super::remote_mcp_admin::validate_admin_request(headers, state.admin_token.as_deref())?;
     // Approval issuance requires an operator credential distinct from the agent's.
     if state.factory.config.auth_token.as_deref() == state.admin_token.as_deref() {
@@ -106,12 +109,12 @@ fn storage(state: &RemoteAppState, headers: &HeaderMap) -> Result<(Connection, K
             "explicit approval authority is required",
         ));
     }
-    let runtime = state.factory.durable_admission.as_ref().ok_or_else(|| {
-        failure(
+    if state.factory.durable_admission.is_none() {
+        return Err(failure(
             StatusCode::CONFLICT,
             "approvals require durable kernel admission",
-        )
-    })?;
+        ));
+    }
     let path = state
         .factory
         .config
@@ -141,10 +144,18 @@ fn storage(state: &RemoteAppState, headers: &HeaderMap) -> Result<(Connection, K
         );",
         )
         .map_err(internal)?;
-    Ok((connection, runtime.kernel_keypair()))
+    let signer = state
+        .factory
+        .config
+        .kernel_receipt_signer()
+        .map_err(internal)?;
+    Ok((connection, signer))
 }
 
-fn serialize_record(record: ApprovalRecord, signer: &Keypair) -> Result<String, Response> {
+fn serialize_record(
+    record: ApprovalRecord,
+    signer: &super::KernelReceiptSigner,
+) -> Result<String, Response> {
     let signature = signer
         .sign_wrapped(
             RECORD_SCHEMA,

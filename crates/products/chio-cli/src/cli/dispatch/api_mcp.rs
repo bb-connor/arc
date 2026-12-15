@@ -112,6 +112,7 @@ pub(crate) fn dispatch_mcp(
         ),
         McpCommands::ServeHttp {
             receipt_keys,
+            kernel_roles,
             transport,
             policy,
             approval_config,
@@ -199,6 +200,7 @@ pub(crate) fn dispatch_mcp(
             receipt_db.as_deref(),
             receipt_keys,
             revocation_db.as_deref(),
+            &kernel_roles,
             authority_seed_file.as_deref(),
             authority_db.as_deref(),
             budget_db.as_deref(),

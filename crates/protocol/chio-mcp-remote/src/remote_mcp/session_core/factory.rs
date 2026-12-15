@@ -126,14 +126,17 @@ impl RemoteSessionFactory {
                     })?;
                 Some(DurableAdmissionRuntime::open_remote(
                     identity_path,
+                    config.kernel_receipt_key()?,
                     control_url,
                     control_internal_url,
                     control_token,
                 )?)
             }
-            (mode, None) => {
-                open_durable_admission_runtime(mode, local_admission_database.as_deref())?
-            }
+            (mode, None) => open_durable_admission_runtime(
+                mode,
+                local_admission_database.as_deref(),
+                config.kernel_receipt_key()?,
+            )?,
         };
         let lifecycle_policy = config.lifecycle_policy()?;
         let stop = durable_admission.as_ref().map_or_else(
@@ -204,19 +207,13 @@ impl RemoteSessionFactory {
             .map_err(Into::into)
     }
 
+    /// The hosted kernel's Receipt signer, from the operator's role seed
+    /// file. No key is generated, with or without durable admission.
     fn kernel_keypair(
         &self,
-        mode: chio_kernel::admission_operation::DurableAdmissionMode,
-    ) -> Result<Keypair, CliError> {
-        match self.durable_admission.as_ref() {
-            Some(runtime) => Ok(runtime.kernel_keypair()),
-            None if mode == chio_kernel::admission_operation::DurableAdmissionMode::Off => {
-                Ok(Keypair::generate())
-            }
-            None => Err(CliError::cli_other_error(
-                "hosted MCP durable admission runtime is unavailable".to_string(),
-            )),
-        }
+        _mode: chio_kernel::admission_operation::DurableAdmissionMode,
+    ) -> Result<KernelReceiptSigner, CliError> {
+        self.config.kernel_receipt_signer()
     }
 
     fn attach_durable_admission(
