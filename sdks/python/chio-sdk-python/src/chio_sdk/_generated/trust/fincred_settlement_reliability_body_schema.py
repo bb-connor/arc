@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -108,7 +108,7 @@ class QueryKey2(BaseModel):
     artifactId: constr(min_length=1, max_length=512)
 
 
-class Leaf3(BaseModel):
+class Leaf2(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -130,7 +130,7 @@ class LeafProof(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    leaf: Leaf3
+    leaf: Leaf2
     indexProof: IndexProof2
 
 
@@ -159,7 +159,7 @@ class QueryKey3(BaseModel):
     artifactId: constr(min_length=1, max_length=512)
 
 
-class Leaf4(BaseModel):
+class Leaf3(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -181,7 +181,7 @@ class LeafProof1(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    leaf: Leaf4
+    leaf: Leaf3
     indexProof: IndexProof3
 
 
@@ -270,7 +270,7 @@ class SourceDisclosure(BaseModel):
     kind: str
 
 
-class Window5(BaseModel):
+class Window3(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -286,7 +286,7 @@ class Evidence(BaseModel):
         ..., max_length=32
     )
     sourceDisclosure: SourceDisclosure
-    window: Window5
+    window: Window3
 
 
 class ChioFincredSettlementReliabilityV1SignedBody(BaseModel):

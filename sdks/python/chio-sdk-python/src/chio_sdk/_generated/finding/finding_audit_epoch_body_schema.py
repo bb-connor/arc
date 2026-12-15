@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -30,18 +30,17 @@ class ChioFindingAuditEpochV1SignedBody(BaseModel):
     )
     audit_authority: str
     audit_epoch_id: str
-    authorization_digest: str
+    authorization_ref: str
     available_budget: AvailableBudget
     committed_at: int
     eligible_listing_count: int
     eligible_snapshot_at: int
     eligible_snapshot_digest: str
     epoch_index: int
-    fee_schedule_envelope_sha256: str
+    fee_schedule_ref: str
     published_rate_bps: int
     schema_: Literal["chio.finding.audit-epoch.v1"] = Field(..., alias="schema")
     seed_commitment: str
     seed_witness: str
-    seed_witness_signature: str
     seed_witnessed_at: int
     selection_algorithm_id: str

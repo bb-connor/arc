@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -122,7 +122,7 @@ class Source(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    bondId: str | None = None
+    bondId: str
     capitalSource: str
     committedAmount: CommittedAmount | None = None
     counterpartyId: str
@@ -134,7 +134,6 @@ class Source(BaseModel):
     facilityId: str
     heldAmount: HeldAmount | None = None
     impairedAmount: ImpairedAmount | None = None
-    jurisdiction: str | None = None
     kind: str
     ownerRole: str
     releasedAmount: ReleasedAmount | None = None

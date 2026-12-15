@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -14,20 +14,6 @@ from __future__ import annotations
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-
-
-class AuthorizationConsumption(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    authorizationReceiptId: str
-    consumedAtUnixMs: int
-    consumerReceiptId: str
-    parameterHash: str
-    requestId: str
-    sessionId: str
-    tenantId: str | None = None
-    toolCallId: str
 
 
 class StoreFence(BaseModel):
@@ -96,9 +82,6 @@ class Attachment(BaseModel):
     BudgetHoldId: str | None = None
     ChannelReservationDigest: str | None = None
     ChannelReservationProposalDigest: str | None = None
-    ExecutionNonceId: str | None = None
-    ExecutionNonceIssuanceDigest: str | None = None
-    ExecutionNoncePreflightDigest: str | None = None
     PaymentParticipantId: str | None = None
     SupplementalAuthorizationDigest: str | None = None
     ThresholdProposalHash: str | None = None
@@ -195,7 +178,7 @@ class SourceOperation(BaseModel):
     version: int
 
 
-class Attachment3(BaseModel):
+class Attachment1(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -204,16 +187,13 @@ class Attachment3(BaseModel):
     BudgetHoldId: str | None = None
     ChannelReservationDigest: str | None = None
     ChannelReservationProposalDigest: str | None = None
-    ExecutionNonceId: str | None = None
-    ExecutionNonceIssuanceDigest: str | None = None
-    ExecutionNoncePreflightDigest: str | None = None
     PaymentParticipantId: str | None = None
     SupplementalAuthorizationDigest: str | None = None
     ThresholdProposalHash: str | None = None
     ToolOutcomeId: str | None = None
 
 
-class RequestBinding4(BaseModel):
+class RequestBinding1(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -223,7 +203,7 @@ class RequestBinding4(BaseModel):
     request_binding_hash: str
 
 
-class Binding8(BaseModel):
+class Binding7(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -235,12 +215,12 @@ class Binding8(BaseModel):
     kind: str
     operation_id: str
     policy_hash: str
-    request_binding: RequestBinding4
+    request_binding: RequestBinding1
     request_id: str
     request_namespace_digest: str
 
 
-class DispatchCommit6(BaseModel):
+class DispatchCommit4(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -290,10 +270,10 @@ class TerminalOperation(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    attachments: list[Attachment3]
-    binding: Binding8
+    attachments: list[Attachment1]
+    binding: Binding7
     coordinator_lease_epoch: int
-    dispatch_commit: DispatchCommit6 | None = None
+    dispatch_commit: DispatchCommit4 | None = None
     dispatch_state: str
     last_error: None
     schema_: str = Field(..., alias="schema")
@@ -306,15 +286,16 @@ class ChioSignedAdmissionTerminalProjectionSignedBody(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    authorization_consumption: AuthorizationConsumption | None = None
-    context: Context
-    manifest_json: str
+    authorization_consumption: None = None
+    context: Context | None = None
+    manifest_json: str | None = None
     observer: Observer | None = None
-    projection_json: str
-    records: list[Record]
+    operation_id: str | None = None
+    projection_json: str | None = None
+    records: list[Record] | None = None
     schema_: Literal["chio.signed-admission-terminal-projection.v1"] = Field(
         ..., alias="schema"
     )
-    signer_key: str
-    source_operation: SourceOperation
-    terminal_operation: TerminalOperation
+    signer_key: str | None = None
+    source_operation: SourceOperation | None = None
+    terminal_operation: TerminalOperation | None = None

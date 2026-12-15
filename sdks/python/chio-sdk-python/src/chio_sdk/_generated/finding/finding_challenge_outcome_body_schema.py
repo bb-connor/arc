@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -26,14 +26,6 @@ class DigestMismatch(BaseModel):
     transform_profile: str
 
 
-class EvidenceInvalid(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    challenged_receipt_ids: list[str]
-    invalidity: str
-
-
 class ReplayContradiction(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -50,7 +42,6 @@ class Facet(BaseModel):
         extra="forbid",
     )
     digest_mismatch: DigestMismatch | None = None
-    evidence_invalid: EvidenceInvalid | None = None
     replay_contradiction: ReplayContradiction | None = None
 
 
@@ -78,10 +69,9 @@ class ChioFindingChallengeOutcomeV1SignedBody(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    audit_epoch_envelope_sha256: str | None = None
     authorization: str
     backing_allocation_id: str
-    challenge_envelope_sha256: str
+    challenge_ref: str
     evaluated_at: int
     evaluator_authority_id: str
     evaluator_key: str
@@ -97,8 +87,7 @@ class ChioFindingChallengeOutcomeV1SignedBody(BaseModel):
     outcome_id: str
     penalty_calculation: PenaltyCalculation | None = None
     reason: str
-    retry_deadline: int | None = None
     schema_: Literal["chio.finding.challenge-outcome.v1"] = Field(..., alias="schema")
     trigger_digest: str
     verdict: str
-    verifier_profile_envelope_sha256: str
+    verifier_profile_ref: str

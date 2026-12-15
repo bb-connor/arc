@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -24,82 +24,11 @@ class Ceiling(BaseModel):
     units: int
 
 
-class RequiredAmount(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    currency: str
-    units: int
-
-
-class BondRequirement(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    bondClass: str
-    collateralReferenceKind: str
-    requiredAmount: RequiredAmount
-    slashable: bool
-
-
-class DisputeFee(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    currency: str
-    units: int
-
-
-class MarketParticipationFee(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    currency: str
-    units: int
-
-
-class PublicationFee(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    currency: str
-    units: int
-
-
-class Scope(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    allowedActorKinds: list[str]
-    allowedAdmissionClasses: list[str]
-    allowedListingOperatorIds: list[str]
-    namespace: str
-
-
-class FeeSchedule(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    bondRequirements: list[BondRequirement]
-    disputeFee: DisputeFee
-    expiresAt: int
-    feeScheduleId: str
-    governingOperatorId: str
-    issuedAt: int
-    issuedBy: str
-    marketParticipationFee: MarketParticipationFee
-    namespace: str
-    publicationFee: PublicationFee
-    schema_: str = Field(..., alias="schema")
-    scope: Scope
-
-
 class Params(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    ceilings: list[Ceiling] | None = None
-    feeSchedule: FeeSchedule | None = None
+    ceilings: list[Ceiling]
     kind: str
 
 
@@ -107,8 +36,8 @@ class ChioFiscalScheduleV1SignedBody(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    charterDigest: str
     charterId: str
+    charterRef: str
     domain: str
     issuedAt: int
     issuedBy: str

@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -14,19 +14,6 @@ from __future__ import annotations
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-
-
-class BbsProjectionIssuer(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    issuer_fingerprint: str
-    key_epoch: int
-    key_hex: str
-    registry_ref: str
-    revocation_status_ref: str
-    valid_from: int
-    valid_until: int
 
 
 class Signer(BaseModel):
@@ -97,6 +84,19 @@ class ReceiptSigner(BaseModel):
     role: str
 
 
+class ReservationAuthority(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    authority_id: str
+    key: str
+    key_epoch: int
+    revocation_status_ref: str
+    rotation_policy_ref: str
+    valid_from: int
+    valid_until: int
+
+
 class ResourceCaps(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -126,7 +126,6 @@ class ChioFindingChallengeVerifierProfileV1SignedBody(BaseModel):
     )
     allowed_predicates: list[str]
     allowed_runner_manifests: list[str]
-    bbs_projection_issuer: BbsProjectionIssuer
     checkpoint_logs: list[CheckpointLog]
     expires_at: int
     failed_delivery_authority: FailedDeliveryAuthority
@@ -139,6 +138,7 @@ class ChioFindingChallengeVerifierProfileV1SignedBody(BaseModel):
     receipt_signers: list[ReceiptSigner]
     required_facets: list[str]
     required_receipt_semantics: str
+    reservation_authority: ReservationAuthority
     resolver_policy_ref: str
     resource_caps: ResourceCaps
     retention_policy_ref: str

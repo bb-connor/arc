@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -20,8 +20,8 @@ class Active(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    scheduleDigest: str
     scheduleId: str
+    scheduleRef: str
     sequence: int
 
 
@@ -29,8 +29,8 @@ class LastKnownGood(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    scheduleDigest: str
     scheduleId: str
+    scheduleRef: str
     sequence: int
 
 
@@ -48,8 +48,8 @@ class StagedTransition(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    transitionDigest: str
     transitionId: str
+    transitionRef: str
 
 
 class ChioFiscalContinuityCheckpointV1SignedBody(BaseModel):
@@ -64,11 +64,11 @@ class ChioFiscalContinuityCheckpointV1SignedBody(BaseModel):
     genesisPolicyDigest: str
     genesisPolicyId: str
     governingOperatorId: str
-    pinnedCharterDigest: str
     pinnedCharterId: str
+    pinnedCharterRef: str
     pinnedCharterSequence: int
-    previousCheckpointDigest: str | None = None
-    runtimeReadinessDigest: str
+    previousCheckpointRef: str | None = None
+    runtimeReadinessRef: str
     schema_: Literal["chio.fiscal.continuity-checkpoint.v1"] = Field(
         ..., alias="schema"
     )

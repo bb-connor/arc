@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -19,7 +19,7 @@ class DenyRatio(BaseModel):
         extra="forbid",
     )
     state: str
-    value: float | None = None
+    value_ppm: int
 
 
 class BoundaryPressure(BaseModel):
@@ -36,7 +36,7 @@ class CompositeScore(BaseModel):
         extra="forbid",
     )
     state: str
-    value: float | None = None
+    value_ppm: int
 
 
 class BudgetReductionRate(BaseModel):
@@ -44,7 +44,7 @@ class BudgetReductionRate(BaseModel):
         extra="forbid",
     )
     state: str
-    value: int | None = None
+    value_ppm: int
 
 
 class ScopeReductionRate(BaseModel):
@@ -52,7 +52,7 @@ class ScopeReductionRate(BaseModel):
         extra="forbid",
     )
     state: str
-    value: int | None = None
+    value_ppm: int
 
 
 class Score(BaseModel):
@@ -60,7 +60,7 @@ class Score(BaseModel):
         extra="forbid",
     )
     state: str
-    value: float | None = None
+    value_ppm: int
 
 
 class TtlReductionRate(BaseModel):
@@ -68,7 +68,7 @@ class TtlReductionRate(BaseModel):
         extra="forbid",
     )
     state: str
-    value: int | None = None
+    value_ppm: int
 
 
 class DelegationHygiene(BaseModel):
@@ -87,7 +87,7 @@ class ActivityRatio(BaseModel):
         extra="forbid",
     )
     state: str
-    value: int | None = None
+    value_ppm: int
 
 
 class HistoryDepth(BaseModel):
@@ -96,14 +96,14 @@ class HistoryDepth(BaseModel):
     )
     active_days: int
     activity_ratio: ActivityRatio
-    first_seen: int | None = None
-    last_seen: int | None = None
+    first_seen: int
+    last_seen: int
     receipt_count: int
     score: Score
     span_days: int
 
 
-class Score20(BaseModel):
+class Score14(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -115,15 +115,15 @@ class IncidentCorrelation(BaseModel):
         extra="forbid",
     )
     incidents_observed: None
-    score: Score20
+    score: Score14
 
 
-class Score21(BaseModel):
+class Score15(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
     state: str
-    value: float | None = None
+    value_ppm: int
 
 
 class LeastPrivilege(BaseModel):
@@ -131,7 +131,7 @@ class LeastPrivilege(BaseModel):
         extra="forbid",
     )
     capabilities_observed: int
-    score: Score21
+    score: Score15
 
 
 class CancellationRate(BaseModel):
@@ -139,7 +139,7 @@ class CancellationRate(BaseModel):
         extra="forbid",
     )
     state: str
-    value: int | None = None
+    value_ppm: int
 
 
 class CompletionRate(BaseModel):
@@ -147,7 +147,7 @@ class CompletionRate(BaseModel):
         extra="forbid",
     )
     state: str
-    value: int | None = None
+    value_ppm: int
 
 
 class IncompletionRate(BaseModel):
@@ -155,7 +155,7 @@ class IncompletionRate(BaseModel):
         extra="forbid",
     )
     state: str
-    value: int | None = None
+    value_ppm: int
 
 
 class Reliability(BaseModel):
@@ -166,7 +166,7 @@ class Reliability(BaseModel):
     completion_rate: CompletionRate
     incompletion_rate: IncompletionRate
     receipts_observed: int
-    score: Score21
+    score: Score15
 
 
 class AverageUtilization(BaseModel):
@@ -174,7 +174,7 @@ class AverageUtilization(BaseModel):
         extra="forbid",
     )
     state: str
-    value: float | None = None
+    value_ppm: int
 
 
 class FitScore(BaseModel):
@@ -182,7 +182,7 @@ class FitScore(BaseModel):
         extra="forbid",
     )
     state: str
-    value: float | None = None
+    value_ppm: int
 
 
 class ResourceStewardship(BaseModel):
@@ -199,7 +199,7 @@ class Specialization(BaseModel):
         extra="forbid",
     )
     distinct_tools: int
-    score: Score21
+    score: Score15
 
 
 class Metrics(BaseModel):
@@ -210,7 +210,7 @@ class Metrics(BaseModel):
     composite_score: CompositeScore
     computed_at: int
     delegation_hygiene: DelegationHygiene
-    effective_weight_sum: float
+    effective_weight_sum_ppm: int
     history_depth: HistoryDepth
     incident_correlation: IncidentCorrelation
     least_privilege: LeastPrivilege
@@ -262,7 +262,7 @@ class Query(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    since: int | None = None
+    since: int
     until: int
 
 

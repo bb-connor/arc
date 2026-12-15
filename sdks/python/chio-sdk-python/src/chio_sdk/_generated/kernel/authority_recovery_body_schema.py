@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -16,20 +16,25 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class ChioPheromoneObservationCostVerifierRootV1SignedBody(BaseModel):
+class Change(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    allowedSubjectClassNamespaces: list[str]
-    allowedSubjectClasses: list[str]
-    allowedTreaties: list[str]
-    issuerKernelId: str
-    publicKey: str
-    runtimePolicySha256: str
-    schema_: Literal["chio.pheromone-observation-cost-verifier-root.v1"] = Field(
-        ..., alias="schema"
+    operation: str
+    verifyUntil: int | None = None
+
+
+class ChioAuthorityRecoveryV1SignedBody(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
     )
-    validFromUnixMs: int
-    validUntilUnixMs: int
-    verifierId: str
-    verifierKeyId: str
+    anchorDigest: str
+    change: Change
+    generation: int
+    issuerSetDigest: str
+    keyId: str
+    previousCommitment: str
+    rotatedAt: int
+    schema_: Literal["chio.authority-recovery.v1"] = Field(..., alias="schema")
+    signer: str
+    streamId: str

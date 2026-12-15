@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -12,8 +12,7 @@ from __future__ import annotations
 
 from .contest_schema import ChioParametricContestSignedBody
 from .evidence_source_checkpoint_schema import ChioParametricEvidenceSourceCheckpointSignedBody
-from .parametric_policy_body_schema import Amount, ChioParametricPolicyV1SignedBody, CoverageAmount, EvaluatorAuthority, PayoutMode, PayoutRail, PayoutSchedule, Predicate
-from .payout_intent_schema import AdmissionHandoff, Amount, AuthorityChainItem, AuthorityProof, Binding, Body, Body174, CapitalInstruction, ChioParametricPayoutIntentSignedBody, EffectSlot, ExecutionWindow, PayoutRail, Query, Rail, Request, ResourceKey, StoreFence, SupportBoundary, Target
+from .payout_intent_schema import AdmissionHandoff, Amount, AuthorityChainItem, AuthorityProof, Binding, Body, Body164, CapitalInstruction, ChioParametricPayoutIntentSignedBody, EffectSlot, ExecutionWindow, PayoutRail, Query, Rail, Request, ResourceKey, StoreFence, SupportBoundary, Target
 
 __all__ = [
     "AdmissionHandoff",
@@ -22,20 +21,14 @@ __all__ = [
     "AuthorityProof",
     "Binding",
     "Body",
-    "Body174",
+    "Body164",
     "CapitalInstruction",
     "ChioParametricContestSignedBody",
     "ChioParametricEvidenceSourceCheckpointSignedBody",
     "ChioParametricPayoutIntentSignedBody",
-    "ChioParametricPolicyV1SignedBody",
-    "CoverageAmount",
     "EffectSlot",
-    "EvaluatorAuthority",
     "ExecutionWindow",
-    "PayoutMode",
     "PayoutRail",
-    "PayoutSchedule",
-    "Predicate",
     "Query",
     "Rail",
     "Request",

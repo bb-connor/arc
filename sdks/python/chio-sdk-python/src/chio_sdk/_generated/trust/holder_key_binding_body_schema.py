@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -16,20 +16,15 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class ChioCrossIssuerMigrationSignedBody(BaseModel):
+class ChioHolderKeyBindingV1SignedBody(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    attester: str
-    continuityRef: str
     expiresAt: int
-    fromIssuer: str
-    fromSubject: str
-    issuedAt: int
-    migrationId: str
-    priorPassportIds: list[str]
-    reason: str
-    schema_: Literal["chio.cross-issuer-migration.v1"] = Field(..., alias="schema")
-    signerPublicKey: str
-    toIssuer: str
-    toSubject: str
+    holderKeyId: str
+    issuer: str
+    notBefore: int
+    passportId: str
+    purpose: str
+    schema_: Literal["chio.holder-key-binding.v1"] = Field(..., alias="schema")
+    subject: str

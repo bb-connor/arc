@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -72,7 +72,7 @@ class Artifact(BaseModel):
     subdivision: DelegationRecord
 
 
-class Artifact9(BaseModel):
+class Artifact8(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -273,7 +273,7 @@ class Settlement(BaseModel):
     kind: Literal["not_applicable"]
 
 
-class Settlement7(BaseModel):
+class Settlement5(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -368,7 +368,7 @@ class CommandRef(BaseModel):
     command_digest: WorkDigest
 
 
-class Result13(BaseModel):
+class Result12(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -376,7 +376,7 @@ class Result13(BaseModel):
     slot: DelegationRecord
 
 
-class Result14(BaseModel):
+class Result13(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -384,7 +384,7 @@ class Result14(BaseModel):
     revision: SafeInteger
 
 
-class Result15(BaseModel):
+class Result14(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -392,7 +392,7 @@ class Result15(BaseModel):
     permit: DelegationRecord
 
 
-class Result16(BaseModel):
+class Result15(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -400,7 +400,7 @@ class Result16(BaseModel):
     bundle_sha256: WorkDigest
 
 
-class Result19(BaseModel):
+class Result18(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -453,7 +453,7 @@ class PreparationRef(BaseModel):
     command_digest: WorkDigest
 
 
-class Artifact8(BaseModel):
+class Artifact7(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -462,7 +462,7 @@ class Artifact8(BaseModel):
     invocation_ref: WorkDigest
 
 
-class Artifact10(BaseModel):
+class Artifact9(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -470,7 +470,7 @@ class Artifact10(BaseModel):
     draft_ref: DraftRef
 
 
-class Artifact11(BaseModel):
+class Artifact10(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -478,7 +478,7 @@ class Artifact11(BaseModel):
     draft_ref: DraftRef
 
 
-class Artifact12(BaseModel):
+class Artifact11(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -492,7 +492,7 @@ class Prepared1(BaseModel):
     )
     kind: Literal["prepared"]
     preparation_ref: PreparationRef
-    artifact: Artifact | Artifact8 | Artifact9 | Artifact10 | Artifact11 | Artifact12
+    artifact: Artifact | Artifact7 | Artifact8 | Artifact9 | Artifact10 | Artifact11
 
 
 class Prepared2(BaseModel):
@@ -677,7 +677,7 @@ class Recovery3(BaseModel):
     value: RecoveryLink
 
 
-class Settlement5(BaseModel):
+class Settlement3(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -685,7 +685,7 @@ class Settlement5(BaseModel):
     owner_ref: OwnerOperationRef
 
 
-class Value11(BaseModel):
+class Value9(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -693,7 +693,7 @@ class Value11(BaseModel):
     agreement_digest: WorkDigest
 
 
-class Settlement6(BaseModel):
+class Settlement4(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -701,7 +701,7 @@ class Settlement6(BaseModel):
     source: WorkId
     revision: SafeInteger
     observed_at: SafeInteger
-    value: Value11
+    value: Value9
 
 
 class BilateralDelivery1(BaseModel):
@@ -712,7 +712,7 @@ class BilateralDelivery1(BaseModel):
     owner_ref: OwnerOperationRef
 
 
-class Value12(BaseModel):
+class Value10(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -728,7 +728,7 @@ class BilateralDelivery2(BaseModel):
     source: WorkId
     revision: SafeInteger
     observed_at: SafeInteger
-    value: Value12
+    value: Value10
 
 
 class Acceptance(BaseModel):
@@ -755,7 +755,7 @@ class CatalogPage(BaseModel):
     next: CatalogCursor | None = None
 
 
-class Result17(BaseModel):
+class Result16(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -771,7 +771,7 @@ class Outcome(BaseModel):
     owner_operation_ref: OwnerOperationRef
 
 
-class Outcome13(BaseModel):
+class Outcome12(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -871,7 +871,7 @@ class View(BaseModel):
         ResultReference | ResultReference1 | ResultReference2 | ResultReference3
     )
     recovery: Recovery | Recovery2 | Recovery3 | Recovery4
-    settlement: Settlement | Settlement5 | Settlement6 | Settlement7
+    settlement: Settlement | Settlement3 | Settlement4 | Settlement5
     bilateral_delivery: (
         BilateralDelivery | BilateralDelivery1 | BilateralDelivery2 | BilateralDelivery3
     )
@@ -885,7 +885,7 @@ class Body(BaseModel):
     prepared: Prepared
 
 
-class Result7(BaseModel):
+class Result6(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -893,7 +893,7 @@ class Result7(BaseModel):
     view: View
 
 
-class Result9(BaseModel):
+class Result8(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -901,7 +901,7 @@ class Result9(BaseModel):
     prepared: Prepared
 
 
-class Result10(BaseModel):
+class Result9(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -909,7 +909,7 @@ class Result10(BaseModel):
     page: CatalogPage
 
 
-class Result11(BaseModel):
+class Result10(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -917,7 +917,7 @@ class Result11(BaseModel):
     profile: Profile
 
 
-class Result18(BaseModel):
+class Result17(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -925,13 +925,13 @@ class Result18(BaseModel):
     view: View
 
 
-class Outcome11(BaseModel):
+class Outcome10(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
     kind: Literal["applied"]
     revision: SafeInteger
-    result: Result13 | Result14 | Result15 | Result16 | Result17 | Result18 | Result19
+    result: Result12 | Result13 | Result14 | Result15 | Result16 | Result17 | Result18
 
 
 class CommandResult(BaseModel):
@@ -939,10 +939,10 @@ class CommandResult(BaseModel):
         extra="forbid",
     )
     command_ref: CommandRef
-    outcome: Outcome11 | Outcome | Outcome13
+    outcome: Outcome10 | Outcome | Outcome12
 
 
-class Body209(BaseModel):
+class Body193(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -950,7 +950,7 @@ class Body209(BaseModel):
     result: CommandResult
 
 
-class Result8(BaseModel):
+class Result7(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -958,12 +958,12 @@ class Result8(BaseModel):
     result: CommandResult
 
 
-class Body210(BaseModel):
+class Body194(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
     kind: Literal["query"]
-    result: Result7 | Result8 | Result9 | Result10 | Result11 | Result
+    result: Result6 | Result7 | Result8 | Result9 | Result10 | Result
 
 
 class WorkResponseV1(BaseModel):
@@ -972,4 +972,4 @@ class WorkResponseV1(BaseModel):
     )
     schema_: Literal["chio.work.response.v1"] = Field(..., alias="schema")
     version: Literal[1]
-    body: Body | Body209 | Body210
+    body: Body | Body193 | Body194

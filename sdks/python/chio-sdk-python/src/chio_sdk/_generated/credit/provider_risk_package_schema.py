@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -99,7 +99,7 @@ class Exposure(BaseModel):
     )
     body: Body
     signature: str
-    signerKey: str
+    signer: str
 
 
 class Prerequisites(BaseModel):
@@ -124,7 +124,7 @@ class Scorecard(BaseModel):
     matchingDecisions: int
     matchingReceipts: int
     mixedCurrencyBook: bool
-    overallScore: float
+    overallScorePpm: int
     probationary: bool
     returnedDecisions: int
     returnedReceipts: int
@@ -170,7 +170,7 @@ class FacilityReport(BaseModel):
     schema_: str = Field(..., alias="schema")
     scorecard: Scorecard
     supportBoundary: SupportBoundary102
-    terms: Terms | None = None
+    terms: Terms
 
 
 class Filters80(BaseModel):
@@ -193,7 +193,7 @@ class LatestFacility(BaseModel):
     facilityId: str
     issuedAt: int
     lifecycleState: str
-    signerKey: str
+    signer: str
 
 
 class Summary65(BaseModel):
@@ -255,7 +255,7 @@ class Reputation(BaseModel):
         extra="forbid",
     )
     acceptedImportedSignalCount: int
-    effectiveScore: float
+    effectiveScorePpm: int
     importedSignalCount: int
     probationary: bool
 
@@ -271,7 +271,7 @@ class Summary66(BaseModel):
     matchingDecisions: int
     matchingReceipts: int
     mixedCurrencyBook: bool
-    overallScore: float
+    overallScorePpm: int
     probationary: bool
     returnedDecisions: int
     returnedReceipts: int
@@ -287,7 +287,7 @@ class SupportBoundary103(BaseModel):
     subjectScopedOnly: bool
 
 
-class Body189(BaseModel):
+class Body180(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -306,9 +306,9 @@ class Scorecard40(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body189
+    body: Body180
     signature: str
-    signerKey: str
+    signer: str
 
 
 class SupportBoundary104(BaseModel):
@@ -333,9 +333,9 @@ class ChioCreditProviderRiskPackageSignedBody(BaseModel):
     facilityReport: FacilityReport
     filters: Filters80
     generatedAt: int
-    latestFacility: LatestFacility | None = None
+    latestFacility: LatestFacility
     recentLossHistory: RecentLossHistory
-    runtimeAssurance: RuntimeAssurance | None = None
+    runtimeAssurance: RuntimeAssurance
     schema_: Literal["chio.credit.provider-risk-package.v1"] = Field(
         ..., alias="schema"
     )

@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -110,18 +110,6 @@ class EscrowTerms(BaseModel):
     tokenAddress: str
 
 
-class IdentityObservation(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    active: bool
-    blockHash: str
-    blockNumber: int
-    operator: str
-    operatorKeyHash: str
-    registryContract: str
-
-
 class TokenObservation(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -147,7 +135,6 @@ class Body(BaseModel):
     escrowStateRead: EscrowStateRead
     escrowTerms: EscrowTerms
     evidenceExpiresAtUnixMs: int
-    identityObservation: IdentityObservation
     schema_: str = Field(..., alias="schema")
     tokenObservation: TokenObservation
 
@@ -158,5 +145,5 @@ class ChioChannelFundingEvidenceV1SignedBody(BaseModel):
     )
     body: Body
     keyEpoch: int
+    signer: str
     signerId: str
-    signerKey: str

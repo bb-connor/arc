@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -14,24 +14,9 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict
 
 
-class Operator(BaseModel):
+class ChioReleaseManifestV1SignedBody(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    authority_id: str
-    key: str
-    key_epoch: int
-    revocation_status_ref: str
-    rotation_policy_ref: str
-    valid_from: int
-    valid_until: int
-
-
-class ChioFindingStatusOperatorAuthorizationSignedBody(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    feed_id: str
-    operator: Operator
-    revoked_from: int | None = None
-    role: str
+    artifacts: list[str]
+    release: str

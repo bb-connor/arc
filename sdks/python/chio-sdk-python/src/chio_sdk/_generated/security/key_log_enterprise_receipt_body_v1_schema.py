@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -39,31 +39,7 @@ class Hash(RootModel[constr(pattern=r"^0x[0-9a-f]{64}$")]):
     root: constr(pattern=r"^0x[0-9a-f]{64}$")
 
 
-class EventSigner1(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    role: Literal["bootstrap"]
-    key_id: Hash
-
-
-class EventSigner2(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    role: Literal["old_key"]
-    key_id: Hash
-
-
-class EventSigner3(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    role: Literal["new_key"]
-    key_id: Hash
-
-
-class EventSigner4(BaseModel):
+class EventSigner5(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -71,8 +47,46 @@ class EventSigner4(BaseModel):
     authorizer_id: KeyLogIdentifier
 
 
-class EventSigner(RootModel[EventSigner1 | EventSigner2 | EventSigner3 | EventSigner4]):
-    root: EventSigner1 | EventSigner2 | EventSigner3 | EventSigner4
+class KeyId(RootModel[constr(pattern=r"^[0-9a-f]{64}$")]):
+    root: constr(pattern=r"^[0-9a-f]{64}$")
+
+
+class EventSigner1(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    role: Literal["bootstrap"]
+    key_id: KeyId
+
+
+class EventSigner2(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    role: Literal["old_key"]
+    key_id: KeyId
+
+
+class EventSigner3(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    role: Literal["new_key"]
+    key_id: KeyId
+
+
+class EventSigner4(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    role: Literal["active_key"]
+    key_id: KeyId
+
+
+class EventSigner(
+    RootModel[EventSigner1 | EventSigner2 | EventSigner3 | EventSigner4 | EventSigner5]
+):
+    root: EventSigner1 | EventSigner2 | EventSigner3 | EventSigner4 | EventSigner5
 
 
 class ChioKeyLogEnterpriseReceiptBodyV11(BaseModel):
@@ -86,14 +100,14 @@ class ChioKeyLogEnterpriseReceiptBodyV11(BaseModel):
     log_id: KeyLogIdentifier
     event_id: KeyLogIdentifier
     event_sequence: conint(ge=0)
-    event_envelope_hash: Hash
+    event_body_hash: Hash
     event_signers: list[EventSigner] = Field(..., max_length=66, min_length=1)
     stage: Literal["pending"]
     tree_size: conint(ge=1)
     root_hash: Hash
     checkpoint_hash: Hash
     checkpoint_sequence: conint(ge=0)
-    operator_key_id: Hash
+    operator_key_id: KeyId
     witness_roster_id: KeyLogIdentifier
     witness_signatures: list[
         key_log_witness_signature_v1_schema.ChioKeyLogWitnessSignatureV1
@@ -115,14 +129,14 @@ class ChioKeyLogEnterpriseReceiptBodyV12(BaseModel):
     log_id: KeyLogIdentifier
     event_id: KeyLogIdentifier
     event_sequence: conint(ge=0)
-    event_envelope_hash: Hash
+    event_body_hash: Hash
     event_signers: list[EventSigner] = Field(..., max_length=66, min_length=1)
     stage: Literal["active"]
     tree_size: conint(ge=1)
     root_hash: Hash
     checkpoint_hash: Hash
     checkpoint_sequence: conint(ge=0)
-    operator_key_id: Hash
+    operator_key_id: KeyId
     witness_roster_id: KeyLogIdentifier
     witness_signatures: list[
         key_log_witness_signature_v1_schema.ChioKeyLogWitnessSignatureV1

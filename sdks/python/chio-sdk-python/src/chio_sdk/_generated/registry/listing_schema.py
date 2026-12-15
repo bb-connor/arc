@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -40,10 +40,10 @@ class NamespaceOwnership(BaseModel):
     )
     namespace: str
     ownerId: str
-    ownerName: str | None = None
+    ownerName: str
     registeredAt: int
     registryUrl: str
-    signerPublicKey: str
+    signer: str
 
 
 class Subject(BaseModel):
@@ -52,10 +52,10 @@ class Subject(BaseModel):
     )
     actorId: str
     actorKind: str
-    displayName: str | None = None
-    homepageUrl: str | None = None
-    metadataUrl: str | None = None
-    resolutionUrl: str | None = None
+    displayName: str
+    homepageUrl: str
+    metadataUrl: str
+    resolutionUrl: str
 
 
 class ChioRegistryListingSignedBody(BaseModel):

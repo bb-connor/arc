@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -16,82 +16,15 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class Body(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    admissionDigest: str
-    admissionId: str
-    approvalExpiresAt: int
-    approvalId: str
-    approvedAt: int
-    proposalDigest: str
-    proposalId: str
-    schema_: str = Field(..., alias="schema")
-    signerKeyId: str
-
-
-class Approval(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    body: Body
-    signature: str
-    signerKey: str
-
-
-class Ceiling(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    currency: str
-    units: int
-
-
-class Params(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    ceilings: list[Ceiling]
-    kind: str
-
-
-class Body165(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    charterDigest: str
-    charterId: str
-    domain: str
-    issuedAt: int
-    issuedBy: str
-    params: Params
-    scheduleId: str
-    schema_: str = Field(..., alias="schema")
-    sequence: int
-    supersedesScheduleId: str
-    validFrom: int
-    validUntil: int
-
-
-class SuccessorSchedule(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    body: Body165
-    signature: str
-    signerKey: str
-
-
 class Target(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
     kind: str
-    predecessorCharterDigest: str | None = None
+    predecessorCharterRef: str | None = None
     scheduleId: str | None = None
-    successorCharterDigest: str | None = None
-    successorSchedules: list[SuccessorSchedule] | None = None
+    successorCharterRef: str | None = None
+    successorSchedules: list[str] | None = None
     supersedesScheduleId: str | None = None
 
 
@@ -102,14 +35,13 @@ class ChioFiscalActivationV1SignedBody(BaseModel):
     activatedAt: int
     activationId: str
     activationNotBefore: int
-    admissionDigest: str
     admissionId: str
+    admissionRef: str
     approvalSetDigest: str
-    approvals: list[Approval]
-    charterDigest: str
     charterId: str
+    charterRef: str
     issuedBy: str
-    proposalDigest: str
     proposalId: str
+    proposalRef: str
     schema_: Literal["chio.fiscal.activation.v1"] = Field(..., alias="schema")
     target: Target

@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -24,88 +24,6 @@ class Amount(BaseModel):
     units: int
 
 
-class AuthoritySignature(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    partyId: str
-    partyKeyEpoch: int
-    signature: str
-    signerKey: str
-
-
-class EffectiveCeiling(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    currency: str
-    units: int
-
-
-class Body(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    actionNonce: str
-    amount: Amount
-    authorityId: str
-    authorityKeyEpoch: int
-    authoritySetDigest: str
-    bindId: str
-    capabilityId: str
-    creditorKeyEpoch: int
-    debtorId: str
-    debtorKeyEpoch: int
-    dueAtUnixMs: int
-    economicIntentDigest: str
-    effectiveCeiling: EffectiveCeiling
-    expectedExposureFence: int
-    expectedExposureVersion: int
-    expiresAtUnixMs: int
-    facilityArtifactDigest: str
-    facilityId: str
-    issuedAtUnixMs: int
-    operationId: str
-    originalCreditorId: str
-    originalSettlementDestinationRef: str
-    payeeBindingDigest: str
-    requestId: str
-    schema_: str = Field(..., alias="schema")
-    scopeDigest: str
-    toolName: str
-    toolServer: str
-
-
-class CreditorSignature(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    partyId: str
-    partyKeyEpoch: int
-    signature: str
-    signerKey: str
-
-
-class DebtorSignature(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    partyId: str
-    partyKeyEpoch: int
-    signature: str
-    signerKey: str
-
-
-class CreditFacilityBind(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    authoritySignature: AuthoritySignature
-    body: Body
-    creditorSignature: CreditorSignature
-    debtorSignature: DebtorSignature
-
-
 class ChioCreditReceivableIouEnvelopeV1SignedBody(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -113,7 +31,6 @@ class ChioCreditReceivableIouEnvelopeV1SignedBody(BaseModel):
     amount: Amount
     capabilityId: str
     creditAuthorityDigest: str
-    creditFacilityBind: CreditFacilityBind
     currentDispositionDigest: str
     debtorId: str
     dueAtUnixMs: int
@@ -136,6 +53,6 @@ class ChioCreditReceivableIouEnvelopeV1SignedBody(BaseModel):
     schema_: Literal["chio.credit.receivable-iou-envelope.v1"] = Field(
         ..., alias="schema"
     )
-    tenantId: str | None = None
+    tenantId: str
     toolName: str
     toolServer: str

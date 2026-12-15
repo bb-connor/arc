@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -54,7 +54,7 @@ class Kind(Enum):
     freeze_issuance = "freeze_issuance"
 
 
-class Target22(BaseModel):
+class Target21(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -62,7 +62,7 @@ class Target22(BaseModel):
     tenant_id: Identifier
 
 
-class Target23(BaseModel):
+class Target22(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -70,7 +70,7 @@ class Target23(BaseModel):
     session_id: Identifier
 
 
-class Target24(BaseModel):
+class Target23(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -78,7 +78,7 @@ class Target24(BaseModel):
     lineage_id: Identifier
 
 
-class Target25(BaseModel):
+class Target24(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -86,8 +86,8 @@ class Target25(BaseModel):
     affected_set_hash: Digest
 
 
-class Target(RootModel[Target22 | Target23 | Target24 | Target25]):
-    root: Target22 | Target23 | Target24 | Target25
+class Target(RootModel[Target21 | Target22 | Target23 | Target24]):
+    root: Target21 | Target22 | Target23 | Target24
 
 
 class ChioResponseEffectV1(BaseModel):

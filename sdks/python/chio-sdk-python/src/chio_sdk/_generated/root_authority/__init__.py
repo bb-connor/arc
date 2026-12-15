@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -12,12 +12,10 @@ from __future__ import annotations
 
 from .delegation_context_schema import ChioDelegationContext, DelegationAnchor, DelegationExchange, SubjectCommitment, TenantCommitment
 from .enterprise_provider_identity_schema import ChioEnterpriseProviderIdentity, InlineJwks, Kind, SubjectMapping
-from .idp_key_snapshot_body_schema import ChioIdpKeySnapshotV1SignedBody, Key
-from .idp_key_snapshot_schema import ChioIdpKeySnapshot
 from .revocation_request_body_schema import ChioRevocationRequestV1SignedBody
 from .revocation_request_schema import ChioRevocationRequest
-from .root_anchor_schema import AnchorKind, ChioRootAnchor, ClaimValue, Commitment, Crv, Digest, HolderClass, HttpsUrl, Identifier, Jwk, JwsAlgorithm, Kty, PublicKeyHex, RecordedClaims, Salt, SaltRef, SignatureHex, Text, Uri, Use, X5cItem
-from .root_policy_body_schema import CeilingScope, ChioRootPolicyV1SignedBody, Claims, CrmSearch, Disclosure, Grant, IdpScopeProjection, Match, Parameters, RecordedClaims, ResourceGrant, Result, Rule, Tools
+from .root_anchor_schema import AnchorKind, ChioRootAnchor, ClaimValue, Commitment, Crv, Digest, HolderClass, HttpsUrl, Identifier, Jwk, JwsAlgLabel, Kty, PublicKeyHex, RecordedClaims, Salt, SaltRef, SignatureHex, Text, Uri, Use, X5cItem
+from .root_policy_body_schema import CeilingScope, ChioRootPolicyV1SignedBody, Claims, CrmSearch, Disclosure, Grant, IdpScopeProjection, Match, Parameters, RecordedClaims, Result, Rule, Tools
 from .root_policy_schema import ChioRootPolicy, ClaimMode, IdpScopeProjectionItem, InlineField, InlineFields, MatchClaims, RecordedClaimModes, RootPolicyDisclosure, RootPolicyMatch, RootPolicyRule, ToolDisclosure
 from .verifier_trust_schema import CheckpointTrustAnchorBinding, ChioVerifierTrust, Kind, Kind20, PinnedKernel, PublicationIdentity, RequiredColumn, TrustAnchorIdentity
 
@@ -27,8 +25,6 @@ __all__ = [
     "CheckpointTrustAnchorBinding",
     "ChioDelegationContext",
     "ChioEnterpriseProviderIdentity",
-    "ChioIdpKeySnapshot",
-    "ChioIdpKeySnapshotV1SignedBody",
     "ChioRevocationRequest",
     "ChioRevocationRequestV1SignedBody",
     "ChioRootAnchor",
@@ -55,8 +51,7 @@ __all__ = [
     "InlineFields",
     "InlineJwks",
     "Jwk",
-    "JwsAlgorithm",
-    "Key",
+    "JwsAlgLabel",
     "Kind",
     "Kind20",
     "Kty",
@@ -69,7 +64,6 @@ __all__ = [
     "RecordedClaimModes",
     "RecordedClaims",
     "RequiredColumn",
-    "ResourceGrant",
     "Result",
     "RootPolicyDisclosure",
     "RootPolicyMatch",

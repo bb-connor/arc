@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -14,7 +14,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, RootModel, conint, constr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, RootModel, conint, constr
 
 
 class ReceiptKind(Enum):
@@ -78,20 +78,6 @@ class TrustLevel(Enum):
     advisory = "advisory"
 
 
-class BbsReceiptSignature(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    schema_: Literal["chio.receipt.bbs_signature.v1"] = Field(..., alias="schema")
-    projection_version: Literal["chio.bbs-projection.receipt.v1"]
-    algorithm: Literal["bbs"]
-    ciphersuite: Literal["BBS_BLS12381G1_XMD:SHA-256_SSWU_RO_"]
-    issuer_fingerprint: constr(pattern=r"^[A-Za-z0-9._:-]{1,128}$")
-    issuer_public_key_hex: constr(pattern=r"^[0-9a-f]{192}$")
-    message_count: Literal[14]
-    signature_hex: constr(pattern=r"^([0-9a-f]{2})+$")
-
-
 class ToolCallAction(BaseModel):
     """
     Describes the tool call that was evaluated. Mirrors `ToolCallAction`.
@@ -109,7 +95,7 @@ class ToolCallAction(BaseModel):
     )
 
 
-class Decision7(BaseModel):
+class Decision8(BaseModel):
     """
     The Kernel's verdict on the tool call. Internally tagged enum mirroring `Decision` in `chio-core-types` (`#[serde(tag = "verdict", rename_all = "snake_case")]`).
     """
@@ -120,7 +106,7 @@ class Decision7(BaseModel):
     verdict: Literal["allow"]
 
 
-class Decision8(BaseModel):
+class Decision9(BaseModel):
     """
     The Kernel's verdict on the tool call. Internally tagged enum mirroring `Decision` in `chio-core-types` (`#[serde(tag = "verdict", rename_all = "snake_case")]`).
     """
@@ -135,7 +121,7 @@ class Decision8(BaseModel):
     )
 
 
-class Decision9(BaseModel):
+class Decision10(BaseModel):
     """
     The Kernel's verdict on the tool call. Internally tagged enum mirroring `Decision` in `chio-core-types` (`#[serde(tag = "verdict", rename_all = "snake_case")]`).
     """
@@ -147,7 +133,7 @@ class Decision9(BaseModel):
     reason: str = Field(..., description="Human-readable reason for the cancellation.")
 
 
-class Decision10(BaseModel):
+class Decision11(BaseModel):
     """
     The Kernel's verdict on the tool call. Internally tagged enum mirroring `Decision` in `chio-core-types` (`#[serde(tag = "verdict", rename_all = "snake_case")]`).
     """
@@ -161,8 +147,8 @@ class Decision10(BaseModel):
     )
 
 
-class Decision(RootModel[Decision7 | Decision8 | Decision9 | Decision10]):
-    root: Decision7 | Decision8 | Decision9 | Decision10 = Field(
+class Decision(RootModel[Decision8 | Decision9 | Decision10 | Decision11]):
+    root: Decision8 | Decision9 | Decision10 | Decision11 = Field(
         ...,
         description='The Kernel\'s verdict on the tool call. Internally tagged enum mirroring `Decision` in `chio-core-types` (`#[serde(tag = "verdict", rename_all = "snake_case")]`).',
     )
@@ -265,33 +251,17 @@ class ChioReceiptRecord(BaseModel):
         None,
         description="Tenant identifier for multi-tenant deployments. Absent in single-tenant mode; derived from the authenticated session's enterprise identity context, never from caller-provided request fields.",
     )
-    bbs_projection_version: Literal["chio.bbs-projection.receipt.v1"] | None = Field(
-        None,
-        description="Receipt-body BBS projection version bound into the receipt id when bbs_signature is present.",
-    )
-    kernel_key: constr(
-        pattern=r"^pk1\.[A-Za-z0-9_-]*$", min_length=3460, max_length=3460
-    ) = Field(
+    signer: constr(pattern=r"^[0-9a-f]{64}$") = Field(
         ...,
-        description="Kernel ML-DSA-87 public key in pk1. text (for verification without out-of-band lookup).",
+        description="Id of the signing key. Resolve it independently under the Receipt role.",
     )
-    bbs_signature: BbsReceiptSignature | None = Field(
+    subject: constr(pattern=r"^[0-9a-f]{64}$") | None = Field(
         None,
-        description="Optional BBS signature material for selective disclosure. When present, the Ed25519 receipt signature covers this material through ChioReceiptSigningBody.",
+        description="Subject of the verified effective capability for this operation and tenant. Omitted when no such binding exists.",
     )
-
-    @model_validator(mode="after")
-    def _validate_bbs_pairing(self) -> "ChioReceiptRecord":
-        has_projection = self.bbs_projection_version is not None
-        has_signature = self.bbs_signature is not None
-        if has_projection != has_signature:
-            raise ValueError(
-                "bbs_projection_version and bbs_signature must be present together"
-            )
-        return self
     signature: constr(
         pattern=r"^sig1\.[A-Za-z0-9_-]*[AQgw]$", min_length=6175, max_length=6175
     ) = Field(
         ...,
-        description="ML-DSA-87 signature in sig1. text over canonical JSON of ChioReceiptSigningBody { id, body: ChioReceiptIdInput, bbs_signature? }.",
+        description="ML-DSA-87 signature in sig1. text over canonical JSON of ChioReceiptSigningBody { id, body: ChioReceiptIdInput }.",
     )

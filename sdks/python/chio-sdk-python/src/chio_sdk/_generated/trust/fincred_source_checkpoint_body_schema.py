@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -16,11 +16,65 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class IndexProof(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    auditPath: list[str]
+    leafIndex: int
+    treeSize: int
+
+
+class QueryKey(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    artifactId: str
+    occurredAt: int
+    sourceFamily: str
+    subject: str
+
+
+class Leaf(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    index: int
+    queryKey: QueryKey
+    sourceArtifactDigest: str
+
+
+class LeafProof(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    indexProof: IndexProof
+    leaf: Leaf
+
+
 class LowerBoundary(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
     kind: str
+    leafProof: LeafProof | None = None
+
+
+class Leaf5(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    index: int
+    queryKey: QueryKey
+    sourceArtifactDigest: str
+
+
+class LeafProof3(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    indexProof: IndexProof
+    leaf: Leaf5
 
 
 class UpperBoundary(BaseModel):
@@ -28,6 +82,7 @@ class UpperBoundary(BaseModel):
         extra="forbid",
     )
     kind: str
+    leafProof: LeafProof3 | None = None
 
 
 class Window(BaseModel):

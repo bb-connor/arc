@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -10,23 +10,17 @@
 
 from __future__ import annotations
 
-from .fiscal_activation_body_schema import Approval, Body, Body165, Ceiling, ChioFiscalActivationV1SignedBody, Params, SuccessorSchedule, Target
+from .fiscal_activation_body_schema import ChioFiscalActivationV1SignedBody, Target
 from .fiscal_approval_body_schema import ChioFiscalApprovalV1SignedBody
 from .fiscal_charter_body_schema import ChioFiscalCharterV1SignedBody, SignerSetItem
 from .fiscal_consumer_readiness_body_schema import ChioFiscalConsumerReadinessV1SignedBody
 from .fiscal_continuity_checkpoint_body_schema import Active, ChioFiscalContinuityCheckpointV1SignedBody, Domain, LastKnownGood, StagedTransition
 from .fiscal_proposal_admission_body_schema import ChioFiscalProposalAdmissionV1SignedBody
-from .fiscal_proposal_body_schema import Body, Body167, BondRequirement, Candidate, Ceiling, ChioFiscalProposalV1SignedBody, DisputeFee, FeeSchedule, MarketParticipationFee, Params, PublicationFee, RequiredAmount, Scope, SignerSetItem, Successor, Target
-from .fiscal_schedule_body_schema import BondRequirement, Ceiling, ChioFiscalScheduleV1SignedBody, DisputeFee, FeeSchedule, MarketParticipationFee, Params, PublicationFee, RequiredAmount, Scope
+from .fiscal_proposal_body_schema import ChioFiscalProposalV1SignedBody, Target
+from .fiscal_schedule_body_schema import Ceiling, ChioFiscalScheduleV1SignedBody, Params
 
 __all__ = [
     "Active",
-    "Approval",
-    "Body",
-    "Body165",
-    "Body167",
-    "BondRequirement",
-    "Candidate",
     "Ceiling",
     "ChioFiscalActivationV1SignedBody",
     "ChioFiscalApprovalV1SignedBody",
@@ -36,18 +30,10 @@ __all__ = [
     "ChioFiscalProposalAdmissionV1SignedBody",
     "ChioFiscalProposalV1SignedBody",
     "ChioFiscalScheduleV1SignedBody",
-    "DisputeFee",
     "Domain",
-    "FeeSchedule",
     "LastKnownGood",
-    "MarketParticipationFee",
     "Params",
-    "PublicationFee",
-    "RequiredAmount",
-    "Scope",
     "SignerSetItem",
     "StagedTransition",
-    "Successor",
-    "SuccessorSchedule",
     "Target",
 ]

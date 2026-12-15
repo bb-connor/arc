@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -14,14 +14,6 @@ from __future__ import annotations
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-
-
-class Finding(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    code: str
-    description: str
 
 
 class Amount(BaseModel):
@@ -36,28 +28,12 @@ class Query(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    amount: Amount | None = None
+    amount: Amount
     bondId: str
     eventKind: str
 
 
 class CurrentDelinquentAmount(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    currency: str
-    units: int
-
-
-class CurrentRecoveredAmount(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    currency: str
-    units: int
-
-
-class CurrentReleasedReserveAmount(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -95,18 +71,16 @@ class Summary(BaseModel):
     )
     agentSubject: str
     bondId: str
-    capabilityId: str | None = None
+    capabilityId: str
     currentBondLifecycleState: str
-    currentDelinquentAmount: CurrentDelinquentAmount | None = None
-    currentRecoveredAmount: CurrentRecoveredAmount | None = None
-    currentReleasedReserveAmount: CurrentReleasedReserveAmount | None = None
+    currentDelinquentAmount: CurrentDelinquentAmount
     eventAmount: EventAmount
-    facilityId: str | None = None
-    outstandingDelinquentAmount: OutstandingDelinquentAmount | None = None
+    facilityId: str
+    outstandingDelinquentAmount: OutstandingDelinquentAmount
     projectedBondLifecycleState: str
-    releaseableReserveAmount: ReleaseableReserveAmount | None = None
-    toolName: str | None = None
-    toolServer: str | None = None
+    releaseableReserveAmount: ReleaseableReserveAmount
+    toolName: str
+    toolServer: str
 
 
 class SupportBoundary(BaseModel):
@@ -125,7 +99,6 @@ class Report(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    findings: list[Finding] | None = None
     generatedAt: int
     query: Query
     schema_: str = Field(..., alias="schema")
@@ -138,7 +111,7 @@ class ChioCreditLossLifecycleSignedBody(BaseModel):
         extra="forbid",
     )
     bondId: str
-    description: str | None = None
+    description: str
     eventId: str
     eventKind: str
     issuedAt: int

@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -50,7 +50,6 @@ class ChioFindingV1SignedBody(BaseModel):
     issuer: str
     payload_media_type: str
     payload_sha256: str
-    price_hint_ref: str | None = None
     replay_recipe_sha256: str | None = None
     runtime_assurance_tier: str | None = None
     schema_: Literal["chio.finding.v1"] = Field(..., alias="schema")

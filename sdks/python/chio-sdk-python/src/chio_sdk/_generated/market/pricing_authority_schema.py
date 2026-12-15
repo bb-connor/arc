@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -214,7 +214,7 @@ class Report(BaseModel):
     terms: Terms
 
 
-class Body182(BaseModel):
+class Body173(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -230,7 +230,7 @@ class Facility(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body182
+    body: Body173
     signature: str
     signerKey: str
 
@@ -347,7 +347,7 @@ class SupportBoundary97(BaseModel):
     underwritingDecisionsAuthoritative: bool
 
 
-class Body185(BaseModel):
+class Body176(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -365,7 +365,7 @@ class Exposure(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body185
+    body: Body176
     signature: str
     signerKey: str
 
@@ -519,7 +519,7 @@ class SupportBoundary99(BaseModel):
     subjectScopedOnly: bool
 
 
-class Body186(BaseModel):
+class Body177(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -538,7 +538,7 @@ class Scorecard38(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body186
+    body: Body177
     signature: str
     signerKey: str
 
@@ -556,7 +556,7 @@ class SupportBoundary100(BaseModel):
     signedScorecardAuthoritative: bool
 
 
-class Body184(BaseModel):
+class Body175(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -578,12 +578,12 @@ class RiskPackage(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body184
+    body: Body175
     signature: str
     signerKey: str
 
 
-class Body183(BaseModel):
+class Body174(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -602,7 +602,7 @@ class QuoteRequest(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body183
+    body: Body174
     signature: str
     signerKey: str
 
@@ -757,7 +757,7 @@ class Premium(BaseModel):
     state: str
 
 
-class Body187(BaseModel):
+class Body178(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -775,7 +775,7 @@ class UnderwritingDecision(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    body: Body187
+    body: Body178
     signature: str
     signerKey: str
 

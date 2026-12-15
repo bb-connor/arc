@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -148,7 +148,7 @@ class RecordedClaims(BaseModel):
 class Kty(Enum):
     RSA = "RSA"
     EC = "EC"
-    OKP = "OKP"
+    AKP = "AKP"
 
 
 class Use(Enum):
@@ -159,28 +159,17 @@ class Crv(Enum):
     P_256 = "P-256"
     P_384 = "P-384"
     P_521 = "P-521"
-    Ed25519 = "Ed25519"
 
 
 class X5cItem(RootModel[constr(pattern=r"^[A-Za-z0-9+/]+={0,2}$", max_length=16384)]):
     root: constr(pattern=r"^[A-Za-z0-9+/]+={0,2}$", max_length=16384)
 
 
-class JwsAlgorithm(Enum):
-    """
-    Asymmetric JWS algorithms. `none` and the HMAC algorithms are never admitted.
-    """
-
-    RS256 = "RS256"
-    RS384 = "RS384"
-    RS512 = "RS512"
-    PS256 = "PS256"
-    PS384 = "PS384"
-    PS512 = "PS512"
-    ES256 = "ES256"
-    ES384 = "ES384"
-    ES512 = "ES512"
-    EdDSA = "EdDSA"
+class JwsAlgLabel(RootModel[constr(pattern=r"^[A-Z0-9-]{1,16}$")]):
+    root: constr(pattern=r"^[A-Z0-9-]{1,16}$") = Field(
+        ...,
+        description="A bounded JWS alg label. The protocol boundary decides which labels are admitted and how each verifies.",
+    )
 
 
 class ChioRootAnchor(BaseModel):
@@ -220,13 +209,14 @@ class Jwk(BaseModel):
     )
     kid: Identifier
     kty: Kty
-    alg: JwsAlgorithm | None = None
+    alg: JwsAlgLabel | None = None
     use: Use | None = None
     n: constr(pattern=r"^[A-Za-z0-9_-]+$", max_length=1400) | None = None
     e: constr(pattern=r"^[A-Za-z0-9_-]+$", max_length=16) | None = None
     crv: Crv | None = None
     x: constr(pattern=r"^[A-Za-z0-9_-]+$", max_length=128) | None = None
     y: constr(pattern=r"^[A-Za-z0-9_-]+$", max_length=128) | None = None
+    pub: constr(pattern=r"^[A-Za-z0-9_-]+$", max_length=3456) | None = None
     x5c: list[X5cItem] | None = Field(None, max_length=8)
     x5t: constr(pattern=r"^[A-Za-z0-9_-]+$", max_length=64) | None = None
     x5t_S256: constr(pattern=r"^[A-Za-z0-9_-]+$", max_length=64) | None = Field(

@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+from .bedrock_iam_principals_body_v1_schema import ChioBedrockIamPrincipalsBodyV1, Mapping
+from .bedrock_iam_principals_v1_schema import ChioSignedBedrockIamPrincipalsV1
 from .broker_admin_control_receipt_body_v1_schema import ChioBrokerAdminControlReceiptBodyV1, Digest, Identifier, Operation
 from .broker_admin_control_receipt_envelope_v1_schema import ChioSignedBrokerAdminControlReceiptV1, PublicKey, Signature
 from .broker_admin_mutation_receipt_body_v1_schema import ChioBrokerAdminMutationReceiptBodyV1, Digest, Identifier, Operation
@@ -58,7 +60,7 @@ from .correlated_finding_receipt_body_v1_schema import ChioCorrelatedFindingRece
 from .correlated_finding_v1_schema import ChioCorrelatedFindingV1, Digest, DigestItem, Identifier, Identifiers, Time
 from .declassification_consumption_receipt_body_v1_schema import ChioDeclassificationConsumptionReceiptBodyV1
 from .declassification_grant_body_schema import ChioDeclassificationGrantV1SignedBody, Owners, TargetLabel
-from .declassification_grant_schema import Body, Body156, Digest32, Digest32Item, FlowIdentifier, SignedDeclassificationGrant, TargetLabel
+from .declassification_grant_schema import Body, Body154, Digest32, Digest32Item, FlowIdentifier, SignedDeclassificationGrant, TargetLabel
 from .declassification_outcome_receipt_body_v1_schema import ChioDeclassificationOutcomeReceiptBodyV1, ToState
 from .detector_health_receipt_body_v1_schema import ChioDetectorHealthReceiptBodyV1, Digest, DigestItem, GroupBinding, GroupBinding1, GroupBinding2, Header, HealthKind, Identifier, Policy, Time, Watermark, Watermark1, Watermark2, Watermark3
 from .effect_transition_receipt_body_v1_schema import ChioEffectTransitionReceiptBodyV1, Effect, Header, JsonSafePositiveInteger, Kind, Outcome, Outcome2, Outcome3, Outcome4, Outcome5, Outcome6, Outcome7, Target, Target4, Target6, Target7, Target8
@@ -73,10 +75,11 @@ from .key_log_audit_readiness_proof_v1_schema import ChioSignedKeyLogAuditServic
 from .key_log_checkpoint_body_schema import ChioKeyLogCheckpointV1SignedBody
 from .key_log_checkpoint_body_v1_schema import ChioKeyLogCheckpointBodyV1, Hash
 from .key_log_checkpoint_envelope_v1_schema import ChioSignedKeyLogCheckpointEnvelopeV1, Signature
-from .key_log_enterprise_receipt_body_v1_schema import ChioKeyLogEnterpriseReceiptBodyV1, ChioKeyLogEnterpriseReceiptBodyV11, ChioKeyLogEnterpriseReceiptBodyV12, EventSigner, EventSigner1, EventSigner2, EventSigner3, EventSigner4, Hash, KeyLogIdentifier, Outcome, Stage
+from .key_log_enterprise_receipt_body_v1_schema import ChioKeyLogEnterpriseReceiptBodyV1, ChioKeyLogEnterpriseReceiptBodyV11, ChioKeyLogEnterpriseReceiptBodyV12, EventSigner, EventSigner1, EventSigner2, EventSigner3, EventSigner4, EventSigner5, Hash, KeyId, KeyLogIdentifier, Outcome, Stage
 from .key_log_enterprise_receipt_envelope_v1_schema import ChioSignedKeyLogEnterpriseReceiptEnvelopeV1
-from .key_log_event_body_v1_schema import Algorithm, ChioKeyLogEventBodyV1, Hash, KeyLogIdentifier, Operation, Operation13, Operation14, Operation15, Operation16, Operation17, Operation18, PublicKey
+from .key_log_event_body_v1_schema import AuthorityRole, ChioKeyLogEventBodyV1, GenesisBody, GenesisOperation, Hash, KeyId, KeyLogIdentifier, Operation, Operation13, Operation14, Operation15, Operation16, Operation17, Operation18, PublicKey, SuccessorBody
 from .key_log_event_envelope_v1_schema import Authorizations, ChioSignedKeyLogEventEnvelopeV1, Hash, KeyAuthorization, KeyLogIdentifier, RecoveryAuthorization, Signature
+from .key_log_key_authorization_body_schema import ChioKeyLogKeyAuthorizationV1SignedBody
 from .key_log_sync_response_v1_schema import ChioKeyLogSynchronizationResponseV1, ConsistencyProof, Hash
 from .key_log_witness_readiness_body_v1_schema import ChioKeyLogWitnessServiceReadinessBodyV1, Count, Hash, Identifier, KeyLogPin, Nonce, PositiveU64
 from .key_log_witness_readiness_proof_v1_schema import ChioSignedKeyLogWitnessServiceReadinessProofV1, Signature
@@ -87,10 +90,10 @@ from .lift_rollback_completion_receipt_body_v1_schema import ChioLiftOrRollbackC
 from .mcp_cage_launch_policy_body_schema import Annotations, ChioMcpCageLaunchPolicyV1SignedBody, EnterpriseMigration, EnvironmentVariable, ExecutionIdentity, Head, InputSchema, Key, Limits, Manifest, NetworkDestination, OperatorCeilings, ReadPath, Receipt, RequiredPermissions, Runtime, RuntimeFile, SignedManifest, SupplementaryGid, Tool, WritePath
 from .mcp_cage_launch_policy_v1_schema import AbsoluteCanonicalPath, BrokerBinding, BrokerBinding1, BrokerBinding2, BrokerPeerIdentity, ChioSignedMcpCageLaunchPolicyV1, Digest, EnterpriseMigration, EnvironmentVariable, Identifier, Limits, MigrationHead, MigrationKey, NativeSyscallProfile, NonzeroDigest32, NonzeroDigest32Item, OperatorCeilings, PolicyBody, PublicKey, ReceiptRuntime, Runtime, Signature, TargetArgvItem
 from .response_completion_receipt_body_v1_schema import ChioResponseCompletionReceiptBodyV1, CompletionOutcome, CompletionOutcome1, CompletionOutcome2, CompletionOutcome3, DispatchApproval, DispatchApproval1, DispatchApproval2, Effect, ExecutionDispatch, FinalState, Header
-from .response_effect_v1_schema import CanonicalContributionItem, ChioResponseEffectV1, Digest, DigestItem, Identifier, Kind, Target, Target22, Target23, Target24, Target25
+from .response_effect_v1_schema import CanonicalContributionItem, ChioResponseEffectV1, Digest, DigestItem, Identifier, Kind, Target, Target21, Target22, Target23, Target24
 from .response_plan_receipt_body_v1_schema import ChioResponsePlanReceiptBodyV1
 from .response_plan_v1_schema import ApprovalRequirement, ApprovalRequirement1, ApprovalRequirement2, ChioResponsePlanV1, Digest, DigestItem, ExecutionBinding, Identifier, Mode, OperatorCapability, SchemaVersion, Time
-from .response_state_transition_receipt_body_v1_schema import Cause, ChioResponseStateTransitionReceiptBodyV1, Digest, DigestItem, Header, Header5, Identifier, Policy, Response, State, Time
+from .response_state_transition_receipt_body_v1_schema import Cause, ChioResponseStateTransitionReceiptBodyV1, Digest, DigestItem, Header, Header4, Identifier, Policy, Response, State, Time
 from .scheduler_health_receipt_body_v1_schema import ChioSchedulerHealthReceiptBodyV1
 from .security_event_body_v1_schema import ChioSecurityEventBodyV1, EventKind, Identifier, Severity, Subject, Time, TrustClass
 from .signed_security_event_envelope_v1_schema import ChioSignedSecurityEventProvenanceEnvelopeV1, PublicKey, Signature
@@ -104,7 +107,6 @@ __all__ = [
     "AbsoluteCanonicalPath",
     "Access",
     "Action",
-    "Algorithm",
     "AllowedSyscall",
     "Anchor",
     "Annotations",
@@ -116,6 +118,7 @@ __all__ = [
     "AttemptIds",
     "AuditIdentifier",
     "AuthorityExchange",
+    "AuthorityRole",
     "AuthorityRpcDigest",
     "AuthorityRpcIdentifier",
     "AuthorityRpcResponseIdentifier",
@@ -125,7 +128,7 @@ __all__ = [
     "AuthorizeHoldRequest",
     "Bindings",
     "Body",
-    "Body156",
+    "Body154",
     "BodyItem",
     "BrokerBinding",
     "BrokerBinding1",
@@ -146,6 +149,7 @@ __all__ = [
     "ChallengeBody",
     "CheckBrokerRevocationOperation",
     "CheckpointAnchor",
+    "ChioBedrockIamPrincipalsBodyV1",
     "ChioBrokerAdminControlReceiptBodyV1",
     "ChioBrokerAdminMutationReceiptBodyV1",
     "ChioBrokerAttemptRegistrationV1",
@@ -204,6 +208,7 @@ __all__ = [
     "ChioKeyLogEnterpriseReceiptBodyV11",
     "ChioKeyLogEnterpriseReceiptBodyV12",
     "ChioKeyLogEventBodyV1",
+    "ChioKeyLogKeyAuthorizationV1SignedBody",
     "ChioKeyLogSynchronizationResponseV1",
     "ChioKeyLogWitnessServiceReadinessBodyV1",
     "ChioKeyLogWitnessSignatureV1",
@@ -219,6 +224,7 @@ __all__ = [
     "ChioResponseStateTransitionReceiptBodyV1",
     "ChioSchedulerHealthReceiptBodyV1",
     "ChioSecurityEventBodyV1",
+    "ChioSignedBedrockIamPrincipalsV1",
     "ChioSignedBrokerAdminControlReceiptV1",
     "ChioSignedBrokerAdminMutationReceiptV1",
     "ChioSignedBrokerAuditComparisonV1",
@@ -276,6 +282,7 @@ __all__ = [
     "EventSigner2",
     "EventSigner3",
     "EventSigner4",
+    "EventSigner5",
     "ExecutionBinding",
     "ExecutionDispatch",
     "ExecutionIdentity",
@@ -301,6 +308,8 @@ __all__ = [
     "FinalState",
     "FlowIdentifier",
     "ForbiddenResource",
+    "GenesisBody",
+    "GenesisOperation",
     "GovernedAdminAuthorizationItem",
     "GroupBinding",
     "GroupBinding1",
@@ -308,7 +317,7 @@ __all__ = [
     "Hash",
     "Head",
     "Header",
-    "Header5",
+    "Header4",
     "HeaderName",
     "HeaderNames",
     "HealthKind",
@@ -331,6 +340,7 @@ __all__ = [
     "JsonSafePositiveInteger",
     "Key",
     "KeyAuthorization",
+    "KeyId",
     "KeyLogIdentifier",
     "KeyLogPin",
     "Kind",
@@ -349,6 +359,7 @@ __all__ = [
     "LiveParent",
     "LiveParentResult",
     "Manifest",
+    "Mapping",
     "Method",
     "MigrationHead",
     "MigrationKey",
@@ -438,13 +449,14 @@ __all__ = [
     "State3",
     "StdioEntry",
     "Subject",
+    "SuccessorBody",
     "SupplementaryGid",
     "SyscallArgumentConstraint",
     "Target",
+    "Target21",
     "Target22",
     "Target23",
     "Target24",
-    "Target25",
     "Target4",
     "Target6",
     "Target7",

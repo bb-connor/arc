@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -11,23 +11,27 @@
 
 from __future__ import annotations
 
-from typing import Literal
-
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class ChioFinancialAgentPassportSourceManifestV1SignedBody(BaseModel):
+class ChioQuorumAuthorizationV1SignedBody(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    credentialCount: int
-    credentialRoot: str
+    actionDigest: str
+    authorizationId: str
+    domain: str
     expiresAt: int
     issuedAt: int
-    issuer: str
-    merkleRoots: list[str]
-    schema_: Literal["chio.financial-agent-passport.source-manifest.v1"] = Field(
-        ..., alias="schema"
-    )
-    sourcePassportId: str
-    subject: str
+    keyEpoch: int
+    ladderActionClass: str
+    ladderContractDigest: str
+    quorumM: int
+    quorumN: int
+    quorumScope: str
+    resourceFence: int
+    resourceId: str
+    resourceVersion: int
+    rosterDigest: str
+    schema_: str = Field(..., alias="schema")
+    scopeId: str

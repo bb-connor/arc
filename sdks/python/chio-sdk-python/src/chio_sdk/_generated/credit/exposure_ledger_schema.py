@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -16,6 +16,19 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class Decision(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    agentSubject: str
+    decisionId: str
+    issuedAt: int
+    lifecycleState: str
+    outcome: str
+    reviewState: str
+    riskClass: str
+
+
 class Filters(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -23,6 +36,8 @@ class Filters(BaseModel):
     agentSubject: str | None = None
     decisionLimit: int
     receiptLimit: int
+    since: int | None = None
+    until: int | None = None
 
 
 class Position(BaseModel):
@@ -76,7 +91,7 @@ class ChioCreditExposureLedgerSignedBody(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    decisions: list[dict[str, Any]]
+    decisions: list[Decision]
     filters: Filters
     generatedAt: int
     positions: list[Position]

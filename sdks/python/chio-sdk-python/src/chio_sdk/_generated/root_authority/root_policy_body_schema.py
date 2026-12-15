@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -63,37 +63,25 @@ class Grant(BaseModel):
     tool_name: str
 
 
-class ResourceGrant(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    operations: list[str]
-    uri_pattern: str
-
-
 class CeilingScope(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
     grants: list[Grant]
-    resource_grants: list[ResourceGrant] | None = None
 
 
 class IdpScopeProjection(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    crm_admin: list[str] | None = Field(None, alias="crm.admin")
     crm_read: list[str] = Field(..., alias="crm.read")
-    crm_write: list[str] | None = Field(None, alias="crm.write")
 
 
 class Claims(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    client_id: list[str] | None = None
-    scope: list[str] | None = None
+    client_id: list[str]
 
 
 class Match(BaseModel):
@@ -112,7 +100,6 @@ class RecordedClaims(BaseModel):
         extra="forbid",
     )
     client_id: str | None = None
-    scope: str | None = None
 
 
 class Rule(BaseModel):
@@ -138,15 +125,11 @@ class ChioRootPolicyV1SignedBody(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    disclosure: Disclosure | None = None
-    exchange_keys: list[str] | None = None
-    fixture: str | None = None
-    n: int | None = None
-    policy_id: str | None = None
-    policy_key: str | None = None
-    rules: list[Rule] | None = None
-    schema_: Literal["chio.root-policy.v1"] = Field(
-        "chio.root-policy.v1", alias="schema"
-    )
-    valid_from: int | None = None
-    valid_until: int | None = None
+    disclosure: Disclosure
+    exchange_keys: list[str]
+    policy_id: str
+    policy_key: str
+    rules: list[Rule]
+    schema_: Literal["chio.root-policy.v1"] = Field(..., alias="schema")
+    valid_from: int
+    valid_until: int

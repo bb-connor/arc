@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -26,40 +26,11 @@ class Checks(BaseModel):
     tool_targets: str
 
 
-class Body(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    batch_end_seq: int
-    batch_start_seq: int
-    chain_root: str
-    checkpoint_seq: int
-    issued_at: int
-    kernel_key: str
-    merkle_root: str
-    previous_checkpoint_sha256: str | None = None
-    schema_: str = Field(..., alias="schema")
-    tree_size: int
-
-
-class Checkpoint(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    body: Body
-    signature: str
-
-
 class Coverage(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    archived_through_entry_seq: int | None = None
-    checkpoint: Checkpoint | None = None
     kind: str
-    session_id: str | None = None
-    snapshot_end_entry_seq: int | None = None
-    tenant_id: None = None
 
 
 class ChioComplianceCertificateSignedBody(BaseModel):
@@ -77,10 +48,10 @@ class ChioComplianceCertificateSignedBody(BaseModel):
     guards_compliant: bool
     invocation_count: int
     issued_at: int
-    kernel_key: str
     last_receipt_at: int
     receipt_count: int
     receipt_set_digest: str
+    receipt_signer: str
     schema_: Literal["chio.compliance.certificate.v1"] = Field(..., alias="schema")
     scope_compliant: bool
     session_id: str

@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -21,7 +21,7 @@ class Budget(BaseModel):
         extra="forbid",
     )
     action: str
-    ceilingFactor: float | None = None
+    ceilingFactorPpm: int | None = None
     rationale: str
 
 
@@ -85,7 +85,7 @@ class Reputation(BaseModel):
         extra="forbid",
     )
     acceptedImportedSignalCount: int
-    effectiveScore: float
+    effectiveScorePpm: int
     importedSignalCount: int
     probationary: bool
     resolvedTier: str
@@ -133,13 +133,13 @@ class Policy(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    denyReputationScoreBelow: float
+    denyReputationScoreBelowPpm: int
     maximumReceiptAgeSeconds: int
-    minimumApproveReputationScore: float
+    minimumApproveReputationScorePpm: int
     minimumApproveRuntimeAssuranceTier: str
     minimumReceiptHistory: int
     minimumStepUpRuntimeAssuranceTier: str
-    reduceCeilingFactor: float
+    reduceCeilingFactorPpm: int
     requireActiveToolCertification: bool
     requireComplianceScoreReference: bool
     schema_: str = Field(..., alias="schema")
@@ -156,7 +156,7 @@ class Evaluation(BaseModel):
     policy: Policy
     riskClass: str
     schema_: str = Field(..., alias="schema")
-    suggestedCeilingFactor: float | None = None
+    suggestedCeilingFactorPpm: int | None = None
 
 
 class QuotedAmount(BaseModel):
@@ -171,8 +171,8 @@ class Premium(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    basisPoints: int | None = None
-    quotedAmount: QuotedAmount | None = None
+    basisPoints: int
+    quotedAmount: QuotedAmount
     rationale: str
     state: str
 
@@ -189,4 +189,3 @@ class ChioUnderwritingDecisionSignedBody(BaseModel):
     premium: Premium
     reviewState: str
     schema_: Literal["chio.underwriting.decision.v1"] = Field(..., alias="schema")
-    supersedesDecisionId: str | None = None

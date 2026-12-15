@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -11,22 +11,18 @@
 
 from __future__ import annotations
 
-from typing import Literal
-
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 
-class ChioPheromonePeerDirectoryBundleV1SignedBody(BaseModel):
+class ChioWeightsModelCardV1SignedBody(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    directorySha256: str
-    expiresAtUnixMs: int
-    issuedAtUnixMs: int
+    allowed_capability_set: list[str]
+    banned_tools: list[str]
+    card_version: str
+    expires_at: str
+    issued_at: str
     issuer: str
-    keyId: str
-    previousVersionSha256: str | None = None
-    schema_: Literal["chio.pheromone.peer-directory-bundle.v1"] = Field(
-        ..., alias="schema"
-    )
-    version: int
+    training_data_class: str
+    weights_hash: str

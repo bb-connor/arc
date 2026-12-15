@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -21,29 +21,9 @@ class Filters(BaseModel):
         extra="forbid",
     )
     agentSubject: str
-    capabilityId: str | None = None
-    decisionLimit: int | None = None
-    receiptLimit: int | None = None
-    toolName: str | None = None
-    toolServer: str | None = None
-
-
-class EvidenceRef(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    kind: str
-    locator: str
-    referenceId: str
-
-
-class Finding(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    code: str
-    description: str
-    evidenceRefs: list[EvidenceRef]
+    capabilityId: str
+    toolName: str
+    toolServer: str
 
 
 class Prerequisites(BaseModel):
@@ -68,7 +48,7 @@ class Scorecard(BaseModel):
     matchingDecisions: int
     matchingReceipts: int
     mixedCurrencyBook: bool
-    overallScore: float
+    overallScorePpm: int
     probationary: bool
     returnedDecisions: int
     returnedReceipts: int
@@ -109,13 +89,12 @@ class Report(BaseModel):
     )
     disposition: str
     filters: Filters
-    findings: list[Finding] | None = None
     generatedAt: int
     prerequisites: Prerequisites
     schema_: str = Field(..., alias="schema")
     scorecard: Scorecard
     supportBoundary: SupportBoundary
-    terms: Terms | None = None
+    terms: Terms
 
 
 class ChioCreditFacilitySignedBody(BaseModel):
@@ -128,4 +107,3 @@ class ChioCreditFacilitySignedBody(BaseModel):
     lifecycleState: str
     report: Report
     schema_: Literal["chio.credit.facility.v1"] = Field(..., alias="schema")
-    supersedesFacilityId: str | None = None

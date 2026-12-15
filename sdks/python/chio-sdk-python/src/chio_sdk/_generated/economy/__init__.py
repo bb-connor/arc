@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -22,11 +22,13 @@ from .capital_pool_simulation_report_schema import Amount, BaselineOptimization,
 from .channel_close_body_schema import Body, ChioChannelCloseV1SignedBody, FinalCumulativeOwed
 from .channel_dispute_body_schema import Body, ChioChannelDisputeV1SignedBody
 from .channel_funding_acknowledgement_body_schema import Body, ChioChannelFundingAcknowledgementV1SignedBody, EscrowReference
-from .channel_funding_evidence_body_schema import AssetBinding, BlockPin, Body, ChioChannelFundingEvidenceV1SignedBody, CreationEvent, EscrowReference, EscrowState, EscrowStateRead, EscrowTerms, IdentityObservation, TokenObservation
+from .channel_funding_evidence_body_schema import AssetBinding, BlockPin, Body, ChioChannelFundingEvidenceV1SignedBody, CreationEvent, EscrowReference, EscrowState, EscrowStateRead, EscrowTerms, TokenObservation
 from .channel_open_body_schema import Body, ChioChannelOpenV1SignedBody
 from .channel_open_intent_body_schema import AssetBinding, Body, Bound, ChioChannelOpenIntentV1SignedBody, EscrowReference
 from .channel_release_authorization_body_schema import Authority, Body, ChioChannelReleaseAuthorizationV1SignedBody, EscrowReference, FinalCumulativeOwed, Frost, ReleaseBroadcast, RootPublication
+from .channel_reservation_authority_body_schema import Binding, Body, ChioChannelReservationAuthorityV1SignedBody, MaximumCharge
 from .channel_reservation_body_schema import Body, ChioChannelReservationV1SignedBody, MaximumCharge
+from .channel_reservation_payer_body_schema import Binding, Body, ChioChannelReservationPayerV1SignedBody, MaximumCharge
 from .channel_state_body_schema import ActualCharge, Body, ChioChannelStateV1SignedBody, CumulativeOwed
 from .channel_terminal_outcome_commitment_body_schema import ChioChannelTerminalOutcomeCommitmentV1SignedBody, Result, TerminalResult
 from .clearing_atom_transformation_body_schema import Amount, ChioClearingAtomTransformationV1SignedBody
@@ -45,10 +47,10 @@ from .clearing_settlement_reconciliation_body_schema import ChioClearingSettleme
 from .clearing_zero_dispatch_proof_body_schema import ChioClearingZeroDispatchProofV1SignedBody, DispatchStatus, Disposition
 from .clearing_zero_intent_reconciliation_body_schema import AtomBinding, ChioClearingZeroIntentReconciliationV1SignedBody
 from .credit_facility_bind_body_schema import Amount, ChioCreditFacilityBindV1SignedBody, EffectiveCeiling
-from .credit_receivable_iou_envelope_body_schema import Amount, AuthoritySignature, Body, ChioCreditReceivableIouEnvelopeV1SignedBody, CreditFacilityBind, CreditorSignature, DebtorSignature, EffectiveCeiling
-from .economy_anchor_view_body_schema import AbsentRequestKey, AbsentResourceKey, AdmissionHandoff, Amount, Body, ChioEconomyAnchorViewV1SignedBody, Claim, CoverageAmount, Disposition, EscrowReference, EvaluatorAuthority, EvidenceManifest, Frost, Head, Identity, Identity1, IntentProgressItem, Key, LastTransition, Magnitude, PayoutAmount, PayoutMode, PayoutRail, PayoutSchedule, Predicate, Proof, Range, Request, RequestReplay, ResourceKey, Result, SequenceRange, SignedPolicy, State, StoreFence, Target, Terminal, TerminalResult, Trigger, TriggerMagnitude, Value, Value2, Window
+from .credit_receivable_iou_envelope_body_schema import Amount, ChioCreditReceivableIouEnvelopeV1SignedBody
+from .economy_anchor_view_body_schema import AbsentRequestKey, AbsentResourceKey, AdmissionHandoff, ChioEconomyAnchorViewV1SignedBody, Disposition, EscrowReference, Head, IntentProgressItem, LastTransition, Proof, Quorum, Request, RequestReplay, ResourceKey, Result, State, StoreFence, Target, Terminal, TerminalResult, Value, Value1
 from .economy_effect_dispatch_commit_body_schema import ChioEconomyEffectDispatchCommitV1SignedBody
-from .economy_state_batch_body_schema import AdmissionHandoff, AdmissionHandoff2, AdmissionHandoff3, Amount, Authorization, Body, ChioEconomyStateBatchV1SignedBody, Claim, CoverageAmount, Disposition, EffectSlot, EscrowReference, EvaluatorAuthority, EvidenceManifest, Frost, Identity, Identity3, IntentProgressItem, Key, LastTransition, Magnitude, NextHead, PayoutAmount, PayoutMode, PayoutRail, PayoutSchedule, Predicate, PreparedEffect, Proof, Provider, Range, Request, RequestReplay, ResourceKey, Result, SequenceRange, SignedPolicy, State, StoreFence, Target, Terminal, TerminalResult, Transition, Trigger, TriggerMagnitude, Value, Value4, Window
+from .economy_state_batch_body_schema import AdmissionHandoff, AdmissionHandoff2, Authorization, ChioEconomyStateBatchV1SignedBody, Disposition, EffectSlot, IntentProgressItem, LastTransition, NextHead, PreparedEffect, Proof, Quorum, Request, RequestReplay, ResourceKey, Result, State, StoreFence, Target, Terminal, Transition, Value, Value3
 from .factor_assignment_acknowledgement_body_schema import ChioFactorAssignmentAcknowledgementV1SignedBody
 from .factor_assignment_agreement_body_schema import AgreedPrice, ChioFactorAssignmentAgreementV1SignedBody
 from .factor_assignment_bind_authorization_body_schema import ChioFactorAssignmentBindAuthorizationV1SignedBody
@@ -61,16 +63,15 @@ __all__ = [
     "ActualCharge",
     "AdmissionHandoff",
     "AdmissionHandoff2",
-    "AdmissionHandoff3",
     "AgreedPrice",
     "Amount",
     "AssetBinding",
     "AtomBinding",
     "Authority",
     "AuthorityEnvelope",
-    "AuthoritySignature",
     "Authorization",
     "BaselineOptimization",
+    "Binding",
     "BlockPin",
     "Body",
     "Bound",
@@ -91,6 +92,8 @@ __all__ = [
     "ChioChannelOpenIntentV1SignedBody",
     "ChioChannelOpenV1SignedBody",
     "ChioChannelReleaseAuthorizationV1SignedBody",
+    "ChioChannelReservationAuthorityV1SignedBody",
+    "ChioChannelReservationPayerV1SignedBody",
     "ChioChannelReservationV1SignedBody",
     "ChioChannelStateV1SignedBody",
     "ChioChannelTerminalOutcomeCommitmentV1SignedBody",
@@ -119,14 +122,9 @@ __all__ = [
     "ChioFactorAssignmentBindAuthorizationV1SignedBody",
     "ChioFactorAssignmentNotAppliedV1SignedBody",
     "ChioObligationStatusProofV1SignedBody",
-    "Claim",
     "ComparisonReport",
-    "CoverageAmount",
     "CreationEvent",
-    "CreditFacilityBind",
-    "CreditorSignature",
     "CumulativeOwed",
-    "DebtorSignature",
     "Delta",
     "DispatchStatus",
     "Disposition",
@@ -138,21 +136,13 @@ __all__ = [
     "EscrowState",
     "EscrowStateRead",
     "EscrowTerms",
-    "EvaluatorAuthority",
-    "EvidenceManifest",
     "EvidenceRef",
     "ExplanationFactor",
     "FinalCumulativeOwed",
     "Frost",
     "Head",
-    "Identity",
-    "Identity1",
-    "Identity3",
-    "IdentityObservation",
     "IntentProgressItem",
-    "Key",
     "LastTransition",
-    "Magnitude",
     "MaxCoverageAmount",
     "MaxPremiumAmount",
     "MaximumCharge",
@@ -160,16 +150,10 @@ __all__ = [
     "NetBalance",
     "NextHead",
     "Participant",
-    "PayoutAmount",
-    "PayoutMode",
-    "PayoutRail",
-    "PayoutSchedule",
-    "Predicate",
     "PreparedEffect",
     "PricingInput",
     "Proof",
-    "Provider",
-    "Range",
+    "Quorum",
     "Recommendation",
     "Recommendation2",
     "ReleaseBroadcast",
@@ -183,9 +167,7 @@ __all__ = [
     "RollbackPlan",
     "RootPublication",
     "SafetyGate",
-    "SequenceRange",
     "SettlementState",
-    "SignedPolicy",
     "State",
     "StoreFence",
     "SuggestedCoverageAmount",
@@ -196,10 +178,7 @@ __all__ = [
     "TerminalResult",
     "TokenObservation",
     "Transition",
-    "Trigger",
-    "TriggerMagnitude",
     "Value",
-    "Value2",
-    "Value4",
-    "Window",
+    "Value1",
+    "Value3",
 ]

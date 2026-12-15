@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -11,13 +11,13 @@
 from __future__ import annotations
 
 from .operator_approval_schema import Arguments, Body, ChioMcpOperatorApprovalSignedBody, ChioToolApproval, Context, Decision, Intent, Value
-from .session_credential_call_schema import Action, AdmissionOperation, AdmissionOperation2, Attribution, BoundTo, Chio, ChioDelivery, ChioEvidence, ChioExecutionNonce, ChioMcpSessionCredentialCallSignedBody, ChioRuntime, ContentItem, Decision, DeliveryAck, DispatchLaunch, Error, FieldMeta, Metadata, Metadata5, Nonce, Output, ProviderAttempt, Receipt, Receipt6, ReceiptContext, Response, Result, RetainedDispatchCommit, RetainedDispatchCommit2, StoreFence, TerminalState
+from .session_credential_call_schema import Action, AdmissionOperation, AdmissionOperation1, Attribution, BoundTo, Chio, ChioDelivery, ChioEvidence, ChioExecutionNonce, ChioMcpSessionCredentialCallSignedBody, ChioRuntime, ContentItem, Decision, DeliveryAck, DispatchLaunch, Error, FieldMeta, Metadata, Metadata5, Nonce, Output, ProviderAttempt, Receipt, Receipt4, ReceiptContext, Response, Result, RetainedDispatchCommit, RetainedDispatchCommit1, StoreFence, TerminalState
 from .session_credential_schema import ChioMcpSessionCredentialSignedBody
 
 __all__ = [
     "Action",
     "AdmissionOperation",
-    "AdmissionOperation2",
+    "AdmissionOperation1",
     "Arguments",
     "Attribution",
     "Body",
@@ -45,12 +45,12 @@ __all__ = [
     "Output",
     "ProviderAttempt",
     "Receipt",
-    "Receipt6",
+    "Receipt4",
     "ReceiptContext",
     "Response",
     "Result",
     "RetainedDispatchCommit",
-    "RetainedDispatchCommit2",
+    "RetainedDispatchCommit1",
     "StoreFence",
     "TerminalState",
     "Value",

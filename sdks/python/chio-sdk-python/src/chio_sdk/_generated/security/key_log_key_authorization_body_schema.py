@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -16,18 +16,12 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class ChioFindingCurrentListingAssertionSignedBody(BaseModel):
+class ChioKeyLogKeyAuthorizationV1SignedBody(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    generated_at: int
-    listing_envelope_sha256: str
-    listing_id: str
-    max_age_secs: int
-    namespace: str
-    pricing_hint_envelope_sha256: str
-    registry_operator_id: str
-    schema_: Literal["chio.finding.current-listing-assertion.v1"] = Field(
-        ..., alias="schema"
-    )
-    valid_until: int
+    authorizer_key_id: str
+    event_body_hash: str
+    log_id: str
+    schema_: Literal["chio.key-log.key-authorization.v1"] = Field(..., alias="schema")
+    slot: str

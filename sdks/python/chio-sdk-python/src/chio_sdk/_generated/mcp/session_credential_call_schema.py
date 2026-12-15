@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
+# Schema sha256: 28dafc82905b67c0796a4f638524e9db4fc4433633719df474c8815bf1748061
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -218,7 +218,7 @@ class Output(BaseModel):
     structuredContent: Any | None = None
 
 
-class RetainedDispatchCommit2(BaseModel):
+class RetainedDispatchCommit1(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -230,7 +230,7 @@ class RetainedDispatchCommit2(BaseModel):
     store_fence: StoreFence
 
 
-class AdmissionOperation2(BaseModel):
+class AdmissionOperation1(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -244,7 +244,7 @@ class AdmissionOperation2(BaseModel):
     request_binding_hash: str | None = None
     request_id: str
     request_namespace_digest: str | None = None
-    retained_dispatch_commit: RetainedDispatchCommit2 | None = None
+    retained_dispatch_commit: RetainedDispatchCommit1 | None = None
     schema_: str = Field(..., alias="schema")
     store_fence: StoreFence | None = None
     tool_outcome_id: str
@@ -256,14 +256,14 @@ class Metadata5(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
-    admission_operation: AdmissionOperation2
+    admission_operation: AdmissionOperation1
     attribution: Attribution
     chio_receipt_signing_nonce: str
     chio_runtime: ChioRuntime | None = None
     receipt_context: ReceiptContext
 
 
-class Receipt6(BaseModel):
+class Receipt4(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -292,7 +292,7 @@ class ChioEvidence(BaseModel):
     )
     output: Output
     outputKind: str
-    receipt: Receipt6
+    receipt: Receipt4
     requestId: str
     schema_: str = Field(..., alias="schema")
     terminalState: str
