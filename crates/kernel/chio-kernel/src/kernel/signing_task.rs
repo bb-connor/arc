@@ -958,6 +958,7 @@ mod admission_tests {
         sign_one, AuthorityRole, ChioReceiptBody, KernelAuthoritySnapshot, KernelError,
         SigningTaskHandle,
     };
+    use chio_core_types::capability::attenuation::scope_hash;
     use chio_core_types::capability::features::CapabilityNegotiation;
     use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
     use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
@@ -1057,26 +1058,29 @@ mod admission_tests {
         subject: KeyId,
     ) -> TestResult<VerifiedCapability> {
         let authorities = snapshot.authorities();
+        let issuer = authorities
+            .key_id(AuthorityRole::Capability)
+            .ok_or("missing Capability slot")?;
+        let scope = ChioScope {
+            grants: vec![ToolGrant {
+                server_id: "server".into(),
+                tool_name: "read".into(),
+                operations: vec![Operation::Invoke],
+                constraints: Vec::new(),
+                max_invocations: None,
+                max_cost_per_invocation: None,
+                max_total_cost: None,
+                dpop_required: None,
+            }],
+            ..ChioScope::default()
+        };
+        let root = scope_hash(&scope)?;
         let token = CapabilityToken::sign(
             CapabilityTokenBody {
                 id: "request-capability".into(),
-                issuer: authorities
-                    .key_id(AuthorityRole::Capability)
-                    .ok_or("missing Capability slot")?,
+                issuer,
                 subject,
-                scope: ChioScope {
-                    grants: vec![ToolGrant {
-                        server_id: "server".into(),
-                        tool_name: "read".into(),
-                        operations: vec![Operation::Invoke],
-                        constraints: Vec::new(),
-                        max_invocations: None,
-                        max_cost_per_invocation: None,
-                        max_total_cost: None,
-                        dpop_required: None,
-                    }],
-                    ..ChioScope::default()
-                },
+                scope,
                 issued_at: 1,
                 expires_at: 200,
                 delegation_chain: Vec::new(),
@@ -1089,7 +1093,7 @@ mod admission_tests {
             snapshot,
             &FixedClock::new(100),
             &CapabilityNegotiation::t1_default(),
-            &|_: &KeyId| None,
+            &|id: &KeyId| (*id == issuer).then(|| root.clone()),
             &mut NoopBudgetRegistry,
         )
         .map_err(|error| format!("capability verification failed {error:?}").into())
