@@ -541,12 +541,16 @@ fn settlement_routing_sqlite_recovery_reclaims_work_and_rejects_stale_claims(
         std::fs::set_permissions(&lock_root, std::fs::Permissions::from_mode(0o700))?;
     }
     SqliteAuthorityStore::provision(&authority_path, &lock_root)?;
-    let origins = RetainedTestOrigins::new();
-    let authority = open_authority(&authority_path, &lock_root, &origins)?;
+    let authority = SqliteAuthorityStore::open_serving_with_clock(
+        &authority_path,
+        &lock_root,
+        chio_test_support::clock::clock(),
+    )?;
     let receipts = Arc::new(SqliteReceiptStore::open(
         &path,
         receipt_trust(receipt_keypair().public_key())?,
     )?);
+    let origins = RetainedTestOrigins::new();
     let outcomes = Arc::new(SqliteSettlementOutcomeStore::open_alongside(&receipts)?);
 
     exercise_crash_mode(
@@ -591,21 +595,6 @@ struct SqliteFixture {
     outcomes: Arc<SqliteSettlementOutcomeStore>,
 }
 
-/// The store resolves retained originals from the same host custody the
-/// kernel enrolls them in.
-fn open_authority(
-    database: &std::path::Path,
-    lock_root: &std::path::Path,
-    origins: &Arc<RetainedTestOrigins>,
-) -> Result<SqliteAuthorityStore, Box<dyn Error>> {
-    Ok(SqliteAuthorityStore::open_serving_with_original_authorities(
-        database,
-        lock_root,
-        chio_test_support::clock::clock(),
-        origins.clone(),
-    )?)
-}
-
 fn sqlite_fixture() -> Result<SqliteFixture, Box<dyn Error>> {
     let root = tempfile::tempdir()?;
     let lock_root = root.path().join("locks");
@@ -618,8 +607,11 @@ fn sqlite_fixture() -> Result<SqliteFixture, Box<dyn Error>> {
     }
     let authority_path = root.path().join("authority.sqlite3");
     SqliteAuthorityStore::provision(&authority_path, &lock_root)?;
-    let origins = RetainedTestOrigins::new();
-    let authority = open_authority(&authority_path, &lock_root, &origins)?;
+    let authority = SqliteAuthorityStore::open_serving_with_clock(
+        &authority_path,
+        &lock_root,
+        chio_test_support::clock::clock(),
+    )?;
     let receipts = Arc::new(SqliteReceiptStore::open(
         root.path().join("receipts.sqlite3"),
         receipt_trust(receipt_keypair().public_key())?,
@@ -628,7 +620,7 @@ fn sqlite_fixture() -> Result<SqliteFixture, Box<dyn Error>> {
     Ok(SqliteFixture {
         _root: root,
         authority,
-        origins,
+        origins: RetainedTestOrigins::new(),
         receipts,
         outcomes,
     })
