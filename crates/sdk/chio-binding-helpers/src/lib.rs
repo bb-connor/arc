@@ -40,9 +40,9 @@ pub use receipt::{
     ReceiptDecisionKind, ReceiptVerification,
 };
 pub use signing::{
-    attach_signature, generate_seed, is_valid_key_id, is_valid_public_key, is_valid_signature,
-    key_id, public_key_from_seed, sign_json, sign_json_with_seed, signing_input, verify_json,
-    WrappedJsonSignature, SEED_LEN,
+    attach_signature, is_valid_key_id, is_valid_public_key, is_valid_signature, key_id,
+    public_key_from_seed, sign_json, sign_json_with_seed, signing_input, verify_json,
+    WrappedJsonSignature,
 };
 pub use trust::trusted_keys;
 
