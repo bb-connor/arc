@@ -1,5 +1,5 @@
 use super::*;
-use chio_core::crypto::DisjointRoleKeys;
+use chio_core::crypto::{DisjointRoleKeys, Signer};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CrashBoundary {
