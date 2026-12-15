@@ -10,15 +10,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use chio_core_types::crypto::{KeyId, PublicKey, RoleKeyResolver};
-use chio_core_types::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use chio_core_types::receipt::metadata::{DeliveryResult, FindingMediaTypeCheck};
 use chio_core_types::receipt::MEDIATED_SPEND_PROFILE;
 use chio_core_types::{canonical_json_bytes, canonical_json_bytes_from_str};
 use chio_finding::{
-    verify_finding, verify_pinned_envelope, verify_signed_authority_status,
-    verify_signed_profile, verify_signed_purchase_record, verify_signed_verifier_report,
-    verify_status_proof_input, Finding, FindingAuthorityKeyPolicy, FindingEvidenceClass,
-    FindingFacetKind, FindingFacetOutcome, FindingGuaranteeClass, FindingReplayRecipeInput,
+    verify_finding, verify_signed_authority_status, verify_signed_profile,
+    verify_signed_purchase_record, verify_signed_verifier_report, verify_status_proof_input,
+    Finding, FindingAuthorityKeyPolicy, FindingEvidenceClass, FindingFacetKind,
+    FindingFacetOutcome, FindingGuaranteeClass, FindingReplayRecipeInput,
     FindingStatusFreshnessPolicy, FindingStatusOperatorAuthorization, FindingStatusProofInput,
     SignedFindingAuthorityStatus, SignedFindingChallengeVerifierProfile,
     SignedFindingPurchaseRecord, SignedFindingStatusEpoch, SignedFindingVerifierReport,
@@ -117,13 +117,12 @@ pub struct CognitionMarketVerifierAuthorityStatusTrust {
 /// requires the status-liveness facet.
 #[derive(Clone)]
 pub struct CognitionMarketStatusTrust {
-    /// Governance-signed operator authorization. The verifier authenticates
-    /// this envelope against the deployment-pinned profile governance key
-    /// before using its body to verify any status proof.
-    pub signed_status_operator_authorization:
-        SignedExportEnvelope<FindingStatusOperatorAuthorization>,
-    /// Body reference of the governance-signed authorization retained by
-    /// the durable status floor.
+    /// Deployment-pinned operator authorization, built from configuration
+    /// pins. Its signed envelope is deleted (role table D2, #2054): no
+    /// production signer issues one.
+    pub status_operator_authorization: FindingStatusOperatorAuthorization,
+    /// Deployment-pinned reference the durable status floor retains for the
+    /// authorization above.
     pub status_operator_authorization_ref: SignedBodyRef,
     /// Fresh, independently signed standing for the operator policy above.
     /// The static authorization alone cannot prove that governance has not
@@ -230,12 +229,7 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
                 .status_authority
                 .key
         || trust.status.as_ref().is_some_and(|status| {
-            status
-                .signed_status_operator_authorization
-                .body
-                .operator
-                .key
-                == trust.purchase_authority
+            status.status_operator_authorization.operator.key == trust.purchase_authority
                 || status.operator_authority_status.status_authority.key == trust.purchase_authority
         })
     {
@@ -259,12 +253,7 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
         ));
     }
     if trust.status.as_ref().is_some_and(|status| {
-        status
-            .signed_status_operator_authorization
-            .body
-            .operator
-            .key
-            == trust.finding_verifier_authority
+        status.status_operator_authorization.operator.key == trust.finding_verifier_authority
     }) {
         return Err(claim_failed(
             "status operator and finding verifier authorities must be distinct",
@@ -408,9 +397,10 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
             "pinned verifier profile signer and authority key disagree",
         ));
     }
-    let trusted_profile_ref = trust.trusted_verifier_profile.body_ref().map_err(|error| {
-        claim_failed(format!("trusted verifier profile is invalid: {error}"))
-    })?;
+    let trusted_profile_ref = trust
+        .trusted_verifier_profile
+        .body_ref()
+        .map_err(|error| claim_failed(format!("trusted verifier profile is invalid: {error}")))?;
     if trusted_profile_ref != trust.trusted_verifier_profile_ref {
         return Err(claim_failed(
             "trusted verifier profile bytes do not match the deployment-pinned digest",
@@ -659,38 +649,13 @@ pub fn verify_cognition_market_passport_artifacts_with_external_claims(
         let status_trust = trust.status.as_ref().ok_or_else(|| {
             claim_failed("status-liveness verification has no deployment-pinned status trust")
         })?;
-        let status_operator_authorization = &status_trust.signed_status_operator_authorization.body;
+        let status_operator_authorization = &status_trust.status_operator_authorization;
         status_operator_authorization.validate().map_err(|error| {
             finding_claim_failed(
                 &error,
                 format!("status operator authorization is invalid: {error}"),
             )
         })?;
-        verify_pinned_envelope(
-            &status_trust.signed_status_operator_authorization,
-            &trust.profile_governance_authority.key,
-            "status_operator_authorization",
-            keys,
-        )
-        .map_err(|error| {
-            finding_claim_failed(
-                &error,
-                format!("status operator authorization envelope is invalid: {error}"),
-            )
-        })?;
-        let actual_authorization_ref = status_trust
-            .signed_status_operator_authorization
-            .body_ref()
-            .map_err(|error| {
-                claim_failed(format!(
-                    "status operator authorization cannot be referenced: {error}"
-                ))
-            })?;
-        if actual_authorization_ref != status_trust.status_operator_authorization_ref {
-            return Err(claim_failed(
-                "status operator authorization reference does not bind the signed envelope",
-            ));
-        }
         let status_bytes = artifact_bytes(artifacts, status_node.path)?;
         let status = chio_finding::parse_status_proof_input(status_bytes)
             .map_err(|error| finding_invalid_artifact(status_node.path, &error))?;
@@ -859,14 +824,13 @@ fn verify_verifier_authority_status(
             "verifier status authority is not live at the current trusted verification time",
         ));
     }
-    verify_signed_authority_status(&trust.signed_status, &trust.status_authority.key, keys).map_err(
-        |error| {
+    verify_signed_authority_status(&trust.signed_status, &trust.status_authority.key, keys)
+        .map_err(|error| {
             finding_claim_failed(
                 &error,
                 format!("verifier authority status is invalid: {error}"),
             )
-        },
-    )?;
+        })?;
     let status = &trust.signed_status.body;
     if status.observed_at < trust.status_authority.valid_from
         || status.observed_at >= trust.status_authority.valid_until
@@ -949,14 +913,13 @@ fn verify_purchase_authority_status(
             "purchase standing authority is not live at the current trusted verification time",
         ));
     }
-    verify_signed_authority_status(&trust.signed_status, &trust.status_authority.key, keys).map_err(
-        |error| {
+    verify_signed_authority_status(&trust.signed_status, &trust.status_authority.key, keys)
+        .map_err(|error| {
             finding_claim_failed(
                 &error,
                 format!("purchase authority standing is invalid: {error}"),
             )
-        },
-    )?;
+        })?;
     let status = &trust.signed_status.body;
     if status.observed_at < trust.status_authority.valid_from
         || status.observed_at >= trust.status_authority.valid_until
@@ -1027,14 +990,13 @@ fn verify_status_operator_authority_status(
             "status operator standing authority is not live at the current trusted verification time",
         ));
     }
-    verify_signed_authority_status(&trust.signed_status, &trust.status_authority.key, keys).map_err(
-        |error| {
+    verify_signed_authority_status(&trust.signed_status, &trust.status_authority.key, keys)
+        .map_err(|error| {
             finding_claim_failed(
                 &error,
                 format!("status operator authority standing is invalid: {error}"),
             )
-        },
-    )?;
+        })?;
     let status = &trust.signed_status.body;
     if status.observed_at < trust.status_authority.valid_from
         || status.observed_at >= trust.status_authority.valid_until
@@ -1110,14 +1072,13 @@ fn verify_profile_governance_authority_status(
             "profile governance status authority is not live at the current trusted verification time",
         ));
     }
-    verify_signed_authority_status(&trust.signed_status, &trust.status_authority.key, keys).map_err(
-        |error| {
+    verify_signed_authority_status(&trust.signed_status, &trust.status_authority.key, keys)
+        .map_err(|error| {
             finding_claim_failed(
                 &error,
                 format!("profile governance authority status is invalid: {error}"),
             )
-        },
-    )?;
+        })?;
     let status = &trust.signed_status.body;
     if status.observed_at < trust.status_authority.valid_from
         || status.observed_at >= trust.status_authority.valid_until

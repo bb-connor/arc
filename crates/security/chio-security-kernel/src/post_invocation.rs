@@ -7,10 +7,8 @@ use chio_kernel::{
     SecurityInvocationContextV1, ToolCallRequest,
 };
 use chio_security_types::ports::FlowJoinRequest;
-use chio_security_types::ports::TripwireDetectorPort;
 use serde_json::Value;
 
-use crate::tripwire::{RawOutputTripwireEvaluator, TripwireEventPublisher};
 use crate::MissingContextPolicy;
 
 pub struct FlowPostInvocationInput<'a> {
@@ -117,45 +115,6 @@ impl PostInvocationHook for FlowPostInvocationHook {
         response: &Value,
     ) -> PostInvocationInspection {
         self.inspect_once(context, response)
-    }
-}
-
-pub struct RawOutputTripwireHook {
-    evaluator: RawOutputTripwireEvaluator,
-}
-
-impl RawOutputTripwireHook {
-    #[must_use]
-    pub fn new(
-        detector: Arc<dyn TripwireDetectorPort>,
-        publisher: Arc<TripwireEventPublisher>,
-        missing_context: MissingContextPolicy,
-    ) -> Self {
-        Self {
-            evaluator: RawOutputTripwireEvaluator::new(detector, publisher, missing_context),
-        }
-    }
-}
-
-impl PostInvocationHook for RawOutputTripwireHook {
-    fn name(&self) -> &str {
-        "chio-watermark-tripwire"
-    }
-
-    fn inspect(
-        &self,
-        context: &PostInvocationContext<'_>,
-        response: &Value,
-    ) -> PostInvocationVerdict {
-        self.evaluator.inspect(context, response).verdict
-    }
-
-    fn inspect_with_evidence(
-        &self,
-        context: &PostInvocationContext<'_>,
-        response: &Value,
-    ) -> PostInvocationInspection {
-        self.evaluator.inspect(context, response)
     }
 }
 

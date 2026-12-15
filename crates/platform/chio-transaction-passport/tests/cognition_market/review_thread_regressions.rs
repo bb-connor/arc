@@ -61,28 +61,8 @@ fn cognition_market_qualified_profile_drops_unknown_transaction_claims() -> Test
     Ok(())
 }
 
-#[test]
-fn cognition_market_qualified_profile_binds_status_authorization_envelope_digest() -> TestResult {
-    let mut bundle = build_bundle()?;
-    let status_trust = bundle.trust.status.as_mut().ok_or("status trust missing")?;
-    let mut different_authorization = status_trust
-        .signed_status_operator_authorization
-        .body
-        .clone();
-    different_authorization.revoked_from = Some(CHECKED_AT);
-    status_trust.signed_status_operator_authorization =
-        sign_export(different_authorization, &Keypair::from_seed(&[8_u8; 32]))?;
-
-    let error = verify(&bundle)
-        .err()
-        .ok_or("an authorization body unrelated to the pinned digest was accepted")?
-        .to_string();
-    assert!(
-        error.contains("authorization digest does not bind the signed envelope"),
-        "unexpected error: {error}"
-    );
-    Ok(())
-}
+// The status authorization envelope digest test is deleted with the signed
+// envelope (role table D2, #2054); the authorization is deployment-pinned.
 
 #[test]
 fn cognition_market_qualified_profile_rejects_verifier_as_status_operator() -> TestResult {
@@ -92,8 +72,7 @@ fn cognition_market_qualified_profile_rejects_verifier_as_status_operator() -> T
         .status
         .as_mut()
         .ok_or("status trust missing")?
-        .signed_status_operator_authorization
-        .body
+        .status_operator_authorization
         .operator
         .key = bundle.trust.finding_verifier_authority.clone();
 

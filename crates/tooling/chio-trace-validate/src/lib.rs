@@ -19,15 +19,13 @@ pub use map::revocation::{
     project_revocation_trace, ActionCoverage, InvariantWitnessCoverage, ProjectedAction,
     ProjectedEvent, RevocationProjection,
 };
-pub use observation::{
-    ObservationBody, ObservationEvent, SignedObservation, TRACE_OBSERVATION_SCHEMA,
-};
+pub use observation::{Observation, ObservationBody, ObservationEvent, TRACE_OBSERVATION_SCHEMA};
 pub use report::{
     Divergence, TraceValidationReport, ValidationStatus, REVOCATION_INVARIANTS,
     TRACE_VALIDATION_REPORT_SCHEMA,
 };
 
-use chio_core_types::crypto::PublicKey;
+use chio_kernel::receipt_store::TrustedKernelKeys;
 
 const TRIAGE_TEMPLATE: &str = "formal/issue-templates/property-counterexample.md";
 
@@ -52,7 +50,9 @@ pub enum TraceError {
 #[derive(Debug, Clone)]
 pub struct ValidationOptions {
     pub log_path: PathBuf,
-    pub trusted_observer_keys: Vec<PublicKey>,
+    /// The host's independently enrolled Receipt keys. Nested receipts
+    /// verify only under these pins, never under a key the trace names.
+    pub trusted_receipt_keys: TrustedKernelKeys,
     pub apalache_bin: PathBuf,
     pub timeout_secs: u64,
     pub itf_output: Option<PathBuf>,
@@ -63,8 +63,8 @@ pub struct ValidationOptions {
 
 pub fn validate_file(options: &ValidationOptions) -> Result<TraceValidationReport, TraceError> {
     let bytes = read_stable_trace_file(&options.log_path)?;
-    let observations = decode_observations(&bytes, &options.trusted_observer_keys)?;
-    let projection = project_revocation_trace(&observations)?;
+    let observations = decode_observations(&bytes)?;
+    let projection = project_revocation_trace(&observations, &options.trusted_receipt_keys)?;
     enforce_action_floor(&projection.action_coverage, options)?;
     enforce_invariant_witnesses(projection.invariant_witnesses())?;
     if let Some(path) = &options.itf_output {

@@ -7,9 +7,9 @@ use chio_trace_validate::{
 #[test]
 fn projection_is_deterministic_and_counts_non_vacuous_actions() -> Result<(), TraceError> {
     let fixture = support::good_trace()?;
-    let observations = decode_observations(&fixture.ndjson, &[fixture.observer_key])?;
-    let first = project_revocation_trace(&observations)?;
-    let second = project_revocation_trace(&observations)?;
+    let observations = decode_observations(&fixture.ndjson)?;
+    let first = project_revocation_trace(&observations, &fixture.receipt_keys)?;
+    let second = project_revocation_trace(&observations, &fixture.receipt_keys)?;
 
     assert_eq!(first.itf_json(), second.itf_json());
     assert_eq!(
@@ -48,23 +48,42 @@ fn projection_is_deterministic_and_counts_non_vacuous_actions() -> Result<(), Tr
 fn projection_rejects_a_receipt_with_an_invalid_signature() -> Result<(), TraceError> {
     let mut fixture = support::good_trace()?;
     fixture.tamper_last_receipt_tool_name()?;
-    let observations = decode_observations(&fixture.ndjson, &[fixture.observer_key])?;
-    let error = project_revocation_trace(&observations)
+    let observations = decode_observations(&fixture.ndjson)?;
+    let error = project_revocation_trace(&observations, &fixture.receipt_keys)
         .err()
         .ok_or_else(|| TraceError::InvalidInput("invalid receipt was projected".to_string()))?;
 
-    assert!(error.to_string().contains("receipt signature"));
+    assert!(error
+        .to_string()
+        .contains("does not verify under its enrolled kernel key"));
     Ok(())
 }
 
 #[test]
 fn projection_rejects_a_signed_receipt_with_an_invalid_action_hash() -> Result<(), TraceError> {
     let fixture = support::invalid_action_hash_trace()?;
-    let observations = decode_observations(&fixture.ndjson, &[fixture.observer_key])?;
-    let error = project_revocation_trace(&observations)
+    let observations = decode_observations(&fixture.ndjson)?;
+    let error = project_revocation_trace(&observations, &fixture.receipt_keys)
         .err()
         .ok_or_else(|| TraceError::InvalidInput("invalid action hash was projected".to_string()))?;
 
-    assert!(error.to_string().contains("action hash"));
+    assert!(error.to_string().contains("action parameter hash"));
+    Ok(())
+}
+
+#[test]
+fn foreign_nested_receipt_refused() -> Result<(), TraceError> {
+    let fixture = support::good_trace()?;
+    let observations = decode_observations(&fixture.ndjson)?;
+    let foreign = chio_core_types::crypto::Keypair::from_seed(&[44; 32]);
+    let error = project_revocation_trace(&observations, &support::receipt_pins(&[&foreign])?)
+        .err()
+        .ok_or_else(|| {
+            TraceError::InvalidInput("a receipt outside the pinned set was projected".to_string())
+        })?;
+
+    assert!(error
+        .to_string()
+        .contains("is not signed by an enrolled kernel key"));
     Ok(())
 }

@@ -336,7 +336,7 @@ fn writer_job_validates_adopted_delta_before_commit() -> Result<(), Box<dyn std:
 /// one row, no ML-DSA) makes the column tamper fail closed.
 #[test]
 fn head_trust_checks_all_checkpoint_columns() -> Result<(), Box<dyn std::error::Error>> {
-    let (_directory, path, store, keypair) = open_seeded_store("chio-head-allcols", 3)?;
+    let (_directory, path, store, _keypair) = open_seeded_store("chio-head-allcols", 3)?;
     store.create_next_receipt_checkpoint(3, checkpoint_signer(&checkpoint_role_signer()))?;
     let connection = store.connection()?;
     let mut head = seed_verified_head(&connection, test_trusted(), &test_checkpoints())?;

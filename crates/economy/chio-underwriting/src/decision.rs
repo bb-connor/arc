@@ -5,6 +5,7 @@ use chio_fiscal::{
     FiscalResolver,
 };
 use serde::{Deserialize, Serialize};
+use chio_core_types::Ppm;
 
 use crate::canonical::canonical_json_bytes;
 use crate::capability::{runtime_attestation::RuntimeAssuranceTier, scope::MonetaryAmount};
@@ -101,14 +102,18 @@ pub struct UnderwritingDecisionPolicy {
     pub version: String,
     pub minimum_receipt_history: u64,
     pub maximum_receipt_age_seconds: u64,
-    pub minimum_approve_reputation_score: f64,
-    pub deny_reputation_score_below: f64,
+    pub minimum_approve_reputation_score_ppm: Ppm,
+    pub deny_reputation_score_below_ppm: Ppm,
     pub minimum_step_up_runtime_assurance_tier: RuntimeAssuranceTier,
     pub minimum_approve_runtime_assurance_tier: RuntimeAssuranceTier,
     pub require_active_tool_certification: bool,
     pub require_compliance_score_reference: bool,
-    pub reduce_ceiling_factor: f64,
+    pub reduce_ceiling_factor_ppm: Ppm,
 }
+
+const DEFAULT_MINIMUM_APPROVE_REPUTATION_SCORE: Ppm = Ppm::from_const(600_000);
+const DEFAULT_DENY_REPUTATION_SCORE_BELOW: Ppm = Ppm::from_const(250_000);
+const DEFAULT_REDUCE_CEILING_FACTOR: Ppm = Ppm::from_const(500_000);
 
 impl Default for UnderwritingDecisionPolicy {
     fn default() -> Self {
@@ -117,13 +122,13 @@ impl Default for UnderwritingDecisionPolicy {
             version: UNDERWRITING_DECISION_POLICY_VERSION.to_string(),
             minimum_receipt_history: 1,
             maximum_receipt_age_seconds: 60 * 60 * 24 * 30,
-            minimum_approve_reputation_score: 0.6,
-            deny_reputation_score_below: 0.25,
+            minimum_approve_reputation_score_ppm: DEFAULT_MINIMUM_APPROVE_REPUTATION_SCORE,
+            deny_reputation_score_below_ppm: DEFAULT_DENY_REPUTATION_SCORE_BELOW,
             minimum_step_up_runtime_assurance_tier: RuntimeAssuranceTier::Attested,
             minimum_approve_runtime_assurance_tier: RuntimeAssuranceTier::Verified,
             require_active_tool_certification: true,
             require_compliance_score_reference: false,
-            reduce_ceiling_factor: 0.5,
+            reduce_ceiling_factor_ppm: DEFAULT_REDUCE_CEILING_FACTOR,
         }
     }
 }
@@ -142,21 +147,9 @@ impl UnderwritingDecisionPolicy {
                     .to_string(),
             );
         }
-        if !(0.0..=1.0).contains(&self.minimum_approve_reputation_score) {
+        if self.deny_reputation_score_below_ppm >= self.minimum_approve_reputation_score_ppm {
             return Err(
-                "underwriting decision policy minimum_approve_reputation_score must be between 0.0 and 1.0"
-                    .to_string(),
-            );
-        }
-        if !(0.0..=1.0).contains(&self.deny_reputation_score_below) {
-            return Err(
-                "underwriting decision policy deny_reputation_score_below must be between 0.0 and 1.0"
-                    .to_string(),
-            );
-        }
-        if self.deny_reputation_score_below >= self.minimum_approve_reputation_score {
-            return Err(
-                "underwriting decision policy deny_reputation_score_below must be less than minimum_approve_reputation_score"
+                "underwriting decision policy deny_reputation_score_below_ppm must be less than minimum_approve_reputation_score_ppm"
                     .to_string(),
             );
         }
@@ -167,9 +160,9 @@ impl UnderwritingDecisionPolicy {
                     .to_string(),
             );
         }
-        if !(0.0..1.0).contains(&self.reduce_ceiling_factor) {
+        if self.reduce_ceiling_factor_ppm == Ppm::ZERO || self.reduce_ceiling_factor_ppm >= Ppm::ONE {
             return Err(
-                "underwriting decision policy reduce_ceiling_factor must be greater than 0.0 and less than 1.0"
+                "underwriting decision policy reduce_ceiling_factor_ppm must be greater than 0 and less than 1000000"
                     .to_string(),
             );
         }
@@ -201,7 +194,7 @@ pub struct UnderwritingDecisionReport {
     pub outcome: UnderwritingDecisionOutcome,
     pub risk_class: UnderwritingRiskClass,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub suggested_ceiling_factor: Option<f64>,
+    pub suggested_ceiling_factor_ppm: Option<Ppm>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub findings: Vec<UnderwritingDecisionFinding>,
     pub input: UnderwritingPolicyInput,
@@ -236,7 +229,7 @@ pub enum UnderwritingBudgetAction {
 pub struct UnderwritingBudgetRecommendation {
     pub action: UnderwritingBudgetAction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ceiling_factor: Option<f64>,
+    pub ceiling_factor_ppm: Option<Ppm>,
     pub rationale: String,
 }
 
@@ -384,9 +377,9 @@ pub struct UnderwritingSimulationDelta {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed_reasons: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_ceiling_factor: Option<f64>,
+    pub default_ceiling_factor_ppm: Option<Ppm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub simulated_ceiling_factor: Option<f64>,
+    pub simulated_ceiling_factor_ppm: Option<Ppm>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -482,28 +475,28 @@ pub fn evaluate_underwriting_policy_input(
             UnderwritingReasonCode::LowReputation,
         )
         .map_or_else(Vec::new, |signal| signal.evidence_refs.clone());
-        if reputation.effective_score < policy.deny_reputation_score_below {
+        if reputation.effective_score_ppm < policy.deny_reputation_score_below_ppm {
             findings.push(UnderwritingDecisionFinding {
                 class: UnderwritingRiskClass::Critical,
                 outcome: UnderwritingDecisionOutcome::Deny,
                 reason: UnderwritingDecisionReasonCode::ReputationBelowDenyThreshold,
                 signal_reason: Some(UnderwritingReasonCode::LowReputation),
                 description: format!(
-                    "effective reputation score {:.4} is below the deny threshold {:.4}",
-                    reputation.effective_score, policy.deny_reputation_score_below
+                    "effective reputation score {} is below the deny threshold {}",
+                    reputation.effective_score_ppm, policy.deny_reputation_score_below_ppm
                 ),
                 remediation: Some(UnderwritingRemediation::ManualReview),
                 evidence_refs,
             });
-        } else if reputation.effective_score < policy.minimum_approve_reputation_score {
+        } else if reputation.effective_score_ppm < policy.minimum_approve_reputation_score_ppm {
             findings.push(UnderwritingDecisionFinding {
                 class: UnderwritingRiskClass::Elevated,
                 outcome: UnderwritingDecisionOutcome::ReduceCeiling,
                 reason: UnderwritingDecisionReasonCode::ReputationBelowApproveThreshold,
                 signal_reason: Some(UnderwritingReasonCode::LowReputation),
                 description: format!(
-                    "effective reputation score {:.4} is below the approval threshold {:.4}",
-                    reputation.effective_score, policy.minimum_approve_reputation_score
+                    "effective reputation score {} is below the approval threshold {}",
+                    reputation.effective_score_ppm, policy.minimum_approve_reputation_score_ppm
                 ),
                 remediation: None,
                 evidence_refs,
@@ -651,8 +644,8 @@ pub fn evaluate_underwriting_policy_input(
         .map(|finding| finding.class)
         .max()
         .unwrap_or(UnderwritingRiskClass::Baseline);
-    let suggested_ceiling_factor = (outcome == UnderwritingDecisionOutcome::ReduceCeiling)
-        .then_some(policy.reduce_ceiling_factor);
+    let suggested_ceiling_factor_ppm = (outcome == UnderwritingDecisionOutcome::ReduceCeiling)
+        .then_some(policy.reduce_ceiling_factor_ppm);
 
     Ok(UnderwritingDecisionReport {
         schema: UNDERWRITING_DECISION_REPORT_SCHEMA.to_string(),
@@ -660,7 +653,7 @@ pub fn evaluate_underwriting_policy_input(
         policy: policy.clone(),
         outcome,
         risk_class,
-        suggested_ceiling_factor,
+        suggested_ceiling_factor_ppm,
         findings,
         input,
     })
@@ -722,7 +715,7 @@ fn build_underwriting_decision_artifact_with_schedule(
         UnderwritingDecisionOutcome::Deny => UnderwritingReviewState::Denied,
     };
     let budget =
-        budget_recommendation_for_outcome(evaluation.outcome, evaluation.suggested_ceiling_factor);
+        budget_recommendation_for_outcome(evaluation.outcome, evaluation.suggested_ceiling_factor_ppm);
     let premium = premium_quote_for_outcome(
         evaluation.outcome,
         evaluation.risk_class,
@@ -755,28 +748,28 @@ fn build_underwriting_decision_artifact_with_schedule(
 
 fn budget_recommendation_for_outcome(
     outcome: UnderwritingDecisionOutcome,
-    ceiling_factor: Option<f64>,
+    ceiling_factor_ppm: Option<Ppm>,
 ) -> UnderwritingBudgetRecommendation {
     match outcome {
         UnderwritingDecisionOutcome::Approve => UnderwritingBudgetRecommendation {
             action: UnderwritingBudgetAction::Preserve,
-            ceiling_factor: None,
+            ceiling_factor_ppm: None,
             rationale: "bounded underwriting approved the existing ceiling".to_string(),
         },
         UnderwritingDecisionOutcome::ReduceCeiling => UnderwritingBudgetRecommendation {
             action: UnderwritingBudgetAction::Reduce,
-            ceiling_factor,
+            ceiling_factor_ppm,
             rationale: "risk findings require a narrower economic ceiling".to_string(),
         },
         UnderwritingDecisionOutcome::StepUp => UnderwritingBudgetRecommendation {
             action: UnderwritingBudgetAction::Hold,
-            ceiling_factor: None,
+            ceiling_factor_ppm: None,
             rationale: "manual review or stronger evidence is required before granting the ceiling"
                 .to_string(),
         },
         UnderwritingDecisionOutcome::Deny => UnderwritingBudgetRecommendation {
             action: UnderwritingBudgetAction::Deny,
-            ceiling_factor: None,
+            ceiling_factor_ppm: None,
             rationale: "bounded underwriting denied the requested economic authority".to_string(),
         },
     }
@@ -1155,7 +1148,7 @@ mod tests {
             },
             reputation: Some(UnderwritingReputationEvidence {
                 subject_key: "subject-1".to_string(),
-                effective_score: 0.93,
+                effective_score_ppm: Ppm::from_const(930_000),
                 probationary: false,
                 resolved_tier: Some("trusted".to_string()),
                 imported_signal_count: 0,
@@ -1180,13 +1173,13 @@ mod tests {
     #[test]
     fn underwriting_decision_policy_rejects_invalid_thresholds() {
         let policy = UnderwritingDecisionPolicy {
-            deny_reputation_score_below: 0.8,
-            minimum_approve_reputation_score: 0.5,
-            reduce_ceiling_factor: 1.2,
+            deny_reputation_score_below_ppm: Ppm::from_const(800_000),
+            minimum_approve_reputation_score_ppm: Ppm::from_const(500_000),
+            reduce_ceiling_factor_ppm: Ppm::ONE,
             ..UnderwritingDecisionPolicy::default()
         };
         let error = policy.validate().unwrap_err();
-        assert!(error.contains("deny_reputation_score_below"));
+        assert!(error.contains("deny_reputation_score_below_ppm"));
     }
 
     #[test]
@@ -1224,7 +1217,7 @@ mod tests {
                 .unwrap();
         assert_eq!(report.outcome, UnderwritingDecisionOutcome::ReduceCeiling);
         assert_eq!(report.risk_class, UnderwritingRiskClass::Guarded);
-        assert_eq!(report.suggested_ceiling_factor, Some(0.5));
+        assert_eq!(report.suggested_ceiling_factor_ppm, Some(Ppm::from_const(500_000)));
         assert_eq!(report.findings.len(), 1);
         assert_eq!(
             report.findings[0].signal_reason,
