@@ -84,10 +84,16 @@ wrapper over the Rust signer in `chio-binding-helpers`.
   exactly `CHIO_FFI_SEED_LEN` (32) bytes from the operating system's random
   source. A shorter buffer is refused with `CHIO_FFI_ERROR_BUFFER_TOO_SMALL`,
   and a longer one with `CHIO_FFI_ERROR_INVALID_SEED`. Every refusal leaves the
-  whole buffer zeroed. The caller owns the seed and must zeroize it after use.
+  whole buffer zeroed, except a length above `isize::MAX`, which is not a
+  valid buffer and is refused without being touched. If the operating
+  system's random source fails, the call ends the process (fail closed; no
+  weaker source is used), so it never returns an unseeded buffer. The caller
+  owns the seed and must zeroize it after use.
 - `chio_public_key_from_seed(seed, seed_len)` returns the `pk1.` text.
 - `chio_key_id(public_key)` returns the 64-hex KeyId.
 - `chio_signing_input(schema_id, input_json)` returns the 152 wrapper bytes.
+  This is the one export whose data is raw bytes, not UTF-8 text: read
+  exactly `data.len` bytes; it is not a C string.
 - `chio_sign_json(schema_id, input_json, role, seed, seed_len)` signs under
   `role` (a closed snake_case role name). A schema whose registered role is
   not `role` is refused with `CHIO_FFI_ERROR_ROLE_REFUSED_SCHEMA` before any

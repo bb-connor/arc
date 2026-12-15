@@ -14,8 +14,10 @@ use chio_core::crypto::{AuthorityRole, KeyId, PublicKey};
 
 pub const CHIO_FFI_ABI_VERSION: u32 = 2;
 pub const CHIO_FFI_NO_MAX_DELEGATION_DEPTH: u32 = u32::MAX;
-// The exact length of an ML-DSA-87 seed buffer.
+// The exact length of an ML-DSA-87 seed buffer. A literal for cbindgen; it
+// must equal the core seed length.
 pub const CHIO_FFI_SEED_LEN: usize = 32;
+const _: () = assert!(CHIO_FFI_SEED_LEN == chio_core::crypto::SEED_LEN);
 
 pub const CHIO_FFI_STATUS_OK: i32 = 0;
 pub const CHIO_FFI_STATUS_ERROR: i32 = 1;
@@ -448,7 +450,9 @@ fn read_seed<'a>(ptr: *const u8, len: usize) -> Result<&'a [u8; CHIO_FFI_SEED_LE
 }
 
 // Fill the caller-owned seed buffer. Every refusal, including a panic,
-// leaves the whole buffer zeroed.
+// leaves the whole buffer zeroed, except a length above isize::MAX, which
+// is not a valid slice and is refused without touching the buffer. A failed
+// operating-system random source ends the process (core generate_seed).
 fn write_seed(ptr: *mut u8, len: usize) -> ChioFfiResult {
     if ptr.is_null() {
         return err_string(
@@ -457,8 +461,14 @@ fn write_seed(ptr: *mut u8, len: usize) -> ChioFfiResult {
             "seed_out must not be null".to_string(),
         );
     }
+    if isize::try_from(len).is_err() {
+        return ffi_error(
+            CHIO_FFI_ERROR_INVALID_SEED,
+            "seed_out must be exactly 32 bytes",
+        );
+    }
     // SAFETY: caller promises `ptr` references `len` writable bytes that
-    // nothing else accesses during this call.
+    // nothing else accesses during this call, and `len` fits in isize.
     let out = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
     out.fill(0);
     if len < CHIO_FFI_SEED_LEN {
@@ -473,7 +483,7 @@ fn write_seed(ptr: *mut u8, len: usize) -> ChioFfiResult {
             "seed_out must be exactly 32 bytes",
         );
     }
-    match catch_unwind(helpers::generate_seed) {
+    match catch_unwind(chio_core::crypto::generate_seed) {
         Ok(seed) => {
             out.copy_from_slice(seed.as_slice());
             ok_string(String::new())

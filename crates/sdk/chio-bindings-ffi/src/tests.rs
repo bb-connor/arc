@@ -905,3 +905,11 @@ fn text_checks_accept_only_canonical_forms() {
         );
     }
 }
+
+#[test]
+fn a_seed_length_above_isize_max_is_refused_without_touching_the_buffer() {
+    let mut seed = [0xAA_u8; CHIO_FFI_SEED_LEN];
+    let refused = chio_generate_seed(seed.as_mut_ptr(), usize::MAX);
+    check(refused, CHIO_FFI_ERROR_INVALID_SEED);
+    assert_eq!(seed, [0xAA_u8; CHIO_FFI_SEED_LEN]);
+}

@@ -8,7 +8,6 @@ use chio_core::{
     Error,
 };
 use serde::Serialize;
-use zeroize::Zeroizing;
 
 use crate::{trust::resolve, Result};
 
@@ -36,19 +35,8 @@ pub fn is_valid_key_id(value: &str) -> bool {
     KeyId::from_hex(value).is_ok()
 }
 
-/// The length of an ML-DSA-87 seed (FIPS 204 `xi`).
-pub const SEED_LEN: usize = 32;
-
-/// A fresh seed from the operating system's random source. A failed draw
-/// ends the process, as [`Keypair::generate`] does: no seed is ever derived
-/// from a weaker source.
 #[must_use]
-pub fn generate_seed() -> Zeroizing<[u8; SEED_LEN]> {
-    Zeroizing::new(Keypair::generate().seed_bytes())
-}
-
-#[must_use]
-pub fn public_key_from_seed(seed: &[u8; SEED_LEN]) -> String {
+pub fn public_key_from_seed(seed: &[u8; crypto::SEED_LEN]) -> String {
     Keypair::from_seed(seed).public_key().to_text()
 }
 
@@ -103,7 +91,7 @@ pub fn sign_json_with_seed(
     schema_id: &str,
     json: &str,
     role: AuthorityRole,
-    seed: &[u8; SEED_LEN],
+    seed: &[u8; crypto::SEED_LEN],
 ) -> Result<WrappedJsonSignature> {
     let signer = RoleSigner::new(role, std::sync::Arc::new(Keypair::from_seed(seed)));
     sign_json(schema_id, json, &signer)
@@ -182,7 +170,7 @@ mod tests {
 
     #[test]
     fn strict_text_roundtrip_and_malformed_refusals() -> Result<()> {
-        let seed = Zeroizing::new([9; 32]);
+        let seed = [9; 32];
         let text = public_key_from_seed(&seed);
         let id = key_id(&text)?;
         assert_eq!(text.len(), 3460);
