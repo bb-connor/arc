@@ -48,8 +48,7 @@ fn edge_fixture(
     invalid_matcher: bool,
 ) -> TestResult<(ChioMcpEdge, Arc<AtomicUsize>, Keypair)> {
     let signer = Keypair::generate();
-    let authorities =
-        edge::role_authorities(signer.clone()).map_err(|error| error.to_string())?;
+    let authorities = edge::role_authorities(signer.clone()).map_err(|error| error.to_string())?;
     let mut config = edge::test_kernel_config(authorities);
     config.max_delegation_depth = 5;
     config.policy_hash = "protocol-refusal-policy".into();
@@ -267,7 +266,8 @@ fn protocol_refusal_original_ingress_is_durable_without_logging_or_dispatch() ->
 fn protocol_refusal_failed_persistence_keeps_denial_and_reports_unavailable() -> TestResult {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("receipts.db");
-    let (mut edge, calls, _signer) = edge_fixture(&path, Constraint::PathPrefix("/allowed/".into()), false)?;
+    let (mut edge, calls, _signer) =
+        edge_fixture(&path, Constraint::PathPrefix("/allowed/".into()), false)?;
     let conn = rusqlite::Connection::open(&path)?;
     conn.execute_batch("CREATE TRIGGER fail_refusal BEFORE INSERT ON chio_tool_receipts BEGIN SELECT RAISE(ABORT, 'test refusal writer failure'); END;")?;
     drop(conn);

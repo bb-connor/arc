@@ -214,7 +214,7 @@ mod tests {
             let path = directory.path().join("sessions.sqlite3");
             let _lease = crate::tests::acquire_test_session_store(&path);
             let keys = crate::tests::test_kernel_keys()?;
-        let keypair = keys.receipt;
+            let keypair = keys.receipt;
             let credential = super::super::tests::record();
             let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
                 "name":"write_file","arguments":{},"_meta":{"chioRequestId":"retained-outcome"}}});

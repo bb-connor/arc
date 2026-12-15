@@ -1101,7 +1101,8 @@ mod tests {
             false,
         )?;
         assert!(verified_completed_response(&keypair, &pending, &completed));
-        let delivered = finish_at(&path, &keypair, &keys.kernel, &pending, &completed).map_err(|_| "complete")?;
+        let delivered = finish_at(&path, &keypair, &keys.kernel, &pending, &completed)
+            .map_err(|_| "complete")?;
         let acknowledgement: DeliveryAcknowledgement =
             serde_json::from_value(delivered["result"]["_meta"]["chioDelivery"].clone())?;
         assert_eq!(acknowledgement.acknowledgement.len(), 43);
@@ -1179,7 +1180,8 @@ mod tests {
             &pending,
             &json!({"error":{"code":-32603}})
         ));
-        let delivered = finish_at(&path, &keypair, &keys.kernel, &pending, &response).map_err(|_| "finish")?;
+        let delivered =
+            finish_at(&path, &keypair, &keys.kernel, &pending, &response).map_err(|_| "finish")?;
         assert_eq!(
             delivered["result"]["_meta"]["chioEvidence"]["output"]["isError"],
             true
@@ -1282,7 +1284,12 @@ mod tests {
         let record = record();
         persist_record(&path, &keypair, &record)?;
         assert!(load_record(&path, &keypair, &record.token_hash)?.is_some());
-        assert!(load_record(&path, &crate::tests::test_kernel_keys()?.receipt, &record.token_hash)?.is_none());
+        assert!(load_record(
+            &path,
+            &crate::tests::test_kernel_keys()?.receipt,
+            &record.token_hash
+        )?
+        .is_none());
         assert!(load_record(&path, &keypair, "wrong-token")?.is_none());
         let mut substituted = record.clone();
         substituted.allowed_tools.push("move_file".to_owned());

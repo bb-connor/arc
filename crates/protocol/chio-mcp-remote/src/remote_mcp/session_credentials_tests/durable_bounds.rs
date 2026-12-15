@@ -48,7 +48,12 @@ fn nested_event(keypair: &KernelReceiptSigner, completed: &Value, depth: usize) 
 
 /// Extend the genuinely signed output and mirror the adapter's MCP-shaped
 /// projection. Receipt identity, capability, request and admission checks remain.
-fn signed_extension(keypair: &KernelReceiptSigner, completed: &Value, field: &str, value: Value) -> Value {
+fn signed_extension(
+    keypair: &KernelReceiptSigner,
+    completed: &Value,
+    field: &str,
+    value: Value,
+) -> Value {
     let signed: ChioReceipt =
         serde_json::from_value(completed["result"]["_meta"]["chioEvidence"]["receipt"].clone())
             .unwrap();
@@ -152,7 +157,8 @@ fn persisted_rows(path: &FsPath, session_id: &str, request_id: &str) -> (StoredR
 
 #[cfg(target_os = "linux")]
 #[test]
-fn delivery_writer_refuses_unreadable_depth_before_replacing_pending_rows() -> Result<(), Box<dyn std::error::Error>> {
+fn delivery_writer_refuses_unreadable_depth_before_replacing_pending_rows(
+) -> Result<(), Box<dyn std::error::Error>> {
     let directory = chio_test_support::private_tempdir().unwrap();
     let path = directory.path().join("sessions.sqlite3");
     let _lease = crate::tests::acquire_test_session_store(&path);
@@ -244,7 +250,8 @@ fn delivery_writer_refuses_unreadable_depth_before_replacing_pending_rows() -> R
 
 #[cfg(target_os = "linux")]
 #[test]
-fn delivery_writer_accepts_deepest_readable_row_with_decimal_output() -> Result<(), Box<dyn std::error::Error>> {
+fn delivery_writer_accepts_deepest_readable_row_with_decimal_output(
+) -> Result<(), Box<dyn std::error::Error>> {
     let directory = chio_test_support::private_tempdir().unwrap();
     let path = directory.path().join("sessions.sqlite3");
     let _lease = crate::tests::acquire_test_session_store(&path);
@@ -331,7 +338,8 @@ fn delivery_writer_accepts_deepest_readable_row_with_decimal_output() -> Result<
 
 #[cfg(target_os = "linux")]
 #[test]
-fn delivery_writer_refuses_event_sized_outcome_before_replacing_pending_rows() -> Result<(), Box<dyn std::error::Error>> {
+fn delivery_writer_refuses_event_sized_outcome_before_replacing_pending_rows(
+) -> Result<(), Box<dyn std::error::Error>> {
     let directory = chio_test_support::private_tempdir().unwrap();
     let path = directory.path().join("sessions.sqlite3");
     let _lease = crate::tests::acquire_test_session_store(&path);
@@ -395,7 +403,8 @@ fn delivery_writer_refuses_event_sized_outcome_before_replacing_pending_rows() -
 
 #[cfg(target_os = "linux")]
 #[test]
-fn delivery_writer_preserves_decoded_decimal_native_replay_and_acknowledgement() -> Result<(), Box<dyn std::error::Error>> {
+fn delivery_writer_preserves_decoded_decimal_native_replay_and_acknowledgement(
+) -> Result<(), Box<dyn std::error::Error>> {
     let directory = chio_test_support::private_tempdir().unwrap();
     let path = directory.path().join("sessions.sqlite3");
     let _lease = crate::tests::acquire_test_session_store(&path);

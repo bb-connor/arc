@@ -132,7 +132,11 @@ fn local_authorization_server_refuses_invalid_client_registrations() {
 
     let mut config = local_oauth_config();
     config.auth_server_seed_path = None;
-    config.auth_jwt_public_key = Some(chio_core::crypto::Keypair::generate().public_key().to_text());
+    config.auth_jwt_public_key = Some(
+        chio_core::crypto::Keypair::generate()
+            .public_key()
+            .to_text(),
+    );
     config.auth_jwt_issuer = Some("https://issuer.example".to_string());
     assert_eq!(
         startup_refusal(config),
@@ -145,7 +149,11 @@ fn oauth_edge_without_authorization_server_refuses_to_start() {
     let mut config = local_oauth_config();
     config.auth_server_seed_path = None;
     config.auth_clients = Vec::new();
-    config.auth_jwt_public_key = Some(chio_core::crypto::Keypair::generate().public_key().to_text());
+    config.auth_jwt_public_key = Some(
+        chio_core::crypto::Keypair::generate()
+            .public_key()
+            .to_text(),
+    );
     config.auth_jwt_issuer = None;
     config.auth_servers = Vec::new();
     assert_eq!(

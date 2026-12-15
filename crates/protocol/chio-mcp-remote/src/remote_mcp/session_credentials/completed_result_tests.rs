@@ -52,12 +52,14 @@ fn verified_nonce_metadata_preserves_signed_tool_errors_and_drops_unsigned_nonce
 ) -> Result<(), Box<dyn std::error::Error>> {
     for is_error in [false, true] {
         let (keys, pending, mut message) = fixture(is_error)?;
-        let receipt = verified_receipt(&keys.receipt, &pending, &message).ok_or("verified receipt")?;
+        let receipt =
+            verified_receipt(&keys.receipt, &pending, &message).ok_or("verified receipt")?;
         let signed = nonce(&keys.kernel, &pending, &receipt)?;
         message["result"]["_meta"]["chioExecutionNonce"] = serde_json::to_value(&signed)?;
         message["result"]["_meta"]["chioExecutionNonce"]["unsignedExtension"] =
             json!("nonce-extension-sentinel");
-        let completed = verify(&keys.receipt, &keys.kernel, &pending, &message).ok_or("verified result")?;
+        let completed =
+            verify(&keys.receipt, &keys.kernel, &pending, &message).ok_or("verified result")?;
         assert_eq!(completed.message["result"]["isError"], is_error);
         assert_eq!(
             completed.message["result"]["_meta"]["chioExecutionNonce"],
@@ -102,7 +104,8 @@ fn optional_nonce_rejects_wrong_binding_issuer_and_operation_signature_domain(
     for candidate in [foreign_binding, foreign_issuer, wrong_domain] {
         let mut message = original.clone();
         message["result"]["_meta"]["chioExecutionNonce"] = serde_json::to_value(candidate)?;
-        let completed = verify(&keys.receipt, &keys.kernel, &pending, &message).ok_or("verified tool output")?;
+        let completed = verify(&keys.receipt, &keys.kernel, &pending, &message)
+            .ok_or("verified tool output")?;
         assert!(completed.message["result"]["_meta"]
             .get("chioExecutionNonce")
             .is_none());
@@ -130,7 +133,8 @@ fn nonce_window_uses_signed_admission_time_instead_of_the_timestamp_fallback(
         message["result"]["_meta"]["chioEvidence"]["receipt"] =
             serde_json::to_value(timed_receipt)?;
         message["result"]["_meta"]["chioExecutionNonce"] = serde_json::to_value(&signed)?;
-        let completed = verify(&keys.receipt, &keys.kernel, &pending, &message).ok_or("verified timed output")?;
+        let completed = verify(&keys.receipt, &keys.kernel, &pending, &message)
+            .ok_or("verified timed output")?;
         assert!(completed.message["result"]["_meta"]
             .get("chioExecutionNonce")
             .is_none());
