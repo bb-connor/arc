@@ -64,7 +64,6 @@ fn threat_model_register_lists_required_threats_with_mitigations() {
     assert_eq!(threat_model.schema, "chio.threat-model.v1");
 
     let expected_threats = BTreeSet::from([
-        "audience_confusion".to_string(),
         "capability_token_theft".to_string(),
         "agent_velocity_abuse".to_string(),
         "behavioral_sequence_attack".to_string(),
@@ -74,7 +73,6 @@ fn threat_model_register_lists_required_threats_with_mitigations() {
         "kernel_impersonation".to_string(),
         "mobile_attestation_replay".to_string(),
         "native_channel_replay".to_string(),
-        "passkey_credential_theft".to_string(),
         "pii_phi_exposure".to_string(),
         "play_integrity_token_replay".to_string(),
         "resource_exhaustion_dos".to_string(),

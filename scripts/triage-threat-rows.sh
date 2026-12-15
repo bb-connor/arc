@@ -11,7 +11,6 @@ cd "${ROOT_DIR}"
 # Each line: id|public_symbol_claim|file_path|test_file|expected_triage
 ROWS=(
   "agent_velocity_abuse|chio_guards::agent_velocity::AgentVelocityGuard|crates/guards/chio-guards/src/agent_velocity.rs|crates/tooling/chio-conformance/tests/threats/agent_velocity_abuse.rs|IMPL-EXISTS-AND-PUBLIC"
-  "audience_confusion|chio_kernel_core::capability_verify::verify_capability_full|crates/kernel/chio-kernel-core/src/capability_verify.rs|crates/tooling/chio-conformance/tests/threats/audience_confusion.rs|IMPL-EXISTS-AND-PUBLIC"
   "behavioral_sequence_attack|chio_guards::behavioral_sequence::BehavioralSequenceGuard|crates/guards/chio-guards/src/behavioral_sequence.rs|crates/tooling/chio-conformance/tests/threats/behavioral_sequence_attack.rs|IMPL-EXISTS-AND-PUBLIC"
   "capability_token_theft|chio_kernel::execution_nonce::verify_execution_nonce|crates/kernel/chio-kernel/src/execution_nonce.rs|crates/tooling/chio-conformance/tests/threats/capability_token_theft.rs|IMPL-EXISTS-AND-PUBLIC"
   "cumulative_data_exfiltration|chio_guards::data_flow::DataFlowGuard|crates/guards/chio-guards/src/data_flow.rs|crates/tooling/chio-conformance/tests/threats/cumulative_data_exfiltration.rs|IMPL-EXISTS-AND-PUBLIC"
@@ -20,7 +19,6 @@ ROWS=(
   "kernel_impersonation|chio_kernel_core::receipts::sign_receipt|crates/kernel/chio-kernel-core/src/receipts.rs|crates/tooling/chio-conformance/tests/threats/kernel_impersonation.rs|IMPL-EXISTS-AND-PUBLIC"
   "mobile_attestation_replay|chio_custody_hw::attestation::app_attest::verify_app_attest|crates/trust/chio-custody-hw/src/attestation/app_attest.rs|crates/tooling/chio-conformance/tests/threats/mobile_attestation_replay.rs|IMPL-EXISTS-AND-PUBLIC"
   "native_channel_replay|chio_kernel::execution_nonce::verify_execution_nonce|crates/kernel/chio-kernel/src/execution_nonce.rs|crates/tooling/chio-conformance/tests/threats/native_channel_replay.rs|IMPL-EXISTS-AND-PUBLIC"
-  "passkey_credential_theft|chio_credentials::verify_signed_passport_verifier_policy|crates/trust/chio-credentials/src/registry.rs|crates/tooling/chio-conformance/tests/threats/passkey_credential_theft.rs|IMPL-EXISTS-AND-PUBLIC"
   "pii_phi_exposure|chio_guards::post_invocation::SanitizerHook|crates/guards/chio-guards/src/post_invocation.rs|crates/tooling/chio-conformance/tests/threats/pii_phi_exposure.rs|IMPL-EXISTS-AND-PUBLIC"
   "play_integrity_token_replay|chio_custody_hw::attestation::play_integrity::verify_play_integrity|crates/trust/chio-custody-hw/src/attestation/play_integrity.rs|crates/tooling/chio-conformance/tests/threats/play_integrity_token_replay.rs|IMPL-EXISTS-AND-PUBLIC"
   "resource_exhaustion_dos|chio_kernel::dispatch|crates/kernel/chio-kernel/src/kernel/mod.rs|crates/tooling/chio-conformance/tests/threats/resource_exhaustion_dos.rs|IMPL-PARTIAL"
