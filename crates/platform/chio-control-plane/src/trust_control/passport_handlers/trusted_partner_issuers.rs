@@ -12,7 +12,7 @@ use std::sync::Arc;
 use chio_core::crypto::{KeyId, PublicKey};
 use serde::Deserialize;
 
-use super::{resolve_public_oid4vp_verifier_trusted_public_keys, CliError, TrustServiceConfig};
+use super::{CliError, TrustServiceConfig};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -99,18 +99,28 @@ pub(crate) fn load_trusted_partner_issuer_keys(
     Ok(keys)
 }
 
+/// Refusal when pins are configured but the service has no Capability
+/// issuance authority to check them against.
+pub(crate) const PARTNER_PINS_WITHOUT_ISSUANCE_AUTHORITY: &str =
+    "trusted partner issuer pins require the trust service's Capability issuance authority";
+
 /// Loads and validates `config.trusted_partner_issuers_file` once at
-/// trust-service startup. Absent means no partner key; any loader error
-/// refuses to start.
+/// trust-service startup. The own key the pins must stay disjoint from is the
+/// enrolled head of the Capability issuance authority the service signs
+/// with; no seed or database is read here. Absent pins mean no partner key;
+/// any loader error, or pins without an issuance authority, refuses to start.
 pub(crate) fn load_trusted_partner_issuers(
     config: &TrustServiceConfig,
 ) -> Result<Arc<[PublicKey]>, CliError> {
     let Some(path) = config.trusted_partner_issuers_file.as_deref() else {
         return Ok(Arc::from(Vec::new()));
     };
-    let own_authority_keys =
-        resolve_public_oid4vp_verifier_trusted_public_keys(config, &config.authority_clock())?;
-    let keys = load_trusted_partner_issuer_keys(path, &own_authority_keys)
+    let source = config
+        .capability_issuance
+        .as_ref()
+        .ok_or_else(|| CliError::cli_other_error(PARTNER_PINS_WITHOUT_ISSUANCE_AUTHORITY))?;
+    let own_head = source.with_current_head(|_, issuer| issuer.clone())?;
+    let keys = load_trusted_partner_issuer_keys(path, &[own_head])
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
     Ok(Arc::from(keys))
 }

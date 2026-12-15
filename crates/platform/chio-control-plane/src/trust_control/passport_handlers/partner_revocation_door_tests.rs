@@ -325,8 +325,17 @@ impl Door {
             &self.sync,
         )
             as Arc<dyn PartnerMirrorSync>));
-        // As at startup: the pin file is loaded and validated once.
-        state.trusted_partner_issuer_keys = load_trusted_partner_issuers(&self.config).test_unwrap();
+        // As at startup: the pin file is loaded and validated once, disjoint
+        // from the authority key this door signs with.
+        if let Some(path) = self.config.trusted_partner_issuers_file.as_deref() {
+            state.trusted_partner_issuer_keys = Arc::from(
+                super::trusted_partner_issuers::load_trusted_partner_issuer_keys(
+                    path,
+                    &[self.authority.public_key()],
+                )
+                .test_unwrap(),
+            );
+        }
         state
     }
 
@@ -1524,11 +1533,13 @@ async fn a_presentation_without_a_verifier_policy_is_refused() {
 }
 
 /// The trust service refuses to start on a pin file the loader refuses,
-/// one case per loader error, each with its named error.
+/// one case per loader error, each with its named error. A service with pins
+/// but no Capability issuance authority refuses to start before reading them.
 #[test]
 fn startup_refuses_every_rejected_partner_issuer_pin_file() {
     use super::trusted_partner_issuers::{
         load_trusted_partner_issuer_keys, TrustedPartnerIssuersError as E,
+        PARTNER_PINS_WITHOUT_ISSUANCE_AUTHORITY,
     };
     let door = Door::new(0);
     let pins = door.dir.path().join("trusted-partner-issuers.json");
@@ -1596,15 +1607,15 @@ fn startup_refuses_every_rejected_partner_issuer_pin_file() {
             .err()
             .unwrap_or_else(|| panic!("{case}: the loader accepted the pin file"));
         assert!(named(&error), "{case}: {error}");
-        let mut config = door.config.clone();
-        config.trusted_partner_issuers_file = Some(pins.clone());
-        let startup = load_trusted_partner_issuers(&config)
-            .err()
-            .unwrap_or_else(|| panic!("{case}: startup accepted the pin file"));
-        assert_eq!(
-            startup.to_string(),
-            CliError::cli_other_error(error.to_string()).to_string(),
-            "{case}"
-        );
     }
+
+    let mut config = door.config.clone();
+    config.trusted_partner_issuers_file = Some(pins);
+    let startup = load_trusted_partner_issuers(&config)
+        .err()
+        .unwrap_or_else(|| panic!("startup accepted pins without an issuance authority"));
+    assert_eq!(
+        startup.to_string(),
+        CliError::cli_other_error(PARTNER_PINS_WITHOUT_ISSUANCE_AUTHORITY).to_string()
+    );
 }
