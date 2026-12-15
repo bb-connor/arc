@@ -230,16 +230,18 @@ fn make_post_payment_mutation_fixture(
     }));
 
     let agent = make_keypair();
-    let capability = make_capability(
-        &kernel,
-        &agent,
-        make_scope(vec![make_monetary_grant(
+    let scope = make_scope(vec![make_monetary_grant(
             "post-payment-server",
             "compute",
             100,
             1_000,
             "USD",
-        )]),
+        )]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let capability = make_capability(
+        &kernel,
+        &agent,
+        scope,
         300,
     );
     let request = make_request(request_id, &capability, "compute", "post-payment-server");

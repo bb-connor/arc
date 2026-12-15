@@ -216,7 +216,9 @@ impl Fixture {
         let agent = make_keypair();
         let mut grant = make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50);
         grant.dpop_required = dpop_required.then_some(true);
-        let cap = kernel.issue_capability(&agent.public_key(), make_scope(vec![grant]), 300)?;
+        let scope = make_scope(vec![grant]);
+        set_capability_trust_root_for_scope(&kernel, &scope);
+        let cap = kernel.issue_capability(&agent.public_key(), scope, 300)?;
         let mut intent = super::sim_payment::make_mustprepay_intent(
             "prepay-custody-intent",
             "cost-srv",

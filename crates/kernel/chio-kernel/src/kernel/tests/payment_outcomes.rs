@@ -216,7 +216,9 @@ impl Fixture {
             invocations: Arc::clone(&counters.invocations),
         }));
         let agent = make_keypair();
-        let cap = kernel.issue_capability(&agent.public_key(), make_scope(vec![grant]), 300)?;
+        let scope = make_scope(vec![grant]);
+        set_capability_trust_root_for_scope(&kernel, &scope);
+        let cap = kernel.issue_capability(&agent.public_key(), scope, 300)?;
         let mut intent = super::sim_payment::make_mustprepay_intent(
             "outcome-intent",
             "cost-srv",

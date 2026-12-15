@@ -61,8 +61,10 @@ fn build_mustprepay_fixture(cost: u64) -> MustPrepayFixture {
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", cost, "USD")));
     let agent_kp = Keypair::generate();
     let grant = make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50);
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
     MustPrepayFixture {
         kernel,
@@ -176,8 +178,10 @@ fn governed_mustprepay_quote_above_per_invocation_ceiling_is_denied() {
 
     let agent_kp = Keypair::generate();
     let grant = make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50);
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     let intent = make_mustprepay_intent("intent-over-per-call", "cost-srv", "compute", 500, "USD");
@@ -205,8 +209,10 @@ fn governed_mustprepay_quote_above_cumulative_ceiling_is_denied() {
     // The quote matches the per-invocation ceiling exactly, so only the
     // cumulative ceiling can reject it.
     let grant = make_governed_monetary_grant("cost-srv", "compute", 500, 100, "USD", 50);
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     let intent = make_mustprepay_intent("intent-over-total", "cost-srv", "compute", 500, "USD");
@@ -236,8 +242,10 @@ fn governed_mustprepay_against_cumulative_only_grant_is_denied() {
         units: 1000,
         currency: "USD".to_string(),
     });
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     let intent = make_mustprepay_intent("intent-total-only", "cost-srv", "compute", 100, "USD");
@@ -309,8 +317,10 @@ async fn sim_adapter_abort_after_dispatch_retains_authorization() {
 
     let agent_kp = Keypair::generate();
     let grant = make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50);
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     let mut intent = make_mustprepay_intent("intent-sim-abort", "cost-srv", "compute", 100, "USD");
@@ -422,12 +432,10 @@ fn mustprepay_no_budget_charge_authorizes_payment_and_stamps_receipt() {
     // Grant without monetary limits: GovernedIntentRequired + approval threshold
     // ensure validate_governed_transaction runs, but no cost ceiling means the budget
     // layer returns PreExecutionBudgetMutation::None.
+    let scope = make_scope(vec![make_no_ceiling_mustprepay_grant()]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(
-            &agent_kp.public_key(),
-            make_scope(vec![make_no_ceiling_mustprepay_grant()]),
-            3600,
-        )
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     // Intent quotes 100 USD (above threshold 50), so an approval token is required.
@@ -462,12 +470,10 @@ fn mustprepay_no_budget_charge_captures_unsettled_authorization() {
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 75, "USD")));
 
     let agent_kp = Keypair::generate();
+    let scope = make_scope(vec![make_no_ceiling_mustprepay_grant()]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(
-            &agent_kp.public_key(),
-            make_scope(vec![make_no_ceiling_mustprepay_grant()]),
-            3600,
-        )
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     let intent = make_mustprepay_intent("intent-no-charge-cap", "cost-srv", "compute", 100, "USD");
@@ -512,12 +518,10 @@ fn mustprepay_no_budget_charge_receipt_financial_deserializes_with_quote() {
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 75, "USD")));
 
     let agent_kp = Keypair::generate();
+    let scope = make_scope(vec![make_no_ceiling_mustprepay_grant()]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(
-            &agent_kp.public_key(),
-            make_scope(vec![make_no_ceiling_mustprepay_grant()]),
-            3600,
-        )
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     // The intent quotes 100 USD (quoted_cost.units == max_units).
@@ -553,12 +557,10 @@ fn mustprepay_no_budget_charge_uncapturable_authorization_denies() {
     kernel.register_tool_server(Box::new(MonetaryCostServer::new("cost-srv", 75, "USD")));
 
     let agent_kp = Keypair::generate();
+    let scope = make_scope(vec![make_no_ceiling_mustprepay_grant()]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(
-            &agent_kp.public_key(),
-            make_scope(vec![make_no_ceiling_mustprepay_grant()]),
-            3600,
-        )
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     let intent = make_mustprepay_intent("intent-no-charge-deny", "cost-srv", "compute", 100, "USD");
@@ -590,12 +592,10 @@ fn mustprepay_no_budget_charge_retains_hold_after_ambiguous_dispatch() {
     }));
 
     let agent_kp = Keypair::generate();
+    let scope = make_scope(vec![make_no_ceiling_mustprepay_grant()]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(
-            &agent_kp.public_key(),
-            make_scope(vec![make_no_ceiling_mustprepay_grant()]),
-            3600,
-        )
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     let intent =
@@ -652,12 +652,10 @@ fn governed_mustprepay_quote_above_threshold_requires_approval() {
 
     let agent_kp = Keypair::generate();
     // make_no_ceiling_mustprepay_grant gates approval above 50 units.
+    let scope = make_scope(vec![make_no_ceiling_mustprepay_grant()]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(
-            &agent_kp.public_key(),
-            make_scope(vec![make_no_ceiling_mustprepay_grant()]),
-            3600,
-        )
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     // Quote 100 > threshold 50, max_amount absent: the prepaid quote alone forces approval.
@@ -752,8 +750,10 @@ fn governed_mustprepay_rejects_quote_above_grant_ceiling() {
 
     let agent_kp = Keypair::generate();
     let grant = make_governed_monetary_grant("cost-srv", "compute", 10, 1000, "USD", 50);
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     let mut intent = make_mustprepay_intent(
@@ -790,8 +790,10 @@ fn governed_mustprepay_with_charge_below_threshold_passes_without_token() {
 
     let agent_kp = Keypair::generate();
     let grant = make_governed_monetary_grant("cost-srv", "compute", 40, 1000, "USD", 50);
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     // Quote 40 < threshold 50 and charge 10 < 50: no approval token is required.
@@ -966,12 +968,10 @@ fn settled_no_charge_mustprepay_ambiguous_dispatch_retains_payment() {
     }));
 
     let agent_kp = Keypair::generate();
+    let scope = make_scope(vec![make_no_ceiling_mustprepay_grant()]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(
-            &agent_kp.public_key(),
-            make_scope(vec![make_no_ceiling_mustprepay_grant()]),
-            3600,
-        )
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     let intent = make_mustprepay_intent("intent-settled-abort", "cost-srv", "compute", 100, "USD");
@@ -1135,8 +1135,10 @@ fn reserving_mustprepay_stamp_failure_refunds_captured_prepayment() {
 
     let agent_kp = Keypair::generate();
     let grant = make_governed_monetary_grant("cost-srv", "compute", 100, 1000, "USD", 50);
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     let intent = make_mustprepay_intent(
@@ -1240,8 +1242,10 @@ fn reserving_authorization_leaves_non_mustprepay_path_unchanged() {
     install_strict_nonce_store(&mut kernel);
 
     let grant = make_monetary_grant("cost-srv", "compute", 100, 100, "USD");
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
     let request = reserve_request("req-reserve-plain", &cap, &agent_kp);
 
@@ -1539,8 +1543,10 @@ fn aborted_settled_mustprepay_charge_refunds_the_quoted_amount(
 
     let agent_kp = Keypair::generate();
     let grant = make_governed_monetary_grant("cost-srv", "compute", 10, 1000, "USD", 50);
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
     authorize_provisional_hold(&kernel, &cap.id, 10)?;
 
@@ -1597,8 +1603,10 @@ fn aborted_settled_non_mustprepay_charge_refunds_the_charged_amount(
 
     let agent_kp = Keypair::generate();
     let grant = make_governed_monetary_grant("cost-srv", "compute", 10, 1000, "USD", 50);
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
     authorize_provisional_hold(&kernel, &cap.id, 10)?;
 
@@ -1667,98 +1675,10 @@ fn aborted_unsettled_mustprepay_charge_releases_not_refunds(
 
     let agent_kp = Keypair::generate();
     let grant = make_governed_monetary_grant("cost-srv", "compute", 10, 1000, "USD", 50);
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
-        .unwrap();
-    authorize_provisional_hold(&kernel, &cap.id, 10)?;
-
-    let intent = make_mustprepay_intent("intent-abort-release", "cost-srv", "compute", 100, "USD");
-    let request = mustprepay_tool_call("req-abort-release", &cap, &agent_kp, intent, &mut kernel);
-    let charge = make_provisional_charge(10, "USD");
-    let authorization = PaymentAuthorization {
-        authorization_id: "auth-unsettled-abort".to_string(),
-        state: crate::payment::PaymentAuthorizationState::Held,
-        metadata: serde_json::json!({ "adapter": "amount-recording" }),
-    };
-
-    kernel.unwind_pre_dispatch_monetary_invocation(
-        &request,
-        &cap,
-        Some(&charge),
-        Some(&authorization),
-        None,
-    )?;
-
-    assert_eq!(
-        release_calls.load(std::sync::atomic::Ordering::SeqCst),
-        1,
-        "an unsettled authorization must be released"
-    );
-    assert_eq!(
-        refund_calls.load(std::sync::atomic::Ordering::SeqCst),
-        0,
-        "an unsettled authorization must not be refunded"
-    );
-    Ok(())
-}
-
-// A fabricated provisional monetary budget hold used to drive
-// `authorize_payment_if_needed` directly, modelling the charge a grant with a
-// per-invocation ceiling would produce alongside a MustPrepay quote.
-fn make_provisional_charge(cost_charged: u64, currency: &str) -> BudgetChargeResult {
-    BudgetChargeResult {
-        cleanup_custody: crate::budget_store::BudgetHoldCleanupCustody::Fresh,
-        grant_index: 0,
-        cost_charged,
-        currency: currency.to_string(),
-        budget_total: Some(1000),
-        new_committed_cost_units: cost_charged,
-        budget_hold_id: "hold-provisional".to_string(),
-        authorize_metadata: BudgetCommitMetadata {
-            authority: None,
-            guarantee_level: crate::budget_store::BudgetGuaranteeLevel::SingleNodeAtomic,
-            budget_profile: crate::budget_store::BudgetAuthorityProfile::AuthoritativeHoldEvent,
-            metering_profile:
-                crate::budget_store::BudgetMeteringProfile::MaxCostPreauthorizeThenReconcileActual,
-            budget_commit_index: None,
-            event_id: None,
-            recorded_at_unix_seconds: None,
-        },
-        invocation_capture: None,
-    }
-}
-
-// Exercise the same admission check as dispatch before invoking the payment
-// adapter directly. The quoted amount and the synthetic hold are separate inputs.
-fn admitted_sim_quote(
-    kernel: &mut ChioKernel,
-    grant: ToolGrant,
-    request_id: &str,
-    intent_id: &str,
-) -> Result<(ToolCallRequest, ValidatedGovernedAdmission), Box<dyn std::error::Error>> {
-    admitted_sim_quote_with_lifetimes(kernel, grant, request_id, intent_id, 300, 300)
-}
-
-fn admitted_sim_quote_with_lifetimes(
-    kernel: &mut ChioKernel,
-    grant: ToolGrant,
-    request_id: &str,
-    intent_id: &str,
-    quote_secs: u64,
-    approval_secs: u64,
-) -> Result<(ToolCallRequest, ValidatedGovernedAdmission), Box<dyn std::error::Error>> {
-    use chio_core_types::crypto::{AuthorityRole, RoleSigner};
-    let tenant = "dispatch-fixture-tenant";
-    let agent = Keypair::generate();
-    let subject = agent.public_key();
-    let reviewer = Keypair::generate();
-    let approver = reviewer.public_key();
-    assert_ne!(subject.id(), approver.id());
-    kernel.set_governed_approval_policy(tenant.into(), vec![approver.clone()])?;
-    let policy = make_scope(vec![grant]);
-    set_capability_trust_root_for_scope(kernel, &policy);
-    let snapshot = kernel.authority_snapshot();
-    let cap = kernel.issue_capability(&subject, policy, 3600)?;
+        .issue_capability(&agent_kp.public_key(), scope, 3600)?;
     let verified = kernel.verify_capability_full_pre_admit(
         &snapshot,
         &cap,
@@ -2054,8 +1974,10 @@ fn non_mustprepay_charge_authorizes_the_charged_amount() {
 
     let agent_kp = Keypair::generate();
     let grant = make_governed_monetary_grant("cost-srv", "compute", 10, 1000, "USD", 50);
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     // No governed intent means no MustPrepay quote: the charge alone drives payment.

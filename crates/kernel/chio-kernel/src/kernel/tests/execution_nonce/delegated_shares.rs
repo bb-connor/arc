@@ -138,7 +138,9 @@ fn restart_gate_blocks_sibling_over_subscription_against_open_delegated_reserve(
     let mut kernel_before = make_kernel(config_before);
     kernel_before.register_tool_server(Box::new(MonetaryCostServer::no_cost("cost-srv")));
     kernel_before.set_budget_store_handle(Arc::clone(&budget));
-    let parent = make_capability(&kernel_before, &parent_kp, parent_scope.clone(), 300);
+    let scope = parent_scope.clone();
+    set_capability_trust_root_for_scope(&kernel_before, &scope);
+    let parent = make_capability(&kernel_before, &parent_kp, scope, 300);
     {
         let seed_store = SqliteReceiptStore::open(&receipt_path).unwrap();
         seed_store

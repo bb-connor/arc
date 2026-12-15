@@ -118,10 +118,12 @@ fn nested_security_callbacks_preserve_the_effect_boundary() -> TestResult {
         kernel.set_security_pre_dispatch_policy(SecurityPreDispatchPolicy::Enforce);
         kernel.set_security_pre_dispatch_hook(Arc::new(Hook(fault)));
         let agent = make_keypair();
+        let scope = make_scope(vec![make_grant("security-dispatch-server", "inspect")]);
+        set_capability_trust_root_for_scope(&kernel, &scope);
         let cap = make_capability(
             &kernel,
             &agent,
-            make_scope(vec![make_grant("security-dispatch-server", "inspect")]),
+            scope,
             300,
         );
         let request = make_request(
@@ -212,10 +214,12 @@ fn rejection_with_warning_logging_does_not_call_hook_name() -> TestResult {
     let mut kernel = make_kernel(make_config());
     kernel.set_security_pre_dispatch_hook(Arc::new(Hook(Fault::Reject)));
     let agent = make_keypair();
+    let scope = make_scope(vec![make_grant("srv", "tool")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = make_capability(
         &kernel,
         &agent,
-        make_scope(vec![make_grant("srv", "tool")]),
+        scope,
         300,
     );
     let request = make_request("security-logging", &cap, "tool", "srv");

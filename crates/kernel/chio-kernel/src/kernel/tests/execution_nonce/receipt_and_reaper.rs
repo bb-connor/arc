@@ -15,8 +15,10 @@ fn reserving_stamp_failure_reverses_authorized_hold() {
     // The whole grant is reservable by one authorization, so a stranded hold
     // would block every later reservation on the grant.
     let grant = make_monetary_grant("cost-srv", "compute", 100, 100, "USD");
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     let request = reserve_request("req-stamp-fail", &cap, &agent_kp);
@@ -75,8 +77,10 @@ fn reserving_stamp_failure_persists_no_reserved_receipt() {
     install_strict_nonce_store(&mut kernel);
 
     let grant = make_monetary_grant("cost-srv", "compute", 100, 100, "USD");
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     let request = reserve_request("req-stamp-no-receipt", &cap, &agent_kp);
@@ -129,8 +133,10 @@ fn reserving_receipt_persist_failure_is_nonfatal_and_reservation_reconcilable() 
     );
 
     let grant = make_monetary_grant("cost-srv", "compute", 100, 150, "USD");
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     // The reserve preflight's durable receipt persist fails. The reservation is
@@ -318,8 +324,10 @@ fn reconcile_by_nonce_budget_remaining_accounts_for_other_committed_spend() {
         Box::new(InMemoryExecutionNonceStore::from_config(&cfg)),
     );
     let grant = make_monetary_grant("cost-srv", "compute", 40, 150, "USD");
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     let reserve_a = reserve_request("req-recon-a", &cap, &agent_kp);
@@ -385,8 +393,10 @@ fn reconcile_by_nonce_no_total_cap_grant_does_not_stamp_sentinel() {
         grant.max_total_cost = None;
         grant
     };
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     let reserve = reserve_request("req-recon-no-cap", &cap, &agent_kp);
@@ -486,8 +496,10 @@ fn reconcile_by_nonce_receipt_persist_failure_still_returns_authoritative_receip
         Box::new(InMemoryExecutionNonceStore::from_config(&cfg)),
     );
     let grant = make_monetary_grant("cost-srv", "compute", 100, 150, "USD");
+    let scope = make_scope(vec![grant]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
     let cap = kernel
-        .issue_capability(&agent_kp.public_key(), make_scope(vec![grant]), 3600)
+        .issue_capability(&agent_kp.public_key(), scope, 3600)
         .unwrap();
 
     // Reserve succeeds (persist not failing yet), minting a nonce bound to the hold.
