@@ -180,7 +180,12 @@ mod tests {
         ] {
             assert!(
                 matches!(
-                    verify_wrapped_bytes(&outcome.public_key, other, &canonical, &outcome.signature),
+                    verify_wrapped_bytes(
+                        &outcome.public_key,
+                        other,
+                        &canonical,
+                        &outcome.signature
+                    ),
                     Err(chio_core::Error::SignatureRejected)
                 ),
                 "{other}"

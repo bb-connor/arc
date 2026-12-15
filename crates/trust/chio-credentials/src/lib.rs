@@ -23,8 +23,8 @@ use std::str::FromStr;
 
 use chio_core::ppm::Ppm;
 use chio_core::{
-    canonical_json_bytes,
     canonical::{CanonicalBytes, CanonicalJsonWitness},
+    canonical_json_bytes,
     crypto::{AuthorityRole, KeyId, KeySet, RoleKeyResolver, RoleSigner, Signer, SigningOutcome},
     session::{ChioIdentityAssertion, EnterpriseFederationMethod, EnterpriseIdentityContext},
     sha256_hex, ChioPortableClaimCatalog, ChioPortableIdentityBinding, PublicKey, Signature,
