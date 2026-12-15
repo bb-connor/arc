@@ -121,7 +121,7 @@ pub(crate) async fn handle_passport_issuer_jwks(
 ) -> Response {
     run_public_authority_trust_read(&state, |state, status| {
         let jwks = match status {
-            Some(status) => build_oid4vp_verifier_jwks_from_status(&state.config, status),
+            Some(status) => build_oid4vp_verifier_jwks_from_status(status),
             None => build_oid4vp_verifier_jwks(&state.config, &state.finding_challenge_clock),
         };
         match jwks {

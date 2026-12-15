@@ -117,11 +117,6 @@ impl AnchorClient {
         )
     }
 
-    pub(crate) fn get(&self, url: &str) -> Result<Vec<u8>, AnchorHttpError> {
-        let request = self.agent()?.get(url)?;
-        successful_body(self.authorized(request).call()?)
-    }
-
     pub(crate) fn post_json(&self, url: &str, body: &[u8]) -> Result<Vec<u8>, AnchorHttpError> {
         let request = self
             .authorized(self.agent()?.post(url)?)

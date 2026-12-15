@@ -25,7 +25,6 @@ use std::fs;
 #[cfg(not(unix))]
 use std::fs::OpenOptions;
 use std::path::Path;
-use std::sync::Arc;
 mod anchor_egress;
 pub mod attestation;
 mod bounded_worker_pool;
@@ -320,11 +319,11 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
+    use chio_errors::ErrorCodeSpec;
     use chio_errors::_generated::error_codes::{
         CLI_IO, CLI_YAML, GUARD_DENIED, MANIFEST_SCHEMA_INVALID, MANIFEST_SIGNATURE_INVALID,
         PROVIDER_TOOL_SERVER_ERROR, REPLAY_DETERMINISTIC_MISMATCH,
     };
-    use chio_errors::ErrorCodeSpec;
     use chio_guards::PostInvocationPipeline;
     use chio_kernel::KernelConfig;
 
