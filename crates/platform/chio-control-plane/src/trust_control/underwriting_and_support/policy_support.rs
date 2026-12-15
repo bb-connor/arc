@@ -573,6 +573,9 @@ fn derive_underwriting_signals(
 }
 
 pub(crate) fn trust_http_error_from_receipt_store(error: ReceiptStoreError) -> TrustHttpError {
+    if let Some(refused) = checkpoint_keys_unconfigured(&error) {
+        return refused;
+    }
     match error {
         ReceiptStoreError::NotFound(message) => TrustHttpError::new(StatusCode::NOT_FOUND, message),
         ReceiptStoreError::Conflict(message) => TrustHttpError::new(StatusCode::CONFLICT, message),
@@ -674,6 +677,35 @@ pub(crate) const EXPORT_ROLE_NOT_SERVICE_SIGNED: &str = "EXPORT_ROLE_NOT_SERVICE
 /// Refusal code for a capital-authority step whose principal is not pinned
 /// by the operator capital authority.
 pub(crate) const CAPITAL_PRINCIPAL_NOT_PINNED: &str = "CAPITAL_PRINCIPAL_NOT_PINNED";
+
+/// Refusal code for a checkpoint-dependent read or write on a service
+/// started without `trusted_checkpoint_keys_file`.
+pub(crate) const CHECKPOINT_KEYS_UNCONFIGURED: &str = "CHECKPOINT_KEYS_UNCONFIGURED";
+
+/// The receipt store's refusal while no `Checkpoint` keys are pinned.
+const STORE_CHECKPOINT_KEYS_UNCONFIGURED: &str = "checkpoint signer keys are not configured";
+
+/// The named 503 for a store refusal that only a pinned `Checkpoint` key set
+/// would lift. Any other error is not this refusal.
+fn checkpoint_keys_unconfigured(error: &ReceiptStoreError) -> Option<TrustHttpError> {
+    let refused = match error {
+        ReceiptStoreError::Conflict(message) => {
+            message.contains(STORE_CHECKPOINT_KEYS_UNCONFIGURED)
+        }
+        ReceiptStoreError::QuerySnapshot(error) => error
+            .to_string()
+            .contains(STORE_CHECKPOINT_KEYS_UNCONFIGURED),
+        _ => false,
+    };
+    refused.then(|| {
+        TrustHttpError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!(
+                "{CHECKPOINT_KEYS_UNCONFIGURED}: no trusted checkpoint keys file is configured; every checkpoint-dependent read and write is refused"
+            ),
+        )
+    })
+}
 
 /// Refusal code for every signed export requested outside a running trust
 /// service. Only the service holds the attestation and Capability
@@ -957,13 +989,80 @@ impl chio_core::crypto::RoleKeyResolver for LiabilityVerificationKeys<'_> {
         id: &chio_core::crypto::KeyId,
     ) -> Option<chio_core::crypto::PublicKey> {
         match role {
-            chio_core::crypto::AuthorityRole::Capability => self.capability.resolve(role, id),
-            chio_core::crypto::AuthorityRole::TrustServiceAttestation => {
-                (self.attestation.id() == *id).then(|| self.attestation.clone())
-            }
             chio_core::crypto::AuthorityRole::Subject => self.capital_principal(id),
-            _ => None,
+            _ => resolve_runtime_authority(&*self.capability, self.attestation, role, id),
         }
+    }
+}
+
+/// The trust-control runtime authority every signed export verifies under:
+/// Capability from `capability` (an issuance verification lease) and
+/// TrustServiceAttestation only as the provisioned `attestation` key, current
+/// only. Every other role resolves to nothing.
+fn resolve_runtime_authority(
+    capability: &dyn chio_core::crypto::RoleKeyResolver,
+    attestation: &chio_core::crypto::PublicKey,
+    role: chio_core::crypto::AuthorityRole,
+    id: &chio_core::crypto::KeyId,
+) -> Option<chio_core::crypto::PublicKey> {
+    match role {
+        chio_core::crypto::AuthorityRole::Capability => capability.resolve(role, id),
+        chio_core::crypto::AuthorityRole::TrustServiceAttestation => {
+            (attestation.id() == *id).then(|| attestation.clone())
+        }
+        _ => None,
+    }
+}
+
+/// The owned signed export resolver the service receipt store holds. It
+/// resolves as [`LiabilityVerificationKeys`] does for Capability and
+/// TrustServiceAttestation, reading the issuance source's current
+/// verification lease at each lookup so a rotation is seen.
+///
+/// The attestation key is bound once at startup, after the store opens.
+/// Until it is bound, or when the service has no Capability issuance source,
+/// every role resolves to nothing and the store keeps refusing signed
+/// exports.
+#[derive(Clone, Default)]
+pub(crate) struct ServiceExportSignerKeys {
+    capability: Option<Arc<crate::issuance::CapabilityIssuanceSource>>,
+    attestation: Arc<std::sync::OnceLock<chio_core::crypto::PublicKey>>,
+}
+
+impl ServiceExportSignerKeys {
+    pub(crate) fn new(capability: Option<Arc<crate::issuance::CapabilityIssuanceSource>>) -> Self {
+        Self {
+            capability,
+            attestation: Arc::default(),
+        }
+    }
+
+    /// Bind the provisioned TrustServiceAttestation key once. A second bind
+    /// to a different key refuses.
+    pub(crate) fn bind_attestation(
+        &self,
+        attestation: &chio_core::crypto::PublicKey,
+    ) -> Result<(), CliError> {
+        let bound = self.attestation.get_or_init(|| attestation.clone());
+        if bound.id() != attestation.id() {
+            return Err(CliError::cli_other_error(
+                "the signed export TrustServiceAttestation key is already bound to a different key"
+                    .to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl chio_core::crypto::RoleKeyResolver for ServiceExportSignerKeys {
+    fn resolve(
+        &self,
+        role: chio_core::crypto::AuthorityRole,
+        id: &chio_core::crypto::KeyId,
+    ) -> Option<chio_core::crypto::PublicKey> {
+        let attestation = self.attestation.get()?;
+        let lease = self.capability.as_ref()?.verification_keys().ok()?;
+        resolve_runtime_authority(&lease, attestation, role, id)
     }
 }
 
@@ -1310,6 +1409,9 @@ mod tests;
 /// Query snapshot errors carry a stable wire code; other store errors are
 /// returned as a plain 500 body.
 pub(crate) fn snapshot_error_response(error: ReceiptStoreError) -> Response {
+    if let Some(refused) = checkpoint_keys_unconfigured(&error) {
+        return refused.into_response();
+    }
     let ReceiptStoreError::QuerySnapshot(error) = error else {
         return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     };
