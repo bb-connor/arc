@@ -7,10 +7,10 @@ use chio_credentials::{
     build_agent_passport, build_portable_jwks, inspect_chio_passport_sd_jwt_vc_unverified,
     issue_chio_passport_sd_jwt_vc, issue_reputation_credential, passport_artifact_id,
     respond_to_oid4vp_request, sign_holder_key_binding, verify_oid4vp_direct_post_response,
-    AttestationWindow, ChioCredentialEvidence, PortableHolder, Oid4vpDcqlQuery, Oid4vpRequestObject, Oid4vpRequestedCredential,
-    CHIO_PASSPORT_SD_JWT_VC_FORMAT, CHIO_PASSPORT_SD_JWT_VC_TYPE,
-    OID4VP_CLIENT_ID_SCHEME_REDIRECT_URI, OID4VP_RESPONSE_MODE_DIRECT_POST_JWT,
-    OID4VP_RESPONSE_TYPE_VP_TOKEN,
+    AttestationWindow, ChioCredentialEvidence, Oid4vpDcqlQuery, Oid4vpRequestObject,
+    Oid4vpRequestedCredential, PortableHolder, CHIO_PASSPORT_SD_JWT_VC_FORMAT,
+    CHIO_PASSPORT_SD_JWT_VC_TYPE, OID4VP_CLIENT_ID_SCHEME_REDIRECT_URI,
+    OID4VP_RESPONSE_MODE_DIRECT_POST_JWT, OID4VP_RESPONSE_TYPE_VP_TOKEN,
 };
 use futures_util::FutureExt;
 use std::io::{Read, Write};
@@ -749,7 +749,10 @@ fn allowlisted_remote_issuer_verifies_end_to_end() {
         identity_assertion: None,
     };
     let response_jwt = respond_to_oid4vp_request(
-        &RoleSigner::new(AuthorityRole::ExemptJws, std::sync::Arc::new(holder_jws.clone())),
+        &RoleSigner::new(
+            AuthorityRole::ExemptJws,
+            std::sync::Arc::new(holder_jws.clone()),
+        ),
         &envelope.compact,
         &request,
         &binding,

@@ -400,8 +400,7 @@ async fn public_direct_post_refuses_untrusted_issuer_before_any_fetch() {
 
     // The verifier request carries an EMPTY issuer allowlist.
     let request = register_request(&config, Vec::new(), now);
-    let response_jwt =
-        portable_response(&passport, &issuer_url, &attacker, &holder, &request, now);
+    let response_jwt = portable_response(&passport, &issuer_url, &attacker, &holder, &request, now);
 
     let response = handle_public_submit_oid4vp_response(
         State(state_with(config, Arc::new(FixedClock::new(now)))),
@@ -436,7 +435,10 @@ async fn oid4vp_request_creation_is_refused_without_an_exempt_jws_signer() {
         axum::http::HeaderValue::from_static("Bearer token"),
     );
     let response = handle_create_oid4vp_request(
-        State(state_with(config, Arc::new(FixedClock::new(BASE_UNIX_SECS)))),
+        State(state_with(
+            config,
+            Arc::new(FixedClock::new(BASE_UNIX_SECS)),
+        )),
         headers,
         axum::Json(CreateOid4vpRequest {
             disclosure_claims: Vec::new(),
@@ -555,8 +557,14 @@ async fn public_direct_post_refuses_acceptance_past_request_expiry() {
     let passport = build_passport(&subject, base);
     let holder = portable_holder_keys(&subject, &passport, advertise_url, base);
     let request = register_request(&config, Vec::new(), base);
-    let response_jwt =
-        portable_response(&passport, advertise_url, &authority, &holder, &request, base);
+    let response_jwt = portable_response(
+        &passport,
+        advertise_url,
+        &authority,
+        &holder,
+        &request,
+        base,
+    );
 
     let clock = Arc::new(SteppingClock {
         base_secs: base,
@@ -614,8 +622,14 @@ async fn public_direct_post_refuses_credential_expired_during_the_wait() {
     let passport = build_passport_until(&subject, base, credential_valid_until);
     let holder = portable_holder_keys(&subject, &passport, advertise_url, base);
     let request = register_request(&config, Vec::new(), base);
-    let response_jwt =
-        portable_response(&passport, advertise_url, &authority, &holder, &request, base);
+    let response_jwt = portable_response(
+        &passport,
+        advertise_url,
+        &authority,
+        &holder,
+        &request,
+        base,
+    );
 
     let clock = Arc::new(SteppingClock {
         base_secs: base,
