@@ -8,14 +8,14 @@ use chio_credentials::{
     create_passport_presentation_challenge_with_reference, create_signed_passport_verifier_policy,
     ensure_signed_passport_verifier_policy_active, evaluate_agent_passport, passport_artifact_id,
     present_agent_passport, respond_to_oid4vp_request, respond_to_passport_presentation_challenge,
-    verify_agent_passport, verify_passport_presentation_response_with_policy,
-    verify_signed_oid4vp_request_object_with_any_key, verify_signed_passport_verifier_policy,
-    AgentPassport, EnterpriseIdentityProvenance, Oid4vciCredentialOffer, Oid4vciCredentialRequest,
-    Oid4vciTokenRequest, Oid4vciTokenResponse, Oid4vpPresentationVerification, Oid4vpRequestObject,
-    Oid4vpVerifierMetadata, PassportLifecycleResolution, PassportLifecycleState,
-    PassportPresentationChallenge, PassportPresentationOptions, PassportPresentationResponse,
-    PassportVerifierPolicy, PassportVerifierPolicyReference, PortableJwkSet,
-    SignedPassportVerifierPolicy, OID4VP_VERIFIER_METADATA_PATH,
+    verify_agent_passport, verify_passport_presentation_response,
+    verify_signed_oid4vp_request_object, AgentPassport, EnterpriseIdentityProvenance,
+    Oid4vciCredentialOffer, Oid4vciCredentialRequest, Oid4vciTokenRequest, Oid4vciTokenResponse,
+    Oid4vpPresentationVerification, Oid4vpRequestObject, Oid4vpVerifierMetadata,
+    PassportLifecycleResolution, PassportLifecycleState, PassportPresentationChallenge,
+    PassportPresentationOptions, PassportPresentationResponse, PassportVerifierPolicy,
+    PassportVerifierPolicyReference, PortableJwkSet, SignedPassportVerifierPolicy,
+    OID4VP_VERIFIER_METADATA_PATH,
 };
 use chio_credentials::{synthesize_trust_tier, TrustTier};
 use chio_kernel::{
@@ -34,6 +34,48 @@ use crate::trust_control::{
     CreatePassportChallengeResponse, VerifierPolicyListResponse, VerifyPassportChallengeRequest,
 };
 use crate::CliError;
+
+/// Refusal when a local passport command has no pinned credential issuers.
+pub(crate) const PASSPORT_ISSUER_PINS_REQUIRED: &str = "PASSPORT_ISSUER_PINS_REQUIRED";
+/// Refusal when a local command must trust a signed verifier policy but no
+/// policy signer is pinned.
+pub(crate) const PASSPORT_POLICY_SIGNER_PINS_REQUIRED: &str =
+    "PASSPORT_POLICY_SIGNER_PINS_REQUIRED";
+
+/// Operator pins for local passport commands. A passport, challenge or
+/// policy never supplies its own trust; only these files do. The
+/// --control-url paths use the trust service's pins instead.
+#[derive(Debug, Clone, Default, clap::Args)]
+pub(crate) struct PassportPinArgs {
+    /// pk1 key file pinning the reputation credential issuers (Capability role).
+    #[arg(long = "trusted-issuer-keys-file", value_name = "PATH")]
+    pub(crate) trusted_issuer_keys_file: Option<std::path::PathBuf>,
+    /// pk1 key file pinning the verifier policy signers (Subject role).
+    #[arg(long = "trusted-policy-signer-keys-file", value_name = "PATH")]
+    pub(crate) trusted_policy_signer_keys_file: Option<std::path::PathBuf>,
+}
+
+impl PassportPinArgs {
+    /// The pinned credential issuers, refused by name when absent.
+    pub(crate) fn issuers(&self) -> Result<chio_core::crypto::DisjointRoleKeys, CliError> {
+        let path = self.trusted_issuer_keys_file.as_deref().ok_or_else(|| {
+            CliError::policy_error(format!(
+                "{PASSPORT_ISSUER_PINS_REQUIRED}: local passport verification requires --trusted-issuer-keys-file"
+            ))
+        })?;
+        chio_control_plane::load_pinned_key_file(path, chio_core::crypto::AuthorityRole::Capability)
+    }
+
+    /// The pinned verifier policy signers, refused by name when absent.
+    pub(crate) fn policy_signers(&self) -> Result<chio_core::crypto::DisjointRoleKeys, CliError> {
+        let path = self.trusted_policy_signer_keys_file.as_deref().ok_or_else(|| {
+            CliError::policy_error(format!(
+                "{PASSPORT_POLICY_SIGNER_PINS_REQUIRED}: a signed verifier policy requires --trusted-policy-signer-keys-file"
+            ))
+        })?;
+        chio_control_plane::load_pinned_key_file(path, chio_core::crypto::AuthorityRole::Subject)
+    }
+}
 
 fn unix_now() -> Result<u64, CliError> {
     crate::input::time::seconds()
@@ -175,10 +217,6 @@ fn verifier_public_keys_from_jwks(jwks: &PortableJwkSet) -> Result<Vec<PublicKey
     Ok(keys)
 }
 
-fn load_existing_keypair(path: &Path) -> Result<Keypair, CliError> {
-    crate::load_existing_authority_keypair(path)
-}
-
 pub(crate) struct PassportPolicyCreateArgs<'a> {
     pub output: &'a Path,
     pub policy_id: &'a str,
@@ -187,6 +225,7 @@ pub(crate) struct PassportPolicyCreateArgs<'a> {
     pub policy_path: &'a Path,
     pub expires_at: u64,
     pub verifier_policies_file: Option<&'a Path>,
+    pub pins: &'a PassportPinArgs,
     pub json_output: bool,
     pub control_url: Option<&'a str>,
     pub control_token: Option<&'a str>,
@@ -202,6 +241,7 @@ pub(crate) struct PassportChallengeCreateArgs<'a> {
     pub policy_id: Option<&'a str>,
     pub verifier_policies_file: Option<&'a Path>,
     pub verifier_challenge_db: Option<&'a Path>,
+    pub pins: &'a PassportPinArgs,
     pub json_output: bool,
     pub control_url: Option<&'a str>,
     pub control_token: Option<&'a str>,
@@ -228,6 +268,9 @@ pub(crate) struct PassportOid4vpRespondArgs<'a> {
     pub same_device_url: Option<&'a str>,
     pub cross_device_url: Option<&'a str>,
     pub holder_seed_file: &'a Path,
+    pub holder_binding: &'a Path,
+    pub holder_subject_key: &'a PublicKey,
+    pub trusted_portable_issuer_keys_file: &'a Path,
     pub output: Option<&'a Path>,
     pub submit: bool,
     pub submit_url: Option<&'a str>,
@@ -281,6 +324,7 @@ fn resolve_passport_lifecycle(
     control_url: Option<&str>,
     _control_token: Option<&str>,
     required: bool,
+    issuers: &dyn chio_core::crypto::RoleKeyResolver,
 ) -> Result<Option<PassportLifecycleResolution>, CliError> {
     if let Some(url) = control_url {
         let client = crate::trust_control::service_runtime::client::build_public_client(url)?;
@@ -312,7 +356,7 @@ fn resolve_passport_lifecycle(
         return Ok(None);
     };
     let registry = load_passport_status_registry_for_admin(path)?;
-    let mut lifecycle = registry.resolve_for_passport(passport, at)?;
+    let mut lifecycle = registry.resolve_for_passport(passport, at, issuers)?;
     lifecycle.source = Some(format!("registry:{}", path.display()));
     chio_control_plane::passport_revocation::check_presented_passport_revocation(
         path, &lifecycle, passport,
@@ -535,13 +579,15 @@ pub(crate) fn cmd_passport_verify(
     input: &Path,
     at: Option<u64>,
     passport_statuses_file: Option<&Path>,
+    pins: &PassportPinArgs,
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let passport: AgentPassport = crate::input::json(&crate::input::read(input)?)?;
     let now = crate::input::time::seconds_or(at)?;
-    let mut verification = verify_agent_passport(&passport, now)
+    let issuers = pins.issuers()?;
+    let mut verification = verify_agent_passport(&passport, &issuers, now)
         .map_err(|error| CliError::policy_error(error.to_string()))?;
     verification.passport_lifecycle = resolve_passport_lifecycle(
         &passport,
@@ -550,6 +596,7 @@ pub(crate) fn cmd_passport_verify(
         control_url,
         control_token,
         false,
+        &issuers,
     )?;
     let (enterprise_provenance_count, enterprise_provider_ids) =
         summarize_enterprise_provenance(&verification.enterprise_identity_provenance);
@@ -600,19 +647,21 @@ pub(crate) fn cmd_passport_evaluate(
     policy_path: &Path,
     at: Option<u64>,
     passport_statuses_file: Option<&Path>,
+    pins: &PassportPinArgs,
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let passport: AgentPassport = crate::input::json(&crate::input::read(input)?)?;
-    let policy = load_passport_verifier_policy(policy_path)?;
+    let policy = load_passport_verifier_policy(policy_path, pins)?;
+    let issuers = pins.issuers()?;
     let now = crate::input::time::seconds_or(at)?;
     require_passport_lifecycle_source(
         policy.require_active_lifecycle,
         passport_statuses_file,
         control_url,
     )?;
-    let mut evaluation = evaluate_agent_passport(&passport, now, &policy)
+    let mut evaluation = evaluate_agent_passport(&passport, &issuers, now, &policy)
         .map_err(|error| CliError::policy_error(error.to_string()))?;
     let lifecycle = resolve_passport_lifecycle(
         &passport,
@@ -621,6 +670,7 @@ pub(crate) fn cmd_passport_evaluate(
         control_url,
         control_token,
         policy.require_active_lifecycle,
+        &issuers,
     )?;
     apply_passport_lifecycle_to_evaluation(&mut evaluation, lifecycle);
 
@@ -708,10 +758,11 @@ pub(crate) fn cmd_passport_present(
     output: &Path,
     issuers: &[String],
     max_credentials: Option<usize>,
+    pins: &PassportPinArgs,
     json_output: bool,
 ) -> Result<(), CliError> {
     let passport: AgentPassport = crate::input::json(&crate::input::read(input)?)?;
-    verify_agent_passport(&passport, unix_now()?)?;
+    verify_agent_passport(&passport, &pins.issuers()?, unix_now()?)?;
 
     let presented = present_agent_passport(
         &passport,
@@ -934,14 +985,20 @@ pub(crate) fn cmd_passport_issuance_credential_redeem(
 #[path = "passport/verifier.rs"]
 pub(crate) mod verifier;
 
-fn load_passport_verifier_policy(path: &Path) -> Result<PassportVerifierPolicy, CliError> {
+fn load_passport_verifier_policy(
+    path: &Path,
+    pins: &PassportPinArgs,
+) -> Result<PassportVerifierPolicy, CliError> {
     let value: serde_json::Value = crate::input::config::load(path)?;
     if ["body", "signature", "signer_key"]
         .iter()
         .any(|key| value.get(key).is_some())
     {
         let document: SignedPassportVerifierPolicy = crate::input::project(value)?;
-        verify_signed_passport_verifier_policy(&document)?;
+        chio_control_plane::passport_verifier::verify_trusted_passport_verifier_policy(
+            &document,
+            &pins.policy_signers()?,
+        )?;
         Ok(document.body.policy)
     } else {
         crate::input::project(value)
@@ -951,6 +1008,7 @@ fn load_passport_verifier_policy(path: &Path) -> Result<PassportVerifierPolicy, 
 fn resolve_challenge_policy_local(
     challenge: &PassportPresentationChallenge,
     verifier_policies_file: Option<&Path>,
+    pins: &PassportPinArgs,
     now: u64,
 ) -> Result<(Option<PassportVerifierPolicy>, Option<String>), CliError> {
     if let Some(policy) = challenge.policy.as_ref() {
@@ -961,7 +1019,7 @@ fn resolve_challenge_policy_local(
     };
     let path = require_verifier_policy_registry_path(verifier_policies_file)?;
     let registry = load_verifier_policy_registry_for_admin(path)?;
-    let document = registry.active_policy(&reference.policy_id, now)?;
+    let document = registry.active_policy(&reference.policy_id, now, &pins.policy_signers()?)?;
     if document.body.verifier != challenge.verifier {
         return Err(CliError::policy_error(format!(
             "verifier policy `{}` is bound to verifier `{}` but challenge expects `{}`",
@@ -980,14 +1038,37 @@ mod passport_error_classification_tests {
     use super::*;
     use chio_credentials::CredentialError;
 
+    fn pins_file(dir: &Path, keys: &[PublicKey]) -> std::path::PathBuf {
+        let path = dir.join(format!("pins-{}.json", keys.len()));
+        let texts: Vec<String> = keys.iter().map(PublicKey::to_text).collect();
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({ "signerPublicKeys": texts })).unwrap(),
+        )
+        .unwrap();
+        path
+    }
+
     #[test]
     fn signed_policy_failures_never_fall_back_to_bare_policy() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("policy.json");
         let policy = PassportVerifierPolicy::default();
+        let unpinned = PassportPinArgs::default();
         std::fs::write(&path, serde_json::to_vec(&policy).unwrap()).unwrap();
-        assert_eq!(load_passport_verifier_policy(&path).unwrap(), policy);
-        let signer = Keypair::from_seed(&[43; 32]);
+        assert_eq!(
+            load_passport_verifier_policy(&path, &unpinned).unwrap(),
+            policy
+        );
+        let keypair = Keypair::from_seed(&[43; 32]);
+        let signer = chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Subject,
+            std::sync::Arc::new(keypair.clone()),
+        );
+        let pins = PassportPinArgs {
+            trusted_policy_signer_keys_file: Some(pins_file(dir.path(), &[keypair.public_key()])),
+            ..PassportPinArgs::default()
+        };
         let mut signed = create_signed_passport_verifier_policy(
             &signer,
             "test-policy",
@@ -998,15 +1079,42 @@ mod passport_error_classification_tests {
         )
         .unwrap();
         std::fs::write(&path, serde_json::to_vec(&signed).unwrap()).unwrap();
-        assert_eq!(load_passport_verifier_policy(&path).unwrap(), policy);
+        assert_eq!(load_passport_verifier_policy(&path, &pins).unwrap(), policy);
+        // A signed policy never loads without pinned signers.
+        let refused = load_passport_verifier_policy(&path, &unpinned).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains(&format!("{PASSPORT_POLICY_SIGNER_PINS_REQUIRED}: ")),
+            "{refused}"
+        );
+        // A policy signed by an unpinned key is refused by name.
+        let foreign = PassportPinArgs {
+            trusted_policy_signer_keys_file: Some(pins_file(
+                dir.path(),
+                &[
+                    Keypair::from_seed(&[44; 32]).public_key(),
+                    Keypair::from_seed(&[45; 32]).public_key(),
+                ],
+            )),
+            ..PassportPinArgs::default()
+        };
+        let refused = load_passport_verifier_policy(&path, &foreign).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("passport_verifier_policy_signer_untrusted"),
+            "{refused}"
+        );
         signed.body.expires_at = 21;
         std::fs::write(&path, serde_json::to_vec(&signed).unwrap()).unwrap();
-        assert!(matches!(
-            load_passport_verifier_policy(&path),
-            Err(CliError::Credential(
-                CredentialError::InvalidSignedVerifierPolicySignature
-            ))
-        ));
+        let refused = load_passport_verifier_policy(&path, &pins).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains(&CredentialError::InvalidSignedVerifierPolicySignature.to_string()),
+            "{refused}"
+        );
     }
 
     const CLI_CREDENTIAL_CODE: &str = "CHIO-CLI-CREDENTIAL";

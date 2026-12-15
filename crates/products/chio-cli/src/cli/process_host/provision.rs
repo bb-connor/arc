@@ -74,6 +74,39 @@ pub(super) fn process_identity(path: &Path, process: &str) -> Result<RoleSigner,
     })
 }
 
+/// Install the host's process identities in `registry` for this run: the
+/// root and every configured child, then each spawn template's pool of
+/// operator-provisioned Subject seed files. The journal records key ids
+/// only, and a consumed pool identity is never offered again.
+pub(super) fn install_process_signers(
+    config: &Config,
+    registry: &chio_process::ProcessRegistry,
+) -> Result<(), CliError> {
+    let mut identities = vec![(
+        "root".to_owned(),
+        Arc::new(process_identity(&config.root_subject_seed_file, "root")?),
+    )];
+    for child in &config.children {
+        identities.push((
+            child.id.clone(),
+            Arc::new(process_identity(&child.subject_seed_file, &child.id)?),
+        ));
+    }
+    registry.provision_signers(&identities).map_err(error)?;
+    for template in &config.spawn_templates {
+        let pool = template
+            .subject_seed_files
+            .iter()
+            .enumerate()
+            .map(|(index, path)| {
+                process_identity(path, &format!("{} pool {index}", template.id)).map(Arc::new)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        registry.add_spawn_pool(&template.id, pool).map_err(error)?;
+    }
+    Ok(())
+}
+
 /// What a child is granted: its tool routes and its budget share.
 pub(super) struct ChildGrant<'a> {
     pub tools: &'a [Route],
@@ -84,12 +117,12 @@ pub(super) fn child_capability(
     parent: &CapabilityToken,
     parent_key: &RoleSigner,
     child: ChildGrant<'_>,
-    subject: &RoleSigner,
+    subject: &chio_core_types::crypto::PublicKey,
     issuer: &RoleSigner,
     manifests: &[ToolManifest],
 ) -> Result<CapabilityToken, CliError> {
     let scope = select_scope(&parent.scope, child.tools, manifests)?;
-    let subject_key = subject.public_key()?;
+    let subject_key = subject.clone();
     let delegation = delegate(
         parent,
         &scope,
@@ -225,7 +258,7 @@ pub(super) fn init(
                 tools: &child.tools,
                 budget_share_bps: child.budget_share_bps,
             },
-            &subject,
+            &subject.public_key()?,
             &issuer,
             &manifests,
         )?;
@@ -245,11 +278,7 @@ pub(super) fn init(
             .map_err(error)?;
     }
     if !config.spawn_templates.is_empty() || config.native_broker.is_some() {
-        let keys: Vec<_> = identities
-            .iter()
-            .map(|(id, (_, key))| (id.clone(), key))
-            .collect();
-        runtime.registry().provision_signers(&keys).map_err(error)?;
+        install_process_signers(&config, &runtime.registry())?;
     }
     let record = Record {
         config,

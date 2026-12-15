@@ -12,7 +12,7 @@ pub(crate) fn dispatch_did(command: DidCommands, json_output: bool) -> Result<()
             passport_status_urls,
         } => did::cmd_did_resolve(
             did.as_deref(),
-            public_key.as_deref(),
+            &public_key,
             &receipt_log_urls,
             &passport_status_urls,
             json_output,
@@ -49,10 +49,12 @@ pub(crate) fn dispatch_passport(
             input,
             at,
             passport_statuses_file,
+            pins,
         } => passport::cmd_passport_verify(
             &input,
             at,
             passport_statuses_file.as_deref(),
+            &pins,
             json_output,
             control_url.as_deref(),
             control_token.as_deref(),
@@ -62,11 +64,13 @@ pub(crate) fn dispatch_passport(
             policy,
             at,
             passport_statuses_file,
+            pins,
         } => passport::cmd_passport_evaluate(
             &input,
             &policy,
             at,
             passport_statuses_file.as_deref(),
+            &pins,
             json_output,
             control_url.as_deref(),
             control_token.as_deref(),
@@ -76,9 +80,15 @@ pub(crate) fn dispatch_passport(
             output,
             issuers,
             max_credentials,
-        } => {
-            passport::cmd_passport_present(&input, &output, &issuers, max_credentials, json_output)
-        }
+            pins,
+        } => passport::cmd_passport_present(
+            &input,
+            &output,
+            &issuers,
+            max_credentials,
+            &pins,
+            json_output,
+        ),
         PassportCommands::Policy { command } => match command {
             PassportPolicyCommands::Create {
                 output,
@@ -88,6 +98,7 @@ pub(crate) fn dispatch_passport(
                 policy,
                 expires_at,
                 verifier_policies_file,
+                pins,
             } => {
                 passport::verifier::cmd_passport_policy_create(passport::PassportPolicyCreateArgs {
                     output: &output,
@@ -97,13 +108,14 @@ pub(crate) fn dispatch_passport(
                     policy_path: &policy,
                     expires_at,
                     verifier_policies_file: verifier_policies_file.as_deref(),
+                    pins: &pins,
                     json_output,
                     control_url: control_url.as_deref(),
                     control_token: control_token.as_deref(),
                 })
             }
-            PassportPolicyCommands::Verify { input, at } => {
-                passport::verifier::cmd_passport_policy_verify(&input, at, json_output)
+            PassportPolicyCommands::Verify { input, at, pins } => {
+                passport::verifier::cmd_passport_policy_verify(&input, at, &pins, json_output)
             }
             PassportPolicyCommands::List {
                 verifier_policies_file,
@@ -126,8 +138,10 @@ pub(crate) fn dispatch_passport(
             PassportPolicyCommands::Upsert {
                 input,
                 verifier_policies_file,
+                pins,
             } => passport::verifier::cmd_passport_policy_upsert(
                 &input,
+                &pins,
                 json_output,
                 verifier_policies_file.as_deref(),
                 control_url.as_deref(),
@@ -155,6 +169,7 @@ pub(crate) fn dispatch_passport(
                 policy_id,
                 verifier_policies_file,
                 verifier_challenge_db,
+                pins,
             } => passport::verifier::cmd_passport_challenge_create(
                 passport::PassportChallengeCreateArgs {
                     output: &output,
@@ -166,6 +181,7 @@ pub(crate) fn dispatch_passport(
                     policy_id: policy_id.as_deref(),
                     verifier_policies_file: verifier_policies_file.as_deref(),
                     verifier_challenge_db: verifier_challenge_db.as_deref(),
+                    pins: &pins,
                     json_output,
                     control_url: control_url.as_deref(),
                     control_token: control_token.as_deref(),
@@ -178,6 +194,7 @@ pub(crate) fn dispatch_passport(
                 holder_seed_file,
                 output,
                 at,
+                pins,
             } => passport::verifier::cmd_passport_challenge_respond(
                 &input,
                 challenge.as_deref(),
@@ -185,6 +202,7 @@ pub(crate) fn dispatch_passport(
                 &holder_seed_file,
                 &output,
                 at,
+                &pins,
                 json_output,
             ),
             PassportChallengeCommands::Submit { input, submit_url } => {
@@ -197,6 +215,7 @@ pub(crate) fn dispatch_passport(
                 verifier_challenge_db,
                 passport_statuses_file,
                 at,
+                pins,
             } => passport::verifier::cmd_passport_challenge_verify(
                 &input,
                 challenge.as_deref(),
@@ -204,6 +223,7 @@ pub(crate) fn dispatch_passport(
                 verifier_challenge_db.as_deref(),
                 passport_statuses_file.as_deref(),
                 at,
+                &pins,
                 json_output,
                 control_url.as_deref(),
                 control_token.as_deref(),
@@ -215,11 +235,13 @@ pub(crate) fn dispatch_passport(
                 passport_statuses_file,
                 resolve_urls,
                 cache_ttl_secs,
+                pins,
             } => passport::verifier::cmd_passport_status_publish(
                 &input,
                 passport_statuses_file.as_deref(),
                 &resolve_urls,
                 cache_ttl_secs,
+                &pins,
                 json_output,
                 control_url.as_deref(),
                 control_token.as_deref(),
@@ -342,6 +364,9 @@ pub(crate) fn dispatch_passport(
                 same_device_url,
                 cross_device_url,
                 holder_seed_file,
+                holder_binding,
+                holder_subject_key,
+                trusted_portable_issuer_keys_file,
                 output,
                 submit,
                 submit_url,
@@ -353,6 +378,9 @@ pub(crate) fn dispatch_passport(
                     same_device_url: same_device_url.as_deref(),
                     cross_device_url: cross_device_url.as_deref(),
                     holder_seed_file: &holder_seed_file,
+                    holder_binding: &holder_binding,
+                    holder_subject_key: &holder_subject_key,
+                    trusted_portable_issuer_keys_file: &trusted_portable_issuer_keys_file,
                     output: output.as_deref(),
                     submit,
                     submit_url: submit_url.as_deref(),

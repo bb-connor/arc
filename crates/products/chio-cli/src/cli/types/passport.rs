@@ -45,6 +45,8 @@ pub(crate) enum PassportCommands {
         /// Local passport lifecycle registry file to inspect when not using --control-url.
         #[arg(long)]
         passport_statuses_file: Option<PathBuf>,
+        #[command(flatten)]
+        pins: crate::passport::PassportPinArgs,
     },
 
     /// Evaluate a passport against a relying-party verifier policy.
@@ -61,6 +63,8 @@ pub(crate) enum PassportCommands {
         /// Local passport lifecycle registry file to inspect when not using --control-url.
         #[arg(long)]
         passport_statuses_file: Option<PathBuf>,
+        #[command(flatten)]
+        pins: crate::passport::PassportPinArgs,
     },
 
     /// Produce a filtered presentation from an existing passport.
@@ -77,6 +81,8 @@ pub(crate) enum PassportCommands {
         /// Maximum number of credentials to include in the presentation.
         #[arg(long)]
         max_credentials: Option<usize>,
+        #[command(flatten)]
+        pins: crate::passport::PassportPinArgs,
     },
 
     /// Create, verify, and manage signed verifier-policy artifacts.
@@ -141,6 +147,8 @@ pub(crate) enum PassportChallengeCommands {
         /// Optional SQLite challenge-state database used for replay-safe local verification.
         #[arg(long)]
         verifier_challenge_db: Option<PathBuf>,
+        #[command(flatten)]
+        pins: crate::passport::PassportPinArgs,
     },
 
     /// Respond to a presentation challenge using the passport subject key.
@@ -163,6 +171,8 @@ pub(crate) enum PassportChallengeCommands {
         /// Response timestamp override in Unix seconds. Defaults to now.
         #[arg(long)]
         at: Option<u64>,
+        #[command(flatten)]
+        pins: crate::passport::PassportPinArgs,
     },
 
     /// Submit a signed challenge response to a public verifier transport URL.
@@ -195,6 +205,8 @@ pub(crate) enum PassportChallengeCommands {
         /// Verification timestamp override in Unix seconds. Defaults to now.
         #[arg(long)]
         at: Option<u64>,
+        #[command(flatten)]
+        pins: crate::passport::PassportPinArgs,
     },
 }
 
@@ -264,6 +276,16 @@ pub(crate) enum PassportOid4vpCommands {
         /// Response timestamp override in Unix seconds. Defaults to now.
         #[arg(long)]
         at: Option<u64>,
+        /// The holder key binding the native subject signed for this
+        /// portable key (SignedHolderKeyBinding JSON).
+        #[arg(long)]
+        holder_binding: PathBuf,
+        /// pk1 of the holder's native passport subject key (Subject role).
+        #[arg(long, value_parser = crate::cert::parse_trusted_pk1)]
+        holder_subject_key: chio_core::crypto::PublicKey,
+        /// pk1 key file pinning the portable credential issuer JWS keys.
+        #[arg(long)]
+        trusted_portable_issuer_keys_file: PathBuf,
     },
 
     /// Submit a previously created OID4VP response JWT.
@@ -309,6 +331,8 @@ pub(crate) enum PassportPolicyCommands {
         /// Optional local verifier policy registry to update after creation.
         #[arg(long)]
         verifier_policies_file: Option<PathBuf>,
+        #[command(flatten)]
+        pins: crate::passport::PassportPinArgs,
     },
 
     /// Verify a signed verifier-policy artifact.
@@ -319,6 +343,8 @@ pub(crate) enum PassportPolicyCommands {
         /// Verification timestamp override in Unix seconds. Defaults to now.
         #[arg(long)]
         at: Option<u64>,
+        #[command(flatten)]
+        pins: crate::passport::PassportPinArgs,
     },
 
     /// List verifier-policy artifacts from a local registry or remote service.
@@ -346,6 +372,8 @@ pub(crate) enum PassportPolicyCommands {
         /// Local verifier policy registry file to update when not using --control-url.
         #[arg(long)]
         verifier_policies_file: Option<PathBuf>,
+        #[command(flatten)]
+        pins: crate::passport::PassportPinArgs,
     },
 
     /// Delete one verifier-policy artifact from a local registry or remote service.
@@ -375,6 +403,8 @@ pub(crate) enum PassportStatusCommands {
         /// Optional cache TTL verifiers may apply to lifecycle state.
         #[arg(long)]
         cache_ttl_secs: Option<u64>,
+        #[command(flatten)]
+        pins: crate::passport::PassportPinArgs,
     },
 
     /// List lifecycle records from a local registry or remote service.

@@ -1523,7 +1523,7 @@ pub(crate) fn parse_capital_authority_keys(
     let parsed = keys
         .iter()
         .map(|key| {
-            chio_core::crypto::PublicKey::from_hex(key).map_err(|error| {
+            chio_core::crypto::PublicKey::from_text(key).map_err(|error| {
                 CliError::cli_other_error(format!(
                     "invalid --capital-authority-key `{key}`: {error}"
                 ))

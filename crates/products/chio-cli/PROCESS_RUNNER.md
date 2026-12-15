@@ -323,16 +323,28 @@ restart loop can end incomplete while preserving the original effect identity.
 ## Adaptive child work
 
 Add `spawn_templates` to a new host configuration. Each template gives a
-concrete set of tool routes and a maximum budget share. For example, a
-template named `reader` can select only `reports/read`:
+concrete set of tool routes, a maximum budget share and a pool of existing
+`subject` role seed files for its children. For example, a template named
+`reader` can select only `reports/read`:
 
 ```json
 "spawn_templates": [{
   "id": "reader",
   "tools": [{"server_id": "reports", "tool_name": "read"}],
-  "max_budget_share_bps": 3000
+  "max_budget_share_bps": 3000,
+  "subject_seed_files": [
+    "/private/operator/reader-1.subject.seed",
+    "/private/operator/reader-2.subject.seed"
+  ]
 }]
 ```
+
+Each dynamic child consumes one pool file as its identity for life. The host
+records the consumed key id durably before signing and never offers that file
+again, including after a restart. When every file is consumed, the next spawn
+refuses with `SPAWN_IDENTITY_POOL_EXHAUSTED`; provision a larger pool in a new
+host. Pools hold 1 to 128 distinct absolute paths, created with
+`chio key generate --role subject`.
 
 The host advertises `chio-process/spawn_reader` and
 `chio-process/wait_children`. Grant these routes in the policy and select

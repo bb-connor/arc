@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, RoleSigner, Signer};
 use chio_kernel::{
     KernelError, NestedFlowBridge, ToolInvocationContext, ToolInvocationCost, ToolServerConnection,
 };
@@ -23,7 +23,7 @@ pub(super) struct Service {
     registry: ProcessRegistry,
     templates: Vec<SpawnTemplate>,
     supervised_children: bool,
-    issuer: Keypair,
+    issuer: RoleSigner,
     manifests: Vec<ToolManifest>,
     journal: PathBuf,
     active: Mutex<Option<ActiveRun>>,
@@ -39,7 +39,7 @@ impl Service {
         registry: ProcessRegistry,
         templates: Vec<SpawnTemplate>,
         supervised_children: bool,
-        issuer: Keypair,
+        issuer: RoleSigner,
         manifests: Vec<ToolManifest>,
         journal: PathBuf,
     ) -> Self {
@@ -144,6 +144,9 @@ impl Service {
         if input.budget_share_bps > template.max_budget_share_bps {
             return Err(ProcessError::Limit("template budget share"));
         }
+        // Children verify under the kernel's own Capability key.
+        let capability_keys =
+            DisjointRoleKeys::from_pins([(AuthorityRole::Capability, self.issuer.public_key()?)])?;
         let child = self.registry.submit_child(
             ChildSubmission {
                 context,
@@ -151,6 +154,7 @@ impl Service {
                 input: &input.input,
                 budget_share_bps: input.budget_share_bps,
                 max_submissions: active.max_submissions,
+                capability_keys: Some(&capability_keys),
             },
             |parent, signer, subject| {
                 super::provision::child_capability(

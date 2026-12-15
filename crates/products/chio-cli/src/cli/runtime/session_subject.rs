@@ -5,7 +5,7 @@ pub(crate) fn resolve_agent_subject(
     capabilities: &[policy::DefaultCapability],
 ) -> Result<chio_core::PublicKey, CliError> {
     if let Some(key) = configured_key {
-        return Ok(chio_core::PublicKey::from_hex(key)?);
+        return Ok(chio_core::PublicKey::from_text(key)?);
     }
     if capabilities.iter().any(|capability| {
         capability
