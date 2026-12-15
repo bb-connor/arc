@@ -411,6 +411,15 @@ pub(crate) fn write_trust_service_authority_seed(receipt_db_path: &Path) -> Path
     authority_seed_path
 }
 
+/// `trust serve` arguments enrolling the test kernel's Receipt key, the key
+/// every support receipt maker signs with.
+pub(crate) fn trusted_receipt_key_args() -> Vec<String> {
+    vec![
+        "--trusted-receipt-key".to_string(),
+        test_kernel_keypair().public_key().to_text(),
+    ]
+}
+
 /// The test trust service's attestation seed file beside `receipt_db_path`,
 /// written once and reused when the service restarts over the same store.
 pub(crate) fn trust_service_attestation_seed_file(receipt_db_path: &Path) -> String {
@@ -462,6 +471,7 @@ pub(crate) fn spawn_trust_service(
             &trust_service_attestation_seed_file(receipt_db_path),
         ])
         .args(capital_authority_key_args())
+        .args(trusted_receipt_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
