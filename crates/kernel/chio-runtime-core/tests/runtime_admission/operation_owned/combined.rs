@@ -165,20 +165,28 @@ impl CombinedFixture {
             &self.origin_key,
         )?;
         let peer = trust.accept_envelope(&envelope, "kernel.buyer", NOW / 1000)?;
+        // The host DSSE key is the treaty's Org B signer; its Receipt key is
+        // independent of both DSSE keys.
+        let receipt_key = Keypair::generate();
+        let authorities =
+            test_federated_kernel_authorities(receipt_key.clone(), self.local_key.clone())?;
         let mut kernel = self
             .inner
-            .kernel_with_key(hook, true, false, self.local_key.clone())?
+            .kernel_with_authorities(hook, true, false, authorities)?
             .with_federation_peers(vec![peer]);
         kernel.require_swarm_admission();
-        let receipts =
-            SqliteReceiptStore::open(self.inner._directory.path().join("receipts.sqlite3"))?;
+        let receipts = SqliteReceiptStore::open(
+            self.inner._directory.path().join("receipts.sqlite3"),
+            crate::kernel_receipt_trust(&kernel)?,
+        )?;
         receipts.flush_receipt_writes()?;
         kernel.set_receipt_store(Box::new(receipts))?;
         kernel.set_federation_cosigner(Arc::new(InProcessCoSigner::new(
             "kernel.buyer",
-            self.origin_key.clone(),
+            RoleSigner::new(AuthorityRole::ExemptDsse, Arc::new(self.origin_key.clone())),
             self.local_key.public_key(),
-        )));
+            receipt_key.public_key(),
+        )?));
         Ok(kernel)
     }
 
@@ -210,7 +218,7 @@ fn combined_owned_dispatch_retains_all_three_resources_and_replays_without_reacq
     )?;
     assert_eq!(response.verdict, Verdict::Allow, "{response:#?}");
     assert_eq!(fixture.inner.invocations.load(Ordering::SeqCst), 1);
-    assert!(response.receipt.verify_integrity_embedded_key()?);
+    assert!(crate::verify_kernel_receipt(&kernel, &response.receipt)?);
     assert!(kernel
         .federation_dsse_envelope(&response.receipt.id)
         .is_some());
@@ -303,7 +311,7 @@ fn combined_owned_denial_panic_and_source_loss_release_every_resource() -> TestR
         )?;
         assert_eq!(response.verdict, Verdict::Deny, "{response:#?}");
         assert_eq!(fixture.inner.invocations.load(Ordering::SeqCst), 0);
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        assert!(crate::verify_kernel_receipt(&kernel, &response.receipt)?);
         let history = faults::history(&fixture.inner)?;
         assert_eq!(history.len(), 1, "failure must follow actual acquisition");
         assert_eq!(history[0].intent.resources().len(), 3);

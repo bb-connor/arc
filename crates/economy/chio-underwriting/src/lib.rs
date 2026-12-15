@@ -50,6 +50,7 @@ pub use premium::{
 };
 
 use serde::{Deserialize, Serialize};
+use chio_core_types::Ppm;
 
 use crate::appraisal::AttestationVerifierFamily;
 use crate::capability::runtime_attestation::RuntimeAssuranceTier;
@@ -228,7 +229,7 @@ pub struct UnderwritingReceiptEvidence {
 #[serde(rename_all = "camelCase")]
 pub struct UnderwritingReputationEvidence {
     pub subject_key: String,
-    pub effective_score: f64,
+    pub effective_score_ppm: Ppm,
     pub probationary: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_tier: Option<String>,

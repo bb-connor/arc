@@ -101,6 +101,13 @@ pub(crate) struct CheckpointKeys<'a> {
     )>,
 }
 
+/// Receipt trust and checkpoint keys that one verification runs under.
+#[derive(Clone, Copy)]
+pub(crate) struct ReceiptVerifyKeys<'a> {
+    pub(crate) trusted: &'a std::sync::Arc<chio_kernel::receipt_store::TrustedKernelKeys>,
+    pub(crate) checkpoints: &'a CheckpointKeys<'a>,
+}
+
 impl<'a> CheckpointKeys<'a> {
     pub(crate) fn new(
         checkpoints: &'a (dyn chio_core::crypto::RoleKeyResolver + Send + Sync),

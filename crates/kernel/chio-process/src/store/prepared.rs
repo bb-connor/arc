@@ -57,7 +57,7 @@ impl Store {
             |row| row.get::<_, String>(0),
         )?);
         let key = Keypair::from_seed_hex(&seed)?;
-        if key.public_key() != process.capability.subject {
+        if key.public_key().id() != process.capability.subject {
             return Err(ProcessError::Conflict);
         }
         let value = prepare(&process.capability, &key)?;

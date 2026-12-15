@@ -53,7 +53,7 @@ fn preparation_resolves_the_archived_version_after_the_issuer_advances() -> Test
     authority.work_graph_store().advance(
         &canonical_test_hash(&prior)?,
         next.clone(),
-        &trusted_swarm_witness_keys(),
+        &swarm_witness_pins()?,
         &authority.mutation_fence(),
         NOW,
     )?;
@@ -69,7 +69,7 @@ fn an_unissued_successor_is_refused_at_preparation() -> TestResult {
     let _clock = chio_test_support::clock::scope_unix_secs(NOW / 1000);
     let directory = tempfile::tempdir()?;
     let (prior, next) = treaty_versions()?;
-    verify_swarm_authority_extension(&prior, &next, &trusted_swarm_witness_keys(), NOW)?;
+    verify_swarm_authority_extension(&prior, &next, &swarm_witness_pins()?, NOW)?;
     let authority = issuer(directory.path())?;
     issue_root(&authority, &prior)?;
     let code = preparation_failure_code(Some(graphs(&authority)), &prior)?;
