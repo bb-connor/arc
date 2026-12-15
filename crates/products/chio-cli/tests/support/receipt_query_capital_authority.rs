@@ -1,4 +1,4 @@
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair};
 pub(crate) use chio_kernel::{CapitalExecutionAuthorityStep, CapitalExecutionRole};
 
 pub(crate) fn signed_capital_authority_chain(
@@ -10,11 +10,14 @@ pub(crate) fn signed_capital_authority_chain(
 ) -> (Vec<CapitalExecutionAuthorityStep>, String) {
     let owner = capital_owner_keypair();
     let custodian = capital_custodian_keypair();
-    let custodian_id = custodian.public_key().to_hex();
+    let owner_id = owner.public_key().id();
+    let custodian_key_id = custodian.public_key().id();
+    let custodian_id = custodian_key_id.to_hex();
     let authority_chain = vec![
         CapitalExecutionAuthorityStep::signed(
             owner_role,
-            &owner,
+            &owner_id,
+            &super::receipt_query::role_signer(AuthorityRole::Subject, &owner),
             owner_approved_at,
             owner_expires_at,
             None,
@@ -22,7 +25,8 @@ pub(crate) fn signed_capital_authority_chain(
         .expect("sign capital owner authority step"),
         CapitalExecutionAuthorityStep::signed(
             CapitalExecutionRole::Custodian,
-            &custodian,
+            &custodian_key_id,
+            &super::receipt_query::role_signer(AuthorityRole::Subject, &custodian),
             custodian_approved_at,
             custodian_expires_at,
             None,
@@ -48,7 +52,7 @@ pub(crate) fn capital_authority_key_args() -> Vec<String> {
         .flat_map(|keypair| {
             [
                 "--capital-authority-key".to_string(),
-                keypair.public_key().to_hex(),
+                keypair.public_key().to_text(),
             ]
         })
         .collect()
