@@ -40,16 +40,12 @@ impl TrustedModelCardKeys {
         Ok(Self(keys))
     }
 
-    /// Parse an operator pin file: one `pk1.` public key per line. Blank lines
-    /// and lines starting with `#` are skipped. Any other line, a hex key
-    /// included, refuses the whole file, as do empty and duplicate sets.
-    pub fn from_pk1_text(text: &str) -> Result<Self, WeightsError> {
-        let keys = text
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty() && !line.starts_with('#'))
-            .map(|line| PublicKey::from_text(line).map_err(|_| WeightsError::InvalidTrustedSigners))
-            .collect::<Result<Vec<_>, _>>()?;
+    /// Parse the operator pin file text, the strict JSON form
+    /// `{"signerPublicKeys": ["pk1...."]}` read by the one core parser.
+    /// Unknown fields, hex keys, empty lists and repeats refuse the file.
+    pub fn from_pinned_key_file(text: &str) -> Result<Self, WeightsError> {
+        let keys = chio_core_types::crypto::parse_pinned_key_file(text)
+            .map_err(|_| WeightsError::InvalidTrustedSigners)?;
         Self::new(keys)
     }
 
@@ -214,15 +210,15 @@ mod tests {
         chio_core_types::Keypair::from_seed(&[seed; 32]).public_key()
     }
 
+    fn pin_file(keys: &[&PublicKey]) -> String {
+        let texts: Vec<String> = keys.iter().map(|key| key.to_text()).collect();
+        serde_json::json!({ "signerPublicKeys": texts }).to_string()
+    }
+
     #[test]
-    fn pin_file_reads_pk1_lines_and_skips_comments() -> Result<(), WeightsError> {
+    fn pin_file_pins_exactly_its_keys() -> Result<(), WeightsError> {
         let (first, second) = (pin(7), pin(8));
-        let text = format!(
-            "# model publishers\n\n{}\n  {}  \n",
-            first.to_text(),
-            second.to_text()
-        );
-        let trusted = TrustedModelCardKeys::from_pk1_text(&text)?;
+        let trusted = TrustedModelCardKeys::from_pinned_key_file(&pin_file(&[&first, &second]))?;
         trusted.require_signer(&first.id())?;
         trusted.require_signer(&second.id())?;
         assert!(matches!(
@@ -233,16 +229,18 @@ mod tests {
     }
 
     #[test]
-    fn pin_file_refuses_hex_empty_and_duplicate_sets() {
+    fn pin_file_refusals_surface_as_invalid_trusted_signers() {
         let key = pin(7);
-        let hex_line = hex::encode(key.to_text().as_bytes());
         for text in [
-            hex_line,
-            "# only a comment\n".to_string(),
-            String::new(),
-            format!("{}\n{}\n", key.to_text(), key.to_text()),
+            pin_file(&[]),
+            pin_file(&[&key, &key]),
+            serde_json::json!({ "signerPublicKeys": [hex::encode(key.as_bytes())] }).to_string(),
+            serde_json::json!({ "signerPublicKeys": [key.to_text()], "x": 1 }).to_string(),
         ] {
-            assert!(TrustedModelCardKeys::from_pk1_text(&text).is_err());
+            assert!(matches!(
+                TrustedModelCardKeys::from_pinned_key_file(&text),
+                Err(WeightsError::InvalidTrustedSigners)
+            ));
         }
     }
 
