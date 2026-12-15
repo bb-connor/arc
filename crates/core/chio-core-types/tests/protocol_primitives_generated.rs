@@ -224,7 +224,9 @@ mod receipt_fixture {
         instance_text: String,
     }
 
-    fn reference_receipt() -> Value {
+    /// A receipt signed by the corpus kernel key (seed 7) with `origin`.
+    /// Signing is hedged, so every call yields a different signature.
+    fn signed_receipt(origin: ToolOrigin) -> Value {
         let kernel = Keypair::from_seed(&[7u8; 32]);
         let mut body = ChioReceiptBody {
             id: String::new(),
@@ -241,7 +243,7 @@ mod receipt_fixture {
             receipt_kind: ReceiptKind::MediatedDecision,
             boundary_class: BoundaryClass::Prevent,
             observation_outcome: None,
-            tool_origin: ToolOrigin::CallerExecuted,
+            tool_origin: origin,
             redaction_mode: RedactionMode::None,
             actor_chain: Vec::new(),
             content_hash: sha256_hex(br#"{"ok":true}"#),
@@ -279,8 +281,9 @@ mod receipt_fixture {
         receipt
     }
 
-    fn with_origin(origin: Value) -> Value {
-        let mut receipt = reference_receipt();
+    /// `valid` with its signed origin replaced by `origin`.
+    fn with_origin(valid: &Value, origin: Value) -> Value {
+        let mut receipt = valid.clone();
         receipt["tool_origin"] = origin;
         receipt
     }
@@ -290,27 +293,29 @@ mod receipt_fixture {
         format!("    {}", rendered.replace('\n', "\n    "))
     }
 
-    fn receipt_cases() -> Vec<Case> {
-        let mut unknown_field = with_origin(json!("chio_internal"));
+    /// Every receipt case derives from `valid`, the one signed internal-origin
+    /// receipt, so the raw cases collapse to exactly the valid instance.
+    fn receipt_cases(valid: &Value) -> Vec<Case> {
+        let mut unknown_field = valid.clone();
         unknown_field["unsigned_extension"] = json!(true);
         vec![
             Case {
                 name: "receipt-internal-origin",
                 schema_file: RECEIPT_SCHEMA_FILE,
                 valid: true,
-                instance: with_origin(json!("chio_internal")),
+                instance: valid.clone(),
             },
             Case {
                 name: "receipt-unknown-origin",
                 schema_file: RECEIPT_SCHEMA_FILE,
                 valid: false,
-                instance: with_origin(json!("untrusted_future_origin")),
+                instance: with_origin(valid, json!("untrusted_future_origin")),
             },
             Case {
                 name: "receipt-null-origin",
                 schema_file: RECEIPT_SCHEMA_FILE,
                 valid: false,
-                instance: with_origin(Value::Null),
+                instance: with_origin(valid, Value::Null),
             },
             Case {
                 name: "receipt-unknown-field",
@@ -321,8 +326,8 @@ mod receipt_fixture {
         ]
     }
 
-    fn raw_receipt_cases() -> Vec<RawCase> {
-        let text = serde_json::to_string(&with_origin(json!("chio_internal"))).unwrap();
+    fn raw_receipt_cases(valid: &Value) -> Vec<RawCase> {
+        let text = serde_json::to_string(valid).unwrap();
         let duplicate_id = format!(
             "{{\"id\":\"{}\",{}",
             "0".repeat(64),
@@ -361,8 +366,9 @@ mod receipt_fixture {
         let end = committed
             .find(RAW_CASES_OPEN)
             .expect("corpus lists the raw cases");
-        let receipts: Vec<String> = receipt_cases().iter().map(indented).collect();
-        let raws: Vec<String> = raw_receipt_cases().iter().map(indented).collect();
+        let valid = signed_receipt(ToolOrigin::ChioInternal);
+        let receipts: Vec<String> = receipt_cases(&valid).iter().map(indented).collect();
+        let raws: Vec<String> = raw_receipt_cases(&valid).iter().map(indented).collect();
         format!(
             "{{\n  \"cases\": [\n{},\n{}{}{}\n  ]\n}}\n",
             receipts.join(",\n"),
@@ -372,10 +378,37 @@ mod receipt_fixture {
         )
     }
 
-    pub fn reference_receipt_verifies(pinned: &chio_core_types::PublicKey) -> bool {
-        let mut receipt = reference_receipt();
-        receipt["tool_origin"] = json!("caller_executed");
-        serde_json::from_value::<ChioReceipt>(receipt)
+    /// Replace every `sig1.` signature with a fixed token. Hedged signing
+    /// makes signature bytes differ between runs; everything else must not.
+    pub fn without_signatures(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find("sig1.") {
+            out.push_str(&rest[..at]);
+            out.push_str("sig1.SIGNATURE");
+            let tail = &rest[at + "sig1.".len()..];
+            let end = tail
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+                .unwrap_or(tail.len());
+            rest = &tail[end..];
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// The committed valid receipt case verifies under `pinned`.
+    pub fn committed_receipt_verifies(
+        committed: &str,
+        pinned: &chio_core_types::PublicKey,
+    ) -> bool {
+        let corpus: Value = serde_json::from_str(committed).unwrap();
+        let valid = corpus["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|case| case["name"] == "receipt-internal-origin")
+            .unwrap();
+        serde_json::from_value::<ChioReceipt>(valid["instance"].clone())
             .unwrap()
             .verify_signature(pinned)
             .unwrap()
@@ -392,13 +425,15 @@ fn protocol_primitives_receipt_cases_are_current() {
     let path = corpus_path();
     let committed = fs::read_to_string(&path).unwrap();
     assert_eq!(
-        committed,
-        receipt_fixture::render(&committed),
+        receipt_fixture::without_signatures(&committed),
+        receipt_fixture::without_signatures(&receipt_fixture::render(&committed)),
         "fixture {} is out of date",
         path.display()
     );
     let pinned = chio_core_types::Keypair::from_seed(&[7; 32]).public_key();
-    assert!(receipt_fixture::reference_receipt_verifies(&pinned));
+    assert!(receipt_fixture::committed_receipt_verifies(
+        &committed, &pinned
+    ));
 }
 
 #[test]
