@@ -771,7 +771,15 @@ async fn non_strict_dpop_only_payment_requests_reach_the_external_rail(
         )]
         .into();
         let mut kernel = make_kernel(config);
-        super::durable_admission::dpop_acquisition::install_fixture_authority(&mut kernel);
+        let enrollment =
+            crate::kernel::admission_coordinator::TestAdmissionEnrollment::dpop_fixture(
+                agent.public_key(),
+                super::durable_admission::dpop_acquisition::fixture_authority(),
+            );
+        super::durable_admission::dpop_acquisition::install_enrolled_fixture_authority(
+            &mut kernel,
+            enrollment.clone(),
+        );
         kernel.register_tool_server(Box::new(CountingMonetaryServer {
             id: "dpop-only-payment-server".to_string(),
             invocations: std::sync::Arc::clone(&invocations),
@@ -779,7 +787,8 @@ async fn non_strict_dpop_only_payment_requests_reach_the_external_rail(
         kernel.set_payment_adapter(Box::new(DurableDeclinedPaymentAdapter(counters.clone())));
         let mut grant = make_monetary_grant("dpop-only-payment-server", "compute", 100, 500, "USD");
         grant.dpop_required = Some(true);
-        let capability = make_pinned_capability(&kernel, &agent, make_scope(vec![grant]), 300);
+        let policy = make_scope(vec![grant]);
+        let capability = make_pinned_capability(&kernel, &agent, policy.clone(), 300);
 
         let mut request = make_request(
             request_id,
@@ -795,6 +804,7 @@ async fn non_strict_dpop_only_payment_requests_reach_the_external_rail(
             &request.arguments,
             proof_nonce,
         ));
+        enrollment.enroll(&kernel, &policy, &request)?;
 
         let response = kernel.evaluate_tool_call(&request).await?;
         assert_eq!(response.verdict, Verdict::Deny);
@@ -1046,12 +1056,8 @@ async fn hosted_governed_commit_error_after_dispatch_records_terminal_receipt(
         1,
         "tool dispatch must complete before the injected commit failure"
     );
+    super::post_effect_receipts::await_receipt_log_len(&fixture.kernel, 1);
     let receipts = fixture.kernel.receipt_log();
-    assert_eq!(
-        receipts.len(),
-        1,
-        "post-dispatch credential failure must record one terminal receipt"
-    );
     let receipt = receipts
         .get(0)
         .ok_or_else(|| std::io::Error::other("terminal receipt missing"))?;
@@ -1088,12 +1094,8 @@ async fn nested_governed_commit_error_after_dispatch_records_terminal_receipt(
         1,
         "nested tool dispatch must complete before the injected commit failure"
     );
+    super::post_effect_receipts::await_receipt_log_len(&fixture.kernel, 1);
     let receipts = fixture.kernel.receipt_log();
-    assert_eq!(
-        receipts.len(),
-        1,
-        "nested post-dispatch credential failure must record one terminal receipt"
-    );
     let receipt = receipts
         .get(0)
         .ok_or_else(|| std::io::Error::other("terminal receipt missing"))?;

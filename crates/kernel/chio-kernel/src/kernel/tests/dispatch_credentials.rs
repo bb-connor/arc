@@ -1511,9 +1511,9 @@ async fn hosted_post_dispatch_approval_commit_failure_records_terminal_receipt(
     assert!(error
         .to_string()
         .contains("marker retention outcome unknown"));
-    assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1, "{error}");
+    assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1);
+    super::post_effect_receipts::await_receipt_log_len(&fixture.kernel, 1);
     let receipt_log = fixture.kernel.receipt_log();
-    assert_eq!(receipt_log.len(), 1);
     let receipt = receipt_log
         .get(0)
         .ok_or_else(|| std::io::Error::other("terminal commit-failure receipt missing"))?;
@@ -1573,9 +1573,9 @@ async fn nested_post_dispatch_approval_commit_failure_records_terminal_receipt(
     assert!(error
         .to_string()
         .contains("injected post-dispatch approval commit failure"));
-    assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1, "{error}");
+    assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1);
+    super::post_effect_receipts::await_receipt_log_len(&fixture.kernel, 1);
     let receipt_log = fixture.kernel.receipt_log();
-    assert_eq!(receipt_log.len(), 1);
     let receipt = receipt_log
         .get(0)
         .ok_or_else(|| std::io::Error::other("nested terminal commit-failure receipt missing"))?;

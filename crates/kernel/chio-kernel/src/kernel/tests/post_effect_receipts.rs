@@ -40,28 +40,40 @@ fn fixture() -> (ChioKernel, ToolCallRequest, Arc<AtomicU64>) {
     (kernel, request, invocations)
 }
 
+/// Post-effect faults buffer their unsigned terminal for supervised signing.
+/// Wait for the recovery worker to publish `len` receipts.
+pub(super) fn await_receipt_log_len(kernel: &ChioKernel, len: usize) {
+    for _ in 0..200 {
+        if kernel.receipt_log().len() >= len {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        kernel.receipt_log().len(),
+        len,
+        "buffered terminal receipts"
+    );
+}
+
 fn assert_failed_finalization_is_receipted(envelope: serde_json::Value) {
     let (mut kernel, request, invocations) = fixture();
     kernel.add_post_invocation_hook(Box::new(InvalidOutputHook(envelope)));
     let result = kernel.evaluate_tool_call_blocking(&request);
     assert_eq!(invocations.load(Ordering::SeqCst), 1, "tool must execute");
-    let receipts = kernel.receipt_log();
-    assert_eq!(
-        receipts.len(),
-        1,
-        "an executed call must retain exactly one terminal receipt: {result:?}"
+    assert!(
+        result.is_err(),
+        "failed finalization cannot deliver: {result:?}"
     );
+    await_receipt_log_len(&kernel, 1);
+    let receipts = kernel.receipt_log();
     let receipt = receipts.get(0).expect("terminal receipt");
     assert!(
         !receipt.is_allowed(),
         "failed finalization cannot allow delivery"
     );
-    let response = result.expect("a healthy store must return the signed fault response");
-    assert_eq!(response.verdict, Verdict::Deny);
-    assert_eq!(response.output, None);
-    assert_eq!(response.receipt.id, receipt.id);
     assert_eq!(
-        response.receipt.metadata.as_ref().and_then(|value| {
+        receipt.metadata.as_ref().and_then(|value| {
             value
                 .pointer("/chio_runtime/identity_disposition")
                 .and_then(serde_json::Value::as_str)
