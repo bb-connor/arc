@@ -2,7 +2,6 @@
 use super::*;
 use axum::body::Body;
 use axum::http::Request;
-use chio_test_support::prelude::*;
 use tower::ServiceExt;
 
 #[path = "ingress_tests/authentication.rs"]
@@ -40,7 +39,7 @@ fn certification() -> Result<SignedCertificationCheck, Box<dyn std::error::Error
             "generatedReportMediaType": "text/markdown", "provenanceMode": "artifact-signer-key"
         }
     }))?;
-    let signer = Keypair::from_seed(&[CERTIFIER_SEED; 32]);
+    let signer = crate::test_keys::keypair(CERTIFIER_SEED);
     let signature = signer.sign_wrapped(
         crate::certify::CERTIFICATION_SCHEMA,
         &chio_core::CanonicalBytes::from_serializable(&body)?,
@@ -56,32 +55,23 @@ const CERTIFIER_SEED: u8 = 74;
 
 /// The pinned Subject certifier that signs `certification()`.
 fn certifier_pins() -> std::sync::Arc<chio_core::crypto::DisjointRoleKeys> {
-    std::sync::Arc::new(
-        chio_core::crypto::DisjointRoleKeys::from_pins([(
-            chio_core::crypto::AuthorityRole::Subject,
-            Keypair::from_seed(&[CERTIFIER_SEED; 32]).public_key(),
-        )])
-        .test_unwrap(),
-    )
+    std::sync::Arc::new(crate::test_keys::pins(&[(
+        chio_core::crypto::AuthorityRole::Subject,
+        CERTIFIER_SEED,
+    )]))
 }
 
 /// The pinned Subject signer of every registry policy in these tests.
 fn policy_pins() -> std::sync::Arc<chio_core::crypto::DisjointRoleKeys> {
-    std::sync::Arc::new(
-        chio_core::crypto::DisjointRoleKeys::from_pins([(
-            chio_core::crypto::AuthorityRole::Subject,
-            Keypair::from_seed(&[75; 32]).public_key(),
-        )])
-        .test_unwrap(),
-    )
+    std::sync::Arc::new(crate::test_keys::pins(&[(
+        chio_core::crypto::AuthorityRole::Subject,
+        75,
+    )]))
 }
 
 fn policy() -> Result<SignedPassportVerifierPolicy, Box<dyn std::error::Error>> {
     Ok(chio_credentials::create_signed_passport_verifier_policy(
-        &chio_core::crypto::RoleSigner::new(
-            chio_core::crypto::AuthorityRole::Subject,
-            std::sync::Arc::new(Keypair::from_seed(&[75; 32])),
-        ),
+        &crate::test_keys::role_signer(75, chio_core::crypto::AuthorityRole::Subject),
         "ingress-policy",
         "https://verifier.example",
         1,

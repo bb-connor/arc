@@ -1,7 +1,7 @@
 use super::*;
 use chio_core::canonical::canonical_json_bytes;
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core::{sha256_hex, Keypair};
+use chio_core::sha256_hex;
 use chio_kernel::admission_operation::{
     AdmissionAuthorityProfileV1, AdmissionAuthoritySelectionV1, AdmissionBeginResult,
     AdmissionOperationStoreError, RetainedToolAdmissionRequestV1,
@@ -12,12 +12,13 @@ fn original(
     fixture: &Fixture,
     request_id: &str,
 ) -> TestResult<(AdmissionOperationV1, RetainedToolAdmissionRequestV1)> {
-    let key = Keypair::generate();
+    // The agent's own key issues and holds the retained capability.
+    let agent_seed = 46;
     let capability = CapabilityToken::sign(
         CapabilityTokenBody {
             id: format!("capability-{request_id}"),
-            issuer: key.public_key(),
-            subject: key.public_key(),
+            issuer: crate::test_keys::key_id(agent_seed),
+            subject: crate::test_keys::key_id(agent_seed),
             scope: serde_json::from_value(json!({"grants": [{
                 "server_id": "server", "tool_name": "tool", "operations": ["invoke"],
             }]}))?,
@@ -26,11 +27,11 @@ fn original(
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &key,
+        &crate::test_keys::capability_signer(agent_seed),
     )?;
     let request: chio_kernel::ToolCallRequest = serde_json::from_value(json!({
         "request_id": request_id, "capability": capability,
-        "server_id": "server", "tool_name": "tool", "agent_id": key.public_key().id().to_hex(),
+        "server_id": "server", "tool_name": "tool", "agent_id": crate::test_keys::key_id(agent_seed).to_hex(),
         "arguments": {"private_argument": "retained-rpc-request"},
     }))?;
     let profile = AdmissionAuthorityProfileV1::new(AdmissionAuthoritySelectionV1 {
@@ -42,7 +43,7 @@ fn original(
         approval: None,
         dpop: None,
     })?;
-    let signer = json!({"public_key": key.public_key()});
+    let signer = json!({"public_key": crate::test_keys::public_key(agent_seed)});
     let immutable = json!({
         "schema": "chio.tool-admission-request.v1",
         "server_id": request.server_id, "tool_name": request.tool_name,

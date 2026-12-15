@@ -246,7 +246,7 @@ fn finding_challenge_uphold_resolves_the_audits_historical_policy() -> TestResul
         &deployment,
         &challenge.body.challenge_id,
         FindingChallengeVerdict::Upheld,
-        &signed_envelope_sha256(&outcome)?,
+        &outcome.body_ref()?,
         &outcome_json,
         NOW + 1,
     )?;
@@ -327,8 +327,8 @@ fn finding_challenge_audit_policy_is_retained_by_exact_round() -> TestResult {
             config.audit_randomness_witness,
             config.governance_root,
         )?;
-    let original_digest = signed_envelope_sha256(&original_round.epoch)?;
-    let renewed_digest = signed_envelope_sha256(&renewed_round.epoch)?;
+    let original_digest = original_round.epoch.statement.body_ref()?;
+    let renewed_digest = renewed_round.epoch.statement.body_ref()?;
 
     assert_eq!(
         filings.audit_policy_for_epoch(&original_digest),
@@ -405,17 +405,15 @@ fn finding_challenge_every_value_bearing_role_enforces_authenticated_lifecycle()
     {
         let mut deployment = deployment()?;
         let challenge = venue_audit_challenge()?;
-        let audit_epoch_envelope_sha256 = match &challenge.body.authorization {
-            FindingChallengeAuthorization::VenueAudit(audit) => {
-                audit.audit_epoch_envelope_sha256.clone()
-            }
+        let audit_epoch_ref = match &challenge.body.authorization {
+            FindingChallengeAuthorization::VenueAudit(audit) => audit.audit_epoch_ref,
             FindingChallengeAuthorization::BuyerSubmission(_) => {
                 return Err("venue audit fixture used the buyer branch".into())
             }
         };
         Arc::make_mut(&mut deployment.filings)
             .audit_policies
-            .get_mut(&audit_epoch_envelope_sha256)
+            .get_mut(&audit_epoch_ref)
             .ok_or("retained audit policy")?
             .valid_until = NOW + 1;
         let coordinator = deployment.coordinator(FindingDisputeLockDisposition::Forfeited)?;
@@ -532,7 +530,7 @@ fn finding_challenge_every_value_bearing_role_enforces_authenticated_lifecycle()
                     },
                     &case.upheld.sanction_case_id,
                     &case.upheld.hold,
-                    &hex64('7'),
+                    &fixture_ref('7'),
                     fixture_commit_time(APPEAL_FINAL_AT),
                 )
                 .expect_err("a revoked finalization authority signs no enforcement"),
@@ -1745,7 +1743,7 @@ fn finding_challenge_a_restart_resumes_the_same_durable_state() -> TestResult {
     assert_eq!(replayed.liability_key, upheld.liability_key);
     assert_eq!(replayed.sealed, upheld.sealed);
     assert_eq!(
-        replayed.hold.penalty_envelope_sha256, upheld.hold.penalty_envelope_sha256,
+        replayed.hold.penalty_ref, upheld.hold.penalty_ref,
         "the replay re-derives the penalty it already minted"
     );
     assert_eq!(
@@ -1837,7 +1835,7 @@ fn finding_challenge_an_expired_reservation_neither_wedges_nor_inflates_the_clai
         &deployment,
         &challenge.body.challenge_id,
         FindingChallengeVerdict::Upheld,
-        &signed_envelope_sha256(&outcome)?,
+        &outcome.body_ref()?,
         &outcome_json,
         NOW + 6,
     )?;
@@ -1888,7 +1886,10 @@ fn finding_challenge_uphold_refuses_an_outcome_for_a_different_challenge() -> Te
     let mut second_body = first.body.clone();
     second_body.filed_at = NOW + 1;
     second_body.challenge_id = compute_challenge_id(&second_body)?;
-    let second = SignedExportEnvelope::sign(second_body, &keypair(35))?;
+    let second = SignedExportEnvelope::sign(
+        second_body,
+        &schema_signer(35, FindingChallenge::SCHEMA_ID),
+    )?;
     let mut outcomes = Vec::new();
     for (challenge, at) in [(&first, NOW), (&second, NOW + 1)] {
         deployment
@@ -1897,7 +1898,7 @@ fn finding_challenge_uphold_refuses_an_outcome_for_a_different_challenge() -> Te
                 challenge_id: &challenge.body.challenge_id,
                 finding_id: &finding.finding_id,
                 listing_id: LISTING_ID,
-                challenge_envelope_sha256: &signed_envelope_sha256(challenge)?,
+                challenge_envelope_sha256: &challenge.body_ref()?.to_hex(),
                 challenge_envelope_json: &canonical_json_bytes(challenge)?,
                 authorization_branch:
                     chio_store_sqlite::FindingChallengeAuthorizationBranch::VenueAudit,
@@ -1911,7 +1912,7 @@ fn finding_challenge_uphold_refuses_an_outcome_for_a_different_challenge() -> Te
             &deployment,
             &challenge.body.challenge_id,
             FindingChallengeVerdict::Upheld,
-            &signed_envelope_sha256(&outcome)?,
+            &outcome.body_ref()?,
             &outcome_json,
             at + 2,
         )?;

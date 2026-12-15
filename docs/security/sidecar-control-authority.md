@@ -44,14 +44,12 @@ The attenuation endpoint still refuses to act as the parent subject's signer.
 ## Caller-owned capability subjects
 
 Both `POST /v1/capabilities/mint` and `POST /v1/capabilities` require a caller-owned
-public `subject` key in the kernel crypto wire format. The default Ed25519
-representation is 64 hexadecimal characters. The canonical `scopes` request and
+public `subject` key in the kernel crypto wire format: an ML-DSA-87 public key
+written as `pk1.` followed by unpadded base64url. The canonical `scopes` request and
 the SDK's structured `scope` alias share one strict `PublicKey` parser. Missing,
-blank, non-key labels, malformed encodings and weak Ed25519 keys reject with
+blank, non-key labels and any other encoding reject with
 HTTP 400 before signing or store mutation. Whitespace is not normalized into a key.
-This minting boundary supports strong Ed25519 subject keys only. P-256, P-384
-and hybrid key encodings reject rather than relying on their encoding parsers
-as proof that their public-key material is valid.
+The capability names the subject by its `KeyId`.
 
 The issuer signs the capability with the sidecar authority key and preserves the
 caller's public subject. Its private key stays with the caller. Public request

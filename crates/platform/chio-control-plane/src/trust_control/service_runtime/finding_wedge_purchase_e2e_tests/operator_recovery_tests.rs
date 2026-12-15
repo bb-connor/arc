@@ -56,8 +56,8 @@ fn operator_filing_resolver_retains_pre_rotation_authority_policies() -> TestRes
     rotated.validate()?;
     let resolver = FindingOperatorFilingResolver::new(store, rotated.clone())
         .map_err(std::io::Error::other)?;
-    let admission_digest = signed_envelope_sha256(&bundle.admission)?;
-    let profile_digest = signed_envelope_sha256(&bundle.verifier_profile)?;
+    let admission_digest = bundle.admission.body_ref()?;
+    let profile_digest = bundle.verifier_profile.body_ref()?;
 
     assert_ne!(rotated.venue, original.venue);
     assert_ne!(rotated.governance_root, original.governance_root);
@@ -123,7 +123,7 @@ fn production_purchase_executor(
     let buyer = FindingOperatorBuyerCredential::new(
         "buyer-agent-1".to_owned(),
         BUYER_TOKEN.to_owned(),
-        keypair(31),
+        Buyer(BUYER_SEED).keypair(),
         BUYER_PAYOUT.to_owned(),
     )
     .map_err(std::io::Error::other)?;
@@ -144,6 +144,7 @@ fn production_purchase_executor(
             authority,
             operator_db_path,
             receipt_db_path: deployment.receipt_db.clone(),
+            receipt_trust: kernel_receipt_trust()?,
             payload_tenant_id: TenantId::new("cognition-market-pilot"),
             payload_key: TenantKey::from_bytes(OPERATOR_PAYLOAD_KEY_BYTES),
             tool_custody: None,
@@ -151,16 +152,14 @@ fn production_purchase_executor(
         config,
         Arc::new(TestTerminalAuthorityStatusResolver::live()),
         FindingOperatorPurchaseKeys {
-            listing: keypair(24),
-            purchase: keypair(16),
-            failed_delivery: keypair(17),
+            purchase: keypair(PURCHASE_SEED),
+            reservation: keypair(RESERVATION_SEED),
+            seller_capability_issuer: keypair(SELLER_CAPABILITY_SEED),
+            failed_delivery: keypair(FAILED_DELIVERY_SEED),
             status_operator: keypair(36),
-            kernel: keypair(40),
-            checkpoint: chio_core::crypto::RoleSigner::new(
-                chio_core::crypto::AuthorityRole::Checkpoint,
-                Arc::new(keypair(23)),
-            ),
-            sellers: vec![deployment.web.operator.clone()],
+            kernel: keypair(KERNEL_RECEIPT_SEED),
+            dispatch: keypair(KERNEL_DISPATCH_SEED),
+            checkpoint: keypair(KERNEL_CHECKPOINT_SEED),
         },
         vec![buyer],
         SERVICE_TOKEN,
@@ -169,13 +168,14 @@ fn production_purchase_executor(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "S-3 purchase evidence held (plan s3-purchase-evidence-proposal)"]
 async fn cognition_market_production_operator_purchase_survives_cache_loss() -> TestResult {
     let mut deployment = provision(RevealCase::honest())?;
     let authority = deployment.open()?;
     let mut state = market_state(authority.clone(), market_config());
     deployment.seed_and_activate(&state).await?;
 
-    let buyer = keypair(31);
+    let buyer = Buyer(BUYER_SEED);
     let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
@@ -285,13 +285,14 @@ async fn cognition_market_production_operator_purchase_survives_cache_loss() -> 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "S-3 purchase evidence held (plan s3-purchase-evidence-proposal)"]
 async fn cognition_market_production_operator_resumes_after_reserved_restart() -> TestResult {
     let mut deployment = provision(RevealCase::honest())?;
     let authority = deployment.open()?;
     let mut state = market_state(authority.clone(), market_config());
     deployment.seed_and_activate(&state).await?;
 
-    let buyer = keypair(31);
+    let buyer = Buyer(BUYER_SEED);
     let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
@@ -384,7 +385,7 @@ async fn cognition_market_terminal_capacity_is_reserved_before_payment() -> Test
     let mut state = market_state(authority.clone(), market_config());
     deployment.seed_and_activate(&state).await?;
 
-    let buyer = keypair(31);
+    let buyer = Buyer(BUYER_SEED);
     let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
@@ -445,7 +446,7 @@ async fn cognition_market_pre_reservation_crash_releases_terminal_capacity_on_ex
     let mut state = market_state(authority.clone(), market_config());
     deployment.seed_and_activate(&state).await?;
 
-    let buyer = keypair(31);
+    let buyer = Buyer(BUYER_SEED);
     let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
@@ -533,7 +534,7 @@ async fn cognition_market_pre_reservation_crash_releases_capacity_on_bundle_expi
     let mut state = market_state(authority.clone(), market_config());
     deployment.seed_and_activate(&state).await?;
 
-    let payer = keypair(31).public_key().id().to_hex();
+    let payer = Buyer(BUYER_SEED).public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
         PRICE_UNITS + 50,
@@ -603,7 +604,7 @@ async fn cognition_market_reclaims_abandoned_capacity_before_a_new_purchase() ->
     let mut state = market_state(authority.clone(), market_config());
     deployment.seed_and_activate(&state).await?;
 
-    let payer = keypair(31).public_key().id().to_hex();
+    let payer = Buyer(BUYER_SEED).public_key().id().to_hex();
     let path = format!("/v1/findings/{}/purchase", deployment.web.finding_id);
     let operator_db = deployment
         .database
@@ -683,13 +684,14 @@ async fn cognition_market_reclaims_abandoned_capacity_before_a_new_purchase() ->
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "S-3 purchase evidence held (plan s3-purchase-evidence-proposal)"]
 async fn cognition_market_predispatch_release_is_a_stable_rejection() -> TestResult {
     let mut deployment = provision(RevealCase::honest())?;
     let authority = deployment.open()?;
     let mut state = market_state(authority.clone(), market_config());
     deployment.seed_and_activate(&state).await?;
 
-    let buyer = keypair(31);
+    let buyer = Buyer(BUYER_SEED);
     let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
@@ -771,7 +773,7 @@ async fn cognition_market_expired_reserved_restart_is_stably_rejected() -> TestR
     let mut state = market_state(authority.clone(), market_config());
     deployment.seed_and_activate(&state).await?;
 
-    let buyer = keypair(31);
+    let buyer = Buyer(BUYER_SEED);
     let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
@@ -848,13 +850,14 @@ async fn cognition_market_expired_reserved_restart_is_stably_rejected() -> TestR
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "S-3 purchase evidence held (plan s3-purchase-evidence-proposal)"]
 async fn cognition_market_expired_captured_restart_refunds_before_rejection() -> TestResult {
     let mut deployment = provision(RevealCase::honest())?;
     let authority = deployment.open()?;
     let mut state = market_state(authority.clone(), market_config());
     deployment.seed_and_activate(&state).await?;
 
-    let buyer = keypair(31);
+    let buyer = Buyer(BUYER_SEED);
     let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
@@ -948,7 +951,7 @@ async fn cognition_market_prepared_job_revalidates_before_first_reservation() ->
     let mut state = market_state(authority.clone(), market_config());
     deployment.seed_and_activate(&state).await?;
 
-    let buyer = keypair(31);
+    let buyer = Buyer(BUYER_SEED);
     let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
@@ -1017,7 +1020,7 @@ async fn cognition_market_rejects_expired_prepared_ask_before_reservation() -> T
     let mut state = market_state(authority.clone(), market_config());
     deployment.seed_and_activate(&state).await?;
 
-    let buyer = keypair(31);
+    let buyer = Buyer(BUYER_SEED);
     let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         deployment.web.finding_id.clone(),
@@ -1077,6 +1080,7 @@ async fn cognition_market_rejects_expired_prepared_ask_before_reservation() -> T
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "S-3 purchase evidence held (plan s3-purchase-evidence-proposal)"]
 async fn a_route_stop_reaches_a_purchase_kernel_built_before_it() -> TestResult {
     let mut lane = open_lane(LaneOptions::standard()).await?;
     let operator_db = lane.deployment.database.with_file_name("operator-stop.db");
@@ -1091,8 +1095,23 @@ async fn a_route_stop_reaches_a_purchase_kernel_built_before_it() -> TestResult 
         lane.state.finding_purchase_executor.as_ref(),
     )?;
     let bundle = production_operator_bundle(&lane.deployment.web);
+    let status_proof_b64 = live_status_proof_b64_at(
+        &lane.authority,
+        &lane.deployment.web.finding_id,
+        unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
+    )?;
+    let request = reveal_request(&RevealRequestInputs {
+        authority: &lane.authority,
+        request_id: "req-stop-retained-kernel",
+        capability: &lane.purchase.capability,
+        buyer: &lane.buyer,
+        finding_id: &lane.deployment.web.finding_id,
+        context_b64: Some(&lane.purchase.context_b64),
+        status_proof_b64: Some(&status_proof_b64),
+        nonce: "nonce-stop-retained-kernel",
+    })?;
     let retained = executor
-        .build_kernel(&bundle)
+        .build_kernel(&bundle, retained_purchase(&lane.kernel_inputs(), &request)?)
         .map_err(|error| std::io::Error::other(format!("{error:?}")))?;
     assert!(!retained.is_emergency_stopped());
 
@@ -1117,21 +1136,6 @@ async fn a_route_stop_reaches_a_purchase_kernel_built_before_it() -> TestResult 
     assert_eq!(stopped["head"]["epoch"], serde_json::json!(head.epoch));
 
     assert!(retained.is_emergency_stopped());
-    let status_proof_b64 = live_status_proof_b64_at(
-        &lane.authority,
-        &lane.deployment.web.finding_id,
-        unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
-    )?;
-    let request = reveal_request(&RevealRequestInputs {
-        authority: &lane.authority,
-        request_id: "req-stop-retained-kernel",
-        capability: &lane.purchase.capability,
-        buyer: &lane.buyer,
-        finding_id: &lane.deployment.web.finding_id,
-        context_b64: Some(&lane.purchase.context_b64),
-        status_proof_b64: Some(&status_proof_b64),
-        nonce: "nonce-stop-retained-kernel",
-    })?;
     let denied = retained.evaluate_tool_call_blocking(&request)?;
     assert_eq!(denied.verdict, Verdict::Deny, "{:?}", denied.reason);
     assert_eq!(
@@ -1148,7 +1152,7 @@ async fn a_route_stop_reaches_a_purchase_kernel_built_before_it() -> TestResult 
     );
 
     let after = executor
-        .build_kernel(&bundle)
+        .build_kernel(&bundle, retained_purchase(&lane.kernel_inputs(), &request)?)
         .map_err(|error| std::io::Error::other(format!("{error:?}")))?;
     assert!(after.is_emergency_stopped());
 

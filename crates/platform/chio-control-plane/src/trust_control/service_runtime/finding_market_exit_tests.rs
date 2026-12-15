@@ -12,7 +12,7 @@ use axum::body::Body;
 use axum::http::Request;
 use chio_core::canonical_json_bytes;
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::{AuthorityRole, KeySet, Keypair};
+use chio_core::crypto::{AuthorityRole, KeySet, Keypair, RoleSigner};
 use chio_core::merkle::MerkleTree;
 use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::checkpoint::KernelCheckpoint;
@@ -35,8 +35,7 @@ use chio_finding::{
     FindingSellerAuthorization, SignedFindingAdmission, SignedFindingAuthorityStatus,
     SignedFindingBondBacking, SignedFindingChallengeVerifierProfile, SignedFindingMarketTerms,
     SignedFindingSellerAuthorization, SignedFindingVerifierReport, FindingVerifierReport,
-    FINDING_ADMISSION_SCHEMA_V1,
-    FINDING_AUTHORITY_STATUS_SCHEMA_V1, FINDING_BOND_BACKING_SCHEMA_V1,
+    verify_finding, FINDING_ADMISSION_SCHEMA_V1, FINDING_AUTHORITY_STATUS_SCHEMA_V1, FINDING_BOND_BACKING_SCHEMA_V1,
     FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1, FINDING_MARKET_TERMS_SCHEMA_V1,
     FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1, FINDING_SCHEMA_V1,
     FINDING_SELLER_AUTHORIZATION_KEY_EPOCH_V1, FINDING_SELLER_AUTHORIZATION_SCHEMA_V1,
@@ -45,7 +44,8 @@ use chio_finding_verifier::ResolvedReceiptEvidence;
 use chio_http_serve::{apply_server_hygiene, ServeHygieneConfig};
 use chio_kernel_core::evidence_verify::{build_inclusion_proof, checkpoint_log_id};
 use chio_open_market::bidding::{
-    BidMintContext, BidRequest, RequestedScope, SignedBidRequest, BID_REQUEST_SCHEMA,
+    BidMintContext, BidRequest, RequestedScope, SellerCapabilityBinding, SignedBidRequest,
+    BID_REQUEST_SCHEMA,
 };
 use chio_open_market::fee_schedule::{
     build_open_market_fee_schedule_artifact, OpenMarketBondClass, OpenMarketBondRequirement,
@@ -65,6 +65,7 @@ use chio_open_market::listing::{
     ListingPricingHint, ListingSla, SignedGenericListing, SignedListingPricingHint,
     GENERIC_LISTING_ARTIFACT_SCHEMA, LISTING_PRICING_HINT_SCHEMA,
 };
+use chio_open_market::OpenMarketAuthority;
 use chio_settle::{
     finding_anchor_checkpoint_statement_sha256, FindingAnchorCheckpointPublication,
     SignedFindingAnchorCheckpointPublication, FINDING_ANCHOR_CHECKPOINT_PUBLICATION_SCHEMA_V1,
@@ -76,7 +77,7 @@ use chio_store_sqlite::finding_market_store::{
 use tower::ServiceExt;
 
 use crate::test_keys::{
-    capability_signer, key_id, keypair, public_key, role_signer, schema_signer,
+    capability_signer, key_id, keypair, pk1, public_key, role_signer, schema_signer,
 };
 
 type AnyError = Box<dyn std::error::Error>;
@@ -168,7 +169,7 @@ fn missing(context: &'static str) -> AnyError {
 fn authority_pin(seed: u8, label: &str) -> FindingAuthorityPin {
     FindingAuthorityPin {
         authority_id: format!("authority-{label}"),
-        public_key: keypair(seed).public_key().to_text(),
+        public_key: pk1(seed),
         key_epoch: 1,
         valid_from: ISSUED_AT,
         valid_until: WINDOW_EXPIRES_AT,
@@ -185,7 +186,7 @@ fn listing_authority_pin() -> FindingAuthorityPin {
 fn key_policy(seed: u8, label: &str) -> FindingAuthorityKeyPolicy {
     FindingAuthorityKeyPolicy {
         authority_id: format!("authority-{label}"),
-        key: keypair(seed).public_key().id(),
+        key: key_id(seed),
         key_epoch: 1,
         valid_from: ISSUED_AT,
         valid_until: WINDOW_EXPIRES_AT,
@@ -1316,35 +1317,38 @@ fn sign_admission(mut body: FindingAdmission, signer: u8) -> Result<SignedFindin
 }
 
 /// The full artifact web behind one admitted finding listing, with real
-/// receipts, a real checkpoint, and every digest bound exactly.
+/// receipts, a real checkpoint, and every statement ref bound exactly.
 struct MarketWeb {
-    operator: Keypair,
-    fee_schedule_operator: Keypair,
-    venue: Keypair,
+    /// The listing pin seed: it signs the listing and pricing hint and is
+    /// the authorized seller that signs the terms.
+    operator: u8,
+    fee_schedule_operator: u8,
+    venue: u8,
     finding: Finding,
     finding_id: String,
     raw_finding: String,
     artifact_sha256: String,
+    artifact_ref: SignedBodyRef,
     second_raw_finding: String,
     second_finding_id: String,
     recipe_bytes: Vec<u8>,
     recipe_sha256: String,
     recipe_dependencies: Vec<Vec<u8>>,
     profile_raw: String,
-    profile_sha256: String,
+    profile_ref: SignedBodyRef,
     schedule: SignedOpenMarketFeeSchedule,
-    schedule_sha256: String,
+    schedule_ref: SignedBodyRef,
     terms: SignedFindingMarketTerms,
-    terms_sha256: String,
+    terms_ref: SignedBodyRef,
     backing: SignedFindingBondBacking,
-    backing_sha256: String,
+    backing_ref: SignedBodyRef,
     allocation_id: String,
     listing: SignedGenericListing,
-    listing_sha256: String,
+    listing_ref: SignedBodyRef,
     pricing_hint: SignedListingPricingHint,
-    hint_sha256: String,
+    hint_ref: SignedBodyRef,
     authorization: SignedFindingSellerAuthorization,
-    authorization_sha256: String,
+    authorization_ref: SignedBodyRef,
     receipts: Vec<ResolvedReceiptEvidence>,
     report: SignedFindingVerifierReport,
     stale_report: SignedFindingVerifierReport,
@@ -1354,35 +1358,101 @@ struct MarketWeb {
     checkpoint: KernelCheckpoint,
 }
 
+/// Governance root, finding issuer, collateral authority, venue, production
+/// kernel and checkpoint signer seeds the market web signs under.
+const GOVERNANCE_SEED: u8 = 1;
+const ISSUER_SEED: u8 = 3;
+const COLLATERAL_SEED: u8 = 4;
+const VENUE_SEED: u8 = 6;
+const KERNEL_SEED: u8 = 21;
+const CHECKPOINT_SEED: u8 = 23;
+const LISTING_OPERATOR_SEED: u8 = 24;
+const FEE_SCHEDULE_OPERATOR_SEED: u8 = 39;
+/// The configured seller Capability issuer (`sellerCapabilityIssuer`).
+const SELLER_CAPABILITY_ISSUER_SEED: u8 = 92;
+
+/// The report inputs over the fixed market seeds.
+fn report_inputs<'a>(
+    keys: &'a ReportKeys,
+    profile: &'a SignedFindingChallengeVerifierProfile,
+    web: ReportArtifacts<'a>,
+) -> ReportInputs<'a> {
+    ReportInputs {
+        governance: &keys.governance,
+        kernel: &keys.kernel,
+        profile,
+        finding: web.finding,
+        raw_finding: web.raw_finding,
+        receipts: web.receipts,
+        checkpoint: web.checkpoint,
+        recipe_bytes: web.recipe_bytes,
+        backing: web.backing,
+        terms: web.terms,
+        fee_schedule: web.fee_schedule,
+        collateral: &keys.collateral,
+        fee_schedule_operator: &keys.fee_schedule_operator,
+        checkpoint_signer: &keys.checkpoint_signer,
+    }
+}
+
+/// The keypairs the shared report fixture takes by reference.
+struct ReportKeys {
+    governance: Keypair,
+    kernel: Keypair,
+    collateral: Keypair,
+    fee_schedule_operator: Keypair,
+    checkpoint_signer: Keypair,
+}
+
+impl ReportKeys {
+    fn market() -> Self {
+        Self {
+            governance: keypair(GOVERNANCE_SEED),
+            kernel: keypair(KERNEL_SEED),
+            collateral: keypair(COLLATERAL_SEED),
+            fee_schedule_operator: keypair(FEE_SCHEDULE_OPERATOR_SEED),
+            checkpoint_signer: keypair(CHECKPOINT_SEED),
+        }
+    }
+}
+
+/// The artifacts one verifier report covers.
+struct ReportArtifacts<'a> {
+    finding: &'a Finding,
+    raw_finding: &'a str,
+    receipts: &'a [ResolvedReceiptEvidence],
+    checkpoint: &'a KernelCheckpoint,
+    recipe_bytes: &'a [u8],
+    backing: &'a SignedFindingBondBacking,
+    terms: &'a SignedFindingMarketTerms,
+    fee_schedule: &'a SignedOpenMarketFeeSchedule,
+}
+
 impl MarketWeb {
     fn build(audit_epoch_length_secs: u64, admission_expires_at: u64) -> Result<Self, AnyError> {
-        let operator = keypair(24);
-        let fee_schedule_operator = keypair(39);
-        let governance = keypair(1);
-        let seller = keypair(2);
-        let issuer = keypair(3);
-        let collateral = keypair(4);
-        let venue = keypair(6);
-        let kernel = keypair(21);
+        let operator = LISTING_OPERATOR_SEED;
+        let fee_schedule_operator = FEE_SCHEDULE_OPERATOR_SEED;
+        let seller = LISTING_OPERATOR_SEED;
+        let venue = VENUE_SEED;
+        let report_keys = ReportKeys::market();
 
         // Receipts and their checkpoint come first: the finding binds the
         // recomputed receipt ids in order and the checkpoint reference.
-        let first = receipt(&kernel, 0)?;
-        let second = receipt(&kernel, 1)?;
+        let first = receipt(&report_keys.kernel, 0)?;
+        let second = receipt(&report_keys.kernel, 1)?;
         let first_bytes = canonical_json_bytes(&first)?;
         let second_bytes = canonical_json_bytes(&second)?;
         let tree = MerkleTree::from_leaves(&[first_bytes.clone(), second_bytes.clone()])?;
-        let checkpoint_signer = keypair(23);
         let checkpoint = checkpoint_at(
             log_checkpoint(
                 1,
                 1,
                 2,
                 &[first_bytes.clone(), second_bytes.clone()],
-                &checkpoint_signer,
+                &report_keys.checkpoint_signer,
             )?,
             ISSUED_AT,
-            &checkpoint_signer,
+            &report_keys.checkpoint_signer,
         )?;
         let log_id = checkpoint_log_id(&checkpoint);
         let evidence_checkpoint_ref = format!("{log_id}#1");
@@ -1404,19 +1474,19 @@ impl MarketWeb {
         // will commit, so the verifier cannot accept an unrelated manifest.
         let recipe_dependencies = recipe_dependencies();
         let profile = build_profile(
-            &governance,
+            GOVERNANCE_SEED,
             log_id,
             &recipe_dependencies.runner_manifest_sha256,
         )?;
         let profile_raw = canonical_string(&profile)?;
-        let profile_sha256 = sha256_hex(profile_raw.as_bytes());
-        let recipe = build_recipe(&profile_sha256, &recipe_dependencies);
+        let profile_ref = profile.body_ref()?;
+        let recipe = build_recipe(profile_ref, &recipe_dependencies);
         let recipe_bytes = canonical_json_bytes(&recipe)?;
         let recipe_sha256 = sha256_hex(&recipe_bytes);
 
         let receipt_ids = vec![first.id.clone(), second.id.clone()];
         let finding = build_finding(
-            &issuer,
+            ISSUER_SEED,
             "repo:backbay/chio#m2-exit-criterion",
             &recipe_sha256,
             &receipt_ids,
@@ -1424,8 +1494,9 @@ impl MarketWeb {
         )?;
         let raw_finding = canonical_string(&finding)?;
         let artifact_sha256 = sha256_hex(raw_finding.as_bytes());
+        let artifact_ref = verify_finding(&finding, &key_id(ISSUER_SEED), &market_config())?;
         let second_finding = build_finding(
-            &issuer,
+            ISSUER_SEED,
             "repo:backbay/chio#m2-exit-criterion-page-two",
             &recipe_sha256,
             &receipt_ids,
@@ -1434,42 +1505,39 @@ impl MarketWeb {
         let second_raw_finding = canonical_string(&second_finding)?;
         let second_finding_id = second_finding.finding_id.clone();
 
-        let schedule = build_schedule(&fee_schedule_operator, REQUIREMENT_UNITS, true, "USD")?;
-        let schedule_sha256 = signed_fee_schedule_digest(&schedule)?;
+        let schedule = build_schedule(fee_schedule_operator, REQUIREMENT_UNITS, true, "USD")?;
+        let schedule_ref = schedule.body_ref()?;
         let terms = build_terms(
-            &seller,
+            seller,
             &finding,
-            &artifact_sha256,
-            &profile_sha256,
+            artifact_ref,
+            profile_ref,
             audit_epoch_length_secs,
         )?;
-        let terms_sha256 = digest_of(&terms)?;
-        let authorization = build_authorization(&issuer, &seller, &finding, &artifact_sha256)?;
-        let authorization_sha256 = digest_of(&authorization)?;
+        let terms_ref = terms.body_ref()?;
+        let authorization = build_authorization(ISSUER_SEED, seller, &finding, artifact_ref)?;
+        let authorization_ref = authorization.body_ref()?;
         let backing = build_backing(
-            &collateral,
-            &seller,
+            COLLATERAL_SEED,
+            seller,
             &finding,
             &schedule,
-            &BackingDigests {
-                authorization_sha256: &authorization_sha256,
-                terms_sha256: &terms_sha256,
-                profile_sha256: &profile_sha256,
-                schedule_sha256: &schedule_sha256,
+            &BackingRefs {
+                authorization_ref,
+                terms_ref,
+                profile_ref,
+                schedule_ref,
             },
         )?;
-        let backing_sha256 = digest_of(&backing)?;
+        let backing_ref = backing.body_ref()?;
         let allocation_id = backing.body.allocation_id.clone();
-        let listing = build_listing(&operator, &finding.finding_id)?;
-        let listing_sha256 = digest_of(&listing)?;
+        let listing = build_listing(operator, &finding.finding_id)?;
+        let listing_ref = listing.body_ref()?;
         let scope = format!("finding:{}", finding.finding_id);
-        let pricing_hint = build_pricing_hint(&operator, &scope)?;
-        let hint_sha256 = digest_of(&pricing_hint)?;
+        let pricing_hint = build_pricing_hint(operator, &scope)?;
+        let hint_ref = pricing_hint.body_ref()?;
 
-        let report_inputs = ReportInputs {
-            governance: &governance,
-            kernel: &kernel,
-            profile: &profile,
+        let artifacts = ReportArtifacts {
             finding: &finding,
             raw_finding: &raw_finding,
             receipts: &receipts,
@@ -1478,38 +1546,36 @@ impl MarketWeb {
             backing: &backing,
             terms: &terms,
             fee_schedule: &schedule,
-            collateral: &collateral,
-            fee_schedule_operator: &fee_schedule_operator,
-            checkpoint_signer: &checkpoint_signer,
         };
+        let inputs = report_inputs(&report_keys, &profile, artifacts);
         // Seed a provisional affirmative report that `seed_market` replaces
         // from the venue's durable collateral acceptance time. The stale
         // report remains the pre-backing rejection input.
         let now =
             unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}"));
-        let report = make_signed_report(&report_inputs, now.saturating_add(1))?;
-        let stale_report = make_signed_report(&report_inputs, now)?;
+        let report = make_signed_report(&inputs, now.saturating_add(1))?;
+        let stale_report = make_signed_report(&inputs, now)?;
 
         let admission_inputs = AdmissionInputs {
-            venue: &venue,
+            venue,
             finding_id: &finding.finding_id,
-            artifact_sha256: &artifact_sha256,
-            authorization_sha256: &authorization_sha256,
-            listing_sha256: &listing_sha256,
-            hint_sha256: &hint_sha256,
+            artifact_ref,
+            authorization_ref,
+            listing_ref,
+            hint_ref,
             scope: &scope,
-            terms_sha256: &terms_sha256,
-            profile_sha256: &profile_sha256,
+            terms_ref,
+            profile_ref,
             allocation_id: &allocation_id,
-            backing_sha256: &backing_sha256,
+            backing_ref,
         };
         let admission_body = admission_body_from(
             &admission_inputs,
-            &schedule_sha256,
+            schedule_ref,
             &report,
             admission_expires_at,
         )?;
-        let admission = sign_admission(admission_body, &venue)?;
+        let admission = sign_admission(admission_body, venue)?;
         let admission_json = canonical_string(&admission)?;
 
         Ok(MarketWeb {
@@ -1520,26 +1586,27 @@ impl MarketWeb {
             finding,
             raw_finding,
             artifact_sha256,
+            artifact_ref,
             second_raw_finding,
             second_finding_id,
             recipe_bytes,
             recipe_sha256,
             recipe_dependencies: recipe_dependencies.blobs,
             profile_raw,
-            profile_sha256,
+            profile_ref,
             schedule,
-            schedule_sha256,
+            schedule_ref,
             terms,
-            terms_sha256,
+            terms_ref,
             backing,
-            backing_sha256,
+            backing_ref,
             allocation_id,
             listing,
-            listing_sha256,
+            listing_ref,
             pricing_hint,
-            hint_sha256,
+            hint_ref,
             authorization,
-            authorization_sha256,
+            authorization_ref,
             receipts,
             report,
             stale_report,
@@ -1552,48 +1619,49 @@ impl MarketWeb {
 
     fn admission_inputs(&self) -> AdmissionInputs<'_> {
         AdmissionInputs {
-            venue: &self.venue,
+            venue: self.venue,
             finding_id: &self.finding_id,
-            artifact_sha256: &self.artifact_sha256,
-            authorization_sha256: &self.authorization_sha256,
-            listing_sha256: &self.listing_sha256,
-            hint_sha256: &self.hint_sha256,
+            artifact_ref: self.artifact_ref,
+            authorization_ref: self.authorization_ref,
+            listing_ref: self.listing_ref,
+            hint_ref: self.hint_ref,
             scope: &self.scope,
-            terms_sha256: &self.terms_sha256,
-            profile_sha256: &self.profile_sha256,
+            terms_ref: self.terms_ref,
+            profile_ref: self.profile_ref,
             allocation_id: &self.allocation_id,
-            backing_sha256: &self.backing_sha256,
+            backing_ref: self.backing_ref,
         }
+    }
+
+    /// The fee-schedule ref as the fee store keys spell it.
+    fn schedule_hex(&self) -> String {
+        self.schedule_ref.to_hex()
     }
 
     fn refresh_report_after_collateral(&mut self, evaluation_time: u64) -> Result<(), AnyError> {
         let profile: SignedFindingChallengeVerifierProfile =
             serde_json::from_str(&self.profile_raw)?;
+        let report_keys = ReportKeys::market();
         let report = make_signed_report(
-            &ReportInputs {
-                governance: &keypair(1),
-                kernel: &keypair(21),
-                profile: &profile,
-                finding: &self.finding,
-                raw_finding: &self.raw_finding,
-                receipts: &self.receipts,
-                checkpoint: &self.checkpoint,
-                recipe_bytes: &self.recipe_bytes,
-                backing: &self.backing,
-                terms: &self.terms,
-                fee_schedule: &self.schedule,
-                collateral: &keypair(4),
-                fee_schedule_operator: &self.fee_schedule_operator,
-                checkpoint_signer: &keypair(23),
-            },
+            &report_inputs(
+                &report_keys,
+                &profile,
+                ReportArtifacts {
+                    finding: &self.finding,
+                    raw_finding: &self.raw_finding,
+                    receipts: &self.receipts,
+                    checkpoint: &self.checkpoint,
+                    recipe_bytes: &self.recipe_bytes,
+                    backing: &self.backing,
+                    terms: &self.terms,
+                    fee_schedule: &self.schedule,
+                },
+            ),
             evaluation_time,
         )?;
-        let admission_body = self.admission_body(
-            &self.schedule_sha256,
-            &report,
-            self.admission.body.expires_at,
-        )?;
-        let admission = sign_admission(admission_body, &self.venue)?;
+        let admission_body =
+            self.admission_body(self.schedule_ref, &report, self.admission.body.expires_at)?;
+        let admission = sign_admission(admission_body, self.venue)?;
         self.admission_json = canonical_string(&admission)?;
         self.admission = admission;
         self.report = report;
@@ -1602,16 +1670,11 @@ impl MarketWeb {
 
     fn admission_body(
         &self,
-        schedule_sha256: &str,
+        schedule_ref: SignedBodyRef,
         report: &SignedFindingVerifierReport,
         expires_at: u64,
     ) -> Result<FindingAdmission, AnyError> {
-        admission_body_from(
-            &self.admission_inputs(),
-            schedule_sha256,
-            report,
-            expires_at,
-        )
+        admission_body_from(&self.admission_inputs(), schedule_ref, report, expires_at)
     }
 
     fn activate_request(
@@ -1682,7 +1745,7 @@ impl MarketWeb {
                 unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
                 None,
             )?)?,
-            "namespace": serde_json::to_value(venue_namespace(&self.operator)?)?,
+            "namespace": serde_json::to_value(venue_namespace(self.operator)?)?,
             "listing": serde_json::to_value(listing)?,
             "pricingHint": serde_json::to_value(pricing_hint)?,
         });
@@ -1748,8 +1811,8 @@ impl MarketStack {
         .await?;
         assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
         assert_eq!(
-            json_body(&body)?["envelopeSha256"],
-            serde_json::json!(self.web.profile_sha256)
+            json_body(&body)?["profileRef"],
+            serde_json::json!(self.web.profile_ref.to_hex())
         );
 
         let (status, body) = send(
@@ -1885,7 +1948,7 @@ impl MarketStack {
 
     fn publication_fee_key(&self) -> String {
         finding_fee_idempotency_key(
-            &self.web.schedule_sha256,
+            &self.web.schedule_hex(),
             &FindingFeeEvent::Publication,
             &self.web.finding_id,
             LISTING_ID,
@@ -1894,7 +1957,7 @@ impl MarketStack {
 
     fn epoch_fee_key(&self, epoch_index: u64) -> String {
         finding_fee_idempotency_key(
-            &self.web.schedule_sha256,
+            &self.web.schedule_hex(),
             &FindingFeeEvent::ParticipationEpoch { epoch_index },
             &self.web.finding_id,
             LISTING_ID,
@@ -2138,12 +2201,14 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     wrong_server_authorization_body.authorization_id =
         compute_authorization_id(&wrong_server_authorization_body)?;
     let wrong_server_authorization =
-        SignedExportEnvelope::sign(wrong_server_authorization_body, &keypair(3))?;
+        SignedExportEnvelope::sign(
+            wrong_server_authorization_body,
+            &schema_signer(ISSUER_SEED, FindingSellerAuthorization::SCHEMA_ID),
+        )?;
     let mut wrong_server_admission =
-        web.admission_body(&web.schedule_sha256, &web.report, ADMISSION_EXPIRES_AT)?;
-    wrong_server_admission.seller_authorization_envelope_sha256 =
-        digest_of(&wrong_server_authorization)?;
-    let wrong_server_admission = sign_admission(wrong_server_admission, &web.venue)?;
+        web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
+    wrong_server_admission.seller_authorization_ref = wrong_server_authorization.body_ref()?;
+    let wrong_server_admission = sign_admission(wrong_server_admission, web.venue)?;
     let mut wrong_server_request: serde_json::Value = serde_json::from_str(
         &web.activate_request(&wrong_server_admission, &web.schedule, &web.report)?,
     )?;
@@ -2161,9 +2226,9 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
 
     // Wrong pricing-hint binding.
     let mut wrong_hint =
-        web.admission_body(&web.schedule_sha256, &web.report, ADMISSION_EXPIRES_AT)?;
-    wrong_hint.pricing_hint_envelope_sha256 = hex64('f');
-    let wrong_hint = sign_admission(wrong_hint, &web.venue)?;
+        web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
+    wrong_hint.pricing_hint_ref = SignedBodyRef::from_hex(&hex64('f'))?;
+    let wrong_hint = sign_admission(wrong_hint, web.venue)?;
     assert_activation_rejected(
         &stack,
         web.activate_request(&wrong_hint, &web.schedule, &web.report)?,
@@ -2175,9 +2240,9 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     tampered_pricing.body.price_per_call.units =
         tampered_pricing.body.price_per_call.units.saturating_add(1);
     let mut tampered_pricing_admission =
-        web.admission_body(&web.schedule_sha256, &web.report, ADMISSION_EXPIRES_AT)?;
-    tampered_pricing_admission.pricing_hint_envelope_sha256 = digest_of(&tampered_pricing)?;
-    let tampered_pricing_admission = sign_admission(tampered_pricing_admission, &web.venue)?;
+        web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
+    tampered_pricing_admission.pricing_hint_ref = tampered_pricing.body_ref()?;
+    let tampered_pricing_admission = sign_admission(tampered_pricing_admission, web.venue)?;
     assert_activation_rejected(
         &stack,
         web.activate_request_with_listing_and_pricing(
@@ -2195,11 +2260,11 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     future_pricing_body.issued_at = unix_timestamp_now()
         .unwrap_or_else(|error| panic!("trusted fixture clock: {error}"))
         .saturating_add(60);
-    let future_pricing = SignedListingPricingHint::sign(future_pricing_body, &web.operator)?;
+    let future_pricing = SignedListingPricingHint::sign(future_pricing_body, &schema_signer(web.operator, ListingPricingHint::SCHEMA_ID))?;
     let mut future_pricing_admission =
-        web.admission_body(&web.schedule_sha256, &web.report, ADMISSION_EXPIRES_AT)?;
-    future_pricing_admission.pricing_hint_envelope_sha256 = digest_of(&future_pricing)?;
-    let future_pricing_admission = sign_admission(future_pricing_admission, &web.venue)?;
+        web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
+    future_pricing_admission.pricing_hint_ref = future_pricing.body_ref()?;
+    let future_pricing_admission = sign_admission(future_pricing_admission, web.venue)?;
     assert_activation_rejected(
         &stack,
         web.activate_request_with_listing_and_pricing(
@@ -2218,11 +2283,11 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
         .unwrap_or_else(|error| panic!("trusted fixture clock: {error}"))
         .saturating_sub(1);
     let post_status_pricing =
-        SignedListingPricingHint::sign(post_status_pricing_body, &web.operator)?;
+        SignedListingPricingHint::sign(post_status_pricing_body, &schema_signer(web.operator, ListingPricingHint::SCHEMA_ID))?;
     let mut post_status_admission =
-        web.admission_body(&web.schedule_sha256, &web.report, ADMISSION_EXPIRES_AT)?;
-    post_status_admission.pricing_hint_envelope_sha256 = digest_of(&post_status_pricing)?;
-    let post_status_admission = sign_admission(post_status_admission, &web.venue)?;
+        web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
+    post_status_admission.pricing_hint_ref = post_status_pricing.body_ref()?;
+    let post_status_admission = sign_admission(post_status_admission, web.venue)?;
     let mut post_status_request: serde_json::Value =
         serde_json::from_str(&web.activate_request_with_listing_and_pricing(
             &post_status_admission,
@@ -2260,11 +2325,11 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
             body
         },
     ] {
-        let pricing = SignedListingPricingHint::sign(pricing_body, &web.operator)?;
+        let pricing = SignedListingPricingHint::sign(pricing_body, &schema_signer(web.operator, ListingPricingHint::SCHEMA_ID))?;
         let mut admission =
-            web.admission_body(&web.schedule_sha256, &web.report, ADMISSION_EXPIRES_AT)?;
-        admission.pricing_hint_envelope_sha256 = digest_of(&pricing)?;
-        let admission = sign_admission(admission, &web.venue)?;
+            web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
+        admission.pricing_hint_ref = pricing.body_ref()?;
+        let admission = sign_admission(admission, web.venue)?;
         assert_activation_rejected(
             &stack,
             web.activate_request_with_listing_and_pricing(
@@ -2281,11 +2346,11 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
 
     let mut wrong_provider_body = web.listing.body.clone();
     wrong_provider_body.subject.actor_id = "another-provider.example".to_string();
-    let wrong_provider_listing = SignedGenericListing::sign(wrong_provider_body, &web.operator)?;
+    let wrong_provider_listing = SignedGenericListing::sign(wrong_provider_body, &schema_signer(web.operator, GenericListingArtifact::SCHEMA_ID))?;
     let mut wrong_provider_admission =
-        web.admission_body(&web.schedule_sha256, &web.report, ADMISSION_EXPIRES_AT)?;
-    wrong_provider_admission.listing_envelope_sha256 = digest_of(&wrong_provider_listing)?;
-    let wrong_provider_admission = sign_admission(wrong_provider_admission, &web.venue)?;
+        web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
+    wrong_provider_admission.listing_ref = wrong_provider_listing.body_ref()?;
+    let wrong_provider_admission = sign_admission(wrong_provider_admission, web.venue)?;
     assert_activation_rejected(
         &stack,
         web.activate_request_with_listing_and_pricing(
@@ -2310,11 +2375,11 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     ] {
         let mut listing_body = web.listing.body.clone();
         listing_body.status = status;
-        let listing = SignedGenericListing::sign(listing_body, &web.operator)?;
+        let listing = SignedGenericListing::sign(listing_body, &schema_signer(web.operator, GenericListingArtifact::SCHEMA_ID))?;
         let mut admission_body =
-            web.admission_body(&web.schedule_sha256, &web.report, ADMISSION_EXPIRES_AT)?;
-        admission_body.listing_envelope_sha256 = digest_of(&listing)?;
-        let admission = sign_admission(admission_body, &web.venue)?;
+            web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
+        admission_body.listing_ref = listing.body_ref()?;
+        let admission = sign_admission(admission_body, web.venue)?;
         assert_activation_rejected(
             &stack,
             web.activate_request_with_listing(&admission, &web.schedule, &web.report, &listing)?,
@@ -2328,9 +2393,9 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     let mut tampered_listing = web.listing.clone();
     tampered_listing.body.subject.display_name = Some("Tampered finding server".to_string());
     let mut tampered_admission_body =
-        web.admission_body(&web.schedule_sha256, &web.report, ADMISSION_EXPIRES_AT)?;
-    tampered_admission_body.listing_envelope_sha256 = digest_of(&tampered_listing)?;
-    let tampered_admission = sign_admission(tampered_admission_body, &web.venue)?;
+        web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
+    tampered_admission_body.listing_ref = tampered_listing.body_ref()?;
+    let tampered_admission = sign_admission(tampered_admission_body, web.venue)?;
     assert_activation_rejected(
         &stack,
         web.activate_request_with_listing(
@@ -2339,20 +2404,20 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
             &web.report,
             &tampered_listing,
         )?,
-        "finding listing signature is invalid",
+        "listing signature is invalid",
     )
     .await?;
 
     // A self-consistent listing authority embedded by the request cannot
-    // replace the deployment pin.
-    let attacker = keypair(25);
+    // replace the namespace owner the governance record pins.
+    let attacker = 25;
     let mut forged_body = web.listing.body.clone();
-    forged_body.namespace_ownership.signer_public_key = attacker.public_key();
-    let forged_listing = SignedGenericListing::sign(forged_body, &attacker)?;
+    forged_body.namespace_ownership.signer = key_id(attacker);
+    let forged_listing = SignedGenericListing::sign(forged_body, &schema_signer(attacker, GenericListingArtifact::SCHEMA_ID))?;
     let mut forged_admission_body =
-        web.admission_body(&web.schedule_sha256, &web.report, ADMISSION_EXPIRES_AT)?;
-    forged_admission_body.listing_envelope_sha256 = digest_of(&forged_listing)?;
-    let forged_admission = sign_admission(forged_admission_body, &web.venue)?;
+        web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
+    forged_admission_body.listing_ref = forged_listing.body_ref()?;
+    let forged_admission = sign_admission(forged_admission_body, web.venue)?;
     assert_activation_rejected(
         &stack,
         web.activate_request_with_listing(
@@ -2361,18 +2426,18 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
             &web.report,
             &forged_listing,
         )?,
-        "configured listing authority",
+        "listing signer is not the recorded namespace owner",
     )
     .await?;
 
     let now = unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}"));
     let mut future_listing_body = web.listing.body.clone();
     future_listing_body.published_at = now.saturating_add(60);
-    let future_listing = SignedGenericListing::sign(future_listing_body, &web.operator)?;
+    let future_listing = SignedGenericListing::sign(future_listing_body, &schema_signer(web.operator, GenericListingArtifact::SCHEMA_ID))?;
     let mut future_listing_admission =
-        web.admission_body(&web.schedule_sha256, &web.report, ADMISSION_EXPIRES_AT)?;
-    future_listing_admission.listing_envelope_sha256 = digest_of(&future_listing)?;
-    let future_listing_admission = sign_admission(future_listing_admission, &web.venue)?;
+        web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
+    future_listing_admission.listing_ref = future_listing.body_ref()?;
+    let future_listing_admission = sign_admission(future_listing_admission, web.venue)?;
     assert_activation_rejected(
         &stack,
         web.activate_request_with_listing(
@@ -2427,9 +2492,9 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
 
     // Wrong metadata binding.
     let mut wrong_metadata =
-        web.admission_body(&web.schedule_sha256, &web.report, ADMISSION_EXPIRES_AT)?;
+        web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
     wrong_metadata.metadata_url = "https://attacker.example/finding".to_string();
-    let wrong_metadata = sign_admission(wrong_metadata, &web.venue)?;
+    let wrong_metadata = sign_admission(wrong_metadata, web.venue)?;
     assert_activation_rejected(
         &stack,
         web.activate_request(&wrong_metadata, &web.schedule, &web.report)?,
@@ -2450,10 +2515,13 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     status_facet.reason = "signed status proof contradicted the snapshot".to_string();
     failed_report_body.report_id = String::new();
     failed_report_body.report_id = compute_report_id(&failed_report_body)?;
-    let failed_report = SignedExportEnvelope::sign(failed_report_body, &keypair(15))?;
+    let failed_report = SignedExportEnvelope::sign(
+        failed_report_body,
+        &schema_signer(15, FindingVerifierReport::SCHEMA_ID),
+    )?;
     let failed_report_admission = sign_admission(
-        web.admission_body(&web.schedule_sha256, &failed_report, ADMISSION_EXPIRES_AT)?,
-        &web.venue,
+        web.admission_body(web.schedule_ref, &failed_report, ADMISSION_EXPIRES_AT)?,
+        web.venue,
     )?;
     assert_activation_rejected(
         &stack,
@@ -2465,9 +2533,9 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     // Wrong collateral: the admission names an allocation the venue never
     // registered.
     let mut unknown_allocation =
-        web.admission_body(&web.schedule_sha256, &web.report, ADMISSION_EXPIRES_AT)?;
+        web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
     unknown_allocation.backing_allocation_id = hex64('e');
-    let unknown_allocation = sign_admission(unknown_allocation, &web.venue)?;
+    let unknown_allocation = sign_admission(unknown_allocation, web.venue)?;
     assert_activation_rejected(
         &stack,
         web.activate_request(&unknown_allocation, &web.schedule, &web.report)?,
@@ -2480,7 +2548,7 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     for (schedule, fragment) in [
         (
             build_schedule(
-                &web.fee_schedule_operator,
+                web.fee_schedule_operator,
                 STAKE_UNITS + EXPOSURE_UNITS - 1,
                 true,
                 "USD",
@@ -2488,17 +2556,16 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
             "below base_finding_stake",
         ),
         (
-            build_schedule(&web.fee_schedule_operator, REQUIREMENT_UNITS, false, "USD")?,
+            build_schedule(web.fee_schedule_operator, REQUIREMENT_UNITS, false, "USD")?,
             "not slashable",
         ),
         (
-            build_schedule(&web.fee_schedule_operator, REQUIREMENT_UNITS, true, "EUR")?,
+            build_schedule(web.fee_schedule_operator, REQUIREMENT_UNITS, true, "EUR")?,
             "currencies must all match",
         ),
     ] {
-        let variant_sha256 = signed_fee_schedule_digest(&schedule)?;
-        let body = web.admission_body(&variant_sha256, &web.report, ADMISSION_EXPIRES_AT)?;
-        let admission = sign_admission(body, &web.venue)?;
+        let body = web.admission_body(schedule.body_ref()?, &web.report, ADMISSION_EXPIRES_AT)?;
+        let admission = sign_admission(body, web.venue)?;
         assert_activation_rejected(
             &stack,
             web.activate_request(&admission, &schedule, &web.report)?,
@@ -2508,8 +2575,8 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     }
 
     // Stale bundle: an admission whose window has already closed.
-    let stale = web.admission_body(&web.schedule_sha256, &web.report, ISSUED_AT + 1_000)?;
-    let stale = sign_admission(stale, &web.venue)?;
+    let stale = web.admission_body(web.schedule_ref, &web.report, ISSUED_AT + 1_000)?;
+    let stale = sign_admission(stale, web.venue)?;
     assert_activation_rejected(
         &stack,
         web.activate_request(&stale, &web.schedule, &web.report)?,
@@ -2520,8 +2587,8 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     // Authority self-bootstrap: an admission signed by a key that is not
     // the pinned venue authority carries no weight, whatever it embeds.
     let interloper_body =
-        web.admission_body(&web.schedule_sha256, &web.report, ADMISSION_EXPIRES_AT)?;
-    let interloper = sign_admission(interloper_body, &keypair(9))?;
+        web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
+    let interloper = sign_admission(interloper_body, 9)?;
     assert_activation_rejected(
         &stack,
         web.activate_request(&interloper, &web.schedule, &web.report)?,
@@ -2532,9 +2599,9 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     // Venue authority is deployment-pinned across both the admission's
     // issuance instant and the venue's trusted activation clock.
     let mut before_venue_window =
-        web.admission_body(&web.schedule_sha256, &web.report, ADMISSION_EXPIRES_AT)?;
+        web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
     before_venue_window.issued_at = ISSUED_AT.saturating_sub(1);
-    let before_venue_window = sign_admission(before_venue_window, &web.venue)?;
+    let before_venue_window = sign_admission(before_venue_window, web.venue)?;
     assert_activation_rejected(
         &stack,
         web.activate_request(&before_venue_window, &web.schedule, &web.report)?,
@@ -2566,11 +2633,11 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     // Report-before-backing order (D14): a bond-verified report evaluated
     // before the allocation was accepted rejects.
     let stale_report_body = web.admission_body(
-        &web.schedule_sha256,
+        web.schedule_ref,
         &web.stale_report,
         ADMISSION_EXPIRES_AT,
     )?;
-    let stale_report_admission = sign_admission(stale_report_body, &web.venue)?;
+    let stale_report_admission = sign_admission(stale_report_body, web.venue)?;
     assert_activation_rejected(
         &stack,
         web.activate_request(&stale_report_admission, &web.schedule, &web.stale_report)?,
@@ -2755,8 +2822,8 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
 
     // Consumed collateral cannot back a second admission.
     let reuse_body =
-        web.admission_body(&web.schedule_sha256, &web.report, ADMISSION_EXPIRES_AT - 1)?;
-    let reuse = sign_admission(reuse_body, &web.venue)?;
+        web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT - 1)?;
+    let reuse = sign_admission(reuse_body, web.venue)?;
     let (status, body) = send(
         &stack.state,
         authed_post(
@@ -2779,22 +2846,40 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
         .store
         .get_allocation(&web.allocation_id)?
         .ok_or_else(|| missing("allocation snapshot after activation"))?;
-    let venue_key = keypair(6).public_key();
-    let collateral_key = keypair(4).public_key();
-    let trusted_signers = vec![web.fee_schedule_operator.public_key()];
+    let config = market_config();
+    let venue_key = key_id(VENUE_SEED);
+    let collateral_key = key_id(COLLATERAL_SEED);
+    let finding_issuer = key_id(ISSUER_SEED);
+    let governance_authority = config.governance_authority.key()?.id();
+    let authority = OpenMarketAuthority {
+        keys: &config,
+        listing: key_id(web.operator),
+        activation: governance_authority,
+        charter: governance_authority,
+        case: governance_authority,
+        fee_schedule: web.schedule.signer,
+        penalty: config.market_penalty.key()?.id(),
+        prior_penalty: None,
+    };
+    let seller_capability = SellerCapabilityBinding {
+        seller: web.authorization.body.seller,
+        issuer: config.seller_capability_issuer.key()?.id(),
+    };
     let context = FindingAdmissionContext {
         venue_authority: &venue_key,
+        finding_issuer: &finding_issuer,
+        seller_capability,
         venue_id: VENUE_ID,
         now: unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
         fee_schedule: &web.schedule,
         fee_schedule_gate: FindingFeeScheduleGate::Ungoverned,
-        trusted_local_operator_signers: &trusted_signers,
+        authority: &authority,
         seller_authorization: &web.authorization,
         terms: &web.terms,
         backing: &web.backing,
         allocation_snapshot: SeamAllocationSnapshot {
             allocation_id: allocation.backing.allocation_id.clone(),
-            backing_envelope_sha256: allocation.backing_envelope_sha256.clone(),
+            backing_ref: allocation.backing_ref,
             expires_at: allocation.backing.expires_at,
             status: FindingAllocationStatus::Consumed,
             active_admission_id: allocation.active_admission_id.clone(),
@@ -2817,7 +2902,7 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     assert_eq!(witness.finding_id(), web.finding_id);
     assert_eq!(witness.listing_id(), LISTING_ID);
 
-    let agent = keypair(31);
+    let agent = 31;
     let listing_entry = Listing {
         rank: 1,
         listing: web.listing.clone(),
@@ -2855,14 +2940,18 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
             issued_at: unix_timestamp_now()
                 .unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
         },
-        &agent,
+        &schema_signer(agent, BidRequest::SCHEMA_ID),
     )?;
+    let side_keys = KeySet::from_untrusted_keys([public_key(web.operator), public_key(agent)])?;
     let ask = bid_with_finding_admission(
         &request,
         BidMintContext {
             listing: &listing_entry,
-            issuer_keypair: &web.operator,
-            agent_subject: agent.public_key(),
+            issuer: &capability_signer(SELLER_CAPABILITY_ISSUER_SEED),
+            issuer_id: seller_capability.issuer,
+            listing_signer: key_id(web.operator),
+            agent_subject: key_id(agent),
+            side_keys: &side_keys,
             token_id: "finding-token-0001".to_string(),
             now: unix_timestamp_now()
                 .unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
@@ -2900,7 +2989,7 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     assert_eq!(
         stack
             .store
-            .paid_through_epoch(&web.finding_id, LISTING_ID, &web.schedule_sha256)?,
+            .paid_through_epoch(&web.finding_id, LISTING_ID, &web.schedule_hex())?,
         Some(0)
     );
     Ok(())
@@ -2934,7 +3023,7 @@ async fn future_issued_and_expired_findings_reject() -> TestResult {
     let mut stack = provision_stack(LONG_EPOCH_SECS, ADMISSION_EXPIRES_AT)?;
     stack.seed_market().await?;
     let web = &stack.web;
-    let issuer = keypair(3);
+    let issuer = role_signer(ISSUER_SEED, AuthorityRole::Subject);
     let now = unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}"));
 
     let mut future = web.finding.clone();
@@ -2972,7 +3061,7 @@ async fn price_hint_ref_and_unretained_recipe_reject() -> TestResult {
     let mut stack = provision_stack(LONG_EPOCH_SECS, ADMISSION_EXPIRES_AT)?;
     stack.seed_market().await?;
     let web = &stack.web;
-    let issuer = keypair(3);
+    let issuer = role_signer(ISSUER_SEED, AuthorityRole::Subject);
 
     // A finding-scoped hint reference inside the finding is a hash cycle.
     let mut hinted = web.finding.clone();
@@ -3122,14 +3211,13 @@ async fn search_requires_filters_and_a_canonical_cursor() -> TestResult {
 #[test]
 fn activation_reverifies_profile_and_report_authority_lifecycle() -> TestResult {
     let stack = provision_stack(LONG_EPOCH_SECS, ADMISSION_EXPIRES_AT)?;
-    let governance = keypair(1);
     let profile = build_profile(
-        &governance,
+        GOVERNANCE_SEED,
         checkpoint_log_id(&stack.web.checkpoint),
         &recipe_dependencies().runner_manifest_sha256,
     )?;
     let config = market_config();
-    let profile_sha256 = digest_of(&profile)?;
+    let profile_ref = profile.body_ref()?;
     let now = stack
         .web
         .report
@@ -3142,7 +3230,7 @@ fn activation_reverifies_profile_and_report_authority_lifecycle() -> TestResult 
         .map_err(std::io::Error::other)?;
     verify_profile_for_activation(
         &profile,
-        &profile_sha256,
+        &profile_ref,
         &signed_governance_authority_status(now, None)?,
         &config,
         now,
@@ -3159,13 +3247,13 @@ fn activation_reverifies_profile_and_report_authority_lifecycle() -> TestResult 
     .map_err(std::io::Error::other)?;
 
     let forged = build_profile(
-        &keypair(9),
+        9,
         checkpoint_log_id(&stack.web.checkpoint),
         &recipe_dependencies().runner_manifest_sha256,
     )?;
     assert!(verify_profile_for_activation(
         &forged,
-        &digest_of(&forged)?,
+        &forged.body_ref()?,
         &signed_governance_authority_status(now, None)?,
         &config,
         now,
@@ -3175,10 +3263,13 @@ fn activation_reverifies_profile_and_report_authority_lifecycle() -> TestResult 
     let mut expired_body = profile.body.clone();
     expired_body.expires_at = now;
     expired_body.profile_id = compute_profile_id(&expired_body)?;
-    let expired = SignedExportEnvelope::sign(expired_body, &governance)?;
+    let expired = SignedExportEnvelope::sign(
+        expired_body,
+        &schema_signer(GOVERNANCE_SEED, FindingChallengeVerifierProfile::SCHEMA_ID),
+    )?;
     assert!(verify_profile_for_activation(
         &expired,
-        &digest_of(&expired)?,
+        &expired.body_ref()?,
         &signed_governance_authority_status(now, None)?,
         &config,
         now,

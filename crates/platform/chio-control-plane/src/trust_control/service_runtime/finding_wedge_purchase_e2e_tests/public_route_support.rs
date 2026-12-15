@@ -4,8 +4,9 @@ pub(super) struct RoutedPurchaseExecutor {
     pub(super) authority: Arc<SqliteAuthorityStore>,
     pub(super) web: MarketWeb,
     pub(super) witness: VerifiedFindingAdmission,
-    pub(super) buyer: Keypair,
-    pub(super) kernel_keypair: Keypair,
+    pub(super) buyer: Buyer,
+    /// Host custody of tool originals across this executor's kernels.
+    pub(super) origins: Arc<RetainedTestOrigins>,
     pub(super) calls: Arc<PaymentCalls>,
     pub(super) invocations: Arc<AtomicU64>,
     pub(super) attempts: Arc<AtomicU64>,
@@ -58,7 +59,7 @@ impl FindingPurchaseExecutor for RoutedPurchaseExecutor {
             ));
         }
         let payer_key = self.buyer.public_key();
-        let payer_hex = payer_key.to_hex();
+        let payer_hex = payer_key.id().to_hex();
         if authenticated_buyer.public_key() != &payer_key
             || authenticated_buyer.payer() != payer_hex
         {
@@ -100,8 +101,11 @@ impl FindingPurchaseExecutor for RoutedPurchaseExecutor {
         let coordinator = coordinator(&self.authority).map_err(Self::execution_error)?;
         let reservation_receipt = match coordinator.resolve(&exchange.reservation_id) {
             Ok(reservation) => {
-                let bid_envelope_sha256 =
-                    digest_of(&exchange.bid).map_err(Self::execution_error)?;
+                let bid_envelope_sha256 = exchange
+                    .bid
+                    .body_ref()
+                    .map_err(Self::execution_error)?
+                    .to_hex();
                 let admission_envelope_sha256 =
                     digest_of(&self.web.admission).map_err(Self::execution_error)?;
                 if reservation.state != FindingPurchaseReservationState::Consumed {
@@ -142,7 +146,7 @@ impl FindingPurchaseExecutor for RoutedPurchaseExecutor {
                         ask_digest: exchange.ask_digest.clone(),
                         reserved_amount: exchange.ask.body.quoted_price.clone(),
                     },
-                    &keypair(16),
+                    &role_signer(RESERVATION_SEED, AuthorityRole::FindingPool),
                 )
                 .map_err(Self::execution_error)?
             }
@@ -161,18 +165,21 @@ impl FindingPurchaseExecutor for RoutedPurchaseExecutor {
                 .map_err(Self::execution_error)?,
             Err(error) => return Err(Self::execution_error(error)),
         };
+        let role_keys = market_role_keys();
         let verified = VerifiedReservationReceipt::from_signed(
             &reservation_receipt,
-            &keypair(16).public_key(),
+            &key_id(RESERVATION_SEED),
+            role_keys.as_ref(),
         )
         .map_err(Self::execution_error)?;
         let accepted = accept_finding_purchase(
             &exchange.ask,
             &verified,
-            &self.buyer,
+            &self.buyer.subject(),
             self.exchange_now,
             &self.witness,
             &self.web.finding,
+            role_keys.as_ref(),
         )
         .map_err(Self::execution_error)?;
         let reservation = coordinator
@@ -215,20 +222,22 @@ impl FindingPurchaseExecutor for RoutedPurchaseExecutor {
             self.exchange_now,
         )
         .map_err(Self::execution_error)?;
-        let kernel = build_reveal_kernel(&RevealKernelInputs {
-            authority: &self.authority,
-            kernel_keypair: &self.kernel_keypair,
-            web: &self.web,
-            rail: Rail::ReversibleHold,
-            calls: &self.calls,
-            invocations: &self.invocations,
-            install_verifier: true,
-            install_status_verifier: true,
-        })
+        let response = evaluate_reveal(
+            &RevealKernelInputs {
+                authority: &self.authority,
+                web: &self.web,
+                buyer: &payer_key,
+                origins: &self.origins,
+                rail: Rail::ReversibleHold,
+                authorize_hook: None,
+                calls: &self.calls,
+                invocations: &self.invocations,
+                install_verifier: true,
+                install_status_verifier: true,
+            },
+            &reveal,
+        )
         .map_err(Self::execution_error)?;
-        let response = kernel
-            .evaluate_tool_call_blocking(&reveal)
-            .map_err(Self::execution_error)?;
         if response.verdict != Verdict::Allow {
             return Err(FindingPurchaseExecutionError::Pending(
                 "test adapter received a denial requiring checkpointed finalization".to_owned(),
@@ -260,6 +269,7 @@ impl FindingPurchaseExecutor for RoutedPurchaseExecutor {
                 &exchange.reservation_id,
                 &response.receipt,
                 &self.web.admission,
+                &accepted,
                 &self.web.backing,
                 finalized_at,
             )

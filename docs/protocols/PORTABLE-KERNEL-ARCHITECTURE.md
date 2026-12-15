@@ -31,7 +31,7 @@ capability validation                   depends on chio-kernel-core
 scope checking                          tokio async runtime
 guard pipeline (sync)                   rusqlite receipt persistence
 DPoP proof verification                 ureq HTTP client (price oracles)
-receipt signing (Ed25519 + SHA-256)     HTTP/stdio transport layer
+receipt signing (ML-DSA-87 + SHA-256)   HTTP/stdio transport layer
 in-memory receipt buffer (Vec)          async guard adapters
 Merkle checkpoint construction          session management (RwLock)
 budget accounting (in-memory)           tool server dispatch
@@ -108,7 +108,7 @@ its IO dependencies.
 
 | Dependency | WASM status | Notes |
 |---|---|---|
-| `ed25519-dalek` | Compiles cleanly to `wasm32` | Pure Rust, no system calls. |
+| `ml-dsa` | Compiles cleanly to `wasm32` | Pure Rust ML-DSA-87. Signs and verifies in `no_std` and `wasm32` builds. |
 | `sha2` | Compiles cleanly to `wasm32` | Pure Rust, software implementation. |
 | `serde` / `serde_json` | Compiles cleanly to `wasm32` | Standard serialization. |
 | `hex` | Compiles cleanly to `wasm32` | Pure Rust encoding. |
@@ -173,13 +173,13 @@ Cloudflare Workers. The `wasi` feature routes to the WASI random API.
 
 ### 3.2 Binary Size Estimates
 
-Estimates based on comparable Rust WASM crates (ed25519-dalek + sha2 + serde):
+Estimates based on comparable Rust WASM crates:
 
 | Target | Estimated size | Notes |
 |---|---|---|
 | `wasm32-unknown-unknown` (release, wasm-opt) | 180-250 KB | Core only, no transport. Comparable to `ring` WASM builds. |
 | `wasm32-wasip1` (release) | 200-280 KB | Slightly larger due to WASI shims. |
-| `aarch64-apple-ios` (static lib) | 400-600 KB | Includes ed25519-dalek native. Acceptable for mobile. |
+| `aarch64-apple-ios` (static lib) | 400-600 KB | Hosted `std` build; ML-DSA-87 runs through aws-lc-rs. Acceptable for mobile. |
 | `aarch64-linux-android` (shared lib) | 400-600 KB | Same as iOS estimate. |
 | `thumbv7em-none-eabihf` | 80-120 KB | Would require `no_std` + `no_alloc` subset. Stretch goal. |
 
@@ -550,8 +550,10 @@ chio-kernel-core (validation, guards, DPoP, receipts -- portable)
 every target:
 
 - **Fail-closed invariant.** Any error path produces `Verdict::Deny`.
-- **Signature verification.** Ed25519 verification uses `ed25519-dalek` on all
-  targets. No platform-specific crypto substitution.
+- **Signature verification.** Every signature is ML-DSA-87 (FIPS 204), pure
+  mode with an empty context. Hosted `std` builds use aws-lc-rs. `no_std` and
+  `wasm32` builds use the RustCrypto `ml-dsa` crate. Hosted test builds
+  compile both backends and cross-check them.
 - **Canonical JSON determinism.** `canonical_json_bytes()` must produce
   identical output on all targets. This is already the case (Rust float
   formatting via `ryu` is deterministic).
@@ -568,7 +570,7 @@ requirements.
 
 ### 7.3 Side-Channel Resistance
 
-Ed25519-dalek uses constant-time operations. SHA-256 in `sha2` is not
+SHA-256 in `sha2` is not
 constant-time but is used only for content hashing (not secret-dependent). No
 additional side-channel concerns from the WASM compilation target.
 

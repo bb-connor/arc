@@ -25,7 +25,7 @@ async fn issue(
     state: &TrustServiceState,
 ) -> Result<(StatusCode, Vec<u8>), Box<dyn std::error::Error>> {
     let payload = IssueCapabilityRequest {
-        subject_public_key: Keypair::generate().public_key().to_text(),
+        subject_public_key: crate::test_keys::pk1(47),
         scope: ChioScope::default(),
         ttl_seconds: 60,
         runtime_attestation: None,
@@ -81,8 +81,16 @@ async fn behavioral_report_after_seed_loss_leaves_following_issuance_refused() -
         String::from_utf8_lossy(&body)
     );
     let feed: SignedBehavioralFeed = serde_json::from_slice(&body)?;
-    assert_eq!(feed.signer_key, signer.public_key());
-    assert!(feed.verify_signature(&signer.public_key())?);
+    assert_eq!(feed.signer, signer.public_key().id());
+    // The feed verifies only under the authority key pinned for the role the
+    // schema registry gives the behavioral feed.
+    let feed_role = chio_core::crypto::registered_wrapper_schema_role(
+        <BehavioralFeedReport as chio_core::receipt::lineage::SignedExportPayload>::SCHEMA_ID,
+    )
+    .ok_or("behavioral feed schema has no registered signing role")?;
+    let feed_pins =
+        chio_core::crypto::DisjointRoleKeys::from_pins([(feed_role, signer.public_key())])?;
+    feed.verify(&feed_pins)?;
     let (status, body) = issue(&state).await?;
     assert_eq!(
         status,
@@ -91,8 +99,8 @@ async fn behavioral_report_after_seed_loss_leaves_following_issuance_refused() -
         String::from_utf8_lossy(&body)
     );
     let issued: IssueCapabilityResponse = serde_json::from_slice(&body)?;
-    assert_eq!(issued.capability.issuer, signer.public_key());
-    assert!(issued.capability.verify_integrity_embedded_key()?);
+    assert_eq!(issued.capability.issuer, signer.public_key().id());
+    assert!(issued.capability.verify_signature(&signer.public_key())?);
 
     std::fs::remove_file(&seed)?;
     let (report_status, report_body) = report(&state).await?;

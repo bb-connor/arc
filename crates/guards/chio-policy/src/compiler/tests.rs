@@ -1159,28 +1159,26 @@ fn inbound_authority_policy_inheritance_keeps_proof_requirement() {
 #[test]
 fn inbound_authority_operator_proof_policy_refuses_external_bearer_grants() {
     use chio_kernel::Guard;
-    let key = chio_core::crypto::Keypair::generate();
+    let issuer = chio_core::crypto::Keypair::generate();
+    let subject = chio_core::crypto::Keypair::generate().public_key();
     let scope:chio_core::capability::scope::ChioScope=serde_json::from_value(serde_json::json!({"grants":[{"server_id":"srv","tool_name":"read","operations":["invoke"]}]})).unwrap();
     let capability = chio_core::capability::token::CapabilityToken::sign(
         chio_core::capability::token::CapabilityTokenBody {
             id: "external-bearer".into(),
-            issuer: key.public_key().id(),
-            subject: key.public_key().id(),
+            issuer: issuer.public_key().id(),
+            subject: subject.id(),
             scope: scope.clone(),
             issued_at: 10,
             expires_at: 100,
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &chio_core::crypto::RoleSigner::new(
-            chio_core::crypto::AuthorityRole::Capability,
-            std::sync::Arc::new(key.clone()),
-        ),
+        &capability_signer(issuer),
     )
     .unwrap();
     let request: chio_kernel::ToolCallRequest = serde_json::from_value(
         serde_json::json!({"request_id":"policy-proof","capability":capability,
-        "tool_name":"read","server_id":"srv","agent_id":key.public_key().id().to_hex(),"arguments":{}}),
+        "tool_name":"read","server_id":"srv","agent_id":subject.id().to_hex(),"arguments":{}}),
     )
     .unwrap();
     let decision = super::sender_proof::SenderProofGuard
@@ -1200,7 +1198,8 @@ fn sender_proof_guard_err_text_quotes_no_request_text() {
         Constraint::RegexMatch("(".to_string()),
         Constraint::Custom("require_finding_purchase".to_string(), MARKER.to_string()),
     ] {
-        let key = Keypair::generate();
+        let issuer = Keypair::generate();
+        let subject = Keypair::generate().public_key();
         let scope = ChioScope {
             grants: vec![ToolGrant {
                 server_id: "srv".into(),
@@ -1217,18 +1216,15 @@ fn sender_proof_guard_err_text_quotes_no_request_text() {
         let capability = chio_core::capability::token::CapabilityToken::sign(
             chio_core::capability::token::CapabilityTokenBody {
                 id: "external-bearer".into(),
-                issuer: key.public_key().id(),
-                subject: key.public_key().id(),
+                issuer: issuer.public_key().id(),
+                subject: subject.id(),
                 scope: scope.clone(),
                 issued_at: 10,
                 expires_at: 100,
                 delegation_chain: Vec::new(),
                 aggregate_invocation_budget: None,
             },
-            &chio_core::crypto::RoleSigner::new(
-                chio_core::crypto::AuthorityRole::Capability,
-                std::sync::Arc::new(key.clone()),
-            ),
+            &capability_signer(issuer),
         )
         .unwrap();
         let request: chio_kernel::ToolCallRequest = serde_json::from_value(serde_json::json!({
@@ -1236,7 +1232,7 @@ fn sender_proof_guard_err_text_quotes_no_request_text() {
             "capability": capability,
             "tool_name": "read",
             "server_id": "srv",
-            "agent_id": key.public_key().id().to_hex(),
+            "agent_id": subject.id().to_hex(),
             "arguments": { MARKER: MARKER, "path": MARKER },
         }))
         .unwrap();
@@ -1245,4 +1241,11 @@ fn sender_proof_guard_err_text_quotes_no_request_text() {
             .unwrap_err();
         assert!(!error.to_string().contains(MARKER), "{error}");
     }
+}
+
+fn capability_signer(issuer: Keypair) -> chio_core::crypto::RoleSigner {
+    chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Capability,
+        std::sync::Arc::new(issuer),
+    )
 }

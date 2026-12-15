@@ -156,7 +156,7 @@ pub(super) fn pin_passport_fixture_issuers(
     let directory = chio_test_support::private_tempdir()?;
     let kernel = crate::build_kernel_with_clock(
         crate::kernel_builder::tests::policy_fixture(),
-        crate::kernel_builder::tests::inputs(Keypair::from_seed(&[41; 32]))?,
+        crate::kernel_builder::tests::inputs(crate::test_keys::keypair(41))?,
         Arc::clone(&state.finding_challenge_clock),
     )?;
     state.config.capability_issuance = Some(Arc::new(
@@ -166,7 +166,7 @@ pub(super) fn pin_passport_fixture_issuers(
     ));
     let issuers = crate::passport_verifier::test_fixtures::FIXTURE_ISSUER_SEEDS
         .iter()
-        .map(|seed| Keypair::from_seed(&[*seed; 32]).public_key().to_text())
+        .map(|seed| crate::test_keys::pk1(*seed))
         .collect::<Vec<_>>();
     let pins = directory.path().join("trusted-partner-issuers.json");
     std::fs::write(
@@ -306,10 +306,7 @@ async fn verifier_policy_upsert_without_pinned_signers_is_the_named_503(
     let mut state = metrics_state("service-secret");
     state.config.verifier_policies_file = Some(path.clone());
     let document = chio_credentials::create_signed_passport_verifier_policy(
-        &chio_core::crypto::RoleSigner::new(
-            chio_core::crypto::AuthorityRole::Subject,
-            Arc::new(chio_core::Keypair::from_seed(&[73; 32])),
-        ),
+        &crate::test_keys::role_signer(73, chio_core::crypto::AuthorityRole::Subject),
         "policy-unconfigured",
         "verifier",
         1_730_000_000,
