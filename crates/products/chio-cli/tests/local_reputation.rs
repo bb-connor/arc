@@ -31,6 +31,7 @@ use chio_test_support::loopback::{reserve_listen_addr, skip_when_loopback_bind_d
 use reqwest::blocking::Client;
 use support::receipt_query::{
     open_test_receipt_store, role_signer, test_capability_authority_keypair, test_kernel_keypair,
+    trusted_receipt_key_args,
 };
 use support::receipt_query_helpers::signed_snapshot;
 use support::trust_access;
@@ -96,6 +97,7 @@ fn spawn_trust_service(
             "--policy",
             policy_path.to_str().expect("policy path"),
         ])
+        .args(trusted_receipt_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())

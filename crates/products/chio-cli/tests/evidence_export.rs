@@ -25,7 +25,8 @@ use chio_test_support::prelude::*;
 use reqwest::blocking::Client;
 use support::receipt_query::{
     open_test_receipt_store, role_signer, test_capability_authority_keypair,
-    test_checkpoint_keypair, test_kernel_keypair, write_role_seed_file, TEST_KERNEL_SEED,
+    test_checkpoint_keypair, test_kernel_keypair, trusted_receipt_key_args, write_role_seed_file,
+    TEST_KERNEL_SEED,
 };
 use support::{trust_access, trust_health};
 
@@ -160,6 +161,7 @@ fn spawn_trust_service(
             "--access-config",
             &trust_access::write_access_config(service_token, &[]),
         ])
+        .args(trusted_receipt_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
