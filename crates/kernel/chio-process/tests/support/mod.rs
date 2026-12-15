@@ -221,7 +221,8 @@ fn kernel_with_artifacts_and_clock(
         issuer().public_key(),
         scope_hash(&scope(&["append", "read"]))?,
     )?;
-    let receipts = SqliteReceiptStore::open(path.join("receipts.db"), receipt_trust)?;
+    let receipts = SqliteReceiptStore::open(path.join("receipts.db"), receipt_trust)?
+        .with_export_signer_keys(Arc::new(capability_keys()?));
     // Match the production host's startup barrier. A reopened writer verifies
     // its persisted head asynchronously and must stay closed until that ends.
     receipts.wait_for_writer_ready(std::time::Duration::from_secs(30))?;

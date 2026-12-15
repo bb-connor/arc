@@ -209,11 +209,19 @@ async fn strict_nonce_subprocess() -> Result {
         &nonce.nonce.bound_to,
         i64::try_from(custody.verified_at_unix_ms / 1000)?,
     )?;
+    let checkpoint_signer = support::checkpoint_signer();
+    let checkpoint_keys = || -> Result<chio_core_types::crypto::DisjointRoleKeys> {
+        Ok(chio_core_types::crypto::DisjointRoleKeys::from_pins([(
+            chio_core_types::crypto::AuthorityRole::Checkpoint,
+            checkpoint_signer.public_key()?,
+        )])?)
+    };
     let receipts = chio_store_sqlite::SqliteReceiptStore::open(
         directory.join("receipts.db"),
         support::receipt_trust()?,
-    )?;
-    let checkpoint_signer = support::checkpoint_signer();
+    )?
+    .with_export_signer_keys(std::sync::Arc::new(support::capability_keys()?))
+    .with_checkpoint_signer_keys(std::sync::Arc::new(checkpoint_keys()?));
     receipts.create_next_receipt_checkpoint(
         1024,
         chio_kernel_core::evidence_verify::CheckpointSigner::new(&checkpoint_signer)?,
@@ -238,10 +246,7 @@ async fn strict_nonce_subprocess() -> Result {
         .ok_or("unknown refusal has no checkpoint")?;
     chio_kernel_core::evidence_verify::validate_checkpoint(
         checkpoint,
-        &chio_core_types::crypto::DisjointRoleKeys::from_pins([(
-            chio_core_types::crypto::AuthorityRole::Checkpoint,
-            checkpoint_signer.public_key()?,
-        )])?,
+        &checkpoint_keys()?,
     )?;
     assert!(proof.verify(
         &chio_core_types::crypto::canonical_json_bytes(&response.receipt)?,
