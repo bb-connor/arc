@@ -2,7 +2,7 @@
 // or 'cargo xtask codegen --lang go'.
 //
 // Source: spec/schemas/chio-wire/v1/**/*.schema.json
-// Schema content SHA-256: 4058d9dac91b1596072a2dd34ba1c0428cc0f5349e0b39c3ba68c5e6fd169808
+// Schema content SHA-256: d9c95dff5abe533bceb21922fa574bdf276e3b8ada0e3c5135431c0fe18bdfe6
 // Tool:   oapi-codegen v2.4.1 (see xtask/codegen-tools.lock.toml)
 //
 // The Schema content SHA-256 is computed from the lex-sorted schema bytes
@@ -645,11 +645,6 @@ const (
 	FederationCapabilityLeaseBodySchemaChioCapabilityLeaseV1 FederationCapabilityLeaseBodySchema = "chio.capability-lease.v1"
 )
 
-// Defines values for FederationCrossIssuerMigrationSchema.
-const (
-	FederationCrossIssuerMigrationSchemaChioCrossIssuerMigrationV1 FederationCrossIssuerMigrationSchema = "chio.cross-issuer-migration.v1"
-)
-
 // Defines values for FederationFederatedDelegationPolicySchema.
 const (
 	FederationFederatedDelegationPolicySchemaChioFederatedDelegationPolicyV1 FederationFederatedDelegationPolicySchema = "chio.federated-delegation-policy.v1"
@@ -675,41 +670,6 @@ const (
 	FederationGovernanceReceiptBodySchemaChioGovernanceReceiptV1 FederationGovernanceReceiptBodySchema = "chio.governance-receipt.v1"
 )
 
-// Defines values for FinancialCrossIssuerEntryActivationDecisionSchema.
-const (
-	FinancialCrossIssuerEntryActivationDecisionSchemaChioFinancialCrossIssuerEntryActivationDecisionV1 FinancialCrossIssuerEntryActivationDecisionSchema = "chio.financial.cross-issuer-entry-activation-decision.v1"
-)
-
-// Defines values for FinancialCrossIssuerLifecycleCheckpointSchema.
-const (
-	FinancialCrossIssuerLifecycleCheckpointSchemaChioFinancialCrossIssuerLifecycleCheckpointV1 FinancialCrossIssuerLifecycleCheckpointSchema = "chio.financial.cross-issuer.lifecycle-checkpoint.v1"
-)
-
-// Defines values for FinancialCrossIssuerLifecycleCheckpointPinSchema.
-const (
-	FinancialCrossIssuerLifecycleCheckpointPinSchemaChioFinancialCrossIssuerLifecycleCheckpointPinV1 FinancialCrossIssuerLifecycleCheckpointPinSchema = "chio.financial.cross-issuer.lifecycle-checkpoint-pin.v1"
-)
-
-// Defines values for FinancialCrossIssuerLifecycleGenerationPinSchema.
-const (
-	FinancialCrossIssuerLifecycleGenerationPinSchemaChioFinancialCrossIssuerLifecycleGenerationPinV1 FinancialCrossIssuerLifecycleGenerationPinSchema = "chio.financial.cross-issuer.lifecycle-generation-pin.v1"
-)
-
-// Defines values for FinancialCrossIssuerLifecycleResultSchema.
-const (
-	FinancialCrossIssuerLifecycleResultSchemaChioFinancialCrossIssuerLifecycleResultV1 FinancialCrossIssuerLifecycleResultSchema = "chio.financial.cross-issuer.lifecycle-result.v1"
-)
-
-// Defines values for FinancialCrossIssuerMigrationSchema.
-const (
-	FinancialCrossIssuerMigrationSchemaChioFinancialCrossIssuerMigrationV1 FinancialCrossIssuerMigrationSchema = "chio.financial.cross-issuer-migration.v1"
-)
-
-// Defines values for FinancialCrossIssuerTrustPackSchema.
-const (
-	FinancialCrossIssuerTrustPackSchemaChioFinancialCrossIssuerTrustPackV1 FinancialCrossIssuerTrustPackSchema = "chio.financial.cross-issuer-trust-pack.v1"
-)
-
 // Defines values for FindingAnchorCheckpointPublicationSchema.
 const (
 	FindingAnchorCheckpointPublicationSchemaChioFindingAnchorCheckpointPublicationV1 FindingAnchorCheckpointPublicationSchema = "chio.finding.anchor-checkpoint-publication.v1"
@@ -718,11 +678,6 @@ const (
 // Defines values for FindingBondStoreSnapshotSchema.
 const (
 	FindingBondStoreSnapshotSchemaChioFindingBondStoreSnapshotV1 FindingBondStoreSnapshotSchema = "chio.finding.bond-store-snapshot.v1"
-)
-
-// Defines values for FindingCurrentListingAssertionSchema.
-const (
-	FindingCurrentListingAssertionSchemaChioFindingCurrentListingAssertionV1 FindingCurrentListingAssertionSchema = "chio.finding.current-listing-assertion.v1"
 )
 
 // Defines values for FindingFindingAdmissionBodySchema.
@@ -1038,6 +993,11 @@ const (
 // Defines values for KernelAuthorityLifecycleSchema.
 const (
 	KernelAuthorityLifecycleSchemaChioAuthorityLifecycleV1 KernelAuthorityLifecycleSchema = "chio.authority-lifecycle.v1"
+)
+
+// Defines values for KernelAuthorityRecoveryBodySchema.
+const (
+	KernelAuthorityRecoveryBodySchemaChioAuthorityRecoveryV1 KernelAuthorityRecoveryBodySchema = "chio.authority-recovery.v1"
 )
 
 // Defines values for KernelAuthoritySnapshotSchema.
@@ -1381,49 +1341,9 @@ const (
 	ParametricEvidenceSourceCheckpointSchemaChioParametricEvidenceSourceCheckpointV1 ParametricEvidenceSourceCheckpointSchema = "chio.parametric.evidence-source-checkpoint.v1"
 )
 
-// Defines values for ParametricParametricPolicyBodySchema.
-const (
-	ParametricParametricPolicyBodySchemaChioParametricPolicyV1 ParametricParametricPolicyBodySchema = "chio.parametric.policy.v1"
-)
-
 // Defines values for ParametricPayoutIntentSchema.
 const (
 	ParametricPayoutIntentSchemaChioParametricPayoutIntentV1 ParametricPayoutIntentSchema = "chio.parametric.payout-intent.v1"
-)
-
-// Defines values for PheromonePheromoneDepositBodySchema.
-const (
-	PheromonePheromoneDepositBodySchemaChioPheromoneDepositV1 PheromonePheromoneDepositBodySchema = "chio.pheromone-deposit.v1"
-)
-
-// Defines values for PheromonePheromoneObservationCostVerifierRootBodySchema.
-const (
-	PheromonePheromoneObservationCostVerifierRootBodySchemaChioPheromoneObservationCostVerifierRootV1 PheromonePheromoneObservationCostVerifierRootBodySchema = "chio.pheromone-observation-cost-verifier-root.v1"
-)
-
-// Defines values for PheromonePheromonePeerDirectoryBundleBodySchema.
-const (
-	PheromonePheromonePeerDirectoryBundleBodySchemaChioPheromonePeerDirectoryBundleV1 PheromonePheromonePeerDirectoryBundleBodySchema = "chio.pheromone.peer-directory-bundle.v1"
-)
-
-// Defines values for PheromonePheromoneRelayAlertAssuranceArchivePackageManifestBodySchema.
-const (
-	PheromonePheromoneRelayAlertAssuranceArchivePackageManifestBodySchemaChioPheromoneRelayAlertAssuranceArchivePackageManifestV1 PheromonePheromoneRelayAlertAssuranceArchivePackageManifestBodySchema = "chio.pheromone.relay-alert-assurance-archive-package-manifest.v1"
-)
-
-// Defines values for PheromonePheromoneRelayAlertAssuranceExportManifestBodySchema.
-const (
-	PheromonePheromoneRelayAlertAssuranceExportManifestBodySchemaChioPheromoneRelayAlertAssuranceExportManifestV1 PheromonePheromoneRelayAlertAssuranceExportManifestBodySchema = "chio.pheromone.relay-alert-assurance-export-manifest.v1"
-)
-
-// Defines values for PheromonePheromoneRelayHttpRequestBodySchema.
-const (
-	PheromonePheromoneRelayHttpRequestBodySchemaChioPheromoneRelayHttpRequestV1 PheromonePheromoneRelayHttpRequestBodySchema = "chio.pheromone.relay-http-request.v1"
-)
-
-// Defines values for PheromonePheromoneTransitPolicyBodySchema.
-const (
-	PheromonePheromoneTransitPolicyBodySchemaChioPheromoneTransitPolicyV1 PheromonePheromoneTransitPolicyBodySchema = "chio.pheromone-transit-policy.v1"
 )
 
 // Defines values for PolicyActivationReceiptSignatureSchema.
@@ -1506,6 +1426,16 @@ const (
 // Defines values for ProvenanceVerdictLink3Verdict.
 const (
 	ProvenanceVerdictLink3VerdictIncomplete ProvenanceVerdictLink3Verdict = "incomplete"
+)
+
+// Defines values for QuorumQuorumAuthorizationSlotCheckpointBodySchema.
+const (
+	QuorumQuorumAuthorizationSlotCheckpointBodySchemaChioQuorumAuthorizationSlotCheckpointV1 QuorumQuorumAuthorizationSlotCheckpointBodySchema = "chio.quorum.authorization-slot-checkpoint.v1"
+)
+
+// Defines values for QuorumQuorumEpochCheckpointBodySchema.
+const (
+	QuorumQuorumEpochCheckpointBodySchemaChioQuorumEpochCheckpointV1 QuorumQuorumEpochCheckpointBodySchema = "chio.quorum.epoch-checkpoint.v1"
 )
 
 // Defines values for ReceiptAdmissionMetadataCompensationStatus.
@@ -1657,11 +1587,6 @@ const (
 	ReceiptReceiptLineageStatementBodySchemaChioReceiptLineageStatementV1 ReceiptReceiptLineageStatementBodySchema = "chio.receipt_lineage_statement.v1"
 )
 
-// Defines values for ReceiptRecordBbsProjectionVersion.
-const (
-	ReceiptRecordBbsProjectionVersionChioBbsProjectionReceiptV1 ReceiptRecordBbsProjectionVersion = "chio.bbs-projection.receipt.v1"
-)
-
 // Defines values for ReceiptRecordBoundaryClass.
 const (
 	ReceiptRecordBoundaryClassAdvisoryOnly ReceiptRecordBoundaryClass = "advisory_only"
@@ -1703,31 +1628,6 @@ const (
 	ReceiptRecordTrustLevelAdvisory ReceiptRecordTrustLevel = "advisory"
 	ReceiptRecordTrustLevelMediated ReceiptRecordTrustLevel = "mediated"
 	ReceiptRecordTrustLevelVerified ReceiptRecordTrustLevel = "verified"
-)
-
-// Defines values for ReceiptRecordBbsReceiptSignatureAlgorithm.
-const (
-	ReceiptRecordBbsReceiptSignatureAlgorithmBbs ReceiptRecordBbsReceiptSignatureAlgorithm = "bbs"
-)
-
-// Defines values for ReceiptRecordBbsReceiptSignatureCiphersuite.
-const (
-	ReceiptRecordBbsReceiptSignatureCiphersuiteBBSBLS12381G1XMDSHA256SSWURO ReceiptRecordBbsReceiptSignatureCiphersuite = "BBS_BLS12381G1_XMD:SHA-256_SSWU_RO_"
-)
-
-// Defines values for ReceiptRecordBbsReceiptSignatureMessageCount.
-const (
-	ReceiptRecordBbsReceiptSignatureMessageCountN14 ReceiptRecordBbsReceiptSignatureMessageCount = 14
-)
-
-// Defines values for ReceiptRecordBbsReceiptSignatureProjectionVersion.
-const (
-	ReceiptRecordBbsReceiptSignatureProjectionVersionChioBbsProjectionReceiptV1 ReceiptRecordBbsReceiptSignatureProjectionVersion = "chio.bbs-projection.receipt.v1"
-)
-
-// Defines values for ReceiptRecordBbsReceiptSignatureSchema.
-const (
-	ReceiptRecordBbsReceiptSignatureSchemaChioReceiptBbsSignatureV1 ReceiptRecordBbsReceiptSignatureSchema = "chio.receipt.bbs_signature.v1"
 )
 
 // Defines values for ReceiptRecordDecision0Verdict.
@@ -4047,21 +3947,6 @@ const (
 	ResultStreamCompleteStatusStreamComplete ResultStreamCompleteStatus = "stream_complete"
 )
 
-// Defines values for RiskRiskAdjudicationJurisdictionReceiptBodySchema.
-const (
-	RiskRiskAdjudicationJurisdictionReceiptBodySchemaChioRiskAdjudicationJurisdictionReceiptV1 RiskRiskAdjudicationJurisdictionReceiptBodySchema = "chio.risk.adjudication-jurisdiction-receipt.v1"
-)
-
-// Defines values for RiskRiskCollateralPositionReportBodySchema.
-const (
-	RiskRiskCollateralPositionReportBodySchemaChioRiskCollateralPositionReportV1 RiskRiskCollateralPositionReportBodySchema = "chio.risk.collateral-position-report.v1"
-)
-
-// Defines values for RiskRiskGuaranteeDecisionBodySchema.
-const (
-	RiskRiskGuaranteeDecisionBodySchemaChioRiskGuaranteeDecisionV1 RiskRiskGuaranteeDecisionBodySchema = "chio.risk.guarantee-decision.v1"
-)
-
 // Defines values for RootAuthorityDelegationContextSchema.
 const (
 	RootAuthorityDelegationContextSchemaChioDelegationContextV1 RootAuthorityDelegationContextSchema = "chio.delegation-context.v1"
@@ -4086,16 +3971,6 @@ const (
 // Defines values for RootAuthorityEnterpriseProviderIdentitySchema.
 const (
 	RootAuthorityEnterpriseProviderIdentitySchemaChioEnterpriseProviderIdentityV1 RootAuthorityEnterpriseProviderIdentitySchema = "chio.enterprise-provider-identity.v1"
-)
-
-// Defines values for RootAuthorityIdpKeySnapshotSchema.
-const (
-	RootAuthorityIdpKeySnapshotSchemaChioIdpKeySnapshotV1 RootAuthorityIdpKeySnapshotSchema = "chio.idp-key-snapshot.v1"
-)
-
-// Defines values for RootAuthorityIdpKeySnapshotBodySchema.
-const (
-	RootAuthorityIdpKeySnapshotBodySchemaChioIdpKeySnapshotV1 RootAuthorityIdpKeySnapshotBodySchema = "chio.idp-key-snapshot.v1"
 )
 
 // Defines values for RootAuthorityRevocationRequestSchema.
@@ -4123,36 +3998,21 @@ const (
 
 // Defines values for RootAuthorityRootAnchorJwkCrv.
 const (
-	RootAuthorityRootAnchorJwkCrvEd25519 RootAuthorityRootAnchorJwkCrv = "Ed25519"
-	RootAuthorityRootAnchorJwkCrvP256    RootAuthorityRootAnchorJwkCrv = "P-256"
-	RootAuthorityRootAnchorJwkCrvP384    RootAuthorityRootAnchorJwkCrv = "P-384"
-	RootAuthorityRootAnchorJwkCrvP521    RootAuthorityRootAnchorJwkCrv = "P-521"
+	RootAuthorityRootAnchorJwkCrvP256 RootAuthorityRootAnchorJwkCrv = "P-256"
+	RootAuthorityRootAnchorJwkCrvP384 RootAuthorityRootAnchorJwkCrv = "P-384"
+	RootAuthorityRootAnchorJwkCrvP521 RootAuthorityRootAnchorJwkCrv = "P-521"
 )
 
 // Defines values for RootAuthorityRootAnchorJwkKty.
 const (
+	RootAuthorityRootAnchorJwkKtyAKP RootAuthorityRootAnchorJwkKty = "AKP"
 	RootAuthorityRootAnchorJwkKtyEC  RootAuthorityRootAnchorJwkKty = "EC"
-	RootAuthorityRootAnchorJwkKtyOKP RootAuthorityRootAnchorJwkKty = "OKP"
 	RootAuthorityRootAnchorJwkKtyRSA RootAuthorityRootAnchorJwkKty = "RSA"
 )
 
 // Defines values for RootAuthorityRootAnchorJwkUse.
 const (
 	RootAuthorityRootAnchorJwkUseSig RootAuthorityRootAnchorJwkUse = "sig"
-)
-
-// Defines values for RootAuthorityRootAnchorJwsAlgorithm.
-const (
-	RootAuthorityRootAnchorJwsAlgorithmES256 RootAuthorityRootAnchorJwsAlgorithm = "ES256"
-	RootAuthorityRootAnchorJwsAlgorithmES384 RootAuthorityRootAnchorJwsAlgorithm = "ES384"
-	RootAuthorityRootAnchorJwsAlgorithmES512 RootAuthorityRootAnchorJwsAlgorithm = "ES512"
-	RootAuthorityRootAnchorJwsAlgorithmEdDSA RootAuthorityRootAnchorJwsAlgorithm = "EdDSA"
-	RootAuthorityRootAnchorJwsAlgorithmPS256 RootAuthorityRootAnchorJwsAlgorithm = "PS256"
-	RootAuthorityRootAnchorJwsAlgorithmPS384 RootAuthorityRootAnchorJwsAlgorithm = "PS384"
-	RootAuthorityRootAnchorJwsAlgorithmPS512 RootAuthorityRootAnchorJwsAlgorithm = "PS512"
-	RootAuthorityRootAnchorJwsAlgorithmRS256 RootAuthorityRootAnchorJwsAlgorithm = "RS256"
-	RootAuthorityRootAnchorJwsAlgorithmRS384 RootAuthorityRootAnchorJwsAlgorithm = "RS384"
-	RootAuthorityRootAnchorJwsAlgorithmRS512 RootAuthorityRootAnchorJwsAlgorithm = "RS512"
 )
 
 // Defines values for RootAuthorityRootPolicySchema.
@@ -4303,6 +4163,16 @@ const (
 // Defines values for SealSealOperatorEnrolmentBodySchema.
 const (
 	SealSealOperatorEnrolmentBodySchemaChioSealOperatorEnrolmentV1 SealSealOperatorEnrolmentBodySchema = "chio.seal.operator-enrolment.v1"
+)
+
+// Defines values for SecurityBedrockIamPrincipalsBodyV1ConfigVersion.
+const (
+	SecurityBedrockIamPrincipalsBodyV1ConfigVersionN1 SecurityBedrockIamPrincipalsBodyV1ConfigVersion = 1
+)
+
+// Defines values for SecurityBedrockIamPrincipalsBodyV1DefaultAction.
+const (
+	SecurityBedrockIamPrincipalsBodyV1DefaultActionDeny SecurityBedrockIamPrincipalsBodyV1DefaultAction = "deny"
 )
 
 // Defines values for SecurityBrokerAdminControlReceiptBodyV1Operation.
@@ -5258,50 +5128,106 @@ const (
 
 // Defines values for SecurityKeyLogEnterpriseReceiptBodyV1EventSigner3Role.
 const (
-	SecurityKeyLogEnterpriseReceiptBodyV1EventSigner3RoleRecovery SecurityKeyLogEnterpriseReceiptBodyV1EventSigner3Role = "recovery"
+	SecurityKeyLogEnterpriseReceiptBodyV1EventSigner3RoleActiveKey SecurityKeyLogEnterpriseReceiptBodyV1EventSigner3Role = "active_key"
 )
 
-// Defines values for SecurityKeyLogEventBodyV1Schema.
+// Defines values for SecurityKeyLogEnterpriseReceiptBodyV1EventSigner4Role.
 const (
-	SecurityKeyLogEventBodyV1SchemaChioKeyLogEventV1 SecurityKeyLogEventBodyV1Schema = "chio.key-log.event.v1"
+	SecurityKeyLogEnterpriseReceiptBodyV1EventSigner4RoleRecovery SecurityKeyLogEnterpriseReceiptBodyV1EventSigner4Role = "recovery"
 )
 
-// Defines values for SecurityKeyLogEventBodyV1Algorithm.
+// Defines values for SecurityKeyLogEventBodyV1AuthorityRole.
 const (
-	SecurityKeyLogEventBodyV1AlgorithmEd25519 SecurityKeyLogEventBodyV1Algorithm = "ed25519"
-	SecurityKeyLogEventBodyV1AlgorithmHybrid  SecurityKeyLogEventBodyV1Algorithm = "hybrid"
-	SecurityKeyLogEventBodyV1AlgorithmP256    SecurityKeyLogEventBodyV1Algorithm = "p256"
-	SecurityKeyLogEventBodyV1AlgorithmP384    SecurityKeyLogEventBodyV1Algorithm = "p384"
+	SecurityKeyLogEventBodyV1AuthorityRoleActiveResponse          SecurityKeyLogEventBodyV1AuthorityRole = "active_response"
+	SecurityKeyLogEventBodyV1AuthorityRoleAttestationAuthority    SecurityKeyLogEventBodyV1AuthorityRole = "attestation_authority"
+	SecurityKeyLogEventBodyV1AuthorityRoleAuditRunner             SecurityKeyLogEventBodyV1AuthorityRole = "audit_runner"
+	SecurityKeyLogEventBodyV1AuthorityRoleAuthorityRecovery       SecurityKeyLogEventBodyV1AuthorityRole = "authority_recovery"
+	SecurityKeyLogEventBodyV1AuthorityRoleCapability              SecurityKeyLogEventBodyV1AuthorityRole = "capability"
+	SecurityKeyLogEventBodyV1AuthorityRoleCaptureFrame            SecurityKeyLogEventBodyV1AuthorityRole = "capture_frame"
+	SecurityKeyLogEventBodyV1AuthorityRoleChannelFunding          SecurityKeyLogEventBodyV1AuthorityRole = "channel_funding"
+	SecurityKeyLogEventBodyV1AuthorityRoleChannelReleasePublisher SecurityKeyLogEventBodyV1AuthorityRole = "channel_release_publisher"
+	SecurityKeyLogEventBodyV1AuthorityRoleChannelReservation      SecurityKeyLogEventBodyV1AuthorityRole = "channel_reservation"
+	SecurityKeyLogEventBodyV1AuthorityRoleCheckpoint              SecurityKeyLogEventBodyV1AuthorityRole = "checkpoint"
+	SecurityKeyLogEventBodyV1AuthorityRoleClusterPeer             SecurityKeyLogEventBodyV1AuthorityRole = "cluster_peer"
+	SecurityKeyLogEventBodyV1AuthorityRoleDispatch                SecurityKeyLogEventBodyV1AuthorityRole = "dispatch"
+	SecurityKeyLogEventBodyV1AuthorityRoleEconomicAnchor          SecurityKeyLogEventBodyV1AuthorityRole = "economic_anchor"
+	SecurityKeyLogEventBodyV1AuthorityRoleEpochAnchor             SecurityKeyLogEventBodyV1AuthorityRole = "epoch_anchor"
+	SecurityKeyLogEventBodyV1AuthorityRoleExemptDsse              SecurityKeyLogEventBodyV1AuthorityRole = "exempt_dsse"
+	SecurityKeyLogEventBodyV1AuthorityRoleExemptJws               SecurityKeyLogEventBodyV1AuthorityRole = "exempt_jws"
+	SecurityKeyLogEventBodyV1AuthorityRoleFederationIdentity      SecurityKeyLogEventBodyV1AuthorityRole = "federation_identity"
+	SecurityKeyLogEventBodyV1AuthorityRoleFindingPool             SecurityKeyLogEventBodyV1AuthorityRole = "finding_pool"
+	SecurityKeyLogEventBodyV1AuthorityRoleFlowRecovery            SecurityKeyLogEventBodyV1AuthorityRole = "flow_recovery"
+	SecurityKeyLogEventBodyV1AuthorityRoleGovernanceAuthority     SecurityKeyLogEventBodyV1AuthorityRole = "governance_authority"
+	SecurityKeyLogEventBodyV1AuthorityRoleGuardModule             SecurityKeyLogEventBodyV1AuthorityRole = "guard_module"
+	SecurityKeyLogEventBodyV1AuthorityRoleKeyLogAuditor           SecurityKeyLogEventBodyV1AuthorityRole = "key_log_auditor"
+	SecurityKeyLogEventBodyV1AuthorityRoleKeyLogOperator          SecurityKeyLogEventBodyV1AuthorityRole = "key_log_operator"
+	SecurityKeyLogEventBodyV1AuthorityRoleKeyLogRecovery          SecurityKeyLogEventBodyV1AuthorityRole = "key_log_recovery"
+	SecurityKeyLogEventBodyV1AuthorityRoleKeyLogTimeAnchor        SecurityKeyLogEventBodyV1AuthorityRole = "key_log_time_anchor"
+	SecurityKeyLogEventBodyV1AuthorityRoleKeyLogWitness           SecurityKeyLogEventBodyV1AuthorityRole = "key_log_witness"
+	SecurityKeyLogEventBodyV1AuthorityRoleManifest                SecurityKeyLogEventBodyV1AuthorityRole = "manifest"
+	SecurityKeyLogEventBodyV1AuthorityRoleOperatorConfig          SecurityKeyLogEventBodyV1AuthorityRole = "operator_config"
+	SecurityKeyLogEventBodyV1AuthorityRoleProofBundleIssuer       SecurityKeyLogEventBodyV1AuthorityRole = "proof_bundle_issuer"
+	SecurityKeyLogEventBodyV1AuthorityRoleQuorumMember            SecurityKeyLogEventBodyV1AuthorityRole = "quorum_member"
+	SecurityKeyLogEventBodyV1AuthorityRoleReceipt                 SecurityKeyLogEventBodyV1AuthorityRole = "receipt"
+	SecurityKeyLogEventBodyV1AuthorityRoleReleaseBuilder          SecurityKeyLogEventBodyV1AuthorityRole = "release_builder"
+	SecurityKeyLogEventBodyV1AuthorityRoleRevocation              SecurityKeyLogEventBodyV1AuthorityRole = "revocation"
+	SecurityKeyLogEventBodyV1AuthorityRoleSecretBroker            SecurityKeyLogEventBodyV1AuthorityRole = "secret_broker"
+	SecurityKeyLogEventBodyV1AuthorityRoleSemanticRootRecovery    SecurityKeyLogEventBodyV1AuthorityRole = "semantic_root_recovery"
+	SecurityKeyLogEventBodyV1AuthorityRoleSlotAnchor              SecurityKeyLogEventBodyV1AuthorityRole = "slot_anchor"
+	SecurityKeyLogEventBodyV1AuthorityRoleStopRoot                SecurityKeyLogEventBodyV1AuthorityRole = "stop_root"
+	SecurityKeyLogEventBodyV1AuthorityRoleSubject                 SecurityKeyLogEventBodyV1AuthorityRole = "subject"
+	SecurityKeyLogEventBodyV1AuthorityRoleSwarm                   SecurityKeyLogEventBodyV1AuthorityRole = "swarm"
+	SecurityKeyLogEventBodyV1AuthorityRoleTrustServiceAttestation SecurityKeyLogEventBodyV1AuthorityRole = "trust_service_attestation"
+)
+
+// Defines values for SecurityKeyLogEventBodyV1GenesisBodySchema.
+const (
+	SecurityKeyLogEventBodyV1GenesisBodySchemaChioKeyLogEventV1 SecurityKeyLogEventBodyV1GenesisBodySchema = "chio.key-log.event.v1"
+)
+
+// Defines values for SecurityKeyLogEventBodyV1GenesisOperationType.
+const (
+	SecurityKeyLogEventBodyV1GenesisOperationTypeGenesis SecurityKeyLogEventBodyV1GenesisOperationType = "genesis"
 )
 
 // Defines values for SecurityKeyLogEventBodyV1Operation0Type.
 const (
-	SecurityKeyLogEventBodyV1Operation0TypeGenesis SecurityKeyLogEventBodyV1Operation0Type = "genesis"
+	SecurityKeyLogEventBodyV1Operation0TypeRotate SecurityKeyLogEventBodyV1Operation0Type = "rotate"
 )
 
 // Defines values for SecurityKeyLogEventBodyV1Operation1Type.
 const (
-	SecurityKeyLogEventBodyV1Operation1TypeRotate SecurityKeyLogEventBodyV1Operation1Type = "rotate"
+	SecurityKeyLogEventBodyV1Operation1TypeAbortRotation SecurityKeyLogEventBodyV1Operation1Type = "abort_rotation"
 )
 
 // Defines values for SecurityKeyLogEventBodyV1Operation2Type.
 const (
-	SecurityKeyLogEventBodyV1Operation2TypeAbortRotation SecurityKeyLogEventBodyV1Operation2Type = "abort_rotation"
+	SecurityKeyLogEventBodyV1Operation2TypeRetire SecurityKeyLogEventBodyV1Operation2Type = "retire"
 )
 
 // Defines values for SecurityKeyLogEventBodyV1Operation3Type.
 const (
-	SecurityKeyLogEventBodyV1Operation3TypeRetire SecurityKeyLogEventBodyV1Operation3Type = "retire"
+	SecurityKeyLogEventBodyV1Operation3TypeRevoke SecurityKeyLogEventBodyV1Operation3Type = "revoke"
 )
 
 // Defines values for SecurityKeyLogEventBodyV1Operation4Type.
 const (
-	SecurityKeyLogEventBodyV1Operation4TypeRevoke SecurityKeyLogEventBodyV1Operation4Type = "revoke"
+	SecurityKeyLogEventBodyV1Operation4TypeSuspend SecurityKeyLogEventBodyV1Operation4Type = "suspend"
 )
 
 // Defines values for SecurityKeyLogEventBodyV1Operation5Type.
 const (
 	SecurityKeyLogEventBodyV1Operation5TypeRecover SecurityKeyLogEventBodyV1Operation5Type = "recover"
+)
+
+// Defines values for SecurityKeyLogEventBodyV1SuccessorBodySchema.
+const (
+	SecurityKeyLogEventBodyV1SuccessorBodySchemaChioKeyLogEventV1 SecurityKeyLogEventBodyV1SuccessorBodySchema = "chio.key-log.event.v1"
+)
+
+// Defines values for SecurityKeyLogKeyAuthorizationBodySchema.
+const (
+	SecurityKeyLogKeyAuthorizationBodySchemaChioKeyLogKeyAuthorizationV1 SecurityKeyLogKeyAuthorizationBodySchema = "chio.key-log.key-authorization.v1"
 )
 
 // Defines values for SecurityKeyLogWitnessReadinessBodyV1Schema.
@@ -5713,21 +5639,6 @@ const (
 	TrustControlTerminateReasonTermAdvanced     TrustControlTerminateReason = "term_advanced"
 )
 
-// Defines values for TrustFinancialAgentPassportPresentationChallengeBodySchema.
-const (
-	TrustFinancialAgentPassportPresentationChallengeBodySchemaChioFinancialAgentPassportPresentationChallengeV1 TrustFinancialAgentPassportPresentationChallengeBodySchema = "chio.financial-agent-passport-presentation-challenge.v1"
-)
-
-// Defines values for TrustFinancialAgentPassportPresentationResponseSchema.
-const (
-	TrustFinancialAgentPassportPresentationResponseSchemaChioFinancialAgentPassportPresentationResponseV1 TrustFinancialAgentPassportPresentationResponseSchema = "chio.financial-agent-passport-presentation-response.v1"
-)
-
-// Defines values for TrustFinancialAgentPassportSourceManifestBodySchema.
-const (
-	TrustFinancialAgentPassportSourceManifestBodySchemaChioFinancialAgentPassportSourceManifestV1 TrustFinancialAgentPassportSourceManifestBodySchema = "chio.financial-agent-passport.source-manifest.v1"
-)
-
 // Defines values for TrustFincredPremiumHistoryBodySchema.
 const (
 	TrustFincredPremiumHistoryBodySchemaChioFincredPremiumHistoryV1 TrustFincredPremiumHistoryBodySchema = "chio.fincred.premium-history.v1"
@@ -5820,6 +5731,16 @@ const (
 // Defines values for TrustFincredSourceCompletenessAttestationBodySchema.
 const (
 	TrustFincredSourceCompletenessAttestationBodySchemaChioFincredSourceCompletenessAttestationV1 TrustFincredSourceCompletenessAttestationBodySchema = "chio.fincred.source-completeness-attestation.v1"
+)
+
+// Defines values for TrustFincredSourceMemberBodySchema.
+const (
+	TrustFincredSourceMemberBodySchemaChioFincredSourceMemberV1 TrustFincredSourceMemberBodySchema = "chio.fincred.source-member.v1"
+)
+
+// Defines values for TrustHolderKeyBindingBodySchema.
+const (
+	TrustHolderKeyBindingBodySchemaChioHolderKeyBindingV1 TrustHolderKeyBindingBodySchema = "chio.holder-key-binding.v1"
 )
 
 // Defines values for TrustKeyBindingCertificateSchema.
@@ -6755,14 +6676,14 @@ type AnchorBatchWitnessState2Kind string
 // CapabilityAggregateBudgetRoot defines model for CapabilityAggregateBudgetRoot.
 type CapabilityAggregateBudgetRoot struct {
 	Body struct {
-		MaxInvocations     int64                                               `json:"max_invocations"`
-		RootCapabilityHash string                                              `json:"root_capability_hash"`
-		RootCapabilityId   string                                              `json:"root_capability_id"`
-		RootExpiresAt      int64                                               `json:"root_expires_at"`
-		RootIssuer         CapabilityAggregateBudgetRootAggregateRootPublicKey `json:"root_issuer"`
-		RootScopeHash      string                                              `json:"root_scope_hash"`
-		RootSubject        CapabilityAggregateBudgetRootAggregateRootPublicKey `json:"root_subject"`
-		Schema             CapabilityAggregateBudgetRootBodySchema             `json:"schema"`
+		MaxInvocations     int64                                           `json:"max_invocations"`
+		RootCapabilityHash string                                          `json:"root_capability_hash"`
+		RootCapabilityId   string                                          `json:"root_capability_id"`
+		RootExpiresAt      int64                                           `json:"root_expires_at"`
+		RootIssuer         CapabilityAggregateBudgetRootAggregateRootKeyId `json:"root_issuer"`
+		RootScopeHash      string                                          `json:"root_scope_hash"`
+		RootSubject        CapabilityAggregateBudgetRootAggregateRootKeyId `json:"root_subject"`
+		Schema             CapabilityAggregateBudgetRootBodySchema         `json:"schema"`
 	} `json:"body"`
 	Signature CapabilityAggregateBudgetRootAggregateRootSignature `json:"signature"`
 }
@@ -6770,8 +6691,8 @@ type CapabilityAggregateBudgetRoot struct {
 // CapabilityAggregateBudgetRootBodySchema defines model for CapabilityAggregateBudgetRoot.Body.Schema.
 type CapabilityAggregateBudgetRootBodySchema string
 
-// CapabilityAggregateBudgetRootAggregateRootPublicKey defines model for CapabilityAggregateBudgetRootAggregateRootPublicKey.
-type CapabilityAggregateBudgetRootAggregateRootPublicKey = string
+// CapabilityAggregateBudgetRootAggregateRootKeyId defines model for CapabilityAggregateBudgetRootAggregateRootKeyId.
+type CapabilityAggregateBudgetRootAggregateRootKeyId = string
 
 // CapabilityAggregateBudgetRootAggregateRootSignature defines model for CapabilityAggregateBudgetRootAggregateRootSignature.
 type CapabilityAggregateBudgetRootAggregateRootSignature = string
@@ -6827,7 +6748,7 @@ type CapabilityCapabilitiesSchema string
 type CapabilityCapabilityBody struct {
 	AggregateInvocationBudget *struct {
 		MaxInvocations int64 `json:"max_invocations"`
-		RootBinding    struct {
+		RootBinding    *struct {
 			Body struct {
 				MaxInvocations     int64  `json:"max_invocations"`
 				RootCapabilityHash string `json:"root_capability_hash"`
@@ -6839,12 +6760,16 @@ type CapabilityCapabilityBody struct {
 				Schema             string `json:"schema"`
 			} `json:"body"`
 			Signature string `json:"signature"`
-		} `json:"root_binding"`
+		} `json:"root_binding,omitempty"`
 		Scope string `json:"scope"`
 	} `json:"aggregate_invocation_budget,omitempty"`
 	AttenuationProof *struct {
 		ChildScopeHash        string `json:"childScopeHash"`
 		NormalizedSubsetProof struct {
+			AggregateBudget *struct {
+				MaxInvocations    int64  `json:"max_invocations"`
+				RootBindingDigest string `json:"root_binding_digest"`
+			} `json:"aggregateBudget,omitempty"`
 			CumulativeApproval *struct {
 				Bindings []struct {
 					ApprovalBudgetEpoch int64  `json:"approval_budget_epoch"`
@@ -6853,19 +6778,23 @@ type CapabilityCapabilityBody struct {
 					RootBindingDigest   string `json:"root_binding_digest"`
 				} `json:"bindings"`
 			} `json:"cumulativeApproval,omitempty"`
-			NormalizedChildScope  string   `json:"normalizedChildScope"`
-			NormalizedParentScope string   `json:"normalizedParentScope"`
-			RestrictedPredicates  []string `json:"restrictedPredicates"`
-			SubsetRelations       []struct {
+			NormalizedChildScope  string    `json:"normalizedChildScope"`
+			NormalizedParentScope string    `json:"normalizedParentScope"`
+			RestrictedPredicates  *[]string `json:"restrictedPredicates,omitempty"`
+			SubsetRelations       *[]struct {
 				ChildIndex  int64  `json:"childIndex"`
 				GrantKind   string `json:"grantKind"`
 				ParentIndex int64  `json:"parentIndex"`
 				Subset      bool   `json:"subset"`
-			} `json:"subsetRelations"`
+			} `json:"subsetRelations,omitempty"`
 		} `json:"normalizedSubsetProof"`
 		ParentScopeHash string `json:"parentScopeHash"`
 	} `json:"attenuation_proof,omitempty"`
-	BudgetShareBps  *int64 `json:"budget_share_bps,omitempty"`
+	BudgetShareBps *int64 `json:"budget_share_bps,omitempty"`
+	Caveats        *[]struct {
+		Kind      string `json:"kind"`
+		Predicate string `json:"predicate"`
+	} `json:"caveats,omitempty"`
 	DelegationChain *[]struct {
 		AggregateBudget *struct {
 			MaxInvocations    int64  `json:"max_invocations"`
@@ -6874,12 +6803,14 @@ type CapabilityCapabilityBody struct {
 		Attenuations *[]struct {
 			Constraint *struct {
 				Type  string `json:"type"`
-				Value int64  `json:"value"`
+				Value string `json:"value"`
 			} `json:"constraint,omitempty"`
-			MaxInvocations *int64 `json:"max_invocations,omitempty"`
-			ServerId       string `json:"server_id"`
-			ToolName       string `json:"tool_name"`
-			Type           string `json:"type"`
+			MaxInvocations *int64  `json:"max_invocations,omitempty"`
+			NewExpiresAt   *int64  `json:"new_expires_at,omitempty"`
+			Operation      *string `json:"operation,omitempty"`
+			ServerId       *string `json:"server_id,omitempty"`
+			ToolName       *string `json:"tool_name,omitempty"`
+			Type           string  `json:"type"`
 		} `json:"attenuations,omitempty"`
 		CapabilityId       string `json:"capability_id"`
 		CumulativeApproval *struct {
@@ -6890,29 +6821,24 @@ type CapabilityCapabilityBody struct {
 				RootBindingDigest   string `json:"root_binding_digest"`
 			} `json:"bindings"`
 		} `json:"cumulative_approval,omitempty"`
-		Delegatee string  `json:"delegatee"`
-		Delegator string  `json:"delegator"`
-		ScopeHash *string `json:"scope_hash,omitempty"`
-		Signature string  `json:"signature"`
-		Timestamp int64   `json:"timestamp"`
+		Delegatee string `json:"delegatee"`
+		Delegator string `json:"delegator"`
+		ScopeHash string `json:"scope_hash"`
+		Signature string `json:"signature"`
+		Timestamp int64  `json:"timestamp"`
 	} `json:"delegation_chain,omitempty"`
-	ExpiresAt *int64  `json:"expires_at,omitempty"`
-	Fixture   *string `json:"fixture,omitempty"`
-	Id        *string `json:"id,omitempty"`
-	IssuedAt  *int64  `json:"issued_at,omitempty"`
-	Issuer    *string `json:"issuer,omitempty"`
-	N         *int64  `json:"n,omitempty"`
+	ExpiresAt int64  `json:"expires_at"`
+	Id        string `json:"id"`
+	IssuedAt  int64  `json:"issued_at"`
+	Issuer    string `json:"issuer"`
 
 	// RootAnchor The `root_anchor` member of a root `chio.capability.v1` body. It names how the root was anchored, binds the delegation context and root policy by digest, and is copied byte for byte into every delegated token. The `$defs` here are shared by every root-authority schema.
-	RootAnchor *RootAuthorityRootAnchor        `json:"root_anchor,omitempty"`
-	Schema     *CapabilityCapabilityBodySchema `json:"schema,omitempty"`
-	Scope      *struct {
+	RootAnchor *RootAuthorityRootAnchor       `json:"root_anchor,omitempty"`
+	Schema     CapabilityCapabilityBodySchema `json:"schema"`
+	Scope      struct {
 		Grants *[]struct {
-			Constraints *[]struct {
-				Type  string                                                   `json:"type"`
-				Value *CapabilityCapabilityBody_Scope_Grants_Constraints_Value `json:"value,omitempty"`
-			} `json:"constraints,omitempty"`
-			DpopRequired         *bool `json:"dpop_required,omitempty"`
+			Constraints          *[]CapabilityTokenConstraint `json:"constraints,omitempty"`
+			DpopRequired         *bool                        `json:"dpop_required,omitempty"`
 			MaxCostPerInvocation *struct {
 				Currency string `json:"currency"`
 				Units    int64  `json:"units"`
@@ -6934,72 +6860,24 @@ type CapabilityCapabilityBody struct {
 			Operations []string `json:"operations"`
 			UriPattern string   `json:"uri_pattern"`
 		} `json:"resource_grants,omitempty"`
-	} `json:"scope,omitempty"`
+	} `json:"scope"`
 	ScopeAttenuations *[]struct {
-		Operation string `json:"operation"`
-		ServerId  string `json:"server_id"`
-		ToolName  string `json:"tool_name"`
-		Type      string `json:"type"`
+		Constraint *struct {
+			Type  string `json:"type"`
+			Value string `json:"value"`
+		} `json:"constraint,omitempty"`
+		MaxInvocations *int64  `json:"max_invocations,omitempty"`
+		NewExpiresAt   *int64  `json:"new_expires_at,omitempty"`
+		Operation      *string `json:"operation,omitempty"`
+		ServerId       *string `json:"server_id,omitempty"`
+		ToolName       *string `json:"tool_name,omitempty"`
+		Type           string  `json:"type"`
 	} `json:"scope_attenuations,omitempty"`
-	Subject *string `json:"subject,omitempty"`
+	Subject string `json:"subject"`
 }
 
 // CapabilityCapabilityBodySchema defines model for CapabilityCapabilityBody.Schema.
 type CapabilityCapabilityBodySchema string
-
-// CapabilityCapabilityBodyScopeGrantsConstraintsValue0 defines model for .
-type CapabilityCapabilityBodyScopeGrantsConstraintsValue0 = int64
-
-// CapabilityCapabilityBodyScopeGrantsConstraintsValue1 defines model for .
-type CapabilityCapabilityBodyScopeGrantsConstraintsValue1 = string
-
-// CapabilityCapabilityBodyScopeGrantsConstraintsValue2 defines model for .
-type CapabilityCapabilityBodyScopeGrantsConstraintsValue2 struct {
-	AllowedModelIds               *[]string `json:"allowed_model_ids,omitempty"`
-	ApprovalBudgetEpoch           *int64    `json:"approval_budget_epoch,omitempty"`
-	ApprovalBudgetId              *string   `json:"approval_budget_id,omitempty"`
-	CumulativeApprovalRootBinding *struct {
-		Body struct {
-			ApprovalBudgetEpoch int64  `json:"approval_budget_epoch"`
-			ApprovalBudgetId    string `json:"approval_budget_id"`
-			RootCapabilityHash  string `json:"root_capability_hash"`
-			RootCapabilityId    string `json:"root_capability_id"`
-			RootExpiresAt       int64  `json:"root_expires_at"`
-			RootGrantHash       string `json:"root_grant_hash"`
-			RootIssuer          string `json:"root_issuer"`
-			RootScopeHash       string `json:"root_scope_hash"`
-			RootSubject         string `json:"root_subject"`
-			Schema              string `json:"schema"`
-			SignerKeyEpoch      int64  `json:"signer_key_epoch"`
-			Threshold           struct {
-				Currency string `json:"currency"`
-				Units    int64  `json:"units"`
-			} `json:"threshold"`
-		} `json:"body"`
-		Signature string `json:"signature"`
-	} `json:"cumulative_approval_root_binding,omitempty"`
-	FindingId                 *string `json:"finding_id,omitempty"`
-	ListingId                 *string `json:"listing_id,omitempty"`
-	MaxRecoveries             *int64  `json:"max_recoveries,omitempty"`
-	MinSafetyTier             *string `json:"min_safety_tier,omitempty"`
-	OriginalCapabilityId      *string `json:"original_capability_id,omitempty"`
-	OriginalDeliveryReceiptId *string `json:"original_delivery_receipt_id,omitempty"`
-	PurchaseKey               *string `json:"purchase_key,omitempty"`
-	RecoveryId                *string `json:"recovery_id,omitempty"`
-	Settlement                *struct {
-		Mode string `json:"mode"`
-	} `json:"settlement,omitempty"`
-	Threshold *struct {
-		Currency string `json:"currency"`
-		Units    int64  `json:"units"`
-	} `json:"threshold,omitempty"`
-	ThresholdUnits *int64 `json:"threshold_units,omitempty"`
-}
-
-// CapabilityCapabilityBody_Scope_Grants_Constraints_Value defines model for CapabilityCapabilityBody.Scope.Grants.Constraints.Value.
-type CapabilityCapabilityBody_Scope_Grants_Constraints_Value struct {
-	union json.RawMessage
-}
 
 // CapabilityCumulativeApprovalRoot defines model for CapabilityCumulativeApprovalRoot.
 type CapabilityCumulativeApprovalRoot struct {
@@ -7010,9 +6888,9 @@ type CapabilityCumulativeApprovalRoot struct {
 		RootCapabilityId    string                                                       `json:"root_capability_id"`
 		RootExpiresAt       int64                                                        `json:"root_expires_at"`
 		RootGrantHash       string                                                       `json:"root_grant_hash"`
-		RootIssuer          CapabilityCumulativeApprovalRootCumulativeRootPublicKey      `json:"root_issuer"`
+		RootIssuer          CapabilityCumulativeApprovalRootCumulativeRootKeyId          `json:"root_issuer"`
 		RootScopeHash       string                                                       `json:"root_scope_hash"`
-		RootSubject         CapabilityCumulativeApprovalRootCumulativeRootPublicKey      `json:"root_subject"`
+		RootSubject         CapabilityCumulativeApprovalRootCumulativeRootKeyId          `json:"root_subject"`
 		Schema              CapabilityCumulativeApprovalRootBodySchema                   `json:"schema"`
 		SignerKeyEpoch      int64                                                        `json:"signer_key_epoch"`
 		Threshold           CapabilityCumulativeApprovalRootCumulativeRootMonetaryAmount `json:"threshold"`
@@ -7042,14 +6920,14 @@ type CapabilityCumulativeApprovalRootBody struct {
 	} `json:"threshold"`
 }
 
+// CapabilityCumulativeApprovalRootCumulativeRootKeyId defines model for CapabilityCumulativeApprovalRootCumulativeRootKeyId.
+type CapabilityCumulativeApprovalRootCumulativeRootKeyId = string
+
 // CapabilityCumulativeApprovalRootCumulativeRootMonetaryAmount defines model for CapabilityCumulativeApprovalRootCumulativeRootMonetaryAmount.
 type CapabilityCumulativeApprovalRootCumulativeRootMonetaryAmount struct {
 	Currency string `json:"currency"`
 	Units    int64  `json:"units"`
 }
-
-// CapabilityCumulativeApprovalRootCumulativeRootPublicKey defines model for CapabilityCumulativeApprovalRootCumulativeRootPublicKey.
-type CapabilityCumulativeApprovalRootCumulativeRootPublicKey = string
 
 // CapabilityCumulativeApprovalRootCumulativeRootSignature defines model for CapabilityCumulativeApprovalRootCumulativeRootSignature.
 type CapabilityCumulativeApprovalRootCumulativeRootSignature = string
@@ -7066,12 +6944,13 @@ type CapabilityDelegationLink struct {
 			Value interface{} `json:"value"`
 		} `json:"constraint,omitempty"`
 		MaxInvocations *int64  `json:"max_invocations,omitempty"`
+		NewExpiresAt   *int64  `json:"new_expires_at,omitempty"`
 		Operation      *string `json:"operation,omitempty"`
-		ServerId       string  `json:"server_id"`
-		ToolName       string  `json:"tool_name"`
+		ServerId       *string `json:"server_id,omitempty"`
+		ToolName       *string `json:"tool_name,omitempty"`
 		Type           string  `json:"type"`
 	} `json:"attenuations,omitempty"`
-	CapabilityId       *string `json:"capability_id,omitempty"`
+	CapabilityId       string `json:"capability_id"`
 	CumulativeApproval *struct {
 		Bindings []struct {
 			ApprovalBudgetEpoch int64  `json:"approval_budget_epoch"`
@@ -7080,12 +6959,10 @@ type CapabilityDelegationLink struct {
 			RootBindingDigest   string `json:"root_binding_digest"`
 		} `json:"bindings"`
 	} `json:"cumulative_approval,omitempty"`
-	Delegatee *string `json:"delegatee,omitempty"`
-	Delegator *string `json:"delegator,omitempty"`
-	Fixture   *string `json:"fixture,omitempty"`
-	N         *int64  `json:"n,omitempty"`
-	ScopeHash *string `json:"scope_hash,omitempty"`
-	Timestamp *int64  `json:"timestamp,omitempty"`
+	Delegatee string `json:"delegatee"`
+	Delegator string `json:"delegator"`
+	ScopeHash string `json:"scope_hash"`
+	Timestamp int64  `json:"timestamp"`
 }
 
 // CapabilityGovernedApprovalToken defines model for CapabilityGovernedApprovalToken.
@@ -7760,35 +7637,16 @@ type ComplianceCertificate struct {
 	} `json:"checks"`
 	ComplianceProfileDigest string `json:"compliance_profile_digest"`
 	Coverage                struct {
-		ArchivedThroughEntrySeq *int64 `json:"archived_through_entry_seq,omitempty"`
-		Checkpoint              *struct {
-			Body struct {
-				BatchEndSeq              int64   `json:"batch_end_seq"`
-				BatchStartSeq            int64   `json:"batch_start_seq"`
-				ChainRoot                string  `json:"chain_root"`
-				CheckpointSeq            int64   `json:"checkpoint_seq"`
-				IssuedAt                 int64   `json:"issued_at"`
-				KernelKey                string  `json:"kernel_key"`
-				MerkleRoot               string  `json:"merkle_root"`
-				PreviousCheckpointSha256 *string `json:"previous_checkpoint_sha256,omitempty"`
-				Schema                   string  `json:"schema"`
-				TreeSize                 int64   `json:"tree_size"`
-			} `json:"body"`
-			Signature string `json:"signature"`
-		} `json:"checkpoint,omitempty"`
-		Kind                string       `json:"kind"`
-		SessionId           *string      `json:"session_id,omitempty"`
-		SnapshotEndEntrySeq *int64       `json:"snapshot_end_entry_seq,omitempty"`
-		TenantId            *interface{} `json:"tenant_id"`
+		Kind string `json:"kind"`
 	} `json:"coverage"`
 	FirstReceiptAt   int64                       `json:"first_receipt_at"`
 	GuardsCompliant  bool                        `json:"guards_compliant"`
 	InvocationCount  int64                       `json:"invocation_count"`
 	IssuedAt         int64                       `json:"issued_at"`
-	KernelKey        string                      `json:"kernel_key"`
 	LastReceiptAt    int64                       `json:"last_receipt_at"`
 	ReceiptCount     int64                       `json:"receipt_count"`
 	ReceiptSetDigest string                      `json:"receipt_set_digest"`
+	ReceiptSigner    string                      `json:"receipt_signer"`
 	Schema           ComplianceCertificateSchema `json:"schema"`
 	ScopeCompliant   bool                        `json:"scope_compliant"`
 	SessionId        string                      `json:"session_id"`
@@ -7832,8 +7690,8 @@ type CreditBond struct {
 			Code        string `json:"code"`
 			Description string `json:"description"`
 		} `json:"findings,omitempty"`
-		GeneratedAt      int64   `json:"generatedAt"`
-		LatestFacilityId *string `json:"latestFacilityId,omitempty"`
+		GeneratedAt      int64  `json:"generatedAt"`
+		LatestFacilityId string `json:"latestFacilityId"`
 		Prerequisites    struct {
 			ActiveFacilityMet      bool `json:"activeFacilityMet"`
 			ActiveFacilityRequired bool `json:"activeFacilityRequired"`
@@ -7851,7 +7709,7 @@ type CreditBond struct {
 			MatchingDecisions int64    `json:"matchingDecisions"`
 			MatchingReceipts  int64    `json:"matchingReceipts"`
 			MixedCurrencyBook bool     `json:"mixedCurrencyBook"`
-			OverallScore      float32  `json:"overallScore"`
+			OverallScorePpm   int64    `json:"overallScorePpm"`
 			Probationary      bool     `json:"probationary"`
 			ReturnedDecisions int64    `json:"returnedDecisions"`
 			ReturnedReceipts  int64    `json:"returnedReceipts"`
@@ -7905,7 +7763,7 @@ type CreditCapitalAllocation struct {
 				Schema      string `json:"schema"`
 			} `json:"body"`
 			Signature string `json:"signature"`
-			SignerKey string `json:"signerKey"`
+			Signer    string `json:"signer"`
 		} `json:"authorityProof"`
 		ExpiresAt   int64  `json:"expiresAt"`
 		PrincipalId string `json:"principalId"`
@@ -8045,8 +7903,8 @@ type CreditCapitalBook struct {
 	} `json:"query"`
 	Schema  CreditCapitalBookSchema `json:"schema"`
 	Sources []struct {
-		BondId          *string `json:"bondId,omitempty"`
-		CapitalSource   string  `json:"capitalSource"`
+		BondId          string `json:"bondId"`
+		CapitalSource   string `json:"capitalSource"`
 		CommittedAmount *struct {
 			Currency string `json:"currency"`
 			Units    int64  `json:"units"`
@@ -8072,9 +7930,8 @@ type CreditCapitalBook struct {
 			Currency string `json:"currency"`
 			Units    int64  `json:"units"`
 		} `json:"impairedAmount,omitempty"`
-		Jurisdiction   *string `json:"jurisdiction,omitempty"`
-		Kind           string  `json:"kind"`
-		OwnerRole      string  `json:"ownerRole"`
+		Kind           string `json:"kind"`
+		OwnerRole      string `json:"ownerRole"`
 		ReleasedAmount *struct {
 			Currency string `json:"currency"`
 			Units    int64  `json:"units"`
@@ -8133,18 +7990,16 @@ type CreditCapitalInstruction struct {
 				Schema      string `json:"schema"`
 			} `json:"body"`
 			Signature string `json:"signature"`
-			SignerKey string `json:"signerKey"`
+			Signer    string `json:"signer"`
 		} `json:"authorityProof"`
-		ExpiresAt   int64   `json:"expiresAt"`
-		Note        *string `json:"note,omitempty"`
-		PrincipalId string  `json:"principalId"`
-		Role        string  `json:"role"`
+		ExpiresAt   int64  `json:"expiresAt"`
+		PrincipalId string `json:"principalId"`
+		Role        string `json:"role"`
 	} `json:"authorityChain"`
-	CompletionFlowRowId *string `json:"completionFlowRowId,omitempty"`
-	CounterpartyId      string  `json:"counterpartyId"`
-	CounterpartyRole    string  `json:"counterpartyRole"`
-	Description         string  `json:"description"`
-	EvidenceRefs        *[]struct {
+	CounterpartyId   string `json:"counterpartyId"`
+	CounterpartyRole string `json:"counterpartyRole"`
+	Description      string `json:"description"`
+	EvidenceRefs     *[]struct {
 		Kind        string `json:"kind"`
 		Locator     string `json:"locator"`
 		ObservedAt  int64  `json:"observedAt"`
@@ -8154,10 +8009,9 @@ type CreditCapitalInstruction struct {
 		NotAfter  int64 `json:"notAfter"`
 		NotBefore int64 `json:"notBefore"`
 	} `json:"executionWindow"`
-	GovernedReceiptId *string `json:"governedReceiptId,omitempty"`
-	InstructionId     string  `json:"instructionId"`
-	IntendedState     string  `json:"intendedState"`
-	IssuedAt          int64   `json:"issuedAt"`
+	InstructionId     string `json:"instructionId"`
+	IntendedState     string `json:"intendedState"`
+	IssuedAt          int64  `json:"issuedAt"`
 	ObservedExecution *struct {
 		Amount struct {
 			Currency string `json:"currency"`
@@ -8175,12 +8029,11 @@ type CreditCapitalInstruction struct {
 		ReceiptLimit   int64  `json:"receiptLimit"`
 	} `json:"query"`
 	Rail struct {
-		CustodyProviderId     string  `json:"custodyProviderId"`
-		DestinationAccountRef *string `json:"destinationAccountRef,omitempty"`
-		Jurisdiction          *string `json:"jurisdiction,omitempty"`
-		Kind                  string  `json:"kind"`
-		RailId                string  `json:"railId"`
-		SourceAccountRef      *string `json:"sourceAccountRef,omitempty"`
+		CustodyProviderId string  `json:"custodyProviderId"`
+		Jurisdiction      *string `json:"jurisdiction,omitempty"`
+		Kind              string  `json:"kind"`
+		RailId            string  `json:"railId"`
+		SourceAccountRef  string  `json:"sourceAccountRef"`
 	} `json:"rail"`
 	ReconciledState string                         `json:"reconciledState"`
 	Schema          CreditCapitalInstructionSchema `json:"schema"`
@@ -8200,11 +8053,21 @@ type CreditCapitalInstructionSchema string
 
 // CreditExposureLedger defines model for CreditExposureLedger.
 type CreditExposureLedger struct {
-	Decisions []map[string]interface{} `json:"decisions"`
-	Filters   struct {
+	Decisions []struct {
+		AgentSubject   string `json:"agentSubject"`
+		DecisionId     string `json:"decisionId"`
+		IssuedAt       int64  `json:"issuedAt"`
+		LifecycleState string `json:"lifecycleState"`
+		Outcome        string `json:"outcome"`
+		ReviewState    string `json:"reviewState"`
+		RiskClass      string `json:"riskClass"`
+	} `json:"decisions"`
+	Filters struct {
 		AgentSubject  *string `json:"agentSubject,omitempty"`
 		DecisionLimit int64   `json:"decisionLimit"`
 		ReceiptLimit  int64   `json:"receiptLimit"`
+		Since         *int64  `json:"since,omitempty"`
+		Until         *int64  `json:"until,omitempty"`
 	} `json:"filters"`
 	GeneratedAt int64 `json:"generatedAt"`
 	Positions   []struct {
@@ -8258,22 +8121,11 @@ type CreditFacility struct {
 	Report         struct {
 		Disposition string `json:"disposition"`
 		Filters     struct {
-			AgentSubject  string  `json:"agentSubject"`
-			CapabilityId  *string `json:"capabilityId,omitempty"`
-			DecisionLimit *int64  `json:"decisionLimit,omitempty"`
-			ReceiptLimit  *int64  `json:"receiptLimit,omitempty"`
-			ToolName      *string `json:"toolName,omitempty"`
-			ToolServer    *string `json:"toolServer,omitempty"`
+			AgentSubject string `json:"agentSubject"`
+			CapabilityId string `json:"capabilityId"`
+			ToolName     string `json:"toolName"`
+			ToolServer   string `json:"toolServer"`
 		} `json:"filters"`
-		Findings *[]struct {
-			Code         string `json:"code"`
-			Description  string `json:"description"`
-			EvidenceRefs []struct {
-				Kind        string `json:"kind"`
-				Locator     string `json:"locator"`
-				ReferenceId string `json:"referenceId"`
-			} `json:"evidenceRefs"`
-		} `json:"findings,omitempty"`
 		GeneratedAt   int64 `json:"generatedAt"`
 		Prerequisites struct {
 			CertificationMet            bool   `json:"certificationMet"`
@@ -8291,7 +8143,7 @@ type CreditFacility struct {
 			MatchingDecisions int64    `json:"matchingDecisions"`
 			MatchingReceipts  int64    `json:"matchingReceipts"`
 			MixedCurrencyBook bool     `json:"mixedCurrencyBook"`
-			OverallScore      float32  `json:"overallScore"`
+			OverallScorePpm   int64    `json:"overallScorePpm"`
 			Probationary      bool     `json:"probationary"`
 			ReturnedDecisions int64    `json:"returnedDecisions"`
 			ReturnedReceipts  int64    `json:"returnedReceipts"`
@@ -8301,7 +8153,7 @@ type CreditFacility struct {
 			CrossCurrencyAllocationSupported bool `json:"crossCurrencyAllocationSupported"`
 			ProviderNeutralPolicy            bool `json:"providerNeutralPolicy"`
 		} `json:"supportBoundary"`
-		Terms *struct {
+		Terms struct {
 			CapitalSource       string `json:"capitalSource"`
 			ConcentrationCapBps int64  `json:"concentrationCapBps"`
 			CreditLimit         struct {
@@ -8311,10 +8163,9 @@ type CreditFacility struct {
 			ReserveRatioBps       int64 `json:"reserveRatioBps"`
 			TtlSeconds            int64 `json:"ttlSeconds"`
 			UtilizationCeilingBps int64 `json:"utilizationCeilingBps"`
-		} `json:"terms,omitempty"`
+		} `json:"terms"`
 	} `json:"report"`
-	Schema               CreditFacilitySchema `json:"schema"`
-	SupersedesFacilityId *string              `json:"supersedesFacilityId,omitempty"`
+	Schema CreditFacilitySchema `json:"schema"`
 }
 
 // CreditFacilitySchema defines model for CreditFacility.Schema.
@@ -8326,7 +8177,6 @@ type CreditIouEnvelope struct {
 	CapabilityId     string                  `json:"capability_id"`
 	Currency         string                  `json:"currency"`
 	IouId            string                  `json:"iou_id"`
-	IssuerKey        string                  `json:"issuer_key"`
 	ReceiptId        string                  `json:"receipt_id"`
 	ReceiptTimestamp int64                   `json:"receipt_timestamp"`
 	Schema           CreditIouEnvelopeSchema `json:"schema"`
@@ -8340,60 +8190,48 @@ type CreditIouEnvelopeSchema string
 
 // CreditLossLifecycle defines model for CreditLossLifecycle.
 type CreditLossLifecycle struct {
-	BondId                      string  `json:"bondId"`
-	Description                 *string `json:"description,omitempty"`
-	EventId                     string  `json:"eventId"`
-	EventKind                   string  `json:"eventKind"`
-	IssuedAt                    int64   `json:"issuedAt"`
-	ProjectedBondLifecycleState string  `json:"projectedBondLifecycleState"`
+	BondId                      string `json:"bondId"`
+	Description                 string `json:"description"`
+	EventId                     string `json:"eventId"`
+	EventKind                   string `json:"eventKind"`
+	IssuedAt                    int64  `json:"issuedAt"`
+	ProjectedBondLifecycleState string `json:"projectedBondLifecycleState"`
 	Report                      struct {
-		Findings *[]struct {
-			Code        string `json:"code"`
-			Description string `json:"description"`
-		} `json:"findings,omitempty"`
 		GeneratedAt int64 `json:"generatedAt"`
 		Query       struct {
-			Amount *struct {
+			Amount struct {
 				Currency string `json:"currency"`
 				Units    int64  `json:"units"`
-			} `json:"amount,omitempty"`
+			} `json:"amount"`
 			BondId    string `json:"bondId"`
 			EventKind string `json:"eventKind"`
 		} `json:"query"`
 		Schema  string `json:"schema"`
 		Summary struct {
-			AgentSubject              string  `json:"agentSubject"`
-			BondId                    string  `json:"bondId"`
-			CapabilityId              *string `json:"capabilityId,omitempty"`
-			CurrentBondLifecycleState string  `json:"currentBondLifecycleState"`
-			CurrentDelinquentAmount   *struct {
+			AgentSubject              string `json:"agentSubject"`
+			BondId                    string `json:"bondId"`
+			CapabilityId              string `json:"capabilityId"`
+			CurrentBondLifecycleState string `json:"currentBondLifecycleState"`
+			CurrentDelinquentAmount   struct {
 				Currency string `json:"currency"`
 				Units    int64  `json:"units"`
-			} `json:"currentDelinquentAmount,omitempty"`
-			CurrentRecoveredAmount *struct {
-				Currency string `json:"currency"`
-				Units    int64  `json:"units"`
-			} `json:"currentRecoveredAmount,omitempty"`
-			CurrentReleasedReserveAmount *struct {
-				Currency string `json:"currency"`
-				Units    int64  `json:"units"`
-			} `json:"currentReleasedReserveAmount,omitempty"`
+			} `json:"currentDelinquentAmount"`
 			EventAmount struct {
 				Currency string `json:"currency"`
 				Units    int64  `json:"units"`
 			} `json:"eventAmount"`
-			FacilityId                  *string `json:"facilityId,omitempty"`
-			OutstandingDelinquentAmount *struct {
+			FacilityId                  string `json:"facilityId"`
+			OutstandingDelinquentAmount struct {
 				Currency string `json:"currency"`
 				Units    int64  `json:"units"`
-			} `json:"outstandingDelinquentAmount,omitempty"`
+			} `json:"outstandingDelinquentAmount"`
 			ProjectedBondLifecycleState string `json:"projectedBondLifecycleState"`
-			ReleaseableReserveAmount    *struct {
+			ReleaseableReserveAmount    struct {
 				Currency string `json:"currency"`
 				Units    int64  `json:"units"`
-			} `json:"releaseableReserveAmount,omitempty"`
-			ToolName   *string `json:"toolName,omitempty"`
-			ToolServer *string `json:"toolServer,omitempty"`
+			} `json:"releaseableReserveAmount"`
+			ToolName   string `json:"toolName"`
+			ToolServer string `json:"toolServer"`
 		} `json:"summary"`
 		SupportBoundary struct {
 			AppealWindowSupported                bool `json:"appealWindowSupported"`
@@ -8463,7 +8301,7 @@ type CreditProviderRiskPackage struct {
 			} `json:"supportBoundary"`
 		} `json:"body"`
 		Signature string `json:"signature"`
-		SignerKey string `json:"signerKey"`
+		Signer    string `json:"signer"`
 	} `json:"exposure"`
 	FacilityReport struct {
 		Disposition string `json:"disposition"`
@@ -8489,7 +8327,7 @@ type CreditProviderRiskPackage struct {
 			MatchingDecisions int64    `json:"matchingDecisions"`
 			MatchingReceipts  int64    `json:"matchingReceipts"`
 			MixedCurrencyBook bool     `json:"mixedCurrencyBook"`
-			OverallScore      float32  `json:"overallScore"`
+			OverallScorePpm   int64    `json:"overallScorePpm"`
 			Probationary      bool     `json:"probationary"`
 			ReturnedDecisions int64    `json:"returnedDecisions"`
 			ReturnedReceipts  int64    `json:"returnedReceipts"`
@@ -8499,7 +8337,7 @@ type CreditProviderRiskPackage struct {
 			CrossCurrencyAllocationSupported bool `json:"crossCurrencyAllocationSupported"`
 			ProviderNeutralPolicy            bool `json:"providerNeutralPolicy"`
 		} `json:"supportBoundary"`
-		Terms *struct {
+		Terms struct {
 			CapitalSource       string `json:"capitalSource"`
 			ConcentrationCapBps int64  `json:"concentrationCapBps"`
 			CreditLimit         struct {
@@ -8509,7 +8347,7 @@ type CreditProviderRiskPackage struct {
 			ReserveRatioBps       int64 `json:"reserveRatioBps"`
 			TtlSeconds            int64 `json:"ttlSeconds"`
 			UtilizationCeilingBps int64 `json:"utilizationCeilingBps"`
-		} `json:"terms,omitempty"`
+		} `json:"terms"`
 	} `json:"facilityReport"`
 	Filters struct {
 		AgentSubject    string `json:"agentSubject"`
@@ -8518,7 +8356,7 @@ type CreditProviderRiskPackage struct {
 		RecentLossLimit int64  `json:"recentLossLimit"`
 	} `json:"filters"`
 	GeneratedAt    int64 `json:"generatedAt"`
-	LatestFacility *struct {
+	LatestFacility struct {
 		CreditLimit struct {
 			Currency string `json:"currency"`
 			Units    int64  `json:"units"`
@@ -8528,8 +8366,8 @@ type CreditProviderRiskPackage struct {
 		FacilityId     string `json:"facilityId"`
 		IssuedAt       int64  `json:"issuedAt"`
 		LifecycleState string `json:"lifecycleState"`
-		SignerKey      string `json:"signerKey"`
-	} `json:"latestFacility,omitempty"`
+		Signer         string `json:"signer"`
+	} `json:"latestFacility"`
 	RecentLossHistory struct {
 		Entries []map[string]interface{} `json:"entries"`
 		Summary struct {
@@ -8540,7 +8378,7 @@ type CreditProviderRiskPackage struct {
 			ReturnedLossEvents     int64 `json:"returnedLossEvents"`
 		} `json:"summary"`
 	} `json:"recentLossHistory"`
-	RuntimeAssurance *struct {
+	RuntimeAssurance struct {
 		GovernedReceipts         int64    `json:"governedReceipts"`
 		HighestTier              string   `json:"highestTier"`
 		LatestEvidenceSha256     string   `json:"latestEvidenceSha256"`
@@ -8550,7 +8388,7 @@ type CreditProviderRiskPackage struct {
 		ObservedVerifierFamilies []string `json:"observedVerifierFamilies"`
 		RuntimeAssuranceReceipts int64    `json:"runtimeAssuranceReceipts"`
 		Stale                    bool     `json:"stale"`
-	} `json:"runtimeAssurance,omitempty"`
+	} `json:"runtimeAssurance"`
 	Schema    CreditProviderRiskPackageSchema `json:"schema"`
 	Scorecard struct {
 		Body struct {
@@ -8581,10 +8419,10 @@ type CreditProviderRiskPackage struct {
 				TargetSpanDays     int64 `json:"targetSpanDays"`
 			} `json:"probation"`
 			Reputation struct {
-				AcceptedImportedSignalCount int64   `json:"acceptedImportedSignalCount"`
-				EffectiveScore              float32 `json:"effectiveScore"`
-				ImportedSignalCount         int64   `json:"importedSignalCount"`
-				Probationary                bool    `json:"probationary"`
+				AcceptedImportedSignalCount int64 `json:"acceptedImportedSignalCount"`
+				EffectiveScorePpm           int64 `json:"effectiveScorePpm"`
+				ImportedSignalCount         int64 `json:"importedSignalCount"`
+				Probationary                bool  `json:"probationary"`
 			} `json:"reputation"`
 			Schema  string `json:"schema"`
 			Summary struct {
@@ -8595,7 +8433,7 @@ type CreditProviderRiskPackage struct {
 				MatchingDecisions int64    `json:"matchingDecisions"`
 				MatchingReceipts  int64    `json:"matchingReceipts"`
 				MixedCurrencyBook bool     `json:"mixedCurrencyBook"`
-				OverallScore      float32  `json:"overallScore"`
+				OverallScorePpm   int64    `json:"overallScorePpm"`
 				Probationary      bool     `json:"probationary"`
 				ReturnedDecisions int64    `json:"returnedDecisions"`
 				ReturnedReceipts  int64    `json:"returnedReceipts"`
@@ -8608,7 +8446,7 @@ type CreditProviderRiskPackage struct {
 			} `json:"supportBoundary"`
 		} `json:"body"`
 		Signature string `json:"signature"`
-		SignerKey string `json:"signerKey"`
+		Signer    string `json:"signer"`
 	} `json:"scorecard"`
 	SubjectKey      string `json:"subjectKey"`
 	SupportBoundary struct {
@@ -8632,6 +8470,8 @@ type CreditScorecard struct {
 		AgentSubject  string `json:"agentSubject"`
 		DecisionLimit int64  `json:"decisionLimit"`
 		ReceiptLimit  int64  `json:"receiptLimit"`
+		Since         *int64 `json:"since,omitempty"`
+		Until         *int64 `json:"until,omitempty"`
 	} `json:"filters"`
 	GeneratedAt int64 `json:"generatedAt"`
 	Positions   []struct {
@@ -8654,10 +8494,10 @@ type CreditScorecard struct {
 		TargetSpanDays     int64 `json:"targetSpanDays"`
 	} `json:"probation"`
 	Reputation struct {
-		AcceptedImportedSignalCount int64   `json:"acceptedImportedSignalCount"`
-		EffectiveScore              float32 `json:"effectiveScore"`
-		ImportedSignalCount         int64   `json:"importedSignalCount"`
-		Probationary                bool    `json:"probationary"`
+		AcceptedImportedSignalCount int64 `json:"acceptedImportedSignalCount"`
+		EffectiveScorePpm           int64 `json:"effectiveScorePpm"`
+		ImportedSignalCount         int64 `json:"importedSignalCount"`
+		Probationary                bool  `json:"probationary"`
 	} `json:"reputation"`
 	Schema  CreditScorecardSchema `json:"schema"`
 	Summary struct {
@@ -8668,7 +8508,7 @@ type CreditScorecard struct {
 		MatchingDecisions int64    `json:"matchingDecisions"`
 		MatchingReceipts  int64    `json:"matchingReceipts"`
 		MixedCurrencyBook bool     `json:"mixedCurrencyBook"`
-		OverallScore      float32  `json:"overallScore"`
+		OverallScorePpm   int64    `json:"overallScorePpm"`
 		Probationary      bool     `json:"probationary"`
 		ReturnedDecisions int64    `json:"returnedDecisions"`
 		ReturnedReceipts  int64    `json:"returnedReceipts"`
@@ -9215,9 +9055,9 @@ type EconomyChannelFundingAcknowledgementBody struct {
 		ReservedAtUnixMs int64  `json:"reservedAtUnixMs"`
 		Schema           string `json:"schema"`
 	} `json:"body"`
-	KeyEpoch  int64  `json:"keyEpoch"`
-	SignerId  string `json:"signerId"`
-	SignerKey string `json:"signerKey"`
+	KeyEpoch int64  `json:"keyEpoch"`
+	Signer   string `json:"signer"`
+	SignerId string `json:"signerId"`
 }
 
 // EconomyChannelFundingEvidenceBody defines model for EconomyChannelFundingEvidenceBody.
@@ -9291,17 +9131,9 @@ type EconomyChannelFundingEvidenceBody struct {
 			OperatorKeyHash   string `json:"operatorKeyHash"`
 			TokenAddress      string `json:"tokenAddress"`
 		} `json:"escrowTerms"`
-		EvidenceExpiresAtUnixMs int64 `json:"evidenceExpiresAtUnixMs"`
-		IdentityObservation     struct {
-			Active           bool   `json:"active"`
-			BlockHash        string `json:"blockHash"`
-			BlockNumber      int64  `json:"blockNumber"`
-			Operator         string `json:"operator"`
-			OperatorKeyHash  string `json:"operatorKeyHash"`
-			RegistryContract string `json:"registryContract"`
-		} `json:"identityObservation"`
-		Schema           string `json:"schema"`
-		TokenObservation struct {
+		EvidenceExpiresAtUnixMs int64  `json:"evidenceExpiresAtUnixMs"`
+		Schema                  string `json:"schema"`
+		TokenObservation        struct {
 			Allowed        bool   `json:"allowed"`
 			BlockHash      string `json:"blockHash"`
 			BlockNumber    int64  `json:"blockNumber"`
@@ -9311,9 +9143,9 @@ type EconomyChannelFundingEvidenceBody struct {
 			TokenSymbol    string `json:"tokenSymbol"`
 		} `json:"tokenObservation"`
 	} `json:"body"`
-	KeyEpoch  int64  `json:"keyEpoch"`
-	SignerId  string `json:"signerId"`
-	SignerKey string `json:"signerKey"`
+	KeyEpoch int64  `json:"keyEpoch"`
+	Signer   string `json:"signer"`
+	SignerId string `json:"signerId"`
 }
 
 // EconomyChannelOpenBody defines model for EconomyChannelOpenBody.
@@ -9326,9 +9158,9 @@ type EconomyChannelOpenBody struct {
 		OpenedAtUnixMs               int64  `json:"openedAtUnixMs"`
 		Schema                       string `json:"schema"`
 	} `json:"body"`
-	KeyEpoch  int64  `json:"keyEpoch"`
-	SignerId  string `json:"signerId"`
-	SignerKey string `json:"signerKey"`
+	KeyEpoch int64  `json:"keyEpoch"`
+	Signer   string `json:"signer"`
+	SignerId string `json:"signerId"`
 }
 
 // EconomyChannelOpenIntentBody defines model for EconomyChannelOpenIntentBody.
@@ -9369,19 +9201,19 @@ type EconomyChannelOpenIntentBody struct {
 		ParticipantSnapshotDigest        string `json:"participantSnapshotDigest"`
 		PayeeBeneficiaryAddress          string `json:"payeeBeneficiaryAddress"`
 		PayeeId                          string `json:"payeeId"`
-		PayeeKey                         string `json:"payeeKey"`
 		PayeeKeyEpoch                    int64  `json:"payeeKeyEpoch"`
+		PayeeKeyId                       string `json:"payeeKeyId"`
 		PayerId                          string `json:"payerId"`
-		PayerKey                         string `json:"payerKey"`
 		PayerKeyEpoch                    int64  `json:"payerKeyEpoch"`
+		PayerKeyId                       string `json:"payerKeyId"`
 		PayerRefundAddress               string `json:"payerRefundAddress"`
 		RequiredConfirmations            int64  `json:"requiredConfirmations"`
 		Schema                           string `json:"schema"`
 		SettlementAuthorityScopeId       string `json:"settlementAuthorityScopeId"`
 	} `json:"body"`
-	KeyEpoch  int64  `json:"keyEpoch"`
-	SignerId  string `json:"signerId"`
-	SignerKey string `json:"signerKey"`
+	KeyEpoch int64  `json:"keyEpoch"`
+	Signer   string `json:"signer"`
+	SignerId string `json:"signerId"`
 }
 
 // EconomyChannelReleaseAuthorizationBody defines model for EconomyChannelReleaseAuthorizationBody.
@@ -9461,6 +9293,37 @@ type EconomyChannelReleaseAuthorizationBody struct {
 	SignerKey string `json:"signerKey"`
 }
 
+// EconomyChannelReservationAuthorityBody defines model for EconomyChannelReservationAuthorityBody.
+type EconomyChannelReservationAuthorityBody struct {
+	Bindings []struct {
+		KeyEpoch int64  `json:"keyEpoch"`
+		Signer   string `json:"signer"`
+		SignerId string `json:"signerId"`
+		Slot     string `json:"slot"`
+	} `json:"bindings"`
+	Body struct {
+		ChannelId                   string `json:"channelId"`
+		ChannelStateExpectedVersion int64  `json:"channelStateExpectedVersion"`
+		DispositionExpectedVersion  int64  `json:"dispositionExpectedVersion"`
+		ExpiresAtUnixMs             int64  `json:"expiresAtUnixMs"`
+		LifecycleFence              int64  `json:"lifecycleFence"`
+		MaximumCharge               struct {
+			Currency string `json:"currency"`
+			Units    int64  `json:"units"`
+		} `json:"maximumCharge"`
+		MaximumTokenBaseUnits  string `json:"maximumTokenBaseUnits"`
+		NextSequence           int64  `json:"nextSequence"`
+		OpenDigest             string `json:"openDigest"`
+		OperationId            string `json:"operationId"`
+		PriorStateDigest       string `json:"priorStateDigest"`
+		ReceiptAuthorityDigest string `json:"receiptAuthorityDigest"`
+		RequestId              string `json:"requestId"`
+		ReservationId          string `json:"reservationId"`
+		Schema                 string `json:"schema"`
+		ServiceBindingDigest   string `json:"serviceBindingDigest"`
+	} `json:"body"`
+}
+
 // EconomyChannelReservationBody defines model for EconomyChannelReservationBody.
 type EconomyChannelReservationBody struct {
 	Body struct {
@@ -9487,6 +9350,37 @@ type EconomyChannelReservationBody struct {
 	KeyEpoch  int64  `json:"keyEpoch"`
 	SignerId  string `json:"signerId"`
 	SignerKey string `json:"signerKey"`
+}
+
+// EconomyChannelReservationPayerBody defines model for EconomyChannelReservationPayerBody.
+type EconomyChannelReservationPayerBody struct {
+	Bindings []struct {
+		KeyEpoch int64  `json:"keyEpoch"`
+		Signer   string `json:"signer"`
+		SignerId string `json:"signerId"`
+		Slot     string `json:"slot"`
+	} `json:"bindings"`
+	Body struct {
+		ChannelId                   string `json:"channelId"`
+		ChannelStateExpectedVersion int64  `json:"channelStateExpectedVersion"`
+		DispositionExpectedVersion  int64  `json:"dispositionExpectedVersion"`
+		ExpiresAtUnixMs             int64  `json:"expiresAtUnixMs"`
+		LifecycleFence              int64  `json:"lifecycleFence"`
+		MaximumCharge               struct {
+			Currency string `json:"currency"`
+			Units    int64  `json:"units"`
+		} `json:"maximumCharge"`
+		MaximumTokenBaseUnits  string `json:"maximumTokenBaseUnits"`
+		NextSequence           int64  `json:"nextSequence"`
+		OpenDigest             string `json:"openDigest"`
+		OperationId            string `json:"operationId"`
+		PriorStateDigest       string `json:"priorStateDigest"`
+		ReceiptAuthorityDigest string `json:"receiptAuthorityDigest"`
+		RequestId              string `json:"requestId"`
+		ReservationId          string `json:"reservationId"`
+		Schema                 string `json:"schema"`
+		ServiceBindingDigest   string `json:"serviceBindingDigest"`
+	} `json:"body"`
 }
 
 // EconomyChannelStateBody defines model for EconomyChannelStateBody.
@@ -9580,6 +9474,7 @@ type EconomyClearingInputManifestBody struct {
 	HasMore               bool                                   `json:"hasMore"`
 	IssuedAtUnixMs        int64                                  `json:"issuedAtUnixMs"`
 	KeyEpoch              int64                                  `json:"keyEpoch"`
+	NextCursor            *string                                `json:"nextCursor,omitempty"`
 	RangeEndSequence      int64                                  `json:"rangeEndSequence"`
 	RangeStartSequence    int64                                  `json:"rangeStartSequence"`
 	Schema                EconomyClearingInputManifestBodySchema `json:"schema"`
@@ -9705,6 +9600,7 @@ type EconomyClearingRoundAbortBody struct {
 	NextLifecycleFence           int64                               `json:"nextLifecycleFence"`
 	NextLifecycleVersion         int64                               `json:"nextLifecycleVersion"`
 	OutputManifestDigest         string                              `json:"outputManifestDigest"`
+	QuorumBurnCheckpointDigest   *string                             `json:"quorumBurnCheckpointDigest,omitempty"`
 	Reason                       string                              `json:"reason"`
 	ReservationCount             int64                               `json:"reservationCount"`
 	ReservationRoot              string                              `json:"reservationRoot"`
@@ -9928,64 +9824,8 @@ type EconomyCreditReceivableIouEnvelopeBody struct {
 		Currency string `json:"currency"`
 		Units    int64  `json:"units"`
 	} `json:"amount"`
-	CapabilityId          string `json:"capabilityId"`
-	CreditAuthorityDigest string `json:"creditAuthorityDigest"`
-	CreditFacilityBind    struct {
-		AuthoritySignature struct {
-			PartyId       string `json:"partyId"`
-			PartyKeyEpoch int64  `json:"partyKeyEpoch"`
-			Signature     string `json:"signature"`
-			SignerKey     string `json:"signerKey"`
-		} `json:"authoritySignature"`
-		Body struct {
-			ActionNonce string `json:"actionNonce"`
-			Amount      struct {
-				Currency string `json:"currency"`
-				Units    int64  `json:"units"`
-			} `json:"amount"`
-			AuthorityId          string `json:"authorityId"`
-			AuthorityKeyEpoch    int64  `json:"authorityKeyEpoch"`
-			AuthoritySetDigest   string `json:"authoritySetDigest"`
-			BindId               string `json:"bindId"`
-			CapabilityId         string `json:"capabilityId"`
-			CreditorKeyEpoch     int64  `json:"creditorKeyEpoch"`
-			DebtorId             string `json:"debtorId"`
-			DebtorKeyEpoch       int64  `json:"debtorKeyEpoch"`
-			DueAtUnixMs          int64  `json:"dueAtUnixMs"`
-			EconomicIntentDigest string `json:"economicIntentDigest"`
-			EffectiveCeiling     struct {
-				Currency string `json:"currency"`
-				Units    int64  `json:"units"`
-			} `json:"effectiveCeiling"`
-			ExpectedExposureFence            int64  `json:"expectedExposureFence"`
-			ExpectedExposureVersion          int64  `json:"expectedExposureVersion"`
-			ExpiresAtUnixMs                  int64  `json:"expiresAtUnixMs"`
-			FacilityArtifactDigest           string `json:"facilityArtifactDigest"`
-			FacilityId                       string `json:"facilityId"`
-			IssuedAtUnixMs                   int64  `json:"issuedAtUnixMs"`
-			OperationId                      string `json:"operationId"`
-			OriginalCreditorId               string `json:"originalCreditorId"`
-			OriginalSettlementDestinationRef string `json:"originalSettlementDestinationRef"`
-			PayeeBindingDigest               string `json:"payeeBindingDigest"`
-			RequestId                        string `json:"requestId"`
-			Schema                           string `json:"schema"`
-			ScopeDigest                      string `json:"scopeDigest"`
-			ToolName                         string `json:"toolName"`
-			ToolServer                       string `json:"toolServer"`
-		} `json:"body"`
-		CreditorSignature struct {
-			PartyId       string `json:"partyId"`
-			PartyKeyEpoch int64  `json:"partyKeyEpoch"`
-			Signature     string `json:"signature"`
-			SignerKey     string `json:"signerKey"`
-		} `json:"creditorSignature"`
-		DebtorSignature struct {
-			PartyId       string `json:"partyId"`
-			PartyKeyEpoch int64  `json:"partyKeyEpoch"`
-			Signature     string `json:"signature"`
-			SignerKey     string `json:"signerKey"`
-		} `json:"debtorSignature"`
-	} `json:"creditFacilityBind"`
+	CapabilityId                     string                                       `json:"capabilityId"`
+	CreditAuthorityDigest            string                                       `json:"creditAuthorityDigest"`
 	CurrentDispositionDigest         string                                       `json:"currentDispositionDigest"`
 	DebtorId                         string                                       `json:"debtorId"`
 	DueAtUnixMs                      int64                                        `json:"dueAtUnixMs"`
@@ -10006,7 +9846,7 @@ type EconomyCreditReceivableIouEnvelopeBody struct {
 	ReceiptPolicyHash                string                                       `json:"receiptPolicyHash"`
 	ReceiptTimestampUnixSeconds      int64                                        `json:"receiptTimestampUnixSeconds"`
 	Schema                           EconomyCreditReceivableIouEnvelopeBodySchema `json:"schema"`
-	TenantId                         *string                                      `json:"tenantId,omitempty"`
+	TenantId                         string                                       `json:"tenantId"`
 	ToolName                         string                                       `json:"toolName"`
 	ToolServer                       string                                       `json:"toolServer"`
 }
@@ -10031,19 +9871,19 @@ type EconomyEconomyAnchorViewBody struct {
 	Heads              []struct {
 		AnchorId             string  `json:"anchorId"`
 		EffectIdempotencyKey *string `json:"effectIdempotencyKey,omitempty"`
-		Frost                *struct {
-			ActionDigest         string `json:"actionDigest"`
-			AuthorizationId      string `json:"authorizationId"`
-			AuthorizationSlotId  string `json:"authorizationSlotId"`
-			SignedEnvelopeDigest string `json:"signedEnvelopeDigest"`
-		} `json:"frost,omitempty"`
-		HeadVersion       int64   `json:"headVersion"`
-		LifecycleFence    int64   `json:"lifecycleFence"`
-		LifecycleState    string  `json:"lifecycleState"`
-		Namespace         string  `json:"namespace"`
-		OperationId       *string `json:"operationId,omitempty"`
-		PredecessorDigest *string `json:"predecessorDigest,omitempty"`
-		ResourceKey       struct {
+		HeadVersion          int64   `json:"headVersion"`
+		LifecycleFence       int64   `json:"lifecycleFence"`
+		LifecycleState       string  `json:"lifecycleState"`
+		Namespace            string  `json:"namespace"`
+		OperationId          *string `json:"operationId,omitempty"`
+		PredecessorDigest    *string `json:"predecessorDigest,omitempty"`
+		Quorum               *struct {
+			ActionDigest        string `json:"actionDigest"`
+			AuthorizationId     string `json:"authorizationId"`
+			AuthorizationSlotId string `json:"authorizationSlotId"`
+			SignerSetDigest     string `json:"signerSetDigest"`
+		} `json:"quorum,omitempty"`
+		ResourceKey struct {
 			ResourceFamily string `json:"resourceFamily"`
 			ResourceId     string `json:"resourceId"`
 			ScopeId        string `json:"scopeId"`
@@ -10064,53 +9904,9 @@ type EconomyEconomyAnchorViewBody struct {
 						StoreUuid  string `json:"store_uuid"`
 					} `json:"storeFence"`
 				} `json:"admissionHandoff,omitempty"`
-				AdmittedDisputeDigest *string `json:"admittedDisputeDigest,omitempty"`
-				AnchorId              *string `json:"anchorId,omitempty"`
-				AtomDigest            *string `json:"atomDigest,omitempty"`
-				ChannelId             *string `json:"channelId,omitempty"`
-				Claim                 *struct {
-					BeneficiaryId       string  `json:"beneficiaryId"`
-					ContestDeadline     int64   `json:"contestDeadline"`
-					ContestDigest       *string `json:"contestDigest,omitempty"`
-					CoverageAuthorityId string  `json:"coverageAuthorityId"`
-					FundingFacilityId   string  `json:"fundingFacilityId"`
-					Identity            struct {
-						ClaimId string `json:"claimId"`
-						Key     struct {
-							BoundCoverageBodyDigest    string `json:"boundCoverageBodyDigest"`
-							EvidenceRangeDigest        string `json:"evidenceRangeDigest"`
-							ParametricPolicyBodyDigest string `json:"parametricPolicyBodyDigest"`
-							SubjectKey                 string `json:"subjectKey"`
-							TriggerPredicateBodyDigest string `json:"triggerPredicateBodyDigest"`
-							WindowEnd                  int64  `json:"windowEnd"`
-							WindowStart                int64  `json:"windowStart"`
-						} `json:"key"`
-						TriggerInstanceId string `json:"triggerInstanceId"`
-					} `json:"identity"`
-					LifecycleFence int64  `json:"lifecycleFence"`
-					OpenedAt       int64  `json:"openedAt"`
-					PayerId        string `json:"payerId"`
-					PayoutAmount   struct {
-						Currency string `json:"currency"`
-						Units    int64  `json:"units"`
-					} `json:"payoutAmount"`
-					PayoutMode struct {
-						Kind          string `json:"kind"`
-						WindowSeconds int64  `json:"windowSeconds"`
-					} `json:"payoutMode"`
-					PayoutRail struct {
-						DestinationAccountDigest string `json:"destinationAccountDigest"`
-						Kind                     string `json:"kind"`
-						RailId                   string `json:"railId"`
-					} `json:"payoutRail"`
-					Schema           string `json:"schema"`
-					State            string `json:"state"`
-					TriggerMagnitude struct {
-						Kind  string `json:"kind"`
-						Value int64  `json:"value"`
-					} `json:"triggerMagnitude"`
-					Version int64 `json:"version"`
-				} `json:"claim,omitempty"`
+				AnchorId    *string `json:"anchorId,omitempty"`
+				AtomDigest  *string `json:"atomDigest,omitempty"`
+				ChannelId   *string `json:"channelId,omitempty"`
 				Disposition *struct {
 					Kind    string `json:"kind"`
 					RoundId string `json:"round_id"`
@@ -10128,14 +9924,15 @@ type EconomyEconomyAnchorViewBody struct {
 				IdempotencyKey           *string `json:"idempotencyKey,omitempty"`
 				InputManifestDigest      *string `json:"inputManifestDigest,omitempty"`
 				IntentProgress           *[]struct {
-					AmbiguityCount            int64  `json:"ambiguityCount"`
-					AttemptCount              int64  `json:"attemptCount"`
-					CompletedEffectSlotId     string `json:"completedEffectSlotId"`
-					IntentDigest              string `json:"intentDigest"`
-					IntentId                  string `json:"intentId"`
-					NoEffectCount             int64  `json:"noEffectCount"`
-					ReconciliationChainDigest string `json:"reconciliationChainDigest"`
-					ReconciliationCount       int64  `json:"reconciliationCount"`
+					ActiveEffectSlotId        *string `json:"activeEffectSlotId,omitempty"`
+					AmbiguityCount            int64   `json:"ambiguityCount"`
+					AttemptCount              int64   `json:"attemptCount"`
+					CompletedEffectSlotId     *string `json:"completedEffectSlotId,omitempty"`
+					IntentDigest              string  `json:"intentDigest"`
+					IntentId                  string  `json:"intentId"`
+					NoEffectCount             int64   `json:"noEffectCount"`
+					ReconciliationChainDigest *string `json:"reconciliationChainDigest,omitempty"`
+					ReconciliationCount       int64   `json:"reconciliationCount"`
 				} `json:"intentProgress,omitempty"`
 				LastTransition *struct {
 					AuthorityDigest string `json:"authority_digest"`
@@ -10146,6 +9943,7 @@ type EconomyEconomyAnchorViewBody struct {
 				LatestSequence             *int64  `json:"latestSequence,omitempty"`
 				LatestStateDigest          *string `json:"latestStateDigest,omitempty"`
 				LifecycleFence             *int64  `json:"lifecycleFence,omitempty"`
+				LiveReservationId          *string `json:"liveReservationId,omitempty"`
 				Namespace                  *string `json:"namespace,omitempty"`
 				ObligationId               *string `json:"obligationId,omitempty"`
 				OpenDigest                 *string `json:"openDigest,omitempty"`
@@ -10154,7 +9952,6 @@ type EconomyEconomyAnchorViewBody struct {
 				ParametersDigest           *string `json:"parametersDigest,omitempty"`
 				ParticipantAcceptanceCount *int64  `json:"participantAcceptanceCount,omitempty"`
 				ParticipantAcceptanceRoot  *string `json:"participantAcceptanceRoot,omitempty"`
-				PendingCloseBodyDigest     *string `json:"pendingCloseBodyDigest,omitempty"`
 				Request                    *struct {
 					RequestBindingDigest   string `json:"requestBindingDigest"`
 					RequestId              string `json:"requestId"`
@@ -10201,105 +9998,7 @@ type EconomyEconomyAnchorViewBody struct {
 					ResultDigest *string `json:"result_digest,omitempty"`
 					ResultId     *string `json:"result_id,omitempty"`
 				} `json:"terminal,omitempty"`
-				Trigger *struct {
-					EvidenceManifest struct {
-						Ranges []struct {
-							AnchorEpoch        int64  `json:"anchorEpoch"`
-							CheckpointAt       int64  `json:"checkpointAt"`
-							CheckpointId       string `json:"checkpointId"`
-							CheckpointRoot     string `json:"checkpointRoot"`
-							ExpectedCount      int64  `json:"expectedCount"`
-							IndexNamespace     string `json:"indexNamespace"`
-							QueryIndexRoot     string `json:"queryIndexRoot"`
-							RangeProofDigest   string `json:"rangeProofDigest"`
-							SelectedMemberRoot string `json:"selectedMemberRoot"`
-							SequenceRange      struct {
-								First int64 `json:"first"`
-								Last  int64 `json:"last"`
-							} `json:"sequenceRange"`
-							SignerKeyEpoch     int64  `json:"signerKeyEpoch"`
-							SourceId           string `json:"sourceId"`
-							SourceKind         string `json:"sourceKind"`
-							SourcePrefixCutoff int64  `json:"sourcePrefixCutoff"`
-							SubjectKey         string `json:"subjectKey"`
-							Window             struct {
-								EndAt   int64 `json:"endAt"`
-								StartAt int64 `json:"startAt"`
-							} `json:"window"`
-						} `json:"ranges"`
-					} `json:"evidenceManifest"`
-					Identity struct {
-						ClaimId string `json:"claimId"`
-						Key     struct {
-							BoundCoverageBodyDigest    string `json:"boundCoverageBodyDigest"`
-							EvidenceRangeDigest        string `json:"evidenceRangeDigest"`
-							ParametricPolicyBodyDigest string `json:"parametricPolicyBodyDigest"`
-							SubjectKey                 string `json:"subjectKey"`
-							TriggerPredicateBodyDigest string `json:"triggerPredicateBodyDigest"`
-							WindowEnd                  int64  `json:"windowEnd"`
-							WindowStart                int64  `json:"windowStart"`
-						} `json:"key"`
-						TriggerInstanceId string `json:"triggerInstanceId"`
-					} `json:"identity"`
-					Magnitude struct {
-						Kind  string `json:"kind"`
-						Value int64  `json:"value"`
-					} `json:"magnitude"`
-					Schema       string `json:"schema"`
-					SignedPolicy struct {
-						Body struct {
-							BeneficiaryId               string `json:"beneficiaryId"`
-							BoundCoverageBodyDigest     string `json:"boundCoverageBodyDigest"`
-							BoundCoverageEnvelopeDigest string `json:"boundCoverageEnvelopeDigest"`
-							CoverageAmount              struct {
-								Currency string `json:"currency"`
-								Units    int64  `json:"units"`
-							} `json:"coverageAmount"`
-							CoverageAuthorityId string `json:"coverageAuthorityId"`
-							EffectiveFrom       int64  `json:"effectiveFrom"`
-							EffectiveUntil      int64  `json:"effectiveUntil"`
-							EvaluatorAuthority  struct {
-								AuthorityId string `json:"authorityId"`
-								KeyEpoch    int64  `json:"keyEpoch"`
-								KeyId       string `json:"keyId"`
-							} `json:"evaluatorAuthority"`
-							FundingFacilityId       string `json:"fundingFacilityId"`
-							IssuedAt                int64  `json:"issuedAt"`
-							MaxCheckpointLagSeconds int64  `json:"maxCheckpointLagSeconds"`
-							PayerId                 string `json:"payerId"`
-							PayoutMode              struct {
-								Kind          string `json:"kind"`
-								WindowSeconds int64  `json:"windowSeconds"`
-							} `json:"payoutMode"`
-							PayoutRail struct {
-								DestinationAccountDigest string `json:"destinationAccountDigest"`
-								Kind                     string `json:"kind"`
-								RailId                   string `json:"railId"`
-							} `json:"payoutRail"`
-							PayoutSchedule struct {
-								Amount struct {
-									Currency string `json:"currency"`
-									Units    int64  `json:"units"`
-								} `json:"amount"`
-								Kind string `json:"kind"`
-							} `json:"payoutSchedule"`
-							PreActionAuthorityDigest string `json:"preActionAuthorityDigest"`
-							Predicate                struct {
-								Kind         string `json:"kind"`
-								MinEvents    int64  `json:"minEvents"`
-								ThresholdBps int64  `json:"thresholdBps"`
-							} `json:"predicate"`
-							Schema        string `json:"schema"`
-							SubjectKey    string `json:"subjectKey"`
-							WindowAnchor  int64  `json:"windowAnchor"`
-							WindowSeconds int64  `json:"windowSeconds"`
-						} `json:"body"`
-						Signature string `json:"signature"`
-						SignerKey string `json:"signerKey"`
-					} `json:"signedPolicy"`
-				} `json:"trigger,omitempty"`
-				TrustedOpenedAt *int64 `json:"trustedOpenedAt,omitempty"`
-				Version         *int64 `json:"version,omitempty"`
+				Version *int64 `json:"version,omitempty"`
 			} `json:"value"`
 		} `json:"state"`
 		StateDigest    string `json:"stateDigest"`
@@ -10401,7 +10100,7 @@ type EconomyEconomyStateBatchBody struct {
 	Namespace                string  `json:"namespace"`
 	NextHeadsRoot            string  `json:"nextHeadsRoot"`
 	OperationId              *string `json:"operationId,omitempty"`
-	PreviousCheckpointDigest string  `json:"previousCheckpointDigest"`
+	PreviousCheckpointDigest *string `json:"previousCheckpointDigest,omitempty"`
 	RequestReplays           []struct {
 		EffectSlotIds []string `json:"effectSlotIds"`
 		OperationId   string   `json:"operationId"`
@@ -10419,19 +10118,19 @@ type EconomyEconomyStateBatchBody struct {
 		NextHead           struct {
 			AnchorId             string  `json:"anchorId"`
 			EffectIdempotencyKey *string `json:"effectIdempotencyKey,omitempty"`
-			Frost                *struct {
-				ActionDigest         string `json:"actionDigest"`
-				AuthorizationId      string `json:"authorizationId"`
-				AuthorizationSlotId  string `json:"authorizationSlotId"`
-				SignedEnvelopeDigest string `json:"signedEnvelopeDigest"`
-			} `json:"frost,omitempty"`
-			HeadVersion       int64   `json:"headVersion"`
-			LifecycleFence    int64   `json:"lifecycleFence"`
-			LifecycleState    string  `json:"lifecycleState"`
-			Namespace         string  `json:"namespace"`
-			OperationId       *string `json:"operationId,omitempty"`
-			PredecessorDigest *string `json:"predecessorDigest,omitempty"`
-			ResourceKey       struct {
+			HeadVersion          int64   `json:"headVersion"`
+			LifecycleFence       int64   `json:"lifecycleFence"`
+			LifecycleState       string  `json:"lifecycleState"`
+			Namespace            string  `json:"namespace"`
+			OperationId          *string `json:"operationId,omitempty"`
+			PredecessorDigest    *string `json:"predecessorDigest,omitempty"`
+			Quorum               *struct {
+				ActionDigest        string `json:"actionDigest"`
+				AuthorizationId     string `json:"authorizationId"`
+				AuthorizationSlotId string `json:"authorizationSlotId"`
+				SignerSetDigest     string `json:"signerSetDigest"`
+			} `json:"quorum,omitempty"`
+			ResourceKey struct {
 				ResourceFamily string `json:"resourceFamily"`
 				ResourceId     string `json:"resourceId"`
 				ScopeId        string `json:"scopeId"`
@@ -10441,6 +10140,7 @@ type EconomyEconomyStateBatchBody struct {
 			State           struct {
 				Storage string `json:"storage"`
 				Value   struct {
+					AbortDigest      *string `json:"abortDigest,omitempty"`
 					ActionDigest     *string `json:"actionDigest,omitempty"`
 					AdmissionHandoff *struct {
 						LifecycleFence   int64  `json:"lifecycleFence"`
@@ -10452,62 +10152,14 @@ type EconomyEconomyStateBatchBody struct {
 							StoreUuid  string `json:"store_uuid"`
 						} `json:"storeFence"`
 					} `json:"admissionHandoff,omitempty"`
-					AnchorId   *string `json:"anchorId,omitempty"`
-					AtomDigest *string `json:"atomDigest,omitempty"`
-					ChannelId  *string `json:"channelId,omitempty"`
-					Claim      *struct {
-						BeneficiaryId       string `json:"beneficiaryId"`
-						ContestDeadline     int64  `json:"contestDeadline"`
-						CoverageAuthorityId string `json:"coverageAuthorityId"`
-						FundingFacilityId   string `json:"fundingFacilityId"`
-						Identity            struct {
-							ClaimId string `json:"claimId"`
-							Key     struct {
-								BoundCoverageBodyDigest    string `json:"boundCoverageBodyDigest"`
-								EvidenceRangeDigest        string `json:"evidenceRangeDigest"`
-								ParametricPolicyBodyDigest string `json:"parametricPolicyBodyDigest"`
-								SubjectKey                 string `json:"subjectKey"`
-								TriggerPredicateBodyDigest string `json:"triggerPredicateBodyDigest"`
-								WindowEnd                  int64  `json:"windowEnd"`
-								WindowStart                int64  `json:"windowStart"`
-							} `json:"key"`
-							TriggerInstanceId string `json:"triggerInstanceId"`
-						} `json:"identity"`
-						LifecycleFence int64  `json:"lifecycleFence"`
-						OpenedAt       int64  `json:"openedAt"`
-						PayerId        string `json:"payerId"`
-						PayoutAmount   struct {
-							Currency string `json:"currency"`
-							Units    int64  `json:"units"`
-						} `json:"payoutAmount"`
-						PayoutMode struct {
-							Kind          string `json:"kind"`
-							WindowSeconds int64  `json:"windowSeconds"`
-						} `json:"payoutMode"`
-						PayoutRail struct {
-							DestinationAccountDigest string `json:"destinationAccountDigest"`
-							Kind                     string `json:"kind"`
-							RailId                   string `json:"railId"`
-						} `json:"payoutRail"`
-						Schema           string `json:"schema"`
-						State            string `json:"state"`
-						TriggerMagnitude struct {
-							Kind  string `json:"kind"`
-							Value int64  `json:"value"`
-						} `json:"triggerMagnitude"`
-						Version int64 `json:"version"`
-					} `json:"claim,omitempty"`
+					AnchorId    *string `json:"anchorId,omitempty"`
+					AtomDigest  *string `json:"atomDigest,omitempty"`
 					Disposition *struct {
 						Kind               string  `json:"kind"`
 						RoundId            string  `json:"round_id"`
 						SatisfactionDigest *string `json:"satisfaction_digest,omitempty"`
 					} `json:"disposition,omitempty"`
-					EffectKind      *string `json:"effectKind,omitempty"`
-					EscrowReference *struct {
-						ChainId        string `json:"chainId"`
-						EscrowContract string `json:"escrowContract"`
-						EscrowId       string `json:"escrowId"`
-					} `json:"escrowReference,omitempty"`
+					EffectKind               *string `json:"effectKind,omitempty"`
 					Fence                    *int64  `json:"fence,omitempty"`
 					FinalizationDigest       *string `json:"finalizationDigest,omitempty"`
 					FirstDispatchOperationId *string `json:"firstDispatchOperationId,omitempty"`
@@ -10532,12 +10184,9 @@ type EconomyEconomyStateBatchBody struct {
 						SatisfactionDigest *string `json:"satisfaction_digest,omitempty"`
 					} `json:"lastTransition,omitempty"`
 					LastTransitionDigest       *string `json:"lastTransitionDigest,omitempty"`
-					LatestSequence             *int64  `json:"latestSequence,omitempty"`
-					LatestStateDigest          *string `json:"latestStateDigest,omitempty"`
 					LifecycleFence             *int64  `json:"lifecycleFence,omitempty"`
 					Namespace                  *string `json:"namespace,omitempty"`
 					ObligationId               *string `json:"obligationId,omitempty"`
-					OpenDigest                 *string `json:"openDigest,omitempty"`
 					OperationId                *string `json:"operationId,omitempty"`
 					OutputManifestDigest       *string `json:"outputManifestDigest,omitempty"`
 					ParametersDigest           *string `json:"parametersDigest,omitempty"`
@@ -10564,8 +10213,6 @@ type EconomyEconomyStateBatchBody struct {
 					Schema          *string `json:"schema,omitempty"`
 					SlotId          *string `json:"slotId,omitempty"`
 					State           *string `json:"state,omitempty"`
-					StateVersion    *int64  `json:"stateVersion,omitempty"`
-					Status          *string `json:"status,omitempty"`
 					Target          *struct {
 						QualificationDigest string `json:"qualificationDigest"`
 						TargetId            string `json:"targetId"`
@@ -10577,44 +10224,8 @@ type EconomyEconomyStateBatchBody struct {
 						Proof   *struct {
 							Storage string `json:"storage"`
 							Value   struct {
-								ActionDigest     *string `json:"actionDigest,omitempty"`
-								AdmissionHandoff *struct {
-									LifecycleFence   int64  `json:"lifecycleFence"`
-									OperationVersion int64  `json:"operationVersion"`
-									State            string `json:"state"`
-									StoreFence       struct {
-										LeaseId    string `json:"lease_id"`
-										OwnerEpoch int64  `json:"owner_epoch"`
-										StoreUuid  string `json:"store_uuid"`
-									} `json:"storeFence"`
-								} `json:"admissionHandoff,omitempty"`
-								AuthenticatedClockUnixMs *int64  `json:"authenticatedClockUnixMs,omitempty"`
-								Cancellation             *string `json:"cancellation,omitempty"`
-								ChannelId                *string `json:"channelId,omitempty"`
-								IdempotencyKey           *string `json:"idempotencyKey,omitempty"`
-								IssuedAt                 *int64  `json:"issuedAt,omitempty"`
-								OperationId              *string `json:"operationId,omitempty"`
-								ParametersDigest         *string `json:"parametersDigest,omitempty"`
-								Provider                 *struct {
-									QualificationDigest string `json:"qualificationDigest"`
-									TargetId            string `json:"targetId"`
-									TargetKeyEpoch      int64  `json:"targetKeyEpoch"`
-								} `json:"provider,omitempty"`
-								Request *struct {
-									RequestBindingDigest   string `json:"requestBindingDigest"`
-									RequestId              string `json:"requestId"`
-									RequestNamespaceDigest string `json:"requestNamespaceDigest"`
-								} `json:"request,omitempty"`
-								ReservationDigest         *string `json:"reservationDigest,omitempty"`
-								ReservationId             *string `json:"reservationId,omitempty"`
-								ReservationProposalDigest *string `json:"reservationProposalDigest,omitempty"`
-								Schema                    *string `json:"schema,omitempty"`
-								ServiceBindingDigest      *string `json:"serviceBindingDigest,omitempty"`
-								SourceChannelHeadDigest   *string `json:"sourceChannelHeadDigest,omitempty"`
-								SourceCheckpointDigest    *string `json:"sourceCheckpointDigest,omitempty"`
-								SourceCheckpointSequence  *int64  `json:"sourceCheckpointSequence,omitempty"`
-								SourceEffectHeadDigest    *string `json:"sourceEffectHeadDigest,omitempty"`
-								SourceEscrowHeadDigest    *string `json:"sourceEscrowHeadDigest,omitempty"`
+								Cancellation *string `json:"cancellation,omitempty"`
+								NotAccepted  *bool   `json:"notAccepted,omitempty"`
 							} `json:"value"`
 						} `json:"proof,omitempty"`
 						ProofDigest *string `json:"proof_digest,omitempty"`
@@ -10626,117 +10237,11 @@ type EconomyEconomyStateBatchBody struct {
 						ResultDigest *string `json:"result_digest,omitempty"`
 						ResultId     *string `json:"result_id,omitempty"`
 					} `json:"terminal,omitempty"`
-					Trigger *struct {
-						EvidenceManifest struct {
-							Ranges []struct {
-								AnchorEpoch        int64  `json:"anchorEpoch"`
-								CheckpointAt       int64  `json:"checkpointAt"`
-								CheckpointId       string `json:"checkpointId"`
-								CheckpointRoot     string `json:"checkpointRoot"`
-								ExpectedCount      int64  `json:"expectedCount"`
-								IndexNamespace     string `json:"indexNamespace"`
-								QueryIndexRoot     string `json:"queryIndexRoot"`
-								RangeProofDigest   string `json:"rangeProofDigest"`
-								SelectedMemberRoot string `json:"selectedMemberRoot"`
-								SequenceRange      struct {
-									First int64 `json:"first"`
-									Last  int64 `json:"last"`
-								} `json:"sequenceRange"`
-								SignerKeyEpoch     int64  `json:"signerKeyEpoch"`
-								SourceId           string `json:"sourceId"`
-								SourceKind         string `json:"sourceKind"`
-								SourcePrefixCutoff int64  `json:"sourcePrefixCutoff"`
-								SubjectKey         string `json:"subjectKey"`
-								Window             struct {
-									EndAt   int64 `json:"endAt"`
-									StartAt int64 `json:"startAt"`
-								} `json:"window"`
-							} `json:"ranges"`
-						} `json:"evidenceManifest"`
-						Identity struct {
-							ClaimId string `json:"claimId"`
-							Key     struct {
-								BoundCoverageBodyDigest    string `json:"boundCoverageBodyDigest"`
-								EvidenceRangeDigest        string `json:"evidenceRangeDigest"`
-								ParametricPolicyBodyDigest string `json:"parametricPolicyBodyDigest"`
-								SubjectKey                 string `json:"subjectKey"`
-								TriggerPredicateBodyDigest string `json:"triggerPredicateBodyDigest"`
-								WindowEnd                  int64  `json:"windowEnd"`
-								WindowStart                int64  `json:"windowStart"`
-							} `json:"key"`
-							TriggerInstanceId string `json:"triggerInstanceId"`
-						} `json:"identity"`
-						Magnitude struct {
-							Kind  string `json:"kind"`
-							Value int64  `json:"value"`
-						} `json:"magnitude"`
-						Schema       string `json:"schema"`
-						SignedPolicy struct {
-							Body struct {
-								BeneficiaryId               string `json:"beneficiaryId"`
-								BoundCoverageBodyDigest     string `json:"boundCoverageBodyDigest"`
-								BoundCoverageEnvelopeDigest string `json:"boundCoverageEnvelopeDigest"`
-								CoverageAmount              struct {
-									Currency string `json:"currency"`
-									Units    int64  `json:"units"`
-								} `json:"coverageAmount"`
-								CoverageAuthorityId string `json:"coverageAuthorityId"`
-								EffectiveFrom       int64  `json:"effectiveFrom"`
-								EffectiveUntil      int64  `json:"effectiveUntil"`
-								EvaluatorAuthority  struct {
-									AuthorityId string `json:"authorityId"`
-									KeyEpoch    int64  `json:"keyEpoch"`
-									KeyId       string `json:"keyId"`
-								} `json:"evaluatorAuthority"`
-								FundingFacilityId       string `json:"fundingFacilityId"`
-								IssuedAt                int64  `json:"issuedAt"`
-								MaxCheckpointLagSeconds int64  `json:"maxCheckpointLagSeconds"`
-								PayerId                 string `json:"payerId"`
-								PayoutMode              struct {
-									Kind          string `json:"kind"`
-									WindowSeconds int64  `json:"windowSeconds"`
-								} `json:"payoutMode"`
-								PayoutRail struct {
-									DestinationAccountDigest string `json:"destinationAccountDigest"`
-									Kind                     string `json:"kind"`
-									RailId                   string `json:"railId"`
-								} `json:"payoutRail"`
-								PayoutSchedule struct {
-									Amount struct {
-										Currency string `json:"currency"`
-										Units    int64  `json:"units"`
-									} `json:"amount"`
-									Kind string `json:"kind"`
-								} `json:"payoutSchedule"`
-								PreActionAuthorityDigest string `json:"preActionAuthorityDigest"`
-								Predicate                struct {
-									Kind         string `json:"kind"`
-									MinEvents    int64  `json:"minEvents"`
-									ThresholdBps int64  `json:"thresholdBps"`
-								} `json:"predicate"`
-								Schema        string `json:"schema"`
-								SubjectKey    string `json:"subjectKey"`
-								WindowAnchor  int64  `json:"windowAnchor"`
-								WindowSeconds int64  `json:"windowSeconds"`
-							} `json:"body"`
-							Signature string `json:"signature"`
-							SignerKey string `json:"signerKey"`
-						} `json:"signedPolicy"`
-					} `json:"trigger,omitempty"`
-					TrustedOpenedAt *int64 `json:"trustedOpenedAt,omitempty"`
-					Version         *int64 `json:"version,omitempty"`
+					Version *int64 `json:"version,omitempty"`
 				} `json:"value"`
 			} `json:"state"`
-			StateDigest    string `json:"stateDigest"`
-			TerminalResult *struct {
-				Result struct {
-					Storage string      `json:"storage"`
-					Value   interface{} `json:"value"`
-				} `json:"result"`
-				ResultDigest string `json:"resultDigest"`
-				ResultId     string `json:"resultId"`
-			} `json:"terminalResult,omitempty"`
-			TrustedClockHighWater int64 `json:"trustedClockHighWater"`
+			StateDigest           string `json:"stateDigest"`
+			TrustedClockHighWater int64  `json:"trustedClockHighWater"`
 		} `json:"nextHead"`
 		PreparedEffect *struct {
 			ActionDigest  string `json:"actionDigest"`
@@ -10788,7 +10293,6 @@ type EconomyFactorAssignmentAcknowledgementBody struct {
 	ResultingResourceFence             int64                                            `json:"resultingResourceFence"`
 	ResultingSnapshotVersion           int64                                            `json:"resultingSnapshotVersion"`
 	Schema                             EconomyFactorAssignmentAcknowledgementBodySchema `json:"schema"`
-	StatusProofDigest                  string                                           `json:"statusProofDigest"`
 }
 
 // EconomyFactorAssignmentAcknowledgementBodySchema defines model for EconomyFactorAssignmentAcknowledgementBody.Schema.
@@ -10802,8 +10306,10 @@ type EconomyFactorAssignmentAgreementBody struct {
 		Units    int64  `json:"units"`
 	} `json:"agreedPrice"`
 	AgreementId                        string                                     `json:"agreementId"`
-	AssignmentAuthorityDigest          string                                     `json:"assignmentAuthorityDigest"`
+	AssignmentAuthorityRef             string                                     `json:"assignmentAuthorityRef"`
 	BuyerId                            string                                     `json:"buyerId"`
+	BuyerKey                           string                                     `json:"buyerKey"`
+	BuyerKeyEpoch                      int64                                      `json:"buyerKeyEpoch"`
 	BuyerSettlementDestinationRef      string                                     `json:"buyerSettlementDestinationRef"`
 	ClaimDigest                        string                                     `json:"claimDigest"`
 	ClaimId                            string                                     `json:"claimId"`
@@ -10821,6 +10327,8 @@ type EconomyFactorAssignmentAgreementBody struct {
 	OperationId                        string                                     `json:"operationId"`
 	Schema                             EconomyFactorAssignmentAgreementBodySchema `json:"schema"`
 	SellerId                           string                                     `json:"sellerId"`
+	SellerKey                          string                                     `json:"sellerKey"`
+	SellerKeyEpoch                     int64                                      `json:"sellerKeyEpoch"`
 }
 
 // EconomyFactorAssignmentAgreementBodySchema defines model for EconomyFactorAssignmentAgreementBody.Schema.
@@ -10878,7 +10386,6 @@ type EconomyFactorAssignmentNotAppliedBody struct {
 	ResourceFence                      int64                                       `json:"resourceFence"`
 	ResultId                           string                                      `json:"resultId"`
 	Schema                             EconomyFactorAssignmentNotAppliedBodySchema `json:"schema"`
-	StatusProofDigest                  string                                      `json:"statusProofDigest"`
 }
 
 // EconomyFactorAssignmentNotAppliedBodySchema defines model for EconomyFactorAssignmentNotAppliedBody.Schema.
@@ -11164,26 +10671,6 @@ type FederationCapabilityLeaseBody struct {
 // FederationCapabilityLeaseBodySchema defines model for FederationCapabilityLeaseBody.Schema.
 type FederationCapabilityLeaseBodySchema string
 
-// FederationCrossIssuerMigration defines model for FederationCrossIssuerMigration.
-type FederationCrossIssuerMigration struct {
-	Attester         string                               `json:"attester"`
-	ContinuityRef    string                               `json:"continuityRef"`
-	ExpiresAt        int64                                `json:"expiresAt"`
-	FromIssuer       string                               `json:"fromIssuer"`
-	FromSubject      string                               `json:"fromSubject"`
-	IssuedAt         int64                                `json:"issuedAt"`
-	MigrationId      string                               `json:"migrationId"`
-	PriorPassportIds []string                             `json:"priorPassportIds"`
-	Reason           string                               `json:"reason"`
-	Schema           FederationCrossIssuerMigrationSchema `json:"schema"`
-	SignerPublicKey  string                               `json:"signerPublicKey"`
-	ToIssuer         string                               `json:"toIssuer"`
-	ToSubject        string                               `json:"toSubject"`
-}
-
-// FederationCrossIssuerMigrationSchema defines model for FederationCrossIssuerMigration.Schema.
-type FederationCrossIssuerMigrationSchema string
-
 // FederationEnterpriseMigrationTransition defines model for FederationEnterpriseMigrationTransition.
 type FederationEnterpriseMigrationTransition struct {
 	AuthorizationDigest []int64 `json:"authorization_digest"`
@@ -11223,7 +10710,6 @@ type FederationFederatedDelegationPolicySchema string
 type FederationFederationKernelHandshake struct {
 	Capabilities struct {
 		Features *struct {
-			AcceptsAnchorBatchV1       *bool `json:"accepts_anchor_batch_v1,omitempty"`
 			AggregateInvocationBudget  *bool `json:"aggregate_invocation_budget,omitempty"`
 			CumulativeApprovalBudget   *bool `json:"cumulative_approval_budget,omitempty"`
 			DelegationChainBinding     *bool `json:"delegation_chain_binding,omitempty"`
@@ -11254,28 +10740,28 @@ type FederationFederationOpenAdmissionPolicy struct {
 	AllowedAdmissionClasses     []string `json:"allowedAdmissionClasses"`
 	ExplicitLocalReviewRequired bool     `json:"explicitLocalReviewRequired"`
 	FeeScheduleRef              struct {
-		ArtifactId string  `json:"artifactId"`
-		Kind       string  `json:"kind"`
-		OperatorId string  `json:"operatorId"`
-		Schema     string  `json:"schema"`
-		Sha256     string  `json:"sha256"`
-		Uri        *string `json:"uri,omitempty"`
+		ArtifactId string `json:"artifactId"`
+		Kind       string `json:"kind"`
+		OperatorId string `json:"operatorId"`
+		Schema     string `json:"schema"`
+		Sha256     string `json:"sha256"`
+		Uri        string `json:"uri"`
 	} `json:"feeScheduleRef"`
 	GoverningCharterRef struct {
-		ArtifactId string  `json:"artifactId"`
-		Kind       string  `json:"kind"`
-		OperatorId string  `json:"operatorId"`
-		Schema     string  `json:"schema"`
-		Sha256     string  `json:"sha256"`
-		Uri        *string `json:"uri,omitempty"`
+		ArtifactId string `json:"artifactId"`
+		Kind       string `json:"kind"`
+		OperatorId string `json:"operatorId"`
+		Schema     string `json:"schema"`
+		Sha256     string `json:"sha256"`
+		Uri        string `json:"uri"`
 	} `json:"governingCharterRef"`
 	GoverningOperatorId string                                        `json:"governingOperatorId"`
 	IssuedAt            int64                                         `json:"issuedAt"`
 	Namespace           string                                        `json:"namespace"`
-	Note                *string                                       `json:"note,omitempty"`
+	Note                string                                        `json:"note"`
 	PolicyId            string                                        `json:"policyId"`
 	Schema              FederationFederationOpenAdmissionPolicySchema `json:"schema"`
-	StakeRequirements   *[]struct {
+	StakeRequirements   []struct {
 		AdmissionClass         string `json:"admissionClass"`
 		GovernanceCaseRequired bool   `json:"governanceCaseRequired"`
 		MinimumBondAmount      struct {
@@ -11284,7 +10770,7 @@ type FederationFederationOpenAdmissionPolicy struct {
 		} `json:"minimumBondAmount"`
 		RequiredBondClass string `json:"requiredBondClass"`
 		Slashable         bool   `json:"slashable"`
-	} `json:"stakeRequirements,omitempty"`
+	} `json:"stakeRequirements"`
 	VisibilityOnlyWithoutActivation bool `json:"visibilityOnlyWithoutActivation"`
 }
 
@@ -11293,11 +10779,17 @@ type FederationFederationOpenAdmissionPolicySchema string
 
 // FederationFederationPolicy defines model for FederationFederationPolicy.
 type FederationFederationPolicy struct {
-	CreatedAt       int64                            `json:"createdAt"`
-	ExpiresAt       int64                            `json:"expiresAt"`
-	Issuer          string                           `json:"issuer"`
-	Partner         string                           `json:"partner"`
-	Query           map[string]interface{}           `json:"query"`
+	CreatedAt int64  `json:"createdAt"`
+	ExpiresAt int64  `json:"expiresAt"`
+	Issuer    string `json:"issuer"`
+	Partner   string `json:"partner"`
+	Query     struct {
+		ReadBoundary *struct {
+			Kind   string `json:"kind"`
+			Tenant string `json:"tenant"`
+		} `json:"readBoundary,omitempty"`
+		Tenant *string `json:"tenant,omitempty"`
+	} `json:"query"`
 	RequireProofs   bool                             `json:"requireProofs"`
 	Schema          FederationFederationPolicySchema `json:"schema"`
 	SignerPublicKey string                           `json:"signerPublicKey"`
@@ -11321,194 +10813,6 @@ type FederationGovernanceReceiptBody struct {
 
 // FederationGovernanceReceiptBodySchema defines model for FederationGovernanceReceiptBody.Schema.
 type FederationGovernanceReceiptBodySchema string
-
-// FinancialCrossIssuerEntryActivationDecision defines model for FinancialCrossIssuerEntryActivationDecision.
-type FinancialCrossIssuerEntryActivationDecision struct {
-	CertificationRefs  []string `json:"certificationRefs"`
-	CredentialBindings []struct {
-		CredentialId   string `json:"credentialId"`
-		EnvelopeDigest string `json:"envelopeDigest"`
-		Family         string `json:"family"`
-	} `json:"credentialBindings"`
-	DecidedAt                int64                                             `json:"decidedAt"`
-	Decision                 string                                            `json:"decision"`
-	DecisionDigest           string                                            `json:"decisionDigest"`
-	EntryId                  string                                            `json:"entryId"`
-	Issuer                   string                                            `json:"issuer"`
-	LifecycleEvidenceDigest  string                                            `json:"lifecycleEvidenceDigest"`
-	LifecyclePinDigest       string                                            `json:"lifecyclePinDigest"`
-	MigrationEnvelopeDigests []string                                          `json:"migrationEnvelopeDigests"`
-	PackId                   string                                            `json:"packId"`
-	PresentationDigest       string                                            `json:"presentationDigest"`
-	ProfileFamily            string                                            `json:"profileFamily"`
-	Reason                   string                                            `json:"reason"`
-	Schema                   FinancialCrossIssuerEntryActivationDecisionSchema `json:"schema"`
-	SignerKeyEpoch           int64                                             `json:"signerKeyEpoch"`
-	SignerKeyId              string                                            `json:"signerKeyId"`
-	SourceKind               string                                            `json:"sourceKind"`
-	SourceManifestDigest     string                                            `json:"sourceManifestDigest"`
-	SourcePassportId         string                                            `json:"sourcePassportId"`
-	VerifierId               string                                            `json:"verifierId"`
-}
-
-// FinancialCrossIssuerEntryActivationDecisionSchema defines model for FinancialCrossIssuerEntryActivationDecision.Schema.
-type FinancialCrossIssuerEntryActivationDecisionSchema string
-
-// FinancialCrossIssuerLifecycleCheckpoint defines model for FinancialCrossIssuerLifecycleCheckpoint.
-type FinancialCrossIssuerLifecycleCheckpoint struct {
-	CheckpointDigest            string                                        `json:"checkpointDigest"`
-	IssuerDid                   string                                        `json:"issuerDid"`
-	PredecessorCheckpointDigest *string                                       `json:"predecessorCheckpointDigest,omitempty"`
-	ResolverIdentity            string                                        `json:"resolverIdentity"`
-	Schema                      FinancialCrossIssuerLifecycleCheckpointSchema `json:"schema"`
-	SignerKeyEpoch              int64                                         `json:"signerKeyEpoch"`
-	SignerKeyId                 string                                        `json:"signerKeyId"`
-	SourceIndexCount            int64                                         `json:"sourceIndexCount"`
-	SourceIndexRoot             string                                        `json:"sourceIndexRoot"`
-	StoreGeneration             int64                                         `json:"storeGeneration"`
-	TrustedClockHighWater       int64                                         `json:"trustedClockHighWater"`
-}
-
-// FinancialCrossIssuerLifecycleCheckpointSchema defines model for FinancialCrossIssuerLifecycleCheckpoint.Schema.
-type FinancialCrossIssuerLifecycleCheckpointSchema string
-
-// FinancialCrossIssuerLifecycleCheckpointPin defines model for FinancialCrossIssuerLifecycleCheckpointPin.
-type FinancialCrossIssuerLifecycleCheckpointPin struct {
-	CheckpointDigest      string                                           `json:"checkpointDigest"`
-	GenerationPinDigest   string                                           `json:"generationPinDigest"`
-	IssuerDid             string                                           `json:"issuerDid"`
-	PinDigest             string                                           `json:"pinDigest"`
-	PreviousPinDigest     *string                                          `json:"previousPinDigest,omitempty"`
-	ResolverIdentity      string                                           `json:"resolverIdentity"`
-	ResultDigest          string                                           `json:"resultDigest"`
-	Schema                FinancialCrossIssuerLifecycleCheckpointPinSchema `json:"schema"`
-	SignerKeyEpoch        int64                                            `json:"signerKeyEpoch"`
-	SourcePassportId      string                                           `json:"sourcePassportId"`
-	Status                string                                           `json:"status"`
-	StatusVersion         int64                                            `json:"statusVersion"`
-	StoreGeneration       int64                                            `json:"storeGeneration"`
-	StoreId               string                                           `json:"storeId"`
-	TrustedClockHighWater int64                                            `json:"trustedClockHighWater"`
-}
-
-// FinancialCrossIssuerLifecycleCheckpointPinSchema defines model for FinancialCrossIssuerLifecycleCheckpointPin.Schema.
-type FinancialCrossIssuerLifecycleCheckpointPinSchema string
-
-// FinancialCrossIssuerLifecycleGenerationPin defines model for FinancialCrossIssuerLifecycleGenerationPin.
-type FinancialCrossIssuerLifecycleGenerationPin struct {
-	AnchorId              string                                           `json:"anchorId"`
-	CheckpointDigest      string                                           `json:"checkpointDigest"`
-	IssuerDid             string                                           `json:"issuerDid"`
-	PinDigest             string                                           `json:"pinDigest"`
-	PreviousPinDigest     *string                                          `json:"previousPinDigest,omitempty"`
-	ResolverIdentity      string                                           `json:"resolverIdentity"`
-	Schema                FinancialCrossIssuerLifecycleGenerationPinSchema `json:"schema"`
-	SignerKeyEpoch        int64                                            `json:"signerKeyEpoch"`
-	SourceIndexCount      int64                                            `json:"sourceIndexCount"`
-	SourceIndexRoot       string                                           `json:"sourceIndexRoot"`
-	StoreGeneration       int64                                            `json:"storeGeneration"`
-	TrustedClockHighWater int64                                            `json:"trustedClockHighWater"`
-}
-
-// FinancialCrossIssuerLifecycleGenerationPinSchema defines model for FinancialCrossIssuerLifecycleGenerationPin.Schema.
-type FinancialCrossIssuerLifecycleGenerationPinSchema string
-
-// FinancialCrossIssuerLifecycleResult defines model for FinancialCrossIssuerLifecycleResult.
-type FinancialCrossIssuerLifecycleResult struct {
-	EffectiveAt      int64                                     `json:"effectiveAt"`
-	IssuerDid        string                                    `json:"issuerDid"`
-	ResolverIdentity string                                    `json:"resolverIdentity"`
-	ResultDigest     string                                    `json:"resultDigest"`
-	Schema           FinancialCrossIssuerLifecycleResultSchema `json:"schema"`
-	SignerKeyEpoch   int64                                     `json:"signerKeyEpoch"`
-	SignerKeyId      string                                    `json:"signerKeyId"`
-	SourceIndexLeaf  struct {
-		ResultDigest     string `json:"resultDigest"`
-		SourcePassportId string `json:"sourcePassportId"`
-	} `json:"sourceIndexLeaf"`
-	SourceIndexProof struct {
-		AuditPath []string `json:"audit_path"`
-		LeafIndex int64    `json:"leaf_index"`
-		TreeSize  int64    `json:"tree_size"`
-	} `json:"sourceIndexProof"`
-	SourceManifestDigest  string `json:"sourceManifestDigest"`
-	SourcePassportId      string `json:"sourcePassportId"`
-	Status                string `json:"status"`
-	StatusVersion         int64  `json:"statusVersion"`
-	StoreGeneration       int64  `json:"storeGeneration"`
-	TrustedClockHighWater int64  `json:"trustedClockHighWater"`
-}
-
-// FinancialCrossIssuerLifecycleResultSchema defines model for FinancialCrossIssuerLifecycleResult.Schema.
-type FinancialCrossIssuerLifecycleResultSchema string
-
-// FinancialCrossIssuerMigration defines model for FinancialCrossIssuerMigration.
-type FinancialCrossIssuerMigration struct {
-	AttesterId             string                              `json:"attesterId"`
-	ContinuityRef          string                              `json:"continuityRef"`
-	ExpiresAt              int64                               `json:"expiresAt"`
-	FromIssuer             string                              `json:"fromIssuer"`
-	FromSubject            string                              `json:"fromSubject"`
-	IssuedAt               int64                               `json:"issuedAt"`
-	MigrationDigest        string                              `json:"migrationDigest"`
-	MigrationId            string                              `json:"migrationId"`
-	PriorSourcePassportIds []string                            `json:"priorSourcePassportIds"`
-	Reason                 string                              `json:"reason"`
-	Schema                 FinancialCrossIssuerMigrationSchema `json:"schema"`
-	SignerKeyEpoch         int64                               `json:"signerKeyEpoch"`
-	SignerKeyId            string                              `json:"signerKeyId"`
-	ToIssuer               string                              `json:"toIssuer"`
-	ToSubject              string                              `json:"toSubject"`
-}
-
-// FinancialCrossIssuerMigrationSchema defines model for FinancialCrossIssuerMigration.Schema.
-type FinancialCrossIssuerMigrationSchema string
-
-// FinancialCrossIssuerTrustPack defines model for FinancialCrossIssuerTrustPack.
-type FinancialCrossIssuerTrustPack struct {
-	CreatedAt int64 `json:"createdAt"`
-	Decisions []struct {
-		Body struct {
-			CertificationRefs  []string `json:"certificationRefs"`
-			CredentialBindings []struct {
-				CredentialId   string `json:"credentialId"`
-				EnvelopeDigest string `json:"envelopeDigest"`
-				Family         string `json:"family"`
-			} `json:"credentialBindings"`
-			DecidedAt                int64    `json:"decidedAt"`
-			Decision                 string   `json:"decision"`
-			DecisionDigest           string   `json:"decisionDigest"`
-			EntryId                  string   `json:"entryId"`
-			Issuer                   string   `json:"issuer"`
-			LifecycleEvidenceDigest  string   `json:"lifecycleEvidenceDigest"`
-			LifecyclePinDigest       string   `json:"lifecyclePinDigest"`
-			MigrationEnvelopeDigests []string `json:"migrationEnvelopeDigests"`
-			PackId                   string   `json:"packId"`
-			PresentationDigest       string   `json:"presentationDigest"`
-			ProfileFamily            string   `json:"profileFamily"`
-			Reason                   string   `json:"reason"`
-			Schema                   string   `json:"schema"`
-			SignerKeyEpoch           int64    `json:"signerKeyEpoch"`
-			SignerKeyId              string   `json:"signerKeyId"`
-			SourceKind               string   `json:"sourceKind"`
-			SourceManifestDigest     string   `json:"sourceManifestDigest"`
-			SourcePassportId         string   `json:"sourcePassportId"`
-			VerifierId               string   `json:"verifierId"`
-		} `json:"body"`
-		Signature string `json:"signature"`
-		SignerKey string `json:"signerKey"`
-	} `json:"decisions"`
-	ExpiresAt      int64                               `json:"expiresAt"`
-	PackId         string                              `json:"packId"`
-	Policy         map[string]interface{}              `json:"policy"`
-	Schema         FinancialCrossIssuerTrustPackSchema `json:"schema"`
-	SignerKeyEpoch int64                               `json:"signerKeyEpoch"`
-	SignerKeyId    string                              `json:"signerKeyId"`
-	VerifierId     string                              `json:"verifierId"`
-}
-
-// FinancialCrossIssuerTrustPackSchema defines model for FinancialCrossIssuerTrustPack.Schema.
-type FinancialCrossIssuerTrustPackSchema string
 
 // FindingAnchorCheckpointPublication defines model for FindingAnchorCheckpointPublication.
 type FindingAnchorCheckpointPublication struct {
@@ -11534,34 +10838,18 @@ type FindingAuditSeedWitness struct {
 
 // FindingBondStoreSnapshot defines model for FindingBondStoreSnapshot.
 type FindingBondStoreSnapshot struct {
-	AcceptedAt            int64                          `json:"accepted_at"`
-	AllocationId          string                         `json:"allocation_id"`
-	BackingEnvelopeSha256 string                         `json:"backing_envelope_sha256"`
-	BondRef               string                         `json:"bond_ref"`
-	FindingId             string                         `json:"finding_id"`
-	Live                  bool                           `json:"live"`
-	ObservedAt            int64                          `json:"observed_at"`
-	Schema                FindingBondStoreSnapshotSchema `json:"schema"`
+	AcceptedAt   int64                          `json:"accepted_at"`
+	AllocationId string                         `json:"allocation_id"`
+	BackingRef   string                         `json:"backing_ref"`
+	BondRef      string                         `json:"bond_ref"`
+	FindingId    string                         `json:"finding_id"`
+	Live         bool                           `json:"live"`
+	ObservedAt   int64                          `json:"observed_at"`
+	Schema       FindingBondStoreSnapshotSchema `json:"schema"`
 }
 
 // FindingBondStoreSnapshotSchema defines model for FindingBondStoreSnapshot.Schema.
 type FindingBondStoreSnapshotSchema string
-
-// FindingCurrentListingAssertion defines model for FindingCurrentListingAssertion.
-type FindingCurrentListingAssertion struct {
-	GeneratedAt               int64                                `json:"generated_at"`
-	ListingEnvelopeSha256     string                               `json:"listing_envelope_sha256"`
-	ListingId                 string                               `json:"listing_id"`
-	MaxAgeSecs                int64                                `json:"max_age_secs"`
-	Namespace                 string                               `json:"namespace"`
-	PricingHintEnvelopeSha256 string                               `json:"pricing_hint_envelope_sha256"`
-	RegistryOperatorId        string                               `json:"registry_operator_id"`
-	Schema                    FindingCurrentListingAssertionSchema `json:"schema"`
-	ValidUntil                int64                                `json:"valid_until"`
-}
-
-// FindingCurrentListingAssertionSchema defines model for FindingCurrentListingAssertion.Schema.
-type FindingCurrentListingAssertionSchema string
 
 // FindingFindingAdmissionBody defines model for FindingFindingAdmissionBody.
 type FindingFindingAdmissionBody struct {
@@ -11573,7 +10861,7 @@ type FindingFindingAdmissionBody struct {
 		RailDestination string `json:"rail_destination"`
 	} `json:"audit_pool"`
 	BackingAllocationId         string `json:"backing_allocation_id"`
-	BackingEnvelopeSha256       string `json:"backing_envelope_sha256"`
+	BackingRef                  string `json:"backing_ref"`
 	CapabilityScope             string `json:"capability_scope"`
 	ChallengeAdministrationPool struct {
 		AuthorityEpoch  int64  `json:"authority_epoch"`
@@ -11592,31 +10880,31 @@ type FindingFindingAdmissionBody struct {
 		ValidFrom           int64  `json:"valid_from"`
 		ValidUntil          int64  `json:"valid_until"`
 	} `json:"failed_delivery_authority"`
-	FeeScheduleEnvelopeSha256 string `json:"fee_schedule_envelope_sha256"`
-	FeeTerminals              []struct {
+	FeeScheduleRef string `json:"fee_schedule_ref"`
+	FeeTerminals   []struct {
 		Amount struct {
 			Currency string `json:"currency"`
 			Units    int64  `json:"units"`
 		} `json:"amount"`
-		Event                     FindingFindingAdmissionBody_FeeTerminals_Event `json:"event"`
-		FeeScheduleEnvelopeSha256 string                                         `json:"fee_schedule_envelope_sha256"`
-		InstructionSha256         string                                         `json:"instruction_sha256"`
-		ObservationSha256         string                                         `json:"observation_sha256"`
-		Payer                     string                                         `json:"payer"`
-		PoolPrincipalId           string                                         `json:"pool_principal_id"`
-		RailDestination           string                                         `json:"rail_destination"`
+		Event             FindingFindingAdmissionBody_FeeTerminals_Event `json:"event"`
+		FeeScheduleRef    string                                         `json:"fee_schedule_ref"`
+		InstructionSha256 string                                         `json:"instruction_sha256"`
+		ObservationSha256 string                                         `json:"observation_sha256"`
+		Payer             string                                         `json:"payer"`
+		PoolPrincipalId   string                                         `json:"pool_principal_id"`
+		RailDestination   string                                         `json:"rail_destination"`
 	} `json:"fee_terminals"`
-	FindingArtifactSha256     string `json:"finding_artifact_sha256"`
-	FindingId                 string `json:"finding_id"`
-	IssuedAt                  int64  `json:"issued_at"`
-	ListingEnvelopeSha256     string `json:"listing_envelope_sha256"`
-	ListingId                 string `json:"listing_id"`
-	MetadataUrl               string `json:"metadata_url"`
-	PayeeDestination          string `json:"payee_destination"`
-	PricingHintEnvelopeSha256 string `json:"pricing_hint_envelope_sha256"`
-	ProfileEnvelopeSha256     string `json:"profile_envelope_sha256"`
-	PublisherOperatorId       string `json:"publisher_operator_id"`
-	PurchaseAuthority         struct {
+	FindingArtifactRef  string `json:"finding_artifact_ref"`
+	FindingId           string `json:"finding_id"`
+	IssuedAt            int64  `json:"issued_at"`
+	ListingId           string `json:"listing_id"`
+	ListingRef          string `json:"listing_ref"`
+	MetadataUrl         string `json:"metadata_url"`
+	PayeeDestination    string `json:"payee_destination"`
+	PricingHintRef      string `json:"pricing_hint_ref"`
+	ProfileRef          string `json:"profile_ref"`
+	PublisherOperatorId string `json:"publisher_operator_id"`
+	PurchaseAuthority   struct {
 		AuthorityId         string `json:"authority_id"`
 		Key                 string `json:"key"`
 		KeyEpoch            int64  `json:"key_epoch"`
@@ -11625,15 +10913,24 @@ type FindingFindingAdmissionBody struct {
 		ValidFrom           int64  `json:"valid_from"`
 		ValidUntil          int64  `json:"valid_until"`
 	} `json:"purchase_authority"`
-	Schema                            FindingFindingAdmissionBodySchema `json:"schema"`
-	SellerAuthorizationEnvelopeSha256 string                            `json:"seller_authorization_envelope_sha256"`
-	ServerId                          string                            `json:"server_id"`
-	StatusFeedOperatorRef             string                            `json:"status_feed_operator_ref"`
-	TermsEnvelopeSha256               string                            `json:"terms_envelope_sha256"`
-	Venue                             string                            `json:"venue"`
-	VenueId                           string                            `json:"venue_id"`
-	VerifierReportEnvelopeSha256      string                            `json:"verifier_report_envelope_sha256"`
-	VerifierReportId                  string                            `json:"verifier_report_id"`
+	ReservationAuthority struct {
+		AuthorityId         string `json:"authority_id"`
+		Key                 string `json:"key"`
+		KeyEpoch            int64  `json:"key_epoch"`
+		RevocationStatusRef string `json:"revocation_status_ref"`
+		RotationPolicyRef   string `json:"rotation_policy_ref"`
+		ValidFrom           int64  `json:"valid_from"`
+		ValidUntil          int64  `json:"valid_until"`
+	} `json:"reservation_authority"`
+	Schema                 FindingFindingAdmissionBodySchema `json:"schema"`
+	SellerAuthorizationRef string                            `json:"seller_authorization_ref"`
+	ServerId               string                            `json:"server_id"`
+	StatusFeedOperatorRef  string                            `json:"status_feed_operator_ref"`
+	TermsRef               string                            `json:"terms_ref"`
+	Venue                  string                            `json:"venue"`
+	VenueId                string                            `json:"venue_id"`
+	VerifierReportId       string                            `json:"verifier_report_id"`
+	VerifierReportRef      string                            `json:"verifier_report_ref"`
 }
 
 // FindingFindingAdmissionBodyFeeTerminalsEvent0 defines model for .
@@ -11656,26 +10953,25 @@ type FindingFindingAdmissionBodySchema string
 
 // FindingFindingAuditEpochBody defines model for FindingFindingAuditEpochBody.
 type FindingFindingAuditEpochBody struct {
-	AuditAuthority      string `json:"audit_authority"`
-	AuditEpochId        string `json:"audit_epoch_id"`
-	AuthorizationDigest string `json:"authorization_digest"`
-	AvailableBudget     struct {
+	AuditAuthority   string `json:"audit_authority"`
+	AuditEpochId     string `json:"audit_epoch_id"`
+	AuthorizationRef string `json:"authorization_ref"`
+	AvailableBudget  struct {
 		Currency string `json:"currency"`
 		Units    int64  `json:"units"`
 	} `json:"available_budget"`
-	CommittedAt               int64                              `json:"committed_at"`
-	EligibleListingCount      int64                              `json:"eligible_listing_count"`
-	EligibleSnapshotAt        int64                              `json:"eligible_snapshot_at"`
-	EligibleSnapshotDigest    string                             `json:"eligible_snapshot_digest"`
-	EpochIndex                int64                              `json:"epoch_index"`
-	FeeScheduleEnvelopeSha256 string                             `json:"fee_schedule_envelope_sha256"`
-	PublishedRateBps          int64                              `json:"published_rate_bps"`
-	Schema                    FindingFindingAuditEpochBodySchema `json:"schema"`
-	SeedCommitment            string                             `json:"seed_commitment"`
-	SeedWitness               string                             `json:"seed_witness"`
-	SeedWitnessSignature      string                             `json:"seed_witness_signature"`
-	SeedWitnessedAt           int64                              `json:"seed_witnessed_at"`
-	SelectionAlgorithmId      string                             `json:"selection_algorithm_id"`
+	CommittedAt            int64                              `json:"committed_at"`
+	EligibleListingCount   int64                              `json:"eligible_listing_count"`
+	EligibleSnapshotAt     int64                              `json:"eligible_snapshot_at"`
+	EligibleSnapshotDigest string                             `json:"eligible_snapshot_digest"`
+	EpochIndex             int64                              `json:"epoch_index"`
+	FeeScheduleRef         string                             `json:"fee_schedule_ref"`
+	PublishedRateBps       int64                              `json:"published_rate_bps"`
+	Schema                 FindingFindingAuditEpochBodySchema `json:"schema"`
+	SeedCommitment         string                             `json:"seed_commitment"`
+	SeedWitness            string                             `json:"seed_witness"`
+	SeedWitnessedAt        int64                              `json:"seed_witnessed_at"`
+	SelectionAlgorithmId   string                             `json:"selection_algorithm_id"`
 }
 
 // FindingFindingAuditEpochBodySchema defines model for FindingFindingAuditEpochBody.Schema.
@@ -11683,18 +10979,18 @@ type FindingFindingAuditEpochBodySchema string
 
 // FindingFindingAuditReportBody defines model for FindingFindingAuditReportBody.
 type FindingFindingAuditReportBody struct {
-	AttemptEnvelopeSha256s   []string `json:"attempt_envelope_sha256s"`
-	AuditEpochEnvelopeSha256 string   `json:"audit_epoch_envelope_sha256"`
-	AuditReportId            string   `json:"audit_report_id"`
-	MissedAttempts           []struct {
+	AttemptRefs    []string `json:"attempt_refs"`
+	AuditEpochRef  string   `json:"audit_epoch_ref"`
+	AuditReportId  string   `json:"audit_report_id"`
+	MissedAttempts []struct {
 		FindingId string `json:"finding_id"`
 		Reason    string `json:"reason"`
 	} `json:"missed_attempts"`
-	OutcomeEnvelopeDigests []string                            `json:"outcome_envelope_digests"`
-	ReportedAt             int64                               `json:"reported_at"`
-	RevealedSeed           string                              `json:"revealed_seed"`
-	Schema                 FindingFindingAuditReportBodySchema `json:"schema"`
-	SelectedFindingIds     []string                            `json:"selected_finding_ids"`
+	OutcomeRefs        []string                            `json:"outcome_refs"`
+	ReportedAt         int64                               `json:"reported_at"`
+	RevealedSeed       string                              `json:"revealed_seed"`
+	Schema             FindingFindingAuditReportBodySchema `json:"schema"`
+	SelectedFindingIds []string                            `json:"selected_finding_ids"`
 }
 
 // FindingFindingAuditReportBodySchema defines model for FindingFindingAuditReportBody.Schema.
@@ -11747,7 +11043,6 @@ type FindingFindingBody struct {
 	Issuer               string                   `json:"issuer"`
 	PayloadMediaType     string                   `json:"payload_media_type"`
 	PayloadSha256        string                   `json:"payload_sha256"`
-	PriceHintRef         *string                  `json:"price_hint_ref,omitempty"`
 	ReplayRecipeSha256   *string                  `json:"replay_recipe_sha256,omitempty"`
 	RuntimeAssuranceTier *string                  `json:"runtime_assurance_tier,omitempty"`
 	Schema               FindingFindingBodySchema `json:"schema"`
@@ -11760,20 +11055,20 @@ type FindingFindingBodySchema string
 
 // FindingFindingBondBackingBody defines model for FindingFindingBondBackingBody.
 type FindingFindingBondBackingBody struct {
-	AllocationId                string `json:"allocation_id"`
-	AppealHorizonSecs           int64  `json:"appeal_horizon_secs"`
-	AuditHorizonSecs            int64  `json:"audit_horizon_secs"`
-	AuthorizationEnvelopeSha256 string `json:"authorization_envelope_sha256"`
-	BondClass                   string `json:"bond_class"`
-	ClaimHorizonSecs            int64  `json:"claim_horizon_secs"`
-	CollateralAuthority         string `json:"collateral_authority"`
-	ExpiresAt                   int64  `json:"expires_at"`
-	FeeRequirementSha256        string `json:"fee_requirement_sha256"`
-	FeeScheduleEnvelopeSha256   string `json:"fee_schedule_envelope_sha256"`
-	FindingId                   string `json:"finding_id"`
-	IssuedAt                    int64  `json:"issued_at"`
-	ListingId                   string `json:"listing_id"`
-	LockedAmount                struct {
+	AllocationId         string `json:"allocation_id"`
+	AppealHorizonSecs    int64  `json:"appeal_horizon_secs"`
+	AuditHorizonSecs     int64  `json:"audit_horizon_secs"`
+	AuthorizationRef     string `json:"authorization_ref"`
+	BondClass            string `json:"bond_class"`
+	ClaimHorizonSecs     int64  `json:"claim_horizon_secs"`
+	CollateralAuthority  string `json:"collateral_authority"`
+	ExpiresAt            int64  `json:"expires_at"`
+	FeeRequirementSha256 string `json:"fee_requirement_sha256"`
+	FeeScheduleRef       string `json:"fee_schedule_ref"`
+	FindingId            string `json:"finding_id"`
+	IssuedAt             int64  `json:"issued_at"`
+	ListingId            string `json:"listing_id"`
+	LockedAmount         struct {
 		Currency string `json:"currency"`
 		Units    int64  `json:"units"`
 	} `json:"locked_amount"`
@@ -11781,12 +11076,12 @@ type FindingFindingBondBackingBody struct {
 		Currency string `json:"currency"`
 		Units    int64  `json:"units"`
 	} `json:"maximum_sale_exposure"`
-	ProfileEnvelopeSha256 string                              `json:"profile_envelope_sha256"`
-	Schema                FindingFindingBondBackingBodySchema `json:"schema"`
-	Seller                string                              `json:"seller"`
-	SettlementBufferSecs  int64                               `json:"settlement_buffer_secs"`
-	TermsEnvelopeSha256   string                              `json:"terms_envelope_sha256"`
-	Vault                 struct {
+	ProfileRef           string                              `json:"profile_ref"`
+	Schema               FindingFindingBondBackingBodySchema `json:"schema"`
+	Seller               string                              `json:"seller"`
+	SettlementBufferSecs int64                               `json:"settlement_buffer_secs"`
+	TermsRef             string                              `json:"terms_ref"`
+	Vault                struct {
 		VenueLedger struct {
 			LedgerAccount string `json:"ledger_account"`
 			OperatorEpoch int64  `json:"operator_epoch"`
@@ -11815,7 +11110,7 @@ type FindingFindingChallengeBody struct {
 				} `json:"amount"`
 				BeneficiaryPoolPrincipalId string `json:"beneficiary_pool_principal_id"`
 				Event                      string `json:"event"`
-				FeeScheduleEnvelopeSha256  string `json:"fee_schedule_envelope_sha256"`
+				FeeScheduleRef             string `json:"fee_schedule_ref"`
 				Payer                      string `json:"payer"`
 				RailDestination            string `json:"rail_destination"`
 			} `json:"dispute_fee_terminal"`
@@ -11824,27 +11119,31 @@ type FindingFindingChallengeBody struct {
 					Currency string `json:"currency"`
 					Units    int64  `json:"units"`
 				} `json:"amount"`
-				Class                     string `json:"class"`
-				Expiry                    int64  `json:"expiry"`
-				FeeScheduleEnvelopeSha256 string `json:"fee_schedule_envelope_sha256"`
-				LockId                    string `json:"lock_id"`
+				Class          string `json:"class"`
+				Expiry         int64  `json:"expiry"`
+				FeeScheduleRef string `json:"fee_schedule_ref"`
+				LockId         string `json:"lock_id"`
 			} `json:"dispute_lock_ref"`
 			Standing struct {
-				FailedDelivery struct {
-					FailedDeliveryEnvelopeSha256 string `json:"failed_delivery_envelope_sha256"`
-					FailedDeliveryId             string `json:"failed_delivery_id"`
-				} `json:"failed_delivery"`
+				FailedDelivery *struct {
+					FailedDeliveryId  string `json:"failed_delivery_id"`
+					FailedDeliveryRef string `json:"failed_delivery_ref"`
+				} `json:"failed_delivery,omitempty"`
+				FinalizedPurchase *struct {
+					PurchaseKey       string `json:"purchase_key"`
+					PurchaseRecordRef string `json:"purchase_record_ref"`
+				} `json:"finalized_purchase,omitempty"`
 			} `json:"standing"`
 		} `json:"buyer_submission,omitempty"`
 		VenueAudit *struct {
-			AuditEpochEnvelopeSha256 string `json:"audit_epoch_envelope_sha256"`
-			AuthorizationDigest      string `json:"authorization_digest"`
-			SelectionDigest          string `json:"selection_digest"`
+			AuditEpochRef    string `json:"audit_epoch_ref"`
+			AuthorizationRef string `json:"authorization_ref"`
+			SelectionDigest  string `json:"selection_digest"`
 		} `json:"venue_audit,omitempty"`
 	} `json:"authorization"`
-	BackingEnvelopeSha256 string `json:"backing_envelope_sha256"`
-	ChallengeId           string `json:"challenge_id"`
-	Evidence              struct {
+	BackingRef  string `json:"backing_ref"`
+	ChallengeId string `json:"challenge_id"`
+	Evidence    struct {
 		DigestMismatch *struct {
 			DenyCheckpointRef struct {
 				CheckpointRef    string `json:"checkpoint_ref"`
@@ -11854,7 +11153,7 @@ type FindingFindingChallengeBody struct {
 				ReceiptId     string `json:"receipt_id"`
 				ReceiptSha256 string `json:"receipt_sha256"`
 			} `json:"deny_receipt_ref"`
-			FailedDeliveryEnvelopeSha256 string `json:"failed_delivery_envelope_sha256"`
+			FailedDeliveryRef string `json:"failed_delivery_ref"`
 		} `json:"digest_mismatch,omitempty"`
 		EvidenceInvalid *struct {
 			ChallengedCheckpointRef struct {
@@ -11865,17 +11164,32 @@ type FindingFindingChallengeBody struct {
 				ReceiptId     string `json:"receipt_id"`
 				ReceiptSha256 string `json:"receipt_sha256"`
 			} `json:"challenged_evidence_receipt_refs"`
-			PurchaseRecordEnvelopeSha256 string `json:"purchase_record_envelope_sha256"`
+			PurchaseRecordRef string `json:"purchase_record_ref"`
 		} `json:"evidence_invalid,omitempty"`
+		ReplayContradiction *struct {
+			PurchaseRecordRef string `json:"purchase_record_ref"`
+			RecipePreimage    string `json:"recipe_preimage"`
+			Reproduction      []struct {
+				CheckpointRef struct {
+					CheckpointRef    string `json:"checkpoint_ref"`
+					CheckpointSha256 string `json:"checkpoint_sha256"`
+				} `json:"checkpoint_ref"`
+				ObservationBytes string `json:"observation_bytes"`
+				ReceiptRef       struct {
+					ReceiptId     string `json:"receipt_id"`
+					ReceiptSha256 string `json:"receipt_sha256"`
+				} `json:"receipt_ref"`
+			} `json:"reproduction"`
+		} `json:"replay_contradiction,omitempty"`
 	} `json:"evidence"`
-	FiledAt                      int64                             `json:"filed_at"`
-	FindingArtifactSha256        string                            `json:"finding_artifact_sha256"`
-	FindingId                    string                            `json:"finding_id"`
-	ListingId                    string                            `json:"listing_id"`
-	ProfileEnvelopeSha256        string                            `json:"profile_envelope_sha256"`
-	Schema                       FindingFindingChallengeBodySchema `json:"schema"`
-	TermsEnvelopeSha256          string                            `json:"terms_envelope_sha256"`
-	VenueAdmissionEnvelopeSha256 string                            `json:"venue_admission_envelope_sha256"`
+	FiledAt            int64                             `json:"filed_at"`
+	FindingArtifactRef string                            `json:"finding_artifact_ref"`
+	FindingId          string                            `json:"finding_id"`
+	ListingId          string                            `json:"listing_id"`
+	ProfileRef         string                            `json:"profile_ref"`
+	Schema             FindingFindingChallengeBodySchema `json:"schema"`
+	TermsRef           string                            `json:"terms_ref"`
+	VenueAdmissionRef  string                            `json:"venue_admission_ref"`
 }
 
 // FindingFindingChallengeBodySchema defines model for FindingFindingChallengeBody.Schema.
@@ -11887,8 +11201,8 @@ type FindingFindingChallengeEnforcementBody struct {
 		Currency string `json:"currency"`
 		Units    int64  `json:"units"`
 	} `json:"amount"`
-	BondSnapshotEnvelopeSha256 string `json:"bond_snapshot_envelope_sha256"`
-	Destinations               []struct {
+	BondSnapshotRef string `json:"bond_snapshot_ref"`
+	Destinations    []struct {
 		Amount struct {
 			Currency string `json:"currency"`
 			Units    int64  `json:"units"`
@@ -11911,12 +11225,12 @@ type FindingFindingChallengeEnforcementBody struct {
 	FindingId                       string                                       `json:"finding_id"`
 	LiabilityKey                    string                                       `json:"liability_key"`
 	ListingId                       string                                       `json:"listing_id"`
-	OutcomeEnvelopeSha256           string                                       `json:"outcome_envelope_sha256"`
 	OutcomeId                       string                                       `json:"outcome_id"`
+	OutcomeRef                      string                                       `json:"outcome_ref"`
 	PenaltyAuthorityId              string                                       `json:"penalty_authority_id"`
-	PenaltyEnvelopeSha256           string                                       `json:"penalty_envelope_sha256"`
 	PenaltyKey                      string                                       `json:"penalty_key"`
 	PenaltyKeyEpoch                 int64                                        `json:"penalty_key_epoch"`
+	PenaltyRef                      string                                       `json:"penalty_ref"`
 	PenaltyRevocationStatusRef      string                                       `json:"penalty_revocation_status_ref"`
 	PenaltyValidFrom                int64                                        `json:"penalty_valid_from"`
 	PenaltyValidUntil               int64                                        `json:"penalty_valid_until"`
@@ -11935,19 +11249,18 @@ type FindingFindingChallengeEnforcementBodySchema string
 
 // FindingFindingChallengeOutcomeBody defines model for FindingFindingChallengeOutcomeBody.
 type FindingFindingChallengeOutcomeBody struct {
-	AuditEpochEnvelopeSha256     *string `json:"audit_epoch_envelope_sha256,omitempty"`
-	Authorization                string  `json:"authorization"`
-	BackingAllocationId          string  `json:"backing_allocation_id"`
-	ChallengeEnvelopeSha256      string  `json:"challenge_envelope_sha256"`
-	EvaluatedAt                  int64   `json:"evaluated_at"`
-	EvaluatorAuthorityId         string  `json:"evaluator_authority_id"`
-	EvaluatorKey                 string  `json:"evaluator_key"`
-	EvaluatorKeyEpoch            int64   `json:"evaluator_key_epoch"`
-	EvaluatorRevocationStatusRef string  `json:"evaluator_revocation_status_ref"`
-	EvaluatorValidFrom           int64   `json:"evaluator_valid_from"`
-	EvaluatorValidUntil          int64   `json:"evaluator_valid_until"`
-	EvidenceBundleDigest         string  `json:"evidence_bundle_digest"`
-	EvidenceKind                 string  `json:"evidence_kind"`
+	Authorization                string `json:"authorization"`
+	BackingAllocationId          string `json:"backing_allocation_id"`
+	ChallengeRef                 string `json:"challenge_ref"`
+	EvaluatedAt                  int64  `json:"evaluated_at"`
+	EvaluatorAuthorityId         string `json:"evaluator_authority_id"`
+	EvaluatorKey                 string `json:"evaluator_key"`
+	EvaluatorKeyEpoch            int64  `json:"evaluator_key_epoch"`
+	EvaluatorRevocationStatusRef string `json:"evaluator_revocation_status_ref"`
+	EvaluatorValidFrom           int64  `json:"evaluator_valid_from"`
+	EvaluatorValidUntil          int64  `json:"evaluator_valid_until"`
+	EvidenceBundleDigest         string `json:"evidence_bundle_digest"`
+	EvidenceKind                 string `json:"evidence_kind"`
 	Facet                        struct {
 		DigestMismatch *struct {
 			CommittedPayloadSha256 string `json:"committed_payload_sha256"`
@@ -11955,10 +11268,6 @@ type FindingFindingChallengeOutcomeBody struct {
 			RealizedSpendUnits     int64  `json:"realized_spend_units"`
 			TransformProfile       string `json:"transform_profile"`
 		} `json:"digest_mismatch,omitempty"`
-		EvidenceInvalid *struct {
-			ChallengedReceiptIds []string `json:"challenged_receipt_ids"`
-			Invalidity           string   `json:"invalidity"`
-		} `json:"evidence_invalid,omitempty"`
 		ReplayContradiction *struct {
 			ObservationDigests []string `json:"observation_digests"`
 			Predicate          string   `json:"predicate"`
@@ -11981,12 +11290,11 @@ type FindingFindingChallengeOutcomeBody struct {
 			Units    int64  `json:"units"`
 		} `json:"penalty_amount"`
 	} `json:"penalty_calculation,omitempty"`
-	Reason                        string                                   `json:"reason"`
-	RetryDeadline                 *int64                                   `json:"retry_deadline,omitempty"`
-	Schema                        FindingFindingChallengeOutcomeBodySchema `json:"schema"`
-	TriggerDigest                 string                                   `json:"trigger_digest"`
-	Verdict                       string                                   `json:"verdict"`
-	VerifierProfileEnvelopeSha256 string                                   `json:"verifier_profile_envelope_sha256"`
+	Reason             string                                   `json:"reason"`
+	Schema             FindingFindingChallengeOutcomeBodySchema `json:"schema"`
+	TriggerDigest      string                                   `json:"trigger_digest"`
+	Verdict            string                                   `json:"verdict"`
+	VerifierProfileRef string                                   `json:"verifier_profile_ref"`
 }
 
 // FindingFindingChallengeOutcomeBodySchema defines model for FindingFindingChallengeOutcomeBody.Schema.
@@ -11996,16 +11304,7 @@ type FindingFindingChallengeOutcomeBodySchema string
 type FindingFindingChallengeVerifierProfileBody struct {
 	AllowedPredicates      []string `json:"allowed_predicates"`
 	AllowedRunnerManifests []string `json:"allowed_runner_manifests"`
-	BbsProjectionIssuer    struct {
-		IssuerFingerprint   string `json:"issuer_fingerprint"`
-		KeyEpoch            int64  `json:"key_epoch"`
-		KeyHex              string `json:"key_hex"`
-		RegistryRef         string `json:"registry_ref"`
-		RevocationStatusRef string `json:"revocation_status_ref"`
-		ValidFrom           int64  `json:"valid_from"`
-		ValidUntil          int64  `json:"valid_until"`
-	} `json:"bbs_projection_issuer"`
-	CheckpointLogs []struct {
+	CheckpointLogs         []struct {
 		LogId  string `json:"log_id"`
 		Signer struct {
 			AuthorityId         string `json:"authority_id"`
@@ -12055,8 +11354,17 @@ type FindingFindingChallengeVerifierProfileBody struct {
 	} `json:"receipt_signers"`
 	RequiredFacets           []string `json:"required_facets"`
 	RequiredReceiptSemantics string   `json:"required_receipt_semantics"`
-	ResolverPolicyRef        string   `json:"resolver_policy_ref"`
-	ResourceCaps             struct {
+	ReservationAuthority     struct {
+		AuthorityId         string `json:"authority_id"`
+		Key                 string `json:"key"`
+		KeyEpoch            int64  `json:"key_epoch"`
+		RevocationStatusRef string `json:"revocation_status_ref"`
+		RotationPolicyRef   string `json:"rotation_policy_ref"`
+		ValidFrom           int64  `json:"valid_from"`
+		ValidUntil          int64  `json:"valid_until"`
+	} `json:"reservation_authority"`
+	ResolverPolicyRef string `json:"resolver_policy_ref"`
+	ResourceCaps      struct {
 		MaxEvidenceReceipts int64 `json:"max_evidence_receipts"`
 		MaxMemoryBytes      int64 `json:"max_memory_bytes"`
 		MaxRecipeBytes      int64 `json:"max_recipe_bytes"`
@@ -12106,7 +11414,7 @@ type FindingFindingClaimAllocationBodySchema string
 
 // FindingFindingFailedDeliveryBody defines model for FindingFindingFailedDeliveryBody.
 type FindingFindingFailedDeliveryBody struct {
-	AcceptedBidEnvelopeSha256       string                                 `json:"accepted_bid_envelope_sha256"`
+	AcceptedBidRef                  string                                 `json:"accepted_bid_ref"`
 	AuthoritativePaymentOperationId string                                 `json:"authoritative_payment_operation_id"`
 	Buyer                           string                                 `json:"buyer"`
 	Currency                        string                                 `json:"currency"`
@@ -12125,8 +11433,8 @@ type FindingFindingFailedDeliveryBody struct {
 	ReleaseTerminal                 string                                 `json:"release_terminal"`
 	ReservationId                   string                                 `json:"reservation_id"`
 	Schema                          FindingFindingFailedDeliveryBodySchema `json:"schema"`
-	SellerBackingEnvelopeSha256     string                                 `json:"seller_backing_envelope_sha256"`
-	VenueAdmissionEnvelopeSha256    string                                 `json:"venue_admission_envelope_sha256"`
+	SellerBackingRef                string                                 `json:"seller_backing_ref"`
+	VenueAdmissionRef               string                                 `json:"venue_admission_ref"`
 }
 
 // FindingFindingFailedDeliveryBodySchema defines model for FindingFindingFailedDeliveryBody.Schema.
@@ -12134,25 +11442,23 @@ type FindingFindingFailedDeliveryBodySchema string
 
 // FindingFindingFinalizedBondSnapshotBody defines model for FindingFindingFinalizedBondSnapshotBody.
 type FindingFindingFinalizedBondSnapshotBody struct {
-	AllocationId           string                                                   `json:"allocation_id"`
-	BlockHash              string                                                   `json:"block_hash"`
-	BlockNumber            int64                                                    `json:"block_number"`
-	ChainId                string                                                   `json:"chain_id"`
-	Currency               string                                                   `json:"currency"`
-	FinalityPolicy         string                                                   `json:"finality_policy"`
-	HeldAmount             int64                                                    `json:"held_amount"`
-	IdentityRegistryRecord string                                                   `json:"identity_registry_record"`
-	LockedAmount           int64                                                    `json:"locked_amount"`
-	ObservedAt             int64                                                    `json:"observed_at"`
-	ObservedFinality       FindingFindingFinalizedBondSnapshotBody_ObservedFinality `json:"observed_finality"`
-	OperatorKeyEpoch       int64                                                    `json:"operator_key_epoch"`
-	OperatorKeyHash        string                                                   `json:"operator_key_hash"`
-	Schema                 FindingFindingFinalizedBondSnapshotBodySchema            `json:"schema"`
-	Seller                 string                                                   `json:"seller"`
-	SlashedAmount          int64                                                    `json:"slashed_amount"`
-	SnapshotId             string                                                   `json:"snapshot_id"`
-	VaultContract          string                                                   `json:"vault_contract"`
-	VaultId                string                                                   `json:"vault_id"`
+	AllocationId     string                                                   `json:"allocation_id"`
+	BlockHash        string                                                   `json:"block_hash"`
+	BlockNumber      int64                                                    `json:"block_number"`
+	ChainId          string                                                   `json:"chain_id"`
+	Currency         string                                                   `json:"currency"`
+	FinalityPolicy   string                                                   `json:"finality_policy"`
+	HeldAmount       int64                                                    `json:"held_amount"`
+	LockedAmount     int64                                                    `json:"locked_amount"`
+	ObservedAt       int64                                                    `json:"observed_at"`
+	ObservedFinality FindingFindingFinalizedBondSnapshotBody_ObservedFinality `json:"observed_finality"`
+	OperatorKeyId    string                                                   `json:"operator_key_id"`
+	Schema           FindingFindingFinalizedBondSnapshotBodySchema            `json:"schema"`
+	Seller           string                                                   `json:"seller"`
+	SlashedAmount    int64                                                    `json:"slashed_amount"`
+	SnapshotId       string                                                   `json:"snapshot_id"`
+	VaultContract    string                                                   `json:"vault_contract"`
+	VaultId          string                                                   `json:"vault_id"`
 }
 
 // FindingFindingFinalizedBondSnapshotBodyObservedFinality0 defines model for .
@@ -12235,19 +11541,19 @@ type FindingFindingMarketTermsBody struct {
 			Units    int64  `json:"units"`
 		} `json:"min_bond"`
 	} `json:"challenge_bond_limits"`
-	ClaimWindowSecs               int64                               `json:"claim_window_secs"`
-	DecisionRuleRefs              []string                            `json:"decision_rule_refs"`
-	ExpiresAt                     int64                               `json:"expires_at"`
-	FilingWindowSecs              int64                               `json:"filing_window_secs"`
-	FindingArtifactSha256         string                              `json:"finding_artifact_sha256"`
-	FindingId                     string                              `json:"finding_id"`
-	IssuedAt                      int64                               `json:"issued_at"`
-	ListingId                     string                              `json:"listing_id"`
-	PayoutPolicy                  string                              `json:"payout_policy"`
-	Schema                        FindingFindingMarketTermsBodySchema `json:"schema"`
-	Seller                        string                              `json:"seller"`
-	TermsId                       string                              `json:"terms_id"`
-	VerifierProfileEnvelopeSha256 string                              `json:"verifier_profile_envelope_sha256"`
+	ClaimWindowSecs    int64                               `json:"claim_window_secs"`
+	DecisionRuleRefs   []string                            `json:"decision_rule_refs"`
+	ExpiresAt          int64                               `json:"expires_at"`
+	FilingWindowSecs   int64                               `json:"filing_window_secs"`
+	FindingArtifactRef string                              `json:"finding_artifact_ref"`
+	FindingId          string                              `json:"finding_id"`
+	IssuedAt           int64                               `json:"issued_at"`
+	ListingId          string                              `json:"listing_id"`
+	PayoutPolicy       string                              `json:"payout_policy"`
+	Schema             FindingFindingMarketTermsBodySchema `json:"schema"`
+	Seller             string                              `json:"seller"`
+	TermsId            string                              `json:"terms_id"`
+	VerifierProfileRef string                              `json:"verifier_profile_ref"`
 }
 
 // FindingFindingMarketTermsBodySchema defines model for FindingFindingMarketTermsBody.Schema.
@@ -12278,8 +11584,8 @@ type FindingFindingPoolAllocationBodySchema string
 
 // FindingFindingPurchaseRecordBody defines model for FindingFindingPurchaseRecordBody.
 type FindingFindingPurchaseRecordBody struct {
-	AcceptedBidEnvelopeSha256 string `json:"accepted_bid_envelope_sha256"`
-	AcceptedPrice             struct {
+	AcceptedBidRef string `json:"accepted_bid_ref"`
+	AcceptedPrice  struct {
 		Currency string `json:"currency"`
 		Units    int64  `json:"units"`
 	} `json:"accepted_price"`
@@ -12298,10 +11604,10 @@ type FindingFindingPurchaseRecordBody struct {
 		Currency string `json:"currency"`
 		Units    int64  `json:"units"`
 	} `json:"realized_spend"`
-	RecordedAt                   int64                                  `json:"recorded_at"`
-	Schema                       FindingFindingPurchaseRecordBodySchema `json:"schema"`
-	SellerBackingEnvelopeSha256  string                                 `json:"seller_backing_envelope_sha256"`
-	VenueAdmissionEnvelopeSha256 string                                 `json:"venue_admission_envelope_sha256"`
+	RecordedAt        int64                                  `json:"recorded_at"`
+	Schema            FindingFindingPurchaseRecordBodySchema `json:"schema"`
+	SellerBackingRef  string                                 `json:"seller_backing_ref"`
+	VenueAdmissionRef string                                 `json:"venue_admission_ref"`
 }
 
 // FindingFindingPurchaseRecordBodySchema defines model for FindingFindingPurchaseRecordBody.Schema.
@@ -12339,14 +11645,14 @@ type FindingFindingPurchaseResultBodySchema string
 
 // FindingFindingSellerAuthorizationBody defines model for FindingFindingSellerAuthorizationBody.
 type FindingFindingSellerAuthorizationBody struct {
-	AuthorizationId       string `json:"authorization_id"`
-	ExpiresAt             int64  `json:"expires_at"`
-	FindingArtifactSha256 string `json:"finding_artifact_sha256"`
-	FindingId             string `json:"finding_id"`
-	IssuedAt              int64  `json:"issued_at"`
-	Issuer                string `json:"issuer"`
-	ListingId             string `json:"listing_id"`
-	Payee                 struct {
+	AuthorizationId    string `json:"authorization_id"`
+	ExpiresAt          int64  `json:"expires_at"`
+	FindingArtifactRef string `json:"finding_artifact_ref"`
+	FindingId          string `json:"finding_id"`
+	IssuedAt           int64  `json:"issued_at"`
+	Issuer             string `json:"issuer"`
+	ListingId          string `json:"listing_id"`
+	Payee              struct {
 		Beneficiary struct {
 			Currency    string `json:"currency"`
 			Destination string `json:"destination"`
@@ -12414,8 +11720,8 @@ type FindingFindingVerifierReportBody struct {
 		Outcome string `json:"outcome"`
 		Reason  string `json:"reason"`
 	} `json:"facets"`
-	FindingArtifactSha256 string `json:"finding_artifact_sha256"`
-	FindingDelivery       *struct {
+	FindingArtifactRef string `json:"finding_artifact_ref"`
+	FindingDelivery    *struct {
 		AcceptedBidEnvelopeSha256       string `json:"accepted_bid_envelope_sha256"`
 		AuthoritativePaymentOperationId string `json:"authoritative_payment_operation_id"`
 		DigestCheck                     string `json:"digest_check"`
@@ -12429,21 +11735,21 @@ type FindingFindingVerifierReportBody struct {
 		TransformProfile                string `json:"transform_profile"`
 		VenueAdmissionEnvelopeSha256    string `json:"venue_admission_envelope_sha256"`
 	} `json:"finding_delivery,omitempty"`
-	FindingDeliveryReceiptId      *string                                `json:"finding_delivery_receipt_id,omitempty"`
-	FindingId                     string                                 `json:"finding_id"`
-	ReplayRecipeInputSha256       *string                                `json:"replay_recipe_input_sha256,omitempty"`
-	ReportId                      string                                 `json:"report_id"`
-	ResolvedEvidenceBundleSha256  string                                 `json:"resolved_evidence_bundle_sha256"`
-	ResolverPolicySha256          string                                 `json:"resolver_policy_sha256"`
-	Schema                        FindingFindingVerifierReportBodySchema `json:"schema"`
-	StatusProofInputSha256        *string                                `json:"status_proof_input_sha256,omitempty"`
-	TrustRootSnapshotSha256       string                                 `json:"trust_root_snapshot_sha256"`
-	TrustedTimeInputSha256        string                                 `json:"trusted_time_input_sha256"`
-	VerifierAuthority             string                                 `json:"verifier_authority"`
-	VerifierImplementationId      string                                 `json:"verifier_implementation_id"`
-	VerifierKeyEpoch              int64                                  `json:"verifier_key_epoch"`
-	VerifierProfileEnvelopeSha256 string                                 `json:"verifier_profile_envelope_sha256"`
-	VerifierProfileId             string                                 `json:"verifier_profile_id"`
+	FindingDeliveryReceiptId     *string                                `json:"finding_delivery_receipt_id,omitempty"`
+	FindingId                    string                                 `json:"finding_id"`
+	ReplayRecipeInputSha256      *string                                `json:"replay_recipe_input_sha256,omitempty"`
+	ReportId                     string                                 `json:"report_id"`
+	ResolvedEvidenceBundleSha256 string                                 `json:"resolved_evidence_bundle_sha256"`
+	ResolverPolicySha256         string                                 `json:"resolver_policy_sha256"`
+	Schema                       FindingFindingVerifierReportBodySchema `json:"schema"`
+	StatusProofInputSha256       *string                                `json:"status_proof_input_sha256,omitempty"`
+	TrustRootSnapshotSha256      string                                 `json:"trust_root_snapshot_sha256"`
+	TrustedTimeInputSha256       string                                 `json:"trusted_time_input_sha256"`
+	VerifierAuthority            string                                 `json:"verifier_authority"`
+	VerifierImplementationId     string                                 `json:"verifier_implementation_id"`
+	VerifierKeyEpoch             int64                                  `json:"verifier_key_epoch"`
+	VerifierProfileId            string                                 `json:"verifier_profile_id"`
+	VerifierProfileRef           string                                 `json:"verifier_profile_ref"`
 }
 
 // FindingFindingVerifierReportBodySchema defines model for FindingFindingVerifierReportBody.Schema.
@@ -12875,20 +12181,80 @@ type FindingPoolDebitAuthorization struct {
 // FindingPoolDebitAuthorizationSchema defines model for FindingPoolDebitAuthorization.Schema.
 type FindingPoolDebitAuthorizationSchema string
 
+// FindingPoolMutationReceiptBody defines model for FindingPoolMutationReceiptBody.
+type FindingPoolMutationReceiptBody struct {
+	Body struct {
+		Action struct {
+			ParameterHash string `json:"parameter_hash"`
+			Parameters    struct {
+				AllocationEnvelopeSha256    *string `json:"allocation_envelope_sha256,omitempty"`
+				AllocationId                *string `json:"allocation_id,omitempty"`
+				AmountUnits                 *string `json:"amount_units,omitempty"`
+				Currency                    *string `json:"currency,omitempty"`
+				DurableAdmissionOperationId *string `json:"durable_admission_operation_id,omitempty"`
+				Kind                        *string `json:"kind,omitempty"`
+				OccurredAtUnixMs            *string `json:"occurred_at_unix_ms,omitempty"`
+				Path                        *string `json:"path,omitempty"`
+				PurchaseId                  *string `json:"purchase_id,omitempty"`
+				RemainingAfterUnits         *string `json:"remaining_after_units,omitempty"`
+				ReservedAfterUnits          *string `json:"reserved_after_units,omitempty"`
+				Schema                      *string `json:"schema,omitempty"`
+				SpentAfterUnits             *string `json:"spent_after_units,omitempty"`
+				State                       *string `json:"state,omitempty"`
+				TenantId                    *string `json:"tenant_id,omitempty"`
+			} `json:"parameters"`
+		} `json:"action"`
+		BoundaryClass string `json:"boundary_class"`
+		CapabilityId  string `json:"capability_id"`
+		ContentHash   string `json:"content_hash"`
+		Decision      struct {
+			Verdict string `json:"verdict"`
+		} `json:"decision"`
+		Metadata struct {
+			ChioReceiptSigningNonce string `json:"chio_receipt_signing_nonce"`
+			FindingPoolMutation     *struct {
+				AllocationEnvelopeSha256    string  `json:"allocation_envelope_sha256"`
+				AllocationId                string  `json:"allocation_id"`
+				AmountUnits                 string  `json:"amount_units"`
+				Currency                    string  `json:"currency"`
+				DurableAdmissionOperationId *string `json:"durable_admission_operation_id,omitempty"`
+				Kind                        string  `json:"kind"`
+				OccurredAtUnixMs            string  `json:"occurred_at_unix_ms"`
+				PurchaseId                  string  `json:"purchase_id"`
+				RemainingAfterUnits         string  `json:"remaining_after_units"`
+				ReservedAfterUnits          string  `json:"reserved_after_units"`
+				Schema                      string  `json:"schema"`
+				SpentAfterUnits             string  `json:"spent_after_units"`
+				State                       string  `json:"state"`
+				TenantId                    *string `json:"tenant_id,omitempty"`
+			} `json:"finding_pool_mutation,omitempty"`
+		} `json:"metadata"`
+		PolicyHash    string  `json:"policy_hash"`
+		ReceiptKind   string  `json:"receipt_kind"`
+		RedactionMode string  `json:"redaction_mode"`
+		Signer        string  `json:"signer"`
+		TenantId      *string `json:"tenant_id,omitempty"`
+		Timestamp     int64   `json:"timestamp"`
+		ToolName      string  `json:"tool_name"`
+		ToolOrigin    string  `json:"tool_origin"`
+		ToolServer    string  `json:"tool_server"`
+		TrustLevel    string  `json:"trust_level"`
+	} `json:"body"`
+	Id string `json:"id"`
+}
+
 // FindingRegistryMarketPenaltyBody defines model for FindingRegistryMarketPenaltyBody.
 type FindingRegistryMarketPenaltyBody struct {
-	AbuseClass   string  `json:"abuseClass"`
-	Action       string  `json:"action"`
-	ActivationId *string `json:"activationId,omitempty"`
-	BondClass    string  `json:"bondClass"`
-	CaseId       string  `json:"caseId"`
-	CharterId    string  `json:"charterId"`
+	AbuseClass   string `json:"abuseClass"`
+	Action       string `json:"action"`
+	BondClass    string `json:"bondClass"`
+	CaseId       string `json:"caseId"`
+	CharterId    string `json:"charterId"`
 	EvidenceRefs []struct {
-		Kind        string  `json:"kind"`
-		ReferenceId string  `json:"referenceId"`
-		Sha256      *string `json:"sha256,omitempty"`
+		Kind        string `json:"kind"`
+		ReferenceId string `json:"referenceId"`
+		Sha256      string `json:"sha256"`
 	} `json:"evidenceRefs"`
-	ExpiresAt           *int64 `json:"expiresAt,omitempty"`
 	FeeScheduleId       string `json:"feeScheduleId"`
 	GoverningOperatorId string `json:"governingOperatorId"`
 	IssuedBy            string `json:"issuedBy"`
@@ -12899,12 +12265,10 @@ type FindingRegistryMarketPenaltyBody struct {
 		Currency string `json:"currency"`
 		Units    int64  `json:"units"`
 	} `json:"penaltyAmount"`
-	PenaltyId           string                                 `json:"penaltyId"`
-	Schema              FindingRegistryMarketPenaltyBodySchema `json:"schema"`
-	State               string                                 `json:"state"`
-	SubjectOperatorId   *string                                `json:"subjectOperatorId,omitempty"`
-	SupersedesPenaltyId *string                                `json:"supersedesPenaltyId,omitempty"`
-	UpdatedAt           int64                                  `json:"updatedAt"`
+	PenaltyId string                                 `json:"penaltyId"`
+	Schema    FindingRegistryMarketPenaltyBodySchema `json:"schema"`
+	State     string                                 `json:"state"`
+	UpdatedAt int64                                  `json:"updatedAt"`
 }
 
 // FindingRegistryMarketPenaltyBodySchema defines model for FindingRegistryMarketPenaltyBody.Schema.
@@ -12940,22 +12304,6 @@ type FindingStatusIntentSubmission struct {
 
 // FindingStatusIntentSubmissionSchema defines model for FindingStatusIntentSubmission.Schema.
 type FindingStatusIntentSubmissionSchema string
-
-// FindingStatusOperatorAuthorization defines model for FindingStatusOperatorAuthorization.
-type FindingStatusOperatorAuthorization struct {
-	FeedId   string `json:"feed_id"`
-	Operator struct {
-		AuthorityId         string `json:"authority_id"`
-		Key                 string `json:"key"`
-		KeyEpoch            int64  `json:"key_epoch"`
-		RevocationStatusRef string `json:"revocation_status_ref"`
-		RotationPolicyRef   string `json:"rotation_policy_ref"`
-		ValidFrom           int64  `json:"valid_from"`
-		ValidUntil          int64  `json:"valid_until"`
-	} `json:"operator"`
-	RevokedFrom *int64 `json:"revoked_from"`
-	Role        string `json:"role"`
-}
 
 // FindingStoreIdentityProof defines model for FindingStoreIdentityProof.
 type FindingStoreIdentityProof struct {
@@ -13051,63 +12399,25 @@ type FindingWorkerCapabilitySchema string
 
 // FiscalFiscalActivationBody defines model for FiscalFiscalActivationBody.
 type FiscalFiscalActivationBody struct {
-	ActivatedAt         int64  `json:"activatedAt"`
-	ActivationId        string `json:"activationId"`
-	ActivationNotBefore int64  `json:"activationNotBefore"`
-	AdmissionDigest     string `json:"admissionDigest"`
-	AdmissionId         string `json:"admissionId"`
-	ApprovalSetDigest   string `json:"approvalSetDigest"`
-	Approvals           []struct {
-		Body struct {
-			AdmissionDigest   string `json:"admissionDigest"`
-			AdmissionId       string `json:"admissionId"`
-			ApprovalExpiresAt int64  `json:"approvalExpiresAt"`
-			ApprovalId        string `json:"approvalId"`
-			ApprovedAt        int64  `json:"approvedAt"`
-			ProposalDigest    string `json:"proposalDigest"`
-			ProposalId        string `json:"proposalId"`
-			Schema            string `json:"schema"`
-			SignerKeyId       string `json:"signerKeyId"`
-		} `json:"body"`
-		Signature string `json:"signature"`
-		SignerKey string `json:"signerKey"`
-	} `json:"approvals"`
-	CharterDigest  string                           `json:"charterDigest"`
-	CharterId      string                           `json:"charterId"`
-	IssuedBy       string                           `json:"issuedBy"`
-	ProposalDigest string                           `json:"proposalDigest"`
-	ProposalId     string                           `json:"proposalId"`
-	Schema         FiscalFiscalActivationBodySchema `json:"schema"`
-	Target         struct {
-		Kind                     string  `json:"kind"`
-		PredecessorCharterDigest *string `json:"predecessorCharterDigest,omitempty"`
-		ScheduleId               *string `json:"scheduleId,omitempty"`
-		SuccessorCharterDigest   *string `json:"successorCharterDigest,omitempty"`
-		SuccessorSchedules       *[]struct {
-			Body struct {
-				CharterDigest string `json:"charterDigest"`
-				CharterId     string `json:"charterId"`
-				Domain        string `json:"domain"`
-				IssuedAt      int64  `json:"issuedAt"`
-				IssuedBy      string `json:"issuedBy"`
-				Params        struct {
-					Ceilings []struct {
-						Currency string `json:"currency"`
-						Units    int64  `json:"units"`
-					} `json:"ceilings"`
-					Kind string `json:"kind"`
-				} `json:"params"`
-				ScheduleId           string `json:"scheduleId"`
-				Schema               string `json:"schema"`
-				Sequence             int64  `json:"sequence"`
-				SupersedesScheduleId string `json:"supersedesScheduleId"`
-				ValidFrom            int64  `json:"validFrom"`
-				ValidUntil           int64  `json:"validUntil"`
-			} `json:"body"`
-			Signature string `json:"signature"`
-			SignerKey string `json:"signerKey"`
-		} `json:"successorSchedules,omitempty"`
-		SupersedesScheduleId *string `json:"supersedesScheduleId,omitempty"`
+	ActivatedAt         int64                            `json:"activatedAt"`
+	ActivationId        string                           `json:"activationId"`
+	ActivationNotBefore int64                            `json:"activationNotBefore"`
+	AdmissionId         string                           `json:"admissionId"`
+	AdmissionRef        string                           `json:"admissionRef"`
+	ApprovalSetDigest   string                           `json:"approvalSetDigest"`
+	CharterId           string                           `json:"charterId"`
+	CharterRef          string                           `json:"charterRef"`
+	IssuedBy            string                           `json:"issuedBy"`
+	ProposalId          string                           `json:"proposalId"`
+	ProposalRef         string                           `json:"proposalRef"`
+	Schema              FiscalFiscalActivationBodySchema `json:"schema"`
+	Target              struct {
+		Kind                  string    `json:"kind"`
+		PredecessorCharterRef *string   `json:"predecessorCharterRef,omitempty"`
+		ScheduleId            *string   `json:"scheduleId,omitempty"`
+		SuccessorCharterRef   *string   `json:"successorCharterRef,omitempty"`
+		SuccessorSchedules    *[]string `json:"successorSchedules,omitempty"`
+		SupersedesScheduleId  *string   `json:"supersedesScheduleId,omitempty"`
 	} `json:"target"`
 }
 
@@ -13116,13 +12426,13 @@ type FiscalFiscalActivationBodySchema string
 
 // FiscalFiscalApprovalBody defines model for FiscalFiscalApprovalBody.
 type FiscalFiscalApprovalBody struct {
-	AdmissionDigest   string                         `json:"admissionDigest"`
 	AdmissionId       string                         `json:"admissionId"`
+	AdmissionRef      string                         `json:"admissionRef"`
 	ApprovalExpiresAt int64                          `json:"approvalExpiresAt"`
 	ApprovalId        string                         `json:"approvalId"`
 	ApprovedAt        int64                          `json:"approvedAt"`
-	ProposalDigest    string                         `json:"proposalDigest"`
 	ProposalId        string                         `json:"proposalId"`
+	ProposalRef       string                         `json:"proposalRef"`
 	Schema            FiscalFiscalApprovalBodySchema `json:"schema"`
 	SignerKeyId       string                         `json:"signerKeyId"`
 }
@@ -13132,21 +12442,21 @@ type FiscalFiscalApprovalBodySchema string
 
 // FiscalFiscalCharterBody defines model for FiscalFiscalCharterBody.
 type FiscalFiscalCharterBody struct {
-	ApprovalThreshold        int64                         `json:"approvalThreshold"`
-	ApprovalTtlSeconds       int64                         `json:"approvalTtlSeconds"`
-	CharterId                string                        `json:"charterId"`
-	ExpiresAt                int64                         `json:"expiresAt"`
-	GovernedDomains          []string                      `json:"governedDomains"`
-	GoverningOperatorId      string                        `json:"governingOperatorId"`
-	IssuedAt                 int64                         `json:"issuedAt"`
-	IssuedBy                 string                        `json:"issuedBy"`
-	PredecessorCharterDigest *string                       `json:"predecessorCharterDigest,omitempty"`
-	ProposalTtlSeconds       int64                         `json:"proposalTtlSeconds"`
-	Schema                   FiscalFiscalCharterBodySchema `json:"schema"`
-	Sequence                 int64                         `json:"sequence"`
-	SignerSet                []struct {
-		KeyId     string `json:"keyId"`
-		PublicKey string `json:"publicKey"`
+	ApprovalThreshold     int64                         `json:"approvalThreshold"`
+	ApprovalTtlSeconds    int64                         `json:"approvalTtlSeconds"`
+	CharterId             string                        `json:"charterId"`
+	ExpiresAt             int64                         `json:"expiresAt"`
+	GovernedDomains       []string                      `json:"governedDomains"`
+	GoverningOperatorId   string                        `json:"governingOperatorId"`
+	IssuedAt              int64                         `json:"issuedAt"`
+	IssuedBy              string                        `json:"issuedBy"`
+	IssuerKeyId           string                        `json:"issuerKeyId"`
+	PredecessorCharterRef *string                       `json:"predecessorCharterRef,omitempty"`
+	ProposalTtlSeconds    int64                         `json:"proposalTtlSeconds"`
+	Schema                FiscalFiscalCharterBodySchema `json:"schema"`
+	Sequence              int64                         `json:"sequence"`
+	SignerSet             []struct {
+		KeyId string `json:"keyId"`
 	} `json:"signerSet"`
 	TimelockSeconds int64 `json:"timelockSeconds"`
 }
@@ -13180,32 +12490,32 @@ type FiscalFiscalContinuityCheckpointBody struct {
 	ContinuitySequence int64  `json:"continuitySequence"`
 	Domains            []struct {
 		Active *struct {
-			ScheduleDigest string `json:"scheduleDigest"`
-			ScheduleId     string `json:"scheduleId"`
-			Sequence       int64  `json:"sequence"`
+			ScheduleId  string `json:"scheduleId"`
+			ScheduleRef string `json:"scheduleRef"`
+			Sequence    int64  `json:"sequence"`
 		} `json:"active,omitempty"`
 		Domain        string `json:"domain"`
 		EverActivated bool   `json:"everActivated"`
 		LastKnownGood *struct {
-			ScheduleDigest string `json:"scheduleDigest"`
-			ScheduleId     string `json:"scheduleId"`
-			Sequence       int64  `json:"sequence"`
+			ScheduleId  string `json:"scheduleId"`
+			ScheduleRef string `json:"scheduleRef"`
+			Sequence    int64  `json:"sequence"`
 		} `json:"lastKnownGood,omitempty"`
 	} `json:"domains"`
-	GenesisPolicyDigest      string                                     `json:"genesisPolicyDigest"`
-	GenesisPolicyId          string                                     `json:"genesisPolicyId"`
-	GoverningOperatorId      string                                     `json:"governingOperatorId"`
-	PinnedCharterDigest      string                                     `json:"pinnedCharterDigest"`
-	PinnedCharterId          string                                     `json:"pinnedCharterId"`
-	PinnedCharterSequence    int64                                      `json:"pinnedCharterSequence"`
-	PreviousCheckpointDigest *string                                    `json:"previousCheckpointDigest,omitempty"`
-	RuntimeReadinessDigest   string                                     `json:"runtimeReadinessDigest"`
-	Schema                   FiscalFiscalContinuityCheckpointBodySchema `json:"schema"`
-	SignerKeyEpoch           int64                                      `json:"signerKeyEpoch"`
-	SignerKeyId              string                                     `json:"signerKeyId"`
-	StagedTransition         *struct {
-		TransitionDigest string `json:"transitionDigest"`
-		TransitionId     string `json:"transitionId"`
+	GenesisPolicyDigest   string                                     `json:"genesisPolicyDigest"`
+	GenesisPolicyId       string                                     `json:"genesisPolicyId"`
+	GoverningOperatorId   string                                     `json:"governingOperatorId"`
+	PinnedCharterId       string                                     `json:"pinnedCharterId"`
+	PinnedCharterRef      string                                     `json:"pinnedCharterRef"`
+	PinnedCharterSequence int64                                      `json:"pinnedCharterSequence"`
+	PreviousCheckpointRef *string                                    `json:"previousCheckpointRef,omitempty"`
+	RuntimeReadinessRef   string                                     `json:"runtimeReadinessRef"`
+	Schema                FiscalFiscalContinuityCheckpointBodySchema `json:"schema"`
+	SignerKeyEpoch        int64                                      `json:"signerKeyEpoch"`
+	SignerKeyId           string                                     `json:"signerKeyId"`
+	StagedTransition      *struct {
+		TransitionId  string `json:"transitionId"`
+		TransitionRef string `json:"transitionRef"`
 	} `json:"stagedTransition,omitempty"`
 	TrustedClockHighWater int64 `json:"trustedClockHighWater"`
 }
@@ -13220,12 +12530,12 @@ type FiscalFiscalProposalAdmissionBody struct {
 	AdmissionSequence          int64                                   `json:"admissionSequence"`
 	AdmittedAt                 int64                                   `json:"admittedAt"`
 	GoverningOperatorId        string                                  `json:"governingOperatorId"`
-	PredecessorCharterDigest   string                                  `json:"predecessorCharterDigest"`
 	PredecessorCharterId       string                                  `json:"predecessorCharterId"`
+	PredecessorCharterRef      string                                  `json:"predecessorCharterRef"`
 	PredecessorCharterSequence int64                                   `json:"predecessorCharterSequence"`
-	ProposalDigest             string                                  `json:"proposalDigest"`
 	ProposalExpiresAt          int64                                   `json:"proposalExpiresAt"`
 	ProposalId                 string                                  `json:"proposalId"`
+	ProposalRef                string                                  `json:"proposalRef"`
 	Schema                     FiscalFiscalProposalAdmissionBodySchema `json:"schema"`
 	SignerKeyEpoch             int64                                   `json:"signerKeyEpoch"`
 	SignerKeyId                string                                  `json:"signerKeyId"`
@@ -13242,90 +12552,9 @@ type FiscalFiscalProposalBody struct {
 	RationaleDigest string                         `json:"rationaleDigest"`
 	Schema          FiscalFiscalProposalBodySchema `json:"schema"`
 	Target          struct {
-		Candidate *struct {
-			Body struct {
-				CharterDigest string `json:"charterDigest"`
-				CharterId     string `json:"charterId"`
-				Domain        string `json:"domain"`
-				IssuedAt      int64  `json:"issuedAt"`
-				IssuedBy      string `json:"issuedBy"`
-				Params        struct {
-					Ceilings *[]struct {
-						Currency string `json:"currency"`
-						Units    int64  `json:"units"`
-					} `json:"ceilings,omitempty"`
-					FeeSchedule *struct {
-						BondRequirements []struct {
-							BondClass               string `json:"bondClass"`
-							CollateralReferenceKind string `json:"collateralReferenceKind"`
-							RequiredAmount          struct {
-								Currency string `json:"currency"`
-								Units    int64  `json:"units"`
-							} `json:"requiredAmount"`
-							Slashable bool `json:"slashable"`
-						} `json:"bondRequirements"`
-						DisputeFee struct {
-							Currency string `json:"currency"`
-							Units    int64  `json:"units"`
-						} `json:"disputeFee"`
-						ExpiresAt              int64  `json:"expiresAt"`
-						FeeScheduleId          string `json:"feeScheduleId"`
-						GoverningOperatorId    string `json:"governingOperatorId"`
-						IssuedAt               int64  `json:"issuedAt"`
-						IssuedBy               string `json:"issuedBy"`
-						MarketParticipationFee struct {
-							Currency string `json:"currency"`
-							Units    int64  `json:"units"`
-						} `json:"marketParticipationFee"`
-						Namespace      string `json:"namespace"`
-						PublicationFee struct {
-							Currency string `json:"currency"`
-							Units    int64  `json:"units"`
-						} `json:"publicationFee"`
-						Schema string `json:"schema"`
-						Scope  struct {
-							AllowedActorKinds         []string `json:"allowedActorKinds"`
-							AllowedAdmissionClasses   []string `json:"allowedAdmissionClasses"`
-							AllowedListingOperatorIds []string `json:"allowedListingOperatorIds"`
-							Namespace                 string   `json:"namespace"`
-						} `json:"scope"`
-					} `json:"feeSchedule,omitempty"`
-					Kind string `json:"kind"`
-				} `json:"params"`
-				ScheduleId           string  `json:"scheduleId"`
-				Schema               string  `json:"schema"`
-				Sequence             int64   `json:"sequence"`
-				SupersedesScheduleId *string `json:"supersedesScheduleId,omitempty"`
-				ValidFrom            int64   `json:"validFrom"`
-				ValidUntil           int64   `json:"validUntil"`
-			} `json:"body"`
-			Signature string `json:"signature"`
-			SignerKey string `json:"signerKey"`
-		} `json:"candidate,omitempty"`
-		Kind      string `json:"kind"`
-		Successor *struct {
-			Body struct {
-				ApprovalThreshold        int64    `json:"approvalThreshold"`
-				ApprovalTtlSeconds       int64    `json:"approvalTtlSeconds"`
-				CharterId                string   `json:"charterId"`
-				ExpiresAt                int64    `json:"expiresAt"`
-				GovernedDomains          []string `json:"governedDomains"`
-				GoverningOperatorId      string   `json:"governingOperatorId"`
-				IssuedAt                 int64    `json:"issuedAt"`
-				IssuedBy                 string   `json:"issuedBy"`
-				PredecessorCharterDigest string   `json:"predecessorCharterDigest"`
-				ProposalTtlSeconds       int64    `json:"proposalTtlSeconds"`
-				Schema                   string   `json:"schema"`
-				Sequence                 int64    `json:"sequence"`
-				SignerSet                []struct {
-					KeyId     string `json:"keyId"`
-					PublicKey string `json:"publicKey"`
-				} `json:"signerSet"`
-				TimelockSeconds int64 `json:"timelockSeconds"`
-			} `json:"body"`
-			Signature string `json:"signature"`
-			SignerKey string `json:"signerKey"`
-		} `json:"successor,omitempty"`
+		CandidateRef *string `json:"candidateRef,omitempty"`
+		Kind         string  `json:"kind"`
+		SuccessorRef *string `json:"successorRef,omitempty"`
 	} `json:"target"`
 }
 
@@ -13334,52 +12563,16 @@ type FiscalFiscalProposalBodySchema string
 
 // FiscalFiscalScheduleBody defines model for FiscalFiscalScheduleBody.
 type FiscalFiscalScheduleBody struct {
-	CharterDigest string `json:"charterDigest"`
-	CharterId     string `json:"charterId"`
-	Domain        string `json:"domain"`
-	IssuedAt      int64  `json:"issuedAt"`
-	IssuedBy      string `json:"issuedBy"`
-	Params        struct {
-		Ceilings *[]struct {
+	CharterId  string `json:"charterId"`
+	CharterRef string `json:"charterRef"`
+	Domain     string `json:"domain"`
+	IssuedAt   int64  `json:"issuedAt"`
+	IssuedBy   string `json:"issuedBy"`
+	Params     struct {
+		Ceilings []struct {
 			Currency string `json:"currency"`
 			Units    int64  `json:"units"`
-		} `json:"ceilings,omitempty"`
-		FeeSchedule *struct {
-			BondRequirements []struct {
-				BondClass               string `json:"bondClass"`
-				CollateralReferenceKind string `json:"collateralReferenceKind"`
-				RequiredAmount          struct {
-					Currency string `json:"currency"`
-					Units    int64  `json:"units"`
-				} `json:"requiredAmount"`
-				Slashable bool `json:"slashable"`
-			} `json:"bondRequirements"`
-			DisputeFee struct {
-				Currency string `json:"currency"`
-				Units    int64  `json:"units"`
-			} `json:"disputeFee"`
-			ExpiresAt              int64  `json:"expiresAt"`
-			FeeScheduleId          string `json:"feeScheduleId"`
-			GoverningOperatorId    string `json:"governingOperatorId"`
-			IssuedAt               int64  `json:"issuedAt"`
-			IssuedBy               string `json:"issuedBy"`
-			MarketParticipationFee struct {
-				Currency string `json:"currency"`
-				Units    int64  `json:"units"`
-			} `json:"marketParticipationFee"`
-			Namespace      string `json:"namespace"`
-			PublicationFee struct {
-				Currency string `json:"currency"`
-				Units    int64  `json:"units"`
-			} `json:"publicationFee"`
-			Schema string `json:"schema"`
-			Scope  struct {
-				AllowedActorKinds         []string `json:"allowedActorKinds"`
-				AllowedAdmissionClasses   []string `json:"allowedAdmissionClasses"`
-				AllowedListingOperatorIds []string `json:"allowedListingOperatorIds"`
-				Namespace                 string   `json:"namespace"`
-			} `json:"scope"`
-		} `json:"feeSchedule,omitempty"`
+		} `json:"ceilings"`
 		Kind string `json:"kind"`
 	} `json:"params"`
 	ScheduleId           string                         `json:"scheduleId"`
@@ -13597,21 +12790,41 @@ type KernelActiveResponseSubmissionSchema string
 type KernelAuthorityLifecycle struct {
 	AnchorDigest string `json:"anchorDigest"`
 	Change       struct {
-		Operation    string  `json:"operation"`
-		PublicKeyHex *string `json:"publicKeyHex,omitempty"`
-		VerifyUntil  *int64  `json:"verifyUntil,omitempty"`
+		Operation   string `json:"operation"`
+		VerifyUntil *int64 `json:"verifyUntil,omitempty"`
 	} `json:"change"`
 	Generation         int64                          `json:"generation"`
 	IssuerSetDigest    string                         `json:"issuerSetDigest"`
+	KeyId              string                         `json:"keyId"`
 	PreviousCommitment string                         `json:"previousCommitment"`
-	PublicKeyHex       string                         `json:"publicKeyHex"`
 	RotatedAt          int64                          `json:"rotatedAt"`
 	Schema             KernelAuthorityLifecycleSchema `json:"schema"`
+	Signer             string                         `json:"signer"`
 	StreamId           string                         `json:"streamId"`
 }
 
 // KernelAuthorityLifecycleSchema defines model for KernelAuthorityLifecycle.Schema.
 type KernelAuthorityLifecycleSchema string
+
+// KernelAuthorityRecoveryBody defines model for KernelAuthorityRecoveryBody.
+type KernelAuthorityRecoveryBody struct {
+	AnchorDigest string `json:"anchorDigest"`
+	Change       struct {
+		Operation   string `json:"operation"`
+		VerifyUntil *int64 `json:"verifyUntil,omitempty"`
+	} `json:"change"`
+	Generation         int64                             `json:"generation"`
+	IssuerSetDigest    string                            `json:"issuerSetDigest"`
+	KeyId              string                            `json:"keyId"`
+	PreviousCommitment string                            `json:"previousCommitment"`
+	RotatedAt          int64                             `json:"rotatedAt"`
+	Schema             KernelAuthorityRecoveryBodySchema `json:"schema"`
+	Signer             string                            `json:"signer"`
+	StreamId           string                            `json:"streamId"`
+}
+
+// KernelAuthorityRecoveryBodySchema defines model for KernelAuthorityRecoveryBody.Schema.
+type KernelAuthorityRecoveryBodySchema string
 
 // KernelAuthoritySnapshot defines model for KernelAuthoritySnapshot.
 type KernelAuthoritySnapshot struct {
@@ -13620,20 +12833,20 @@ type KernelAuthoritySnapshot struct {
 	ExpiresAt       int64                         `json:"expiresAt"`
 	IssuedAt        int64                         `json:"issuedAt"`
 	Schema          KernelAuthoritySnapshotSchema `json:"schema"`
+	Signer          string                        `json:"signer"`
 	Snapshot        struct {
-		Generation   int64  `json:"generation"`
-		PublicKeyHex string `json:"publicKeyHex"`
-		RotatedAt    int64  `json:"rotatedAt"`
-		TrustedKeys  []struct {
-			ActivatedAt int64 `json:"activatedAt"`
-			Generation  int64 `json:"generation"`
+		Generation  int64  `json:"generation"`
+		KeyId       string `json:"keyId"`
+		RotatedAt   int64  `json:"rotatedAt"`
+		TrustedKeys []struct {
+			ActivatedAt int64  `json:"activatedAt"`
+			Generation  int64  `json:"generation"`
+			KeyId       string `json:"keyId"`
 			Lifecycle   struct {
-				At          *int64 `json:"at,omitempty"`
 				IssueUntil  *int64 `json:"issueUntil,omitempty"`
 				State       string `json:"state"`
 				VerifyUntil *int64 `json:"verifyUntil,omitempty"`
 			} `json:"lifecycle"`
-			PublicKeyHex string `json:"publicKeyHex"`
 		} `json:"trustedKeys"`
 	} `json:"snapshot"`
 	StreamId string `json:"streamId"`
@@ -13771,16 +12984,10 @@ type KernelCallerDeliveryReportBody struct {
 		PublicKey  string `json:"public_key"`
 	} `json:"executor"`
 	Output struct {
-		Closed               *bool   `json:"closed,omitempty"`
-		Effect               *string `json:"effect,omitempty"`
-		External             *bool   `json:"external,omitempty"`
-		Historical           *bool   `json:"historical,omitempty"`
-		OriginalNativeEffect *bool   `json:"original_native_effect,omitempty"`
-		Outcome              *string `json:"outcome,omitempty"`
-		PrivateResult        *string `json:"private_result,omitempty"`
-		ResultSha256         *string `json:"result_sha256,omitempty"`
-		Returned             *bool   `json:"returned,omitempty"`
-		Safe                 *bool   `json:"safe,omitempty"`
+		Outcome       *string `json:"outcome,omitempty"`
+		PrivateResult *string `json:"private_result,omitempty"`
+		ResultSha256  *string `json:"result_sha256,omitempty"`
+		Returned      *bool   `json:"returned,omitempty"`
 	} `json:"output"`
 	RealizedCost KernelCallerDeliveryReportBody_RealizedCost `json:"realized_cost"`
 	Schema       KernelCallerDeliveryReportBodySchema        `json:"schema"`
@@ -13910,9 +13117,9 @@ type KernelCallerDispatchAuthorizationBody struct {
 		ServerId           string `json:"server_id"`
 		ToolName           string `json:"tool_name"`
 	} `json:"invocation"`
-	KernelPublicKey string                                      `json:"kernel_public_key"`
 	NotBeforeUnixMs int64                                       `json:"not_before_unix_ms"`
 	Schema          KernelCallerDispatchAuthorizationBodySchema `json:"schema"`
+	Signer          string                                      `json:"signer"`
 }
 
 // KernelCallerDispatchAuthorizationBodySchema defines model for KernelCallerDispatchAuthorizationBody.Schema.
@@ -14042,7 +13249,7 @@ type KernelDpopProofBodySchema string
 // KernelDpopProofBody defines model for KernelDpopProofBody.
 type KernelDpopProofBody struct {
 	ActionHash      string `json:"action_hash"`
-	AgentKey        string `json:"agent_key"`
+	AgentKeyId      string `json:"agent_key_id"`
 	CapabilityId    string `json:"capability_id"`
 	IssuedAt        int64  `json:"issued_at"`
 	Nonce           string `json:"nonce"`
@@ -14146,26 +13353,16 @@ type KernelSessionAnchor struct {
 		Method struct {
 			Audience           *string `json:"audience,omitempty"`
 			EnterpriseIdentity *struct {
-				AttributeSources *struct {
-					ClientId  string  `json:"clientId"`
-					Groups    *string `json:"groups,omitempty"`
-					Principal string  `json:"principal"`
-					TenantId  *string `json:"tenantId,omitempty"`
-				} `json:"attributeSources,omitempty"`
-				ClientId         *string   `json:"clientId,omitempty"`
-				FederationMethod string    `json:"federationMethod"`
-				Groups           *[]string `json:"groups,omitempty"`
-				Principal        string    `json:"principal"`
-				ProviderId       string    `json:"providerId"`
-				ProviderKind     string    `json:"providerKind"`
-				SourceSubject    *string   `json:"sourceSubject,omitempty"`
-				SubjectKey       string    `json:"subjectKey"`
-				TenantId         *string   `json:"tenantId,omitempty"`
+				ClientId         *string `json:"clientId,omitempty"`
+				FederationMethod string  `json:"federationMethod"`
+				Principal        string  `json:"principal"`
+				ProviderId       string  `json:"providerId"`
+				ProviderKind     string  `json:"providerKind"`
+				SubjectKey       string  `json:"subjectKey"`
+				TenantId         string  `json:"tenantId"`
 			} `json:"enterpriseIdentity,omitempty"`
 			FederatedClaims *struct {
-				ClientId *string   `json:"clientId,omitempty"`
-				Groups   *[]string `json:"groups,omitempty"`
-				TenantId *string   `json:"tenantId,omitempty"`
+				TenantId string `json:"tenantId"`
 			} `json:"federatedClaims,omitempty"`
 			Issuer           *string   `json:"issuer,omitempty"`
 			Kind             string    `json:"kind"`
@@ -14205,8 +13402,8 @@ type KernelSessionComplianceCertificate struct {
 
 // KernelSignedAdmissionTerminalProjection defines model for KernelSignedAdmissionTerminalProjection.
 type KernelSignedAdmissionTerminalProjection struct {
-	AuthorizationConsumption KernelSignedAdmissionTerminalProjection_AuthorizationConsumption `json:"authorization_consumption"`
-	Context                  struct {
+	AuthorizationConsumption *interface{} `json:"authorization_consumption"`
+	Context                  *struct {
 		CoordinatorLeaseEpoch    int64  `json:"coordinator_lease_epoch"`
 		CoordinatorLeaseId       string `json:"coordinator_lease_id"`
 		ExpectedOperationVersion int64  `json:"expected_operation_version"`
@@ -14218,19 +13415,20 @@ type KernelSignedAdmissionTerminalProjection struct {
 			StoreUuid  string `json:"store_uuid"`
 		} `json:"store_fence"`
 		TrustedTimeUnixMs int64 `json:"trusted_time_unix_ms"`
-	} `json:"context"`
-	ManifestJson   string                                           `json:"manifest_json"`
-	Observer       KernelSignedAdmissionTerminalProjection_Observer `json:"observer"`
-	ProjectionJson string                                           `json:"projection_json"`
-	Records        []struct {
+	} `json:"context,omitempty"`
+	ManifestJson   *string                                           `json:"manifest_json,omitempty"`
+	Observer       *KernelSignedAdmissionTerminalProjection_Observer `json:"observer,omitempty"`
+	OperationId    *string                                           `json:"operation_id,omitempty"`
+	ProjectionJson *string                                           `json:"projection_json,omitempty"`
+	Records        *[]struct {
 		CanonicalJson string `json:"canonical_json"`
 		Kind          string `json:"kind"`
 		RecordDigest  string `json:"record_digest"`
 		RecordId      string `json:"record_id"`
-	} `json:"records"`
+	} `json:"records,omitempty"`
 	Schema          KernelSignedAdmissionTerminalProjectionSchema `json:"schema"`
-	SignerKey       string                                        `json:"signer_key"`
-	SourceOperation struct {
+	SignerKey       *string                                       `json:"signer_key,omitempty"`
+	SourceOperation *struct {
 		Attachments []struct {
 			ApprovalSetHash *string `json:"ApprovalSetHash,omitempty"`
 			BrokerAttempt   *struct {
@@ -14242,9 +13440,6 @@ type KernelSignedAdmissionTerminalProjection struct {
 			BudgetHoldId                     *string `json:"BudgetHoldId,omitempty"`
 			ChannelReservationDigest         *string `json:"ChannelReservationDigest,omitempty"`
 			ChannelReservationProposalDigest *string `json:"ChannelReservationProposalDigest,omitempty"`
-			ExecutionNonceId                 *string `json:"ExecutionNonceId,omitempty"`
-			ExecutionNonceIssuanceDigest     *string `json:"ExecutionNonceIssuanceDigest,omitempty"`
-			ExecutionNoncePreflightDigest    *string `json:"ExecutionNoncePreflightDigest,omitempty"`
 			PaymentParticipantId             *string `json:"PaymentParticipantId,omitempty"`
 			SupplementalAuthorizationDigest  *string `json:"SupplementalAuthorizationDigest,omitempty"`
 			ThresholdProposalHash            *string `json:"ThresholdProposalHash,omitempty"`
@@ -14288,8 +13483,8 @@ type KernelSignedAdmissionTerminalProjection struct {
 		State                 string                                                                 `json:"state"`
 		TerminalReplay        *interface{}                                                           `json:"terminal_replay"`
 		Version               int64                                                                  `json:"version"`
-	} `json:"source_operation"`
-	TerminalOperation struct {
+	} `json:"source_operation,omitempty"`
+	TerminalOperation *struct {
 		Attachments []struct {
 			ApprovalSetHash *string `json:"ApprovalSetHash,omitempty"`
 			BrokerAttempt   *struct {
@@ -14301,9 +13496,6 @@ type KernelSignedAdmissionTerminalProjection struct {
 			BudgetHoldId                     *string `json:"BudgetHoldId,omitempty"`
 			ChannelReservationDigest         *string `json:"ChannelReservationDigest,omitempty"`
 			ChannelReservationProposalDigest *string `json:"ChannelReservationProposalDigest,omitempty"`
-			ExecutionNonceId                 *string `json:"ExecutionNonceId,omitempty"`
-			ExecutionNonceIssuanceDigest     *string `json:"ExecutionNonceIssuanceDigest,omitempty"`
-			ExecutionNoncePreflightDigest    *string `json:"ExecutionNoncePreflightDigest,omitempty"`
 			PaymentParticipantId             *string `json:"PaymentParticipantId,omitempty"`
 			SupplementalAuthorizationDigest  *string `json:"SupplementalAuthorizationDigest,omitempty"`
 			ThresholdProposalHash            *string `json:"ThresholdProposalHash,omitempty"`
@@ -14361,27 +13553,7 @@ type KernelSignedAdmissionTerminalProjection struct {
 			} `json:"receipt,omitempty"`
 		} `json:"terminal_replay"`
 		Version int64 `json:"version"`
-	} `json:"terminal_operation"`
-}
-
-// KernelSignedAdmissionTerminalProjectionAuthorizationConsumption0 defines model for .
-type KernelSignedAdmissionTerminalProjectionAuthorizationConsumption0 = interface{}
-
-// KernelSignedAdmissionTerminalProjectionAuthorizationConsumption1 defines model for .
-type KernelSignedAdmissionTerminalProjectionAuthorizationConsumption1 struct {
-	AuthorizationReceiptId string  `json:"authorizationReceiptId"`
-	ConsumedAtUnixMs       int64   `json:"consumedAtUnixMs"`
-	ConsumerReceiptId      string  `json:"consumerReceiptId"`
-	ParameterHash          string  `json:"parameterHash"`
-	RequestId              string  `json:"requestId"`
-	SessionId              string  `json:"sessionId"`
-	TenantId               *string `json:"tenantId,omitempty"`
-	ToolCallId             string  `json:"toolCallId"`
-}
-
-// KernelSignedAdmissionTerminalProjection_AuthorizationConsumption defines model for KernelSignedAdmissionTerminalProjection.AuthorizationConsumption.
-type KernelSignedAdmissionTerminalProjection_AuthorizationConsumption struct {
-	union json.RawMessage
+	} `json:"terminal_operation,omitempty"`
 }
 
 // KernelSignedAdmissionTerminalProjectionObserver0 defines model for .
@@ -22436,7 +21608,7 @@ type MarketplaceBidRequest struct {
 		Currency string `json:"currency"`
 		Units    int64  `json:"units"`
 	} `json:"maxPricePerCall"`
-	PayoutDestination *string `json:"payoutDestination,omitempty"`
+	PayoutDestination string `json:"payoutDestination"`
 	RequestedScope    struct {
 		CapabilityScopePrefix string `json:"capabilityScopePrefix"`
 		MaxInvocations        int64  `json:"maxInvocations"`
@@ -23099,58 +22271,6 @@ type ParametricEvidenceSourceCheckpoint struct {
 // ParametricEvidenceSourceCheckpointSchema defines model for ParametricEvidenceSourceCheckpoint.Schema.
 type ParametricEvidenceSourceCheckpointSchema string
 
-// ParametricParametricPolicyBody defines model for ParametricParametricPolicyBody.
-type ParametricParametricPolicyBody struct {
-	BeneficiaryId               string `json:"beneficiaryId"`
-	BoundCoverageBodyDigest     string `json:"boundCoverageBodyDigest"`
-	BoundCoverageEnvelopeDigest string `json:"boundCoverageEnvelopeDigest"`
-	CoverageAmount              struct {
-		Currency string `json:"currency"`
-		Units    int64  `json:"units"`
-	} `json:"coverageAmount"`
-	CoverageAuthorityId string `json:"coverageAuthorityId"`
-	EffectiveFrom       int64  `json:"effectiveFrom"`
-	EffectiveUntil      int64  `json:"effectiveUntil"`
-	EvaluatorAuthority  struct {
-		AuthorityId string `json:"authorityId"`
-		KeyEpoch    int64  `json:"keyEpoch"`
-		KeyId       string `json:"keyId"`
-	} `json:"evaluatorAuthority"`
-	FundingFacilityId       string `json:"fundingFacilityId"`
-	IssuedAt                int64  `json:"issuedAt"`
-	MaxCheckpointLagSeconds int64  `json:"maxCheckpointLagSeconds"`
-	PayerId                 string `json:"payerId"`
-	PayoutMode              struct {
-		Kind          string `json:"kind"`
-		WindowSeconds *int64 `json:"windowSeconds,omitempty"`
-	} `json:"payoutMode"`
-	PayoutRail struct {
-		DestinationAccountDigest string `json:"destinationAccountDigest"`
-		Kind                     string `json:"kind"`
-		RailId                   string `json:"railId"`
-	} `json:"payoutRail"`
-	PayoutSchedule struct {
-		Amount struct {
-			Currency string `json:"currency"`
-			Units    int64  `json:"units"`
-		} `json:"amount"`
-		Kind string `json:"kind"`
-	} `json:"payoutSchedule"`
-	PreActionAuthorityDigest string `json:"preActionAuthorityDigest"`
-	Predicate                struct {
-		Kind         string `json:"kind"`
-		MinEvents    int64  `json:"minEvents"`
-		ThresholdBps int64  `json:"thresholdBps"`
-	} `json:"predicate"`
-	Schema        ParametricParametricPolicyBodySchema `json:"schema"`
-	SubjectKey    string                               `json:"subjectKey"`
-	WindowAnchor  int64                                `json:"windowAnchor"`
-	WindowSeconds int64                                `json:"windowSeconds"`
-}
-
-// ParametricParametricPolicyBodySchema defines model for ParametricParametricPolicyBody.Schema.
-type ParametricParametricPolicyBodySchema string
-
 // ParametricPayoutIntent defines model for ParametricPayoutIntent.
 type ParametricPayoutIntent struct {
 	Binding struct {
@@ -23307,254 +22427,6 @@ type ParametricPayoutIntent struct {
 
 // ParametricPayoutIntentSchema defines model for ParametricPayoutIntent.Schema.
 type ParametricPayoutIntentSchema string
-
-// PheromonePheromoneDepositBody defines model for PheromonePheromoneDepositBody.
-type PheromonePheromoneDepositBody struct {
-	AgentPassportJwkThumbprint string   `json:"agent_passport_jwk_thumbprint"`
-	AgentPassportKeyHash       string   `json:"agent_passport_key_hash"`
-	Confidence                 float32  `json:"confidence"`
-	DecayHalfLifeSecs          int64    `json:"decay_half_life_secs"`
-	EvaporationFloor           *float32 `json:"evaporation_floor,omitempty"`
-	Indicator                  struct {
-		AdmissionEnvelopeSha256 *string `json:"admission_envelope_sha256,omitempty"`
-		Blob                    *string `json:"blob,omitempty"`
-		CapabilityScope         *string `json:"capability_scope,omitempty"`
-		Digest                  *string `json:"digest,omitempty"`
-		FindingId               *string `json:"finding_id,omitempty"`
-		IndicatorDigest         *string `json:"indicatorDigest,omitempty"`
-		Kind                    *string `json:"kind,omitempty"`
-		ListingEnvelopeSha256   *string `json:"listing_envelope_sha256,omitempty"`
-		ListingId               *string `json:"listing_id,omitempty"`
-		Schema                  *string `json:"schema,omitempty"`
-		WorkflowId              *string `json:"workflowId,omitempty"`
-	} `json:"indicator"`
-	KernelId              string                              `json:"kernel_id"`
-	Nonce                 string                              `json:"nonce"`
-	Schema                PheromonePheromoneDepositBodySchema `json:"schema"`
-	Severity              string                              `json:"severity"`
-	SubjectClass          string                              `json:"subject_class"`
-	SubjectClassNamespace string                              `json:"subject_class_namespace"`
-	TimestampUnixMs       int64                               `json:"timestamp_unix_ms"`
-	TreatyScope           []string                            `json:"treaty_scope"`
-	WorkflowContext       *struct {
-		BilateralDsseSha256        string `json:"bilateral_dsse_sha256"`
-		ConsistencyAnchor          string `json:"consistency_anchor"`
-		Schema                     string `json:"schema"`
-		StepIndex                  int64  `json:"step_index"`
-		ToolReceiptId              string `json:"tool_receipt_id"`
-		WorkflowId                 string `json:"workflow_id"`
-		WorkflowIntersectionId     string `json:"workflow_intersection_id"`
-		WorkflowIntersectionSha256 string `json:"workflow_intersection_sha256"`
-		WorkflowReceiptId          string `json:"workflow_receipt_id"`
-		WorkflowReceiptSha256      string `json:"workflow_receipt_sha256"`
-	} `json:"workflow_context,omitempty"`
-}
-
-// PheromonePheromoneDepositBodySchema defines model for PheromonePheromoneDepositBody.Schema.
-type PheromonePheromoneDepositBodySchema string
-
-// PheromonePheromoneObservationCostVerifierRootBody defines model for PheromonePheromoneObservationCostVerifierRootBody.
-type PheromonePheromoneObservationCostVerifierRootBody struct {
-	AllowedSubjectClassNamespaces []string                                                `json:"allowedSubjectClassNamespaces"`
-	AllowedSubjectClasses         []string                                                `json:"allowedSubjectClasses"`
-	AllowedTreaties               []string                                                `json:"allowedTreaties"`
-	IssuerKernelId                string                                                  `json:"issuerKernelId"`
-	PublicKey                     string                                                  `json:"publicKey"`
-	RuntimePolicySha256           string                                                  `json:"runtimePolicySha256"`
-	Schema                        PheromonePheromoneObservationCostVerifierRootBodySchema `json:"schema"`
-	ValidFromUnixMs               int64                                                   `json:"validFromUnixMs"`
-	ValidUntilUnixMs              int64                                                   `json:"validUntilUnixMs"`
-	VerifierId                    string                                                  `json:"verifierId"`
-	VerifierKeyId                 string                                                  `json:"verifierKeyId"`
-}
-
-// PheromonePheromoneObservationCostVerifierRootBodySchema defines model for PheromonePheromoneObservationCostVerifierRootBody.Schema.
-type PheromonePheromoneObservationCostVerifierRootBodySchema string
-
-// PheromonePheromonePeerDirectoryBundleBody defines model for PheromonePheromonePeerDirectoryBundleBody.
-type PheromonePheromonePeerDirectoryBundleBody struct {
-	DirectorySha256       string                                          `json:"directorySha256"`
-	ExpiresAtUnixMs       int64                                           `json:"expiresAtUnixMs"`
-	IssuedAtUnixMs        int64                                           `json:"issuedAtUnixMs"`
-	Issuer                string                                          `json:"issuer"`
-	KeyId                 string                                          `json:"keyId"`
-	PreviousVersionSha256 *string                                         `json:"previousVersionSha256"`
-	Schema                PheromonePheromonePeerDirectoryBundleBodySchema `json:"schema"`
-	Version               int64                                           `json:"version"`
-}
-
-// PheromonePheromonePeerDirectoryBundleBodySchema defines model for PheromonePheromonePeerDirectoryBundleBody.Schema.
-type PheromonePheromonePeerDirectoryBundleBodySchema string
-
-// PheromonePheromoneRelayAlertAssuranceArchivePackageManifestBody defines model for PheromonePheromoneRelayAlertAssuranceArchivePackageManifestBody.
-type PheromonePheromoneRelayAlertAssuranceArchivePackageManifestBody struct {
-	BundleCount int64 `json:"bundleCount"`
-	Bundles     []struct {
-		ArtifactCount        int64  `json:"artifactCount"`
-		BundleId             string `json:"bundleId"`
-		BundlePath           string `json:"bundlePath"`
-		ExportManifestSha256 string `json:"exportManifestSha256"`
-		ExportReportSha256   string `json:"exportReportSha256"`
-		SourcePackageSha256  string `json:"sourcePackageSha256"`
-	} `json:"bundles"`
-	CompressionFormat string `json:"compressionFormat"`
-	CreatedAtUnixMs   int64  `json:"createdAtUnixMs"`
-	LocalKernelId     string `json:"localKernelId"`
-	MemberCount       int64  `json:"memberCount"`
-	Members           []struct {
-		ArtifactRole   string `json:"artifactRole"`
-		BundleId       string `json:"bundleId"`
-		ByteCount      int64  `json:"byteCount"`
-		Kind           string `json:"kind"`
-		Path           string `json:"path"`
-		RetentionClass string `json:"retentionClass"`
-		Schema         string `json:"schema"`
-		Sha256         string `json:"sha256"`
-	} `json:"members"`
-	PackageGeneration          int64                                                                 `json:"packageGeneration"`
-	PackageId                  string                                                                `json:"packageId"`
-	PackagerId                 string                                                                `json:"packagerId"`
-	PackagerKeyId              string                                                                `json:"packagerKeyId"`
-	SafetyClaims               []string                                                              `json:"safetyClaims"`
-	Schema                     PheromonePheromoneRelayAlertAssuranceArchivePackageManifestBodySchema `json:"schema"`
-	SourceArchiveReportSha256  string                                                                `json:"sourceArchiveReportSha256"`
-	SourceCloseoutReportSha256 string                                                                `json:"sourceCloseoutReportSha256"`
-	TotalByteCount             int64                                                                 `json:"totalByteCount"`
-}
-
-// PheromonePheromoneRelayAlertAssuranceArchivePackageManifestBodySchema defines model for PheromonePheromoneRelayAlertAssuranceArchivePackageManifestBody.Schema.
-type PheromonePheromoneRelayAlertAssuranceArchivePackageManifestBodySchema string
-
-// PheromonePheromoneRelayAlertAssuranceExportManifestBody defines model for PheromonePheromoneRelayAlertAssuranceExportManifestBody.
-type PheromonePheromoneRelayAlertAssuranceExportManifestBody struct {
-	Artifacts []struct {
-		ByteCount      int64  `json:"byteCount"`
-		Path           string `json:"path"`
-		RetentionClass string `json:"retentionClass"`
-		Role           string `json:"role"`
-		Schema         string `json:"schema"`
-		Sha256         string `json:"sha256"`
-	} `json:"artifacts"`
-	BundleId            string                                                        `json:"bundleId"`
-	ExportedAtUnixMs    int64                                                         `json:"exportedAtUnixMs"`
-	ExporterId          string                                                        `json:"exporterId"`
-	ExporterKeyId       string                                                        `json:"exporterKeyId"`
-	LocalKernelId       string                                                        `json:"localKernelId"`
-	SafetyClaims        []string                                                      `json:"safetyClaims"`
-	Schema              PheromonePheromoneRelayAlertAssuranceExportManifestBodySchema `json:"schema"`
-	SourcePackageSha256 string                                                        `json:"sourcePackageSha256"`
-}
-
-// PheromonePheromoneRelayAlertAssuranceExportManifestBodySchema defines model for PheromonePheromoneRelayAlertAssuranceExportManifestBody.Schema.
-type PheromonePheromoneRelayAlertAssuranceExportManifestBodySchema string
-
-// PheromonePheromoneRelayHttpRequestBody defines model for PheromonePheromoneRelayHttpRequestBody.
-type PheromonePheromoneRelayHttpRequestBody struct {
-	BodySha256        string                                       `json:"bodySha256"`
-	Method            string                                       `json:"method"`
-	Nonce             string                                       `json:"nonce"`
-	Path              string                                       `json:"path"`
-	RecipientKernelId string                                       `json:"recipientKernelId"`
-	Schema            PheromonePheromoneRelayHttpRequestBodySchema `json:"schema"`
-	SenderKernelId    string                                       `json:"senderKernelId"`
-	SentAtUnixMs      int64                                        `json:"sentAtUnixMs"`
-}
-
-// PheromonePheromoneRelayHttpRequestBodySchema defines model for PheromonePheromoneRelayHttpRequestBody.Schema.
-type PheromonePheromoneRelayHttpRequestBodySchema string
-
-// PheromonePheromoneTransitPolicyBody defines model for PheromonePheromoneTransitPolicyBody.
-type PheromonePheromoneTransitPolicyBody struct {
-	AcceptedHubs []string `json:"accepted_hubs"`
-	Admission    struct {
-		ActivePeersInTreaty          int64    `json:"activePeersInTreaty"`
-		ActiveReputationEpoch        *int64   `json:"activeReputationEpoch,omitempty"`
-		AuthenticatedSenderKernelId  string   `json:"authenticatedSenderKernelId"`
-		ImplicitCompatibilityDefault *bool    `json:"implicitCompatibilityDefault,omitempty"`
-		KernelPublicKeys             []string `json:"kernelPublicKeys"`
-		KnownReputationEpochs        []int64  `json:"knownReputationEpochs"`
-		MaxDepositsPerPair           int64    `json:"maxDepositsPerPair"`
-		ObservationCostVerifierRoots []struct {
-			AllowedSubjectClassNamespaces []string `json:"allowedSubjectClassNamespaces"`
-			AllowedSubjectClasses         []string `json:"allowedSubjectClasses"`
-			AllowedTreaties               []string `json:"allowedTreaties"`
-			IssuerKernelId                string   `json:"issuerKernelId"`
-			IssuerSignature               string   `json:"issuerSignature"`
-			PublicKey                     string   `json:"publicKey"`
-			RuntimePolicySha256           string   `json:"runtimePolicySha256"`
-			Schema                        string   `json:"schema"`
-			ValidFromUnixMs               int64    `json:"validFromUnixMs"`
-			ValidUntilUnixMs              int64    `json:"validUntilUnixMs"`
-			VerifierId                    string   `json:"verifierId"`
-			VerifierKeyId                 string   `json:"verifierKeyId"`
-		} `json:"observationCostVerifierRoots"`
-		Passports []struct {
-			FirstSeenEpoch   int64  `json:"firstSeenEpoch"`
-			KernelId         string `json:"kernelId"`
-			PublicKey        string `json:"publicKey"`
-			Revoked          bool   `json:"revoked"`
-			ValidFromUnixMs  int64  `json:"validFromUnixMs"`
-			ValidUntilUnixMs int64  `json:"validUntilUnixMs"`
-		} `json:"passports"`
-		RecipientKernelId             string   `json:"recipientKernelId"`
-		ReplayWindowMs                int64    `json:"replayWindowMs"`
-		RuntimePolicyIssuerPublicKeys []string `json:"runtimePolicyIssuerPublicKeys"`
-		RuntimeTrustFloorState        struct {
-			Entries []struct {
-				HighestVersion                   *int64  `json:"highestVersion,omitempty"`
-				KeyId                            string  `json:"keyId"`
-				LatestBundleSha256               *string `json:"latestBundleSha256,omitempty"`
-				LatestRevocationCheckpointSha256 *string `json:"latestRevocationCheckpointSha256,omitempty"`
-				Revoked                          *bool   `json:"revoked,omitempty"`
-				VerifierId                       string  `json:"verifierId"`
-			} `json:"entries"`
-			Schema string `json:"schema"`
-		} `json:"runtimeTrustFloorState"`
-		ScarcityPolicies *[]struct {
-			ActivePeersEpoch            int64    `json:"activePeersEpoch"`
-			NewcomerHorizonEpochs       *int64   `json:"newcomerHorizonEpochs,omitempty"`
-			ObservationCostVerification string   `json:"observationCostVerification"`
-			PolicyId                    string   `json:"policyId"`
-			PolicySha256                *string  `json:"policySha256,omitempty"`
-			ReputationEpoch             int64    `json:"reputationEpoch"`
-			RuntimePolicySha256         string   `json:"runtimePolicySha256"`
-			Schema                      string   `json:"schema"`
-			SubjectClass                string   `json:"subjectClass"`
-			SubjectClassNamespace       string   `json:"subjectClassNamespace"`
-			TokenCapacity               int64    `json:"tokenCapacity"`
-			TreatyScope                 []string `json:"treatyScope"`
-			VerifierId                  string   `json:"verifierId"`
-			WindowEndUnixMs             int64    `json:"windowEndUnixMs"`
-			WindowId                    string   `json:"windowId"`
-			WindowStartUnixMs           int64    `json:"windowStartUnixMs"`
-		} `json:"scarcityPolicies,omitempty"`
-		SubjectClasses []struct {
-			AllowedTreaties       []string `json:"allowedTreaties"`
-			CostCommitment        string   `json:"costCommitment"`
-			Destructive           bool     `json:"destructive"`
-			SubjectClass          string   `json:"subjectClass"`
-			SubjectClassNamespace string   `json:"subjectClassNamespace"`
-		} `json:"subjectClasses"`
-	} `json:"admission"`
-	AllowedEgressTreaties         []string `json:"allowed_egress_treaties"`
-	AllowedIngressTreaties        []string `json:"allowed_ingress_treaties"`
-	AllowedSubjectClassNamespaces []string `json:"allowed_subject_class_namespaces"`
-	MaxHops                       int64    `json:"max_hops"`
-	PinnedLadderRefs              []struct {
-		LadderIntersectionId          string `json:"ladder_intersection_id"`
-		LadderIntersectionSha256      string `json:"ladder_intersection_sha256"`
-		LadderManifestExpiresAtUnixMs int64  `json:"ladder_manifest_expires_at_unix_ms"`
-		LadderManifestId              string `json:"ladder_manifest_id"`
-		LadderManifestSha256          string `json:"ladder_manifest_sha256"`
-	} `json:"pinned_ladder_refs"`
-	RequiredActionClassId string                                    `json:"required_action_class_id"`
-	Schema                PheromonePheromoneTransitPolicyBodySchema `json:"schema"`
-	ValidFromUnixMs       int64                                     `json:"valid_from_unix_ms"`
-	ValidUntilUnixMs      int64                                     `json:"valid_until_unix_ms"`
-}
-
-// PheromonePheromoneTransitPolicyBodySchema defines model for PheromonePheromoneTransitPolicyBody.Schema.
-type PheromonePheromoneTransitPolicyBodySchema string
 
 // PolicyActivationReceiptSignature defines model for PolicyActivationReceiptSignature.
 type PolicyActivationReceiptSignature struct {
@@ -23905,6 +22777,83 @@ type ProvenanceVerdictLink3 struct {
 // ProvenanceVerdictLink3Verdict defines model for ProvenanceVerdictLink.3.Verdict.
 type ProvenanceVerdictLink3Verdict string
 
+// QuorumQuorumAuthorizationBody defines model for QuorumQuorumAuthorizationBody.
+type QuorumQuorumAuthorizationBody struct {
+	ActionDigest         string `json:"actionDigest"`
+	AuthorizationId      string `json:"authorizationId"`
+	Domain               string `json:"domain"`
+	ExpiresAt            int64  `json:"expiresAt"`
+	IssuedAt             int64  `json:"issuedAt"`
+	KeyEpoch             int64  `json:"keyEpoch"`
+	LadderActionClass    string `json:"ladderActionClass"`
+	LadderContractDigest string `json:"ladderContractDigest"`
+	QuorumM              int64  `json:"quorumM"`
+	QuorumN              int64  `json:"quorumN"`
+	QuorumScope          string `json:"quorumScope"`
+	ResourceFence        int64  `json:"resourceFence"`
+	ResourceId           string `json:"resourceId"`
+	ResourceVersion      int64  `json:"resourceVersion"`
+	RosterDigest         string `json:"rosterDigest"`
+	Schema               string `json:"schema"`
+	ScopeId              string `json:"scopeId"`
+}
+
+// QuorumQuorumAuthorizationSlotCheckpointBody defines model for QuorumQuorumAuthorizationSlotCheckpointBody.
+type QuorumQuorumAuthorizationSlotCheckpointBody struct {
+	ActionDigest            string                                            `json:"actionDigest"`
+	AnchorId                string                                            `json:"anchorId"`
+	AnchorKeyId             string                                            `json:"anchorKeyId"`
+	AuthorizationId         string                                            `json:"authorizationId"`
+	ClockHighWater          int64                                             `json:"clockHighWater"`
+	Domain                  string                                            `json:"domain"`
+	KeyEpoch                int64                                             `json:"keyEpoch"`
+	LadderActionClass       string                                            `json:"ladderActionClass"`
+	PredecessorCheckpointId *string                                           `json:"predecessorCheckpointId,omitempty"`
+	ResourceFence           int64                                             `json:"resourceFence"`
+	ResourceId              string                                            `json:"resourceId"`
+	ResourceVersion         int64                                             `json:"resourceVersion"`
+	RosterDigest            string                                            `json:"rosterDigest"`
+	Schema                  QuorumQuorumAuthorizationSlotCheckpointBodySchema `json:"schema"`
+	ScopeId                 string                                            `json:"scopeId"`
+	SessionId               string                                            `json:"sessionId"`
+	SigningMessageDigest    string                                            `json:"signingMessageDigest"`
+	SlotId                  string                                            `json:"slotId"`
+	SlotVersion             int64                                             `json:"slotVersion"`
+	State                   struct {
+		AvailabilityReceipt *string `json:"availabilityReceipt,omitempty"`
+		SignerSetDigest     *string `json:"signerSetDigest,omitempty"`
+		Status              string  `json:"status"`
+	} `json:"state"`
+}
+
+// QuorumQuorumAuthorizationSlotCheckpointBodySchema defines model for QuorumQuorumAuthorizationSlotCheckpointBody.Schema.
+type QuorumQuorumAuthorizationSlotCheckpointBodySchema string
+
+// QuorumQuorumEpochCheckpointBody defines model for QuorumQuorumEpochCheckpointBody.
+type QuorumQuorumEpochCheckpointBody struct {
+	ActivationFence         int64                                 `json:"activationFence"`
+	ActiveRosterDigest      string                                `json:"activeRosterDigest"`
+	AnchorId                string                                `json:"anchorId"`
+	AnchorKeyId             string                                `json:"anchorKeyId"`
+	CheckpointSequence      int64                                 `json:"checkpointSequence"`
+	ClockHighWater          int64                                 `json:"clockHighWater"`
+	KeyEpoch                int64                                 `json:"keyEpoch"`
+	PredecessorCheckpointId *string                               `json:"predecessorCheckpointId,omitempty"`
+	RotationAuthorizationId *string                               `json:"rotationAuthorizationId,omitempty"`
+	RotationSignerSetDigest *string                               `json:"rotationSignerSetDigest,omitempty"`
+	Schema                  QuorumQuorumEpochCheckpointBodySchema `json:"schema"`
+	ScopeId                 string                                `json:"scopeId"`
+}
+
+// QuorumQuorumEpochCheckpointBodySchema defines model for QuorumQuorumEpochCheckpointBody.Schema.
+type QuorumQuorumEpochCheckpointBodySchema string
+
+// QuorumQuorumRosterAcceptanceBody defines model for QuorumQuorumRosterAcceptanceBody.
+type QuorumQuorumRosterAcceptanceBody struct {
+	MemberId     string `json:"memberId"`
+	RosterDigest string `json:"rosterDigest"`
+}
+
 // ReceiptAdmissionMetadata defines model for ReceiptAdmissionMetadata.
 type ReceiptAdmissionMetadata struct {
 	CompensationStatus        ReceiptAdmissionMetadataCompensationStatus     `json:"compensation_status"`
@@ -23995,14 +22944,15 @@ type ReceiptChildRequestReceipt struct {
 	Id        string `json:"id"`
 	KernelKey string `json:"kernel_key"`
 	Metadata  *struct {
+		A                *bool   `json:"a,omitempty"`
 		Message          *string `json:"message,omitempty"`
 		MessageSha256    *string `json:"message_sha256,omitempty"`
 		MessageTruncated *bool   `json:"message_truncated,omitempty"`
 		Outcome          *string `json:"outcome,omitempty"`
-		Source           *string `json:"source,omitempty"`
 		Surface          *struct {
 			Lane string `json:"lane"`
 		} `json:"surface,omitempty"`
+		Z *int64 `json:"z,omitempty"`
 	} `json:"metadata,omitempty"`
 	OperationKind   string `json:"operation_kind"`
 	OutcomeHash     string `json:"outcome_hash"`
@@ -24275,650 +23225,18 @@ type ReceiptLineageStatementSessionAnchorReference struct {
 type ReceiptReceiptBody struct {
 	Body struct {
 		Action struct {
-			ParameterHash string `json:"parameter_hash"`
-			Parameters    struct {
-				Bootstrap *struct {
-					Action struct {
-						ParameterHash string `json:"parameter_hash"`
-						Parameters    struct {
-							Capabilities struct {
-								Alice struct {
-									AggregateInvocationBudget struct {
-										MaxInvocations int64 `json:"max_invocations"`
-										RootBinding    struct {
-											Body struct {
-												MaxInvocations     int64  `json:"max_invocations"`
-												RootCapabilityHash string `json:"root_capability_hash"`
-												RootCapabilityId   string `json:"root_capability_id"`
-												RootExpiresAt      int64  `json:"root_expires_at"`
-												RootIssuer         string `json:"root_issuer"`
-												RootScopeHash      string `json:"root_scope_hash"`
-												RootSubject        string `json:"root_subject"`
-												Schema             string `json:"schema"`
-											} `json:"body"`
-											Signature string `json:"signature"`
-										} `json:"root_binding"`
-										Scope string `json:"scope"`
-									} `json:"aggregate_invocation_budget"`
-									AttenuationProof struct {
-										ChildScopeHash        string `json:"childScopeHash"`
-										NormalizedSubsetProof struct {
-											AggregateBudget struct {
-												MaxInvocations    int64  `json:"max_invocations"`
-												RootBindingDigest string `json:"root_binding_digest"`
-											} `json:"aggregateBudget"`
-											NormalizedChildScope  string `json:"normalizedChildScope"`
-											NormalizedParentScope string `json:"normalizedParentScope"`
-											SubsetRelations       []struct {
-												ChildIndex  int64  `json:"childIndex"`
-												GrantKind   string `json:"grantKind"`
-												ParentIndex int64  `json:"parentIndex"`
-												Subset      bool   `json:"subset"`
-											} `json:"subsetRelations"`
-										} `json:"normalizedSubsetProof"`
-										ParentScopeHash string `json:"parentScopeHash"`
-									} `json:"attenuation_proof"`
-									BudgetShareBps  int64 `json:"budget_share_bps"`
-									DelegationChain []struct {
-										AggregateBudget struct {
-											MaxInvocations    int64  `json:"max_invocations"`
-											RootBindingDigest string `json:"root_binding_digest"`
-										} `json:"aggregate_budget"`
-										CapabilityId string `json:"capability_id"`
-										Delegatee    string `json:"delegatee"`
-										Delegator    string `json:"delegator"`
-										ScopeHash    string `json:"scope_hash"`
-										Signature    string `json:"signature"`
-										Timestamp    int64  `json:"timestamp"`
-									} `json:"delegation_chain"`
-									ExpiresAt int64  `json:"expires_at"`
-									Id        string `json:"id"`
-									IssuedAt  int64  `json:"issued_at"`
-									Issuer    string `json:"issuer"`
-									Schema    string `json:"schema"`
-									Scope     struct {
-										Grants []struct {
-											Operations []string `json:"operations"`
-											ServerId   string   `json:"server_id"`
-											ToolName   string   `json:"tool_name"`
-										} `json:"grants"`
-									} `json:"scope"`
-									Signature string `json:"signature"`
-									Subject   string `json:"subject"`
-								} `json:"alice"`
-								Bob struct {
-									AggregateInvocationBudget struct {
-										MaxInvocations int64 `json:"max_invocations"`
-										RootBinding    struct {
-											Body struct {
-												MaxInvocations     int64  `json:"max_invocations"`
-												RootCapabilityHash string `json:"root_capability_hash"`
-												RootCapabilityId   string `json:"root_capability_id"`
-												RootExpiresAt      int64  `json:"root_expires_at"`
-												RootIssuer         string `json:"root_issuer"`
-												RootScopeHash      string `json:"root_scope_hash"`
-												RootSubject        string `json:"root_subject"`
-												Schema             string `json:"schema"`
-											} `json:"body"`
-											Signature string `json:"signature"`
-										} `json:"root_binding"`
-										Scope string `json:"scope"`
-									} `json:"aggregate_invocation_budget"`
-									AttenuationProof struct {
-										ChildScopeHash        string `json:"childScopeHash"`
-										NormalizedSubsetProof struct {
-											AggregateBudget struct {
-												MaxInvocations    int64  `json:"max_invocations"`
-												RootBindingDigest string `json:"root_binding_digest"`
-											} `json:"aggregateBudget"`
-											NormalizedChildScope  string `json:"normalizedChildScope"`
-											NormalizedParentScope string `json:"normalizedParentScope"`
-											SubsetRelations       []struct {
-												ChildIndex  int64  `json:"childIndex"`
-												GrantKind   string `json:"grantKind"`
-												ParentIndex int64  `json:"parentIndex"`
-												Subset      bool   `json:"subset"`
-											} `json:"subsetRelations"`
-										} `json:"normalizedSubsetProof"`
-										ParentScopeHash string `json:"parentScopeHash"`
-									} `json:"attenuation_proof"`
-									BudgetShareBps  int64 `json:"budget_share_bps"`
-									DelegationChain []struct {
-										AggregateBudget struct {
-											MaxInvocations    int64  `json:"max_invocations"`
-											RootBindingDigest string `json:"root_binding_digest"`
-										} `json:"aggregate_budget"`
-										CapabilityId string `json:"capability_id"`
-										Delegatee    string `json:"delegatee"`
-										Delegator    string `json:"delegator"`
-										ScopeHash    string `json:"scope_hash"`
-										Signature    string `json:"signature"`
-										Timestamp    int64  `json:"timestamp"`
-									} `json:"delegation_chain"`
-									ExpiresAt int64  `json:"expires_at"`
-									Id        string `json:"id"`
-									IssuedAt  int64  `json:"issued_at"`
-									Issuer    string `json:"issuer"`
-									Schema    string `json:"schema"`
-									Scope     struct {
-										Grants []struct {
-											Operations []string `json:"operations"`
-											ServerId   string   `json:"server_id"`
-											ToolName   string   `json:"tool_name"`
-										} `json:"grants"`
-									} `json:"scope"`
-									Signature string `json:"signature"`
-									Subject   string `json:"subject"`
-								} `json:"bob"`
-								Carol struct {
-									AggregateInvocationBudget struct {
-										MaxInvocations int64 `json:"max_invocations"`
-										RootBinding    struct {
-											Body struct {
-												MaxInvocations     int64  `json:"max_invocations"`
-												RootCapabilityHash string `json:"root_capability_hash"`
-												RootCapabilityId   string `json:"root_capability_id"`
-												RootExpiresAt      int64  `json:"root_expires_at"`
-												RootIssuer         string `json:"root_issuer"`
-												RootScopeHash      string `json:"root_scope_hash"`
-												RootSubject        string `json:"root_subject"`
-												Schema             string `json:"schema"`
-											} `json:"body"`
-											Signature string `json:"signature"`
-										} `json:"root_binding"`
-										Scope string `json:"scope"`
-									} `json:"aggregate_invocation_budget"`
-									AttenuationProof struct {
-										ChildScopeHash        string `json:"childScopeHash"`
-										NormalizedSubsetProof struct {
-											AggregateBudget struct {
-												MaxInvocations    int64  `json:"max_invocations"`
-												RootBindingDigest string `json:"root_binding_digest"`
-											} `json:"aggregateBudget"`
-											NormalizedChildScope  string `json:"normalizedChildScope"`
-											NormalizedParentScope string `json:"normalizedParentScope"`
-											SubsetRelations       []struct {
-												ChildIndex  int64  `json:"childIndex"`
-												GrantKind   string `json:"grantKind"`
-												ParentIndex int64  `json:"parentIndex"`
-												Subset      bool   `json:"subset"`
-											} `json:"subsetRelations"`
-										} `json:"normalizedSubsetProof"`
-										ParentScopeHash string `json:"parentScopeHash"`
-									} `json:"attenuation_proof"`
-									BudgetShareBps  int64 `json:"budget_share_bps"`
-									DelegationChain []struct {
-										AggregateBudget struct {
-											MaxInvocations    int64  `json:"max_invocations"`
-											RootBindingDigest string `json:"root_binding_digest"`
-										} `json:"aggregate_budget"`
-										CapabilityId string `json:"capability_id"`
-										Delegatee    string `json:"delegatee"`
-										Delegator    string `json:"delegator"`
-										ScopeHash    string `json:"scope_hash"`
-										Signature    string `json:"signature"`
-										Timestamp    int64  `json:"timestamp"`
-									} `json:"delegation_chain"`
-									ExpiresAt int64  `json:"expires_at"`
-									Id        string `json:"id"`
-									IssuedAt  int64  `json:"issued_at"`
-									Issuer    string `json:"issuer"`
-									Schema    string `json:"schema"`
-									Scope     struct {
-										Grants []struct {
-											Operations []string `json:"operations"`
-											ServerId   string   `json:"server_id"`
-											ToolName   string   `json:"tool_name"`
-										} `json:"grants"`
-									} `json:"scope"`
-									Signature string `json:"signature"`
-									Subject   string `json:"subject"`
-								} `json:"carol"`
-								Dave struct {
-									AggregateInvocationBudget struct {
-										MaxInvocations int64 `json:"max_invocations"`
-										RootBinding    struct {
-											Body struct {
-												MaxInvocations     int64  `json:"max_invocations"`
-												RootCapabilityHash string `json:"root_capability_hash"`
-												RootCapabilityId   string `json:"root_capability_id"`
-												RootExpiresAt      int64  `json:"root_expires_at"`
-												RootIssuer         string `json:"root_issuer"`
-												RootScopeHash      string `json:"root_scope_hash"`
-												RootSubject        string `json:"root_subject"`
-												Schema             string `json:"schema"`
-											} `json:"body"`
-											Signature string `json:"signature"`
-										} `json:"root_binding"`
-										Scope string `json:"scope"`
-									} `json:"aggregate_invocation_budget"`
-									AttenuationProof struct {
-										ChildScopeHash        string `json:"childScopeHash"`
-										NormalizedSubsetProof struct {
-											AggregateBudget struct {
-												MaxInvocations    int64  `json:"max_invocations"`
-												RootBindingDigest string `json:"root_binding_digest"`
-											} `json:"aggregateBudget"`
-											NormalizedChildScope  string `json:"normalizedChildScope"`
-											NormalizedParentScope string `json:"normalizedParentScope"`
-											SubsetRelations       []struct {
-												ChildIndex  int64  `json:"childIndex"`
-												GrantKind   string `json:"grantKind"`
-												ParentIndex int64  `json:"parentIndex"`
-												Subset      bool   `json:"subset"`
-											} `json:"subsetRelations"`
-										} `json:"normalizedSubsetProof"`
-										ParentScopeHash string `json:"parentScopeHash"`
-									} `json:"attenuation_proof"`
-									BudgetShareBps  int64 `json:"budget_share_bps"`
-									DelegationChain []struct {
-										AggregateBudget struct {
-											MaxInvocations    int64  `json:"max_invocations"`
-											RootBindingDigest string `json:"root_binding_digest"`
-										} `json:"aggregate_budget"`
-										CapabilityId string `json:"capability_id"`
-										Delegatee    string `json:"delegatee"`
-										Delegator    string `json:"delegator"`
-										ScopeHash    string `json:"scope_hash"`
-										Signature    string `json:"signature"`
-										Timestamp    int64  `json:"timestamp"`
-									} `json:"delegation_chain"`
-									ExpiresAt int64  `json:"expires_at"`
-									Id        string `json:"id"`
-									IssuedAt  int64  `json:"issued_at"`
-									Issuer    string `json:"issuer"`
-									Schema    string `json:"schema"`
-									Scope     struct {
-										Grants []struct {
-											Operations []string `json:"operations"`
-											ServerId   string   `json:"server_id"`
-											ToolName   string   `json:"tool_name"`
-										} `json:"grants"`
-									} `json:"scope"`
-									Signature string `json:"signature"`
-									Subject   string `json:"subject"`
-								} `json:"dave"`
-								Root struct {
-									AggregateInvocationBudget struct {
-										MaxInvocations int64 `json:"max_invocations"`
-										RootBinding    struct {
-											Body struct {
-												MaxInvocations     int64  `json:"max_invocations"`
-												RootCapabilityHash string `json:"root_capability_hash"`
-												RootCapabilityId   string `json:"root_capability_id"`
-												RootExpiresAt      int64  `json:"root_expires_at"`
-												RootIssuer         string `json:"root_issuer"`
-												RootScopeHash      string `json:"root_scope_hash"`
-												RootSubject        string `json:"root_subject"`
-												Schema             string `json:"schema"`
-											} `json:"body"`
-											Signature string `json:"signature"`
-										} `json:"root_binding"`
-										Scope string `json:"scope"`
-									} `json:"aggregate_invocation_budget"`
-									ExpiresAt int64  `json:"expires_at"`
-									Id        string `json:"id"`
-									IssuedAt  int64  `json:"issued_at"`
-									Issuer    string `json:"issuer"`
-									Schema    string `json:"schema"`
-									Scope     struct {
-										Grants []struct {
-											Operations []string `json:"operations"`
-											ServerId   string   `json:"server_id"`
-											ToolName   string   `json:"tool_name"`
-										} `json:"grants"`
-									} `json:"scope"`
-									Signature string `json:"signature"`
-									Subject   string `json:"subject"`
-								} `json:"root"`
-							} `json:"capabilities"`
-							RecordSha256 string `json:"record_sha256"`
-							RuntimeId    string `json:"runtime_id"`
-						} `json:"parameters"`
-					} `json:"action"`
-					BoundaryClass      string `json:"boundary_class"`
-					CapabilityId       string `json:"capability_id"`
-					ContentHash        string `json:"content_hash"`
-					Id                 string `json:"id"`
-					KernelKey          string `json:"kernel_key"`
-					ObservationOutcome string `json:"observation_outcome"`
-					PolicyHash         string `json:"policy_hash"`
-					ReceiptKind        string `json:"receipt_kind"`
-					RedactionMode      string `json:"redaction_mode"`
-					Signature          string `json:"signature"`
-					Timestamp          int64  `json:"timestamp"`
-					ToolName           string `json:"tool_name"`
-					ToolOrigin         string `json:"tool_origin"`
-					ToolServer         string `json:"tool_server"`
-					TrustLevel         string `json:"trust_level"`
-				} `json:"bootstrap,omitempty"`
-				Context *struct {
-					CapabilityId string `json:"capability_id"`
-					ProcessId    string `json:"process_id"`
-					RuntimeId    string `json:"runtime_id"`
-				} `json:"context,omitempty"`
-				EvidenceId *string `json:"evidence_id,omitempty"`
-				FindingId  *string `json:"finding_id,omitempty"`
-				Kind       *string `json:"kind,omitempty"`
-				Nonce      *struct {
-					Operation struct {
-						Attachments []struct {
-							BrokerAttempt *struct {
-								AttemptId         string `json:"attempt_id"`
-								OperationId       string `json:"operation_id"`
-								TransportId       string `json:"transport_id"`
-								TransportKeyEpoch int64  `json:"transport_key_epoch"`
-							} `json:"BrokerAttempt,omitempty"`
-							BudgetHoldId                   *string `json:"BudgetHoldId,omitempty"`
-							ExecutionNonceId               *string `json:"ExecutionNonceId,omitempty"`
-							ExecutionNonceIssuanceDigest   *string `json:"ExecutionNonceIssuanceDigest,omitempty"`
-							ExecutionNoncePreflightDigest  *string `json:"ExecutionNoncePreflightDigest,omitempty"`
-							RuntimeParticipantLedgerDigest *string `json:"RuntimeParticipantLedgerDigest,omitempty"`
-							ToolOutcomeId                  *string `json:"ToolOutcomeId,omitempty"`
-						} `json:"attachments"`
-						Binding struct {
-							AuthenticatedTenantId       string `json:"authenticated_tenant_id"`
-							AuthorizationCapabilityHash string `json:"authorization_capability_hash"`
-							CapabilityId                string `json:"capability_id"`
-							CoordinatorAuthorityId      string `json:"coordinator_authority_id"`
-							EffectClass                 string `json:"effect_class"`
-							Kind                        string `json:"kind"`
-							OperationId                 string `json:"operation_id"`
-							PolicyHash                  string `json:"policy_hash"`
-							RequestBinding              struct {
-								ActionParameterHash     string `json:"action_parameter_hash"`
-								ImmutableRequestHash    string `json:"immutable_request_hash"`
-								ParticipantRequirements struct {
-									Approval                 bool `json:"approval"`
-									AuthorizationConsumption bool `json:"authorization_consumption"`
-									BrokerAttempt            bool `json:"broker_attempt"`
-									BudgetCapture            bool `json:"budget_capture"`
-									ExecutionNonce           bool `json:"execution_nonce"`
-									Obligation               bool `json:"obligation"`
-									ObservationAttemptZero   bool `json:"observation_attempt_zero"`
-									OutcomeEligibility       bool `json:"outcome_eligibility"`
-									Payment                  bool `json:"payment"`
-								} `json:"participant_requirements"`
-								RequestBindingHash string `json:"request_binding_hash"`
-							} `json:"request_binding"`
-							RequestId              string `json:"request_id"`
-							RequestNamespaceDigest string `json:"request_namespace_digest"`
-						} `json:"binding"`
-						CoordinatorLeaseEpoch int64 `json:"coordinator_lease_epoch"`
-						DispatchCommit        struct {
-							CommittedVersion      int64  `json:"committed_version"`
-							CoordinatorLeaseEpoch int64  `json:"coordinator_lease_epoch"`
-							CoordinatorLeaseId    string `json:"coordinator_lease_id"`
-							DispatchLaunch        struct {
-								NativeLaunch  *interface{} `json:"native_launch"`
-								WorkerProfile *interface{} `json:"worker_profile"`
-							} `json:"dispatch_launch"`
-							ProviderAttempt struct {
-								AttemptId         string `json:"attempt_id"`
-								OperationId       string `json:"operation_id"`
-								TransportId       string `json:"transport_id"`
-								TransportKeyEpoch int64  `json:"transport_key_epoch"`
-							} `json:"provider_attempt"`
-							StoreFence struct {
-								LeaseId    string `json:"lease_id"`
-								OwnerEpoch int64  `json:"owner_epoch"`
-								StoreUuid  string `json:"store_uuid"`
-							} `json:"store_fence"`
-						} `json:"dispatch_commit"`
-						DispatchState  string       `json:"dispatch_state"`
-						LastError      *interface{} `json:"last_error"`
-						Schema         string       `json:"schema"`
-						State          string       `json:"state"`
-						TerminalReplay struct {
-							Receipt struct {
-								ProjectionDigest string `json:"projection_digest"`
-								ReceiptId        string `json:"receipt_id"`
-							} `json:"receipt"`
-						} `json:"terminal_replay"`
-						Version int64 `json:"version"`
-					} `json:"operation"`
-					ReservedAtUnixMs int64 `json:"reserved_at_unix_ms"`
-					SignedNonce      struct {
-						Nonce struct {
-							BoundTo struct {
-								CapabilityId  string `json:"capability_id"`
-								ParameterHash string `json:"parameter_hash"`
-								RequestId     string `json:"request_id"`
-								SubjectId     string `json:"subject_id"`
-								ToolName      string `json:"tool_name"`
-								ToolServer    string `json:"tool_server"`
-							} `json:"bound_to"`
-							ExpiresAt int64  `json:"expires_at"`
-							IssuedAt  int64  `json:"issued_at"`
-							NonceId   string `json:"nonce_id"`
-							Schema    string `json:"schema"`
-						} `json:"nonce"`
-						Signature string `json:"signature"`
-					} `json:"signed_nonce"`
-					VerifiedAtUnixMs int64 `json:"verified_at_unix_ms"`
-				} `json:"nonce,omitempty"`
-				ObservedAtUnixMs *int64 `json:"observed_at_unix_ms,omitempty"`
-				Operation        *struct {
-					Binding struct {
-						AuthenticatedTenantId       string `json:"authenticated_tenant_id"`
-						AuthorizationCapabilityHash string `json:"authorization_capability_hash"`
-						CapabilityId                string `json:"capability_id"`
-						CoordinatorAuthorityId      string `json:"coordinator_authority_id"`
-						EffectClass                 string `json:"effect_class"`
-						Kind                        string `json:"kind"`
-						OperationId                 string `json:"operation_id"`
-						PolicyHash                  string `json:"policy_hash"`
-						RequestBinding              struct {
-							ActionParameterHash     string `json:"action_parameter_hash"`
-							ImmutableRequestHash    string `json:"immutable_request_hash"`
-							ParticipantRequirements struct {
-								Approval                 bool `json:"approval"`
-								AuthorizationConsumption bool `json:"authorization_consumption"`
-								BrokerAttempt            bool `json:"broker_attempt"`
-								BudgetCapture            bool `json:"budget_capture"`
-								ExecutionNonce           bool `json:"execution_nonce"`
-								Obligation               bool `json:"obligation"`
-								ObservationAttemptZero   bool `json:"observation_attempt_zero"`
-								OutcomeEligibility       bool `json:"outcome_eligibility"`
-								Payment                  bool `json:"payment"`
-							} `json:"participant_requirements"`
-							RequestBindingHash string `json:"request_binding_hash"`
-						} `json:"request_binding"`
-						RequestId              string `json:"request_id"`
-						RequestNamespaceDigest string `json:"request_namespace_digest"`
-					} `json:"binding"`
-					DispatchCommit struct {
-						CommittedVersion      int64  `json:"committed_version"`
-						CoordinatorLeaseEpoch int64  `json:"coordinator_lease_epoch"`
-						CoordinatorLeaseId    string `json:"coordinator_lease_id"`
-						DispatchLaunch        struct {
-							NativeLaunch  *interface{} `json:"native_launch"`
-							WorkerProfile *interface{} `json:"worker_profile"`
-						} `json:"dispatch_launch"`
-						ProviderAttempt struct {
-							AttemptId         string `json:"attempt_id"`
-							OperationId       string `json:"operation_id"`
-							TransportId       string `json:"transport_id"`
-							TransportKeyEpoch int64  `json:"transport_key_epoch"`
-						} `json:"provider_attempt"`
-						StoreFence struct {
-							LeaseId    string `json:"lease_id"`
-							OwnerEpoch int64  `json:"owner_epoch"`
-							StoreUuid  string `json:"store_uuid"`
-						} `json:"store_fence"`
-					} `json:"dispatch_commit"`
-					DispatchState                string `json:"dispatch_state"`
-					ExecutionNonceIssuanceDigest string `json:"execution_nonce_issuance_digest"`
-					History                      []struct {
-						Claim struct {
-							Intent struct {
-								EpisodeId          string `json:"episodeId"`
-								ExpectationId      string `json:"expectationId"`
-								GrantIndex         int64  `json:"grantIndex"`
-								Phase              string `json:"phase"`
-								PlanDigest         string `json:"planDigest"`
-								RequestBindingHash string `json:"requestBindingHash"`
-								Resources          []struct {
-									ArtifactDigest string `json:"artifactDigest"`
-									Kind           string `json:"kind"`
-									ResourceId     string `json:"resourceId"`
-								} `json:"resources"`
-								RuntimeAuthorityId string `json:"runtimeAuthorityId"`
-							} `json:"intent"`
-							LedgerDigest     string `json:"ledgerDigest"`
-							OperationId      string `json:"operationId"`
-							RecordedAtUnixMs int64  `json:"recordedAtUnixMs"`
-							Schema           string `json:"schema"`
-						} `json:"claim"`
-						History struct {
-							Disposition string `json:"disposition"`
-							Intent      struct {
-								EpisodeId          string `json:"episodeId"`
-								ExpectationId      string `json:"expectationId"`
-								GrantIndex         int64  `json:"grantIndex"`
-								Phase              string `json:"phase"`
-								PlanDigest         string `json:"planDigest"`
-								RequestBindingHash string `json:"requestBindingHash"`
-								Resources          []struct {
-									ArtifactDigest string `json:"artifactDigest"`
-									Kind           string `json:"kind"`
-									ResourceId     string `json:"resourceId"`
-								} `json:"resources"`
-								RuntimeAuthorityId string `json:"runtimeAuthorityId"`
-							} `json:"intent"`
-							Reference struct {
-								ClaimDigest string `json:"claimDigest"`
-								EpisodeId   string `json:"episodeId"`
-								OperationId string `json:"operationId"`
-							} `json:"reference"`
-						} `json:"history"`
-						Operation struct {
-							Attachments []struct {
-								BrokerAttempt *struct {
-									AttemptId         string `json:"attempt_id"`
-									OperationId       string `json:"operation_id"`
-									TransportId       string `json:"transport_id"`
-									TransportKeyEpoch int64  `json:"transport_key_epoch"`
-								} `json:"BrokerAttempt,omitempty"`
-								ExecutionNonceIssuanceDigest   *string `json:"ExecutionNonceIssuanceDigest,omitempty"`
-								ExecutionNoncePreflightDigest  *string `json:"ExecutionNoncePreflightDigest,omitempty"`
-								RuntimeParticipantLedgerDigest *string `json:"RuntimeParticipantLedgerDigest,omitempty"`
-							} `json:"attachments"`
-							Binding struct {
-								AuthenticatedTenantId       string `json:"authenticated_tenant_id"`
-								AuthorizationCapabilityHash string `json:"authorization_capability_hash"`
-								CapabilityId                string `json:"capability_id"`
-								CoordinatorAuthorityId      string `json:"coordinator_authority_id"`
-								EffectClass                 string `json:"effect_class"`
-								Kind                        string `json:"kind"`
-								OperationId                 string `json:"operation_id"`
-								PolicyHash                  string `json:"policy_hash"`
-								RequestBinding              struct {
-									ActionParameterHash     string `json:"action_parameter_hash"`
-									ImmutableRequestHash    string `json:"immutable_request_hash"`
-									ParticipantRequirements struct {
-										Approval                 bool `json:"approval"`
-										AuthorizationConsumption bool `json:"authorization_consumption"`
-										BrokerAttempt            bool `json:"broker_attempt"`
-										BudgetCapture            bool `json:"budget_capture"`
-										ExecutionNonce           bool `json:"execution_nonce"`
-										Obligation               bool `json:"obligation"`
-										ObservationAttemptZero   bool `json:"observation_attempt_zero"`
-										OutcomeEligibility       bool `json:"outcome_eligibility"`
-										Payment                  bool `json:"payment"`
-									} `json:"participant_requirements"`
-									RequestBindingHash string `json:"request_binding_hash"`
-								} `json:"request_binding"`
-								RequestId              string `json:"request_id"`
-								RequestNamespaceDigest string `json:"request_namespace_digest"`
-							} `json:"binding"`
-							CoordinatorLeaseEpoch int64        `json:"coordinator_lease_epoch"`
-							DispatchCommit        *interface{} `json:"dispatch_commit"`
-							DispatchState         string       `json:"dispatch_state"`
-							LastError             *interface{} `json:"last_error"`
-							Schema                string       `json:"schema"`
-							State                 string       `json:"state"`
-							TerminalReplay        *interface{} `json:"terminal_replay"`
-							Version               int64        `json:"version"`
-						} `json:"operation"`
-					} `json:"history"`
-					State          string `json:"state"`
-					TerminalReplay struct {
-						Receipt struct {
-							ProjectionDigest string `json:"projection_digest"`
-							ReceiptId        string `json:"receipt_id"`
-						} `json:"receipt"`
-					} `json:"terminal_replay"`
-					Version int64 `json:"version"`
-				} `json:"operation,omitempty"`
-				Path       *string `json:"path,omitempty"`
-				ReceiptLog *struct {
-					Checkpoint struct {
-						Body struct {
-							BatchEndSeq   int64  `json:"batch_end_seq"`
-							BatchStartSeq int64  `json:"batch_start_seq"`
-							ChainRoot     string `json:"chain_root"`
-							CheckpointSeq int64  `json:"checkpoint_seq"`
-							IssuedAt      int64  `json:"issued_at"`
-							KernelKey     string `json:"kernel_key"`
-							MerkleRoot    string `json:"merkle_root"`
-							Schema        string `json:"schema"`
-							TreeSize      int64  `json:"tree_size"`
-						} `json:"body"`
-						Signature string `json:"signature"`
-					} `json:"checkpoint"`
-					Inclusion struct {
-						CheckpointSeq int64  `json:"checkpoint_seq"`
-						LeafIndex     int64  `json:"leaf_index"`
-						MerkleRoot    string `json:"merkle_root"`
-						Proof         struct {
-							AuditPath []string `json:"audit_path"`
-							LeafIndex int64    `json:"leaf_index"`
-							TreeSize  int64    `json:"tree_size"`
-						} `json:"proof"`
-						ReceiptSeq int64 `json:"receipt_seq"`
-					} `json:"inclusion"`
-				} `json:"receipt_log,omitempty"`
-				Record  *string `json:"record,omitempty"`
-				Request *struct {
-					Arguments struct {
-						MessageKey string `json:"message_key"`
-						Payload    struct {
-							From string `json:"from"`
-						} `json:"payload"`
-					} `json:"arguments"`
-					KnownOutcomeOnly bool   `json:"known_outcome_only"`
-					OperationKey     string `json:"operation_key"`
-					ServerId         string `json:"server_id"`
-					ToolName         string `json:"tool_name"`
-				} `json:"request,omitempty"`
-				Response *struct {
-					ExecutionNonceJson *interface{} `json:"execution_nonce_json"`
-					Output             struct {
-						Kind  string `json:"kind"`
-						Value struct {
-							Sequence string `json:"sequence"`
-							Status   string `json:"status"`
-						} `json:"value"`
-					} `json:"output"`
-					Reason        *interface{} `json:"reason"`
-					ReceiptJson   string       `json:"receipt_json"`
-					RequestId     string       `json:"request_id"`
-					TerminalState struct {
-						State string `json:"state"`
-					} `json:"terminal_state"`
-					Verdict string `json:"verdict"`
-				} `json:"response,omitempty"`
-				RuntimeId    *string `json:"runtime_id,omitempty"`
-				Schema       *string `json:"schema,omitempty"`
-				TransitionId *string `json:"transition_id,omitempty"`
-				Value        *string `json:"value,omitempty"`
-			} `json:"parameters"`
+			ParameterHash string      `json:"parameter_hash"`
+			Parameters    interface{} `json:"parameters"`
 		} `json:"action"`
+		ActorChain *[]struct {
+			ActorId   string  `json:"actor_id"`
+			ActorKind *string `json:"actor_kind,omitempty"`
+		} `json:"actor_chain,omitempty"`
 		BoundaryClass string `json:"boundary_class"`
 		CapabilityId  string `json:"capability_id"`
 		ContentHash   string `json:"content_hash"`
 		Decision      *struct {
+			Guard   *string `json:"guard,omitempty"`
 			Reason  *string `json:"reason,omitempty"`
 			Verdict string  `json:"verdict"`
 		} `json:"decision,omitempty"`
@@ -24927,500 +23245,19 @@ type ReceiptReceiptBody struct {
 			GuardName string  `json:"guard_name"`
 			Verdict   bool    `json:"verdict"`
 		} `json:"evidence,omitempty"`
-		KernelKey string `json:"kernel_key"`
-		Metadata  *struct {
-			ActiveDefenseBody *struct {
-				Body struct {
-					DispatchAuthorizationHash []int64 `json:"dispatch_authorization_hash"`
-					Effects                   []struct {
-						Effect struct {
-							ContributionHash        []int64 `json:"contribution_hash"`
-							EffectId                string  `json:"effect_id"`
-							Kind                    string  `json:"kind"`
-							ObservedBaseVersionHash []int64 `json:"observed_base_version_hash"`
-							Ordinal                 int64   `json:"ordinal"`
-							Target                  struct {
-								SessionId  string `json:"session_id"`
-								TargetType string `json:"target_type"`
-							} `json:"target"`
-						} `json:"effect"`
-						Outcome struct {
-							ResultingVersionHash []int64 `json:"resulting_version_hash"`
-							State                string  `json:"state"`
-						} `json:"outcome"`
-					} `json:"effects"`
-					ErrorCode         *interface{} `json:"error_code"`
-					ExecutionDispatch struct {
-						ActionId                     string  `json:"action_id"`
-						AdmissionArtifactFingerprint []int64 `json:"admission_artifact_fingerprint"`
-						Approval                     struct {
-							AdmissionOperationId      string  `json:"admission_operation_id"`
-							AdmissionOperationVersion int64   `json:"admission_operation_version"`
-							ApprovalMode              string  `json:"approval_mode"`
-							ApprovalSetHash           []int64 `json:"approval_set_hash"`
-						} `json:"approval"`
-						AuthorizationCapabilityHash []int64 `json:"authorization_capability_hash"`
-						AuthorizedAtUnixMs          int64   `json:"authorized_at_unix_ms"`
-						DispatchId                  string  `json:"dispatch_id"`
-						ExecutorAuthorityGeneration int64   `json:"executor_authority_generation"`
-						ExecutorAuthorityId         string  `json:"executor_authority_id"`
-						GovernedIntentHash          []int64 `json:"governed_intent_hash"`
-						PlanHash                    []int64 `json:"plan_hash"`
-						PolicyDecisionHash          []int64 `json:"policy_decision_hash"`
-						SchemaVersion               int64   `json:"schema_version"`
-						TenantId                    string  `json:"tenant_id"`
-					} `json:"execution_dispatch"`
-					FinalState string `json:"final_state"`
-					Header     struct {
-						OccurredAtUnixMs int64    `json:"occurred_at_unix_ms"`
-						PriorReceiptIds  []string `json:"prior_receipt_ids"`
-						SchemaVersion    int64    `json:"schema_version"`
-						TenantId         string   `json:"tenant_id"`
-						TransitionId     string   `json:"transition_id"`
-					} `json:"header"`
-					Response struct {
-						ActionId            string  `json:"action_id"`
-						AffectedSetHash     []int64 `json:"affected_set_hash"`
-						PlanExpiresAtUnixMs int64   `json:"plan_expires_at_unix_ms"`
-						PlanHash            []int64 `json:"plan_hash"`
-						Policy              struct {
-							PolicyHash    []int64 `json:"policy_hash"`
-							PolicyVersion string  `json:"policy_version"`
-						} `json:"policy"`
-						TriggerFindingHash      []int64 `json:"trigger_finding_hash"`
-						TriggerFindingId        string  `json:"trigger_finding_id"`
-						TriggerFindingReceiptId string  `json:"trigger_finding_receipt_id"`
-					} `json:"response"`
-					ResponseBodyHash   []int64 `json:"response_body_hash"`
-					ResponseGeneration int64   `json:"response_generation"`
-				} `json:"body"`
-				Kind string `json:"kind"`
-			} `json:"active_defense_body,omitempty"`
-			ActiveDefenseEvidenceId *string `json:"active_defense_evidence_id,omitempty"`
-			AdmissionOperation      *struct {
-				CompensationStatus        string `json:"compensation_status"`
-				CoordinatorLeaseEpoch     int64  `json:"coordinator_lease_epoch"`
-				CoordinatorLeaseId        string `json:"coordinator_lease_id"`
-				OperationId               string `json:"operation_id"`
-				ProjectedDispatchState    string `json:"projected_dispatch_state"`
-				ProjectedOperationVersion int64  `json:"projected_operation_version"`
-				ProjectedState            string `json:"projected_state"`
-				RequestBindingHash        string `json:"request_binding_hash"`
-				RequestId                 string `json:"request_id"`
-				RequestNamespaceDigest    string `json:"request_namespace_digest"`
-				RetainedDispatchCommit    struct {
-					CommittedVersion      int64  `json:"committed_version"`
-					CoordinatorLeaseEpoch int64  `json:"coordinator_lease_epoch"`
-					CoordinatorLeaseId    string `json:"coordinator_lease_id"`
-					DispatchLaunch        struct {
-						NativeLaunch  *interface{} `json:"native_launch"`
-						WorkerProfile *interface{} `json:"worker_profile"`
-					} `json:"dispatch_launch"`
-					ProviderAttempt struct {
-						AttemptId         string `json:"attempt_id"`
-						OperationId       string `json:"operation_id"`
-						TransportId       string `json:"transport_id"`
-						TransportKeyEpoch int64  `json:"transport_key_epoch"`
-					} `json:"provider_attempt"`
-					StoreFence struct {
-						LeaseId    string `json:"lease_id"`
-						OwnerEpoch int64  `json:"owner_epoch"`
-						StoreUuid  string `json:"store_uuid"`
-					} `json:"store_fence"`
-				} `json:"retained_dispatch_commit"`
-				Schema     string `json:"schema"`
-				StoreFence struct {
-					LeaseId    string `json:"lease_id"`
-					OwnerEpoch int64  `json:"owner_epoch"`
-					StoreUuid  string `json:"store_uuid"`
-				} `json:"store_fence"`
-				ToolOutcomeId      string `json:"tool_outcome_id"`
-				ToolOutcomeVersion int64  `json:"tool_outcome_version"`
-				TrustedTimeUnixMs  int64  `json:"trusted_time_unix_ms"`
-			} `json:"admission_operation,omitempty"`
-			Attribution *struct {
-				DelegationDepth int64  `json:"delegation_depth"`
-				GrantIndex      int64  `json:"grant_index"`
-				IssuerKey       string `json:"issuer_key"`
-				SubjectKey      string `json:"subject_key"`
-			} `json:"attribution,omitempty"`
-			BudgetAuthority *struct {
-				Authority struct {
-					AuthorityId string `json:"authority_id"`
-					LeaseEpoch  int64  `json:"lease_epoch"`
-					LeaseId     string `json:"lease_id"`
-				} `json:"authority"`
-				AuthorityProfile string `json:"authority_profile"`
-				Authorize        struct {
-					BudgetCommitIndex       int64  `json:"budget_commit_index"`
-					CommittedCostUnitsAfter int64  `json:"committed_cost_units_after"`
-					EventId                 string `json:"event_id"`
-					ExposureUnits           int64  `json:"exposure_units"`
-				} `json:"authorize"`
-				BudgetTerm      string `json:"budget_term"`
-				CleanupCustody  string `json:"cleanup_custody"`
-				GuaranteeLevel  string `json:"guarantee_level"`
-				HoldId          string `json:"hold_id"`
-				MeteringProfile string `json:"metering_profile"`
-				Terminal        struct {
-					BudgetCommitIndex       int64  `json:"budget_commit_index"`
-					CommittedCostUnitsAfter int64  `json:"committed_cost_units_after"`
-					Disposition             string `json:"disposition"`
-					EventId                 string `json:"event_id"`
-					ExposureUnits           int64  `json:"exposure_units"`
-					RealizedSpendUnits      int64  `json:"realized_spend_units"`
-				} `json:"terminal"`
-			} `json:"budget_authority,omitempty"`
-			ChioReceiptSigningNonce *string `json:"chio_receipt_signing_nonce,omitempty"`
-			ChioRuntime             *struct {
-				Accepted             *bool        `json:"accepted,omitempty"`
-				AdmissionId          *string      `json:"admission_id,omitempty"`
-				Destructive          *bool        `json:"destructive,omitempty"`
-				FailureCode          *interface{} `json:"failure_code"`
-				FederationTreatyDsse *struct {
-					CapabilityLeaseRef struct {
-						ExpiresAtUnixMs int64  `json:"expires_at_unix_ms"`
-						Issuer          string `json:"issuer"`
-						LeaseId         string `json:"lease_id"`
-					} `json:"capability_lease_ref"`
-					ConsistencyAnchor    string `json:"consistency_anchor"`
-					ConsistencyModel     string `json:"consistency_model"`
-					CrossOrgVisibility   string `json:"cross_org_visibility"`
-					GovernanceReceiptRef struct {
-						Digest struct {
-							Alg   string `json:"alg"`
-							Value string `json:"value"`
-						} `json:"digest"`
-						KernelId  string `json:"kernel_id"`
-						ReceiptId string `json:"receipt_id"`
-					} `json:"governance_receipt_ref"`
-					PolicyEvaluationSummary struct {
-						JointDisposition string `json:"joint_disposition"`
-						ServerAVerdict   struct {
-							PolicyId      string `json:"policy_id"`
-							PolicyVersion string `json:"policy_version"`
-							Verdict       string `json:"verdict"`
-						} `json:"server_a_verdict"`
-						ServerBVerdict struct {
-							PolicyId      string `json:"policy_id"`
-							PolicyVersion string `json:"policy_version"`
-							Verdict       string `json:"verdict"`
-						} `json:"server_b_verdict"`
-					} `json:"policy_evaluation_summary"`
-					TreatyBindingRef struct {
-						ActionClassId            string   `json:"action_class_id"`
-						AdmissionReportSha256    string   `json:"admission_report_sha256"`
-						ConsistencyModel         string   `json:"consistency_model"`
-						ContinuationSha256       string   `json:"continuation_sha256"`
-						GovernanceRefs           []string `json:"governance_refs"`
-						LadderIntersectionSha256 string   `json:"ladder_intersection_sha256"`
-						LeaseRefs                []string `json:"lease_refs"`
-						LineageBundleSha256      string   `json:"lineage_bundle_sha256"`
-						LocalReceiptSha256       string   `json:"local_receipt_sha256"`
-						OutcomeSha256            string   `json:"outcome_sha256"`
-						RemoteReceiptSha256      string   `json:"remote_receipt_sha256"`
-						RequestSha256            string   `json:"request_sha256"`
-						SignerKernelIds          []string `json:"signer_kernel_ids"`
-						TreatyId                 string   `json:"treaty_id"`
-						TreatyScopeSha256        string   `json:"treaty_scope_sha256"`
-					} `json:"treaty_binding_ref"`
-				} `json:"federation_treaty_dsse,omitempty"`
-				GovernanceReceiptId  *string `json:"governance_receipt_id,omitempty"`
-				IdentityDisposition  *string `json:"identity_disposition,omitempty"`
-				LeaseId              *string `json:"lease_id,omitempty"`
-				OperationOwnedReplay *struct {
-					BundleSha256 string `json:"bundle_sha256"`
-					PlanSha256   string `json:"plan_sha256"`
-					Reference    struct {
-						ClaimDigest string `json:"claimDigest"`
-						EpisodeId   string `json:"episodeId"`
-						OperationId string `json:"operationId"`
-					} `json:"reference"`
-					ResourcesSha256      string `json:"resources_sha256"`
-					SwarmEvidenceSha256  string `json:"swarm_evidence_sha256"`
-					TreatyEvidenceSha256 string `json:"treaty_evidence_sha256"`
-				} `json:"operation_owned_replay,omitempty"`
-				StepIndex                   *int64  `json:"step_index,omitempty"`
-				TrustBundleSha256           *string `json:"trust_bundle_sha256,omitempty"`
-				VerificationContextSha256   *string `json:"verification_context_sha256,omitempty"`
-				VerifiedSwarmRequestBinding *struct {
-					CapabilitySha256   string `json:"capability_sha256"`
-					EvidenceRefsSha256 string `json:"evidence_refs_sha256"`
-					GraphId            string `json:"graph_id"`
-					ScopeSha256        string `json:"scope_sha256"`
-					TaskId             string `json:"task_id"`
-				} `json:"verified_swarm_request_binding,omitempty"`
-				VerifiedSwarmRouteMetadata *struct {
-					Route struct {
-						Bridge         string `json:"bridge"`
-						ProtocolTarget string `json:"protocolTarget"`
-						SelectedRoute  string `json:"selectedRoute"`
-					} `json:"route"`
-				} `json:"verified_swarm_route_metadata,omitempty"`
-				WorkflowGrantId *string `json:"workflow_grant_id,omitempty"`
-				WorkflowId      *string `json:"workflow_id,omitempty"`
-			} `json:"chio_runtime,omitempty"`
-			DeliveryContract *struct {
-				ExpectedDigest string `json:"expected_digest"`
-				ObservedDigest string `json:"observed_digest"`
-				Result         string `json:"result"`
-				Schema         string `json:"schema"`
-			} `json:"delivery_contract,omitempty"`
-			ExecutionNonce *struct {
-				Stage          string `json:"stage"`
-				ToolDispatched bool   `json:"tool_dispatched"`
-			} `json:"execution_nonce,omitempty"`
-			Financial *struct {
-				BudgetRemaining int64 `json:"budget_remaining"`
-				BudgetTotal     int64 `json:"budget_total"`
-				CostBreakdown   struct {
-					Payment struct {
-						AuthorizationId     string       `json:"authorization_id"`
-						BudgetExposureUnits int64        `json:"budget_exposure_units"`
-						PreauthorizedUnits  int64        `json:"preauthorized_units"`
-						PricingFailure      *interface{} `json:"pricing_failure"`
-						Rail                string       `json:"rail"`
-						RailMode            string       `json:"rail_mode"`
-						RecordedUnits       int64        `json:"recorded_units"`
-						ReportedCost        struct {
-							Currency string `json:"currency"`
-							Units    int64  `json:"units"`
-						} `json:"reported_cost"`
-						TransactionId string `json:"transaction_id"`
-					} `json:"payment"`
-				} `json:"cost_breakdown"`
-				CostCharged      int64  `json:"cost_charged"`
-				Currency         string `json:"currency"`
-				DelegationDepth  int64  `json:"delegation_depth"`
-				GrantIndex       int64  `json:"grant_index"`
-				PaymentReference string `json:"payment_reference"`
-				RootBudgetHolder string `json:"root_budget_holder"`
-				SettlementStatus string `json:"settlement_status"`
-			} `json:"financial,omitempty"`
-			FindingDelivery *struct {
-				AcceptedBidEnvelopeSha256       string `json:"accepted_bid_envelope_sha256"`
-				AuthoritativePaymentOperationId string `json:"authoritative_payment_operation_id"`
-				DigestCheck                     string `json:"digest_check"`
-				FindingId                       string `json:"finding_id"`
-				ListingId                       string `json:"listing_id"`
-				MediaTypeCheck                  string `json:"media_type_check"`
-				PurchaseIntentId                string `json:"purchase_intent_id"`
-				ReservationId                   string `json:"reservation_id"`
-				Schema                          string `json:"schema"`
-				SettlementMode                  string `json:"settlement_mode"`
-				StatusProof                     struct {
-					FeedId                    string `json:"feed_id"`
-					KeyDomainNonce            int64  `json:"key_domain_nonce"`
-					MapEpoch                  int64  `json:"map_epoch"`
-					NonInclusionCheckedAt     int64  `json:"non_inclusion_checked_at"`
-					ProofSha256               string `json:"proof_sha256"`
-					RootHash                  string `json:"root_hash"`
-					StatusEpochArtifactSha256 string `json:"status_epoch_artifact_sha256"`
-				} `json:"status_proof"`
-				TransformProfile             string `json:"transform_profile"`
-				VenueAdmissionEnvelopeSha256 string `json:"venue_admission_envelope_sha256"`
-			} `json:"finding_delivery,omitempty"`
-			FindingPurchaseReplaySnapshot *struct {
-				Purchase struct {
-					AcceptedBidEnvelopeSha256 string `json:"accepted_bid_envelope_sha256"`
-					AcceptedPrice             struct {
-						Currency string `json:"currency"`
-						Units    int64  `json:"units"`
-					} `json:"accepted_price"`
-					AuthoritativePaymentOperationId string `json:"authoritative_payment_operation_id"`
-					ExpectedStatusFeedId            string `json:"expected_status_feed_id"`
-					FindingId                       string `json:"finding_id"`
-					ListingId                       string `json:"listing_id"`
-					PayerKeyHex                     string `json:"payer_key_hex"`
-					PayloadMediaType                string `json:"payload_media_type"`
-					PayloadSha256                   string `json:"payload_sha256"`
-					PurchaseIntentId                string `json:"purchase_intent_id"`
-					ReservationId                   string `json:"reservation_id"`
-					StatusProof                     struct {
-						FeedId                      string `json:"feed_id"`
-						KeyDomainNonce              int64  `json:"key_domain_nonce"`
-						MapEpoch                    int64  `json:"map_epoch"`
-						NonInclusionCheckedAt       int64  `json:"non_inclusion_checked_at"`
-						OperatorAuthorizationSha256 string `json:"operator_authorization_sha256"`
-						ProofSha256                 string `json:"proof_sha256"`
-						RootHash                    string `json:"root_hash"`
-						ServiceBondEvidenceSha256   string `json:"service_bond_evidence_sha256"`
-						StatusEpochArtifactSha256   string `json:"status_epoch_artifact_sha256"`
-						StatusEpochId               string `json:"status_epoch_id"`
-					} `json:"status_proof"`
-					VenueAdmissionEnvelopeSha256 string `json:"venue_admission_envelope_sha256"`
-				} `json:"purchase"`
-				Schema string `json:"schema"`
-			} `json:"finding_purchase_replay_snapshot,omitempty"`
-			GovernedTransaction *struct {
-				Approval *struct {
-					ApprovalArtifactDigest string `json:"approval_artifact_digest"`
-					Approved               bool   `json:"approved"`
-					ApproverKey            string `json:"approver_key"`
-					TokenId                string `json:"token_id"`
-				} `json:"approval,omitempty"`
-				Autonomy *struct {
-					DelegationBondId string `json:"delegationBondId"`
-					Tier             string `json:"tier"`
-				} `json:"autonomy,omitempty"`
-				CallChain *struct {
-					ChainId          string   `json:"chainId"`
-					DelegatorSubject string   `json:"delegatorSubject"`
-					EvidenceClass    string   `json:"evidenceClass"`
-					EvidenceSources  []string `json:"evidenceSources"`
-					OriginSubject    string   `json:"originSubject"`
-					ParentReceiptId  string   `json:"parentReceiptId"`
-					ParentRequestId  string   `json:"parentRequestId"`
-					UpstreamProof    struct {
-						ChainId          string `json:"chainId"`
-						DelegatorSubject string `json:"delegatorSubject"`
-						ExpiresAt        int64  `json:"expiresAt"`
-						IssuedAt         int64  `json:"issuedAt"`
-						OriginSubject    string `json:"originSubject"`
-						ParentReceiptId  string `json:"parentReceiptId"`
-						ParentRequestId  string `json:"parentRequestId"`
-						Signature        string `json:"signature"`
-						Signer           string `json:"signer"`
-						Subject          string `json:"subject"`
-					} `json:"upstreamProof"`
-				} `json:"call_chain,omitempty"`
-				Commerce *struct {
-					Seller                   string `json:"seller"`
-					SettlementDestinationRef string `json:"settlement_destination_ref"`
-					SharedPaymentTokenId     string `json:"shared_payment_token_id"`
-				} `json:"commerce,omitempty"`
-				EconomicAuthorization *struct {
-					AmountBounds struct {
-						ApprovedMax struct {
-							Currency string `json:"currency"`
-							Units    int64  `json:"units"`
-						} `json:"approved_max"`
-						HoldAmount struct {
-							Currency string `json:"currency"`
-							Units    int64  `json:"units"`
-						} `json:"hold_amount"`
-						SettlementCap struct {
-							Currency string `json:"currency"`
-							Units    int64  `json:"units"`
-						} `json:"settlement_cap"`
-					} `json:"amount_bounds"`
-					Budget struct {
-						BudgetRemaining  int64  `json:"budget_remaining"`
-						BudgetTotal      int64  `json:"budget_total"`
-						CostCharged      int64  `json:"cost_charged"`
-						Currency         string `json:"currency"`
-						DelegationDepth  int64  `json:"delegation_depth"`
-						GrantIndex       int64  `json:"grant_index"`
-						RootBudgetHolder string `json:"root_budget_holder"`
-					} `json:"budget"`
-					CreditAuthorityDigest string `json:"credit_authority_digest"`
-					EconomicIntentDigest  string `json:"economic_intent_digest"`
-					EconomicMode          string `json:"economic_mode"`
-					LiabilityRefs         struct {
-						BondId           string `json:"bond_id"`
-						DisputePolicyRef string `json:"dispute_policy_ref"`
-						PolicyId         string `json:"policy_id"`
-					} `json:"liability_refs"`
-					Merchant struct {
-						MerchantId       string `json:"merchant_id"`
-						MerchantOfRecord string `json:"merchant_of_record"`
-						OrderRef         string `json:"order_ref"`
-					} `json:"merchant"`
-					Metering struct {
-						BillingUnit      string `json:"billing_unit"`
-						MaxBillableUnits int64  `json:"max_billable_units"`
-						MeterProfileHash string `json:"meter_profile_hash"`
-						Provider         string `json:"provider"`
-					} `json:"metering"`
-					Payee struct {
-						BeneficiaryId            string `json:"beneficiary_id"`
-						SettlementDestinationRef string `json:"settlement_destination_ref"`
-					} `json:"payee"`
-					PayeeBindingDigest string `json:"payee_binding_digest"`
-					Payer              struct {
-						CustodyProvider  string `json:"custody_provider"`
-						FundingSourceRef string `json:"funding_source_ref"`
-						ObligorRef       string `json:"obligor_ref"`
-						PartyId          string `json:"party_id"`
-					} `json:"payer"`
-					PreActionAuthorityDigest string `json:"pre_action_authority_digest"`
-					PricingBasis             struct {
-						QuoteExpiry int64  `json:"quote_expiry"`
-						QuoteHash   string `json:"quote_hash"`
-						TariffHash  string `json:"tariff_hash"`
-					} `json:"pricing_basis"`
-					Rail struct {
-						Asset                string `json:"asset"`
-						ContractOrAccountRef string `json:"contract_or_account_ref"`
-						Facilitator          string `json:"facilitator"`
-						Kind                 string `json:"kind"`
-						Network              string `json:"network"`
-					} `json:"rail"`
-					Settlement struct {
-						SettlementStatus string `json:"settlement_status"`
-					} `json:"settlement"`
-					Version string `json:"version"`
-				} `json:"economic_authorization,omitempty"`
-				IntentHash string `json:"intent_hash"`
-				IntentId   string `json:"intent_id"`
-				MaxAmount  *struct {
-					Currency string `json:"currency"`
-					Units    int64  `json:"units"`
-				} `json:"max_amount,omitempty"`
-				MeteredBilling *struct {
-					MaxBilledUnits int64 `json:"maxBilledUnits"`
-					Quote          struct {
-						BillingUnit string `json:"billingUnit"`
-						ExpiresAt   int64  `json:"expiresAt"`
-						IssuedAt    int64  `json:"issuedAt"`
-						Provider    string `json:"provider"`
-						QuoteId     string `json:"quoteId"`
-						QuotedCost  struct {
-							Currency string `json:"currency"`
-							Units    int64  `json:"units"`
-						} `json:"quotedCost"`
-						QuotedUnits int64 `json:"quotedUnits"`
-					} `json:"quote"`
-					SettlementMode string `json:"settlementMode"`
-					UsageEvidence  struct {
-						EvidenceId     string `json:"evidenceId"`
-						EvidenceKind   string `json:"evidenceKind"`
-						EvidenceSha256 string `json:"evidenceSha256"`
-						ObservedUnits  int64  `json:"observedUnits"`
-					} `json:"usageEvidence"`
-				} `json:"metered_billing,omitempty"`
-				Purpose          string `json:"purpose"`
-				RuntimeAssurance *struct {
-					EvidenceSha256 string `json:"evidenceSha256"`
-					Schema         string `json:"schema"`
-					Tier           string `json:"tier"`
-					Verifier       string `json:"verifier"`
-					VerifierFamily string `json:"verifierFamily"`
-				} `json:"runtime_assurance,omitempty"`
-				ServerId string `json:"server_id"`
-				ToolName string `json:"tool_name"`
-			} `json:"governed_transaction,omitempty"`
-			OccurredAtUnixMs *int64 `json:"occurred_at_unix_ms,omitempty"`
-			ReceiptContext   *struct {
-				RequestId              string  `json:"request_id"`
-				RequestNamespaceDigest *string `json:"request_namespace_digest,omitempty"`
-			} `json:"receipt_context,omitempty"`
-			Route *struct {
-				Bridge         string `json:"bridge"`
-				ProtocolTarget string `json:"protocolTarget"`
-				SelectedRoute  string `json:"selectedRoute"`
-			} `json:"route,omitempty"`
-		} `json:"metadata,omitempty"`
-		ObservationOutcome *string `json:"observation_outcome,omitempty"`
-		PolicyHash         string  `json:"policy_hash"`
-		ReceiptKind        string  `json:"receipt_kind"`
-		RedactionMode      string  `json:"redaction_mode"`
-		TenantId           *string `json:"tenant_id,omitempty"`
-		Timestamp          int64   `json:"timestamp"`
-		ToolName           string  `json:"tool_name"`
-		ToolOrigin         string  `json:"tool_origin"`
-		ToolServer         string  `json:"tool_server"`
-		TrustLevel         string  `json:"trust_level"`
+		Metadata           *interface{} `json:"metadata,omitempty"`
+		ObservationOutcome *string      `json:"observation_outcome,omitempty"`
+		PolicyHash         string       `json:"policy_hash"`
+		ReceiptKind        string       `json:"receipt_kind"`
+		RedactionMode      string       `json:"redaction_mode"`
+		Signer             string       `json:"signer"`
+		Subject            *string      `json:"subject,omitempty"`
+		TenantId           *string      `json:"tenant_id,omitempty"`
+		Timestamp          int64        `json:"timestamp"`
+		ToolName           string       `json:"tool_name"`
+		ToolOrigin         string       `json:"tool_origin"`
+		ToolServer         string       `json:"tool_server"`
+		TrustLevel         string       `json:"trust_level"`
 	} `json:"body"`
 	Id string `json:"id"`
 }
@@ -25459,10 +23296,6 @@ type ReceiptRecord struct {
 	// ActorChain Signed actor attribution chain. Omitted from the wire when empty.
 	ActorChain *[]ReceiptRecordActorRef `json:"actor_chain,omitempty"`
 
-	// BbsProjectionVersion Receipt-body BBS projection version bound into the receipt id when bbs_signature is present.
-	BbsProjectionVersion *ReceiptRecordBbsProjectionVersion `json:"bbs_projection_version,omitempty"`
-	BbsSignature         *ReceiptRecordBbsReceiptSignature  `json:"bbs_signature,omitempty"`
-
 	// BoundaryClass Signed runtime boundary class. `cannot_see` is planning metadata only and is not valid on signed runtime receipts.
 	BoundaryClass ReceiptRecordBoundaryClass `json:"boundary_class"`
 
@@ -25481,9 +23314,6 @@ type ReceiptRecord struct {
 	// Id Authoritative content-addressed receipt id.
 	Id string `json:"id"`
 
-	// KernelKey Kernel ML-DSA-87 public key in pk1. text (for verification without out-of-band lookup).
-	KernelKey string `json:"kernel_key"`
-
 	// Metadata Optional receipt metadata for stream/accounting/financial details. Schema-less by design (mirrors `Option<serde_json::Value>`).
 	Metadata *interface{} `json:"metadata,omitempty"`
 
@@ -25499,8 +23329,14 @@ type ReceiptRecord struct {
 	// RedactionMode Signed redaction mode applied to receipt details.
 	RedactionMode ReceiptRecordRedactionMode `json:"redaction_mode"`
 
-	// Signature ML-DSA-87 signature in sig1. text over canonical JSON of ChioReceiptSigningBody { id, body: ChioReceiptIdInput, bbs_signature? }.
+	// Signature ML-DSA-87 signature in sig1. text over canonical JSON of ChioReceiptSigningBody { id, body: ChioReceiptIdInput }.
 	Signature string `json:"signature"`
+
+	// Signer Id of the signing key. Resolve it independently under the Receipt role.
+	Signer string `json:"signer"`
+
+	// Subject Subject of the verified effective capability for this operation and tenant. Omitted when no such binding exists.
+	Subject *string `json:"subject,omitempty"`
 
 	// TenantId Tenant identifier for multi-tenant deployments. Absent in single-tenant mode; derived from the authenticated session's enterprise identity context, never from caller-provided request fields.
 	TenantId *string `json:"tenant_id,omitempty"`
@@ -25520,9 +23356,6 @@ type ReceiptRecord struct {
 	// TrustLevel Strength of kernel mediation that produced this receipt. Must cohere with receipt_kind: mediated_decision uses mediated, trace_observation uses verified, and advisory_evaluation uses advisory.
 	TrustLevel ReceiptRecordTrustLevel `json:"trust_level"`
 }
-
-// ReceiptRecordBbsProjectionVersion Receipt-body BBS projection version bound into the receipt id when bbs_signature is present.
-type ReceiptRecordBbsProjectionVersion string
 
 // ReceiptRecordBoundaryClass Signed runtime boundary class. `cannot_see` is planning metadata only and is not valid on signed runtime receipts.
 type ReceiptRecordBoundaryClass string
@@ -25547,33 +23380,6 @@ type ReceiptRecordActorRef struct {
 	ActorId   string  `json:"actor_id"`
 	ActorKind *string `json:"actor_kind,omitempty"`
 }
-
-// ReceiptRecordBbsReceiptSignature defines model for ReceiptRecordBbsReceiptSignature.
-type ReceiptRecordBbsReceiptSignature struct {
-	Algorithm          ReceiptRecordBbsReceiptSignatureAlgorithm         `json:"algorithm"`
-	Ciphersuite        ReceiptRecordBbsReceiptSignatureCiphersuite       `json:"ciphersuite"`
-	IssuerFingerprint  string                                            `json:"issuer_fingerprint"`
-	IssuerPublicKeyHex string                                            `json:"issuer_public_key_hex"`
-	MessageCount       ReceiptRecordBbsReceiptSignatureMessageCount      `json:"message_count"`
-	ProjectionVersion  ReceiptRecordBbsReceiptSignatureProjectionVersion `json:"projection_version"`
-	Schema             ReceiptRecordBbsReceiptSignatureSchema            `json:"schema"`
-	SignatureHex       string                                            `json:"signature_hex"`
-}
-
-// ReceiptRecordBbsReceiptSignatureAlgorithm defines model for ReceiptRecordBbsReceiptSignature.Algorithm.
-type ReceiptRecordBbsReceiptSignatureAlgorithm string
-
-// ReceiptRecordBbsReceiptSignatureCiphersuite defines model for ReceiptRecordBbsReceiptSignature.Ciphersuite.
-type ReceiptRecordBbsReceiptSignatureCiphersuite string
-
-// ReceiptRecordBbsReceiptSignatureMessageCount defines model for ReceiptRecordBbsReceiptSignature.MessageCount.
-type ReceiptRecordBbsReceiptSignatureMessageCount int64
-
-// ReceiptRecordBbsReceiptSignatureProjectionVersion defines model for ReceiptRecordBbsReceiptSignature.ProjectionVersion.
-type ReceiptRecordBbsReceiptSignatureProjectionVersion string
-
-// ReceiptRecordBbsReceiptSignatureSchema defines model for ReceiptRecordBbsReceiptSignature.Schema.
-type ReceiptRecordBbsReceiptSignatureSchema string
 
 // ReceiptRecordDecision The Kernel's verdict on the tool call. Internally tagged enum mirroring `Decision` in `chio-core-types` (`#[serde(tag = "verdict", rename_all = "snake_case")]`).
 type ReceiptRecordDecision struct {
@@ -31787,13 +29593,13 @@ type RegistryGovernanceCharter struct {
 		PolicyReference           string   `json:"policyReference"`
 	} `json:"authorityScope"`
 	CharterId             string                          `json:"charterId"`
-	EscalationOperatorIds *[]string                       `json:"escalationOperatorIds,omitempty"`
+	EscalationOperatorIds []string                        `json:"escalationOperatorIds"`
 	ExpiresAt             int64                           `json:"expiresAt"`
 	GoverningOperatorId   string                          `json:"governingOperatorId"`
-	GoverningOperatorName *string                         `json:"governingOperatorName,omitempty"`
+	GoverningOperatorName string                          `json:"governingOperatorName"`
 	IssuedAt              int64                           `json:"issuedAt"`
 	IssuedBy              string                          `json:"issuedBy"`
-	Note                  *string                         `json:"note,omitempty"`
+	Note                  string                          `json:"note"`
 	Schema                RegistryGovernanceCharterSchema `json:"schema"`
 }
 
@@ -31816,23 +29622,23 @@ type RegistryListing struct {
 	ListingId          string `json:"listingId"`
 	Namespace          string `json:"namespace"`
 	NamespaceOwnership struct {
-		Namespace       string  `json:"namespace"`
-		OwnerId         string  `json:"ownerId"`
-		OwnerName       *string `json:"ownerName,omitempty"`
-		RegisteredAt    int64   `json:"registeredAt"`
-		RegistryUrl     string  `json:"registryUrl"`
-		SignerPublicKey string  `json:"signerPublicKey"`
+		Namespace    string `json:"namespace"`
+		OwnerId      string `json:"ownerId"`
+		OwnerName    string `json:"ownerName"`
+		RegisteredAt int64  `json:"registeredAt"`
+		RegistryUrl  string `json:"registryUrl"`
+		Signer       string `json:"signer"`
 	} `json:"namespaceOwnership"`
 	PublishedAt int64                 `json:"publishedAt"`
 	Schema      RegistryListingSchema `json:"schema"`
 	Status      string                `json:"status"`
 	Subject     struct {
-		ActorId       string  `json:"actorId"`
-		ActorKind     string  `json:"actorKind"`
-		DisplayName   *string `json:"displayName,omitempty"`
-		HomepageUrl   *string `json:"homepageUrl,omitempty"`
-		MetadataUrl   *string `json:"metadataUrl,omitempty"`
-		ResolutionUrl *string `json:"resolutionUrl,omitempty"`
+		ActorId       string `json:"actorId"`
+		ActorKind     string `json:"actorKind"`
+		DisplayName   string `json:"displayName"`
+		HomepageUrl   string `json:"homepageUrl"`
+		MetadataUrl   string `json:"metadataUrl"`
+		ResolutionUrl string `json:"resolutionUrl"`
 	} `json:"subject"`
 }
 
@@ -31854,12 +29660,11 @@ type RegistryMarketFeeSchedule struct {
 		Currency string `json:"currency"`
 		Units    int64  `json:"units"`
 	} `json:"disputeFee"`
-	ExpiresAt              *int64  `json:"expiresAt,omitempty"`
-	FeeScheduleId          string  `json:"feeScheduleId"`
-	GoverningOperatorId    string  `json:"governingOperatorId"`
-	GoverningOperatorName  *string `json:"governingOperatorName,omitempty"`
-	IssuedAt               int64   `json:"issuedAt"`
-	IssuedBy               string  `json:"issuedBy"`
+	ExpiresAt              int64  `json:"expiresAt"`
+	FeeScheduleId          string `json:"feeScheduleId"`
+	GoverningOperatorId    string `json:"governingOperatorId"`
+	IssuedAt               int64  `json:"issuedAt"`
+	IssuedBy               string `json:"issuedBy"`
 	MarketParticipationFee struct {
 		Currency string `json:"currency"`
 		Units    int64  `json:"units"`
@@ -31872,11 +29677,7 @@ type RegistryMarketFeeSchedule struct {
 	} `json:"publicationFee"`
 	Schema RegistryMarketFeeScheduleSchema `json:"schema"`
 	Scope  struct {
-		AllowedActorKinds         *[]string `json:"allowedActorKinds,omitempty"`
-		AllowedAdmissionClasses   *[]string `json:"allowedAdmissionClasses,omitempty"`
-		AllowedListingOperatorIds *[]string `json:"allowedListingOperatorIds,omitempty"`
-		Namespace                 string    `json:"namespace"`
-		PolicyReference           *string   `json:"policyReference,omitempty"`
+		Namespace string `json:"namespace"`
 	} `json:"scope"`
 }
 
@@ -31911,24 +29712,24 @@ type RegistryTrustActivation struct {
 	AdmissionClass string `json:"admissionClass"`
 	Disposition    string `json:"disposition"`
 	Eligibility    struct {
-		AllowedActorKinds          []string  `json:"allowedActorKinds"`
-		AllowedPublisherRoles      []string  `json:"allowedPublisherRoles"`
-		AllowedStatuses            []string  `json:"allowedStatuses"`
-		PolicyReference            string    `json:"policyReference"`
-		RequireBondBacking         bool      `json:"requireBondBacking"`
-		RequireFreshListing        bool      `json:"requireFreshListing"`
-		RequiredListingOperatorIds *[]string `json:"requiredListingOperatorIds,omitempty"`
+		AllowedActorKinds          []string `json:"allowedActorKinds"`
+		AllowedPublisherRoles      []string `json:"allowedPublisherRoles"`
+		AllowedStatuses            []string `json:"allowedStatuses"`
+		PolicyReference            string   `json:"policyReference"`
+		RequireBondBacking         bool     `json:"requireBondBacking"`
+		RequireFreshListing        bool     `json:"requireFreshListing"`
+		RequiredListingOperatorIds []string `json:"requiredListingOperatorIds"`
 	} `json:"eligibility"`
-	ExpiresAt          int64   `json:"expiresAt"`
-	ListingId          string  `json:"listingId"`
-	ListingPublishedAt int64   `json:"listingPublishedAt"`
-	ListingSha256      string  `json:"listingSha256"`
-	LocalOperatorId    string  `json:"localOperatorId"`
-	LocalOperatorName  *string `json:"localOperatorName,omitempty"`
-	Namespace          string  `json:"namespace"`
-	Note               *string `json:"note,omitempty"`
-	RequestedAt        int64   `json:"requestedAt"`
-	RequestedBy        string  `json:"requestedBy"`
+	ExpiresAt          int64  `json:"expiresAt"`
+	ListingId          string `json:"listingId"`
+	ListingPublishedAt int64  `json:"listingPublishedAt"`
+	ListingSha256      string `json:"listingSha256"`
+	LocalOperatorId    string `json:"localOperatorId"`
+	LocalOperatorName  string `json:"localOperatorName"`
+	Namespace          string `json:"namespace"`
+	Note               string `json:"note"`
+	RequestedAt        int64  `json:"requestedAt"`
+	RequestedBy        string `json:"requestedBy"`
 	ReviewContext      struct {
 		Freshness struct {
 			AgeSecs     int64  `json:"ageSecs"`
@@ -31938,14 +29739,14 @@ type RegistryTrustActivation struct {
 			ValidUntil  int64  `json:"validUntil"`
 		} `json:"freshness"`
 		Publisher struct {
-			OperatorId   string  `json:"operatorId"`
-			OperatorName *string `json:"operatorName,omitempty"`
-			RegistryUrl  string  `json:"registryUrl"`
-			Role         string  `json:"role"`
+			OperatorId   string `json:"operatorId"`
+			OperatorName string `json:"operatorName"`
+			RegistryUrl  string `json:"registryUrl"`
+			Role         string `json:"role"`
 		} `json:"publisher"`
 	} `json:"reviewContext"`
-	ReviewedAt *int64                        `json:"reviewedAt,omitempty"`
-	ReviewedBy *string                       `json:"reviewedBy,omitempty"`
+	ReviewedAt int64                         `json:"reviewedAt"`
+	ReviewedBy string                        `json:"reviewedBy"`
 	Schema     RegistryTrustActivationSchema `json:"schema"`
 }
 
@@ -31990,6 +29791,12 @@ type RegulatoryReceiptExport struct {
 
 // RegulatoryReceiptExportSchema defines model for RegulatoryReceiptExport.Schema.
 type RegulatoryReceiptExportSchema string
+
+// ReleaseReleaseManifestBody defines model for ReleaseReleaseManifestBody.
+type ReleaseReleaseManifestBody struct {
+	Artifacts []string `json:"artifacts"`
+	Release   string   `json:"release"`
+}
 
 // ReleaseReleaseQualificationManifest defines model for ReleaseReleaseQualificationManifest.
 type ReleaseReleaseQualificationManifest struct {
@@ -32128,83 +29935,6 @@ type ResultStreamComplete struct {
 // ResultStreamCompleteStatus defines model for ResultStreamComplete.Status.
 type ResultStreamCompleteStatus string
 
-// RiskRiskAdjudicationJurisdictionReceiptBody defines model for RiskRiskAdjudicationJurisdictionReceiptBody.
-type RiskRiskAdjudicationJurisdictionReceiptBody struct {
-	AdjudicatorSubjects []string `json:"adjudicator_subjects"`
-	AppealAuthorityRefs []string `json:"appeal_authority_refs"`
-	CoveredDisputeTypes []string `json:"covered_dispute_types"`
-	EffectiveWindow     struct {
-		End   string `json:"end"`
-		Start string `json:"start"`
-	} `json:"effective_window"`
-	EvidenceRulesRef string `json:"evidence_rules_ref"`
-	Id               string `json:"id"`
-	IssuedAt         string `json:"issued_at"`
-	JurisdictionId   string `json:"jurisdiction_id"`
-	OrderId          string `json:"order_id"`
-	PolicyRef        string `json:"policy_ref"`
-	RemedyLimits     []struct {
-		Currency      string `json:"currency"`
-		MaximumRemedy int64  `json:"maximum_remedy"`
-	} `json:"remedy_limits"`
-	Schema             RiskRiskAdjudicationJurisdictionReceiptBodySchema `json:"schema"`
-	SlashAuthorityRefs []string                                          `json:"slash_authority_refs"`
-}
-
-// RiskRiskAdjudicationJurisdictionReceiptBodySchema defines model for RiskRiskAdjudicationJurisdictionReceiptBody.Schema.
-type RiskRiskAdjudicationJurisdictionReceiptBodySchema string
-
-// RiskRiskCollateralPositionReportBody defines model for RiskRiskCollateralPositionReportBody.
-type RiskRiskCollateralPositionReportBody struct {
-	Amount             int64                                      `json:"amount"`
-	AvailableAmount    int64                                      `json:"available_amount"`
-	ClaimPriority      string                                     `json:"claim_priority"`
-	CollateralId       string                                     `json:"collateral_id"`
-	ConsumedAmountRefs []map[string]interface{}                   `json:"consumed_amount_refs"`
-	CurrencyOrAsset    string                                     `json:"currency_or_asset"`
-	Id                 string                                     `json:"id"`
-	IssuedAt           string                                     `json:"issued_at"`
-	LockExpiry         string                                     `json:"lock_expiry"`
-	LockStart          string                                     `json:"lock_start"`
-	OrderId            string                                     `json:"order_id"`
-	ReleasePolicyRef   string                                     `json:"release_policy_ref"`
-	Schema             RiskRiskCollateralPositionReportBodySchema `json:"schema"`
-	SlashAuthorityRef  string                                     `json:"slash_authority_ref"`
-	SourceRef          string                                     `json:"source_ref"`
-	SourceType         string                                     `json:"source_type"`
-	Subject            string                                     `json:"subject"`
-}
-
-// RiskRiskCollateralPositionReportBodySchema defines model for RiskRiskCollateralPositionReportBody.Schema.
-type RiskRiskCollateralPositionReportBodySchema string
-
-// RiskRiskGuaranteeDecisionBody defines model for RiskRiskGuaranteeDecisionBody.
-type RiskRiskGuaranteeDecisionBody struct {
-	AdjudicationJurisdictionRef string   `json:"adjudication_jurisdiction_ref"`
-	BackingRefs                 []string `json:"backing_refs"`
-	BeneficiarySubject          string   `json:"beneficiary_subject"`
-	ClaimWindow                 struct {
-		End   string `json:"end"`
-		Start string `json:"start"`
-	} `json:"claim_window"`
-	CoverageDecisionRef string                              `json:"coverage_decision_ref"`
-	Currency            string                              `json:"currency"`
-	ExclusionsRef       string                              `json:"exclusions_ref"`
-	GuaranteeId         string                              `json:"guarantee_id"`
-	GuaranteeType       string                              `json:"guarantee_type"`
-	Id                  string                              `json:"id"`
-	IssuedAt            string                              `json:"issued_at"`
-	MaximumRemedy       int64                               `json:"maximum_remedy"`
-	OrderId             string                              `json:"order_id"`
-	ProviderSubject     string                              `json:"provider_subject"`
-	Schema              RiskRiskGuaranteeDecisionBodySchema `json:"schema"`
-	SlaCommitmentRef    string                              `json:"sla_commitment_ref"`
-	Verdict             string                              `json:"verdict"`
-}
-
-// RiskRiskGuaranteeDecisionBodySchema defines model for RiskRiskGuaranteeDecisionBody.Schema.
-type RiskRiskGuaranteeDecisionBodySchema string
-
 // RootAuthorityDelegationContext `chio.delegation-context.v1`: the content-addressed, unsigned record of one root exchange. It is bound into the signed root through `root_anchor.context_digest`. Decoding is strict: an unknown member at any level rejects.
 type RootAuthorityDelegationContext struct {
 	Anchor RootAuthorityDelegationContextDelegationAnchor `json:"anchor"`
@@ -32223,8 +29953,8 @@ type RootAuthorityDelegationContextSchema string
 
 // RootAuthorityDelegationContextDelegationAnchor defines model for RootAuthorityDelegationContextDelegationAnchor.
 type RootAuthorityDelegationContextDelegationAnchor struct {
-	// Alg Asymmetric JWS algorithms. `none` and the HMAC algorithms are never admitted.
-	Alg *RootAuthorityRootAnchorJwsAlgorithm `json:"alg,omitempty"`
+	// Alg A bounded JWS alg label. The protocol boundary decides which labels are admitted and how each verifies.
+	Alg *RootAuthorityRootAnchorJwsAlgLabel `json:"alg,omitempty"`
 
 	// ArtifactDigest SHA-256 digest as `sha256:` followed by 64 lowercase hex characters.
 	ArtifactDigest *RootAuthorityRootAnchorDigest `json:"artifact_digest,omitempty"`
@@ -32237,9 +29967,6 @@ type RootAuthorityDelegationContextDelegationAnchor struct {
 
 	// Issuer A bounded URI or URN, such as an issuer.
 	Issuer RootAuthorityRootAnchorUri `json:"issuer"`
-
-	// KeySnapshotDigest SHA-256 digest as `sha256:` followed by 64 lowercase hex characters.
-	KeySnapshotDigest *RootAuthorityRootAnchorDigest `json:"key_snapshot_digest,omitempty"`
 
 	// Kid A bounded identifier. NUL characters are rejected because identifiers feed NUL-delimited hash inputs.
 	Kid *RootAuthorityRootAnchorIdentifier `json:"kid,omitempty"`
@@ -32341,60 +30068,6 @@ type RootAuthorityEnterpriseProviderIdentitySubjectMapping struct {
 	TenantIdField RootAuthorityRootAnchorIdentifier `json:"tenant_id_field"`
 }
 
-// RootAuthorityIdpKeySnapshot `chio.idp-key-snapshot.v1`, signed by the exchange key. It records the key set the exchange fetched for an enterprise provider record, or took from the record's inline `jwks`, and is in force from `observed_at` until the next snapshot for the same issuer. It is the provider's statement of what the identity provider published, not identity-provider evidence.
-type RootAuthorityIdpKeySnapshot struct {
-	// ExchangeKey ML-DSA-87 public key in pk1. text.
-	ExchangeKey RootAuthorityRootAnchorPublicKeyHex `json:"exchange_key"`
-
-	// Issuer A bounded URI or URN, such as an issuer.
-	Issuer     RootAuthorityRootAnchorUri        `json:"issuer"`
-	Keys       []RootAuthorityRootAnchorJwk      `json:"keys"`
-	ObservedAt int64                             `json:"observed_at"`
-	Schema     RootAuthorityIdpKeySnapshotSchema `json:"schema"`
-
-	// Signature ML-DSA-87 signature in sig1. text.
-	Signature RootAuthorityRootAnchorSignatureHex `json:"signature"`
-
-	// Source The record's `jwks_url`, or `registry:<provider_id>` for a record with an inline `jwks`.
-	Source RootAuthorityIdpKeySnapshot_Source `json:"source"`
-}
-
-// RootAuthorityIdpKeySnapshotSchema defines model for RootAuthorityIdpKeySnapshot.Schema.
-type RootAuthorityIdpKeySnapshotSchema string
-
-// RootAuthorityIdpKeySnapshotSource1 defines model for .
-type RootAuthorityIdpKeySnapshotSource1 = string
-
-// RootAuthorityIdpKeySnapshot_Source The record's `jwks_url`, or `registry:<provider_id>` for a record with an inline `jwks`.
-type RootAuthorityIdpKeySnapshot_Source struct {
-	union json.RawMessage
-}
-
-// RootAuthorityIdpKeySnapshotBody defines model for RootAuthorityIdpKeySnapshotBody.
-type RootAuthorityIdpKeySnapshotBody struct {
-	ExchangeKey *string `json:"exchange_key,omitempty"`
-	Fixture     *string `json:"fixture,omitempty"`
-	Issuer      *string `json:"issuer,omitempty"`
-	Keys        *[]struct {
-		Alg *string `json:"alg,omitempty"`
-		Crv *string `json:"crv,omitempty"`
-		E   *string `json:"e,omitempty"`
-		Kid string  `json:"kid"`
-		Kty string  `json:"kty"`
-		N   *string `json:"n,omitempty"`
-		Use *string `json:"use,omitempty"`
-		X   *string `json:"x,omitempty"`
-		Y   *string `json:"y,omitempty"`
-	} `json:"keys,omitempty"`
-	N          *int64                                 `json:"n,omitempty"`
-	ObservedAt *int64                                 `json:"observed_at,omitempty"`
-	Schema     *RootAuthorityIdpKeySnapshotBodySchema `json:"schema,omitempty"`
-	Source     *string                                `json:"source,omitempty"`
-}
-
-// RootAuthorityIdpKeySnapshotBodySchema defines model for RootAuthorityIdpKeySnapshotBody.Schema.
-type RootAuthorityIdpKeySnapshotBodySchema string
-
 // RootAuthorityRevocationRequest `chio.revocation-request.v1`, signed by `revoker_key`. A caller asks the provider to revoke one of its own delegated descendants; `revoker_key` must be the subject of a strict ancestor of the target in the presentation named by `presentation_digest`.
 type RootAuthorityRevocationRequest struct {
 	IssuedAt int64 `json:"issued_at"`
@@ -32473,8 +30146,8 @@ type RootAuthorityRootAnchorIdentifier = string
 
 // RootAuthorityRootAnchorJwk A public JSON Web Key with the RFC 7517 and RFC 7518 members identity providers publish, plus Entra's `issuer` and `cloud_instance_name`. Private key members are not admitted.
 type RootAuthorityRootAnchorJwk struct {
-	// Alg Asymmetric JWS algorithms. `none` and the HMAC algorithms are never admitted.
-	Alg *RootAuthorityRootAnchorJwsAlgorithm `json:"alg,omitempty"`
+	// Alg A bounded JWS alg label. The protocol boundary decides which labels are admitted and how each verifies.
+	Alg *RootAuthorityRootAnchorJwsAlgLabel `json:"alg,omitempty"`
 
 	// CloudInstanceName A bounded identifier. NUL characters are rejected because identifiers feed NUL-delimited hash inputs.
 	CloudInstanceName *RootAuthorityRootAnchorIdentifier `json:"cloud_instance_name,omitempty"`
@@ -32488,6 +30161,7 @@ type RootAuthorityRootAnchorJwk struct {
 	Kid     RootAuthorityRootAnchorIdentifier `json:"kid"`
 	Kty     RootAuthorityRootAnchorJwkKty     `json:"kty"`
 	N       *string                           `json:"n,omitempty"`
+	Pub     *string                           `json:"pub,omitempty"`
 	Use     *RootAuthorityRootAnchorJwkUse    `json:"use,omitempty"`
 	X       *string                           `json:"x,omitempty"`
 	X5c     *[]string                         `json:"x5c,omitempty"`
@@ -32505,8 +30179,8 @@ type RootAuthorityRootAnchorJwkKty string
 // RootAuthorityRootAnchorJwkUse defines model for RootAuthorityRootAnchorJwk.Use.
 type RootAuthorityRootAnchorJwkUse string
 
-// RootAuthorityRootAnchorJwsAlgorithm Asymmetric JWS algorithms. `none` and the HMAC algorithms are never admitted.
-type RootAuthorityRootAnchorJwsAlgorithm string
+// RootAuthorityRootAnchorJwsAlgLabel A bounded JWS alg label. The protocol boundary decides which labels are admitted and how each verifies.
+type RootAuthorityRootAnchorJwsAlgLabel = string
 
 // RootAuthorityRootAnchorPublicKeyHex ML-DSA-87 public key in pk1. text.
 type RootAuthorityRootAnchorPublicKeyHex = string
@@ -32580,7 +30254,7 @@ type RootAuthorityRootPolicySchema string
 
 // RootAuthorityRootPolicyBody defines model for RootAuthorityRootPolicyBody.
 type RootAuthorityRootPolicyBody struct {
-	Disclosure *struct {
+	Disclosure struct {
 		Default string `json:"default"`
 		Tools   *struct {
 			Crmsearch struct {
@@ -32592,13 +30266,11 @@ type RootAuthorityRootPolicyBody struct {
 				} `json:"result"`
 			} `json:"crm/search"`
 		} `json:"tools,omitempty"`
-	} `json:"disclosure,omitempty"`
-	ExchangeKeys *[]string `json:"exchange_keys,omitempty"`
-	Fixture      *string   `json:"fixture,omitempty"`
-	N            *int64    `json:"n,omitempty"`
-	PolicyId     *string   `json:"policy_id,omitempty"`
-	PolicyKey    *string   `json:"policy_key,omitempty"`
-	Rules        *[]struct {
+	} `json:"disclosure"`
+	ExchangeKeys []string `json:"exchange_keys"`
+	PolicyId     string   `json:"policy_id"`
+	PolicyKey    string   `json:"policy_key"`
+	Rules        []struct {
 		CapabilityTtlSecs *int64 `json:"capability_ttl_secs,omitempty"`
 		CeilingScope      struct {
 			Grants []struct {
@@ -32607,24 +30279,17 @@ type RootAuthorityRootPolicyBody struct {
 				ServerId     string   `json:"server_id"`
 				ToolName     string   `json:"tool_name"`
 			} `json:"grants"`
-			ResourceGrants *[]struct {
-				Operations []string `json:"operations"`
-				UriPattern string   `json:"uri_pattern"`
-			} `json:"resource_grants,omitempty"`
 		} `json:"ceiling_scope"`
 		CeilingScopeHash   string   `json:"ceiling_scope_hash"`
 		HolderClasses      []string `json:"holder_classes"`
 		IdpScopeProjection *struct {
-			CrmAdmin *[]string `json:"crm.admin,omitempty"`
-			CrmRead  []string  `json:"crm.read"`
-			CrmWrite *[]string `json:"crm.write,omitempty"`
+			CrmRead []string `json:"crm.read"`
 		} `json:"idp_scope_projection,omitempty"`
 		Match struct {
 			AllowedAlgs *[]string `json:"allowed_algs,omitempty"`
 			AnchorKind  string    `json:"anchor_kind"`
 			Claims      *struct {
-				ClientId *[]string `json:"client_id,omitempty"`
-				Scope    *[]string `json:"scope,omitempty"`
+				ClientId []string `json:"client_id"`
 			} `json:"claims,omitempty"`
 			ProviderIdentityDigest *string `json:"provider_identity_digest,omitempty"`
 			ProviderRecordId       *string `json:"provider_record_id,omitempty"`
@@ -32634,15 +30299,14 @@ type RootAuthorityRootPolicyBody struct {
 		Principal                *string `json:"principal,omitempty"`
 		RecordedClaims           struct {
 			ClientId *string `json:"client_id,omitempty"`
-			Scope    *string `json:"scope,omitempty"`
 		} `json:"recorded_claims"`
 		RetainIdpArtifact *bool   `json:"retain_idp_artifact,omitempty"`
 		RuleId            string  `json:"rule_id"`
 		TenantValue       *string `json:"tenant_value,omitempty"`
-	} `json:"rules,omitempty"`
-	Schema     *RootAuthorityRootPolicyBodySchema `json:"schema,omitempty"`
-	ValidFrom  *int64                             `json:"valid_from,omitempty"`
-	ValidUntil *int64                             `json:"valid_until,omitempty"`
+	} `json:"rules"`
+	Schema     RootAuthorityRootPolicyBodySchema `json:"schema"`
+	ValidFrom  int64                             `json:"valid_from"`
+	ValidUntil int64                             `json:"valid_until"`
 }
 
 // RootAuthorityRootPolicyBodySchema defines model for RootAuthorityRootPolicyBody.Schema.
@@ -32695,7 +30359,7 @@ type RootAuthorityRootPolicyRootPolicyDisclosureDefault string
 
 // RootAuthorityRootPolicyRootPolicyMatch What a token must satisfy for the rule to match. Its `iss` must equal the issuer of the named provider record.
 type RootAuthorityRootPolicyRootPolicyMatch struct {
-	AllowedAlgs *[]RootAuthorityRootAnchorJwsAlgorithm `json:"allowed_algs,omitempty"`
+	AllowedAlgs *[]RootAuthorityRootAnchorJwsAlgLabel `json:"allowed_algs,omitempty"`
 
 	// AnchorKind Closed set of anchor kinds. `oauth_id_jag`, `entra_jwt`, `entra_agent_id`, `oidc_jwt` and `oauth_introspection` are provider-backed: they verify against an enterprise provider record. Unknown kinds reject at decode.
 	AnchorKind RootAuthorityRootAnchorAnchorKind `json:"anchor_kind"`
@@ -32837,8 +30501,7 @@ type RuntimeAttestationAppraisalReport struct {
 		Artifact struct {
 			Claims struct {
 				NormalizedAssertions struct {
-					AttestationType string  `json:"attestationType"`
-					RuntimeIdentity *string `json:"runtimeIdentity,omitempty"`
+					AttestationType string `json:"attestationType"`
 				} `json:"normalizedAssertions"`
 				NormalizedClaims []struct {
 					Category   string `json:"category"`
@@ -32885,8 +30548,7 @@ type RuntimeAttestationAppraisalReport struct {
 			Verifier       string `json:"verifier"`
 		} `json:"evidence"`
 		NormalizedAssertions struct {
-			AttestationType string  `json:"attestationType"`
-			RuntimeIdentity *string `json:"runtimeIdentity,omitempty"`
+			AttestationType string `json:"attestationType"`
 		} `json:"normalizedAssertions"`
 		NormalizedClaims []struct {
 			Category   string `json:"category"`
@@ -32928,12 +30590,10 @@ type RuntimeAttestationAppraisalResult struct {
 	Appraisal struct {
 		Claims struct {
 			NormalizedAssertions struct {
-				AttestationType        string  `json:"attestationType"`
-				HardwareModel          *string `json:"hardwareModel,omitempty"`
-				RuntimeIdentity        string  `json:"runtimeIdentity"`
-				SecureBoot             *string `json:"secureBoot,omitempty"`
-				WorkloadIdentityScheme *string `json:"workloadIdentityScheme,omitempty"`
-				WorkloadIdentityUri    *string `json:"workloadIdentityUri,omitempty"`
+				AttestationType        string `json:"attestationType"`
+				RuntimeIdentity        string `json:"runtimeIdentity"`
+				WorkloadIdentityScheme string `json:"workloadIdentityScheme"`
+				WorkloadIdentityUri    string `json:"workloadIdentityUri"`
 			} `json:"normalizedAssertions"`
 			NormalizedClaims []struct {
 				Category   string `json:"category"`
@@ -32944,10 +30604,7 @@ type RuntimeAttestationAppraisalResult struct {
 				Value      string `json:"value"`
 			} `json:"normalizedClaims"`
 			VendorClaims struct {
-				AttestationType string    `json:"attestationType"`
-				Audiences       *[]string `json:"audiences,omitempty"`
-				HardwareModel   *string   `json:"hardwareModel,omitempty"`
-				SecureBoot      *string   `json:"secureBoot,omitempty"`
+				AttestationType string `json:"attestationType"`
 			} `json:"vendorClaims"`
 		} `json:"claims"`
 		Evidence struct {
@@ -32973,33 +30630,32 @@ type RuntimeAttestationAppraisalResult struct {
 			Adapter        string `json:"adapter"`
 			VerifierFamily string `json:"verifierFamily"`
 		} `json:"verifier"`
-		WorkloadIdentity *struct {
+		WorkloadIdentity struct {
 			CredentialKind string `json:"credentialKind"`
 			Path           string `json:"path"`
 			Scheme         string `json:"scheme"`
 			TrustDomain    string `json:"trustDomain"`
 			Uri            string `json:"uri"`
-		} `json:"workloadIdentity,omitempty"`
+		} `json:"workloadIdentity"`
 	} `json:"appraisal"`
 	ExportedAt            int64 `json:"exportedAt"`
 	ExporterPolicyOutcome struct {
-		Accepted              bool    `json:"accepted"`
-		EffectiveTier         string  `json:"effectiveTier"`
-		Reason                *string `json:"reason,omitempty"`
-		TrustPolicyConfigured bool    `json:"trustPolicyConfigured"`
+		Accepted              bool   `json:"accepted"`
+		EffectiveTier         string `json:"effectiveTier"`
+		TrustPolicyConfigured bool   `json:"trustPolicyConfigured"`
 	} `json:"exporterPolicyOutcome"`
 	Issuer   string                                  `json:"issuer"`
 	ResultId string                                  `json:"resultId"`
 	Schema   RuntimeAttestationAppraisalResultSchema `json:"schema"`
 	Subject  struct {
 		RuntimeIdentity  string `json:"runtimeIdentity"`
-		WorkloadIdentity *struct {
+		WorkloadIdentity struct {
 			CredentialKind string `json:"credentialKind"`
 			Path           string `json:"path"`
 			Scheme         string `json:"scheme"`
 			TrustDomain    string `json:"trustDomain"`
 			Uri            string `json:"uri"`
-		} `json:"workloadIdentity,omitempty"`
+		} `json:"workloadIdentity"`
 	} `json:"subject"`
 }
 
@@ -33019,15 +30675,6 @@ type RuntimeAttestationEvidence struct {
 		AzureMaa *struct {
 			AttestationType string `json:"attestationType"`
 		} `json:"azureMaa,omitempty"`
-		EnterpriseVerifier *struct {
-			AttestationType string  `json:"attestationType"`
-			Digest          *string `json:"digest,omitempty"`
-			HardwareModel   *string `json:"hardwareModel,omitempty"`
-			Pcrs            *struct {
-				N0 string `json:"0"`
-			} `json:"pcrs,omitempty"`
-			SecureBoot *string `json:"secureBoot,omitempty"`
-		} `json:"enterpriseVerifier,omitempty"`
 	} `json:"claims"`
 	EvidenceSha256   string  `json:"evidence_sha256"`
 	ExpiresAt        int64   `json:"expires_at"`
@@ -33239,30 +30886,6 @@ type RuntimeSandboxAttestationSignature struct {
 // RuntimeSandboxAttestationSignatureSchema defines model for RuntimeSandboxAttestationSignature.Schema.
 type RuntimeSandboxAttestationSignatureSchema string
 
-// RuntimeTeeBlessAudit defines model for RuntimeTeeBlessAudit.
-type RuntimeTeeBlessAudit struct {
-	Capture struct {
-		FramesAfterDedupe int64  `json:"frames_after_dedupe"`
-		FramesAfterRedact int64  `json:"frames_after_redact"`
-		FramesIn          int64  `json:"frames_in"`
-		Path              string `json:"path"`
-	} `json:"capture"`
-	ControlPlaneCapability string `json:"control_plane_capability"`
-	Event                  string `json:"event"`
-	Fixture                struct {
-		Family       string `json:"family"`
-		Name         string `json:"name"`
-		Path         string `json:"path"`
-		ReceiptsRoot string `json:"receipts_root"`
-	} `json:"fixture"`
-	Operator struct {
-		GitUser string `json:"git_user"`
-		Id      string `json:"id"`
-	} `json:"operator"`
-	RedactionPassId string `json:"redaction_pass_id"`
-	Ts              string `json:"ts"`
-}
-
 // RuntimeTeeCaptureFrame defines model for RuntimeTeeCaptureFrame.
 type RuntimeTeeCaptureFrame struct {
 	DenyReason *string `json:"deny_reason,omitempty"`
@@ -33389,6 +31012,34 @@ type SealSealOperatorEnrolmentBodyAction string
 
 // SealSealOperatorEnrolmentBodySchema defines model for SealSealOperatorEnrolment.Body.Schema.
 type SealSealOperatorEnrolmentBodySchema string
+
+// SecurityBedrockIamPrincipalsBodyV1 IamPrincipalsConfig: the operator's mapping from Bedrock IAM caller identities to Chio principal owners. Unmatched callers are denied.
+type SecurityBedrockIamPrincipalsBodyV1 struct {
+	ConfigVersion SecurityBedrockIamPrincipalsBodyV1ConfigVersion `json:"config_version"`
+	DefaultAction SecurityBedrockIamPrincipalsBodyV1DefaultAction `json:"default_action"`
+	Mapping       []SecurityBedrockIamPrincipalsBodyV1Mapping     `json:"mapping"`
+}
+
+// SecurityBedrockIamPrincipalsBodyV1ConfigVersion defines model for SecurityBedrockIamPrincipalsBodyV1.ConfigVersion.
+type SecurityBedrockIamPrincipalsBodyV1ConfigVersion int64
+
+// SecurityBedrockIamPrincipalsBodyV1DefaultAction defines model for SecurityBedrockIamPrincipalsBodyV1.DefaultAction.
+type SecurityBedrockIamPrincipalsBodyV1DefaultAction string
+
+// SecurityBedrockIamPrincipalsBodyV1Mapping defines model for SecurityBedrockIamPrincipalsBodyV1Mapping.
+type SecurityBedrockIamPrincipalsBodyV1Mapping struct {
+	Match string  `json:"match"`
+	Notes *string `json:"notes,omitempty"`
+	Owner string  `json:"owner"`
+}
+
+// SecurityBedrockIamPrincipalsV1 config/iam_principals.json: a SignedExportEnvelope over IamPrincipalsConfig under chio.bedrock.iam-principals.v1, signed by an OperatorConfig key the host pins.
+type SecurityBedrockIamPrincipalsV1 struct {
+	// Body IamPrincipalsConfig: the operator's mapping from Bedrock IAM caller identities to Chio principal owners. Unmatched callers are denied.
+	Body      SecurityBedrockIamPrincipalsBodyV1 `json:"body"`
+	Signature string                             `json:"signature"`
+	Signer    string                             `json:"signer"`
+}
 
 // SecurityBrokerAdminControlReceiptBodyV1 defines model for SecurityBrokerAdminControlReceiptBodyV1.
 type SecurityBrokerAdminControlReceiptBodyV1 struct {
@@ -35414,7 +33065,7 @@ type SecurityDeclassificationGrantBody struct {
 		Compartments []string `json:"compartments"`
 		Kind         string   `json:"kind"`
 		Owners       struct {
-			OwnerA []string `json:"owner-a"`
+			OwnerA *[]string `json:"owner-a,omitempty"`
 		} `json:"owners"`
 	} `json:"target_label"`
 	TenantId string `json:"tenant_id"`
@@ -35790,21 +33441,19 @@ type SecurityInformationLabel1Kind string
 // SecurityInformationLabelFlowIdentifier defines model for SecurityInformationLabelFlowIdentifier.
 type SecurityInformationLabelFlowIdentifier = string
 
-// SecurityKeyLogActivationCommitBodyV1 defines model for SecurityKeyLogActivationCommitBodyV1.
+// SecurityKeyLogActivationCommitBodyV1 KeyActivationCommitBody. Ordered witness identities; their signatures travel on the signed envelope, not in the body.
 type SecurityKeyLogActivationCommitBodyV1 struct {
-	CheckpointBodyHash SecurityKeyLogActivationCommitBodyV1Hash             `json:"checkpoint_body_hash"`
-	CheckpointHash     SecurityKeyLogActivationCommitBodyV1Hash             `json:"checkpoint_hash"`
-	CheckpointSequence int64                                                `json:"checkpoint_sequence"`
-	CommittedAt        int64                                                `json:"committed_at"`
-	EventId            SecurityKeyLogActivationCommitBodyV1KeyLogIdentifier `json:"event_id"`
-	EventLeafHash      SecurityKeyLogActivationCommitBodyV1Hash             `json:"event_leaf_hash"`
-	LogId              SecurityKeyLogActivationCommitBodyV1KeyLogIdentifier `json:"log_id"`
-	RootHash           SecurityKeyLogActivationCommitBodyV1Hash             `json:"root_hash"`
-	Schema             SecurityKeyLogActivationCommitBodyV1Schema           `json:"schema"`
-	SigningEpoch       int64                                                `json:"signing_epoch"`
-	TreeSize           int64                                                `json:"tree_size"`
-	WitnessSetHash     SecurityKeyLogActivationCommitBodyV1Hash             `json:"witness_set_hash"`
-	WitnessSignatures  []SecurityKeyLogWitnessSignatureV1                   `json:"witness_signatures"`
+	CheckpointHash     SecurityKeyLogActivationCommitBodyV1Hash               `json:"checkpoint_hash"`
+	CheckpointSequence int64                                                  `json:"checkpoint_sequence"`
+	CommittedAt        int64                                                  `json:"committed_at"`
+	EventId            SecurityKeyLogActivationCommitBodyV1KeyLogIdentifier   `json:"event_id"`
+	EventLeafHash      SecurityKeyLogActivationCommitBodyV1Hash               `json:"event_leaf_hash"`
+	LogId              SecurityKeyLogActivationCommitBodyV1KeyLogIdentifier   `json:"log_id"`
+	RootHash           SecurityKeyLogActivationCommitBodyV1Hash               `json:"root_hash"`
+	Schema             SecurityKeyLogActivationCommitBodyV1Schema             `json:"schema"`
+	SigningEpoch       int64                                                  `json:"signing_epoch"`
+	TreeSize           int64                                                  `json:"tree_size"`
+	WitnessIds         []SecurityKeyLogActivationCommitBodyV1KeyLogIdentifier `json:"witness_ids"`
 }
 
 // SecurityKeyLogActivationCommitBodyV1Schema defines model for SecurityKeyLogActivationCommitBodyV1.Schema.
@@ -35818,6 +33467,7 @@ type SecurityKeyLogActivationCommitBodyV1KeyLogIdentifier = string
 
 // SecurityKeyLogActivationCommitEnvelopeV1 defines model for SecurityKeyLogActivationCommitEnvelopeV1.
 type SecurityKeyLogActivationCommitEnvelopeV1 struct {
+	// Body KeyActivationCommitBody. Ordered witness identities; their signatures travel on the signed envelope, not in the body.
 	Body              SecurityKeyLogActivationCommitBodyV1 `json:"body"`
 	OperatorKeyId     string                               `json:"operator_key_id"`
 	OperatorSignature string                               `json:"operator_signature"`
@@ -35947,7 +33597,7 @@ type SecurityKeyLogCheckpointBody struct {
 	CheckpointSequence     int64                              `json:"checkpoint_sequence"`
 	IssuedAt               int64                              `json:"issued_at"`
 	LogId                  string                             `json:"log_id"`
-	PreviousCheckpointHash string                             `json:"previous_checkpoint_hash"`
+	PreviousCheckpointHash *string                            `json:"previous_checkpoint_hash,omitempty"`
 	RootHash               string                             `json:"root_hash"`
 	Schema                 SecurityKeyLogCheckpointBodySchema `json:"schema"`
 	TreeSize               int64                              `json:"tree_size"`
@@ -35989,13 +33639,13 @@ type SecurityKeyLogEnterpriseReceiptBodyV1 struct {
 	ActivationCommitHash *SecurityKeyLogEnterpriseReceiptBodyV1Hash               `json:"activation_commit_hash,omitempty"`
 	CheckpointHash       SecurityKeyLogEnterpriseReceiptBodyV1Hash                `json:"checkpoint_hash"`
 	CheckpointSequence   int64                                                    `json:"checkpoint_sequence"`
-	EventEnvelopeHash    SecurityKeyLogEnterpriseReceiptBodyV1Hash                `json:"event_envelope_hash"`
+	EventBodyHash        SecurityKeyLogEnterpriseReceiptBodyV1Hash                `json:"event_body_hash"`
 	EventId              SecurityKeyLogEnterpriseReceiptBodyV1KeyLogIdentifier    `json:"event_id"`
 	EventSequence        int64                                                    `json:"event_sequence"`
 	EventSigners         []SecurityKeyLogEnterpriseReceiptBodyV1EventSigner       `json:"event_signers"`
 	IssuedAt             int64                                                    `json:"issued_at"`
 	LogId                SecurityKeyLogEnterpriseReceiptBodyV1KeyLogIdentifier    `json:"log_id"`
-	OperatorKeyId        SecurityKeyLogEnterpriseReceiptBodyV1Hash                `json:"operator_key_id"`
+	OperatorKeyId        SecurityKeyLogEnterpriseReceiptBodyV1KeyId               `json:"operator_key_id"`
 	Outcome              SecurityKeyLogEnterpriseReceiptBodyV1Outcome             `json:"outcome"`
 	ReceiptId            SecurityKeyLogEnterpriseReceiptBodyV1KeyLogIdentifier    `json:"receipt_id"`
 	RootHash             SecurityKeyLogEnterpriseReceiptBodyV1Hash                `json:"root_hash"`
@@ -36055,7 +33705,7 @@ type SecurityKeyLogEnterpriseReceiptBodyV1EventSigner struct {
 
 // SecurityKeyLogEnterpriseReceiptBodyV1EventSigner0 defines model for .
 type SecurityKeyLogEnterpriseReceiptBodyV1EventSigner0 struct {
-	KeyId SecurityKeyLogEnterpriseReceiptBodyV1Hash             `json:"key_id"`
+	KeyId SecurityKeyLogEnterpriseReceiptBodyV1KeyId            `json:"key_id"`
 	Role  SecurityKeyLogEnterpriseReceiptBodyV1EventSigner0Role `json:"role"`
 }
 
@@ -36064,7 +33714,7 @@ type SecurityKeyLogEnterpriseReceiptBodyV1EventSigner0Role string
 
 // SecurityKeyLogEnterpriseReceiptBodyV1EventSigner1 defines model for .
 type SecurityKeyLogEnterpriseReceiptBodyV1EventSigner1 struct {
-	KeyId SecurityKeyLogEnterpriseReceiptBodyV1Hash             `json:"key_id"`
+	KeyId SecurityKeyLogEnterpriseReceiptBodyV1KeyId            `json:"key_id"`
 	Role  SecurityKeyLogEnterpriseReceiptBodyV1EventSigner1Role `json:"role"`
 }
 
@@ -36073,7 +33723,7 @@ type SecurityKeyLogEnterpriseReceiptBodyV1EventSigner1Role string
 
 // SecurityKeyLogEnterpriseReceiptBodyV1EventSigner2 defines model for .
 type SecurityKeyLogEnterpriseReceiptBodyV1EventSigner2 struct {
-	KeyId SecurityKeyLogEnterpriseReceiptBodyV1Hash             `json:"key_id"`
+	KeyId SecurityKeyLogEnterpriseReceiptBodyV1KeyId            `json:"key_id"`
 	Role  SecurityKeyLogEnterpriseReceiptBodyV1EventSigner2Role `json:"role"`
 }
 
@@ -36082,15 +33732,27 @@ type SecurityKeyLogEnterpriseReceiptBodyV1EventSigner2Role string
 
 // SecurityKeyLogEnterpriseReceiptBodyV1EventSigner3 defines model for .
 type SecurityKeyLogEnterpriseReceiptBodyV1EventSigner3 struct {
-	AuthorizerId SecurityKeyLogEnterpriseReceiptBodyV1KeyLogIdentifier `json:"authorizer_id"`
-	Role         SecurityKeyLogEnterpriseReceiptBodyV1EventSigner3Role `json:"role"`
+	KeyId SecurityKeyLogEnterpriseReceiptBodyV1KeyId            `json:"key_id"`
+	Role  SecurityKeyLogEnterpriseReceiptBodyV1EventSigner3Role `json:"role"`
 }
 
 // SecurityKeyLogEnterpriseReceiptBodyV1EventSigner3Role defines model for SecurityKeyLogEnterpriseReceiptBodyV1EventSigner.3.Role.
 type SecurityKeyLogEnterpriseReceiptBodyV1EventSigner3Role string
 
+// SecurityKeyLogEnterpriseReceiptBodyV1EventSigner4 defines model for .
+type SecurityKeyLogEnterpriseReceiptBodyV1EventSigner4 struct {
+	AuthorizerId SecurityKeyLogEnterpriseReceiptBodyV1KeyLogIdentifier `json:"authorizer_id"`
+	Role         SecurityKeyLogEnterpriseReceiptBodyV1EventSigner4Role `json:"role"`
+}
+
+// SecurityKeyLogEnterpriseReceiptBodyV1EventSigner4Role defines model for SecurityKeyLogEnterpriseReceiptBodyV1EventSigner.4.Role.
+type SecurityKeyLogEnterpriseReceiptBodyV1EventSigner4Role string
+
 // SecurityKeyLogEnterpriseReceiptBodyV1Hash defines model for SecurityKeyLogEnterpriseReceiptBodyV1Hash.
 type SecurityKeyLogEnterpriseReceiptBodyV1Hash = string
+
+// SecurityKeyLogEnterpriseReceiptBodyV1KeyId defines model for SecurityKeyLogEnterpriseReceiptBodyV1KeyId.
+type SecurityKeyLogEnterpriseReceiptBodyV1KeyId = string
 
 // SecurityKeyLogEnterpriseReceiptBodyV1KeyLogIdentifier defines model for SecurityKeyLogEnterpriseReceiptBodyV1KeyLogIdentifier.
 type SecurityKeyLogEnterpriseReceiptBodyV1KeyLogIdentifier = string
@@ -36102,32 +33764,46 @@ type SecurityKeyLogEnterpriseReceiptEnvelopeV1 struct {
 	OperatorSignature string                                `json:"operator_signature"`
 }
 
-// SecurityKeyLogEventBodyV1 defines model for SecurityKeyLogEventBodyV1.
+// SecurityKeyLogEventBodyV1 A key-log event body. A genesis body omits log_id and previous_event_hash: its log id is derived from the rest of the body. Every other body carries both.
 type SecurityKeyLogEventBodyV1 struct {
-	Algorithm         SecurityKeyLogEventBodyV1Algorithm        `json:"algorithm"`
-	AuthorityId       SecurityKeyLogEventBodyV1KeyLogIdentifier `json:"authority_id"`
-	EffectiveAt       int64                                     `json:"effective_at"`
-	EventId           SecurityKeyLogEventBodyV1KeyLogIdentifier `json:"event_id"`
-	IssuedAt          int64                                     `json:"issued_at"`
-	KeyId             SecurityKeyLogEventBodyV1Hash             `json:"key_id"`
-	LogId             SecurityKeyLogEventBodyV1KeyLogIdentifier `json:"log_id"`
-	Operation         SecurityKeyLogEventBodyV1Operation        `json:"operation"`
-	PreviousEventHash *SecurityKeyLogEventBodyV1Hash            `json:"previous_event_hash,omitempty"`
-	PublicKey         SecurityKeyLogEventBodyV1PublicKey        `json:"public_key"`
-	Reason            *string                                   `json:"reason,omitempty"`
-	Schema            SecurityKeyLogEventBodyV1Schema           `json:"schema"`
-	Sequence          int64                                     `json:"sequence"`
-	VerifyUntil       *int64                                    `json:"verify_until,omitempty"`
+	union json.RawMessage
 }
 
-// SecurityKeyLogEventBodyV1Schema defines model for SecurityKeyLogEventBodyV1.Schema.
-type SecurityKeyLogEventBodyV1Schema string
+// SecurityKeyLogEventBodyV1AuthorityRole defines model for SecurityKeyLogEventBodyV1AuthorityRole.
+type SecurityKeyLogEventBodyV1AuthorityRole string
 
-// SecurityKeyLogEventBodyV1Algorithm defines model for SecurityKeyLogEventBodyV1Algorithm.
-type SecurityKeyLogEventBodyV1Algorithm string
+// SecurityKeyLogEventBodyV1GenesisBody defines model for SecurityKeyLogEventBodyV1GenesisBody.
+type SecurityKeyLogEventBodyV1GenesisBody struct {
+	AuthorityId SecurityKeyLogEventBodyV1KeyLogIdentifier  `json:"authority_id"`
+	EffectiveAt int64                                      `json:"effective_at"`
+	EventId     SecurityKeyLogEventBodyV1KeyLogIdentifier  `json:"event_id"`
+	IssuedAt    int64                                      `json:"issued_at"`
+	KeyId       SecurityKeyLogEventBodyV1KeyId             `json:"key_id"`
+	Operation   SecurityKeyLogEventBodyV1GenesisOperation  `json:"operation"`
+	PublicKey   SecurityKeyLogEventBodyV1PublicKey         `json:"public_key"`
+	Reason      *string                                    `json:"reason,omitempty"`
+	Schema      SecurityKeyLogEventBodyV1GenesisBodySchema `json:"schema"`
+	Sequence    int64                                      `json:"sequence"`
+	VerifyUntil *int64                                     `json:"verify_until,omitempty"`
+}
+
+// SecurityKeyLogEventBodyV1GenesisBodySchema defines model for SecurityKeyLogEventBodyV1GenesisBody.Schema.
+type SecurityKeyLogEventBodyV1GenesisBodySchema string
+
+// SecurityKeyLogEventBodyV1GenesisOperation defines model for SecurityKeyLogEventBodyV1GenesisOperation.
+type SecurityKeyLogEventBodyV1GenesisOperation struct {
+	Role SecurityKeyLogEventBodyV1AuthorityRole        `json:"role"`
+	Type SecurityKeyLogEventBodyV1GenesisOperationType `json:"type"`
+}
+
+// SecurityKeyLogEventBodyV1GenesisOperationType defines model for SecurityKeyLogEventBodyV1GenesisOperation.Type.
+type SecurityKeyLogEventBodyV1GenesisOperationType string
 
 // SecurityKeyLogEventBodyV1Hash defines model for SecurityKeyLogEventBodyV1Hash.
 type SecurityKeyLogEventBodyV1Hash = string
+
+// SecurityKeyLogEventBodyV1KeyId defines model for SecurityKeyLogEventBodyV1KeyId.
+type SecurityKeyLogEventBodyV1KeyId = string
 
 // SecurityKeyLogEventBodyV1KeyLogIdentifier defines model for SecurityKeyLogEventBodyV1KeyLogIdentifier.
 type SecurityKeyLogEventBodyV1KeyLogIdentifier = string
@@ -36139,7 +33815,10 @@ type SecurityKeyLogEventBodyV1Operation struct {
 
 // SecurityKeyLogEventBodyV1Operation0 defines model for .
 type SecurityKeyLogEventBodyV1Operation0 struct {
-	Type SecurityKeyLogEventBodyV1Operation0Type `json:"type"`
+	PreviousKeyId        SecurityKeyLogEventBodyV1KeyId            `json:"previous_key_id"`
+	Type                 SecurityKeyLogEventBodyV1Operation0Type   `json:"type"`
+	WitnessRosterBinding SecurityKeyLogEventBodyV1Hash             `json:"witness_roster_binding"`
+	WitnessRosterId      SecurityKeyLogEventBodyV1KeyLogIdentifier `json:"witness_roster_id"`
 }
 
 // SecurityKeyLogEventBodyV1Operation0Type defines model for SecurityKeyLogEventBodyV1Operation.0.Type.
@@ -36147,10 +33826,10 @@ type SecurityKeyLogEventBodyV1Operation0Type string
 
 // SecurityKeyLogEventBodyV1Operation1 defines model for .
 type SecurityKeyLogEventBodyV1Operation1 struct {
-	PreviousKeyId        SecurityKeyLogEventBodyV1Hash             `json:"previous_key_id"`
-	Type                 SecurityKeyLogEventBodyV1Operation1Type   `json:"type"`
-	WitnessRosterBinding SecurityKeyLogEventBodyV1Hash             `json:"witness_roster_binding"`
-	WitnessRosterId      SecurityKeyLogEventBodyV1KeyLogIdentifier `json:"witness_roster_id"`
+	PreviousKeyId         SecurityKeyLogEventBodyV1KeyId             `json:"previous_key_id"`
+	RecoveryPolicyBinding *SecurityKeyLogEventBodyV1Hash             `json:"recovery_policy_binding,omitempty"`
+	RecoveryPolicyId      *SecurityKeyLogEventBodyV1KeyLogIdentifier `json:"recovery_policy_id,omitempty"`
+	Type                  SecurityKeyLogEventBodyV1Operation1Type    `json:"type"`
 }
 
 // SecurityKeyLogEventBodyV1Operation1Type defines model for SecurityKeyLogEventBodyV1Operation.1.Type.
@@ -36158,10 +33837,7 @@ type SecurityKeyLogEventBodyV1Operation1Type string
 
 // SecurityKeyLogEventBodyV1Operation2 defines model for .
 type SecurityKeyLogEventBodyV1Operation2 struct {
-	PreviousKeyId         SecurityKeyLogEventBodyV1Hash              `json:"previous_key_id"`
-	RecoveryPolicyBinding *SecurityKeyLogEventBodyV1Hash             `json:"recovery_policy_binding,omitempty"`
-	RecoveryPolicyId      *SecurityKeyLogEventBodyV1KeyLogIdentifier `json:"recovery_policy_id,omitempty"`
-	Type                  SecurityKeyLogEventBodyV1Operation2Type    `json:"type"`
+	Type SecurityKeyLogEventBodyV1Operation2Type `json:"type"`
 }
 
 // SecurityKeyLogEventBodyV1Operation2Type defines model for SecurityKeyLogEventBodyV1Operation.2.Type.
@@ -36177,7 +33853,9 @@ type SecurityKeyLogEventBodyV1Operation3Type string
 
 // SecurityKeyLogEventBodyV1Operation4 defines model for .
 type SecurityKeyLogEventBodyV1Operation4 struct {
-	Type SecurityKeyLogEventBodyV1Operation4Type `json:"type"`
+	RecoveryPolicyBinding SecurityKeyLogEventBodyV1Hash             `json:"recovery_policy_binding"`
+	RecoveryPolicyId      SecurityKeyLogEventBodyV1KeyLogIdentifier `json:"recovery_policy_id"`
+	Type                  SecurityKeyLogEventBodyV1Operation4Type   `json:"type"`
 }
 
 // SecurityKeyLogEventBodyV1Operation4Type defines model for SecurityKeyLogEventBodyV1Operation.4.Type.
@@ -36185,7 +33863,7 @@ type SecurityKeyLogEventBodyV1Operation4Type string
 
 // SecurityKeyLogEventBodyV1Operation5 defines model for .
 type SecurityKeyLogEventBodyV1Operation5 struct {
-	PreviousKeyId         SecurityKeyLogEventBodyV1Hash             `json:"previous_key_id"`
+	PreviousKeyId         SecurityKeyLogEventBodyV1KeyId            `json:"previous_key_id"`
 	RecoveryPolicyBinding SecurityKeyLogEventBodyV1Hash             `json:"recovery_policy_binding"`
 	RecoveryPolicyId      SecurityKeyLogEventBodyV1KeyLogIdentifier `json:"recovery_policy_id"`
 	Type                  SecurityKeyLogEventBodyV1Operation5Type   `json:"type"`
@@ -36199,6 +33877,26 @@ type SecurityKeyLogEventBodyV1Operation5Type string
 // SecurityKeyLogEventBodyV1PublicKey defines model for SecurityKeyLogEventBodyV1PublicKey.
 type SecurityKeyLogEventBodyV1PublicKey = string
 
+// SecurityKeyLogEventBodyV1SuccessorBody defines model for SecurityKeyLogEventBodyV1SuccessorBody.
+type SecurityKeyLogEventBodyV1SuccessorBody struct {
+	AuthorityId       SecurityKeyLogEventBodyV1KeyLogIdentifier    `json:"authority_id"`
+	EffectiveAt       int64                                        `json:"effective_at"`
+	EventId           SecurityKeyLogEventBodyV1KeyLogIdentifier    `json:"event_id"`
+	IssuedAt          int64                                        `json:"issued_at"`
+	KeyId             SecurityKeyLogEventBodyV1KeyId               `json:"key_id"`
+	LogId             SecurityKeyLogEventBodyV1KeyLogIdentifier    `json:"log_id"`
+	Operation         SecurityKeyLogEventBodyV1Operation           `json:"operation"`
+	PreviousEventHash SecurityKeyLogEventBodyV1Hash                `json:"previous_event_hash"`
+	PublicKey         SecurityKeyLogEventBodyV1PublicKey           `json:"public_key"`
+	Reason            *string                                      `json:"reason,omitempty"`
+	Schema            SecurityKeyLogEventBodyV1SuccessorBodySchema `json:"schema"`
+	Sequence          int64                                        `json:"sequence"`
+	VerifyUntil       *int64                                       `json:"verify_until,omitempty"`
+}
+
+// SecurityKeyLogEventBodyV1SuccessorBodySchema defines model for SecurityKeyLogEventBodyV1SuccessorBody.Schema.
+type SecurityKeyLogEventBodyV1SuccessorBodySchema string
+
 // SecurityKeyLogEventEnvelopeV1 defines model for SecurityKeyLogEventEnvelopeV1.
 type SecurityKeyLogEventEnvelopeV1 struct {
 	Authorizations struct {
@@ -36207,6 +33905,8 @@ type SecurityKeyLogEventEnvelopeV1 struct {
 		OldKey    *SecurityKeyLogEventEnvelopeV1KeyAuthorization        `json:"old_key,omitempty"`
 		Recovery  *[]SecurityKeyLogEventEnvelopeV1RecoveryAuthorization `json:"recovery,omitempty"`
 	} `json:"authorizations"`
+
+	// Body A key-log event body. A genesis body omits log_id and previous_event_hash: its log id is derived from the rest of the body. Every other body carries both.
 	Body SecurityKeyLogEventBodyV1 `json:"body"`
 }
 
@@ -36230,6 +33930,18 @@ type SecurityKeyLogEventEnvelopeV1RecoveryAuthorization struct {
 
 // SecurityKeyLogEventEnvelopeV1Signature defines model for SecurityKeyLogEventEnvelopeV1Signature.
 type SecurityKeyLogEventEnvelopeV1Signature = string
+
+// SecurityKeyLogKeyAuthorizationBody defines model for SecurityKeyLogKeyAuthorizationBody.
+type SecurityKeyLogKeyAuthorizationBody struct {
+	AuthorizerKeyId string                                   `json:"authorizer_key_id"`
+	EventBodyHash   string                                   `json:"event_body_hash"`
+	LogId           string                                   `json:"log_id"`
+	Schema          SecurityKeyLogKeyAuthorizationBodySchema `json:"schema"`
+	Slot            string                                   `json:"slot"`
+}
+
+// SecurityKeyLogKeyAuthorizationBodySchema defines model for SecurityKeyLogKeyAuthorizationBody.Schema.
+type SecurityKeyLogKeyAuthorizationBodySchema string
 
 // SecurityKeyLogSyncResponseV1 defines model for SecurityKeyLogSyncResponseV1.
 type SecurityKeyLogSyncResponseV1 struct {
@@ -37033,7 +34745,6 @@ type SecuritySignedToolManifestV1 struct {
 	// Manifest Strict signed platform manifest body combining normative tool flow metadata and typed native cage permissions.
 	Manifest  SecurityToolManifestV1 `json:"manifest"`
 	Signature string                 `json:"signature"`
-	SignerKey string                 `json:"signer_key"`
 }
 
 // SecurityToolFlowDeclaration Publisher-authenticated information-flow constraints retained across protocol bridges.
@@ -37061,11 +34772,11 @@ type SecurityToolFlowDeclarationKnownLabelKind string
 type SecurityToolManifestV1 struct {
 	Description         *string                                    `json:"description,omitempty"`
 	Name                string                                     `json:"name"`
-	PublicKey           string                                     `json:"public_key"`
 	RequiredPermissions *SecurityToolManifestV1RequiredPermissions `json:"required_permissions,omitempty"`
 	Schema              SecurityToolManifestV1Schema               `json:"schema"`
 	ServerId            string                                     `json:"server_id"`
 	ServerTools         *[]SecurityToolManifestV1ServerTools       `json:"server_tools,omitempty"`
+	Signer              string                                     `json:"signer"`
 	Tools               []SecurityToolManifestV1ToolDefinition     `json:"tools"`
 	Version             string                                     `json:"version"`
 }
@@ -37427,7 +35138,6 @@ type TransactionTransactionPassportBodySchema string
 // TrustAgentPassportPresentationResponse defines model for TrustAgentPassportPresentationResponse.
 type TrustAgentPassportPresentationResponse struct {
 	Challenge struct {
-		ChallengeId     *string   `json:"challengeId,omitempty"`
 		ExpiresAt       string    `json:"expiresAt"`
 		IssuedAt        string    `json:"issuedAt"`
 		IssuerAllowlist *[]string `json:"issuerAllowlist,omitempty"`
@@ -37435,17 +35145,14 @@ type TrustAgentPassportPresentationResponse struct {
 		Nonce           string    `json:"nonce"`
 		Policy          *struct {
 			IssuerAllowlist                     *[]string `json:"issuerAllowlist,omitempty"`
-			MinCompositeScore                   *float32  `json:"minCompositeScore,omitempty"`
+			MinCompositeScorePpm                *int64    `json:"minCompositeScorePpm,omitempty"`
 			MinReceiptCount                     *int64    `json:"minReceiptCount,omitempty"`
-			MinReliability                      *float32  `json:"minReliability,omitempty"`
+			MinReliabilityPpm                   *int64    `json:"minReliabilityPpm,omitempty"`
 			RequireActiveLifecycle              bool      `json:"requireActiveLifecycle"`
 			RequireCheckpointCoverage           bool      `json:"requireCheckpointCoverage"`
 			RequireEnterpriseIdentityProvenance bool      `json:"requireEnterpriseIdentityProvenance"`
 			RequireReceiptLogUrls               bool      `json:"requireReceiptLogUrls"`
 		} `json:"policy,omitempty"`
-		PolicyRef *struct {
-			PolicyId string `json:"policyId"`
-		} `json:"policyRef,omitempty"`
 		Schema   string `json:"schema"`
 		Verifier string `json:"verifier"`
 	} `json:"challenge"`
@@ -37457,49 +35164,49 @@ type TrustAgentPassportPresentationResponse struct {
 				Metrics struct {
 					BoundaryPressure struct {
 						DenyRatio struct {
-							State string   `json:"state"`
-							Value *float32 `json:"value,omitempty"`
+							State    string `json:"state"`
+							ValuePpm int64  `json:"value_ppm"`
 						} `json:"deny_ratio"`
 						PoliciesObserved int64 `json:"policies_observed"`
 						ReceiptsObserved int64 `json:"receipts_observed"`
 					} `json:"boundary_pressure"`
 					CompositeScore struct {
-						State string   `json:"state"`
-						Value *float32 `json:"value,omitempty"`
+						State    string `json:"state"`
+						ValuePpm int64  `json:"value_ppm"`
 					} `json:"composite_score"`
 					ComputedAt        int64 `json:"computed_at"`
 					DelegationHygiene struct {
 						BudgetReductionRate struct {
-							State string `json:"state"`
-							Value *int64 `json:"value,omitempty"`
+							State    string `json:"state"`
+							ValuePpm int64  `json:"value_ppm"`
 						} `json:"budget_reduction_rate"`
 						DelegationsObserved int64 `json:"delegations_observed"`
 						ScopeReductionRate  struct {
-							State string `json:"state"`
-							Value *int64 `json:"value,omitempty"`
+							State    string `json:"state"`
+							ValuePpm int64  `json:"value_ppm"`
 						} `json:"scope_reduction_rate"`
 						Score struct {
-							State string   `json:"state"`
-							Value *float32 `json:"value,omitempty"`
+							State    string `json:"state"`
+							ValuePpm int64  `json:"value_ppm"`
 						} `json:"score"`
 						TtlReductionRate struct {
-							State string `json:"state"`
-							Value *int64 `json:"value,omitempty"`
+							State    string `json:"state"`
+							ValuePpm int64  `json:"value_ppm"`
 						} `json:"ttl_reduction_rate"`
 					} `json:"delegation_hygiene"`
-					EffectiveWeightSum float32 `json:"effective_weight_sum"`
-					HistoryDepth       struct {
+					EffectiveWeightSumPpm int64 `json:"effective_weight_sum_ppm"`
+					HistoryDepth          struct {
 						ActiveDays    int64 `json:"active_days"`
 						ActivityRatio struct {
-							State string `json:"state"`
-							Value *int64 `json:"value,omitempty"`
+							State    string `json:"state"`
+							ValuePpm int64  `json:"value_ppm"`
 						} `json:"activity_ratio"`
-						FirstSeen    *int64 `json:"first_seen"`
-						LastSeen     *int64 `json:"last_seen"`
-						ReceiptCount int64  `json:"receipt_count"`
+						FirstSeen    int64 `json:"first_seen"`
+						LastSeen     int64 `json:"last_seen"`
+						ReceiptCount int64 `json:"receipt_count"`
 						Score        struct {
-							State string   `json:"state"`
-							Value *float32 `json:"value,omitempty"`
+							State    string `json:"state"`
+							ValuePpm int64  `json:"value_ppm"`
 						} `json:"score"`
 						SpanDays int64 `json:"span_days"`
 					} `json:"history_depth"`
@@ -37512,45 +35219,45 @@ type TrustAgentPassportPresentationResponse struct {
 					LeastPrivilege struct {
 						CapabilitiesObserved int64 `json:"capabilities_observed"`
 						Score                struct {
-							State string   `json:"state"`
-							Value *float32 `json:"value,omitempty"`
+							State    string `json:"state"`
+							ValuePpm int64  `json:"value_ppm"`
 						} `json:"score"`
 					} `json:"least_privilege"`
 					Reliability struct {
 						CancellationRate struct {
-							State string `json:"state"`
-							Value *int64 `json:"value,omitempty"`
+							State    string `json:"state"`
+							ValuePpm int64  `json:"value_ppm"`
 						} `json:"cancellation_rate"`
 						CompletionRate struct {
-							State string `json:"state"`
-							Value *int64 `json:"value,omitempty"`
+							State    string `json:"state"`
+							ValuePpm int64  `json:"value_ppm"`
 						} `json:"completion_rate"`
 						IncompletionRate struct {
-							State string `json:"state"`
-							Value *int64 `json:"value,omitempty"`
+							State    string `json:"state"`
+							ValuePpm int64  `json:"value_ppm"`
 						} `json:"incompletion_rate"`
 						ReceiptsObserved int64 `json:"receipts_observed"`
 						Score            struct {
-							State string   `json:"state"`
-							Value *float32 `json:"value,omitempty"`
+							State    string `json:"state"`
+							ValuePpm int64  `json:"value_ppm"`
 						} `json:"score"`
 					} `json:"reliability"`
 					ResourceStewardship struct {
 						AverageUtilization struct {
-							State string   `json:"state"`
-							Value *float32 `json:"value,omitempty"`
+							State    string `json:"state"`
+							ValuePpm int64  `json:"value_ppm"`
 						} `json:"average_utilization"`
 						CappedGrantsObserved int64 `json:"capped_grants_observed"`
 						FitScore             struct {
-							State string   `json:"state"`
-							Value *float32 `json:"value,omitempty"`
+							State    string `json:"state"`
+							ValuePpm int64  `json:"value_ppm"`
 						} `json:"fit_score"`
 					} `json:"resource_stewardship"`
 					Specialization struct {
 						DistinctTools int64 `json:"distinct_tools"`
 						Score         struct {
-							State string   `json:"state"`
-							Value *float32 `json:"value,omitempty"`
+							State    string `json:"state"`
+							ValuePpm int64  `json:"value_ppm"`
 						} `json:"score"`
 					} `json:"specialization"`
 					SubjectKey string `json:"subject_key"`
@@ -37560,13 +35267,13 @@ type TrustAgentPassportPresentationResponse struct {
 				CheckpointRoots []string `json:"checkpointRoots"`
 				LineageRecords  int64    `json:"lineageRecords"`
 				Query           struct {
-					Since *int64 `json:"since,omitempty"`
-					Until int64  `json:"until"`
+					Since int64 `json:"since"`
+					Until int64 `json:"until"`
 				} `json:"query"`
-				ReceiptCount           int64     `json:"receiptCount"`
-				ReceiptIds             []string  `json:"receiptIds"`
-				ReceiptLogUrls         *[]string `json:"receiptLogUrls,omitempty"`
-				UncheckpointedReceipts int64     `json:"uncheckpointedReceipts"`
+				ReceiptCount           int64    `json:"receiptCount"`
+				ReceiptIds             []string `json:"receiptIds"`
+				ReceiptLogUrls         []string `json:"receiptLogUrls"`
+				UncheckpointedReceipts int64    `json:"uncheckpointedReceipts"`
 			} `json:"evidence"`
 			ExpirationDate string `json:"expirationDate"`
 			IssuanceDate   string `json:"issuanceDate"`
@@ -37786,233 +35493,6 @@ type TrustControlTerminate struct {
 // TrustControlTerminateReason Typed reason for releasing the lease. `leader_handoff` covers planned reassignment, `quorum_lost` covers detected loss of cluster quorum, `operator_stepdown` covers explicit operator action, and `term_advanced` covers a higher election term superseding the lease.
 type TrustControlTerminateReason string
 
-// TrustFinancialAgentPassportPresentationChallengeBody defines model for TrustFinancialAgentPassportPresentationChallengeBody.
-type TrustFinancialAgentPassportPresentationChallengeBody struct {
-	ChallengeDigest string                                                     `json:"challengeDigest"`
-	ChallengeId     string                                                     `json:"challengeId"`
-	ExpiresAt       string                                                     `json:"expiresAt"`
-	IssuedAt        string                                                     `json:"issuedAt"`
-	Nonce           string                                                     `json:"nonce"`
-	Schema          TrustFinancialAgentPassportPresentationChallengeBodySchema `json:"schema"`
-	Selectors       []struct {
-		CredentialRefDigest string `json:"credentialRefDigest"`
-		Family              string `json:"family"`
-	} `json:"selectors"`
-	SourcePassportId string `json:"sourcePassportId"`
-	Verifier         string `json:"verifier"`
-	VerifierKeyEpoch int64  `json:"verifierKeyEpoch"`
-}
-
-// TrustFinancialAgentPassportPresentationChallengeBodySchema defines model for TrustFinancialAgentPassportPresentationChallengeBody.Schema.
-type TrustFinancialAgentPassportPresentationChallengeBodySchema string
-
-// TrustFinancialAgentPassportPresentationResponse defines model for TrustFinancialAgentPassportPresentationResponse.
-type TrustFinancialAgentPassportPresentationResponse struct {
-	Challenge struct {
-		Body struct {
-			ChallengeDigest string `json:"challengeDigest"`
-			ChallengeId     string `json:"challengeId"`
-			ExpiresAt       string `json:"expiresAt"`
-			IssuedAt        string `json:"issuedAt"`
-			Nonce           string `json:"nonce"`
-			Schema          string `json:"schema"`
-			Selectors       []struct {
-				CredentialRefDigest string `json:"credentialRefDigest"`
-				Family              string `json:"family"`
-			} `json:"selectors"`
-			SourcePassportId string `json:"sourcePassportId"`
-			Verifier         string `json:"verifier"`
-			VerifierKeyEpoch int64  `json:"verifierKeyEpoch"`
-		} `json:"body"`
-		Signature string `json:"signature"`
-		SignerKey string `json:"signerKey"`
-	} `json:"challenge"`
-	Presentation struct {
-		ChallengeDigest string `json:"challengeDigest"`
-		Credentials     []struct {
-			Credential struct {
-				Context           []string `json:"@context"`
-				CredentialSubject struct {
-					Id      string `json:"id"`
-					Metrics struct {
-						BoundaryPressure struct {
-							DenyRatio struct {
-								State string  `json:"state"`
-								Value float32 `json:"value"`
-							} `json:"deny_ratio"`
-							PoliciesObserved int64 `json:"policies_observed"`
-							ReceiptsObserved int64 `json:"receipts_observed"`
-						} `json:"boundary_pressure"`
-						CompositeScore struct {
-							State string  `json:"state"`
-							Value float32 `json:"value"`
-						} `json:"composite_score"`
-						ComputedAt        int64 `json:"computed_at"`
-						DelegationHygiene struct {
-							BudgetReductionRate struct {
-								State string `json:"state"`
-								Value int64  `json:"value"`
-							} `json:"budget_reduction_rate"`
-							DelegationsObserved int64 `json:"delegations_observed"`
-							ScopeReductionRate  struct {
-								State string `json:"state"`
-								Value int64  `json:"value"`
-							} `json:"scope_reduction_rate"`
-							Score struct {
-								State string  `json:"state"`
-								Value float32 `json:"value"`
-							} `json:"score"`
-							TtlReductionRate struct {
-								State string `json:"state"`
-								Value int64  `json:"value"`
-							} `json:"ttl_reduction_rate"`
-						} `json:"delegation_hygiene"`
-						EffectiveWeightSum float32 `json:"effective_weight_sum"`
-						HistoryDepth       struct {
-							ActiveDays    int64 `json:"active_days"`
-							ActivityRatio struct {
-								State string `json:"state"`
-								Value int64  `json:"value"`
-							} `json:"activity_ratio"`
-							FirstSeen    int64 `json:"first_seen"`
-							LastSeen     int64 `json:"last_seen"`
-							ReceiptCount int64 `json:"receipt_count"`
-							Score        struct {
-								State string  `json:"state"`
-								Value float32 `json:"value"`
-							} `json:"score"`
-							SpanDays int64 `json:"span_days"`
-						} `json:"history_depth"`
-						IncidentCorrelation struct {
-							IncidentsObserved *interface{} `json:"incidents_observed"`
-							Score             struct {
-								State string `json:"state"`
-							} `json:"score"`
-						} `json:"incident_correlation"`
-						LeastPrivilege struct {
-							CapabilitiesObserved int64 `json:"capabilities_observed"`
-							Score                struct {
-								State string  `json:"state"`
-								Value float32 `json:"value"`
-							} `json:"score"`
-						} `json:"least_privilege"`
-						Reliability struct {
-							CancellationRate struct {
-								State string `json:"state"`
-								Value int64  `json:"value"`
-							} `json:"cancellation_rate"`
-							CompletionRate struct {
-								State string `json:"state"`
-								Value int64  `json:"value"`
-							} `json:"completion_rate"`
-							IncompletionRate struct {
-								State string `json:"state"`
-								Value int64  `json:"value"`
-							} `json:"incompletion_rate"`
-							ReceiptsObserved int64 `json:"receipts_observed"`
-							Score            struct {
-								State string  `json:"state"`
-								Value float32 `json:"value"`
-							} `json:"score"`
-						} `json:"reliability"`
-						ResourceStewardship struct {
-							AverageUtilization struct {
-								State string  `json:"state"`
-								Value float32 `json:"value"`
-							} `json:"average_utilization"`
-							CappedGrantsObserved int64 `json:"capped_grants_observed"`
-							FitScore             struct {
-								State string  `json:"state"`
-								Value float32 `json:"value"`
-							} `json:"fit_score"`
-						} `json:"resource_stewardship"`
-						Specialization struct {
-							DistinctTools int64 `json:"distinct_tools"`
-							Score         struct {
-								State string  `json:"state"`
-								Value float32 `json:"value"`
-							} `json:"score"`
-						} `json:"specialization"`
-						SubjectKey string `json:"subject_key"`
-					} `json:"metrics"`
-				} `json:"credentialSubject"`
-				Evidence struct {
-					CheckpointRoots []string `json:"checkpointRoots"`
-					LineageRecords  int64    `json:"lineageRecords"`
-					Query           struct {
-						Since int64 `json:"since"`
-						Until int64 `json:"until"`
-					} `json:"query"`
-					ReceiptCount           int64    `json:"receiptCount"`
-					ReceiptIds             []string `json:"receiptIds"`
-					UncheckpointedReceipts int64    `json:"uncheckpointedReceipts"`
-				} `json:"evidence"`
-				ExpirationDate string `json:"expirationDate"`
-				IssuanceDate   string `json:"issuanceDate"`
-				Issuer         string `json:"issuer"`
-				Proof          struct {
-					Created            string `json:"created"`
-					ProofPurpose       string `json:"proofPurpose"`
-					ProofValue         string `json:"proofValue"`
-					Type               string `json:"type"`
-					VerificationMethod string `json:"verificationMethod"`
-				} `json:"proof"`
-				Type []string `json:"type"`
-			} `json:"credential"`
-			Kind string `json:"kind"`
-		} `json:"credentials"`
-		MembershipProofs []struct {
-			Leaf struct {
-				CredentialId        string `json:"credentialId"`
-				CredentialRefDigest string `json:"credentialRefDigest"`
-				Family              string `json:"family"`
-			} `json:"leaf"`
-			Proof struct {
-				AuditPath []string `json:"audit_path"`
-				LeafIndex int64    `json:"leaf_index"`
-				TreeSize  int64    `json:"tree_size"`
-			} `json:"proof"`
-		} `json:"membershipProofs"`
-		PresentationDigest string `json:"presentationDigest"`
-		Schema             string `json:"schema"`
-		SourceManifest     struct {
-			Body struct {
-				CredentialCount  int64    `json:"credentialCount"`
-				CredentialRoot   string   `json:"credentialRoot"`
-				ExpiresAt        int64    `json:"expiresAt"`
-				IssuedAt         int64    `json:"issuedAt"`
-				Issuer           string   `json:"issuer"`
-				MerkleRoots      []string `json:"merkleRoots"`
-				Schema           string   `json:"schema"`
-				SourcePassportId string   `json:"sourcePassportId"`
-				Subject          string   `json:"subject"`
-			} `json:"body"`
-			Signature string `json:"signature"`
-			SignerKey string `json:"signerKey"`
-		} `json:"sourceManifest"`
-	} `json:"presentation"`
-	Schema TrustFinancialAgentPassportPresentationResponseSchema `json:"schema"`
-}
-
-// TrustFinancialAgentPassportPresentationResponseSchema defines model for TrustFinancialAgentPassportPresentationResponse.Schema.
-type TrustFinancialAgentPassportPresentationResponseSchema string
-
-// TrustFinancialAgentPassportSourceManifestBody defines model for TrustFinancialAgentPassportSourceManifestBody.
-type TrustFinancialAgentPassportSourceManifestBody struct {
-	CredentialCount  int64                                               `json:"credentialCount"`
-	CredentialRoot   string                                              `json:"credentialRoot"`
-	ExpiresAt        int64                                               `json:"expiresAt"`
-	IssuedAt         int64                                               `json:"issuedAt"`
-	Issuer           string                                              `json:"issuer"`
-	MerkleRoots      []string                                            `json:"merkleRoots"`
-	Schema           TrustFinancialAgentPassportSourceManifestBodySchema `json:"schema"`
-	SourcePassportId string                                              `json:"sourcePassportId"`
-	Subject          string                                              `json:"subject"`
-}
-
-// TrustFinancialAgentPassportSourceManifestBodySchema defines model for TrustFinancialAgentPassportSourceManifestBody.Schema.
-type TrustFinancialAgentPassportSourceManifestBodySchema string
-
 // TrustFincredPremiumHistoryBody defines model for TrustFincredPremiumHistoryBody.
 type TrustFincredPremiumHistoryBody struct {
 	Context           []string `json:"@context"`
@@ -38079,7 +35559,7 @@ type TrustFincredPremiumHistoryBody struct {
 				} `json:"window"`
 			} `json:"body"`
 			Signature string `json:"signature"`
-			SignerKey string `json:"signerKey"`
+			Signer    string `json:"signer"`
 		} `json:"sourceCompletenessAttestations"`
 		SourceDisclosure struct {
 			Artifacts []struct {
@@ -38307,14 +35787,48 @@ type TrustFincredSourceCheckpointBody struct {
 	IndexSize                int64  `json:"indexSize"`
 	IssuedAt                 int64  `json:"issuedAt"`
 	LowerBoundary            struct {
-		Kind string `json:"kind"`
+		Kind      string `json:"kind"`
+		LeafProof *struct {
+			IndexProof struct {
+				AuditPath []string `json:"auditPath"`
+				LeafIndex int64    `json:"leafIndex"`
+				TreeSize  int64    `json:"treeSize"`
+			} `json:"indexProof"`
+			Leaf struct {
+				Index    int64 `json:"index"`
+				QueryKey struct {
+					ArtifactId   string `json:"artifactId"`
+					OccurredAt   int64  `json:"occurredAt"`
+					SourceFamily string `json:"sourceFamily"`
+					Subject      string `json:"subject"`
+				} `json:"queryKey"`
+				SourceArtifactDigest string `json:"sourceArtifactDigest"`
+			} `json:"leaf"`
+		} `json:"leafProof,omitempty"`
 	} `json:"lowerBoundary"`
 	RangeRoot       string                                 `json:"rangeRoot"`
 	Schema          TrustFincredSourceCheckpointBodySchema `json:"schema"`
 	SourceId        string                                 `json:"sourceId"`
 	StoreGeneration int64                                  `json:"storeGeneration"`
 	UpperBoundary   struct {
-		Kind string `json:"kind"`
+		Kind      string `json:"kind"`
+		LeafProof *struct {
+			IndexProof struct {
+				AuditPath []string `json:"auditPath"`
+				LeafIndex int64    `json:"leafIndex"`
+				TreeSize  int64    `json:"treeSize"`
+			} `json:"indexProof"`
+			Leaf struct {
+				Index    int64 `json:"index"`
+				QueryKey struct {
+					ArtifactId   string `json:"artifactId"`
+					OccurredAt   int64  `json:"occurredAt"`
+					SourceFamily string `json:"sourceFamily"`
+					Subject      string `json:"subject"`
+				} `json:"queryKey"`
+				SourceArtifactDigest string `json:"sourceArtifactDigest"`
+			} `json:"leaf"`
+		} `json:"leafProof,omitempty"`
 	} `json:"upperBoundary"`
 	Window struct {
 		EndsAt   int64 `json:"endsAt"`
@@ -38388,14 +35902,32 @@ type TrustFincredSourceMemberBody struct {
 		SourceFamily string `json:"sourceFamily"`
 		Subject      string `json:"subject"`
 	} `json:"queryKey"`
-	Schema string `json:"schema"`
+	Schema TrustFincredSourceMemberBodySchema `json:"schema"`
 }
+
+// TrustFincredSourceMemberBodySchema defines model for TrustFincredSourceMemberBody.Schema.
+type TrustFincredSourceMemberBodySchema string
+
+// TrustHolderKeyBindingBody defines model for TrustHolderKeyBindingBody.
+type TrustHolderKeyBindingBody struct {
+	ExpiresAt   int64                           `json:"expiresAt"`
+	HolderKeyId string                          `json:"holderKeyId"`
+	Issuer      string                          `json:"issuer"`
+	NotBefore   int64                           `json:"notBefore"`
+	PassportId  string                          `json:"passportId"`
+	Purpose     string                          `json:"purpose"`
+	Schema      TrustHolderKeyBindingBodySchema `json:"schema"`
+	Subject     string                          `json:"subject"`
+}
+
+// TrustHolderKeyBindingBodySchema defines model for TrustHolderKeyBindingBody.Schema.
+type TrustHolderKeyBindingBodySchema string
 
 // TrustKeyBindingCertificate defines model for TrustKeyBindingCertificate.
 type TrustKeyBindingCertificate struct {
 	ChainScope        []string                         `json:"chain_scope"`
 	ChioIdentity      string                           `json:"chio_identity"`
-	ChioPublicKey     string                           `json:"chio_public_key"`
+	ChioKey           string                           `json:"chio_key"`
 	ExpiresAt         int64                            `json:"expires_at"`
 	IssuedAt          int64                            `json:"issued_at"`
 	Nonce             string                           `json:"nonce"`
@@ -38423,17 +35955,15 @@ type TrustPassportVerifierPolicy struct {
 	CreatedAt int64 `json:"createdAt"`
 	ExpiresAt int64 `json:"expiresAt"`
 	Policy    struct {
-		MinCompositeScore                   *float32 `json:"minCompositeScore,omitempty"`
-		MinReceiptCount                     *int64   `json:"minReceiptCount,omitempty"`
-		RequireActiveLifecycle              bool     `json:"requireActiveLifecycle"`
-		RequireCheckpointCoverage           bool     `json:"requireCheckpointCoverage"`
-		RequireEnterpriseIdentityProvenance bool     `json:"requireEnterpriseIdentityProvenance"`
-		RequireReceiptLogUrls               bool     `json:"requireReceiptLogUrls"`
+		RequireActiveLifecycle              bool `json:"requireActiveLifecycle"`
+		RequireCheckpointCoverage           bool `json:"requireCheckpointCoverage"`
+		RequireEnterpriseIdentityProvenance bool `json:"requireEnterpriseIdentityProvenance"`
+		RequireReceiptLogUrls               bool `json:"requireReceiptLogUrls"`
 	} `json:"policy"`
-	PolicyId        string                            `json:"policyId"`
-	Schema          TrustPassportVerifierPolicySchema `json:"schema"`
-	SignerPublicKey string                            `json:"signerPublicKey"`
-	Verifier        string                            `json:"verifier"`
+	PolicyId string                            `json:"policyId"`
+	Schema   TrustPassportVerifierPolicySchema `json:"schema"`
+	Signer   string                            `json:"signer"`
+	Verifier string                            `json:"verifier"`
 }
 
 // TrustPassportVerifierPolicySchema defines model for TrustPassportVerifierPolicy.Schema.
@@ -38466,7 +35996,7 @@ type TrustPortableNegativeEvent struct {
 	ObservedAt       int64                            `json:"observedAt"`
 	PublishedAt      int64                            `json:"publishedAt"`
 	Schema           TrustPortableNegativeEventSchema `json:"schema"`
-	Severity         float32                          `json:"severity"`
+	SeverityPpm      int64                            `json:"severityPpm"`
 	SubjectKey       string                           `json:"subjectKey"`
 }
 
@@ -38475,10 +36005,10 @@ type TrustPortableNegativeEventSchema string
 
 // TrustPortableReputationSummary defines model for TrustPortableReputationSummary.
 type TrustPortableReputationSummary struct {
-	AcceptedImportedSignalCount int64                                `json:"acceptedImportedSignalCount"`
-	EffectiveScore              float32                              `json:"effectiveScore"`
+	AcceptedImportedSignalCount *int64                               `json:"acceptedImportedSignalCount,omitempty"`
+	EffectiveScorePpm           int64                                `json:"effectiveScorePpm"`
 	ExpiresAt                   int64                                `json:"expiresAt"`
-	ImportedSignalCount         int64                                `json:"importedSignalCount"`
+	ImportedSignalCount         *int64                               `json:"importedSignalCount,omitempty"`
 	IssuedAt                    int64                                `json:"issuedAt"`
 	IssuerOperatorId            string                               `json:"issuerOperatorId"`
 	Probationary                bool                                 `json:"probationary"`
@@ -38486,101 +36016,101 @@ type TrustPortableReputationSummary struct {
 	Scorecard                   struct {
 		BoundaryPressure struct {
 			DenyRatio struct {
-				State string  `json:"state"`
-				Value float32 `json:"value"`
+				State    string `json:"state"`
+				ValuePpm int64  `json:"value_ppm"`
 			} `json:"deny_ratio"`
 			PoliciesObserved int64 `json:"policies_observed"`
 			ReceiptsObserved int64 `json:"receipts_observed"`
 		} `json:"boundary_pressure"`
 		CompositeScore struct {
-			State string  `json:"state"`
-			Value float32 `json:"value"`
+			State    string `json:"state"`
+			ValuePpm int64  `json:"value_ppm"`
 		} `json:"composite_score"`
 		ComputedAt        int64 `json:"computed_at"`
 		DelegationHygiene struct {
 			BudgetReductionRate struct {
-				State string  `json:"state"`
-				Value float32 `json:"value"`
+				State    string `json:"state"`
+				ValuePpm int64  `json:"value_ppm"`
 			} `json:"budget_reduction_rate"`
 			DelegationsObserved int64 `json:"delegations_observed"`
 			ScopeReductionRate  struct {
-				State string  `json:"state"`
-				Value float32 `json:"value"`
+				State    string `json:"state"`
+				ValuePpm int64  `json:"value_ppm"`
 			} `json:"scope_reduction_rate"`
 			Score struct {
-				State string  `json:"state"`
-				Value float32 `json:"value"`
+				State    string `json:"state"`
+				ValuePpm int64  `json:"value_ppm"`
 			} `json:"score"`
 			TtlReductionRate struct {
-				State string  `json:"state"`
-				Value float32 `json:"value"`
+				State    string `json:"state"`
+				ValuePpm int64  `json:"value_ppm"`
 			} `json:"ttl_reduction_rate"`
 		} `json:"delegation_hygiene"`
-		EffectiveWeightSum int64 `json:"effective_weight_sum"`
-		HistoryDepth       struct {
+		EffectiveWeightSumPpm int64 `json:"effective_weight_sum_ppm"`
+		HistoryDepth          struct {
 			ActiveDays    int64 `json:"active_days"`
 			ActivityRatio struct {
-				State string  `json:"state"`
-				Value float32 `json:"value"`
+				State    string `json:"state"`
+				ValuePpm int64  `json:"value_ppm"`
 			} `json:"activity_ratio"`
 			FirstSeen    int64 `json:"first_seen"`
 			LastSeen     int64 `json:"last_seen"`
 			ReceiptCount int64 `json:"receipt_count"`
 			Score        struct {
-				State string  `json:"state"`
-				Value float32 `json:"value"`
+				State    string `json:"state"`
+				ValuePpm int64  `json:"value_ppm"`
 			} `json:"score"`
 			SpanDays int64 `json:"span_days"`
 		} `json:"history_depth"`
 		IncidentCorrelation struct {
 			IncidentsObserved int64 `json:"incidents_observed"`
 			Score             struct {
-				State string  `json:"state"`
-				Value float32 `json:"value"`
+				State    string `json:"state"`
+				ValuePpm int64  `json:"value_ppm"`
 			} `json:"score"`
 		} `json:"incident_correlation"`
 		LeastPrivilege struct {
 			CapabilitiesObserved int64 `json:"capabilities_observed"`
 			Score                struct {
-				State string  `json:"state"`
-				Value float32 `json:"value"`
+				State    string `json:"state"`
+				ValuePpm int64  `json:"value_ppm"`
 			} `json:"score"`
 		} `json:"least_privilege"`
 		Reliability struct {
 			CancellationRate struct {
-				State string  `json:"state"`
-				Value float32 `json:"value"`
+				State    string `json:"state"`
+				ValuePpm int64  `json:"value_ppm"`
 			} `json:"cancellation_rate"`
 			CompletionRate struct {
-				State string  `json:"state"`
-				Value float32 `json:"value"`
+				State    string `json:"state"`
+				ValuePpm int64  `json:"value_ppm"`
 			} `json:"completion_rate"`
 			IncompletionRate struct {
-				State string  `json:"state"`
-				Value float32 `json:"value"`
+				State    string `json:"state"`
+				ValuePpm int64  `json:"value_ppm"`
 			} `json:"incompletion_rate"`
 			ReceiptsObserved int64 `json:"receipts_observed"`
 			Score            struct {
-				State string  `json:"state"`
-				Value float32 `json:"value"`
+				State    string `json:"state"`
+				ValuePpm int64  `json:"value_ppm"`
 			} `json:"score"`
 		} `json:"reliability"`
 		ResourceStewardship struct {
 			AverageUtilization struct {
-				State string  `json:"state"`
-				Value float32 `json:"value"`
+				State    string `json:"state"`
+				ValuePpm int64  `json:"value_ppm"`
 			} `json:"average_utilization"`
 			CappedGrantsObserved int64 `json:"capped_grants_observed"`
 			FitScore             struct {
-				State string  `json:"state"`
-				Value float32 `json:"value"`
+				State    string `json:"state"`
+				ValuePpm int64  `json:"value_ppm"`
 			} `json:"fit_score"`
 		} `json:"resource_stewardship"`
 		Specialization struct {
 			DistinctTools int64 `json:"distinct_tools"`
 			Score         struct {
-				State string  `json:"state"`
-				Value float32 `json:"value"`
+				State    string `json:"state"`
+				ValuePpm int64  `json:"value_ppm"`
 			} `json:"score"`
 		} `json:"specialization"`
 		SubjectKey string `json:"subject_key"`
@@ -38637,14 +36167,14 @@ type TrustPublicIssuerDiscovery struct {
 	JwksUri                    string `json:"jwksUri"`
 	MetadataSha256             string `json:"metadataSha256"`
 	MetadataUrl                string `json:"metadataUrl"`
-	PassportStatusDistribution *struct {
+	PassportStatusDistribution struct {
 		CacheTtlSecs int64    `json:"cacheTtlSecs"`
 		ResolveUrls  []string `json:"resolveUrls"`
-	} `json:"passportStatusDistribution,omitempty"`
-	PublishedAt     int64                            `json:"publishedAt"`
-	Schema          TrustPublicIssuerDiscoverySchema `json:"schema"`
-	SignerPublicKey string                           `json:"signerPublicKey"`
-	Version         int64                            `json:"version"`
+	} `json:"passportStatusDistribution"`
+	PublishedAt int64                            `json:"publishedAt"`
+	Schema      TrustPublicIssuerDiscoverySchema `json:"schema"`
+	Signer      string                           `json:"signer"`
+	Version     int64                            `json:"version"`
 }
 
 // TrustPublicIssuerDiscoverySchema defines model for TrustPublicIssuerDiscovery.Schema.
@@ -38681,49 +36211,49 @@ type TrustReputationCredential struct {
 		Metrics struct {
 			BoundaryPressure struct {
 				DenyRatio struct {
-					State string   `json:"state"`
-					Value *float32 `json:"value,omitempty"`
+					State    string `json:"state"`
+					ValuePpm int64  `json:"value_ppm"`
 				} `json:"deny_ratio"`
 				PoliciesObserved int64 `json:"policies_observed"`
 				ReceiptsObserved int64 `json:"receipts_observed"`
 			} `json:"boundary_pressure"`
 			CompositeScore struct {
-				State string   `json:"state"`
-				Value *float32 `json:"value,omitempty"`
+				State    string `json:"state"`
+				ValuePpm int64  `json:"value_ppm"`
 			} `json:"composite_score"`
 			ComputedAt        int64 `json:"computed_at"`
 			DelegationHygiene struct {
 				BudgetReductionRate struct {
-					State string `json:"state"`
-					Value *int64 `json:"value,omitempty"`
+					State    string `json:"state"`
+					ValuePpm int64  `json:"value_ppm"`
 				} `json:"budget_reduction_rate"`
 				DelegationsObserved int64 `json:"delegations_observed"`
 				ScopeReductionRate  struct {
-					State string `json:"state"`
-					Value *int64 `json:"value,omitempty"`
+					State    string `json:"state"`
+					ValuePpm int64  `json:"value_ppm"`
 				} `json:"scope_reduction_rate"`
 				Score struct {
-					State string   `json:"state"`
-					Value *float32 `json:"value,omitempty"`
+					State    string `json:"state"`
+					ValuePpm int64  `json:"value_ppm"`
 				} `json:"score"`
 				TtlReductionRate struct {
-					State string `json:"state"`
-					Value *int64 `json:"value,omitempty"`
+					State    string `json:"state"`
+					ValuePpm int64  `json:"value_ppm"`
 				} `json:"ttl_reduction_rate"`
 			} `json:"delegation_hygiene"`
-			EffectiveWeightSum float32 `json:"effective_weight_sum"`
-			HistoryDepth       struct {
+			EffectiveWeightSumPpm int64 `json:"effective_weight_sum_ppm"`
+			HistoryDepth          struct {
 				ActiveDays    int64 `json:"active_days"`
 				ActivityRatio struct {
-					State string `json:"state"`
-					Value *int64 `json:"value,omitempty"`
+					State    string `json:"state"`
+					ValuePpm int64  `json:"value_ppm"`
 				} `json:"activity_ratio"`
-				FirstSeen    *int64 `json:"first_seen"`
-				LastSeen     *int64 `json:"last_seen"`
-				ReceiptCount int64  `json:"receipt_count"`
+				FirstSeen    int64 `json:"first_seen"`
+				LastSeen     int64 `json:"last_seen"`
+				ReceiptCount int64 `json:"receipt_count"`
 				Score        struct {
-					State string   `json:"state"`
-					Value *float32 `json:"value,omitempty"`
+					State    string `json:"state"`
+					ValuePpm int64  `json:"value_ppm"`
 				} `json:"score"`
 				SpanDays int64 `json:"span_days"`
 			} `json:"history_depth"`
@@ -38736,45 +36266,45 @@ type TrustReputationCredential struct {
 			LeastPrivilege struct {
 				CapabilitiesObserved int64 `json:"capabilities_observed"`
 				Score                struct {
-					State string   `json:"state"`
-					Value *float32 `json:"value,omitempty"`
+					State    string `json:"state"`
+					ValuePpm int64  `json:"value_ppm"`
 				} `json:"score"`
 			} `json:"least_privilege"`
 			Reliability struct {
 				CancellationRate struct {
-					State string `json:"state"`
-					Value *int64 `json:"value,omitempty"`
+					State    string `json:"state"`
+					ValuePpm int64  `json:"value_ppm"`
 				} `json:"cancellation_rate"`
 				CompletionRate struct {
-					State string `json:"state"`
-					Value *int64 `json:"value,omitempty"`
+					State    string `json:"state"`
+					ValuePpm int64  `json:"value_ppm"`
 				} `json:"completion_rate"`
 				IncompletionRate struct {
-					State string `json:"state"`
-					Value *int64 `json:"value,omitempty"`
+					State    string `json:"state"`
+					ValuePpm int64  `json:"value_ppm"`
 				} `json:"incompletion_rate"`
 				ReceiptsObserved int64 `json:"receipts_observed"`
 				Score            struct {
-					State string   `json:"state"`
-					Value *float32 `json:"value,omitempty"`
+					State    string `json:"state"`
+					ValuePpm int64  `json:"value_ppm"`
 				} `json:"score"`
 			} `json:"reliability"`
 			ResourceStewardship struct {
 				AverageUtilization struct {
-					State string   `json:"state"`
-					Value *float32 `json:"value,omitempty"`
+					State    string `json:"state"`
+					ValuePpm int64  `json:"value_ppm"`
 				} `json:"average_utilization"`
 				CappedGrantsObserved int64 `json:"capped_grants_observed"`
 				FitScore             struct {
-					State string   `json:"state"`
-					Value *float32 `json:"value,omitempty"`
+					State    string `json:"state"`
+					ValuePpm int64  `json:"value_ppm"`
 				} `json:"fit_score"`
 			} `json:"resource_stewardship"`
 			Specialization struct {
 				DistinctTools int64 `json:"distinct_tools"`
 				Score         struct {
-					State string   `json:"state"`
-					Value *float32 `json:"value,omitempty"`
+					State    string `json:"state"`
+					ValuePpm int64  `json:"value_ppm"`
 				} `json:"score"`
 			} `json:"specialization"`
 			SubjectKey string `json:"subject_key"`
@@ -38805,8 +36335,8 @@ type TrustReputationCredential struct {
 		CheckpointRoots []string `json:"checkpointRoots"`
 		LineageRecords  int64    `json:"lineageRecords"`
 		Query           struct {
-			Since *int64 `json:"since,omitempty"`
-			Until int64  `json:"until"`
+			Since int64 `json:"since"`
+			Until int64 `json:"until"`
 		} `json:"query"`
 		ReceiptCount           int64     `json:"receiptCount"`
 		ReceiptIds             []string  `json:"receiptIds"`
@@ -38896,12 +36426,24 @@ type TrustTrustScorecardSnapshotBody struct {
 // TrustTrustScorecardSnapshotBodySchema defines model for TrustTrustScorecardSnapshotBody.Schema.
 type TrustTrustScorecardSnapshotBodySchema string
 
+// TrustWeightsModelCardBody defines model for TrustWeightsModelCardBody.
+type TrustWeightsModelCardBody struct {
+	AllowedCapabilitySet []string `json:"allowed_capability_set"`
+	BannedTools          []string `json:"banned_tools"`
+	CardVersion          string   `json:"card_version"`
+	ExpiresAt            string   `json:"expires_at"`
+	IssuedAt             string   `json:"issued_at"`
+	Issuer               string   `json:"issuer"`
+	TrainingDataClass    string   `json:"training_data_class"`
+	WeightsHash          string   `json:"weights_hash"`
+}
+
 // UnderwritingDecision defines model for UnderwritingDecision.
 type UnderwritingDecision struct {
 	Budget struct {
-		Action        string   `json:"action"`
-		CeilingFactor *float32 `json:"ceilingFactor,omitempty"`
-		Rationale     string   `json:"rationale"`
+		Action           string `json:"action"`
+		CeilingFactorPpm *int64 `json:"ceilingFactorPpm,omitempty"`
+		Rationale        string `json:"rationale"`
 	} `json:"budget"`
 	DecisionId string `json:"decisionId"`
 	Evaluation struct {
@@ -38947,12 +36489,12 @@ type UnderwritingDecision struct {
 				SharedEvidenceReferenceCount     int64 `json:"sharedEvidenceReferenceCount"`
 			} `json:"receipts"`
 			Reputation *struct {
-				AcceptedImportedSignalCount int64   `json:"acceptedImportedSignalCount"`
-				EffectiveScore              float32 `json:"effectiveScore"`
-				ImportedSignalCount         int64   `json:"importedSignalCount"`
-				Probationary                bool    `json:"probationary"`
-				ResolvedTier                string  `json:"resolvedTier"`
-				SubjectKey                  string  `json:"subjectKey"`
+				AcceptedImportedSignalCount int64  `json:"acceptedImportedSignalCount"`
+				EffectiveScorePpm           int64  `json:"effectiveScorePpm"`
+				ImportedSignalCount         int64  `json:"importedSignalCount"`
+				Probationary                bool   `json:"probationary"`
+				ResolvedTier                string `json:"resolvedTier"`
+				SubjectKey                  string `json:"subjectKey"`
 			} `json:"reputation,omitempty"`
 			RuntimeAssurance *struct {
 				GovernedReceipts         int64    `json:"governedReceipts"`
@@ -38973,36 +36515,35 @@ type UnderwritingDecision struct {
 		} `json:"input"`
 		Outcome string `json:"outcome"`
 		Policy  struct {
-			DenyReputationScoreBelow           float32 `json:"denyReputationScoreBelow"`
-			MaximumReceiptAgeSeconds           int64   `json:"maximumReceiptAgeSeconds"`
-			MinimumApproveReputationScore      float32 `json:"minimumApproveReputationScore"`
-			MinimumApproveRuntimeAssuranceTier string  `json:"minimumApproveRuntimeAssuranceTier"`
-			MinimumReceiptHistory              int64   `json:"minimumReceiptHistory"`
-			MinimumStepUpRuntimeAssuranceTier  string  `json:"minimumStepUpRuntimeAssuranceTier"`
-			ReduceCeilingFactor                float32 `json:"reduceCeilingFactor"`
-			RequireActiveToolCertification     bool    `json:"requireActiveToolCertification"`
-			RequireComplianceScoreReference    bool    `json:"requireComplianceScoreReference"`
-			Schema                             string  `json:"schema"`
-			Version                            string  `json:"version"`
+			DenyReputationScoreBelowPpm        int64  `json:"denyReputationScoreBelowPpm"`
+			MaximumReceiptAgeSeconds           int64  `json:"maximumReceiptAgeSeconds"`
+			MinimumApproveReputationScorePpm   int64  `json:"minimumApproveReputationScorePpm"`
+			MinimumApproveRuntimeAssuranceTier string `json:"minimumApproveRuntimeAssuranceTier"`
+			MinimumReceiptHistory              int64  `json:"minimumReceiptHistory"`
+			MinimumStepUpRuntimeAssuranceTier  string `json:"minimumStepUpRuntimeAssuranceTier"`
+			ReduceCeilingFactorPpm             int64  `json:"reduceCeilingFactorPpm"`
+			RequireActiveToolCertification     bool   `json:"requireActiveToolCertification"`
+			RequireComplianceScoreReference    bool   `json:"requireComplianceScoreReference"`
+			Schema                             string `json:"schema"`
+			Version                            string `json:"version"`
 		} `json:"policy"`
-		RiskClass              string   `json:"riskClass"`
-		Schema                 string   `json:"schema"`
-		SuggestedCeilingFactor *float32 `json:"suggestedCeilingFactor,omitempty"`
+		RiskClass                 string `json:"riskClass"`
+		Schema                    string `json:"schema"`
+		SuggestedCeilingFactorPpm *int64 `json:"suggestedCeilingFactorPpm,omitempty"`
 	} `json:"evaluation"`
 	IssuedAt       int64  `json:"issuedAt"`
 	LifecycleState string `json:"lifecycleState"`
 	Premium        struct {
-		BasisPoints  *int64 `json:"basisPoints,omitempty"`
-		QuotedAmount *struct {
+		BasisPoints  int64 `json:"basisPoints"`
+		QuotedAmount struct {
 			Currency string `json:"currency"`
 			Units    int64  `json:"units"`
-		} `json:"quotedAmount,omitempty"`
+		} `json:"quotedAmount"`
 		Rationale string `json:"rationale"`
 		State     string `json:"state"`
 	} `json:"premium"`
-	ReviewState          string                     `json:"reviewState"`
-	Schema               UnderwritingDecisionSchema `json:"schema"`
-	SupersedesDecisionId *string                    `json:"supersedesDecisionId,omitempty"`
+	ReviewState string                     `json:"reviewState"`
+	Schema      UnderwritingDecisionSchema `json:"schema"`
 }
 
 // UnderwritingDecisionSchema defines model for UnderwritingDecision.Schema.
@@ -40574,43 +38115,36 @@ type WorkflowWorkflowReceipt struct {
 	Id           string `json:"id"`
 	KernelKey    string `json:"kernel_key"`
 	Outcome      struct {
-		Currency    *string `json:"currency,omitempty"`
-		ElapsedSecs *int64  `json:"elapsed_secs,omitempty"`
-		LimitSecs   *int64  `json:"limit_secs,omitempty"`
-		LimitUnits  *int64  `json:"limit_units,omitempty"`
-		Reason      *string `json:"reason,omitempty"`
-		SpentUnits  *int64  `json:"spent_units,omitempty"`
-		Status      string  `json:"status"`
-		StepIndex   *int64  `json:"step_index,omitempty"`
+		Status string `json:"status"`
 	} `json:"outcome"`
 	Schema       WorkflowWorkflowReceiptSchema `json:"schema"`
-	SessionId    *string                       `json:"session_id,omitempty"`
+	SessionId    string                        `json:"session_id"`
 	SkillId      string                        `json:"skill_id"`
 	SkillVersion string                        `json:"skill_version"`
 	StartedAt    int64                         `json:"started_at"`
 	Steps        []struct {
-		Allowed             bool    `json:"allowed"`
-		BilateralDsseSha256 *string `json:"bilateral_dsse_sha256,omitempty"`
-		ConsistencyAnchor   *string `json:"consistency_anchor,omitempty"`
-		Cost                *struct {
+		Allowed             bool   `json:"allowed"`
+		BilateralDsseSha256 string `json:"bilateral_dsse_sha256"`
+		ConsistencyAnchor   string `json:"consistency_anchor"`
+		Cost                struct {
 			Currency string `json:"currency"`
 			Units    int64  `json:"units"`
-		} `json:"cost,omitempty"`
+		} `json:"cost"`
 		Destructive         *bool   `json:"destructive,omitempty"`
 		DurationMs          int64   `json:"duration_ms"`
 		GovernanceReceiptId *string `json:"governance_receipt_id,omitempty"`
 		Outcome             string  `json:"outcome"`
-		OutputHash          *string `json:"output_hash,omitempty"`
+		OutputHash          string  `json:"output_hash"`
 		ParentReceiptSha256 *string `json:"parent_receipt_sha256,omitempty"`
 		ServerId            string  `json:"server_id"`
 		StepIndex           int64   `json:"step_index"`
 		ToolName            string  `json:"tool_name"`
-		ToolReceiptId       *string `json:"tool_receipt_id,omitempty"`
+		ToolReceiptId       string  `json:"tool_receipt_id"`
 	} `json:"steps"`
-	TotalCost *struct {
+	TotalCost struct {
 		Currency string `json:"currency"`
 		Units    int64  `json:"units"`
-	} `json:"total_cost,omitempty"`
+	} `json:"total_cost"`
 }
 
 // WorkflowWorkflowReceiptSchema defines model for WorkflowWorkflowReceipt.Schema.
@@ -40985,94 +38519,6 @@ func (t *CapabilityAggregateInvocationBudget) UnmarshalJSON(b []byte) error {
 	if err := validateAggregateBudgetJSON(b); err != nil {
 		return err
 	}
-	err := t.union.UnmarshalJSON(b)
-	return err
-}
-
-// AsCapabilityCapabilityBodyScopeGrantsConstraintsValue0 returns the union data inside the CapabilityCapabilityBody_Scope_Grants_Constraints_Value as a CapabilityCapabilityBodyScopeGrantsConstraintsValue0
-func (t CapabilityCapabilityBody_Scope_Grants_Constraints_Value) AsCapabilityCapabilityBodyScopeGrantsConstraintsValue0() (CapabilityCapabilityBodyScopeGrantsConstraintsValue0, error) {
-	var body CapabilityCapabilityBodyScopeGrantsConstraintsValue0
-	err := json.Unmarshal(t.union, &body)
-	return body, err
-}
-
-// FromCapabilityCapabilityBodyScopeGrantsConstraintsValue0 overwrites any union data inside the CapabilityCapabilityBody_Scope_Grants_Constraints_Value as the provided CapabilityCapabilityBodyScopeGrantsConstraintsValue0
-func (t *CapabilityCapabilityBody_Scope_Grants_Constraints_Value) FromCapabilityCapabilityBodyScopeGrantsConstraintsValue0(v CapabilityCapabilityBodyScopeGrantsConstraintsValue0) error {
-	b, err := json.Marshal(v)
-	t.union = b
-	return err
-}
-
-// MergeCapabilityCapabilityBodyScopeGrantsConstraintsValue0 performs a merge with any union data inside the CapabilityCapabilityBody_Scope_Grants_Constraints_Value, using the provided CapabilityCapabilityBodyScopeGrantsConstraintsValue0
-func (t *CapabilityCapabilityBody_Scope_Grants_Constraints_Value) MergeCapabilityCapabilityBodyScopeGrantsConstraintsValue0(v CapabilityCapabilityBodyScopeGrantsConstraintsValue0) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-
-	merged, err := runtime.JSONMerge(t.union, b)
-	t.union = merged
-	return err
-}
-
-// AsCapabilityCapabilityBodyScopeGrantsConstraintsValue1 returns the union data inside the CapabilityCapabilityBody_Scope_Grants_Constraints_Value as a CapabilityCapabilityBodyScopeGrantsConstraintsValue1
-func (t CapabilityCapabilityBody_Scope_Grants_Constraints_Value) AsCapabilityCapabilityBodyScopeGrantsConstraintsValue1() (CapabilityCapabilityBodyScopeGrantsConstraintsValue1, error) {
-	var body CapabilityCapabilityBodyScopeGrantsConstraintsValue1
-	err := json.Unmarshal(t.union, &body)
-	return body, err
-}
-
-// FromCapabilityCapabilityBodyScopeGrantsConstraintsValue1 overwrites any union data inside the CapabilityCapabilityBody_Scope_Grants_Constraints_Value as the provided CapabilityCapabilityBodyScopeGrantsConstraintsValue1
-func (t *CapabilityCapabilityBody_Scope_Grants_Constraints_Value) FromCapabilityCapabilityBodyScopeGrantsConstraintsValue1(v CapabilityCapabilityBodyScopeGrantsConstraintsValue1) error {
-	b, err := json.Marshal(v)
-	t.union = b
-	return err
-}
-
-// MergeCapabilityCapabilityBodyScopeGrantsConstraintsValue1 performs a merge with any union data inside the CapabilityCapabilityBody_Scope_Grants_Constraints_Value, using the provided CapabilityCapabilityBodyScopeGrantsConstraintsValue1
-func (t *CapabilityCapabilityBody_Scope_Grants_Constraints_Value) MergeCapabilityCapabilityBodyScopeGrantsConstraintsValue1(v CapabilityCapabilityBodyScopeGrantsConstraintsValue1) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-
-	merged, err := runtime.JSONMerge(t.union, b)
-	t.union = merged
-	return err
-}
-
-// AsCapabilityCapabilityBodyScopeGrantsConstraintsValue2 returns the union data inside the CapabilityCapabilityBody_Scope_Grants_Constraints_Value as a CapabilityCapabilityBodyScopeGrantsConstraintsValue2
-func (t CapabilityCapabilityBody_Scope_Grants_Constraints_Value) AsCapabilityCapabilityBodyScopeGrantsConstraintsValue2() (CapabilityCapabilityBodyScopeGrantsConstraintsValue2, error) {
-	var body CapabilityCapabilityBodyScopeGrantsConstraintsValue2
-	err := json.Unmarshal(t.union, &body)
-	return body, err
-}
-
-// FromCapabilityCapabilityBodyScopeGrantsConstraintsValue2 overwrites any union data inside the CapabilityCapabilityBody_Scope_Grants_Constraints_Value as the provided CapabilityCapabilityBodyScopeGrantsConstraintsValue2
-func (t *CapabilityCapabilityBody_Scope_Grants_Constraints_Value) FromCapabilityCapabilityBodyScopeGrantsConstraintsValue2(v CapabilityCapabilityBodyScopeGrantsConstraintsValue2) error {
-	b, err := json.Marshal(v)
-	t.union = b
-	return err
-}
-
-// MergeCapabilityCapabilityBodyScopeGrantsConstraintsValue2 performs a merge with any union data inside the CapabilityCapabilityBody_Scope_Grants_Constraints_Value, using the provided CapabilityCapabilityBodyScopeGrantsConstraintsValue2
-func (t *CapabilityCapabilityBody_Scope_Grants_Constraints_Value) MergeCapabilityCapabilityBodyScopeGrantsConstraintsValue2(v CapabilityCapabilityBodyScopeGrantsConstraintsValue2) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-
-	merged, err := runtime.JSONMerge(t.union, b)
-	t.union = merged
-	return err
-}
-
-func (t CapabilityCapabilityBody_Scope_Grants_Constraints_Value) MarshalJSON() ([]byte, error) {
-	b, err := t.union.MarshalJSON()
-	return b, err
-}
-
-func (t *CapabilityCapabilityBody_Scope_Grants_Constraints_Value) UnmarshalJSON(b []byte) error {
 	err := t.union.UnmarshalJSON(b)
 	return err
 }
@@ -42174,68 +39620,6 @@ func (t KernelCallerDeliveryReportBody_RealizedCost) MarshalJSON() ([]byte, erro
 }
 
 func (t *KernelCallerDeliveryReportBody_RealizedCost) UnmarshalJSON(b []byte) error {
-	err := t.union.UnmarshalJSON(b)
-	return err
-}
-
-// AsKernelSignedAdmissionTerminalProjectionAuthorizationConsumption0 returns the union data inside the KernelSignedAdmissionTerminalProjection_AuthorizationConsumption as a KernelSignedAdmissionTerminalProjectionAuthorizationConsumption0
-func (t KernelSignedAdmissionTerminalProjection_AuthorizationConsumption) AsKernelSignedAdmissionTerminalProjectionAuthorizationConsumption0() (KernelSignedAdmissionTerminalProjectionAuthorizationConsumption0, error) {
-	var body KernelSignedAdmissionTerminalProjectionAuthorizationConsumption0
-	err := json.Unmarshal(t.union, &body)
-	return body, err
-}
-
-// FromKernelSignedAdmissionTerminalProjectionAuthorizationConsumption0 overwrites any union data inside the KernelSignedAdmissionTerminalProjection_AuthorizationConsumption as the provided KernelSignedAdmissionTerminalProjectionAuthorizationConsumption0
-func (t *KernelSignedAdmissionTerminalProjection_AuthorizationConsumption) FromKernelSignedAdmissionTerminalProjectionAuthorizationConsumption0(v KernelSignedAdmissionTerminalProjectionAuthorizationConsumption0) error {
-	b, err := json.Marshal(v)
-	t.union = b
-	return err
-}
-
-// MergeKernelSignedAdmissionTerminalProjectionAuthorizationConsumption0 performs a merge with any union data inside the KernelSignedAdmissionTerminalProjection_AuthorizationConsumption, using the provided KernelSignedAdmissionTerminalProjectionAuthorizationConsumption0
-func (t *KernelSignedAdmissionTerminalProjection_AuthorizationConsumption) MergeKernelSignedAdmissionTerminalProjectionAuthorizationConsumption0(v KernelSignedAdmissionTerminalProjectionAuthorizationConsumption0) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-
-	merged, err := runtime.JSONMerge(t.union, b)
-	t.union = merged
-	return err
-}
-
-// AsKernelSignedAdmissionTerminalProjectionAuthorizationConsumption1 returns the union data inside the KernelSignedAdmissionTerminalProjection_AuthorizationConsumption as a KernelSignedAdmissionTerminalProjectionAuthorizationConsumption1
-func (t KernelSignedAdmissionTerminalProjection_AuthorizationConsumption) AsKernelSignedAdmissionTerminalProjectionAuthorizationConsumption1() (KernelSignedAdmissionTerminalProjectionAuthorizationConsumption1, error) {
-	var body KernelSignedAdmissionTerminalProjectionAuthorizationConsumption1
-	err := json.Unmarshal(t.union, &body)
-	return body, err
-}
-
-// FromKernelSignedAdmissionTerminalProjectionAuthorizationConsumption1 overwrites any union data inside the KernelSignedAdmissionTerminalProjection_AuthorizationConsumption as the provided KernelSignedAdmissionTerminalProjectionAuthorizationConsumption1
-func (t *KernelSignedAdmissionTerminalProjection_AuthorizationConsumption) FromKernelSignedAdmissionTerminalProjectionAuthorizationConsumption1(v KernelSignedAdmissionTerminalProjectionAuthorizationConsumption1) error {
-	b, err := json.Marshal(v)
-	t.union = b
-	return err
-}
-
-// MergeKernelSignedAdmissionTerminalProjectionAuthorizationConsumption1 performs a merge with any union data inside the KernelSignedAdmissionTerminalProjection_AuthorizationConsumption, using the provided KernelSignedAdmissionTerminalProjectionAuthorizationConsumption1
-func (t *KernelSignedAdmissionTerminalProjection_AuthorizationConsumption) MergeKernelSignedAdmissionTerminalProjectionAuthorizationConsumption1(v KernelSignedAdmissionTerminalProjectionAuthorizationConsumption1) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-
-	merged, err := runtime.JSONMerge(t.union, b)
-	t.union = merged
-	return err
-}
-
-func (t KernelSignedAdmissionTerminalProjection_AuthorizationConsumption) MarshalJSON() ([]byte, error) {
-	b, err := t.union.MarshalJSON()
-	return b, err
-}
-
-func (t *KernelSignedAdmissionTerminalProjection_AuthorizationConsumption) UnmarshalJSON(b []byte) error {
 	err := t.union.UnmarshalJSON(b)
 	return err
 }
@@ -47949,68 +45333,6 @@ func (t *ResultErr_Error) UnmarshalJSON(b []byte) error {
 	return err
 }
 
-// AsRootAuthorityRootAnchorHttpsUrl returns the union data inside the RootAuthorityIdpKeySnapshot_Source as a RootAuthorityRootAnchorHttpsUrl
-func (t RootAuthorityIdpKeySnapshot_Source) AsRootAuthorityRootAnchorHttpsUrl() (RootAuthorityRootAnchorHttpsUrl, error) {
-	var body RootAuthorityRootAnchorHttpsUrl
-	err := json.Unmarshal(t.union, &body)
-	return body, err
-}
-
-// FromRootAuthorityRootAnchorHttpsUrl overwrites any union data inside the RootAuthorityIdpKeySnapshot_Source as the provided RootAuthorityRootAnchorHttpsUrl
-func (t *RootAuthorityIdpKeySnapshot_Source) FromRootAuthorityRootAnchorHttpsUrl(v RootAuthorityRootAnchorHttpsUrl) error {
-	b, err := json.Marshal(v)
-	t.union = b
-	return err
-}
-
-// MergeRootAuthorityRootAnchorHttpsUrl performs a merge with any union data inside the RootAuthorityIdpKeySnapshot_Source, using the provided RootAuthorityRootAnchorHttpsUrl
-func (t *RootAuthorityIdpKeySnapshot_Source) MergeRootAuthorityRootAnchorHttpsUrl(v RootAuthorityRootAnchorHttpsUrl) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-
-	merged, err := runtime.JSONMerge(t.union, b)
-	t.union = merged
-	return err
-}
-
-// AsRootAuthorityIdpKeySnapshotSource1 returns the union data inside the RootAuthorityIdpKeySnapshot_Source as a RootAuthorityIdpKeySnapshotSource1
-func (t RootAuthorityIdpKeySnapshot_Source) AsRootAuthorityIdpKeySnapshotSource1() (RootAuthorityIdpKeySnapshotSource1, error) {
-	var body RootAuthorityIdpKeySnapshotSource1
-	err := json.Unmarshal(t.union, &body)
-	return body, err
-}
-
-// FromRootAuthorityIdpKeySnapshotSource1 overwrites any union data inside the RootAuthorityIdpKeySnapshot_Source as the provided RootAuthorityIdpKeySnapshotSource1
-func (t *RootAuthorityIdpKeySnapshot_Source) FromRootAuthorityIdpKeySnapshotSource1(v RootAuthorityIdpKeySnapshotSource1) error {
-	b, err := json.Marshal(v)
-	t.union = b
-	return err
-}
-
-// MergeRootAuthorityIdpKeySnapshotSource1 performs a merge with any union data inside the RootAuthorityIdpKeySnapshot_Source, using the provided RootAuthorityIdpKeySnapshotSource1
-func (t *RootAuthorityIdpKeySnapshot_Source) MergeRootAuthorityIdpKeySnapshotSource1(v RootAuthorityIdpKeySnapshotSource1) error {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-
-	merged, err := runtime.JSONMerge(t.union, b)
-	t.union = merged
-	return err
-}
-
-func (t RootAuthorityIdpKeySnapshot_Source) MarshalJSON() ([]byte, error) {
-	b, err := t.union.MarshalJSON()
-	return b, err
-}
-
-func (t *RootAuthorityIdpKeySnapshot_Source) UnmarshalJSON(b []byte) error {
-	err := t.union.UnmarshalJSON(b)
-	return err
-}
-
 // AsRootAuthorityRootAnchorText returns the union data inside the RootAuthorityRootAnchorClaimValue as a RootAuthorityRootAnchorText
 func (t RootAuthorityRootAnchorClaimValue) AsRootAuthorityRootAnchorText() (RootAuthorityRootAnchorText, error) {
 	var body RootAuthorityRootAnchorText
@@ -49950,9 +47272,9 @@ func (t SecurityKeyLogEnterpriseReceiptBodyV1) MarshalJSON() ([]byte, error) {
 		return nil, fmt.Errorf("error marshaling 'checkpoint_sequence': %w", err)
 	}
 
-	object["event_envelope_hash"], err = json.Marshal(t.EventEnvelopeHash)
+	object["event_body_hash"], err = json.Marshal(t.EventBodyHash)
 	if err != nil {
-		return nil, fmt.Errorf("error marshaling 'event_envelope_hash': %w", err)
+		return nil, fmt.Errorf("error marshaling 'event_body_hash': %w", err)
 	}
 
 	object["event_id"], err = json.Marshal(t.EventId)
@@ -50080,10 +47402,10 @@ func (t *SecurityKeyLogEnterpriseReceiptBodyV1) UnmarshalJSON(b []byte) error {
 		}
 	}
 
-	if raw, found := object["event_envelope_hash"]; found {
-		err = json.Unmarshal(raw, &t.EventEnvelopeHash)
+	if raw, found := object["event_body_hash"]; found {
+		err = json.Unmarshal(raw, &t.EventBodyHash)
 		if err != nil {
-			return fmt.Errorf("error reading 'event_envelope_hash': %w", err)
+			return fmt.Errorf("error reading 'event_body_hash': %w", err)
 		}
 	}
 
@@ -50313,12 +47635,100 @@ func (t *SecurityKeyLogEnterpriseReceiptBodyV1EventSigner) MergeSecurityKeyLogEn
 	return err
 }
 
+// AsSecurityKeyLogEnterpriseReceiptBodyV1EventSigner4 returns the union data inside the SecurityKeyLogEnterpriseReceiptBodyV1EventSigner as a SecurityKeyLogEnterpriseReceiptBodyV1EventSigner4
+func (t SecurityKeyLogEnterpriseReceiptBodyV1EventSigner) AsSecurityKeyLogEnterpriseReceiptBodyV1EventSigner4() (SecurityKeyLogEnterpriseReceiptBodyV1EventSigner4, error) {
+	var body SecurityKeyLogEnterpriseReceiptBodyV1EventSigner4
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromSecurityKeyLogEnterpriseReceiptBodyV1EventSigner4 overwrites any union data inside the SecurityKeyLogEnterpriseReceiptBodyV1EventSigner as the provided SecurityKeyLogEnterpriseReceiptBodyV1EventSigner4
+func (t *SecurityKeyLogEnterpriseReceiptBodyV1EventSigner) FromSecurityKeyLogEnterpriseReceiptBodyV1EventSigner4(v SecurityKeyLogEnterpriseReceiptBodyV1EventSigner4) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeSecurityKeyLogEnterpriseReceiptBodyV1EventSigner4 performs a merge with any union data inside the SecurityKeyLogEnterpriseReceiptBodyV1EventSigner, using the provided SecurityKeyLogEnterpriseReceiptBodyV1EventSigner4
+func (t *SecurityKeyLogEnterpriseReceiptBodyV1EventSigner) MergeSecurityKeyLogEnterpriseReceiptBodyV1EventSigner4(v SecurityKeyLogEnterpriseReceiptBodyV1EventSigner4) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t SecurityKeyLogEnterpriseReceiptBodyV1EventSigner) MarshalJSON() ([]byte, error) {
 	b, err := t.union.MarshalJSON()
 	return b, err
 }
 
 func (t *SecurityKeyLogEnterpriseReceiptBodyV1EventSigner) UnmarshalJSON(b []byte) error {
+	err := t.union.UnmarshalJSON(b)
+	return err
+}
+
+// AsSecurityKeyLogEventBodyV1GenesisBody returns the union data inside the SecurityKeyLogEventBodyV1 as a SecurityKeyLogEventBodyV1GenesisBody
+func (t SecurityKeyLogEventBodyV1) AsSecurityKeyLogEventBodyV1GenesisBody() (SecurityKeyLogEventBodyV1GenesisBody, error) {
+	var body SecurityKeyLogEventBodyV1GenesisBody
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromSecurityKeyLogEventBodyV1GenesisBody overwrites any union data inside the SecurityKeyLogEventBodyV1 as the provided SecurityKeyLogEventBodyV1GenesisBody
+func (t *SecurityKeyLogEventBodyV1) FromSecurityKeyLogEventBodyV1GenesisBody(v SecurityKeyLogEventBodyV1GenesisBody) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeSecurityKeyLogEventBodyV1GenesisBody performs a merge with any union data inside the SecurityKeyLogEventBodyV1, using the provided SecurityKeyLogEventBodyV1GenesisBody
+func (t *SecurityKeyLogEventBodyV1) MergeSecurityKeyLogEventBodyV1GenesisBody(v SecurityKeyLogEventBodyV1GenesisBody) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+// AsSecurityKeyLogEventBodyV1SuccessorBody returns the union data inside the SecurityKeyLogEventBodyV1 as a SecurityKeyLogEventBodyV1SuccessorBody
+func (t SecurityKeyLogEventBodyV1) AsSecurityKeyLogEventBodyV1SuccessorBody() (SecurityKeyLogEventBodyV1SuccessorBody, error) {
+	var body SecurityKeyLogEventBodyV1SuccessorBody
+	err := json.Unmarshal(t.union, &body)
+	return body, err
+}
+
+// FromSecurityKeyLogEventBodyV1SuccessorBody overwrites any union data inside the SecurityKeyLogEventBodyV1 as the provided SecurityKeyLogEventBodyV1SuccessorBody
+func (t *SecurityKeyLogEventBodyV1) FromSecurityKeyLogEventBodyV1SuccessorBody(v SecurityKeyLogEventBodyV1SuccessorBody) error {
+	b, err := json.Marshal(v)
+	t.union = b
+	return err
+}
+
+// MergeSecurityKeyLogEventBodyV1SuccessorBody performs a merge with any union data inside the SecurityKeyLogEventBodyV1, using the provided SecurityKeyLogEventBodyV1SuccessorBody
+func (t *SecurityKeyLogEventBodyV1) MergeSecurityKeyLogEventBodyV1SuccessorBody(v SecurityKeyLogEventBodyV1SuccessorBody) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
+func (t SecurityKeyLogEventBodyV1) MarshalJSON() ([]byte, error) {
+	b, err := t.union.MarshalJSON()
+	return b, err
+}
+
+func (t *SecurityKeyLogEventBodyV1) UnmarshalJSON(b []byte) error {
 	err := t.union.UnmarshalJSON(b)
 	return err
 }
