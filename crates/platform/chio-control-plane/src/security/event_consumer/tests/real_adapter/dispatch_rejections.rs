@@ -159,7 +159,7 @@ fn assert_signed_refusal_projection(fixture: &RealAdapterFixture, error_code: Er
         .evidence_id()
         .unwrap_or_else(|error| panic!("refusal evidence id: {error}"));
     let store = Arc::new(
-        SqliteReceiptStore::open(&fixture.paths.receipts)
+        SqliteReceiptStore::open(&fixture.paths.receipts, real_adapter_receipt_trust())
             .unwrap_or_else(|error| panic!("refusal receipt store: {error}")),
     );
     let authority = real_adapter_receipt_authority(

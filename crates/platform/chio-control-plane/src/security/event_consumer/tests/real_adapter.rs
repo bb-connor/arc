@@ -104,6 +104,15 @@ impl RealAdapterFixture {
     }
 }
 
+/// The Receipt keys real-adapter receipt stores trust: the executor's and
+/// the dry-run simulator's.
+fn real_adapter_receipt_trust() -> chio_kernel::receipt_store::ReceiptTrustSource {
+    crate::test_keys::receipt_trust(&[
+        Keypair::from_seed(&kernel_fixture::EXECUTOR_SEED).public_key(),
+        crate::test_keys::public_key(response_dry_run::DRY_RUN_RECEIPT_SEED),
+    ])
+}
+
 fn real_adapter_receipt_authority(
     executor: &ActiveResponseExecutorAuthorityIdentity,
     backend: &Keypair,
@@ -190,7 +199,7 @@ fn build_real_adapter_runtime_with_options(
         .unwrap_or_else(|error| panic!("open real adapter response store: {error}")),
     );
     let receipt_store = Arc::new(
-        SqliteReceiptStore::open(&paths.receipts)
+        SqliteReceiptStore::open(&paths.receipts, real_adapter_receipt_trust())
             .unwrap_or_else(|error| panic!("open real adapter receipt store: {error}")),
     );
     let receipt_index: Arc<dyn chio_kernel::IndexedSecurityEvidenceStore> = receipt_store;

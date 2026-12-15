@@ -89,7 +89,11 @@ fn foreign_revoked_request(fixture: &RealAdapterFixture) -> ActiveResponseAdmiss
     let request = fixture.native_request();
     let mut body = request.authorization().operator_capability().body();
     body.id = "foreign-revoked-active-response-capability".to_owned();
-    let foreign = CapabilityToken::sign(body, &fixture.operator_authority).test_unwrap();
+    let foreign = CapabilityToken::sign(
+        body,
+        &crate::test_keys::capability_signer(kernel_fixture::OPERATOR_AUTHORITY_SEED[0]),
+    )
+    .test_unwrap();
     assert_ne!(
         authorization_capability_hash(&foreign).test_unwrap(),
         authorization_capability_hash(request.authorization().operator_capability()).test_unwrap()

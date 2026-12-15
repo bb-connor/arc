@@ -16,28 +16,16 @@ const ACTIVE_RESPONSE_APPROVAL_CLEANUP_SCHEMA: &str =
     "chio.admission-cleanup.active-response-approval.v1";
 
 fn cold_kernel(fixture: &RealAdapterFixture) -> ChioKernel {
-    let kernel = ChioKernel::new_with_clock(
-        KernelConfig {
-            keypair: fixture.operator_authority.clone(),
-            ca_public_keys: Vec::new(),
-            max_delegation_depth: 5,
-            policy_hash: hex::encode(fixture.plan.response_plan().policy_hash.as_bytes()),
-            allow_sampling: false,
-            allow_sampling_tool_use: false,
-            allow_elicitation: false,
-            max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-            max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-            require_web3_evidence: false,
-            allow_ephemeral_receipt_log: true,
-            allow_ephemeral_revocation_store: true,
-            checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-            retention_config: None,
-            memory_budget: MemoryBudgetConfig::defaults(),
-            deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-        },
-        chio_test_support::clock::clock(),
-    );
-    kernel
+    let config = kernel_fixture::kernel_config(&KernelInputs {
+        response_plan: fixture.plan.response_plan(),
+        threshold_requirement: &fixture.threshold_requirement,
+        finding: &fixture.finding,
+        operator_authority: fixture.operator_authority.public_key(),
+        threshold_policy_authority: fixture.threshold_policy_authority.public_key(),
+    })
+    .unwrap_or_else(|error| panic!("cold kernel config: {error}"));
+    ChioKernel::new_with_clock(config, chio_test_support::clock::clock())
+        .unwrap_or_else(|error| panic!("cold kernel: {error}"))
 }
 
 fn cold_publication(
