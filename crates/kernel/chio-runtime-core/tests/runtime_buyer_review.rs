@@ -1630,6 +1630,23 @@ fn buyer_review_package_rejects_signed_receipt_with_unbound_fields(
 
 #[test]
 fn buyer_review_package_rejects_governance_body_drift() -> Result<(), Box<dyn std::error::Error>> {
+    // The DSSE predicate holds the body ref of the original receipt body.
+    buyer_review_rejects_governance_receipt_mutation(|body| {
+        body["expiresAtUnixMs"] = serde_json::json!(1_800_003_599_999_i64);
+    })
+}
+
+#[test]
+fn buyer_review_package_rejects_foreign_governance_schema() -> Result<(), Box<dyn std::error::Error>>
+{
+    buyer_review_rejects_governance_receipt_mutation(|body| {
+        body["schema"] = serde_json::json!("chio.capability-lease.v1");
+    })
+}
+
+fn buyer_review_rejects_governance_receipt_mutation(
+    mutate: impl FnOnce(&mut serde_json::Value),
+) -> Result<(), Box<dyn std::error::Error>> {
     let (mut packet, lineage, continuation, admission, bilateral) = buyer_fixture()?;
     let lineage_bundle = ReceiptLineageBundle {
         schema: CHIO_RECEIPT_LINEAGE_BUNDLE_SCHEMA.to_string(),
@@ -1640,9 +1657,7 @@ fn buyer_review_package_rejects_governance_body_drift() -> Result<(), Box<dyn st
     };
     let dsse = strict_dsse_fixture_with_keys(&packet, &lineage_bundle, &admission, &bilateral)?;
     let mut proof_package = proof_package_with_peer_keys(&bilateral, &dsse);
-    // The DSSE predicate holds the body ref of the original receipt body.
-    proof_package["governanceReceipts"][0]["body"]["expiresAtUnixMs"] =
-        serde_json::json!(1_800_003_599_999_i64);
+    mutate(&mut proof_package["governanceReceipts"][0]["body"]);
     let bilateral_dsse_envelope = serde_json::to_value(&dsse.envelope)?;
     let (package, sources, verifier_trust_bundle) =
         buyer_review_sources_with_strict_dsse(BuyerReviewStrictDsseSources {
