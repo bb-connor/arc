@@ -14,23 +14,21 @@ use chio_credentials::{
     present_agent_passport, respond_to_oid4vp_request, respond_to_passport_presentation_challenge,
     verify_agent_passport, verify_passport_presentation_response_with_policy,
     verify_signed_oid4vp_request_object_with_any_key, verify_signed_passport_verifier_policy,
-    AgentPassport, AttestationWindow, ChioCredentialEvidence, EnterpriseIdentityProvenance,
-    Oid4vciCredentialOffer, Oid4vciCredentialRequest, Oid4vciTokenRequest, Oid4vciTokenResponse,
-    Oid4vpPresentationVerification, Oid4vpRequestObject, Oid4vpVerifierMetadata,
-    PassportLifecycleResolution, PassportLifecycleState, PassportPresentationChallenge,
-    PassportPresentationOptions, PassportPresentationResponse, PassportStatusDistribution,
-    PassportVerifierPolicy, PassportVerifierPolicyReference, PortableJwkSet,
-    SignedPassportVerifierPolicy, OID4VP_VERIFIER_METADATA_PATH,
+    AgentPassport, EnterpriseIdentityProvenance, Oid4vciCredentialOffer, Oid4vciCredentialRequest,
+    Oid4vciTokenRequest, Oid4vciTokenResponse, Oid4vpPresentationVerification, Oid4vpRequestObject,
+    Oid4vpVerifierMetadata, PassportLifecycleResolution, PassportLifecycleState,
+    PassportPresentationChallenge, PassportPresentationOptions, PassportPresentationResponse,
+    PassportStatusDistribution, PassportVerifierPolicy, PassportVerifierPolicyReference,
+    PortableJwkSet, SignedPassportVerifierPolicy, OID4VP_VERIFIER_METADATA_PATH,
 };
 use chio_credentials::{synthesize_trust_tier, TrustTier};
 use chio_did::DidChio;
-use chio_errors::_generated::error_codes::TRANSACTION_RECEIPT_UNCHECKPOINTED;
 use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_kernel::{
     behavioral_anomaly_score, compliance_score, ComplianceReport, ComplianceScoreConfig,
     ComplianceScoreInputs, EmaBaselineState,
 };
-use chio_reputation::{compute_local_scorecard, ReputationConfig};
+use chio_reputation::ReputationConfig;
 use chio_store_sqlite::SqliteReceiptStore;
 use url::Url;
 
@@ -491,61 +489,6 @@ fn require_receipt_db(receipt_db_path: Option<&Path>) -> Result<&Path, CliError>
     })
 }
 
-fn build_attestation_evidence(
-    store: &SqliteReceiptStore,
-    subject_key: &str,
-    since: Option<u64>,
-    until: Option<u64>,
-    receipt_log_urls: &[String],
-    require_checkpoints: bool,
-) -> Result<ChioCredentialEvidence, CliError> {
-    let bundle = store.build_evidence_export_bundle(&EvidenceExportQuery {
-        capability_id: None,
-        agent_subject: Some(subject_key.to_string()),
-        since,
-        until,
-        tenant: None,
-        read_boundary: Some(chio_core::receipt::evidence::ReceiptReadBoundary::AdminAll),
-    })?;
-
-    if bundle.tool_receipts.is_empty() {
-        return Err(CliError::policy_error(format!(
-            "no receipts found for subject {subject_key} in the selected window"
-        )));
-    }
-    if require_checkpoints && !bundle.uncheckpointed_receipts.is_empty() {
-        return Err(CliError::registry_error(
-            &TRANSACTION_RECEIPT_UNCHECKPOINTED,
-            format!(
-            "passport creation requires checkpoint coverage, but {} selected receipt(s) are uncheckpointed",
-            bundle.uncheckpointed_receipts.len()
-            ),
-        ));
-    }
-
-    Ok(ChioCredentialEvidence {
-        query: AttestationWindow {
-            since,
-            until: crate::input::time::seconds_or(until)?,
-        },
-        receipt_count: bundle.tool_receipts.len(),
-        receipt_ids: bundle
-            .tool_receipts
-            .into_iter()
-            .map(|record| record.receipt.id)
-            .collect(),
-        checkpoint_roots: bundle
-            .checkpoints
-            .into_iter()
-            .map(|checkpoint| checkpoint.body.merkle_root.to_string())
-            .collect(),
-        receipt_log_urls: receipt_log_urls.to_vec(),
-        lineage_records: bundle.capability_lineage.len(),
-        uncheckpointed_receipts: bundle.uncheckpointed_receipts.len(),
-        runtime_attestation: None,
-    })
-}
-
 /// Build a deterministic snapshot of the inputs the kernel's
 /// `compliance_score` function expects. When a caller provides a
 /// `compliance_score_override`, we skip the full factor math and echo
@@ -715,64 +658,6 @@ fn passport_receipt_selection(
     Ok((scoring, ReceiptTrustSource::fixed(initial)))
 }
 
-// Reputation computation filters individual receipts. A signed passport must
-// refuse the entire selection when even one receipt cannot be verified.
-fn verified_passport_receipts(
-    receipts: &[chio_core::receipt::body::ChioReceipt],
-    scoring: &ReputationConfig,
-) -> Result<(), CliError> {
-    use chio_core::crypto::{ensure_schema_role, AuthorityRole, RoleKeyResolver};
-    use chio_core::receipt::body::CHIO_RECEIPT_SCHEMA;
-
-    ensure_schema_role(CHIO_RECEIPT_SCHEMA, AuthorityRole::Receipt)?;
-    for receipt in receipts {
-        let verified = scoring
-            .trusted_kernel_keys
-            .resolve(AuthorityRole::Receipt, &receipt.signer)
-            .is_some_and(|pin| {
-                pin.id() == receipt.signer
-                    && receipt.verify_signature(&pin).unwrap_or(false)
-                    && receipt.action.verify_hash().unwrap_or(false)
-            });
-        if !verified {
-            return Err(CliError::policy_error(
-                "UnverifiedReceiptInSignedArtifact: passport receipt failed verification",
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn passport_scorecard(
-    subject: &chio_core::crypto::KeyId,
-    until: u64,
-    corpus: &chio_reputation::LocalReputationCorpus,
-    scoring: &ReputationConfig,
-) -> Result<chio_reputation::LocalReputationScorecard, CliError> {
-    if corpus.receipts.is_empty() {
-        return Err(CliError::policy_error(format!(
-            "no receipts found for subject {subject} in the selected window"
-        )));
-    }
-    verified_passport_receipts(&corpus.receipts, scoring)?;
-    if corpus
-        .receipts
-        .iter()
-        .any(|receipt| receipt.subject.is_some_and(|id| id != *subject))
-    {
-        return Err(CliError::policy_error(
-            "passport receipt has a different signed subject",
-        ));
-    }
-    let scorecard = compute_local_scorecard(&subject.to_string(), until, corpus, scoring);
-    if scorecard.history_depth.receipt_count != corpus.receipts.len() {
-        return Err(CliError::policy_error(
-            "passport scoring excluded one or more selected receipts",
-        ));
-    }
-    Ok(scorecard)
-}
-
 pub(crate) fn cmd_passport_create(
     subject_public_key: &str,
     trusted_kernel_keys: &[String],
@@ -802,12 +687,17 @@ pub(crate) fn cmd_passport_create(
         since,
         Some(attestation_until),
     )?;
-    let scorecard = passport_scorecard(&subject_id, attestation_until, &corpus, &scoring_config)?;
-    let evidence = build_attestation_evidence(
+    let scorecard = chio_control_plane::passport_attestation::passport_scorecard(
+        &subject_id,
+        attestation_until,
+        &corpus,
+        &scoring_config,
+    )?;
+    let evidence = chio_control_plane::passport_attestation::build_attestation_evidence(
         &store,
         &subject_key,
         since,
-        Some(attestation_until),
+        attestation_until,
         receipt_log_urls,
         require_checkpoints,
     )?;
@@ -1360,62 +1250,9 @@ fn resolve_challenge_policy_local(
 #[cfg(test)]
 mod passport_receipt_input_tests {
     use super::*;
-    use chio_core::crypto::{AuthorityRole, RoleKeyResolver, RoleSigner};
-    use chio_core::receipt::{
-        body::{ChioReceipt, ChioReceiptBody},
-        decision::{Decision, ToolCallAction},
-        kinds::TrustLevel,
-    };
-    use std::sync::Arc;
+    use chio_core::crypto::{AuthorityRole, RoleKeyResolver};
 
     type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
-
-    fn signed_receipt(key: &Keypair, label: &str) -> chio_core::error::Result<ChioReceipt> {
-        signed_attributed_receipt(key, label, None, None)
-    }
-
-    fn signed_attributed_receipt(
-        key: &Keypair,
-        label: &str,
-        signed_subject: Option<chio_core::crypto::KeyId>,
-        attributed_subject: Option<chio_core::crypto::KeyId>,
-    ) -> chio_core::error::Result<ChioReceipt> {
-        let body = ChioReceiptBody {
-            id: label.to_string(),
-            timestamp: 1_700_000_000,
-            capability_id: "passport-test".into(),
-            tool_server: "fixture".into(),
-            tool_name: "read".into(),
-            action: ToolCallAction::from_parameters(serde_json::json!({"label": label}))?,
-            receipt_kind: Default::default(),
-            boundary_class: Default::default(),
-            observation_outcome: None,
-            tool_origin: Default::default(),
-            redaction_mode: Default::default(),
-            actor_chain: Vec::new(),
-            decision: Some(Decision::Allow),
-            content_hash: chio_core::sha256_hex(label.as_bytes()),
-            policy_hash: chio_core::sha256_hex(b"passport-test-policy"),
-            evidence: Vec::new(),
-            metadata: attributed_subject.map(|subject| {
-                serde_json::json!({
-                    "attribution": {
-                        "subject_key": subject.to_string(),
-                        "issuer_key": "fixture",
-                        "delegation_depth": 0,
-                    }
-                })
-            }),
-            trust_level: TrustLevel::Mediated,
-            tenant_id: None,
-            signer: key.public_key().id(),
-            subject: signed_subject,
-        };
-        ChioReceipt::sign(
-            body,
-            &RoleSigner::new(AuthorityRole::Receipt, Arc::new(key.clone())),
-        )
-    }
 
     #[test]
     fn scoring_rejects_invalid_key_sets_without_echoing_inputs() {
@@ -1467,88 +1304,6 @@ mod passport_receipt_input_tests {
         assert!(pins
             .resolve(AuthorityRole::Receipt, &unknown.id())
             .is_none());
-        Ok(())
-    }
-
-    #[test]
-    fn one_invalid_receipt_rejects_the_whole_passport_corpus() -> TestResult {
-        let a = Keypair::from_seed(&[31; 32]);
-        let b = Keypair::from_seed(&[32; 32]);
-        let outside = Keypair::from_seed(&[33; 32]);
-        let scoring =
-            passport_scoring_config(&[a.public_key().to_text(), b.public_key().to_text()])?;
-        let first = signed_receipt(&a, "first")?;
-        let last = signed_receipt(&b, "last")?;
-        verified_passport_receipts(&[first.clone(), last.clone()], &scoring)?;
-        assert!(verified_passport_receipts(
-            std::slice::from_ref(&first),
-            &ReputationConfig::default()
-        )
-        .is_err());
-
-        let foreign = signed_receipt(&outside, "foreign")?;
-        assert!(foreign.verify_signature(&outside.public_key())?);
-        let mut substituted = signed_receipt(&b, "substituted")?;
-        assert!(substituted.verify_signature(&b.public_key())?);
-        substituted.signature = signed_receipt(&a, "signature-source")?.signature;
-        let mut renamed = signed_receipt(&a, "renamed")?;
-        assert!(renamed.verify_signature(&a.public_key())?);
-        renamed.id = chio_core::sha256_hex(b"different receipt id");
-
-        for (case, bad) in [
-            ("unlisted signer", foreign),
-            ("substituted signature", substituted),
-            ("changed receipt id", renamed),
-        ] {
-            let receipts = [first.clone(), bad, last.clone()];
-            assert!(
-                verified_passport_receipts(&receipts, &scoring).is_err(),
-                "{case}"
-            );
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn passport_scoring_rejects_partial_or_conflicting_subjects() -> TestResult {
-        use chio_reputation::LocalReputationCorpus;
-        let kernel = Keypair::from_seed(&[31; 32]);
-        let subject = Keypair::from_seed(&[40; 32]).public_key().id();
-        let other = Keypair::from_seed(&[41; 32]).public_key().id();
-        let scoring = passport_scoring_config(&[kernel.public_key().to_text()])?;
-        let until = 1_700_000_001;
-        let mut corpus = LocalReputationCorpus::default();
-        assert!(passport_scorecard(&subject, until, &corpus, &scoring).is_err());
-        corpus.receipts.push(signed_attributed_receipt(
-            &kernel,
-            "local",
-            None,
-            Some(subject),
-        )?);
-        corpus.receipts.push(signed_attributed_receipt(
-            &kernel,
-            "bound",
-            Some(subject),
-            Some(subject),
-        )?);
-        let score = passport_scorecard(&subject, until, &corpus, &scoring)?;
-        assert_eq!(score.history_depth.receipt_count, 2);
-        assert_eq!(score.subject_key, subject.to_string());
-
-        for (label, bound, attribution) in [
-            ("conflicting signed subject", Some(other), Some(subject)),
-            ("conflicting attribution", Some(subject), Some(other)),
-            ("unattributed", None, None),
-        ] {
-            let receipt = signed_attributed_receipt(&kernel, label, bound, attribution)?;
-            assert!(receipt.verify_signature(&kernel.public_key())?);
-            corpus.receipts.push(receipt);
-            assert!(
-                passport_scorecard(&subject, until, &corpus, &scoring).is_err(),
-                "{label}"
-            );
-            assert!(corpus.receipts.pop().is_some());
-        }
         Ok(())
     }
 }
