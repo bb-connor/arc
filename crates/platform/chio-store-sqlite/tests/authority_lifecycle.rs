@@ -11,7 +11,6 @@ use chio_core::crypto::{sign_wrapped, AuthorityRole, KeyId, PublicKey, RoleSigne
 use chio_kernel::authority::replication::AuthorityEnvelopeClockPolicy;
 use chio_kernel::{AuthorityStatus, AuthorityStoreError, CapabilityAuthority, KernelError};
 use chio_security_types::clock::{Clock, ClockError, ClockReading, FixedClock};
-use chio_store_sqlite::authority::AuthoritySignerSource;
 use chio_store_sqlite::{SqliteCapabilityAuthority, TestAuthorityHost};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;

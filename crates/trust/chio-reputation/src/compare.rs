@@ -314,12 +314,11 @@ pub fn build_imported_reputation_signal(
         ));
     }
 
-    let attenuation_factor = clamp01(policy.attenuation_factor);
-    let attenuated_composite_score = scorecard
+    let attenuated_composite_score_ppm = scorecard
         .composite_score
         .as_option()
         .filter(|_| accepted)
-        .map(|value| clamp01(value * attenuation_factor));
+        .map(|value| value.scale(policy.attenuation_factor_ppm));
 
     ImportedReputationSignal {
         provenance,
@@ -329,7 +328,7 @@ pub fn build_imported_reputation_signal(
         accepted,
         reasons,
         scorecard,
-        attenuated_composite_score,
+        attenuated_composite_score_ppm,
     }
 }
 
@@ -503,7 +502,7 @@ mod imported_trust_tests {
     #[test]
     fn imported_signal_only_attenuates_an_admitted_score() -> Result<(), serde_json::Error> {
         let policy: ImportedTrustPolicy = serde_json::from_value(json!({
-            "attenuationFactor": 0.25,
+            "attenuationFactorPpm": 250_000,
             "requireProofs": true,
             "allowedIssuers": ["another-issuer", "operator-alpha"],
             "allowedSigners": [KeyId::from_bytes([0x42; 32]), sample_provenance().signer],
@@ -512,8 +511,8 @@ mod imported_trust_tests {
         assert!(signal.accepted);
         assert!(signal.reasons.is_empty());
         assert_eq!(signal.policy, policy);
-        assert_eq!(signal.scorecard.composite_score, MetricValue::Known(1.0));
-        assert_eq!(signal.attenuated_composite_score, Some(0.25));
+        assert_eq!(signal.scorecard.composite_score, MetricValue::Known(Ppm::ONE));
+        assert_eq!(signal.attenuated_composite_score_ppm, Some(Ppm::from_const(250_000)));
 
         let mut unproved = sample_provenance();
         unproved.require_proofs = false;
@@ -523,14 +522,14 @@ mod imported_trust_tests {
             refused.reasons,
             ["imported evidence share did not require proofs"]
         );
-        assert_eq!(refused.attenuated_composite_score, None);
+        assert_eq!(refused.attenuated_composite_score_ppm, None);
         let optional = ImportedTrustPolicy {
             require_proofs: false,
             ..sample_policy()
         };
         let accepted = scored_signal(unproved, &optional);
         assert!(accepted.accepted);
-        assert_eq!(accepted.attenuated_composite_score, Some(0.5));
+        assert_eq!(accepted.attenuated_composite_score_ppm, Some(Ppm::from_const(500_000)));
         Ok(())
     }
 
@@ -544,7 +543,7 @@ mod imported_trust_tests {
             signal.reasons,
             ["issuer `operator-gamma` falls outside the imported-trust allowlist"]
         );
-        assert_eq!(signal.attenuated_composite_score, None);
+        assert_eq!(signal.attenuated_composite_score_ppm, None);
     }
 
     fn sample_provenance() -> ImportedReputationProvenance {
@@ -574,7 +573,7 @@ mod imported_trust_tests {
 
         assert!(signal.accepted);
         assert!(signal.reasons.is_empty());
-        assert_eq!(signal.attenuated_composite_score, None);
+        assert_eq!(signal.attenuated_composite_score_ppm, None);
         assert_eq!(signal.issuer_identity.issuer, "operator-alpha");
         assert_eq!(signal.issuer_identity.signer, KeyId::from_bytes([1; 32]));
         assert_eq!(signal.trust_mode, ImportedTrustMode::BilateralEvidenceShare);
@@ -597,7 +596,7 @@ mod imported_trust_tests {
                 sample_provenance().signer
             )]
         );
-        assert_eq!(signal.attenuated_composite_score, None);
+        assert_eq!(signal.attenuated_composite_score_ppm, None);
     }
 
     #[test]

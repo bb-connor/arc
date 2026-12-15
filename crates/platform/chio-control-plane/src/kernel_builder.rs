@@ -151,10 +151,7 @@ fn build_kernel_components(
         kernel.add_guard(Box::new(guard_pipeline));
     }
 
-    let mut post_invocation_pipeline = active_defense
-        .map_or_else(chio_kernel::PostInvocationPipeline::new, |runtime| {
-            runtime.raw_output_pipeline()
-        });
+    let mut post_invocation_pipeline = chio_kernel::PostInvocationPipeline::new();
     post_invocation_pipeline.append(policy_post_invocation_pipeline);
     post_invocation_pipeline.append(default_guard_profile.post_invocation_pipeline);
     if let Some(runtime) = active_defense {

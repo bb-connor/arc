@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 
 use chio_core_types::{
     canonical_json_bytes, sha256_hex, AuthorityRole, PublicKey, RoleSigner, Signer,
-    SigningAlgorithm,
 };
 use chio_finding_market_store_postgres::{HostedMarketJob, HostedTenantId};
 use nix::unistd::{fchown, geteuid, Gid, Uid};
@@ -99,8 +98,6 @@ impl FirecrackerWorkerConfig {
             || !valid_digest(&self.jailer_sha256)
             || !valid_digest(&self.kernel_sha256)
             || !valid_digest(&self.rootfs_sha256)
-            || self.capability_authority.algorithm() != SigningAlgorithm::Ed25519
-            || self.capability_authority.is_weak_ed25519()
             || self.identities.is_empty()
             || self.identities.len() > 1_024
             || !(1..=32).contains(&self.vcpu_count)

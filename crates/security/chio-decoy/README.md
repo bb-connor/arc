@@ -1,8 +1,8 @@
 # chio-decoy
 
-`chio-decoy` manages private deception records, file materialization, tripwire
-matching, and signed output watermarks for Chio security integrations. Records
-bind a tenant, surface, version, lifecycle, and expiry to an artifact.
+`chio-decoy` manages private deception records, file materialization and
+tripwire matching for Chio security integrations. Records bind a tenant,
+surface, version, lifecycle, and expiry to an artifact.
 
 ## Usage
 
@@ -61,14 +61,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   always carries `malice_proven: false`.
 - `FileMaterializer` uses ownership proofs and descriptor-based traversal to
   publish and remove owned files. Non-Unix materialization returns `Unsupported`.
-- `WatermarkVerifier::scan_text` checks canonical encoding, signature, key
-  validity, registry state, and expiry while retaining candidate advisories.
 
 ## Status
 
-Implemented lifecycle, sealed-registry coordination, filesystem operations, and
-watermark issuance/verification. Key providers, authorization, sequence stores,
-observation stores, and enforcement consumers are supplied by the embedding
+Implemented lifecycle, sealed-registry coordination, and filesystem operations.
+Key providers, authorization, and enforcement consumers are supplied by the embedding
 runtime. Filesystem operations require supported locking and extended attributes.
 No Cargo features are declared.
 

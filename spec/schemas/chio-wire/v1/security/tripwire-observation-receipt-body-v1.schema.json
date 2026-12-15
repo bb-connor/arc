@@ -29,8 +29,7 @@
         "credential_artifact",
         "file_marker",
         "browser_cookie",
-        "internal_hostname",
-        "signed_watermark"
+        "internal_hostname"
       ]
     },
     "artifact_id_hash": { "$ref": "flow-denial-receipt-body-v1.schema.json#/$defs/digest" },

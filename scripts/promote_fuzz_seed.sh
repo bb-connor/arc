@@ -71,7 +71,7 @@ Args:
   --class CLASS     adversarial attack class (clock_rewound,
                     future_dated, replayed_nonce, partial_signature,
                     scope_superset, revocation_rollback, anchor_grafted,
-                    sigstore_bundle_payload_mismatch). Required for
+                    signed_artifact_payload_mismatch). Required for
                     --mode adversarial; rejected for other modes.
   --threat-id ID    threat-model identifier (lowercase, digits, '_').
                     Required for --mode adversarial; rejected for other
@@ -157,7 +157,7 @@ esac
 
 # Mode-specific argument shape. Adversarial mode needs --class and
 # --threat-id; the other modes must not accept them.
-ADVERSARIAL_CLASSES=" clock_rewound future_dated replayed_nonce partial_signature scope_superset revocation_rollback anchor_grafted sigstore_bundle_payload_mismatch "
+ADVERSARIAL_CLASSES=" clock_rewound future_dated replayed_nonce partial_signature scope_superset revocation_rollback anchor_grafted signed_artifact_payload_mismatch "
 if [[ "$MODE" == "adversarial" ]]; then
     if [[ -z "$CLASS" ]]; then
         echo "promote_fuzz_seed.sh: --mode adversarial requires --class" >&2

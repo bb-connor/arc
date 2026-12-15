@@ -1,3 +1,4 @@
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys};
 use chio_core_types::PublicKey;
 use chio_swarm_authority::{
     verify_swarm_authority_for_admission, SwarmAuthorityBundle, SwarmContinuationMode,
@@ -37,7 +38,16 @@ pub(super) fn verify_swarm_authority_reference(
     verify_swarm_reference_hashes(&bundle, reference)?;
     let route_plan = find_route_plan(&bundle, &reference.route_plan_receipt.evidence_id)?;
     let route_metadata = verify_route_metadata_matches(route_metadata, route_plan)?;
-    verify_swarm_authority_for_admission(&bundle, trusted_witness_keys).map_err(|error| {
+    let witness_pins = DisjointRoleKeys::from_pins(
+        trusted_witness_keys
+            .iter()
+            .map(|key| (AuthorityRole::Swarm, key.clone())),
+    )
+    .map_err(|_| ChioRuntimeError::Rejected {
+        code: "chio_swarm_authority_rejected",
+        detail: "swarm witness pins must be distinct Swarm keys".to_string(),
+    })?;
+    verify_swarm_authority_for_admission(&bundle, &witness_pins).map_err(|error| {
         ChioRuntimeError::Rejected {
             code: "chio_swarm_authority_rejected",
             detail: error.runtime_detail(),

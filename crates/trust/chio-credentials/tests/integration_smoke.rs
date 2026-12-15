@@ -18,11 +18,16 @@ use chio_credentials::{
     OID4VP_RESPONSE_TYPE_VP_TOKEN,
 };
 use chio_did::DidChio;
+use chio_core::ppm::Ppm;
 use chio_reputation::{
     BoundaryPressureMetrics, DelegationHygieneMetrics, HistoryDepthMetrics,
     IncidentCorrelationMetrics, LeastPrivilegeMetrics, LocalReputationScorecard, MetricValue,
     ReliabilityMetrics, ResourceStewardshipMetrics, SpecializationMetrics,
 };
+
+fn ppm(value: u32) -> Ppm {
+    Ppm::new(value).unwrap_or_else(|error| panic!("{error}"))
+}
 
 use chio_test_support::ctx::{TestUnwrap, TestUnwrapErr};
 
@@ -91,52 +96,52 @@ fn sample_scorecard(subject_key: &str) -> LocalReputationScorecard {
         subject_key: subject_key.to_string(),
         computed_at: 1_710_000_000,
         boundary_pressure: BoundaryPressureMetrics {
-            deny_ratio: MetricValue::Known(0.1),
+            deny_ratio: MetricValue::Known(ppm(100_000)),
             policies_observed: 1,
             receipts_observed: 3,
         },
         resource_stewardship: ResourceStewardshipMetrics {
-            average_utilization: MetricValue::Known(0.6),
-            fit_score: MetricValue::Known(0.9),
+            average_utilization: MetricValue::Known(ppm(600_000)),
+            fit_score: MetricValue::Known(ppm(900_000)),
             capped_grants_observed: 1,
         },
         least_privilege: LeastPrivilegeMetrics {
-            score: MetricValue::Known(0.8),
+            score: MetricValue::Known(ppm(800_000)),
             capabilities_observed: 1,
         },
         history_depth: HistoryDepthMetrics {
-            score: MetricValue::Known(0.7),
+            score: MetricValue::Known(ppm(700_000)),
             receipt_count: 3,
             active_days: 3,
             first_seen: Some(1_709_900_000),
             last_seen: Some(1_710_000_000),
             span_days: 3,
-            activity_ratio: MetricValue::Known(1.0),
+            activity_ratio: MetricValue::Known(ppm(1_000_000)),
         },
         specialization: SpecializationMetrics {
-            score: MetricValue::Known(0.5),
+            score: MetricValue::Known(ppm(500_000)),
             distinct_tools: 2,
         },
         delegation_hygiene: DelegationHygieneMetrics {
-            score: MetricValue::Known(0.9),
+            score: MetricValue::Known(ppm(900_000)),
             delegations_observed: 1,
-            scope_reduction_rate: MetricValue::Known(1.0),
-            ttl_reduction_rate: MetricValue::Known(1.0),
-            budget_reduction_rate: MetricValue::Known(1.0),
+            scope_reduction_rate: MetricValue::Known(ppm(1_000_000)),
+            ttl_reduction_rate: MetricValue::Known(ppm(1_000_000)),
+            budget_reduction_rate: MetricValue::Known(ppm(1_000_000)),
         },
         reliability: ReliabilityMetrics {
-            score: MetricValue::Known(0.95),
-            completion_rate: MetricValue::Known(1.0),
-            cancellation_rate: MetricValue::Known(0.0),
-            incompletion_rate: MetricValue::Known(0.0),
+            score: MetricValue::Known(ppm(950_000)),
+            completion_rate: MetricValue::Known(ppm(1_000_000)),
+            cancellation_rate: MetricValue::Known(ppm(0)),
+            incompletion_rate: MetricValue::Known(ppm(0)),
             receipts_observed: 3,
         },
         incident_correlation: IncidentCorrelationMetrics {
             score: MetricValue::Unknown,
             incidents_observed: None,
         },
-        composite_score: MetricValue::Known(0.82),
-        effective_weight_sum: 0.9,
+        composite_score: MetricValue::Known(ppm(820_000)),
+        effective_weight_sum_ppm: ppm(900_000),
     }
 }
 

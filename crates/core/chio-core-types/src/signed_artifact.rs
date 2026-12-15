@@ -274,8 +274,6 @@ pub const CHIO_RUNTIME_TERMINAL_RECEIPT_V1_SCHEMA: &str = "chio.runtime.terminal
 pub const CHIO_WEB3_SETTLEMENT_DISPATCH_V1_SCHEMA: &str = "chio.web3-settlement-dispatch.v1";
 pub const CHIO_WEB3_SETTLEMENT_EXECUTION_RECEIPT_V1_SCHEMA: &str =
     "chio.web3-settlement-execution-receipt.v1";
-pub const CHIO_WEB3_SETTLEMENT_PROOF_BUNDLE_V1_SCHEMA: &str =
-    "chio.web3-settlement-proof-bundle.v1";
 pub const CHIO_PUBLIC_SETTLEMENT_VERIFIER_REPORT_V1_SCHEMA: &str =
     "chio.public-settlement-verifier-report.v1";
 pub const CHIO_SWARM_TASK_GRAPH_V1_SCHEMA: &str = "chio.swarm.task-graph.v1";

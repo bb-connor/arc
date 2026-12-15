@@ -51,7 +51,8 @@ fail-closed-verification surface with arbitrary bytes. The full mapping
 
 ### Trust, identity, and credentials
 
-- `attest_verify` - Sigstore bundle parser and cert-chain verify.
+- `attest_verify` - TDX, SEV-SNP and Nitro quote parsers and `report_data`
+  binding.
 - `jwt_vc_verify` - JWT VC verifier, including constant-time compare
   assertions.
 - `oid4vp_presentation` - OID4VP holder-response decode.
@@ -71,10 +72,6 @@ fail-closed-verification surface with arbitrary bytes. The full mapping
 - `rollback_anchor_slots` - SQLite serving-owner rollback anchor slot images:
   marker, length, checksum, and canonical-JSON record decode, with accepted
   slots re-encoding to the bytes they were read from.
-- `commerce_receipt_verify` - commerce authority receipts through order
-  replay and settlement verification. Seeds are written by
-  `scripts/gen-commerce-receipt-fuzz-seeds.py`; an action hash mismatch must
-  surface as the digest-mismatch class and an encoding fault must not.
 - `peers_lock_decode` - conformance `peers.lock.toml` decode, schema
   validation, and the language, target, and published queries that
   `fetch-peers` relies on.
@@ -110,13 +107,12 @@ defaults.
 
 ### Running a target
 
-`attest_verify` is representative: it drives
-`chio_attest_verify::SigstoreVerifier::verify_bundle` with arbitrary bytes
-split into `(artifact, bundle_json)`. The verifier is fail-closed by
-construction, so the target catches parse-path regressions
-(unwrap/expect/UB) in the bundle decoder pulled in by `sigstore-rs`. The
-seed corpus at `corpus/attest_verify/empty.bin` is a 0-byte file that
-mutates outward into both arguments.
+`attest_verify` is representative: the first input byte selects the TDX,
+SEV-SNP or Nitro `QuoteVerifier`, and the rest is the quote. Each backend is
+fail-closed by construction, so the target catches parse-path regressions
+(unwrap/expect/UB) in the quote decoders. The seed corpus at
+`corpus/attest_verify/` holds one selector-prefixed quote per backend plus
+a 0-byte file.
 
 Run locally:
 
