@@ -472,49 +472,100 @@ async fn final_f11_cancelled_health_keeps_independent_admission_until_inspection
     assert_eq!(healthy.status(), StatusCode::OK);
 }
 
+/// An off-host history signed by enrolled keys at `at`: the head rotates from
+/// [`CUSTODY_SEED`] to [`SUCCESSOR_SEED`], then the successor revokes the
+/// former issuer. It extends `base`, the former custodian's own envelope.
+pub(super) fn revoking_extension(
+    authority: &ClusterAuthority,
+    base: &chio_kernel::authority::replication::SignedAuthoritySnapshot,
+    at: u64,
+) -> chio_kernel::authority::replication::SignedAuthoritySnapshot {
+    use chio_kernel::authority::lifecycle::AuthorityLifecycleChange;
+    use chio_kernel::authority::replication::{
+        SignedAuthoritySnapshot, SignedAuthorityTransition,
+    };
+    let enrollment = authority.chain.enrollment();
+    let anchor = enrollment.anchor();
+    let keys = enrollment.keys();
+    let former = crate::test_keys::capability_signer(CUSTODY_SEED);
+    let successor = crate::test_keys::capability_signer(SUCCESSOR_SEED);
+    let successor_key = crate::test_keys::public_key(SUCCESSOR_SEED);
+    let proof = base.proof.as_ref().test_unwrap();
+    let mut transitions = proof.transitions.clone();
+    transitions.push(
+        SignedAuthorityTransition::sign(
+            anchor,
+            &base.snapshot,
+            &proof.chain_commitment,
+            &successor_key,
+            at,
+            &former,
+            keys,
+        )
+        .test_unwrap(),
+    );
+    let rotated =
+        SignedAuthoritySnapshot::sign(anchor, transitions.clone(), at, &successor, keys)
+            .test_unwrap();
+    let rotated_commitment = rotated
+        .proof
+        .as_ref()
+        .test_unwrap()
+        .chain_commitment
+        .clone();
+    transitions.push(
+        SignedAuthorityTransition::sign_change(
+            anchor,
+            &rotated.snapshot,
+            &rotated_commitment,
+            AuthorityLifecycleChange::Revoke {
+                key_id: crate::test_keys::key_id(CUSTODY_SEED),
+            },
+            &successor_key,
+            at,
+            &successor,
+            keys,
+        )
+        .test_unwrap(),
+    );
+    SignedAuthoritySnapshot::sign(anchor, transitions, at, &successor, keys).test_unwrap()
+}
+
 #[tokio::test]
 async fn final_f11_former_signing_custodian_refuses_missed_root_recovery() {
     let directory = chio_test_support::private_tempdir().test_unwrap();
     let now = unix_timestamp_now().test_unwrap();
     let custodian_path = directory.path().join("old-custodian.sqlite3");
     let recovered_path = directory.path().join("recovered-leader.sqlite3");
-    let recovery_root = Keypair::generate();
-    let custodian =
-        SqliteCapabilityAuthority::open_with_clock(&custodian_path, fixed_clock(now)).test_unwrap();
-    let old_issuer = custodian.status().test_unwrap().public_key;
-    let anchor = custodian
-        .initialize_replication_with_recovery(
-            "custodian-leader-recovery",
-            Some(&recovery_root.public_key()),
-        )
+    let (listener, recovered_url) = ServedPeer::reserve();
+    let (former_listener, former_url) = ServedPeer::reserve_on("127.0.0.2:0");
+    let authority = ClusterAuthority::new("custodian-leader-recovery", now, Some(&former_url));
+    let former_clock = NodeClock::at(now);
+    let old_witness = "http://127.0.0.3:3300";
+    let mut state =
+        state_with_cluster(&former_url, &[&recovered_url, old_witness], None, None, None);
+    let _kernel = authority.install_custodian(&mut state, &custodian_path, &former_clock);
+    let old_issuer = authority_store(&state).status().test_unwrap().public_key;
+    // Recovery has no authorized signing path. The elected leader instead
+    // holds an enrolled off-host history that revokes the former issuer.
+    let recovered = revoking_extension(&authority, &signed_envelope(&state), now + 1);
+    let mut exporter_state = state_with_cluster(&recovered_url, &[&former_url], None, None, None);
+    authority.install_observer(
+        &mut exporter_state,
+        &recovered_path,
+        &NodeClock::at(now + 1),
+        true,
+    );
+    authority_store(&exporter_state)
+        .apply_signed_snapshot(&recovered)
         .test_unwrap();
-    let replica =
-        SqliteCapabilityAuthority::open_with_clock(&recovered_path, fixed_clock(now)).test_unwrap();
-    replica.pin_replication_anchor(&anchor).test_unwrap();
-    replica
-        .apply_signed_snapshot(&custodian.signed_snapshot().test_unwrap())
-        .test_unwrap();
-    let recovered =
-        SqliteCapabilityAuthority::open_with_clock(&recovered_path, fixed_clock(now + 1))
-            .test_unwrap();
-    recovered.recover_authority(&recovery_root).test_unwrap();
-    assert!(!recovered
+    assert!(!authority_store(&exporter_state)
         .status()
         .test_unwrap()
         .trusted_public_keys
         .contains(&old_issuer));
 
-    let (listener, recovered_url) = ServedPeer::reserve();
-    let (former_listener, former_url) = ServedPeer::reserve_on("127.0.0.2:0");
-    let mut exporter_state = state_with_cluster(&recovered_url, &[&former_url], None, None, None);
-    exporter_state.config.authority_db_path = Some(recovered_path);
-    exporter_state.finding_challenge_clock = fixed_clock(now + 1);
     let exporter = ServedPeer::serve(listener, recovered_url, exporter_state, None);
-    let old_witness = "http://127.0.0.3:3300";
-    let mut state =
-        state_with_cluster(&former_url, &[&exporter.url, old_witness], None, None, None);
-    state.config.authority_db_path = Some(custodian_path);
-    state.finding_challenge_clock = fixed_clock(now);
     update_peer_reachable(&state, old_witness);
     assert_eq!(
         current_leader_url(&state).as_deref(),
@@ -534,13 +585,16 @@ async fn final_f11_former_signing_custodian_refuses_missed_root_recovery() {
         current_leader_url(&state).as_deref(),
         Some(exporter.url.as_str())
     );
-    assert_eq!(custodian.status().test_unwrap().public_key, old_issuer);
+    assert_eq!(
+        authority_store(&state).status().test_unwrap().public_key,
+        old_issuer
+    );
     let refused = handle_authority_status(State(state.clone()), workload_headers()).await;
     assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE, "former custodian served an issuer revoked by the new elected leader's authenticated root recovery");
 
     state.config.authority_replication_max_future_skew_seconds = 1;
     authority_evidence_contract::assert_source_unadmitted_sync(sync_peer(&state, &exporter.url));
-    state.finding_challenge_clock = fixed_clock(now + 1);
+    former_clock.set(now + 1);
     let former = ServedPeer::serve(former_listener, former_url, state.clone(), None);
     sync_peer(&exporter.state, &former.url).test_unwrap();
     sync_peer(&state, &exporter.url).test_unwrap();
@@ -549,12 +603,24 @@ async fn final_f11_former_signing_custodian_refuses_missed_root_recovery() {
     assert!(!status.trusted_public_keys.contains(&old_issuer.to_text()));
     assert_eq!(
         status.trusted_public_keys,
-        vec![recovered.status().test_unwrap().public_key.to_text()]
+        vec![authority_store(&exporter.state)
+            .status()
+            .test_unwrap()
+            .public_key
+            .to_text()]
     );
 }
 
+/// Keeps both custodian kernels alive with the tempdir, and holds the former
+/// custodian's clock.
+pub(super) struct CustodyHold {
+    _directory: tempfile::TempDir,
+    _kernels: [crate::issuance::test_authority_head::TestKernelInstallation; 2],
+    pub(super) clock: NodeClock,
+}
+
 pub(super) fn custodian_and_relay() -> (
-    tempfile::TempDir,
+    CustodyHold,
     ServedPeer,
     ServedPeer,
     TrustServiceState,
@@ -563,41 +629,28 @@ pub(super) fn custodian_and_relay() -> (
     let directory = chio_test_support::private_tempdir().test_unwrap();
     let now = unix_timestamp_now().test_unwrap();
     let path = directory.path().join("custodian.sqlite3");
-    let authority =
-        SqliteCapabilityAuthority::open_with_clock(&path, fixed_clock(now)).test_unwrap();
-    let anchor = authority
-        .initialize_replication("custodian-role-freshness")
-        .test_unwrap();
     let relay_path = directory.path().join("relay.sqlite3");
-    let relay =
-        SqliteCapabilityAuthority::open_with_clock(&relay_path, fixed_clock(now)).test_unwrap();
-    relay.pin_replication_anchor(&anchor).test_unwrap();
-    relay
-        .apply_signed_snapshot(&authority.signed_snapshot().test_unwrap())
-        .test_unwrap();
-    // Model an operator-provisioned copy of the custodian's signing seed on
-    // the elected node. The former custodian still holds the same key, so only
-    // current role and authenticated import confirmation may authorize it.
-    rusqlite::Connection::open(&relay_path)
-        .test_unwrap()
-        .execute(
-            "UPDATE authority_state SET seed_hex = ?1 WHERE singleton_id = 1",
-            [authority.local_keypair().test_unwrap().seed_hex()],
-        )
-        .test_unwrap();
     let (listener, relay_url) = ServedPeer::reserve();
     let (former_listener, former_url) = ServedPeer::reserve_on("127.0.0.2:0");
+    // One operator enrollment gives the elected relay and the former
+    // custodian custody of the same enrolled head. Only current role and
+    // authenticated import confirmation may authorize either to serve it.
+    let authority = ClusterAuthority::new("custodian-role-freshness", now, Some(&relay_url));
     let mut relay_state = state_with_cluster(&relay_url, &[&former_url], None, None, None);
-    relay_state.config.authority_db_path = Some(relay_path);
-    relay_state.finding_challenge_clock = fixed_clock(now);
+    let relay_kernel = authority.install_custodian(&mut relay_state, &relay_path, &NodeClock::at(now));
     let relay = ServedPeer::serve(listener, relay_url, relay_state, None);
+    let clock = NodeClock::at(now);
     let mut state = state_with_cluster(&former_url, &[&relay.url], None, None, None);
-    state.config.authority_db_path = Some(path.clone());
-    state.finding_challenge_clock = fixed_clock(now);
+    let former_kernel = authority.install_custodian(&mut state, &path, &clock);
     let former = ServedPeer::serve(former_listener, former_url, state.clone(), None);
     sync_peer(&relay.state, &former.url).test_unwrap();
     load_authority_status_for_state(&relay.state).test_unwrap();
-    (directory, relay, former, state, now)
+    let hold = CustodyHold {
+        _directory: directory,
+        _kernels: [relay_kernel, former_kernel],
+        clock,
+    };
+    (hold, relay, former, state, now)
 }
 
 #[tokio::test]
@@ -620,10 +673,10 @@ async fn final_f11_clustered_signing_custodian_requires_quorum_and_leader_confir
 
 #[tokio::test]
 async fn final_f11_former_custodian_requires_an_unexpired_imported_envelope() {
-    let (_directory, relay, _former, mut state, now) = custodian_and_relay();
+    let (hold, relay, _former, state, now) = custodian_and_relay();
     sync_peer(&state, &relay.url).test_unwrap();
     load_authority_status_for_state(&state).test_unwrap();
-    state.finding_challenge_clock = fixed_clock(now + 300);
+    hold.clock.set(now + 300);
     assert_authority_status_refused(
         load_authority_status_for_state(&state),
         &freshness_refusal_reason(),
@@ -638,17 +691,11 @@ async fn final_f11_former_custodian_requires_an_unexpired_imported_envelope() {
 
 #[tokio::test]
 async fn final_f11_former_custodian_cannot_refresh_leader_confirmation_by_resigning_locally() {
-    let (_directory, relay, _former, mut state, now) = custodian_and_relay();
+    let (hold, relay, _former, state, now) = custodian_and_relay();
     sync_peer(&state, &relay.url).test_unwrap();
     load_authority_status_for_state(&state).test_unwrap();
-    state.finding_challenge_clock = fixed_clock(now + 300);
-    SqliteCapabilityAuthority::open_with_clock(
-        state.config.authority_db_path.as_ref().test_unwrap(),
-        state.finding_challenge_clock.clone(),
-    )
-    .test_unwrap()
-    .signed_snapshot()
-    .test_unwrap();
+    hold.clock.set(now + 300);
+    authority_store(&state).signed_snapshot().test_unwrap();
     assert_authority_status_refused(
         load_authority_status_for_state(&state),
         UNRESOLVED_AUTHORITY_TRUST,

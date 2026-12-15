@@ -1,7 +1,6 @@
 use super::*;
 use crate::trust_control::service_runtime::issuance::evaluate_federation_policy_request;
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
-use chio_core::crypto::Keypair;
 use chio_core::federation::artifacts::{FederationArtifactKind, FederationArtifactReference};
 use chio_core::federation::open_admission::{
     FederatedOpenAdmissionPolicyArtifact, SignedFederatedOpenAdmissionPolicy,
@@ -11,71 +10,98 @@ use chio_core::listing::GenericTrustAdmissionClass;
 use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::decision::{Decision, ToolCallAction};
 use chio_core::receipt::metadata::ReceiptAttributionMetadata;
-use chio_kernel::{CapabilityAuthority, LocalCapabilityAuthority, ReceiptStore};
-use chio_store_sqlite::{SqliteCapabilityAuthority, SqliteReceiptStore};
+use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
+use chio_kernel::receipt_store::{ReceiptTrustController, TrustedKernelKeys};
+use chio_kernel::ReceiptStore;
+use chio_store_sqlite::SqliteReceiptStore;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 const POLICY_ID: &str = "reputation-trust";
+/// The enrolled Capability head of the admitted trust-control authority.
+const AUTHORITY_SEED: u8 = 0x51;
+/// The Receipt key the operator currently publishes.
+const RECEIPT_SEED: u8 = 0x53;
+/// A Receipt key the operator published before and has since displaced.
+const DISPLACED_RECEIPT_SEED: u8 = 0x54;
+/// The Receipt key a receipt-key rotation publishes next.
+const ROTATED_RECEIPT_SEED: u8 = 0x55;
+/// The pinned FederationIdentity key that signs admission policies.
+const FEDERATION_SEED: u8 = 0x56;
+/// The subject whose reputation history the tests build.
+const SUBJECT_SEED: u8 = 0x57;
+/// A subject with no history.
+const UNKNOWN_SUBJECT_SEED: u8 = 0x58;
+
+/// Every Receipt key the operator enrolled.
+fn receipt_pins() -> DisjointRoleKeys {
+    crate::test_keys::pins(&[
+        (AuthorityRole::Receipt, RECEIPT_SEED),
+        (AuthorityRole::Receipt, DISPLACED_RECEIPT_SEED),
+        (AuthorityRole::Receipt, ROTATED_RECEIPT_SEED),
+    ])
+}
+
+fn receipt_keys(seeds: &[u8]) -> Result<TrustedKernelKeys, Box<dyn std::error::Error>> {
+    Ok(TrustedKernelKeys::new(
+        seeds.iter().map(|seed| crate::test_keys::public_key(*seed)),
+        &receipt_pins(),
+    )?)
+}
 
 struct Fixture {
     _directory: tempfile::TempDir,
+    _kernel: chio_kernel::ChioKernel,
+    receipt_trust: ReceiptTrustController,
     state: TrustServiceState,
     now: u64,
-    old_local: Keypair,
-    admitted: Keypair,
+    old_local: u8,
+    admitted: u8,
 }
 
 impl Fixture {
+    /// An admitted SQLite authority, and a Receipt publication of
+    /// [`RECEIPT_SEED`] that displaced [`DISPLACED_RECEIPT_SEED`].
     fn recovered(now: u64) -> Result<Self, Box<dyn std::error::Error>> {
         let directory = chio_test_support::private_tempdir()?;
         let mut state = metrics_state("service-secret");
         state.finding_challenge_clock = chio_test_support::clock::clock();
         let authority_path = directory.path().join("authority.sqlite3");
-        state.config.authority_db_path = Some(authority_path.clone());
         state.config.federation_policies_file = Some(directory.path().join("policies.json"));
-        let authority = SqliteCapabilityAuthority::open_with_clock(
+        let kernel = crate::issuance::test_authority_head::install_single_key_authority(
+            &mut state.config,
             &authority_path,
+            crate::test_keys::keypair(AUTHORITY_SEED),
             Arc::clone(&state.finding_challenge_clock),
+            now,
         )?;
-        let old_local = authority.local_keypair()?;
-        let recovery_root = Keypair::from_seed(&[97; 32]);
-        let anchor = authority.initialize_replication_with_recovery(
-            "federation-reputation",
-            Some(&recovery_root.public_key()),
-        )?;
-        let recovered = SqliteCapabilityAuthority::open_with_clock(
-            directory.path().join("recovered.sqlite3"),
-            Arc::clone(&state.finding_challenge_clock),
-        )?;
-        recovered.pin_replication_anchor(&anchor)?;
-        recovered.apply_signed_snapshot(&authority.signed_snapshot()?)?;
-        recovered.recover_authority(&recovery_root)?;
-        let admitted = recovered.local_keypair()?;
-        authority.apply_signed_snapshot(&recovered.signed_snapshot()?)?;
-        assert_ne!(old_local.public_key(), admitted.public_key());
+        state.finding_challenge_clock = state.config.authority_clock();
         let status = report_validation::load_authority_status_for_state(&state)
             .map_err(|response| format!("authority fixture refused: {}", response.status()))?;
         assert_eq!(
             status.trusted_public_keys,
-            vec![admitted.public_key().to_text()]
+            vec![crate::test_keys::pk1(AUTHORITY_SEED)]
         );
+        let (receipt_trust, reader) =
+            ReceiptTrustController::new(receipt_keys(&[DISPLACED_RECEIPT_SEED])?);
+        receipt_trust.replace(receipt_keys(&[RECEIPT_SEED])?)?;
+        state.config.receipt_trust = reader;
         state.receipt_store = Some(Arc::new(SqliteReceiptStore::open_with_clock(
             directory.path().join("receipts.sqlite3"),
             Arc::clone(&state.finding_challenge_clock),
         )?));
-        state.config.federation_identity =
-            Some(Arc::new(chio_core::crypto::DisjointRoleKeys::from_pins([
-                (
-                    chio_core::crypto::AuthorityRole::FederationIdentity,
-                    admitted.public_key(),
-                ),
-            ])?));
+        state.config.federation_identity = Some(Arc::new(crate::test_keys::pins(&[(
+            AuthorityRole::FederationIdentity,
+            FEDERATION_SEED,
+        )])));
         let fixture = Self {
             _directory: directory,
+            _kernel: kernel,
+            receipt_trust,
             state,
             now,
-            old_local,
-            admitted,
+            old_local: DISPLACED_RECEIPT_SEED,
+            admitted: RECEIPT_SEED,
         };
         fixture.policy(Some(0.01))?;
         Ok(fixture)
@@ -111,7 +137,13 @@ impl Fixture {
                 schema: crate::federation_policy::FEDERATION_ADMISSION_POLICY_RECORD_SCHEMA
                     .to_string(),
                 published_at: self.now,
-                policy: SignedFederatedOpenAdmissionPolicy::sign(artifact, &self.admitted)?,
+                policy: SignedFederatedOpenAdmissionPolicy::sign(
+                    artifact,
+                    &crate::test_keys::role_signer(
+                        FEDERATION_SEED,
+                        AuthorityRole::FederationIdentity,
+                    ),
+                )?,
                 anti_sybil: Default::default(),
                 minimum_reputation_score,
                 note: None,
@@ -128,28 +160,35 @@ impl Fixture {
         Ok(())
     }
 
-    fn history(&self, signer: &Keypair) -> Result<String, Box<dyn std::error::Error>> {
-        let subject = Keypair::generate().public_key();
-        let authority = LocalCapabilityAuthority::new_with_clock(
-            signer.clone(),
-            Arc::clone(&self.state.finding_challenge_clock),
-        );
-        let capability = authority.issue_capability(
-            &subject,
-            ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: "filesystem".to_string(),
-                    tool_name: "read_file".to_string(),
-                    operations: vec![Operation::Read],
-                    constraints: Vec::new(),
-                    max_invocations: None,
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
-                }],
-                ..Default::default()
+    /// Record one capability and one allowed receipt for the subject, signed
+    /// by the Receipt key of `receipt_seed`. The history counts when that
+    /// key alone is trusted.
+    fn history(&self, receipt_seed: u8) -> Result<String, Box<dyn std::error::Error>> {
+        let subject = crate::test_keys::key_id(SUBJECT_SEED);
+        let capability = CapabilityToken::sign(
+            CapabilityTokenBody {
+                id: format!("capability-{receipt_seed}"),
+                issuer: crate::test_keys::key_id(AUTHORITY_SEED),
+                subject,
+                scope: ChioScope {
+                    grants: vec![ToolGrant {
+                        server_id: "filesystem".to_string(),
+                        tool_name: "read_file".to_string(),
+                        operations: vec![Operation::Read],
+                        constraints: Vec::new(),
+                        max_invocations: None,
+                        max_cost_per_invocation: None,
+                        max_total_cost: None,
+                        dpop_required: None,
+                    }],
+                    ..Default::default()
+                },
+                issued_at: self.now,
+                expires_at: self.now + 300,
+                delegation_chain: Vec::new(),
+                aggregate_invocation_budget: None,
             },
-            300,
+            &crate::test_keys::capability_signer(AUTHORITY_SEED),
         )?;
         let store = self.state.receipt_store.as_deref().ok_or("receipt store")?;
         store.record_capability_snapshot(&capability, None)?;
@@ -173,16 +212,16 @@ impl Fixture {
                 evidence: Vec::new(),
                 metadata: Some(serde_json::json!({
                     "attribution": ReceiptAttributionMetadata {
-                        subject_key: subject.to_hex(), issuer_key: signer.public_key().id().to_hex(),
+                        subject_key: subject.to_hex(), issuer_key: capability.issuer.to_hex(),
                         delegation_depth: 0, grant_index: Some(0),
                     }
                 })),
                 trust_level: Default::default(),
                 tenant_id: None,
-                signer: signer.public_key().id(),
+                signer: crate::test_keys::key_id(receipt_seed),
                 subject: None,
             },
-            signer,
+            &crate::test_keys::role_signer(receipt_seed, AuthorityRole::Receipt),
         )?;
         store.append_chio_receipt(&receipt)?;
         let inspection = crate::issuance::inspect_local_reputation_with_store(
@@ -192,7 +231,7 @@ impl Fixture {
             None,
             None,
             None,
-            &[signer.public_key().id().to_hex()],
+            &chio_kernel::receipt_store::ReceiptTrustSource::fixed(receipt_keys(&[receipt_seed])?),
             &chio_kernel::ReceiptReadContext::admin_service(),
         )?;
         assert_eq!(inspection.scorecard.history_depth.receipt_count, 1);
@@ -222,7 +261,7 @@ fn federation_reputation_accepts_the_recovered_authority_receipts() -> TestResul
     let now = now_unix_secs()?;
     let _clock = chio_test_support::clock::scope_unix_secs(now);
     let fixture = Fixture::recovered(now)?;
-    let subject = fixture.history(&fixture.admitted)?;
+    let subject = fixture.history(fixture.admitted)?;
     let response = fixture.evaluate(subject)?;
     assert!(
         response.accepted,
@@ -236,7 +275,7 @@ fn federation_reputation_excludes_the_displaced_local_key() -> TestResult {
     let now = now_unix_secs()?;
     let _clock = chio_test_support::clock::scope_unix_secs(now);
     let fixture = Fixture::recovered(now)?;
-    let subject = fixture.history(&fixture.old_local)?;
+    let subject = fixture.history(fixture.old_local)?;
     let response = fixture.evaluate(subject)?;
     assert!(
         !response.accepted,
@@ -252,8 +291,9 @@ fn federation_reputation_requires_an_admitted_authority_even_at_zero_threshold()
     let mut fixture = Fixture::recovered(now)?;
     fixture.policy(Some(0.0))?;
     fixture.state.config.authority_db_path = None;
+    fixture.state.config.sqlite_authority = None;
     let error = fixture
-        .evaluate(Keypair::generate().public_key().id().to_hex())
+        .evaluate(crate::test_keys::key_id(UNKNOWN_SUBJECT_SEED).to_hex())
         .test_unwrap_err();
     assert!(
         error
@@ -271,9 +311,10 @@ fn federation_without_reputation_keeps_authority_optional() -> TestResult {
     let mut fixture = Fixture::recovered(now)?;
     fixture.policy(None)?;
     fixture.state.config.authority_db_path = None;
+    fixture.state.config.sqlite_authority = None;
     assert!(
         fixture
-            .evaluate(Keypair::generate().public_key().id().to_hex())?
+            .evaluate(crate::test_keys::key_id(UNKNOWN_SUBJECT_SEED).to_hex())?
             .accepted
     );
     Ok(())
@@ -283,29 +324,22 @@ fn federation_without_reputation_keeps_authority_optional() -> TestResult {
 fn federation_reputation_preserves_rotation_grace_and_excludes_revoked_keys() -> TestResult {
     let now = now_unix_secs()?;
     let _clock = chio_test_support::clock::scope_unix_secs(now);
-    let mut fixture = Fixture::recovered(now)?;
-    let authority_path = fixture._directory.path().join("recovered.sqlite3");
-    fixture.state.config.authority_db_path = Some(authority_path.clone());
-    let subject = fixture.history(&fixture.admitted)?;
-    let authority = SqliteCapabilityAuthority::open_with_clock(
-        &authority_path,
-        Arc::clone(&fixture.state.finding_challenge_clock),
-    )?;
-    let rotated = authority.rotate_with_verification_deadline(now + 3_600)?;
-    assert_ne!(rotated.public_key, fixture.admitted.public_key());
-    assert!(rotated
-        .trusted_public_keys
-        .contains(&fixture.admitted.public_key()));
+    let fixture = Fixture::recovered(now)?;
+    let subject = fixture.history(fixture.admitted)?;
+    // A Receipt rotation keeps the previous key published for its grace.
+    fixture
+        .receipt_trust
+        .replace(receipt_keys(&[fixture.admitted, ROTATED_RECEIPT_SEED])?)?;
     let response = fixture.evaluate(subject.clone())?;
     assert!(
         response.accepted,
         "rotation dropped valid history: {response:?}"
     );
 
-    let revoked = authority.revoke_issuer(&fixture.admitted.public_key())?;
-    assert!(!revoked
-        .trusted_public_keys
-        .contains(&fixture.admitted.public_key()));
+    // Revocation publishes the successor alone.
+    fixture
+        .receipt_trust
+        .replace(receipt_keys(&[ROTATED_RECEIPT_SEED])?)?;
     let response = fixture.evaluate(subject)?;
     assert!(
         !response.accepted,

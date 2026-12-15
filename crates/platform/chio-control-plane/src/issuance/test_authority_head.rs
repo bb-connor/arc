@@ -114,7 +114,7 @@ impl AuthoritySignerSource for TestAuthorityHead {
         {
             return Err(AuthorityStoreError::Fence("different test issuer".into()));
         }
-        let signer: Arc<dyn chio_core::crypto::Signer> = Arc::clone(backend);
+        let signer: Arc<dyn chio_core::crypto::Signer> = backend.clone();
         Ok(RoleSigner::new(AuthorityRole::Capability, signer))
     }
 }

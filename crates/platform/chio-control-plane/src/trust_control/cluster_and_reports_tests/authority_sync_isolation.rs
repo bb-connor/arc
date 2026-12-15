@@ -279,11 +279,14 @@ fn gated_replication_pair(
 
     match fault {
         AuthorityFault::UnpinnedImporter => {
-            SqliteCapabilityAuthority::open(&exporter_authority)
-                .test_unwrap()
-                .initialize_replication("unpinned-importer")
-                .test_unwrap();
-            drop(SqliteCapabilityAuthority::open(&importer_authority).test_unwrap());
+            let enrolled =
+                ClusterAuthority::new("unpinned-importer", provisioned_at, Some(&exporter_url));
+            kernel = Some(enrolled.install_custodian(
+                &mut exporter,
+                &exporter_authority,
+                &exporter_clock,
+            ));
+            authority = Some(enrolled);
         }
         AuthorityFault::LaggingImporterClock => {
             let enrolled =
@@ -613,7 +616,11 @@ fn authority_refusal_stays_reported_until_an_authority_import_succeeds() {
 fn clustered_startup_refuses_an_unpinned_authority_database() {
     let directory = chio_test_support::private_tempdir().test_unwrap();
     let authority_db_path = directory.path().join("authority.sqlite3");
-    drop(SqliteCapabilityAuthority::open(&authority_db_path).test_unwrap());
+    let enrolled = ClusterAuthority::new(
+        "startup-pin",
+        chio_test_support::clock::unix_seconds(),
+        None,
+    );
     let mut config = base_config();
     crate::trust_control::caller_credentials::tests::set_test_peers_with_secret(
         &mut config,
@@ -641,12 +648,14 @@ fn clustered_startup_refuses_an_unpinned_authority_database() {
     .test_unwrap()
     .is_none());
 
-    SqliteCapabilityAuthority::open(&authority_db_path)
-        .test_unwrap()
-        .initialize_replication("startup-pin")
-        .test_unwrap();
+    enrolled.configure_observer(
+        &mut config,
+        &authority_db_path,
+        chio_test_support::clock::clock(),
+        true,
+    );
     assert!(
-        build_cluster_state(&config, config.listen, chio_test_support::clock::clock())
+        build_cluster_state(&config, config.listen, config.authority_clock())
             .test_unwrap()
             .is_some()
     );
