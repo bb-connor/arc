@@ -828,7 +828,7 @@ pub(crate) enum Commands {
     ///   0  All receipts (or tee frames) verify and root matches expectation.
     ///   10 Verdict drift: a receipt's allow/deny decision differs from the
     ///      current build for the same input.
-    ///   20 Signature mismatch: Ed25519 verification failed on at least one
+    ///   20 Signature mismatch: signature verification failed on at least one
     ///      receipt or frame `tenant_sig`.
     ///   30 Parse error: malformed JSON or missing required field.
     ///   40 Schema mismatch: unsupported `schema_version` or schema validation
@@ -1003,14 +1003,16 @@ pub(crate) enum SecurityCommands {
 
 #[derive(Subcommand)]
 pub(crate) enum DidCommands {
-    /// Resolve a did:chio identifier or Ed25519 public key into a DID Document.
+    /// Build the DID Document of a did:chio key. A did:chio names only a key
+    /// id, so the document needs the key itself.
     Resolve {
-        /// Fully-qualified did:chio identifier to resolve.
-        #[arg(long, conflicts_with = "public_key")]
+        /// The key in pk1. text form. Its key id names the DID.
+        #[arg(long, value_parser = crate::cert::parse_trusted_pk1)]
+        public_key: chio_core::crypto::PublicKey,
+        /// Optional expected did:chio identifier; refused unless it names
+        /// --public-key.
+        #[arg(long)]
         did: Option<String>,
-        /// Hex-encoded Ed25519 public key to resolve as did:chio.
-        #[arg(long, conflicts_with = "did")]
-        public_key: Option<String>,
         /// Optional receipt log service endpoint to include in the resolved document.
         #[arg(long = "receipt-log-url")]
         receipt_log_urls: Vec<String>,
@@ -1026,8 +1028,9 @@ pub(crate) enum ReputationCommands {
     Local {
         #[command(flatten)]
         receipt_keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
-        /// Subject Ed25519 public key in hex.
-        #[arg(long)]
+        /// Subject key id: 64 lowercase hex characters, as `chio key show`
+        /// prints it.
+        #[arg(long, value_name = "KEY_ID_HEX")]
         subject_public_key: String,
         /// Optional lower bound for the evaluated receipt window, in Unix seconds.
         #[arg(long)]
@@ -1043,8 +1046,9 @@ pub(crate) enum ReputationCommands {
     /// Compare the trust service's reputation corpus against a portable
     /// passport artifact. Requires --control-url.
     Compare {
-        /// Subject public key in canonical pk1. text.
-        #[arg(long, value_name = "PK1_PUBLIC_KEY")]
+        /// Subject key id: 64 lowercase hex characters, as `chio key show`
+        /// prints it.
+        #[arg(long, value_name = "KEY_ID_HEX")]
         subject_public_key: String,
         /// Passport JSON file to compare against live local state.
         #[arg(long)]

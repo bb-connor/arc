@@ -12,7 +12,7 @@ pub(crate) fn dispatch_did(command: DidCommands, json_output: bool) -> Result<()
             passport_status_urls,
         } => did::cmd_did_resolve(
             did.as_deref(),
-            public_key.as_deref(),
+            &public_key,
             &receipt_log_urls,
             &passport_status_urls,
             json_output,
