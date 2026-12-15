@@ -5,6 +5,35 @@ use chio_runtime_core::CHIO_RUNTIME_FAILURE_CODES;
 mod fixtures;
 use fixtures::*;
 
+/// Receipt-store trust pinned to the kernel's own Receipt key.
+fn kernel_receipt_trust(
+    kernel: &chio_kernel::ChioKernel,
+) -> Result<chio_kernel::receipt_store::ReceiptTrustSource, Box<dyn std::error::Error>> {
+    use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, RoleKeyResolver};
+    use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
+    let missing = || std::io::Error::other("kernel has no Receipt key");
+    let id = kernel.key_id(AuthorityRole::Receipt).ok_or_else(missing)?;
+    let receipt = kernel
+        .authority_snapshot()
+        .resolve(AuthorityRole::Receipt, &id)
+        .ok_or_else(missing)?;
+    let enrolled = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, receipt.clone())])?;
+    Ok(ReceiptTrustSource::fixed(TrustedKernelKeys::new([receipt], &enrolled)?))
+}
+
+/// Verify a kernel receipt under the kernel's own Receipt key.
+fn verify_kernel_receipt(
+    kernel: &chio_kernel::ChioKernel,
+    receipt: &ChioReceipt,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
+    let key = kernel
+        .authority_snapshot()
+        .resolve(AuthorityRole::Receipt, &receipt.signer)
+        .ok_or_else(|| std::io::Error::other("receipt signer is not the kernel Receipt key"))?;
+    Ok(receipt.verify_signature(&key)?)
+}
+
 #[path = "runtime_admission/operation_owned.rs"]
 #[cfg(unix)]
 mod operation_owned;

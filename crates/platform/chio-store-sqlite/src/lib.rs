@@ -456,7 +456,8 @@ pub use finding_challenge_store::{
     FindingChallengeWriteOutcome, FindingClaimSnapshotInput, FindingClaimSnapshotRecord,
     FindingDisputeLockDisposition, FindingDisputeLockInput, FindingDisputeLockRecord,
     FindingDisputeLockState, FindingEffectIntentKind, FindingEffectIntentRecord,
-    FindingEffectIntentState, FindingEffectRootBindingRecord, FindingFinalizingAuthorizationInput,
+    FindingEffectIntentState, FindingEffectRootBindingRecord, FindingEvaluatorTrust,
+    FindingFinalizingAuthorizationInput,
     FindingFinalizingAuthorizationRecord, FindingGovernanceCaseInput, FindingGovernanceCaseKind,
     FindingGovernanceCaseRecord, FindingLiabilityInput, FindingLiabilityRecord,
     FindingLiabilityState, FindingSellerImpairmentReconciliationRecord,
@@ -525,7 +526,7 @@ pub use quorum_store::{
 pub use receipt_store::{
     collect_retained_session_receipts_read_only, BackgroundCheckpointSigner,
     RetainedSessionReceipt, RetainedSessionReceipts, RetainedSessionSnapshotCoverage,
-    SqliteReceiptStore,
+    SessionReadTrust, SqliteReceiptStore,
 };
 pub use revocation_store::SqliteRevocationStore;
 pub use schema_version::{

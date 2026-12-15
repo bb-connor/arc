@@ -106,7 +106,7 @@ fn open_seeded_store(
 
 #[test]
 fn seed_verified_head_matches_persisted_state() -> Result<(), Box<dyn std::error::Error>> {
-    let (_directory, path, store, keypair) = open_seeded_store("chio-head-seed", 5)?;
+    let (_directory, path, store, _keypair) = open_seeded_store("chio-head-seed", 5)?;
     store.create_next_receipt_checkpoint(3, checkpoint_signer(&checkpoint_role_signer()))?;
 
     let connection = store.connection()?;
@@ -123,7 +123,7 @@ fn seed_verified_head_matches_persisted_state() -> Result<(), Box<dyn std::error
 #[test]
 fn verify_head_accepts_matching_head_and_catches_up_forward(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (_directory, path, store, keypair) = open_seeded_store("chio-head-accept", 4)?;
+    let (_directory, path, store, _keypair) = open_seeded_store("chio-head-accept", 4)?;
     let connection = store.connection()?;
     let mut head = seed_verified_head(&connection, test_trusted(), &test_checkpoints())?;
 
@@ -144,7 +144,7 @@ fn verify_head_accepts_matching_head_and_catches_up_forward(
 #[test]
 fn verify_head_rejects_tampered_latest_checkpoint_with_conflict(
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let (_directory, path, store, keypair) = open_seeded_store("chio-head-tamper", 3)?;
+    let (_directory, path, store, _keypair) = open_seeded_store("chio-head-tamper", 3)?;
     store.create_next_receipt_checkpoint(3, checkpoint_signer(&checkpoint_role_signer()))?;
     let connection = store.connection()?;
     let mut head = seed_verified_head(&connection, test_trusted(), &test_checkpoints())?;
@@ -1539,7 +1539,21 @@ fn store_wide_append_failure_poisons_the_head() -> Result<(), Box<dyn std::error
     }];
 
     let flush_error =
-        commit_receipt_batch(&store.pool, &mut head_state, true, None, requests, &health, &store.receipt_trust, &store.checkpoint_signer_keys);
+        commit_receipt_batch_with_completions(
+            &store.pool,
+            &mut head_state,
+            ReceiptWriterQualification {
+                trust: &store.receipt_trust,
+                incremental_verification: true,
+                rollback_anchor: None,
+                sink_qualification: None,
+                checkpoint_keys: &store.checkpoint_signer_keys,
+            },
+            requests,
+            &health,
+            Vec::new(),
+            Vec::new(),
+        );
 
     assert!(
         flush_error.is_some(),

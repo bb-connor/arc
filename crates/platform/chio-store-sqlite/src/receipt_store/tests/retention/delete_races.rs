@@ -40,8 +40,10 @@ fn p0p1_delete_rechecks_exact_prefix_eligibility() -> Result<(), Box<dyn std::er
                 &archive_path,
                 None,
                 &crate::store_clock::StoreClock::new(chio_test_support::clock::clock()),
-                test_trusted(),
-                &test_checkpoints(),
+                crate::receipt_store::support::ReceiptVerifyKeys {
+                    trusted: test_trusted(),
+                    checkpoints: &test_checkpoints(),
+                },
             );
             connection.execute_batch("DETACH DATABASE archive")?;
             Ok(matches!(result, Err(ReceiptStoreError::Conflict(_))))
@@ -131,8 +133,10 @@ fn p0p1_rotation_validates_dependencies_within_verified_ceiling(
             Some(2),
             None,
             &crate::store_clock::StoreClock::new(chio_test_support::clock::clock()),
-            test_trusted(),
-            &test_checkpoints(),
+            crate::receipt_store::support::ReceiptVerifyKeys {
+                trusted: test_trusted(),
+                checkpoints: &test_checkpoints(),
+            },
         )
     })?;
     assert_eq!(
@@ -195,7 +199,7 @@ fn delete_fails_closed_when_a_dependent_row_escapes_the_copy(
                  VALUES (?1, 'settled', NULL, 1)",
                 rusqlite::params![receipt_id],
             )?;
-            let result = delete_archived_prefix_in_tx(connection, 2, 150, &archive_path, None, &crate::store_clock::StoreClock::new(chio_test_support::clock::clock()), test_trusted(), &test_checkpoints());
+            let result = delete_archived_prefix_in_tx(connection, 2, 150, &archive_path, None, &crate::store_clock::StoreClock::new(chio_test_support::clock::clock()), crate::receipt_store::support::ReceiptVerifyKeys { trusted: test_trusted(), checkpoints: &test_checkpoints() });
             connection.execute_batch("DETACH DATABASE archive")?;
             Ok(result.is_err())
         }
@@ -298,8 +302,10 @@ fn delete_rechecks_archive_path_under_the_write_lock() -> Result<(), Box<dyn std
                 &archive_b_path,
                 None,
                 &crate::store_clock::StoreClock::new(chio_test_support::clock::clock()),
-                test_trusted(),
-                &test_checkpoints(),
+                crate::receipt_store::support::ReceiptVerifyKeys {
+                    trusted: test_trusted(),
+                    checkpoints: &test_checkpoints(),
+                },
             );
             connection.execute_batch("DETACH DATABASE archive")?;
             Ok(result.err().map(|error| error.to_string()))
