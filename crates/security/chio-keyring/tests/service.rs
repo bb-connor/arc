@@ -116,10 +116,9 @@ fn policy_file_loader_is_strict_and_binds_all_configured_roots() {
     let refused = load_key_log_policy(&path).test_unwrap_err();
     assert!(
         matches!(
-            refused,
-            chio_keyring::KeyringError::UntrustedInput(
-                chio_core_types::canonical::UntrustedJsonError::Decode(_)
-            )
+            &refused,
+            KeyringError::Canonical(message)
+                if message == "invalid public key: public key text has the wrong length"
         ),
         "{refused:?}"
     );

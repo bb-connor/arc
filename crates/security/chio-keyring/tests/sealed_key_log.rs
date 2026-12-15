@@ -261,16 +261,14 @@ fn tampered_checkpoint_or_seal_is_refused() {
             verify(&log, &sealed.checkpoints, &beyond, &sealed.delegation, &[]),
             "seal names a checkpoint outside this history",
         );
-        // A changed checkpoint body no longer carries its operator signature.
+        // A changed checkpoint body is no longer the checkpoint the seal names.
         let mut checkpoints = sealed.checkpoints.clone();
         if let Some(last) = checkpoints.last_mut() {
             last.body.issued_at += 1;
         }
-        let refused =
-            verify(&log, &checkpoints, &sealed.head, &sealed.delegation, &[]).test_unwrap_err();
-        assert!(
-            matches!(refused, KeyringError::InvalidSignature),
-            "{refused:?}"
+        rejected(
+            verify(&log, &checkpoints, &sealed.head, &sealed.delegation, &[]),
+            "seal names another checkpoint",
         );
         // A seal over the head by the delegated key, over different bytes.
         let earlier = seal_key_log_head(log.seal_key(), &sealed.checkpoints[0]).test_unwrap();
