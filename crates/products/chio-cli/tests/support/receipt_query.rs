@@ -10,6 +10,9 @@ pub(crate) use budget_fixture::seed_budget_exposure;
 
 #[path = "private_fixture.rs"]
 mod private_fixture;
+#[path = "role_seed.rs"]
+mod role_seed;
+pub(crate) use role_seed::write_role_seed_file;
 
 pub(crate) use super::receipt_query_capital_authority::*;
 pub(crate) use super::receipt_query_helpers::*;
@@ -53,7 +56,7 @@ pub(crate) use chio_core::credit::{
     CREDIT_LOSS_LIFECYCLE_REPORT_SCHEMA,
 };
 pub(crate) use chio_core::crypto::Keypair;
-use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey, RoleSigner};
+pub(crate) use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, PublicKey, RoleSigner};
 pub(crate) use chio_core::receipt::evidence::CapabilitySnapshot;
 pub(crate) use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
@@ -118,6 +121,26 @@ pub(crate) const TEST_CHECKPOINT_SEED: [u8; 32] = [0x33; 32];
 
 pub(crate) fn test_checkpoint_keypair() -> Keypair {
     Keypair::from_seed(&TEST_CHECKPOINT_SEED)
+}
+
+/// A checkpoint over `receipt_bytes`, signed by the test checkpoint key under
+/// the Checkpoint role.
+pub(crate) fn build_test_checkpoint(
+    checkpoint_seq: u64,
+    batch_start_seq: u64,
+    batch_end_seq: u64,
+    receipt_bytes: &[Vec<u8>],
+) -> chio_core::receipt::checkpoint::KernelCheckpoint {
+    let signer = role_signer(AuthorityRole::Checkpoint, &test_checkpoint_keypair());
+    build_checkpoint(
+        checkpoint_seq,
+        batch_start_seq,
+        batch_end_seq,
+        receipt_bytes,
+        chio_kernel_core::evidence_verify::CheckpointSigner::new(&signer)
+            .test_expect("test checkpoint signer"),
+    )
+    .test_expect("build test checkpoint")
 }
 
 /// `keypair` as a signer for `role`.
