@@ -22,7 +22,8 @@ KEY = public_key_from_seed(SEED)
 KEY_ID = key_id(KEY)
 TRUST = TrustedKeys.pinned("receipt", [KEY])
 OTHER_TRUST = TrustedKeys.pinned("receipt", [public_key_from_seed(bytearray([0x44] * 32))])
-ARGS = {"message": "Hello 世界", "threshold": 0.000001}
+# Signed receipt JSON carries integers only; a fractional number is refused.
+ARGS = {"message": "Hello 世界", "threshold": 1000}
 OUTPUT = {"content": [{"type": "text", "text": "actual signed output"}]}
 
 
