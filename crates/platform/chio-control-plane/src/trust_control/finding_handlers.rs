@@ -1597,10 +1597,6 @@ pub(crate) async fn handle_activate_finding(
     // Seller authorization: the issuer-signed grant that lets this
     // seller list this exact finding. Required even when issuer and
     // seller are the same key.
-    let authorization_digest = match canonical_digest_of(&request.seller_authorization) {
-        Ok(digest) => digest,
-        Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error),
-    };
     let authorization_ref = match request.seller_authorization.body_ref() {
         Ok(reference) => reference,
         Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
