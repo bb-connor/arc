@@ -331,7 +331,7 @@ pub(super) fn observe(
         key,
         host.runtime.runtime_id(),
         Some(&host.record.config),
-        host.keyring.as_ref().map(|keyring| &keyring.verifier),
+        None,
     )?;
     source.signer.require_current()?;
     Ok(signed)
