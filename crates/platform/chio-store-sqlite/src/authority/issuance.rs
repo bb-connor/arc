@@ -5,7 +5,7 @@ use chio_core::canonical::{CanonicalBytes, CanonicalJsonWitness};
 use chio_core::crypto::SigningOutcome;
 use chio_kernel::authority::{
     ensure_capability_export_schema, lifecycle::issuer_is_live, sign_capability_export_with,
-    validate_issued_capability_response_at,
+    sign_reputation_credential_with, validate_issued_capability_response_at,
 };
 use chio_security_types::clock::UnixMillis;
 
@@ -116,21 +116,45 @@ impl SqliteCapabilityAuthority {
         schema_id: &str,
         canonical: &CanonicalBytes<CanonicalJsonWitness>,
     ) -> Result<SigningOutcome, AuthorityStoreError> {
+        self.sign_artifact_with_lease(
+            |signer| sign_capability_export_with(signer, schema_id, canonical),
+            "authority refused to sign the export",
+        )
+    }
+
+    /// Sign a reputation credential body under the same enrolled head,
+    /// election fence and readback as issuance.
+    fn sign_reputation_credential_with_lease(
+        &self,
+        canonical: &CanonicalBytes<CanonicalJsonWitness>,
+    ) -> Result<SigningOutcome, AuthorityStoreError> {
+        self.sign_artifact_with_lease(
+            |signer| sign_reputation_credential_with(signer, canonical),
+            "authority refused to sign the reputation credential",
+        )
+    }
+
+    // One signature by the enrolled head's backend, which must report the
+    // head's own key, inside the shared lease, fence and readback.
+    fn sign_artifact_with_lease(
+        &self,
+        sign: impl FnOnce(&RoleSigner) -> Result<SigningOutcome, KernelError>,
+        refusal: &'static str,
+    ) -> Result<SigningOutcome, AuthorityStoreError> {
         self.sign_under_lease(
             |lease, _| {
                 lease.check_backend()?;
-                let outcome = sign_capability_export_with(lease.signer(), schema_id, canonical)
-                    .map_err(|_| refused("authority refused to sign the export"))?;
+                let outcome = sign(lease.signer()).map_err(|_| refused(refusal))?;
                 lease.check_backend()?;
                 if outcome.public_key.as_bytes() != lease.head().issuer().as_bytes() {
                     return Err(refused(
-                        "export signer differs from the enrolled signing head",
+                        "artifact signer differs from the enrolled signing head",
                     ));
                 }
                 Ok(outcome)
             },
             |_, _| true,
-            "authority clock regressed during export signing",
+            "authority clock regressed during artifact signing",
         )
     }
 
@@ -301,6 +325,14 @@ impl CapabilityAuthority for SqliteCapabilityAuthority {
     ) -> Result<SigningOutcome, KernelError> {
         ensure_capability_export_schema(schema_id)?;
         self.sign_export_with_lease(schema_id, canonical)
+            .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))
+    }
+
+    fn sign_reputation_credential(
+        &self,
+        canonical: &CanonicalBytes<CanonicalJsonWitness>,
+    ) -> Result<SigningOutcome, KernelError> {
+        self.sign_reputation_credential_with_lease(canonical)
             .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))
     }
 }

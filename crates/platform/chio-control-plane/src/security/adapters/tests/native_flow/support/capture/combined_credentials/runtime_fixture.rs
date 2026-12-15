@@ -54,24 +54,50 @@ pub(super) fn install(fixture: &mut Fixture) -> TestResult {
     )?;
     let binding =
         RuntimeParticipantAuthorityBindingV1::new(authority, installed.qualification_id().clone());
-    let verifier = Keypair::generate();
+    const VERIFIER_SEED: u8 = 0x47;
     let verifier_id = "native-runtime-verifier";
     let key_id = "native-runtime-key";
-    let hook = ChioRuntimeAdmissionHook::new(RuntimeAdmissionProfile {
-        schema: CHIO_RUNTIME_ADMISSION_PROFILE_SCHEMA.into(), profile_id: "native-runtime-profile".into(),
-        local_kernel_id: local_kernel.into(), verifier_id: verifier_id.into(),
-        issued_at_unix_ms: now, expires_at_unix_ms: expires,
-    }, source, binding)
-        .with_runtime_trust_input(SignedExportEnvelope::sign(RuntimeVerifierTrustBundle {
-            schema: CHIO_RUNTIME_VERIFIER_TRUST_BUNDLE_SCHEMA.into(), verifier_id: verifier_id.into(),
-            key_id: key_id.into(), version: 1, previous_hash_sha256: None,
-            trust_bundle_sha256: "b".repeat(64), verification_context_sha256: "c".repeat(64),
-            revocation_checkpoint_sha256: "d".repeat(64), revocation_authority_roots: vec!["native-revocation-root".into()],
-            issued_at_unix_ms: now, expires_at_unix_ms: expires,
-        }, &verifier)?, vec![RuntimeTrustedVerifierKey {
-            verifier_id: verifier_id.into(), key_id: key_id.into(), public_key: verifier.public_key(),
-            valid_from_unix_ms: now, valid_until_unix_ms: expires, status: "active".into(),
-        }]);
+    let hook = ChioRuntimeAdmissionHook::new(
+        RuntimeAdmissionProfile {
+            schema: CHIO_RUNTIME_ADMISSION_PROFILE_SCHEMA.into(),
+            profile_id: "native-runtime-profile".into(),
+            local_kernel_id: local_kernel.into(),
+            verifier_id: verifier_id.into(),
+            issued_at_unix_ms: now,
+            expires_at_unix_ms: expires,
+        },
+        source,
+        binding,
+    )
+    .with_runtime_trust_input(
+        SignedExportEnvelope::sign(
+            RuntimeVerifierTrustBundle {
+                schema: CHIO_RUNTIME_VERIFIER_TRUST_BUNDLE_SCHEMA.into(),
+                verifier_id: verifier_id.into(),
+                key_id: key_id.into(),
+                version: 1,
+                previous_hash_sha256: None,
+                trust_bundle_sha256: "b".repeat(64),
+                verification_context_sha256: "c".repeat(64),
+                revocation_checkpoint_sha256: "d".repeat(64),
+                revocation_authority_roots: vec!["native-revocation-root".into()],
+                issued_at_unix_ms: now,
+                expires_at_unix_ms: expires,
+            },
+            &crate::test_keys::schema_signer(
+                VERIFIER_SEED,
+                CHIO_RUNTIME_VERIFIER_TRUST_BUNDLE_SCHEMA,
+            )?,
+        )?,
+        vec![RuntimeTrustedVerifierKey {
+            verifier_id: verifier_id.into(),
+            key_id: key_id.into(),
+            public_key: crate::test_keys::public_key(VERIFIER_SEED),
+            valid_from_unix_ms: now,
+            valid_until_unix_ms: expires,
+            status: "active".into(),
+        }],
+    );
     fixture.kernel.set_runtime_admission_hook(Arc::new(hook));
     Ok(())
 }

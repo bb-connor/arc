@@ -273,8 +273,10 @@ mod activation {
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
-    use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
+    use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner, Signer as _};
     use chio_keyring::test_support::TestSealKey;
+
+    use crate::CliError;
     use chio_keyring::{
         AuthorityId, BootstrapAuthorization, EventId, KeyLogAuthorizations, KeyLogEventBody,
         KeyLogOperation, KeyLogPolicy, KeyLogPolicyConfig, LogId, NewKeyProofOfPossession,

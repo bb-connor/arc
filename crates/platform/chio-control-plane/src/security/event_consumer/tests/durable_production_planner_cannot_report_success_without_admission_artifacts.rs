@@ -12,7 +12,7 @@ fn durable_production_planner_cannot_report_success_without_admission_artifacts(
     let planner = DurableAttestedFindingBatchPlanner::new(
         Arc::clone(&store) as Arc<dyn chio_security_types::ports::AttestedFindingBatchStore>,
         Arc::clone(&store) as Arc<dyn AttestedFindingResponseOutboxStore>,
-        Arc::new(TestFindingAuthority::new(std::slice::from_ref(
+        Arc::new(FixtureFindingAuthority::new(std::slice::from_ref(
             &authoritative_finding(),
         ))),
         Arc::new(MissingArtifactResponsePolicy),

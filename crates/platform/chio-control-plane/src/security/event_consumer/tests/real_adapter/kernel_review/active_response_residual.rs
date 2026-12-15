@@ -57,7 +57,8 @@ fn retained_state(
 }
 
 fn stable_fixture(governed: bool) -> (chio_test_support::clock::ClockScope, RealAdapterFixture) {
-    let seconds = real_adapter_now_unix_seconds()
+    let seconds = kernel_fixture::now_unix_seconds()
+        .test_unwrap()
         .checked_add(20)
         .test_unwrap();
     let scope = chio_test_support::clock::scope_unix_secs(seconds);

@@ -31,7 +31,7 @@ use chio_core::canonical_json_bytes;
 use chio_core::canonical_json_string;
 use chio_core::capability::scope::MonetaryAmount;
 use chio_core::crypto::{sha256_hex, KeyId, Keypair, PublicKey};
-use chio_core::merkle::{leaf_hash, MerkleTree};
+use chio_core::merkle::MerkleTree;
 use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::checkpoint::{CheckpointTransparencySummary, KernelCheckpoint};
 use chio_core::receipt::decision::{Decision, ToolCallAction};
@@ -143,7 +143,7 @@ use chio_store_sqlite::{
     FindingDisputeLockDisposition, FindingDisputeLockInput, FindingDisputeLockState,
     FindingEffectIntentKind, FindingEffectIntentState, FindingLiabilityState,
     FindingPurchaseDeliveryInput, FindingPurchaseDenyInput, FindingPurchaseReservationInput,
-    FindingRetractionIntentCommitLiveness, SqliteAuthorityStore, SqliteFindingChallengeStore,
+    SqliteAuthorityStore, SqliteFindingChallengeStore,
     SqliteFindingPurchaseStore,
 };
 use futures_util::stream;
@@ -5706,7 +5706,7 @@ fn finding_challenge_rejected_verdict_applies_the_predeclared_forfeit() -> TestR
         &deployment,
         &challenge.body.challenge_id,
         FindingChallengeVerdict::Rejected,
-        &digest("rejected-outcome"),
+        &SignedBodyRef::from_hex(&digest("rejected-outcome"))?,
         b"rejected-outcome",
         NOW + 10,
     )?;
@@ -5745,7 +5745,7 @@ fn finding_challenge_indeterminate_never_forfeits_and_closes_by_returning_the_lo
         FindingChallengeVerdict::Indeterminate {
             retry_deadline: Some(lock_expiry),
         },
-        &digest("indeterminate-outcome"),
+        &SignedBodyRef::from_hex(&digest("indeterminate-outcome"))?,
         b"indeterminate-outcome",
         NOW + 10,
     )?;

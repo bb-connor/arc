@@ -210,7 +210,11 @@ fn automatic_only_drives_this_attempts_exact_live_acknowledgement() -> TestResul
         (prepare_count.get(), commit_count.get(), drive_count.get()),
         (5, 5, 1)
     );
-    assert!(require_current(&record, &prepared.response_plan, 20).is_err());
+    assert!(matches!(
+        require_current(&record, &prepared.response_plan, 20),
+        Err(ActiveResponseExecutorError::OutcomeUnknown(reason))
+            if reason == "fresh dispatch no longer has its initial live response and lease"
+    ));
     Ok(())
 }
 

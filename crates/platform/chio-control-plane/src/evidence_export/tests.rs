@@ -98,6 +98,27 @@ fn sample_receipt_with_key(keypair: &Keypair) -> ChioReceipt {
     )
     .test_unwrap()
 }
+/// The Checkpoint enrollment for test exports, disjoint from every Receipt key.
+const EXPORT_CHECKPOINT_SEED: u8 = 74;
+
+/// The export selection that commits a package with `signer`, trusting
+/// exactly `receipt_keys` for the receipts it carries.
+fn export_selection(
+    signer: std::sync::Arc<chio_core::crypto::RoleSigner>,
+    receipt_keys: &[chio_core::crypto::PublicKey],
+) -> authorities::ExportSelection {
+    let signer_pin = chio_core::crypto::Signer::public_key(signer.as_ref()).test_unwrap();
+    authorities::EvidenceExportAuthorities {
+        signer,
+        signer_pin: &signer_pin,
+        receipt_trust: &crate::test_keys::receipt_trust(receipt_keys)
+            .test_expect("test key fixture"),
+        checkpoint_keys: &[crate::test_keys::public_key(EXPORT_CHECKPOINT_SEED)],
+    }
+    .select()
+    .test_unwrap()
+}
+
 fn package_keypair() -> Keypair {
     Keypair::from_seed(&[72; 32])
 }

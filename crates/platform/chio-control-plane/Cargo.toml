@@ -113,6 +113,7 @@ windows-sys = { version = "0.60.2", features = [
 ] }
 
 [dev-dependencies]
+chio-keyring = { workspace = true, features = ["test-support"] }
 chio-control-plane = { workspace = true, features = ["test-support"] }
 chio-pki = { workspace = true, features = ["fixtures"] }
 reqwest = { workspace = true, features = ["form", "json", "query", "rustls"] }

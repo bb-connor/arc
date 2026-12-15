@@ -1,7 +1,9 @@
 use super::*;
+use chio_core::crypto::AuthorityRole;
 use chio_kernel::{
     ActiveResponseAdmissionRequest, ActiveResponseAuthorizationRequest, KernelError,
 };
+use chio_test_support::prelude::TestResultOk;
 
 fn signed_request(
     fixture: &RealAdapterFixture,
@@ -25,7 +27,7 @@ fn signed_request(
             capability.id.clone(),
             capability_hash.clone(),
             capability.expires_at,
-            capability.subject.clone(),
+            fixture.executor_signer.public_key(),
             canonical_plan,
             plan_body_hash.clone(),
             json!({"affectedSetHash": hex::encode(plan.affected_set_hash.as_bytes())}),
@@ -40,23 +42,41 @@ fn signed_request(
     let mut proposal_body = original.threshold_proposal().test_unwrap().body().clone();
     proposal_body.governed_intent_hash = approval_hash.to_owned();
     proposal_body.authorizing_capability_digest = capability_hash;
-    let proposal =
-        ThresholdApprovalProposal::sign(proposal_body, &fixture.threshold_policy_authority)
-            .test_unwrap();
-    assert!(proposal.verify_integrity_embedded_key().test_unwrap());
-    let approver = Keypair::from_seed(&[0x86_u8; 32]);
+    let policy_seed = kernel_fixture::THRESHOLD_POLICY_AUTHORITY_SEED[0];
+    let proposal = ThresholdApprovalProposal::sign(
+        proposal_body,
+        &crate::test_keys::capability_signer(policy_seed),
+    )
+    .test_unwrap();
+    assert!(proposal
+        .verify_signature(
+            &crate::test_keys::key_id(policy_seed),
+            &crate::test_keys::pins(&[(AuthorityRole::Capability, policy_seed)])
+                .test_expect("test role pins"),
+        )
+        .test_unwrap());
+    let approver_seed = kernel_fixture::APPROVER_SEED[0];
     let tokens: Vec<_> = original
         .approval_tokens()
         .iter()
         .map(|token| {
             let mut body = token.body();
-            assert_eq!(body.approver, approver.public_key());
+            assert_eq!(body.approver, crate::test_keys::key_id(approver_seed));
             body.governed_intent_hash = approval_hash.to_owned();
             body.threshold_proposal_hash = Some(proposal.proposal_hash().test_unwrap());
-            GovernedApprovalToken::sign(body, &approver).test_unwrap()
+            GovernedApprovalToken::sign(
+                body,
+                &crate::test_keys::role_signer(approver_seed, AuthorityRole::Subject),
+            )
+            .test_unwrap()
         })
         .collect();
-    let proof = real_adapter_submission_proof(&plan, &intent, &Keypair::from_seed(&[0x83_u8; 32]));
+    let proof = kernel_fixture::submission_proof(
+        &plan,
+        &intent,
+        &Keypair::from_seed(&kernel_fixture::SUBMITTER_SEED),
+    )
+    .test_unwrap();
     let proposal = Some(proposal);
     let authorization = ActiveResponseAuthorizationRequest::new(
         capability,
@@ -124,8 +144,15 @@ fn active_response_refuses_a_signed_capability_without_the_required_effect_grant
     let mut capability = original.authorization().operator_capability().body();
     capability.scope.grants[0].tool_name =
         GovernedResponseEffect::RestrictEgress.tool_name().into();
-    let capability = CapabilityToken::sign(capability, &fixture.operator_authority).test_unwrap();
-    assert!(capability.verify_integrity_embedded_key().test_unwrap());
+    let operator_seed = kernel_fixture::OPERATOR_AUTHORITY_SEED[0];
+    let capability = CapabilityToken::sign(
+        capability,
+        &crate::test_keys::capability_signer(operator_seed),
+    )
+    .test_unwrap();
+    assert!(capability
+        .verify_signature(&crate::test_keys::public_key(operator_seed))
+        .test_unwrap());
     let request = signed_request(&fixture, capability, original.response_plan().clone(), None);
     assert_refused_without_mutation(
         &fixture,

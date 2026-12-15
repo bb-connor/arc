@@ -372,7 +372,7 @@ impl RevocationStore for GatedSessionRevocationStore {
     }
 }
 
-// A resource refusal needs an authenticated session tenant, so both
+// Each authenticated session refuses under its own tenant namespace, so both
 // concurrent sessions name one.
 #[test]
 fn concurrent_resource_denials_keep_authenticated_tenant_namespaces() -> TestResult {
@@ -476,5 +476,53 @@ fn concurrent_resource_denials_keep_authenticated_tenant_namespaces() -> TestRes
         assert!(receipt.verify_signature(&kernel_receipt_key(&kernel))?);
     }
     assert!(kernel.receipt_tenant_ids.is_empty());
+    Ok(())
+}
+
+/// An anonymous session (the local stdio edge) signs its resource refusal as
+/// LocalSystem with no tenant; an authenticated session keeps its tenant.
+#[test]
+fn resource_denial_is_local_system_without_an_authenticated_tenant() -> TestResult {
+    for tenant in [None, Some("tenant-a")] {
+        let kernel = make_kernel(make_config());
+        let subject = make_keypair();
+        let capability = make_pinned_capability(
+            &kernel,
+            &subject,
+            ChioScope {
+                resource_grants: vec![ResourceGrant {
+                    uri_pattern: "file:///workspace/*".into(),
+                    operations: vec![Operation::Read],
+                }],
+                ..ChioScope::default()
+            },
+            300,
+        );
+        let session =
+            kernel.open_session(subject.public_key().id().to_hex(), vec![capability.clone()])?;
+        if let Some(tenant) = tenant {
+            kernel.set_session_auth_context(&session, oauth_auth_with_enterprise_tenant(tenant))?;
+        }
+        kernel.activate_session(&session)?;
+        let context = make_operation_context(
+            &session,
+            "local-resource-request",
+            &subject.public_key().id().to_hex(),
+        );
+        let response = kernel.evaluate_session_operation(
+            &context,
+            &SessionOperation::ReadResource(ReadResourceOperation {
+                capability,
+                uri: "file:///workspace/private/data.txt".into(),
+            }),
+        )?;
+        let SessionOperationResponse::ResourceReadDenied { receipt } = response else {
+            return Err(
+                format!("{tenant:?}: resource read did not produce a signed denial").into(),
+            );
+        };
+        assert_eq!(receipt.tenant_id.as_deref(), tenant);
+        assert!(receipt.verify_signature(&kernel_receipt_key(&kernel))?);
+    }
     Ok(())
 }

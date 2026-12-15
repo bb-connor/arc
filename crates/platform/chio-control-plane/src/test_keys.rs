@@ -81,6 +81,69 @@ pub fn pins(entries: &[(AuthorityRole, u8)]) -> Result<DisjointRoleKeys, TestKey
     )?)
 }
 
+/// Write a pinned key file (`signerPublicKeys`) for the given seeds.
+///
+/// # Errors
+/// Refuse a write that does not complete.
+pub fn write_pinned_key_file(path: &std::path::Path, seeds: &[u8]) -> Result<(), TestKeysError> {
+    let keys: Vec<String> = seeds.iter().map(|seed| pk1(*seed)).collect();
+    let body = serde_json::json!({ "signerPublicKeys": keys });
+    std::fs::write(path, body.to_string())?;
+    Ok(())
+}
+
+/// The error a fallible test-key fixture returns. Callers in tests decide
+/// how a broken fixture fails; this module never panics on their behalf.
+pub type TestKeysError = Box<dyn std::error::Error + Send + Sync>;
+
+/// A fixed Receipt trust source that trusts exactly `keys` as Receipt keys,
+/// for opening a receipt store whose writers sign with them.
+///
+/// # Errors
+/// Refuse a repeated key or an empty set.
+pub fn receipt_trust(
+    keys: &[PublicKey],
+) -> Result<chio_kernel::receipt_store::ReceiptTrustSource, TestKeysError> {
+    let pins = DisjointRoleKeys::from_pins(
+        keys.iter()
+            .cloned()
+            .map(|key| (AuthorityRole::Receipt, key)),
+    )?;
+    let trusted = chio_kernel::receipt_store::TrustedKernelKeys::new(keys.iter().cloned(), &pins)?;
+    Ok(chio_kernel::receipt_store::ReceiptTrustSource::fixed(
+        trusted,
+    ))
+}
+
+/// A security receipt authority enrolled for `seed`'s Receipt key.
+///
+/// # Errors
+/// Refuse an enrollment whose signer does not hold the pinned key.
+pub fn security_receipt_authority(
+    seed: u8,
+) -> Result<Arc<crate::security::SecurityReceiptAuthority>, TestKeysError> {
+    let authority = crate::security::SecurityReceiptAuthority::new(
+        shared_role_signer(seed, AuthorityRole::Receipt),
+        public_key(seed),
+    )?;
+    Ok(Arc::new(authority))
+}
+
+/// Write the authority seed file a seed-file trust service reads, holding
+/// `seed`'s key, and return that keypair. The file is written private and
+/// atomically, as an operator provisions it; tests never generate a seed.
+///
+/// # Errors
+/// Refuse a write that does not complete.
+pub fn write_authority_seed_file(
+    path: &std::path::Path,
+    seed: u8,
+) -> Result<Keypair, TestKeysError> {
+    let keypair = keypair(seed);
+    crate::write_private_file_atomically(path, format!("{}\n", keypair.seed_hex()).as_bytes())?;
+    Ok(keypair)
+}
+
 /// Kernel installation inputs whose Receipt slot signs with `receipt`
 /// (Dispatch seed 42, Capability seed 43, Checkpoint seed 44).
 pub fn kernel_inputs(
@@ -113,7 +176,3 @@ pub fn kernel_inputs_with_capability(
         capability_trust_roots: std::collections::BTreeMap::new(),
     })
 }
-
-/// The error a fallible test-key fixture returns. Callers in tests decide
-/// how a broken fixture fails; this module never panics on their behalf.
-pub type TestKeysError = Box<dyn std::error::Error + Send + Sync>;

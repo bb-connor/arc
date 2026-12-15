@@ -6,6 +6,7 @@ use axum::body::Body;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::Request;
 use chio_core::crypto::{AuthorityRole, RoleSigner};
+use chio_core::Signer as _;
 use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::decision::{Decision, ToolCallAction};
 use tower::ServiceExt;

@@ -33,6 +33,10 @@ mod cluster_and_reports_tests {
     #[path = "structured_authority.rs"]
     mod structured_authority;
 
+    #[path = "authority_custody.rs"]
+    mod authority_custody;
+    use authority_custody::*;
+
     #[path = "authority_lifecycle.rs"]
     mod authority_lifecycle;
     #[path = "authority_replication.rs"]
