@@ -236,7 +236,6 @@ fn launch_schema_boundary_matches_registry_owner_acceptance() {
         .collect::<BTreeSet<_>>();
 
     let accepted_schemas = [
-        "chio.commerce.payment-lifecycle.v1",
         "chio.commerce.mandate-allowance-ledger.v1",
         "chio.workflow.preflight-plan.v1",
         "chio.workflow.preflight-report.v1",

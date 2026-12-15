@@ -486,10 +486,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         Some(("commerce_event_log", "commerce-payments-v1")),
     ),
     (
-        CHIO_COMMERCE_PAYMENT_LIFECYCLE_V1_SCHEMA,
-        Some(("commerce_payment_lifecycle", "commerce-payments-v1")),
-    ),
-    (
         CHIO_COMMERCE_MANDATE_ALLOWANCE_LEDGER_V1_SCHEMA,
         Some(("commerce_mandate_allowance_ledger", "commerce-payments-v1")),
     ),
@@ -502,28 +498,8 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         Some(("commerce_settlement_packet", "commerce-payments-v1")),
     ),
     (
-        CHIO_COMMERCE_PROVIDER_PASSPORT_V1_SCHEMA,
-        Some(("commerce_provider_passport", "commerce-payments-v1")),
-    ),
-    (
-        CHIO_COMMERCE_REPUTATION_SNAPSHOT_V1_SCHEMA,
-        Some(("commerce_reputation_snapshot", "commerce-payments-v1")),
-    ),
-    (
-        CHIO_COMMERCE_FEDERATION_TRUST_BUNDLE_V1_SCHEMA,
-        Some(("commerce_federation_trust_bundle", "commerce-payments-v1")),
-    ),
-    (
         CHIO_COMMERCE_ORDER_PASSPORT_V1_SCHEMA,
         Some(("commerce_order_passport", "commerce-payments-v1")),
-    ),
-    (
-        CHIO_COMMERCE_RESERVATION_RECEIPT_V1_SCHEMA,
-        Some(("commerce_reservation_receipt", "signing-wrapper-v2")),
-    ),
-    (
-        CHIO_COMMERCE_ESCROW_ACCEPTANCE_V1_SCHEMA,
-        Some(("commerce_escrow_acceptance", "signing-wrapper-v2")),
     ),
     (
         CHIO_CLUSTER_BUDGET_ANCHOR_V1_SCHEMA,
@@ -532,22 +508,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
     (
         CHIO_CLUSTER_PEER_REQUEST_V1_SCHEMA,
         Some(("cluster_peer_request", "signing-wrapper-v2")),
-    ),
-    (
-        CHIO_COMMERCE_PROVIDER_DISCOVERY_SNAPSHOT_V1_SCHEMA,
-        Some(("commerce_provider_discovery_snapshot", "trust-market-v1")),
-    ),
-    (
-        CHIO_COMMERCE_PROVIDER_SELECTION_REPORT_V1_SCHEMA,
-        Some(("commerce_provider_selection_report", "trust-market-v1")),
-    ),
-    (
-        CHIO_COMMERCE_SLA_COMMITMENT_V1_SCHEMA,
-        Some(("commerce_sla_commitment", "trust-market-v1")),
-    ),
-    (
-        CHIO_COMMERCE_SLA_PERFORMANCE_REPORT_V1_SCHEMA,
-        Some(("commerce_sla_performance_report", "trust-market-v1")),
     ),
     (
         CHIO_WORKFLOW_PREFLIGHT_PLAN_V1_SCHEMA,
