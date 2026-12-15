@@ -154,7 +154,7 @@ mod tests {
                 delegator: last_kp.public_key().id(),
                 delegatee: next_kp.public_key().id(),
                 attenuations: vec![],
-                timestamp: 1500,
+                timestamp: 900,
                 scope_hash: scope_hash(&scope).unwrap(),
                 aggregate_budget: None,
                 cumulative_approval: None,
