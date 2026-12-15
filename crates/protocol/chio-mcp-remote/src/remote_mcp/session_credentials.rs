@@ -243,7 +243,7 @@ async fn issue(
     for tool in &allowed_tools {
         let covered = session.issued_capabilities.iter().any(|capability| {
             capability.expires_at > now
-                && capability.subject.to_hex() == session.agent_id
+                && capability.subject.to_hex() == session.agent_subject
                 && capability.scope.grants.iter().any(|grant| {
                     (grant.server_id == "*" || grant.server_id == state.factory.config.server_id)
                         && (grant.tool_name == "*" || grant.tool_name == *tool)
@@ -280,7 +280,7 @@ async fn issue(
         schema: SCHEMA.to_owned(),
         token_hash: sha256_hex(token.as_bytes()),
         session_id,
-        subject_key: session.agent_id.clone(),
+        subject_key: session.agent_subject.clone(),
         capability_ids: session
             .capabilities
             .iter()
@@ -343,7 +343,7 @@ fn persist_record(
         "INSERT INTO {TABLE} (session_id, token_hash, record_json, signature) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(session_id) DO UPDATE SET token_hash=excluded.token_hash,
          record_json=excluded.record_json, signature=excluded.signature"
-    ), params![record.session_id, record.token_hash, serde_json::to_string(record)?, signature.to_hex()])?;
+    ), params![record.session_id, record.token_hash, serde_json::to_string(record)?, signature.to_text()])?;
     Ok(())
 }
 
@@ -400,7 +400,7 @@ fn load_record(
         return Ok(None);
     };
     let record: SessionCredential = decode_json(encoded.as_bytes(), MAX_SESSION_JSON_BYTES)?;
-    let signature = Ed25519Signature::from_hex(&signature)?;
+    let signature = ChioSignature::from_text(&signature)?;
     if record.schema != SCHEMA
         || record.token_hash != token_hash
         || record.session_id != session_id
@@ -456,7 +456,7 @@ pub(super) async fn authenticate_request(
         .seconds()
         .map_err(clock::rejection)?;
     if record.session_id != session_id
-        || record.subject_key != session.agent_id
+        || record.subject_key != session.agent_subject
         || record.server_id != state.factory.config.server_id
         || record.endpoint_path != target
         || record.capability_ids
@@ -589,7 +589,7 @@ fn decode_call(
     signature: &str,
 ) -> Result<CredentialCall, Response> {
     let call = parse_call(encoded)?;
-    let signature = Ed25519Signature::from_hex(signature).map_err(storage_error)?;
+    let signature = ChioSignature::from_text(signature).map_err(storage_error)?;
     if call.schema != CALL_SCHEMA
         || call.session_id != session_id
         || call.request_id != request_id
@@ -643,7 +643,7 @@ fn write_call(
             call.session_id,
             call.request_id,
             encoded,
-            signature.to_hex()
+            signature.to_text()
         ],
     )
     .map_err(storage_error)?;
@@ -657,7 +657,7 @@ fn write_call(
             call.session_id,
             call.request_id,
             encoded,
-            signature.to_hex()
+            signature.to_text()
         ],
     )
     .map_err(storage_error)?;
@@ -790,12 +790,19 @@ pub(super) fn finish_call(
     message: &Value,
 ) -> Result<Value, Response> {
     let (path, keypair) = operator_runtime(state)?;
-    finish_at(path, &keypair, pending, message)
+    finish_at(
+        path,
+        &keypair,
+        state.factory.kernel_snapshot(),
+        pending,
+        message,
+    )
 }
 
 fn finish_at(
     path: &FsPath,
     keypair: &super::KernelReceiptSigner,
+    kernel: &chio_kernel::KernelAuthoritySnapshot,
     pending: &CredentialCall,
     message: &Value,
 ) -> Result<Value, Response> {
@@ -809,7 +816,7 @@ fn finish_at(
     }
     let mut terminal = pending.clone();
     let mut response;
-    if let Some(completed) = completed_result::verify(keypair, pending, message) {
+    if let Some(completed) = completed_result::verify(keypair, kernel, pending, message) {
         response = completed.message;
         // The caller receives the canonical projection of the verified output.
         let delivery = DeliveryAcknowledgement {

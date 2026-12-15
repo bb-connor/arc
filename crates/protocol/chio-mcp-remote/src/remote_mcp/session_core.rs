@@ -22,7 +22,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use chio_core::canonical::canonical_json_bytes;
 use chio_core::capability::token::CapabilityToken;
-use chio_core::crypto::{sha256_hex, Keypair, PublicKey, Signature as Ed25519Signature};
+use chio_core::crypto::{sha256_hex, Keypair, PublicKey, Signature as ChioSignature};
 use chio_core::session::{
     ChioIdentityAssertion, EnterpriseFederationMethod, EnterpriseIdentityContext,
     OAuthBearerFederatedClaims, RequestOwnershipSnapshot, SessionAuthContext, SessionAuthMethod,
@@ -52,8 +52,10 @@ use chio_mcp_adapter::server::AdaptedMcpServer;
 use chio_mcp_adapter::transport::StdioMcpTransport;
 use hmac::{Hmac, Mac};
 use jws_algorithm::JwsAlgorithm;
+// External IdP JWT verification only: PQ plan section 3.1, boundary row 14.
 use p384::ecdsa::VerifyingKey as P384VerifyingKey;
 use root_exchange::jws::VerifyingKey as JwsVerifyingKey;
+// External IdP JWT verification only: PQ plan section 3.1, boundary row 14.
 use rsa::{BigUint, RsaPublicKey as JwtRsaPublicKey};
 use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize};
@@ -65,13 +67,14 @@ use tracing::{error, info, warn};
 use url::Url;
 use zeroize::{Zeroize, Zeroizing};
 
+use chio_control_plane::issuance::configure_capability_issuance_policy;
 use chio_control_plane::policy::{load_policy, LoadedPolicy};
 use chio_control_plane::trust_control::{
     self, ChildReceiptQuery, RevocationQuery, ToolReceiptQuery,
 };
 use chio_control_plane::{
-    authority_public_key_from_seed_file, configure_budget_store, configure_capability_authority,
-    configure_receipt_store, configure_revocation_store, durable_admission_sidecar_path,
+    authority_public_key_from_seed_file, configure_budget_store, configure_receipt_store,
+    configure_revocation_store, durable_admission_sidecar_path,
     enterprise_federation::{
         EnterpriseProviderKind, EnterpriseProviderRecord, EnterpriseProviderRegistry,
     },
@@ -229,6 +232,15 @@ pub struct RemoteServeHttpConfig {
     /// The enrolled key of that file; the durable admission store is bound
     /// to it.
     pub kernel_receipt_key: Option<chio_core::PublicKey>,
+    /// The hosted kernel's Dispatch role seed file.
+    pub kernel_dispatch_seed_file: Option<PathBuf>,
+    /// The enrolled key of that file.
+    pub kernel_dispatch_key: Option<chio_core::PublicKey>,
+    /// The hosted kernel's Capability role seed file. The kernel's
+    /// Capability slot is its only capability issuer.
+    pub kernel_capability_seed_file: Option<PathBuf>,
+    /// The enrolled key of that file.
+    pub kernel_capability_key: Option<chio_core::PublicKey>,
     pub authority_seed_path: Option<PathBuf>,
     pub authority_db_path: Option<PathBuf>,
     pub budget_db_path: Option<PathBuf>,
@@ -282,6 +294,11 @@ struct RemoteSessionFactory {
     manifest_registry: Arc<chio_manifest::VerifiedManifestRegistry>,
     runtime_contract_fingerprint: String,
     durable_admission: Option<DurableAdmissionRuntime>,
+    /// The kernel installation every session kernel uses, from the
+    /// operator's role seed files.
+    kernel_authorities: Arc<chio_kernel::KernelAuthorities>,
+    /// The snapshot of that installation the edge verifies its own records with.
+    kernel_snapshot: Arc<chio_kernel::KernelAuthoritySnapshot>,
     session_store_lease: Option<Arc<RemoteSessionStoreLifecycleLease>>,
     resume_hmac_keyring: Option<Arc<RemoteSessionHmacKeyring>>,
     /// The configured provider registry, bound into every auth contract.
@@ -729,7 +746,10 @@ impl Default for RemoteSessionOwnershipSnapshot {
 struct RemoteSession {
     clock: RemoteClock,
     session_id: String,
+    /// The agent's public key in `pk1.` text; resume reissues to it.
     agent_id: String,
+    /// The capability subject: the agent key's id in hex, as the kernel binds it.
+    agent_subject: String,
     capabilities: Vec<RemoteSessionCapability>,
     issued_capabilities: Vec<CapabilityToken>,
     auth_context: SessionAuthContext,
@@ -1191,6 +1211,67 @@ impl RemoteServeHttpConfig {
         Ok(KernelReceiptSigner {
             signer,
             key: key.clone(),
+        })
+    }
+
+    /// The hosted kernel's Receipt, Dispatch and Capability signers, each
+    /// from its existing role seed file and checked against its enrolled
+    /// key, through the same loader as the Receipt signer above. Nothing
+    /// here creates a key: a missing file or key refuses.
+    pub(crate) fn kernel_authorities(&self) -> Result<chio_kernel::KernelAuthorities, CliError> {
+        use chio_core::crypto::AuthorityRole;
+        type Slot = (PathBuf, chio_core::PublicKey);
+        let slot = |role: &str,
+                    file: &Option<PathBuf>,
+                    key: &Option<chio_core::PublicKey>|
+         -> Result<Slot, CliError> {
+            let missing = || {
+                CliError::cli_other_error(format!(
+                    "hosted MCP requires --kernel-{role}-seed-file and --kernel-{role}-key; \
+                     create the file with `chio key generate --role {role} --out <file>`"
+                ))
+            };
+            Ok((
+                file.clone().ok_or_else(missing)?,
+                key.clone().ok_or_else(missing)?,
+            ))
+        };
+        let receipt = slot(
+            "receipt",
+            &self.kernel_receipt_seed_file,
+            &self.kernel_receipt_key,
+        )?;
+        let dispatch = slot(
+            "dispatch",
+            &self.kernel_dispatch_seed_file,
+            &self.kernel_dispatch_key,
+        )?;
+        let capability = slot(
+            "capability",
+            &self.kernel_capability_seed_file,
+            &self.kernel_capability_key,
+        )?;
+        let enrolled = chio_core::crypto::DisjointRoleKeys::from_pins([
+            (AuthorityRole::Receipt, receipt.1.clone()),
+            (AuthorityRole::Dispatch, dispatch.1.clone()),
+            (AuthorityRole::Capability, capability.1.clone()),
+        ])?;
+        let load = |(file, key): &Slot, role| {
+            chio_control_plane::load_pinned_role_seed_file(file, role, key, &enrolled)
+        };
+        chio_kernel::KernelAuthorities::new(
+            chio_kernel::KernelAuthoritiesSpec {
+                receipt: load(&receipt, AuthorityRole::Receipt)?,
+                dispatch: load(&dispatch, AuthorityRole::Dispatch)?,
+                capability: load(&capability, AuthorityRole::Capability)?,
+                checkpoint: None,
+                finding_pool: None,
+                exempt_dsse: None,
+            },
+            chio_kernel::AuthorityProfile::Local,
+        )
+        .map_err(|error| {
+            CliError::cli_other_error(format!("hosted kernel authority error: {error}"))
         })
     }
 
