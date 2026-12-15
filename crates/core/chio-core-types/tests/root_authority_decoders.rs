@@ -108,11 +108,18 @@ fn jwk_decode_admits_an_akp_key_with_alg_and_pub_only() {
 
 #[test]
 fn jwk_decode_refuses_okp_and_the_ed25519_curve() {
-    let okp = json!({ "kid": "k-1", "kty": "OKP", "crv": "Ed25519", "x": "AQAB" });
-    assert!(refused!(Jwk, okp).contains("unknown variant `OKP`"));
+    // Members decode in name order, so each key carries one refused member.
+    let okp = json!({ "kid": "k-1", "kty": "OKP", "x": "AQAB" });
+    assert_eq!(
+        refused!(Jwk, okp),
+        "unknown variant `OKP`, expected one of `RSA`, `EC`, `AKP`"
+    );
     let ec_ed25519 =
         json!({ "kid": "k-2", "kty": "EC", "crv": "Ed25519", "x": "AQAB", "y": "AQAB" });
-    assert!(refused!(Jwk, ec_ed25519).contains("unknown variant `Ed25519`"));
+    assert_eq!(
+        refused!(Jwk, ec_ed25519),
+        "unknown variant `Ed25519`, expected one of `P-256`, `P-384`, `P-521`"
+    );
 }
 
 #[test]
