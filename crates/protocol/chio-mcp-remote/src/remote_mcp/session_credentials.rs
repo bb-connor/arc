@@ -136,7 +136,9 @@ fn open_db(path: &FsPath) -> Result<rusqlite::Connection, CliError> {
     Ok(conn)
 }
 
-fn operator_runtime(state: &RemoteAppState) -> Result<(&FsPath, KernelReceiptSigner), Response> {
+fn operator_runtime(
+    state: &RemoteAppState,
+) -> Result<(&FsPath, super::KernelReceiptSigner), Response> {
     if !matches!(
         state.auth_mode.as_ref(),
         RemoteAuthMode::StaticBearer { .. }
@@ -163,16 +165,12 @@ fn operator_runtime(state: &RemoteAppState) -> Result<(&FsPath, KernelReceiptSig
             "session credentials require durable admission",
         ));
     }
-    let signer = state
-        .factory
-        .kernel_receipt_signer()
-        .cloned()
-        .ok_or_else(|| {
-            plain_http_error(
-                StatusCode::CONFLICT,
-                "session credentials require the kernel's Receipt role seed file",
-            )
-        })?;
+    let signer = state.factory.config.kernel_receipt_signer().map_err(|_| {
+        plain_http_error(
+            StatusCode::CONFLICT,
+            "session credentials require the kernel Receipt role seed file",
+        )
+    })?;
     Ok((path, signer))
 }
 
@@ -334,7 +332,7 @@ async fn issue(
 
 fn persist_record(
     path: &FsPath,
-    keypair: &KernelReceiptSigner,
+    keypair: &super::KernelReceiptSigner,
     record: &SessionCredential,
 ) -> Result<(), CliError> {
     let signature = keypair.sign_wrapped(
@@ -388,7 +386,7 @@ async fn revoke(
 
 fn load_record(
     path: &FsPath,
-    keypair: &KernelReceiptSigner,
+    keypair: &super::KernelReceiptSigner,
     token_hash: &str,
 ) -> Result<Option<SessionCredential>, CliError> {
     let stored: Option<(String, String, String)> = open_db(path)?
@@ -584,7 +582,7 @@ fn parse_call(encoded: &str) -> Result<CredentialCall, Response> {
 }
 
 fn decode_call(
-    keypair: &KernelReceiptSigner,
+    keypair: &super::KernelReceiptSigner,
     session_id: &str,
     request_id: &str,
     encoded: &str,
@@ -605,7 +603,7 @@ fn decode_call(
 
 fn read_latch(
     conn: &rusqlite::Connection,
-    keypair: &KernelReceiptSigner,
+    keypair: &super::KernelReceiptSigner,
     session_id: &str,
 ) -> Result<Option<CredentialCall>, Response> {
     let row: Option<(String, String, String)> = conn
@@ -626,7 +624,7 @@ fn read_latch(
 
 fn write_call(
     conn: &rusqlite::Connection,
-    keypair: &KernelReceiptSigner,
+    keypair: &super::KernelReceiptSigner,
     call: &CredentialCall,
 ) -> Result<(), Response> {
     let encoded = input::encode_session(call).map_err(storage_error)?;
@@ -688,7 +686,7 @@ pub(super) fn reserve_call(
 
 fn reserve_at(
     path: &FsPath,
-    keypair: &KernelReceiptSigner,
+    keypair: &super::KernelReceiptSigner,
     credential: &SessionCredential,
     message: &Value,
     now: u64,
@@ -779,7 +777,7 @@ fn reserve_at(
 
 #[cfg(test)]
 fn verified_completed_response(
-    keypair: &KernelReceiptSigner,
+    keypair: &super::KernelReceiptSigner,
     call: &CredentialCall,
     message: &Value,
 ) -> bool {
@@ -797,7 +795,7 @@ pub(super) fn finish_call(
 
 fn finish_at(
     path: &FsPath,
-    keypair: &KernelReceiptSigner,
+    keypair: &super::KernelReceiptSigner,
     pending: &CredentialCall,
     message: &Value,
 ) -> Result<Value, Response> {
@@ -856,7 +854,7 @@ pub(super) fn acknowledge_call(
 
 fn acknowledge_at(
     path: &FsPath,
-    keypair: &KernelReceiptSigner,
+    keypair: &super::KernelReceiptSigner,
     credential: &SessionCredential,
     acknowledgement: &DeliveryAcknowledgement,
 ) -> Result<(), Response> {
@@ -1026,7 +1024,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     pub(super) fn completed_response(
-        keypair: &Keypair,
+        keypair: &super::KernelReceiptSigner,
         call: &CredentialCall,
         arguments: Value,
         is_error: bool,

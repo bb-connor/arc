@@ -94,7 +94,7 @@ fn unbound(error: impl std::fmt::Display) -> Response {
 fn storage(
     state: &RemoteAppState,
     headers: &HeaderMap,
-) -> Result<(Connection, KernelReceiptSigner), Response> {
+) -> Result<(Connection, super::KernelReceiptSigner), Response> {
     super::remote_mcp_admin::validate_admin_request(headers, state.admin_token.as_deref())?;
     // Approval issuance requires an operator credential distinct from the agent's.
     if state.factory.config.auth_token.as_deref() == state.admin_token.as_deref() {
@@ -115,16 +115,6 @@ fn storage(
             "approvals require durable kernel admission",
         ));
     }
-    let signer = state
-        .factory
-        .kernel_receipt_signer()
-        .cloned()
-        .ok_or_else(|| {
-            failure(
-                StatusCode::CONFLICT,
-                "approvals require the kernel's Receipt role seed file",
-            )
-        })?;
     let path = state
         .factory
         .config
@@ -154,12 +144,17 @@ fn storage(
         );",
         )
         .map_err(internal)?;
+    let signer = state
+        .factory
+        .config
+        .kernel_receipt_signer()
+        .map_err(internal)?;
     Ok((connection, signer))
 }
 
 fn serialize_record(
     record: ApprovalRecord,
-    signer: &KernelReceiptSigner,
+    signer: &super::KernelReceiptSigner,
 ) -> Result<String, Response> {
     let signature = signer
         .sign_wrapped(

@@ -39,14 +39,10 @@ mod remote_mcp_approval_policy;
 pub use remote_mcp_approval_policy::RemoteApprovalConfig;
 #[path = "remote_mcp/http_body.rs"]
 mod http_body;
-#[path = "remote_mcp/kernel_roles.rs"]
-mod kernel_roles;
 #[path = "remote_mcp/post_completion.rs"]
 mod post_completion;
 #[path = "remote_mcp/protocol_refusal_http.rs"]
 mod protocol_refusal_http;
-pub use kernel_roles::HostedKernelRoleFiles;
-use kernel_roles::{missing_kernel_roles, HostedKernelRoles, KernelReceiptSigner};
 #[path = "remote_mcp/approvals.rs"]
 mod remote_mcp_approvals;
 #[path = "remote_mcp/session_credentials.rs"]
