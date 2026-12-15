@@ -39,7 +39,7 @@ pub(crate) fn latest_credit_facility_snapshot(
                 .as_ref()
                 .map(|terms| terms.credit_limit.clone()),
             supersedes_facility_id: row.facility.body.supersedes_facility_id,
-            signer: row.facility.signer.clone(),
+            signer: row.facility.signer,
         }))
 }
 

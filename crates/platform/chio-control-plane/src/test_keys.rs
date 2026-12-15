@@ -49,6 +49,7 @@ pub fn shared_role_signer(seed: u8, role: AuthorityRole) -> Arc<RoleSigner> {
     Arc::new(role_signer(seed, role))
 }
 
+#[cfg(test)]
 /// The role signer for the role a wrapper schema registers.
 pub fn schema_signer(seed: u8, schema: &str) -> RoleSigner {
     let role = chio_core::crypto::registered_wrapper_schema_role(schema)
@@ -66,6 +67,7 @@ pub fn tsa_signer() -> RoleSigner {
     role_signer(TSA_SEED, AuthorityRole::TrustServiceAttestation)
 }
 
+#[cfg(test)]
 /// Disjoint role pins over seeded keys. A repeated seed panics, as a test
 /// configuration error.
 pub fn pins(entries: &[(AuthorityRole, u8)]) -> DisjointRoleKeys {
@@ -77,6 +79,7 @@ pub fn pins(entries: &[(AuthorityRole, u8)]) -> DisjointRoleKeys {
     .unwrap_or_else(|error| panic!("test pins are not disjoint: {error}"))
 }
 
+#[cfg(test)]
 /// Write a pinned key file (`signerPublicKeys`) for the given seeds.
 pub fn write_pinned_key_file(path: &std::path::Path, seeds: &[u8]) {
     let keys: Vec<String> = seeds.iter().map(|seed| pk1(*seed)).collect();

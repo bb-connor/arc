@@ -60,7 +60,10 @@ pub(crate) fn capability_issuance_policy(
         receipt_trust,
         budget_db_path,
     )?
-    .map(|gate| Arc::new(gate) as Arc<dyn chio_kernel::CapabilityIssuancePolicy>))
+    .map(|gate| {
+        let gate: Arc<dyn chio_kernel::CapabilityIssuancePolicy> = Arc::new(gate);
+        gate
+    }))
 }
 
 /// The receipt history a reputation policy reads, under its own enrollment.

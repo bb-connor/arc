@@ -1557,9 +1557,7 @@ pub(crate) async fn execute_federated_issue(
         chio_credentials::verify_agent_passport(&payload.presentation.passport, &keys, first_seen)
             .map_err(|error| plain_http_error(StatusCode::FORBIDDEN, &error.to_string()))
     });
-    if let Err(response) = verified {
-        return Err(response);
-    }
+    verified?;
     let binding = PartnerPassportBinding::Native(payload.presentation.passport.clone());
     let partner_door = match prepare_partner_door(state, binding).await {
         Ok(door) => door,
