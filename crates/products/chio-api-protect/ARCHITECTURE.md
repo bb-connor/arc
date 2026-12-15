@@ -41,12 +41,14 @@ identity. Budget and receipt custody are local deployment resources.
 
 `run_with_observer` prepares listener transport, validates mutually exclusive spec
 sources and any SHA-256 pin, checks control-token syntax, and rejects absent or
-in-memory receipt stores unless explicitly permitted. Durable signing requires
-an existing custody file; an inline seed conflicts with that file and is accepted
-only for ephemeral embedding. Durable admission opens a sibling authority DB
+in-memory receipt stores unless explicitly permitted. Signing requires
+`role_custody` in every mode: distinct Receipt, Dispatch and Capability seeds,
+each loaded through the control-plane role directory against its enrolled key
+and installed as one `KernelAuthorities` set shared by the HTTP authority and
+the mediation kernel. Durable admission opens a sibling authority DB
 under `<receipt-path>.authority-locks`, with a private lock directory. The serving
-owner gate requires Unix support for file identity and locking. Signing custody
-is loaded separately through the control-plane existing-key loader.
+owner gate requires Unix support for file identity and locking. The durable
+receipt store and the settlement drain trust only the enrolled Receipt key.
 
 Startup reads a local spec through a byte-bounded loader or discovers it through
 four upstream probes. It parses routes and `x-chio-*` extensions before binding
@@ -110,8 +112,12 @@ evaluation routes do not acquire operator authority.
 Capability issuers and receipt signers use separate trust sets. Token validation
 checks trusted issuer, signature, validity window, revocation of the token and
 chain ancestors, and optional subject matching; concrete-call policy and scope
-checks happen at mediation. Receipt verification pins the local signer and checks
-signed receipt semantics. Advisory evaluation checks revocation and parameter
+checks happen at mediation. Receipt verification resolves the signer by the
+Receipt role from the installed authority snapshot, answers a typed
+`signature-verified` result or a 422 refusal, and refuses core receipts that
+are not authoritative mediated decisions or miss the caller's expectations.
+Each persisted receipt is re-signed as `chio.receipt.v1` under the Receipt
+signer and checked against its HTTP receipt body before the store accepts it. Advisory evaluation checks revocation and parameter
 hashes, then emits an observation with `TrustLevel::Advisory` and
 `authorization: false`. Attenuation returns 403 because the subject signer is absent.
 

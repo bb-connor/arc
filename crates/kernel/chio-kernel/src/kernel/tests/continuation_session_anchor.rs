@@ -81,7 +81,7 @@ fn echo_kernel() -> (ChioKernel, Keypair) {
 }
 
 fn delegate_capability(kernel: &ChioKernel, agent: &Keypair) -> CapabilityToken {
-    make_capability(
+    make_pinned_capability(
         kernel,
         agent,
         make_scope(vec![make_grant("srv-echo", "delegate")]),
