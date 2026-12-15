@@ -181,6 +181,9 @@ pub struct NativeConformanceRunOptions {
     pub trace_monotone_negative_output: Option<PathBuf>,
     pub trace_attenuation_negative_output: Option<PathBuf>,
     pub trace_freshness_negative_output: Option<PathBuf>,
+    /// Where to write, as pk1 text, the Receipt key every traced kernel of
+    /// this run signs under. A trace validator pins it.
+    pub trace_receipt_key_output: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -193,6 +196,9 @@ pub struct NativeConformanceRunSummary {
     pub trace_monotone_negative_output: Option<PathBuf>,
     pub trace_attenuation_negative_output: Option<PathBuf>,
     pub trace_freshness_negative_output: Option<PathBuf>,
+    /// Where to write, as pk1 text, the Receipt key every traced kernel of
+    /// this run signs under. A trace validator pins it.
+    pub trace_receipt_key_output: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -245,7 +251,9 @@ pub enum NativeSuiteError {
     #[error("scenario `{scenario}` produced no terminal response")]
     MissingTerminalResponse { scenario: String },
 
-    #[error("trace output requires the log path and every negative trace path")]
+    #[error(
+        "trace output requires the log path, every negative trace path and the Receipt key path"
+    )]
     IncompleteTraceOutput,
 
     #[error("the passing revocation scenario did not produce a receipt")]
@@ -281,6 +289,7 @@ pub fn default_native_run_options() -> NativeConformanceRunOptions {
         trace_monotone_negative_output: None,
         trace_attenuation_negative_output: None,
         trace_freshness_negative_output: None,
+        trace_receipt_key_output: None,
         repo_root,
     }
 }
@@ -301,6 +310,7 @@ pub fn run_native_conformance_suite(
         options.trace_monotone_negative_output.is_some(),
         options.trace_attenuation_negative_output.is_some(),
         options.trace_freshness_negative_output.is_some(),
+        options.trace_receipt_key_output.is_some(),
     ];
     if trace_outputs
         .into_iter()
@@ -328,13 +338,25 @@ pub fn run_native_conformance_suite(
         generate_native_markdown_report(&results),
     )?;
 
-    // Traces are unsigned tool output for diagnostics. No observer key is
-    // written, and no trace artifact is a receipt-authenticity claim.
+    // Traces are unsigned tool output for diagnostics; no trace artifact is a
+    // receipt-authenticity claim. Every traced kernel of this run signs its
+    // receipts under one generated Receipt key, written first so a validator
+    // can pin it. A key that cannot be written stops the run.
     if let Some(trace_output) = &options.trace_output {
-        let trace = capture_native_revocation_trace()?;
+        let receipt_key_output = options
+            .trace_receipt_key_output
+            .as_ref()
+            .ok_or(NativeSuiteError::IncompleteTraceOutput)?;
+        let receipt_key = Arc::new(Keypair::generate());
+        chio_trace_validate::write_trace_artifact(
+            receipt_key_output,
+            format!("{}\n", receipt_key.public_key().to_text()).as_bytes(),
+        )?;
+        let trace = capture_native_revocation_trace(receipt_key.clone())?;
         chio_trace_validate::write_trace_artifact(trace_output, &trace.bytes)?;
         if let Some(negative_output) = &options.trace_negative_output {
             let negative_trace = capture_runtime_revocation_trace_with_store(
+                receipt_key.clone(),
                 "native-revocation-visibility-bypass",
                 true,
                 false,
@@ -362,6 +384,7 @@ pub fn run_native_conformance_suite(
         ] {
             let output = output.ok_or(NativeSuiteError::IncompleteTraceOutput)?;
             let negative_trace = capture_runtime_revocation_trace_with_store(
+                receipt_key.clone(),
                 context,
                 false,
                 false,
@@ -381,6 +404,7 @@ pub fn run_native_conformance_suite(
         trace_monotone_negative_output: options.trace_monotone_negative_output.clone(),
         trace_attenuation_negative_output: options.trace_attenuation_negative_output.clone(),
         trace_freshness_negative_output: options.trace_freshness_negative_output.clone(),
+        trace_receipt_key_output: options.trace_receipt_key_output.clone(),
     })
 }
 
@@ -770,8 +794,11 @@ fn execute_http_scenario(
     })
 }
 
-fn capture_native_revocation_trace() -> Result<CapturedTrace, NativeSuiteError> {
+fn capture_native_revocation_trace(
+    receipt_key: Arc<Keypair>,
+) -> Result<CapturedTrace, NativeSuiteError> {
     capture_runtime_revocation_trace_with_store(
+        receipt_key,
         "native-revocation-conformance",
         false,
         false,
@@ -786,8 +813,10 @@ enum TraceRevocationTarget {
     DelegationAncestor,
 }
 
+/// Capture one trace under a freshly generated Receipt key.
 pub fn capture_runtime_revocation_trace(context: &str) -> Result<Vec<u8>, NativeSuiteError> {
     capture_runtime_revocation_trace_with_store(
+        Arc::new(Keypair::generate()),
         context,
         false,
         false,
@@ -806,15 +835,16 @@ struct CapturedTrace {
 }
 
 fn capture_runtime_revocation_trace_with_store(
+    receipt_key: Arc<Keypair>,
     context: &str,
     blind_revocation_store: bool,
     drop_admission_callbacks: bool,
     revocation_target: TraceRevocationTarget,
     mutation: RuntimeTraceMutation,
 ) -> Result<CapturedTrace, NativeSuiteError> {
-    // Harness-only role keys, generated per capture with disjoint ids. No
-    // trace authority is checked in or derived from a fixed seed.
-    let receipt_key = Arc::new(Keypair::generate());
+    // Harness-only role keys with disjoint ids. The caller supplies the
+    // generated Receipt key; no trace authority is checked in or derived from
+    // a fixed seed.
     let capability_key = Arc::new(Keypair::generate());
     let authorities = KernelAuthorities::new(
         KernelAuthoritiesSpec {

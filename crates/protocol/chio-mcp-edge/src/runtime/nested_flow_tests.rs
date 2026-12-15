@@ -5,7 +5,8 @@ use chio_core::crypto::Keypair;
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::kinds::{BoundaryClass, ReceiptKind};
 use chio_core::receipt::lineage::ChildRequestReceipt;
-use chio_kernel::{KernelConfig, KernelError, ReceiptStore, ReceiptStoreError};
+use chio_kernel::test_support::edge;
+use chio_kernel::{KernelError, ReceiptStore, ReceiptStoreError};
 use chio_security_types::clock::{AuthorityDeadline, Clock, ClockError, ClockReading};
 use chio_security_types::clock::{MonotonicInstant, UnixMillis};
 use std::fs::{File, OpenOptions};
@@ -156,57 +157,45 @@ fn queue_refusal(
 fn exercise_replenished_poll(case: PollCase) {
     let clock = Arc::new(PollClock::new());
     let signer = Keypair::generate();
-    let config = KernelConfig {
-        keypair: signer.clone(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 5,
-        policy_hash: "refusal-poll-policy".into(),
-        allow_sampling: true,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: false,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: 0,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    };
-    let mut kernel = ChioKernel::new_with_clock(config, clock.clone());
+    let mut config = edge::test_kernel_config(edge::role_authorities(signer.clone()).unwrap());
+    config.max_delegation_depth = 5;
+    config.policy_hash = "refusal-poll-policy".into();
+    config.allow_sampling = true;
+    config.allow_ephemeral_receipt_log = false;
+    config.checkpoint_batch_size = 0;
+    let mut kernel = ChioKernel::new_with_clock(config, clock.clone()).unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
     kernel.register_tool_server(Box::new(CountedTool(calls.clone())));
     let agent = Keypair::generate();
-    let capability = kernel
-        .issue_capability(
-            &agent.public_key(),
-            ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: "poll-srv".into(),
-                    tool_name: "read_file".into(),
-                    operations: vec![Operation::Invoke],
-                    constraints: vec![],
-                    max_invocations: None,
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
-                }],
-                resource_grants: vec![],
-                prompt_grants: vec![],
-            },
-            1,
-        )
-        .unwrap();
+    let capability = edge::make_pinned_capability(
+        &kernel,
+        &agent.public_key(),
+        ChioScope {
+            grants: vec![ToolGrant {
+                server_id: "poll-srv".into(),
+                tool_name: "read_file".into(),
+                operations: vec![Operation::Invoke],
+                constraints: vec![],
+                max_invocations: None,
+                max_cost_per_invocation: None,
+                max_total_cost: None,
+                dpop_required: None,
+            }],
+            resource_grants: vec![],
+            prompt_grants: vec![],
+        },
+        1,
+    )
+    .unwrap();
     let expires_at = UnixMillis::from_secs(capability.expires_at).unwrap();
     let session_id = kernel
-        .open_session(agent.public_key().to_hex(), vec![capability])
+        .open_session(agent.public_key().id().to_hex(), vec![capability])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     let parent_context = OperationContext::new(
         session_id.clone(),
         RequestId::new("poll-parent"),
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
     );
     kernel
         .begin_session_request(&parent_context, OperationKind::ToolCall, true)
@@ -311,8 +300,11 @@ fn exercise_replenished_poll(case: PollCase) {
     for (receipt, acknowledgement) in reopened.iter().zip(&acknowledgements) {
         let acknowledged = acknowledgement.try_recv().unwrap().unwrap();
         assert_eq!(receipt.id, acknowledged.id);
-        assert!(receipt.verify_integrity_embedded_key().unwrap());
-        assert_eq!(receipt.kernel_key, signer.public_key());
+        assert_eq!(receipt.signer, signer.public_key().id());
+        edge::receipt_trust(signer.public_key())
+            .unwrap()
+            .verify_tool_receipt(receipt)
+            .unwrap();
         assert_eq!(receipt.receipt_kind, ReceiptKind::TraceObservation);
         assert_eq!(receipt.boundary_class, BoundaryClass::DetectOnly);
         assert!(receipt.decision.is_none());

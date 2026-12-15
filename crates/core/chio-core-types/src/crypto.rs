@@ -93,7 +93,10 @@ pub use operator_enrolment::{
     OperatorEnrolmentAction, OperatorEnrolmentBody, SignedOperatorEnrolment,
     VerifiedOperatorEnrolment, CHIO_SEAL_OPERATOR_ENROLMENT_SCHEMA,
 };
-pub use pinned_keys::{parse_pinned_key_file, parse_pinned_key_file_for_role, parse_pk1_key_list};
+pub use pinned_keys::{
+    parse_pinned_key_file, parse_pinned_key_file_for_role, parse_pk1_key_list,
+    PINNED_KEY_FILE_MAX_BYTES,
+};
 pub use role::{
     ensure_own_custody_statement, ensure_schema_role, AuthorityRole, DisjointRoleKeys,
     RoleKeyResolver, RoleSigner,

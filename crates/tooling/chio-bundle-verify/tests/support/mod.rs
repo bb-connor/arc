@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use chio_bundle_verify::package::{write_package, PackageContents};
 use chio_bundle_verify::verify::verify_transparency;
-use chio_core_types::canonical::canonical_json_bytes;
+use chio_core_types::canonical::{canonical_json_bytes, CanonicalBytes};
 use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleSigner};
 use chio_core_types::hashing::Hash;
 use chio_core_types::merkle::MerkleTree;
@@ -284,4 +284,15 @@ pub fn write_with_transparency(
         signer,
     )
     .test_unwrap();
+}
+
+/// A JWS signing input whose payload run carries `canonical`: a validly
+/// signed exempt-format message that is not the signing wrapper.
+pub fn jws_signing_input(canonical: &CanonicalBytes) -> Vec<u8> {
+    let payload: String = canonical
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("e30.{payload}").into_bytes()
 }

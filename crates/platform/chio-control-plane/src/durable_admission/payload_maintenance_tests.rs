@@ -14,7 +14,7 @@ use chio_core::capability::governance::{
     GovernedTransactionIntent, GovernedTransactionIntentBody,
 };
 use chio_core::capability::scope::{ChioScope, Constraint, Operation, ToolGrant};
-use chio_core::crypto::{sha256_hex, AuthorityRole, RoleSigner};
+use chio_core::crypto::{sha256_hex, AuthorityRole, Keypair, RoleSigner};
 use chio_kernel::admission_operation::{
     AdmissionOperationState, AdmissionOperationStore, AdmissionReceiptMetadataV1,
     ADMISSION_RECEIPT_METADATA_KEY,

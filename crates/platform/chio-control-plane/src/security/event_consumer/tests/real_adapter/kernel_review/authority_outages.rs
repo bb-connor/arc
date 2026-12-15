@@ -297,12 +297,11 @@ fn commit_authority_outages_preserve_the_exact_operation_approval_and_retry() {
     ] {
         let control = Arc::new(Mutex::new(Fault::Healthy));
         let fixture = authority_fixture(&control);
-        let request = fixture.native_request();
-        let prepared = fixture
-            .runtime
-            .kernel
-            .prepare_active_response_admission(request)
-            .test_unwrap();
+        let Fresh {
+            request,
+            owner,
+            prepared,
+        } = prepare_fresh(&fixture.runtime.kernel, fixture.native_request());
         let id = operation_id(&prepared);
         let operation = fixture.runtime.admission_operations.load(id).test_unwrap();
         let approval = fixture
@@ -318,15 +317,16 @@ fn commit_authority_outages_preserve_the_exact_operation_approval_and_retry() {
         let before = real_adapter_budget_and_replay_snapshot(&fixture.paths);
         *control.lock().test_unwrap() = selected;
 
-        let result = fixture
+        let failed = fixture
             .runtime
             .kernel
-            .commit_prepared_active_response_admission(request, &prepared);
+            .commit_fresh_active_response(&request, owner)
+            .test_expect_err("an authority outage refuses the commit");
 
         assert_eq!(
             fixture.runtime.admission_operations.load(id).test_unwrap(),
             operation,
-            "{selected:?} destroyed the reserved operation: {result:?}"
+            "{selected:?} destroyed the reserved operation: {failed:?}"
         );
         assert_eq!(
             fixture
@@ -351,16 +351,19 @@ fn commit_authority_outages_preserve_the_exact_operation_approval_and_retry() {
         assert_eq!(fixture.runtime.executor.calls(), 0);
         assert_eq!(fixture.runtime.effects.executions(), 0);
         assert!(
-            matches!(result, Err(KernelError::Internal(ref reason)) if reason.contains(OUTAGE)),
-            "{selected:?}: {result:?}"
+            matches!(failed.error, KernelError::Internal(ref reason) if reason.contains(OUTAGE)),
+            "{selected:?}: {failed:?}"
         );
+        let retry = failed
+            .retry
+            .test_expect("an unchanged reservation returns its owner for the exact retry");
 
         *control.lock().test_unwrap() = Fault::Healthy;
-        fixture
+        let _committed = fixture
             .runtime
             .kernel
-            .commit_prepared_active_response_admission(request, &prepared)
-            .test_unwrap();
+            .commit_fresh_active_response(&request, *retry)
+            .test_expect("the exact retry commits");
         assert_eq!(
             fixture
                 .runtime

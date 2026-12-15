@@ -439,7 +439,7 @@ fn install_broker(
             issuer: issuer.public_key(),
             capability_id: "native-broker-cap".into(),
             parent_capability_id: fixture.request.capability.id.clone(),
-            subject: fixture.agent.public_key(),
+            subject: fixture.agent.public_key().id(),
             audience: "native-broker".into(),
             issued_at_unix_seconds: now,
             not_before_unix_seconds: now,
@@ -469,7 +469,6 @@ fn install_broker(
             revocation_id: "native-broker-revocation".into(),
             proof: ProofBinding {
                 mode: ProofMode::PublicKey,
-                caller_public_key: fixture.agent.public_key(),
                 nonce_ttl_seconds: 300,
             },
         },
@@ -483,6 +482,10 @@ fn install_broker(
         capability,
         proof,
         request,
+        keys: chio_secret_broker::protocol::SubjectKey::new(
+            fixture.agent.public_key().id(),
+            fixture.agent.public_key(),
+        )?,
     };
     fixture.request.arguments = serde_json::to_value(&execute)?;
     fixture.request.supplemental_authorization = Some(serde_json::from_value(serde_json::json!({

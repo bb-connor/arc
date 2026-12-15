@@ -37,6 +37,12 @@ enum Commands {
         /// high-water mark (created if absent).
         #[arg(long)]
         cursor_db: PathBuf,
+
+        /// JSON registration naming the capability, subject, receipt and
+        /// checkpoint pk1. keys, the same file the export path pins. Required:
+        /// serve refuses to start without it.
+        #[arg(long)]
+        authority_pins: Option<PathBuf>,
     },
 }
 
@@ -89,11 +95,9 @@ fn main() -> Result<(), chio_control_plane::CliError> {
             ControlPathCommands::Export {
                 output,
                 authorities,
-            } => commands::cmd_chio_wall_control_path_export(
-                &output,
-                &authorities.load()?,
-                cli.json,
-            ),
+            } => {
+                commands::cmd_chio_wall_control_path_export(&output, &authorities.load()?, cli.json)
+            }
             ControlPathCommands::Validate {
                 output,
                 authorities,
@@ -106,6 +110,9 @@ fn main() -> Result<(), chio_control_plane::CliError> {
         Commands::SiemExport {
             receipt_db,
             cursor_db,
-        } => commands::cmd_chio_wall_siem_export(&receipt_db, &cursor_db),
+            authority_pins,
+        } => {
+            commands::cmd_chio_wall_siem_export(&receipt_db, &cursor_db, authority_pins.as_deref())
+        }
     }
 }

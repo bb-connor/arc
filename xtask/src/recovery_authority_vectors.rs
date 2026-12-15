@@ -1,16 +1,28 @@
 //! Signer and corpus builder for the recovery authority vectors.
 //!
 //! `authority-positive.json` holds the authored positive contracts. Every
-//! signature in it is derived from the fixed test signers, and
-//! `authority-contracts.json` is derived from those positives by fixed
-//! structural, signature, canonical-form and UTF-8 bound mutations.
+//! signature and key in it is derived from the fixed ML-DSA-87 KAT seeds
+//! below, and `authority-contracts.json` is derived from those positives by
+//! fixed structural, signature, canonical-form and UTF-8 bound mutations.
+//!
+//! ML-DSA-87 signing is hedged, so re-signing an unchanged body yields new
+//! signature bytes. Generation keeps a signed member from the committed file
+//! when its body is unchanged and its signature verifies under the expected
+//! KAT key, and signs it afresh otherwise. `--check` therefore compares
+//! bodies and verifies every signature: a committed file whose bodies match
+//! and whose signatures all verify regenerates byte for byte.
 
 use std::fs;
+use std::sync::Arc;
 
 mod coverage;
-use chio_core_types::crypto::Keypair;
+use chio_core_types::capability::scope::ChioScope;
+use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core_types::crypto::{AuthorityRole, KeyId, Keypair, PublicKey, RoleSigner};
+use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core_types::recovery::{
-    RecoveryGrantBody, SignedRecoveryGrant, SignedRecoveryProviderFinalityV1,
+    RecoveryGrantBody, SignedAuthorityCoverageAttestationV1, SignedRecoveryGrant,
+    SignedRecoveryProviderFinalityV1,
 };
 use chio_core_types::SignedDeclassificationGrant;
 use serde::Serialize;
@@ -21,6 +33,10 @@ use super::{display_path, workspace_root, XtaskError};
 const POSITIVE_PATH: &str = "spec/vectors/recovery/v1/authority-positive.json";
 const CORPUS_PATH: &str = "spec/vectors/recovery/v1/authority-contracts.json";
 const AUTHORITY_SEED: [u8; 32] = [143; 32];
+/// Signs the request capability under the Capability role.
+const CAPABILITY_SEED: [u8; 32] = [140; 32];
+/// Signs the original response receipt under the Receipt role.
+const RECEIPT_SEED: [u8; 32] = [141; 32];
 const UNSAFE_INTEGER: &str = "9007199254740992";
 
 /// Contracts whose positives carry a `version` member, with the member's path.
@@ -68,9 +84,11 @@ pub fn run(check_only: bool) -> Result<(), XtaskError> {
     let corpus_path = root.join(CORPUS_PATH);
     let existing_positive = read(&positive_path)?;
     let existing_corpus = read(&corpus_path)?;
-    let mut positive: Value = serde_json::from_str(&existing_positive)
+    let committed: Value = serde_json::from_str(&existing_positive)
         .map_err(|err| XtaskError::Json(display_path(&positive_path), err))?;
+    let mut positive = committed.clone();
     sign_positive(&mut positive)?;
+    keep_verified(&committed, &mut positive)?;
     let generated_positive = canonical_text(&positive)?;
     let mut generated_corpus = serde_json::to_string_pretty(&json!({
         "format_version": 1,
@@ -115,6 +133,10 @@ fn drift(detail: impl std::fmt::Display) -> XtaskError {
 fn sign_positive(positive: &mut Value) -> Result<(), XtaskError> {
     let authority = Keypair::from_seed(&AUTHORITY_SEED);
     coverage::sign_coverage(positive).map_err(drift)?;
+    sign_capability(positive)?;
+    sign_receipt(positive)?;
+    // The operator pins the sink's observation key to the recovery authority.
+    positive["support_issue_effect"]["observation_key"] = to_value(&authority.public_key())?;
 
     let grant_body: RecoveryGrantBody = typed(&positive["grant"]["body"])?;
     let grant = SignedRecoveryGrant::sign(grant_body, &authority).map_err(drift)?;
@@ -129,6 +151,129 @@ fn sign_positive(positive: &mut Value) -> Result<(), XtaskError> {
     .map_err(drift)?;
     positive["provider_finality"] = to_value(&finality)?;
     Ok(())
+}
+
+/// Build the request capability from its authored scope and lifetime, issued
+/// by the Capability KAT key to the authored subject.
+fn sign_capability(positive: &mut Value) -> Result<(), XtaskError> {
+    let issuer = Keypair::from_seed(&CAPABILITY_SEED);
+    let authored = &positive["request"]["capability"];
+    let body = CapabilityTokenBody {
+        id: typed(&authored["id"])?,
+        issuer: issuer.public_key().id(),
+        subject: typed(&authored["subject"])?,
+        scope: typed::<ChioScope>(&authored["scope"])?,
+        issued_at: typed(&authored["issued_at"])?,
+        expires_at: typed(&authored["expires_at"])?,
+        delegation_chain: Vec::new(),
+        aggregate_invocation_budget: None,
+    };
+    let signer = RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer));
+    let token = CapabilityToken::sign(body, &signer).map_err(drift)?;
+    positive["request"]["capability"] = to_value(&token)?;
+    Ok(())
+}
+
+/// Build the original response receipt from its authored body, signed by the
+/// Receipt KAT key. The receipt attributes the capability to its issuer key id.
+fn sign_receipt(positive: &mut Value) -> Result<(), XtaskError> {
+    let signer_key = Keypair::from_seed(&RECEIPT_SEED);
+    let issuer: KeyId = typed(&positive["request"]["capability"]["issuer"])?;
+    let mut authored = positive["command_result"]["original_response"]["receipt"].clone();
+    let fields = object(&mut authored)?;
+    for retired in ["kernel_key", "signer", "signature"] {
+        fields.remove(retired);
+    }
+    let nonce = fields
+        .get("metadata")
+        .and_then(|metadata| metadata.get("chio_receipt_signing_nonce"))
+        .cloned()
+        .ok_or_else(|| drift("receipt has no signing nonce"))?;
+    // The nonce is the caller-supplied id that signing folds into the receipt id.
+    fields.insert("id".to_owned(), nonce);
+    fields.insert(
+        "signer".to_owned(),
+        to_value(&signer_key.public_key().id())?,
+    );
+    *member(&mut authored, &["metadata", "attribution", "issuer_key"])? =
+        Value::String(issuer.to_hex());
+    let body: ChioReceiptBody = typed(&authored)?;
+    let signer = RoleSigner::new(AuthorityRole::Receipt, Arc::new(signer_key));
+    let receipt = ChioReceipt::sign(body, &signer).map_err(drift)?;
+    positive["command_result"]["original_response"]["receipt"] = to_value(&receipt)?;
+    Ok(())
+}
+
+/// One signed member and how to verify a committed copy of it.
+type Verifier = fn(&Value, &PublicKey) -> Result<bool, String>;
+
+fn verifies<T: serde::de::DeserializeOwned>(
+    value: &Value,
+    verify: impl Fn(&T) -> chio_core_types::error::Result<bool>,
+) -> Result<bool, String> {
+    let typed: T = serde_json::from_value(value.clone()).map_err(|err| err.to_string())?;
+    verify(&typed).map_err(|err| err.to_string())
+}
+
+/// Keep each committed signed member whose body equals the regenerated body
+/// and whose signature verifies under its KAT key, so regeneration of a valid
+/// file is stable despite hedged signing.
+fn keep_verified(committed: &Value, positive: &mut Value) -> Result<(), XtaskError> {
+    let members: [(&[&str], [u8; 32], Verifier); 5] = [
+        (&["coverage", "0"], coverage::COVERAGE_SEED, |value, key| {
+            verifies(value, |proof: &SignedAuthorityCoverageAttestationV1| {
+                proof.verify_signature(key)
+            })
+        }),
+        (&["grant"], AUTHORITY_SEED, |value, key| {
+            verifies(value, |grant: &SignedRecoveryGrant| {
+                grant.verify_signature(key)
+            })
+        }),
+        (&["provider_finality"], AUTHORITY_SEED, |value, key| {
+            verifies(value, |finality: &SignedRecoveryProviderFinalityV1| {
+                finality.verify_signature(key)
+            })
+        }),
+        (&["request", "capability"], CAPABILITY_SEED, |value, key| {
+            verifies(value, |token: &CapabilityToken| token.verify_signature(key))
+        }),
+        (
+            &["command_result", "original_response", "receipt"],
+            RECEIPT_SEED,
+            |value, key| verifies(value, |receipt: &ChioReceipt| receipt.verify_signature(key)),
+        ),
+    ];
+    for (path, seed, verify) in members {
+        let Some(previous) = lookup(committed, path) else {
+            continue;
+        };
+        let key = Keypair::from_seed(&seed).public_key();
+        let fresh = member(positive, path)?;
+        if unsigned(previous) == unsigned(fresh) && verify(previous, &key) == Ok(true) {
+            *fresh = previous.clone();
+        }
+    }
+    positive["request"]["declassification_grant"] =
+        json!({ "kind": "recovery", "grant": positive["grant"].clone() });
+    Ok(())
+}
+
+fn lookup<'a>(value: &'a Value, path: &[&str]) -> Option<&'a Value> {
+    path.iter().try_fold(value, |node, key| match node {
+        Value::Object(map) => map.get(*key),
+        Value::Array(items) => key.parse::<usize>().ok().and_then(|index| items.get(index)),
+        _ => None,
+    })
+}
+
+/// A signed member without its `signature`, for body comparison.
+fn unsigned(value: &Value) -> Value {
+    let mut body = value.clone();
+    if let Value::Object(map) = &mut body {
+        map.remove("signature");
+    }
+    body
 }
 
 fn typed<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T, XtaskError> {
@@ -272,7 +417,7 @@ fn invalid_signature(contract: &str, base: &Value) -> Result<Value, XtaskError> 
         "coverage" => mutate(
             base,
             CHIO_RECOVERY_AUTHORITY_COVERAGE_SCHEMA,
-            &[142; 32],
+            &coverage::COVERAGE_SEED,
             SignedAuthorityCoverageAttestationV1::verify_signature,
         ),
         "provider_finality" => mutate(

@@ -839,7 +839,9 @@ pub(crate) enum McpCommands {
         #[arg(long)]
         auth_server_seed_file: Option<PathBuf>,
 
-        /// Persistent seed file used to derive stable Chio subjects from authenticated OAuth bearer principals.
+        /// Dedicated Subject role seed file (`chio key generate --role subject`) from which
+        /// stable Chio agent subjects are derived, public key only, for authenticated OAuth
+        /// bearer principals. Use it for nothing else: it is never loaded as a signer.
         #[arg(long)]
         identity_federation_seed_file: Option<PathBuf>,
 

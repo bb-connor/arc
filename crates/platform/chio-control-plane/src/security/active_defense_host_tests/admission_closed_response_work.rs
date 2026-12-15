@@ -189,6 +189,14 @@ impl AttestedFindingResponseCoordinator for ExecutingResponseCoordinator {
             &binding,
         )
         .map_err(|_| PortError::integrity_failure())?;
+        let claimed = match claimed {
+            chio_security_types::ports::AutomaticResponsePreparationClaimOutcome::Created(
+                claimed,
+            )
+            | chio_security_types::ports::AutomaticResponsePreparationClaimOutcome::Existing(
+                claimed,
+            ) => *claimed,
+        };
         if claimed != binding {
             return Err(PortError::integrity_failure());
         }

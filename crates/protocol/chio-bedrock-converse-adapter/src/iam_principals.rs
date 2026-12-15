@@ -5,6 +5,7 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::OnceLock;
 
+use chio_core::canonical::{UntrustedJsonError, UntrustedJsonText};
 use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, PublicKey, RoleKeyResolver};
 use chio_tool_call_fabric::bedrock_iam::SignedIamPrincipalsConfig;
 use chio_tool_call_fabric::Principal;
@@ -91,7 +92,6 @@ impl AwsStsCallerIdentityProvider {
     }
 }
 
-
 /// Principal material resolved from a signed mapping.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedBedrockPrincipal {
@@ -125,7 +125,6 @@ struct NormalizedCaller {
     assumed_role_session_arn: Option<String>,
     match_arns: Vec<String>,
 }
-
 
 /// Operator-configured keys trusted to sign the IAM principal mapping, each
 /// pinned under the `OperatorConfig` role. An empty set refuses every file.
@@ -186,7 +185,7 @@ pub enum IamPrincipalConfigError {
     #[error("iam principals config at {path} is not a signed envelope: {source}")]
     Envelope {
         path: String,
-        source: serde_json::Error,
+        source: UntrustedJsonError,
     },
     /// The envelope names a signer outside the trusted set.
     #[error("bedrock_iam_principals_signer_untrusted: signer {signer_key} is not trusted")]
@@ -237,8 +236,17 @@ pub fn load_signed_from_path(
     }
     let path = path.as_ref();
     let bytes = read_bounded(path)?;
-    let envelope: SignedIamPrincipalsConfig =
-        serde_json::from_slice(&bytes).map_err(|source| IamPrincipalConfigError::Envelope {
+    // Original-byte reader: the signed envelope is decoded losslessly, and a
+    // member given twice is refused rather than resolved to its last value,
+    // before the signer or the signature is looked at.
+    let bound = usize::try_from(MAX_IAM_PRINCIPALS_FILE_BYTES).map_err(|_| {
+        IamPrincipalConfigError::TooLarge {
+            path: display_path(path),
+        }
+    })?;
+    let envelope: SignedIamPrincipalsConfig = UntrustedJsonText::from_wire(&bytes, bound)
+        .and_then(|input| input.decode_signed())
+        .map_err(|source| IamPrincipalConfigError::Envelope {
             path: display_path(path),
             source,
         })?;

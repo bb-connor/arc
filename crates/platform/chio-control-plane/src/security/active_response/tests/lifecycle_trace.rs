@@ -1,4 +1,5 @@
 //! Evidence from real durable ports. Faults lose an acknowledgement after commit.
+use chio_test_support::prelude::*;
 use super::*;
 use crate::security::adapters::effect_port::{ResponseEffectBackend, SessionThrottleBackend};
 use chio_core::canonical::canonical_json_bytes;
@@ -141,6 +142,9 @@ struct Owners {
     effects: Arc<Effects>,
     receipts: Arc<Receipts>,
 }
+/// The Receipt key the trace's security receipts are signed with.
+const RECEIPT_SEED: u8 = 7;
+
 impl Owners {
     fn open(root: &Path, clock: &Arc<FixedClock>, scenario: &str, capture: &Capture) -> Self {
         let store = Arc::new(require_success(
@@ -154,14 +158,19 @@ impl Owners {
         ));
         *require_success(capture.store.lock(), "attach capture") = Arc::downgrade(&store);
         let evidence = Arc::new(require_success(
-            SqliteReceiptStore::open(root.join("receipts.db")),
+            SqliteReceiptStore::open(
+                root.join("receipts.db"),
+                crate::test_keys::receipt_trust(&[crate::test_keys::public_key(RECEIPT_SEED)])
+                    .test_expect("test key fixture"),
+            ),
             "open receipts",
         ));
         let effects = Arc::new(Effects {
             backend: SessionThrottleBackend::new(store.clone()),
             lose_ack: AtomicBool::new(scenario == "effect_ack_loss"),
         });
-        let signer: Arc<dyn Signer> = Arc::new(Keypair::from_seed(&[7; 32]));
+        let signer = crate::test_keys::security_receipt_authority(RECEIPT_SEED)
+            .test_expect("test key fixture");
         let receipts = Arc::new(Receipts {
             inner: NativeSecurityReceiptSink::new(evidence.clone(), signer),
             lose_ack: AtomicBool::new(scenario == "receipt_ack_loss"),
@@ -491,7 +500,7 @@ fn durable_lifecycle_trace_links_commits_effects_and_signed_receipts() {
             )
             .unwrap_or_else(|| panic!("missing signed receipt"));
             assert!(require_success(
-                receipt.verify_integrity_embedded_key(),
+                receipt.verify_signature(&crate::test_keys::public_key(RECEIPT_SEED)),
                 "verify receipt"
             ));
             let signing = ChioReceiptSigningBody::from(&receipt.body());

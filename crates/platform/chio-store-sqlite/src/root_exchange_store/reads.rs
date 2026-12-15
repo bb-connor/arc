@@ -59,22 +59,50 @@ fn retained_bytes(
         .map_err(sqlite_error)
 }
 
-/// Insert-if-absent by recomputed digest. Identical bytes are a no-op;
-/// different bytes under the same digest refuse.
+/// Insert-if-absent by recomputed digest. A stored row under the same digest
+/// is kept, with its first bytes: identical bytes are a no-op, and so is a
+/// row that `same_artifact` accepts. Anything else refuses.
 fn retain(
     tx: &Transaction<'_>,
     retained: Retained,
     digest: &Sha256Digest,
     bytes: &[u8],
+    same_artifact: impl FnOnce(&[u8]) -> bool,
     insert: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     match retained_bytes(tx, retained, digest)? {
-        Some(existing) if existing == bytes => Ok(()),
+        Some(existing) if existing == bytes || same_artifact(&existing) => Ok(()),
         Some(_) => Err(RootExchangeStoreError::RetainedDigestMismatch {
             kind: retained.artifact(),
         }),
         None => insert(),
     }
+}
+
+/// A policy's digest covers its signing body, and hedged ML-DSA signs the
+/// same body differently each time. A re-signed policy is the same artifact
+/// when the stored row decodes to the same digest and signing body and the
+/// new signature verifies under the body's own policy key.
+fn same_signed_policy(existing: &[u8], policy: &RootPolicy, digest: &Sha256Digest) -> bool {
+    let Ok(stored) = decode_blob::<RootPolicy>(existing, POLICY_BOUND) else {
+        return false;
+    };
+    let same_body = match (
+        chio_core::canonical::canonical_json_bytes(&stored.signing_body()),
+        chio_core::canonical::canonical_json_bytes(&policy.signing_body()),
+    ) {
+        (Ok(stored), Ok(new)) => stored == new,
+        _ => false,
+    };
+    same_body
+        && stored.digest().is_ok_and(|stored| stored == *digest)
+        && chio_core::crypto::verify_wrapped(
+            &policy.policy_key,
+            chio_core::root_authority::CHIO_ROOT_POLICY_SCHEMA,
+            &policy.signing_body(),
+            &policy.signature,
+        )
+        .is_ok()
 }
 
 fn digest_of<T>(
@@ -90,7 +118,8 @@ fn digest_of<T>(
 pub(super) fn retain_policy(tx: &Transaction<'_>, policy: &RootPolicy) -> Result<()> {
     let digest = digest_of(Retained::Policy, RootPolicy::digest, policy)?;
     let bytes = canonical_blob(policy)?;
-    retain(tx, Retained::Policy, &digest, &bytes, || {
+    let same_artifact = |existing: &[u8]| same_signed_policy(existing, policy, &digest);
+    retain(tx, Retained::Policy, &digest, &bytes, same_artifact, || {
         tx.execute(
             "INSERT INTO root_exchange_policies (root_policy_digest, policy) VALUES (?1, ?2)",
             params![digest_column(&digest), bytes],
@@ -110,7 +139,8 @@ pub(super) fn retain_identity(
         identity,
     )?;
     let bytes = canonical_blob(identity)?;
-    retain(tx, Retained::Identity, &digest, &bytes, || {
+    // An unsigned identity's digest covers all of its bytes.
+    retain(tx, Retained::Identity, &digest, &bytes, |_| false, || {
         tx.execute(
             "INSERT INTO root_exchange_provider_identities (provider_identity_digest, identity)
              VALUES (?1, ?2)",

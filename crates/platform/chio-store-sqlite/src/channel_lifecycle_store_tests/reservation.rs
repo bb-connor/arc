@@ -76,6 +76,11 @@ fn role_signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
 
 /// Local policy enrolls every channel party, authority and anchor key the
 /// flow uses under its registered role.
+/// The kernel Receipt key every reservation flow pins.
+fn reservation_flow_kernel_key() -> Keypair {
+    Keypair::from_seed(&[36; 32])
+}
+
 fn channel_keys() -> TestResult<DisjointRoleKeys> {
     let enrolled: [(AuthorityRole, &[u8]); 5] = [
         (AuthorityRole::Subject, &[31, 32]),
@@ -726,7 +731,7 @@ fn reservation_flow_from(
         authority_key_id: reservation_authority_key.public_key().id(),
         trusted_time_unix_ms: open.trust.trusted_time_unix_ms,
     };
-    let trusted_kernel_key = Keypair::from_seed(&[36; 32]);
+    let trusted_kernel_key = reservation_flow_kernel_key();
     let reservation_body = ChannelReservationBodyV1 {
         schema: CHANNEL_RESERVATION_SCHEMA.to_owned(),
         reservation_id: derive_channel_reservation_id(
