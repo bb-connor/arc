@@ -128,7 +128,7 @@ impl Fixture {
                 expires_at: 2000,
                 decision: GovernedApprovalDecision::Approved,
             },
-            &chio_control_plane::test_keys::schema_signer(
+            &registered_signer(
                 APPROVER_SEED,
                 chio_core::capability::governance::GOVERNED_APPROVAL_TOKEN_SCHEMA,
             ),

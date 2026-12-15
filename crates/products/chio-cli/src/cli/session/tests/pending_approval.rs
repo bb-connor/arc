@@ -23,10 +23,10 @@ const KERNEL_CAPABILITY_SEED: u8 = 43;
 
 /// Verify a kernel-signed threshold proposal under the pinned Capability key.
 fn proposal_verifies(proposal: &ThresholdApprovalProposal) -> TestResult<bool> {
-    let pins = chio_control_plane::test_keys::pins(&[(
+    let pins = chio_core::crypto::DisjointRoleKeys::from_pins([(
         chio_core::crypto::AuthorityRole::Capability,
-        KERNEL_CAPABILITY_SEED,
-    )]);
+        chio_control_plane::test_keys::public_key(KERNEL_CAPABILITY_SEED),
+    )])?;
     Ok(proposal.verify_signature(
         &chio_control_plane::test_keys::key_id(KERNEL_CAPABILITY_SEED),
         &pins,
@@ -199,7 +199,7 @@ impl Fixture {
                 expires_at: proposal.body.proposal_deadline,
                 decision: GovernedApprovalDecision::Approved,
             },
-            &chio_control_plane::test_keys::schema_signer(
+            &registered_signer(
                 APPROVER_SEED,
                 chio_core::capability::governance::GOVERNED_APPROVAL_TOKEN_SCHEMA,
             ),

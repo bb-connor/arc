@@ -176,6 +176,15 @@ fn first_default_capability(
         .unwrap()
 }
 
+/// A seeded signer holding the role `schema` registers, through the
+/// test-support-visible `test_keys::role_signer`.
+fn registered_signer(seed: u8, schema: &str) -> chio_core::crypto::RoleSigner {
+    use chio_test_support::prelude::*;
+    let role = chio_core::crypto::registered_wrapper_schema_role(schema)
+        .test_expect("schema has a registered signing role");
+    chio_control_plane::test_keys::role_signer(seed, role)
+}
+
 /// The Receipt key every session-test kernel signs receipts with.
 fn durable_receipt_key() -> chio_core::PublicKey {
     chio_control_plane::test_keys::durable_kernel_keypair().public_key()
@@ -1888,7 +1897,7 @@ fn inbound_authority_native_session_preserves_proof_and_authenticated_subject() 
                 .as_secs(),
             agent_key_id: agent.public_key().id(),
         },
-        &chio_control_plane::test_keys::schema_signer(AGENT_SEED, chio_kernel::DPOP_SCHEMA),
+        &registered_signer(AGENT_SEED, chio_kernel::DPOP_SCHEMA),
     )
     .unwrap();
     let mut msg = AgentMessage::ToolCallRequest {
