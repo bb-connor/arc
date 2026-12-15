@@ -1082,6 +1082,11 @@ fn stored_public_challenge(
     Ok(stored_challenge)
 }
 
+/// The OID4VP request object is signed by an ExemptJws signer the host
+/// injects. None is wired yet, so request creation is refused; the service
+/// never signs it with a seed file or the Capability key.
+pub(crate) const OID4VP_REQUEST_SIGNER_UNAVAILABLE: &str = "oid4vp_request_signer_unavailable: no ExemptJws request signer is configured; OID4VP request creation is refused";
+
 pub(crate) async fn handle_create_oid4vp_request(
     State(state): State<TrustServiceState>,
     headers: HeaderMap,
@@ -1099,59 +1104,12 @@ pub(crate) async fn handle_create_oid4vp_request(
         Ok(None) => {}
         Err(response) => return response,
     }
-    let request_db_path = match configured_verifier_challenge_db_path(&state.config) {
-        Ok(path) => path,
-        Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
-    };
-    let now = clock_now;
-    let request = match build_oid4vp_request_for_service(&state.config, &payload, now) {
-        Ok(request) => request,
-        Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
-    };
-    let signing_key = match resolve_oid4vp_verifier_signing_key(&state.config) {
-        Ok(keypair) => keypair,
-        Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
-    };
-    let mut transport = match build_oid4vp_request_transport(&request, &signing_key) {
-        Ok(transport) => transport,
-        Err(error) => return plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
-    };
-    transport.same_device_url = oid4vp_same_device_url(&request.request_uri);
-    transport.cross_device_url =
-        match oid4vp_cross_device_url(&state.config, &request.jti, &request.request_uri) {
-            Ok(url) => url,
-            Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
-        };
-    let store = match Oid4vpVerifierTransactionStore::open(request_db_path) {
-        Ok(store) => store,
-        Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
-    };
-    if let Err(error) = store.register(&request, &transport.request_jwt) {
-        return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    // The payload and verifier configuration are still checked first, so an
+    // operator sees a configuration error before the signer refusal.
+    if let Err(error) = build_oid4vp_request_for_service(&state.config, &payload, clock_now) {
+        return plain_http_error(StatusCode::CONFLICT, &error.to_string());
     }
-    let wallet_exchange = match build_oid4vp_wallet_exchange_response(
-        &state.config,
-        &request,
-        WalletExchangeTransactionState::issued(
-            &request.jti,
-            &request.jti,
-            request.iat,
-            request.exp,
-        ),
-        &transport.same_device_url,
-        &transport.cross_device_url,
-    ) {
-        Ok(wallet_exchange) => wallet_exchange,
-        Err(error) => {
-            return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-        }
-    };
-    Json(CreateOid4vpRequestResponse {
-        request,
-        transport,
-        wallet_exchange,
-    })
-    .into_response()
+    plain_http_error(StatusCode::SERVICE_UNAVAILABLE, OID4VP_REQUEST_SIGNER_UNAVAILABLE)
 }
 
 pub(crate) async fn handle_public_get_wallet_exchange(

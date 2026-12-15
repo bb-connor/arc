@@ -420,6 +420,35 @@ async fn public_direct_post_refuses_untrusted_issuer_before_any_fetch() {
 }
 
 #[tokio::test]
+async fn oid4vp_request_creation_is_refused_without_an_exempt_jws_signer() {
+    let dir = tempfile::tempdir().test_unwrap();
+    let config = config_with(
+        "https://verifier.example",
+        &dir.path().join("authority.seed"),
+        &dir.path().join("verifier.sqlite3"),
+    );
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        AUTHORIZATION,
+        axum::http::HeaderValue::from_static("Bearer token"),
+    );
+    let response = handle_create_oid4vp_request(
+        State(state_with(config, Arc::new(FixedClock::new(BASE_UNIX_SECS)))),
+        headers,
+        axum::Json(CreateOid4vpRequest {
+            disclosure_claims: Vec::new(),
+            issuer_allowlist: Vec::new(),
+            ttl_seconds: Some(300),
+            identity_assertion: None,
+        }),
+    )
+    .await;
+    let (status, body) = response_parts(response).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(body.contains(OID4VP_REQUEST_SIGNER_UNAVAILABLE), "{body}");
+}
+
+#[tokio::test]
 async fn public_direct_post_accepts_locally_issued_credential_without_fetch() {
     let now = BASE_UNIX_SECS;
     let advertise_url = "https://verifier.example";

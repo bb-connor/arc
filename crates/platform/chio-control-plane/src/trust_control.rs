@@ -61,7 +61,7 @@ use chio_core::session::{
 use chio_core::{canonical_json_bytes, sha256_hex, Signature};
 use chio_credentials::{
     build_chio_passport_jwt_vc_json_type_metadata, build_chio_passport_sd_jwt_type_metadata,
-    build_oid4vp_request_transport, build_portable_jwks, build_portable_negative_event_artifact,
+    build_portable_jwks, build_portable_negative_event_artifact,
     build_portable_reputation_summary_artifact, build_wallet_exchange_descriptor_for_oid4vp,
     create_passport_presentation_challenge_with_reference,
     create_signed_public_discovery_transparency, create_signed_public_issuer_discovery,
