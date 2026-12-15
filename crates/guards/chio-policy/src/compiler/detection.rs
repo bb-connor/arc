@@ -127,8 +127,8 @@ fn threat_intel_guard_from(
         })?;
 
     let mut config = EmbeddingAnomalyConfig::default();
-    if let Some(similarity_threshold) = threat_intel.similarity_threshold {
-        config.similarity_threshold = similarity_threshold;
+    if let Some(similarity_threshold) = threat_intel.similarity_threshold_ppm {
+        config.similarity_threshold = similarity_threshold.fraction();
     }
     if let Some(top_k) = threat_intel.top_k {
         config.top_k = top_k;

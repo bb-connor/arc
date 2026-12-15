@@ -90,23 +90,23 @@ pub(crate) struct MediationPolicy<'a> {
 /// durable admission authority and independently selected activated domain.
 /// Caller reservation does not register or dispatch the caller-named server.
 ///
-/// `policy.issuers` adds capability authorities alongside the sidecar signer.
+/// The kernel installs the sidecar's one authority set. `policy.issuers` is
+/// its whole capability issuer trust: no local signing key is added to it.
 /// The configured payment adapter enforces governed prepayment requirements;
 /// without an adapter those requirements deny access.
 pub(crate) fn build_mediation_kernel(
-    signer: &Keypair,
+    signers: &ProtectSigners,
     budget: MediationBudget,
     policy: MediationPolicy<'_>,
     tool_servers: Vec<Box<dyn ToolServerConnection>>,
     payment_adapter: Option<Box<dyn chio_kernel::PaymentAdapter>>,
     clock: Arc<dyn chio_security_types::clock::Clock>,
 ) -> Result<ChioKernel, ProtectError> {
-    let mut ca_public_keys = vec![signer.public_key()];
-    for issuer in policy.issuers {
-        if !ca_public_keys.contains(issuer) {
-            ca_public_keys.push(issuer.clone());
-        }
-    }
+    let capability_issuers =
+        chio_core_types::crypto::KeySet::from_untrusted_keys(policy.issuers.iter().cloned())
+            .map_err(|error| {
+                ProtectError::Config(format!("capability issuer trust refused: {error}"))
+            })?;
     // Production supplies the same policy digest to HTTP and durable admission.
     // Preserve that identity; only an absent digest uses this default material.
     let policy_hash = match policy.hash {
@@ -121,8 +121,10 @@ pub(crate) fn build_mediation_kernel(
     };
     let mut kernel = ChioKernel::new_with_clock(
         KernelConfig {
-            keypair: signer.clone(),
-            ca_public_keys,
+            authorities: signers.authorities(),
+            verify_only_keys: std::collections::BTreeMap::new(),
+            capability_issuers,
+            capability_trust_roots: std::collections::BTreeMap::new(),
             max_delegation_depth: 5,
             // Durable admission binds every operation to a canonical SHA-256 policy
             // digest, so the mediation policy is named by its digest.
@@ -150,7 +152,8 @@ pub(crate) fn build_mediation_kernel(
             deadlines: chio_kernel::HotPathDeadlineConfig::default(),
         },
         clock.clone(),
-    );
+    )
+    .map_err(|error| ProtectError::Config(format!("mediation kernel refused: {error}")))?;
     let default_guard_profile = chio_guards::default_runtime_guard_profile();
     for guard in default_guard_profile.pre_invocation_guards {
         kernel.add_guard(guard);
@@ -165,7 +168,13 @@ pub(crate) fn build_mediation_kernel(
         MediationBudget::Durable(durable) => {
             kernel.set_budget_store_handle(durable.budget_store);
             kernel
-                .set_durable_admission_store(durable.store, durable.outcome_store, durable.fence)
+                .set_durable_admission_store(
+                    durable.store,
+                    durable.outcome_store,
+                    durable.fence,
+                    durable.origins.authorities,
+                    durable.origins.tool_recoveries,
+                )
                 .map_err(|error| {
                     ProtectError::Config(format!(
                         "failed to install durable admission stores on the mediation kernel: {error}"

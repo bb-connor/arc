@@ -21,7 +21,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use chio_core_types::crypto::{canonical_json_bytes, sha256_hex, Keypair};
+use chio_core_types::crypto::sha256_hex;
 use chio_core_types::{receipt::lineage::SignedExportEnvelope, PublicKey};
 use chio_kernel::{
     KernelError, RuntimeAdmissionContext as KernelRuntimeAdmissionContext,

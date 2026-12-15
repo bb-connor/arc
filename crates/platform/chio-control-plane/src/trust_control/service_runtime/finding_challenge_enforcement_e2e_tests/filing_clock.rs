@@ -22,6 +22,7 @@ async fn finding_challenge_upload_cannot_reuse_entry_time() -> TestResult {
             &FindingRecordInput {
                 finding_id: &finding.finding_id,
                 artifact_json: &raw_finding,
+                artifact_ref: finding_ref(&finding)?,
                 topic: &finding.descriptor.topic,
                 context_sha256: &finding.descriptor.context_sha256,
                 issued_at: finding.issued_at,

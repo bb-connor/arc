@@ -35,8 +35,8 @@ impl ReachabilityOracle for CutoffOracle {
 #[test]
 fn binary_prefix_search_reports_the_first_divergent_step() -> Result<(), TraceError> {
     let fixture = support::bad_trace()?;
-    let observations = decode_observations(&fixture.ndjson, &[fixture.observer_key])?;
-    let projection = project_revocation_trace(&observations)?;
+    let observations = decode_observations(&fixture.ndjson)?;
+    let projection = project_revocation_trace(&observations, &fixture.receipt_keys)?;
     let report = validate_projection_with(
         &projection,
         &CutoffOracle {
@@ -56,8 +56,8 @@ fn binary_prefix_search_reports_the_first_divergent_step() -> Result<(), TraceEr
 #[test]
 fn reachable_trace_reports_all_four_safety_invariants() -> Result<(), TraceError> {
     let fixture = support::good_trace()?;
-    let observations = decode_observations(&fixture.ndjson, &[fixture.observer_key])?;
-    let projection = project_revocation_trace(&observations)?;
+    let observations = decode_observations(&fixture.ndjson)?;
+    let projection = project_revocation_trace(&observations, &fixture.receipt_keys)?;
     let report = validate_projection_with(
         &projection,
         &CutoffOracle {

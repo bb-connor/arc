@@ -4,7 +4,7 @@ use super::{
     canonical, rejected, BrokerAdmissionParticipant, BrokerQuotaVerifier, BrokerQuotaVerifierConfig,
 };
 use crate::{daemon::Clock, ipc_client::BrokerIpcClientConfig, Result};
-use chio_core_types::SigningBackend;
+use chio_core_types::Signer;
 use chio_kernel::admission_operation::{AdmissionDigest, AdmissionIdentifier};
 use chio_kernel::supplemental_admission::{
     SupplementalAdmissionAuthorityBindingV1, SupplementalAdmissionParticipant,
@@ -30,7 +30,7 @@ const PARTICIPANT_ID: &str = "chio.secret-broker.route-registration.v1";
 pub struct BrokerRouteConfig {
     pub quota: BrokerQuotaVerifierConfig,
     pub ipc: BrokerIpcClientConfig,
-    pub authority_signer: Arc<dyn SigningBackend>,
+    pub authority_signer: Arc<dyn Signer>,
     pub revocation_authority_domain: String,
 }
 

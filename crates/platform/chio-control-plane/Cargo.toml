@@ -17,11 +17,9 @@ name = "chio_control_plane"
 
 [features]
 default = []
-fuzz = []
 
 [dependencies]
 async-trait = { workspace = true }
-chio-agent-web-interop = { workspace = true }
 chio-finding = { workspace = true }
 chio-finding-challenge = { workspace = true }
 chio-finding-hosted-edge = { workspace = true }
@@ -31,14 +29,12 @@ chio-finding-worker = { workspace = true }
 chio-revocation-oracle = { workspace = true, features = ["sqlite"] }
 chio-spec-validate = { workspace = true }
 chio-appraisal = { workspace = true }
-chio-commerce-order = { workspace = true }
 chio-core = { workspace = true }
 chio-core-types = { workspace = true }
 chio-credentials = { workspace = true }
 chio-data-guards = { workspace = true }
 chio-decoy = { workspace = true }
 chio-errors = { workspace = true }
-chio-enterprise-export = { workspace = true }
 chio-did = { workspace = true }
 chio-egress-contract = { workspace = true, features = ["ureq-egress"] }
 chio-external-guards = { workspace = true }
@@ -65,15 +61,12 @@ chio-reputation = { workspace = true }
 chio-conformance = { workspace = true }
 chio-mcp-adapter = { workspace = true }
 chio-store-sqlite = { workspace = true }
-chio-risk-comptroller = { workspace = true }
 chio-security-kernel = { workspace = true }
 chio-security-types = { workspace = true, features = ["std"] }
-chio-secure-ipc = { workspace = true }
 chio-settle = { workspace = true }
 chio-siem = { workspace = true }
-chio-signing-remote = { workspace = true }
+chio-tls = { workspace = true }
 chio-transaction-passport = { workspace = true }
-chio-trust-market-context = { workspace = true }
 chio-underwriting = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -88,7 +81,7 @@ hex = { workspace = true }
 subtle = "2.6"
 futures-util = "0.3"
 axum = "0.8"
-ureq = { version = "2.10", features = ["json"] }
+ureq = { workspace = true }
 serde_urlencoded = "0.7"
 percent-encoding = "2"
 rusqlite = { workspace = true }
@@ -118,6 +111,7 @@ windows-sys = { version = "0.60.2", features = [
 ] }
 
 [dev-dependencies]
+chio-pki = { workspace = true, features = ["fixtures"] }
 reqwest = { workspace = true, features = ["form", "json", "query", "rustls"] }
 tracing-subscriber = { workspace = true }
 chio-anchor = { workspace = true }
@@ -130,7 +124,7 @@ chio-store-sqlite = { workspace = true, features = ["receipt-query-test-support"
 chio-test-support = { workspace = true }
 jsonschema = { workspace = true }
 proptest = { workspace = true }
-rcgen = "0.13"
+rcgen = { workspace = true }
 tempfile = { workspace = true }
 tower = { workspace = true }
 

@@ -206,9 +206,14 @@ fn checkpoint_statement_covers_kernel_checkpoint_fields_under_the_pinned_key() {
     moved.tree_size += 1;
     assert!(ensure_checkpoint_statement_matches_kernel(&moved, &checkpoint).is_err());
 
-    // A kernel signature cannot stand in for the statement's own.
+    // The kernel body and the Web3 statement now sign the same preimage, so
+    // the kernel signature also verifies as the statement's, and only for
+    // the fields it covers.
     let mut borrowed = statement;
     borrowed.signature = checkpoint.signature.clone();
+    verify_checkpoint_statement(&borrowed, &keypair.public_key().id(), &keys)
+        .test_expect("kernel signature covers the statement preimage");
+    borrowed.tree_size += 1;
     assert!(verify_checkpoint_statement(&borrowed, &keypair.public_key().id(), &keys).is_err());
 }
 

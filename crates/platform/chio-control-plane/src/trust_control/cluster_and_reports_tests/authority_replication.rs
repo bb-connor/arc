@@ -197,7 +197,7 @@ fn unsigned_authority_full_snapshot_cannot_insert_issuer() {
     forged
         .trusted_keys
         .push(chio_kernel::AuthorityTrustedKeySnapshot {
-            public_key_hex: Keypair::generate().public_key().to_hex(),
+            public_key_hex: Keypair::generate().public_key().to_text(),
             generation: 1,
             activated_at: before.rotated_at,
             lifecycle: chio_kernel::authority::lifecycle::AuthorityKeyLifecycle::Active,
@@ -393,7 +393,7 @@ fn authority_replication_both_import_paths_reject_injected_issuer_and_kernel_den
         .snapshot
         .trusted_keys
         .push(chio_kernel::AuthorityTrustedKeySnapshot {
-            public_key_hex: attacker.public_key().to_hex(),
+            public_key_hex: attacker.public_key().to_text(),
             generation: 2,
             activated_at: signed.snapshot.rotated_at,
             lifecycle: chio_kernel::authority::lifecycle::AuthorityKeyLifecycle::Active,
@@ -520,7 +520,7 @@ fn assert_kernel_rejects_issuer(
         capability,
         tool_name: "read".into(),
         server_id: "test-server".into(),
-        agent_id: subject.to_hex(),
+        agent_id: subject.id().to_hex(),
         arguments: json!({}),
         dpop_proof: None,
         execution_nonce: None,

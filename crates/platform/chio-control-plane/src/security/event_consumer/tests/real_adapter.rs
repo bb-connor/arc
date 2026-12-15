@@ -340,7 +340,6 @@ struct RealAdapterFixture {
     paths: RealAdapterPaths,
     operator_authority: Keypair,
     executor_signer: Keypair,
-    submission_authority: Keypair,
     threshold_policy_authority: Keypair,
     threshold_requirement: ThresholdApprovalRequirement,
     finding: AuthoritativeCorrelatedFindingEvidence,
@@ -472,7 +471,7 @@ fn real_adapter_submission_proof(
         proof_expires_at_unix_ms,
     )
     .unwrap_or_else(|error| panic!("real adapter submission proof body: {error}"));
-    ActiveResponseSubmissionProof::sign_with_backend(body, &Ed25519Backend::new(submitter.clone()))
+    ActiveResponseSubmissionProof::sign(body, &submitter.clone())
         .unwrap_or_else(|error| panic!("sign real adapter submission proof: {error}"))
 }
 
@@ -516,7 +515,6 @@ fn build_real_adapter_runtime(
     paths: &RealAdapterPaths,
     operator_authority: &Keypair,
     executor_signer: &Keypair,
-    submission_authority: &Keypair,
     threshold_policy_authority: &Keypair,
     threshold_requirement: &ThresholdApprovalRequirement,
     finding: &AuthoritativeCorrelatedFindingEvidence,
@@ -528,7 +526,6 @@ fn build_real_adapter_runtime(
         paths,
         operator_authority,
         executor_signer,
-        submission_authority,
         threshold_policy_authority,
         threshold_requirement,
         finding,
@@ -543,7 +540,6 @@ fn build_real_adapter_runtime_with_options(
     paths: &RealAdapterPaths,
     operator_authority: &Keypair,
     executor_signer: &Keypair,
-    submission_authority: &Keypair,
     threshold_policy_authority: &Keypair,
     threshold_requirement: &ThresholdApprovalRequirement,
     finding: &AuthoritativeCorrelatedFindingEvidence,
@@ -680,9 +676,6 @@ fn build_real_adapter_runtime_with_options(
         },
         chio_test_support::clock::clock(),
     );
-    kernel
-        .set_active_response_submission_authority(submission_authority.public_key())
-        .unwrap_or_else(|error| panic!("install real adapter submission authority: {error}"));
 
     let budget_authority: Arc<dyn chio_kernel::budget_store::BudgetStore> = budgets;
     let approval_authority: Arc<dyn ApprovalStore> = options.approvals.map_or_else(
@@ -779,7 +772,6 @@ fn real_adapter_fixture_with_options(
     let operator_authority = Keypair::from_seed(&[0x81_u8; 32]);
     let executor_signer = Keypair::from_seed(&[0x82_u8; 32]);
     let submitter = Keypair::from_seed(&[0x83_u8; 32]);
-    let submission_authority = Keypair::from_seed(&[0x84_u8; 32]);
     let threshold_policy_authority = Keypair::from_seed(&[0x85_u8; 32]);
     let approver = Keypair::from_seed(&[0x86_u8; 32]);
     let capability = real_adapter_capability(
@@ -861,7 +853,7 @@ fn real_adapter_fixture_with_options(
             } else {
                 ResponseApprovalRequirement::Automatic
             },
-            submitter: record(&submitter.public_key().to_hex()),
+            submitter: record(&submitter.public_key().id().to_hex()),
             reason_hash: Digest32::new([0x45_u8; 32]),
         })
         .unwrap_or_else(|error| panic!("build real adapter response plan: {error}"));
@@ -973,42 +965,6 @@ fn real_adapter_fixture_with_options(
     let threshold_proposal = if governed { Some(proposal) } else { None };
     let artifact_ref = AdmissionArtifactRef::new("real-adapter-admission-artifacts")
         .unwrap_or_else(|error| panic!("real adapter artifact ref: {error}"));
-    let payload_digest = chio_kernel::active_response_admission_artifact_payload_digest(
-        &response_plan.authorization_body(),
-        &capability,
-        &governed_intent,
-        &submission_proof,
-        &threshold_proposal,
-        &approval_tokens,
-    )
-    .unwrap_or_else(|error| panic!("real adapter artifact payload digest: {error}"));
-    let proof_digest = chio_kernel::active_response_submission_proof_digest(&submission_proof)
-        .unwrap_or_else(|error| panic!("real adapter proof digest: {error}"));
-    let attestation_body = ActiveResponseArtifactAuthorityAttestationBody {
-        schema: chio_kernel::ACTIVE_RESPONSE_ARTIFACT_AUTHORITY_ATTESTATION_SCHEMA.to_string(),
-        artifact_ref: artifact_ref.clone(),
-        action_id: response_plan.action_id.clone(),
-        tenant_id: response_plan.tenant_id.clone(),
-        artifact_payload_digest: payload_digest,
-        submission_proof_digest: proof_digest,
-        plan_body_hash: crate::security::event_consumer::digest_from_canonical_hex(
-            &submission_proof.body.plan_body_hash,
-        )
-        .unwrap_or_else(|error| panic!("real adapter proof plan hash: {error}")),
-        governed_intent_hash: crate::security::event_consumer::digest_from_canonical_hex(
-            &submission_proof.body.governed_intent_hash,
-        )
-        .unwrap_or_else(|error| panic!("real adapter proof intent hash: {error}")),
-        submitter: submission_proof.body.submitter.clone(),
-        authority: submission_authority.public_key(),
-        issued_at_unix_ms: submission_proof.body.issued_at_unix_ms,
-        expires_at_unix_ms: submission_proof.body.expires_at_unix_ms,
-    };
-    let authority_attestation = ActiveResponseArtifactAuthorityAttestation::sign_with_backend(
-        attestation_body,
-        &Ed25519Backend::new(submission_authority.clone()),
-    )
-    .unwrap_or_else(|error| panic!("sign real adapter attestation: {error}"));
     let native_request = if mode == chio_security_types::ResponseExecutionMode::Live {
         Some(
             chio_kernel::ActiveResponseAdmissionRequest::new(
@@ -1016,7 +972,6 @@ fn real_adapter_fixture_with_options(
                     .unwrap_or_else(|error| panic!("real adapter fresh admission: {error}")),
                 authorization,
                 artifact_ref.clone(),
-                authority_attestation.clone(),
                 threshold_proposal.clone(),
                 approval_tokens.clone(),
             )
@@ -1030,7 +985,6 @@ fn real_adapter_fixture_with_options(
         capability,
         governed_intent,
         submission_proof,
-        authority_attestation,
         threshold_proposal,
         approval_tokens,
     );
@@ -1070,7 +1024,6 @@ fn real_adapter_fixture_with_options(
         &paths,
         &operator_authority,
         &executor_signer,
-        &submission_authority,
         &threshold_policy_authority,
         &threshold_requirement,
         &finding,
@@ -1084,7 +1037,6 @@ fn real_adapter_fixture_with_options(
         paths,
         operator_authority,
         executor_signer,
-        submission_authority,
         threshold_policy_authority,
         threshold_requirement,
         finding,
@@ -1179,14 +1131,5 @@ mod response_dry_run;
 #[path = "real_adapter/response_process_recovery.rs"]
 mod response_process_recovery;
 
-#[path = "real_adapter/real_kernel_approval_adapter_prepares_reconstructs_commits_and_cold_resumes_once.rs"]
-mod real_kernel_approval_adapter_prepares_reconstructs_commits_and_cold_resumes_once;
-
-#[path = "real_adapter/real_kernel_approval_adapter_rejects_projection_mutations_before_store_changes.rs"]
-mod real_kernel_approval_adapter_rejects_projection_mutations_before_store_changes;
-
 #[path = "real_adapter/committed_admission_without_dispatch_survives_cold_recovery.rs"]
 mod committed_admission_without_dispatch_survives_cold_recovery;
-
-#[path = "real_adapter/authority_artifact_draft_validator_rederives_all_static_bindings.rs"]
-mod authority_artifact_draft_validator_rederives_all_static_bindings;

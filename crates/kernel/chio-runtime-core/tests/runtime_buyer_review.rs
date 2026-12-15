@@ -1,7 +1,7 @@
 #[path = "runtime_buyer_review/packet_admission.rs"]
 mod packet_admission;
 
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{Keypair, Signer};
 use chio_core_types::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     kinds::BoundaryClass, kinds::ReceiptKind, kinds::RedactionMode, kinds::ToolOrigin,
@@ -12,7 +12,8 @@ use chio_federation::{
     bilateral_dsse::BilateralPredicateExtensions, bilateral_dsse::CapabilityLeaseRef,
     bilateral_dsse::DsseEnvelope, bilateral_dsse::GovernanceReceiptRef, bilateral_dsse::HashRecord,
     bilateral_dsse::PolicyEvaluationSummary, bilateral_dsse::PolicyVerdict,
-    bilateral_dsse::TreatyBindingRef, bilateral_dsse::PAYLOAD_TYPE_IN_TOTO,
+    bilateral_dsse::ToolHostSigningKeys, bilateral_dsse::TreatyBindingRef,
+    bilateral_dsse::PAYLOAD_TYPE_IN_TOTO,
 };
 use chio_runtime_core::{
     bilateral_dsse_consistency_model as dsse_consistency_model, tool_args_sha256,
@@ -32,7 +33,9 @@ use chio_runtime_core::{
     CHIO_RUNTIME_PROOF_REGENERATION_INPUT_SCHEMA, CHIO_RUNTIME_PROOF_REGENERATION_REPORT_SCHEMA,
     CHIO_RUNTIME_STEP_EVIDENCE_SCHEMA, CHIO_RUNTIME_WORKFLOW_RUN_REPORT_SCHEMA,
 };
+use std::collections::BTreeMap;
 use std::io;
+use std::sync::{Mutex, OnceLock};
 
 #[test]
 fn buyer_attestation_packet_preserves_verified_lineage_boundary_without_accepting_unresolved_dsse(
@@ -206,7 +209,15 @@ type BuyerFixture = (
     BilateralInvocation,
 );
 
-/// Receipt keys are separate from the DSSE Subject keys of the two kernels.
+/// A participant's bilateral envelope key under the ExemptDsse role.
+fn exempt_dsse_signer(key: &Keypair) -> chio_core_types::crypto::RoleSigner {
+    chio_core_types::crypto::RoleSigner::new(
+        chio_core_types::crypto::AuthorityRole::ExemptDsse,
+        std::sync::Arc::new(key.clone()),
+    )
+}
+
+/// Receipt keys are separate from the DSSE keys of the two kernels.
 fn buyer_receipt_key() -> Keypair {
     Keypair::from_seed(&[101; 32])
 }
@@ -249,7 +260,7 @@ fn strict_dsse_fixture_receipt_with_id(
     signer: &Keypair,
     receipt_action: Option<ToolCallAction>,
 ) -> Result<ChioReceipt, Box<dyn std::error::Error>> {
-    ChioReceipt::sign(
+    sign_fixture_receipt(
         ChioReceiptBody {
             id: receipt_id.to_string(),
             timestamp: 1_800_000_010,
@@ -281,7 +292,27 @@ fn strict_dsse_fixture_receipt_with_id(
         },
         signer,
     )
-    .map_err(Into::into)
+}
+
+/// ML-DSA signatures are hedged, so signing one body twice yields two
+/// different receipts. Sign each fixture body once so every hash in a
+/// fixture binds the same receipt bytes.
+fn sign_fixture_receipt(
+    body: ChioReceiptBody,
+    signer: &Keypair,
+) -> Result<ChioReceipt, Box<dyn std::error::Error>> {
+    static SIGNED: OnceLock<Mutex<BTreeMap<Vec<u8>, ChioReceipt>>> = OnceLock::new();
+    let key = chio_core_types::crypto::canonical_json_bytes(&body)?;
+    let mut signed = SIGNED
+        .get_or_init(Mutex::default)
+        .lock()
+        .map_err(|_| io::Error::other("receipt fixture cache is poisoned"))?;
+    if let Some(receipt) = signed.get(&key) {
+        return Ok(receipt.clone());
+    }
+    let receipt = ChioReceipt::sign(body, signer)?;
+    signed.insert(key, receipt.clone());
+    Ok(receipt)
 }
 
 fn buyer_fixture() -> Result<BuyerFixture, Box<dyn std::error::Error>> {
@@ -593,8 +624,11 @@ fn strict_dsse_fixture_with_keypairs(
         });
     let envelope = sign_chio_bilateral_dsse_envelope(
         &receipt,
-        &signer_a,
-        &signer_b,
+        &exempt_dsse_signer(&signer_a),
+        chio_federation::bilateral_dsse::ToolHostSigningKeys {
+            dsse: &exempt_dsse_signer(&signer_b),
+            receipt: &vendor_receipt_key().public_key(),
+        },
         signer_a_kernel_id,
         signer_b_kernel_id,
         &receipt.tool_name,
@@ -1183,12 +1217,36 @@ fn proof_package_lease_id_for_step(
         .map(str::to_string)
 }
 
+/// Deterministic loopback role seeds for this test only.
+fn loopback_role_seeds(
+) -> Result<chio_attest_loopback::LoopbackRoleSeeds, Box<dyn std::error::Error>> {
+    let hex = |byte: u8| format!("{byte:02x}").repeat(32);
+    let document = serde_json::json!({
+        "schema": chio_attest_loopback::LOOPBACK_ROLE_SEEDS_SCHEMA,
+        "leaseAuthoritySeedHex": hex(11),
+        "governanceAuthoritySeedHex": hex(12),
+        "revocationAuthoritySeedHex": hex(13),
+        "runtimePolicyIssuerSeedHex": hex(42),
+        "buyerDsseSeedHex": hex(14),
+        "buyerReceiptSeedHex": hex(15),
+        "vendors": [
+            {"vendorId": "vendor-a", "dsseSeedHex": hex(21), "receiptSeedHex": hex(24)},
+            {"vendorId": "vendor-b", "dsseSeedHex": hex(22), "receiptSeedHex": hex(25)},
+            {"vendorId": "vendor-c", "dsseSeedHex": hex(23), "receiptSeedHex": hex(26)},
+        ],
+    });
+    Ok(chio_attest_loopback::LoopbackRoleSeeds::from_json(
+        &document.to_string(),
+    )?)
+}
+
 #[test]
 fn buyer_review_package_hydrates_required_artifacts_by_role(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (mut packet, mut lineage, mut continuation, mut admission, mut bilateral) =
         buyer_fixture()?;
-    let base_package = chio_attest_loopback::fresh_proof_package()?;
+    let seeds = loopback_role_seeds()?;
+    let base_package = chio_attest_loopback::fresh_proof_package(&seeds)?;
     let initial_proof_package: serde_json::Value =
         serde_json::from_str(&chio_attest_loopback::package_json(&base_package)?)?;
     let verification_context_typed = chio_attest_loopback::verification_context();
@@ -1279,8 +1337,11 @@ fn buyer_review_package_hydrates_required_artifacts_by_role(
         statements: vec![lineage.clone()],
     };
     let receipt_typed = base_package.tool_receipts[proof_step_index].clone();
-    let buyer_key = Keypair::from_seed(&[11; 32]);
-    let vendor_key = chio_attest_loopback::runtime_vendor_keypair(proof_step_index)?;
+    let buyer_signer = seeds.buyer_dsse_signer();
+    let vendor_signer = seeds.vendor_dsse_signer(proof_step_index)?;
+    let vendor_receipt_key = seeds
+        .vendor_receipt_signer(proof_step_index)?
+        .public_key()?;
     let dsse_timestamp_unix_ms = verification_context
         .get("issuedAtUnixMs")
         .and_then(serde_json::Value::as_u64)
@@ -1288,8 +1349,11 @@ fn buyer_review_package_hydrates_required_artifacts_by_role(
         .saturating_add(10_000);
     let bilateral_dsse = sign_chio_bilateral_dsse_envelope(
         &receipt_typed,
-        &buyer_key,
-        &vendor_key,
+        &buyer_signer,
+        ToolHostSigningKeys {
+            dsse: &vendor_signer,
+            receipt: &vendor_receipt_key,
+        },
         buyer_kernel_id,
         vendor_kernel_id,
         &receipt_typed.tool_name,
@@ -1374,9 +1438,9 @@ fn buyer_review_package_hydrates_required_artifacts_by_role(
         .workflow_step
         .bilateral_dsse_sha256 = Some(bilateral_dsse_sha256);
     let typed_package =
-        chio_attest_loopback::proof_package_from_runtime_artifacts(runtime_artifacts)?;
+        chio_attest_loopback::proof_package_from_runtime_artifacts(&seeds, runtime_artifacts)?;
     let verifier_trust_bundle_document =
-        chio_attest_loopback::verifier_trust_bundle_document_for_package(&typed_package)?;
+        chio_attest_loopback::verifier_trust_bundle_document_for_package(&seeds, &typed_package)?;
     let proof_package: serde_json::Value =
         serde_json::from_str(&chio_attest_loopback::package_json(&typed_package)?)?;
     let verifier_trust_bundle: serde_json::Value = serde_json::from_str(

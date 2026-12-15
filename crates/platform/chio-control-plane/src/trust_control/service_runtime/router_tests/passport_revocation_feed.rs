@@ -18,6 +18,7 @@ use crate::passport_revocation_feed::{
 use crate::passport_verifier::test_fixtures::passport_from_issuers;
 use crate::passport_verifier::PassportStatusRegistry;
 use crate::trust_control::service_runtime::router::build_router;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -52,7 +53,12 @@ fn publisher() -> Result<Publisher, Box<dyn std::error::Error>> {
     write_seed(&seed, &authority)?;
     let passport = passport_from_issuers(3, &[4], ISSUED_AT)?;
     let record = PassportStatusRegistry::update(&registry, |lifecycle| {
-        lifecycle.publish(&passport, ISSUED_AT, PassportStatusDistribution::default())
+        lifecycle.publish(
+            &passport,
+            ISSUED_AT,
+            PassportStatusDistribution::default(),
+            &fixture_issuer_keys(),
+        )
     })?;
     let oracle = SqliteRevocationOracle::open(&passport_revocation_oracle_path(&registry)?)?;
     let mut state = metrics_state("service-secret");
@@ -118,9 +124,10 @@ async fn the_root_route_signs_the_oracle_root_with_the_authority_key() -> TestRe
     let document: PassportRevocationRootDocument = serde_json::from_slice(&body)?;
     assert_eq!(document.schema, PASSPORT_REVOCATION_ROOT_SCHEMA);
     let signed = document.into_signed_root()?;
-    signed.verify(&passport_revocation_root_verifier(
-        &publisher.authority.public_key(),
-    ))?;
+    chio_revocation_oracle::verify_epoch_root(
+        &signed,
+        &passport_revocation_root_verifier(&publisher.authority.public_key()),
+    )?;
     assert_eq!(
         signed.root.leaf_count,
         1 + publisher.credential_digests.len()

@@ -48,8 +48,8 @@ pub(crate) fn build_underwriting_policy_input(
                 generated_at,
                 receipt_trust,
             )
-            .map(underwriting_reputation_from_behavioral_summary)
-            .map_err(|error| TrustHttpError::internal(error.to_string()))?,
+            .map_err(|error| TrustHttpError::internal(error.to_string()))
+            .and_then(underwriting_reputation_from_behavioral_summary)?,
         ),
         None => None,
     };
@@ -162,15 +162,24 @@ pub(crate) fn build_underwriting_compliance_evidence(
 
 fn underwriting_reputation_from_behavioral_summary(
     summary: chio_kernel::BehavioralFeedReputationSummary,
-) -> UnderwritingReputationEvidence {
-    UnderwritingReputationEvidence {
+) -> Result<UnderwritingReputationEvidence, TrustHttpError> {
+    // The signed evidence carries parts per million. A non-finite local
+    // score has no ppm form, so the report is refused.
+    let effective_score_ppm = chio_core::ppm::Ppm::from_fraction(summary.effective_score)
+        .ok_or_else(|| {
+            TrustHttpError::internal(format!(
+                "behavioral reputation score for `{}` is not finite",
+                summary.subject_key
+            ))
+        })?;
+    Ok(UnderwritingReputationEvidence {
         subject_key: summary.subject_key,
-        effective_score: summary.effective_score,
+        effective_score_ppm,
         probationary: summary.probationary,
         resolved_tier: summary.resolved_tier,
         imported_signal_count: summary.imported_signal_count,
         accepted_imported_signal_count: summary.accepted_imported_signal_count,
-    }
+    })
 }
 
 fn resolve_underwriting_certification_evidence(
@@ -348,13 +357,13 @@ fn derive_underwriting_signals(
                 evidence_refs: vec![reputation_ref.clone()],
             });
         }
-        if reputation.effective_score < 0.4 {
+        if reputation.effective_score_ppm.get() < 400_000 {
             signals.push(UnderwritingSignal {
                 class: UnderwritingRiskClass::Elevated,
                 reason: UnderwritingReasonCode::LowReputation,
                 description: format!(
                     "effective local reputation score {:.4} is below the baseline threshold",
-                    reputation.effective_score
+                    reputation.effective_score_ppm.fraction()
                 ),
                 evidence_refs: vec![reputation_ref.clone()],
             });
@@ -653,38 +662,141 @@ fn underwriting_receipt_call_chain(
         })
 }
 
-/// Load owner-provisioned custody for node-local signed observations.
-/// A follower's local signer does not assert ownership of the replicated head.
-pub(crate) fn load_behavioral_feed_signing_keypair(
+/// Load the owner-provisioned role seed that signs node-local `T` exports.
+/// The role comes from the schema table for `T`, and the seed file must be
+/// bound to it. A follower's local signer does not assert ownership of the
+/// replicated head. The authority database holds no signing seed.
+pub(crate) fn load_report_signer<T: chio_core::receipt::lineage::SignedExportPayload>(
     authority_seed_path: Option<&Path>,
     authority_db_path: Option<&Path>,
-) -> Result<Keypair, CliError> {
+) -> Result<chio_core::crypto::RoleSigner, CliError> {
+    let role = chio_core::crypto::registered_wrapper_schema_role(T::SCHEMA_ID).ok_or_else(|| {
+        CliError::cli_other_error(format!("{} has no registered signing role", T::SCHEMA_ID))
+    })?;
     match (authority_seed_path, authority_db_path) {
+        (Some(path), None) => chio_keyring::load_role_seed_signer(path, role)
+            .map_err(|error| CliError::cli_other_error(error.to_string())),
         (Some(_), Some(_)) => Err(CliError::cli_other_error(
-            "behavioral feed export requires either --authority-seed-file or --authority-db, not both"
-                .to_string(),
+            "signed export requires --authority-seed-file alone, not with --authority-db",
         )),
-        (Some(path), None) => crate::load_existing_authority_keypair(path),
-        (None, Some(path)) => {
-            use chio_store_sqlite::authority::{
-                AuthorityInspectionError, SqliteAuthorityInspection,
-            };
+        (None, _) => Err(CliError::cli_other_error(format!(
+            "signed export requires --authority-seed-file bound to the {} role",
+            role.as_str()
+        ))),
+    }
+}
 
-            let inspection_error = |error| match error {
-                AuthorityInspectionError::Uninitialized => CliError::cli_other_error(
-                    "behavioral feed export requires an authority database already initialized by its owner",
-                ),
-                AuthorityInspectionError::Store(error) => error.into(),
-            };
-            SqliteAuthorityInspection::open_existing_with_clock(path, Arc::new(report_clock()))
-                .map_err(inspection_error)?
-                .local_keypair()
-                .map_err(inspection_error)
+/// Refusal code for a capital-authority step whose principal is not pinned
+/// by the operator capital authority.
+pub(crate) const CAPITAL_PRINCIPAL_NOT_PINNED: &str = "CAPITAL_PRINCIPAL_NOT_PINNED";
+
+/// The one key resolver for nested liability artifacts, built from the
+/// trust-control runtime authority and never from a seed path.
+///
+/// - Capability resolves from the issuance lease: the current head plus
+///   every retained verification key.
+/// - Subject resolves only for capital-authority step proofs, and only from
+///   the operator capital-authority pins (the pins settlement `verify_chain`
+///   uses). A key this service holds is never a capital principal.
+/// - Every other role resolves to nothing.
+///
+/// Hold one value for a single verification. It records the first refused
+/// capital principal so the caller can name the refusal.
+pub(crate) struct LiabilityVerificationKeys<'a> {
+    capability: Box<dyn chio_core::crypto::RoleKeyResolver + 'a>,
+    capital_principals: &'a [chio_core::crypto::PublicKey],
+    refused_principal: std::cell::Cell<Option<chio_core::crypto::KeyId>>,
+}
+
+impl<'a> LiabilityVerificationKeys<'a> {
+    /// Build the resolver from the running service authority.
+    ///
+    /// # Errors
+    /// Refuse when the service has no Capability issuance source or its
+    /// verification lease is unavailable.
+    pub(crate) fn from_service(config: &'a TrustServiceConfig) -> Result<Self, CliError> {
+        let source = config.capability_issuance.as_ref().ok_or_else(|| {
+            CliError::cli_other_error(
+                "liability verification requires the trust-control Capability issuance authority",
+            )
+        })?;
+        let lease = source.verification_keys().map_err(|error| {
+            CliError::cli_other_error(format!(
+                "liability verification could not pin Capability keys: {error}"
+            ))
+        })?;
+        Ok(Self::new(
+            Box::new(lease),
+            config
+                .capital_authority
+                .as_ref()
+                .map_or(&[][..], |authority| authority.keys()),
+        ))
+    }
+
+    pub(crate) fn new(
+        capability: Box<dyn chio_core::crypto::RoleKeyResolver + 'a>,
+        capital_principals: &'a [chio_core::crypto::PublicKey],
+    ) -> Self {
+        Self {
+            capability,
+            capital_principals,
+            refused_principal: std::cell::Cell::new(None),
         }
-        (None, None) => Err(CliError::cli_other_error(
-            "behavioral feed export requires --authority-seed-file or --authority-db so the export can be signed"
-                .to_string(),
-        )),
+    }
+
+    /// Run one verification under these keys. A refused capital principal
+    /// fails closed with `CAPITAL_PRINCIPAL_NOT_PINNED`.
+    pub(crate) fn verify<T, E: std::fmt::Display>(
+        &self,
+        check: impl FnOnce(&dyn chio_core::crypto::RoleKeyResolver) -> Result<T, E>,
+    ) -> Result<T, CliError> {
+        self.refused_principal.set(None);
+        let result = check(self);
+        if let Some(principal) = self.refused_principal.take() {
+            return Err(CliError::cli_other_error(format!(
+                "{CAPITAL_PRINCIPAL_NOT_PINNED}: capital principal {principal} is not pinned by the operator capital authority"
+            )));
+        }
+        result.map_err(|error| CliError::cli_other_error(error.to_string()))
+    }
+
+    fn capital_principal(
+        &self,
+        id: &chio_core::crypto::KeyId,
+    ) -> Option<chio_core::crypto::PublicKey> {
+        let own = self
+            .capability
+            .resolve(chio_core::crypto::AuthorityRole::Capability, id)
+            .is_some();
+        let pinned = self
+            .capital_principals
+            .iter()
+            .find(|key| key.id() == *id)
+            .cloned();
+        match pinned {
+            Some(key) if !own => Some(key),
+            _ => {
+                if self.refused_principal.get().is_none() {
+                    self.refused_principal.set(Some(*id));
+                }
+                None
+            }
+        }
+    }
+}
+
+impl chio_core::crypto::RoleKeyResolver for LiabilityVerificationKeys<'_> {
+    fn resolve(
+        &self,
+        role: chio_core::crypto::AuthorityRole,
+        id: &chio_core::crypto::KeyId,
+    ) -> Option<chio_core::crypto::PublicKey> {
+        match role {
+            chio_core::crypto::AuthorityRole::Capability => self.capability.resolve(role, id),
+            chio_core::crypto::AuthorityRole::Subject => self.capital_principal(id),
+            _ => None,
+        }
     }
 }
 

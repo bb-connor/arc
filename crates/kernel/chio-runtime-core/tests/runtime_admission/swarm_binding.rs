@@ -40,7 +40,7 @@ impl BindingFixture {
     ) -> TestResult<Self> {
         chio_swarm_authority::verify_swarm_authority_for_admission(
             &swarm,
-            &trusted_swarm_witness_keys(),
+            &swarm_witness_pins()?,
         )?;
         let inner = operation_owned::Fixture::with_request(true, |source, authority| {
             let args = serde_json::json!({"record": "vendor-ledger-7", "value": "closed"});
@@ -82,6 +82,7 @@ impl BindingFixture {
         kernel.set_revocation_store(Box::new(inner.authority.revocation_store()));
         let receipts = chio_store_sqlite::SqliteReceiptStore::open(
             inner.directory().join("binding-receipts.sqlite3"),
+            crate::kernel_receipt_trust(&kernel)?,
         )?;
         receipts.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
         kernel.set_receipt_store(Box::new(receipts))?;
@@ -99,7 +100,7 @@ impl BindingFixture {
         let response = self
             .kernel
             .evaluate_tool_call_blocking_with_metadata(request, Some(self.route_metadata()))?;
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        assert!(crate::verify_kernel_receipt(&self.kernel, &response.receipt)?);
         Ok(response)
     }
     fn revalidate(&self, request: &ToolCallRequest, metadata: &serde_json::Value) -> TestResult {

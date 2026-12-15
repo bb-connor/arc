@@ -43,16 +43,18 @@ async fn subject_identity_all_mint_shapes_preserve_caller_public_key() {
             Arc::new(InMemoryBudgetStore::new()),
             Vec::new(),
         );
+        let capability_key = state.signers.capability_key().clone();
         let token = mint(
             state,
             path,
-            &mint_body(&agent.public_key().to_hex(), structured),
+            &mint_body(&agent.public_key().to_text(), structured),
         )
         .await;
-        assert!(token.verify_integrity_embedded_key().test_unwrap());
+        assert_eq!(token.issuer, capability_key.id());
+        assert!(token.verify_signature(&capability_key).test_unwrap());
         assert_eq!(
             token.subject,
-            agent.public_key(),
+            agent.public_key().id(),
             "{path}, structured={structured}"
         );
     }
@@ -60,7 +62,7 @@ async fn subject_identity_all_mint_shapes_preserve_caller_public_key() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn subject_identity_invalid_subjects_reject_before_mutation() {
-    let valid = Keypair::generate().public_key().to_hex();
+    let valid = Keypair::generate().public_key().to_text();
     let padded = format!(" {valid}");
     // These have valid SEC1 lengths and prefixes but are not points on either curve.
     let off_curve_p256 = format!("p256:04{}", "00".repeat(64));
@@ -77,7 +79,13 @@ async fn subject_identity_invalid_subjects_reject_before_mutation() {
             Arc::new(InMemoryBudgetStore::new()),
             Vec::new(),
             Some(MEDIATED_CONTROL_TOKEN.to_owned()),
-            Some(SqliteReceiptStore::open(database.to_str().test_unwrap()).test_unwrap()),
+            Some(
+                SqliteReceiptStore::open(
+                    database.to_str().test_unwrap(),
+                    test_custody::signers().receipt_trust().test_unwrap(),
+                )
+                .test_unwrap(),
+            ),
             true,
         );
         for subject in [

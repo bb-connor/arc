@@ -1287,7 +1287,7 @@ pub fn build_signed_credit_provider_risk_package(
     receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedCreditProviderRiskPackage, CliError> {
     let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<CreditProviderRiskPackage>(authority_seed_path, authority_db_path)?;
     let package = build_credit_provider_risk_package_from_store(
         receipt_store,
         budget_db_path,
@@ -1570,7 +1570,7 @@ mod capital_and_liability_tests {
         let rail = CapitalExecutionRail {
             kind: chio_kernel::CapitalExecutionRailKind::Manual,
             rail_id: "reserve-manual-1".to_string(),
-            custody_provider_id: custodian.public_key().to_hex(),
+            custody_provider_id: custodian.public_key().id().to_hex(),
             source_account_ref: Some("reserve-book-main".to_string()),
             destination_account_ref: None,
             jurisdiction: None,

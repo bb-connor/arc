@@ -24,8 +24,6 @@ mod authority_evidence_contract;
 mod authority_clock_contract;
 #[path = "custody_election.rs"]
 mod custody_election;
-#[path = "governance_authority.rs"]
-mod governance_authority;
 
 /// Holds one numbered authority-snapshot request inside the exporter until
 /// the test releases it, so the importer is observable mid-round.

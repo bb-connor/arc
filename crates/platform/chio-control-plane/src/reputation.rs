@@ -1,17 +1,14 @@
 use std::path::Path;
 
+use chio_core::crypto::RoleKeyResolver;
 use chio_core::receipt::evidence::CapabilitySnapshot;
-use chio_core::PublicKey;
 use chio_credentials::{
-    evaluate_agent_passport, verify_agent_passport, verify_signed_passport_verifier_policy,
-    AgentPassport, PassportPolicyEvaluation, PassportVerification, PassportVerifierPolicy,
-    ReputationCredential, SignedPassportVerifierPolicy,
+    evaluate_agent_passport, verify_agent_passport, AgentPassport, PassportPolicyEvaluation,
+    PassportVerification, PassportVerifierPolicy, ReputationCredential,
 };
 use chio_did::DidChio;
 use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
-use chio_kernel::{
-    BehavioralFeedReputationSummary, SharedEvidenceQuery, SharedEvidenceReferenceReport,
-};
+use chio_kernel::{BehavioralFeedReputationSummary, SharedEvidenceReferenceReport};
 use chio_reputation::{
     build_imported_reputation_signal, CapabilityLineageRecord, CapabilityLineageScopeJsonInput,
     ImportedReputationProvenance, ImportedTrustPolicy, LocalReputationCorpus, MetricValue,
@@ -128,14 +125,15 @@ pub fn cmd_reputation_local(command: ReputationLocalCommand<'_>) -> Result<(), C
                 receipt_trust,
             )?;
             store.require_current_receipt_trust(&selected)?;
-            inspection.imported_trust = Some(build_imported_trust_report(
+            inspection.imported_trust = build_imported_trust_report(
                 &store,
+                None,
                 &inspection.subject_key,
                 inspection.since,
                 inspection.until,
                 clock_now,
                 &inspection.scoring,
-            )?);
+            )?;
             store.require_current_receipt_trust(&selected)?;
             inspection
         }
@@ -228,7 +226,6 @@ pub struct ReputationCompareCommand<'a> {
     reason = "This CLI command emits its requested report to standard output."
 )]
 pub fn cmd_reputation_compare(command: ReputationCompareCommand<'_>) -> Result<(), CliError> {
-    let clock_now = unix_now()?;
     let ReputationCompareCommand {
         subject_public_key,
         passport_path,
@@ -237,86 +234,41 @@ pub fn cmd_reputation_compare(command: ReputationCompareCommand<'_>) -> Result<(
         local_policy_path,
         verifier_policy_path,
         json_output,
-        receipt_db_path,
-        budget_db_path,
+        receipt_db_path: _,
+        budget_db_path: _,
         control_url,
         control_token,
-        receipt_trust,
+        receipt_trust: _,
     } = command;
 
-    let backend = reputation_backend(control_url, receipt_db_path, receipt_trust)?;
+    // Passport credentials verify only under the trust service's Capability
+    // keys and pinned partner issuers; the local CLI holds neither.
+    let Some(url) = control_url else {
+        return Err(CliError::cli_other_error(
+            LOCAL_REPUTATION_COMPARE_REQUIRES_TRUST_SERVICE.to_string(),
+        ));
+    };
+    if local_policy_path.is_some() {
+        return Err(CliError::cli_other_error(
+            "reputation compare against --control-url uses the trust service's configured local scoring; omit --local-policy"
+                .to_string(),
+        ));
+    }
     let passport: AgentPassport = crate::signed_input::read(passport_path)?;
     let verifier_policy = verifier_policy_path
         .map(load_passport_verifier_policy)
         .transpose()?;
-    let comparison = match backend {
-        ReputationBackend::Service(url) => {
-            if local_policy_path.is_some() {
-                return Err(CliError::cli_other_error(
-                    "reputation compare against --control-url uses the trust service's configured local scoring; omit --local-policy"
-                        .to_string(),
-                ));
-            }
-            let token = super::require_control_token(control_token)?;
-            trust_control::service_runtime::client::build_client(url, token)?.reputation_compare(
-                subject_public_key,
-                &trust_control::ReputationCompareRequest {
-                    passport: passport.clone(),
-                    verifier_policy: verifier_policy.clone(),
-                    since,
-                    until,
-                },
-            )?
-        }
-        ReputationBackend::Local {
-            path,
-            receipt_trust,
-            selected,
-        } => {
-            let issuance_policy = local_policy_path
-                .map(load_policy)
-                .transpose()?
-                .and_then(|loaded| loaded.issuance_policy);
-            receipt_trust
-                .require_current(&selected)
-                .map_err(trust_control::TrustServiceConfig::receipt_trust_error)?;
-            let (local, store) = issuance::inspect_local_reputation(
-                subject_public_key,
-                path,
-                budget_db_path,
+    let token = super::require_control_token(control_token)?;
+    let comparison = trust_control::service_runtime::client::build_client(url, token)?
+        .reputation_compare(
+            subject_public_key,
+            &trust_control::ReputationCompareRequest {
+                passport,
+                verifier_policy,
                 since,
                 until,
-                issuance_policy.as_ref(),
-                receipt_trust,
-            )?;
-            store.require_current_receipt_trust(&selected)?;
-            let imported_trust = build_imported_trust_report(
-                &store,
-                &local.subject_key,
-                local.since,
-                local.until,
-                clock_now,
-                &local.scoring,
-            )?;
-            let shared_evidence = store.query_shared_evidence_report(&SharedEvidenceQuery {
-                agent_subject: Some(local.subject_key.clone()),
-                since: local.since,
-                until: local.until,
-                read_context: Some(chio_kernel::ReceiptReadContext::local_operator_admin_all()),
-                ..SharedEvidenceQuery::default()
-            })?;
-            let comparison = build_reputation_comparison(
-                local,
-                &passport,
-                verifier_policy.as_ref(),
-                clock_now,
-                shared_evidence,
-                Some(imported_trust),
-            )?;
-            store.require_current_receipt_trust(&selected)?;
-            comparison
-        }
-    };
+            },
+        )?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&comparison)?);
@@ -327,6 +279,10 @@ pub fn cmd_reputation_compare(command: ReputationCompareCommand<'_>) -> Result<(
     Ok(())
 }
 
+/// Refusal for a reputation compare without `--control-url`.
+pub(crate) const LOCAL_REPUTATION_COMPARE_REQUIRES_TRUST_SERVICE: &str =
+    "reputation compare verifies passport issuers under the trust service's Capability keys and pinned partner issuers, which the local CLI does not hold; use --control-url";
+
 fn require_receipt_db_path(receipt_db_path: Option<&Path>) -> Result<&Path, CliError> {
     receipt_db_path.ok_or_else(|| {
         CliError::cli_other_error(
@@ -335,6 +291,10 @@ fn require_receipt_db_path(receipt_db_path: Option<&Path>) -> Result<&Path, CliE
         )
     })
 }
+
+/// Refusal for a signed passport verifier policy handed to the CLI.
+pub(crate) const LOCAL_SIGNED_VERIFIER_POLICY_REFUSED: &str =
+    "signed passport verifier policies verify only under the trust service's pinned loader; register the policy with the trust service and compare with --control-url, or pass an unsigned policy file";
 
 fn load_passport_verifier_policy(path: &Path) -> Result<PassportVerifierPolicy, CliError> {
     let bytes = crate::signed_input::read_bounded(path)?;
@@ -357,32 +317,35 @@ fn load_passport_verifier_policy(path: &Path) -> Result<PassportVerifierPolicy, 
                 || object.contains_key("signerKey")
         });
         if signed {
-            let document: SignedPassportVerifierPolicy = serde_json::from_value(value)?;
-            verify_signed_passport_verifier_policy(&document)
-                .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-            document.body.policy
-        } else {
-            serde_json::from_value(value)?
+            // Its Subject signer verifies only under the trust service's
+            // pinned loader; the CLI holds no pins and never trusts the
+            // embedded signer key.
+            return Err(CliError::cli_other_error(
+                LOCAL_SIGNED_VERIFIER_POLICY_REFUSED.to_string(),
+            ));
         }
+        serde_json::from_value(value)?
     };
     Ok(policy)
 }
 
+/// Compares local reputation with a passport whose credentials verify under
+/// `issuer_keys`, the one Capability resolver of the trust service.
 pub(crate) fn build_reputation_comparison(
     local: LocalReputationInspection,
     passport: &AgentPassport,
+    issuer_keys: &dyn RoleKeyResolver,
     verifier_policy: Option<&PassportVerifierPolicy>,
     now: u64,
     shared_evidence: SharedEvidenceReferenceReport,
     imported_trust: Option<issuance::ImportedTrustReport>,
 ) -> Result<PortableReputationComparison, CliError> {
-    let passport_verification = verify_agent_passport(passport, now)?;
+    let passport_verification = verify_agent_passport(passport, issuer_keys, now)?;
     let passport_evaluation = verifier_policy
-        .map(|policy| evaluate_agent_passport(passport, now, policy))
+        .map(|policy| evaluate_agent_passport(passport, issuer_keys, now, policy))
         .transpose()?;
-    let local_did = DidChio::from_public_key(PublicKey::from_hex(&local.subject_key)?)
-        .map_err(|error| CliError::cli_other_error(error.to_string()))?
-        .to_string();
+    let local_did =
+        DidChio::from_key_id(chio_core::crypto::KeyId::from_hex(&local.subject_key)?).to_string();
     let subject_matches = local_did == passport.subject;
     let credential_drifts = passport
         .credentials
@@ -407,15 +370,21 @@ pub(crate) fn build_reputation_comparison(
     })
 }
 
+/// Imported trust under an operator `policy`. `None` means imported trust is
+/// off: no federated share is read and no report is produced. There is no
+/// default policy, so absent configuration never admits a foreign signal.
 pub(crate) fn build_imported_trust_report(
     store: &SqliteReceiptStore,
+    policy: Option<&ImportedTrustPolicy>,
     subject_key: &str,
     since: Option<u64>,
     until: Option<u64>,
     now: u64,
     scoring: &chio_reputation::ReputationConfig,
-) -> Result<issuance::ImportedTrustReport, CliError> {
-    let policy = ImportedTrustPolicy::default();
+) -> Result<Option<issuance::ImportedTrustReport>, CliError> {
+    let Some(policy) = policy else {
+        return Ok(None);
+    };
     let signals = store
         .list_federated_share_subject_corpora(subject_key, since, until)?
         .into_iter()
@@ -424,7 +393,14 @@ pub(crate) fn build_imported_trust_report(
                 share_id: share.share_id,
                 issuer: share.issuer,
                 partner: share.partner,
-                signer_public_key: share.signer_public_key,
+                signer: chio_core::crypto::PublicKey::from_text(&share.signer_public_key)
+                    .map_err(|error| {
+                        CliError::cli_other_error(format!(
+                            "federated share {} has an invalid signer key: {error}",
+                            share.share_id
+                        ))
+                    })?
+                    .id(),
                 imported_at: share.imported_at,
                 exported_at: share.exported_at,
                 require_proofs: share.require_proofs,
@@ -446,17 +422,17 @@ pub(crate) fn build_imported_trust_report(
                 &corpus,
                 now,
                 scoring,
-                &policy,
+                policy,
             ))
         })
         .collect::<Result<Vec<_>, CliError>>()?;
     let accepted_count = signals.iter().filter(|signal| signal.accepted).count();
-    Ok(issuance::ImportedTrustReport {
-        policy,
+    Ok(Some(issuance::ImportedTrustReport {
+        policy: policy.clone(),
         signal_count: signals.len(),
         accepted_count,
         signals,
-    })
+    }))
 }
 
 pub(crate) fn build_behavioral_feed_reputation_summary(
@@ -481,6 +457,7 @@ pub(crate) fn build_behavioral_feed_reputation_summary(
     )?;
     let imported_trust = build_imported_trust_report(
         receipt_store,
+        None,
         &inspection.subject_key,
         inspection.since,
         inspection.until,
@@ -494,8 +471,12 @@ pub(crate) fn build_behavioral_feed_reputation_summary(
         effective_score: inspection.effective_score,
         probationary: inspection.probationary,
         resolved_tier: inspection.resolved_tier.map(|tier| tier.name),
-        imported_signal_count: imported_trust.signal_count,
-        accepted_imported_signal_count: imported_trust.accepted_count,
+        imported_signal_count: imported_trust
+            .as_ref()
+            .map_or(0, |report| report.signal_count),
+        accepted_imported_signal_count: imported_trust
+            .as_ref()
+            .map_or(0, |report| report.accepted_count),
     })
 }
 
@@ -579,8 +560,8 @@ fn build_credential_drift(
 }
 
 fn compare_metric_values(portable: MetricValue, local: MetricValue) -> ReputationMetricComparison {
-    let portable = portable.as_option();
-    let local = local.as_option();
+    let portable = portable.as_option().map(chio_core_types::Ppm::fraction);
+    let local = local.as_option().map(chio_core_types::Ppm::fraction);
     ReputationMetricComparison {
         portable,
         local,
@@ -844,3 +825,7 @@ impl InspectionMetricExt for LocalReputationInspection {
         self.scorecard.incident_correlation.score
     }
 }
+
+#[cfg(test)]
+#[path = "reputation/tests.rs"]
+mod tests;

@@ -28,11 +28,8 @@ use chio_core::{
     sha256_hex, ChioPortableClaimCatalog, ChioPortableIdentityBinding, PublicKey, Signature,
 };
 use chio_did::{DidChio, DidError};
-use chio_reputation::{
-    BoundaryPressureMetrics, DelegationHygieneMetrics, HistoryDepthMetrics,
-    IncidentCorrelationMetrics, LeastPrivilegeMetrics, LocalReputationScorecard, MetricValue, Ppm,
-    ReliabilityMetrics, ResourceStewardshipMetrics, SpecializationMetrics,
-};
+use chio_core::ppm::Ppm;
+use chio_reputation::{LocalReputationScorecard, MetricValue};
 use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -47,7 +44,9 @@ const PASSPORT_VERIFIER_POLICY_SCHEMA: &str = "chio.passport-verifier-policy.v1"
 const PASSPORT_PRESENTATION_CHALLENGE_SCHEMA: &str =
     "chio.agent-passport-presentation-challenge.v1";
 const PASSPORT_PRESENTATION_RESPONSE_SCHEMA: &str = "chio.agent-passport-presentation-response.v1";
-const REPUTATION_CREDENTIAL_SCHEMA: &str = "chio.reputation-credential.v1";
+/// The signing-wrapper schema of a reputation credential; its role is
+/// registered in chio-core-types.
+pub const REPUTATION_CREDENTIAL_SCHEMA: &str = "chio.reputation-credential.v1";
 /// The proof type of every native Chio credential and presentation proof. It
 /// names no algorithm and no year: the suite is fixed.
 const PROOF_TYPE: &str = "ChioSignature";

@@ -3,8 +3,7 @@ use super::*;
 /// Operator-supplied predeclared roster policy for liability adjudication.
 ///
 /// `roster_anchor` is the id or hash of the signed roster artifact that
-/// `roster` was drawn from (for example a `chio-trust-market-context`
-/// `AdjudicationJurisdictionReceipt`). It is recorded on the adjudication so
+/// `roster` was drawn from. It is recorded on the adjudication so
 /// the audit trail shows which ex-ante roster was applied and the check is not
 /// per-adjudication fabricable.
 #[derive(Debug, Clone, Deserialize)]
@@ -47,7 +46,7 @@ pub fn issue_signed_liability_quote_request(
             currency: request.requested_coverage_amount.currency.clone(),
         })
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<LiabilityQuoteRequestArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_quote_request_artifact(request, &resolution, issued_at)?;
     let signed = SignedLiabilityQuoteRequest::sign(artifact, &keypair).map_err(|error| {
@@ -103,7 +102,7 @@ pub fn issue_signed_liability_quote_response(
                 .provider_record_id
         )));
     }
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<LiabilityQuoteResponseArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_quote_response_artifact(request, issued_at)?;
     let signed = SignedLiabilityQuoteResponse::sign(artifact, &keypair).map_err(|error| {
@@ -185,7 +184,7 @@ pub fn issue_signed_liability_placement(
                 .provider_record_id
         )));
     }
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<LiabilityPlacementArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_placement_artifact(request, issued_at)?;
     let signed = SignedLiabilityPlacement::sign(artifact, &keypair).map_err(|error| {
@@ -241,7 +240,7 @@ pub fn issue_signed_liability_pricing_authority(
                 .provider_record_id
         )));
     }
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<LiabilityPricingAuthorityArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_pricing_authority_artifact(request, issued_at)?;
     let signed = SignedLiabilityPricingAuthority::sign(artifact, &keypair).map_err(|error| {
@@ -337,7 +336,7 @@ pub fn issue_signed_liability_bound_coverage(
                 .provider_record_id
         )));
     }
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<LiabilityBoundCoverageArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_bound_coverage_artifact(request, issued_at)?;
     let signed = SignedLiabilityBoundCoverage::sign(artifact, &keypair).map_err(|error| {
@@ -473,7 +472,7 @@ pub fn issue_signed_liability_auto_bind(
                 .to_string(),
         ));
     }
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<LiabilityPlacementArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let placement_request = LiabilityPlacementIssueRequest {
         quote_response: request.quote_response.clone(),
@@ -562,7 +561,7 @@ pub fn issue_signed_liability_claim_package(
     request: &LiabilityClaimPackageIssueRequest,
 ) -> Result<SignedLiabilityClaimPackage, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<LiabilityClaimPackageArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_package_artifact(request, issued_at)?;
     let signed = SignedLiabilityClaimPackage::sign(artifact, &keypair).map_err(|error| {
@@ -583,7 +582,7 @@ pub fn issue_signed_liability_claim_response(
     request: &LiabilityClaimResponseIssueRequest,
 ) -> Result<SignedLiabilityClaimResponse, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<LiabilityClaimResponseArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_response_artifact(request, issued_at)?;
     let signed = SignedLiabilityClaimResponse::sign(artifact, &keypair).map_err(|error| {
@@ -604,7 +603,7 @@ pub fn issue_signed_liability_claim_dispute(
     request: &LiabilityClaimDisputeIssueRequest,
 ) -> Result<SignedLiabilityClaimDispute, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<LiabilityClaimDisputeArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_dispute_artifact(request, issued_at)?;
     let signed = SignedLiabilityClaimDispute::sign(artifact, &keypair).map_err(|error| {
@@ -626,7 +625,7 @@ pub fn issue_signed_liability_claim_adjudication(
     policy: &RosterPolicy,
 ) -> Result<SignedLiabilityClaimAdjudication, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<LiabilityClaimAdjudicationArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_adjudication_artifact(request, issued_at, policy)?;
     let signed = SignedLiabilityClaimAdjudication::sign(artifact, &keypair).map_err(|error| {
@@ -648,7 +647,7 @@ pub fn issue_signed_liability_claim_payout_instruction(
     policy: &RosterPolicy,
 ) -> Result<SignedLiabilityClaimPayoutInstruction, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<LiabilityClaimPayoutInstructionArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_payout_instruction_artifact(request, issued_at, policy)?;
     let signed =
@@ -670,7 +669,7 @@ pub fn issue_signed_liability_claim_payout_receipt(
     request: &LiabilityClaimPayoutReceiptIssueRequest,
 ) -> Result<SignedLiabilityClaimPayoutReceipt, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<LiabilityClaimPayoutReceiptArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_payout_receipt_artifact(request, issued_at)?;
     let signed = SignedLiabilityClaimPayoutReceipt::sign(artifact, &keypair).map_err(|error| {
@@ -693,7 +692,7 @@ pub fn issue_signed_liability_claim_settlement_instruction(
     capital_authority: &TrustedCapitalAuthority,
 ) -> Result<SignedLiabilityClaimSettlementInstruction, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<LiabilityClaimSettlementInstructionArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_settlement_instruction_artifact(
         request,
@@ -720,7 +719,7 @@ pub fn issue_signed_liability_claim_settlement_receipt(
     request: &LiabilityClaimSettlementReceiptIssueRequest,
 ) -> Result<SignedLiabilityClaimSettlementReceipt, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<LiabilityClaimSettlementReceiptArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_settlement_receipt_artifact(request, issued_at)?;
     let signed =
@@ -1976,7 +1975,7 @@ mod roster_enforcement {
     ) -> Result<LiabilityClaimSettlementInstructionArtifact, CliError> {
         let payout_receipt = stub_payout_receipt_wrapping(adjudication);
         let kp = Keypair::generate();
-        let facility_provider_id = kp.public_key().to_hex();
+        let facility_provider_id = kp.public_key().id().to_hex();
         let request = LiabilityClaimSettlementInstructionIssueRequest {
             payout_receipt,
             capital_book: stub_capital_book(),

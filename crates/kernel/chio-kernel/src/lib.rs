@@ -670,6 +670,7 @@ pub use kernel::{
     ActiveResponseSubmissionProofBody, ActiveResponseSubmissionProofError, AgentId,
     AuthoritativeCorrelatedFindingEvidence, AutomaticActiveResponseDispatchFenceOutcome,
     AutomaticActiveResponsePermit, CapabilityId, CapabilityIssuanceAdmissionAuthority,
+    CapabilityIssuancePolicy,
     ChildReceiptLog, ChioKernel, ClientDenialCode, DispatchCommittedActiveResponseResume,
     FederationTreatyAdmissionBinding, FederationTreatyVerification, FreshActiveResponseCommit,
     FreshActiveResponseFailure, FreshActiveResponsePreparation, FreshAutomaticResponsePreparation,

@@ -5,7 +5,7 @@ use chio_core::capability::scope::MonetaryAmount;
 use std::sync::Arc;
 
 use chio_core::crypto::{registered_wrapper_schema_role, Keypair, RoleSigner};
-use chio_core::receipt::lineage::{SignedBodyRef, SignedExportEnvelope};
+use chio_core::receipt::lineage::{SignedBodyRef, SignedExportEnvelope, SignedExportPayload};
 use chio_finding::{
     compute_admission_id, compute_allocation_id, FindingAdmission, FindingAuthorityKeyPolicy,
     FindingBondBacking, FindingBondClass, FindingCollateralVault, FindingFeeEvent,
@@ -533,6 +533,61 @@ fn search_findings_paginates_and_filters_liveness() {
         ),
         "a malformed cursor must reject"
     );
+}
+
+#[test]
+fn signed_artifact_is_keyed_by_its_derived_body_ref() {
+    let fixture = fixture();
+    let backing = backing_body(&hex64('f'), "ledger-ref");
+    let envelope = envelope_string(&backing, &keypair(21));
+    let artifact_ref = SignedExportEnvelope::sign(
+        backing.clone(),
+        &RoleSigner::new(
+            registered_wrapper_schema_role(FindingBondBacking::SCHEMA_ID)
+                .test_unwrap("backing role"),
+            Arc::new(keypair(21)),
+        ),
+    )
+    .test_unwrap("sign backing")
+    .body_ref()
+    .test_unwrap("backing ref");
+
+    let wrong = body_ref(&hex64('a'));
+    assert!(matches!(
+        fixture
+            .store
+            .put_signed_artifact::<FindingBondBacking>(&wrong, envelope.as_bytes(), NOW),
+        Err(FindingMarketStoreError::Conflict(_))
+    ));
+    assert_eq!(
+        fixture
+            .store
+            .put_signed_artifact::<FindingBondBacking>(&artifact_ref, envelope.as_bytes(), NOW)
+            .test_unwrap("put signed artifact"),
+        FindingPutOutcome::Inserted
+    );
+    assert_eq!(
+        fixture
+            .store
+            .put_signed_artifact::<FindingBondBacking>(&artifact_ref, envelope.as_bytes(), NOW + 1)
+            .test_unwrap("replay signed artifact"),
+        FindingPutOutcome::ExactReplay
+    );
+    let loaded = fixture
+        .store
+        .get_signed_artifact::<FindingBondBacking>(&artifact_ref)
+        .test_unwrap("get signed artifact")
+        .test_unwrap("retained signed artifact");
+    assert_eq!(loaded.body, backing);
+    assert!(matches!(
+        fixture.store.get_signed_artifact::<FindingAdmission>(&artifact_ref),
+        Err(FindingMarketStoreError::Conflict(_))
+    ));
+    assert!(fixture
+        .store
+        .get_signed_artifact::<FindingBondBacking>(&wrong)
+        .test_unwrap("absent ref")
+        .is_none());
 }
 
 #[test]

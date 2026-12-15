@@ -252,7 +252,10 @@ fn inspect_local_reputation_on_store(
     };
     let probationary =
         probationary_status.below_receipt_target || probationary_status.below_day_target;
-    let effective_score = scorecard.composite_score.as_option().unwrap_or(0.0);
+    let effective_score = scorecard
+        .composite_score
+        .as_option()
+        .map_or(0.0, chio_core_types::Ppm::fraction);
     let effective_score = ceiling
         .filter(|_| probationary)
         .map_or(effective_score, |limit| effective_score.min(limit));

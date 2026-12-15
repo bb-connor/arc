@@ -115,10 +115,6 @@ once IRTF and W3C documents stabilise.
 
 ## 4. Cross-Spec Consistency
 
-- [CHIO_PHEROMONE.md](./CHIO_PHEROMONE.md) section 11 reserves a
-  future BBS+ projection over the pheromone deposit body; when it lands,
-  its ordering rule MUST follow the same canonical-ordering principle
-  (5.1) used here.
 - [CHIO_LADDER.md](./CHIO_LADDER.md) section 9 lists "BBS+
   projection of the manifest body" as open; once specified, the
   manifest projection inherits this spec's predicate language and
@@ -602,8 +598,7 @@ its own `tests/fixtures/` directory:
     `predicate_clause_count_exceeded`.
 
 CI MUST regenerate each fixture and diff against checked-in canonical
-JSON to guard against silent format drift, mirroring
-[CHIO_PHEROMONE.md](./CHIO_PHEROMONE.md) section 12.
+JSON to guard against silent format drift.
 
 ---
 
@@ -665,10 +660,9 @@ a public input. Proof-bytes wire format is **not** specified here.
 
 ## 14. Open Questions for v1 Review
 
-1. **Canonical ordering rule.** This spec picks alphabetical (5.1);
-   [CHIO_PHEROMONE.md](./CHIO_PHEROMONE.md) section 11 has not
-   committed. Review SHOULD confirm alphabetical for both or flag the
-   divergence.
+1. **Canonical ordering rule.** This spec picks alphabetical (5.1).
+   Review SHOULD confirm alphabetical ordering before the
+   [CHIO_LADDER.md](./CHIO_LADDER.md) manifest projection inherits it.
 2. **Per-kernel BBS keypair separate from Ed25519 signing key.** 5.5
    mandates separate keypairs (BLS12-381 vs Ed25519). Confirm the
    `chio-credentials` passport extension to advertise `bbs_public_key`

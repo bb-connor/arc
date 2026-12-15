@@ -57,6 +57,7 @@ pub mod merkle_steps;
 pub mod message;
 pub mod oracle;
 pub mod plan;
+pub mod ppm;
 pub mod provider_attempt;
 pub mod receipt;
 pub mod recovery;
@@ -115,6 +116,7 @@ pub use merkle::{leaf_hash, node_hash, MerkleConsistencyProof, MerkleProof, Merk
 pub use merkle_steps::{inclusion_step, InclusionStep};
 pub use message::{AgentMessage, KernelMessage, ToolCallError, ToolCallResult};
 pub use oracle::{OracleConversionEvidence, CHIO_ORACLE_CONVERSION_EVIDENCE_SCHEMA};
+pub use ppm::{Ppm, PpmOutOfRange};
 pub use plan::{
     PlanEvaluationRequest, PlanEvaluationResponse, PlanVerdict, PlannedToolCall, PlannedToolCallId,
     StepVerdict, StepVerdictKind,

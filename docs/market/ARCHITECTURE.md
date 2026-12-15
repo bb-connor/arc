@@ -305,13 +305,20 @@ and contradicted its evidence.
 
 The verifier profile and its report do not bootstrap their own authorities.
 Deployment configuration pins distinct governance-root, venue-admission,
-verifier-report, purchase/failed-delivery, collateral,
-seller-authorization, appraisal/runtime-attestation, and BBS projection roles,
+verifier-report, purchase/failed-delivery, FindingPool reservation,
+seller Capability issuer, collateral, seller-authorization,
+appraisal/runtime-attestation, and BBS projection roles,
 including authority identity, key/fingerprint and epoch, validity, rotation,
 revocation/status source, trusted registry, and resolver policy. The reusable
 profile names the verifier-report and purchase roles and their key-lifecycle
 requirements before any Finding is authored, while deployment governance
-independently pins those authorities. Each
+independently pins those authorities. The reservation authority must differ
+from the purchase key, and the seller Capability issuer, enrolled under
+`Capability`, is the only issuer a seller offer may bind to. Settlement also
+pins the bond operator key id every bond snapshot must name, and the chain
+anchor operator's subject, receipt and checkpoint keys, selected as one tuple
+before any anchor proof is inspected. Both must be distinct from every other
+pinned authority. Each
 artifact body names its authority, and the envelope signer must equal that
 configured role and the body authority. Embedded-key verification alone is
 never sufficient.
@@ -1069,23 +1076,6 @@ Finding-scoped profile would recreate a hash cycle and is invalid in v1.
    an existing destination do not consume another slot. A broader profile
    needs a globally committed replay-safe batched allocation and may not
    truncate victims.
-9. The seller may publish a fully admitted pheromone hint. Indicator JSON alone is
-   not a deposit: its subject/namespace, listing scope, signer/passport,
-   severity, confidence, decay, nonce, subject-class policy, and cost must
-   verify, and a buyer always re-resolves the current admission before buying.
-
-The hint convention fixes subject `finding_listing_hint`, namespace
-`dev.chio.cognition-market`, severity `medium`, confidence `0.75`, a 3,600
-second half-life, evaporation floor `0.01`, one configured treaty, and a
-non-empty nonce. Its strict indicator binds the Finding id, listing id,
-current signed listing-envelope digest, current admission-envelope digest,
-and `finding:<finding_id>` capability scope. Receiver policy requires the
-exact non-destructive `SubjectClassPolicy`, a signed passport/deposit, real
-scarcity and replay admission, and an observation-cost commitment in the
-protocol unit below the configured cap. A positive deposit remains a
-discovery hint: the buyer re-verifies the current namespace-owned listing,
-pricing signature, and full venue admission bundle, and the hint grants no
-purchase authority.
 
 ### F2. Discover and verify (buyer, pre-purchase, no payment yet)
 

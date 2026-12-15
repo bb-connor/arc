@@ -15,7 +15,7 @@ pub(crate) async fn handle_capital_book_report(
         Ok(store) => store,
         Err(response) => return response,
     };
-    let keypair = match load_behavioral_feed_signing_keypair(
+    let keypair = match load_report_signer::<CapitalBookReport>(
         state.config.authority_seed_path.as_deref(),
         state.config.authority_db_path.as_deref(),
     ) {

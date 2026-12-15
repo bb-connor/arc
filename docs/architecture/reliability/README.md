@@ -61,7 +61,7 @@ invariants.
 | [RFC-0009](./RFC-0009-observability-alerting-wiring.md) | Observability and alerting wiring | F57, F58, F75, F77, F78, F79, F80, F81, F82, F83 | ADR-0009 | none | minor-gaps |
 | [RFC-0010](./RFC-0010-graceful-shutdown-server-hygiene.md) | Graceful shutdown, drain, and server hygiene | F11, F61, F63 (with RFC-0004) | none | RFC-0001 | minor-gaps |
 | [RFC-0011](./RFC-0011-control-plane-replication-soundness.md) | Control-plane replication soundness | F14, F15, F16, F20 | ADR-0006 | none | ready |
-| [RFC-0012](./RFC-0012-federation-transport-hardening.md) | Federation transport hardening | F33, F34, F35, F36, F37 | ADR-0014 | RFC-0001, RFC-0003 | ready |
+| [RFC-0012](./RFC-0012-federation-transport-hardening.md) | Federation transport hardening | F33, F34, F35, F36, F37 | ADR-0014 | RFC-0001, RFC-0003 | withdrawn |
 | [RFC-0013](./RFC-0013-money-path-durability.md) | Money-path durability (per-finding status in the RFC) | F68, F69, F70, F71, F72, F73, F74 | ADR-0006, ADR-0015 | RFC-0003 | ready |
 | [PLAN-load-chaos](./PLAN-load-soak-chaos-program.md) | Load, soak, and chaos program | F49, F50, F51, F53, F54, F55, F56 (F52 with PLAN-formal-methods) | none | RFC-0004, RFC-0006 | minor-gaps |
 | [PLAN-formal-methods](./PLAN-formal-methods-program.md) | Formal-methods program | F41, F42, F43, F44, F45, F46, F47, F48, F52 | none | RFC-0002, RFC-0003, RFC-0011 | ready |

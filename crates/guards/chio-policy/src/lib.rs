@@ -53,7 +53,9 @@ pub use evaluate::{
 };
 pub use merge::merge;
 pub use models::{HushSpec, OriginMatch};
-pub use receipt::{evaluate_audited, AuditConfig, DecisionReceipt};
+pub use receipt::{
+    evaluate_audited, AuditConfig, AuditError, DecisionReceipt, PolicyHashError,
+};
 pub use resolve::{
     resolve_from_path, resolve_from_path_with_limits, resolve_with_loader, LoadedSpec,
     ResolveError, ResolveLimits, DEFAULT_MAX_EXTENDS_DEPTH, DEFAULT_MAX_POLICY_DOCUMENT_BYTES,

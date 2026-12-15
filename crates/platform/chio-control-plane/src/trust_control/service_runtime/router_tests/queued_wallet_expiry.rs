@@ -10,12 +10,14 @@ use chio_credentials::{
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Poll;
 use tower::ServiceExt;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 const HANG_GUARD: Duration = Duration::from_secs(15);
 
 struct Wallet {
     _directory: tempfile::TempDir,
+    _issuers: PinnedPassportIssuers,
     state: TrustServiceState,
     path: PathBuf,
     passport: AgentPassport,
@@ -27,13 +29,13 @@ struct Wallet {
 fn passport(now: u64) -> TestResult<AgentPassport> {
     let subject = Keypair::from_seed(&[93; 32]);
     let scorecard = chio_reputation::compute_local_scorecard(
-        &subject.public_key().to_hex(),
+        &subject.public_key().id().to_hex(),
         now,
         &chio_reputation::LocalReputationCorpus::default(),
         &chio_reputation::ReputationConfig::default(),
     );
     let credential = chio_credentials::issue_reputation_credential(
-        &Keypair::from_seed(&[94; 32]),
+        &crate::passport_verifier::test_fixtures::reputation_issuer(94),
         scorecard,
         chio_credentials::ChioCredentialEvidence {
             query: chio_credentials::AttestationWindow {
@@ -82,6 +84,7 @@ impl Wallet {
             state.config.authority_seed_path = Some(seed);
         }
         state.config.passport_issuance_offers_file = Some(path.clone());
+        let issuers = pin_passport_fixture_issuers(&mut state)?;
         let now = state.finding_challenge_clock.unix_millis()?.as_secs();
         let passport = passport(now)?;
         let metadata = configured_passport_credential_issuer(&state.config)?;
@@ -92,6 +95,7 @@ impl Wallet {
             Some(CHIO_PASSPORT_SD_JWT_VC_CREDENTIAL_CONFIGURATION_ID),
             ttl,
             now,
+            &fixture_issuer_keys(),
         )?;
         let token = registry
             .redeem_pre_authorized_code(
@@ -102,6 +106,7 @@ impl Wallet {
                 },
                 now,
                 ttl,
+                &fixture_issuer_keys(),
             )?
             .access_token;
         let waiting = registry.issue_offer(
@@ -110,12 +115,14 @@ impl Wallet {
             Some(CHIO_PASSPORT_SD_JWT_VC_CREDENTIAL_CONFIGURATION_ID),
             ttl,
             now,
+            &fixture_issuer_keys(),
         )?;
         let code = waiting.offer.pre_authorized_code()?.to_string();
         let expires_at = waiting.expires_at;
         registry.save_for_issuance(&path)?;
         Ok(Self {
             _directory: directory,
+            _issuers: issuers,
             state,
             path,
             passport,
@@ -393,7 +400,8 @@ fn final_wallet_queued_expiry_new_offer_starts_after_worker_wait() -> TestResult
 }
 
 #[test]
-fn final_wallet_queued_expiry_healthy_token_and_signed_credential_progress() -> TestResult {
+fn final_wallet_queued_expiry_healthy_token_progresses_and_portable_credential_is_refused(
+) -> TestResult {
     let runtime = runtime()?;
     runtime.block_on(async {
         let wallet = Wallet::new(3_600)?;
@@ -412,21 +420,20 @@ fn final_wallet_queued_expiry_healthy_token_and_signed_credential_progress() -> 
             Json(wallet.request()),
         )
         .await;
-        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await?;
-        let credential: chio_credentials::Oid4vciCredentialResponse =
-            serde_json::from_slice(&body)?;
-        assert_eq!(credential.format, CHIO_PASSPORT_SD_JWT_VC_FORMAT);
-        assert!(serde_json::to_value(&credential)?
-            .get("credential")
-            .is_some());
+        let text = String::from_utf8(body.to_vec())?;
+        assert!(
+            text.contains(crate::passport_verifier::PORTABLE_PASSPORT_ISSUANCE_UNAVAILABLE),
+            "{text}"
+        );
+        // The refusal leaves the entitlement in place.
         let registry = PassportIssuanceOfferRegistry::load(&wallet.path)?;
-        let consumed = registry.validate_credential_entitlement(
-            "https://wallet.example.test", &wallet.token,
+        registry.validate_credential_entitlement(
+            "https://wallet.example.test",
+            &wallet.token,
             wallet.state.finding_challenge_clock.unix_millis()?.as_secs(),
-        ).test_unwrap_err();
-        assert!(matches!(&consumed, CliError::Chio(error) if error.to_string() ==
-            CliError::cli_other_error("access token is not present in the issuance registry".to_string()).to_string()));
+        )?;
         Ok(())
     })
 }

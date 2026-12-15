@@ -25,7 +25,7 @@ pub(crate) async fn handle_credit_scorecard_report(
         Ok(enrollment) => enrollment,
         Err(error) => return error.into_response(),
     };
-    let keypair = match load_behavioral_feed_signing_keypair(
+    let keypair = match load_report_signer::<CreditScorecardReport>(
         state.config.authority_seed_path.as_deref(),
         state.config.authority_db_path.as_deref(),
     ) {
@@ -396,7 +396,7 @@ pub(crate) async fn handle_credit_provider_risk_package_report(
         Ok(enrollment) => enrollment,
         Err(error) => return error.into_response(),
     };
-    let keypair = match load_behavioral_feed_signing_keypair(
+    let keypair = match load_report_signer::<CreditProviderRiskPackage>(
         state.config.authority_seed_path.as_deref(),
         state.config.authority_db_path.as_deref(),
     ) {

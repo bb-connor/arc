@@ -3,11 +3,8 @@ use chio_appraisal::{
     verify_runtime_attestation_record, RuntimeAttestationAppraisal,
     RuntimeAttestationAppraisalReasonCode, RuntimeAttestationNormalizedClaimConfidence,
 };
-use chio_core::receipt::lineage::SignedExportEnvelope;
 use chio_kernel::operator_report::ComptrollerSurfaceReport;
 use chio_kernel::receipt_store::ReceiptTrustSource;
-
-pub type SignedComptrollerSurfaceReport = SignedExportEnvelope<ComptrollerSurfaceReport>;
 
 #[cfg(test)]
 #[path = "reports/attestation_authentication_tests.rs"]
@@ -110,7 +107,7 @@ pub fn build_signed_behavioral_feed(
     receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedBehavioralFeed, CliError> {
     let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<BehavioralFeedReport>(authority_seed_path, authority_db_path)?;
     let report = build_behavioral_feed_report(receipt_store, budget_db_path, query, receipt_trust)
         .map_err(|response| CliError::cli_other_error(response_status_text(&response)))?;
     enrollment.checked(|| SignedBehavioralFeed::sign(report, &keypair).map_err(Into::into))
@@ -124,7 +121,7 @@ pub fn build_signed_runtime_attestation_appraisal_report(
 ) -> Result<SignedRuntimeAttestationAppraisalReport, CliError> {
     let report = build_runtime_attestation_appraisal_report(runtime_assurance_policy, evidence)
         .map_err(|response| CliError::cli_other_error(response_status_text(&response)))?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<RuntimeAttestationAppraisalReport>(authority_seed_path, authority_db_path)?;
     SignedRuntimeAttestationAppraisalReport::sign(report, &keypair).map_err(Into::into)
 }
 
@@ -136,7 +133,7 @@ pub fn build_signed_runtime_attestation_appraisal_result(
 ) -> Result<SignedRuntimeAttestationAppraisalResult, CliError> {
     let result = build_runtime_attestation_appraisal_result(runtime_assurance_policy, request)
         .map_err(|response| CliError::cli_other_error(response_status_text(&response)))?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<RuntimeAttestationAppraisalResult>(authority_seed_path, authority_db_path)?;
     SignedRuntimeAttestationAppraisalResult::sign(result, &keypair).map_err(Into::into)
 }
 
@@ -202,11 +199,15 @@ fn build_runtime_attestation_appraisal_result(
         .map_err(|error| plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()))
 }
 
+/// Authenticate the imported result against the enrolled signers before any
+/// local policy is applied. An unresolved signer is refused.
 pub fn build_runtime_attestation_appraisal_import_report(
     request: &RuntimeAttestationAppraisalImportRequest,
     now: u64,
-) -> RuntimeAttestationAppraisalImportReport {
-    evaluate_imported_runtime_attestation_appraisal(request, now)
+    keys: &dyn chio_core::crypto::RoleKeyResolver,
+) -> Result<RuntimeAttestationAppraisalImportReport, CliError> {
+    evaluate_imported_runtime_attestation_appraisal(request, now, keys)
+        .map_err(|error| CliError::cli_other_error(error.to_string()))
 }
 
 fn build_behavioral_feed_report(
@@ -278,19 +279,6 @@ fn build_behavioral_feed_report(
     })
 }
 
-/// Sign an already-built comptroller surface projection with the behavioral-feed signing authority.
-pub fn build_signed_comptroller_surface_report(
-    report: ComptrollerSurfaceReport,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
-) -> Result<SignedComptrollerSurfaceReport, CliError> {
-    report
-        .validate_consistency()
-        .map_err(CliError::cli_other_error)?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
-    SignedComptrollerSurfaceReport::sign(report, &keypair).map_err(Into::into)
-}
-
 pub fn build_signed_exposure_ledger_report(
     receipt_store: &SqliteReceiptStore,
     authority_seed_path: Option<&Path>,
@@ -298,7 +286,7 @@ pub fn build_signed_exposure_ledger_report(
     query: &ExposureLedgerQuery,
 ) -> Result<SignedExposureLedgerReport, CliError> {
     let report = build_exposure_ledger_report(receipt_store, query).map_err(CliError::from)?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<ExposureLedgerReport>(authority_seed_path, authority_db_path)?;
     SignedExposureLedgerReport::sign(report, &keypair).map_err(Into::into)
 }
 
@@ -490,7 +478,7 @@ pub fn build_signed_credit_scorecard_report(
     receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedCreditScorecardReport, CliError> {
     let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<CreditScorecardReport>(authority_seed_path, authority_db_path)?;
     let report =
         build_credit_scorecard_report(receipt_store, budget_db_path, None, query, receipt_trust)
             .map_err(CliError::from)?;
@@ -505,7 +493,7 @@ pub fn build_signed_capital_book_report(
 ) -> Result<SignedCapitalBookReport, CliError> {
     let report =
         build_capital_book_report_from_store(receipt_store, query).map_err(CliError::from)?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<CapitalBookReport>(authority_seed_path, authority_db_path)?;
     SignedCapitalBookReport::sign(report, &keypair).map_err(Into::into)
 }
 
@@ -538,7 +526,7 @@ pub(crate) fn issue_signed_capital_execution_instruction_detailed(
         request,
         capital_authority,
     )?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = load_report_signer::<CapitalExecutionInstructionArtifact>(authority_seed_path, authority_db_path)?;
     SignedCapitalExecutionInstruction::sign(artifact, &keypair)
         .map_err(|error| TrustHttpError::internal(error.to_string()))
 }
@@ -577,7 +565,7 @@ pub(crate) fn issue_signed_capital_allocation_decision_detailed(
     receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedCapitalAllocationDecision, TrustHttpError> {
     let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)
+    let keypair = load_report_signer::<CapitalAllocationDecisionArtifact>(authority_seed_path, authority_db_path)
         .map_err(|error| TrustHttpError::internal(error.to_string()))?;
     let artifact = build_capital_allocation_decision_artifact_from_store(
         receipt_store,
@@ -965,71 +953,4 @@ fn build_capital_allocation_decision_artifact_from_store(
         evidence_refs,
         description,
     })
-}
-
-#[cfg(test)]
-mod reports_tests {
-    use super::*;
-    use chio_test_support::prelude::*;
-
-    #[test]
-    fn signed_comptroller_surface_report_verifies_and_is_canonical() {
-        use chio_kernel::operator_report::{
-            ComptrollerDecisionSummary, ComptrollerSurfaceReport, ComptrollerSurfaceSourceRefs,
-            OperatorReportQuery, COMPTROLLER_SURFACE_REPORT_SCHEMA,
-        };
-
-        let dir = std::env::temp_dir().join(format!("chio-signed-cs-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).test_expect("create temp dir");
-        let authority_seed_path = dir.join("authority.seed");
-        crate::load_or_create_authority_keypair(&authority_seed_path)
-            .test_expect("owner provisions comptroller report authority");
-
-        let report = ComptrollerSurfaceReport {
-            schema: COMPTROLLER_SURFACE_REPORT_SCHEMA.to_string(),
-            generated_at: 1_700_000_000,
-            filters: OperatorReportQuery::default(),
-            exposure_positions: vec![ExposureLedgerCurrencyPosition {
-                currency: "USD".to_string(),
-                governed_max_exposure_units: 4200,
-                reserved_units: 1000,
-                settled_units: 0,
-                pending_units: 0,
-                failed_units: 0,
-                provisional_loss_units: 0,
-                recovered_units: 0,
-                quoted_premium_units: 0,
-                active_quoted_premium_units: 0,
-            }],
-            decision_summary: ComptrollerDecisionSummary {
-                allow_count: 1,
-                deny_count: 1,
-                cancelled_count: 0,
-                incomplete_count: 0,
-            },
-            settlement_reconciliation: Default::default(),
-            budget_utilization: Default::default(),
-            source_refs: ComptrollerSurfaceSourceRefs::default(),
-            execution_nonce_ref: None,
-            hold_ref: None,
-        };
-
-        let signed =
-            build_signed_comptroller_surface_report(report, Some(&authority_seed_path), None)
-                .test_expect("build signed comptroller surface");
-        assert!(
-            signed
-                .verify_signature(&signed.signer_key)
-                .test_expect("verify"),
-            "signature must verify"
-        );
-        assert_eq!(signed.body.schema, "chio.comptroller.surface-report.v1");
-        let reserialized = serde_json::to_vec(&signed).test_expect("serialize envelope");
-        let parsed: SignedComptrollerSurfaceReport =
-            serde_json::from_slice(&reserialized).test_expect("parse");
-        assert!(parsed
-            .verify_signature(&parsed.signer_key)
-            .test_expect("verify parsed"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

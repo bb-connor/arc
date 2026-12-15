@@ -11,15 +11,8 @@ pub(super) fn validate_control_token(control_token: &str) -> Result<(), CliError
 pub(super) fn normalize_control_endpoint(endpoint: &str) -> Result<String, CliError> {
     let parsed = Url::parse(endpoint)
         .map_err(|error| std::io::Error::other(ControlEndpointParseError(error)))?;
-    let literal_loopback = match parsed.host() {
-        Some(url::Host::Ipv4(address)) => address.is_loopback(),
-        Some(url::Host::Ipv6(address)) => address.is_loopback(),
-        _ => false,
-    };
-    if parsed.scheme() != "https" && !(parsed.scheme() == "http" && literal_loopback) {
-        return Err(CliError::cli_other_error(
-            "control URL requires HTTPS or literal loopback HTTP",
-        ));
+    if !super::tls::allowed(parsed.scheme(), parsed.host_str().unwrap_or_default()) {
+        return Err(CliError::cli_other_error(super::tls::TRANSPORT_ERROR));
     }
     if !parsed.username().is_empty()
         || parsed.password().is_some()
@@ -100,7 +93,7 @@ mod transport_tests {
         for endpoint in [
             "http://example.com",
             "http://10.0.0.1",
-            "http://localhost",
+            "http://localhost.example",
             "https://user:private@localhost",
             "https://localhost/?token=private",
         ] {

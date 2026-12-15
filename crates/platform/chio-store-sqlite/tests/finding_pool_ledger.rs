@@ -8,7 +8,7 @@ use chio_core::capability::scope::{
 };
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_core::crypto::{
-    ensure_schema_role, sha256_hex, verify_wrapped, AuthorityRole, DisjointRoleKeys, KeyId, KeySet,
+    ensure_schema_role, sha256_hex, verify_wrapped, AuthorityRole, DisjointRoleKeys, KeySet,
     Keypair, PublicKey, RoleSigner, Signature,
 };
 use chio_core::receipt::body::{chio_receipt_id, ChioReceipt};
@@ -400,8 +400,9 @@ fn fixture_for_pool(
 /// key and the rotated key.
 fn pool_receipt_trust() -> ReceiptTrustSource {
     let keys = [99_u8, 100].map(|seed| Keypair::from_seed(&[seed; 32]).public_key());
-    let pins = DisjointRoleKeys::from_pins(keys.iter().map(|key| (AuthorityRole::Receipt, key.clone())))
-        .test_expect("pin kernel receipt keys");
+    let pins =
+        DisjointRoleKeys::from_pins(keys.iter().map(|key| (AuthorityRole::Receipt, key.clone())))
+            .test_expect("pin kernel receipt keys");
     ReceiptTrustSource::fixed(
         TrustedKernelKeys::new(keys, &pins).test_expect("trust kernel receipt keys"),
     )
@@ -498,16 +499,15 @@ impl FindingPurchaseVerifier for StaticPurchaseVerifier {
 
     fn resolve_purchase_subject(
         &self,
-        request_id: &str,
-        capability_id: &str,
+        caller: &FindingCallerBinding<'_>,
         purchase: &VerifiedFindingPurchase,
-        expected: &KeyId,
         usage: PurchaseSubjectUse,
     ) -> Result<PublicKey, FindingDenial> {
         let id = &self.purchase.purchase_intent_id;
+        let expected = caller.admission.subject();
         if purchase != &self.purchase
-            || request_id != format!("request:{id}")
-            || capability_id != format!("capability:{id}")
+            || caller.request.request_id != format!("request:{id}")
+            || caller.admission.id() != format!("capability:{id}")
         {
             return Err(FindingDenial::binding_mismatch(
                 "purchase subject request does not match the enrolled context",
@@ -521,7 +521,7 @@ impl FindingPurchaseVerifier for StaticPurchaseVerifier {
             .subject_pins
             .resolve_debit_authorities(id, self.tenant_id.as_deref(), usage)
             .map_err(|_| FindingDenial::authority_invalid("no purchase subject enrollment"))?;
-        if pins.purchaser.id() != *expected
+        if pins.purchaser.id() != expected
             || pins.purchaser.id() == pins.allocation.id()
             || pins.purchaser.to_text() != purchase.payer_key_hex
         {
@@ -534,14 +534,13 @@ impl FindingPurchaseVerifier for StaticPurchaseVerifier {
 
     fn verify_funding(
         &self,
+        caller: &FindingCallerBinding<'_>,
         purchase: &VerifiedFindingPurchase,
-        durable_operation_id: &str,
-        tenant_id: Option<&str>,
-        _caller: &PublicKey,
+        _caller_key: &PublicKey,
     ) -> Result<FindingPoolFunding, FindingDenial> {
         if purchase != &self.purchase
-            || tenant_id != self.tenant_id.as_deref()
-            || durable_operation_id.is_empty()
+            || caller.tenant_id != self.tenant_id.as_deref()
+            || caller.durable_operation_id.is_empty()
         {
             return Err(FindingDenial::binding_mismatch(
                 "funding lookup does not match the purchase context",
@@ -556,6 +555,7 @@ impl FindingPurchaseVerifier for StaticPurchaseVerifier {
 
     fn verify_purchase(
         &self,
+        _caller: &FindingCallerBinding<'_>,
         _view: &FindingPurchaseContextView<'_>,
     ) -> Result<VerifiedFindingPurchase, FindingDenial> {
         if self.reject_verification {
@@ -569,6 +569,7 @@ impl FindingPurchaseVerifier for StaticPurchaseVerifier {
 
     fn verify_purchase_admission(
         &self,
+        _caller: &FindingCallerBinding<'_>,
         _view: &FindingPurchaseContextView<'_>,
         _verified: &VerifiedFindingPurchase,
         _now_unix_secs: u64,
@@ -585,6 +586,7 @@ impl FindingPurchaseVerifier for StaticPurchaseVerifier {
 
     fn mark_capture_pending(
         &self,
+        _caller: &FindingCallerBinding<'_>,
         _verified: &VerifiedFindingPurchase,
         _marked_at_unix_secs: u64,
     ) -> Result<(), FindingDenial> {
@@ -1200,7 +1202,7 @@ fn cognition_market_pool_resigned_allocation_reuses_balance_and_retains_original
 }
 
 fn assert_pool_receipt(receipt: &ChioReceipt, pinned: &PublicKey) {
-    const SCHEMA: &str = "chio.finding.pool-mutation-receipt.v1";
+    const SCHEMA: &str = chio_core::receipt::body::CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA;
     ensure_schema_role(SCHEMA, AuthorityRole::FindingPool)
         .test_expect("mutation receipts must be registered for the FindingPool role");
     assert_eq!(receipt.signer, pinned.id());
@@ -2245,17 +2247,24 @@ fn cognition_market_kernel_refuses_pool_ledger_replacement() {
 fn sqlite_receipt_store_identity_survives_reopen() {
     let directory = tempfile::tempdir().test_expect("create receipt directory");
     let path = directory.path().join("receipts.sqlite3");
-    let first = SqliteReceiptStore::open_for_finding_pool(&path, rollback_anchor_root(), pool_receipt_trust())
-        .test_expect("open first receipt store");
+    let first = SqliteReceiptStore::open_for_finding_pool(
+        &path,
+        rollback_anchor_root(),
+        pool_receipt_trust(),
+    )
+    .test_expect("open first receipt store");
     let first_sink = first
         .durable_sink_id()
         .test_expect("read first durable sink identity")
         .to_owned();
     drop(first);
 
-    let reopened =
-        SqliteReceiptStore::open_existing_for_finding_pool(&path, rollback_anchor_root(), pool_receipt_trust())
-            .test_expect("reopen existing receipt store");
+    let reopened = SqliteReceiptStore::open_existing_for_finding_pool(
+        &path,
+        rollback_anchor_root(),
+        pool_receipt_trust(),
+    )
+    .test_expect("reopen existing receipt store");
     assert_eq!(reopened.durable_sink_id(), Some(first_sink.as_str()));
 }
 
@@ -2265,16 +2274,21 @@ fn independent_receipt_anchors_produce_distinct_sink_identities() {
     let first_anchor = rollback_anchor_tempdir("chio-first-receipt-anchor");
     let second_anchor = rollback_anchor_tempdir("chio-second-receipt-anchor");
     let path = directory.path().join("receipts.sqlite3");
-    let first = SqliteReceiptStore::open_for_finding_pool(&path, first_anchor.path(), pool_receipt_trust())
-        .test_expect("open receipt store with first anchor");
+    let first =
+        SqliteReceiptStore::open_for_finding_pool(&path, first_anchor.path(), pool_receipt_trust())
+            .test_expect("open receipt store with first anchor");
     let first_sink = first
         .durable_sink_id()
         .test_expect("read first anchored sink identity")
         .to_owned();
     drop(first);
 
-    let second = SqliteReceiptStore::open_existing_for_finding_pool(&path, second_anchor.path(), pool_receipt_trust())
-        .test_expect("open empty receipt clone with an independent anchor");
+    let second = SqliteReceiptStore::open_existing_for_finding_pool(
+        &path,
+        second_anchor.path(),
+        pool_receipt_trust(),
+    )
+    .test_expect("open empty receipt clone with an independent anchor");
     let second_sink = second
         .durable_sink_id()
         .test_expect("read second anchored sink identity");
@@ -2288,8 +2302,12 @@ fn cloned_receipt_database_cannot_reuse_the_ledger_sink_binding() {
     let clone_path = directory.path().join("receipts-restored.sqlite3");
     let ledger = open_qualified(directory.path().join("pool.sqlite3"), ledger_domain())
         .test_expect("open qualified pool ledger");
-    let first = SqliteReceiptStore::open_for_finding_pool(&receipt_path, rollback_anchor_root(), pool_receipt_trust())
-        .test_expect("open first receipt store");
+    let first = SqliteReceiptStore::open_for_finding_pool(
+        &receipt_path,
+        rollback_anchor_root(),
+        pool_receipt_trust(),
+    )
+    .test_expect("open first receipt store");
     let first_sink = first
         .durable_sink_id()
         .test_expect("read first durable sink identity")
@@ -2300,9 +2318,12 @@ fn cloned_receipt_database_cannot_reuse_the_ledger_sink_binding() {
     drop(first);
 
     std::fs::copy(&receipt_path, &clone_path).test_expect("clone receipt database snapshot");
-    let cloned =
-        SqliteReceiptStore::open_existing_for_finding_pool(&clone_path, rollback_anchor_root(), pool_receipt_trust())
-            .test_expect("open cloned receipt database");
+    let cloned = SqliteReceiptStore::open_existing_for_finding_pool(
+        &clone_path,
+        rollback_anchor_root(),
+        pool_receipt_trust(),
+    )
+    .test_expect("open cloned receipt database");
     let cloned_sink = cloned
         .durable_sink_id()
         .test_expect("read cloned durable sink identity");
@@ -2398,7 +2419,12 @@ fn in_memory_receipt_stores_never_advertise_a_durable_pool_sink() {
         if let Ok(ordinary) = SqliteReceiptStore::open(path, pool_receipt_trust()) {
             assert_eq!(ordinary.durable_sink_id(), None);
         }
-        assert!(SqliteReceiptStore::open_for_finding_pool(path, rollback_anchor_root(), pool_receipt_trust()).is_err());
+        assert!(SqliteReceiptStore::open_for_finding_pool(
+            path,
+            rollback_anchor_root(),
+            pool_receipt_trust()
+        )
+        .is_err());
     }
 }
 
