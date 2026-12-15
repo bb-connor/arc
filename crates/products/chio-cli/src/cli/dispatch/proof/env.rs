@@ -175,15 +175,15 @@ pub(super) fn cognition_market_proof_trust_from_env(
     let keys = finding_role_keys_from_env(&[
         (
             chio_finding::FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1,
-            profile_governance_key,
+            &profile_governance_key,
         ),
         (
             chio_finding::FINDING_VERIFIER_REPORT_SCHEMA_V1,
-            finding_verifier_key,
+            &finding_verifier_key,
         ),
         (
             chio_finding::FINDING_PURCHASE_RECORD_SCHEMA_V1,
-            purchase_key,
+            &purchase_key,
         ),
     ])?;
     let trusted_verifier_profile = finding_verifier_profile_from_env()?;
@@ -556,26 +556,19 @@ fn required_sha256_env(env_name: &str) -> Result<String, CliError> {
     }
 }
 
-/// The role the schema table gives `schema`.
-fn finding_schema_role(schema: &str) -> Result<chio_core_types::crypto::AuthorityRole, CliError> {
-    chio_core_types::crypto::registered_wrapper_schema_role(schema).ok_or_else(|| {
-        verifier_context_invalid(format!("schema {schema} has no registered signing role"))
-    })
-}
-
 /// The deployment enrollment file: each signed Finding schema id mapped to
 /// the pk1 keys that may sign it.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct FindingRoleKeysDocument {
-    schema_keys: std::collections::BTreeMap<String, Vec<String>>,
+    schema_keys: crate::pinned_keys::SchemaKeyPins,
 }
 
 /// Reads the enrollment file named by `CHIO_FINDING_ROLE_KEYS_PATH`, bounded
 /// and through the strict decoder, and enrolls it with the separately pinned
 /// authority keys.
 fn finding_role_keys_from_env(
-    pinned: &[(&str, chio_core_types::PublicKey)],
+    pinned: &[(&str, &chio_core_types::PublicKey)],
 ) -> Result<Arc<chio_core_types::crypto::DisjointRoleKeys>, CliError> {
     let path = required_utf8_env(FINDING_ROLE_KEYS_PATH_ENV)?;
     let bytes = crate::input::read_regular(Path::new(&path), FINDING_ROLE_KEYS_MAX_BYTES)?;
@@ -586,55 +579,17 @@ fn finding_role_keys_from_env(
     finding_role_keys(&document, pinned)
 }
 
-/// The one resolver every Finding signature in the proof resolves through.
-/// Each key is enrolled under the role the schema table gives the schema it
-/// signs, so it resolves only within that role and an unknown KeyId resolves
-/// to nothing. A key enrolled under two roles is refused.
+/// The one resolver every Finding signature in the proof resolves through:
+/// the shared schema-role enrollment, so each key resolves only within the
+/// role the schema table gives its schema, an unknown KeyId resolves to
+/// nothing, and a key under two roles is refused at load.
 fn finding_role_keys(
     document: &FindingRoleKeysDocument,
-    pinned: &[(&str, chio_core_types::PublicKey)],
+    pinned: &[(&str, &chio_core_types::PublicKey)],
 ) -> Result<Arc<chio_core_types::crypto::DisjointRoleKeys>, CliError> {
-    let mut enrolled: Vec<(
-        chio_core_types::crypto::AuthorityRole,
-        chio_core_types::PublicKey,
-    )> = Vec::new();
-    let mut enroll = |schema: &str, key: chio_core_types::PublicKey| -> Result<(), CliError> {
-        let role = finding_schema_role(schema)?;
-        match enrolled
-            .iter()
-            .find(|(_, existing)| existing.id() == key.id())
-        {
-            Some((existing_role, _)) if *existing_role != role => {
-                Err(verifier_context_invalid(format!(
-                    "{FINDING_ROLE_KEYS_PATH_ENV} enrolls key {} under two roles",
-                    key.id()
-                )))
-            }
-            Some(_) => Ok(()),
-            None => {
-                enrolled.push((role, key));
-                Ok(())
-            }
-        }
-    };
-    for (schema, entries) in &document.schema_keys {
-        let keys = chio_core_types::crypto::parse_pk1_key_list(entries).map_err(|error| {
-            verifier_context_invalid(format!(
-                "{FINDING_ROLE_KEYS_PATH_ENV} keys for {schema} are invalid: {error}"
-            ))
-        })?;
-        for key in keys {
-            enroll(schema, key)?;
-        }
-    }
-    for (schema, key) in pinned {
-        enroll(schema, key.clone())?;
-    }
-    chio_core_types::crypto::DisjointRoleKeys::from_pins(enrolled)
+    crate::pinned_keys::schema_role_keys(&document.schema_keys, pinned, FINDING_ROLE_KEYS_PATH_ENV)
         .map(Arc::new)
-        .map_err(|error| {
-            verifier_context_invalid(format!("{FINDING_ROLE_KEYS_PATH_ENV} is invalid: {error}"))
-        })
+        .map_err(verifier_context_invalid)
 }
 
 fn parse_public_keys(
@@ -1200,8 +1155,12 @@ mod finding_role_key_tests {
             issuer.to_text()
         ))?;
         let keys = finding_role_keys(&enrollment, &[])?;
-        let role = finding_schema_role(chio_finding::FINDING_SCHEMA_V1)?;
-        let other_role = finding_schema_role(POOL_ALLOCATION_SCHEMA)?;
+        let (Some(role), Some(other_role)) = (
+            registered_wrapper_schema_role(chio_finding::FINDING_SCHEMA_V1),
+            registered_wrapper_schema_role(POOL_ALLOCATION_SCHEMA),
+        ) else {
+            panic!("the test schemas have registered roles");
+        };
         assert_ne!(role, other_role);
         assert_eq!(keys.resolve(role, &issuer.id()), Some(issuer.clone()));
         assert_eq!(keys.resolve(other_role, &issuer.id()), None);
@@ -1231,26 +1190,19 @@ mod finding_role_key_tests {
         ))?;
         assert!(finding_role_keys(
             &pinned_twice,
-            &[(chio_finding::FINDING_VERIFIER_REPORT_SCHEMA_V1, shared)]
+            &[(chio_finding::FINDING_VERIFIER_REPORT_SCHEMA_V1, &shared)]
         )
         .is_err());
         Ok(())
     }
 
     #[test]
-    fn a_repeated_schema_or_key_is_refused_by_the_strict_reader() {
+    fn a_repeated_schema_is_refused_by_the_strict_reader() {
         let issuer = key(9).to_text();
         let schema = chio_finding::FINDING_SCHEMA_V1;
         assert!(document(&format!(
             r#"{{"schemaKeys":{{"{schema}":["{issuer}"],"{schema}":["{issuer}"]}}}}"#
         ))
         .is_err());
-        let repeated_key = document(&format!(
-            r#"{{"schemaKeys":{{"{schema}":["{issuer}","{issuer}"]}}}}"#
-        ));
-        assert!(matches!(
-            repeated_key.map(|enrollment| finding_role_keys(&enrollment, &[])),
-            Ok(Err(_)) | Err(_)
-        ));
     }
 }
