@@ -767,7 +767,7 @@ fn stored_external_time_anchor_is_refused_by_the_production_verifier() {
     let external = chio_core_types::canonical_json_bytes(&envelope).test_unwrap();
     assert!(matches!(
         SignedArtifactTimeAnchor::from_canonical_bytes(&external),
-        Err(KeyringError::UntrustedInput(
+        Err(chio_keyring::KeyringError::UntrustedInput(
             chio_core_types::canonical::UntrustedJsonError::Decode(_)
         ))
     ));
