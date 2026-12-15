@@ -725,7 +725,7 @@ impl FindingChallengeCoordinator {
         Ok(sha256_hex(&self.canonical_bytes(envelope)?))
     }
 
-    fn envelope_ref<T: chio_core::receipt::lineage::SignedExportPayload>(
+    fn envelope_ref<T: chio_core::receipt::lineage::SignedExportPayload + Clone>(
         &self,
         envelope: &chio_core::receipt::lineage::SignedExportEnvelope<T>,
     ) -> Result<SignedBodyRef, ChallengeCoordinatorError> {

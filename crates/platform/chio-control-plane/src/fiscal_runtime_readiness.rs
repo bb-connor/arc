@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{DisjointRoleKeys, RoleSigner};
 use chio_fiscal::{
     FiscalGenesisPolicy, FiscalRuntimeAdapter, FiscalRuntimeAdapterRegistry,
     FiscalRuntimeReadinessBuilder, VerifiedFiscalRuntimeReadiness,
@@ -32,6 +32,8 @@ pub enum FiscalRuntimeReadinessError {
     SelfTest { id: String, detail: String },
     #[error("fiscal runtime readiness artifact is invalid: {0}")]
     Fiscal(#[from] chio_fiscal::FiscalError),
+    #[error("fiscal runtime readiness signer is unavailable: {0}")]
+    Signer(#[from] chio_core::Error),
 }
 
 pub struct FiscalRuntimeIntegration {
@@ -118,7 +120,7 @@ impl FiscalRuntimeAssembler {
     pub fn self_test_and_sign(
         &self,
         policy: &FiscalGenesisPolicy,
-        anchor_key: &Keypair,
+        signer: &RoleSigner,
         readiness_sequence: u64,
         attested_at: u64,
         build_id: impl Into<String>,
@@ -130,9 +132,11 @@ impl FiscalRuntimeAssembler {
             runtime_registry: registry.clone(),
             attested_at,
         }
-        .sign(policy, anchor_key)?;
+        .sign(policy, signer)?;
+        // Verify under the signer's own pinned key, never a key the artifact carries.
+        let own = DisjointRoleKeys::from_pins([(signer.role(), signer.public_key()?)])?;
         Ok(VerifiedFiscalRuntimeReadiness::verify(
-            signed, policy, registry,
+            signed, policy, registry, &own,
         )?)
     }
 
@@ -161,6 +165,13 @@ mod tests {
         Ok(serde_json::from_slice(&std::fs::read(path)?)?)
     }
 
+    fn readiness_signer() -> RoleSigner {
+        RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Subject,
+            Arc::new(chio_core::crypto::Keypair::from_seed(&[8; 32])),
+        )
+    }
+
     fn integrations() -> TestResult<Vec<FiscalRuntimeIntegration>> {
         REQUIRED_FISCAL_RUNTIME_INTEGRATIONS
             .iter()
@@ -175,7 +186,7 @@ mod tests {
             assembler.self_test_and_build_registry("build-1", "chio.fiscal.runtime.v1")?;
         let readiness = assembler.self_test_and_sign(
             &policy()?,
-            &Keypair::from_seed(&[8; 32]),
+            &readiness_signer(),
             1,
             55,
             "build-1",
@@ -223,7 +234,7 @@ mod tests {
         assert!(matches!(
             assembler.self_test_and_sign(
                 &policy()?,
-                &Keypair::from_seed(&[8; 32]),
+                &readiness_signer(),
                 1,
                 55,
                 "build-1",

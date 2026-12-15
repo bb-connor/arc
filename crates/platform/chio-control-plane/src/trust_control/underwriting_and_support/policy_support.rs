@@ -48,8 +48,8 @@ pub(crate) fn build_underwriting_policy_input(
                 generated_at,
                 receipt_trust,
             )
-            .map(underwriting_reputation_from_behavioral_summary)
-            .map_err(|error| TrustHttpError::internal(error.to_string()))?,
+            .map_err(|error| TrustHttpError::internal(error.to_string()))
+            .and_then(underwriting_reputation_from_behavioral_summary)?,
         ),
         None => None,
     };
@@ -162,15 +162,24 @@ pub(crate) fn build_underwriting_compliance_evidence(
 
 fn underwriting_reputation_from_behavioral_summary(
     summary: chio_kernel::BehavioralFeedReputationSummary,
-) -> UnderwritingReputationEvidence {
-    UnderwritingReputationEvidence {
+) -> Result<UnderwritingReputationEvidence, TrustHttpError> {
+    // The signed evidence carries parts per million. A non-finite local
+    // score has no ppm form, so the report is refused.
+    let effective_score_ppm = chio_core::ppm::Ppm::from_fraction(summary.effective_score)
+        .ok_or_else(|| {
+            TrustHttpError::internal(format!(
+                "behavioral reputation score for `{}` is not finite",
+                summary.subject_key
+            ))
+        })?;
+    Ok(UnderwritingReputationEvidence {
         subject_key: summary.subject_key,
-        effective_score: summary.effective_score,
+        effective_score_ppm,
         probationary: summary.probationary,
         resolved_tier: summary.resolved_tier,
         imported_signal_count: summary.imported_signal_count,
         accepted_imported_signal_count: summary.accepted_imported_signal_count,
-    }
+    })
 }
 
 fn resolve_underwriting_certification_evidence(
@@ -348,13 +357,13 @@ fn derive_underwriting_signals(
                 evidence_refs: vec![reputation_ref.clone()],
             });
         }
-        if reputation.effective_score < 0.4 {
+        if reputation.effective_score_ppm.get() < 400_000 {
             signals.push(UnderwritingSignal {
                 class: UnderwritingRiskClass::Elevated,
                 reason: UnderwritingReasonCode::LowReputation,
                 description: format!(
                     "effective local reputation score {:.4} is below the baseline threshold",
-                    reputation.effective_score
+                    reputation.effective_score_ppm.fraction()
                 ),
                 evidence_refs: vec![reputation_ref.clone()],
             });

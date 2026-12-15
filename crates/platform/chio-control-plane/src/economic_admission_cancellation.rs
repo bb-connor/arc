@@ -132,8 +132,10 @@ impl EconomicAdmissionCancellationCoordinator {
                     "recovery lease expiry overflowed I-JSON".to_owned(),
                 )
             })?;
-        let receipt_signer = ReceiptSigner::new(&self.receipt_signer).map_err(|error| {
-            EconomicAdmissionCancellationError::InvalidConfiguration(error.to_string())
+        let receipt_signer = ReceiptSigner::new(&self.receipt_signer).map_err(|_| {
+            EconomicAdmissionCancellationError::InvalidConfiguration(
+                "cancellation projections must be signed by the Receipt role".to_owned(),
+            )
         })?;
         let coordinator_key = receipt_signer
             .public_key()
@@ -838,7 +840,8 @@ mod tests {
         };
         let projection = verified_economic_cancellation_projection(operation, context, advance)?;
         let role_signer = original.receipt_signer();
-        let signer = ReceiptSigner::new(&role_signer)?;
+        let signer =
+            ReceiptSigner::new(&role_signer).map_err(|_| "fixture signer is not a Receipt role")?;
         let authority = original.resolve(operation.binding(), AdmissionAuthorityUse::Fresh)?;
         let envelope = SignedAdmissionTerminalProjectionV1::from_verified(
             operation,
