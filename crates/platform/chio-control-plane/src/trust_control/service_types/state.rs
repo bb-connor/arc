@@ -29,6 +29,18 @@ pub(crate) struct TrustServiceState {
     /// Partner issuer keys from `config.trusted_partner_issuers_file`, loaded
     /// and validated once at startup. Empty accepts own authority keys only.
     pub(crate) trusted_partner_issuer_keys: Arc<[chio_core::crypto::PublicKey]>,
+    /// Signers from `config.runtime_attestation_import_signers_file`, loaded
+    /// once at startup. `None` refuses every appraisal import.
+    pub(crate) runtime_attestation_import_keys:
+        Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
+    /// The TrustServiceAttestation signer from its role seed, loaded once at
+    /// startup. Verifiers read its key here instead of reloading the seed.
+    pub(crate) trust_service_attestation:
+        Option<Arc<crate::trust_control::attestation_import_signers::TrustServiceAttestation>>,
+    /// Subject signers from `config.trusted_passport_verifier_policy_keys_file`,
+    /// loaded once at startup. `None` refuses every registry verifier policy.
+    pub(crate) trusted_passport_verifier_policy_keys:
+        Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
     /// The single receipt store for `config.receipt_db_path`, opened before
     /// serving. Handlers share it and its one writer instead of opening a store
     /// (and seeding a writer) per request.
@@ -236,6 +248,27 @@ pub(crate) struct CachedBudgetUsage {
 }
 
 impl TrustServiceState {
+    /// The loaded TrustServiceAttestation signer and key, if provisioned.
+    pub(crate) fn trust_service_attestation(
+        &self,
+    ) -> Option<&crate::trust_control::attestation_import_signers::TrustServiceAttestation> {
+        self.trust_service_attestation.as_deref()
+    /// The one resolver for registry passport verifier policy signers. The
+    /// set is shared, so a registry write lane can carry it. No pinned set
+    /// refuses with the named unconfigured error.
+    pub(crate) fn passport_verifier_policy_keys(
+        &self,
+    ) -> Result<Arc<chio_core::crypto::DisjointRoleKeys>, CliError> {
+        self.trusted_passport_verifier_policy_keys
+            .clone()
+            .ok_or_else(|| {
+                CliError::cli_other_error(
+                    crate::passport_verifier::PASSPORT_VERIFIER_POLICY_SIGNERS_UNCONFIGURED
+                        .to_string(),
+                )
+            })
+    }
+
     pub(crate) fn optional_budget_store(&self) -> Result<Option<SqliteBudgetStore>, &'static str> {
         if let Some(authority_store) = self.joint_authority_store.as_ref() {
             if self.cluster.is_some() {

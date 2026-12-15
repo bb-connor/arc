@@ -56,6 +56,8 @@ pub const FINDING_PURCHASE_RESULT_SCHEMA: &str = "chio.finding.purchase-result.v
 pub const FINDING_PURCHASE_ERROR_SCHEMA: &str = "chio.finding.purchase-error.v1";
 
 /// Maximum canonical request size accepted at the public route.
+/// Refusal code when the operator has no independent tool custody.
+pub const FINDING_PURCHASE_CUSTODY_UNAVAILABLE: &str = "FINDING_PURCHASE_CUSTODY_UNAVAILABLE";
 pub const FINDING_PURCHASE_MAX_BODY_BYTES: usize = 16 * 1024;
 /// Maximum decoded purchased payload returned through this route. This is
 /// intentionally no smaller than the kernel's pre-settlement raw-outcome
@@ -494,6 +496,10 @@ pub enum FindingPurchaseExecutionError {
     Pending(String),
     #[error("purchase executor is temporarily unavailable: {0}")]
     Unavailable(String),
+    /// No independent tool custody is provisioned, so no purchase kernel can
+    /// be built with complete durable admission.
+    #[error("finding purchase tool custody is not provisioned")]
+    CustodyUnavailable,
     #[error("purchase executor failed: {0}")]
     Internal(String),
 }
@@ -1065,6 +1071,13 @@ pub(crate) async fn handle_purchase_finding(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "purchase_executor_unavailable",
                 "finding purchase executor is temporarily unavailable",
+            );
+        }
+        Err(FindingPurchaseExecutionError::CustodyUnavailable) => {
+            return purchase_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                FINDING_PURCHASE_CUSTODY_UNAVAILABLE,
+                "finding purchase tool custody is not provisioned",
             );
         }
         Err(FindingPurchaseExecutionError::Internal(error)) => {

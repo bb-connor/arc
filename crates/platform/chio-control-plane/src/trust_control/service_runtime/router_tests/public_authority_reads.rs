@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use tower::ServiceExt;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -655,6 +656,7 @@ async fn token_redemption_redeems_an_issued_code_without_authority_writes() -> T
         None,
         3_600,
         issued_at,
+        &fixture_issuer_keys(),
     )?;
     let offers = fixture
         .state

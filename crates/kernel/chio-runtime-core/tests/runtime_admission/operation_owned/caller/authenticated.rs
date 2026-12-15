@@ -78,6 +78,7 @@ fn authenticated_caller_report_uses_original_runtime_claim_after_lease_expiry() 
         binding,
         request,
         invocations,
+        origins,
     } = fixture;
     drop(authority);
     drop(source);
@@ -94,6 +95,7 @@ fn authenticated_caller_report_uses_original_runtime_claim_after_lease_expiry() 
         binding,
         request,
         invocations,
+        origins,
     };
     let mut kernel = fixture.kernel_with_authorities(fixture.hook()?, true, false, authorities)?;
     nonce_config(&mut kernel);

@@ -217,17 +217,16 @@ pub(crate) fn build_credit_scorecard_report_with_context(
     )
     .map_err(|error| TrustHttpError::internal(error.to_string()))?;
 
-    inspection.imported_trust = Some(
-        reputation::build_imported_trust_report(
-            receipt_store,
-            &inspection.subject_key,
-            inspection.since,
-            inspection.until,
-            clock_now,
-            &inspection.scoring,
-        )
-        .map_err(|error| TrustHttpError::internal(error.to_string()))?,
-    );
+    inspection.imported_trust = reputation::build_imported_trust_report(
+        receipt_store,
+        None,
+        &inspection.subject_key,
+        inspection.since,
+        inspection.until,
+        clock_now,
+        &inspection.scoring,
+    )
+    .map_err(|error| TrustHttpError::internal(error.to_string()))?;
 
     let exposure_units =
         credit_scorecard_position_denominator(&exposure.positions).ok_or_else(|| {

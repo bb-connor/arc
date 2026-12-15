@@ -6,6 +6,7 @@
 use super::test_fixtures::{passport_issued_at, Fallible};
 use super::*;
 use crate::signed_input::MAX_SIGNED_FILE_BYTES;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -67,6 +68,7 @@ fn template() -> Fallible<PassportLifecycleRecord> {
             resolve_urls: vec!["https://status.example.test/older/".to_string()],
             cache_ttl_secs: Some(300),
         },
+        &fixture_issuer_keys(),
     )?)
 }
 
@@ -226,6 +228,7 @@ fn older_files_refuse_a_publish_that_adds_a_record() -> TestResult {
             &passport_issued_at(FRESH_SUBJECT_SEED, ISSUED_AT)?,
             PUBLISHED_AT + 2,
             PassportStatusDistribution::default(),
+            &fixture_issuer_keys(),
         )?;
         let result = outcome(registry.save(&path))?;
         println!("passport {shape:?}: publish {result}");
@@ -268,6 +271,7 @@ fn older_file_writes_compare_against_the_file_they_replace_now() -> TestResult {
         &passport_issued_at(FRESH_SUBJECT_SEED, ISSUED_AT)?,
         PUBLISHED_AT + 2,
         PassportStatusDistribution::default(),
+        &fixture_issuer_keys(),
     )?;
     current.save(&path)?;
     let before = fs::read(&path)?;

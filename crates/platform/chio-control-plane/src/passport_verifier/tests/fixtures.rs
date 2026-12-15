@@ -1,6 +1,8 @@
 //! Signed passports for registry tests.
 
 use super::*;
+use chio_core::Keypair;
+use chio_test_support::prelude::*;
 use chio_credentials::{
     build_agent_passport, issue_reputation_credential, AttestationWindow, ChioCredentialEvidence,
 };
@@ -8,6 +10,22 @@ use chio_credentials::{
 pub(crate) type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
 
 const ISSUER_SEED: u8 = 71;
+
+/// Every reputation issuer seed the registry and service fixtures sign
+/// passports with.
+const FIXTURE_ISSUER_SEEDS: [u8; 4] = [4, 5, ISSUER_SEED, 94];
+
+/// The Capability pins a fixture passport verifies under: one key per
+/// fixture issuer seed.
+pub(crate) fn fixture_issuer_keys() -> chio_core::crypto::DisjointRoleKeys {
+    chio_core::crypto::DisjointRoleKeys::from_pins(FIXTURE_ISSUER_SEEDS.iter().map(|seed| {
+        (
+            chio_core::crypto::AuthorityRole::Capability,
+            Keypair::from_seed(&[*seed; 32]).public_key(),
+        )
+    }))
+    .test_unwrap()
+}
 
 /// A passport for the subject derived from `subject_seed`, carrying one
 /// reputation credential from a fixed issuer, valid for two hours from

@@ -38,13 +38,14 @@ pub(crate) async fn handle_local_reputation(
         Ok(mut inspection) => {
             match reputation::build_imported_trust_report(
                 receipt_store,
+                None,
                 &inspection.subject_key,
                 inspection.since,
                 inspection.until,
                 clock_now,
                 &inspection.scoring,
             ) {
-                Ok(report) => inspection.imported_trust = Some(report),
+                Ok(report) => inspection.imported_trust = report,
                 Err(error) => {
                     return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
                 }
@@ -71,6 +72,10 @@ pub(crate) async fn handle_reputation_compare(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::ReputationWrite) {
         return response;
     }
+    let issuer_keys = match passport_issuer_keys(&state, &request.passport) {
+        Ok(keys) => keys,
+        Err(response) => return response,
+    };
     let Some(receipt_store) = state.receipt_store.as_deref() else {
         return plain_http_error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -112,13 +117,14 @@ pub(crate) async fn handle_reputation_compare(
     };
     let imported_trust = match reputation::build_imported_trust_report(
         receipt_store,
+        None,
         &local.subject_key,
         local.since,
         local.until,
         clock_now,
         &local.scoring,
     ) {
-        Ok(report) => Some(report),
+        Ok(report) => report,
         Err(error) => {
             return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
         }
@@ -126,6 +132,7 @@ pub(crate) async fn handle_reputation_compare(
     match reputation::build_reputation_comparison(
         local,
         &request.passport,
+        &issuer_keys,
         request.verifier_policy.as_ref(),
         match unix_timestamp_now() {
             Ok(now) => now,
@@ -177,16 +184,31 @@ pub(crate) async fn handle_issue_portable_negative_event(
     }
 }
 
+/// Refusal for portable reputation evaluation. Summaries and negative events
+/// are signed by other operators, so they verify only under a pinned partner
+/// issuer set, which the trust service does not hold. The service's own keys
+/// never stand in for an outside party's.
+pub(crate) const PORTABLE_REPUTATION_REQUIRES_PARTNER_ISSUERS: &str =
+    "PORTABLE_REPUTATION_REQUIRES_PARTNER_ISSUERS: portable reputation from other operators verifies only under a pinned partner issuer set, and none is configured";
+
 pub(crate) async fn handle_evaluate_portable_reputation(
     State(state): State<TrustServiceState>,
     headers: HeaderMap,
-    Json(request): Json<PortableReputationEvaluationRequest>,
+    Json(_request): Json<PortableReputationEvaluationRequest>,
 ) -> Response {
     if let Err(response) = validate_caller(&headers, &state.config, Scope::ReputationWrite) {
         return response;
     }
-    match service_runtime::reputation::evaluate_portable_reputation_request(&request) {
-        Ok(report) => Json(report).into_response(),
-        Err(error) => plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
-    }
+    portable_reputation_refusal()
 }
+
+fn portable_reputation_refusal() -> Response {
+    plain_http_error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        PORTABLE_REPUTATION_REQUIRES_PARTNER_ISSUERS,
+    )
+}
+
+#[cfg(test)]
+#[path = "reputation_tests.rs"]
+mod tests;

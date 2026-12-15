@@ -563,7 +563,10 @@ mod tests {
         created_at: u64,
         expires_at: u64,
     ) -> SignedPassportVerifierPolicy {
-        let signer = Keypair::from_seed(&[9u8; 32]);
+        let signer = chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Subject,
+            std::sync::Arc::new(Keypair::from_seed(&[9u8; 32])),
+        );
         chio_credentials::create_signed_passport_verifier_policy(
             &signer,
             policy_id,

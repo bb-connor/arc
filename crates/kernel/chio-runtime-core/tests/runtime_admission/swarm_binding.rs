@@ -100,7 +100,7 @@ impl BindingFixture {
         let response = self
             .kernel
             .evaluate_tool_call_blocking_with_metadata(request, Some(self.route_metadata()))?;
-        assert!(crate::verify_kernel_receipt(&kernel, &response.receipt)?);
+        assert!(crate::verify_kernel_receipt(&self.kernel, &response.receipt)?);
         Ok(response)
     }
     fn revalidate(&self, request: &ToolCallRequest, metadata: &serde_json::Value) -> TestResult {

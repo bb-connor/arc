@@ -304,6 +304,9 @@ async fn serve_async_inner(
         passport_revocation_oracle,
         partner_revocation_door: Arc::new(crate::trust_control::PartnerRevocationDoor::strict()),
         trusted_partner_issuer_keys: Default::default(),
+        runtime_attestation_import_keys: None,
+        trust_service_attestation: None,
+        trusted_passport_verifier_policy_keys: None,
         receipt_store,
         receipt_query_snapshots,
         receipt_query_lane: Arc::new(tokio::sync::Semaphore::new(4)),
@@ -343,6 +346,17 @@ async fn serve_async_inner(
     // so no request ever reads the pin file.
     state.trusted_partner_issuer_keys =
         crate::trust_control::passport_handlers::load_trusted_partner_issuers(&state.config)?;
+    state.runtime_attestation_import_keys =
+        crate::trust_control::attestation_import_signers::load(&state.config)?;
+    state.trust_service_attestation =
+        crate::trust_control::attestation_import_signers::load_attestation_signer(&state.config)?;
+    state.trusted_passport_verifier_policy_keys =
+        crate::passport_verifier::load_trusted_passport_verifier_policy_keys(
+            state.config.trusted_passport_verifier_policy_keys_file.as_deref(),
+        )?;
+    crate::trust_control::attestation_import_signers::refuse_shared_attestation_key(
+        &state.config,
+    )?;
     state.config.require_current_receipt_trust(&selected)?;
     drop(selected);
     let controller = Arc::new(ShutdownController::install());
@@ -662,13 +676,15 @@ mod windows_authority_tests {
             enterprise_providers_file: None,
             federation_policies_file: None,
             federation_identity: None,
-            runtime_attestation_import_signers: None,
+            runtime_attestation_import_signers_file: None,
+            trust_service_attestation_seed_path: None,
             scim_lifecycle_file: None,
             verifier_policies_file: None,
             verifier_challenge_db_path: None,
             passport_statuses_file: None,
             revocation_partners_file: None,
             trusted_partner_issuers_file: None,
+            trusted_passport_verifier_policy_keys_file: None,
             passport_issuance_offers_file: None,
             certification_registry_file: None,
             certification_discovery_file: None,

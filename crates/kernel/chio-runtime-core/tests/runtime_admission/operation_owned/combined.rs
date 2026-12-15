@@ -128,6 +128,7 @@ impl CombinedFixture {
             binding,
             request,
             invocations,
+            origins,
         } = inner;
         drop(source);
         drop(authority);
@@ -148,6 +149,7 @@ impl CombinedFixture {
                 binding,
                 request,
                 invocations,
+                origins,
             },
             origin_key,
             local_key,

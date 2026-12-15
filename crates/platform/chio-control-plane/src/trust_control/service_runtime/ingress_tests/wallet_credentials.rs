@@ -8,6 +8,7 @@ use chio_credentials::{
     OID4VCI_PRE_AUTHORIZED_GRANT_TYPE,
 };
 use std::sync::atomic::{AtomicUsize, Ordering};
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -62,7 +63,14 @@ impl WalletFixture {
         let passport = build_agent_passport(&subject_did, vec![credential])?;
         let metadata = default_oid4vci_passport_issuer_metadata("https://wallet.example.test")?;
         let mut registry = PassportIssuanceOfferRegistry::default();
-        let offer = registry.issue_offer(&metadata, passport, None, offer_ttl, issued_at)?;
+        let offer = registry.issue_offer(
+            &metadata,
+            passport,
+            None,
+            offer_ttl,
+            issued_at,
+            &fixture_issuer_keys(),
+        )?;
         let response = registry.redeem_pre_authorized_code(
             &metadata,
             &Oid4vciTokenRequest {
@@ -71,6 +79,7 @@ impl WalletFixture {
             },
             issued_at,
             token_ttl,
+            &fixture_issuer_keys(),
         )?;
         std::fs::write(&registry_path, canonical_json_bytes(&registry)?)?;
         assert_eq!(
