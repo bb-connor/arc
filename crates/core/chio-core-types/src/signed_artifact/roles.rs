@@ -77,6 +77,8 @@ const OTHER_ROLE_ROWS: &[(&str, AuthorityRole)] = &[
     ("chio.mcp.session-credential-call.v1", Receipt),
     ("chio.mcp.session-credential.v1", Receipt),
     ("chio.process.container-launch.v1", Receipt),
+    // Kernel receipt evidence the proof room verifies under pinned Receipt keys.
+    ("chio.proof-room.receipt-evidence.v1", Receipt),
     // Dispatch: Execution nonces and caller dispatch authorization.
     ("chio.execution_nonce.v1", Dispatch),
     ("chio.operation_execution_nonce.v1", Dispatch),

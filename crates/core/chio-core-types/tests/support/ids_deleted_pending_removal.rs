@@ -59,7 +59,6 @@ pub const IDS_DELETED_PENDING_REMOVAL: &[(&str, &str, Owner)] = &[
     ("chio.policy.activation-receipt-signature.v1", "DELETE (D2)", Owner::Wave(5, "chio-transaction-passport")),
     ("chio.policy.activation-receipt.v1", "DELETE (body tag)", Owner::Wave(5, "chio-transaction-passport")),
     ("chio.portable-agent-passport.v1", "DELETE (ruled, w1b 3.4)", Owner::Card("w2c-kernel-core")),
-    ("chio.proof-room.receipt-evidence.v1", "DELETE (D2)", Owner::Wave(5, "chio-proof-room")),
     ("chio.proof.first-run.capability-proof.v1", "DELETE (folded into `chio.capability.proof.v1`, which is D2 DELETE)", Owner::Wave(5, "chio-transaction-passport")),
     ("chio.proof.first-run.guard-report.v1", "DELETE (D2)", Owner::Wave(5, "chio-transaction-passport")),
     ("chio.regulatory.receipt-export.v1", "DELETE (D1)", Owner::Wave(4, "chio-http-core")),

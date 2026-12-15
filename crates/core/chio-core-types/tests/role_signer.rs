@@ -1395,7 +1395,7 @@ fn unsigned_envelope_tags_have_no_role() {
 fn role_table_matches_the_card() {
     use AuthorityRole::*;
     let expected: BTreeMap<AuthorityRole, usize> = [
-        (Receipt, 16),
+        (Receipt, 17),
         (Dispatch, 5),
         (Capability, 21),
         (Checkpoint, 1),
@@ -1447,7 +1447,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 279);
+    assert_eq!(schema_role_rows().len(), 280);
 }
 
 #[test]
@@ -1728,7 +1728,7 @@ fn role_rows_and_lists_partition_the_registry() {
             unsigned.len(),
             sealed.len()
         ),
-        (279, 2, 0, 63, 49, 2)
+        (280, 2, 0, 62, 49, 2)
     );
     assert_eq!(registry.len(), 395);
 }
