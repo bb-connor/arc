@@ -70,3 +70,21 @@ async fn control_socket_redacts_failed_store_appends() -> TestResult {
     assert!(!body.to_string().contains("serving-owner"));
     Ok(())
 }
+
+#[test]
+fn offline_append_without_the_kernel_receipt_key_refuses_by_name() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let refused = match offline(directory.path(), ControlOp::Status, None) {
+        Ok(response) => return Err(format!("offline append was not refused: {response}").into()),
+        Err(error) => error.to_string(),
+    };
+    assert!(
+        refused.contains(&format!(
+            "{OFFLINE_REQUIRES_RECEIPT_KEY}: no host is serving; pass --kernel-receipt-key"
+        )),
+        "{refused}"
+    );
+    // The refusal precedes the lease, so the state directory is untouched.
+    assert_eq!(std::fs::read_dir(directory.path())?.count(), 0);
+    Ok(())
+}

@@ -251,6 +251,14 @@ pub(crate) enum ProcessCommands {
         /// Refuse governed containment while stopped.
         #[arg(long)]
         forbid_containment: bool,
+        /// The kernel's enrolled Receipt key. Required only when no host is
+        /// serving: the offline append opens the authority database bound to it.
+        #[arg(
+            long = "kernel-receipt-key",
+            value_name = "PK1_PUBLIC_KEY",
+            value_parser = crate::cert::parse_trusted_pk1
+        )]
+        kernel_receipt_key: Option<chio_core::crypto::PublicKey>,
     },
     /// Resume a stopped kernel, naming the stopped head's epoch.
     Resume {
@@ -258,11 +266,27 @@ pub(crate) enum ProcessCommands {
         state: PathBuf,
         #[arg(long)]
         expected_epoch: u64,
+        /// The kernel's enrolled Receipt key. Required only when no host is
+        /// serving: the offline append opens the authority database bound to it.
+        #[arg(
+            long = "kernel-receipt-key",
+            value_name = "PK1_PUBLIC_KEY",
+            value_parser = crate::cert::parse_trusted_pk1
+        )]
+        kernel_receipt_key: Option<chio_core::crypto::PublicKey>,
     },
     /// Report the durable stop state of the host's kernel.
     StopStatus {
         #[arg(long)]
         state: PathBuf,
+        /// The kernel's enrolled Receipt key. Required only when no host is
+        /// serving: the offline append opens the authority database bound to it.
+        #[arg(
+            long = "kernel-receipt-key",
+            value_name = "PK1_PUBLIC_KEY",
+            value_parser = crate::cert::parse_trusted_pk1
+        )]
+        kernel_receipt_key: Option<chio_core::crypto::PublicKey>,
     },
     /// Run a declared worker application with persistent, bounded restart attempts (Linux).
     Run {
@@ -469,20 +493,32 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
                 state,
                 reason,
                 forbid_containment,
+                kernel_receipt_key,
             } => stop_control::run(
                 &state,
                 stop_control::Action::Stop {
                     reason,
                     allow_containment: !forbid_containment,
                 },
+                kernel_receipt_key.as_ref(),
             ),
             ProcessCommands::Resume {
                 state,
                 expected_epoch,
-            } => stop_control::run(&state, stop_control::Action::Resume { expected_epoch }),
-            ProcessCommands::StopStatus { state } => {
-                stop_control::run(&state, stop_control::Action::Status)
-            }
+                kernel_receipt_key,
+            } => stop_control::run(
+                &state,
+                stop_control::Action::Resume { expected_epoch },
+                kernel_receipt_key.as_ref(),
+            ),
+            ProcessCommands::StopStatus {
+                state,
+                kernel_receipt_key,
+            } => stop_control::run(
+                &state,
+                stop_control::Action::Status,
+                kernel_receipt_key.as_ref(),
+            ),
             ProcessCommands::PrepareBrokerCall {
                 receipt_keys,
                 state,
