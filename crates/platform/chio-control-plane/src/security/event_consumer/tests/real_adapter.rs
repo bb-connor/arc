@@ -1,4 +1,5 @@
 use super::*;
+use chio_core::crypto::PublicKey;
 use chio_test_support::prelude::TestResultOk;
 
 #[path = "real_adapter/kernel_review.rs"]
@@ -81,7 +82,8 @@ struct RealAdapterFixture {
     paths: RealAdapterPaths,
     operator_authority: Keypair,
     executor_signer: Keypair,
-    threshold_policy_authority: Keypair,
+    threshold_policy_authority: PublicKey,
+    operator_scope: ChioScope,
     threshold_requirement: ThresholdApprovalRequirement,
     finding: AuthoritativeCorrelatedFindingEvidence,
     plan: ReservedAttestedFindingResponsePlan,
@@ -148,7 +150,8 @@ fn build_real_adapter_runtime(
     paths: &RealAdapterPaths,
     operator_authority: &Keypair,
     executor_signer: &Keypair,
-    threshold_policy_authority: &Keypair,
+    threshold_policy_authority: &PublicKey,
+    operator_scope: &ChioScope,
     threshold_requirement: &ThresholdApprovalRequirement,
     finding: &AuthoritativeCorrelatedFindingEvidence,
     response_plan: &chio_security_types::ResponsePlan,
@@ -160,6 +163,7 @@ fn build_real_adapter_runtime(
         operator_authority,
         executor_signer,
         threshold_policy_authority,
+        operator_scope,
         threshold_requirement,
         finding,
         response_plan,
@@ -173,7 +177,8 @@ fn build_real_adapter_runtime_with_options(
     paths: &RealAdapterPaths,
     operator_authority: &Keypair,
     executor_signer: &Keypair,
-    threshold_policy_authority: &Keypair,
+    threshold_policy_authority: &PublicKey,
+    operator_scope: &ChioScope,
     threshold_requirement: &ThresholdApprovalRequirement,
     finding: &AuthoritativeCorrelatedFindingEvidence,
     response_plan: &chio_security_types::ResponsePlan,
@@ -247,7 +252,8 @@ fn build_real_adapter_runtime_with_options(
             threshold_requirement,
             finding,
             operator_authority: operator_authority.public_key(),
-            threshold_policy_authority: threshold_policy_authority.public_key(),
+            operator_scope,
+            threshold_policy_authority: threshold_policy_authority.clone(),
         },
         KernelStores {
             admission_operations: operation_store,
@@ -322,6 +328,7 @@ fn real_adapter_fixture_with_options(
         ..
     } = ActiveResponseArtifacts::build(mode, governed)
         .unwrap_or_else(|error| panic!("real adapter artifacts: {error}"));
+    let operator_scope = capability.scope.clone();
     let artifacts = AttestedFindingAdmissionArtifacts::new(
         artifact_ref.clone(),
         capability,
@@ -361,6 +368,7 @@ fn real_adapter_fixture_with_options(
         &operator_authority,
         &executor_signer,
         &threshold_policy_authority,
+        &operator_scope,
         &threshold_requirement,
         &finding,
         plan.response_plan(),
@@ -374,6 +382,7 @@ fn real_adapter_fixture_with_options(
         operator_authority,
         executor_signer,
         threshold_policy_authority,
+        operator_scope,
         threshold_requirement,
         finding,
         plan,

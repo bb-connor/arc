@@ -27,7 +27,7 @@ pub use aggregate::validate_issued_aggregate_family_root_response;
 mod export;
 pub use export::{
     ensure_capability_export_schema, sign_capability_export_with, sign_reputation_credential_with,
-    CAPABILITY_EXPORT_SCHEMAS, REPUTATION_CREDENTIAL_SCHEMA,
+    REPUTATION_CREDENTIAL_SCHEMA,
 };
 
 #[cfg(test)]
@@ -704,6 +704,23 @@ impl CapabilityAuthority for GovernedCapabilityAuthority {
         };
         CapabilityToken::sign_aggregate_family_root(body, max_invocations, &self.backend)
             .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))
+    }
+
+    /// Sign through the keyring Capability signer. The output key must be
+    /// this authority's key.
+    fn sign_capability_export(
+        &self,
+        schema_id: &str,
+        canonical: &CanonicalBytes<CanonicalJsonWitness>,
+    ) -> Result<SigningOutcome, KernelError> {
+        let expected = self.authority_key_id()?;
+        let outcome = sign_capability_export_with(&self.backend, schema_id, canonical)?;
+        if outcome.public_key.id() != expected {
+            return Err(KernelError::CapabilityIssuanceDenied(
+                "export signer differs from the governed authority key".into(),
+            ));
+        }
+        Ok(outcome)
     }
 
     fn issue_capability(

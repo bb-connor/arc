@@ -8,7 +8,7 @@ use chio_sqlite_file_identity::SqliteFileIdentity;
 
 /// Why a durable store file was refused.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum PrivateDbPathError {
+pub enum PrivateDbPathError {
     #[error("the store requires an owned, unaliased durable file")]
     InvalidPath,
     #[error("the store file identity changed")]

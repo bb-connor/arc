@@ -14,7 +14,7 @@ impl TestEnvGuard {
         Self(previous)
     }
 
-    fn remove(names: &[&'static str]) -> Self {
+    pub(super) fn remove(names: &[&'static str]) -> Self {
         let mut previous = Vec::with_capacity(names.len());
         for name in names {
             previous.push((*name, std::env::var_os(name)));

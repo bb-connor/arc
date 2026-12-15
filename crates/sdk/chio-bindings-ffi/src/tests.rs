@@ -169,6 +169,11 @@ fn abi2_error_numbers() {
         ffi_error_code_from_helper_code(ErrorCode::SignatureRejected),
         32
     );
+    assert_eq!(CHIO_FFI_ERROR_RECEIPT_PARAMETER_HASH_MISMATCH, 44);
+    assert_eq!(
+        ffi_error_code_from_helper_code(ErrorCode::ReceiptParameterHashMismatch),
+        44
+    );
     assert_eq!(CHIO_FFI_ERROR_SIGNER_KEY_MISMATCH, 33);
     assert_eq!(
         ffi_error_code_from_helper_code(ErrorCode::SignerKeyMismatch),
