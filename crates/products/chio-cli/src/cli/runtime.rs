@@ -1727,7 +1727,7 @@ pub(crate) fn cmd_trust_serve(
         revocation_partners_file: revocation_partners_file.map(Path::to_path_buf),
         trusted_partner_issuers_file: pin_files.trusted_partner_issuers,
         trusted_certifier_keys_file: pin_files.certifier_pins.trusted_certifier_keys_file,
-        trusted_checkpoint_keys_file: None,
+        trusted_checkpoint_keys_file: pin_files.checkpoint_pins.trusted_checkpoint_keys_file,
         passport_issuance_offers_file: passport_issuance_offers_file.map(Path::to_path_buf),
         certification_registry_file: certification_registry_file.map(Path::to_path_buf),
         certification_discovery_file: certification_discovery_file.map(Path::to_path_buf),
