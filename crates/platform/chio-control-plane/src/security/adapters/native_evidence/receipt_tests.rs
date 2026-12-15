@@ -69,10 +69,6 @@ fn authority(seed: u8) -> (Arc<SecurityReceiptAuthority>, Arc<CountingSigner>) {
     (Arc::new(authority), backend)
 }
 
-pub(super) fn receipt_authority(seed: u8) -> Arc<SecurityReceiptAuthority> {
-    authority(seed).0
-}
-
 #[derive(Default)]
 struct EvidenceStore {
     record: Mutex<Option<ChioReceipt>>,
@@ -202,7 +198,7 @@ fn invalid_post_sign_result_cannot_reach_append() {
 
 #[test]
 fn valid_resigning_of_the_same_body_cannot_replace_the_append_envelope() {
-    let signer = receipt_authority(73);
+    let signer = crate::test_keys::security_receipt_authority(73).test_expect("test key fixture");
     let request = request();
     let body = NativeSecurityReceiptSink::validate_request(&request).test_unwrap();
     let draft = NativeSecurityReceiptSink::expected_system_receipt(&body, signer.pinned().id())
@@ -225,7 +221,7 @@ fn valid_resigning_of_the_same_body_cannot_replace_the_append_envelope() {
 #[test]
 fn wrong_signature_on_an_otherwise_exact_record_is_not_a_proof() {
     let request = request();
-    let signer = receipt_authority(77);
+    let signer = crate::test_keys::security_receipt_authority(77).test_expect("test key fixture");
     let body = NativeSecurityReceiptSink::validate_request(&request).test_unwrap();
     let draft = NativeSecurityReceiptSink::expected_system_receipt(&body, signer.pinned().id())
         .test_unwrap();
@@ -252,7 +248,7 @@ fn wrong_signature_on_an_otherwise_exact_record_is_not_a_proof() {
 
 #[test]
 fn retained_proofs_reject_untrusted_keys_subjects_and_changed_metadata() {
-    let signer = receipt_authority(74);
+    let signer = crate::test_keys::security_receipt_authority(74).test_expect("test key fixture");
     let request = request();
     let body = NativeSecurityReceiptSink::validate_request(&request).test_unwrap();
     let draft = NativeSecurityReceiptSink::expected_system_receipt(&body, signer.pinned().id())
@@ -269,7 +265,10 @@ fn retained_proofs_reject_untrusted_keys_subjects_and_changed_metadata() {
     let mut extra = draft;
     extra.metadata.as_mut().test_unwrap()["extra"] = json!("unbound");
     let cases = [
-        (receipt_authority(75), valid),
+        (
+            crate::test_keys::security_receipt_authority(75).test_expect("test key fixture"),
+            valid,
+        ),
         (
             signer.clone(),
             ChioReceipt::sign(subject, &key).test_unwrap(),

@@ -355,7 +355,7 @@ fn install_live_status(fixture: &Fixture, finding_id: &str) {
             epoch_id: &epoch_id,
             root_hash: &root_hash,
             signed_epoch_bytes: b"purchase-status-epoch",
-            operator_key: "purchase-status-key",
+            operator_key: &hex64('c'),
             operator_key_epoch: 1,
             operator_authorization_sha256: STATUS_AUTHORIZATION_SHA256,
             generated_at: NOW - 2,

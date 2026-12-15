@@ -52,7 +52,7 @@ pub(crate) fn passport_from_issuers(
             &chio_reputation::ReputationConfig::default(),
         );
         credentials.push(issue_reputation_credential(
-            &Keypair::from_seed(&[*issuer_seed; 32]),
+            &crate::test_keys::capability_signer(*issuer_seed),
             scorecard,
             ChioCredentialEvidence {
                 query: AttestationWindow {

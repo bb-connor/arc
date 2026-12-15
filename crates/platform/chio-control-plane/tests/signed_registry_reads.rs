@@ -8,7 +8,7 @@ use chio_control_plane::scim_lifecycle::ScimLifecycleRegistry;
 use chio_control_plane::test_keys;
 use chio_control_plane::CliError;
 use chio_core::canonical::UntrustedJsonError;
-use chio_core::crypto::AuthorityRole;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -17,7 +17,11 @@ const REGISTRY_LIMIT: usize = 64 * 1024 * 1024;
 /// The federation registry verifies each signed policy against pinned
 /// FederationIdentity keys; the reader bounds hold with any pin set.
 fn load_federation(path: &Path) -> Result<FederationAdmissionPolicyRegistry, CliError> {
-    let keys = test_keys::pins(&[(AuthorityRole::FederationIdentity, 41)]);
+    let keys = DisjointRoleKeys::from_pins([(
+        AuthorityRole::FederationIdentity,
+        test_keys::public_key(41),
+    )])
+    .map_err(|error| CliError::cli_other_error(error.to_string()))?;
     FederationAdmissionPolicyRegistry::load(path, &keys)
 }
 

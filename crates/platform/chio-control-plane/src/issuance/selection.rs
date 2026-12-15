@@ -234,6 +234,54 @@ impl CapabilityIssuanceSource {
         })
     }
 
+    /// Issue a reputation credential for `subject` under this operation's
+    /// enrolled head. The issuance policy admits the subject and validity
+    /// first, so a refusal selects no head and contacts no signer. The batch
+    /// holds both publication guards through signing and the final freshness
+    /// check, and the outcome must come from the batch issuer.
+    ///
+    /// # Errors
+    /// Refuse a window that ends before it starts, a policy denial, an
+    /// unenrolled or retired head, a backend that does not sign reputation
+    /// credentials, and an outcome from any key but the batch issuer.
+    pub(crate) fn issue_reputation_credential(
+        &self,
+        subject: &PublicKey,
+        scorecard: chio_reputation::LocalReputationScorecard,
+        evidence: chio_credentials::ChioCredentialEvidence,
+        issued_at: u64,
+        valid_until: u64,
+    ) -> Result<chio_credentials::ReputationCredential, KernelError> {
+        let validity_seconds = valid_until.checked_sub(issued_at).ok_or_else(|| {
+            KernelError::CapabilityIssuanceDenied(
+                "reputation credential validity ends before it starts".to_string(),
+            )
+        })?;
+        if let Some(policy) = &self.policy {
+            policy.authorize_reputation_credential(subject, validity_seconds)?;
+        }
+        let credential_error = |error: chio_credentials::CredentialError| {
+            KernelError::CapabilityIssuanceFailed(error.to_string())
+        };
+        let batch = self.select()?;
+        let (unsigned, canonical) = chio_credentials::reputation_credential_signing_body(
+            &batch.issuer,
+            scorecard,
+            evidence,
+            None,
+            issued_at,
+            valid_until,
+        )
+        .map_err(credential_error)?;
+        let outcome = batch.authority.sign_reputation_credential(&canonical)?;
+        if outcome.public_key.as_bytes() != batch.issuer.as_bytes() {
+            return Err(KernelError::UntrustedIssuer);
+        }
+        self.require_current(&batch)?;
+        chio_credentials::complete_reputation_credential(unsigned, issued_at, outcome)
+            .map_err(credential_error)
+    }
+
     pub(super) fn issuance_policy(&self) -> Option<Arc<dyn chio_kernel::CapabilityIssuancePolicy>> {
         self.policy.clone()
     }

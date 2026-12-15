@@ -14,6 +14,7 @@ use chio_kernel::{
 use chio_security_types::ports::IsolationEpochId;
 use chio_store_sqlite::security_state::SqliteSecurityParticipantSource;
 use chio_store_sqlite::{SqliteAuthorityStore, SqliteReceiptStore};
+use chio_test_support::prelude::TestResultOk;
 
 mod capture;
 
@@ -33,10 +34,22 @@ mod process_recovery;
 
 pub(super) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-// The approval key stays independent of all four kernel slots on reopen.
-fn native_approval_keypair() -> Keypair {
-    Keypair::from_seed(&[211; 32])
+/// Whether `receipt` verifies under the Receipt key `kernel` has installed.
+pub(crate) fn receipt_verifies(
+    kernel: &ChioKernel,
+    receipt: &chio_core::receipt::body::ChioReceipt,
+) -> TestResult<bool> {
+    let key = kernel
+        .authority_snapshot()
+        .authorities()
+        .receipt()?
+        .public_key()
+        .map_err(|error| format!("Receipt key: {error:?}"))?;
+    Ok(receipt.verify_signature(&key)?)
 }
+
+// The approval key stays independent of all four kernel slots on reopen.
+const NATIVE_APPROVAL_SEED: u8 = 211;
 
 // The durable claimant is Dispatch. The returned value records Receipt.
 // Keep the installed selection independent of later kernel or store reads.
@@ -44,6 +57,8 @@ struct FixtureRoles {
     slots: Arc<chio_kernel::KernelAuthorities>,
     issuers: chio_core_types::crypto::KeySet,
     original: chio_kernel::KernelAuthoritySnapshot,
+    // Retained tool originals, kept across in-process kernel reopens.
+    origins: Arc<chio_kernel::test_support::RetainedTestOrigins>,
     #[cfg(unix)]
     capability: Keypair,
     #[cfg(unix)]
@@ -88,13 +103,19 @@ impl FixtureRoles {
             dispatch.public_key().as_bytes()
         );
         assert_eq!(
-            original.authorities().receipt()?.public_key()?.as_bytes(),
+            original
+                .authorities()
+                .receipt()?
+                .public_key()
+                .map_err(|error| format!("Receipt key: {error:?}"))?
+                .as_bytes(),
             receipt.public_key().as_bytes()
         );
         Ok(Self {
             slots,
             issuers,
             original,
+            origins: chio_kernel::test_support::RetainedTestOrigins::new(),
             #[cfg(unix)]
             capability,
             #[cfg(unix)]
@@ -104,8 +125,43 @@ impl FixtureRoles {
         })
     }
 
+    /// Validate retained native caller evidence against the original
+    /// authority this fixture's custody retained for `operation`.
+    fn validate_native_original(
+        &self,
+        evidence: &chio_kernel::caller_delivery::CallerDeliveryEvidenceV1,
+        operation: &chio_kernel::admission_operation::AdmissionOperationV1,
+        original: &chio_kernel::admission_operation::RetainedToolAdmissionRequestV1,
+        nonce: &chio_kernel::admission_operation::AdmissionExecutionNonceReservationV1,
+        frame: &chio_kernel::admission_operation::AdmissionCallerDispatchContextV1,
+    ) -> Result<
+        chio_kernel::admission_operation::NativeCallerReleaseCustodyV1,
+        chio_kernel::caller_delivery::CallerDeliveryError,
+    > {
+        use chio_kernel::admission_operation::{
+            AdmissionAuthorityUse, OriginalAdmissionAuthorities,
+        };
+        let authority = self
+            .origins
+            .resolve(operation.binding(), AdmissionAuthorityUse::Historical)
+            .map_err(|_| chio_kernel::caller_delivery::CallerDeliveryError::Binding)?;
+        evidence.validate_native_original(
+            &authority,
+            operation,
+            original,
+            nonce,
+            frame,
+            self.origins.as_ref(),
+        )
+    }
+
     fn receipt_key(&self) -> TestResult<chio_core::PublicKey> {
-        Ok(self.original.authorities().receipt()?.public_key()?)
+        Ok(self
+            .original
+            .authorities()
+            .receipt()?
+            .public_key()
+            .map_err(|error| format!("Receipt key: {error:?}"))?)
     }
 }
 
@@ -140,15 +196,20 @@ fn open_kernel(
     )?;
     kernel.set_governed_approval_policy(
         "native-flow-approval-tenant".into(),
-        vec![native_approval_keypair().public_key()],
+        vec![crate::test_keys::public_key(NATIVE_APPROVAL_SEED)],
     )?;
-    let receipts = SqliteReceiptStore::open(directory.join("receipts.db"))?;
+    let receipts = SqliteReceiptStore::open(
+        directory.join("receipts.db"),
+        crate::test_keys::receipt_trust(&[roles.receipt_key()?]).test_expect("test key fixture"),
+    )?;
     receipts.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
     kernel.set_receipt_store_handle(Arc::new(receipts))?;
     kernel.set_durable_admission_store(
         Arc::new(authority.admission_operation_store()),
         Arc::new(authority.tool_outcome_store()),
         authority.mutation_fence(),
+        roles.origins.clone(),
+        roles.origins.clone(),
     )?;
     kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
     kernel.set_revocation_store_handle(Arc::new(authority.revocation_store()));

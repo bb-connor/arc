@@ -79,6 +79,8 @@ pub(crate) const PASSPORT_ISSUANCE_OFFERS_PATH: &str = OID4VCI_PASSPORT_OFFERS_P
 pub(crate) const PASSPORT_ISSUANCE_TOKEN_PATH: &str = OID4VCI_PASSPORT_TOKEN_PATH;
 pub(crate) const PASSPORT_ISSUANCE_CREDENTIAL_PATH: &str = OID4VCI_PASSPORT_CREDENTIAL_PATH;
 pub(crate) const PASSPORT_STATUSES_PATH: &str = "/v1/passport/statuses";
+/// Trust-service passport creation under the enrolled Capability head.
+pub(crate) const PASSPORT_CREATE_PATH: &str = "/v1/passport/agent-passports";
 pub(crate) const PASSPORT_STATUS_PATH: &str = "/v1/passport/statuses/{passport_id}";
 pub(crate) const PASSPORT_STATUS_RESOLVE_PATH: &str = "/v1/passport/statuses/resolve/{passport_id}";
 pub(crate) const PUBLIC_PASSPORT_STATUS_RESOLVE_PATH: &str =

@@ -10,10 +10,10 @@
     "authorization": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema", "kernel_public_key", "executor", "invocation", "committed", "not_before_unix_ms", "expires_at_unix_ms"],
+      "required": ["schema", "signer", "executor", "invocation", "committed", "not_before_unix_ms", "expires_at_unix_ms"],
       "properties": {
         "schema": {"const": "chio.caller-dispatch-authorization.v1"},
-        "kernel_public_key": {"$ref": "#/$defs/callerPublicKey"},
+        "signer": {"$ref": "#/$defs/callerKeyId"},
         "executor": {"$ref": "#/$defs/callerExecutor"},
         "invocation": {
           "type": "object",
@@ -92,6 +92,7 @@
         "worker_profile": {"oneOf": [{"type": "null"}, {"type": "object", "additionalProperties": false, "required": ["kind", "launch_attempt", "launch_ref"], "properties": {"kind": {"const": "container"}, "launch_attempt": {"type": "integer", "minimum": 1, "maximum": 4294967295}, "launch_ref": {"type": "object", "additionalProperties": false, "required": ["record_id", "record_sha256"], "properties": {"record_id": {"$ref": "#/$defs/callerDigest"}, "record_sha256": {"$ref": "#/$defs/callerDigest"}}}}}]}
       }
     },
+    "callerKeyId": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "KeyId of the kernel signing key, 64 lowercase hex. Executors resolve it from keys they pin independently."},
     "callerPublicKey": {"type": "string", "minLength": 3460, "maxLength": 3460, "pattern": "^pk1\\.[A-Za-z0-9_-]*$"},
     "callerExecutor": {
       "type": "object",

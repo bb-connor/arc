@@ -999,7 +999,7 @@ fn create_receipt_schema(transaction: &rusqlite::Transaction<'_>) -> Result<(), 
                 receipt_id TEXT NOT NULL UNIQUE,
                 kernel_key_id TEXT NOT NULL CHECK (
                     typeof(kernel_key_id) = 'text' AND
-                    length(kernel_key_id) = 64 AND octet_length(kernel_key_id) = 64 AND
+                    length(kernel_key_id) = 64 AND octet_length(kernel_key_id) = 64 * octet_length('0') AND
                     instr(kernel_key_id, char(0)) = 0 AND
                     kernel_key_id NOT GLOB '*[^0-9a-f]*'
                 ),

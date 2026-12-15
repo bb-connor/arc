@@ -1,6 +1,6 @@
 use super::*;
 use crate::issuance::SqliteAuthorityHost;
-use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner, Signer};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Signer};
 use chio_kernel::authority::lifecycle::AuthorityKeyLifecycle;
 use chio_kernel::authority::replication::{
     AuthorityReplicationAnchor, SignedAuthoritySnapshot, SignedAuthorityTransition,
@@ -27,7 +27,7 @@ fn enrolled_config(path: &Path) -> TrustServiceConfig {
     // Select the complete peer policy and starting generation before either
     // signed transition is produced. The service receives only public pins.
     let [root, current, successor] =
-        PEER_KEYS.map(|seed| Keypair::from_seed(&[seed; 32]).public_key());
+        PEER_KEYS.map(crate::test_keys::public_key);
     let anchor = AuthorityReplicationAnchor::new(
         "cluster-fence".into(),
         AuthoritySnapshot {
@@ -72,12 +72,7 @@ fn peer_history(host: &SqliteAuthorityHost) -> (SignedAuthoritySnapshot, SignedA
     let anchor = enrollment.anchor();
     let initial = anchor.commitment().test_unwrap();
     let now = host.clock().unix_millis().test_unwrap().as_secs();
-    let [root, current, successor] = PEER_KEYS.map(|seed| {
-        RoleSigner::new(
-            AuthorityRole::Capability,
-            Arc::new(Keypair::from_seed(&[seed; 32])),
-        )
-    });
+    let [root, current, successor] = PEER_KEYS.map(crate::test_keys::capability_signer);
     let next_key = current.public_key().test_unwrap();
     let last_key = successor.public_key().test_unwrap();
     let first = SignedAuthorityTransition::sign(

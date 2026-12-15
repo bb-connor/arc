@@ -418,7 +418,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use chio_core::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
+    use chio_core::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, RoleSigner};
     use chio_core::economic_continuity::{
         qualify_generic_economic_state_batch_advance, EconomicAdmissionHandoffStateV1,
         EconomicAdmissionHandoffV1, EconomicContentV1, EconomicEffectSlotV1, EconomicEffectStateV1,
@@ -477,23 +477,16 @@ mod tests {
         }
     }
 
-    fn anchor_keypair(seed: u8) -> Keypair {
-        Keypair::from_seed(&[seed; 32])
-    }
-
     fn anchor_signer(seed: u8) -> RoleSigner {
-        RoleSigner::new(
-            AuthorityRole::EconomicAnchor,
-            Arc::new(anchor_keypair(seed)),
-        )
+        crate::test_keys::role_signer(seed, AuthorityRole::EconomicAnchor)
     }
 
     fn anchor_key_id() -> chio_core::crypto::KeyId {
-        anchor_keypair(0x41).public_key().id()
+        crate::test_keys::key_id(0x41)
     }
 
     fn pins_for(seed: u8, epoch: u64) -> Result<EconomicStateAnchorPins, EconomicStateAnchorError> {
-        let key = anchor_keypair(seed).public_key();
+        let key = crate::test_keys::public_key(seed);
         let id = key.id();
         let keys = DisjointRoleKeys::from_pins([(AuthorityRole::EconomicAnchor, key)])
             .map_err(|_| EconomicStateAnchorError::PinMismatch("test_role"))?;

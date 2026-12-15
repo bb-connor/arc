@@ -73,22 +73,12 @@ fn only_fresh_custody_returns_the_original_verified_attempt() -> TestResult {
     let (prior, historical) = enrollment.historical(binding)?;
     prior.require_binding(binding, Historical)?;
     historical.require_original_historical(binding, &fixture.request, &prior)?;
-    assert!(prior.require_binding(binding, Fresh).is_err());
-    assert!(historical
-        .require_original_attempt_fresh(binding, &prior)
-        .is_err());
-    assert!(historical
-        .require_original_attempt_fresh(binding, &authority)
-        .is_err());
-    assert!(recovery
-        .require_original_attempt_fresh(binding, &prior)
-        .is_err());
-    assert!(historical
-        .require_original_fresh(binding, &fixture.request, &authority)
-        .is_err());
-    assert!(recovery
-        .require_original_historical(binding, &fixture.request, &prior)
-        .is_err());
+    assert_store_fenced(prior.require_binding(binding, Fresh));
+    assert_fenced(historical.require_original_attempt_fresh(binding, &prior));
+    assert_fenced(historical.require_original_attempt_fresh(binding, &authority));
+    assert_fenced(recovery.require_original_attempt_fresh(binding, &prior));
+    assert_fenced(historical.require_original_fresh(binding, &fixture.request, &authority));
+    assert_fenced(recovery.require_original_historical(binding, &fixture.request, &prior));
     Ok(())
 }
 
@@ -99,20 +89,25 @@ fn lookup_refuses_a_different_tenant_or_request() -> TestResult {
     let (other, _) = enroll(&fixture.original, &fixture.request, "tenant-b")?;
     fixture.retained.validate_binding(&other)?;
     assert_ne!(other.operation_id(), fixture.binding.operation_id());
-    assert!(enrollment.historical(&other).is_err());
-    assert!(enrollment.fresh(&other, Lease::current(&other)).is_err());
+    assert_store_fenced(enrollment.historical(&other));
+    assert_store_fenced(enrollment.fresh(&other, Lease::current(&other)));
     let binding = &fixture.binding;
-    assert!(enrollment.fresh(binding, Lease::current(&other)).is_err());
+    assert_store_fenced(enrollment.fresh(binding, Lease::current(&other)));
     let (authority, recovery) = enrollment.fresh(binding, Lease::current(binding))?;
     let (prior, historical) = enrollment.historical(binding)?;
     fixture.request.arguments = serde_json::json!({"document": "B"});
-    assert!(capture(&fixture).is_err());
-    assert!(recovery
-        .require_original_fresh(binding, &fixture.request, &authority)
-        .is_err());
-    assert!(historical
-        .require_original_historical(binding, &fixture.request, &prior)
-        .is_err());
+    let changed = capture(&fixture).err();
+    assert!(
+        matches!(&changed, Some(AdmissionOperationStoreError::Invariant(detail))
+            if detail == "request differs from its retained admission material"),
+        "{changed:?}"
+    );
+    assert_request_differs(recovery.require_original_fresh(binding, &fixture.request, &authority));
+    assert_request_differs(historical.require_original_historical(
+        binding,
+        &fixture.request,
+        &prior,
+    ));
     Ok(())
 }
 
@@ -125,17 +120,11 @@ fn matching_bytes_and_snapshot_do_not_join_independent_captures() -> TestResult 
     let lease = Lease::current(binding);
     let (authority, _) = first.fresh(binding, lease.clone())?;
     let (_, recovery) = second.fresh(binding, lease)?;
-    assert!(recovery
-        .require_original_attempt_fresh(binding, &authority)
-        .is_err());
-    assert!(recovery
-        .require_original_fresh(binding, &fixture.request, &authority)
-        .is_err());
+    assert_fenced(recovery.require_original_attempt_fresh(binding, &authority));
+    assert_fenced(recovery.require_original_fresh(binding, &fixture.request, &authority));
     let (prior, _) = first.historical(binding)?;
     let (_, historical) = second.historical(binding)?;
-    assert!(historical
-        .require_original_historical(binding, &fixture.request, &prior)
-        .is_err());
+    assert_fenced(historical.require_original_historical(binding, &fixture.request, &prior));
     Ok(())
 }
 
@@ -159,14 +148,13 @@ fn capture_refuses_local_verification_and_substituted_pins() -> TestResult {
             &fixture.admission,
         ),
     ] {
-        assert!(OriginalToolEnrollment::capture(
+        assert_store_fenced(OriginalToolEnrollment::capture(
             &fixture.binding,
             snapshot,
             verified,
             &fixture.request,
             &fixture.retained,
-        )
-        .is_err());
+        ));
     }
     Ok(())
 }
@@ -184,13 +172,13 @@ fn capture_authenticates_the_envelope_even_when_the_row_agrees() -> TestResult {
         .matches_verified_token_body(&fixture.request.capability));
     (fixture.binding, fixture.retained) = enroll(&fixture.original, &fixture.request, "tenant-a")?;
     fixture.retained.validate_binding(&fixture.binding)?;
-    assert!(capture(&fixture).is_err());
+    assert_store_fenced(capture(&fixture));
 
     // A valid signature on a different body cannot reuse the original verification.
     fixture.request.capability = other;
     (fixture.binding, fixture.retained) = enroll(&fixture.original, &fixture.request, "tenant-a")?;
     fixture.retained.validate_binding(&fixture.binding)?;
-    assert!(capture(&fixture).is_err());
+    assert_store_fenced(capture(&fixture));
     Ok(())
 }
 
@@ -199,9 +187,12 @@ fn both_fresh_credentials_recheck_their_own_guard() -> TestResult {
     let fixture = Fixture::new()?;
     let enrollment = capture(&fixture)?;
     let binding = &fixture.binding;
-    assert!(enrollment
-        .fresh(binding, Arc::new(Lease::default()))
-        .is_err());
+    let unleased = enrollment.fresh(binding, Arc::new(Lease::default())).err();
+    assert!(
+        matches!(&unleased, Some(AdmissionOperationStoreError::Unavailable(detail))
+            if detail == "no lease"),
+        "{unleased:?}"
+    );
     let lease = Lease::current(binding);
     let (authority, recovery) = enrollment.fresh(binding, lease.clone())?;
     let (current, other) = enrollment.fresh(binding, Lease::current(binding))?;
@@ -209,16 +200,10 @@ fn both_fresh_credentials_recheck_their_own_guard() -> TestResult {
     recovery.require_original_attempt_fresh(binding, &current)?;
     other.require_original_attempt_fresh(binding, &authority)?;
     lease.retired.store(true, Ordering::Relaxed);
-    assert!(enrollment.fresh(binding, lease).is_err());
-    assert!(authority
-        .require_binding(binding, AdmissionAuthorityUse::Fresh)
-        .is_err());
-    assert!(recovery
-        .require_original_attempt_fresh(binding, &current)
-        .is_err());
-    assert!(other
-        .require_original_attempt_fresh(binding, &authority)
-        .is_err());
+    assert_store_fenced(enrollment.fresh(binding, lease));
+    assert_store_fenced(authority.require_binding(binding, AdmissionAuthorityUse::Fresh));
+    assert_fenced(recovery.require_original_attempt_fresh(binding, &current));
+    assert_fenced(other.require_original_attempt_fresh(binding, &authority));
     other.require_original_attempt_fresh(binding, &current)?;
     let (prior, historical) = enrollment.historical(binding)?;
     historical.require_original_historical(binding, &fixture.request, &prior)?;
@@ -276,10 +261,10 @@ fn approval_required_by_the_binding_alone_prevents_plain_capture() -> TestResult
     fixture.retained.validate_binding(&required)?;
     assert_eq!(required.replay_key(), binding.replay_key());
     assert_ne!(required.operation_id(), binding.operation_id());
-    assert!(plain.historical(&required).is_err());
-    assert!(plain.fresh(&required, Lease::current(&required)).is_err());
+    assert_store_fenced(plain.historical(&required));
+    assert_store_fenced(plain.fresh(&required, Lease::current(&required)));
     fixture.binding = required;
-    assert!(capture(&fixture).is_err());
+    assert_store_fenced(capture(&fixture));
     Ok(())
 }
 
@@ -292,10 +277,10 @@ fn plain_capture_cannot_downgrade_an_approved_attempt() -> TestResult {
     fixture
         .retained
         .validate_request_material(&fixture.request)?;
-    assert!(capture(&fixture).is_err());
+    assert_store_fenced(capture(&fixture));
     fixture.request = fixture.retained.request_for_revalidation().clone();
     assert!(fixture.request.approval_token.is_none());
-    assert!(capture(&fixture).is_err());
+    assert_store_fenced(capture(&fixture));
     Ok(())
 }
 
@@ -326,6 +311,6 @@ fn plain_capture_refuses_a_valid_transient_execution_nonce() -> TestResult {
     fixture
         .retained
         .validate_request_material(&fixture.request)?;
-    assert!(capture(&fixture).is_err());
+    assert_store_fenced(capture(&fixture));
     Ok(())
 }

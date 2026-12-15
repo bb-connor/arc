@@ -58,7 +58,7 @@ fn observed_edge() -> (ChioMcpEdge, Arc<RecordingObserver>, String) {
             ..McpEdgeConfig::default()
         },
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )

@@ -10,7 +10,7 @@ trace_generated_paths=(
   target/formal/receipt-trace/conformance.ndjson
   target/formal/receipt-trace/conformance.itf.json
   target/formal/receipt-trace/conformance-witness.itf.json
-  target/formal/receipt-trace/conformance-observer-key.txt
+  target/formal/receipt-trace/conformance-receipt-key.txt
   target/formal/receipt-trace/native-results.json
   target/formal/receipt-trace/native-report.md
   target/formal/receipt-trace/fixture-http.log
@@ -658,7 +658,7 @@ trace_generated = [
     "target/formal/receipt-trace/conformance.ndjson",
     "target/formal/receipt-trace/conformance.itf.json",
     "target/formal/receipt-trace/conformance-witness.itf.json",
-    "target/formal/receipt-trace/conformance-observer-key.txt",
+    "target/formal/receipt-trace/conformance-receipt-key.txt",
     "target/formal/receipt-trace/native-results.json",
     "target/formal/receipt-trace/native-report.md",
     "target/formal/receipt-trace/fixture-http.log",
@@ -753,7 +753,6 @@ bound_paths.extend(
         "formal/tla/RevocationPropagation.tla",
         "formal/tla/trace/TraceCheckRevocationPropagation.tla",
         "formal/tla/trace/TraceEvaluateRevocationPropagation.tla",
-        "formal/tla/trace/fixtures/native-conformance-observer-key.txt",
         "formal/tla/trace/negative-registry.toml",
     ]
 )
@@ -810,7 +809,7 @@ generated_paths = [
     "target/formal/receipt-trace/conformance.ndjson",
     "target/formal/receipt-trace/conformance.itf.json",
     "target/formal/receipt-trace/conformance-witness.itf.json",
-    "target/formal/receipt-trace/conformance-observer-key.txt",
+    "target/formal/receipt-trace/conformance-receipt-key.txt",
     "target/formal/receipt-trace/native-results.json",
     "target/formal/receipt-trace/native-report.md",
     "target/formal/receipt-trace/fixture-http.log",

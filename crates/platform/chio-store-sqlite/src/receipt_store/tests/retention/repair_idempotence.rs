@@ -51,6 +51,11 @@ fn repair_is_idempotent_when_watermark_already_covers_boundary(
                         tool_name TEXT, raw_json TEXT NOT NULL); \
                      INSERT OR IGNORE INTO archive.claim_receipt_log_entries \
                        SELECT * FROM main.claim_receipt_log_entries WHERE entry_seq <= 2; \
+                     INSERT OR IGNORE INTO archive.chio_tool_receipts \
+                       (seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be) \
+                       SELECT seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be FROM main.chio_tool_receipts \
+                       WHERE seq IN (SELECT source_seq FROM archive.claim_receipt_log_entries \
+                                     WHERE receipt_kind = 'tool_receipt'); \
                      DROP TRIGGER IF EXISTS chio_tool_receipts_reject_delete; \
                      DELETE FROM main.chio_tool_receipts WHERE seq <= 2; \
                      CREATE TRIGGER IF NOT EXISTS chio_tool_receipts_reject_delete \
