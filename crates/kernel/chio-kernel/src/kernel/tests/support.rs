@@ -51,6 +51,7 @@ pub(super) fn make_signed_receipt(snapshot: &KernelAuthoritySnapshot, id: &str) 
             subject: None,
         },
         content,
+        None,
     )
     .expect("sign receipt")
 }

@@ -195,7 +195,9 @@ pub fn sign_passport_revocation_root(
         .snapshot()
         .map_err(|error| PassportRevocationFeedError::OracleUnavailable(error.to_string()))?;
     require_snapshot_covers_registry(&snapshot, registry)?;
-    let root = snapshot.epoch_root();
+    let root = snapshot
+        .epoch_root()
+        .map_err(|error| PassportRevocationFeedError::OracleUnavailable(error.to_string()))?;
     if now_unix_ms < root.issued_at_unix_ms {
         return Err(PassportRevocationFeedError::ClockBehindOracle {
             now_unix_ms,

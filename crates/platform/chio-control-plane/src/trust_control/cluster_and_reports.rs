@@ -116,6 +116,7 @@ mod cluster_and_reports_tests {
             revocation_store,
             passport_revocation_oracle: None,
             partner_revocation_door: Arc::new(crate::trust_control::PartnerRevocationDoor::strict()),
+            trusted_partner_issuer_keys: Default::default(),
             receipt_store,
             receipt_query_snapshots: None,
             receipt_query_lane: Arc::new(tokio::sync::Semaphore::new(4)),

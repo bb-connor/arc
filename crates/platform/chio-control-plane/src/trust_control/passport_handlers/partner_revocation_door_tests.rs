@@ -1,7 +1,8 @@
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use super::oid4vp_issuer_fetch_tests::{
-    config_with, register_request, response_parts, state_with, BASE_UNIX_SECS,
+    config_with, direct_post_form, portable_holder_keys, portable_response, register_request,
+    response_parts, state_with, BASE_UNIX_SECS,
 };
 use super::*;
 
@@ -9,8 +10,8 @@ use axum::extract::{Form, State};
 use axum::http::HeaderValue;
 use chio_credentials::{
     build_agent_passport, create_passport_presentation_challenge_with_reference, credential_digest,
-    issue_chio_passport_sd_jwt_vc, issue_reputation_credential, passport_artifact_id,
-    present_agent_passport, respond_to_oid4vp_request, respond_to_passport_presentation_challenge,
+    issue_reputation_credential, passport_artifact_id, present_agent_passport,
+    respond_to_passport_presentation_challenge,
     AgentPassport, AttestationWindow, ChioCredentialEvidence, PassportPresentationChallengeArgs,
     PassportPresentationOptions, PassportPresentationResponse, PassportVerifierPolicy,
 };
@@ -19,6 +20,7 @@ use chio_revocation_oracle::{
     SqliteRevocationOracle,
 };
 use chio_security_types::clock::{Clock, ClockError, ClockReading, MonotonicInstant, UnixMillis};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeySet, RoleSigner};
 use chio_test_support::prelude::*;
 
 use crate::passport_revocation::passport_revocation_oracle_path;
@@ -186,6 +188,65 @@ struct Door {
     holder: Keypair,
     partners: Vec<serde_json::Value>,
     feed: PartnerFeed,
+    /// Every key that issued a credential in one of this door's passports,
+    /// pinned for Capability when the holder builds a presentation.
+    credential_issuers: Mutex<Vec<PublicKey>>,
+    /// Entries of the door's trusted-partner-issuer pin file.
+    pinned_partners: Vec<serde_json::Value>,
+    /// A Capability key the door's lineage retains only for verification,
+    /// as after a rotation.
+    retired: Keypair,
+    /// The kernel the issuance source observes; dropping it withdraws the
+    /// Capability lineage.
+    kernel: Option<chio_kernel::ChioKernel>,
+}
+
+/// A test kernel whose Capability slot is `slot`, which trusts `external` as
+/// a configured external Capability issuer when given, and retains `retired`
+/// for verification only, as after a rotation.
+fn lineage_kernel(
+    slot: &Keypair,
+    external: Option<&PublicKey>,
+    retired: &PublicKey,
+    clock: Arc<dyn Clock>,
+) -> (chio_kernel::ChioKernel, Arc<chio_kernel::KernelAuthorities>) {
+    let mut material = crate::kernel_builder::tests::inputs_with_capability(
+        Keypair::from_seed(&[41; 32]),
+        slot.clone(),
+    )
+    .test_unwrap();
+    if let Some(external) = external {
+        material.capability_issuers =
+            KeySet::from_untrusted_keys([external.clone()]).test_unwrap();
+    }
+    material.verify_only_keys = BTreeMap::from([(
+        AuthorityRole::Capability,
+        KeySet::from_untrusted_keys([retired.clone()]).test_unwrap(),
+    )]);
+    let slots = Arc::clone(&material.authorities);
+    let kernel = crate::build_kernel_with_clock(
+        crate::kernel_builder::tests::policy_fixture(),
+        material,
+        clock,
+    )
+    .test_unwrap();
+    (kernel, slots)
+}
+
+/// A verify-only issuance source: the kernel slot is the fixed test key, the
+/// door authority `own` is a configured external issuer, and `retired` is
+/// retained. Its signer selection always refuses.
+fn issuance_lineage(
+    own: &PublicKey,
+    retired: &PublicKey,
+    clock: Arc<dyn Clock>,
+) -> (chio_kernel::ChioKernel, Arc<crate::issuance::CapabilityIssuanceSource>) {
+    let (kernel, _) = lineage_kernel(&Keypair::from_seed(&[43; 32]), Some(own), retired, clock);
+    let source = Arc::new(crate::issuance::CapabilityIssuanceSource::new(
+        &kernel,
+        || Err(chio_kernel::KernelError::UntrustedIssuer),
+    ));
+    (kernel, source)
 }
 
 impl Door {
@@ -202,6 +263,13 @@ impl Door {
         let clock = StepClock::at(NOW_MS);
         let sync = ScriptedSync::new(Arc::clone(&clock), sync_advance_ms);
         let feed = PartnerFeed::new(dir.path(), PARTNER, authority.clone());
+        let retired = Keypair::generate();
+        let (kernel, source) = issuance_lineage(
+            &authority.public_key(),
+            &retired.public_key(),
+            clock.clone(),
+        );
+        config.capability_issuance = Some(source);
         let mut door = Self {
             dir,
             config,
@@ -211,6 +279,10 @@ impl Door {
             holder: Keypair::generate(),
             partners: Vec::new(),
             feed,
+            credential_issuers: Mutex::new(Vec::new()),
+            pinned_partners: Vec::new(),
+            retired,
+            kernel: Some(kernel),
         };
         door.add_partner(
             PARTNER,
@@ -220,6 +292,26 @@ impl Door {
             TTL_SECONDS,
         );
         door
+    }
+
+    /// Pins `issuers` for `partner_id` in the door's trusted-partner-issuer
+    /// file, so the challenge doors accept credentials they issued.
+    fn pin_partner_issuers(&mut self, partner_id: &str, issuers: &[&Keypair]) {
+        self.pinned_partners.push(serde_json::json!({
+            "partnerId": partner_id,
+            "issuerPublicKeys": issuers
+                .iter()
+                .map(|key| key.public_key().to_text())
+                .collect::<Vec<_>>(),
+        }));
+        let path = self.dir.path().join("trusted-partner-issuers.json");
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({ "partners": self.pinned_partners }))
+                .test_unwrap(),
+        )
+        .test_unwrap();
+        self.config.trusted_partner_issuers_file = Some(path);
     }
 
     fn registry(&self) -> std::path::PathBuf {
@@ -290,12 +382,74 @@ impl Door {
         .test_unwrap();
     }
 
+    /// Replaces the verify-only issuance source with the real signing one:
+    /// the door authority enrolled as the one-key head of a SQLite authority
+    /// in the door's tempdir (no cluster), signing through the shared test
+    /// head, over a kernel whose Capability slot is that key and which still
+    /// retains the rotated key.
+    fn enable_signing(&mut self) {
+        use crate::issuance::test_authority_head::{single_key_enrollment, TestAuthorityHead};
+        use crate::issuance::{CapabilityIssuanceSource, SqliteAuthorityHost};
+        let (kernel, slots) = lineage_kernel(
+            &self.authority,
+            None,
+            &self.retired.public_key(),
+            self.clock.clone(),
+        );
+        let path = self.dir.path().join("authority.sqlite3");
+        self.config.authority_db_path = Some(path.clone());
+        let policy = self
+            .config
+            .authority_replication_clock_policy()
+            .test_unwrap();
+        let (enrollment, publication) = single_key_enrollment(
+            "door-authority",
+            &self.authority.public_key(),
+            BASE_UNIX_SECS,
+        )
+        .test_unwrap();
+        let owner = TestAuthorityHead::new(
+            publication,
+            Some(Arc::new(self.authority.clone())),
+            false,
+        );
+        let enrollment = Arc::new(enrollment.with_local_head(owner.clone()));
+        let issuance = Arc::new(
+            CapabilityIssuanceSource::new_sqlite(
+                &kernel,
+                |clock| SqliteAuthorityHost::issuer(path, clock, policy, enrollment, owner.clone()),
+                move || Ok(Arc::clone(&slots)),
+                None,
+            )
+            .test_unwrap(),
+        );
+        let host = issuance.sqlite_host().test_unwrap();
+        chio_store_sqlite::authority::SqliteCapabilityAuthority::provision(
+            host.path(),
+            host.clock(),
+            host.policy(),
+            host.enrollment(),
+            Some(owner),
+        )
+        .test_unwrap();
+        self.config.sqlite_authority = Some(Arc::clone(host));
+        self.config.capability_issuance = Some(issuance);
+        self.kernel = Some(kernel);
+    }
+
     fn state(&self) -> TrustServiceState {
         let mut state = state_with(self.config.clone(), self.clock.clone());
+        if self.config.sqlite_authority.is_some() {
+            // The signing host admits only its own clock view.
+            state.finding_challenge_clock = self.config.authority_clock();
+        }
         state.partner_revocation_door = Arc::new(PartnerRevocationDoor::with_sync(Arc::clone(
             &self.sync,
         )
             as Arc<dyn PartnerMirrorSync>));
+        // As at startup: the pin file is loaded and validated once.
+        state.trusted_partner_issuer_keys =
+            load_trusted_partner_issuers(&self.config).test_unwrap();
         state
     }
 
@@ -305,11 +459,41 @@ impl Door {
 
     fn passport_until(&self, issuers: &[&Keypair], valid_until: u64) -> AgentPassport {
         let holder_did = chio_did::DidChio::for_public_key(&self.holder.public_key()).to_string();
+        let mut known = self.credential_issuers.lock().test_unwrap();
+        for issuer in issuers {
+            if !known.contains(&issuer.public_key()) {
+                known.push(issuer.public_key());
+            }
+        }
         let credentials = issuers
             .iter()
             .map(|issuer| issued_credential(issuer, &self.holder, valid_until))
             .collect();
         build_agent_passport(&holder_did, credentials).test_unwrap()
+    }
+
+    /// The holder's presentation of `passport` for `challenge` at `at`.
+    fn presentation(
+        &self,
+        passport: &AgentPassport,
+        challenge: &PassportPresentationChallenge,
+        at: u64,
+    ) -> PassportPresentationResponse {
+        let issuers = self.credential_issuers.lock().test_unwrap().clone();
+        let keys = DisjointRoleKeys::from_pins(
+            issuers
+                .into_iter()
+                .map(|key| (AuthorityRole::Capability, key)),
+        )
+        .test_unwrap();
+        respond_to_passport_presentation_challenge(
+            &RoleSigner::new(AuthorityRole::Subject, Arc::new(self.holder.clone())),
+            passport,
+            challenge,
+            &keys,
+            at,
+        )
+        .test_unwrap()
     }
 
     fn challenge(
@@ -361,13 +545,7 @@ impl Door {
         challenge: &PassportPresentationChallenge,
     ) -> VerifyPassportChallengeRequest {
         VerifyPassportChallengeRequest {
-            presentation: respond_to_passport_presentation_challenge(
-                &self.holder,
-                passport,
-                challenge,
-                PRESENTED_AT,
-            )
-            .test_unwrap(),
+            presentation: self.presentation(passport, challenge, PRESENTED_AT),
             expected_challenge: Some(challenge.clone()),
         }
     }
@@ -383,13 +561,7 @@ impl Door {
         challenge: &PassportPresentationChallenge,
     ) -> Response {
         let request = VerifyPassportChallengeRequest {
-            presentation: respond_to_passport_presentation_challenge(
-                &self.holder,
-                passport,
-                challenge,
-                PRESENTED_AT,
-            )
-            .test_unwrap(),
+            presentation: self.presentation(passport, challenge, PRESENTED_AT),
             expected_challenge: None,
         };
         handle_public_verify_passport_challenge(State(self.state()), Json(request)).await
@@ -402,13 +574,7 @@ fn federated_issue_request(
     challenge: PassportPresentationChallenge,
 ) -> FederatedIssueRequest {
     FederatedIssueRequest {
-        presentation: respond_to_passport_presentation_challenge(
-            &door.holder,
-            passport,
-            &challenge,
-            PRESENTED_AT,
-        )
-        .test_unwrap(),
+        presentation: door.presentation(passport, &challenge, PRESENTED_AT),
         expected_challenge: challenge,
         capability: crate::policy::DefaultCapability {
             scope: chio_core::capability::scope::ChioScope::default(),
@@ -447,7 +613,7 @@ fn issued_credential(
     valid_until: u64,
 ) -> chio_credentials::ReputationCredential {
     issue_reputation_credential(
-        issuer,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer.clone())),
         chio_reputation::compute_local_scorecard(
             &holder.public_key().id().to_hex(),
             VALID_FROM,
@@ -540,25 +706,8 @@ async fn the_public_challenge_door_refuses_a_partner_revoked_passport() {
 #[tokio::test]
 async fn the_oid4vp_door_refuses_a_partner_revoked_passport() {
     let (door, passport) = door_with_revoked_passport();
-    let envelope = issue_chio_passport_sd_jwt_vc(
-        &passport,
-        ADVERTISE_URL,
-        &door.authority,
-        BASE_UNIX_SECS,
-        None,
-    )
-    .test_unwrap();
-    let request = register_request(&door.config, Vec::new(), BASE_UNIX_SECS);
-    let response_jwt =
-        respond_to_oid4vp_request(&door.holder, &envelope.compact, &request, BASE_UNIX_SECS)
-            .test_unwrap();
-    let response = handle_public_submit_oid4vp_response(
-        State(door.state()),
-        Form(Oid4vpDirectPostForm {
-            response: response_jwt,
-        }),
-    )
-    .await;
+    let (_, form) = oid4vp_submission(&door, &passport);
+    let response = handle_public_submit_oid4vp_response(State(door.state()), Form(form)).await;
     let passport_id = passport_artifact_id(&passport).test_unwrap();
     assert_refused(response, revoked(PARTNER, &passport_id)).await;
 }
@@ -575,8 +724,9 @@ async fn the_federated_issue_door_refuses_a_partner_revoked_passport() {
 
 #[tokio::test]
 async fn the_native_door_refuses_a_filtered_view_of_a_partner_revoked_passport() {
-    let door = Door::new(0);
+    let mut door = Door::new(0);
     let outsider = Keypair::generate();
+    door.pin_partner_issuers("outsider", &[&outsider]);
     let passport = door.passport(&[&door.authority, &outsider]);
     let partner_credential = passport
         .credentials
@@ -631,6 +781,16 @@ async fn the_native_door_matches_a_passport_issued_under_a_rotated_partner_key()
         .revoke(credential_revocation_key(&digest), NOW_MS - 1_000);
     door.mirror(PARTNER, &door.feed.publish(NOW_MS), NOW_MS);
 
+    // The rotated key is not pinned yet: refused before the partner door.
+    let challenge = door.challenge(None, VALID_FROM, VALID_UNTIL);
+    assert_bad_request(
+        door.service_door(door.service_request(&passport, &challenge))
+            .await,
+        PASSPORT_FOREIGN_ISSUER,
+    )
+    .await;
+
+    door.pin_partner_issuers(PARTNER, &[&retired]);
     let challenge = door.challenge(None, VALID_FROM, VALID_UNTIL);
     let response = door
         .service_door(door.service_request(&passport, &challenge))
@@ -696,6 +856,7 @@ async fn every_matched_mirror_is_rechecked_at_the_acceptance_instant() {
     let mut door = Door::new(61_000);
     let other = Keypair::generate();
     door.add_partner(OTHER_PARTNER, OTHER_ISSUER, &other, &[&other], TTL_SECONDS);
+    door.pin_partner_issuers(OTHER_PARTNER, &[&other]);
     door.mirror(PARTNER, &door.feed.publish(NOW_MS), NOW_MS);
     let other_feed = PartnerFeed::new(door.dir.path(), OTHER_PARTNER, other.clone());
     door.sync
@@ -760,8 +921,9 @@ async fn the_door_fails_closed_when_a_stale_partner_cannot_sync() {
 
 #[tokio::test]
 async fn the_door_passes_issuers_outside_the_registry_and_services_without_one() {
-    let door = Door::new(0);
+    let mut door = Door::new(0);
     let outsider = Keypair::generate();
+    door.pin_partner_issuers("outsider", &[&outsider]);
     let passport = door.passport(&[&outsider]);
     let challenge = door.challenge(None, VALID_FROM, VALID_UNTIL);
     assert_admitted(
@@ -835,22 +997,23 @@ async fn the_production_door_syncs_only_over_the_strict_transport() {
     );
 }
 
-/// The OID4VP response of `door`'s holder presenting `passport` to a fresh
-/// verifier request.
-fn oid4vp_submission(door: &Door, passport: &AgentPassport) -> (Oid4vpRequestObject, String) {
-    let envelope = issue_chio_passport_sd_jwt_vc(
+/// The OID4VP direct post of `door`'s holder presenting `passport` to a
+/// fresh verifier request, with the holder's CR-1 binding and keys.
+fn oid4vp_submission(
+    door: &Door,
+    passport: &AgentPassport,
+) -> (Oid4vpRequestObject, Oid4vpDirectPostForm) {
+    let holder = portable_holder_keys(&door.holder, passport, ADVERTISE_URL, BASE_UNIX_SECS);
+    let request = register_request(&door.config, Vec::new(), BASE_UNIX_SECS);
+    let response = portable_response(
         passport,
         ADVERTISE_URL,
         &door.authority,
+        &holder,
+        &request,
         BASE_UNIX_SECS,
-        None,
-    )
-    .test_unwrap();
-    let request = register_request(&door.config, Vec::new(), BASE_UNIX_SECS);
-    let response =
-        respond_to_oid4vp_request(&door.holder, &envelope.compact, &request, BASE_UNIX_SECS)
-            .test_unwrap();
-    (request, response)
+    );
+    (request, direct_post_form(response, &holder))
 }
 
 fn oid4vp_request_status(door: &Door, request: &Oid4vpRequestObject) -> String {
@@ -871,15 +1034,9 @@ async fn an_oid4vp_credential_that_expires_during_the_partner_sync_is_refused() 
     let door = Door::new(10_000);
     door.sync.publish(PARTNER, door.feed.publish(NOW_MS));
     let passport = door.passport_until(&[&door.authority], BASE_UNIX_SECS + 5);
-    let (request, response_jwt) = oid4vp_submission(&door, &passport);
+    let (request, form) = oid4vp_submission(&door, &passport);
 
-    let response = handle_public_submit_oid4vp_response(
-        State(door.state()),
-        Form(Oid4vpDirectPostForm {
-            response: response_jwt,
-        }),
-    )
-    .await;
+    let response = handle_public_submit_oid4vp_response(State(door.state()), Form(form)).await;
     let (status, body) = response_parts(response).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(door.sync.calls(), 1);
@@ -908,15 +1065,9 @@ async fn a_locally_revoked_oid4vp_passport_during_the_partner_sync_is_refused() 
         )
         .test_unwrap();
     });
-    let (request, response_jwt) = oid4vp_submission(&door, &passport);
+    let (request, form) = oid4vp_submission(&door, &passport);
 
-    let response = handle_public_submit_oid4vp_response(
-        State(door.state()),
-        Form(Oid4vpDirectPostForm {
-            response: response_jwt,
-        }),
-    )
-    .await;
+    let response = handle_public_submit_oid4vp_response(State(door.state()), Form(form)).await;
     let (status, body) = response_parts(response).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert!(body.contains("revoked"), "{body}");
@@ -927,6 +1078,7 @@ async fn a_locally_revoked_oid4vp_passport_during_the_partner_sync_is_refused() 
 /// `door` with a receipt store at its acceptance clock, for the federated
 /// lanes that read imported evidence or delegation lineage.
 fn with_receipts(door: &mut Door) -> Arc<chio_store_sqlite::SqliteReceiptStore> {
+    door.enable_signing();
     let path = door.dir.path().join("receipts.sqlite3");
     door.config.receipt_db_path = Some(path.clone());
     Arc::new(
@@ -956,13 +1108,7 @@ fn federated_request(
     upstream_capability_id: Option<String>,
 ) -> FederatedIssueRequest {
     FederatedIssueRequest {
-        presentation: respond_to_passport_presentation_challenge(
-            &door.holder,
-            passport,
-            challenge,
-            PRESENTED_AT,
-        )
-        .test_unwrap(),
+        presentation: door.presentation(passport, challenge, PRESENTED_AT),
         expected_challenge: challenge.clone(),
         capability: crate::policy::DefaultCapability {
             scope: chio_core::capability::scope::ChioScope::default(),
@@ -1242,7 +1388,8 @@ async fn the_extracted_federated_issue_refuses_an_unenforceable_lifecycle_policy
 
 #[tokio::test]
 async fn the_extracted_federated_issue_issues_like_the_route_and_consumes_each_challenge_once() {
-    let door = Door::new(0);
+    let mut door = Door::new(0);
+    door.enable_signing();
     door.mirror(PARTNER, &door.feed.publish(NOW_MS), NOW_MS);
     let passport = door.passport(&[&door.authority]);
     let route_challenge = door.challenge(Some("route"), VALID_FROM, VALID_UNTIL);
@@ -1408,13 +1555,11 @@ async fn a_submitted_challenge_issues_only_for_the_submitted_presentation() {
     let presentation = issuing.submission().presentation;
     assert_admitted(issuing.submit().await).await;
 
-    let other = respond_to_passport_presentation_challenge(
-        &issuing.door.holder,
+    let other = issuing.door.presentation(
         &issuing.passport,
         &issuing.challenge,
         PRESENTED_AT - 1,
-    )
-    .test_unwrap();
+    );
     assert_ne!(
         serde_json::to_value(&other).test_unwrap(),
         serde_json::to_value(&presentation).test_unwrap()
@@ -1440,4 +1585,259 @@ async fn a_directly_issued_challenge_refuses_a_second_issue_and_a_later_submit()
     )
     .await;
     assert_refused(issuing.submit().await, consumed("issue-without-submit")).await;
+}
+
+/// The 400 body a named presentation refusal carries.
+async fn assert_bad_request(response: Response, reason: &str) {
+    let (status, body) = response_parts(response).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).test_unwrap(),
+        serde_json::json!({ "error": reason })
+    );
+}
+
+/// An outsider with no pin is refused with the named 400 even when other
+/// partners are pinned.
+#[tokio::test]
+async fn a_presentation_with_a_foreign_credential_issuer_is_refused() {
+    let mut door = Door::new(0);
+    let pinned = Keypair::generate();
+    door.pin_partner_issuers(PARTNER, &[&pinned]);
+    let foreign = Keypair::generate();
+    let passport = door.passport(&[&door.authority, &pinned, &foreign]);
+    let challenge = door.challenge(None, VALID_FROM, VALID_UNTIL);
+    assert_bad_request(
+        door.service_door(door.service_request(&passport, &challenge))
+            .await,
+        PASSPORT_FOREIGN_ISSUER,
+    )
+    .await;
+    assert_eq!(door.sync.calls(), 0);
+}
+
+#[tokio::test]
+async fn a_presentation_without_a_verifier_policy_is_refused() {
+    let door = Door::new(0);
+    let passport = door.passport(&[&door.authority]);
+    let challenge = create_passport_presentation_challenge_with_reference(
+        PassportPresentationChallengeArgs {
+            verifier: ADVERTISE_URL.to_owned(),
+            challenge_id: Some("no-policy".to_owned()),
+            nonce: "partner-door-nonce".to_owned(),
+            issued_at: VALID_FROM,
+            expires_at: VALID_UNTIL,
+            options: PassportPresentationOptions::default(),
+            policy_ref: None,
+            policy: None,
+        },
+    )
+    .test_unwrap();
+    PassportVerifierChallengeStore::open(
+        configured_verifier_challenge_db_path(&door.config).test_unwrap(),
+    )
+    .test_unwrap()
+    .register(&challenge)
+    .test_unwrap();
+    assert_bad_request(
+        door.service_door(door.service_request(&passport, &challenge))
+            .await,
+        PASSPORT_VERIFICATION_MISSING_POLICY,
+    )
+    .await;
+    assert_eq!(door.sync.calls(), 0);
+}
+
+/// The trust service refuses to start on a pin file the loader refuses,
+/// one case per loader error, each with its named error. A service with pins
+/// but no Capability issuance authority refuses to start before reading them.
+#[test]
+fn startup_refuses_every_rejected_partner_issuer_pin_file() {
+    use super::trusted_partner_issuers::{
+        load_trusted_partner_issuer_keys, TrustedPartnerIssuersError as E,
+        PARTNER_PINS_WITHOUT_ISSUANCE_AUTHORITY,
+    };
+    let door = Door::new(0);
+    let pins = door.dir.path().join("trusted-partner-issuers.json");
+    let own = door
+        .config
+        .capability_issuance
+        .as_ref()
+        .test_unwrap()
+        .verification_keys()
+        .test_unwrap();
+    let partner = Keypair::generate().public_key();
+    let entry = |id: &str, keys: Vec<String>| {
+        serde_json::json!({ "partnerId": id, "issuerPublicKeys": keys })
+    };
+    let file = |partners: Vec<serde_json::Value>| serde_json::json!({ "partners": partners });
+    type Case = (&'static str, Option<serde_json::Value>, fn(&E) -> bool);
+    let cases: Vec<Case> = vec![
+        ("unreadable", None, |e| matches!(e, E::Unreadable(_))),
+        (
+            "malformed",
+            Some(serde_json::json!({ "partners": [], "extra": true })),
+            |e| matches!(e, E::Malformed(_)),
+        ),
+        (
+            "empty partner id",
+            Some(file(vec![entry(" ", vec![partner.to_text()])])),
+            |e| matches!(e, E::EmptyPartnerId),
+        ),
+        (
+            "duplicate partner",
+            Some(file(vec![
+                entry(PARTNER, vec![partner.to_text()]),
+                entry(PARTNER, vec![Keypair::generate().public_key().to_text()]),
+            ])),
+            |e| matches!(e, E::DuplicatePartner(id) if id == PARTNER),
+        ),
+        (
+            "no issuer keys",
+            Some(file(vec![entry(PARTNER, Vec::new())])),
+            |e| matches!(e, E::NoIssuerKeys(id) if id == PARTNER),
+        ),
+        (
+            "hex issuer key",
+            Some(file(vec![entry(PARTNER, vec![partner.id().to_hex()])])),
+            |e| matches!(e, E::InvalidIssuerKey { partner_id, .. } if partner_id == PARTNER),
+        ),
+        (
+            "duplicate issuer key",
+            Some(file(vec![
+                entry(PARTNER, vec![partner.to_text()]),
+                entry(OTHER_PARTNER, vec![partner.to_text()]),
+            ])),
+            |e| matches!(e, E::DuplicateIssuerKey { partner_id, .. } if partner_id == OTHER_PARTNER),
+        ),
+        (
+            // The kernel slot from kernel_builder::tests::inputs (seed 43).
+            "current own Capability head",
+            Some(file(vec![entry(
+                PARTNER,
+                vec![Keypair::from_seed(&[43; 32]).public_key().to_text()],
+            )])),
+            |e| matches!(e, E::OwnAuthorityKey { partner_id, .. } if partner_id == PARTNER),
+        ),
+        (
+            // The door authority is configured as an external Capability
+            // issuer on the kernel, so it is operator-pinned own trust.
+            "configured external capability issuer",
+            Some(file(vec![entry(PARTNER, vec![door.authority.public_key().to_text()])])),
+            |e| matches!(e, E::OwnAuthorityKey { partner_id, .. } if partner_id == PARTNER),
+        ),
+        (
+            "retained rotated own key",
+            Some(file(vec![entry(PARTNER, vec![door.retired.public_key().to_text()])])),
+            |e| matches!(e, E::OwnAuthorityKey { partner_id, .. } if partner_id == PARTNER),
+        ),
+    ];
+    for (case, body, named) in cases {
+        match body {
+            Some(body) => {
+                std::fs::write(&pins, serde_json::to_vec(&body).test_unwrap()).test_unwrap();
+            }
+            None => {
+                let _ = std::fs::remove_file(&pins);
+            }
+        }
+        let error = load_trusted_partner_issuer_keys(&pins, &own)
+            .err()
+            .unwrap_or_else(|| panic!("{case}: the loader accepted the pin file"));
+        assert!(named(&error), "{case}: {error}");
+        let mut config = door.config.clone();
+        config.trusted_partner_issuers_file = Some(pins.clone());
+        let startup = load_trusted_partner_issuers(&config)
+            .err()
+            .unwrap_or_else(|| panic!("{case}: startup accepted the pin file"));
+        assert_eq!(
+            startup.to_string(),
+            CliError::cli_other_error(error.to_string()).to_string(),
+            "{case}"
+        );
+    }
+
+    let mut config = door.config.clone();
+    config.capability_issuance = None;
+    config.trusted_partner_issuers_file = Some(pins);
+    let startup = load_trusted_partner_issuers(&config)
+        .err()
+        .unwrap_or_else(|| panic!("startup accepted pins without an issuance authority"));
+    assert_eq!(
+        startup.to_string(),
+        CliError::cli_other_error(PARTNER_PINS_WITHOUT_ISSUANCE_AUTHORITY).to_string()
+    );
+}
+
+/// A credential under a Capability key the lineage retains after rotation
+/// still verifies: the doors read the full own key set, not only the head.
+#[tokio::test]
+async fn a_credential_under_a_retained_rotated_own_key_is_accepted() {
+    let mut door = Door::new(0);
+    door.config.revocation_partners_file = None;
+    let retired = door.retired.clone();
+    let passport = door.passport(&[&retired]);
+    let challenge = door.challenge(None, VALID_FROM, VALID_UNTIL);
+    assert_admitted(
+        door.service_door(door.service_request(&passport, &challenge))
+            .await,
+    )
+    .await;
+}
+
+/// A withdrawn Capability lineage refuses with the named authority
+/// unavailable error, both at startup and at the door, never as an
+/// untrusted issuer.
+#[tokio::test]
+async fn an_unavailable_capability_lineage_refuses_by_name() {
+    use super::trusted_partner_issuers::CAPABILITY_AUTHORITY_UNAVAILABLE;
+    let mut door = Door::new(0);
+    let partner = Keypair::generate();
+    door.pin_partner_issuers(OTHER_PARTNER, &[&partner]);
+    let state = door.state();
+    let passport = door.passport(&[&door.authority]);
+    let challenge = door.challenge(None, VALID_FROM, VALID_UNTIL);
+    drop(door.kernel.take());
+
+    let startup = load_trusted_partner_issuers(&door.config)
+        .err()
+        .unwrap_or_else(|| panic!("startup accepted a withdrawn lineage"));
+    assert_eq!(
+        startup.to_string(),
+        CliError::cli_other_error(CAPABILITY_AUTHORITY_UNAVAILABLE).to_string()
+    );
+
+    let response = handle_verify_passport_challenge(
+        State(state),
+        service_headers(),
+        Json(door.service_request(&passport, &challenge)),
+    )
+    .await;
+    let (status, body) = response_parts(response).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).test_unwrap(),
+        serde_json::json!({ "error": CAPABILITY_AUTHORITY_UNAVAILABLE })
+    );
+}
+
+/// A service with no Capability issuance source refuses the presentation
+/// doors with the same named 503 as an unavailable lineage.
+#[tokio::test]
+async fn a_service_without_capability_issuance_refuses_with_the_named_503() {
+    use super::trusted_partner_issuers::CAPABILITY_AUTHORITY_UNAVAILABLE;
+    let mut door = Door::new(0);
+    door.config.capability_issuance = None;
+    let passport = door.passport(&[&door.authority]);
+    let challenge = door.challenge(None, VALID_FROM, VALID_UNTIL);
+    let response = door
+        .service_door(door.service_request(&passport, &challenge))
+        .await;
+    let (status, body) = response_parts(response).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).test_unwrap(),
+        serde_json::json!({ "error": CAPABILITY_AUTHORITY_UNAVAILABLE })
+    );
+    assert_eq!(door.sync.calls(), 0);
 }

@@ -3,12 +3,14 @@ use crate::runtime_validation::{
     validate_runtime_artifact_for_issued_material, validate_runtime_receipt_for_vendor,
     RuntimeIssuedMaterialValidation,
 };
+use chio_core_types::crypto::RoleSigner;
 
 pub(super) fn build_proof_package_unchecked(
+    seeds: &LoopbackRoleSeeds,
     input: ProofPackageInput,
 ) -> Result<ChioProofPackage, ChioPackageError> {
-    let buyer_key = Keypair::from_seed(&BUYER_SEED);
-    let buyer_dsse = buyer_dsse_signer();
+    let buyer_key = keypair(&seeds.lease_authority);
+    let buyer_dsse = seeds.buyer_dsse_signer();
     let signer_key = |signer: &RoleSigner| {
         signer
             .public_key()
@@ -46,15 +48,15 @@ pub(super) fn build_proof_package_unchecked(
     let mut peer_bindings = vec![PeerLadderBinding {
         kernel_id: BUYER_KERNEL_ID.to_string(),
         public_key: signer_key(&buyer_dsse)?,
-        receipt_public_key: Keypair::from_seed(&BUYER_RECEIPT_SEED).public_key(),
+        receipt_public_key: keypair(&seeds.buyer_receipt).public_key(),
         ladder_manifest_ref: buyer_ladder_ref(),
     }];
     let mut issuance_steps = Vec::new();
     let mut prepared_artifacts = Vec::new();
 
     for (index, vendor) in VENDORS.iter().enumerate() {
-        let vendor_dsse_key = signer_key(&vendor_dsse_signer(vendor))?;
-        let receipt_signer = vendor_receipt_signer(vendor);
+        let vendor_dsse_key = signer_key(&seeds.vendor_dsse_signer(index)?)?;
+        let receipt_signer = seeds.vendor_receipt_signer(index)?;
         let receipt_key = signer_key(&receipt_signer)?;
         let (receipt, runtime_envelope, runtime_step) = match &input {
             ProofPackageInput::Fixture => {
@@ -114,9 +116,9 @@ pub(super) fn build_proof_package_unchecked(
     }
 
     let issued = issue_authority_bundle(
-        &authority_profile_document()?,
+        &authority_profile_document(seeds)?,
         &issuance_request(issuance_steps),
-        &authority_signing_keys_document(),
+        &authority_signing_keys_document(seeds),
     )
     .map_err(ChioPackageError::from)?;
     let mut leases_by_id = issued
@@ -139,8 +141,8 @@ pub(super) fn build_proof_package_unchecked(
     for (index, (vendor, receipt, runtime_envelope, runtime_step)) in
         prepared_artifacts.into_iter().enumerate()
     {
-        let vendor_dsse = vendor_dsse_signer(vendor);
-        let receipt_key = signer_key(&vendor_receipt_signer(vendor))?;
+        let vendor_dsse = seeds.vendor_dsse_signer(index)?;
+        let receipt_key = signer_key(&seeds.vendor_receipt_signer(index)?)?;
         let lease = leases_by_id.remove(vendor.lease_id).ok_or_else(|| {
             ChioPackageError::Governance(format!(
                 "issued bundle is missing lease {}",
@@ -275,8 +277,8 @@ pub(super) fn build_proof_package_unchecked(
 
     let mut workflow_receipt = WorkflowReceipt::sign(workflow_body, &buyer_key)
         .map_err(|error| ChioPackageError::Workflow(error.to_string()))?;
-    for vendor in &VENDORS {
-        let key = Keypair::from_seed(&vendor.seed);
+    for (index, vendor) in VENDORS.iter().enumerate() {
+        let key = keypair(&seeds.vendor(index)?.dsse);
         workflow_receipt
             .add_vendor_signature(vendor.vendor_id, &key)
             .map_err(|error| ChioPackageError::Workflow(error.to_string()))?;
@@ -306,14 +308,14 @@ pub(super) fn build_proof_package_unchecked(
             .collect(),
         required_vendor_signers: VENDORS
             .iter()
-            .map(|vendor| {
-                let key = Keypair::from_seed(&vendor.seed);
-                WorkflowRequiredVendorSigner {
+            .enumerate()
+            .map(|(index, vendor)| {
+                Ok(WorkflowRequiredVendorSigner {
                     vendor_id: vendor.vendor_id.to_string(),
-                    public_key: key.public_key(),
-                }
+                    public_key: keypair(&seeds.vendor(index)?.dsse).public_key(),
+                })
             })
-            .collect(),
+            .collect::<Result<_, ChioPackageError>>()?,
         aggregate_workflow_receipt_sha256: canonical_sha256(&workflow_receipt.body())?,
     };
 

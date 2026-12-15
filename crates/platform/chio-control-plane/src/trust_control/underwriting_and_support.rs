@@ -39,7 +39,7 @@ pub(crate) fn latest_credit_facility_snapshot(
                 .as_ref()
                 .map(|terms| terms.credit_limit.clone()),
             supersedes_facility_id: row.facility.body.supersedes_facility_id,
-            signer_key: row.facility.signer_key.to_hex(),
+            signer: row.facility.signer.clone(),
         }))
 }
 
@@ -658,15 +658,15 @@ pub(crate) fn build_credit_scorecard_dimensions(
     vec![
         CreditScorecardDimension {
             kind: CreditScorecardDimensionKind::ReputationSupport,
-            score: Some(round_credit_score_value(inspection.effective_score)),
-            weight: 0.40,
+            score_ppm: Some(round_credit_score_value(inspection.effective_score)),
+            weight_ppm: CREDIT_WEIGHT_REPUTATION_SUPPORT,
             description: "effective local reputation score carried into credit posture".to_string(),
             evidence_refs: vec![credit_scorecard_reputation_ref(subject_key)],
         },
         CreditScorecardDimension {
             kind: CreditScorecardDimensionKind::SettlementDiscipline,
-            score: Some(round_credit_score_value(1.0 - settlement_penalty)),
-            weight: 0.25,
+            score_ppm: Some(round_credit_score_value(1.0 - settlement_penalty)),
+            weight_ppm: CREDIT_WEIGHT_SETTLEMENT_DISCIPLINE,
             description:
                 "penalizes pending and failed settlement exposure relative to the governed book"
                     .to_string(),
@@ -683,8 +683,8 @@ pub(crate) fn build_credit_scorecard_dimensions(
         },
         CreditScorecardDimension {
             kind: CreditScorecardDimensionKind::LossPressure,
-            score: Some(round_credit_score_value(1.0 - loss_penalty)),
-            weight: 0.20,
+            score_ppm: Some(round_credit_score_value(1.0 - loss_penalty)),
+            weight_ppm: CREDIT_WEIGHT_LOSS_PRESSURE,
             description:
                 "penalizes provisional-loss exposure relative to the governed maximum exposure"
                     .to_string(),
@@ -696,8 +696,8 @@ pub(crate) fn build_credit_scorecard_dimensions(
         },
         CreditScorecardDimension {
             kind: CreditScorecardDimensionKind::ExposureStewardship,
-            score: Some(round_credit_score_value(1.0 - reserve_penalty)),
-            weight: 0.15,
+            score_ppm: Some(round_credit_score_value(1.0 - reserve_penalty)),
+            weight_ppm: CREDIT_WEIGHT_EXPOSURE_STEWARDSHIP,
             description: "penalizes reserve-heavy exposure that still requires operator follow-up"
                 .to_string(),
             evidence_refs: credit_scorecard_receipt_refs(
@@ -709,8 +709,19 @@ pub(crate) fn build_credit_scorecard_dimensions(
     ]
 }
 
-pub(crate) fn round_credit_score_value(value: f64) -> f64 {
-    (value * 1_000_000.0).round() / 1_000_000.0
+const CREDIT_WEIGHT_REPUTATION_SUPPORT: chio_core::ppm::Ppm =
+    chio_core::ppm::Ppm::from_const(400_000);
+const CREDIT_WEIGHT_SETTLEMENT_DISCIPLINE: chio_core::ppm::Ppm =
+    chio_core::ppm::Ppm::from_const(250_000);
+const CREDIT_WEIGHT_LOSS_PRESSURE: chio_core::ppm::Ppm = chio_core::ppm::Ppm::from_const(200_000);
+const CREDIT_WEIGHT_EXPOSURE_STEWARDSHIP: chio_core::ppm::Ppm =
+    chio_core::ppm::Ppm::from_const(150_000);
+
+/// Rounds a local credit score fraction to the parts per million that the
+/// signed scorecard carries. A non-finite score has no ppm form and becomes
+/// the lowest score, so a broken input can only lower credit posture.
+pub(crate) fn round_credit_score_value(value: f64) -> chio_core::ppm::Ppm {
+    chio_core::ppm::Ppm::from_fraction(value).unwrap_or(chio_core::ppm::Ppm::ZERO)
 }
 
 pub(crate) fn build_credit_scorecard_probation(
@@ -880,7 +891,7 @@ pub(crate) fn resolve_credit_scorecard_confidence(
         CreditScorecardConfidence::Low
     };
 
-    if inspection.scorecard.effective_weight_sum < 0.60 {
+    if inspection.scorecard.effective_weight_sum_ppm.get() < 600_000 {
         confidence = match confidence {
             CreditScorecardConfidence::High => CreditScorecardConfidence::Medium,
             CreditScorecardConfidence::Medium | CreditScorecardConfidence::Low => {
@@ -912,12 +923,13 @@ pub(crate) fn resolve_credit_scorecard_band(
 pub(crate) fn compute_credit_scorecard_overall_score(
     dimensions: &[CreditScorecardDimension],
 ) -> Option<f64> {
-    let mut weighted_sum = 0.0;
-    let mut total_weight = 0.0;
+    let mut weighted_sum: f64 = 0.0;
+    let mut total_weight: f64 = 0.0;
     for dimension in dimensions {
-        if let Some(score) = dimension.score {
-            weighted_sum += score.clamp(0.0, 1.0) * dimension.weight;
-            total_weight += dimension.weight;
+        if let Some(score) = dimension.score_ppm {
+            let weight = dimension.weight_ppm.fraction();
+            weighted_sum += score.fraction() * weight;
+            total_weight += weight;
         }
     }
     (total_weight > 0.0).then_some((weighted_sum / total_weight).clamp(0.0, 1.0))
@@ -1433,8 +1445,8 @@ fn build_underwriting_simulation_delta(
             .filter(|reason| !simulated_reasons.contains(reason))
             .cloned()
             .collect(),
-        default_ceiling_factor: default_evaluation.suggested_ceiling_factor,
-        simulated_ceiling_factor: simulated_evaluation.suggested_ceiling_factor,
+        default_ceiling_factor_ppm: default_evaluation.suggested_ceiling_factor_ppm,
+        simulated_ceiling_factor_ppm: simulated_evaluation.suggested_ceiling_factor_ppm,
     }
 }
 
@@ -1615,11 +1627,13 @@ mod underwriting_and_support_tests {
             enterprise_providers_file: None,
             federation_policies_file: None,
             federation_identity: None,
+            runtime_attestation_import_signers: None,
             scim_lifecycle_file: None,
             verifier_policies_file: None,
             verifier_challenge_db_path: None,
             passport_statuses_file: None,
             revocation_partners_file: None,
+            trusted_partner_issuers_file: None,
             passport_issuance_offers_file: None,
             certification_registry_file: None,
             certification_discovery_file: None,

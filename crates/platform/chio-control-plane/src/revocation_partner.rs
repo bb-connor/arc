@@ -130,7 +130,6 @@ impl RevocationPartner {
                 self.partner_id.clone(),
             ));
         }
-        self.issuer_dids()?;
         let ttl = self.revocation_freshness_ttl_seconds;
         if ttl == 0 || ttl > MAX_REVOCATION_FRESHNESS_TTL_SECONDS {
             return Err(RevocationPartnerError::InvalidRevocationFreshnessTtl {
@@ -237,7 +236,8 @@ impl RevocationPartnerRegistry {
             .filter(|partner| {
                 partner
                     .issuer_dids()
-                    .is_ok_and(|own| own.iter().any(|did| dids.contains(did)))
+                    .iter()
+                    .any(|did| dids.contains(did))
             })
             .collect()
     }

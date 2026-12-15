@@ -26,6 +26,9 @@ pub(crate) struct TrustServiceState {
     /// The partner mirror handles every passport door prepares and admits
     /// through.
     pub(crate) partner_revocation_door: Arc<crate::trust_control::PartnerRevocationDoor>,
+    /// Partner issuer keys from `config.trusted_partner_issuers_file`, loaded
+    /// and validated once at startup. Empty accepts own authority keys only.
+    pub(crate) trusted_partner_issuer_keys: Arc<[chio_core::crypto::PublicKey]>,
     /// The single receipt store for `config.receipt_db_path`, opened before
     /// serving. Handlers share it and its one writer instead of opening a store
     /// (and seeding a writer) per request.

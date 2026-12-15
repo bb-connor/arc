@@ -102,7 +102,7 @@ impl CreditAuthorityFixture {
                         mixed_currency_book: false,
                         confidence: CreditScorecardConfidence::High,
                         band: CreditScorecardBand::Prime,
-                        overall_score: 0.95,
+                        overall_score_ppm: chio_core::Ppm::from_const(950_000),
                         anomaly_count: 0,
                         probationary: false,
                     },

@@ -2,11 +2,12 @@
 //! async offload for portable-issuer and lifecycle resolution.
 use super::*;
 
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeySet, RoleSigner};
 use chio_credentials::{
     build_agent_passport, build_portable_jwks, inspect_chio_passport_sd_jwt_vc_unverified,
-    issue_chio_passport_sd_jwt_vc, issue_reputation_credential, respond_to_oid4vp_request,
-    verify_oid4vp_direct_post_response_with_any_issuer_key, AttestationWindow,
-    ChioCredentialEvidence, Oid4vpDcqlQuery, Oid4vpRequestObject, Oid4vpRequestedCredential,
+    issue_chio_passport_sd_jwt_vc, issue_reputation_credential, passport_artifact_id,
+    respond_to_oid4vp_request, sign_holder_key_binding, verify_oid4vp_direct_post_response,
+    AttestationWindow, ChioCredentialEvidence, PortableHolder, Oid4vpDcqlQuery, Oid4vpRequestObject, Oid4vpRequestedCredential,
     CHIO_PASSPORT_SD_JWT_VC_FORMAT, CHIO_PASSPORT_SD_JWT_VC_TYPE,
     OID4VP_CLIENT_ID_SCHEME_REDIRECT_URI, OID4VP_RESPONSE_MODE_DIRECT_POST_JWT,
     OID4VP_RESPONSE_TYPE_VP_TOKEN,
@@ -77,6 +78,7 @@ fn empty_config() -> TrustServiceConfig {
         verifier_challenge_db_path: None,
         passport_statuses_file: None,
         revocation_partners_file: None,
+        trusted_partner_issuers_file: None,
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         certification_discovery_file: None,
@@ -648,7 +650,8 @@ fn lifecycle_without_status_reference_resolves_locally() {
 
 /// An allowlisted remote issuer verifies end to end: the request admits the
 /// issuer, the bounded pinned fetch returns its keys, and a holder response
-/// signed under that issuer is accepted. The same credential under an empty
+/// signed under that issuer, carrying the subject's holder key binding, is
+/// accepted. The same credential under an empty
 /// allowlist is refused before any fetch.
 #[test]
 fn allowlisted_remote_issuer_verifies_end_to_end() {
@@ -656,9 +659,13 @@ fn allowlisted_remote_issuer_verifies_end_to_end() {
     let issuer_url = "https://remote.issuer.example";
     let issuer_keypair = Keypair::generate();
     let subject = Keypair::generate();
+    let holder_jws = Keypair::generate();
     let subject_did = chio_did::DidChio::for_public_key(&subject.public_key()).to_string();
     let credential = issue_reputation_credential(
-        &Keypair::generate(),
+        &RoleSigner::new(
+            AuthorityRole::Capability,
+            std::sync::Arc::new(Keypair::generate()),
+        ),
         chio_reputation::compute_local_scorecard(
             &subject.public_key().id().to_hex(),
             now.saturating_sub(120),
@@ -683,8 +690,38 @@ fn allowlisted_remote_issuer_verifies_end_to_end() {
     )
     .test_unwrap();
     let passport = build_agent_passport(&subject_did, vec![credential]).test_unwrap();
-    let envelope = issue_chio_passport_sd_jwt_vc(&passport, issuer_url, &issuer_keypair, now, None)
-        .test_unwrap();
+    let binding = sign_holder_key_binding(
+        &RoleSigner::new(AuthorityRole::Subject, std::sync::Arc::new(subject.clone())),
+        &holder_jws.public_key(),
+        &passport_artifact_id(&passport).test_unwrap(),
+        issuer_url,
+        now.saturating_sub(120),
+        now.saturating_add(86_400),
+    )
+    .test_unwrap();
+    let holder_pins = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Subject, subject.public_key()),
+        (AuthorityRole::ExemptJws, holder_jws.public_key()),
+    ])
+    .test_unwrap();
+    let issuer_jws_keys = KeySet::from_untrusted_keys([issuer_keypair.public_key()]).test_unwrap();
+    let holder_key = holder_jws.public_key();
+    let envelope = issue_chio_passport_sd_jwt_vc(
+        &passport,
+        issuer_url,
+        &RoleSigner::new(
+            AuthorityRole::ExemptJws,
+            std::sync::Arc::new(issuer_keypair.clone()),
+        ),
+        PortableHolder {
+            key: &holder_key,
+            binding: &binding,
+        },
+        &holder_pins,
+        now,
+        None,
+    )
+    .test_unwrap();
 
     let request = Oid4vpRequestObject {
         client_id: "https://verifier.example".to_string(),
@@ -710,8 +747,16 @@ fn allowlisted_remote_issuer_verifies_end_to_end() {
         },
         identity_assertion: None,
     };
-    let response_jwt =
-        respond_to_oid4vp_request(&subject, &envelope.compact, &request, now).test_unwrap();
+    let response_jwt = respond_to_oid4vp_request(
+        &RoleSigner::new(AuthorityRole::ExemptJws, std::sync::Arc::new(holder_jws.clone())),
+        &envelope.compact,
+        &request,
+        &binding,
+        &issuer_jws_keys,
+        &holder_pins,
+        now,
+    )
+    .test_unwrap();
 
     let credential = inspect_chio_passport_sd_jwt_vc_unverified(&envelope.compact).test_unwrap();
     assert_eq!(credential.issuer, issuer_url);
@@ -755,10 +800,12 @@ fn allowlisted_remote_issuer_verifies_end_to_end() {
             .test_unwrap();
     assert_eq!(fetched, vec![issuer_keypair.public_key()]);
 
-    let verification = verify_oid4vp_direct_post_response_with_any_issuer_key(
+    let verification = verify_oid4vp_direct_post_response(
         &response_jwt,
         &request,
-        &fetched,
+        &KeySet::from_untrusted_keys(fetched).test_unwrap(),
+        &binding,
+        &holder_pins,
         now,
     )
     .test_unwrap();

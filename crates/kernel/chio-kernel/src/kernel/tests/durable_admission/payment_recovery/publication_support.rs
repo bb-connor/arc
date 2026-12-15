@@ -1,7 +1,7 @@
 use super::*;
 use crate::finding_denial::FindingDenial;
 use crate::finding_purchase::*;
-use chio_core_types::crypto::{KeyId, PublicKey};
+use chio_core_types::crypto::PublicKey;
 
 pub(super) struct RevealServer {
     pub(super) output: serde_json::Value,
@@ -57,6 +57,7 @@ pub(super) struct PurchaseVerifier {
     request_id: String,
     capability_id: String,
     purchase: VerifiedFindingPurchase,
+    captures: AtomicU64,
 }
 
 impl PurchaseVerifier {
@@ -92,7 +93,13 @@ impl PurchaseVerifier {
             request_id: request.request_id.clone(),
             capability_id: request.capability.id.clone(),
             purchase,
+            captures: AtomicU64::new(0),
         })
+    }
+
+    /// Capture fences the kernel handed to this host.
+    pub(super) fn captures(&self) -> u64 {
+        self.captures.load(Ordering::SeqCst)
     }
 }
 
@@ -140,6 +147,7 @@ impl FindingPurchaseVerifier for PurchaseVerifier {
 
     fn verify_purchase(
         &self,
+        _: &FindingCallerBinding<'_>,
         view: &FindingPurchaseContextView<'_>,
     ) -> Result<VerifiedFindingPurchase, FindingDenial> {
         if view.caller_subject != self.payer.id()
@@ -158,17 +166,15 @@ impl FindingPurchaseVerifier for PurchaseVerifier {
 
     fn resolve_purchase_subject(
         &self,
-        request_id: &str,
-        capability_id: &str,
+        caller: &FindingCallerBinding<'_>,
         purchase: &VerifiedFindingPurchase,
-        expected: &KeyId,
         _usage: PurchaseSubjectUse,
     ) -> Result<PublicKey, FindingDenial> {
         // The fixture keeps one buyer for both admission and replay.
-        if request_id != self.request_id
-            || capability_id != self.capability_id
+        if caller.request.request_id != self.request_id
+            || caller.admission.id() != self.capability_id
             || purchase != &self.purchase
-            || expected != &self.payer.id()
+            || caller.admission.subject() != self.payer.id()
         {
             return Err(FindingDenial::binding_mismatch(
                 "publication payer binding differs",
@@ -179,16 +185,15 @@ impl FindingPurchaseVerifier for PurchaseVerifier {
 
     fn verify_funding(
         &self,
+        binding: &FindingCallerBinding<'_>,
         purchase: &VerifiedFindingPurchase,
-        durable_operation_id: &str,
-        tenant_id: Option<&str>,
         caller: &PublicKey,
     ) -> Result<FindingPoolFunding, FindingDenial> {
         if caller != &self.payer
             || purchase != &self.purchase
             || self.caller.as_ref().is_some_and(|enrolled| {
-                durable_operation_id != enrolled.operation.as_str()
-                    || tenant_id != enrolled.tenant.as_deref()
+                binding.durable_operation_id != enrolled.operation.as_str()
+                    || binding.tenant_id != enrolled.tenant.as_deref()
             })
         {
             return Err(FindingDenial::binding_mismatch(
@@ -203,6 +208,7 @@ impl FindingPurchaseVerifier for PurchaseVerifier {
 
     fn verify_purchase_admission(
         &self,
+        _: &FindingCallerBinding<'_>,
         _: &FindingPurchaseContextView<'_>,
         _: &VerifiedFindingPurchase,
         _: u64,
@@ -211,9 +217,22 @@ impl FindingPurchaseVerifier for PurchaseVerifier {
     }
     fn mark_capture_pending(
         &self,
-        _: &VerifiedFindingPurchase,
+        caller: &FindingCallerBinding<'_>,
+        verified: &VerifiedFindingPurchase,
         _: u64,
     ) -> Result<(), FindingDenial> {
+        // The kernel hands over its own admitted purchase with the attached
+        // status proof, under the bound caller of this operation.
+        if verified != &self.purchase
+            || verified.status_proof.is_none()
+            || caller.request.request_id != self.request_id
+            || caller.admission.subject() != self.payer.id()
+        {
+            return Err(FindingDenial::binding_mismatch(
+                "publication capture binding differs",
+            ));
+        }
+        self.captures.fetch_add(1, Ordering::SeqCst);
         Ok(())
     }
 }

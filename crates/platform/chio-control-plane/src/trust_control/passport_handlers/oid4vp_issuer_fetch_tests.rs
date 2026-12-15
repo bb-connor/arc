@@ -2,14 +2,17 @@
 //! keys. An unauthenticated holder who presents a self-issued credential whose
 //! issuer is neither the local advertised issuer nor in the signed request's
 //! allowlist is refused before any outbound request, and a locally issued
-//! credential is still accepted without any fetch.
+//! credential is still accepted without any fetch. Every direct post carries
+//! the CR-1 holder key binding and its holder key side table.
 use super::*;
 
 use axum::body::to_bytes;
 use axum::extract::{Form, State};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeySet, RoleSigner};
 use chio_credentials::{
     build_agent_passport, issue_chio_passport_sd_jwt_vc, issue_reputation_credential,
-    respond_to_oid4vp_request, AttestationWindow, ChioCredentialEvidence,
+    passport_artifact_id, respond_to_oid4vp_request, sign_holder_key_binding, AttestationWindow,
+    ChioCredentialEvidence, PortableHolder, SignedHolderKeyBinding,
 };
 use chio_security_types::clock::{
     Clock, ClockError, ClockReading, FixedClock, MonotonicInstant, UnixMillis,
@@ -128,6 +131,7 @@ pub(super) fn state_with(config: TrustServiceConfig, clock: Arc<dyn Clock>) -> T
         revocation_store: None,
         passport_revocation_oracle: None,
         partner_revocation_door: Arc::new(crate::trust_control::PartnerRevocationDoor::strict()),
+        trusted_partner_issuer_keys: Default::default(),
         receipt_store: None,
         receipt_query_snapshots: None,
         receipt_query_lane: Arc::new(tokio::sync::Semaphore::new(4)),
@@ -190,6 +194,7 @@ pub(super) fn config_with(
         verifier_challenge_db_path: Some(db_path.to_path_buf()),
         passport_statuses_file: None,
         revocation_partners_file: None,
+        trusted_partner_issuers_file: None,
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         certification_discovery_file: None,
@@ -219,7 +224,7 @@ fn build_passport_until(
     let subject_key = subject.public_key();
     let subject_did = chio_did::DidChio::for_public_key(&subject_key).to_string();
     let credential = issue_reputation_credential(
-        &Keypair::generate(),
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(Keypair::generate())),
         chio_reputation::compute_local_scorecard(
             &subject_key.id().to_hex(),
             now.saturating_sub(120),
@@ -244,6 +249,96 @@ fn build_passport_until(
     )
     .test_unwrap();
     build_agent_passport(&subject_did, vec![credential]).test_unwrap()
+}
+
+/// A holder's portable key material: the subject signs a CR-1 binding for a
+/// distinct JWS key, pinned with the subject key as Subject and ExemptJws.
+pub(super) struct PortableHolderKeys {
+    pub(super) subject: Keypair,
+    pub(super) jws: Keypair,
+    pub(super) binding: SignedHolderKeyBinding,
+    pub(super) pins: DisjointRoleKeys,
+}
+
+pub(super) fn portable_holder_keys(
+    subject: &Keypair,
+    passport: &chio_credentials::AgentPassport,
+    credential_issuer: &str,
+    now: u64,
+) -> PortableHolderKeys {
+    let jws = Keypair::generate();
+    let binding = sign_holder_key_binding(
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(subject.clone())),
+        &jws.public_key(),
+        &passport_artifact_id(passport).test_unwrap(),
+        credential_issuer,
+        now.saturating_sub(120),
+        now.saturating_add(86_400),
+    )
+    .test_unwrap();
+    let pins = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Subject, subject.public_key()),
+        (AuthorityRole::ExemptJws, jws.public_key()),
+    ])
+    .test_unwrap();
+    PortableHolderKeys {
+        subject: subject.clone(),
+        jws,
+        binding,
+        pins,
+    }
+}
+
+/// Issues `passport` as an SD-JWT VC under `issuer` (ExemptJws) to `holder`
+/// and answers `request` with it.
+pub(super) fn portable_response(
+    passport: &chio_credentials::AgentPassport,
+    credential_issuer: &str,
+    issuer: &Keypair,
+    holder: &PortableHolderKeys,
+    request: &Oid4vpRequestObject,
+    now: u64,
+) -> String {
+    let holder_key = holder.jws.public_key();
+    let portable = issue_chio_passport_sd_jwt_vc(
+        passport,
+        credential_issuer,
+        &RoleSigner::new(AuthorityRole::ExemptJws, Arc::new(issuer.clone())),
+        PortableHolder {
+            key: &holder_key,
+            binding: &holder.binding,
+        },
+        &holder.pins,
+        now,
+        None,
+    )
+    .test_unwrap();
+    respond_to_oid4vp_request(
+        &RoleSigner::new(AuthorityRole::ExemptJws, Arc::new(holder.jws.clone())),
+        &portable.compact,
+        request,
+        &holder.binding,
+        &KeySet::from_untrusted_keys([issuer.public_key()]).test_unwrap(),
+        &holder.pins,
+        now,
+    )
+    .test_unwrap()
+}
+
+/// The direct-post form for `response`, carrying the holder's binding and
+/// its subject and holder keys.
+pub(super) fn direct_post_form(
+    response: String,
+    holder: &PortableHolderKeys,
+) -> Oid4vpDirectPostForm {
+    let holder_keys =
+        KeySet::from_untrusted_keys([holder.subject.public_key(), holder.jws.public_key()])
+            .test_unwrap();
+    Oid4vpDirectPostForm {
+        response,
+        holder_key_binding: Some(serde_json::to_string(&holder.binding).test_unwrap()),
+        holder_keys: Some(serde_json::to_string(&holder_keys).test_unwrap()),
+    }
 }
 
 pub(super) fn register_request(
@@ -297,19 +392,16 @@ async fn public_direct_post_refuses_untrusted_issuer_before_any_fetch() {
             .test_unwrap();
     let server = IssuerServer::start(serde_json::to_string(&jwks).test_unwrap());
     let issuer_url = format!("http://{}", server.addr);
-    let envelope =
-        issue_chio_passport_sd_jwt_vc(&passport, &issuer_url, &attacker, now, None).test_unwrap();
+    let holder = portable_holder_keys(&subject, &passport, &issuer_url, now);
 
     // The verifier request carries an EMPTY issuer allowlist.
     let request = register_request(&config, Vec::new(), now);
     let response_jwt =
-        respond_to_oid4vp_request(&subject, &envelope.compact, &request, now).test_unwrap();
+        portable_response(&passport, &issuer_url, &attacker, &holder, &request, now);
 
     let response = handle_public_submit_oid4vp_response(
         State(state_with(config, Arc::new(FixedClock::new(now)))),
-        Form(Oid4vpDirectPostForm {
-            response: response_jwt,
-        }),
+        Form(direct_post_form(response_jwt, &holder)),
     )
     .await;
     let (status, body) = response_parts(response).await;
@@ -342,18 +434,15 @@ async fn public_direct_post_accepts_locally_issued_credential_without_fetch() {
     let authority = resolve_oid4vp_verifier_signing_key(&config).test_unwrap();
     let subject = Keypair::generate();
     let passport = build_passport(&subject, now);
-    let envelope = issue_chio_passport_sd_jwt_vc(&passport, advertise_url, &authority, now, None)
-        .test_unwrap();
+    let holder = portable_holder_keys(&subject, &passport, advertise_url, now);
 
     let request = register_request(&config, Vec::new(), now);
     let response_jwt =
-        respond_to_oid4vp_request(&subject, &envelope.compact, &request, now).test_unwrap();
+        portable_response(&passport, advertise_url, &authority, &holder, &request, now);
 
     let response = handle_public_submit_oid4vp_response(
         State(state_with(config, Arc::new(FixedClock::new(now)))),
-        Form(Oid4vpDirectPostForm {
-            response: response_jwt,
-        }),
+        Form(direct_post_form(response_jwt, &holder)),
     )
     .await;
     let (status, body) = response_parts(response).await;
@@ -361,6 +450,54 @@ async fn public_direct_post_accepts_locally_issued_credential_without_fetch() {
         status,
         StatusCode::OK,
         "local issuance must verify, body: {body}"
+    );
+}
+
+/// A locally issued direct post, with its holder material, against a fresh
+/// verifier, for the refusal tests that strip one holder input.
+async fn local_direct_post_without(strip: fn(&mut Oid4vpDirectPostForm)) -> (StatusCode, String) {
+    let now = BASE_UNIX_SECS;
+    let advertise_url = "https://verifier.example";
+    let dir = tempfile::tempdir().test_unwrap();
+    let config = config_with(
+        advertise_url,
+        &dir.path().join("authority.seed"),
+        &dir.path().join("verifier.sqlite3"),
+    );
+    let authority = resolve_oid4vp_verifier_signing_key(&config).test_unwrap();
+    let subject = Keypair::generate();
+    let passport = build_passport(&subject, now);
+    let holder = portable_holder_keys(&subject, &passport, advertise_url, now);
+    let request = register_request(&config, Vec::new(), now);
+    let response_jwt =
+        portable_response(&passport, advertise_url, &authority, &holder, &request, now);
+    let mut form = direct_post_form(response_jwt, &holder);
+    strip(&mut form);
+    let response = handle_public_submit_oid4vp_response(
+        State(state_with(config, Arc::new(FixedClock::new(now)))),
+        Form(form),
+    )
+    .await;
+    response_parts(response).await
+}
+
+#[tokio::test]
+async fn public_direct_post_refuses_a_missing_holder_key_binding() {
+    let (status, body) = local_direct_post_without(|form| form.holder_key_binding = None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).test_unwrap(),
+        serde_json::json!({ "error": DIRECT_POST_MISSING_BINDING })
+    );
+}
+
+#[tokio::test]
+async fn public_direct_post_refuses_missing_holder_keys() {
+    let (status, body) = local_direct_post_without(|form| form.holder_keys = None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).test_unwrap(),
+        serde_json::json!({ "error": DIRECT_POST_MISSING_HOLDER_KEYS })
     );
 }
 
@@ -383,11 +520,10 @@ async fn public_direct_post_refuses_acceptance_past_request_expiry() {
     let authority = resolve_oid4vp_verifier_signing_key(&config).test_unwrap();
     let subject = Keypair::generate();
     let passport = build_passport(&subject, base);
-    let envelope = issue_chio_passport_sd_jwt_vc(&passport, advertise_url, &authority, base, None)
-        .test_unwrap();
+    let holder = portable_holder_keys(&subject, &passport, advertise_url, base);
     let request = register_request(&config, Vec::new(), base);
     let response_jwt =
-        respond_to_oid4vp_request(&subject, &envelope.compact, &request, base).test_unwrap();
+        portable_response(&passport, advertise_url, &authority, &holder, &request, base);
 
     let clock = Arc::new(SteppingClock {
         base_secs: base,
@@ -399,9 +535,7 @@ async fn public_direct_post_refuses_acceptance_past_request_expiry() {
 
     let response = handle_public_submit_oid4vp_response(
         State(state.clone()),
-        Form(Oid4vpDirectPostForm {
-            response: response_jwt,
-        }),
+        Form(direct_post_form(response_jwt, &holder)),
     )
     .await;
     let (status, body) = response_parts(response).await;
@@ -445,11 +579,10 @@ async fn public_direct_post_refuses_credential_expired_during_the_wait() {
     let authority = resolve_oid4vp_verifier_signing_key(&config).test_unwrap();
     let subject = Keypair::generate();
     let passport = build_passport_until(&subject, base, credential_valid_until);
-    let envelope = issue_chio_passport_sd_jwt_vc(&passport, advertise_url, &authority, base, None)
-        .test_unwrap();
+    let holder = portable_holder_keys(&subject, &passport, advertise_url, base);
     let request = register_request(&config, Vec::new(), base);
     let response_jwt =
-        respond_to_oid4vp_request(&subject, &envelope.compact, &request, base).test_unwrap();
+        portable_response(&passport, advertise_url, &authority, &holder, &request, base);
 
     let clock = Arc::new(SteppingClock {
         base_secs: base,
@@ -461,9 +594,7 @@ async fn public_direct_post_refuses_credential_expired_during_the_wait() {
 
     let response = handle_public_submit_oid4vp_response(
         State(state.clone()),
-        Form(Oid4vpDirectPostForm {
-            response: response_jwt,
-        }),
+        Form(direct_post_form(response_jwt, &holder)),
     )
     .await;
     let (status, body) = response_parts(response).await;
@@ -509,11 +640,10 @@ async fn public_direct_post_reads_the_local_authority_database_without_writing()
 
     let subject = Keypair::generate();
     let passport = build_passport(&subject, now);
-    let envelope = issue_chio_passport_sd_jwt_vc(&passport, advertise_url, &authority, now, None)
-        .test_unwrap();
+    let holder = portable_holder_keys(&subject, &passport, advertise_url, now);
     let request = register_request(&config, Vec::new(), now);
     let response_jwt =
-        respond_to_oid4vp_request(&subject, &envelope.compact, &request, now).test_unwrap();
+        portable_response(&passport, advertise_url, &authority, &holder, &request, now);
 
     let witness = rusqlite::Connection::open_with_flags(
         &authority_db,
@@ -539,9 +669,7 @@ async fn public_direct_post_reads_the_local_authority_database_without_writing()
 
     let response = handle_public_submit_oid4vp_response(
         State(state_with(config, Arc::new(FixedClock::new(now)))),
-        Form(Oid4vpDirectPostForm {
-            response: response_jwt,
-        }),
+        Form(direct_post_form(response_jwt, &holder)),
     )
     .await;
     let (status, body) = response_parts(response).await;

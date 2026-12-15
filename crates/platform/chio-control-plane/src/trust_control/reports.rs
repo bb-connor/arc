@@ -199,11 +199,15 @@ fn build_runtime_attestation_appraisal_result(
         .map_err(|error| plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()))
 }
 
+/// Authenticate the imported result against the enrolled signers before any
+/// local policy is applied. An unresolved signer is refused.
 pub fn build_runtime_attestation_appraisal_import_report(
     request: &RuntimeAttestationAppraisalImportRequest,
     now: u64,
-) -> RuntimeAttestationAppraisalImportReport {
-    evaluate_imported_runtime_attestation_appraisal(request, now)
+    keys: &dyn chio_core::crypto::RoleKeyResolver,
+) -> Result<RuntimeAttestationAppraisalImportReport, CliError> {
+    evaluate_imported_runtime_attestation_appraisal(request, now, keys)
+        .map_err(|error| CliError::cli_other_error(error.to_string()))
 }
 
 fn build_behavioral_feed_report(

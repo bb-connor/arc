@@ -639,6 +639,10 @@ struct KeyringRuntimeConfig {
     schema: String,
     database_path: PathBuf,
     enterprise_migration: KeyLogVerificationMigrationConfig,
+    /// The one authority role this log's keys sign for.
+    role: AuthorityRole,
+    /// The pinned `rpk1.` cold root that delegates seal keys.
+    cold_root_public_key: String,
     log_id: String,
     authority_id: String,
     bootstrap_public_key: String,
@@ -947,6 +951,11 @@ fn compose_keyring_runtime(
         .map(|(identifier, key)| Ok((identifier, parse_keyring_public_key(&key)?)))
         .collect::<Result<BTreeMap<_, _>, CliError>>()?;
     let key_log_policy = chio_keyring::KeyLogPolicy::new(chio_keyring::KeyLogPolicyConfig {
+        role: config.role,
+        cold_root: chio_core::crypto::SealPublicKey::from_text(&config.cold_root_public_key)
+            .map_err(|error| {
+                CliError::cli_other_error(format!("key-log cold root is not valid: {error}"))
+            })?,
         log_id: chio_keyring::LogId::new(config.log_id)
             .map_err(|error| CliError::cli_other_error(error.to_string()))?,
         authority_id: chio_keyring::AuthorityId::new(config.authority_id)
@@ -1093,7 +1102,7 @@ fn compose_keyring_runtime(
     let receipt_store = Arc::new(Mutex::new(None));
     let receipt_sink: Arc<dyn chio_keyring::KeyEnterpriseReceiptSink> =
         Arc::new(ControlPlaneKeyEnterpriseReceiptSink {
-            operator_backend: Arc::clone(&operator_backend),
+            operator_backend: Arc::<RoleSigner>::clone(&operator_backend),
             configuration_binding: key_log_policy
                 .configuration_binding()
                 .map_err(|error| CliError::cli_other_error(error.to_string()))?,

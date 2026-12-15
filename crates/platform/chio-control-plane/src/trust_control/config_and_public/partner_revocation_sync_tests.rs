@@ -191,7 +191,12 @@ fn every_page_request_is_bounded_by_the_remaining_deadline() -> TestResult {
     );
     assert!(elapsed < budget + stall, "{elapsed:?}");
     assert!(peer.pages.load(Ordering::SeqCst) <= 2);
-    assert_eq!(mirror.mirror.accepted()?, None);
+    assert_eq!(
+        mirror
+            .mirror
+            .accepted(&revocation_partner("https://trust.acme.example"))?,
+        None
+    );
     Ok(())
 }
 
@@ -224,7 +229,12 @@ fn a_root_document_of_another_schema_is_refused_by_the_transport() -> TestResult
             .to_string()
         ))
     );
-    assert_eq!(mirror.mirror.accepted()?, None);
+    assert_eq!(
+        mirror
+            .mirror
+            .accepted(&revocation_partner("https://trust.acme.example"))?,
+        None
+    );
     Ok(())
 }
 
@@ -288,7 +298,12 @@ fn the_strict_transport_refuses_a_loopback_partner_before_any_fetch() -> TestRes
         listener.accept().map(|_| ()).map_err(|error| error.kind()),
         Err(std::io::ErrorKind::WouldBlock)
     );
-    assert_eq!(mirror.mirror.accepted()?, None);
+    assert_eq!(
+        mirror
+            .mirror
+            .accepted(&revocation_partner("https://trust.acme.example"))?,
+        None
+    );
     Ok(())
 }
 
@@ -366,7 +381,12 @@ fn a_sync_abandoned_at_its_deadline_never_commits() -> TestResult {
     staged_rx.recv()?;
     release_tx.send(())?;
     drain(&pool);
-    assert_eq!(mirror.mirror.accepted()?, None);
+    assert_eq!(
+        mirror
+            .mirror
+            .accepted(&revocation_partner("https://trust.acme.example"))?,
+        None
+    );
 
     let mut timely = feed.clone();
     let root = sync_within(
@@ -379,7 +399,10 @@ fn a_sync_abandoned_at_its_deadline_never_commits() -> TestResult {
     )?;
     assert_eq!(root, feed.root.root);
     assert_eq!(
-        mirror.mirror.accepted()?.map(|accepted| accepted.root),
+        mirror
+            .mirror
+            .accepted(&revocation_partner("https://trust.acme.example"))?
+            .map(|accepted| accepted.root().clone()),
         Some(feed.root.root)
     );
     Ok(())

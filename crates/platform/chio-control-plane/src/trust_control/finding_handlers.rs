@@ -899,7 +899,10 @@ fn retain_signed_artifact<T>(
     now: u64,
 ) -> Result<(), String>
 where
-    T: chio_core::receipt::lineage::SignedExportPayload + serde::Serialize,
+    T: chio_core::receipt::lineage::SignedExportPayload
+        + Clone
+        + serde::Serialize
+        + serde::de::DeserializeOwned,
 {
     let body_ref = envelope.body_ref().map_err(|error| error.to_string())?;
     let bytes = chio_core::canonical_json_bytes(envelope).map_err(|error| error.to_string())?;
