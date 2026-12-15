@@ -686,6 +686,120 @@ pub(crate) fn load_report_signer<T: chio_core::receipt::lineage::SignedExportPay
     }
 }
 
+/// Refusal code for a capital-authority step whose principal is not pinned
+/// by the operator capital authority.
+pub(crate) const CAPITAL_PRINCIPAL_NOT_PINNED: &str = "CAPITAL_PRINCIPAL_NOT_PINNED";
+
+/// The one key resolver for nested liability artifacts, built from the
+/// trust-control runtime authority and never from a seed path.
+///
+/// - Capability resolves from the issuance lease: the current head plus
+///   every retained verification key.
+/// - Subject resolves only for capital-authority step proofs, and only from
+///   the operator capital-authority pins (the pins settlement `verify_chain`
+///   uses). A key this service holds is never a capital principal.
+/// - Every other role resolves to nothing.
+///
+/// Hold one value for a single verification. It records the first refused
+/// capital principal so the caller can name the refusal.
+pub(crate) struct LiabilityVerificationKeys<'a> {
+    capability: Box<dyn chio_core::crypto::RoleKeyResolver + 'a>,
+    capital_principals: &'a [chio_core::crypto::PublicKey],
+    refused_principal: std::cell::Cell<Option<chio_core::crypto::KeyId>>,
+}
+
+impl<'a> LiabilityVerificationKeys<'a> {
+    /// Build the resolver from the running service authority.
+    ///
+    /// # Errors
+    /// Refuse when the service has no Capability issuance source or its
+    /// verification lease is unavailable.
+    pub(crate) fn from_service(config: &'a TrustServiceConfig) -> Result<Self, CliError> {
+        let source = config.capability_issuance.as_ref().ok_or_else(|| {
+            CliError::cli_other_error(
+                "liability verification requires the trust-control Capability issuance authority",
+            )
+        })?;
+        let lease = source.verification_keys().map_err(|error| {
+            CliError::cli_other_error(format!(
+                "liability verification could not pin Capability keys: {error}"
+            ))
+        })?;
+        Ok(Self::new(
+            Box::new(lease),
+            config
+                .capital_authority
+                .as_ref()
+                .map_or(&[][..], |authority| authority.keys()),
+        ))
+    }
+
+    pub(crate) fn new(
+        capability: Box<dyn chio_core::crypto::RoleKeyResolver + 'a>,
+        capital_principals: &'a [chio_core::crypto::PublicKey],
+    ) -> Self {
+        Self {
+            capability,
+            capital_principals,
+            refused_principal: std::cell::Cell::new(None),
+        }
+    }
+
+    /// Run one verification under these keys. A refused capital principal
+    /// fails closed with `CAPITAL_PRINCIPAL_NOT_PINNED`.
+    pub(crate) fn verify<T, E: std::fmt::Display>(
+        &self,
+        check: impl FnOnce(&dyn chio_core::crypto::RoleKeyResolver) -> Result<T, E>,
+    ) -> Result<T, CliError> {
+        self.refused_principal.set(None);
+        let result = check(self);
+        if let Some(principal) = self.refused_principal.take() {
+            return Err(CliError::cli_other_error(format!(
+                "{CAPITAL_PRINCIPAL_NOT_PINNED}: capital principal {principal} is not pinned by the operator capital authority"
+            )));
+        }
+        result.map_err(|error| CliError::cli_other_error(error.to_string()))
+    }
+
+    fn capital_principal(
+        &self,
+        id: &chio_core::crypto::KeyId,
+    ) -> Option<chio_core::crypto::PublicKey> {
+        let own = self
+            .capability
+            .resolve(chio_core::crypto::AuthorityRole::Capability, id)
+            .is_some();
+        let pinned = self
+            .capital_principals
+            .iter()
+            .find(|key| key.id() == *id)
+            .cloned();
+        match pinned {
+            Some(key) if !own => Some(key),
+            _ => {
+                if self.refused_principal.get().is_none() {
+                    self.refused_principal.set(Some(*id));
+                }
+                None
+            }
+        }
+    }
+}
+
+impl chio_core::crypto::RoleKeyResolver for LiabilityVerificationKeys<'_> {
+    fn resolve(
+        &self,
+        role: chio_core::crypto::AuthorityRole,
+        id: &chio_core::crypto::KeyId,
+    ) -> Option<chio_core::crypto::PublicKey> {
+        match role {
+            chio_core::crypto::AuthorityRole::Capability => self.capability.resolve(role, id),
+            chio_core::crypto::AuthorityRole::Subject => self.capital_principal(id),
+            _ => None,
+        }
+    }
+}
+
 /// One immutable Receipt enrollment shared by the operator and the store.
 /// Comparing publications also catches a rotation back to the original keys.
 pub(crate) struct ReportReceiptTrust<'a> {

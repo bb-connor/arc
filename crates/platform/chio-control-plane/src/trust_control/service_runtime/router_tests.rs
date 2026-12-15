@@ -102,6 +102,7 @@ fn metrics_state(service_token: &str) -> TrustServiceState {
         partner_revocation_door: Arc::new(crate::trust_control::PartnerRevocationDoor::strict()),
         trusted_partner_issuer_keys: Default::default(),
         runtime_attestation_import_keys: None,
+        trust_service_attestation: None,
         trusted_passport_verifier_policy_keys: None,
         receipt_store: None,
         receipt_query_snapshots: None,

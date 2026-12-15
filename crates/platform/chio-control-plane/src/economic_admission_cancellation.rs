@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use chio_core::crypto::{AuthorityRole, RoleSigner};
+use chio_core::crypto::RoleSigner;
 use chio_core::economic_continuity::{
     EconomicNoEffectKindV1, EconomicStateAnchor, EconomicStateAnchorError, EconomicStateAnchorPins,
     VerifiedEconomicEffectCancellationAdvance,
@@ -15,7 +15,7 @@ use chio_kernel::admission_operation::{
 };
 use chio_kernel::receipt_store::AnchoredAdmissionProjectionStore;
 use chio_kernel::ReceiptStoreError;
-use chio_kernel_core::ReceiptSigner;
+use chio_kernel_core::{ReceiptSigner, ReceiptSigningError};
 
 const MAX_CANCELLATION_LEASE_DURATION: Duration = Duration::from_secs(5 * 60);
 const I_JSON_MAX_SAFE_INTEGER: u64 = (1_u64 << 53) - 1;
@@ -34,6 +34,8 @@ pub enum EconomicAdmissionCancellationError {
     Receipt(#[from] ReceiptStoreError),
     #[error("paid economic cancellation requires the durable settlement coordinator")]
     PaymentSettlementRequired,
+    #[error("economic cancellation receipt signer was refused: {0:?}")]
+    ReceiptSigning(ReceiptSigningError),
 }
 
 pub struct EconomicAdmissionCancellationCoordinator {
@@ -58,11 +60,8 @@ impl EconomicAdmissionCancellationCoordinator {
         lease_duration: Duration,
     ) -> Result<Self, EconomicAdmissionCancellationError> {
         pins.validate()?;
-        if receipt_signer.role() != AuthorityRole::Receipt {
-            return Err(EconomicAdmissionCancellationError::InvalidConfiguration(
-                "cancellation projections must be signed by the Receipt role".to_owned(),
-            ));
-        }
+        ReceiptSigner::new(&receipt_signer)
+            .map_err(EconomicAdmissionCancellationError::ReceiptSigning)?;
         if lease_duration.is_zero() || lease_duration > MAX_CANCELLATION_LEASE_DURATION {
             return Err(EconomicAdmissionCancellationError::InvalidConfiguration(
                 "recovery lease duration must be bounded and nonzero".to_owned(),
@@ -132,11 +131,8 @@ impl EconomicAdmissionCancellationCoordinator {
                     "recovery lease expiry overflowed I-JSON".to_owned(),
                 )
             })?;
-        let receipt_signer = ReceiptSigner::new(&self.receipt_signer).map_err(|_| {
-            EconomicAdmissionCancellationError::InvalidConfiguration(
-                "cancellation projections must be signed by the Receipt role".to_owned(),
-            )
-        })?;
+        let receipt_signer = ReceiptSigner::new(&self.receipt_signer)
+            .map_err(EconomicAdmissionCancellationError::ReceiptSigning)?;
         let coordinator_key = receipt_signer
             .public_key()
             .map_err(|_| AdmissionOperationError::ReceiptSigningIdentityUnavailable)?;

@@ -168,6 +168,7 @@ fn caller_context_retains_exact_runtime_episode_and_released_predecessor_after_r
         binding,
         request,
         invocations,
+        origins,
     } = fixture;
     drop(authority);
     drop(source);
@@ -184,6 +185,7 @@ fn caller_context_retains_exact_runtime_episode_and_released_predecessor_after_r
         binding,
         request,
         invocations,
+        origins,
     };
     let mut kernel = fixture.kernel_with_authorities(fixture.hook()?, true, false, authorities)?;
     nonce_config(&mut kernel);

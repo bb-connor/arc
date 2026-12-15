@@ -127,7 +127,7 @@ pub(crate) fn own_capability_lineage(
 /// publishes or offers: the own Capability lineage (current head, configured
 /// issuers, retained keys) plus the pinned partner keys. No issuance source
 /// and an unavailable lineage are both the named authority-unavailable error.
-pub(crate) fn passport_issuer_keys(
+pub(crate) fn issuer_key_set(
     state: &TrustServiceState,
 ) -> Result<PresentationIssuerKeys, &'static str> {
     let own = own_capability_lineage(&state.config)?.ok_or(CAPABILITY_AUTHORITY_UNAVAILABLE)?;

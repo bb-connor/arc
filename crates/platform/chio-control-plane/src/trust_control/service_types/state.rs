@@ -33,6 +33,10 @@ pub(crate) struct TrustServiceState {
     /// once at startup. `None` refuses every appraisal import.
     pub(crate) runtime_attestation_import_keys:
         Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
+    /// The TrustServiceAttestation signer from its role seed, loaded once at
+    /// startup. Verifiers read its key here instead of reloading the seed.
+    pub(crate) trust_service_attestation:
+        Option<Arc<crate::trust_control::attestation_import_signers::TrustServiceAttestation>>,
     /// Subject signers from `config.trusted_passport_verifier_policy_keys_file`,
     /// loaded once at startup. `None` refuses every registry verifier policy.
     pub(crate) trusted_passport_verifier_policy_keys:
@@ -244,6 +248,11 @@ pub(crate) struct CachedBudgetUsage {
 }
 
 impl TrustServiceState {
+    /// The loaded TrustServiceAttestation signer and key, if provisioned.
+    pub(crate) fn trust_service_attestation(
+        &self,
+    ) -> Option<&crate::trust_control::attestation_import_signers::TrustServiceAttestation> {
+        self.trust_service_attestation.as_deref()
     /// The one resolver for registry passport verifier policy signers. The
     /// set is shared, so a registry write lane can carry it. No pinned set
     /// refuses with the named unconfigured error.
