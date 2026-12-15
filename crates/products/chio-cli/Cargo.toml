@@ -29,7 +29,6 @@ chio-attest-loopback = { workspace = true }
 chio-cage = { workspace = true }
 chio-runtime-core = { workspace = true }
 chio-runtime-harness = { workspace = true }
-chio-commerce-order = { workspace = true }
 chio-control-plane = { workspace = true }
 chio-acp-proxy = { workspace = true }
 chio-core = { workspace = true }

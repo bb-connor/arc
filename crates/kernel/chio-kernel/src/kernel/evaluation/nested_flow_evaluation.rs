@@ -12,7 +12,7 @@ use crate::kernel::validation::ambiguous_payment_authorization_metadata;
 
 impl ChioKernel {
     #[cfg(test)]
-    pub(crate) fn evaluate_tool_call_with_nested_flow_client<C: NestedFlowClient>(
+    pub(in crate::kernel) fn evaluate_tool_call_with_nested_flow_client<C: NestedFlowClient>(
         &self,
         authority: super::EvaluationAuthority<'_>,
         parent_context: &OperationContext,
@@ -61,7 +61,7 @@ impl ChioKernel {
     }
 
     #[cfg(test)]
-    pub(crate) async fn evaluate_tool_call_with_nested_flow_client_async<C: NestedFlowClient>(
+    pub(in crate::kernel) async fn evaluate_tool_call_with_nested_flow_client_async<C: NestedFlowClient>(
         &self,
         authority: super::EvaluationAuthority<'_>,
         parent_context: &OperationContext,

@@ -128,10 +128,6 @@ path  = "crates/kernel/chio-kernel"
 crate = "chio-store-sqlite"
 path  = "crates/platform/chio-store-sqlite"
 
-[targets.commerce_receipt_verify]
-crate = "chio-commerce-order"
-path  = "crates/platform/chio-commerce-order"
-
 [targets.decision_model_artifact]
 crate = "chio-predicate-dag"
 path  = "crates/guards/chio-predicate-dag"
