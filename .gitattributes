@@ -13,9 +13,6 @@ releases/audit-reports/*.pdf binary
 # Preserve the original, hash-pinned vendor license bytes.
 spec/ietf/tools/fonts/*-OFL.txt -whitespace
 
-# Mobile xcframework static archives are generated release artifacts.
-sdks/swift/Frameworks/ChioKernel.xcframework/**/*.a filter=lfs diff=lfs merge=lfs -text
-
 # Vendored corresponding source keeps its exact bytes on every checkout.
 deploy/docker/security-evidence-apk-sources/** -text
 # Upstream and Alpine files there are copied byte for byte, so repository

@@ -10,6 +10,7 @@ use super::report_validation::{
     load_capability_authority_with_deferred_lineage, validate_caller,
 };
 use super::*;
+use chio_core::canonical::UntrustedJsonText;
 use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeySet, RoleKeyResolver};
 use chio_credentials::{
     verify_oid4vp_direct_post_response, verify_passport_presentation_response,
@@ -764,7 +765,10 @@ pub(crate) fn passport_issuer_keys(
             .resolve(AuthorityRole::Capability, issuer.key_id())
             .is_none()
         {
-            return Err(plain_http_error(StatusCode::BAD_REQUEST, PASSPORT_FOREIGN_ISSUER));
+            return Err(plain_http_error(
+                StatusCode::BAD_REQUEST,
+                PASSPORT_FOREIGN_ISSUER,
+            ));
         }
     }
     Ok(keys)
@@ -1105,7 +1109,10 @@ pub(crate) async fn handle_create_oid4vp_request(
     if let Err(error) = build_oid4vp_request_for_service(&state.config, &payload, clock_now) {
         return plain_http_error(StatusCode::CONFLICT, &error.to_string());
     }
-    plain_http_error(StatusCode::SERVICE_UNAVAILABLE, OID4VP_REQUEST_SIGNER_UNAVAILABLE)
+    plain_http_error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        OID4VP_REQUEST_SIGNER_UNAVAILABLE,
+    )
 }
 
 pub(crate) async fn handle_public_get_wallet_exchange(
@@ -1254,6 +1261,14 @@ const DIRECT_POST_MISSING_BINDING: &str =
 const DIRECT_POST_MISSING_HOLDER_KEYS: &str =
     "OID4VP direct post requires holder_keys (the subject key and the holder key)";
 
+/// A signed holder key binding carries one ML-DSA-87 `sig1.` signature
+/// (about 6.2 KiB of text) and a short body. 32 KiB refuses anything larger
+/// before it is parsed.
+const DIRECT_POST_BINDING_MAX_BYTES: usize = 32 * 1024;
+/// The holder key side table holds exactly two `pk1.` keys of 3,460
+/// characters each, keyed by their ids.
+const DIRECT_POST_HOLDER_KEYS_MAX_BYTES: usize = 16 * 1024;
+
 /// Parse the CR-1 holder inputs of a direct post: the signed holder key
 /// binding and a side table of exactly the subject key and the holder key.
 /// A `KeyId` is the SHA-256 of its key, so the binding's subject DID and
@@ -1273,14 +1288,23 @@ fn direct_post_holder_inputs(
         .as_deref()
         .filter(|text| !text.trim().is_empty())
         .ok_or_else(|| DIRECT_POST_MISSING_HOLDER_KEYS.to_string())?;
-    let binding: chio_credentials::SignedHolderKeyBinding = serde_json::from_str(binding_text)
-        .map_err(|error| format!("OID4VP holder_key_binding is not valid: {error}"))?;
-    let table: KeySet = serde_json::from_str(keys_text)
-        .map_err(|error| format!("OID4VP holder_keys is not valid: {error}"))?;
+    // Original-byte readers: each bound applies first, the signed binding is
+    // decoded losslessly before its signature is checked, and a member given
+    // twice in either input is refused rather than resolved to its last value.
+    let binding: chio_credentials::SignedHolderKeyBinding =
+        UntrustedJsonText::from_wire(binding_text.as_bytes(), DIRECT_POST_BINDING_MAX_BYTES)
+            .and_then(|input| input.decode_signed())
+            .map_err(|error| format!("OID4VP holder_key_binding is not valid: {}", error.code()))?;
+    let table: KeySet =
+        UntrustedJsonText::from_wire(keys_text.as_bytes(), DIRECT_POST_HOLDER_KEYS_MAX_BYTES)
+            .and_then(|input| input.decode_document())
+            .map_err(|error| format!("OID4VP holder_keys is not valid: {}", error.code()))?;
     let subject = DidChio::from_str(&binding.body.subject)
         .map_err(|error| format!("OID4VP holder_key_binding subject is not did:chio: {error}"))?;
     if table.len() != 2 {
-        return Err("OID4VP holder_keys must hold exactly the subject key and the holder key".to_string());
+        return Err(
+            "OID4VP holder_keys must hold exactly the subject key and the holder key".to_string(),
+        );
     }
     let subject_key = table
         .get(subject.key_id())

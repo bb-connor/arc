@@ -85,11 +85,12 @@ fn permission_not_required_when_config_disabled() {
 fn permission_preview_allows_trusted_issuer_matching_scope() {
     let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
     let config = test_kernel_config();
-    let issuer = config.keypair.clone();
+    let authorities = config.authorities.clone();
+    let issuer = authorities.capability();
     let subject = Keypair::generate();
     let execution = AcpKernelExecutionContext {
-        capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-        agent_id: subject.public_key().to_hex(),
+        capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+        agent_id: subject.public_key().id().to_hex(),
         dpop_proof: None,
         execution_nonce: None,
         governed_intent: None,
@@ -105,7 +106,11 @@ fn permission_preview_allows_trusted_issuer_matching_scope() {
     };
 
     assert_eq!(
-        edge.evaluate_permission_with_kernel(&request, &ChioKernel::new(config), &execution),
+        edge.evaluate_permission_with_kernel(
+            &request,
+            &ChioKernel::new(config).test_unwrap(),
+            &execution
+        ),
         PermissionDecision::Allow
     );
 }
@@ -113,8 +118,13 @@ fn permission_preview_allows_trusted_issuer_matching_scope() {
 fn self_signed_read_file_execution(issuer: &Keypair) -> AcpKernelExecutionContext {
     let subject = Keypair::generate();
     AcpKernelExecutionContext {
-        capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
-        agent_id: subject.public_key().to_hex(),
+        capability: capability_for_tool(
+            &capability_signer(issuer),
+            &subject,
+            "test-srv",
+            "read_file",
+        ),
+        agent_id: subject.public_key().id().to_hex(),
         dpop_proof: None,
         execution_nonce: None,
         governed_intent: None,
@@ -129,14 +139,14 @@ fn self_signed_read_file_execution(issuer: &Keypair) -> AcpKernelExecutionContex
 #[test]
 fn permission_preview_refuses_untrusted_self_signed_issuer() {
     let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
-    let kernel = ChioKernel::new(test_kernel_config());
+    let kernel = ChioKernel::new(test_kernel_config()).test_unwrap();
     let issuer = Keypair::generate();
     let execution = self_signed_read_file_execution(&issuer);
     assert!(matches!(
         execution.capability.verify_signature(&issuer.public_key()),
         Ok(true)
     ));
-    assert!(!kernel.capability_issuer_is_trusted(&issuer.public_key()));
+    assert!(!kernel.capability_issuer_is_trusted(&issuer.public_key().id()));
     let request = PermissionRequest {
         capability_id: "read_file".to_string(),
         arguments: json!({"path": "/tmp"}),
@@ -153,8 +163,8 @@ fn permission_preview_without_trusted_issuers_never_allows() {
     let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
     let mut config = test_kernel_config();
     let issuer = Keypair::generate();
-    config.ca_public_keys = Vec::new();
-    let kernel = ChioKernel::new(config);
+    config.capability_issuers = chio_core::crypto::KeySet::default();
+    let kernel = ChioKernel::new(config).test_unwrap();
     let execution = self_signed_read_file_execution(&issuer);
     let request = PermissionRequest {
         capability_id: "read_file".to_string(),
@@ -171,17 +181,18 @@ fn permission_preview_without_trusted_issuers_never_allows() {
 fn permission_with_capability_denies_sender_bound_scope_without_dpop() {
     let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
     let config = test_kernel_config();
-    let issuer = config.keypair.clone();
+    let authorities = config.authorities.clone();
+    let issuer = authorities.capability();
     let subject = Keypair::generate();
     let execution = AcpKernelExecutionContext {
         capability: capability_for_tool_with_dpop_requirement(
-            &issuer,
+            issuer,
             &subject,
             "test-srv",
             "read_file",
             Some(true),
         ),
-        agent_id: subject.public_key().to_hex(),
+        agent_id: subject.public_key().id().to_hex(),
         dpop_proof: None,
         execution_nonce: None,
         governed_intent: None,
@@ -197,7 +208,11 @@ fn permission_with_capability_denies_sender_bound_scope_without_dpop() {
     };
 
     assert_eq!(
-        edge.evaluate_permission_with_kernel(&request, &ChioKernel::new(config), &execution),
+        edge.evaluate_permission_with_kernel(
+            &request,
+            &ChioKernel::new(config).test_unwrap(),
+            &execution
+        ),
         PermissionDecision::Deny
     );
 }
@@ -207,12 +222,13 @@ fn permission_with_capability_denies_sender_bound_scope_with_mismatched_dpop() {
     let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
     let mut config = test_kernel_config();
     config.policy_hash = chio_core::sha256_hex(b"acp-dpop-policy");
-    let issuer = config.keypair.clone();
-    let mut kernel = ChioKernel::new(config);
+    let authorities = config.authorities.clone();
+    let issuer = authorities.capability();
+    let mut kernel = ChioKernel::new(config).test_unwrap();
     let authority = ActivatedDpopAuthority::install(&mut kernel, 300, 30).test_unwrap();
     let subject = Keypair::generate();
     let capability = capability_for_tool_with_dpop_requirement(
-        &issuer,
+        issuer,
         &subject,
         "test-srv",
         "read_file",
@@ -256,19 +272,20 @@ fn permission_preview_accepts_valid_dpop_without_consuming_invocation_nonce() {
     let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
     let mut config = test_kernel_config();
     config.policy_hash = chio_core::sha256_hex(b"acp-dpop-policy");
-    let issuer = config.keypair.clone();
+    let authorities = config.authorities.clone();
+    let issuer = authorities.capability();
     let unconfigured_kernel = ChioKernel::new(KernelConfig {
-        keypair: issuer.clone(),
-        ca_public_keys: vec![issuer.public_key()],
+        authorities: authorities.clone(),
         policy_hash: config.policy_hash.clone(),
         ..test_kernel_config()
-    });
-    let mut kernel = ChioKernel::new(config);
+    })
+    .test_unwrap();
+    let mut kernel = ChioKernel::new(config).test_unwrap();
     kernel.register_tool_server(Box::new(test_server()));
     let authority = ActivatedDpopAuthority::install(&mut kernel, 300, 30).test_unwrap();
     let subject = Keypair::generate();
     let capability = capability_for_tool_with_dpop_requirement(
-        &issuer,
+        issuer,
         &subject,
         "test-srv",
         "read_file",
@@ -320,12 +337,13 @@ fn jsonrpc_permission_preview_uses_kernel_dpop_config() {
     let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
     let mut config = test_kernel_config();
     config.policy_hash = chio_core::sha256_hex(b"acp-dpop-policy");
-    let issuer = config.keypair.clone();
-    let mut kernel = ChioKernel::new(config);
+    let authorities = config.authorities.clone();
+    let issuer = authorities.capability();
+    let mut kernel = ChioKernel::new(config).test_unwrap();
     let authority = ActivatedDpopAuthority::install(&mut kernel, 5, 0).test_unwrap();
     let subject = Keypair::generate();
     let capability = capability_for_tool_with_dpop_requirement(
-        &issuer,
+        issuer,
         &subject,
         "test-srv",
         "read_file",
@@ -382,11 +400,12 @@ fn jsonrpc_permission_preview_uses_kernel_dpop_config() {
 fn permission_with_capability_denies_out_of_scope_request() {
     let edge = new_test_edge(AcpEdgeConfig::default(), vec![test_manifest()]).test_unwrap();
     let config = test_kernel_config();
-    let issuer = config.keypair.clone();
+    let authorities = config.authorities.clone();
+    let issuer = authorities.capability();
     let subject = Keypair::generate();
     let execution = AcpKernelExecutionContext {
-        capability: capability_for_tool(&issuer, &subject, "test-srv", "read_file"),
-        agent_id: subject.public_key().to_hex(),
+        capability: capability_for_tool(issuer, &subject, "test-srv", "read_file"),
+        agent_id: subject.public_key().id().to_hex(),
         dpop_proof: None,
         execution_nonce: None,
         governed_intent: None,
@@ -402,7 +421,11 @@ fn permission_with_capability_denies_out_of_scope_request() {
     };
 
     assert_eq!(
-        edge.evaluate_permission_with_kernel(&request, &ChioKernel::new(config), &execution),
+        edge.evaluate_permission_with_kernel(
+            &request,
+            &ChioKernel::new(config).test_unwrap(),
+            &execution
+        ),
         PermissionDecision::Deny
     );
 }
