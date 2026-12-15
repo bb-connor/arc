@@ -1,4 +1,4 @@
-8603aedb12bdddf141cf353941f19931bf203c16d6f527b54cdfe2a73e55ffac  spec/schemas/MANIFEST.sha256
+197a9c411939e5c162cbaa9fbc0eaee2d4daeb6b740c0d2d6419e664b6cdee56  spec/schemas/MANIFEST.sha256
 59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03  spec/schemas/VERSION
 e90c7bc3c555c335559650c71f7fda1e3c13d134a5ff8ceaa0041000536c2ea9  spec/schemas/chio-agent-web/v1/external-projection-manifest.schema.json
 1cd24132ad8f98fad89bb62aa756304c2dee0b51aacd69c922e0f786dce2abec  spec/schemas/chio-agent-web/v1/interop-verifier-report.schema.json
@@ -394,20 +394,12 @@ b24076e1b1afeba1e90362758c9e9b1cf2ccd2bdde879854b051c162687fc4b5  spec/schemas/c
 19c4a994ed24096c4f58814b890643f5276af48e8b6db4223c701d02be3af02b  spec/schemas/chio-wire/v1/federation/bilateral-signature-slice-envelope.schema.json
 afde6b639badaa8df8e57e31d17c41afdf2210d68f4fdba22f3c9721ff626388  spec/schemas/chio-wire/v1/federation/bilateral-signature-slice.schema.json
 b742eabcd3ae986b0065e30291fb30653c8e392a9980056d5bace32c7d47b7b8  spec/schemas/chio-wire/v1/federation/capability-lease-body.schema.json
-0e2f9b08334325b7add25df706fa52293fa1242cabda22264c851b2a6b34aeb4  spec/schemas/chio-wire/v1/federation/cross-issuer-migration.schema.json
 da22f765f43377b635d361c1fd7e604d12c7f3b4d2ba61a2df364eaec7bafb95  spec/schemas/chio-wire/v1/federation/enterprise-migration-transition.schema.json
 54310d7a9c62f7607cd237d290fbc63ae9918f53c899455844a3bf6382df30df  spec/schemas/chio-wire/v1/federation/federated-delegation-policy.schema.json
 89cd321bde7190c3dc6fe4c04868dee7ae2ba38ea8d9230326c8197fca9d1fc3  spec/schemas/chio-wire/v1/federation/federation-kernel-handshake.schema.json
 c4cdab5dcb70bd6015557f19275e33ab7df678256c011508f45bb1a54b137328  spec/schemas/chio-wire/v1/federation/federation-open-admission-policy.schema.json
 49ecee9ad3a74b34031293145ff89c34646676d5fa64b3a4547c1dd97b0b140a  spec/schemas/chio-wire/v1/federation/federation-policy.schema.json
 a4c365baa3325fcf531c2c930f1cab281587a992ff61845e643044ab8e1a955c  spec/schemas/chio-wire/v1/federation/governance-receipt-body.schema.json
-9a81bb9094bfa8777d8fa15f89946ae5379908e27d4e5f6e85e2814b8595b703  spec/schemas/chio-wire/v1/financial/cross-issuer-entry-activation-decision.schema.json
-663333794ad1806163e6de1d5df6571447e7f510997759fe55b358db8a28bd2a  spec/schemas/chio-wire/v1/financial/cross-issuer-lifecycle-checkpoint-pin.schema.json
-285986777fca96d2b030cf8db847436496f1edf1461ccbc04eb586a32018ceb7  spec/schemas/chio-wire/v1/financial/cross-issuer-lifecycle-checkpoint.schema.json
-9bf3b0836a02eaf1552fe06611d577aae5d7b80f97b45eaf067e309cd309b99f  spec/schemas/chio-wire/v1/financial/cross-issuer-lifecycle-generation-pin.schema.json
-5f9d5d6de72ce785540accc3fa96ce604c091eedcf076374740ff757bff39972  spec/schemas/chio-wire/v1/financial/cross-issuer-lifecycle-result.schema.json
-75c52adefcfe5e18f8da6371d836262edb873b7ac3ee04dbe0329dc08f81be15  spec/schemas/chio-wire/v1/financial/cross-issuer-migration.schema.json
-a1ea294e00a23ced0d2b7e03e7d97015296bcf8622d3f6b964559f90f218a1ee  spec/schemas/chio-wire/v1/financial/cross-issuer-trust-pack.schema.json
 01274d2e1a55b3a8bb8d6f9b0df3c4ede097a4c2b2920564772e382305a34f03  spec/schemas/chio-wire/v1/finding/anchor-checkpoint-publication.schema.json
 05981805831c975203484b2c1a9f6a62669527ec2219e190667032f56e576d10  spec/schemas/chio-wire/v1/finding/audit-seed-witness.schema.json
 92e854eaeb27becaadc356f84e409f99dad16f410f6c06e9da4777e5d1283af3  spec/schemas/chio-wire/v1/finding/bond-store-snapshot.schema.json
@@ -802,9 +794,6 @@ b02e410f994aa27dde3ddea4b35115e92fa6206934dfe28f787a014ae8a8ba53  spec/schemas/c
 47661110b2674673ca5f1401271af6a0de8a2f465440ac964553ce6be1f9e0ae  spec/schemas/chio-wire/v1/trust-control/lease.schema.json
 63540f55a91b96cf071cece6b3465e8c3bba82512a91a5f83b05affc757033f4  spec/schemas/chio-wire/v1/trust-control/terminate.schema.json
 a88349633611f7e79c1230466929a1980af30090bf68a098916723d508abbe4a  spec/schemas/chio-wire/v1/trust/agent-passport-presentation-response.schema.json
-09fa950d93fc76e171d8cb9189f396dfb5ee10de1a3e430076813ad8965574e4  spec/schemas/chio-wire/v1/trust/financial-agent-passport-presentation-challenge-body.schema.json
-6b819e01b2d0c376b449ae73db0acb6ca4b6217181e7f4a8cce38f70fc15b596  spec/schemas/chio-wire/v1/trust/financial-agent-passport-presentation-response.schema.json
-f027eae7436862f82df5f046f6b146271fffeed946ba8ca9e9e49d5babcc4270  spec/schemas/chio-wire/v1/trust/financial-agent-passport-source-manifest-body.schema.json
 6c103a3a4409ddb22a40dd267bca55b6794a5fe525417cd50b04a1dc72e0f211  spec/schemas/chio-wire/v1/trust/fincred-premium-history-body.schema.json
 6621e3dde75fda6607a552afd9bb3b3f8863217d733adcd4f9bbbab0de85d242  spec/schemas/chio-wire/v1/trust/fincred-settlement-reliability-body.schema.json
 52d232cd76b9f35f2f34bc5d767c1353ec7c372ea67299d072de197013d2f864  spec/schemas/chio-wire/v1/trust/fincred-source-checkpoint-body.schema.json
