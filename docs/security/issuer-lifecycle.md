@@ -55,23 +55,21 @@ seed in one transaction. Replication copies public state and signatures, never a
 seed. A follower therefore cannot begin issuing merely by receiving a recovery
 transition. Private custody transfer is a separate operator procedure.
 
-Use the local `chio federation authority` commands while the affected service is
-stopped or under its established exclusive maintenance procedure:
+The `chio federation authority` replication and issuer lifecycle commands are
+removed. The authority store opens only under an `AuthorityEnrollment`, and
+every lifecycle change needs a successor signing lease from external custody.
+Each former command maps to:
 
-```text
-chio federation authority replication-init --database PRIVATE/authority.db --stream-id CLUSTER --out anchor.json --recovery-public-key ROOT_HEX
-chio federation authority issuer-rotate --database PRIVATE/authority.db --verify-until UNIX_SECONDS
-chio federation authority issuer-retire --database PRIVATE/authority.db --public-key OLD_ISSUER_HEX
-chio federation authority issuer-revoke --database PRIVATE/authority.db --public-key OLD_ISSUER_HEX
-chio federation authority issuer-recover --database PRIVATE/authority.db --recovery-key-file PRIVATE/recovery-key.json
-```
+| Former command | Where it lives now |
+|---|---|
+| `replication-init` | `AuthorityEnrollment` provisioning. The store only confirms the provisioned stream and `AuthorityRecovery` pin; it never creates a trust root. |
+| `replication-pin` | The same enrollment. Pinning is confirm-only and no call changes a pin. |
+| `issuer-rotate` | A key-log `Rotate` event, authorized with `chio key authorize` (old-key and new-key slots) and applied by the keyring runtime that issues the successor lease. |
+| `issuer-retire` | A key-log `Retire` event, authorized with `chio key authorize` (active-key slot). |
+| `issuer-revoke` | A key-log `Revoke` event, authorized with `chio key authorize` (active-key slot). |
+| `issuer-recover` | A key-log `Recover` event, authorized with `chio key authorize --slot recovery`. The store's own recovery path is refused by design. |
 
-Provision the recovery key through the existing private authority-key format and
-custody procedure. `replication-init` publishes only its public key. Retire,
-revoke and recover require a pinned stream. Local unpinned rotation still uses the
-bounded overlap but does not establish peer trust. Distribute the public anchor
-and its digest through independent authenticated operator channels before pinning
-followers. No trust-control caller credential can replace a pin or authorize a
+No trust-control caller credential can replace a pin or authorize a
 transition.
 
 ## Migration and bounded history

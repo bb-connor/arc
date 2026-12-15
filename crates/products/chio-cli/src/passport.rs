@@ -5,46 +5,77 @@ use std::path::Path;
 use chio_core::receipt::evidence::{EvidenceChildReceiptScope, EvidenceExportQuery};
 use chio_core::{Keypair, PublicKey};
 use chio_credentials::{
-    build_agent_passport, create_passport_presentation_challenge_with_reference,
-    create_signed_passport_verifier_policy,
-    default_oid4vci_passport_issuer_metadata_with_signing_key,
-    default_oid4vci_passport_issuer_metadata_with_status_distribution,
-    ensure_signed_passport_verifier_policy_active, evaluate_agent_passport,
-    issue_reputation_credential_with_enterprise_identity, passport_artifact_id,
+    create_passport_presentation_challenge_with_reference, create_signed_passport_verifier_policy,
+    ensure_signed_passport_verifier_policy_active, evaluate_agent_passport, passport_artifact_id,
     present_agent_passport, respond_to_oid4vp_request, respond_to_passport_presentation_challenge,
-    verify_agent_passport, verify_passport_presentation_response_with_policy,
-    verify_signed_oid4vp_request_object_with_any_key, verify_signed_passport_verifier_policy,
-    AgentPassport, AttestationWindow, ChioCredentialEvidence, EnterpriseIdentityProvenance,
+    verify_agent_passport, verify_passport_presentation_response,
+    verify_signed_oid4vp_request_object, AgentPassport, EnterpriseIdentityProvenance,
     Oid4vciCredentialOffer, Oid4vciCredentialRequest, Oid4vciTokenRequest, Oid4vciTokenResponse,
     Oid4vpPresentationVerification, Oid4vpRequestObject, Oid4vpVerifierMetadata,
     PassportLifecycleResolution, PassportLifecycleState, PassportPresentationChallenge,
-    PassportPresentationOptions, PassportPresentationResponse, PassportStatusDistribution,
-    PassportVerifierPolicy, PassportVerifierPolicyReference, PortableJwkSet,
-    SignedPassportVerifierPolicy, OID4VP_VERIFIER_METADATA_PATH,
+    PassportPresentationOptions, PassportPresentationResponse, PassportVerifierPolicy,
+    PassportVerifierPolicyReference, PortableJwkSet, SignedPassportVerifierPolicy,
+    OID4VP_VERIFIER_METADATA_PATH,
 };
 use chio_credentials::{synthesize_trust_tier, TrustTier};
-use chio_did::DidChio;
-use chio_errors::_generated::error_codes::TRANSACTION_RECEIPT_UNCHECKPOINTED;
-use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_kernel::{
     behavioral_anomaly_score, compliance_score, ComplianceReport, ComplianceScoreConfig,
     ComplianceScoreInputs, EmaBaselineState,
 };
-use chio_reputation::{compute_local_scorecard, ReputationConfig};
-use chio_store_sqlite::SqliteReceiptStore;
 use url::Url;
 
-use crate::issuance::build_local_reputation_corpus;
 use crate::passport_verifier::{
-    ChallengeConsumer, PassportIssuanceOfferRegistry, PassportStatusListResponse,
-    PassportStatusRegistry, PassportStatusRevocationRequest, PassportVerifierChallengeStore,
-    PublishPassportStatusRequest, VerifierPolicyRegistry,
+    ChallengeConsumer, PassportStatusListResponse, PassportStatusRegistry,
+    PassportStatusRevocationRequest, PassportVerifierChallengeStore, PublishPassportStatusRequest,
+    VerifierPolicyRegistry,
 };
 use crate::trust_control::{
     CreateIdentityAssertionRequest, CreateOid4vpRequest, CreatePassportChallengeRequest,
     CreatePassportChallengeResponse, VerifierPolicyListResponse, VerifyPassportChallengeRequest,
 };
-use crate::{load_or_create_authority_keypair, CliError};
+use crate::CliError;
+
+/// Refusal when a local passport command has no pinned credential issuers.
+pub(crate) const PASSPORT_ISSUER_PINS_REQUIRED: &str = "PASSPORT_ISSUER_PINS_REQUIRED";
+/// Refusal when a local command must trust a signed verifier policy but no
+/// policy signer is pinned.
+pub(crate) const PASSPORT_POLICY_SIGNER_PINS_REQUIRED: &str =
+    "PASSPORT_POLICY_SIGNER_PINS_REQUIRED";
+
+/// Operator pins for local passport commands. A passport, challenge or
+/// policy never supplies its own trust; only these files do. The
+/// --control-url paths use the trust service's pins instead.
+#[derive(Debug, Clone, Default, clap::Args)]
+pub(crate) struct PassportPinArgs {
+    /// pk1 key file pinning the reputation credential issuers (Capability role).
+    #[arg(long = "trusted-issuer-keys-file", value_name = "PATH")]
+    pub(crate) trusted_issuer_keys_file: Option<std::path::PathBuf>,
+    /// pk1 key file pinning the verifier policy signers (Subject role).
+    #[arg(long = "trusted-policy-signer-keys-file", value_name = "PATH")]
+    pub(crate) trusted_policy_signer_keys_file: Option<std::path::PathBuf>,
+}
+
+impl PassportPinArgs {
+    /// The pinned credential issuers, refused by name when absent.
+    pub(crate) fn issuers(&self) -> Result<chio_core::crypto::DisjointRoleKeys, CliError> {
+        let path = self.trusted_issuer_keys_file.as_deref().ok_or_else(|| {
+            CliError::policy_error(format!(
+                "{PASSPORT_ISSUER_PINS_REQUIRED}: local passport verification requires --trusted-issuer-keys-file"
+            ))
+        })?;
+        chio_control_plane::load_pinned_key_file(path, chio_core::crypto::AuthorityRole::Capability)
+    }
+
+    /// The pinned verifier policy signers, refused by name when absent.
+    pub(crate) fn policy_signers(&self) -> Result<chio_core::crypto::DisjointRoleKeys, CliError> {
+        let path = self.trusted_policy_signer_keys_file.as_deref().ok_or_else(|| {
+            CliError::policy_error(format!(
+                "{PASSPORT_POLICY_SIGNER_PINS_REQUIRED}: a signed verifier policy requires --trusted-policy-signer-keys-file"
+            ))
+        })?;
+        chio_control_plane::load_pinned_key_file(path, chio_core::crypto::AuthorityRole::Subject)
+    }
+}
 
 fn unix_now() -> Result<u64, CliError> {
     crate::input::time::seconds()
@@ -70,24 +101,6 @@ fn require_passport_status_registry_path(path: Option<&Path>) -> Result<&Path, C
     path.ok_or_else(|| {
         CliError::cli_other_error(
             "passport lifecycle commands require --passport-statuses-file <path> when not using --control-url"
-                .to_string(),
-        )
-    })
-}
-
-fn require_passport_issuance_registry_path(path: Option<&Path>) -> Result<&Path, CliError> {
-    path.ok_or_else(|| {
-        CliError::cli_other_error(
-            "passport issuance commands require --passport-issuance-offers-file <path> when not using --control-url"
-                .to_string(),
-        )
-    })
-}
-
-fn require_credential_issuer_url(value: Option<&str>) -> Result<&str, CliError> {
-    value.ok_or_else(|| {
-        CliError::cli_other_error(
-            "passport issuance commands require --issuer-url <url> when not using --control-url"
                 .to_string(),
         )
     })
@@ -204,10 +217,6 @@ fn verifier_public_keys_from_jwks(jwks: &PortableJwkSet) -> Result<Vec<PublicKey
     Ok(keys)
 }
 
-fn load_existing_keypair(path: &Path) -> Result<Keypair, CliError> {
-    crate::load_existing_authority_keypair(path)
-}
-
 pub(crate) struct PassportPolicyCreateArgs<'a> {
     pub output: &'a Path,
     pub policy_id: &'a str,
@@ -216,6 +225,7 @@ pub(crate) struct PassportPolicyCreateArgs<'a> {
     pub policy_path: &'a Path,
     pub expires_at: u64,
     pub verifier_policies_file: Option<&'a Path>,
+    pub pins: &'a PassportPinArgs,
     pub json_output: bool,
     pub control_url: Option<&'a str>,
     pub control_token: Option<&'a str>,
@@ -231,6 +241,7 @@ pub(crate) struct PassportChallengeCreateArgs<'a> {
     pub policy_id: Option<&'a str>,
     pub verifier_policies_file: Option<&'a Path>,
     pub verifier_challenge_db: Option<&'a Path>,
+    pub pins: &'a PassportPinArgs,
     pub json_output: bool,
     pub control_url: Option<&'a str>,
     pub control_token: Option<&'a str>,
@@ -257,6 +268,9 @@ pub(crate) struct PassportOid4vpRespondArgs<'a> {
     pub same_device_url: Option<&'a str>,
     pub cross_device_url: Option<&'a str>,
     pub holder_seed_file: &'a Path,
+    pub holder_binding: &'a Path,
+    pub holder_subject_key: &'a PublicKey,
+    pub trusted_portable_issuer_keys_file: &'a Path,
     pub output: Option<&'a Path>,
     pub submit: bool,
     pub submit_url: Option<&'a str>,
@@ -266,17 +280,6 @@ pub(crate) struct PassportOid4vpRespondArgs<'a> {
 
 fn validity_seconds(validity_days: u32) -> u64 {
     u64::from(validity_days) * 86_400
-}
-
-fn load_enterprise_identity_provenance(
-    path: Option<&Path>,
-) -> Result<Option<EnterpriseIdentityProvenance>, CliError> {
-    path.map(|path| {
-        let context: chio_core::EnterpriseIdentityContext =
-            crate::input::json(&crate::input::read(path)?)?;
-        Ok(EnterpriseIdentityProvenance::from(&context))
-    })
-    .transpose()
 }
 
 fn summarize_enterprise_provenance(
@@ -289,39 +292,6 @@ fn summarize_enterprise_provenance(
             .map(|entry| entry.provider_id.clone())
             .collect(),
     )
-}
-
-fn passport_status_distribution(
-    resolve_urls: &[String],
-    cache_ttl_secs: Option<u64>,
-) -> PassportStatusDistribution {
-    PassportStatusDistribution {
-        resolve_urls: resolve_urls.to_vec(),
-        cache_ttl_secs,
-    }
-}
-
-fn local_passport_issuer_metadata(
-    issuer_url: &str,
-    signing_seed_file: Option<&Path>,
-    passport_status_url: Option<&str>,
-    passport_status_cache_ttl_secs: Option<u64>,
-) -> Result<chio_credentials::Oid4vciCredentialIssuerMetadata, CliError> {
-    let distribution = passport_status_url
-        .map(|resolve_url| {
-            passport_status_distribution(&[resolve_url.to_string()], passport_status_cache_ttl_secs)
-        })
-        .unwrap_or_default();
-    let portable_signing_public_key = signing_seed_file
-        .map(crate::load_existing_authority_keypair)
-        .transpose()?
-        .map(|keypair| keypair.public_key());
-    default_oid4vci_passport_issuer_metadata_with_signing_key(
-        issuer_url,
-        distribution,
-        portable_signing_public_key.as_ref(),
-    )
-    .map_err(CliError::from)
 }
 
 fn passport_lifecycle_reason(lifecycle: &PassportLifecycleResolution) -> String {
@@ -354,6 +324,7 @@ fn resolve_passport_lifecycle(
     control_url: Option<&str>,
     _control_token: Option<&str>,
     required: bool,
+    issuers: &dyn chio_core::crypto::RoleKeyResolver,
 ) -> Result<Option<PassportLifecycleResolution>, CliError> {
     if let Some(url) = control_url {
         let client = crate::trust_control::service_runtime::client::build_public_client(url)?;
@@ -385,27 +356,12 @@ fn resolve_passport_lifecycle(
         return Ok(None);
     };
     let registry = load_passport_status_registry_for_admin(path)?;
-    let mut lifecycle = registry.resolve_for_passport(passport, at)?;
+    let mut lifecycle = registry.resolve_for_passport(passport, at, issuers)?;
     lifecycle.source = Some(format!("registry:{}", path.display()));
     chio_control_plane::passport_revocation::check_presented_passport_revocation(
         path, &lifecycle, passport,
     )?;
     Ok(Some(lifecycle))
-}
-
-fn portable_passport_status_reference(
-    passport: &AgentPassport,
-    at: u64,
-    passport_statuses_file: Option<&Path>,
-) -> Result<Option<chio_credentials::Oid4vciChioPassportStatusReference>, CliError> {
-    let Some(path) = passport_statuses_file else {
-        return Ok(None);
-    };
-    let registry = load_passport_status_registry_for_admin(path)?;
-    chio_control_plane::passport_revocation::portable_passport_status_reference(
-        path, &registry, passport, at,
-    )
-    .map(Some)
 }
 
 fn require_passport_lifecycle_source(
@@ -480,70 +436,6 @@ fn apply_passport_lifecycle_to_presentation(
         policy_evaluation.passport_reasons.push(reason);
     }
     verification.accepted = false;
-}
-
-fn require_receipt_db(receipt_db_path: Option<&Path>) -> Result<&Path, CliError> {
-    receipt_db_path.ok_or_else(|| {
-        CliError::policy_error(
-            "passport creation requires --receipt-db so the local attestation corpus can be assembled"
-                .to_string(),
-        )
-    })
-}
-
-fn build_attestation_evidence(
-    store: &SqliteReceiptStore,
-    subject_key: &str,
-    since: Option<u64>,
-    until: Option<u64>,
-    receipt_log_urls: &[String],
-    require_checkpoints: bool,
-) -> Result<ChioCredentialEvidence, CliError> {
-    let bundle = store.build_evidence_export_bundle(&EvidenceExportQuery {
-        capability_id: None,
-        agent_subject: Some(subject_key.to_string()),
-        since,
-        until,
-        tenant: None,
-        read_boundary: Some(chio_core::receipt::evidence::ReceiptReadBoundary::AdminAll),
-    })?;
-
-    if bundle.tool_receipts.is_empty() {
-        return Err(CliError::policy_error(format!(
-            "no receipts found for subject {subject_key} in the selected window"
-        )));
-    }
-    if require_checkpoints && !bundle.uncheckpointed_receipts.is_empty() {
-        return Err(CliError::registry_error(
-            &TRANSACTION_RECEIPT_UNCHECKPOINTED,
-            format!(
-            "passport creation requires checkpoint coverage, but {} selected receipt(s) are uncheckpointed",
-            bundle.uncheckpointed_receipts.len()
-            ),
-        ));
-    }
-
-    Ok(ChioCredentialEvidence {
-        query: AttestationWindow {
-            since,
-            until: crate::input::time::seconds_or(until)?,
-        },
-        receipt_count: bundle.tool_receipts.len(),
-        receipt_ids: bundle
-            .tool_receipts
-            .into_iter()
-            .map(|record| record.receipt.id)
-            .collect(),
-        checkpoint_roots: bundle
-            .checkpoints
-            .into_iter()
-            .map(|checkpoint| checkpoint.body.merkle_root.to_string())
-            .collect(),
-        receipt_log_urls: receipt_log_urls.to_vec(),
-        lineage_records: bundle.capability_lineage.len(),
-        uncheckpointed_receipts: bundle.uncheckpointed_receipts.len(),
-        runtime_attestation: None,
-    })
 }
 
 /// Build a deterministic snapshot of the inputs the kernel's
@@ -673,202 +565,29 @@ pub(crate) fn cmd_passport_generate(
     Ok(())
 }
 
-fn passport_scoring_config(keys: &[String]) -> Result<ReputationConfig, CliError> {
-    if keys.is_empty() {
-        return Err(CliError::policy_error(
-            "TrustedKernelSetEmpty: passport creation requires --trusted-kernel-key",
-        ));
-    }
-    let pins = keys
-        .iter()
-        .map(|text| {
-            PublicKey::from_text(text).map_err(|_| {
-                CliError::policy_error(
-                    "invalid --trusted-kernel-key, expected a canonical pk1. public key",
-                )
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    ReputationConfig::default()
-        .with_trusted_kernel_keys(pins)
-        .map_err(|_| CliError::policy_error("duplicate --trusted-kernel-key"))
-}
-
-// A passport is a single local operation. Both verifiers use exactly the
-// operator's explicit Receipt pins for the duration of this command.
-fn passport_receipt_selection(
-    keys: &[String],
-) -> Result<(ReputationConfig, ReceiptTrustSource), CliError> {
-    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
-
-    let scoring = passport_scoring_config(keys)?;
-    let enrolled = DisjointRoleKeys::from_pins(
-        scoring
-            .trusted_kernel_keys
-            .iter()
-            .cloned()
-            .map(|key| (AuthorityRole::Receipt, key)),
-    )
-    .map_err(|_| CliError::policy_error("invalid passport Receipt enrollment"))?;
-    let initial = TrustedKernelKeys::new(scoring.trusted_kernel_keys.iter().cloned(), &enrolled)
-        .map_err(|error| CliError::policy_error(error.to_string()))?;
-    Ok((scoring, ReceiptTrustSource::fixed(initial)))
-}
-
-// Reputation computation filters individual receipts. A signed passport must
-// refuse the entire selection when even one receipt cannot be verified.
-fn verified_passport_receipts(
-    receipts: &[chio_core::receipt::body::ChioReceipt],
-    scoring: &ReputationConfig,
-) -> Result<(), CliError> {
-    use chio_core::crypto::{ensure_schema_role, AuthorityRole, RoleKeyResolver};
-    use chio_core::receipt::body::CHIO_RECEIPT_SCHEMA;
-
-    ensure_schema_role(CHIO_RECEIPT_SCHEMA, AuthorityRole::Receipt)?;
-    for receipt in receipts {
-        let verified = scoring
-            .trusted_kernel_keys
-            .resolve(AuthorityRole::Receipt, &receipt.signer)
-            .is_some_and(|pin| {
-                pin.id() == receipt.signer
-                    && receipt.verify_signature(&pin).unwrap_or(false)
-                    && receipt.action.verify_hash().unwrap_or(false)
-            });
-        if !verified {
-            return Err(CliError::policy_error(
-                "UnverifiedReceiptInSignedArtifact: passport receipt failed verification",
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn passport_scorecard(
-    subject: &chio_core::crypto::KeyId,
-    until: u64,
-    corpus: &chio_reputation::LocalReputationCorpus,
-    scoring: &ReputationConfig,
-) -> Result<chio_reputation::LocalReputationScorecard, CliError> {
-    if corpus.receipts.is_empty() {
-        return Err(CliError::policy_error(format!(
-            "no receipts found for subject {subject} in the selected window"
-        )));
-    }
-    verified_passport_receipts(&corpus.receipts, scoring)?;
-    if corpus
-        .receipts
-        .iter()
-        .any(|receipt| receipt.subject.is_some_and(|id| id != *subject))
-    {
-        return Err(CliError::policy_error(
-            "passport receipt has a different signed subject",
-        ));
-    }
-    let scorecard = compute_local_scorecard(&subject.to_string(), until, corpus, scoring);
-    if scorecard.history_depth.receipt_count != corpus.receipts.len() {
-        return Err(CliError::policy_error(
-            "passport scoring excluded one or more selected receipts",
-        ));
-    }
-    Ok(scorecard)
-}
-
-pub(crate) fn cmd_passport_create(
-    subject_public_key: &str,
-    trusted_kernel_keys: &[String],
-    output: &Path,
-    signing_seed_file: &Path,
-    validity_days: u32,
-    since: Option<u64>,
-    until: Option<u64>,
-    receipt_log_urls: &[String],
-    require_checkpoints: bool,
-    enterprise_identity_path: Option<&Path>,
-    receipt_db_path: Option<&Path>,
-    budget_db_path: Option<&Path>,
-    json_output: bool,
-) -> Result<(), CliError> {
-    let (scoring_config, receipt_trust) = passport_receipt_selection(trusted_kernel_keys)?;
-    let subject_public_key = PublicKey::from_text(subject_public_key)?;
-    let subject_id = subject_public_key.id();
-    let subject_key = subject_id.to_string();
-    let now = unix_now()?;
-    let attestation_until = until.unwrap_or(now);
-    let store = SqliteReceiptStore::open(require_receipt_db(receipt_db_path)?, receipt_trust)?;
-    let corpus = build_local_reputation_corpus(
-        &subject_key,
-        &store,
-        budget_db_path,
-        since,
-        Some(attestation_until),
-    )?;
-    let scorecard = passport_scorecard(&subject_id, attestation_until, &corpus, &scoring_config)?;
-    let evidence = build_attestation_evidence(
-        &store,
-        &subject_key,
-        since,
-        Some(attestation_until),
-        receipt_log_urls,
-        require_checkpoints,
-    )?;
-    let signing_key = load_or_create_authority_keypair(signing_seed_file)?;
-    let credential = issue_reputation_credential_with_enterprise_identity(
-        &signing_key,
-        scorecard,
-        evidence,
-        load_enterprise_identity_provenance(enterprise_identity_path)?,
-        now,
-        crate::input::time::deadline(now, validity_seconds(validity_days))?,
-    )?;
-    let subject_did = DidChio::for_public_key(&subject_public_key);
-    let passport = build_agent_passport(&subject_did.to_string(), vec![credential])?;
-    let (enterprise_provenance_count, enterprise_provider_ids) =
-        summarize_enterprise_provenance(&passport.enterprise_identity_provenance);
-
-    ensure_parent_dir(output)?;
-    fs::write(output, serde_json::to_vec_pretty(&passport)?)?;
-
-    if json_output {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&serde_json::json!({
-                "output": output.display().to_string(),
-                "subject": passport.subject,
-                "credentialCount": passport.credentials.len(),
-                "merkleRootCount": passport.merkle_roots.len(),
-                "enterpriseIdentityProvenanceCount": enterprise_provenance_count,
-                "enterpriseProviderIds": enterprise_provider_ids,
-                "validUntil": passport.valid_until,
-            }))?
-        );
-    } else {
-        println!("wrote passport to {}", output.display());
-        println!("subject:          {}", passport.subject);
-        println!("credential_count: {}", passport.credentials.len());
-        println!("merkle_roots:     {}", passport.merkle_roots.len());
-        println!("enterprise_provenance: {}", enterprise_provenance_count);
-        if !enterprise_provider_ids.is_empty() {
-            println!(
-                "enterprise_providers: {}",
-                enterprise_provider_ids.join(", ")
-            );
-        }
-        println!("valid_until:      {}", passport.valid_until);
-    }
-    Ok(())
+/// Refused: a passport's reputation credential is a Capability-role
+/// artifact, and the CLI holds no Capability key. KNOWN GAP: the trust
+/// service has no passport-create route yet (T2 adds one through capability
+/// issuance; the CLI will call it via --control-url).
+pub(crate) fn cmd_passport_create() -> Result<(), CliError> {
+    Err(crate::local_export_requires_trust_service(
+        "passport creation",
+    ))
 }
 
 pub(crate) fn cmd_passport_verify(
     input: &Path,
     at: Option<u64>,
     passport_statuses_file: Option<&Path>,
+    pins: &PassportPinArgs,
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let passport: AgentPassport = crate::input::json(&crate::input::read(input)?)?;
     let now = crate::input::time::seconds_or(at)?;
-    let mut verification = verify_agent_passport(&passport, now)
+    let issuers = pins.issuers()?;
+    let mut verification = verify_agent_passport(&passport, &issuers, now)
         .map_err(|error| CliError::policy_error(error.to_string()))?;
     verification.passport_lifecycle = resolve_passport_lifecycle(
         &passport,
@@ -877,6 +596,7 @@ pub(crate) fn cmd_passport_verify(
         control_url,
         control_token,
         false,
+        &issuers,
     )?;
     let (enterprise_provenance_count, enterprise_provider_ids) =
         summarize_enterprise_provenance(&verification.enterprise_identity_provenance);
@@ -927,19 +647,21 @@ pub(crate) fn cmd_passport_evaluate(
     policy_path: &Path,
     at: Option<u64>,
     passport_statuses_file: Option<&Path>,
+    pins: &PassportPinArgs,
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let passport: AgentPassport = crate::input::json(&crate::input::read(input)?)?;
-    let policy = load_passport_verifier_policy(policy_path)?;
+    let policy = load_passport_verifier_policy(policy_path, pins)?;
+    let issuers = pins.issuers()?;
     let now = crate::input::time::seconds_or(at)?;
     require_passport_lifecycle_source(
         policy.require_active_lifecycle,
         passport_statuses_file,
         control_url,
     )?;
-    let mut evaluation = evaluate_agent_passport(&passport, now, &policy)
+    let mut evaluation = evaluate_agent_passport(&passport, &issuers, now, &policy)
         .map_err(|error| CliError::policy_error(error.to_string()))?;
     let lifecycle = resolve_passport_lifecycle(
         &passport,
@@ -948,6 +670,7 @@ pub(crate) fn cmd_passport_evaluate(
         control_url,
         control_token,
         policy.require_active_lifecycle,
+        &issuers,
     )?;
     apply_passport_lifecycle_to_evaluation(&mut evaluation, lifecycle);
 
@@ -1035,10 +758,11 @@ pub(crate) fn cmd_passport_present(
     output: &Path,
     issuers: &[String],
     max_credentials: Option<usize>,
+    pins: &PassportPinArgs,
     json_output: bool,
 ) -> Result<(), CliError> {
     let passport: AgentPassport = crate::input::json(&crate::input::read(input)?)?;
-    verify_agent_passport(&passport, unix_now()?)?;
+    verify_agent_passport(&passport, &pins.issuers()?, unix_now()?)?;
 
     let presented = present_agent_passport(
         &passport,
@@ -1071,25 +795,18 @@ pub(crate) fn cmd_passport_present(
 }
 
 pub(crate) fn cmd_passport_issuance_metadata(
-    issuer_url: Option<&str>,
-    signing_seed_file: Option<&Path>,
-    passport_status_url: Option<&str>,
-    passport_status_cache_ttl_secs: Option<u64>,
     json_output: bool,
     control_url: Option<&str>,
-    _control_token: Option<&str>,
 ) -> Result<(), CliError> {
-    let metadata = if let Some(url) = control_url {
-        crate::trust_control::service_runtime::client::build_public_client(url)?
-            .passport_issuer_metadata()?
-    } else {
-        local_passport_issuer_metadata(
-            require_credential_issuer_url(issuer_url)?,
-            signing_seed_file,
-            passport_status_url,
-            passport_status_cache_ttl_secs,
-        )?
+    // Only the trust service issues passports, so only it can advertise the
+    // issuer metadata and the key its credentials are signed with.
+    let Some(url) = control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "passport issuer metadata",
+        ));
     };
+    let metadata = crate::trust_control::service_runtime::client::build_public_client(url)?
+        .passport_issuer_metadata()?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&metadata)?);
@@ -1113,18 +830,19 @@ pub(crate) fn cmd_passport_issuance_metadata(
 pub(crate) fn cmd_passport_issuance_offer_create(
     input: &Path,
     output: Option<&Path>,
-    issuer_url: Option<&str>,
-    passport_issuance_offers_file: Option<&Path>,
-    passport_statuses_file: Option<&Path>,
-    signing_seed_file: Option<&Path>,
     credential_configuration_id: Option<&str>,
     ttl_secs: u64,
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
+    let Some(url) = control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "passport issuance offer creation",
+        ));
+    };
     let passport: AgentPassport = crate::input::json(&crate::input::read(input)?)?;
-    let record = if let Some(url) = control_url {
+    let record = {
         let token = crate::require_control_token(control_token)?;
         crate::trust_control::service_runtime::client::build_client(url, token)?
             .create_passport_issuance_offer(
@@ -1134,26 +852,6 @@ pub(crate) fn cmd_passport_issuance_offer_create(
                     credential_configuration_id: credential_configuration_id.map(str::to_string),
                 },
             )?
-    } else {
-        let path = require_passport_issuance_registry_path(passport_issuance_offers_file)?;
-        PassportIssuanceOfferRegistry::update_for_issuance(path, |registry| {
-            let metadata = local_passport_issuer_metadata(
-                require_credential_issuer_url(issuer_url)?,
-                signing_seed_file,
-                None,
-                None,
-            )?;
-            if passport_statuses_file.is_some() {
-                portable_passport_status_reference(&passport, unix_now()?, passport_statuses_file)?;
-            }
-            registry.issue_offer(
-                &metadata,
-                passport,
-                credential_configuration_id,
-                ttl_secs,
-                unix_now()?,
-            )
-        })?
     };
 
     if let Some(output) = output {
@@ -1183,28 +881,22 @@ pub(crate) fn cmd_passport_issuance_offer_create(
 pub(crate) fn cmd_passport_issuance_token_redeem(
     offer_path: &Path,
     output: Option<&Path>,
-    passport_issuance_offers_file: Option<&Path>,
     json_output: bool,
     control_url: Option<&str>,
-    _control_token: Option<&str>,
 ) -> Result<(), CliError> {
+    let Some(url) = control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "passport issuance token redemption",
+        ));
+    };
     let offer = load_oid4vci_offer(offer_path)?;
     let request = Oid4vciTokenRequest {
         grant_type: chio_credentials::OID4VCI_PRE_AUTHORIZED_GRANT_TYPE.to_string(),
         pre_authorized_code: offer.pre_authorized_code()?.to_string(),
     };
-    let token = if let Some(url) = control_url {
+    let token = {
         crate::trust_control::service_runtime::client::build_public_client(url)?
             .redeem_passport_issuance_token(&request)?
-    } else {
-        let metadata = default_oid4vci_passport_issuer_metadata_with_status_distribution(
-            &offer.credential_issuer,
-            PassportStatusDistribution::default(),
-        )?;
-        let path = require_passport_issuance_registry_path(passport_issuance_offers_file)?;
-        PassportIssuanceOfferRegistry::update(path, |registry| {
-            registry.redeem_pre_authorized_code(&metadata, &request, unix_now()?, 300)
-        })?
     };
 
     if let Some(output) = output {
@@ -1229,23 +921,20 @@ pub(crate) fn cmd_passport_issuance_credential_redeem(
     offer_path: &Path,
     token_path: &Path,
     output: Option<&Path>,
-    passport_issuance_offers_file: Option<&Path>,
-    passport_statuses_file: Option<&Path>,
-    signing_seed_file: Option<&Path>,
     credential_configuration_id: Option<&str>,
     format: Option<&str>,
     json_output: bool,
     control_url: Option<&str>,
-    _control_token: Option<&str>,
 ) -> Result<(), CliError> {
+    let Some(url) = control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "passport credential issuance",
+        ));
+    };
     let offer = load_oid4vci_offer(offer_path)?;
     let token = load_oid4vci_token(token_path)?;
-    let metadata = if let Some(url) = control_url {
-        crate::trust_control::service_runtime::client::build_public_client(url)?
-            .passport_issuer_metadata()?
-    } else {
-        local_passport_issuer_metadata(&offer.credential_issuer, signing_seed_file, None, None)?
-    };
+    let client = crate::trust_control::service_runtime::client::build_public_client(url)?;
+    let metadata = client.passport_issuer_metadata()?;
     let resolved_credential_configuration_id = credential_configuration_id
         .map(str::to_string)
         .or_else(|| offer.primary_configuration_id().ok().map(str::to_string));
@@ -1268,28 +957,7 @@ pub(crate) fn cmd_passport_issuance_credential_redeem(
             .map(|context| context.subject.clone())
             .unwrap_or_default(),
     };
-    let response = if let Some(url) = control_url {
-        crate::trust_control::service_runtime::client::build_public_client(url)?
-            .redeem_passport_issuance_credential(&token.access_token, &request)?
-    } else {
-        let path = require_passport_issuance_registry_path(passport_issuance_offers_file)?;
-        PassportIssuanceOfferRegistry::update(path, |registry| {
-            let portable_signing_keypair = signing_seed_file
-                .map(crate::load_existing_authority_keypair)
-                .transpose()?;
-            let portable_status_registry = passport_statuses_file
-                .map(load_passport_status_registry_for_admin)
-                .transpose()?;
-            registry.redeem_credential(
-                &metadata,
-                &token.access_token,
-                &request,
-                unix_now()?,
-                portable_signing_keypair.as_ref(),
-                passport_statuses_file.zip(portable_status_registry.as_ref()),
-            )
-        })?
-    };
+    let response = client.redeem_passport_issuance_credential(&token.access_token, &request)?;
 
     if let Some(output) = output {
         ensure_parent_dir(output)?;
@@ -1317,14 +985,20 @@ pub(crate) fn cmd_passport_issuance_credential_redeem(
 #[path = "passport/verifier.rs"]
 pub(crate) mod verifier;
 
-fn load_passport_verifier_policy(path: &Path) -> Result<PassportVerifierPolicy, CliError> {
+fn load_passport_verifier_policy(
+    path: &Path,
+    pins: &PassportPinArgs,
+) -> Result<PassportVerifierPolicy, CliError> {
     let value: serde_json::Value = crate::input::config::load(path)?;
     if ["body", "signature", "signer_key"]
         .iter()
         .any(|key| value.get(key).is_some())
     {
         let document: SignedPassportVerifierPolicy = crate::input::project(value)?;
-        verify_signed_passport_verifier_policy(&document)?;
+        chio_control_plane::passport_verifier::verify_trusted_passport_verifier_policy(
+            &document,
+            &pins.policy_signers()?,
+        )?;
         Ok(document.body.policy)
     } else {
         crate::input::project(value)
@@ -1334,6 +1008,7 @@ fn load_passport_verifier_policy(path: &Path) -> Result<PassportVerifierPolicy, 
 fn resolve_challenge_policy_local(
     challenge: &PassportPresentationChallenge,
     verifier_policies_file: Option<&Path>,
+    pins: &PassportPinArgs,
     now: u64,
 ) -> Result<(Option<PassportVerifierPolicy>, Option<String>), CliError> {
     if let Some(policy) = challenge.policy.as_ref() {
@@ -1344,7 +1019,7 @@ fn resolve_challenge_policy_local(
     };
     let path = require_verifier_policy_registry_path(verifier_policies_file)?;
     let registry = load_verifier_policy_registry_for_admin(path)?;
-    let document = registry.active_policy(&reference.policy_id, now)?;
+    let document = registry.active_policy(&reference.policy_id, now, &pins.policy_signers()?)?;
     if document.body.verifier != challenge.verifier {
         return Err(CliError::policy_error(format!(
             "verifier policy `{}` is bound to verifier `{}` but challenge expects `{}`",
@@ -1358,253 +1033,20 @@ fn resolve_challenge_policy_local(
 }
 
 #[cfg(test)]
-mod passport_receipt_input_tests {
-    use super::*;
-    use chio_core::crypto::{AuthorityRole, RoleKeyResolver, RoleSigner};
-    use chio_core::receipt::{
-        body::{ChioReceipt, ChioReceiptBody},
-        decision::{Decision, ToolCallAction},
-        kinds::TrustLevel,
-    };
-    use std::sync::Arc;
-
-    type TestResult = std::result::Result<(), Box<dyn std::error::Error>>;
-
-    fn signed_receipt(key: &Keypair, label: &str) -> chio_core::error::Result<ChioReceipt> {
-        signed_attributed_receipt(key, label, None, None)
-    }
-
-    fn signed_attributed_receipt(
-        key: &Keypair,
-        label: &str,
-        signed_subject: Option<chio_core::crypto::KeyId>,
-        attributed_subject: Option<chio_core::crypto::KeyId>,
-    ) -> chio_core::error::Result<ChioReceipt> {
-        let body = ChioReceiptBody {
-            id: label.to_string(),
-            timestamp: 1_700_000_000,
-            capability_id: "passport-test".into(),
-            tool_server: "fixture".into(),
-            tool_name: "read".into(),
-            action: ToolCallAction::from_parameters(serde_json::json!({"label": label}))?,
-            receipt_kind: Default::default(),
-            boundary_class: Default::default(),
-            observation_outcome: None,
-            tool_origin: Default::default(),
-            redaction_mode: Default::default(),
-            actor_chain: Vec::new(),
-            decision: Some(Decision::Allow),
-            content_hash: chio_core::sha256_hex(label.as_bytes()),
-            policy_hash: chio_core::sha256_hex(b"passport-test-policy"),
-            evidence: Vec::new(),
-            metadata: attributed_subject.map(|subject| {
-                serde_json::json!({
-                    "attribution": {
-                        "subject_key": subject.to_string(),
-                        "issuer_key": "fixture",
-                        "delegation_depth": 0,
-                    }
-                })
-            }),
-            trust_level: TrustLevel::Mediated,
-            tenant_id: None,
-            signer: key.public_key().id(),
-            subject: signed_subject,
-        };
-        ChioReceipt::sign(
-            body,
-            &RoleSigner::new(AuthorityRole::Receipt, Arc::new(key.clone())),
-        )
-    }
-
-    #[test]
-    fn scoring_rejects_invalid_key_sets_without_echoing_inputs() {
-        let first = Keypair::from_seed(&[31; 32]).public_key().to_text();
-        let second = Keypair::from_seed(&[32; 32]).public_key().to_text();
-        let mut malformed = second.clone();
-        malformed.replace_range(4..5, "!");
-        for inputs in [
-            vec![],
-            vec![String::new()],
-            vec![" ".to_owned()],
-            vec![format!(" {first}")],
-            vec![format!("{second}\n")],
-            vec![format!("{first}=")],
-            vec![first.clone(), malformed],
-            vec![first.clone(), "invalid-operator-input".into()],
-            vec![first.clone(), first.clone()],
-            vec![first.clone(), second, first],
-        ] {
-            let Err(error) = passport_scoring_config(&inputs) else {
-                panic!("accepted an invalid Receipt key set");
-            };
-            let diagnostic = format!("{error} {error:?}");
-            for input in inputs {
-                let text = input.trim();
-                assert!(
-                    text.is_empty() || !diagnostic.contains(text),
-                    "diagnostic echoed a key input"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn scoring_resolves_only_explicit_receipt_keys() -> TestResult {
-        let a = Keypair::from_seed(&[31; 32]).public_key();
-        let b = Keypair::from_seed(&[32; 32]).public_key();
-        let unknown = Keypair::from_seed(&[33; 32]).public_key();
-        let scoring = passport_scoring_config(&[a.to_text(), b.to_text()])?;
-        let pins = &scoring.trusted_kernel_keys;
-        assert_eq!(pins.len(), 2);
-        for key in [a, b] {
-            let resolved = pins
-                .resolve(AuthorityRole::Receipt, &key.id())
-                .ok_or("configured Receipt key missing")?;
-            assert_eq!(resolved.to_text(), key.to_text());
-            assert!(pins.resolve(AuthorityRole::Capability, &key.id()).is_none());
-        }
-        assert!(pins
-            .resolve(AuthorityRole::Receipt, &unknown.id())
-            .is_none());
-        Ok(())
-    }
-
-    #[test]
-    fn one_invalid_receipt_rejects_the_whole_passport_corpus() -> TestResult {
-        let a = Keypair::from_seed(&[31; 32]);
-        let b = Keypair::from_seed(&[32; 32]);
-        let outside = Keypair::from_seed(&[33; 32]);
-        let scoring =
-            passport_scoring_config(&[a.public_key().to_text(), b.public_key().to_text()])?;
-        let first = signed_receipt(&a, "first")?;
-        let last = signed_receipt(&b, "last")?;
-        verified_passport_receipts(&[first.clone(), last.clone()], &scoring)?;
-        assert!(verified_passport_receipts(
-            std::slice::from_ref(&first),
-            &ReputationConfig::default()
-        )
-        .is_err());
-
-        let foreign = signed_receipt(&outside, "foreign")?;
-        assert!(foreign.verify_signature(&outside.public_key())?);
-        let mut substituted = signed_receipt(&b, "substituted")?;
-        assert!(substituted.verify_signature(&b.public_key())?);
-        substituted.signature = signed_receipt(&a, "signature-source")?.signature;
-        let mut renamed = signed_receipt(&a, "renamed")?;
-        assert!(renamed.verify_signature(&a.public_key())?);
-        renamed.id = chio_core::sha256_hex(b"different receipt id");
-
-        for (case, bad) in [
-            ("unlisted signer", foreign),
-            ("substituted signature", substituted),
-            ("changed receipt id", renamed),
-        ] {
-            let receipts = [first.clone(), bad, last.clone()];
-            assert!(
-                verified_passport_receipts(&receipts, &scoring).is_err(),
-                "{case}"
-            );
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn passport_scoring_rejects_partial_or_conflicting_subjects() -> TestResult {
-        use chio_reputation::LocalReputationCorpus;
-        let kernel = Keypair::from_seed(&[31; 32]);
-        let subject = Keypair::from_seed(&[40; 32]).public_key().id();
-        let other = Keypair::from_seed(&[41; 32]).public_key().id();
-        let scoring = passport_scoring_config(&[kernel.public_key().to_text()])?;
-        let until = 1_700_000_001;
-        let mut corpus = LocalReputationCorpus::default();
-        assert!(passport_scorecard(&subject, until, &corpus, &scoring).is_err());
-        corpus.receipts.push(signed_attributed_receipt(
-            &kernel,
-            "local",
-            None,
-            Some(subject),
-        )?);
-        corpus.receipts.push(signed_attributed_receipt(
-            &kernel,
-            "bound",
-            Some(subject),
-            Some(subject),
-        )?);
-        let score = passport_scorecard(&subject, until, &corpus, &scoring)?;
-        assert_eq!(score.history_depth.receipt_count, 2);
-        assert_eq!(score.subject_key, subject.to_string());
-
-        for (label, bound, attribution) in [
-            ("conflicting signed subject", Some(other), Some(subject)),
-            ("conflicting attribution", Some(subject), Some(other)),
-            ("unattributed", None, None),
-        ] {
-            let receipt = signed_attributed_receipt(&kernel, label, bound, attribution)?;
-            assert!(receipt.verify_signature(&kernel.public_key())?);
-            corpus.receipts.push(receipt);
-            assert!(
-                passport_scorecard(&subject, until, &corpus, &scoring).is_err(),
-                "{label}"
-            );
-            assert!(corpus.receipts.pop().is_some());
-        }
-        Ok(())
-    }
-}
-
-#[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod passport_error_classification_tests {
     use super::*;
     use chio_credentials::CredentialError;
 
-    #[test]
-    fn local_report_without_a_trusted_kernel_key_is_refused(
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let dir = tempfile::tempdir()?;
-        let seed = dir.path().join("credential.seed");
-        let output = dir.path().join("passport.json");
-        let receipts = dir.path().join("receipts.sqlite");
-        let budget = dir.path().join("budget.sqlite");
-        let key = Keypair::from_seed(&[31; 32]).public_key().to_text();
-        for pins in [
-            vec![],
-            vec![key.clone(), "bad-key".to_owned()],
-            vec![key.clone(), key.clone()],
-        ] {
-            // A malformed subject would produce a core decoding error if
-            // trust validation were moved below subject parsing.
-            let result = cmd_passport_create(
-                "malformed-subject",
-                &pins,
-                &output,
-                &seed,
-                1,
-                None,
-                None,
-                &[],
-                false,
-                None,
-                Some(&receipts),
-                Some(&budget),
-                false,
-            );
-            assert!(matches!(result, Err(CliError::Chio(_))));
-            assert!(std::fs::read_dir(dir.path())?.next().is_none());
-        }
-        Ok(())
-    }
-
-    #[test]
-    fn issuer_metadata_never_creates_signing_custody() {
-        let dir = tempfile::tempdir().unwrap();
-        let seed = dir.path().join("missing-seed");
-        assert!(
-            local_passport_issuer_metadata("https://issuer.example", Some(&seed), None, None)
-                .is_err()
-        );
-        assert!(!seed.exists());
+    fn pins_file(dir: &Path, keys: &[PublicKey]) -> std::path::PathBuf {
+        let path = dir.join(format!("pins-{}.json", keys.len()));
+        let texts: Vec<String> = keys.iter().map(PublicKey::to_text).collect();
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({ "signerPublicKeys": texts })).unwrap(),
+        )
+        .unwrap();
+        path
     }
 
     #[test]
@@ -1612,9 +1054,21 @@ mod passport_error_classification_tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("policy.json");
         let policy = PassportVerifierPolicy::default();
+        let unpinned = PassportPinArgs::default();
         std::fs::write(&path, serde_json::to_vec(&policy).unwrap()).unwrap();
-        assert_eq!(load_passport_verifier_policy(&path).unwrap(), policy);
-        let signer = Keypair::from_seed(&[43; 32]);
+        assert_eq!(
+            load_passport_verifier_policy(&path, &unpinned).unwrap(),
+            policy
+        );
+        let keypair = Keypair::from_seed(&[43; 32]);
+        let signer = chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Subject,
+            std::sync::Arc::new(keypair.clone()),
+        );
+        let pins = PassportPinArgs {
+            trusted_policy_signer_keys_file: Some(pins_file(dir.path(), &[keypair.public_key()])),
+            ..PassportPinArgs::default()
+        };
         let mut signed = create_signed_passport_verifier_policy(
             &signer,
             "test-policy",
@@ -1625,15 +1079,42 @@ mod passport_error_classification_tests {
         )
         .unwrap();
         std::fs::write(&path, serde_json::to_vec(&signed).unwrap()).unwrap();
-        assert_eq!(load_passport_verifier_policy(&path).unwrap(), policy);
+        assert_eq!(load_passport_verifier_policy(&path, &pins).unwrap(), policy);
+        // A signed policy never loads without pinned signers.
+        let refused = load_passport_verifier_policy(&path, &unpinned).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains(&format!("{PASSPORT_POLICY_SIGNER_PINS_REQUIRED}: ")),
+            "{refused}"
+        );
+        // A policy signed by an unpinned key is refused by name.
+        let foreign = PassportPinArgs {
+            trusted_policy_signer_keys_file: Some(pins_file(
+                dir.path(),
+                &[
+                    Keypair::from_seed(&[44; 32]).public_key(),
+                    Keypair::from_seed(&[45; 32]).public_key(),
+                ],
+            )),
+            ..PassportPinArgs::default()
+        };
+        let refused = load_passport_verifier_policy(&path, &foreign).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("passport_verifier_policy_signer_untrusted"),
+            "{refused}"
+        );
         signed.body.expires_at = 21;
         std::fs::write(&path, serde_json::to_vec(&signed).unwrap()).unwrap();
-        assert!(matches!(
-            load_passport_verifier_policy(&path),
-            Err(CliError::Credential(
-                CredentialError::InvalidSignedVerifierPolicySignature
-            ))
-        ));
+        let refused = load_passport_verifier_policy(&path, &pins).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains(&CredentialError::InvalidSignedVerifierPolicySignature.to_string()),
+            "{refused}"
+        );
     }
 
     const CLI_CREDENTIAL_CODE: &str = "CHIO-CLI-CREDENTIAL";
@@ -1670,12 +1151,6 @@ mod passport_error_classification_tests {
 
         let statuses = require_passport_status_registry_path(None).unwrap_err();
         assert_cli_other(&statuses);
-
-        let issuance = require_passport_issuance_registry_path(None).unwrap_err();
-        assert_cli_other(&issuance);
-
-        let issuer_url = require_credential_issuer_url(None).unwrap_err();
-        assert_cli_other(&issuer_url);
     }
 
     #[test]

@@ -168,7 +168,7 @@ The application verifies every exported receipt before reporting completion:
 
 ```bash
 target/debug/chio --json receipt verify --input /tmp/my-review/receipts.ndjson \
-  --trusted-kernel-pubkey /tmp/my-review/kernel.pub
+  --trusted-receipt-key /tmp/my-review/kernel.pub
 ```
 
 This command verifies signatures, the explicitly pinned signer and canonical

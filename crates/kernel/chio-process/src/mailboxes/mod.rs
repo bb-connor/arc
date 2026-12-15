@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use tokio::sync::Notify;
 
+use chio_core_types::crypto::{AuthorityRole, KeyId, RoleSigner, Signer};
 use chio_kernel::{
     ChioKernel, KernelError, NestedFlowBridge, ToolInvocationContext, ToolInvocationCost,
     ToolRefusal, ToolServerConnection,
@@ -31,18 +32,28 @@ pub struct MailboxServer {
     store: Mutex<store::MailboxStore>,
     /// Woken after every committed send on the channel, for waiting receives.
     arrivals: BTreeMap<String, Arc<Notify>>,
-    public_key: String,
+    /// The host's Manifest-role key that names this server's manifest.
+    signer: KeyId,
     registry: Option<ProcessRegistry>,
     /// The kernel's fenced authority clock, which also authenticates claimants.
     clock: Arc<dyn chio_kernel::authority::Clock>,
 }
 
 impl MailboxServer {
+    /// `signer` is the host's Manifest-role key. The manifest names it, and
+    /// any other role is refused.
     pub fn open(
         path: impl AsRef<Path>,
         kernel: &ChioKernel,
+        signer: &RoleSigner,
         mut config: Vec<MailboxConfig>,
     ) -> Result<Self, ProcessError> {
+        if signer.role() != AuthorityRole::Manifest {
+            return Err(ProcessError::Configuration(
+                "mailbox manifests require a Manifest-role signer",
+            ));
+        }
+        let signer = signer.public_key()?.id();
         if kernel.durable_admission_mode()
             != chio_kernel::admission_operation::DurableAdmissionMode::All
         {
@@ -68,8 +79,13 @@ impl MailboxServer {
             }
             previous = Some(&channel.id);
         }
-        let public_key = kernel.public_key().to_hex();
-        let store = store::MailboxStore::open(path.as_ref(), authority, &public_key, &config)?;
+        let kernel_key = kernel
+            .key_id(AuthorityRole::Receipt)
+            .ok_or(ProcessError::Configuration(
+                "mailboxes require a kernel Receipt signing identity",
+            ))?;
+        let store =
+            store::MailboxStore::open(path.as_ref(), authority, &kernel_key.to_hex(), &config)?;
         Ok(Self {
             arrivals: config
                 .iter()
@@ -77,7 +93,7 @@ impl MailboxServer {
                 .collect(),
             config: config.into_iter().map(|c| (c.id.clone(), c)).collect(),
             store: Mutex::new(store),
-            public_key,
+            signer,
             registry: None,
             clock: kernel.authority_clock(),
         })
@@ -129,7 +145,7 @@ impl MailboxServer {
         ToolManifest {
             schema: chio_manifest::TOOL_MANIFEST_SCHEMA.to_owned(), server_id: SERVER_ID.to_owned(), name: "Chio process mailboxes".to_owned(),
             description: Some("Durable local channels; grants authorize endpoint operations, not a claimed sender identity".to_owned()),
-            version: "1".to_owned(), tools, server_tools: Vec::new(), required_permissions: None, public_key: self.public_key.clone(),
+            version: "1".to_owned(), tools, server_tools: Vec::new(), required_permissions: None, signer: self.signer,
         }
     }
 

@@ -24,6 +24,14 @@ pub enum ProcessError {
     BlobMissing,
     #[error("process state blob integrity check failed")]
     BlobCorrupt,
+    /// The process has a persisted identity but the host installed no
+    /// Subject signer for it in this run.
+    #[error("PROCESS_SIGNER_MISSING: the host holds no Subject signer for process {0}")]
+    SignerMissing(String),
+    /// Every identity in the spawn template's pool is consumed. Consumed
+    /// identities are never reissued.
+    #[error("SPAWN_IDENTITY_POOL_EXHAUSTED: spawn template {0} has no unconsumed identity")]
+    PoolExhausted(String),
     #[error("process store mutex is poisoned")]
     StorePoisoned,
     #[error("host invocation preparation failed")]

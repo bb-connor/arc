@@ -520,29 +520,6 @@ const EXPECTED_REFS: &[ExpectedEvidenceRef] = &[
             "fixtures/proof-room/enterprise-export/negatives/control-map-missing-gate.json",
     },
     ExpectedEvidenceRef {
-        claim_ref: "claim.risk.comptroller_report_bound",
-        kind: "negative_fixture",
-        expected_ref:
-            "fixtures/proof-room/enterprise-export/coverage-subject-mismatch/risk-comptroller-report.json",
-    },
-    ExpectedEvidenceRef {
-        claim_ref: "claim.risk.comptroller_report_bound",
-        kind: "negative_fixture",
-        expected_ref:
-            "fixtures/proof-room/enterprise-export/negatives/double-consumed-reserve.json",
-    },
-    ExpectedEvidenceRef {
-        claim_ref: "claim.risk.comptroller_report_bound",
-        kind: "negative_fixture",
-        expected_ref:
-            "fixtures/proof-room/enterprise-export/negatives/market-slash-facility-reserve.json",
-    },
-    ExpectedEvidenceRef {
-        claim_ref: "claim.risk.comptroller_report_bound",
-        kind: "negative_fixture",
-        expected_ref: "fixtures/proof-room/enterprise-export/negatives/reverse-slash-without-prior-penalty.json",
-    },
-    ExpectedEvidenceRef {
         claim_ref: "claim.agent_web.external_subject_digest_bound",
         kind: "negative_fixture",
         expected_ref: "fixtures/proof-room/agent-web/negatives/external-digest-mismatch.json",

@@ -2128,12 +2128,10 @@ function settlementFinalityText(
 function settlementChainText(
   chainId: string | undefined,
   blockNumber: number | undefined,
-  registryRoot: string | undefined,
 ): string {
   return [
     chainId,
     blockNumber === undefined ? undefined : `block ${blockNumber}`,
-    registryRoot,
   ].filter(hasNonEmptyString).join(' ')
 }
 
@@ -2174,12 +2172,10 @@ function PublicSettlement({
       verified: settlementChainText(
         verifiedChain?.chain_id,
         verifiedChain?.observed_block_number,
-        verifiedChain?.registry_root,
       ),
       supplied: settlementChainText(
         proof?.chain_id,
         chain?.observed_block_number,
-        chain?.registry_root,
       ),
       suppliedLabel: 'Supplied chain',
     },
@@ -2293,7 +2289,6 @@ function PublicSettlement({
             <span className="operator-card-label">Chain Snapshot</span>
             <strong>{valueText(chain.observed_block_number)}</strong>
             <span>{valueText(chain.latest_block_number)}</span>
-            <code>{chain.registry_root}</code>
           </div>
         ) : null}
         {bond ? (

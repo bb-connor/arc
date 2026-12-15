@@ -49,7 +49,7 @@ fn retained_calls_bind_real_outcomes_and_reject_resigned_substitutions() -> Resu
         Ok(Command::new(env!("CARGO_BIN_EXE_chio"))
             .args(["--json", "process", "verify-call", "--artifact"])
             .arg(artifact)
-            .arg("--trusted-kernel-pubkey")
+            .arg("--trusted-receipt-key")
             .arg(key)
             .arg("--runtime-id")
             .arg(runtime)

@@ -58,8 +58,10 @@ CONTROL_URL="http://127.0.0.1:${TRUST_PORT}"
 APP_URL="http://127.0.0.1:${APP_PORT}"
 SIDECAR_URL="http://127.0.0.1:${SIDECAR_PORT}"
 RECEIPT_STORE="${STATE_DIR}/sidecar-receipts.sqlite3"
-SIGNER_SEED="${STATE_DIR}/sidecar-signer.seed"
-create_demo_signing_custody "${SIGNER_SEED}"
+KERNEL_ROLE_ARGS=()
+while IFS= read -r arg; do
+  KERNEL_ROLE_ARGS+=("${arg}")
+done < <(create_kernel_role_custody "${CHIO_BIN}" "${STATE_DIR}/sidecar-kernel")
 
 cleanup() {
   local code=$?
@@ -99,8 +101,8 @@ wait_for_http "${APP_URL}/healthz"
 (
   export CHIO_TRUSTED_ISSUER_KEY="${TRUSTED_ISSUER_KEY}"
   exec "${CHIO_BIN}" \
-    --authority-seed-file "${SIGNER_SEED}" \
     api protect \
+    "${KERNEL_ROLE_ARGS[@]}" \
     --upstream "${APP_URL}" \
     --spec "${EXAMPLE_ROOT}/openapi.yaml" \
     --allow-anonymous-reads \

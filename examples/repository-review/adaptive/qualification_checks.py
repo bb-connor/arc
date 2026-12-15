@@ -138,7 +138,7 @@ def scopes(config, directory, result):
         "verify",
         "--input",
         receipts,
-        "--trusted-kernel-pubkey",
+        "--trusted-receipt-key",
         directory / "kernel.pub",
     )
     assert json.loads(verified.stdout)["receipts_verified"] == len(probes)

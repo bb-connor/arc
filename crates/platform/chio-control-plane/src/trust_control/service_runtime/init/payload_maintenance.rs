@@ -103,12 +103,17 @@ mod tests {
         let database = directory.path().join("server-owner.db");
         let runtime = crate::DurableAdmissionRuntime::open_with_clock(
             &database,
+            &crate::test_keys::durable_kernel_keypair().public_key(),
             chio_test_support::clock::clock(),
         )?;
         let authority = runtime.local_authority_store().ok_or("missing authority")?;
         let calls = Arc::new(AtomicU64::new(0));
         let kernel = configured_kernel(&runtime, calls.clone())?;
-        let request = request_with_credentials(&kernel, &runtime.kernel_keypair(), "server-owner")?;
+        let request = request_with_credentials(
+            &kernel,
+            &crate::test_keys::durable_kernel_keypair(),
+            "server-owner",
+        )?;
         let response = kernel.evaluate_tool_call_blocking(&request)?;
         assert_eq!(
             response.verdict,
@@ -152,6 +157,7 @@ mod tests {
         drop(runtime);
         let reopened = crate::DurableAdmissionRuntime::open_with_clock(
             &database,
+            &crate::test_keys::durable_kernel_keypair().public_key(),
             chio_test_support::clock::clock(),
         )?;
         let recovered = configured_kernel(&reopened, calls.clone())?;
@@ -168,6 +174,7 @@ mod tests {
         let database = directory.path().join("server-budget.db");
         let runtime = crate::DurableAdmissionRuntime::open_with_clock(
             &database,
+            &crate::test_keys::durable_kernel_keypair().public_key(),
             chio_test_support::clock::clock(),
         )?;
         let authority = runtime.local_authority_store().ok_or("missing authority")?;

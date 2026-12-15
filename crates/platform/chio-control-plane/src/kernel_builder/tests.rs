@@ -1,10 +1,10 @@
 use super::*;
-use chio_core::crypto::{Keypair, RoleSigner};
+use chio_core::crypto::Keypair;
 use chio_kernel::admission_operation::DurableAdmissionMode;
-use chio_kernel::{AuthorityProfile, KernelAuthoritiesError, KernelAuthoritiesSpec};
+use chio_kernel::KernelAuthoritiesError;
 
 pub(crate) fn inputs(receipt: Keypair) -> Result<KernelAuthorityInputs, KernelAuthoritiesError> {
-    inputs_with_capability(receipt, Keypair::from_seed(&[43; 32]))
+    crate::test_keys::kernel_inputs(receipt)
 }
 
 /// As [`inputs`], with `capability` installed in the Capability slot.
@@ -12,24 +12,7 @@ pub(crate) fn inputs_with_capability(
     receipt: Keypair,
     capability: Keypair,
 ) -> Result<KernelAuthorityInputs, KernelAuthoritiesError> {
-    let role = |r, n| RoleSigner::new(r, Arc::new(Keypair::from_seed(&[n; 32])));
-    let slots = KernelAuthorities::new(
-        KernelAuthoritiesSpec {
-            receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(receipt)),
-            dispatch: role(AuthorityRole::Dispatch, 42),
-            capability: RoleSigner::new(AuthorityRole::Capability, Arc::new(capability)),
-            checkpoint: Some(role(AuthorityRole::Checkpoint, 44)),
-            finding_pool: None,
-            exempt_dsse: None,
-        },
-        AuthorityProfile::Checkpointing,
-    )?;
-    Ok(KernelAuthorityInputs {
-        authorities: Arc::new(slots),
-        verify_only_keys: BTreeMap::new(),
-        capability_issuers: KeySet::default(),
-        capability_trust_roots: BTreeMap::new(),
-    })
+    crate::test_keys::kernel_inputs_with_capability(receipt, capability)
 }
 
 pub(crate) fn policy_fixture() -> policy::LoadedPolicy {

@@ -54,7 +54,7 @@ fn supervised_outcomes_bind_multiple_graphs_and_authoritative_family_usage() -> 
         Ok(Command::new(env!("CARGO_BIN_EXE_chio"))
             .args(["--json", "process", "verify-outcomes", "--artifact"])
             .arg(path)
-            .arg("--trusted-kernel-pubkey")
+            .arg("--trusted-receipt-key")
             .arg(&key)
             .arg("--runtime-id")
             .arg(runtime)

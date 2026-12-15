@@ -1,0 +1,124 @@
+//! Operator-pinned key files for CLI verifiers.
+//!
+//! A pin file is the one strict JSON form parsed by
+//! `chio_core::crypto::parse_pinned_key_file` (`{"signerPublicKeys":[...]}`,
+//! pk1 text only). This module only reads the file within a bound and turns
+//! the parsed keys into the role selection a verifier takes.
+
+use std::path::Path;
+
+use chio_core::crypto::{
+    parse_pinned_key_file, parse_pk1_key_list, AuthorityRole, DisjointRoleKeys, PublicKey,
+};
+use chio_kernel::receipt_store::TrustedKernelKeys;
+
+use crate::CliError;
+
+/// A pin file is a short key list.
+const PINNED_KEY_FILE_MAX_BYTES: usize = 64 * 1024;
+
+/// The keys pinned by the file `flag` names, enrolled under `role`. An
+/// unreadable, malformed, empty or duplicated list is refused with an error
+/// that names the flag.
+pub(crate) fn pinned_role_keys_from_file(
+    path: &Path,
+    flag: &str,
+    role: AuthorityRole,
+) -> Result<(Vec<PublicKey>, DisjointRoleKeys), CliError> {
+    let text =
+        crate::input::read_text_bounded(path, PINNED_KEY_FILE_MAX_BYTES).map_err(|error| {
+            CliError::policy_error(format!(
+                "{flag} {} could not be read: {error}",
+                path.display()
+            ))
+        })?;
+    let keys = parse_pinned_key_file(&text).map_err(|error| {
+        CliError::policy_error(format!("{flag} is not a pk1 pin file: {error}"))
+    })?;
+    enroll(keys, flag, role)
+}
+
+fn enroll(
+    keys: Vec<PublicKey>,
+    flag: &str,
+    role: AuthorityRole,
+) -> Result<(Vec<PublicKey>, DisjointRoleKeys), CliError> {
+    let roles = DisjointRoleKeys::from_pins(keys.iter().cloned().map(|key| (role, key))).map_err(
+        |error| CliError::policy_error(format!("{flag} is not a disjoint pin set: {error}")),
+    )?;
+    Ok((keys, roles))
+}
+
+/// The pinned Receipt keys named by `flag`.
+pub(crate) fn trusted_receipt_keys_from_file(
+    path: &Path,
+    flag: &str,
+) -> Result<TrustedKernelKeys, CliError> {
+    let (keys, roles) = pinned_role_keys_from_file(path, flag, AuthorityRole::Receipt)?;
+    receipt_selection(keys, &roles, flag)
+}
+
+/// The Receipt keys given as repeated pk1 `flag` values. An empty, malformed
+/// or duplicated list is refused with an error that names the flag.
+pub(crate) fn trusted_receipt_keys_from_list(
+    keys: &[String],
+    flag: &str,
+) -> Result<TrustedKernelKeys, CliError> {
+    let keys = parse_pk1_key_list(keys)
+        .map_err(|error| CliError::policy_error(format!("invalid {flag}: {error}")))?;
+    let (keys, roles) = enroll(keys, flag, AuthorityRole::Receipt)?;
+    receipt_selection(keys, &roles, flag)
+}
+
+fn receipt_selection(
+    keys: Vec<PublicKey>,
+    roles: &DisjointRoleKeys,
+    flag: &str,
+) -> Result<TrustedKernelKeys, CliError> {
+    TrustedKernelKeys::new(keys, roles)
+        .map_err(|error| CliError::policy_error(format!("{flag} selection is invalid: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(dir: &tempfile::TempDir, name: &str, body: &str) -> std::path::PathBuf {
+        let path = dir.path().join(name);
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    #[test]
+    fn receipt_pin_file_loads_pk1_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = chio_core::Keypair::from_seed(&[3; 32]).public_key();
+        let path = write(
+            &dir,
+            "pins.json",
+            &serde_json::json!({ "signerPublicKeys": [key.to_text()] }).to_string(),
+        );
+        let selected =
+            trusted_receipt_keys_from_file(&path, "--trusted-receipt-keys-file").unwrap();
+        assert_eq!(selected.keys().cloned().collect::<Vec<_>>(), vec![key]);
+    }
+
+    #[test]
+    fn receipt_pin_file_refuses_empty_hex_and_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = chio_core::Keypair::from_seed(&[3; 32]).public_key();
+        let empty = write(&dir, "empty.json", r#"{"signerPublicKeys":[]}"#);
+        let hex = write(
+            &dir,
+            "hex.json",
+            &serde_json::json!({ "signerPublicKeys": [hex::encode(key.as_bytes())] }).to_string(),
+        );
+        let missing = dir.path().join("absent.json");
+        for path in [empty, hex, missing] {
+            let error = trusted_receipt_keys_from_file(&path, "--trusted-receipt-keys-file")
+                .err()
+                .unwrap();
+            assert!(error.to_string().contains("--trusted-receipt-keys-file"));
+        }
+    }
+}

@@ -14,9 +14,7 @@
 //!    one settlement is `Accepted`, with byte-stable receipt content
 //!    (the observer-only invariant).
 //!
-//! The fixture stays in process: no OCI registry, no real cosign
-//! verifier, and no live kernel. The publish-and-pull path is
-//! preserved verbatim by everything the test does not touch.
+//! The fixture stays in process: no OCI registry and no live kernel.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -49,7 +47,6 @@ struct CatalogEntry {
     name: String,
     price: GuardPrice,
     reputation_floor: ReputationTier,
-    cosign_status: String,
     recent_settlement_count: u64,
 }
 
@@ -130,7 +127,6 @@ fn install_priced_guard_run_call_one_iou_one_settlement() {
         name: "pii-mask".to_string(),
         price: GuardPrice::new(1_000, "USD"),
         reputation_floor: ReputationTier::Tier0,
-        cosign_status: "verified".to_string(),
         recent_settlement_count: 0,
     }];
     std::fs::write(

@@ -28,9 +28,17 @@ impl Fixture {
         let admission = open_durable_admission_runtime(
             loaded.kernel.durable_admission_mode,
             Some(&admission_db_path),
+            &chio_control_plane::test_keys::durable_kernel_keypair().public_key(),
         )?
         .ok_or("durable admission disabled")?;
-        let mut kernel = build_kernel(loaded, &admission.kernel_keypair());
+        let mut kernel = build_kernel(
+            loaded,
+            chio_control_plane::test_keys::kernel_inputs(
+                chio_control_plane::test_keys::durable_kernel_keypair(),
+            )
+            .expect("kernel inputs"),
+        )
+        .expect("build kernel");
         let receipt_db_path = unique_db_path("chio-cli-failure-receipts");
         configure_receipt_store(&mut kernel, Some(&receipt_db_path), None, None)?;
         admission.attach(&mut kernel, None)?;
