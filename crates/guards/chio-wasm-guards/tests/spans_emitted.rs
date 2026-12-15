@@ -168,15 +168,15 @@ fn make_test_request() -> ToolCallRequest {
     let capability = match CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-1".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope::default(),
             issued_at: 0,
             expires_at: u64::MAX,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &chio_core::crypto::RoleSigner::new(chio_core::crypto::AuthorityRole::Capability, std::sync::Arc::new(issuer.clone())),
     ) {
         Ok(token) => token,
         Err(err) => panic!("capability signing failed: {err}"),
