@@ -174,29 +174,13 @@ pub const CHIO_REQUEST_DIGEST_V1_SCHEMA: &str = "chio.request.digest.v1";
 pub const CHIO_RESPONSE_DIGEST_V1_SCHEMA: &str = "chio.response.digest.v1";
 pub const CHIO_COMMERCE_ORDER_CONTEXT_V1_SCHEMA: &str = "chio.commerce.order-context.v1";
 pub const CHIO_COMMERCE_EVENT_LOG_V1_SCHEMA: &str = "chio.commerce.event-log.v1";
-pub const CHIO_COMMERCE_PAYMENT_LIFECYCLE_V1_SCHEMA: &str = "chio.commerce.payment-lifecycle.v1";
 pub const CHIO_COMMERCE_MANDATE_ALLOWANCE_LEDGER_V1_SCHEMA: &str =
     "chio.commerce.mandate-allowance-ledger.v1";
 pub const CHIO_COMMERCE_PROTOCOL_PAYLOAD_V1_SCHEMA: &str = "chio.commerce.protocol-payload.v1";
 pub const CHIO_COMMERCE_SETTLEMENT_PACKET_V1_SCHEMA: &str = "chio.commerce.settlement-packet.v1";
-pub const CHIO_COMMERCE_PROVIDER_PASSPORT_V1_SCHEMA: &str = "chio.commerce.provider-passport.v1";
-pub const CHIO_COMMERCE_REPUTATION_SNAPSHOT_V1_SCHEMA: &str =
-    "chio.commerce.reputation-snapshot.v1";
-pub const CHIO_COMMERCE_FEDERATION_TRUST_BUNDLE_V1_SCHEMA: &str =
-    "chio.commerce.federation-trust-bundle.v1";
 pub const CHIO_COMMERCE_ORDER_PASSPORT_V1_SCHEMA: &str = "chio.commerce.order-passport.v1";
-pub const CHIO_COMMERCE_RESERVATION_RECEIPT_V1_SCHEMA: &str =
-    "chio.commerce.reservation-receipt.v1";
-pub const CHIO_COMMERCE_ESCROW_ACCEPTANCE_V1_SCHEMA: &str = "chio.commerce.escrow-acceptance.v1";
 pub const CHIO_CLUSTER_BUDGET_ANCHOR_V1_SCHEMA: &str = "chio.cluster-budget-anchor-signature.v1";
 pub const CHIO_CLUSTER_PEER_REQUEST_V1_SCHEMA: &str = "chio.cluster.peer-signature.v1";
-pub const CHIO_COMMERCE_PROVIDER_DISCOVERY_SNAPSHOT_V1_SCHEMA: &str =
-    "chio.commerce.provider-discovery-snapshot.v1";
-pub const CHIO_COMMERCE_PROVIDER_SELECTION_REPORT_V1_SCHEMA: &str =
-    "chio.commerce.provider-selection-report.v1";
-pub const CHIO_COMMERCE_SLA_COMMITMENT_V1_SCHEMA: &str = "chio.commerce.sla-commitment.v1";
-pub const CHIO_COMMERCE_SLA_PERFORMANCE_REPORT_V1_SCHEMA: &str =
-    "chio.commerce.sla-performance-report.v1";
 pub const CHIO_WORKFLOW_PREFLIGHT_PLAN_V1_SCHEMA: &str = "chio.workflow.preflight-plan.v1";
 pub const CHIO_WORKFLOW_PREFLIGHT_REPORT_V1_SCHEMA: &str = "chio.workflow.preflight-report.v1";
 pub const CHIO_CRYPTO_VERIFICATION_CONTEXT_V1_SCHEMA: &str = "chio.crypto.verification-context.v1";
