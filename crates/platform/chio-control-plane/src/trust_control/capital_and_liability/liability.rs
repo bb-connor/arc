@@ -1,5 +1,10 @@
 use super::*;
 
+/// Refusal code for liability issuance outside a running trust service.
+/// Nested artifacts verify only against the runtime authority, so local
+/// issuance refuses and points to `--control-url`.
+pub const LOCAL_LIABILITY_REQUIRES_TRUST_SERVICE: &str = "LOCAL_LIABILITY_REQUIRES_TRUST_SERVICE";
+
 /// Operator-supplied predeclared roster policy for liability adjudication.
 ///
 /// `roster_anchor` is the id or hash of the signed roster artifact that
@@ -47,10 +52,8 @@ pub fn issue_signed_liability_quote_request(
             currency: request.requested_coverage_amount.currency.clone(),
         })
         .map_err(|error| CliError::cli_other_error(error.to_string()))?;
-    let keypair = load_report_signer::<LiabilityQuoteRequestArtifact>(
-        authority_seed_path,
-        authority_db_path,
-    )?;
+    let keypair =
+        keys.signer::<LiabilityQuoteRequestArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_quote_request_artifact(request, &resolution, issued_at, keys)?;
     let signed = SignedLiabilityQuoteRequest::sign(artifact, &keypair).map_err(|error| {
@@ -107,10 +110,8 @@ pub fn issue_signed_liability_quote_response(
                 .provider_record_id
         )));
     }
-    let keypair = load_report_signer::<LiabilityQuoteResponseArtifact>(
-        authority_seed_path,
-        authority_db_path,
-    )?;
+    let keypair =
+        keys.signer::<LiabilityQuoteResponseArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_quote_response_artifact(request, issued_at, keys)?;
     let signed = SignedLiabilityQuoteResponse::sign(artifact, &keypair).map_err(|error| {
@@ -194,7 +195,7 @@ pub fn issue_signed_liability_placement(
         )));
     }
     let keypair =
-        load_report_signer::<LiabilityPlacementArtifact>(authority_seed_path, authority_db_path)?;
+        keys.signer::<LiabilityPlacementArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_placement_artifact(request, issued_at, keys)?;
     let signed = SignedLiabilityPlacement::sign(artifact, &keypair).map_err(|error| {
@@ -251,10 +252,8 @@ pub fn issue_signed_liability_pricing_authority(
                 .provider_record_id
         )));
     }
-    let keypair = load_report_signer::<LiabilityPricingAuthorityArtifact>(
-        authority_seed_path,
-        authority_db_path,
-    )?;
+    let keypair =
+        keys.signer::<LiabilityPricingAuthorityArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_pricing_authority_artifact(request, issued_at, keys)?;
     let signed = SignedLiabilityPricingAuthority::sign(artifact, &keypair).map_err(|error| {
@@ -351,10 +350,8 @@ pub fn issue_signed_liability_bound_coverage(
                 .provider_record_id
         )));
     }
-    let keypair = load_report_signer::<LiabilityBoundCoverageArtifact>(
-        authority_seed_path,
-        authority_db_path,
-    )?;
+    let keypair =
+        keys.signer::<LiabilityBoundCoverageArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_bound_coverage_artifact(request, issued_at, keys)?;
     let signed = SignedLiabilityBoundCoverage::sign(artifact, &keypair).map_err(|error| {
@@ -491,8 +488,12 @@ pub fn issue_signed_liability_auto_bind(
                 .to_string(),
         ));
     }
-    let keypair =
-        load_report_signer::<LiabilityPlacementArtifact>(authority_seed_path, authority_db_path)?;
+    let placement_signer =
+        keys.signer::<LiabilityPlacementArtifact>(authority_seed_path, authority_db_path)?;
+    let bound_signer =
+        keys.signer::<LiabilityBoundCoverageArtifact>(authority_seed_path, authority_db_path)?;
+    let decision_signer =
+        keys.signer::<LiabilityAutoBindDecisionArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let placement_request = LiabilityPlacementIssueRequest {
         quote_response: request.quote_response.clone(),
@@ -515,8 +516,8 @@ pub fn issue_signed_liability_auto_bind(
     };
     let placement_artifact =
         build_liability_placement_artifact(&placement_request, issued_at, keys)?;
-    let signed_placement =
-        SignedLiabilityPlacement::sign(placement_artifact, &keypair).map_err(|error| {
+    let signed_placement = SignedLiabilityPlacement::sign(placement_artifact, &placement_signer)
+        .map_err(|error| {
             CliError::cli_other_error(format!(
                 "failed to sign liability placement artifact: {error}"
             ))
@@ -543,7 +544,7 @@ pub fn issue_signed_liability_auto_bind(
     };
     let bound_artifact = build_liability_bound_coverage_artifact(&bound_request, issued_at, keys)?;
     let signed_bound =
-        SignedLiabilityBoundCoverage::sign(bound_artifact, &keypair).map_err(|error| {
+        SignedLiabilityBoundCoverage::sign(bound_artifact, &bound_signer).map_err(|error| {
             CliError::cli_other_error(format!(
                 "failed to sign liability bound coverage artifact: {error}"
             ))
@@ -555,8 +556,8 @@ pub fn issue_signed_liability_auto_bind(
         signed_bound,
         keys,
     )?;
-    let signed =
-        SignedLiabilityAutoBindDecision::sign(decision_artifact, &keypair).map_err(|error| {
+    let signed = SignedLiabilityAutoBindDecision::sign(decision_artifact, &decision_signer)
+        .map_err(|error| {
             CliError::cli_other_error(format!(
                 "failed to sign liability auto-bind decision artifact: {error}"
             ))
@@ -584,10 +585,8 @@ pub fn issue_signed_liability_claim_package(
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityClaimPackage, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair = load_report_signer::<LiabilityClaimPackageArtifact>(
-        authority_seed_path,
-        authority_db_path,
-    )?;
+    let keypair =
+        keys.signer::<LiabilityClaimPackageArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_package_artifact(request, issued_at, keys)?;
     let signed = SignedLiabilityClaimPackage::sign(artifact, &keypair).map_err(|error| {
@@ -609,10 +608,8 @@ pub fn issue_signed_liability_claim_response(
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityClaimResponse, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair = load_report_signer::<LiabilityClaimResponseArtifact>(
-        authority_seed_path,
-        authority_db_path,
-    )?;
+    let keypair =
+        keys.signer::<LiabilityClaimResponseArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_response_artifact(request, issued_at, keys)?;
     let signed = SignedLiabilityClaimResponse::sign(artifact, &keypair).map_err(|error| {
@@ -634,10 +631,8 @@ pub fn issue_signed_liability_claim_dispute(
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityClaimDispute, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair = load_report_signer::<LiabilityClaimDisputeArtifact>(
-        authority_seed_path,
-        authority_db_path,
-    )?;
+    let keypair =
+        keys.signer::<LiabilityClaimDisputeArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_dispute_artifact(request, issued_at, keys)?;
     let signed = SignedLiabilityClaimDispute::sign(artifact, &keypair).map_err(|error| {
@@ -660,10 +655,8 @@ pub fn issue_signed_liability_claim_adjudication(
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityClaimAdjudication, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair = load_report_signer::<LiabilityClaimAdjudicationArtifact>(
-        authority_seed_path,
-        authority_db_path,
-    )?;
+    let keypair =
+        keys.signer::<LiabilityClaimAdjudicationArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_adjudication_artifact(request, issued_at, policy, keys)?;
     let signed = SignedLiabilityClaimAdjudication::sign(artifact, &keypair).map_err(|error| {
@@ -686,7 +679,7 @@ pub fn issue_signed_liability_claim_payout_instruction(
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityClaimPayoutInstruction, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair = load_report_signer::<LiabilityClaimPayoutInstructionArtifact>(
+    let keypair = keys.signer::<LiabilityClaimPayoutInstructionArtifact>(
         authority_seed_path,
         authority_db_path,
     )?;
@@ -713,10 +706,8 @@ pub fn issue_signed_liability_claim_payout_receipt(
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityClaimPayoutReceipt, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair = load_report_signer::<LiabilityClaimPayoutReceiptArtifact>(
-        authority_seed_path,
-        authority_db_path,
-    )?;
+    let keypair =
+        keys.signer::<LiabilityClaimPayoutReceiptArtifact>(authority_seed_path, authority_db_path)?;
     let issued_at = clock_now;
     let artifact = build_liability_claim_payout_receipt_artifact(request, issued_at, keys)?;
     let signed = SignedLiabilityClaimPayoutReceipt::sign(artifact, &keypair).map_err(|error| {
@@ -740,7 +731,7 @@ pub fn issue_signed_liability_claim_settlement_instruction(
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityClaimSettlementInstruction, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair = load_report_signer::<LiabilityClaimSettlementInstructionArtifact>(
+    let keypair = keys.signer::<LiabilityClaimSettlementInstructionArtifact>(
         authority_seed_path,
         authority_db_path,
     )?;
@@ -772,7 +763,7 @@ pub fn issue_signed_liability_claim_settlement_receipt(
     keys: &LiabilityVerificationKeys<'_>,
 ) -> Result<SignedLiabilityClaimSettlementReceipt, CliError> {
     let clock_now = unix_timestamp_now()?;
-    let keypair = load_report_signer::<LiabilityClaimSettlementReceiptArtifact>(
+    let keypair = keys.signer::<LiabilityClaimSettlementReceiptArtifact>(
         authority_seed_path,
         authority_db_path,
     )?;
