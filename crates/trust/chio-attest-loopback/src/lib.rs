@@ -5,7 +5,6 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
-use std::sync::Arc;
 
 pub use chio_attest_buyer_core::claims::{
     ChioProofClaims, LeaseScopeBindingArtifact, PeerLadderBinding, VendorKeyBinding,
@@ -35,7 +34,7 @@ pub use chio_attest_buyer_core::trust_bundle::{
 };
 use chio_core_types::canonical::{canonical_json_bytes, canonical_json_string};
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{sha256_hex, AuthorityRole, Keypair, PublicKey, RoleSigner, Signer};
+use chio_core_types::crypto::{sha256_hex, PublicKey, Signer};
 use chio_core_types::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     kinds::BoundaryClass, kinds::ReceiptKind, kinds::RedactionMode, kinds::ToolOrigin,
@@ -80,18 +79,6 @@ const GOVERNANCE_ISSUED_AT_UNIX_MS: u64 = GENERATED_AT_UNIX_MS - 20_000;
 const GOVERNANCE_EXPIRES_AT_UNIX_MS: u64 = GENERATED_AT_UNIX_MS + 20_000;
 const AUTHORITY_VALID_FROM_UNIX_MS: u64 = GENERATED_AT_UNIX_MS - 600_000;
 const AUTHORITY_VALID_UNTIL_UNIX_MS: u64 = GENERATED_AT_UNIX_MS + 600_000;
-const BUYER_SEED: [u8; 32] = [11; 32];
-const BUYER_DSSE_SEED: [u8; 32] = [14; 32];
-const BUYER_RECEIPT_SEED: [u8; 32] = [15; 32];
-const GOVERNANCE_SEED: [u8; 32] = [12; 32];
-const REVOCATION_SEED: [u8; 32] = [13; 32];
-const RUNTIME_POLICY_SEED: [u8; 32] = [42; 32];
-const VENDOR_A_SEED: [u8; 32] = [21; 32];
-const VENDOR_B_SEED: [u8; 32] = [22; 32];
-const VENDOR_C_SEED: [u8; 32] = [23; 32];
-const VENDOR_A_RECEIPT_SEED: [u8; 32] = [24; 32];
-const VENDOR_B_RECEIPT_SEED: [u8; 32] = [25; 32];
-const VENDOR_C_RECEIPT_SEED: [u8; 32] = [26; 32];
 
 #[derive(Debug, Clone)]
 struct VendorFixture {
@@ -102,10 +89,6 @@ struct VendorFixture {
     receipt_id: &'static str,
     lease_id: &'static str,
     ladder_manifest_id: &'static str,
-    /// ExemptDsse passport key, also the vendor's workflow co-signing key.
-    seed: [u8; 32],
-    /// Independent Receipt key for the tool receipts this vendor hosts.
-    receipt_seed: [u8; 32],
     destructive: bool,
     duration_ms: u64,
     cost_units: u64,
@@ -121,8 +104,6 @@ const VENDORS: [VendorFixture; 3] = [
         receipt_id: "rcpt-vendor-a",
         lease_id: "lease-vendor-a-read",
         ladder_manifest_id: "ladder:vendor-a:refund:v1",
-        seed: VENDOR_A_SEED,
-        receipt_seed: VENDOR_A_RECEIPT_SEED,
         destructive: false,
         duration_ms: 12,
         cost_units: 100,
@@ -136,8 +117,6 @@ const VENDORS: [VendorFixture; 3] = [
         receipt_id: "rcpt-vendor-b",
         lease_id: "lease-vendor-b-kyc",
         ladder_manifest_id: "ladder:vendor-b:refund:v1",
-        seed: VENDOR_B_SEED,
-        receipt_seed: VENDOR_B_RECEIPT_SEED,
         destructive: false,
         duration_ms: 18,
         cost_units: 200,
@@ -151,8 +130,6 @@ const VENDORS: [VendorFixture; 3] = [
         receipt_id: "rcpt-vendor-c",
         lease_id: "lease-vendor-c-refund",
         ladder_manifest_id: "ladder:vendor-c:refund:v1",
-        seed: VENDOR_C_SEED,
-        receipt_seed: VENDOR_C_RECEIPT_SEED,
         destructive: true,
         duration_ms: 12,
         cost_units: 250,
@@ -185,22 +162,6 @@ fn canonical_string<T: Serialize>(value: &T) -> Result<String, ChioPackageError>
 
 fn key_id(public_key: &PublicKey) -> String {
     public_key.id().to_hex()
-}
-
-fn role_signer(role: AuthorityRole, seed: [u8; 32]) -> RoleSigner {
-    RoleSigner::new(role, Arc::new(Keypair::from_seed(&seed)))
-}
-
-fn vendor_receipt_signer(vendor: &VendorFixture) -> RoleSigner {
-    role_signer(AuthorityRole::Receipt, vendor.receipt_seed)
-}
-
-fn vendor_dsse_signer(vendor: &VendorFixture) -> RoleSigner {
-    role_signer(AuthorityRole::ExemptDsse, vendor.seed)
-}
-
-fn buyer_dsse_signer() -> RoleSigner {
-    role_signer(AuthorityRole::ExemptDsse, BUYER_DSSE_SEED)
 }
 
 fn signed_governance_digest(receipt: &SignedGovernanceReceipt) -> Result<String, ChioPackageError> {
@@ -362,11 +323,13 @@ pub fn verification_context() -> ChioVerificationContext {
     }
 }
 
-pub fn authority_profile_document() -> Result<AuthorityProfileDocument, ChioPackageError> {
-    let buyer_key = Keypair::from_seed(&BUYER_SEED);
-    let governance_key = Keypair::from_seed(&GOVERNANCE_SEED);
-    let revocation_key = Keypair::from_seed(&REVOCATION_SEED);
-    let runtime_policy_key = Keypair::from_seed(&RUNTIME_POLICY_SEED);
+pub fn authority_profile_document(
+    seeds: &LoopbackRoleSeeds,
+) -> Result<AuthorityProfileDocument, ChioPackageError> {
+    let buyer_key = keypair(&seeds.lease_authority);
+    let governance_key = keypair(&seeds.governance_authority);
+    let revocation_key = keypair(&seeds.revocation_authority);
+    let runtime_policy_key = keypair(&seeds.runtime_policy_issuer);
     Ok(AuthorityProfileDocument {
         schema: AUTHORITY_PROFILE_SCHEMA.to_string(),
         lease_authorities: vec![ChioTrustedLeaseAuthority {
@@ -402,18 +365,20 @@ pub fn authority_profile_document() -> Result<AuthorityProfileDocument, ChioPack
     })
 }
 
-pub fn authority_signing_keys_document() -> LocalAuthoritySigningKeysDocument {
+pub fn authority_signing_keys_document(
+    seeds: &LoopbackRoleSeeds,
+) -> LocalAuthoritySigningKeysDocument {
     LocalAuthoritySigningKeysDocument {
         schema: LOCAL_SIGNING_KEYS_SCHEMA.to_string(),
         lease_authority_seeds: vec![NamedSeedHex {
             id: BUYER_KERNEL_ID.to_string(),
-            seed_hex: hex_encode_seed(BUYER_SEED).into(),
+            seed_hex: hex_encode_seed(seeds.lease_authority).into(),
         }],
         governance_authority_seeds: vec![NamedSeedHex {
             id: GOVERNANCE_KERNEL_ID.to_string(),
-            seed_hex: hex_encode_seed(GOVERNANCE_SEED).into(),
+            seed_hex: hex_encode_seed(seeds.governance_authority).into(),
         }],
-        revocation_authority_seed_hex: hex_encode_seed(REVOCATION_SEED).into(),
+        revocation_authority_seed_hex: hex_encode_seed(seeds.revocation_authority).into(),
     }
 }
 
@@ -437,10 +402,12 @@ fn issuance_request(steps: Vec<ChioIssuanceStepRequest>) -> ChioIssuanceRequest 
     }
 }
 
-pub fn authority_issuance_request() -> Result<ChioIssuanceRequest, ChioPackageError> {
+pub fn authority_issuance_request(
+    seeds: &LoopbackRoleSeeds,
+) -> Result<ChioIssuanceRequest, ChioPackageError> {
     let mut steps = Vec::new();
     for (index, vendor) in VENDORS.iter().enumerate() {
-        let signer = vendor_receipt_signer(vendor);
+        let signer = seeds.vendor_receipt_signer(index)?;
         let receipt_key = signer
             .public_key()
             .map_err(|error| ChioPackageError::Inconsistent(error.to_string()))?;
@@ -465,6 +432,7 @@ pub fn authority_issuance_request() -> Result<ChioIssuanceRequest, ChioPackageEr
 }
 
 pub fn authority_issuance_request_for_package(
+    seeds: &LoopbackRoleSeeds,
     package: &ChioProofPackage,
 ) -> Result<ChioIssuanceRequest, ChioPackageError> {
     let receipts_by_id = package
@@ -477,7 +445,7 @@ pub fn authority_issuance_request_for_package(
         .iter()
         .map(|receipt| (receipt.body.receipt_id.as_str(), receipt))
         .collect::<HashMap<_, _>>();
-    let mut request = authority_issuance_request()?;
+    let mut request = authority_issuance_request(seeds)?;
     for step in &mut request.steps {
         let workflow_step = package
             .workflow_receipt
@@ -553,12 +521,13 @@ pub fn revocation_publication_request(
 }
 
 fn signed_revocation_checkpoint(
+    seeds: &LoopbackRoleSeeds,
     revoked_key_fingerprints: Vec<String>,
 ) -> Result<SignedChioRevocationCheckpoint, ChioPackageError> {
     publish_revocation_checkpoint(
-        &authority_profile_document()?,
+        &authority_profile_document(seeds)?,
         &revocation_publication_request(revoked_key_fingerprints),
-        &authority_signing_keys_document(),
+        &authority_signing_keys_document(seeds),
     )
     .map_err(ChioPackageError::from)
 }
@@ -595,62 +564,58 @@ pub fn peer_pins_document_for_package(package: &ChioProofPackage) -> PeerPinsDoc
 }
 
 pub fn verifier_trust_bundle_document_for_package(
+    seeds: &LoopbackRoleSeeds,
     package: &ChioProofPackage,
 ) -> Result<ChioVerifierTrustBundleDocument, ChioPackageError> {
     assemble_verifier_trust_bundle(
-        &authority_profile_document()?,
+        &authority_profile_document(seeds)?,
         &peer_pins_document_for_package(package),
         &package.workflow_intersection,
-        signed_revocation_checkpoint(Vec::new())?,
+        signed_revocation_checkpoint(seeds, Vec::new())?,
     )
     .map_err(ChioPackageError::from)
 }
 
-pub fn verifier_trust_bundle_document() -> Result<ChioVerifierTrustBundleDocument, ChioPackageError>
-{
-    let package = fresh_proof_package()?;
-    verifier_trust_bundle_document_for_package(&package)
+pub fn verifier_trust_bundle_document(
+    seeds: &LoopbackRoleSeeds,
+) -> Result<ChioVerifierTrustBundleDocument, ChioPackageError> {
+    let package = fresh_proof_package(seeds)?;
+    verifier_trust_bundle_document_for_package(seeds, &package)
 }
 
-pub fn verifier_trust_bundle() -> Result<ChioVerifierTrustBundle, ChioPackageError> {
-    ChioVerifierTrustBundle::from_document(verifier_trust_bundle_document()?)
+pub fn verifier_trust_bundle(
+    seeds: &LoopbackRoleSeeds,
+) -> Result<ChioVerifierTrustBundle, ChioPackageError> {
+    ChioVerifierTrustBundle::from_document(verifier_trust_bundle_document(seeds)?)
 }
 
-pub fn build_proof_package() -> Result<ChioProofPackage, ChioPackageError> {
-    build_proof_package_unchecked(ProofPackageInput::Fixture)
+pub fn build_proof_package(
+    seeds: &LoopbackRoleSeeds,
+) -> Result<ChioProofPackage, ChioPackageError> {
+    build_proof_package_unchecked(seeds, ProofPackageInput::Fixture)
 }
 
-pub fn fresh_proof_package() -> Result<ChioProofPackage, ChioPackageError> {
-    build_proof_package_unchecked(ProofPackageInput::Fixture)
+pub fn fresh_proof_package(
+    seeds: &LoopbackRoleSeeds,
+) -> Result<ChioProofPackage, ChioPackageError> {
+    build_proof_package_unchecked(seeds, ProofPackageInput::Fixture)
 }
 
 pub fn proof_package_from_runtime_receipts(
+    seeds: &LoopbackRoleSeeds,
     tool_receipts: Vec<ChioReceipt>,
 ) -> Result<ChioProofPackage, ChioPackageError> {
-    build_proof_package_unchecked(ProofPackageInput::RuntimeReceipts(tool_receipts))
+    build_proof_package_unchecked(seeds, ProofPackageInput::RuntimeReceipts(tool_receipts))
 }
 
 pub fn proof_package_from_runtime_artifacts(
+    seeds: &LoopbackRoleSeeds,
     runtime_artifacts: Vec<RuntimeProofArtifact>,
 ) -> Result<ChioProofPackage, ChioPackageError> {
-    build_proof_package_unchecked(ProofPackageInput::RuntimeArtifacts(runtime_artifacts))
-}
-
-/// The vendor's ExemptDsse passport key for bilateral envelopes.
-pub fn runtime_vendor_keypair(step_index: usize) -> Result<Keypair, ChioPackageError> {
-    let vendor = runtime_vendor(step_index)?;
-    Ok(Keypair::from_seed(&vendor.seed))
-}
-
-/// The vendor's Receipt key, independent of its passport key.
-pub fn runtime_vendor_receipt_keypair(step_index: usize) -> Result<Keypair, ChioPackageError> {
-    let vendor = runtime_vendor(step_index)?;
-    Ok(Keypair::from_seed(&vendor.receipt_seed))
-}
-
-/// The buyer's ExemptDsse passport key for bilateral envelopes.
-pub fn runtime_buyer_keypair() -> Keypair {
-    Keypair::from_seed(&BUYER_DSSE_SEED)
+    build_proof_package_unchecked(
+        seeds,
+        ProofPackageInput::RuntimeArtifacts(runtime_artifacts),
+    )
 }
 
 pub fn runtime_vendor_binding(
@@ -674,12 +639,15 @@ pub fn fixture_verifier_report() -> Result<VerifierReport, ChioPackageError> {
     verifier_report_from_json(include_str!("../fixtures/verifier-report.json"))
 }
 
-fn resign_workflow_receipt(package: &mut ChioProofPackage) -> Result<(), ChioPackageError> {
-    let buyer_key = Keypair::from_seed(&BUYER_SEED);
+fn resign_workflow_receipt(
+    seeds: &LoopbackRoleSeeds,
+    package: &mut ChioProofPackage,
+) -> Result<(), ChioPackageError> {
+    let buyer_key = keypair(&seeds.lease_authority);
     let mut workflow = WorkflowReceipt::sign(package.workflow_receipt.body(), &buyer_key)
         .map_err(|error| ChioPackageError::Workflow(error.to_string()))?;
-    for vendor in &VENDORS {
-        let key = Keypair::from_seed(&vendor.seed);
+    for (index, vendor) in VENDORS.iter().enumerate() {
+        let key = keypair(&seeds.vendor(index)?.dsse);
         workflow
             .add_vendor_signature(vendor.vendor_id, &key)
             .map_err(|error| ChioPackageError::Workflow(error.to_string()))?;
@@ -689,19 +657,23 @@ fn resign_workflow_receipt(package: &mut ChioProofPackage) -> Result<(), ChioPac
 }
 
 fn refresh_verifier_material_for_package(
+    seeds: &LoopbackRoleSeeds,
     package: &mut ChioProofPackage,
 ) -> Result<ChioVerifierTrustBundleDocument, ChioPackageError> {
     package
         .workflow_intersection
         .aggregate_workflow_receipt_sha256 = canonical_sha256(&package.workflow_receipt.body())?;
-    verifier_trust_bundle_document_for_package(package)
+    verifier_trust_bundle_document_for_package(seeds, package)
 }
 
 fn write_json_document(path: &Path, json: String) -> Result<(), ChioPackageError> {
     fs::write(path, json).map_err(|error| ChioPackageError::Json(error.to_string()))
 }
 
-pub fn write_signed_negative_case_inputs(out_dir: &Path) -> Result<(), ChioPackageError> {
+pub fn write_signed_negative_case_inputs(
+    seeds: &LoopbackRoleSeeds,
+    out_dir: &Path,
+) -> Result<(), ChioPackageError> {
     fs::create_dir_all(out_dir).map_err(|error| ChioPackageError::Json(error.to_string()))?;
     for case_id in [
         "step-parent-hash-mismatch",
@@ -710,7 +682,7 @@ pub fn write_signed_negative_case_inputs(out_dir: &Path) -> Result<(), ChioPacka
         "step-dsse-hash-mismatch",
         "step-consistency-anchor-mismatch",
     ] {
-        let mut package = fresh_proof_package()?;
+        let mut package = fresh_proof_package(seeds)?;
         let context = verification_context();
         match case_id {
             "step-parent-hash-mismatch" => {
@@ -736,8 +708,8 @@ pub fn write_signed_negative_case_inputs(out_dir: &Path) -> Result<(), ChioPacka
                 )));
             }
         }
-        resign_workflow_receipt(&mut package)?;
-        let trust_bundle_document = refresh_verifier_material_for_package(&mut package)?;
+        resign_workflow_receipt(seeds, &mut package)?;
+        let trust_bundle_document = refresh_verifier_material_for_package(seeds, &mut package)?;
         write_json_document(
             &out_dir.join(format!("{case_id}-package.json")),
             package_json(&package)?,
@@ -758,6 +730,9 @@ pub fn write_signed_negative_case_inputs(out_dir: &Path) -> Result<(), ChioPacka
 mod tests;
 
 mod package;
+mod role_seeds;
 mod runtime_validation;
 
 use package::build_proof_package_unchecked;
+use role_seeds::keypair;
+pub use role_seeds::{LoopbackRoleSeeds, LOOPBACK_ROLE_SEEDS_SCHEMA};

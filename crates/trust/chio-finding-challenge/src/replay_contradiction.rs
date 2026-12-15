@@ -289,7 +289,7 @@ pub(crate) fn evaluate_replay_contradiction(
             "recipe_sha256": facet.recipe_sha256,
             "replay_run_id": observation.replay_run_id,
             "runner_manifest_sha256": recipe.runner_manifest_sha256,
-            "verifier_profile_envelope_sha256": recipe.verifier_profile_ref.to_hex(),
+            "verifier_profile_ref": recipe.verifier_profile_ref.to_hex(),
         });
         if recipe.verifier_profile_ref != context.profile_ref
             || receipt.tool_server != recipe.runner_server
