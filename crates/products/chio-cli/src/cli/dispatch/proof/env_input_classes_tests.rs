@@ -152,6 +152,17 @@ fn malformed_pinned_authority_policy_is_context_invalid() {
     assert_context_rejection(error);
 }
 
+#[test]
+fn malformed_pinned_status_authorization_is_context_invalid() {
+    let policy = authority_policy();
+    let error = with_pinned_document(FINDING_STATUS_OPERATOR_AUTHORIZATION_PATH_ENV, b"{", || {
+        cognition_market_status_trust_from_env(&policy, 10, 5)
+            .map(|_| ())
+            .unwrap_err()
+    });
+    assert_context_rejection(error);
+}
+
 fn verifier_profile() -> chio_finding::SignedFindingChallengeVerifierProfile {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/proof-room/finding/cognition-market-qualified-profile/deployment/verifier-profile.json");
     crate::input::json(&std::fs::read(path).unwrap()).unwrap()

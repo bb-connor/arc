@@ -32,6 +32,18 @@ const FINDING_VERIFIER_AUTHORITY_STATUS_CHECKED_AT_ENV: &str =
     "CHIO_FINDING_VERIFIER_AUTHORITY_STATUS_CHECKED_AT";
 const FINDING_VERIFIER_AUTHORITY_STATUS_MAX_AGE_SECONDS_ENV: &str =
     "CHIO_FINDING_VERIFIER_AUTHORITY_STATUS_MAX_AGE_SECONDS";
+const FINDING_STATUS_OPERATOR_AUTHORIZATION_PATH_ENV: &str =
+    "CHIO_FINDING_STATUS_OPERATOR_AUTHORIZATION_PATH";
+const FINDING_STATUS_OPERATOR_AUTHORIZATION_SHA256_ENV: &str =
+    "CHIO_FINDING_STATUS_OPERATOR_AUTHORIZATION_SHA256";
+const FINDING_STATUS_OPERATOR_AUTHORITY_STATUS_PATH_ENV: &str =
+    "CHIO_FINDING_STATUS_OPERATOR_AUTHORITY_STATUS_PATH";
+const FINDING_STATUS_AUTHORITY_DATABASE_PATH_ENV: &str =
+    "CHIO_FINDING_STATUS_AUTHORITY_DATABASE_PATH";
+const FINDING_STATUS_AUTHORITY_LOCK_ROOT_ENV: &str = "CHIO_FINDING_STATUS_AUTHORITY_LOCK_ROOT";
+const FINDING_STATUS_NOW_UNIX_SECONDS_ENV: &str = "CHIO_FINDING_STATUS_NOW_UNIX_SECONDS";
+const FINDING_STATUS_MAX_AGE_SECONDS_ENV: &str = "CHIO_FINDING_STATUS_MAX_AGE_SECONDS";
+const FINDING_STATUS_AUTHORIZATION_MAX_BYTES: usize = 64 * 1024;
 const FINDING_VERIFIER_AUTHORITY_STATUS_MAX_BYTES: usize = 64 * 1024;
 const FINDING_AUTHORITY_POLICY_MAX_BYTES: usize = 64 * 1024;
 const FINDING_VERIFIER_PROFILE_MAX_BYTES: usize = 256 * 1024;
@@ -227,13 +239,22 @@ pub(super) fn cognition_market_proof_trust_from_env(
             .body
             .required_facets
             .contains(&chio_finding::FindingFacetKind::StatusLiveness);
-    // The governance-signed status operator authorization is retired
-    // (chio.finding-status-operator-authorization.v1, role table D2), so
-    // status liveness cannot be established and is refused.
-    if status_liveness_required {
-        return Err(verifier_feature_unsupported(
-            "proof verify: Finding status liveness is no longer verifiable",
-        ));
+    let status = if status_liveness_required {
+        Some(cognition_market_status_trust_from_env(
+            &status_authority,
+            checked_at,
+            max_age_secs,
+        )?)
+    } else {
+        None
+    };
+    if status
+        .as_ref()
+        .is_some_and(|status| status.status_freshness.now != verifier_authority_status.checked_at)
+    {
+        return Err(verifier_context_invalid(format!(
+            "{FINDING_STATUS_NOW_UNIX_SECONDS_ENV} must equal {FINDING_VERIFIER_AUTHORITY_STATUS_CHECKED_AT_ENV}"
+        )));
     }
     Ok(
         chio_control_plane::transaction_passport::CognitionMarketProofTrust {
@@ -250,7 +271,7 @@ pub(super) fn cognition_market_proof_trust_from_env(
             trusted_resolver_policy_sha256,
             trusted_time_input_sha256,
             verifier_authority_status,
-            status: None,
+            status,
         },
     )
 }
@@ -335,6 +356,78 @@ fn require_independent_verifier_status_authority(
         )));
     }
     Ok(())
+}
+
+/// Status trust for the status-liveness facet. The operator authorization
+/// is deployment configuration: an unsigned, canonical
+/// `FindingStatusOperatorAuthorization` file whose SHA-256 the operator
+/// pins separately, as trust-control pins `authorization_sha256`. That pin is
+/// the floor reference the durable status store retains. The governance-signed
+/// envelope is deleted (role table D2, #2054).
+fn cognition_market_status_trust_from_env(
+    status_authority: &chio_finding::FindingAuthorityKeyPolicy,
+    checked_at: u64,
+    max_age_secs: u64,
+) -> Result<chio_control_plane::transaction_passport::CognitionMarketStatusTrust, CliError> {
+    let authorization_path = required_utf8_env(FINDING_STATUS_OPERATOR_AUTHORIZATION_PATH_ENV)?;
+    let authorization_bytes = crate::input::read_regular(
+        Path::new(&authorization_path),
+        FINDING_STATUS_AUTHORIZATION_MAX_BYTES,
+    )?;
+    let status_operator_authorization: chio_finding::FindingStatusOperatorAuthorization =
+        decode_pinned_context(&authorization_bytes)?;
+    status_operator_authorization.validate().map_err(|error| {
+        verifier_context_invalid(format!(
+            "Finding status operator authorization is invalid: {error}"
+        ))
+    })?;
+    let pinned_authorization_sha256 =
+        required_sha256_env(FINDING_STATUS_OPERATOR_AUTHORIZATION_SHA256_ENV)?;
+    if pinned_authorization_sha256 != chio_core_types::crypto::sha256_hex(&authorization_bytes) {
+        return Err(verifier_context_invalid(format!(
+            "{FINDING_STATUS_OPERATOR_AUTHORIZATION_SHA256_ENV} does not match the configured status operator authorization"
+        )));
+    }
+    let status_operator_authorization_ref =
+        chio_core_types::receipt::lineage::SignedBodyRef::from_hex(&pinned_authorization_sha256)
+            .map_err(|error| {
+                verifier_context_invalid(format!(
+                    "{FINDING_STATUS_OPERATOR_AUTHORIZATION_SHA256_ENV} is not a body reference: {error}"
+                ))
+            })?;
+    let operator_authority_status = finding_authority_status_trust_from_env(
+        FINDING_STATUS_OPERATOR_AUTHORITY_STATUS_PATH_ENV,
+        &status_operator_authorization.operator.key,
+        status_authority,
+        checked_at,
+        max_age_secs,
+    )?;
+    let now = required_positive_u64_env(FINDING_STATUS_NOW_UNIX_SECONDS_ENV)?;
+    let max_epoch_age_secs = required_positive_u64_env(FINDING_STATUS_MAX_AGE_SECONDS_ENV)?;
+    let authority_database = required_utf8_env(FINDING_STATUS_AUTHORITY_DATABASE_PATH_ENV)?;
+    let authority_lock_root = required_utf8_env(FINDING_STATUS_AUTHORITY_LOCK_ROOT_ENV)?;
+    let authority = chio_store_sqlite::SqliteAuthorityStore::open_serving(
+        &authority_database,
+        &authority_lock_root,
+    )
+    .map_err(|error| {
+        CliError::cli_io_error(format!(
+            "durable Finding status authority store could not be opened: {error}"
+        ))
+    })?;
+    let status_store = authority.finding_status_store();
+    Ok(
+        chio_control_plane::transaction_passport::CognitionMarketStatusTrust {
+            status_operator_authorization,
+            status_operator_authorization_ref,
+            operator_authority_status,
+            status_freshness: chio_finding::FindingStatusFreshnessPolicy {
+                now,
+                max_epoch_age_secs,
+            },
+            status_store: Arc::new(status_store),
+        },
+    )
 }
 
 pub(super) fn claim_set_bytes_advertise_verified_prefix(
