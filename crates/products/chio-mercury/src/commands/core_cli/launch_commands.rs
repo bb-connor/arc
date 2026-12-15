@@ -3,8 +3,9 @@ use super::super::*;
 pub fn cmd_mercury_assurance_suite_export(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
-    let summary = export_assurance_suite(output)?;
+    let summary = export_assurance_suite(output, authorities)?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -38,11 +39,12 @@ pub fn cmd_mercury_assurance_suite_export(
 pub fn cmd_mercury_assurance_suite_validate(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
     ensure_empty_directory(output)?;
 
     let assurance_dir = output.join("assurance-suite");
-    let summary = export_assurance_suite(&assurance_dir)?;
+    let summary = export_assurance_suite(&assurance_dir, authorities)?;
     let validation_report_file = output.join("validation-report.json");
     let decision_record = MercuryAssuranceSuiteDecisionRecord {
         workflow_id: summary.workflow_id.clone(),
@@ -102,8 +104,12 @@ pub fn cmd_mercury_assurance_suite_validate(
     Ok(())
 }
 
-pub fn cmd_mercury_embedded_oem_export(output: &Path, json_output: bool) -> Result<(), CliError> {
-    let summary = export_embedded_oem(output)?;
+pub fn cmd_mercury_embedded_oem_export(
+    output: &Path,
+    json_output: bool,
+    authorities: &MercuryAuthorities,
+) -> Result<(), CliError> {
+    let summary = export_embedded_oem(output, authorities)?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -132,11 +138,15 @@ pub fn cmd_mercury_embedded_oem_export(output: &Path, json_output: bool) -> Resu
     Ok(())
 }
 
-pub fn cmd_mercury_embedded_oem_validate(output: &Path, json_output: bool) -> Result<(), CliError> {
+pub fn cmd_mercury_embedded_oem_validate(
+    output: &Path,
+    json_output: bool,
+    authorities: &MercuryAuthorities,
+) -> Result<(), CliError> {
     ensure_empty_directory(output)?;
 
     let embedded_oem_dir = output.join("embedded-oem");
-    let summary = export_embedded_oem(&embedded_oem_dir)?;
+    let summary = export_embedded_oem(&embedded_oem_dir, authorities)?;
     let validation_report_file = output.join("validation-report.json");
     let decision_record = MercuryEmbeddedOemDecisionRecord {
         workflow_id: summary.workflow_id.clone(),
@@ -205,8 +215,12 @@ pub fn cmd_mercury_embedded_oem_validate(output: &Path, json_output: bool) -> Re
     Ok(())
 }
 
-pub fn cmd_mercury_trust_network_export(output: &Path, json_output: bool) -> Result<(), CliError> {
-    let summary = export_trust_network(output)?;
+pub fn cmd_mercury_trust_network_export(
+    output: &Path,
+    json_output: bool,
+    authorities: &MercuryAuthorities,
+) -> Result<(), CliError> {
+    let summary = export_trust_network(output, authorities)?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -240,11 +254,12 @@ pub fn cmd_mercury_trust_network_export(output: &Path, json_output: bool) -> Res
 pub fn cmd_mercury_trust_network_validate(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
     ensure_empty_directory(output)?;
 
     let trust_network_dir = output.join("trust-network");
-    let summary = export_trust_network(&trust_network_dir)?;
+    let summary = export_trust_network(&trust_network_dir, authorities)?;
     let validation_report_file = output.join("validation-report.json");
     let decision_record = MercuryTrustNetworkDecisionRecord {
         workflow_id: summary.workflow_id.clone(),
@@ -319,8 +334,9 @@ pub fn cmd_mercury_trust_network_validate(
 pub fn cmd_mercury_release_readiness_export(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
-    let summary = export_release_readiness(output)?;
+    let summary = export_release_readiness(output, authorities)?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -355,11 +371,12 @@ pub fn cmd_mercury_release_readiness_export(
 pub fn cmd_mercury_release_readiness_validate(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
     ensure_empty_directory(output)?;
 
     let release_readiness_dir = output.join("release-readiness");
-    let summary = export_release_readiness(&release_readiness_dir)?;
+    let summary = export_release_readiness(&release_readiness_dir, authorities)?;
     let validation_report_file = output.join("validation-report.json");
     let decision_record = MercuryReleaseReadinessDecisionRecord {
         workflow_id: summary.workflow_id.clone(),
@@ -430,8 +447,9 @@ pub fn cmd_mercury_release_readiness_validate(
 pub fn cmd_mercury_controlled_adoption_export(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
-    let summary = export_controlled_adoption(output)?;
+    let summary = export_controlled_adoption(output, authorities)?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -466,11 +484,12 @@ pub fn cmd_mercury_controlled_adoption_export(
 pub fn cmd_mercury_controlled_adoption_validate(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
     ensure_empty_directory(output)?;
 
     let controlled_adoption_dir = output.join("controlled-adoption");
-    let summary = export_controlled_adoption(&controlled_adoption_dir)?;
+    let summary = export_controlled_adoption(&controlled_adoption_dir, authorities)?;
     let validation_report_file = output.join("validation-report.json");
     let decision_record = MercuryControlledAdoptionDecisionRecord {
         workflow_id: summary.workflow_id.clone(),
@@ -541,8 +560,9 @@ pub fn cmd_mercury_controlled_adoption_validate(
 pub fn cmd_mercury_reference_distribution_export(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
-    let summary = export_reference_distribution(output)?;
+    let summary = export_reference_distribution(output, authorities)?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -580,11 +600,12 @@ pub fn cmd_mercury_reference_distribution_export(
 pub fn cmd_mercury_reference_distribution_validate(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
     ensure_empty_directory(output)?;
 
     let reference_distribution_dir = output.join("reference-distribution");
-    let summary = export_reference_distribution(&reference_distribution_dir)?;
+    let summary = export_reference_distribution(&reference_distribution_dir, authorities)?;
     let validation_report_file = output.join("validation-report.json");
     let decision_record = MercuryReferenceDistributionDecisionRecord {
         workflow_id: summary.workflow_id.clone(),
@@ -661,8 +682,9 @@ pub fn cmd_mercury_reference_distribution_validate(
 pub fn cmd_mercury_broader_distribution_export(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
-    let summary = export_broader_distribution(output)?;
+    let summary = export_broader_distribution(output, authorities)?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -703,11 +725,12 @@ pub fn cmd_mercury_broader_distribution_export(
 pub fn cmd_mercury_broader_distribution_validate(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
     ensure_empty_directory(output)?;
 
     let broader_distribution_dir = output.join("broader-distribution");
-    let summary = export_broader_distribution(&broader_distribution_dir)?;
+    let summary = export_broader_distribution(&broader_distribution_dir, authorities)?;
     let validation_report_file = output.join("validation-report.json");
     let decision_record = MercuryBroaderDistributionDecisionRecord {
         workflow_id: summary.workflow_id.clone(),

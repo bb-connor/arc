@@ -14,6 +14,36 @@ struct Cli {
     /// Output format: human-readable or JSON.
     #[arg(long, global = true, default_value = "false")]
     json: bool,
+
+    #[command(flatten)]
+    custody: Custody,
+}
+
+/// Role custody for commands that sign a run. Verification commands use
+/// `--trust` instead and never read seeds.
+#[derive(clap::Args)]
+struct Custody {
+    /// Private directory holding the Capability, Receipt and Checkpoint seed
+    /// files (`chio-seed.v1`, mode 0600).
+    #[arg(long, global = true)]
+    role_seed_dir: Option<PathBuf>,
+
+    /// Operator registration naming the `capability`, `subject`, `receipt`
+    /// and `checkpoint` public keys (`pk1.`), supplied independently of the
+    /// seeds.
+    #[arg(long, global = true)]
+    authority_pins: Option<PathBuf>,
+}
+
+impl Custody {
+    fn load(&self) -> Result<commands::MercuryAuthorities, chio_control_plane::CliError> {
+        match (&self.role_seed_dir, &self.authority_pins) {
+            (Some(seed_dir), Some(pins)) => commands::MercuryAuthorities::load(seed_dir, pins),
+            _ => Err(chio_control_plane::CliError::cli_other_error(
+                "this command signs evidence and requires --role-seed-dir and --authority-pins",
+            )),
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -159,8 +189,9 @@ enum Commands {
 
         /// The verifier-owned `chio.verifier-trust.v1` file pinning the kernel
         /// keys the package must be signed by.
-        /// Mercury enforces `kernels[].receipt` and refuses a file that sets
-        /// `kernels[].checkpoint`, `checkpoint_trust_anchor` or `required_columns`.
+        /// Mercury enforces `kernels[].receipt` and `kernels[].checkpoint`,
+        /// requires a Checkpoint pin for every kernel and refuses any other
+        /// trust member.
         #[arg(long)]
         trust: PathBuf,
 
@@ -180,8 +211,9 @@ enum ProofCommands {
 
         /// The verifier-owned `chio.verifier-trust.v1` file pinning the kernel
         /// keys of the input evidence package.
-        /// Mercury enforces `kernels[].receipt` and refuses a file that sets
-        /// `kernels[].checkpoint`, `checkpoint_trust_anchor` or `required_columns`.
+        /// Mercury enforces `kernels[].receipt` and `kernels[].checkpoint`,
+        /// requires a Checkpoint pin for every kernel and refuses any other
+        /// trust member.
         #[arg(long)]
         trust: PathBuf,
 
@@ -205,8 +237,9 @@ enum InquiryCommands {
 
         /// The verifier-owned `chio.verifier-trust.v1` file pinning the kernel
         /// keys the package must be signed by.
-        /// Mercury enforces `kernels[].receipt` and refuses a file that sets
-        /// `kernels[].checkpoint`, `checkpoint_trust_anchor` or `required_columns`.
+        /// Mercury enforces `kernels[].receipt` and `kernels[].checkpoint`,
+        /// requires a Checkpoint pin for every kernel and refuses any other
+        /// trust member.
         #[arg(long)]
         trust: PathBuf,
 
@@ -566,6 +599,7 @@ enum PortfolioRevenueBoundaryCommands {
 }
 
 fn run(cli: Cli) -> Result<(), chio_control_plane::CliError> {
+    let custody = cli.custody;
     match cli.command {
         Commands::Proof { command } => match command {
             ProofCommands::Export {
@@ -601,159 +635,256 @@ fn run(cli: Cli) -> Result<(), chio_control_plane::CliError> {
         },
         Commands::Pilot { command } => match command {
             PilotCommands::Export { output } => {
-                commands::cmd_mercury_pilot_export(&output, cli.json)
+                commands::cmd_mercury_pilot_export(&output, cli.json, &custody.load()?)
             }
         },
         Commands::SupervisedLive { command } => match command {
             SupervisedLiveCommands::Export { input, output } => {
-                commands::cmd_mercury_supervised_live_export(&input, &output, cli.json)
+                commands::cmd_mercury_supervised_live_export(
+                    &input,
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
             SupervisedLiveCommands::Qualify { output } => {
-                commands::cmd_mercury_supervised_live_qualify(&output, cli.json)
+                commands::cmd_mercury_supervised_live_qualify(&output, cli.json, &custody.load()?)
             }
         },
         Commands::DownstreamReview { command } => match command {
             DownstreamReviewCommands::Export { output } => {
-                commands::cmd_mercury_downstream_review_export(&output, cli.json)
+                commands::cmd_mercury_downstream_review_export(&output, cli.json, &custody.load()?)
             }
             DownstreamReviewCommands::Validate { output } => {
-                commands::cmd_mercury_downstream_review_validate(&output, cli.json)
+                commands::cmd_mercury_downstream_review_validate(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
         },
         Commands::GovernanceWorkbench { command } => match command {
             GovernanceWorkbenchCommands::Export { output } => {
-                commands::cmd_mercury_governance_workbench_export(&output, cli.json)
+                commands::cmd_mercury_governance_workbench_export(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
             GovernanceWorkbenchCommands::Validate { output } => {
-                commands::cmd_mercury_governance_workbench_validate(&output, cli.json)
+                commands::cmd_mercury_governance_workbench_validate(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
         },
         Commands::AssuranceSuite { command } => match command {
             AssuranceSuiteCommands::Export { output } => {
-                commands::cmd_mercury_assurance_suite_export(&output, cli.json)
+                commands::cmd_mercury_assurance_suite_export(&output, cli.json, &custody.load()?)
             }
             AssuranceSuiteCommands::Validate { output } => {
-                commands::cmd_mercury_assurance_suite_validate(&output, cli.json)
+                commands::cmd_mercury_assurance_suite_validate(&output, cli.json, &custody.load()?)
             }
         },
         Commands::EmbeddedOem { command } => match command {
             EmbeddedOemCommands::Export { output } => {
-                commands::cmd_mercury_embedded_oem_export(&output, cli.json)
+                commands::cmd_mercury_embedded_oem_export(&output, cli.json, &custody.load()?)
             }
             EmbeddedOemCommands::Validate { output } => {
-                commands::cmd_mercury_embedded_oem_validate(&output, cli.json)
+                commands::cmd_mercury_embedded_oem_validate(&output, cli.json, &custody.load()?)
             }
         },
         Commands::TrustNetwork { command } => match command {
             TrustNetworkCommands::Export { output } => {
-                commands::cmd_mercury_trust_network_export(&output, cli.json)
+                commands::cmd_mercury_trust_network_export(&output, cli.json, &custody.load()?)
             }
             TrustNetworkCommands::Validate { output } => {
-                commands::cmd_mercury_trust_network_validate(&output, cli.json)
+                commands::cmd_mercury_trust_network_validate(&output, cli.json, &custody.load()?)
             }
         },
         Commands::ReleaseReadiness { command } => match command {
             ReleaseReadinessCommands::Export { output } => {
-                commands::cmd_mercury_release_readiness_export(&output, cli.json)
+                commands::cmd_mercury_release_readiness_export(&output, cli.json, &custody.load()?)
             }
             ReleaseReadinessCommands::Validate { output } => {
-                commands::cmd_mercury_release_readiness_validate(&output, cli.json)
+                commands::cmd_mercury_release_readiness_validate(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
         },
         Commands::ControlledAdoption { command } => match command {
             ControlledAdoptionCommands::Export { output } => {
-                commands::cmd_mercury_controlled_adoption_export(&output, cli.json)
+                commands::cmd_mercury_controlled_adoption_export(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
             ControlledAdoptionCommands::Validate { output } => {
-                commands::cmd_mercury_controlled_adoption_validate(&output, cli.json)
+                commands::cmd_mercury_controlled_adoption_validate(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
         },
         Commands::ReferenceDistribution { command } => match command {
             ReferenceDistributionCommands::Export { output } => {
-                commands::cmd_mercury_reference_distribution_export(&output, cli.json)
+                commands::cmd_mercury_reference_distribution_export(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
             ReferenceDistributionCommands::Validate { output } => {
-                commands::cmd_mercury_reference_distribution_validate(&output, cli.json)
+                commands::cmd_mercury_reference_distribution_validate(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
         },
         Commands::BroaderDistribution { command } => match command {
             BroaderDistributionCommands::Export { output } => {
-                commands::cmd_mercury_broader_distribution_export(&output, cli.json)
+                commands::cmd_mercury_broader_distribution_export(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
             BroaderDistributionCommands::Validate { output } => {
-                commands::cmd_mercury_broader_distribution_validate(&output, cli.json)
+                commands::cmd_mercury_broader_distribution_validate(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
         },
         Commands::SelectiveAccountActivation { command } => match command {
             SelectiveAccountActivationCommands::Export { output } => {
-                commands::cmd_mercury_selective_account_activation_export(&output, cli.json)
+                commands::cmd_mercury_selective_account_activation_export(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
             SelectiveAccountActivationCommands::Validate { output } => {
-                commands::cmd_mercury_selective_account_activation_validate(&output, cli.json)
+                commands::cmd_mercury_selective_account_activation_validate(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
         },
         Commands::DeliveryContinuity { command } => match command {
             DeliveryContinuityCommands::Export { output } => {
-                commands::cmd_mercury_delivery_continuity_export(&output, cli.json)
+                commands::cmd_mercury_delivery_continuity_export(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
             DeliveryContinuityCommands::Validate { output } => {
-                commands::cmd_mercury_delivery_continuity_validate(&output, cli.json)
+                commands::cmd_mercury_delivery_continuity_validate(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
         },
         Commands::RenewalQualification { command } => match command {
             RenewalQualificationCommands::Export { output } => {
-                commands::cmd_mercury_renewal_qualification_export(&output, cli.json)
+                commands::cmd_mercury_renewal_qualification_export(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
             RenewalQualificationCommands::Validate { output } => {
-                commands::cmd_mercury_renewal_qualification_validate(&output, cli.json)
+                commands::cmd_mercury_renewal_qualification_validate(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
         },
         Commands::SecondAccountExpansion { command } => match command {
             SecondAccountExpansionCommands::Export { output } => {
-                commands::cmd_mercury_second_account_expansion_export(&output, cli.json)
+                commands::cmd_mercury_second_account_expansion_export(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
             SecondAccountExpansionCommands::Validate { output } => {
-                commands::cmd_mercury_second_account_expansion_validate(&output, cli.json)
+                commands::cmd_mercury_second_account_expansion_validate(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
         },
         Commands::PortfolioProgram { command } => match command {
             PortfolioProgramCommands::Export { output } => {
-                commands::cmd_mercury_portfolio_program_export(&output, cli.json)
+                commands::cmd_mercury_portfolio_program_export(&output, cli.json, &custody.load()?)
             }
             PortfolioProgramCommands::Validate { output } => {
-                commands::cmd_mercury_portfolio_program_validate(&output, cli.json)
+                commands::cmd_mercury_portfolio_program_validate(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
         },
         Commands::SecondPortfolioProgram { command } => match command {
             SecondPortfolioProgramCommands::Export { output } => {
-                commands::cmd_mercury_second_portfolio_program_export(&output, cli.json)
+                commands::cmd_mercury_second_portfolio_program_export(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
             SecondPortfolioProgramCommands::Validate { output } => {
-                commands::cmd_mercury_second_portfolio_program_validate(&output, cli.json)
+                commands::cmd_mercury_second_portfolio_program_validate(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
         },
         Commands::ThirdProgram { command } => match command {
             ThirdProgramCommands::Export { output } => {
-                commands::cmd_mercury_third_program_export(&output, cli.json)
+                commands::cmd_mercury_third_program_export(&output, cli.json, &custody.load()?)
             }
             ThirdProgramCommands::Validate { output } => {
-                commands::cmd_mercury_third_program_validate(&output, cli.json)
+                commands::cmd_mercury_third_program_validate(&output, cli.json, &custody.load()?)
             }
         },
         Commands::ProgramFamily { command } => match command {
             ProgramFamilyCommands::Export { output } => {
-                commands::cmd_mercury_program_family_export(&output, cli.json)
+                commands::cmd_mercury_program_family_export(&output, cli.json, &custody.load()?)
             }
             ProgramFamilyCommands::Validate { output } => {
-                commands::cmd_mercury_program_family_validate(&output, cli.json)
+                commands::cmd_mercury_program_family_validate(&output, cli.json, &custody.load()?)
             }
         },
         Commands::PortfolioRevenueBoundary { command } => match command {
             PortfolioRevenueBoundaryCommands::Export { output } => {
-                commands::cmd_mercury_portfolio_revenue_boundary_export(&output, cli.json)
+                commands::cmd_mercury_portfolio_revenue_boundary_export(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
             PortfolioRevenueBoundaryCommands::Validate { output } => {
-                commands::cmd_mercury_portfolio_revenue_boundary_validate(&output, cli.json)
+                commands::cmd_mercury_portfolio_revenue_boundary_validate(
+                    &output,
+                    cli.json,
+                    &custody.load()?,
+                )
             }
         },
         Commands::Verify {

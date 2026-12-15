@@ -18,7 +18,6 @@
 //   MCP-compatible edge over stdio for stock MCP clients.
 
 mod active_defense_migration;
-mod active_response_authority;
 mod admin;
 mod archive;
 mod cert;
@@ -96,13 +95,12 @@ use crate::policy::load_policy;
 #[path = "cli/types.rs"]
 mod types_cli;
 pub(crate) use types_cli::{
-    ApiCommands, ArenaCommands, AuthorityDeploymentCommands, AuthorityStoreCommands, CertCommands,
-    CertifyCommands, CertifyRegistryCommands, CheckMode, ChioAttestCommands, ChioBuyerCommands,
-    ChioFederationCommands, ChioRuntimeQuoteCommands, ChioSupplyChainCommands, Cli, Commands,
-    CommerceCommands, ConformanceCommands, DidCommands, EvidenceCommands,
-    EvidenceFederationPolicyCommands, GuardBlocklistCommands, GuardCommands, GuardMarketCommands,
-    LineageCommands, McpCommands, OutputFormat, PassportChallengeCommands, PassportCommands,
-    PassportIssuanceCommands, PassportOid4vpCommands, PassportPolicyCommands,
+    ApiCommands, ArenaCommands, CertCommands, CertifyCommands, CertifyRegistryCommands, CheckMode,
+    ChioAttestCommands, ChioBuyerCommands, ChioFederationCommands, ChioRuntimeQuoteCommands,
+    ChioSupplyChainCommands, Cli, Commands, CommerceCommands, ConformanceCommands, DidCommands,
+    EvidenceCommands, EvidenceFederationPolicyCommands, GuardBlocklistCommands, GuardCommands,
+    GuardMarketCommands, LineageCommands, McpCommands, OutputFormat, PassportChallengeCommands,
+    PassportCommands, PassportIssuanceCommands, PassportOid4vpCommands, PassportPolicyCommands,
     PassportStatusCommands, PolicyAnalysisFailOn, PolicyCommands, ProfileWhenAbsent,
     ProofCollectKind, ProofCommands, ProofDoctorScenario, ProofExportRedactProfile,
     ProofFixtureCommands, ProofVerifyRequirement, ReceiptCheckpointCommands, ReceiptCommands,
@@ -124,8 +122,8 @@ pub(crate) use types_cli::{
 mod chio_types;
 use chio_types::{
     ChioAuthorityCommands, ChioRuntimeCommands, ChioRuntimeOpsCommands,
-    ChioRuntimeOpsRetentionCommands, ChioRuntimeOrchestrateCommands,
-    ChioTreatyCommands, ChioTrustBundleCommands,
+    ChioRuntimeOpsRetentionCommands, ChioRuntimeOrchestrateCommands, ChioTreatyCommands,
+    ChioTrustBundleCommands,
 };
 #[path = "cli/doctor.rs"]
 mod doctor_cli;
