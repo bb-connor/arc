@@ -1,11 +1,5 @@
 use crate::fixture_trust_pins::{public_settlement_key_env, seed_keys};
-use chio_core_types::{
-    receipt::body::{ChioReceipt, ChioReceiptBody},
-    receipt::decision::{Decision, ToolCallAction},
-    receipt::kinds::{BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel},
-    receipt::metadata::ActorRef,
-    Keypair,
-};
+use chio_core_types::Keypair;
 use chio_test_support::prelude::*;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -170,24 +164,7 @@ fn proof_seed_files() -> &'static ProofSeedFiles {
     })
 }
 
-/// Write `seed` bound to `role` as a new owner-only `chio-seed.v1` file.
-pub(crate) fn write_role_seed_file(
-    path: &Path,
-    role: chio_core_types::crypto::AuthorityRole,
-    seed: &[u8; 32],
-) -> String {
-    use chio_keyring::seed_file::{RoleSeed, SeedBinding};
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .test_expect("create seed file");
-    file.write_all(&RoleSeed::encode(SeedBinding::Role(role), seed))
-        .test_expect("write seed file");
-    path.to_str().test_expect("seed path is utf8").to_owned()
-}
+pub(crate) use crate::role_seed::write_role_seed_file;
 
 pub(crate) fn collect_issuer_seed_file() -> &'static str {
     &proof_seed_files().collect_issuer
@@ -711,143 +688,21 @@ fn sign_transaction_passport_with_seed(
     }
     let keypair = Keypair::from_seed(seed);
     value["issuer"] =
-        serde_json::Value::String(format!("did:chio:{}", keypair.public_key().to_hex()));
-    value["signature"] = serde_json::Value::String(String::new());
+        serde_json::Value::String(format!("did:chio:{}", keypair.public_key().id().to_hex()));
+    value["signature"] = serde_json::to_value(
+        chio_core::Signature::from_bytes(&[0_u8; chio_core::crypto::SIGNATURE_LEN])
+            .test_expect("placeholder signature"),
+    )
+    .test_expect("placeholder signature encodes");
     let passport: chio_control_plane::transaction_passport::TransactionPassport =
         serde_json::from_value(value.clone())
             .test_expect("transaction passport parses for signing");
-    value["signature"] = serde_json::Value::String(
+    value["signature"] = serde_json::to_value(
         chio_control_plane::transaction_passport::sign_transaction_passport(&passport, &keypair)
             .test_expect("transaction passport signs"),
-    );
+    )
+    .test_expect("passport signature encodes");
     value
-}
-
-fn write_collect_signed_transaction_passport(path: &Path, value: serde_json::Value) {
-    let value = sign_transaction_passport_with_seed(value, &COLLECT_SIGNATURE_SEED);
-    let bytes = serde_json::to_vec_pretty(&value).test_expect("serialize transaction passport");
-    std::fs::write(path, [&bytes[..], b"\n"].concat()).test_expect("write transaction passport");
-}
-
-fn sign_runtime_lease_with_fixture_authority(value: &mut serde_json::Value) {
-    let signing_key = Keypair::from_seed(&[46u8; 32]);
-    value["issuer"] =
-        serde_json::Value::String(format!("did:chio:{}", signing_key.public_key().to_hex()));
-    value["signature"] =
-        serde_json::Value::String(sign_runtime_execution_lease(value, &signing_key));
-}
-
-fn sign_runtime_execution_lease(value: &serde_json::Value, keypair: &Keypair) -> String {
-    let mut body = serde_json::json!({
-        "schema": "chio.runtime.execution-lease-signature.v1",
-        "leaseId": value["lease_id"],
-        "subjectAgent": value["subject_agent"],
-        "toolServerId": value["tool_server_id"],
-        "toolInstanceId": value["tool_instance_id"],
-        "toolManifestDigest": value["tool_manifest_digest"],
-        "sandboxAttestationRef": value["sandbox_attestation_ref"],
-        "capabilityDigest": value["capability_digest"],
-        "requestDigest": value["request_digest"],
-        "responsePolicyDigest": value["response_policy_digest"],
-        "taskGraphDigest": value["task_graph_digest"],
-        "childTaskId": value["child_task_id"],
-        "parentReceiptRef": value["parent_receipt_ref"],
-        "joinReceiptRef": value["join_receipt_ref"],
-        "budgetPoolRef": value["budget_pool_ref"],
-        "budgetAllocationRef": value["budget_allocation_ref"],
-        "subjectCapabilityDigest": value["subject_capability_digest"],
-        "ancestorCapabilityDigest": value["ancestor_capability_digest"],
-        "revocationFreshnessRef": value["revocation_freshness_ref"],
-        "policyDigest": value["policy_digest"],
-        "nonce": value["nonce"],
-        "sideEffectClass": value["side_effect_class"],
-        "issuedAt": value["issued_at"],
-        "expiresAt": value["expires_at"],
-        "issuer": value["issuer"],
-    });
-    if value.get("revocation_epoch_ref").is_some() {
-        body["revocationEpochRef"] = value["revocation_epoch_ref"].clone();
-    }
-    if value.get("route_plan_receipt_ref").is_some() {
-        body["routePlanReceiptRef"] = value["route_plan_receipt_ref"].clone();
-    }
-    if value.get("max_invocations").is_some() {
-        body["maxInvocations"] = value["max_invocations"].clone();
-    }
-    keypair
-        .sign_wrapped(
-            "chio.runtime.execution-lease-signature.v1",
-            &chio_core::canonical::CanonicalBytes::from_serializable(&body)
-                .test_expect("canonical signing body"),
-        )
-        .test_expect("runtime execution lease signs")
-        .to_hex()
-}
-
-fn sign_runtime_route_plan_with_fixture_authority(value: &mut serde_json::Value) {
-    let signing_key = Keypair::from_seed(&[46u8; 32]);
-    value["issuer"] =
-        serde_json::Value::String(format!("did:chio:{}", signing_key.public_key().to_hex()));
-    value["signature"] = serde_json::Value::String(sign_runtime_route_plan(value, &signing_key));
-}
-
-fn sign_runtime_route_plan(value: &serde_json::Value, keypair: &Keypair) -> String {
-    let body = serde_json::json!({
-        "schema": "chio.swarm.route-plan-receipt-signature.v1",
-        "routePlanId": value["routePlanId"],
-        "graphId": value["graphId"],
-        "taskId": value["taskId"],
-        "selectedRoute": value["selectedRoute"],
-        "candidateSetDigest": value["candidateSetDigest"],
-        "registrySnapshotHash": value["registrySnapshotHash"],
-        "bridgeId": value["bridgeId"],
-        "protocolTarget": value["protocolTarget"],
-        "egressContractId": value["egressContractId"],
-        "egressConstraints": value["egressConstraints"],
-        "attenuationDecision": value["attenuationDecision"],
-        "policyDigest": value["policyDigest"],
-        "expiresAtUnixMs": value["expiresAtUnixMs"],
-        "issuer": value["issuer"],
-    });
-    keypair
-        .sign_wrapped(
-            "chio.swarm.route-plan-receipt-signature.v1",
-            &chio_core::canonical::CanonicalBytes::from_serializable(&body)
-                .test_expect("canonical signing body"),
-        )
-        .test_expect("runtime route plan signs")
-        .to_hex()
-}
-
-fn sign_runtime_terminal_receipt_with_fixture_kernel(value: &mut serde_json::Value) {
-    let signing_key = Keypair::from_seed(&[23u8; 32]);
-    value["kernel_key"] = serde_json::Value::String(signing_key.public_key().to_hex());
-    value["signature"] =
-        serde_json::Value::String(sign_runtime_terminal_receipt(value, &signing_key));
-}
-
-fn sign_runtime_terminal_receipt(value: &serde_json::Value, keypair: &Keypair) -> String {
-    let mut body = serde_json::json!({
-        "schema": "chio.runtime.terminal-receipt-signature.v1",
-        "receiptId": value["receipt_id"],
-        "terminalStatus": value["terminal_status"],
-        "policyDigest": value["policy_digest"],
-        "kernelKey": value["kernel_key"],
-    });
-    if value.get("execution_lease_ref").is_some() {
-        body["executionLeaseRef"] = value["execution_lease_ref"].clone();
-    }
-    if value.get("incident_ref").is_some() {
-        body["incidentRef"] = value["incident_ref"].clone();
-    }
-    keypair
-        .sign_wrapped(
-            "chio.runtime.terminal-receipt-signature.v1",
-            &chio_core::canonical::CanonicalBytes::from_serializable(&body)
-                .test_expect("canonical signing body"),
-        )
-        .test_expect("runtime terminal receipt signs")
-        .to_hex()
 }
 
 pub(crate) fn sign_transaction_receipt_artifact(bundle: &Path, artifact_path: &str) {
@@ -904,7 +759,7 @@ fn authorize_transaction_trust_root_subject(bundle: &Path, subject: &str) {
                     .test_expect("canonical signing body"),
             )
             .test_expect("trust root signs");
-        trust_root["signature"] = serde_json::Value::String(signature.to_hex());
+        trust_root["signature"] = serde_json::Value::String(signature.to_text());
         write_json(&trust_root_path, &trust_root);
     }
 }
@@ -1307,14 +1162,6 @@ pub(crate) fn assert_graph_node_hashes_bundle_artifact(
         .test_expect("graph artifact parses")
 }
 
-#[derive(Clone)]
-struct AgentWebReceiptIntent {
-    envelope_id: String,
-    projection_manifest_sha256: String,
-    source_protocol: String,
-    source_protocol_version: String,
-}
-
 pub(crate) fn dsse_pre_auth_encoding(payload_type: &str, payload: &[u8]) -> Vec<u8> {
     let payload_type = payload_type.as_bytes();
     let mut encoded = Vec::new();
@@ -1343,39 +1190,41 @@ pub(crate) fn sign_bundle_signature_with_seed(
     let keypair = chio_core::Keypair::from_seed(&seed);
     signature["payloadRef"]["sha256"] =
         serde_json::Value::String(hex::encode(Sha256::digest(&manifest_bytes)));
-    signature["signatures"][0]["keyid"] = serde_json::Value::String(keypair.public_key().to_hex());
+    signature["signatures"][0]["keyid"] =
+        serde_json::Value::String(keypair.public_key().id().to_hex());
     signature["signatures"][0]["sig"] = serde_json::Value::String(
         keypair
             .sign_exempt(chio_core::crypto::ExemptFormat::DssePae, &signed_payload)
-            .to_hex(),
+            .test_expect("manifest DSSE signs")
+            .to_text(),
     );
 }
 
 pub(crate) fn proof_room_trust_roots_for_seed(seed: [u8; 32]) -> serde_json::Value {
+    use chio_control_plane::transaction_passport::{
+        sign_first_run_trust_roots, FirstRunTrustRootEntry, FirstRunTrustRoots,
+    };
     let keypair = chio_core::Keypair::from_seed(&seed);
-    let key_id = keypair.public_key().to_hex();
-    let key_digest = hex::encode(Sha256::digest(key_id.as_bytes()));
-    let mut trust_roots = serde_json::json!({
-        "schema": "chio.proof.first-run.trust-roots.v1",
-        "id": "trust-roots-test-bundle",
-        "trust_domain": "did:chio:proof-room-test",
-        "roots": [
-            {
-                "subject": "did:chio:test-authority",
-                "key_id": key_id,
-                "key_digest": key_digest
-            }
-        ]
-    });
-    let signature = keypair
-        .sign_wrapped(
-            "chio.proof.first-run.trust-roots.v1",
-            &chio_core::canonical::CanonicalBytes::from_serializable(&trust_roots)
-                .test_expect("canonical signing body"),
-        )
-        .test_expect("trust roots sign");
-    trust_roots["signature"] = serde_json::Value::String(signature.to_hex());
-    trust_roots
+    let key_id = keypair.public_key().id();
+    let mut trust_roots = FirstRunTrustRoots {
+        schema: "chio.proof.first-run.trust-roots.v1".to_owned(),
+        id: "trust-roots-test-bundle".to_owned(),
+        trust_domain: "did:chio:proof-room-test".to_owned(),
+        signer: key_id,
+        roots: vec![FirstRunTrustRootEntry {
+            label: "proof-bundle-issuer".to_owned(),
+            key_id,
+        }],
+        dsse_signer_ids: vec![key_id],
+        signature: chio_core::Signature::from_bytes(&[0_u8; chio_core::crypto::SIGNATURE_LEN])
+            .test_expect("placeholder signature"),
+    };
+    let signer = chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::ProofBundleIssuer,
+        std::sync::Arc::new(keypair),
+    );
+    sign_first_run_trust_roots(&mut trust_roots, &signer).test_expect("trust roots sign");
+    serde_json::to_value(trust_roots).test_expect("trust roots encode")
 }
 
 pub(crate) fn refresh_claim_set_for_policy(
@@ -1416,323 +1265,6 @@ pub(crate) fn refresh_claim_set_for_policy(
     let path = bundle.join("claim-set.json");
     write_json(&path, &claim_set);
     sha256_file(&path)
-}
-
-fn upsert_claim_set_graph_binding(evidence_graph: &mut serde_json::Value, claim_set_sha256: &str) {
-    let nodes = evidence_graph["nodes"]
-        .as_array_mut()
-        .test_expect("graph nodes array");
-    let verifier_policy_node_id = nodes
-        .iter()
-        .find(|node| {
-            node.get("role")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|role| role == "verifier-policy")
-        })
-        .and_then(|node| node.get("id"))
-        .and_then(serde_json::Value::as_str)
-        .test_expect("graph has verifier-policy node")
-        .to_string();
-    let removed_claim_set_ids = nodes
-        .iter()
-        .filter(|node| {
-            node.get("path").and_then(serde_json::Value::as_str) == Some("claim-set.json")
-        })
-        .filter_map(|node| node.get("id").and_then(serde_json::Value::as_str))
-        .map(std::string::ToString::to_string)
-        .collect::<BTreeSet<_>>();
-    nodes.retain(|node| {
-        !removed_claim_set_ids.contains(
-            node.get("id")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default(),
-        ) && node.get("path").and_then(serde_json::Value::as_str) != Some("claim-set.json")
-    });
-    nodes.push(serde_json::json!({
-        "id": claim_set_sha256,
-        "path": "claim-set.json",
-        "role": "claim-set",
-        "schema": "chio.transaction.claim-set.v1",
-        "sha256": claim_set_sha256
-    }));
-
-    let edges = evidence_graph["edges"]
-        .as_array_mut()
-        .test_expect("graph edges array");
-    edges.retain(|edge| {
-        let from = edge.get("from").and_then(serde_json::Value::as_str);
-        let to = edge.get("to").and_then(serde_json::Value::as_str);
-        let predicate = edge.get("predicate").and_then(serde_json::Value::as_str);
-        !(predicate == Some("binds")
-            && to == Some(verifier_policy_node_id.as_str())
-            && from.is_some_and(|from| {
-                from == claim_set_sha256 || removed_claim_set_ids.contains(from)
-            }))
-    });
-    edges.push(serde_json::json!({
-        "evidence_class": "digest-bound-reference",
-        "from": claim_set_sha256,
-        "predicate": "binds",
-        "to": verifier_policy_node_id
-    }));
-}
-
-fn upsert_graph_node(
-    evidence_graph: &mut serde_json::Value,
-    node_id: &str,
-    path: &str,
-    schema: &str,
-    role: &str,
-    sha256: &str,
-) {
-    let nodes = evidence_graph["nodes"]
-        .as_array_mut()
-        .test_expect("graph nodes array");
-    nodes.retain(|node| {
-        node.get("id").and_then(serde_json::Value::as_str) != Some(node_id)
-            && node.get("path").and_then(serde_json::Value::as_str) != Some(path)
-    });
-    nodes.push(serde_json::json!({
-        "id": sha256,
-        "schema": schema,
-        "path": path,
-        "sha256": sha256,
-        "role": role
-    }));
-}
-
-fn remove_graph_nodes_by_path(evidence_graph: &mut serde_json::Value, path: &str) {
-    let nodes = evidence_graph["nodes"]
-        .as_array_mut()
-        .test_expect("graph nodes array");
-    let mut removed_ids = BTreeSet::new();
-    nodes.retain(|node| {
-        let should_remove = node.get("path").and_then(serde_json::Value::as_str) == Some(path);
-        if should_remove {
-            if let Some(id) = node.get("id").and_then(serde_json::Value::as_str) {
-                removed_ids.insert(id.to_string());
-            }
-        }
-        !should_remove
-    });
-    if removed_ids.is_empty() {
-        return;
-    }
-
-    let edges = evidence_graph["edges"]
-        .as_array_mut()
-        .test_expect("graph edges array");
-    edges.retain(|edge| {
-        let from_removed = edge
-            .get("from")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|from| removed_ids.contains(from));
-        let to_removed = edge
-            .get("to")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|to| removed_ids.contains(to));
-        !from_removed && !to_removed
-    });
-}
-
-fn graph_node_matches_ref(node: &serde_json::Value, reference: &str) -> bool {
-    node.get("id").and_then(serde_json::Value::as_str) == Some(reference)
-        || node.get("sha256").and_then(serde_json::Value::as_str) == Some(reference)
-        || node.get("path").and_then(serde_json::Value::as_str) == Some(reference)
-        || node
-            .get("path")
-            .and_then(serde_json::Value::as_str)
-            .and_then(|path| Path::new(path).file_stem())
-            .and_then(|stem| stem.to_str())
-            == Some(reference)
-}
-
-fn collect_graph_node_aliases(node: &serde_json::Value, aliases: &mut BTreeSet<String>) {
-    for value in [
-        node.get("id").and_then(serde_json::Value::as_str),
-        node.get("sha256").and_then(serde_json::Value::as_str),
-        node.get("path").and_then(serde_json::Value::as_str),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        aliases.insert(value.to_string());
-    }
-    if let Some(path_stem) = node
-        .get("path")
-        .and_then(serde_json::Value::as_str)
-        .and_then(|path| Path::new(path).file_stem())
-        .and_then(|stem| stem.to_str())
-    {
-        aliases.insert(path_stem.to_string());
-    }
-}
-
-pub(crate) fn append_required_claims_from_policy(
-    policy: &mut serde_json::Value,
-    source_policy_path: &Path,
-) {
-    let source_policy: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(source_policy_path).test_expect("read policy"))
-            .test_expect("policy parses");
-    let required_claims = policy["required_claims"]
-        .as_array_mut()
-        .test_expect("policy required_claims array");
-    for claim in source_policy["required_claims"]
-        .as_array()
-        .test_expect("source policy required_claims array")
-    {
-        if !required_claims.contains(claim) {
-            required_claims.push(claim.clone());
-        }
-    }
-}
-
-fn remove_required_claim(policy: &mut serde_json::Value, claim_id: &str) {
-    let required_claims = policy["required_claims"]
-        .as_array_mut()
-        .test_expect("policy required_claims array");
-    required_claims.retain(|claim| claim.as_str() != Some(claim_id));
-}
-
-pub(crate) fn append_graph_artifacts_from_fixture(
-    bundle: &Path,
-    source: &Path,
-    evidence_graph: &mut serde_json::Value,
-    replacements: &[(&str, &str)],
-) {
-    let source_graph: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(source.join("evidence-graph.json")).test_expect("read graph"),
-    )
-    .test_expect("graph parses");
-    let mut id_remaps = BTreeMap::new();
-    let mut retained_ids = BTreeSet::new();
-    for node in source_graph["nodes"]
-        .as_array()
-        .test_expect("source graph nodes array")
-    {
-        let path = node["path"].as_str().test_expect("source node path");
-        let id = node["id"].as_str().test_expect("source node id");
-        let role = node["role"].as_str().test_expect("source node role");
-        if matches!(
-            path,
-            "transaction-passport.json"
-                | "evidence-graph.json"
-                | "claim-set.json"
-                | "verifier-policy.json"
-        ) || matches!(id, "claim-set" | "verifier-policy")
-            || matches!(role, "claim-set" | "verifier-policy")
-        {
-            continue;
-        }
-        let destination_path = bundle.join(path);
-        if let Some(parent) = destination_path.parent() {
-            std::fs::create_dir_all(parent).test_expect("create artifact parent");
-        }
-        if replacements.is_empty() {
-            std::fs::copy(source.join(path), &destination_path).test_expect("copy artifact");
-        } else {
-            let mut artifact: serde_json::Value = serde_json::from_slice(
-                &std::fs::read(source.join(path)).test_expect("read artifact"),
-            )
-            .test_expect("artifact parses");
-            for (from, to) in replacements {
-                replace_json_string(&mut artifact, from, to);
-            }
-            write_json(&destination_path, &artifact);
-        }
-
-        let mut node = node.clone();
-        let artifact_sha256 = sha256_file(&destination_path);
-        id_remaps.insert(id.to_string(), artifact_sha256.clone());
-        node["id"] = serde_json::Value::String(artifact_sha256.clone());
-        node["sha256"] = serde_json::Value::String(artifact_sha256);
-        retained_ids.insert(node["id"].as_str().test_expect("node id").to_string());
-        evidence_graph["nodes"]
-            .as_array_mut()
-            .test_expect("graph nodes array")
-            .push(node);
-    }
-
-    for edge in source_graph["edges"]
-        .as_array()
-        .test_expect("source graph edges array")
-    {
-        let from = edge["from"].as_str().test_expect("edge from");
-        let to = edge["to"].as_str().test_expect("edge to");
-        let from = id_remaps.get(from).map(String::as_str).unwrap_or(from);
-        let to = id_remaps.get(to).map(String::as_str).unwrap_or(to);
-        if retained_ids.contains(from) && retained_ids.contains(to) {
-            let mut edge = edge.clone();
-            edge["from"] = serde_json::Value::String(from.to_string());
-            edge["to"] = serde_json::Value::String(to.to_string());
-            evidence_graph["edges"]
-                .as_array_mut()
-                .test_expect("graph edges array")
-                .push(edge);
-        }
-    }
-}
-
-pub(crate) fn replace_json_strings_in_graph_artifacts(
-    bundle: &Path,
-    evidence_graph: &serde_json::Value,
-    replacements: &[(&str, &str)],
-) {
-    for node in evidence_graph["nodes"]
-        .as_array()
-        .test_expect("graph nodes array")
-    {
-        let path = node["path"].as_str().test_expect("node path");
-        if matches!(
-            path,
-            "transaction-passport.json" | "evidence-graph.json" | "verifier-policy.json"
-        ) {
-            continue;
-        }
-        let artifact_path = bundle.join(path);
-        if !artifact_path.is_file() {
-            continue;
-        }
-        let mut artifact: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&artifact_path).test_expect("read artifact"))
-                .test_expect("artifact parses");
-        for (from, to) in replacements {
-            replace_json_string(&mut artifact, from, to);
-        }
-        write_json(&artifact_path, &artifact);
-    }
-}
-
-pub(crate) fn replace_json_string(value: &mut serde_json::Value, from: &str, to: &str) {
-    match value {
-        serde_json::Value::String(text) if text == from => {
-            *text = to.to_string();
-        }
-        serde_json::Value::Array(items) => {
-            for item in items {
-                replace_json_string(item, from, to);
-            }
-        }
-        serde_json::Value::Object(entries) => {
-            for item in entries.values_mut() {
-                replace_json_string(item, from, to);
-            }
-        }
-        _ => {}
-    }
-}
-
-pub(crate) fn refresh_signed_lineage_subgraph_digest(bundle: &Path) {
-    let path = bundle.join("signed-lineage-subgraph.json");
-    let mut lineage: chio_selective_disclosure::SignedLineageSubgraph =
-        serde_json::from_slice(&std::fs::read(&path).test_expect("read signed lineage subgraph"))
-            .test_expect("signed lineage subgraph parses");
-    lineage.subgraph_sha256 =
-        chio_selective_disclosure::compute_signed_lineage_subgraph_digest(&lineage)
-            .test_expect("signed lineage subgraph digest computes");
-    let lineage = serde_json::to_value(lineage).test_expect("signed lineage subgraph serializes");
-    write_json(&path, &lineage);
 }
 
 pub(crate) fn refresh_bundle_signature(bundle: &Path) {

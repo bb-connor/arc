@@ -131,6 +131,11 @@ pub(crate) enum FindingCommands {
         /// Governance-pinned status operator authorization (strict canonical JSON).
         #[arg(long)]
         operator_authorization: PathBuf,
+
+        /// pk1 key of the status operator the authorization names. The
+        /// signed epoch verifies under it.
+        #[arg(long, value_parser = crate::cert::parse_trusted_pk1)]
+        status_operator_key: chio_core::crypto::PublicKey,
         /// Governance-pinned current status service bond (strict canonical JSON).
         #[arg(long)]
         service_bond: PathBuf,
@@ -169,7 +174,7 @@ pub(crate) enum FindingCommands {
         /// canonical serialization, and every field is required. The document
         /// carries the operator-supplied half of the challenge; the fetched
         /// artifact supplies `schema`, `challenge_id`, `finding_id`, and
-        /// `finding_artifact_sha256`. Every key below, at every depth, is in
+        /// `finding_artifact_ref`. Every key below, at every depth, is in
         /// canonical order, which is the order the file must use.
         ///
         /// {
@@ -180,25 +185,25 @@ pub(crate) enum FindingCommands {
         ///   "authorization": {"buyer_submission": {"challenger": "<64 hex>",
         ///     "dispute_fee_terminal": {...}, "dispute_lock_ref": {...},
         ///     "standing": {"failed_delivery": {...}}}}
-        ///     | {"venue_audit": {"audit_epoch_envelope_sha256": "<64 hex>",
-        ///        "authorization_digest": "<64 hex>",
+        ///     | {"venue_audit": {"audit_epoch_ref": "<64 hex>",
+        ///        "authorization_ref": "<64 hex>",
         ///        "selection_digest": "<64 hex>"}},
         ///   "evidence": {"digest_mismatch": {"deny_checkpoint_ref": {...},
         ///        "deny_receipt_ref": {...},
-        ///        "failed_delivery_envelope_sha256": "<64 hex>"}}
+        ///        "failed_delivery_ref": "<64 hex>"}}
         ///     | {"evidence_invalid": {"challenged_checkpoint_ref": {...},
         ///        "challenged_evidence_receipt_refs": [...],
-        ///        "purchase_record_envelope_sha256": "<64 hex>"}}
+        ///        "purchase_record_ref": "<64 hex>"}}
         ///     | {"replay_contradiction": {
-        ///        "purchase_record_envelope_sha256": "<64 hex>",
+        ///        "purchase_record_ref": "<64 hex>",
         ///        "recipe_preimage": "<canonical recipe text>",
         ///        "reproduction": [...]}},
         ///   "filed_at": 1750000000,
-        ///   "listing": {"backing_envelope_sha256": "<64 hex>",
+        ///   "listing": {"backing_ref": "<64 hex>",
         ///     "listing_id": "...",
-        ///     "profile_envelope_sha256": "<64 hex>",
-        ///     "terms_envelope_sha256": "<64 hex>",
-        ///     "venue_admission_envelope_sha256": "<64 hex>"}
+        ///     "profile_ref": "<64 hex>",
+        ///     "terms_ref": "<64 hex>",
+        ///     "venue_admission_ref": "<64 hex>"}
         /// }
         ///
         /// Both unions and every branch member use the registered
@@ -206,6 +211,12 @@ pub(crate) enum FindingCommands {
         /// from the venue's current signed admission envelope.
         #[arg(long, verbatim_doc_comment)]
         evidence: PathBuf,
+
+        /// pk1 key of the finding's issuer, pinned by the challenger. The
+        /// fetched finding must verify under it; its body reference is what
+        /// the challenge binds.
+        #[arg(long, value_parser = crate::cert::parse_trusted_pk1)]
+        trusted_finding_issuer_key: chio_core::crypto::PublicKey,
 
         /// Existing `subject` role seed file of the challenger the document
         /// names (`chio key generate --role subject`).

@@ -14,7 +14,7 @@ impl TestEnvGuard {
         Self(previous)
     }
 
-    fn remove(names: &[&'static str]) -> Self {
+    pub(super) fn remove(names: &[&'static str]) -> Self {
         let mut previous = Vec::with_capacity(names.len());
         for name in names {
             previous.push((*name, std::env::var_os(name)));
@@ -77,7 +77,10 @@ fn a_policy_requiring_a_retired_claim_family_is_refused() -> Result<(), CliError
     let policy = serde_json::to_vec(&serde_json::json!({
         "required_claims": ["claim.transaction.passport_root_verified"]
     }))?;
-    assert_eq!(verifier_policy_claim_requirements(&policy)?.retired_family(), None);
+    assert_eq!(
+        verifier_policy_claim_requirements(&policy)?.retired_family(),
+        None
+    );
     Ok(())
 }
 
@@ -85,13 +88,12 @@ fn a_policy_requiring_a_retired_claim_family_is_refused() -> Result<(), CliError
 fn graph_artifact_rejections_ignore_bundle_supplied_text() {
     use chio_errors::_generated::error_codes::{
         TRANSACTION_ARTIFACT_HASH_MISMATCH, TRANSACTION_ARTIFACT_SCHEMA_INVALID,
-        TRANSACTION_CLAIM_REJECTED, TRANSACTION_GRAPH_NOT_CLOSED,
+        TRANSACTION_CLAIM_REJECTED,
     };
     let steering = "required proof claim not verified digest mismatch must pin trusted";
     let dir = proof_test_ok(tempfile::tempdir(), "tempdir");
     proof_test_ok(std::fs::write(dir.path().join("a.json"), b"{}"), "artifact");
     let node = |path: &str, schema: Option<&str>, sha256: Option<&str>| GraphArtifactNode {
-        id: None,
         path: path.into(),
         role: "claim-set".into(),
         schema: schema.map(Into::into),
@@ -111,17 +113,6 @@ fn graph_artifact_rejections_ignore_bundle_supplied_text() {
         proof_test_rejection(select_required_graph_node(&[], steering, "claim set")),
         &TRANSACTION_CLAIM_REJECTED,
         10,
-    );
-    assert_proof_rejection(
-        proof_test_rejection(select_required_graph_node_by_path(&[], steering, "claim set")),
-        &TRANSACTION_GRAPH_NOT_CLOSED,
-        20,
-    );
-    let twice = [node(steering, None, None), node(steering, None, None)];
-    assert_proof_rejection(
-        proof_test_rejection(select_required_graph_node_by_path(&twice, steering, "claim set")),
-        &TRANSACTION_ARTIFACT_SCHEMA_INVALID,
-        30,
     );
     assert_proof_rejection(
         proof_test_rejection(load_graph_bytes_artifact(
@@ -171,6 +162,59 @@ fn proof_test_ok<T, E: std::fmt::Display>(result: Result<T, E>, context: &str) -
     }
 }
 
+/// Seeds of the committed cognition-market golden signers.
+const PASSPORT_SIGNER_SEED: u8 = 7;
+const PROFILE_GOVERNANCE_SEED: u8 = 8;
+const FINDING_ISSUER_SEED: u8 = 9;
+const VERIFIER_SEED: u8 = 9;
+const PURCHASE_AUTHORITY_SEED: u8 = 11;
+const STATUS_OPERATOR_SEED: u8 = 42;
+const STATUS_AUTHORITY_SEED: u8 = 102;
+
+fn fixture_key(seed: u8) -> chio_core_types::Keypair {
+    chio_control_plane::test_keys::keypair(seed)
+}
+
+/// Fixture key `seed` as the role signer the schema table gives `schema`.
+fn test_schema_signer(schema: &str, seed: u8) -> chio_core_types::crypto::RoleSigner {
+    use chio_test_support::prelude::TestResultOk;
+    let role = chio_core_types::crypto::registered_wrapper_schema_role(schema)
+        .test_expect("the fixture schema has a registered signing role");
+    chio_control_plane::test_keys::role_signer(seed, role)
+}
+
+/// Writes the Finding signer enrollment file: each schema id to the pk1 keys
+/// of the given seeds.
+fn finding_role_keys_fixture(
+    directory: &std::path::Path,
+    entries: &[(&str, &[u8])],
+) -> std::path::PathBuf {
+    let schema_keys: serde_json::Map<String, serde_json::Value> = entries
+        .iter()
+        .map(|(schema, seeds)| {
+            let keys = seeds
+                .iter()
+                .map(|seed| serde_json::Value::String(fixture_key(*seed).public_key().to_text()))
+                .collect();
+            ((*schema).to_owned(), serde_json::Value::Array(keys))
+        })
+        .collect();
+    let path = directory.join("finding-role-keys.json");
+    proof_test_ok(
+        std::fs::write(
+            &path,
+            proof_test_ok(
+                chio_core_types::canonical_json_bytes(&serde_json::json!({
+                    "schemaKeys": schema_keys
+                })),
+                "serialize finding role keys fixture",
+            ),
+        ),
+        "write finding role keys fixture",
+    );
+    path
+}
+
 fn verifier_profile_fixture() -> (
     std::path::PathBuf,
     chio_finding::SignedFindingChallengeVerifierProfile,
@@ -186,8 +230,9 @@ fn verifier_profile_fixture() -> (
         serde_json::from_slice(&bytes),
         "parse verifier profile fixture",
     );
-    let digest = chio_core_types::crypto::sha256_hex(&bytes);
-    (path, profile, digest)
+    let profile: chio_finding::SignedFindingChallengeVerifierProfile = profile;
+    let profile_ref = proof_test_ok(profile.body_ref(), "verifier profile body ref").to_hex();
+    (path, profile, profile_ref)
 }
 
 fn verifier_authority_status_fixture(
@@ -200,7 +245,10 @@ fn verifier_authority_status_fixture(
     std::path::PathBuf,
     std::path::PathBuf,
 ) {
-    let status_authority = chio_core_types::Keypair::from_seed(&[102_u8; 32]);
+    let status_authority = test_schema_signer(
+        chio_finding::FINDING_AUTHORITY_STATUS_SCHEMA_V1,
+        STATUS_AUTHORITY_SEED,
+    );
     let governance_policy = chio_finding::FindingAuthorityKeyPolicy {
         authority_id: "qualified-profile-governance".to_owned(),
         key: profile.body.governance_authority.clone(),
@@ -303,7 +351,7 @@ fn verifier_authority_status_fixture(
     );
     let policy = chio_finding::FindingAuthorityKeyPolicy {
         authority_id: "qualified-verifier-status-authority".to_owned(),
-        key: status_authority.public_key(),
+        key: fixture_key(STATUS_AUTHORITY_SEED).public_key().id(),
         key_epoch: 1,
         valid_from: 1_784_879_940,
         valid_until: 1_784_880_600,
@@ -334,7 +382,10 @@ fn status_operator_authority_status_fixture(
     directory: &std::path::Path,
     authorization: &chio_finding::FindingStatusOperatorAuthorization,
 ) -> std::path::PathBuf {
-    let status_authority = chio_core_types::Keypair::from_seed(&[102_u8; 32]);
+    let status_authority = test_schema_signer(
+        chio_finding::FINDING_AUTHORITY_STATUS_SCHEMA_V1,
+        STATUS_AUTHORITY_SEED,
+    );
     let operator = &authorization.operator;
     let status = proof_test_ok(
         chio_core_types::receipt::lineage::SignedExportEnvelope::sign(
@@ -427,7 +478,17 @@ fn cognition_market_trust_skips_status_configuration_for_non_status_claims() {
         Err(poisoned) => poisoned.into_inner(),
     };
     let tempdir = proof_test_ok(tempfile::tempdir(), "create verifier-status directory");
-    let (profile_path, profile, profile_digest) = verifier_profile_fixture();
+    let (profile_path, profile, profile_ref) = verifier_profile_fixture();
+    let role_keys_path = finding_role_keys_fixture(
+        tempdir.path(),
+        &[
+            (chio_finding::FINDING_SCHEMA_V1, &[FINDING_ISSUER_SEED]),
+            (
+                chio_finding::FINDING_AUTHORITY_STATUS_SCHEMA_V1,
+                &[STATUS_AUTHORITY_SEED],
+            ),
+        ],
+    );
     let (
         governance_policy_path,
         governance_status_path,
@@ -435,12 +496,9 @@ fn cognition_market_trust_skips_status_configuration_for_non_status_claims() {
         _purchase_status_path,
         verifier_status_authority_policy_path,
     ) = verifier_authority_status_fixture(tempdir.path(), &profile);
-    let governance_key = profile.body.governance_authority.to_text();
-    let verifier_key = profile.body.verifier_report_signer.key.clone();
-    let verifier_key = verifier_key.to_text();
-    let purchase_key = chio_core_types::Keypair::from_seed(&[11_u8; 32])
-        .public_key()
-        .to_text();
+    let governance_key = fixture_key(PROFILE_GOVERNANCE_SEED).public_key().to_text();
+    let verifier_key = fixture_key(VERIFIER_SEED).public_key().to_text();
+    let purchase_key = fixture_key(PURCHASE_AUTHORITY_SEED).public_key().to_text();
     let _env = TestEnvGuard::set(&[
         (
             "CHIO_FINDING_PROFILE_GOVERNANCE_AUTHORITY_KEY",
@@ -479,9 +537,10 @@ fn cognition_market_trust_skips_status_configuration_for_non_status_claims() {
             std::ffi::OsStr::new("60"),
         ),
         (
-            "CHIO_FINDING_VERIFIER_PROFILE_ENVELOPE_SHA256",
-            std::ffi::OsStr::new(&profile_digest),
+            "CHIO_FINDING_VERIFIER_PROFILE_REF",
+            std::ffi::OsStr::new(&profile_ref),
         ),
+        ("CHIO_FINDING_ROLE_KEYS_PATH", role_keys_path.as_os_str()),
         (
             "CHIO_FINDING_VERIFIER_PROFILE_PATH",
             profile_path.as_os_str(),
@@ -563,16 +622,22 @@ fn cognition_market_trust_loads_status_for_profile_liveness_floor() {
     };
     let tempdir = proof_test_ok(tempfile::tempdir(), "create status-profile directory");
     let (_, profile, _) = verifier_profile_fixture();
-    let governance = chio_core_types::Keypair::from_seed(&[101_u8; 32]);
+    let governance = fixture_key(101);
     let mut body = profile.body;
-    body.governance_authority = governance.public_key();
+    body.governance_authority = governance.public_key().id();
     body.required_facets = vec![chio_finding::FindingFacetKind::StatusLiveness];
     body.profile_id = proof_test_ok(
         chio_finding::compute_profile_id(&body),
         "compute profile id",
     );
     let signed = proof_test_ok(
-        chio_core_types::receipt::lineage::SignedExportEnvelope::sign(body, &governance),
+        chio_core_types::receipt::lineage::SignedExportEnvelope::sign(
+            body,
+            &test_schema_signer(
+                chio_finding::FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1,
+                101,
+            ),
+        ),
         "sign status-profile fixture",
     );
     let profile_bytes = proof_test_ok(
@@ -585,11 +650,19 @@ fn cognition_market_trust_loads_status_for_profile_liveness_floor() {
         "write status-profile fixture",
     );
     let governance_key = governance.public_key().to_text();
-    let verifier_key = signed.body.verifier_report_signer.key.to_text();
-    let purchase_key = chio_core_types::Keypair::from_seed(&[11_u8; 32])
-        .public_key()
-        .to_text();
-    let profile_digest = chio_core_types::crypto::sha256_hex(&profile_bytes);
+    let verifier_key = fixture_key(VERIFIER_SEED).public_key().to_text();
+    let purchase_key = fixture_key(PURCHASE_AUTHORITY_SEED).public_key().to_text();
+    let profile_ref = proof_test_ok(signed.body_ref(), "status-profile body ref").to_hex();
+    let role_keys_path = finding_role_keys_fixture(
+        tempdir.path(),
+        &[
+            (chio_finding::FINDING_SCHEMA_V1, &[FINDING_ISSUER_SEED]),
+            (
+                chio_finding::FINDING_AUTHORITY_STATUS_SCHEMA_V1,
+                &[STATUS_AUTHORITY_SEED],
+            ),
+        ],
+    );
     let (
         governance_policy_path,
         governance_status_path,
@@ -635,9 +708,10 @@ fn cognition_market_trust_loads_status_for_profile_liveness_floor() {
             std::ffi::OsStr::new("60"),
         ),
         (
-            "CHIO_FINDING_VERIFIER_PROFILE_ENVELOPE_SHA256",
-            std::ffi::OsStr::new(&profile_digest),
+            "CHIO_FINDING_VERIFIER_PROFILE_REF",
+            std::ffi::OsStr::new(&profile_ref),
         ),
+        ("CHIO_FINDING_ROLE_KEYS_PATH", role_keys_path.as_os_str()),
         (
             "CHIO_FINDING_VERIFIER_PROFILE_PATH",
             profile_path.as_os_str(),
@@ -688,7 +762,21 @@ fn proof_verify_routes_finding_claims_through_the_cognition_verifier() {
         Err(poisoned) => poisoned.into_inner(),
     };
     let tempdir = proof_test_ok(tempfile::tempdir(), "create tempdir");
-    let (profile_path, profile, profile_digest) = verifier_profile_fixture();
+    let (profile_path, profile, profile_ref) = verifier_profile_fixture();
+    let role_keys_path = finding_role_keys_fixture(
+        tempdir.path(),
+        &[
+            (chio_finding::FINDING_SCHEMA_V1, &[FINDING_ISSUER_SEED]),
+            (
+                chio_finding::FINDING_AUTHORITY_STATUS_SCHEMA_V1,
+                &[STATUS_AUTHORITY_SEED],
+            ),
+            (
+                chio_finding::FINDING_STATUS_EPOCH_SCHEMA_V1,
+                &[STATUS_OPERATOR_SEED],
+            ),
+        ],
+    );
     let (
         governance_policy_path,
         governance_status_path,
@@ -696,12 +784,10 @@ fn proof_verify_routes_finding_claims_through_the_cognition_verifier() {
         purchase_status_path,
         verifier_status_authority_policy_path,
     ) = verifier_authority_status_fixture(tempdir.path(), &profile);
-    let governance_key = profile.body.governance_authority.to_text();
-    let verifier_authority = profile.body.verifier_report_signer.key.clone();
-    let verifier_authority_hex = verifier_authority.to_text();
-    let purchase_authority_hex = chio_core_types::Keypair::from_seed(&[11_u8; 32])
-        .public_key()
-        .to_text();
+    let governance_key = fixture_key(PROFILE_GOVERNANCE_SEED).public_key().to_text();
+    let verifier_authority_hex = fixture_key(VERIFIER_SEED).public_key().to_text();
+    let purchase_authority_hex = fixture_key(PURCHASE_AUTHORITY_SEED).public_key().to_text();
+    let passport_root_key = fixture_key(PASSPORT_SIGNER_SEED).public_key().to_text();
     let status_proof_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../..")
         .join(
@@ -741,26 +827,17 @@ fn proof_verify_routes_finding_claims_through_the_cognition_verifier() {
         },
         revoked_from: None,
     };
-    let signed_authorization = proof_test_ok(
-        chio_core_types::receipt::lineage::SignedExportEnvelope::sign(
-            authorization,
-            &chio_core_types::Keypair::from_seed(&[8_u8; 32]),
-        ),
-        "sign status authorization",
-    );
-    let authorization_path = tempdir
-        .path()
-        .join("signed-status-operator-authorization.json");
+    let authorization_path = tempdir.path().join("status-operator-authorization.json");
     let authorization_bytes = proof_test_ok(
-        chio_core_types::canonical_json_bytes(&signed_authorization),
-        "serialize signed status authorization",
+        chio_core_types::canonical_json_bytes(&authorization),
+        "serialize status authorization",
     );
     proof_test_ok(
         std::fs::write(&authorization_path, &authorization_bytes),
         "write status authorization",
     );
     let operator_authority_status_path =
-        status_operator_authority_status_fixture(tempdir.path(), &signed_authorization.body);
+        status_operator_authority_status_fixture(tempdir.path(), &authorization);
     let authority_database = tempdir.path().join("status-authority.db");
     let authority_lock_root = tempdir.path().join("status-authority-locks");
     proof_test_ok(
@@ -790,7 +867,7 @@ fn proof_verify_routes_finding_claims_through_the_cognition_verifier() {
         chio_core_types::canonical_json_bytes(&signed_epoch),
         "serialize signed status epoch fixture",
     );
-    let operator_key = signed_epoch.body.operator_key.to_text();
+    let operator_key = signed_epoch.body.operator_key.to_hex();
     let authorization_sha256 = chio_core_types::crypto::sha256_hex(&authorization_bytes);
     {
         let authority = proof_test_ok(
@@ -836,9 +913,7 @@ fn proof_verify_routes_finding_claims_through_the_cognition_verifier() {
         ),
         (
             "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS",
-            std::ffi::OsStr::new(
-                "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
-            ),
+            std::ffi::OsStr::new(&passport_root_key),
         ),
         (
             "CHIO_FINDING_VERIFIER_AUTHORITY_KEY",
@@ -869,9 +944,10 @@ fn proof_verify_routes_finding_claims_through_the_cognition_verifier() {
             std::ffi::OsStr::new("60"),
         ),
         (
-            "CHIO_FINDING_VERIFIER_PROFILE_ENVELOPE_SHA256",
-            std::ffi::OsStr::new(&profile_digest),
+            "CHIO_FINDING_VERIFIER_PROFILE_REF",
+            std::ffi::OsStr::new(&profile_ref),
         ),
+        ("CHIO_FINDING_ROLE_KEYS_PATH", role_keys_path.as_os_str()),
         (
             "CHIO_FINDING_VERIFIER_PROFILE_PATH",
             profile_path.as_os_str(),
@@ -955,13 +1031,13 @@ fn proof_verify_routes_finding_claims_through_the_cognition_verifier() {
             std::ffi::OsStr::new(&mismatched_digest),
         )]);
         let error = match verify_transaction_passport_file(&passport_path) {
-            Ok(_) => panic!("an unrelated authorization envelope digest must be rejected"),
+            Ok(_) => panic!("an unrelated authorization digest must be rejected"),
             Err(error) => error,
         };
         assert!(
             error
                 .to_string()
-                .contains("does not match the signed authorization envelope"),
+                .contains("does not match the configured status operator authorization"),
             "unexpected authorization-digest error: {error}"
         );
     }
@@ -994,7 +1070,10 @@ fn merge_family_reports_rejects_ok_but_unverified_family_report() {
         verifier_policy_sha256: "verifier-policy-sha256".to_string(),
         verifier_policy_path: "verifier-policy.json".to_string(),
         omission_policy: Vec::new(),
-        signature: "signature".to_string(),
+        signature: proof_test_ok(
+            chio_core_types::crypto::Signature::from_bytes(&[0_u8; chio_core_types::SIGNATURE_LEN]),
+            "placeholder passport signature",
+        ),
     };
     let rejected_family_report = serde_json::json!({
         "schema": "chio.transaction.verifier-report.v1",

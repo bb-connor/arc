@@ -1,9 +1,16 @@
+use super::super::test_enrollment::Enrollment;
 use super::*;
+use chio_core::crypto::AuthorityRole;
 use std::os::unix::fs::PermissionsExt;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
-fn fixture() -> Result<(tempfile::TempDir, Host, Plan), Box<dyn std::error::Error>> {
+/// The temporary root, the kernel enrollment whose seed files the host
+/// reads, the open host and its plan.
+type Fixture = (tempfile::TempDir, Enrollment, Host, Plan);
+
+fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
+    let enrollment = Enrollment::new()?;
     let directory = tempfile::tempdir()?;
     std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))?;
     let policy = directory.path().join("policy.yaml");
@@ -15,17 +22,30 @@ fn fixture() -> Result<(tempfile::TempDir, Host, Plan), Box<dyn std::error::Erro
             "schema": "chio.process.host.v1", "policy": policy,
             "mailboxes": [{"id": "jobs"}],
             "limits": {"max_processes": 3, "max_depth": 1, "max_calls": 10},
+            "root_subject_seed_file": enrollment.seed_file("root", AuthorityRole::Subject)?,
+            "manifest_seed_file": enrollment.seed_file("manifest", AuthorityRole::Manifest)?,
             "children": [
                 {"id": "A", "parent": "root", "budget_share_bps": 4000,
+                 "subject_seed_file": enrollment.seed_file("A", AuthorityRole::Subject)?,
                  "tools": [{"server_id": "chio-ipc", "tool_name": "send_jobs"}]},
                 {"id": "B", "parent": "root", "budget_share_bps": 4000,
+                 "subject_seed_file": enrollment.seed_file("B", AuthorityRole::Subject)?,
                  "tools": [{"server_id": "chio-ipc", "tool_name": "send_jobs"}]}
             ]
         }))?,
     )?;
     let state = directory.path().join("host");
-    super::super::super::provision::init(&config, &state, None, None)?;
-    let host = Host::open(&state, true)?;
+    enrollment.provision(&state)?;
+    super::super::super::provision::init(
+        &config,
+        &state,
+        None,
+        None,
+        None,
+        &enrollment.trust,
+        &enrollment.kernel_roles,
+    )?;
+    let host = Host::open(&state, true, &enrollment.trust, &enrollment.kernel_roles)?;
     let workers: Vec<_> = ["root", "A", "B"]
         .into_iter()
         .map(|process| {
@@ -40,12 +60,12 @@ fn fixture() -> Result<(tempfile::TempDir, Host, Plan), Box<dyn std::error::Erro
         "schema": "chio.process.run.v1", "max_parallel": 3,
         "failure_policy": "stop", "workers": workers
     }))?;
-    Ok((directory, host, plan))
+    Ok((directory, enrollment, host, plan))
 }
 
 #[test]
 fn pending_cancellation_spends_no_attempt_or_resources() -> TestResult {
-    let (_directory, host, plan) = fixture()?;
+    let (_directory, _enrollment, host, plan) = fixture()?;
     let mut journal = Journal::open(&host, &plan)?;
     let worker = journal.workers[1].clone();
     journal.cancel_pending(&worker)?;
@@ -98,7 +118,7 @@ fn pending_cancellation_spends_no_attempt_or_resources() -> TestResult {
 
 #[test]
 fn pending_cancellation_refuses_active_and_completed_attempts_without_mutation() -> TestResult {
-    let (_directory, host, plan) = fixture()?;
+    let (_directory, _enrollment, host, plan) = fixture()?;
     let mut journal = Journal::open(&host, &plan)?;
     let worker = journal.workers[1].clone();
     journal.start(&worker)?;

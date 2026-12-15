@@ -6,7 +6,10 @@ use super::transaction_error::{
 use super::CliError;
 use chio_egress_contract::HttpEgressContract;
 
-const TRANSACTION_TRUSTED_ROOT_KEYS_ENV: &str = "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS";
+pub(super) const TRANSACTION_TRUSTED_ROOT_KEYS_ENV: &str = "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS";
+/// The DSSE (bundle-signature) signer pins the proof-room verifier reads.
+pub(super) const PROOF_ROOM_TRUSTED_BUNDLE_SIGNER_KEYS_ENV: &str =
+    "CHIO_PROOF_ROOM_TRUSTED_BUNDLE_SIGNER_KEYS";
 const TRANSACTION_TRUSTED_CHECKPOINT_KEYS_ENV: &str = "CHIO_TRANSACTION_TRUSTED_CHECKPOINT_KEYS";
 const FINDING_VERIFIER_AUTHORITY_KEY_ENV: &str = "CHIO_FINDING_VERIFIER_AUTHORITY_KEY";
 const FINDING_PURCHASE_AUTHORITY_KEY_ENV: &str = "CHIO_FINDING_PURCHASE_AUTHORITY_KEY";
@@ -18,8 +21,11 @@ const FINDING_PROFILE_GOVERNANCE_AUTHORITY_POLICY_PATH_ENV: &str =
     "CHIO_FINDING_PROFILE_GOVERNANCE_AUTHORITY_POLICY_PATH";
 const FINDING_PROFILE_GOVERNANCE_AUTHORITY_STATUS_PATH_ENV: &str =
     "CHIO_FINDING_PROFILE_GOVERNANCE_AUTHORITY_STATUS_PATH";
-const FINDING_VERIFIER_PROFILE_ENVELOPE_SHA256_ENV: &str =
-    "CHIO_FINDING_VERIFIER_PROFILE_ENVELOPE_SHA256";
+const FINDING_VERIFIER_PROFILE_REF_ENV: &str = "CHIO_FINDING_VERIFIER_PROFILE_REF";
+/// Deployment enrollment of the Finding signers the proof resolves: a JSON
+/// document mapping each signed Finding schema id to its pinned pk1 keys.
+const FINDING_ROLE_KEYS_PATH_ENV: &str = "CHIO_FINDING_ROLE_KEYS_PATH";
+const FINDING_ROLE_KEYS_MAX_BYTES: usize = 256 * 1024;
 const FINDING_VERIFIER_PROFILE_PATH_ENV: &str = "CHIO_FINDING_VERIFIER_PROFILE_PATH";
 const FINDING_TRUST_ROOT_SNAPSHOT_SHA256_ENV: &str = "CHIO_FINDING_TRUST_ROOT_SNAPSHOT_SHA256";
 const FINDING_RESOLVER_POLICY_SHA256_ENV: &str = "CHIO_FINDING_RESOLVER_POLICY_SHA256";
@@ -89,8 +95,8 @@ fn optional_u64_from_env(env_name: &str) -> Result<Option<u64>, CliError> {
 }
 
 fn require_independent_profile_authorities(
-    governance: &chio_core_types::PublicKey,
-    verifier: &chio_core_types::PublicKey,
+    governance: &chio_core_types::crypto::KeyId,
+    verifier: &chio_core_types::crypto::KeyId,
 ) -> Result<(), CliError> {
     if governance == verifier {
         return Err(verifier_context_invalid(format!(
@@ -125,9 +131,10 @@ pub(super) fn cognition_market_proof_trust_from_env(
             "{FINDING_PROFILE_GOVERNANCE_AUTHORITY_KEY_ENV} must contain exactly one public key"
         )));
     }
-    let profile_governance_authority = governance_keys.into_iter().next().ok_or_else(|| {
+    let profile_governance_key = governance_keys.into_iter().next().ok_or_else(|| {
         verifier_context_invalid("Finding profile governance authority key is missing")
     })?;
+    let profile_governance_authority = profile_governance_key.id();
     let profile_governance_authority_policy = finding_authority_policy_from_env(
         FINDING_PROFILE_GOVERNANCE_AUTHORITY_POLICY_PATH_ENV,
         "profile governance authority",
@@ -146,7 +153,7 @@ pub(super) fn cognition_market_proof_trust_from_env(
             "{FINDING_VERIFIER_AUTHORITY_KEY_ENV} must contain exactly one public key"
         )));
     }
-    let finding_verifier_authority = verifier_keys
+    let finding_verifier_key = verifier_keys
         .into_iter()
         .next()
         .ok_or_else(|| verifier_context_invalid("Finding verifier authority key is missing"))?;
@@ -159,17 +166,34 @@ pub(super) fn cognition_market_proof_trust_from_env(
             "{FINDING_PURCHASE_AUTHORITY_KEY_ENV} must contain exactly one public key"
         )));
     }
-    let purchase_authority = purchase_keys.into_iter().next().ok_or_else(|| {
+    let purchase_key = purchase_keys.into_iter().next().ok_or_else(|| {
         verifier_context_invalid("Finding purchase-record authority key is missing")
     })?;
+    let finding_verifier_authority = finding_verifier_key.id();
+    let purchase_authority = purchase_key.id();
     require_independent_profile_authorities(
         &profile_governance_authority,
         &finding_verifier_authority,
     )?;
+    let keys = finding_role_keys_from_env(&[
+        (
+            chio_finding::FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1,
+            &profile_governance_key,
+        ),
+        (
+            chio_finding::FINDING_VERIFIER_REPORT_SCHEMA_V1,
+            &finding_verifier_key,
+        ),
+        (
+            chio_finding::FINDING_PURCHASE_RECORD_SCHEMA_V1,
+            &purchase_key,
+        ),
+    ])?;
     let trusted_verifier_profile = finding_verifier_profile_from_env()?;
     chio_finding::verify_signed_profile(
         &trusted_verifier_profile,
         &profile_governance_authority_policy.key,
+        keys.as_ref(),
     )
     .map_err(|error| {
         verifier_context_invalid(format!(
@@ -187,8 +211,24 @@ pub(super) fn cognition_market_proof_trust_from_env(
             "{FINDING_VERIFIER_PROFILE_PATH_ENV} purchase authority key does not match {FINDING_PURCHASE_AUTHORITY_KEY_ENV}"
         )));
     }
-    let trusted_verifier_profile_envelope_sha256 =
-        required_sha256_env(FINDING_VERIFIER_PROFILE_ENVELOPE_SHA256_ENV)?;
+    let trusted_verifier_profile_ref = chio_core_types::receipt::lineage::SignedBodyRef::from_hex(
+        &required_utf8_env(FINDING_VERIFIER_PROFILE_REF_ENV)?,
+    )
+    .map_err(|error| {
+        verifier_context_invalid(format!(
+            "{FINDING_VERIFIER_PROFILE_REF_ENV} is not a body reference: {error}"
+        ))
+    })?;
+    let profile_ref = trusted_verifier_profile.body_ref().map_err(|error| {
+        verifier_context_invalid(format!(
+            "{FINDING_VERIFIER_PROFILE_PATH_ENV} has no body reference: {error}"
+        ))
+    })?;
+    if profile_ref != trusted_verifier_profile_ref {
+        return Err(verifier_context_invalid(format!(
+            "{FINDING_VERIFIER_PROFILE_REF_ENV} does not match {FINDING_VERIFIER_PROFILE_PATH_ENV}"
+        )));
+    }
     let trusted_trust_root_snapshot_sha256 =
         required_sha256_env(FINDING_TRUST_ROOT_SNAPSHOT_SHA256_ENV)?;
     let trusted_resolver_policy_sha256 = required_sha256_env(FINDING_RESOLVER_POLICY_SHA256_ENV)?;
@@ -213,6 +253,7 @@ pub(super) fn cognition_market_proof_trust_from_env(
         FINDING_PROFILE_GOVERNANCE_AUTHORITY_STATUS_PATH_ENV,
         &profile_governance_authority,
         &status_authority,
+        keys.as_ref(),
         checked_at,
         max_age_secs,
     )?;
@@ -220,6 +261,7 @@ pub(super) fn cognition_market_proof_trust_from_env(
         FINDING_VERIFIER_AUTHORITY_STATUS_PATH_ENV,
         &finding_verifier_authority,
         &status_authority,
+        keys.as_ref(),
         checked_at,
         max_age_secs,
     )?;
@@ -229,6 +271,7 @@ pub(super) fn cognition_market_proof_trust_from_env(
                 FINDING_PURCHASE_AUTHORITY_STATUS_PATH_ENV,
                 &purchase_authority,
                 &status_authority,
+                keys.as_ref(),
                 checked_at,
                 max_age_secs,
             )
@@ -242,6 +285,7 @@ pub(super) fn cognition_market_proof_trust_from_env(
     let status = if status_liveness_required {
         Some(cognition_market_status_trust_from_env(
             &status_authority,
+            keys.as_ref(),
             checked_at,
             max_age_secs,
         )?)
@@ -260,12 +304,13 @@ pub(super) fn cognition_market_proof_trust_from_env(
         chio_control_plane::transaction_passport::CognitionMarketProofTrust {
             trusted_passport_signer_keys: trusted_passport_signer_keys.to_vec(),
             trusted_checkpoint_signer_keys: trusted_checkpoint_signer_keys.to_vec(),
+            keys,
             profile_governance_authority: profile_governance_authority_policy,
             profile_governance_authority_status,
             finding_verifier_authority,
             purchase_authority,
             purchase_authority_status,
-            trusted_verifier_profile_envelope_sha256,
+            trusted_verifier_profile_ref,
             trusted_verifier_profile,
             trusted_trust_root_snapshot_sha256,
             trusted_resolver_policy_sha256,
@@ -297,8 +342,9 @@ fn finding_verifier_profile_from_env(
 
 fn finding_authority_status_trust_from_env(
     status_path_env: &'static str,
-    subject_authority: &chio_core_types::PublicKey,
+    subject_authority: &chio_core_types::crypto::KeyId,
     status_authority: &chio_finding::FindingAuthorityKeyPolicy,
+    keys: &dyn chio_core_types::crypto::RoleKeyResolver,
     checked_at: u64,
     max_age_secs: u64,
 ) -> Result<
@@ -311,7 +357,7 @@ fn finding_authority_status_trust_from_env(
         FINDING_VERIFIER_AUTHORITY_STATUS_MAX_BYTES,
     )?;
     let signed_status: chio_finding::SignedFindingAuthorityStatus = decode_pinned_context(&bytes)?;
-    chio_finding::verify_signed_authority_status(&signed_status, &status_authority.key).map_err(
+    chio_finding::verify_signed_authority_status(&signed_status, &status_authority.key, keys).map_err(
         |error| {
             verifier_context_invalid(format!(
                 "{status_path_env} is not authorized by {FINDING_VERIFIER_STATUS_AUTHORITY_POLICY_PATH_ENV}: {error}"
@@ -347,8 +393,8 @@ fn finding_authority_policy_from_env(
 }
 
 fn require_independent_verifier_status_authority(
-    status_authority: &chio_core_types::PublicKey,
-    finding_verifier_authority: &chio_core_types::PublicKey,
+    status_authority: &chio_core_types::crypto::KeyId,
+    finding_verifier_authority: &chio_core_types::crypto::KeyId,
 ) -> Result<(), CliError> {
     if status_authority == finding_verifier_authority {
         return Err(verifier_context_invalid(format!(
@@ -366,6 +412,7 @@ fn require_independent_verifier_status_authority(
 /// envelope is deleted (role table D2, #2054).
 fn cognition_market_status_trust_from_env(
     status_authority: &chio_finding::FindingAuthorityKeyPolicy,
+    keys: &dyn chio_core_types::crypto::RoleKeyResolver,
     checked_at: u64,
     max_age_secs: u64,
 ) -> Result<chio_control_plane::transaction_passport::CognitionMarketStatusTrust, CliError> {
@@ -399,6 +446,7 @@ fn cognition_market_status_trust_from_env(
         FINDING_STATUS_OPERATOR_AUTHORITY_STATUS_PATH_ENV,
         &status_operator_authorization.operator.key,
         status_authority,
+        keys,
         checked_at,
         max_age_secs,
     )?;
@@ -509,6 +557,42 @@ fn required_sha256_env(env_name: &str) -> Result<String, CliError> {
             "{env_name} must be a lowercase 64-character SHA-256 digest"
         )))
     }
+}
+
+/// The deployment enrollment file: each signed Finding schema id mapped to
+/// the pk1 keys that may sign it.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FindingRoleKeysDocument {
+    schema_keys: crate::pinned_keys::SchemaKeyPins,
+}
+
+/// Reads the enrollment file named by `CHIO_FINDING_ROLE_KEYS_PATH`, bounded
+/// and through the strict decoder, and enrolls it with the separately pinned
+/// authority keys.
+fn finding_role_keys_from_env(
+    pinned: &[(&str, &chio_core_types::PublicKey)],
+) -> Result<Arc<chio_core_types::crypto::DisjointRoleKeys>, CliError> {
+    let path = required_utf8_env(FINDING_ROLE_KEYS_PATH_ENV)?;
+    let bytes = crate::input::read_regular(Path::new(&path), FINDING_ROLE_KEYS_MAX_BYTES)?;
+    let document: FindingRoleKeysDocument =
+        crate::input::decode(&bytes, FINDING_ROLE_KEYS_MAX_BYTES).map_err(|error| {
+            verifier_context_invalid(format!("{FINDING_ROLE_KEYS_PATH_ENV} is invalid: {error}"))
+        })?;
+    finding_role_keys(&document, pinned)
+}
+
+/// The one resolver every Finding signature in the proof resolves through:
+/// the shared schema-role enrollment, so each key resolves only within the
+/// role the schema table gives its schema, an unknown KeyId resolves to
+/// nothing, and a key under two roles is refused at load.
+fn finding_role_keys(
+    document: &FindingRoleKeysDocument,
+    pinned: &[(&str, &chio_core_types::PublicKey)],
+) -> Result<Arc<chio_core_types::crypto::DisjointRoleKeys>, CliError> {
+    crate::pinned_keys::schema_role_keys(&document.schema_keys, pinned, FINDING_ROLE_KEYS_PATH_ENV)
+        .map(Arc::new)
+        .map_err(verifier_context_invalid)
 }
 
 fn parse_public_keys(
@@ -1001,7 +1085,9 @@ mod tests {
 
     #[test]
     fn verifier_status_authority_must_differ_from_verifier_signer() {
-        let signer = chio_core_types::Keypair::from_seed(&[113_u8; 32]).public_key();
+        let signer = chio_core_types::Keypair::from_seed(&[113_u8; 32])
+            .public_key()
+            .id();
         let error = match require_independent_verifier_status_authority(&signer, &signer) {
             Ok(()) => String::new(),
             Err(error) => error.to_string(),
@@ -1011,7 +1097,9 @@ mod tests {
 
     #[test]
     fn profile_governance_must_differ_from_verifier_signer() {
-        let signer = chio_core_types::Keypair::from_seed(&[114_u8; 32]).public_key();
+        let signer = chio_core_types::Keypair::from_seed(&[114_u8; 32])
+            .public_key()
+            .id();
         let error = require_independent_profile_authorities(&signer, &signer)
             .err()
             .map(|error| error.to_string())
@@ -1042,3 +1130,96 @@ mod tests {
 #[allow(clippy::unwrap_used)]
 #[path = "env_input_classes_tests.rs"]
 mod rpc_tests;
+
+#[cfg(test)]
+mod finding_role_key_tests {
+    use super::*;
+    use chio_core_types::crypto::{registered_wrapper_schema_role, Keypair, RoleKeyResolver};
+    use chio_test_support::prelude::{TestResultErr, TestResultOk};
+
+    const POOL_ALLOCATION_SCHEMA: &str = "chio.finding.pool-allocation.v1";
+
+    fn key(seed: u8) -> chio_core_types::PublicKey {
+        Keypair::from_seed(&[seed; 32]).public_key()
+    }
+
+    fn document(json: &str) -> Result<FindingRoleKeysDocument, CliError> {
+        Ok(crate::input::decode(
+            json.as_bytes(),
+            FINDING_ROLE_KEYS_MAX_BYTES,
+        )?)
+    }
+
+    #[test]
+    fn an_enrolled_key_resolves_only_under_its_schema_role() -> Result<(), CliError> {
+        let issuer = key(9);
+        let enrollment = document(&format!(
+            r#"{{"schemaKeys":{{"{}":["{}"]}}}}"#,
+            chio_finding::FINDING_SCHEMA_V1,
+            issuer.to_text()
+        ))?;
+        let keys = finding_role_keys(&enrollment, &[])?;
+        let role = registered_wrapper_schema_role(chio_finding::FINDING_SCHEMA_V1)
+            .test_expect("the finding schema has a registered role");
+        let other_role = registered_wrapper_schema_role(POOL_ALLOCATION_SCHEMA)
+            .test_expect("the pool allocation schema has a registered role");
+        assert_ne!(role, other_role);
+        assert_eq!(keys.resolve(role, &issuer.id()), Some(issuer.clone()));
+        assert_eq!(keys.resolve(other_role, &issuer.id()), None);
+        assert_eq!(keys.resolve(role, &key(10).id()), None);
+        Ok(())
+    }
+
+    #[test]
+    fn one_key_under_two_roles_is_refused_at_load() -> Result<(), CliError> {
+        let shared = key(9);
+        assert_ne!(
+            registered_wrapper_schema_role(chio_finding::FINDING_SCHEMA_V1),
+            registered_wrapper_schema_role(POOL_ALLOCATION_SCHEMA)
+        );
+        let enrollment = document(&format!(
+            r#"{{"schemaKeys":{{"{}":["{}"],"{}":["{}"]}}}}"#,
+            chio_finding::FINDING_SCHEMA_V1,
+            shared.to_text(),
+            POOL_ALLOCATION_SCHEMA,
+            shared.to_text()
+        ))?;
+        assert!(finding_role_keys(&enrollment, &[]).is_err());
+        let pinned_twice = document(&format!(
+            r#"{{"schemaKeys":{{"{}":["{}"]}}}}"#,
+            POOL_ALLOCATION_SCHEMA,
+            shared.to_text()
+        ))?;
+        assert!(finding_role_keys(
+            &pinned_twice,
+            &[(chio_finding::FINDING_VERIFIER_REPORT_SCHEMA_V1, &shared)]
+        )
+        .is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_repeated_schema_is_refused_by_the_strict_reader() {
+        let issuer = key(9).to_text();
+        let schema = chio_finding::FINDING_SCHEMA_V1;
+        assert!(document(&format!(
+            r#"{{"schemaKeys":{{"{schema}":["{issuer}"],"{schema}":["{issuer}"]}}}}"#
+        ))
+        .is_err());
+    }
+
+    #[test]
+    fn a_key_repeated_under_one_role_is_refused_at_load() -> Result<(), CliError> {
+        let issuer = key(9).to_text();
+        let schema = chio_finding::FINDING_SCHEMA_V1;
+        let enrollment = document(&format!(
+            r#"{{"schemaKeys":{{"{schema}":["{issuer}","{issuer}"]}}}}"#
+        ))?;
+        let error = finding_role_keys(&enrollment, &[])
+            .test_expect_err("a key repeated under one role must be refused");
+        assert!(error.to_string().contains(&format!(
+            "{FINDING_ROLE_KEYS_PATH_ENV} repeats one key under one role"
+        )));
+        Ok(())
+    }
+}

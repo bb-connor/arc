@@ -71,10 +71,9 @@ fn test_operator_report_endpoint() {
     let issuer_kp = Keypair::generate();
     let root_kp = Keypair::generate();
     let leaf_kp = Keypair::generate();
-    let checkpoint_kp = Keypair::generate();
-    let root_hex = root_kp.public_key().to_hex();
-    let leaf_hex = leaf_kp.public_key().to_hex();
-    let issuer_hex = issuer_kp.public_key().to_hex();
+    let root_hex = root_kp.public_key().id().to_hex();
+    let leaf_hex = leaf_kp.public_key().id().to_hex();
+    let issuer_hex = issuer_kp.public_key().id().to_hex();
 
     let scope = ChioScope {
         grants: vec![ToolGrant {
@@ -99,21 +98,20 @@ fn test_operator_report_endpoint() {
     let root = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-op-root".to_string(),
-            issuer: issuer_kp.public_key(),
-            subject: root_kp.public_key(),
+            issuer: issuer_kp.public_key().id(),
+            subject: root_kp.public_key().id(),
             scope: scope.clone(),
             issued_at: 1_000,
             expires_at: 10_000,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &issuer_kp,
+        &role_signer(AuthorityRole::Capability, &issuer_kp),
     )
     .expect("sign root capability");
     let child = make_delegated_capability_token("cap-op-child", &leaf_kp, &root_kp, &root);
 
-    let rc_op_1 = make_financial_receipt_signed_by(
-        &checkpoint_kp,
+    let rc_op_1 = make_financial_receipt(
         "rc-op-1",
         "cap-op-child",
         Some(&leaf_hex),
@@ -128,7 +126,10 @@ fn test_operator_report_endpoint() {
         1,
     );
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(
+            &receipt_db_path,
+            &[root_kp.public_key(), issuer_kp.public_key()],
+        );
         store
             .record_capability_snapshot(&root, None)
             .expect("record root lineage");
@@ -165,8 +166,7 @@ fn test_operator_report_endpoint() {
             .into_iter()
             .map(|(_, bytes)| bytes)
             .collect::<Vec<_>>();
-        let checkpoint =
-            build_checkpoint(1, seq, seq, &bytes, &checkpoint_kp).expect("build checkpoint");
+        let checkpoint = build_test_checkpoint(1, seq, seq, &bytes);
         store
             .store_checkpoint(&checkpoint)
             .expect("store checkpoint");
@@ -327,7 +327,7 @@ fn test_settlement_reconciliation_report_and_action_endpoint() {
         Some("hold-pending-1"),
     );
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&rc_settle_pending)
             .expect("append pending settlement receipt");
@@ -513,7 +513,7 @@ fn test_metered_billing_reconciliation_report_and_action_endpoint() {
         6_002,
     );
     {
-        let mut store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let mut store = open_test_receipt_store(&receipt_db_path, &[]);
         record_test_capability_snapshot(
             &mut store,
             "cap-metered-1",
@@ -754,9 +754,7 @@ fn test_metered_billing_reconciliation_report_and_action_endpoint() {
         .expect("send behavioral feed request");
     assert_eq!(feed.status(), reqwest::StatusCode::OK);
     let feed: SignedBehavioralFeed = feed.json().expect("parse signed behavioral feed");
-    assert!(feed
-        .verify_signature(&feed.signer_key)
-        .expect("verify metered behavioral feed signature"));
+    verify_test_service_export(&feed);
     assert_eq!(feed.body.metered_billing.metered_receipts, 2);
     assert_eq!(feed.body.metered_billing.evidence_attached_receipts, 1);
     assert_eq!(feed.body.metered_billing.missing_evidence_receipts, 1);
@@ -830,10 +828,9 @@ fn test_comptroller_surface_report_endpoint() {
     let issuer_kp = Keypair::generate();
     let root_kp = Keypair::generate();
     let leaf_kp = Keypair::generate();
-    let checkpoint_kp = Keypair::generate();
-    let root_hex = root_kp.public_key().to_hex();
-    let leaf_hex = leaf_kp.public_key().to_hex();
-    let issuer_hex = issuer_kp.public_key().to_hex();
+    let root_hex = root_kp.public_key().id().to_hex();
+    let leaf_hex = leaf_kp.public_key().id().to_hex();
+    let issuer_hex = issuer_kp.public_key().id().to_hex();
 
     let scope = ChioScope {
         grants: vec![ToolGrant {
@@ -858,21 +855,20 @@ fn test_comptroller_surface_report_endpoint() {
     let root = CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-cs-root".to_string(),
-            issuer: issuer_kp.public_key(),
-            subject: root_kp.public_key(),
+            issuer: issuer_kp.public_key().id(),
+            subject: root_kp.public_key().id(),
             scope: scope.clone(),
             issued_at: 1_000,
             expires_at: 10_000,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &issuer_kp,
+        &role_signer(AuthorityRole::Capability, &issuer_kp),
     )
     .expect("sign root capability");
     let child = make_delegated_capability_token("cap-cs-child", &leaf_kp, &root_kp, &root);
 
-    let rc_cs_1 = make_financial_receipt_signed_by(
-        &checkpoint_kp,
+    let rc_cs_1 = make_financial_receipt(
         "rc-cs-1",
         "cap-cs-child",
         Some(&leaf_hex),
@@ -887,7 +883,10 @@ fn test_comptroller_surface_report_endpoint() {
         1,
     );
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(
+            &receipt_db_path,
+            &[root_kp.public_key(), issuer_kp.public_key()],
+        );
         store
             .record_capability_snapshot(&root, None)
             .expect("record root lineage");
@@ -924,8 +923,7 @@ fn test_comptroller_surface_report_endpoint() {
             .into_iter()
             .map(|(_, bytes)| bytes)
             .collect::<Vec<_>>();
-        let checkpoint =
-            build_checkpoint(1, seq, seq, &bytes, &checkpoint_kp).expect("build checkpoint");
+        let checkpoint = build_test_checkpoint(1, seq, seq, &bytes);
         store
             .store_checkpoint(&checkpoint)
             .expect("store checkpoint");

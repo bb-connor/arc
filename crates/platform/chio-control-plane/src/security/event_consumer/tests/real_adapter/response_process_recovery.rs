@@ -4,6 +4,7 @@ use super::response_dry_run::{
 };
 use super::*;
 use crate::security::event_consumer::build_attested_finding_response_plan_publication;
+use chio_core::crypto::PublicKey;
 use chio_kernel::IndexedSecurityEvidenceStore;
 use chio_security_types::ResponsePlan;
 use std::os::unix::net::UnixDatagram;
@@ -94,12 +95,14 @@ fn response_process_child() -> TestResult {
     let clock = Arc::new(FixedClock(now.max(row.next_attempt_at_unix_ms)));
     let operator = Keypair::from_seed(&[0x81; 32]);
     let executor = Keypair::from_seed(&[0x82; 32]);
-    let threshold = Keypair::from_seed(&[0x85; 32]);
+    let threshold: PublicKey = from_field(&value, "threshold_policy_authority")?;
+    let capability: CapabilityToken = from_field(&value, "capability")?;
     let runtime = build_real_adapter_runtime(
         &paths,
         &operator,
         &executor,
         &threshold,
+        &capability.scope,
         &from_field(&value, "threshold")?,
         &finding,
         &plan,
@@ -108,7 +111,7 @@ fn response_process_child() -> TestResult {
     );
     let artifacts = AttestedFindingAdmissionArtifacts::new(
         from_field(&value, "artifact_ref")?,
-        from_field(&value, "capability")?,
+        capability,
         from_field(&value, "intent")?,
         from_field(&value, "proof")?,
         from_field(&value, "proposal")?,
@@ -187,6 +190,7 @@ fn response_simulation_process_death_preserves_exact_report_and_terminal_outbox(
             "plan": fixture.plan.response_plan(), "finding_id": fixture.finding.evidence_id(),
             "finding": fixture.finding.body(), "clock": fixture.clock.0,
             "threshold": fixture.threshold_requirement,
+            "threshold_policy_authority": fixture.threshold_policy_authority,
             "artifact_ref": payload.artifact_ref, "capability": payload.operator_capability,
             "intent": payload.governed_intent, "proof": payload.submission_proof,
             "proposal": payload.threshold_proposal,

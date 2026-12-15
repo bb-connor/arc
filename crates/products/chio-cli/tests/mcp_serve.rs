@@ -16,6 +16,8 @@ mod sampling_progress;
 #[path = "support/closed_denial.rs"]
 mod closed_denial;
 use closed_denial::assert_closed_denial;
+#[path = "support/kernel_roles.rs"]
+mod kernel_roles;
 #[path = "support/mcp_security.rs"]
 mod mcp_security;
 
@@ -1353,6 +1355,9 @@ fn spawn_secured_mcp_serve(
                 .expect("cage policy path"),
             "--cage-policy-signer",
             &security.cage_policy_signer,
+        ])
+        .args(kernel_roles::kernel_role_args(dir))
+        .args([
             "--",
             security
                 .target_command
@@ -2256,7 +2261,7 @@ fn mcp_serve_enforces_filesystem_resource_roots_with_signed_evidence() {
     let receipt: ChioReceipt = serde_json::from_value(denied["error"]["data"]["receipt"].clone())
         .expect("deserialize deny receipt");
     assert!(receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&kernel_roles::kernel_receipt_key(&dir))
         .expect("verify receipt signature"));
     assert!(receipt.is_denied());
     assert_eq!(receipt.tool_name, "resources/read");
@@ -2348,7 +2353,7 @@ fn mcp_serve_denies_filesystem_resources_when_roots_are_missing() {
     let receipt: ChioReceipt = serde_json::from_value(denied["error"]["data"]["receipt"].clone())
         .expect("deserialize deny receipt");
     assert!(receipt
-        .verify_integrity_embedded_key()
+        .verify_signature(&kernel_roles::kernel_receipt_key(&dir))
         .expect("verify receipt signature"));
     assert!(receipt.is_denied());
     assert_eq!(receipt.tool_name, "resources/read");

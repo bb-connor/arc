@@ -76,7 +76,6 @@ impl TraceIngressVerifier {
             || receipt.redaction_mode != RedactionMode::Summary
             || receipt.trust_level != TrustLevel::Verified
             || !matches!(receipt.verify_signature(&self.selection.pin), Ok(true))
-            || !matches!(receipt.action.verify_hash(), Ok(true))
         {
             return Err(OTelReceiptExportError::IngressAuthority);
         }

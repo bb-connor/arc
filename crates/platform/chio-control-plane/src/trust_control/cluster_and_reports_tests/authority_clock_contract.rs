@@ -201,7 +201,7 @@ async fn final_f11_failed_snapshot_fetch_invalidates_authority_confirmation() {
     assert!(matches!(&snapshot_refusal, CliError::Chio(_)));
     assert_eq!(
         snapshot_refusal.to_string(),
-        CliError::cli_other_error(json!({"error": "snapshot unavailable"}).to_string()).to_string()
+        CliError::cli_other_error("peer cluster snapshot unavailable").to_string()
     );
     assert_authority_status_refused(
         load_authority_status_for_state(&pair.importer),
@@ -531,94 +531,50 @@ pub(super) fn revoking_extension(
     SignedAuthoritySnapshot::sign(anchor, transitions, at, &successor, keys).test_unwrap()
 }
 
-#[tokio::test]
-async fn final_f11_former_signing_custodian_refuses_missed_root_recovery() {
+#[test]
+fn final_f11_former_signing_custodian_refuses_missed_root_recovery() {
     let directory = chio_test_support::private_tempdir().test_unwrap();
     let now = unix_timestamp_now().test_unwrap();
     let custodian_path = directory.path().join("old-custodian.sqlite3");
-    let recovered_path = directory.path().join("recovered-leader.sqlite3");
-    let (listener, recovered_url) = ServedPeer::reserve();
-    let (former_listener, former_url) = ServedPeer::reserve_on("127.0.0.2:0");
-    let authority = ClusterAuthority::new("custodian-leader-recovery", now, Some(&former_url));
+    let authority = ClusterAuthority::new("custodian-leader-recovery", now, Some(IMPORTER_URL));
     let former_clock = NodeClock::at(now);
-    let old_witness = "http://127.0.0.3:3300";
-    let mut state =
-        state_with_cluster(&former_url, &[&recovered_url, old_witness], None, None, None);
+    let mut state = state_with_cluster(IMPORTER_URL, &[], None, None, None);
     let _kernel = authority.install_custodian(&mut state, &custodian_path, &former_clock);
-    let old_issuer = authority_store(&state).status().test_unwrap().public_key;
-    // Recovery has no authorized signing path. The elected leader instead
-    // holds an enrolled off-host history that revokes the former issuer.
+    let custodian = authority_store(&state);
+    let before = custodian.status().test_unwrap();
+    // Recovery has no authorized signing path on the custodian.
+    assert!(matches!(
+        custodian.recover_authority(),
+        Err(AuthorityStoreError::Fence(message)) if message == "authority recovery is disabled"
+    ));
+    // Nor can an enrolled off-host history that revokes the custodian's own
+    // issuer replace its locally leased head.
     let recovered = revoking_extension(&authority, &signed_envelope(&state), now + 1);
-    let mut exporter_state = state_with_cluster(&recovered_url, &[&former_url], None, None, None);
-    authority.install_observer(
-        &mut exporter_state,
-        &recovered_path,
-        &NodeClock::at(now + 1),
-        true,
-    );
-    authority_store(&exporter_state)
-        .apply_signed_snapshot(&recovered)
-        .test_unwrap();
-    assert!(!authority_store(&exporter_state)
-        .status()
-        .test_unwrap()
-        .trusted_public_keys
-        .contains(&old_issuer));
-
-    let exporter = ServedPeer::serve(listener, recovered_url, exporter_state, None);
-    update_peer_reachable(&state, old_witness);
-    assert_eq!(
-        current_leader_url(&state).as_deref(),
-        Some(former_url.as_str())
-    );
-    assert_authority_status_refused(
-        load_authority_status_for_state(&state),
-        UNRESOLVED_AUTHORITY_TRUST,
-    )
-    .await;
-
-    let import_error = sync_peer(&state, &exporter.url).test_unwrap_err();
-    assert!(
-        matches!(import_error, CliError::AuthorityStore(AuthorityStoreError::Fence(message)) if message == OUTSIDE_FRESHNESS)
-    );
-    assert_eq!(
-        current_leader_url(&state).as_deref(),
-        Some(exporter.url.as_str())
-    );
-    assert_eq!(
-        authority_store(&state).status().test_unwrap().public_key,
-        old_issuer
-    );
-    let refused = handle_authority_status(State(state.clone()), workload_headers()).await;
-    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE, "former custodian served an issuer revoked by the new elected leader's authenticated root recovery");
-
-    state.config.authority_replication_max_future_skew_seconds = 1;
-    authority_evidence_contract::assert_source_unadmitted_sync(sync_peer(&state, &exporter.url));
     former_clock.set(now + 1);
-    let former = ServedPeer::serve(former_listener, former_url, state.clone(), None);
-    sync_peer(&exporter.state, &former.url).test_unwrap();
-    sync_peer(&state, &exporter.url).test_unwrap();
-    let status = load_authority_status_for_state(&state).test_unwrap();
-    assert_eq!(status.generation, Some(2));
-    assert!(!status.trusted_public_keys.contains(&old_issuer.to_text()));
-    assert_eq!(
-        status.trusted_public_keys,
-        vec![authority_store(&exporter.state)
-            .status()
-            .test_unwrap()
-            .public_key
-            .to_text()]
-    );
+    assert!(matches!(
+        custodian.apply_signed_snapshot(&recovered),
+        Err(AuthorityStoreError::Fence(message))
+            if message == "replication cannot replace a locally leased head"
+    ));
+    let after = custodian.status().test_unwrap();
+    assert_eq!(after.public_key, before.public_key);
+    assert_eq!(after.generation, before.generation);
+    assert_eq!(after.trusted_public_keys, before.trusted_public_keys);
 }
 
-/// Keeps both custodian kernels alive with the tempdir, and holds the former
-/// custodian's clock.
+/// Keeps the custodian's kernel alive with the tempdir, and holds the
+/// follower's clock.
 pub(super) struct CustodyHold {
     _directory: tempfile::TempDir,
-    _kernels: [crate::issuance::test_authority_head::TestKernelInstallation; 2],
+    _kernel: crate::issuance::test_authority_head::TestKernelInstallation,
     pub(super) clock: NodeClock,
 }
 
+/// The elected signing custodian (served as `relay`) and a follower that
+/// formerly relied on it (served as the second peer; its state is returned
+/// as well). The follower is an observer of the same operator enrollment
+/// holding the custodian's envelope: only the custodian signs, and only an
+/// authenticated, leader-confirmed import may authorize the follower to serve.
 pub(super) fn custodian_and_relay() -> (
     CustodyHold,
     ServedPeer,
@@ -628,33 +584,34 @@ pub(super) fn custodian_and_relay() -> (
 ) {
     let directory = chio_test_support::private_tempdir().test_unwrap();
     let now = unix_timestamp_now().test_unwrap();
-    let path = directory.path().join("custodian.sqlite3");
-    let relay_path = directory.path().join("relay.sqlite3");
+    let path = directory.path().join("follower.sqlite3");
+    let relay_path = directory.path().join("custodian.sqlite3");
     let (listener, relay_url) = ServedPeer::reserve();
     let (former_listener, former_url) = ServedPeer::reserve_on("127.0.0.2:0");
-    // One operator enrollment gives the elected relay and the former
-    // custodian custody of the same enrolled head. Only current role and
-    // authenticated import confirmation may authorize either to serve it.
     let authority = ClusterAuthority::new("custodian-role-freshness", now, Some(&relay_url));
     let mut relay_state = state_with_cluster(&relay_url, &[&former_url], None, None, None);
-    let relay_kernel = authority.install_custodian(&mut relay_state, &relay_path, &NodeClock::at(now));
+    let kernel = authority.install_custodian(&mut relay_state, &relay_path, &NodeClock::at(now));
+    let envelope = signed_envelope(&relay_state);
     let relay = ServedPeer::serve(listener, relay_url, relay_state, None);
     let clock = NodeClock::at(now);
     let mut state = state_with_cluster(&former_url, &[&relay.url], None, None, None);
-    let former_kernel = authority.install_custodian(&mut state, &path, &clock);
+    authority.install_observer(&mut state, &path, &clock, true);
+    authority_store(&state)
+        .apply_signed_snapshot(&envelope)
+        .test_unwrap();
     let former = ServedPeer::serve(former_listener, former_url, state.clone(), None);
     sync_peer(&relay.state, &former.url).test_unwrap();
     load_authority_status_for_state(&relay.state).test_unwrap();
     let hold = CustodyHold {
         _directory: directory,
-        _kernels: [relay_kernel, former_kernel],
+        _kernel: kernel,
         clock,
     };
     (hold, relay, former, state, now)
 }
 
 #[tokio::test]
-async fn final_f11_clustered_signing_custodian_requires_quorum_and_leader_confirmation() {
+async fn final_f11_clustered_follower_requires_quorum_and_leader_confirmation() {
     let (_directory, relay, _former, state, _) = custodian_and_relay();
     assert_authority_status_refused(
         load_authority_status_for_state(&state),
@@ -682,11 +639,6 @@ async fn final_f11_former_custodian_requires_an_unexpired_imported_envelope() {
         &freshness_refusal_reason(),
     )
     .await;
-    let mut standalone = state;
-    standalone.cluster = None;
-    standalone.config.access =
-        crate::trust_control::caller_credentials::tests::test_access("token");
-    load_authority_status_for_state(&standalone).test_unwrap();
 }
 
 #[tokio::test]
@@ -695,10 +647,15 @@ async fn final_f11_former_custodian_cannot_refresh_leader_confirmation_by_resign
     sync_peer(&state, &relay.url).test_unwrap();
     load_authority_status_for_state(&state).test_unwrap();
     hold.clock.set(now + 300);
-    authority_store(&state).signed_snapshot().test_unwrap();
+    // A follower holds no signing custody: its local export can only relay
+    // the imported envelope, which has expired.
+    assert!(matches!(
+        authority_store(&state).signed_snapshot(),
+        Err(AuthorityStoreError::Fence(message)) if message == OUTSIDE_FRESHNESS
+    ));
     assert_authority_status_refused(
         load_authority_status_for_state(&state),
-        UNRESOLVED_AUTHORITY_TRUST,
+        &freshness_refusal_reason(),
     )
     .await;
 }

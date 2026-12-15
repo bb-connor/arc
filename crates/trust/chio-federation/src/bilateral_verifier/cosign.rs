@@ -815,35 +815,10 @@ pub fn verify_bilateral_cosign_invocation(
                     pred.tool_name
                 ))
             })?;
-            validate_hash_record(&g.digest, "governance_receipt_ref.digest")
-                .map_err(VerifierError::GovernanceReceiptRequiredMissing)?;
-            let resolved = config
-                .governance_receipt_store
-                .resolve(&g.receipt_id)
-                .ok_or_else(|| {
-                    VerifierError::GovernanceReceiptRequiredMissing(format!(
-                        "receipt_id {:?} not resolvable in GovernanceReceiptStore",
-                        g.receipt_id
-                    ))
-                })?;
-            if resolved.kernel_id != g.kernel_id {
-                return Err(VerifierError::GovernanceReceiptRequiredMissing(format!(
-                    "governance receipt kernel_id mismatch: store={:?} predicate={:?}",
-                    resolved.kernel_id, g.kernel_id
-                )));
-            }
-            // Recompute the digest of the resolved canonical JSON and
-            // compare against the predicate's claimed digest.
-            let mut hasher = Sha256::new();
-            hasher.update(resolved.canonical_json.as_bytes());
-            let want = hex::encode(hasher.finalize());
-            if want != g.digest.value {
-                return Err(VerifierError::GovernanceReceiptRequiredMissing(format!(
-                    "governance receipt digest mismatch: computed={} predicate={}",
-                    want, g.digest.value
-                )));
-            }
-            Some(resolved)
+            Some(resolve_governance_receipt_ref(
+                config.governance_receipt_store,
+                g,
+            )?)
         }
     };
 

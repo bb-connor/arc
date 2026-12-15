@@ -8,10 +8,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use chio_control_plane::passport_verifier::{
-    PassportIssuanceOfferRegistry, VerifierPolicyRegistry,
-};
-use chio_core::Keypair;
+use chio_control_plane::passport_verifier::VerifierPolicyRegistry;
+use chio_core::crypto::AuthorityRole;
 use chio_credentials::{PassportVerifierPolicy, SignedPassportVerifierPolicy};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -69,7 +67,7 @@ fn hold(path: &Path) -> TestResult<File> {
 fn policy(id: &str) -> TestResult<SignedPassportVerifierPolicy> {
     let now = chio_test_support::clock::unix_seconds();
     Ok(chio_credentials::create_signed_passport_verifier_policy(
-        &Keypair::from_seed(&[41; 32]),
+        &chio_control_plane::test_keys::role_signer(41, AuthorityRole::Subject),
         id,
         "verifier",
         now,

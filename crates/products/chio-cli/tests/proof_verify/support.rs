@@ -1,11 +1,4 @@
 use crate::fixture_trust_pins::{public_settlement_key_env, seed_keys};
-use chio_core_types::{
-    receipt::body::{ChioReceipt, ChioReceiptBody},
-    receipt::decision::{Decision, ToolCallAction},
-    receipt::kinds::{BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel},
-    receipt::metadata::ActorRef,
-    Keypair,
-};
 use chio_test_support::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -73,12 +66,6 @@ pub(crate) fn runtime_fixture_path(case_name: &str) -> PathBuf {
     ))
 }
 
-pub(crate) fn enterprise_fixture_path(case_name: &str) -> PathBuf {
-    workspace_root().join(format!(
-        "fixtures/proof-room/enterprise-export/{case_name}/transaction-passport.json"
-    ))
-}
-
 pub(crate) fn public_settlement_fixture_path(case_name: &str) -> PathBuf {
     workspace_root().join(format!(
         "fixtures/proof-room/public-settlement/{case_name}/transaction-passport.json"
@@ -125,14 +112,18 @@ fn sign_transaction_passport_if_needed(mut value: serde_json::Value) -> serde_js
 
     let keypair = chio_core::Keypair::from_seed(&TEST_SIGNATURE_SEED);
     value["issuer"] =
-        serde_json::Value::String(format!("did:chio:{}", keypair.public_key().to_hex()));
-    value["signature"] = serde_json::Value::String(String::new());
+        serde_json::Value::String(format!("did:chio:{}", keypair.public_key().id().to_hex()));
+    value["signature"] = serde_json::to_value(
+        chio_core::Signature::from_bytes(&[0_u8; chio_core::crypto::SIGNATURE_LEN])
+            .test_expect("placeholder signature"),
+    )
+    .test_expect("placeholder signature encodes");
     let passport: chio_control_plane::transaction_passport::TransactionPassport =
         serde_json::from_value(value.clone()).test_expect("parse transaction passport");
     let signature =
         chio_control_plane::transaction_passport::sign_transaction_passport(&passport, &keypair)
             .test_expect("sign transaction passport");
-    value["signature"] = serde_json::Value::String(signature);
+    value["signature"] = serde_json::to_value(signature).test_expect("passport signature encodes");
     value
 }
 
@@ -230,95 +221,6 @@ pub(crate) fn add_disclosure_crypto_context_report(bundle_dir: &std::path::Path)
     std::fs::write(&evidence_graph_path, &evidence_graph_bytes).test_expect("write evidence graph");
     let evidence_graph_digest = chio_core::sha256_hex(&evidence_graph_bytes);
     set_passport_digest(bundle_dir, "evidence_graph_sha256", evidence_graph_digest);
-}
-
-fn append_disclosure_hidden_projection_slots(
-    message_slots: &mut serde_json::Value,
-    capsule: &serde_json::Value,
-) {
-    let Some(slots) = message_slots.as_array_mut() else {
-        return;
-    };
-    let has_amount_slot = slots.iter().any(|slot| {
-        slot.get("slot").and_then(serde_json::Value::as_u64) == Some(2)
-            && slot.get("field").and_then(serde_json::Value::as_str) == Some("amount")
-    });
-    let declares_amount_predicate = capsule
-        .get("hidden_predicates")
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-        .any(|predicate| {
-            predicate
-                .get("predicate_id")
-                .and_then(serde_json::Value::as_str)
-                == Some("amount_lte_100")
-        });
-    if declares_amount_predicate && !has_amount_slot {
-        slots.push(serde_json::json!({
-            "slot": 2,
-            "field": "amount",
-            "message_class": "wholesale_field",
-            "sensitivity_class": "wholesale_only",
-            "encoding": "S",
-            "disclosure": "hidden",
-            "wholesale_only": true,
-            "value_sha256": "ad57366865126e55649ecb23ae1d48887544976efea46a48eb5d85a6eeb4d306"
-        }));
-    }
-}
-
-fn remove_disclosure_evidence_graph_node(bundle_dir: &std::path::Path, node_id: &str) {
-    let evidence_graph_path = bundle_dir.join("evidence-graph.json");
-    let mut evidence_graph: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(&evidence_graph_path).test_expect("read evidence graph"),
-    )
-    .test_expect("parse evidence graph");
-    let removed_ids: BTreeSet<String> = evidence_graph["nodes"]
-        .as_array()
-        .test_expect("evidence graph nodes")
-        .iter()
-        .filter(|node| evidence_graph_node_matches_alias(node, node_id))
-        .filter_map(|node| {
-            node.get("id")
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string)
-        })
-        .collect();
-    evidence_graph["nodes"]
-        .as_array_mut()
-        .test_expect("evidence graph nodes")
-        .retain(|node| !evidence_graph_node_matches_alias(node, node_id));
-    evidence_graph["edges"]
-        .as_array_mut()
-        .test_expect("evidence graph edges")
-        .retain(|edge| {
-            let from = edge.get("from").and_then(serde_json::Value::as_str);
-            let to = edge.get("to").and_then(serde_json::Value::as_str);
-            from != Some(node_id)
-                && to != Some(node_id)
-                && from.is_none_or(|from| !removed_ids.contains(from))
-                && to.is_none_or(|to| !removed_ids.contains(to))
-        });
-    let evidence_graph_bytes =
-        serde_json::to_vec(&evidence_graph).test_expect("serialize evidence graph");
-    std::fs::write(&evidence_graph_path, &evidence_graph_bytes).test_expect("write evidence graph");
-    let evidence_graph_digest = chio_core::sha256_hex(&evidence_graph_bytes);
-    set_passport_digest(bundle_dir, "evidence_graph_sha256", evidence_graph_digest);
-}
-
-fn evidence_graph_node_matches_alias(node: &serde_json::Value, alias: &str) -> bool {
-    if node.get("id").and_then(serde_json::Value::as_str) == Some(alias)
-        || node.get("role").and_then(serde_json::Value::as_str) == Some(alias)
-        || node.get("path").and_then(serde_json::Value::as_str) == Some(alias)
-    {
-        return true;
-    }
-    node.get("path")
-        .and_then(serde_json::Value::as_str)
-        .and_then(|path| Path::new(path).file_stem())
-        .and_then(std::ffi::OsStr::to_str)
-        == Some(alias)
 }
 
 pub(crate) fn add_disclosure_crypto_context_verified_claim(
@@ -540,11 +442,13 @@ fn refresh_bundle_signature(bundle_dir: &std::path::Path) {
     let keypair = chio_core::Keypair::from_seed(&COLLECT_SIGNATURE_SEED);
     signature["payloadRef"]["sha256"] =
         serde_json::Value::String(chio_core::sha256_hex(&manifest_bytes));
-    signature["signatures"][0]["keyid"] = serde_json::Value::String(keypair.public_key().to_hex());
+    signature["signatures"][0]["keyid"] =
+        serde_json::Value::String(keypair.public_key().id().to_hex());
     signature["signatures"][0]["sig"] = serde_json::Value::String(
         keypair
             .sign_exempt(chio_core::crypto::ExemptFormat::DssePae, &signed_payload)
-            .to_hex(),
+            .test_expect("manifest DSSE signs")
+            .to_text(),
     );
     std::fs::write(signature_path, json_bytes(signature)).test_expect("write signature");
 }

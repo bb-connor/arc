@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 
 use chio_core::receipt::evidence::{EvidenceChildReceiptScope, EvidenceExportQuery};
-use chio_core::{Keypair, PublicKey};
+use chio_core::PublicKey;
 use chio_credentials::{
     create_passport_presentation_challenge_with_reference, create_signed_passport_verifier_policy,
     ensure_signed_passport_verifier_policy_active, evaluate_agent_passport, passport_artifact_id,
@@ -74,6 +74,16 @@ impl PassportPinArgs {
             ))
         })?;
         chio_control_plane::load_pinned_key_file(path, chio_core::crypto::AuthorityRole::Subject)
+    }
+}
+
+fn passport_status_distribution(
+    resolve_urls: &[String],
+    cache_ttl_secs: Option<u64>,
+) -> chio_credentials::PassportStatusDistribution {
+    chio_credentials::PassportStatusDistribution {
+        resolve_urls: resolve_urls.to_vec(),
+        cache_ttl_secs,
     }
 }
 
@@ -565,14 +575,34 @@ pub(crate) fn cmd_passport_generate(
     Ok(())
 }
 
-/// Refused: a passport's reputation credential is a Capability-role
-/// artifact, and the CLI holds no Capability key. KNOWN GAP: the trust
-/// service has no passport-create route yet (T2 adds one through capability
-/// issuance; the CLI will call it via --control-url).
-pub(crate) fn cmd_passport_create() -> Result<(), CliError> {
-    Err(crate::local_export_requires_trust_service(
-        "passport creation",
-    ))
+/// A passport's reputation credential is a Capability-role artifact and the
+/// CLI holds no Capability key, so creation runs on the trust service and is
+/// refused without --control-url.
+pub(crate) fn cmd_passport_create(
+    request: &crate::trust_control::CreateAgentPassportRequest,
+    output: &Path,
+    json_output: bool,
+    control_url: Option<&str>,
+    control_token: Option<&str>,
+) -> Result<(), CliError> {
+    let Some(url) = control_url else {
+        return Err(crate::local_export_requires_trust_service(
+            "passport creation",
+        ));
+    };
+    let token = crate::require_control_token(control_token)?;
+    let passport = crate::trust_control::service_runtime::client::build_client(url, token)?
+        .create_agent_passport(request)?
+        .passport;
+    ensure_parent_dir(output)?;
+    fs::write(output, serde_json::to_vec_pretty(&passport)?)?;
+    if json_output {
+        println!("{}", serde_json::to_string_pretty(&passport)?);
+    } else {
+        println!("passport created");
+        println!("output: {}", output.display());
+    }
+    Ok(())
 }
 
 pub(crate) fn cmd_passport_verify(
@@ -1035,6 +1065,8 @@ fn resolve_challenge_policy_local(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod passport_error_classification_tests {
+    use chio_core::Keypair;
+
     use super::*;
     use chio_credentials::CredentialError;
 
@@ -1166,6 +1198,7 @@ mod passport_error_classification_tests {
             policy_id: Some("policy-1"),
             verifier_policies_file: None,
             verifier_challenge_db: None,
+            pins: &PassportPinArgs::default(),
             json_output: false,
             control_url: None,
             control_token: None,

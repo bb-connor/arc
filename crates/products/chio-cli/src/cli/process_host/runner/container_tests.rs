@@ -1,19 +1,17 @@
 use super::super::super::state::Host;
 use super::*;
+use chio_core::crypto::AuthorityRole;
 use std::os::unix::fs::PermissionsExt;
 
-#[path = "container_tests/receipt.rs"]
-mod receipt_fixture;
-
 struct EngineDouble {
-    receipts: receipt_fixture::Enrollment,
+    receipts: super::super::test_enrollment::Enrollment,
     root: tempfile::TempDir,
     _guard: std::sync::MutexGuard<'static, ()>,
 }
 
 impl EngineDouble {
     fn new(scenario: serde_json::Value) -> Result<Self, Box<dyn std::error::Error>> {
-        let receipts = receipt_fixture::Enrollment::new()?;
+        let receipts = super::super::test_enrollment::Enrollment::new()?;
         let guard = ENGINE_FIXTURE
             .lock()
             .map_err(|_| "engine fixture lock poisoned")?;
@@ -56,12 +54,22 @@ impl EngineDouble {
             serde_json::to_vec(&serde_json::json!({
                 "schema": "chio.process.host.v1", "policy": policy,
                 "mailboxes": [{"id": "jobs"}],
-                "limits": {"max_processes": 1, "max_depth": 0, "max_calls": 10}
+                "limits": {"max_processes": 1, "max_depth": 0, "max_calls": 10},
+                "root_subject_seed_file": self.receipts.seed_file("root", AuthorityRole::Subject)?,
+                "manifest_seed_file": self.receipts.seed_file("manifest", AuthorityRole::Manifest)?,
             }))?,
         )?;
         let state = self.root.path().join("host");
         self.receipts.provision(&state)?;
-        super::super::super::provision::init(&config, &state, None, None, &self.receipts.trust)?;
+        super::super::super::provision::init(
+            &config,
+            &state,
+            None,
+            None,
+            None,
+            &self.receipts.trust,
+            &self.receipts.kernel_roles,
+        )?;
         let plan = self.root.path().join("plan.json");
         std::fs::write(
             &plan,
@@ -92,7 +100,12 @@ fn cancellation_before_create_preserves_cleanup_without_starting(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let fixture = EngineDouble::new(serde_json::json!({}))?;
     let (state, path) = fixture.host()?;
-    let host = Host::open(&state, true, &fixture.receipts.trust)?;
+    let host = Host::open(
+        &state,
+        true,
+        &fixture.receipts.trust,
+        &fixture.receipts.kernel_roles,
+    )?;
     let plan: super::super::plan::Plan = serde_json::from_slice(&std::fs::read(path)?)?;
     let mut journal = Journal::open(&host, &plan)?;
     let worker = journal.workers[0].clone();
@@ -139,7 +152,12 @@ fn cancellation_after_attachment_keeps_custody_until_removal_is_confirmed(
             "worker_status": "running", "start_sleep": 30, "cleanup_failure": cleanup_failure
         }))?;
         let (state, path) = fixture.host()?;
-        let host = Host::open(&state, true, &fixture.receipts.trust)?;
+        let host = Host::open(
+            &state,
+            true,
+            &fixture.receipts.trust,
+            &fixture.receipts.kernel_roles,
+        )?;
         let plan: super::super::plan::Plan = serde_json::from_slice(&std::fs::read(path)?)?;
         let mut journal = Journal::open(&host, &plan)?;
         let worker = journal.workers[0].clone();
@@ -262,9 +280,14 @@ fn attachment_error_preserves_authoritative_exit_and_uncertainty(
             definition["workers"][0]["max_attempts"] = serde_json::json!(1);
             std::fs::write(&plan, serde_json::to_vec(&definition)?)?;
         }
-        let failure = super::super::run(&state, &plan, &engine.receipts.trust)
-            .err()
-            .ok_or("client failure must fail the command")?;
+        let failure = super::super::run(
+            &state,
+            &plan,
+            &engine.receipts.trust,
+            &engine.receipts.kernel_roles,
+        )
+        .err()
+        .ok_or("client failure must fail the command")?;
         if retained == 0 {
             assert!(
                 failure.to_string().contains("attachment transport failed"),
@@ -307,7 +330,13 @@ fn attachment_error_preserves_authoritative_exit_and_uncertainty(
         );
         engine.scenario(serde_json::json!({}))?;
         assert_eq!(
-            super::super::run(&state, &plan, &engine.receipts.trust).is_ok(),
+            super::super::run(
+                &state,
+                &plan,
+                &engine.receipts.trust,
+                &engine.receipts.kernel_roles
+            )
+            .is_ok(),
             completed
         );
         assert_eq!(
@@ -333,7 +362,13 @@ fn completion_survives_cleanup_debt_and_restart() -> Result<(), Box<dyn std::err
     let engine = EngineDouble::new(serde_json::json!({"cleanup_failure": true}))?;
     let (state, plan) = engine.host()?;
     assert!(
-        super::super::run(&state, &plan, &engine.receipts.trust).is_err(),
+        super::super::run(
+            &state,
+            &plan,
+            &engine.receipts.trust,
+            &engine.receipts.kernel_roles
+        )
+        .is_err(),
         "cleanup debt cannot report a complete run"
     );
     let db = rusqlite::Connection::open(state.join("runner.db"))?;
@@ -347,12 +382,13 @@ fn completion_survives_cleanup_debt_and_restart() -> Result<(), Box<dyn std::err
             .get::<_, i64>(0))?,
         1
     );
-    assert!(
-        super::super::super::relocation::export(&state).is_err(),
-        "owned container debt must fence export"
-    );
     engine.scenario(serde_json::json!({}))?;
-    super::super::run(&state, &plan, &engine.receipts.trust)?;
+    super::super::run(
+        &state,
+        &plan,
+        &engine.receipts.trust,
+        &engine.receipts.kernel_roles,
+    )?;
     assert_eq!(
         std::fs::read_to_string(engine.root.path().join("starts"))?,
         "1"
@@ -375,7 +411,13 @@ fn create_rejection_requires_positive_empty_inventory() -> Result<(), Box<dyn st
     for (create, retained) in [("rejected", 0), ("unconfirmed", 1), ("response_lost", 1)] {
         let engine = EngineDouble::new(serde_json::json!({"create": create}))?;
         let (state, plan) = engine.host()?;
-        assert!(super::super::run(&state, &plan, &engine.receipts.trust).is_err());
+        assert!(super::super::run(
+            &state,
+            &plan,
+            &engine.receipts.trust,
+            &engine.receipts.kernel_roles
+        )
+        .is_err());
         let db = rusqlite::Connection::open(state.join("runner.db"))?;
         assert_eq!(
             db.query_row("SELECT COUNT(*) FROM run_containers", [], |r| r
@@ -393,7 +435,13 @@ fn diagnostic_failure_does_not_erase_completed_exit() -> Result<(), Box<dyn std:
     let engine = EngineDouble::new(serde_json::json!({"start_output": 3 * 1024 * 1024}))?;
     let (state, plan) = engine.host()?;
     assert!(
-        super::super::run(&state, &plan, &engine.receipts.trust).is_err(),
+        super::super::run(
+            &state,
+            &plan,
+            &engine.receipts.trust,
+            &engine.receipts.kernel_roles
+        )
+        .is_err(),
         "output diagnostic must fail the command"
     );
     let db = rusqlite::Connection::open(state.join("runner.db"))?;
@@ -403,7 +451,12 @@ fn diagnostic_failure_does_not_erase_completed_exit() -> Result<(), Box<dyn std:
         "completed"
     );
     engine.scenario(serde_json::json!({}))?;
-    super::super::run(&state, &plan, &engine.receipts.trust)?;
+    super::super::run(
+        &state,
+        &plan,
+        &engine.receipts.trust,
+        &engine.receipts.kernel_roles,
+    )?;
     assert_eq!(
         std::fs::read_to_string(engine.root.path().join("starts"))?,
         "1"
@@ -429,7 +482,13 @@ fn controlled_limits_retain_worker_restart_budget() -> Result<(), Box<dyn std::e
         definition["workers"][0]["timeout_seconds"] = serde_json::json!(1);
         definition["workers"][0]["max_attempts"] = serde_json::json!(2);
         std::fs::write(&plan, serde_json::to_vec(&definition)?)?;
-        assert!(super::super::run(&state, &plan, &engine.receipts.trust).is_err());
+        assert!(super::super::run(
+            &state,
+            &plan,
+            &engine.receipts.trust,
+            &engine.receipts.kernel_roles
+        )
+        .is_err());
         let db = rusqlite::Connection::open(state.join("runner.db"))?;
         let snapshot: (String, u32, String) = db.query_row(
             "SELECT state,attempts,outcome FROM run_workers",
@@ -454,7 +513,12 @@ fn controlled_limits_retain_worker_restart_budget() -> Result<(), Box<dyn std::e
 fn ready_completion_is_durable_before_interruption() -> Result<(), Box<dyn std::error::Error>> {
     let engine = EngineDouble::new(serde_json::json!({}))?;
     let (state, path) = engine.host()?;
-    let host = Host::open(&state, true, &engine.receipts.trust)?;
+    let host = Host::open(
+        &state,
+        true,
+        &engine.receipts.trust,
+        &engine.receipts.kernel_roles,
+    )?;
     let plan: super::super::plan::Plan = serde_json::from_slice(&std::fs::read(path)?)?;
     let mut journal = Journal::open(&host, &plan)?;
     let worker = journal.workers[0].clone();
@@ -511,10 +575,21 @@ fn journal_without_v1_columns_is_refused_at_open() -> Result<(), Box<dyn std::er
     ] {
         let engine = EngineDouble::new(serde_json::json!({"create": "response_lost"}))?;
         let (state, plan) = engine.host()?;
-        assert!(super::super::run(&state, &plan, &engine.receipts.trust).is_err());
+        assert!(super::super::run(
+            &state,
+            &plan,
+            &engine.receipts.trust,
+            &engine.receipts.kernel_roles
+        )
+        .is_err());
         let db = rusqlite::Connection::open(state.join("runner.db"))?;
         db.execute_batch(&format!("ALTER TABLE {table} DROP COLUMN {column}"))?;
-        let refusal = match super::super::run(&state, &plan, &engine.receipts.trust) {
+        let refusal = match super::super::run(
+            &state,
+            &plan,
+            &engine.receipts.trust,
+            &engine.receipts.kernel_roles,
+        ) {
             Ok(()) => return Err(format!("{table} without {column} was opened").into()),
             Err(error) => error.to_string(),
         };
@@ -848,7 +923,13 @@ fn attachment_loss_stays_terminal_and_names_fixed_client_reason(
         }
         let (state, plan) = engine.host()?;
         assert_eq!(
-            super::super::run(&state, &plan, &engine.receipts.trust).is_ok(),
+            super::super::run(
+                &state,
+                &plan,
+                &engine.receipts.trust,
+                &engine.receipts.kernel_roles
+            )
+            .is_ok(),
             marker.is_none(),
             "{scenario}"
         );
@@ -900,7 +981,12 @@ fn confirmed_launch_is_signed_before_the_bootstrap_is_released(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let engine = EngineDouble::new(serde_json::json!({}))?;
     let (state, plan) = engine.host()?;
-    super::super::run(&state, &plan, &engine.receipts.trust)?;
+    super::super::run(
+        &state,
+        &plan,
+        &engine.receipts.trust,
+        &engine.receipts.kernel_roles,
+    )?;
     assert!(engine.root.path().join("bootstrapped").exists());
     let records = engine.receipts.launch_records(&state)?;
     assert_eq!(records.len(), 1);
@@ -940,9 +1026,14 @@ fn any_profile_deviation_is_rejected_before_start() -> Result<(), Box<dyn std::e
     ] {
         let engine = EngineDouble::new(serde_json::json!({"config_drift": drift}))?;
         let (state, plan) = engine.host()?;
-        let failure = super::super::run(&state, &plan, &engine.receipts.trust)
-            .err()
-            .ok_or("a deviating container must fail the run")?;
+        let failure = super::super::run(
+            &state,
+            &plan,
+            &engine.receipts.trust,
+            &engine.receipts.kernel_roles,
+        )
+        .err()
+        .ok_or("a deviating container must fail the run")?;
         assert!(
             failure
                 .to_string()
@@ -982,7 +1073,13 @@ fn unconfirmed_start_withholds_the_bootstrap() -> Result<(), Box<dyn std::error:
         let engine = EngineDouble::new(scenario.clone())?;
         let (state, plan) = engine.host()?;
         assert!(
-            super::super::run(&state, &plan, &engine.receipts.trust).is_err(),
+            super::super::run(
+                &state,
+                &plan,
+                &engine.receipts.trust,
+                &engine.receipts.kernel_roles
+            )
+            .is_err(),
             "{scenario}"
         );
         assert_eq!(

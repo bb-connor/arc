@@ -9,10 +9,9 @@ use artifacts::*;
 use std::collections::{BTreeMap, BTreeSet};
 use transaction_error::{
     artifact_digest_mismatch, artifact_schema_invalid, claim_rejected, graph_not_closed,
-    map_disclosure_lineage_proof_error, map_proof_error,
-    map_public_settlement_proof_error, map_runtime_proof_error, map_swarm_proof_error,
-    proof_verify_exit_code, required_claim_missing, runtime_proof_rejected,
-    verifier_feature_unsupported,
+    map_disclosure_lineage_proof_error, map_proof_error, map_public_settlement_proof_error,
+    map_runtime_proof_error, map_swarm_proof_error, proof_verify_exit_code, required_claim_missing,
+    runtime_proof_rejected,
 };
 
 #[path = "proof/env.rs"]
@@ -898,7 +897,6 @@ pub(super) fn verify_transaction_passport_file(path: &Path) -> Result<serde_json
         push_family_report(&mut family_reports, report)?;
     }
     if !family_reports.is_empty() {
-        enforce_pre_root_claim_set_test_hook()?;
         let trust_anchors = chio_control_plane::transaction_passport::TransactionTrustAnchors {
             passport_root_signers: &trusted_transaction_root_keys,
             checkpoint_signers: &trusted_transaction_checkpoint_keys,
@@ -952,26 +950,6 @@ pub(super) fn verify_transaction_passport_file(path: &Path) -> Result<serde_json
     ensure_policy_required_claims_verified(&claim_requirements, &report)?;
     Ok(report)
 }
-#[cfg(test)]
-static FAIL_BEFORE_ROOT_CLAIM_SET_VERIFICATION_ONCE: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
-#[cfg(test)]
-fn fail_before_root_claim_set_verification_once() {
-    FAIL_BEFORE_ROOT_CLAIM_SET_VERIFICATION_ONCE.store(true, std::sync::atomic::Ordering::SeqCst);
-}
-
-fn enforce_pre_root_claim_set_test_hook() -> Result<(), CliError> {
-    #[cfg(test)]
-    if FAIL_BEFORE_ROOT_CLAIM_SET_VERIFICATION_ONCE.swap(false, std::sync::atomic::Ordering::SeqCst)
-    {
-        return Err(CliError::cli_other_error(
-            "injected failure before root claim set verification",
-        ));
-    }
-    Ok(())
-}
-
 fn evidence_graph_contains_disclosure_artifacts(
     evidence_graph_bytes: &[u8],
 ) -> Result<bool, CliError> {
@@ -1603,8 +1581,6 @@ struct GraphArtifactPaths {
 
 #[derive(serde::Deserialize)]
 struct GraphArtifactNode {
-    #[serde(default)]
-    id: Option<String>,
     path: String,
     role: String,
     #[serde(default)]

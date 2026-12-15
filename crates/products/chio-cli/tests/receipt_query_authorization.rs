@@ -24,8 +24,8 @@ fn test_authorization_context_report_and_cli() {
 
     let subject_kp = Keypair::generate();
     let issuer_kp = Keypair::generate();
-    let subject_hex = subject_kp.public_key().to_hex();
-    let issuer_hex = issuer_kp.public_key().to_hex();
+    let subject_hex = subject_kp.public_key().id().to_hex();
+    let issuer_hex = issuer_kp.public_key().id().to_hex();
 
     let rc_auth_1 = make_governed_authorization_receipt(
         "rc-auth-1",
@@ -37,7 +37,7 @@ fn test_authorization_context_report_and_cli() {
         7_000,
     );
     {
-        let mut store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let mut store = open_test_receipt_store(&receipt_db_path, &[]);
         record_test_capability_snapshot(
             &mut store,
             "cap-auth-1",
@@ -341,8 +341,8 @@ fn authorization_context_report_does_not_mark_asserted_call_chain_as_sender_boun
 
     let subject_kp = Keypair::generate();
     let issuer_kp = Keypair::generate();
-    let subject_hex = subject_kp.public_key().to_hex();
-    let issuer_hex = issuer_kp.public_key().to_hex();
+    let subject_hex = subject_kp.public_key().id().to_hex();
+    let issuer_hex = issuer_kp.public_key().id().to_hex();
 
     let rc_auth_asserted = make_governed_authorization_receipt(
         "rc-auth-asserted",
@@ -354,7 +354,7 @@ fn authorization_context_report_does_not_mark_asserted_call_chain_as_sender_boun
         7_050,
     );
     {
-        let mut store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let mut store = open_test_receipt_store(&receipt_db_path, &[]);
         record_test_capability_snapshot(
             &mut store,
             "cap-auth-asserted",
@@ -433,8 +433,8 @@ fn test_authorization_metadata_and_review_pack_surfaces() {
 
     let subject_kp = Keypair::generate();
     let issuer_kp = Keypair::generate();
-    let subject_hex = subject_kp.public_key().to_hex();
-    let issuer_hex = issuer_kp.public_key().to_hex();
+    let subject_hex = subject_kp.public_key().id().to_hex();
+    let issuer_hex = issuer_kp.public_key().id().to_hex();
 
     let rc_auth_pack_1 = make_governed_authorization_receipt(
         "rc-auth-pack-1",
@@ -446,7 +446,7 @@ fn test_authorization_metadata_and_review_pack_surfaces() {
         7_100,
     );
     {
-        let mut store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let mut store = open_test_receipt_store(&receipt_db_path, &[]);
         record_test_capability_snapshot(
             &mut store,
             "cap-auth-pack-1",
@@ -725,11 +725,11 @@ fn test_authorization_context_report_rejects_invalid_chio_oauth_profile_projecti
 
     let subject_kp = Keypair::generate();
     let issuer_kp = Keypair::generate();
-    let subject_hex = subject_kp.public_key().to_hex();
-    let issuer_hex = issuer_kp.public_key().to_hex();
+    let subject_hex = subject_kp.public_key().id().to_hex();
+    let issuer_hex = issuer_kp.public_key().id().to_hex();
 
     {
-        let mut store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let mut store = open_test_receipt_store(&receipt_db_path, &[]);
         record_test_capability_snapshot(
             &mut store,
             "cap-auth-invalid",
@@ -739,7 +739,7 @@ fn test_authorization_context_report_rejects_invalid_chio_oauth_profile_projecti
             "bash",
             Some(true),
         );
-        let keypair = Keypair::generate();
+        let keypair = test_kernel_keypair();
         let invalid_receipt = ChioReceipt::sign(
             ChioReceiptBody {
                 id: "rc-auth-invalid".to_string(),
@@ -791,10 +791,10 @@ fn test_authorization_context_report_rejects_invalid_chio_oauth_profile_projecti
                 })),
                 trust_level: chio_core::receipt::kinds::TrustLevel::default(),
                 tenant_id: None,
-                kernel_key: keypair.public_key(),
-                bbs_projection_version: None,
+                signer: keypair.public_key().id(),
+                subject: None,
             },
-            &keypair,
+            &role_signer(AuthorityRole::Receipt, &keypair),
         )
         .expect("sign invalid authorization receipt");
 
@@ -859,7 +859,7 @@ fn test_authorization_context_report_rejects_missing_sender_binding_material() {
     let budget_db_path = dir.join("budgets.sqlite3");
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&make_governed_x402_receipt(
                 "rc-auth-no-sender",
@@ -928,10 +928,10 @@ fn test_authorization_context_report_rejects_missing_issuer_binding_material() {
 
     let subject_kp = Keypair::generate();
     let issuer_kp = Keypair::generate();
-    let subject_hex = subject_kp.public_key().to_hex();
+    let subject_hex = subject_kp.public_key().id().to_hex();
 
     {
-        let mut store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let mut store = open_test_receipt_store(&receipt_db_path, &[]);
         record_test_capability_snapshot(
             &mut store,
             "cap-auth-no-issuer",
@@ -1018,11 +1018,11 @@ fn test_authorization_context_report_rejects_incomplete_runtime_assurance_projec
 
     let subject_kp = Keypair::generate();
     let issuer_kp = Keypair::generate();
-    let subject_hex = subject_kp.public_key().to_hex();
-    let issuer_hex = issuer_kp.public_key().to_hex();
+    let subject_hex = subject_kp.public_key().id().to_hex();
+    let issuer_hex = issuer_kp.public_key().id().to_hex();
 
     {
-        let mut store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let mut store = open_test_receipt_store(&receipt_db_path, &[]);
         record_test_capability_snapshot(
             &mut store,
             "cap-auth-invalid-assurance",
@@ -1032,7 +1032,7 @@ fn test_authorization_context_report_rejects_incomplete_runtime_assurance_projec
             "bash",
             Some(true),
         );
-        let keypair = Keypair::generate();
+        let keypair = test_kernel_keypair();
         let invalid_receipt = ChioReceipt::sign(
             ChioReceiptBody {
                 id: "rc-auth-invalid-assurance".to_string(),
@@ -1093,10 +1093,10 @@ fn test_authorization_context_report_rejects_incomplete_runtime_assurance_projec
                 })),
                 trust_level: chio_core::receipt::kinds::TrustLevel::default(),
                 tenant_id: None,
-                kernel_key: keypair.public_key(),
-                bbs_projection_version: None,
+                signer: keypair.public_key().id(),
+                subject: None,
             },
-            &keypair,
+            &role_signer(AuthorityRole::Receipt, &keypair),
         )
         .expect("sign invalid assurance receipt");
 
@@ -1162,11 +1162,11 @@ fn test_authorization_context_report_rejects_invalid_delegated_call_chain_projec
 
     let subject_kp = Keypair::generate();
     let issuer_kp = Keypair::generate();
-    let subject_hex = subject_kp.public_key().to_hex();
-    let issuer_hex = issuer_kp.public_key().to_hex();
+    let subject_hex = subject_kp.public_key().id().to_hex();
+    let issuer_hex = issuer_kp.public_key().id().to_hex();
 
     {
-        let mut store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let mut store = open_test_receipt_store(&receipt_db_path, &[]);
         record_test_capability_snapshot(
             &mut store,
             "cap-auth-invalid-call-chain",
@@ -1176,7 +1176,7 @@ fn test_authorization_context_report_rejects_invalid_delegated_call_chain_projec
             "bash",
             Some(true),
         );
-        let keypair = Keypair::generate();
+        let keypair = test_kernel_keypair();
         let invalid_receipt = ChioReceipt::sign(
             ChioReceiptBody {
                 id: "rc-auth-invalid-call-chain".to_string(),
@@ -1236,10 +1236,10 @@ fn test_authorization_context_report_rejects_invalid_delegated_call_chain_projec
                 })),
                 trust_level: chio_core::receipt::kinds::TrustLevel::default(),
                 tenant_id: None,
-                kernel_key: keypair.public_key(),
-                bbs_projection_version: None,
+                signer: keypair.public_key().id(),
+                subject: None,
             },
-            &keypair,
+            &role_signer(AuthorityRole::Receipt, &keypair),
         )
         .expect("sign invalid delegated receipt");
 

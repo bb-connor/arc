@@ -20,12 +20,9 @@ pub(crate) fn dispatch_did(command: DidCommands, json_output: bool) -> Result<()
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn dispatch_passport(
     command: PassportCommands,
     json_output: bool,
-    receipt_db: Option<PathBuf>,
-    budget_db: Option<PathBuf>,
     control_url: Option<String>,
     control_token: Option<String>,
 ) -> Result<(), CliError> {
@@ -44,7 +41,28 @@ pub(crate) fn dispatch_passport(
             validity_days,
             json_output,
         ),
-        PassportCommands::Create => passport::cmd_passport_create(),
+        PassportCommands::Create {
+            subject_public_key,
+            output,
+            validity_days,
+            since,
+            until,
+            receipt_log_urls,
+            require_checkpoints,
+        } => passport::cmd_passport_create(
+            &crate::trust_control::CreateAgentPassportRequest {
+                subject_public_key,
+                validity_days,
+                since,
+                until,
+                receipt_log_urls,
+                require_checkpoints,
+            },
+            &output,
+            json_output,
+            control_url.as_deref(),
+            control_token.as_deref(),
+        ),
         PassportCommands::Verify {
             input,
             at,

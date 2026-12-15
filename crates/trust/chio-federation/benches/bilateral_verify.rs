@@ -6,9 +6,10 @@ use chio_core_types::crypto::{
 use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core_types::receipt::decision::{Decision, ToolCallAction};
 use chio_core_types::receipt::kinds::TrustLevel;
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use chio_federation::bilateral_dsse::{
     sign_chio_bilateral_dsse_envelope, verify_chio_bilateral_dsse_envelope,
-    BilateralPredicateExtensions, CapabilityLeaseRef, GovernanceReceiptRef, HashRecord,
+    BilateralPredicateExtensions, CapabilityLeaseRef, GovernanceReceiptRef,
     PolicyEvaluationSummary, PolicyVerdict, ToolHostSigningKeys, TreatyBindingRef,
 };
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
@@ -101,9 +102,9 @@ fn extensions(receipt: &ChioReceipt) -> BilateralPredicateExtensions {
         governance_receipt_ref: Some(GovernanceReceiptRef {
             receipt_id: "governance-receipt-1".to_string(),
             kernel_id: "did:chio:buyer-kernel".to_string(),
-            digest: HashRecord {
-                alg: "sha256".to_string(),
-                value: "d".repeat(64),
+            body_ref: match SignedBodyRef::from_hex(&"dd".repeat(32)) {
+                Ok(body_ref) => body_ref,
+                Err(error) => panic!("failed to build benchmark governance body ref: {error}"),
             },
         }),
         consistency_anchor: Some("anchor-bilateral-benchmark".to_string()),

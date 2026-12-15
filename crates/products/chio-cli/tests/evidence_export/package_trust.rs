@@ -3,7 +3,6 @@ use super::*;
 struct Fixture {
     directory: tempfile::TempDir,
     db: PathBuf,
-    seed: PathBuf,
     package: PathBuf,
     signer: Keypair,
 }
@@ -12,10 +11,9 @@ impl Fixture {
     fn new() -> Self {
         let directory = tempfile::tempdir().test_unwrap();
         let db = directory.path().join("receipts.sqlite3");
-        let seed = directory.path().join("kernel.seed");
         let package = directory.path().join("package");
-        let signer = chio_control_plane::load_or_create_authority_keypair(&seed).test_unwrap();
-        let store = SqliteReceiptStore::open(&db).test_unwrap();
+        let signer = test_kernel_keypair();
+        let store = open_test_receipt_store(&db, &[]);
         for timestamp in [100, 101] {
             store
                 .append_chio_receipt(&receipt_with_keypair(
@@ -28,6 +26,7 @@ impl Fixture {
                 .test_unwrap();
         }
         let receipts = store.receipts_canonical_bytes_range(1, 2).test_unwrap();
+        let checkpoint_role = role_signer(AuthorityRole::Checkpoint, &test_checkpoint_keypair());
         let checkpoint = build_checkpoint(
             1,
             1,
@@ -36,14 +35,13 @@ impl Fixture {
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            &signer,
+            CheckpointSigner::new(&checkpoint_role).test_unwrap(),
         )
         .test_unwrap();
         store.store_checkpoint(&checkpoint).test_unwrap();
         Self {
             directory,
             db,
-            seed,
             package,
             signer,
         }
@@ -55,8 +53,7 @@ impl Fixture {
             .arg(&self.db)
             .args(["evidence", "export", "--admin-all", "--output"])
             .arg(&self.package)
-            .arg("--kernel-seed-file")
-            .arg(&self.seed)
+            .args(kernel_export_args(&self.db))
             .output()
             .test_unwrap()
     }
@@ -109,10 +106,15 @@ fn package_cli_requires_signing_custody_before_export_effects() {
         .arg(&fixture.db)
         .args(["evidence", "export", "--admin-all", "--output"])
         .arg(&fixture.package)
+        // Trust is complete; only the kernel's Receipt signing custody is missing.
+        .arg("--trusted-receipt-key")
+        .arg(test_kernel_keypair().public_key().to_text())
+        .arg("--trusted-checkpoint-key")
+        .arg(test_checkpoint_keypair().public_key().to_text())
         .output()
         .test_unwrap();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("--kernel-seed-file"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--kernel-receipt-seed-file"));
     assert!(!fixture.package.exists());
 }
 
@@ -120,8 +122,8 @@ fn package_cli_requires_signing_custody_before_export_effects() {
 fn package_cli_pins_signer_and_rejects_omission_with_rewritten_manifest() {
     let fixture = Fixture::new();
     require_success(&fixture.export());
-    require_success(&fixture.verify(&fixture.signer.public_key().to_hex()));
-    let wrong = fixture.verify(&Keypair::generate().public_key().to_hex());
+    require_success(&fixture.verify(&fixture.signer.public_key().to_text()));
+    let wrong = fixture.verify(&Keypair::generate().public_key().to_text());
     assert!(!wrong.status.success());
     assert!(String::from_utf8_lossy(&wrong.stderr).contains("trusted"));
     assert_eq!(wrong.status.code(), Some(50));
@@ -141,7 +143,7 @@ fn package_cli_pins_signer_and_rejects_omission_with_rewritten_manifest() {
         }
     }
     fs::write(&manifest_path, serde_json::to_vec(&manifest).test_unwrap()).test_unwrap();
-    let tampered = fixture.verify(&fixture.signer.public_key().to_hex());
+    let tampered = fixture.verify(&fixture.signer.public_key().to_text());
     assert!(!tampered.status.success());
     assert!(String::from_utf8_lossy(&tampered.stderr).contains("manifest"));
     assert_eq!(tampered.status.code(), Some(20));
@@ -165,7 +167,7 @@ fn package_cli_import_exits_with_the_verify_classes() {
             .output()
             .test_unwrap()
     };
-    let wrong = import(&Keypair::generate().public_key().to_hex());
+    let wrong = import(&Keypair::generate().public_key().to_text());
     assert_eq!(wrong.status.code(), Some(50));
 
     let manifest_path = fixture.package.join("manifest.json");
@@ -173,13 +175,12 @@ fn package_cli_import_exits_with_the_verify_classes() {
         serde_json::from_slice(&fs::read(&manifest_path).test_unwrap()).test_unwrap();
     manifest["exportedAt"] = (manifest["exportedAt"].as_u64().test_unwrap() + 1).into();
     fs::write(&manifest_path, serde_json::to_vec(&manifest).test_unwrap()).test_unwrap();
-    let tampered = import(&fixture.signer.public_key().to_hex());
+    let tampered = import(&fixture.signer.public_key().to_text());
     assert_eq!(tampered.status.code(), Some(20));
 
     let imported = fixture.directory.path().join("imported.sqlite3");
     let share = imported.exists().then(|| {
-        SqliteReceiptStore::open(&imported)
-            .test_unwrap()
+        open_test_receipt_store(&imported, &[])
             .get_federated_share_for_capability("cap-package-trust")
             .test_unwrap()
     });
@@ -190,7 +191,7 @@ fn package_cli_import_exits_with_the_verify_classes() {
 fn package_cli_requires_exact_external_anchor_binding() {
     use chio_core::receipt::checkpoint::*;
     let fixture = Fixture::new();
-    let store = SqliteReceiptStore::open(&fixture.db).test_unwrap();
+    let store = open_test_receipt_store(&fixture.db, &[]);
     let checkpoint = store.load_checkpoint_by_seq(1).test_unwrap().test_unwrap();
     let binding = CheckpointPublicationTrustAnchorBinding {
         publication_identity: CheckpointPublicationIdentity::new(
@@ -211,7 +212,7 @@ fn package_cli_requires_exact_external_anchor_binding() {
     let anchor = serde_json::to_value(&binding).test_unwrap();
     require_success(&fixture.export());
 
-    let key = fixture.signer.public_key().to_hex();
+    let key = fixture.signer.public_key().to_text();
     let unanchored = fixture.verify(&key);
     require_success(&unanchored);
     let report: serde_json::Value = serde_json::from_slice(&unanchored.stdout).test_unwrap();
@@ -281,7 +282,10 @@ pub(super) fn verify_remote_import_boundary(
     });
     let trust = json!({
         "schema": "chio.verifier-trust.v1",
-        "kernels": [{"receipt": fixture_keypair().public_key().to_hex()}],
+        "kernels": [{
+            "receipt": test_kernel_keypair().public_key().to_text(),
+            "checkpoint": test_checkpoint_keypair().public_key().to_text(),
+        }],
         "exchange_keys": [],
         "root_policy_keys": [],
     });
@@ -300,7 +304,7 @@ pub(super) fn verify_remote_import_boundary(
     const TRUST_INVALID: &str = "urn:chio:error:attest:bundle-trust-invalid [attest:error]";
     const TRUST_INVALID_HELP: &str =
         "Fix the trust file: schema const, key bounds, unique keys, no weak keys, no key in two roles.";
-    let store = SqliteReceiptStore::open(db).test_unwrap();
+    let store = open_test_receipt_store(db, &[]);
     let refused = |body: String, status: reqwest::StatusCode, error: &str| {
         let response = client
             .post(&endpoint)
@@ -391,7 +395,7 @@ pub(super) fn verify_remote_import_boundary(
 
     let mut wrong_trust = request.clone();
     wrong_trust["trust"]["kernels"] =
-        json!([{"receipt": Keypair::generate().public_key().to_hex()}]);
+        json!([{"receipt": Keypair::generate().public_key().to_text()}]);
     let response = client
         .post(&endpoint)
         .bearer_auth(token)

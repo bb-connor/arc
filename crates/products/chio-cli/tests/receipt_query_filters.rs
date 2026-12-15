@@ -152,14 +152,14 @@ fn test_agent_subject_filter_via_http() {
     let issuer_kp = Keypair::generate();
     let agent1_kp = Keypair::generate();
     let agent2_kp = Keypair::generate();
-    let agent1_hex = agent1_kp.public_key().to_hex();
+    let agent1_hex = agent1_kp.public_key().id().to_hex();
 
     // Two capability tokens, one per agent
     let cap1 = make_capability_token("cap-agent1", &agent1_kp, &issuer_kp);
     let cap2 = make_capability_token("cap-agent2", &agent2_kp, &issuer_kp);
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open store");
+        let store = open_test_receipt_store(&receipt_db_path, &[issuer_kp.public_key()]);
         store
             .record_capability_snapshot(&cap1, None)
             .expect("record cap1");
@@ -263,13 +263,13 @@ fn test_agent_receipts_endpoint() {
     let issuer_kp = Keypair::generate();
     let agent1_kp = Keypair::generate();
     let agent2_kp = Keypair::generate();
-    let agent1_hex = agent1_kp.public_key().to_hex();
+    let agent1_hex = agent1_kp.public_key().id().to_hex();
 
     let cap1 = make_capability_token("cap-ar-agent1", &agent1_kp, &issuer_kp);
     let cap2 = make_capability_token("cap-ar-agent2", &agent2_kp, &issuer_kp);
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open store");
+        let store = open_test_receipt_store(&receipt_db_path, &[issuer_kp.public_key()]);
         store
             .record_capability_snapshot(&cap1, None)
             .expect("record cap1");

@@ -130,7 +130,6 @@ impl<'a> ActiveDefenseReceiptIngest<'a> {
             .ok_or(ActiveDefenseIngestError::UntrustedReceipt)?;
         if !matches!(receipt.verify_signature(&key), Ok(true))
             || chio_receipt_id(&receipt.body()).ok().as_deref() != Some(receipt.id.as_str())
-            || !matches!(receipt.action.verify_hash(), Ok(true))
         {
             return Err(ActiveDefenseIngestError::UntrustedReceipt);
         }

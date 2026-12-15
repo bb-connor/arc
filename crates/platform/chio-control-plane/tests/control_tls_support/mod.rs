@@ -2,7 +2,6 @@ use chio_control_plane::test_keys;
 use chio_control_plane::trust_control::{
     caller_credentials::TrustAccess, serve, TrustServiceConfig,
 };
-use chio_core::crypto::AuthorityRole;
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
@@ -60,6 +59,7 @@ pub fn service() -> TestResult<Service> {
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         trusted_certifier_keys_file: None,
+        trusted_checkpoint_keys_file: None,
         certification_discovery_file: None,
         issuance_policy: None,
         runtime_assurance_policy: None,

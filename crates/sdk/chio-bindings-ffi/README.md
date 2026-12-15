@@ -75,8 +75,37 @@ Do not derive pins, expected role, signer, schema or server from the artifact.
   no sealed history, replay permission or execution authority.
 - `chio_verify_signed_manifest_json` checks a pinned manifest for the expected server.
 
-There is no seed, signing or custody issuance export. Integration requires
-the migrated artifact types and approved cross-language vectors.
+## Seeds and signing
+
+SDKs that sign (Python today) use these ML-DSA-87 exports. Each is a thin
+wrapper over the Rust signer in `chio-binding-helpers`.
+
+- `chio_generate_seed(seed_out, seed_out_len)` fills a caller-owned buffer of
+  exactly `CHIO_FFI_SEED_LEN` (32) bytes from the operating system's random
+  source. A shorter buffer is refused with `CHIO_FFI_ERROR_BUFFER_TOO_SMALL`,
+  and a longer one with `CHIO_FFI_ERROR_INVALID_SEED`. Every refusal leaves the
+  whole buffer zeroed, except a length above `isize::MAX`, which is not a
+  valid buffer and is refused without being touched. If the operating
+  system's random source fails, the call ends the process (fail closed; no
+  weaker source is used), so it never returns an unseeded buffer. The caller
+  owns the seed and must zeroize it after use.
+- `chio_public_key_from_seed(seed, seed_len)` returns the `pk1.` text.
+- `chio_key_id(public_key)` returns the 64-hex KeyId.
+- `chio_signing_input(schema_id, input_json)` returns the 152 wrapper bytes.
+  This is the one export whose data is raw bytes, not UTF-8 text: read
+  exactly `data.len` bytes; it is not a C string.
+- `chio_sign_json(schema_id, input_json, role, seed, seed_len)` signs under
+  `role` (a closed snake_case role name). A schema whose registered role is
+  not `role` is refused with `CHIO_FFI_ERROR_ROLE_REFUSED_SCHEMA` before any
+  signing. It returns the JSON `{schema_id, canonical_json, key_id,
+  signature}`. Signing is hedged, so signature bytes differ on every call.
+
+- `chio_is_valid_public_key`, `chio_is_valid_signature` and
+  `chio_is_valid_key_id` return `"true"` or `"false"` for the exact canonical
+  `pk1.`, `sig1.` and lowercase-hex KeyId text.
+
+A seed is read in place and never copied into a returned buffer. There is no
+custody issuance export.
 
 ## Related
 

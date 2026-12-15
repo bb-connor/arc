@@ -23,7 +23,7 @@ fn test_receipt_query_surfaces_governed_transaction_metadata() {
     let budget_db_path = dir.join("budgets.sqlite3");
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&make_governed_receipt(
                 "r-governed-1",
@@ -109,7 +109,7 @@ fn test_receipt_query_surfaces_x402_payment_metadata() {
     let budget_db_path = dir.join("budgets.sqlite3");
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&make_governed_x402_receipt(
                 "r-x402-1",
@@ -189,7 +189,7 @@ fn test_receipt_query_surfaces_acp_payment_metadata() {
     let budget_db_path = dir.join("budgets.sqlite3");
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
         store
             .append_chio_receipt(&make_governed_acp_receipt(
                 "r-acp-1",

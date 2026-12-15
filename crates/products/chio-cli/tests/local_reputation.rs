@@ -1,19 +1,19 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-#[path = "support/trust_access.rs"]
-mod trust_access;
+mod support;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chio_core::capability::{
-    attenuation::{DelegationLink, DelegationLinkBody},
+    attenuation::{scope_hash, DelegationLink, DelegationLinkBody},
     scope::{ChioScope, MonetaryAmount, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
-use chio_core::receipt::evidence::{CapabilitySnapshot, CapabilitySnapshotProvenance};
+use chio_core::crypto::{AuthorityRole, Keypair};
+use chio_core::ppm::Ppm;
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     metadata::ReceiptAttributionMetadata,
@@ -25,13 +25,16 @@ use chio_credentials::{
     PortableReputationSummaryIssueRequest, PortableReputationWeightingProfile,
     SignedPortableNegativeEvent, SignedPortableReputationSummary,
 };
-use chio_kernel::{
-    BudgetStore, CapabilityAuthority, FederatedEvidenceShareImport, LocalCapabilityAuthority,
-    ReceiptStore, StoredToolReceipt,
-};
-use chio_store_sqlite::{SqliteBudgetStore, SqliteCapabilityAuthority, SqliteReceiptStore};
+use chio_kernel::{BudgetStore, FederatedEvidenceShareImport, ReceiptStore, StoredToolReceipt};
+use chio_store_sqlite::SqliteBudgetStore;
 use chio_test_support::loopback::{reserve_listen_addr, skip_when_loopback_bind_denied};
 use reqwest::blocking::Client;
+use support::receipt_query::{
+    open_test_receipt_store, role_signer, test_capability_authority_keypair, test_kernel_keypair,
+    trusted_receipt_key_args,
+};
+use support::receipt_query_helpers::signed_snapshot;
+use support::trust_access;
 
 fn current_unix_secs() -> u64 {
     SystemTime::now()
@@ -94,6 +97,7 @@ fn spawn_trust_service(
             "--policy",
             policy_path.to_str().expect("policy path"),
         ])
+        .args(trusted_receipt_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -184,10 +188,10 @@ fn make_receipt(
             })),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: kernel_kp.public_key(),
-            bbs_projection_version: None,
+            signer: kernel_kp.public_key().id(),
+            subject: None,
         },
-        kernel_kp,
+        &role_signer(AuthorityRole::Receipt, kernel_kp),
     )
     .expect("sign receipt")
 }
@@ -216,25 +220,6 @@ fn imported_scope_json() -> String {
     .expect("serialize imported scope")
 }
 
-fn signed_snapshot(token: &CapabilityToken) -> CapabilitySnapshot {
-    CapabilitySnapshot {
-        capability_id: token.id.clone(),
-        subject_key: token.subject.to_hex(),
-        issuer_key: token.issuer.to_hex(),
-        issued_at: token.issued_at,
-        expires_at: token.expires_at,
-        grants_json: serde_json::to_string(&token.scope).expect("serialize signed scope"),
-        delegation_depth: token.delegation_chain.len() as u64,
-        parent_capability_id: token
-            .delegation_chain
-            .last()
-            .map(|link| link.capability_id.clone()),
-        federated_parent_capability_id: None,
-        provenance: CapabilitySnapshotProvenance::SignedToken,
-        signed_capability: Some(token.clone()),
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn import_federated_reputation_share(
     receipt_db_path: &Path,
@@ -247,8 +232,9 @@ fn import_federated_reputation_share(
     kernel_kp: &Keypair,
 ) {
     let remote_signer_kp = Keypair::generate();
-    let remote_signer = remote_signer_kp.public_key().to_hex();
-    let subject_key = subject_keypair.public_key().to_hex();
+    let remote_signer = remote_signer_kp.public_key().to_text();
+    let remote_issuer = remote_signer_kp.public_key().id().to_hex();
+    let subject_key = subject_keypair.public_key().id().to_hex();
     let root_capability_id = format!("{share_id}-root");
     let delegate_capability_id = format!("{share_id}-delegate");
     let scope_json = imported_scope_json();
@@ -256,21 +242,21 @@ fn import_federated_reputation_share(
     let root_token = CapabilityToken::sign(
         CapabilityTokenBody {
             id: root_capability_id,
-            issuer: remote_signer_kp.public_key(),
-            subject: subject_keypair.public_key(),
+            issuer: remote_signer_kp.public_key().id(),
+            subject: subject_keypair.public_key().id(),
             scope: scope.clone(),
             issued_at: exported_at.saturating_sub(1_800),
             expires_at: exported_at.saturating_add(86_400),
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        &remote_signer_kp,
+        &role_signer(AuthorityRole::Capability, &remote_signer_kp),
     )
     .expect("sign imported root capability");
     let mut delegate_body = CapabilityTokenBody {
         id: delegate_capability_id.clone(),
-        issuer: subject_keypair.public_key(),
-        subject: subject_keypair.public_key(),
+        issuer: subject_keypair.public_key().id(),
+        subject: subject_keypair.public_key().id(),
         scope,
         issued_at: exported_at.saturating_sub(900),
         expires_at: exported_at.saturating_add(43_200),
@@ -281,22 +267,30 @@ fn import_federated_reputation_share(
         DelegationLink::sign(
             DelegationLinkBody {
                 capability_id: root_token.id.clone(),
-                delegator: subject_keypair.public_key(),
-                delegatee: delegate_body.subject.clone(),
+                delegator: subject_keypair.public_key().id(),
+                delegatee: delegate_body.subject,
                 attenuations: Vec::new(),
                 timestamp: delegate_body.issued_at,
-                scope_hash: None,
+                scope_hash: scope_hash(&delegate_body.scope).expect("hash delegated scope"),
                 aggregate_budget: None,
                 cumulative_approval: None,
             },
-            subject_keypair,
+            &role_signer(AuthorityRole::Subject, subject_keypair),
         )
         .expect("sign imported delegation link"),
     );
-    let delegate_token = CapabilityToken::sign(delegate_body, subject_keypair)
-        .expect("sign imported delegated capability");
+    let delegate_token = CapabilityToken::sign(
+        delegate_body,
+        &role_signer(AuthorityRole::Capability, subject_keypair),
+    )
+    .expect("sign imported delegated capability");
 
-    let store = SqliteReceiptStore::open(receipt_db_path).expect("open receipt store");
+    // The imported lineage verifies under its own issuers: the remote root
+    // issuer and the delegating subject.
+    let store = open_test_receipt_store(
+        receipt_db_path,
+        &[remote_signer_kp.public_key(), subject_keypair.public_key()],
+    );
     store
         .import_federated_evidence_share(&FederatedEvidenceShareImport {
             share_id: share_id.to_string(),
@@ -318,7 +312,7 @@ fn import_federated_reputation_share(
                         &format!("{share_id}-receipt-1"),
                         &delegate_capability_id,
                         &subject_key,
-                        &remote_signer,
+                        &remote_issuer,
                         exported_at.saturating_sub(300),
                         kernel_kp,
                     ),
@@ -329,7 +323,7 @@ fn import_federated_reputation_share(
                         &format!("{share_id}-receipt-2"),
                         &delegate_capability_id,
                         &subject_key,
-                        &remote_signer,
+                        &remote_issuer,
                         exported_at.saturating_sub(60),
                         kernel_kp,
                     ),
@@ -349,11 +343,14 @@ fn seed_subject_history(
     subject_kp: &Keypair,
     kernel_kp: &Keypair,
 ) -> String {
-    let authority = LocalCapabilityAuthority::new(Keypair::generate());
-    let capability = authority
-        .issue_capability(
-            &subject_kp.public_key(),
-            ChioScope {
+    let authority = test_capability_authority_keypair();
+    let issued_at = current_unix_secs();
+    let capability = CapabilityToken::sign(
+        CapabilityTokenBody {
+            id: format!("rep-capability-{issued_at}"),
+            issuer: authority.public_key().id(),
+            subject: subject_kp.public_key().id(),
+            scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "filesystem".to_string(),
                     tool_name: "read_file".to_string(),
@@ -373,17 +370,22 @@ fn seed_subject_history(
                 resource_grants: Vec::new(),
                 prompt_grants: Vec::new(),
             },
-            300,
-        )
-        .expect("issue capability");
+            issued_at,
+            expires_at: issued_at.saturating_add(300),
+            delegation_chain: Vec::new(),
+            aggregate_invocation_budget: None,
+        },
+        &role_signer(AuthorityRole::Capability, &authority),
+    )
+    .expect("issue capability");
 
-    let receipt_store = SqliteReceiptStore::open(receipt_db_path).expect("open receipt store");
+    let receipt_store = open_test_receipt_store(receipt_db_path, &[]);
     receipt_store
         .record_capability_snapshot(&capability, None)
         .expect("record capability snapshot");
 
-    let subject_key = subject_kp.public_key().to_hex();
-    let issuer_key = authority.authority_public_key().unwrap().to_hex();
+    let subject_key = subject_kp.public_key().id().to_hex();
+    let issuer_key = authority.public_key().id().to_hex();
     receipt_store
         .append_chio_receipt(&make_receipt(
             "rep-1",
@@ -430,10 +432,7 @@ fn trust_service_exposes_local_reputation_scorecard() {
     let budget_db_path = dir.join("budgets.sqlite3");
     let policy_path = fixture_path("hushspec-reputation.yaml");
 
-    let kernel_kp = SqliteCapabilityAuthority::open(&authority_db_path)
-        .expect("open authority db")
-        .local_keypair()
-        .expect("recover authority kernel keypair");
+    let kernel_kp = test_kernel_keypair();
     let subject_kp = Keypair::generate();
     let subject_hex =
         seed_subject_history(&receipt_db_path, &budget_db_path, &subject_kp, &kernel_kp);
@@ -505,10 +504,7 @@ fn trust_service_exposes_reputation_compare_over_http() {
     let signing_seed_path = dir.join("authority-seed.txt");
     let policy_path = fixture_path("hushspec-reputation.yaml");
 
-    let kernel_kp = SqliteCapabilityAuthority::open(&authority_db_path)
-        .expect("open authority db")
-        .local_keypair()
-        .expect("recover authority kernel keypair");
+    let kernel_kp = test_kernel_keypair();
     let subject_kp = Keypair::generate();
     let subject_hex =
         seed_subject_history(&receipt_db_path, &budget_db_path, &subject_kp, &kernel_kp);
@@ -787,10 +783,7 @@ fn cli_reputation_compare_supports_control_service_local_view() {
     let signing_seed_path = dir.join("authority-seed.txt");
     let policy_path = fixture_path("hushspec-reputation.yaml");
 
-    let kernel_kp = SqliteCapabilityAuthority::open(&authority_db_path)
-        .expect("open authority db")
-        .local_keypair()
-        .expect("recover authority kernel keypair");
+    let kernel_kp = test_kernel_keypair();
     let subject_kp = Keypair::generate();
     let subject_hex =
         seed_subject_history(&receipt_db_path, &budget_db_path, &subject_kp, &kernel_kp);
@@ -873,10 +866,7 @@ fn trust_service_reputation_views_include_imported_trust_provenance() {
     let signing_seed_path = dir.join("authority-seed.txt");
     let policy_path = fixture_path("hushspec-reputation.yaml");
 
-    let kernel_kp = SqliteCapabilityAuthority::open(&authority_db_path)
-        .expect("open authority db")
-        .local_keypair()
-        .expect("recover authority kernel keypair");
+    let kernel_kp = test_kernel_keypair();
     let subject_kp = Keypair::generate();
     let subject_hex =
         seed_subject_history(&receipt_db_path, &budget_db_path, &subject_kp, &kernel_kp);
@@ -973,10 +963,7 @@ fn trust_service_portable_reputation_issue_and_evaluate_respects_local_weighting
     let budget_db_path = dir.join("budgets.sqlite3");
     let policy_path = fixture_path("hushspec-reputation.yaml");
 
-    let kernel_kp = SqliteCapabilityAuthority::open(&authority_db_path)
-        .expect("open authority db")
-        .local_keypair()
-        .expect("recover authority kernel keypair");
+    let kernel_kp = test_kernel_keypair();
     let subject_kp = Keypair::generate();
     let subject_hex =
         seed_subject_history(&receipt_db_path, &budget_db_path, &subject_kp, &kernel_kp);
@@ -1013,9 +1000,8 @@ fn trust_service_portable_reputation_issue_and_evaluate_respects_local_weighting
         .expect("issue portable reputation summary")
         .json()
         .expect("parse portable reputation summary");
-    let issuer_operator_id = summary.body.issuer_operator_id.as_str();
-    let issuer_weight_key = issuer_operator_id.to_string();
-    let imported_positive = summary.body.effective_score;
+    let issuer = summary.signer;
+    let imported_positive = summary.body.effective_score_ppm;
 
     let event: SignedPortableNegativeEvent = client
         .post(format!("{base_url}/v1/reputation/portable/events/issue"))
@@ -1023,7 +1009,7 @@ fn trust_service_portable_reputation_issue_and_evaluate_respects_local_weighting
         .json(&PortableNegativeEventIssueRequest {
             subject_key: subject_hex.clone(),
             kind: PortableNegativeEventKind::PolicyViolation,
-            severity: 0.4,
+            severity_ppm: Ppm::from_const(400_000),
             observed_at: now.saturating_sub(120),
             published_at: Some(now.saturating_sub(60)),
             expires_at: Some(now.saturating_add(3_600)),
@@ -1039,9 +1025,6 @@ fn trust_service_portable_reputation_issue_and_evaluate_respects_local_weighting
         .expect("issue portable negative event")
         .json()
         .expect("parse portable negative event");
-    let issuer_weights = serde_json::json!({
-        issuer_weight_key: 0.75
-    });
 
     let evaluation: PortableReputationEvaluation = client
         .post(format!("{base_url}/v1/reputation/portable/evaluate"))
@@ -1052,12 +1035,12 @@ fn trust_service_portable_reputation_issue_and_evaluate_respects_local_weighting
             negative_events: vec![event],
             weighting_profile: PortableReputationWeightingProfile {
                 profile_id: "local-profile".to_string(),
-                allowed_issuer_operator_ids: vec![issuer_operator_id.to_string()],
-                issuer_weights: serde_json::from_value(issuer_weights).expect("issuer weights"),
+                allowed_issuers: BTreeSet::from([issuer]),
+                issuer_weights: BTreeMap::from([(issuer, 3)]),
                 max_summary_age_secs: 3600,
                 max_event_age_secs: 3600,
                 reject_probationary: false,
-                negative_event_weight: 0.5,
+                negative_event_weight_ppm: Ppm::from_const(500_000),
                 blocking_event_kinds: vec![PortableNegativeEventKind::FraudSignal],
             },
             evaluated_at: Some(now),
@@ -1070,11 +1053,14 @@ fn trust_service_portable_reputation_issue_and_evaluate_respects_local_weighting
     assert_eq!(evaluation.accepted_negative_event_count, 1);
     assert_eq!(evaluation.rejected_summary_count, 0);
     assert_eq!(evaluation.rejected_negative_event_count, 0);
-    assert_eq!(evaluation.imported_positive_score, Some(imported_positive));
-    assert!(evaluation.negative_event_penalty > 0.0);
+    assert_eq!(
+        evaluation.imported_positive_score_ppm,
+        Some(imported_positive)
+    );
+    assert!(evaluation.negative_event_penalty_ppm > Ppm::ZERO);
     assert!(
         evaluation
-            .effective_score
+            .effective_score_ppm
             .expect("effective score should be present")
             < imported_positive
     );
@@ -1089,12 +1075,13 @@ fn trust_service_portable_reputation_issue_and_evaluate_respects_local_weighting
             negative_events: Vec::new(),
             weighting_profile: PortableReputationWeightingProfile {
                 profile_id: "reject-issuer".to_string(),
-                allowed_issuer_operator_ids: vec!["https://other.example".to_string()],
+                // Only another issuer's key is allowed.
+                allowed_issuers: BTreeSet::from([Keypair::from_seed(&[73; 32]).public_key().id()]),
                 issuer_weights: Default::default(),
                 max_summary_age_secs: 3600,
                 max_event_age_secs: 3600,
                 reject_probationary: false,
-                negative_event_weight: 0.5,
+                negative_event_weight_ppm: Ppm::from_const(500_000),
                 blocking_event_kinds: Vec::new(),
             },
             evaluated_at: Some(now),
@@ -1105,7 +1092,7 @@ fn trust_service_portable_reputation_issue_and_evaluate_respects_local_weighting
         .expect("parse rejected portable reputation evaluation");
     assert_eq!(rejected.accepted_summary_count, 0);
     assert_eq!(rejected.rejected_summary_count, 1);
-    assert!(rejected.effective_score.is_none());
+    assert!(rejected.effective_score_ppm.is_none());
     assert_eq!(
         rejected.findings[0].code,
         PortableReputationFindingCode::IssuerNotAllowed

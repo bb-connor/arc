@@ -54,10 +54,6 @@ async fn next_event<T: 'static>(
     }
 }
 
-pub(super) fn cleanup_socket_for_export(db: &rusqlite::Connection) -> Result<(), CliError> {
-    socket::cleanup_for_export(db)
-}
-
 /// Read completion from the bound journal while the caller owns the stopped host.
 pub(super) fn completed_snapshot(host: &Host, path: &Path) -> Result<serde_json::Value, CliError> {
     if !host.lease.directory.path().join("runner.db").is_file() {
@@ -535,6 +531,9 @@ fn ready_indices(
     }
     Ok(ready)
 }
+
+#[cfg(test)]
+mod test_enrollment;
 
 #[cfg(test)]
 mod tests {

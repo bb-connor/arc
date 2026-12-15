@@ -129,21 +129,6 @@ pub fn security_receipt_authority(
     Ok(Arc::new(authority))
 }
 
-/// Write the authority seed file a seed-file trust service reads, holding
-/// `seed`'s key, and return that keypair. The file is written private and
-/// atomically, as an operator provisions it; tests never generate a seed.
-///
-/// # Errors
-/// Refuse a write that does not complete.
-pub fn write_authority_seed_file(
-    path: &std::path::Path,
-    seed: u8,
-) -> Result<Keypair, TestKeysError> {
-    let keypair = keypair(seed);
-    crate::write_private_file_atomically(path, format!("{}\n", keypair.seed_hex()).as_bytes())?;
-    Ok(keypair)
-}
-
 /// Kernel installation inputs whose Receipt slot signs with `receipt`
 /// (Dispatch seed 42, Capability seed 43, Checkpoint seed 44).
 pub fn kernel_inputs(
@@ -175,4 +160,23 @@ pub fn kernel_inputs_with_capability(
         capability_issuers: chio_core::crypto::KeySet::default(),
         capability_trust_roots: std::collections::BTreeMap::new(),
     })
+}
+
+
+/// Write the authority seed file a seed-file trust service reads, holding
+/// `seed`'s key, and return that keypair. The file is written private and
+/// atomically, as an operator provisions it; tests never generate a seed.
+///
+/// # Errors
+/// Refuse a write that does not complete.
+pub fn write_authority_seed_file(
+    path: &std::path::Path,
+    seed: u8,
+) -> Result<Keypair, TestKeysError> {
+    let keypair = keypair(seed);
+    crate::durable_admission::write_private_file_atomically(
+        path,
+        format!("{}\n", keypair.seed_hex()).as_bytes(),
+    )?;
+    Ok(keypair)
 }

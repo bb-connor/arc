@@ -96,11 +96,10 @@ pub(super) fn prepare_call(
         .runtime
         .registry()
         .with_process_signer(process, |parent, signer| {
-            let subject = signer.public_key().map_err(error)?;
+            let subject = chio_core_types::crypto::Signer::public_key(signer).map_err(error)?;
             if capability.body.parent_capability_id != parent.id
                 || subject.id() != parent.subject
-                || capability.body.subject.id() != parent.subject
-                || capability.body.subject.as_bytes() != subject.as_bytes()
+                || capability.body.subject != parent.subject
                 || now < parent.issued_at
                 || now >= parent.expires_at
             {
@@ -118,6 +117,8 @@ pub(super) fn prepare_call(
             .map_err(error)?;
             Ok(BrokerExecuteRequest {
                 schema: chio_secret_broker::protocol::BROKER_EXECUTE_SCHEMA.into(),
+                keys: chio_secret_broker::protocol::SubjectKey::new(subject.id(), subject)
+                    .map_err(error)?,
                 capability,
                 request,
                 proof,

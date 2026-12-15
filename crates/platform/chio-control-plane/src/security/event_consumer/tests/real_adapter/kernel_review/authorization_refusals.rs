@@ -3,7 +3,6 @@ use chio_core::crypto::AuthorityRole;
 use chio_kernel::{
     ActiveResponseAdmissionRequest, ActiveResponseAuthorizationRequest, KernelError,
 };
-use chio_test_support::prelude::TestResultOk;
 
 fn signed_request(
     fixture: &RealAdapterFixture,
@@ -42,18 +41,13 @@ fn signed_request(
     let mut proposal_body = original.threshold_proposal().test_unwrap().body().clone();
     proposal_body.governed_intent_hash = approval_hash.to_owned();
     proposal_body.authorizing_capability_digest = capability_hash;
-    let policy_seed = kernel_fixture::THRESHOLD_POLICY_AUTHORITY_SEED[0];
-    let proposal = ThresholdApprovalProposal::sign(
-        proposal_body,
-        &crate::test_keys::capability_signer(policy_seed),
-    )
-    .test_unwrap();
+    // Only the kernel's own Capability slot signs a threshold proposal.
+    let snapshot = fixture.runtime.kernel.authority_snapshot();
+    let proposal =
+        ThresholdApprovalProposal::sign(proposal_body, snapshot.authorities().capability())
+            .test_unwrap();
     assert!(proposal
-        .verify_signature(
-            &crate::test_keys::key_id(policy_seed),
-            &crate::test_keys::pins(&[(AuthorityRole::Capability, policy_seed)])
-                .test_expect("test role pins"),
-        )
+        .verify_signature(&fixture.threshold_policy_authority.id(), &*snapshot)
         .test_unwrap());
     let approver_seed = kernel_fixture::APPROVER_SEED[0];
     let tokens: Vec<_> = original

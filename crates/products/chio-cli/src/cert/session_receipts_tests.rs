@@ -19,7 +19,9 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 struct Fixture {
     _directory: tempfile::TempDir,
     path: std::path::PathBuf,
-    seed: std::path::PathBuf,
+    /// The kernel Receipt role seed file the certificate signs with; its
+    /// key is the one the fixture receipts are signed and trusted under.
+    kernel_roles: crate::KernelRoleSeedFiles,
     output: std::path::PathBuf,
     key: chio_core::Keypair,
     checkpoint_key: chio_core::Keypair,
@@ -29,9 +31,16 @@ struct Fixture {
 fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("actual-chio-store.sqlite3");
-    let seed = directory.path().join("authority.seed");
+    let seed = directory.path().join("receipt.seed");
     let output = directory.path().join("certificate.json");
-    std::fs::write(&seed, "2a".repeat(32))?;
+    std::fs::write(
+        &seed,
+        chio_keyring::seed_file::RoleSeed::encode(
+            chio_keyring::seed_file::SeedBinding::Role(AuthorityRole::Receipt),
+            &[42; 32],
+        )
+        .as_slice(),
+    )?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -54,7 +63,11 @@ fn fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
     Ok(Fixture {
         _directory: directory,
         path,
-        seed,
+        kernel_roles: crate::KernelRoleSeedFiles {
+            receipt_seed_file: Some(seed),
+            receipt_key: Some(key.public_key()),
+            ..crate::KernelRoleSeedFiles::default()
+        },
         output,
         key,
         checkpoint_key,
@@ -174,7 +187,7 @@ fn generate(f: &Fixture) -> Result<ComplianceCertificate, Box<dyn std::error::Er
         receipt_db: &f.path,
         budget_limit: 0,
         output: Some(&f.output),
-        authority_seed_file: Some(&f.seed),
+        kernel_roles: &f.kernel_roles,
         session_keys: &session_keys(),
         json_output: true,
         profile_path: None,
@@ -439,7 +452,7 @@ fn session_receipts_explicit_profile_checks_real_tool_targets_and_guard_evidence
         receipt_db: &f.path,
         budget_limit: 0,
         output: Some(&f.output),
-        authority_seed_file: Some(&f.seed),
+        kernel_roles: &f.kernel_roles,
         session_keys: &session_keys(),
         json_output: true,
         profile_path: Some(&profile_path),
