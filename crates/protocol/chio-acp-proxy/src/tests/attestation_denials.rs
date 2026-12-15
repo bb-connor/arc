@@ -49,7 +49,7 @@ fn interceptor_required_attestation_blocks_when_signer_is_missing_or_fails() {
 fn kernel_capability_checker_denies_missing_and_malformed_tokens() {
     let issuer = Keypair::generate();
     let checker = test_kernel_capability_checker(
-        ChioKernel::new(test_kernel_config(&issuer)),
+        ChioKernel::new(test_kernel_config(&issuer)).expect("test kernel"),
         "proxy-server",
     );
     let request = AcpCapabilityRequest {
@@ -97,7 +97,7 @@ fn kernel_capability_checker_enforces_time_bounds_and_scope() {
     let subject = Keypair::generate();
     let now = now_secs();
     let shared = Arc::new(Mutex::new(MockStoreState::default()));
-    let mut kernel = ChioKernel::new(test_kernel_config(&issuer));
+    let mut kernel = ChioKernel::new(test_kernel_config(&issuer)).expect("test kernel");
     kernel
         .set_receipt_store(Box::new(MockReceiptStore {
             state: Arc::clone(&shared),
@@ -277,7 +277,7 @@ fn kernel_capability_checker_supports_wildcard_terminal_grants() {
     let subject = Keypair::generate();
     let now = now_secs();
     let checker = test_kernel_capability_checker(
-        ChioKernel::new(test_kernel_config(&issuer)),
+        ChioKernel::new(test_kernel_config(&issuer)).expect("test kernel"),
         "proxy-server",
     );
     let token = make_capability_token(
@@ -323,7 +323,7 @@ fn kernel_capability_checker_requires_and_forwards_execution_nonce_in_strict_mod
     let issuer = Keypair::generate();
     let subject = Keypair::generate();
     let now = now_secs();
-    let mut kernel = ChioKernel::new(test_kernel_config(&issuer));
+    let mut kernel = ChioKernel::new(test_kernel_config(&issuer)).expect("test kernel");
     let cfg = ExecutionNonceConfig {
         nonce_ttl_secs: 30,
         nonce_store_capacity: 1024,
@@ -381,7 +381,7 @@ fn interceptor_strict_nonce_preflight_returns_nonce_then_forwards_once() {
     let issuer = Keypair::generate();
     let subject = Keypair::generate();
     let now = now_secs();
-    let mut kernel = ChioKernel::new(test_kernel_config(&issuer));
+    let mut kernel = ChioKernel::new(test_kernel_config(&issuer)).expect("test kernel");
     let cfg = ExecutionNonceConfig {
         nonce_ttl_secs: 30,
         nonce_store_capacity: 1024,
@@ -474,7 +474,7 @@ fn kernel_capability_checker_rejects_untrusted_and_tampered_tokens() {
     let subject = Keypair::generate();
     let now = now_secs();
     let trusted_checker = test_kernel_capability_checker(
-        ChioKernel::new(test_kernel_config(&issuer)),
+        ChioKernel::new(test_kernel_config(&issuer)).expect("test kernel"),
         "proxy-server",
     );
 
@@ -490,7 +490,7 @@ fn kernel_capability_checker_rejects_untrusted_and_tampered_tokens() {
 
     let untrusted_issuer = Keypair::generate();
     let untrusted_checker = test_kernel_capability_checker(
-        ChioKernel::new(test_kernel_config(&untrusted_issuer)),
+        ChioKernel::new(test_kernel_config(&untrusted_issuer)).expect("test kernel"),
         "proxy-server",
     );
     let request = AcpCapabilityRequest {

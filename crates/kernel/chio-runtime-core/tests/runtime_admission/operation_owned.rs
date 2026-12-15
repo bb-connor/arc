@@ -9,6 +9,7 @@ use chio_core_types::crypto::{AuthorityRole, KeySet, RoleSigner};
 use chio_kernel::{
     AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig, Verdict,
 };
+use chio_kernel::test_support::RetainedTestOrigins;
 use chio_store_sqlite::SqliteAuthorityStore;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -82,6 +83,8 @@ pub(super) struct Fixture {
     pub(super) binding: RuntimeParticipantAuthorityBindingV1,
     pub(super) request: ToolCallRequest,
     pub(super) invocations: Arc<AtomicU64>,
+    /// In-memory original admission custody. A reopened fixture keeps it.
+    pub(super) origins: Arc<RetainedTestOrigins>,
 }
 
 // A crash worker borrows its parent's private directory. Only the parent owns
@@ -140,6 +143,7 @@ impl Fixture {
             binding,
             request,
             invocations,
+            origins,
         } = self;
         drop(source);
         drop(authority);
@@ -159,6 +163,7 @@ impl Fixture {
             binding,
             request,
             invocations,
+            origins,
         })
     }
 
@@ -237,6 +242,7 @@ impl Fixture {
             binding,
             request,
             invocations: Arc::new(AtomicU64::new(0)),
+            origins: RetainedTestOrigins::new(),
         })
     }
 
@@ -318,6 +324,8 @@ impl Fixture {
                 Arc::new(self.authority.admission_operation_store()),
                 Arc::new(self.authority.tool_outcome_store()),
                 self.authority.mutation_fence(),
+                self.origins.clone(),
+                self.origins.clone(),
             )?;
             kernel.set_budget_store_handle(Arc::new(self.authority.budget_store()));
         }
