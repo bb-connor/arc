@@ -14,6 +14,7 @@ use chio_kernel::{
 use chio_security_types::ports::IsolationEpochId;
 use chio_store_sqlite::security_state::SqliteSecurityParticipantSource;
 use chio_store_sqlite::{SqliteAuthorityStore, SqliteReceiptStore};
+use chio_test_support::prelude::TestResultOk;
 
 mod capture;
 
@@ -199,7 +200,7 @@ fn open_kernel(
     )?;
     let receipts = SqliteReceiptStore::open(
         directory.join("receipts.db"),
-        crate::test_keys::receipt_trust(&[roles.receipt_key()?]).unwrap_or_else(|error| panic!("test key fixture: {error}")),
+        crate::test_keys::receipt_trust(&[roles.receipt_key()?]).test_expect("test key fixture"),
     )?;
     receipts.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
     kernel.set_receipt_store_handle(Arc::new(receipts))?;

@@ -111,7 +111,8 @@ fn export_selection(
     authorities::EvidenceExportAuthorities {
         signer,
         signer_pin: &signer_pin,
-        receipt_trust: &crate::test_keys::receipt_trust(receipt_keys).unwrap_or_else(|error| panic!("test key fixture: {error}")),
+        receipt_trust: &crate::test_keys::receipt_trust(receipt_keys)
+            .test_expect("test key fixture"),
         checkpoint_keys: &[crate::test_keys::public_key(EXPORT_CHECKPOINT_SEED)],
     }
     .select()

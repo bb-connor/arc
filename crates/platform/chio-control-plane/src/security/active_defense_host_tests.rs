@@ -1,3 +1,4 @@
+use chio_test_support::prelude::TestResultOk;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -10,8 +11,7 @@ use crate::security::adapters::effect_port::{
 use crate::security::event_consumer::{
     AttestedFindingAdmissionArtifacts, AttestedFindingDispatchCommittedResume,
     AttestedFindingResponseCompletionProof, AttestedFindingResponseCoordinator,
-    PreparedAttestedFindingResponse,
-    ReservedAttestedFindingResponsePlan,
+    PreparedAttestedFindingResponse, ReservedAttestedFindingResponsePlan,
 };
 use crate::security::scheduler_worker::ManualProgressClock;
 use crate::security::{
@@ -233,7 +233,6 @@ impl AttestedFindingResponseCoordinator for FailClosedResponseCoordinator {
         Err(PortError::integrity_failure())
     }
 
-
     fn terminate_never_committed(
         &self,
         _: &chio_security_types::ResponsePlan,
@@ -301,7 +300,8 @@ impl HostFixture {
         let receipt_store = Arc::new(
             SqliteReceiptStore::open(
                 directory.path().join("receipts.sqlite"),
-                crate::test_keys::receipt_trust(&[crate::test_keys::public_key(RECEIPT_SEED)]).unwrap_or_else(|error| panic!("test key fixture: {error}")),
+                crate::test_keys::receipt_trust(&[crate::test_keys::public_key(RECEIPT_SEED)])
+                    .test_expect("test key fixture"),
             )
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
         );
@@ -319,7 +319,8 @@ impl HostFixture {
         );
         // Event producer 91 is independent of the executor's Receipt authority.
         let producer_key = crate::test_keys::public_key(91);
-        let signer = crate::test_keys::security_receipt_authority(RECEIPT_SEED).unwrap_or_else(|error| panic!("test key fixture: {error}"));
+        let signer = crate::test_keys::security_receipt_authority(RECEIPT_SEED)
+            .test_expect("test key fixture");
         let indexed_evidence_store: Arc<dyn IndexedSecurityEvidenceStore> = receipt_store;
         let alert_health = Arc::clone(&alert_outbox);
         let tenant_id = TenantId::new("tenant-host-lifecycle")

@@ -1,6 +1,6 @@
 //! Owned process death at report commit and recovery, using the production planner.
 use super::response_dry_run::{
-    signed_receipt_bytes, DRY_RUN_RECEIPT_SEED, DryRunFixturePolicy, DryRunStateSource,
+    signed_receipt_bytes, DryRunFixturePolicy, DryRunStateSource, DRY_RUN_RECEIPT_SEED,
 };
 use super::*;
 use crate::security::event_consumer::build_attested_finding_response_plan_publication;
@@ -125,7 +125,7 @@ fn response_process_child() -> TestResult {
     let simulator = Arc::new(crate::security::ProductionResponseSimulator::new(
         Arc::new(DryRunStateSource(state.clone())),
         receipts,
-        crate::test_keys::security_receipt_authority(DRY_RUN_RECEIPT_SEED).unwrap_or_else(|error| panic!("test key fixture: {error}")),
+        crate::test_keys::security_receipt_authority(DRY_RUN_RECEIPT_SEED)?,
         Digest32::new([0x91; 32]),
     )?);
     let coordinator = Arc::new(KernelAttestedFindingResponseCoordinator::new_unbound(

@@ -5,6 +5,7 @@ use chio_core::PublicKey;
 use chio_kernel::IndexedSecurityEvidenceStore;
 use chio_security_types::ports::{LineageFenceMaintenanceRequest, ScheduledWork};
 use chio_security_types::ResponsePlan;
+use chio_test_support::prelude::TestResultOk;
 pub(super) struct DryRunStateSource(pub(super) Arc<SqliteSecurityStateStore>);
 impl chio_security_types::response_simulation::ResponseSimulationSnapshotSource
     for DryRunStateSource
@@ -92,7 +93,8 @@ pub(super) fn dry_run_service(
         crate::security::ProductionResponseSimulator::new(
             Arc::new(DryRunStateSource(state)),
             receipts,
-            crate::test_keys::security_receipt_authority(DRY_RUN_RECEIPT_SEED).unwrap_or_else(|error| panic!("test key fixture: {error}")),
+            crate::test_keys::security_receipt_authority(DRY_RUN_RECEIPT_SEED)
+                .test_expect("test key fixture"),
             Digest32::new([0x91; 32]),
         )
         .unwrap_or_else(|e| panic!("simulation service: {e}")),
@@ -535,7 +537,8 @@ fn response_dry_run_diagnostic_preserves_integrity_class_after_uncertain_append(
         Arc::new(DiagnosticReadbackFailure {
             reads: std::sync::atomic::AtomicUsize::new(0),
         }),
-        crate::test_keys::security_receipt_authority(DRY_RUN_RECEIPT_SEED).unwrap_or_else(|error| panic!("test key fixture: {error}")),
+        crate::test_keys::security_receipt_authority(DRY_RUN_RECEIPT_SEED)
+            .test_expect("test key fixture"),
         Digest32::new([0x91; 32]),
     )
     .unwrap_or_else(|error| panic!("service: {error}"));
@@ -610,7 +613,8 @@ fn response_dry_run_diagnostic_retains_readiness_native_and_clock_failures() {
         let error = crate::security::ProductionResponseSimulator::new(
             Arc::new(DryRunStateSource(source)),
             Arc::new(DiagnosticReadinessFailure { clock }),
-            crate::test_keys::security_receipt_authority(DRY_RUN_RECEIPT_SEED).unwrap_or_else(|error| panic!("test key fixture: {error}")),
+            crate::test_keys::security_receipt_authority(DRY_RUN_RECEIPT_SEED)
+                .test_expect("test key fixture"),
             Digest32::new([0x91; 32]),
         )
         .err()
