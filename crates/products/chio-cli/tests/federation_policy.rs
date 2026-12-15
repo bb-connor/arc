@@ -1,7 +1,6 @@
 #![allow(clippy::expect_used, clippy::too_many_arguments, clippy::unwrap_used)]
 
-#[path = "support/trust_access.rs"]
-mod trust_access;
+mod support;
 
 use std::fs;
 use std::io::Read;
@@ -15,7 +14,8 @@ use chio_control_plane::federation_policy::{
     FEDERATION_ADMISSION_POLICY_RECORD_SCHEMA, FEDERATION_ADMISSION_POLICY_REGISTRY_VERSION,
 };
 use chio_core::capability::scope::{ChioScope, MonetaryAmount, Operation, ToolGrant};
-use chio_core::crypto::Keypair;
+use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core::crypto::{AuthorityRole, Keypair};
 use chio_core::federation::{
     artifacts::{FederationArtifactKind, FederationArtifactReference},
     open_admission::{
@@ -29,10 +29,15 @@ use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     metadata::ReceiptAttributionMetadata,
 };
-use chio_kernel::{BudgetStore, CapabilityAuthority, LocalCapabilityAuthority, ReceiptStore};
-use chio_store_sqlite::{SqliteBudgetStore, SqliteReceiptStore};
+use chio_kernel::{BudgetStore, ReceiptStore};
+use chio_store_sqlite::SqliteBudgetStore;
 use chio_test_support::loopback::{reserve_listen_addr, skip_when_loopback_bind_denied};
 use reqwest::blocking::Client;
+use support::receipt_query::{
+    open_test_receipt_store, role_signer, test_capability_authority_keypair, test_kernel_keypair,
+    trusted_receipt_key_args, unix_now_secs,
+};
+use support::trust_access;
 
 /// The enrolled own-organization FederationIdentity key that signs every
 /// policy record in these tests.
@@ -115,6 +120,7 @@ fn spawn_trust_service(
             "--federation-identity-key",
             &federation_identity_key(),
         ])
+        .args(trusted_receipt_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -237,8 +243,11 @@ fn make_policy_record(
         visibility_only_without_activation: true,
         note: Some("permissionless federation policy".to_string()),
     };
-    let policy = SignedFederatedOpenAdmissionPolicy::sign(artifact, &federation_identity())
-        .expect("sign open-admission policy");
+    let policy = SignedFederatedOpenAdmissionPolicy::sign(
+        artifact,
+        &role_signer(AuthorityRole::FederationIdentity, &federation_identity()),
+    )
+    .expect("sign open-admission policy");
     FederationAdmissionPolicyRecord {
         schema: FEDERATION_ADMISSION_POLICY_RECORD_SCHEMA.to_string(),
         published_at: 1_700_000_100,
@@ -256,7 +265,7 @@ fn make_receipt(
     issuer_key: &str,
     timestamp: u64,
 ) -> ChioReceipt {
-    let kernel_kp = Keypair::generate();
+    let kernel_kp = test_kernel_keypair();
     ChioReceipt::sign(
         ChioReceiptBody {
             id: id.to_string(),
@@ -288,10 +297,10 @@ fn make_receipt(
             })),
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: kernel_kp.public_key(),
-            bbs_projection_version: None,
+            signer: kernel_kp.public_key().id(),
+            subject: None,
         },
-        &kernel_kp,
+        &role_signer(AuthorityRole::Receipt, &kernel_kp),
     )
     .expect("sign receipt")
 }
@@ -301,11 +310,14 @@ fn seed_subject_history(
     budget_db_path: &Path,
     subject_kp: &Keypair,
 ) -> String {
-    let authority = LocalCapabilityAuthority::new(Keypair::generate());
-    let capability = authority
-        .issue_capability(
-            &subject_kp.public_key(),
-            ChioScope {
+    let authority = test_capability_authority_keypair();
+    let issued_at = unix_now_secs();
+    let capability = CapabilityToken::sign(
+        CapabilityTokenBody {
+            id: "federation-history-capability".to_string(),
+            issuer: authority.public_key().id(),
+            subject: subject_kp.public_key().id(),
+            scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "filesystem".to_string(),
                     tool_name: "read_file".to_string(),
@@ -325,17 +337,22 @@ fn seed_subject_history(
                 resource_grants: Vec::new(),
                 prompt_grants: Vec::new(),
             },
-            300,
-        )
-        .expect("issue capability");
+            issued_at,
+            expires_at: issued_at + 300,
+            delegation_chain: Vec::new(),
+            aggregate_invocation_budget: None,
+        },
+        &role_signer(AuthorityRole::Capability, &authority),
+    )
+    .expect("issue capability");
 
-    let receipt_store = SqliteReceiptStore::open(receipt_db_path).expect("open receipt store");
+    let receipt_store = open_test_receipt_store(receipt_db_path, &[]);
     receipt_store
         .record_capability_snapshot(&capability, None)
         .expect("record capability snapshot");
 
-    let subject_key = subject_kp.public_key().to_hex();
-    let issuer_key = authority.authority_public_key().unwrap().to_hex();
+    let subject_key = subject_kp.public_key().id().to_hex();
+    let issuer_key = authority.public_key().id().to_hex();
     receipt_store
         .append_chio_receipt(&make_receipt(
             "rep-1",
@@ -613,7 +630,7 @@ fn trust_service_evaluates_permissionless_federation_policy_with_reputation_gate
     let admitted_subject = Keypair::generate();
     let admitted_subject_key =
         seed_subject_history(&receipt_db_path, &budget_db_path, &admitted_subject);
-    let denied_subject_key = Keypair::generate().public_key().to_hex();
+    let denied_subject_key = Keypair::generate().public_key().id().to_hex();
 
     let service_token = "federation-policy-service-token";
     let (client, _listen, base_url, _service) = spawn_ready_trust_service(
