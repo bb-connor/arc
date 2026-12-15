@@ -52,6 +52,7 @@ def signed_receipt(*, verdict, request_id, arguments, content_hash, admission=No
         receipt["metadata"]["admission_operation"] = admission
     if verdict == "deny":
         receipt["decision"]["reason"] = "budget exhausted"
+        receipt["decision"]["guard"] = "BudgetGuard"
     # The receipt id is the SHA-256 of the canonical body; the signature
     # covers {"id", "body"} (tests/bindings/vectors/receipt/v1.json).
     body = dict(receipt)
