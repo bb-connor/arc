@@ -138,7 +138,8 @@ fn metrics_state(service_token: &str) -> TrustServiceState {
 /// The passport issuer authority every router suite that offers, redeems or
 /// publishes passports runs under: a real Capability issuance lineage over a
 /// test kernel (verify only; its signer selection refuses) and the fixture
-/// passport issuers pinned as one trusted partner, loaded as at startup.
+/// passport issuers pinned as one trusted partner, loaded as at startup, and
+/// the shared TrustServiceAttestation fixture signer for discovery.
 /// Hold it for the test: dropping it withdraws the lineage.
 pub(super) struct PinnedPassportIssuers {
     _kernel: chio_kernel::ChioKernel,
@@ -178,6 +179,8 @@ pub(super) fn pin_passport_fixture_issuers(
     state.config.trusted_partner_issuers_file = Some(pins);
     state.trusted_partner_issuer_keys =
         crate::trust_control::load_trusted_partner_issuers(&state.config)?;
+    state.trust_service_attestation =
+        Some(crate::trust_control::attestation_import_signers::test_fixture::attestation());
     Ok(PinnedPassportIssuers {
         _kernel: kernel,
         _directory: directory,

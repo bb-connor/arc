@@ -1884,7 +1884,9 @@ mod config_and_public_tests {
         assert_eq!(jwks.keys[0].alg, "EdDSA");
         assert_eq!(jwks.keys[0].use_, "sig");
 
-        let discovery = build_public_issuer_discovery(&config, &clock)
+        let attestation =
+            crate::trust_control::attestation_import_signers::test_fixture::attestation();
+        let discovery = build_public_issuer_discovery(&config, &clock, Some(attestation.as_ref()))
             .test_expect("build issuer discovery with admitted seed");
         assert_eq!(discovery.body.version, 1);
     }
@@ -1910,7 +1912,9 @@ mod config_and_public_tests {
         #[cfg(target_os = "linux")]
         let error = {
             let _follower = observer.import(&config);
-            build_public_issuer_discovery(&config, &clock)
+            let attestation =
+                crate::trust_control::attestation_import_signers::test_fixture::attestation();
+            build_public_issuer_discovery(&config, &clock, Some(attestation.as_ref()))
                 .test_expect_err("former local signer must not sign admitted replica discovery")
         };
         #[cfg(not(target_os = "linux"))]
