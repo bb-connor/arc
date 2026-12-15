@@ -299,7 +299,7 @@ manifests against this schema before signature verification.
         "signer": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
-          "description": "KeyId of the ML-DSA-87 signing key, 64 lowercase hex. Verifiers resolve it against pk1. keys they pin; the manifest never carries the key."
+          "description": "KeyId of the ML-DSA-87 signing key, 64 lowercase hex. The key signs under the GovernanceAuthority role (`governance_authority`). Verifiers resolve the KeyId against pk1. keys they pin for that role; the manifest never carries the key."
         },
         "value": {
           "type": "string",
