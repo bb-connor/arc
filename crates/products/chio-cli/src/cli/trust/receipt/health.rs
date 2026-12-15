@@ -258,7 +258,70 @@ pub(crate) fn cmd_receipt_retention_repair(
 #[cfg(test)]
 mod receipt_operator_tests {
     use super::*;
+    use chio_control_plane::test_keys;
+    use chio_core::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner};
     use chio_kernel::ReceiptStore;
+    use chio_keyring::seed_file::SeedBinding;
+    use chio_store_sqlite::SqliteReceiptStore;
+    use std::sync::Arc;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    /// The seed of the key the sample receipts sign with under Receipt.
+    const RECEIPT_SEED: u8 = 71;
+    /// The seed of the key sample checkpoints sign with under Checkpoint.
+    const CHECKPOINT_SEED: u8 = 72;
+
+    fn receipt_keypair() -> Keypair {
+        test_keys::keypair(RECEIPT_SEED)
+    }
+
+    fn receipt_trust(
+    ) -> Result<chio_kernel::receipt_store::ReceiptTrustSource, test_keys::TestKeysError> {
+        test_keys::receipt_trust(&[receipt_keypair().public_key()])
+    }
+
+    /// A store trusting the sample Receipt key, with the sample Checkpoint key
+    /// pinned for the checkpoints it writes and verifies.
+    fn open_store(path: &Path) -> Result<SqliteReceiptStore, Box<dyn std::error::Error>> {
+        Ok(
+            SqliteReceiptStore::open(path, receipt_trust()?)?.with_checkpoint_signer_keys(
+                Arc::new(test_keys::pins(&[(
+                    AuthorityRole::Checkpoint,
+                    CHECKPOINT_SEED,
+                )])),
+            ),
+        )
+    }
+
+    /// A pin file trusting `checkpoint` as the only Checkpoint key.
+    fn checkpoint_pins(checkpoint: &PublicKey) -> std::io::Result<std::path::PathBuf> {
+        let path = unique_temp_path("receipt-checkpoint-pins", "json");
+        std::fs::write(
+            &path,
+            serde_json::json!({ "signerPublicKeys": [checkpoint.to_text()] }).to_string(),
+        )?;
+        Ok(path)
+    }
+
+    /// The report trust the CLI selects from its flags: the sample Receipt key
+    /// and, when given, a Checkpoint pin file for a local report, or no keys
+    /// at all for a remote one.
+    fn report_trust(
+        control_url: Option<&str>,
+        checkpoint_pins: Option<&Path>,
+    ) -> Result<ReportReceiptTrust, Box<dyn std::error::Error>> {
+        let receipt = receipt_keypair().public_key().to_text();
+        let pins = checkpoint_pins.map(|path| path.display().to_string());
+        let mut args = Vec::new();
+        if control_url.is_none() {
+            args.extend(["--trusted-receipt-key", receipt.as_str()]);
+        }
+        if let Some(pins) = &pins {
+            args.extend(["--trusted-checkpoint-keys-file", pins.as_str()]);
+        }
+        report_trust_from(control_url, &args)
+    }
 
     fn unique_temp_path(name: &str, suffix: &str) -> std::path::PathBuf {
         let stamp = std::time::SystemTime::now()
@@ -293,8 +356,7 @@ mod receipt_operator_tests {
 
     fn operator_sample_receipt() -> Result<chio_core::receipt::body::ChioReceipt, chio_core::Error>
     {
-        let keypair = chio_core::crypto::Keypair::generate();
-        operator_sample_receipt_with_keypair(&keypair)
+        operator_sample_receipt_with_keypair(&receipt_keypair())
     }
 
     fn operator_sample_receipt_with_keypair(
@@ -330,10 +392,10 @@ mod receipt_operator_tests {
                 metadata: None,
                 trust_level: chio_core::receipt::kinds::TrustLevel::default(),
                 tenant_id: None,
-                kernel_key: keypair.public_key(),
-                bbs_projection_version: None,
+                signer: keypair.public_key().id(),
+                subject: None,
             },
-            keypair,
+            &RoleSigner::new(AuthorityRole::Receipt, Arc::new(keypair.clone())),
         )
     }
 
@@ -425,7 +487,7 @@ mod receipt_operator_tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let path = unique_temp_path("retention-repair-json", "sqlite3");
         let archive = unique_temp_path("retention-repair-json-archive", "sqlite3");
-        let keypair = chio_core::crypto::Keypair::generate();
+        let keypair = receipt_keypair();
 
         // Build a store, then corrupt it into a state that health rejects but
         // retention repair cannot fix: delete a projection row whose source
@@ -433,7 +495,7 @@ mod receipt_operator_tests {
         // orphaned, so `retention_repair` returns Ok(0) while the store stays not
         // writable.
         {
-            let store = chio_store_sqlite::SqliteReceiptStore::open(&path)?;
+            let store = open_store(&path)?;
             for i in 0..2u64 {
                 let receipt =
                     operator_sample_receipt_with_id_and_keypair(&format!("rr-json-{i}"), &keypair)?;
@@ -448,7 +510,7 @@ mod receipt_operator_tests {
         )?;
 
         // Precondition: the corrupted store is genuinely not writable.
-        let store = chio_store_sqlite::SqliteReceiptStore::open_existing(&path)?;
+        let store = SqliteReceiptStore::open_existing(&path, receipt_trust()?)?;
         let refusal = match store.receipt_store_health() {
             Ok(report) => {
                 assert!(
@@ -462,7 +524,11 @@ mod receipt_operator_tests {
         drop(store);
 
         // JSON mode must fail closed, matching the human path.
-        let error = match cmd_receipt_retention_repair(&archive, backend(Some(&path), None)) {
+        let error = match cmd_receipt_retention_repair(
+            report_trust(None, None)?,
+            &archive,
+            backend(Some(&path), None),
+        ) {
             Ok(()) => panic!("json retention repair must fail closed on a not-writable store"),
             Err(error) => error,
         };
@@ -482,13 +548,13 @@ mod receipt_operator_tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let path = unique_temp_path("retention-repair-human", "sqlite3");
         let archive = unique_temp_path("retention-repair-human-archive", "sqlite3");
-        let keypair = chio_core::crypto::Keypair::generate();
+        let keypair = receipt_keypair();
 
         // Source-without-projection drift: delete a projection row whose source
         // receipt still exists. No rows are orphaned, so `retention_repair`
         // returns Ok(0) while the store stays not writable.
         {
-            let store = chio_store_sqlite::SqliteReceiptStore::open(&path)?;
+            let store = open_store(&path)?;
             for i in 0..2u64 {
                 let receipt = operator_sample_receipt_with_id_and_keypair(
                     &format!("rr-human-{i}"),
@@ -505,7 +571,7 @@ mod receipt_operator_tests {
         )?;
 
         // Precondition: the corrupted store is genuinely not writable.
-        let store = chio_store_sqlite::SqliteReceiptStore::open_existing(&path)?;
+        let store = SqliteReceiptStore::open_existing(&path, receipt_trust()?)?;
         let refusal = match store.receipt_store_health() {
             Ok(report) => {
                 assert!(
@@ -525,7 +591,11 @@ mod receipt_operator_tests {
             control_url: None,
             control_token: None,
         };
-        let error = match cmd_receipt_retention_repair(&archive, human_backend) {
+        let error = match cmd_receipt_retention_repair(
+            report_trust(None, None)?,
+            &archive,
+            human_backend,
+        ) {
             Ok(()) => panic!("human retention repair must fail closed on a not-writable store"),
             Err(error) => error,
         };
@@ -656,9 +726,11 @@ mod receipt_operator_tests {
     }
 
     #[test]
-    fn receipt_operator_commands_reject_remote_control_backend_first() {
+    fn receipt_operator_commands_reject_remote_control_backend_first() -> TestResult {
+        let control_url = Some("http://127.0.0.1:9977");
         let error = match local_receipt_store(
-            &backend(None, Some("http://127.0.0.1:9977")),
+            report_trust(control_url, None)?,
+            &backend(None, control_url),
             "receipt flush",
         ) {
             Ok(_) => panic!("remote receipt flush should be deferred"),
@@ -669,45 +741,66 @@ mod receipt_operator_tests {
             .to_string()
             .contains("requires local --receipt-db; remote receipt operator operations are not supported in this release"));
         assert!(!error.to_string().contains("requires --receipt-db"));
+        Ok(())
     }
 
     #[test]
-    fn receipt_operator_entrypoints_reject_remote_control_backend_first() {
+    fn receipt_operator_entrypoints_reject_remote_control_backend_first() -> TestResult {
         let control_url = Some("http://127.0.0.1:9977");
+        let remote = || report_trust(control_url, None);
 
-        assert_remote_unsupported(cmd_receipt_health(backend(None, control_url)));
-        assert_remote_unsupported(cmd_receipt_flush(5000, backend(None, control_url)));
+        assert_remote_unsupported(cmd_receipt_health(remote()?, backend(None, control_url)));
+        assert_remote_unsupported(cmd_receipt_flush(
+            remote()?,
+            5000,
+            backend(None, control_url),
+        ));
         assert_remote_unsupported(cmd_receipt_checkpoint_status(
+            remote()?,
             1000,
             backend(None, control_url),
         ));
         assert_remote_unsupported(cmd_receipt_checkpoint_create(
-            Path::new("kernel.seed"),
+            remote()?,
+            Path::new("kernel-checkpoint.seed"),
             1000,
             backend(None, control_url),
         ));
-        assert_remote_unsupported(cmd_receipt_audit(false, backend(None, control_url)));
+        assert_remote_unsupported(cmd_receipt_audit(
+            remote()?,
+            false,
+            backend(None, control_url),
+        ));
+        Ok(())
     }
 
     #[test]
     fn receipt_operator_entrypoints_work_against_local_temp_db(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let db_path = unique_temp_path("receipt-operator", "sqlite3");
-        let seed_path = unique_temp_path("receipt-operator-kernel", "seed");
-        let keypair = chio_core::crypto::Keypair::generate();
-        let store = chio_store_sqlite::SqliteReceiptStore::open(&db_path)?;
+        let seed_path = unique_temp_path("receipt-operator-kernel-checkpoint", "seed");
+        let keypair = receipt_keypair();
+        let store = open_store(&db_path)?;
         store.append_chio_receipt(&operator_sample_receipt_with_keypair(&keypair)?)?;
         drop(store);
-        std::fs::write(&seed_path, keypair.seed_hex())?;
+        // The kernel's Checkpoint role seed file, as `chio key generate --role
+        // checkpoint` provisions it, and the pin file trusting its key.
+        let checkpoint = chio_keyring::write_new_seed_file(
+            &seed_path,
+            SeedBinding::Role(AuthorityRole::Checkpoint),
+        )?;
+        let pins = checkpoint_pins(&checkpoint.public_key())?;
+        let local = || report_trust(None, Some(&pins));
 
-        cmd_receipt_health(backend(Some(&db_path), None))?;
-        cmd_receipt_flush(5000, backend(Some(&db_path), None))?;
-        cmd_receipt_checkpoint_status(10, backend(Some(&db_path), None))?;
-        cmd_receipt_checkpoint_create(&seed_path, 10, backend(Some(&db_path), None))?;
-        cmd_receipt_audit(false, backend(Some(&db_path), None))?;
+        cmd_receipt_health(local()?, backend(Some(&db_path), None))?;
+        cmd_receipt_flush(local()?, 5000, backend(Some(&db_path), None))?;
+        cmd_receipt_checkpoint_status(local()?, 10, backend(Some(&db_path), None))?;
+        cmd_receipt_checkpoint_create(local()?, &seed_path, 10, backend(Some(&db_path), None))?;
+        cmd_receipt_audit(local()?, false, backend(Some(&db_path), None))?;
 
         let _ = std::fs::remove_file(db_path);
         let _ = std::fs::remove_file(seed_path);
+        let _ = std::fs::remove_file(pins);
         Ok(())
     }
 
@@ -715,11 +808,11 @@ mod receipt_operator_tests {
     fn receipt_health_samples_a_live_store_without_opening_another_writer(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let db_path = unique_temp_path("receipt-health-live-writer", "sqlite3");
-        let store = chio_store_sqlite::SqliteReceiptStore::open(&db_path)?;
+        let store = open_store(&db_path)?;
         store.append_chio_receipt(&operator_sample_receipt()?)?;
         store.flush_receipt_writes()?;
 
-        cmd_receipt_health(backend(Some(&db_path), None))?;
+        cmd_receipt_health(report_trust(None, None)?, backend(Some(&db_path), None))?;
 
         drop(store);
         let _ = std::fs::remove_file(db_path);
@@ -727,8 +820,12 @@ mod receipt_operator_tests {
     }
 
     #[test]
-    fn receipt_operator_commands_require_local_receipt_db() {
-        let error = match local_receipt_store(&backend(None, None), "receipt health") {
+    fn receipt_operator_commands_require_local_receipt_db() -> TestResult {
+        let error = match local_receipt_store(
+            report_trust(None, None)?,
+            &backend(None, None),
+            "receipt health",
+        ) {
             Ok(_) => panic!("local receipt health should require a database"),
             Err(error) => error,
         };
@@ -736,12 +833,17 @@ mod receipt_operator_tests {
         assert!(error
             .to_string()
             .contains("receipt health requires --receipt-db <path>"));
+        Ok(())
     }
 
     #[test]
-    fn receipt_operator_commands_reject_missing_receipt_db_path() {
+    fn receipt_operator_commands_reject_missing_receipt_db_path() -> TestResult {
         let db_path = unique_temp_path("receipt-missing", "sqlite3");
-        let error = match local_receipt_store(&backend(Some(&db_path), None), "receipt health") {
+        let error = match local_receipt_store(
+            report_trust(None, None)?,
+            &backend(Some(&db_path), None),
+            "receipt health",
+        ) {
             Ok(_) => panic!("missing receipt database must not be created"),
             Err(error) => error,
         };
@@ -753,14 +855,19 @@ mod receipt_operator_tests {
             !db_path.exists(),
             "receipt operator command must not create a missing database"
         );
+        Ok(())
     }
 
     #[test]
-    fn receipt_operator_commands_reject_touched_empty_receipt_db_file() -> Result<(), CliError> {
+    fn receipt_operator_commands_reject_touched_empty_receipt_db_file() -> TestResult {
         let db_path = unique_temp_path("receipt-empty", "sqlite3");
         std::fs::write(&db_path, "")?;
 
-        let error = match local_receipt_store(&backend(Some(&db_path), None), "receipt health") {
+        let error = match local_receipt_store(
+            report_trust(None, None)?,
+            &backend(Some(&db_path), None),
+            "receipt health",
+        ) {
             Ok(_) => panic!("empty receipt database file must not be initialized"),
             Err(error) => error,
         };
@@ -781,23 +888,29 @@ mod receipt_operator_tests {
     }
 
     #[test]
-    fn receipt_checkpoint_create_requires_existing_kernel_seed() -> Result<(), CliError> {
+    fn receipt_checkpoint_create_requires_existing_kernel_seed() -> TestResult {
         let db_path = unique_temp_path("receipt-checkpoint-seed", "sqlite3");
         let seed_path = unique_temp_path("receipt-checkpoint-missing-seed", "seed");
-        let store = chio_store_sqlite::SqliteReceiptStore::open(&db_path)?;
+        let store = open_store(&db_path)?;
         store.append_chio_receipt(&operator_sample_receipt()?)?;
         drop(store);
 
-        let error =
-            match cmd_receipt_checkpoint_create(&seed_path, 10, backend(Some(&db_path), None)) {
-                Ok(_) => panic!("checkpoint create must not generate a missing seed"),
-                Err(error) => error,
-            };
+        let error = match cmd_receipt_checkpoint_create(
+            report_trust(None, None)?,
+            &seed_path,
+            10,
+            backend(Some(&db_path), None),
+        ) {
+            Ok(_) => panic!("checkpoint create must not generate a missing seed"),
+            Err(error) => error,
+        };
 
         assert!(
-            error
-                .to_string()
-                .contains("receipt checkpoint create requires an existing kernel seed file"),
+            matches!(
+                &error,
+                CliError::MissingSeed { binding, .. }
+                    if *binding == SeedBinding::Role(AuthorityRole::Checkpoint)
+            ),
             "unexpected error: {error}"
         );
         assert!(
@@ -813,19 +926,31 @@ mod receipt_operator_tests {
     fn receipt_audit_runs_full_verification_and_repair_reseeds(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let db_path = unique_temp_path("receipt-audit", "sqlite3");
-        let keypair = chio_core::crypto::Keypair::generate();
-        let store = chio_store_sqlite::SqliteReceiptStore::open(&db_path)?;
+        let keypair = receipt_keypair();
+        let store = open_store(&db_path)?;
         store.append_chio_receipt(&operator_sample_receipt_with_keypair(&keypair)?)?;
         store.flush_receipt_writes()?;
         drop(store);
 
-        cmd_receipt_audit(false, backend(Some(&db_path), None))?;
-        cmd_receipt_audit(true, backend(Some(&db_path), None))?;
-
-        assert_remote_unsupported(cmd_receipt_audit(
+        let pins = checkpoint_pins(&test_keys::public_key(CHECKPOINT_SEED))?;
+        cmd_receipt_audit(
+            report_trust(None, Some(&pins))?,
             false,
-            backend(None, Some("http://127.0.0.1:9977")),
+            backend(Some(&db_path), None),
+        )?;
+        cmd_receipt_audit(
+            report_trust(None, Some(&pins))?,
+            true,
+            backend(Some(&db_path), None),
+        )?;
+
+        let control_url = Some("http://127.0.0.1:9977");
+        assert_remote_unsupported(cmd_receipt_audit(
+            report_trust(control_url, None)?,
+            false,
+            backend(None, control_url),
         ));
+        let _ = std::fs::remove_file(pins);
 
         let _ = std::fs::remove_file(db_path);
         Ok(())
@@ -838,12 +963,17 @@ mod receipt_operator_tests {
     fn receipt_audit_without_repair_fails_closed_on_a_diverged_checkpoint(
     ) -> Result<(), Box<dyn std::error::Error>> {
         let db_path = unique_temp_path("receipt-audit-unhealthy", "sqlite3");
-        let keypair = chio_core::crypto::Keypair::generate();
-        let store = chio_store_sqlite::SqliteReceiptStore::open(&db_path)?;
+        let keypair = receipt_keypair();
+        let store = open_store(&db_path)?;
         store.append_chio_receipt(&operator_sample_receipt_with_keypair(&keypair)?)?;
         store.flush_receipt_writes()?;
-        store.create_next_receipt_checkpoint(10, &keypair)?;
+        let checkpoint_signer = test_keys::role_signer(CHECKPOINT_SEED, AuthorityRole::Checkpoint);
+        store.create_next_receipt_checkpoint(
+            10,
+            chio_kernel_core::evidence_verify::CheckpointSigner::new(&checkpoint_signer)?,
+        )?;
         drop(store);
+        let pins = checkpoint_pins(&test_keys::public_key(CHECKPOINT_SEED))?;
 
         // Tamper the persisted checkpoint out of band: change a body field so
         // it no longer matches the batch_end_seq column recorded alongside it.
@@ -853,7 +983,11 @@ mod receipt_operator_tests {
             "UPDATE kernel_checkpoints SET statement_json = replace(statement_json, '\"batch_end_seq\":1', '\"batch_end_seq\":0');",
         )?;
 
-        let error = match cmd_receipt_audit(false, backend(Some(&db_path), None)) {
+        let error = match cmd_receipt_audit(
+            report_trust(None, Some(&pins))?,
+            false,
+            backend(Some(&db_path), None),
+        ) {
             Ok(()) => {
                 panic!("receipt audit without --repair must fail closed on a diverged checkpoint")
             }
@@ -865,6 +999,7 @@ mod receipt_operator_tests {
             "receipt audit error must carry the divergence detail, got: {message}"
         );
 
+        let _ = std::fs::remove_file(pins);
         let _ = std::fs::remove_file(db_path);
         Ok(())
     }
@@ -897,11 +1032,19 @@ mod receipt_operator_tests {
         keys: crate::runtime_cli::receipt_trust::ReportReceiptKeys,
     }
 
-    fn local_report_trust(args: &[&str]) -> Result<ReportReceiptTrust, Box<dyn std::error::Error>> {
+    /// The report trust the CLI selects from `args` for `control_url`.
+    fn report_trust_from(
+        control_url: Option<&str>,
+        args: &[&str],
+    ) -> Result<ReportReceiptTrust, Box<dyn std::error::Error>> {
         let parsed = <ReportKeysArgs as clap::Parser>::try_parse_from(
             std::iter::once("receipt-health").chain(args.iter().copied()),
         )?;
-        Ok(parsed.keys.select(None)?)
+        Ok(parsed.keys.select(control_url)?)
+    }
+
+    fn local_report_trust(args: &[&str]) -> Result<ReportReceiptTrust, Box<dyn std::error::Error>> {
+        report_trust_from(None, args)
     }
 
     #[test]
