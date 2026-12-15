@@ -169,6 +169,7 @@ mod tests {
             .join("../../../fixtures/proof-room/swarm-authority/valid-recursive-delegation");
         let out = root.join("out");
         generate_runtime_loopback_fixture(
+            &crate::tests::role_seeds()?,
             &scenario,
             &root.join("store"),
             1_800_000_001_000,
