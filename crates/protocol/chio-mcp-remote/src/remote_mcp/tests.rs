@@ -953,16 +953,21 @@ fn restored_authorization_is_required_and_matches_the_handshake() {
     }
 }
 
+/// A dedicated identity federation Subject seed file in a private directory.
+fn identity_federation_seed() -> (tempfile::TempDir, std::path::PathBuf) {
+    let directory = chio_test_support::private_tempdir().expect("private temp directory");
+    let path = directory.path().join("identity-federation.seed");
+    chio_keyring::write_new_seed_file(
+        &path,
+        chio_control_plane::SeedBinding::Role(chio_core::crypto::AuthorityRole::Subject),
+    )
+    .expect("write identity federation seed");
+    (directory, path)
+}
+
 #[test]
 fn expected_resume_agent_id_is_revalidated_from_identity_federation_seed() {
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("system time before unix epoch")
-        .as_nanos();
-    let seed_path = std::env::temp_dir().join(format!(
-        "chio-identity-federation-resume-{}-{nonce}.seed",
-        std::process::id()
-    ));
+    let (_directory, seed_path) = identity_federation_seed();
     let mut config = test_remote_config();
     config.identity_federation_seed_path = Some(seed_path.clone());
     let auth_context = SessionAuthContext::streamable_http_oauth_bearer(
@@ -979,13 +984,16 @@ fn expected_resume_agent_id_is_revalidated_from_identity_federation_seed() {
         .expect("derive expected agent id")
         .expect("expected agent id");
     let foreign =
-        derive_federated_agent_keypair(&seed_path, "oidc:https://issuer.example#sub:user-456")
-            .expect("derive foreign principal keypair")
-            .public_key()
-            .to_hex();
+        derive_federated_agent_public_key(&seed_path, "oidc:https://issuer.example#sub:user-456")
+            .expect("derive foreign principal key")
+            .to_text();
 
+    // A resume record naming another principal's agent never matches.
     assert_ne!(expected, foreign);
-    let _ = std::fs::remove_file(seed_path);
+    assert_eq!(
+        Some(expected),
+        expected_resume_agent_id(&config, &auth_context).expect("derive again")
+    );
 }
 
 #[cfg(target_os = "linux")]
@@ -1646,28 +1654,52 @@ async fn oidc_fetch_rejects_special_use_address_contract() {
 }
 
 #[test]
-fn identity_federation_derives_stable_keypair_per_principal() {
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let seed_path = std::env::temp_dir().join(format!(
-        "chio-identity-federation-seed-{}-{nonce}.seed",
-        std::process::id()
-    ));
-
-    let first =
-        derive_federated_agent_keypair(&seed_path, "oidc:https://issuer.example#sub:user-123")
-            .unwrap();
-    let second =
-        derive_federated_agent_keypair(&seed_path, "oidc:https://issuer.example#sub:user-123")
-            .unwrap();
+fn identity_federation_derives_a_stable_public_key_per_principal() {
+    let (_directory, seed_path) = identity_federation_seed();
+    let principal = "oidc:https://issuer.example#sub:user-123";
+    let first = derive_federated_agent_public_key(&seed_path, principal).unwrap();
+    let second = derive_federated_agent_public_key(&seed_path, principal).unwrap();
     let other =
-        derive_federated_agent_keypair(&seed_path, "oidc:https://issuer.example#sub:user-456")
+        derive_federated_agent_public_key(&seed_path, "oidc:https://issuer.example#sub:user-456")
             .unwrap();
+    let parent = chio_control_plane::load_role_seed(
+        &seed_path,
+        chio_control_plane::SeedBinding::Role(chio_core::crypto::AuthorityRole::Subject),
+    )
+    .unwrap()
+    .public_key();
 
-    assert_eq!(first.public_key().to_hex(), second.public_key().to_hex());
-    assert_ne!(first.public_key().to_hex(), other.public_key().to_hex());
+    assert_eq!(first, second);
+    assert_ne!(first, other);
+    assert_ne!(first, parent);
+}
+
+#[test]
+fn identity_federation_refuses_a_seed_bound_to_another_role() {
+    let directory = chio_test_support::private_tempdir().unwrap();
+    let seed_path = directory.path().join("receipt.seed");
+    chio_keyring::write_new_seed_file(
+        &seed_path,
+        chio_control_plane::SeedBinding::Role(chio_core::crypto::AuthorityRole::Receipt),
+    )
+    .unwrap();
+    let refused =
+        derive_federated_agent_public_key(&seed_path, "oidc:https://issuer.example#sub:u")
+            .unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            CliError::SeedFile(chio_keyring::seed_file::SeedFileError::BindingMismatch {
+                expected: chio_control_plane::SeedBinding::Role(
+                    chio_core::crypto::AuthorityRole::Subject
+                ),
+                found: chio_control_plane::SeedBinding::Role(
+                    chio_core::crypto::AuthorityRole::Receipt
+                ),
+            })
+        ),
+        "{refused:?}"
+    );
 }
 
 #[test]
