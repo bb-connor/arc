@@ -1,0 +1,15 @@
+{
+  "dsse_signer_ids": [
+    "5f1c0d1b8e3a2f4c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c"
+  ],
+  "id": "trust-roots-collected-bundle",
+  "roots": [
+    {
+      "key_id": "2a4c6e8f0b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a",
+      "label": "proof-bundle-issuer"
+    }
+  ],
+  "schema": "chio.proof.first-run.trust-roots.v1",
+  "signer": "2a4c6e8f0b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c5e7b9d1f3a",
+  "trust_domain": "chio-proof-room:collected:passport-collected"
+}

@@ -2,7 +2,7 @@
 
 use crate::CliError;
 use chio_acp_proxy::{ComplianceCoverage, ComplianceReceiptEntry};
-use chio_core::crypto::PublicKey;
+use super::trust::CertificateTrust;
 use chio_kernel::receipt_query::ReceiptReadContext;
 use chio_store_sqlite::RetainedSessionReceipts;
 use std::path::Path;
@@ -10,9 +10,10 @@ use std::path::Path;
 pub(super) fn load_session_receipts(
     path: &Path,
     session_id: &str,
-    trusted_key: &PublicKey,
+    trust: &CertificateTrust,
     tenant: Option<&str>,
 ) -> Result<RetainedSessionReceipts, CliError> {
+    let receipt_trust = trust.session_receipt_trust()?;
     let context = tenant.map_or_else(
         ReceiptReadContext::local_operator_admin_all,
         ReceiptReadContext::local_operator_tenant,
@@ -21,12 +22,19 @@ pub(super) fn load_session_receipts(
         path,
         session_id,
         &context,
-        trusted_key,
+        &receipt_trust,
+        trust.roles(),
+        trust.roles(),
     )
     .map_err(|source| {
+        let message = if trust.has_capability_keys() {
+            "authenticated certificate session collection failed"
+        } else {
+            "authenticated certificate session collection failed; no --trusted-capability-key was supplied, and a receipt that relies on capability lineage needs one"
+        };
         CliError::with_public_source(
             &chio_errors::_generated::error_codes::ATTEST_RECEIPT_VERIFICATION_FAILED,
-            "authenticated certificate session collection failed",
+            message,
             source,
         )
     })

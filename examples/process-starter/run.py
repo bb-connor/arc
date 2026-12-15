@@ -263,7 +263,7 @@ def main():
                 "verify",
                 "--input",
                 state / "receipts.ndjson",
-                "--trusted-kernel-pubkey",
+                "--trusted-receipt-key",
                 state / "kernel.pub",
             ],
             state,

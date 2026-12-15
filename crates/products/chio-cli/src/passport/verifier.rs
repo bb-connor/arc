@@ -11,15 +11,19 @@ pub(crate) fn cmd_passport_policy_create(
         policy_path,
         expires_at,
         verifier_policies_file,
+        pins,
         json_output,
         control_url,
         control_token,
     } = args;
     let now = unix_now()?;
-    let keypair = load_or_create_authority_keypair(signing_seed_file)?;
-    let policy = load_passport_verifier_policy(policy_path)?;
+    let signer = crate::load_schema_role_signer(
+        signing_seed_file,
+        chio_credentials::PASSPORT_VERIFIER_POLICY_SCHEMA,
+    )?;
+    let policy = load_passport_verifier_policy(policy_path, pins)?;
     let document = create_signed_passport_verifier_policy(
-        &keypair, policy_id, verifier, now, expires_at, policy,
+        &signer, policy_id, verifier, now, expires_at, policy,
     )?;
 
     ensure_parent_dir(output)?;
@@ -31,7 +35,10 @@ pub(crate) fn cmd_passport_policy_create(
             .upsert_verifier_policy(policy_id, &document)?;
         Some(url.to_string())
     } else if let Some(path) = verifier_policies_file {
-        VerifierPolicyRegistry::update(path, |registry| registry.upsert(document.clone()))?;
+        let trusted = pins.policy_signers()?;
+        VerifierPolicyRegistry::update(path, |registry| {
+            registry.upsert(document.clone(), &trusted)
+        })?;
         Some(path.display().to_string())
     } else {
         None
@@ -44,10 +51,7 @@ pub(crate) fn cmd_passport_policy_create(
         println!("output:            {}", output.display());
         println!("policy_id:         {}", document.body.policy_id);
         println!("verifier:          {}", document.body.verifier);
-        println!(
-            "signer_public_key: {}",
-            document.body.signer_public_key.to_hex()
-        );
+        println!("signer:            {}", document.body.signer.to_hex());
         println!("created_at:        {}", document.body.created_at);
         println!("expires_at:        {}", document.body.expires_at);
         if let Some(registration) = registration.as_deref() {
@@ -60,11 +64,14 @@ pub(crate) fn cmd_passport_policy_create(
 pub(crate) fn cmd_passport_policy_verify(
     input: &Path,
     at: Option<u64>,
+    pins: &PassportPinArgs,
     json_output: bool,
 ) -> Result<(), CliError> {
     let document = load_signed_passport_verifier_policy(input)?;
-    verify_signed_passport_verifier_policy(&document)
-        .map_err(|error| CliError::policy_error(error.to_string()))?;
+    chio_control_plane::passport_verifier::verify_trusted_passport_verifier_policy(
+        &document,
+        &pins.policy_signers()?,
+    )?;
     ensure_signed_passport_verifier_policy_active(&document, crate::input::time::seconds_or(at)?)
         .map_err(|error| CliError::policy_error(error.to_string()))?;
 
@@ -74,10 +81,7 @@ pub(crate) fn cmd_passport_policy_verify(
         println!("verifier policy verified");
         println!("policy_id:         {}", document.body.policy_id);
         println!("verifier:          {}", document.body.verifier);
-        println!(
-            "signer_public_key: {}",
-            document.body.signer_public_key.to_hex()
-        );
+        println!("signer:            {}", document.body.signer.to_hex());
         println!("created_at:        {}", document.body.created_at);
         println!("expires_at:        {}", document.body.expires_at);
     }
@@ -143,10 +147,7 @@ pub(crate) fn cmd_passport_policy_get(
     } else {
         println!("policy_id:         {}", document.body.policy_id);
         println!("verifier:          {}", document.body.verifier);
-        println!(
-            "signer_public_key: {}",
-            document.body.signer_public_key.to_hex()
-        );
+        println!("signer:            {}", document.body.signer.to_hex());
         println!("created_at:        {}", document.body.created_at);
         println!("expires_at:        {}", document.body.expires_at);
     }
@@ -155,21 +156,26 @@ pub(crate) fn cmd_passport_policy_get(
 
 pub(crate) fn cmd_passport_policy_upsert(
     input: &Path,
+    pins: &PassportPinArgs,
     json_output: bool,
     verifier_policies_file: Option<&Path>,
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
     let document = load_signed_passport_verifier_policy(input)?;
-    verify_signed_passport_verifier_policy(&document)
-        .map_err(|error| CliError::policy_error(error.to_string()))?;
+    let trusted = pins.policy_signers()?;
+    chio_control_plane::passport_verifier::verify_trusted_passport_verifier_policy(
+        &document, &trusted,
+    )?;
     let saved = if let Some(url) = control_url {
         let token = crate::require_control_token(control_token)?;
         crate::trust_control::service_runtime::client::build_client(url, token)?
             .upsert_verifier_policy(&document.body.policy_id, &document)?
     } else {
         let path = require_verifier_policy_registry_path(verifier_policies_file)?;
-        VerifierPolicyRegistry::update(path, |registry| registry.upsert(document.clone()))?;
+        VerifierPolicyRegistry::update(path, |registry| {
+            registry.upsert(document.clone(), &trusted)
+        })?;
         document
     };
 
@@ -245,6 +251,7 @@ pub(crate) fn cmd_passport_challenge_create(
         policy_id,
         verifier_policies_file,
         verifier_challenge_db,
+        pins,
         json_output,
         control_url,
         control_token,
@@ -264,13 +271,15 @@ pub(crate) fn cmd_passport_challenge_create(
                 issuers: issuers.to_vec(),
                 max_credentials,
                 policy_id: policy_id.map(str::to_string),
-                policy: policy_path.map(load_passport_verifier_policy).transpose()?,
+                policy: policy_path
+                    .map(|path| load_passport_verifier_policy(path, pins))
+                    .transpose()?,
             })?
     } else {
         let (policy_ref, policy, policy_verifier) = if let Some(policy_id) = policy_id {
             let path = require_verifier_policy_registry_path(verifier_policies_file)?;
             let registry = load_verifier_policy_registry_for_admin(path)?;
-            let document = registry.active_policy(policy_id, now)?;
+            let document = registry.active_policy(policy_id, now, &pins.policy_signers()?)?;
             (
                 Some(PassportVerifierPolicyReference {
                     policy_id: document.body.policy_id.clone(),
@@ -281,7 +290,9 @@ pub(crate) fn cmd_passport_challenge_create(
         } else {
             (
                 None,
-                policy_path.map(load_passport_verifier_policy).transpose()?,
+                policy_path
+                    .map(|path| load_passport_verifier_policy(path, pins))
+                    .transpose()?,
                 verifier.to_string(),
             )
         };
@@ -363,6 +374,7 @@ pub(crate) fn cmd_passport_challenge_respond(
     holder_seed_file: &Path,
     output: &Path,
     at: Option<u64>,
+    pins: &PassportPinArgs,
     json_output: bool,
 ) -> Result<(), CliError> {
     let passport: AgentPassport = crate::input::json(&crate::input::read(input)?)?;
@@ -381,11 +393,17 @@ pub(crate) fn cmd_passport_challenge_respond(
                     .to_string(),
             )),
         };
-    let holder_keypair = load_existing_keypair(holder_seed_file)?;
+    // The holder signs with its own Subject seed file; the role comes from
+    // the schema registry.
+    let holder = crate::load_schema_role_signer(
+        holder_seed_file,
+        chio_credentials::PASSPORT_PRESENTATION_RESPONSE_SCHEMA,
+    )?;
     let response = respond_to_passport_presentation_challenge(
-        &holder_keypair,
+        &holder,
         &passport,
         &challenge,
+        &pins.issuers()?,
         crate::input::time::seconds_or(at)?,
     )?;
 
@@ -453,6 +471,7 @@ pub(crate) fn cmd_passport_challenge_verify(
     verifier_challenge_db: Option<&Path>,
     passport_statuses_file: Option<&Path>,
     at: Option<u64>,
+    pins: &PassportPinArgs,
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
@@ -474,31 +493,33 @@ pub(crate) fn cmd_passport_challenge_verify(
     } else {
         let challenge = expected_challenge.as_ref().unwrap_or(&response.challenge);
         let (resolved_policy, policy_source) =
-            resolve_challenge_policy_local(challenge, verifier_policies_file, now)?;
+            resolve_challenge_policy_local(challenge, verifier_policies_file, pins, now)?;
+        let resolved_policy = resolved_policy.ok_or_else(|| {
+            CliError::policy_error("passport verification requires a verifier policy")
+        })?;
         require_passport_lifecycle_source(
-            resolved_policy
-                .as_ref()
-                .is_some_and(|policy| policy.require_active_lifecycle),
+            resolved_policy.require_active_lifecycle,
             passport_statuses_file,
             None,
         )?;
-        let mut verification = verify_passport_presentation_response_with_policy(
+        let issuers = pins.issuers()?;
+        let mut verification = verify_passport_presentation_response(
             &response,
-            expected_challenge.as_ref(),
+            challenge,
+            &resolved_policy,
+            &issuers,
             now,
-            resolved_policy.as_ref(),
-            policy_source,
         )
         .map_err(|error| CliError::policy_error(error.to_string()))?;
+        verification.policy_source = policy_source;
         let lifecycle = resolve_passport_lifecycle(
             &response.passport,
             now,
             passport_statuses_file,
             None,
             None,
-            resolved_policy
-                .as_ref()
-                .is_some_and(|policy| policy.require_active_lifecycle),
+            resolved_policy.require_active_lifecycle,
+            &issuers,
         )?;
         apply_passport_lifecycle_to_presentation(&mut verification, lifecycle);
         if let Some(path) = verifier_challenge_db {
@@ -651,6 +672,9 @@ pub(crate) fn cmd_passport_oid4vp_respond(
         same_device_url,
         cross_device_url,
         holder_seed_file,
+        holder_binding,
+        holder_subject_key,
+        trusted_portable_issuer_keys_file,
         output,
         submit,
         submit_url,
@@ -694,8 +718,9 @@ pub(crate) fn cmd_passport_oid4vp_respond(
         verifier_chosen_source(&resolved_request_url, &metadata.jwks_uri),
         &metadata.jwks_uri,
     )?;
-    let verifier_public_keys = verifier_public_keys_from_jwks(&jwks)?;
-    let request: Oid4vpRequestObject = verify_signed_oid4vp_request_object_with_any_key(
+    let verifier_public_keys =
+        chio_core::crypto::KeySet::from_untrusted_keys(verifier_public_keys_from_jwks(&jwks)?)?;
+    let request: Oid4vpRequestObject = verify_signed_oid4vp_request_object(
         &request_jwt,
         &verifier_public_keys,
         crate::input::time::seconds_or(at)?,
@@ -712,12 +737,39 @@ pub(crate) fn cmd_passport_oid4vp_respond(
         ));
     }
 
-    let holder_keypair = load_existing_keypair(holder_seed_file)?;
+    // The portable holder key signs JWS under ExemptJws from its own
+    // role-bound seed file. The credential must verify under the pinned
+    // portable issuer keys, and the binding must tie that holder key to the
+    // pinned native subject.
+    let holder = chio_control_plane::load_role_seed(
+        holder_seed_file,
+        chio_control_plane::SeedBinding::Role(chio_core::crypto::AuthorityRole::ExemptJws),
+    )?
+    .role_signer(chio_core::crypto::AuthorityRole::ExemptJws)?;
+    let binding: chio_credentials::SignedHolderKeyBinding =
+        crate::input::json(&crate::input::read(holder_binding)?)?;
+    let issuer_text = fs::read_to_string(trusted_portable_issuer_keys_file)?;
+    let issuer_keys = chio_core::crypto::KeySet::from_untrusted_keys(
+        chio_core::crypto::parse_pinned_key_file(&issuer_text)?,
+    )?;
+    let holder_pins = chio_core::crypto::DisjointRoleKeys::from_pins([
+        (
+            chio_core::crypto::AuthorityRole::Subject,
+            holder_subject_key.clone(),
+        ),
+        (
+            chio_core::crypto::AuthorityRole::ExemptJws,
+            chio_core::crypto::Signer::public_key(&holder)?,
+        ),
+    ])?;
     let portable_credential = load_text_file(input)?;
     let response_jwt = respond_to_oid4vp_request(
-        &holder_keypair,
+        &holder,
         &portable_credential,
         &request,
+        &binding,
+        &issuer_keys,
+        &holder_pins,
         crate::input::time::seconds_or(at)?,
     )
     .map_err(|error| CliError::policy_error(error.to_string()))?;
@@ -852,6 +904,7 @@ pub(crate) fn cmd_passport_status_publish(
     passport_statuses_file: Option<&Path>,
     resolve_urls: &[String],
     cache_ttl_secs: Option<u64>,
+    pins: &PassportPinArgs,
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
@@ -868,8 +921,9 @@ pub(crate) fn cmd_passport_status_publish(
     } else {
         let path = require_passport_status_registry_path(passport_statuses_file)?;
         let published_at = unix_now()?;
+        let issuers = pins.issuers()?;
         PassportStatusRegistry::update(path, |registry| {
-            registry.publish(&passport, published_at, distribution)
+            registry.publish(&passport, published_at, distribution, &issuers)
         })?
     };
 
@@ -1153,6 +1207,9 @@ mod verifier_chosen_url_tests {
             same_device_url: None,
             cross_device_url: None,
             holder_seed_file: &dir.path().join("holder.seed"),
+            holder_binding: &dir.path().join("binding.json"),
+            holder_subject_key: &chio_core::Keypair::from_seed(&[46; 32]).public_key(),
+            trusted_portable_issuer_keys_file: &dir.path().join("issuers.json"),
             output: Some(&dir.path().join("response.jwt")),
             submit: false,
             submit_url: None,

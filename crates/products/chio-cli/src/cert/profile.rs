@@ -2,12 +2,13 @@
 
 use crate::CliError;
 use chio_acp_proxy::{ComplianceConfig, ComplianceProfile};
-use chio_core::crypto::PublicKey;
-use std::{collections::BTreeSet, path::Path};
+use super::trust::CertificateTrust;
+use chio_kernel::receipt_store::TrustedKernelKeys;
+use std::path::Path;
 
 pub(super) fn load_profile(
     path: Option<&Path>,
-    trusted_key: &PublicKey,
+    trust: &CertificateTrust,
     budget_override: Option<u64>,
 ) -> Result<ComplianceConfig, CliError> {
     let mut profile: ComplianceProfile = match path {
@@ -22,5 +23,7 @@ pub(super) fn load_profile(
         }
         profile.budget_limit = limit;
     }
-    Ok(profile.into_config(BTreeSet::from([trusted_key.to_hex()])))
+    let trusted = TrustedKernelKeys::new(trust.receipt_keys().iter().cloned(), trust.roles())
+        .map_err(|error| CliError::policy_error(error.to_string()))?;
+    Ok(profile.into_config(Some(trusted)))
 }

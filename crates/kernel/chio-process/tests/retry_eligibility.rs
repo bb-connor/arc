@@ -2,6 +2,8 @@
 //! Fresh-process crash tests separately prove retained operation/hold behavior.
 mod support;
 
+use std::sync::Arc;
+
 use chio_core_types::capability::governance::{
     GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
     GovernedTransactionIntent, ThresholdApprovalProposal, ThresholdApprovalProposalBody,
@@ -10,7 +12,7 @@ use chio_core_types::capability::governance::{
 use chio_core_types::capability::scope::{
     Constraint, FindingRecoveryMarkerV1, MonetaryAmount, Operation,
 };
-use chio_core_types::crypto::{canonical_json_bytes, sha256_hex};
+use chio_core_types::crypto::{canonical_json_bytes, sha256_hex, AuthorityRole, RoleSigner};
 use chio_core_types::message::{ExecutionNonce, NonceBinding, SignedExecutionNonce};
 use chio_kernel::{KernelError, NestedFlowBridge, ToolServerConnection};
 use chio_process::ProcessRuntime;
@@ -155,7 +157,7 @@ fn original_request_bound_artifacts_individually_exclude_new_id_eligibility() ->
     let approval = GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: "approval".into(),
-            approver: key.public_key(),
+            approver: key.public_key().id(),
             subject: original.capability.subject.clone(),
             governed_intent_hash: intent.binding_hash()?,
             request_id: original.request_id.clone(),
@@ -164,7 +166,7 @@ fn original_request_bound_artifacts_individually_exclude_new_id_eligibility() ->
             expires_at: original.capability.expires_at,
             decision: GovernedApprovalDecision::Approved,
         },
-        &key,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(key.clone())),
     )?;
     let proposal = ThresholdApprovalProposal::sign(
         ThresholdApprovalProposalBody {
@@ -179,9 +181,9 @@ fn original_request_bound_artifacts_individually_exclude_new_id_eligibility() ->
             eligible_set_digest: "b".repeat(64),
             proposal_created_at: original.capability.issued_at,
             proposal_deadline: original.capability.expires_at,
-            policy_authority: key.public_key(),
+            policy_authority: support::issuer().public_key().id(),
         },
-        &key,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(support::issuer())),
     )?;
     for artifact in [
         "dpop",

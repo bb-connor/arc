@@ -80,5 +80,5 @@ def verify_original_launch_signatures(harness, retained):
         harness.run("verify-original-launch-" + name, [
             harness.chio, "--json", "receipt", "verify",
             "--input", folder / f"{name}-receipt.ndjson",
-            "--trusted-kernel-pubkey", folder / f"{name}-receipt.pub",
+            "--trusted-receipt-key", folder / f"{name}-receipt.pub",
         ])

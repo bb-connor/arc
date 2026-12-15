@@ -2,8 +2,8 @@
 //!
 //! The doctor subcommand wires a small ordered set of probes that
 //! diagnose common DX failure modes (toolchain mismatch, OCI registry
-//! reachability, cosign freshness, OTEL endpoint resolution, kernel
-//! runtime metrics presence, and `chio.yaml` schema validity). Each
+//! reachability, OTEL endpoint resolution, kernel runtime metrics
+//! presence, and `chio.yaml` schema validity). Each
 //! probe reports a single `ProbeReport`; the
 //! runner aggregates the reports and derives an exit code from the
 //! worst observed severity.
@@ -11,7 +11,6 @@
 //! Probe substrates:
 //!
 //! - `oci`: `chio-guard-registry` is the OCI substrate.
-//! - `cosign`: `chio-attest-verify` is the cosign verifier.
 //! - `otel`: `chio-otel-receipt-exporter` defines the OTLP endpoint shape.
 //! - `kernel_runtime`: `chio-tower` exposes `/metrics` and the
 //!   `chio_kernel_dispatch_inflight` gauge.
@@ -19,7 +18,6 @@
 //!   check.
 
 pub mod chio_yaml;
-pub mod cosign;
 pub mod kernel_runtime;
 pub mod oci;
 pub mod otel;
@@ -28,7 +26,6 @@ pub mod security;
 pub mod toolchain;
 
 pub use chio_yaml::ChioYamlProbe;
-pub use cosign::CosignProbe;
 pub use kernel_runtime::KernelRuntimeProbe;
 pub use oci::OciProbe;
 pub use otel::OtelProbe;
@@ -81,13 +78,12 @@ impl DoctorRunner {
     }
 
     /// Build the standard probe set in the canonical order: toolchain,
-    /// OCI, cosign, OTEL, kernel runtime, chio.yaml.
+    /// OCI, OTEL, kernel runtime, chio.yaml.
     #[must_use]
     pub fn standard(config: ProbeConfig) -> Self {
         Self::new(config)
             .with_probe(Box::new(ToolchainProbe::default()))
             .with_probe(Box::new(OciProbe::default()))
-            .with_probe(Box::new(CosignProbe::default()))
             .with_probe(Box::new(OtelProbe::default()))
             .with_probe(Box::new(KernelRuntimeProbe::default()))
             .with_probe(Box::new(ChioYamlProbe::default()))

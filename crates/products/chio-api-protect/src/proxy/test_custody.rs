@@ -91,7 +91,9 @@ pub(crate) fn shared_custody() -> ProtectRoleCustody {
 /// Custody of `dir` enrolling the standard test keys.
 pub(crate) fn custody(dir: &std::path::Path) -> ProtectRoleCustody {
     ProtectRoleCustody {
-        seed_dir: dir.to_path_buf(),
+        receipt_seed_file: dir.join("receipt.seed"),
+        dispatch_seed_file: dir.join("dispatch.seed"),
+        capability_seed_file: dir.join("capability.seed"),
         receipt: pin(RECEIPT),
         dispatch: pin(DISPATCH),
         capability: pin(CAPABILITY),

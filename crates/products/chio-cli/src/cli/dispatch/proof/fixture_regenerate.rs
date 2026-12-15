@@ -1,139 +1,16 @@
-use super::fixture_committed_disclosure::{
-    committed_selective_disclosure_proofs, offer_committed_selective_disclosure_proofs,
-};
 use super::fixture_finding::{
     finding_fixture_descriptors, materialize_finding_fixture, FINDING_FIXTURE_KIND,
 };
 use super::*;
 
-const AGENT_WEB_REPLAY_STORE_PATH_ENV: &str = "CHIO_AGENT_WEB_REPLAY_STORE_PATH";
 const MAX_REGENERATION_PASSES: usize = 4;
+/// Generated file under the fixture root holding the fixture key pins.
+const FIXTURE_TRUST_PINS_FILE: &str = "trust-pins.env";
 
 /// Verifier trust the committed proof-room fixtures are generated under. The
 /// signer keys belong to the fixed fixture seeds, and the clocks are pinned so
 /// regeneration never reads host time.
-const FIXTURE_TRUST_PROFILE: &[(&str, &str)] = &[
-    (
-        "CHIO_AGENT_WEB_STANDARD_WEBHOOKS_SECRET",
-        "chio-agent-web-standard-webhooks-fixture-secret-v1",
-    ),
-    ("CHIO_AGENT_WEB_STANDARD_WEBHOOKS_NOW_UNIX_SECONDS", "1770508860"),
-    ("CHIO_AGENT_WEB_STANDARD_WEBHOOKS_MAX_AGE_SECONDS", "360"),
-    (
-        "CHIO_AGENT_WEB_TRUSTED_KERNEL_KEYS",
-        concat!(
-            "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de,",
-            "4508a07aa941707f3eb2db94c8897a80b2c1197476b6de213ac273df7d86c4ff,",
-            "bed7d2ab668da3efad613998f06f7abf7875f3a6b7677a9f3ce947d77d7760a6,",
-            "204040e364c10f2bec9c1fe500a1cd4c247c89d650a01ed7e82caba867877c21,",
-            "fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565"
-        ),
-    ),
-    (
-        "CHIO_AGENT_WEB_TRUSTED_ENVELOPE_SIDECAR_KEYS",
-        "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
-    ),
-    (
-        "CHIO_PROOF_ROOM_TRUSTED_RECEIPT_KERNEL_KEYS",
-        concat!(
-            "31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc,",
-            "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa,",
-            "a6d2455ea3a5771aba9fcb037924114c92f9f325049f6b4269e739d9048bb869"
-        ),
-    ),
-    (
-        "CHIO_PROOF_ROOM_TRUSTED_BUNDLE_SIGNER_KEYS",
-        concat!(
-            "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c,",
-            "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a,",
-            "91a28a0b74381593a4d9469579208926afc8ad82c8839b7644359b9eba9a4b3a"
-        ),
-    ),
-    (
-        "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS",
-        concat!(
-            "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c,",
-            "68f4b6017d0f876a55c80a82b8388a54aad264d367269e2de8be079c935b5f96,",
-            "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a,",
-            "91a28a0b74381593a4d9469579208926afc8ad82c8839b7644359b9eba9a4b3a"
-        ),
-    ),
-    (
-        "CHIO_RUNTIME_TRUSTED_ROOT_KEYS",
-        "5b8649c0cfcdbe78a5ff962edfa48914dfd45af22afe358de1f4dd7e4567d5ca",
-    ),
-    (
-        "CHIO_ENTERPRISE_TRUSTED_APPROVAL_KEYS",
-        "f95c6a5dff031fac7b1a6a54b6610caeb83b39f7e8a66be16ff5faa4a511ed2d",
-    ),
-    (
-        "CHIO_ENTERPRISE_TRUSTED_RISK_COMPTROLLER_KEYS",
-        "3f0dda81e6abbcc5f17c359df8517177769d2dfff3d4ce942e7ce9a82dfb0db2",
-    ),
-    (
-        "CHIO_ENTERPRISE_TRUSTED_RECEIPT_KERNEL_KEYS",
-        concat!(
-            "31debe55d37c722768b137131caa6087080b2e0b60b94bd785d14575cfa498bc,",
-            "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa,",
-            "a6d2455ea3a5771aba9fcb037924114c92f9f325049f6b4269e739d9048bb869"
-        ),
-    ),
-    (
-        "CHIO_SWARM_TRUSTED_WITNESS_KEYS",
-        "43046bfe4092b3e94994eada15dcc20d8aaa07b658fd3954eb8e0efb8bdca5de",
-    ),
-    (
-        "CHIO_TRUST_MARKET_TRUSTED_AUTHORITY_KEYS",
-        "cf1b37e85dc00aee94f10108b37f151e2a37b3ae2a0cae77521f83488db9c4d7",
-    ),
-    (
-        "CHIO_COMMERCE_TRUSTED_PROVIDER_KEYS",
-        "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca",
-    ),
-    (
-        "CHIO_COMMERCE_TRUSTED_EVENT_AUTHORITY_RECEIPT_KERNEL_KEYS",
-        "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
-    ),
-    (
-        "CHIO_COMMERCE_TRUSTED_PAYMENT_SIGNER_KEYS",
-        "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
-    ),
-    (
-        "CHIO_DISCLOSURE_TRUSTED_LINEAGE_SIGNER_KEYS",
-        "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa",
-    ),
-    (
-        "CHIO_DISCLOSURE_TRUSTED_CRYPTO_CONTEXT_REPORT_SIGNER_KEYS",
-        "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa",
-    ),
-    (
-        "CHIO_PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX",
-        "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
-    ),
-    (
-        "CHIO_PROOF_EXPORT_BUNDLE_SIGNER_SEED_HEX",
-        "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d",
-    ),
-    (
-        "CHIO_PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS",
-        "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
-    ),
-    (
-        "CHIO_PUBLIC_SETTLEMENT_TRUSTED_BUNDLE_SIGNER_KEYS",
-        "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
-    ),
-    (
-        "CHIO_PUBLIC_SETTLEMENT_TRUSTED_ANCHOR_KERNEL_KEYS",
-        "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
-    ),
-    (
-        "CHIO_PUBLIC_SETTLEMENT_TRUSTED_BENEFICIARY_IDENTITY_KEYS",
-        "91a28a0b74381593a4d9469579208926afc8ad82c8839b7644359b9eba9a4b3a",
-    ),
-    (
-        "CHIO_PUBLIC_SETTLEMENT_TRUSTED_ORACLE_KEYS",
-        "d9bf2148748a85c89da5aad8ee0b0fc2d105fd39d41a4c796536354f0ae2900c",
-    ),
+const FIXTURE_TRUST_TEXT: &[(&str, &str)] = &[
     (
         "CHIO_PUBLIC_SETTLEMENT_TRUSTED_CONTRACT_PACKAGE_ID",
         "chio.official-web3-contracts",
@@ -141,14 +18,6 @@ const FIXTURE_TRUST_PROFILE: &[(&str, &str)] = &[
     (
         "CHIO_PUBLIC_SETTLEMENT_TRUSTED_REVIEWED_MANIFEST_HASH",
         "0x454a9a92b54a835a2776750196b171501bff6e5c02df1a192616194fc0a095cc",
-    ),
-    (
-        "CHIO_PUBLIC_SETTLEMENT_TRUSTED_ROOT_REGISTRY_RUNTIME_CODEHASH",
-        "0xfc5d76d87b02096c6ae32ce644a2b98ca0bdf3c56700ad16731fad2062e6bd7f",
-    ),
-    (
-        "CHIO_PUBLIC_SETTLEMENT_TRUSTED_IDENTITY_REGISTRY_RUNTIME_CODEHASH",
-        "0xd4f87cc63c00d0640c8f232c8fac5e5cb99bc6cf185ef912225e07fa438614cc",
     ),
     (
         "CHIO_PUBLIC_SETTLEMENT_TRUSTED_ESCROW_RUNTIME_CODEHASH",
@@ -162,12 +31,46 @@ const FIXTURE_TRUST_PROFILE: &[(&str, &str)] = &[
         "CHIO_PUBLIC_SETTLEMENT_ALLOWED_CHAIN_IDS",
         "eip155:8453,eip155:42161",
     ),
-    ("CHIO_PUBLIC_SETTLEMENT_MINIMUM_CONFIRMATIONS", "1"),
+    (
+        "CHIO_PUBLIC_SETTLEMENT_MINIMUM_CONFIRMATIONS",
+        "1",
+    ),
     (
         "CHIO_PUBLIC_SETTLEMENT_INDEPENDENT_CHAIN_HEAD_JSON",
         "{\"chain_id\":\"eip155:8453\",\"observed_block_number\":12345678,\"observed_block_hash\":\"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"latest_block_number\":12345701}",
     ),
-    ("CHIO_PUBLIC_SETTLEMENT_VERIFIER_NOW_UNIX_SECONDS", "1743293560"),
+    (
+        "CHIO_PUBLIC_SETTLEMENT_VERIFIER_NOW_UNIX_SECONDS",
+        "1743293560",
+    ),
+];
+
+/// Pinned key sets as the fixture seeds (each seed is 32 copies of one
+/// byte). The pins are their `pk1.` public keys, comma separated.
+const FIXTURE_TRUST_KEY_SEEDS: &[(&str, &[u8])] = &[
+    ("CHIO_PROOF_ROOM_TRUSTED_RECEIPT_KERNEL_KEYS", &[23, 29, 53]),
+    (
+        "CHIO_PROOF_ROOM_TRUSTED_BUNDLE_SIGNER_KEYS",
+        &[chio_proof_room::fixture_seeds::BUNDLE_DSSE],
+    ),
+    (
+        "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS",
+        chio_proof_room::fixture_seeds::TRANSACTION_TRUSTED_ROOTS,
+    ),
+    ("CHIO_SWARM_TRUSTED_WITNESS_KEYS", &[31]),
+    ("CHIO_PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_SIGNER_KEYS", &[9]),
+    (
+        "CHIO_PUBLIC_SETTLEMENT_TRUSTED_CAPITAL_AUTHORITY_KEYS",
+        &[9, 11],
+    ),
+    (
+        "CHIO_PUBLIC_SETTLEMENT_TRUSTED_ANCHOR_KERNEL_KEYS",
+        &[PUBLIC_SETTLEMENT_OPERATOR_CHECKPOINT_SEED[0]],
+    ),
+    (
+        "CHIO_PUBLIC_SETTLEMENT_TRUSTED_BENEFICIARY_IDENTITY_KEYS",
+        &[13],
+    ),
 ];
 
 #[derive(serde::Serialize)]
@@ -191,13 +94,12 @@ pub(super) fn regenerate_proof_fixtures(
     let staging_root = fs::canonicalize(staging.path())?;
 
     let mut changed = BTreeSet::new();
+    if sync_fixture_trust_pins_file(&root, check)? {
+        changed.insert(FIXTURE_TRUST_PINS_FILE.to_string());
+    }
     let mut passes = 0;
     loop {
         passes += 1;
-        offer_committed_selective_disclosure_proofs(committed_selective_disclosure_proofs(
-            &root,
-            &descriptors,
-        )?);
         let pass_changed = regenerate_pass(&root, &descriptors, &staging_root, check)?;
         if pass_changed.is_empty() {
             break;
@@ -244,11 +146,81 @@ pub(super) fn regenerate_proof_fixtures(
 fn fixture_environment(root: &Path) -> Vec<EnvVarOverride> {
     let mut overrides = vec![EnvVarOverride::set(PROOF_FIXTURE_ROOT_ENV, root)];
     overrides.extend(
-        FIXTURE_TRUST_PROFILE
+        FIXTURE_TRUST_TEXT
             .iter()
             .map(|&(name, value)| EnvVarOverride::set(name, value)),
     );
+    overrides.extend(
+        fixture_trust_key_pins()
+            .into_iter()
+            .map(|(name, keys)| EnvVarOverride::set(name, keys)),
+    );
     overrides
+}
+
+/// The key pins of the fixture seeds, as `pk1.` text.
+fn fixture_trust_key_pins() -> Vec<(&'static str, String)> {
+    let seed_key = |seed: &[u8; 32]| Keypair::from_seed(seed).public_key().to_text();
+    let mut pins: Vec<(&'static str, String)> = FIXTURE_TRUST_KEY_SEEDS
+        .iter()
+        .map(|&(name, seeds)| {
+            let keys = seeds
+                .iter()
+                .map(|&seed| seed_key(&[seed; 32]))
+                .collect::<Vec<_>>()
+                .join(",");
+            (name, keys)
+        })
+        .collect();
+    let operator = [
+        PUBLIC_SETTLEMENT_OPERATOR_SUBJECT_SEED,
+        PUBLIC_SETTLEMENT_OPERATOR_RECEIPT_SEED,
+        PUBLIC_SETTLEMENT_OPERATOR_CHECKPOINT_SEED,
+    ]
+    .iter()
+    .map(seed_key)
+    .collect::<Vec<_>>()
+    .join(";");
+    pins.push(("CHIO_PUBLIC_SETTLEMENT_TRUSTED_OPERATORS", operator));
+    pins
+}
+
+/// `NAME=value` lines of the fixture key pins, which
+/// `scripts/lib/chio-proof-trusted-keys.sh` exports for the shell lanes.
+fn fixture_trust_pins_file_text() -> String {
+    let mut text = String::from(
+        "# Generated by `chio proof fixture regenerate`. Do not edit.\n\
+         # Fixture key pins: the public keys of the fixed fixture seeds.\n",
+    );
+    for (name, keys) in fixture_trust_key_pins() {
+        text.push_str(name);
+        text.push('=');
+        text.push_str(&keys);
+        text.push('\n');
+    }
+    text
+}
+
+/// Write the fixture key pins file, or in check mode refuse a stale one.
+/// Returns whether the file changed.
+fn sync_fixture_trust_pins_file(root: &Path, check: bool) -> Result<bool, CliError> {
+    let path = root.join(FIXTURE_TRUST_PINS_FILE);
+    let expected = fixture_trust_pins_file_text();
+    let current = match fs::read_to_string(&path) {
+        Ok(current) => Some(current),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    if current.as_deref() == Some(expected.as_str()) {
+        return Ok(false);
+    }
+    if check {
+        return Err(CliError::cli_other_error(format!(
+            "proof fixtures are stale; run `chio proof fixture regenerate`: {FIXTURE_TRUST_PINS_FILE}"
+        )));
+    }
+    fs::write(&path, expected)?;
+    Ok(true)
 }
 
 /// One descriptor per fixture directory, ordered so negatives regenerate
@@ -261,7 +233,7 @@ fn regeneration_order(descriptors: Vec<ProofFixtureDescriptor>) -> Vec<ProofFixt
         .filter(|descriptor| seen_paths.insert(descriptor.path.clone()))
         .collect();
     ordered.sort_by_key(|descriptor| match descriptor.kind.as_str() {
-        "negative-transaction-passport" | "negative-disclosure-crypto-context" => 0,
+        "negative-transaction-passport" => 0,
         "proof-room" => 2,
         _ => 1,
     });
@@ -283,10 +255,6 @@ fn regenerate_pass(
             continue;
         }
         let work = tempfile::tempdir_in(staging)?;
-        let _replay_store = EnvVarOverride::set(
-            AGENT_WEB_REPLAY_STORE_PATH_ENV,
-            work.path().join("agent-web-replay.sqlite"),
-        );
         let out = if source_bound {
             staging.join("qualified-runtime-generation")
         } else {

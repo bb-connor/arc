@@ -35,7 +35,6 @@ chio_provision_mcp_launch \
 # Under a trust service the edge borrows its authority from the control
 # plane; standalone it keeps local authority and receipt state.
 CONTROL_ARGS=()
-EDGE_CONTROL_ARGS=()
 AUTHORITY_ARGS=()
 if [[ -n "${CHIO_CONTROL_URL:-}" ]]; then
   CONTROL_TOKEN="${CHIO_CONTROL_TOKEN:-demo-control-token}"
@@ -44,8 +43,8 @@ if [[ -n "${CHIO_CONTROL_URL:-}" ]]; then
     --control-token "${CONTROL_TOKEN}"
     --control-authority-public-key "$(chio_control_authority_public_key "${CHIO_CONTROL_URL}" "${CONTROL_TOKEN}")"
   )
-  EDGE_CONTROL_ARGS=(
-    --remote-authority-workload-token "${CHIO_WORKLOAD_TOKEN:-demo-workload-token}"
+  AUTHORITY_ARGS=(
+    --authority-db "${STATE_DIR}/authority.sqlite3"
   )
 else
   AUTHORITY_ARGS=(
@@ -65,7 +64,6 @@ exec "${CHIO_BIN}" \
   --listen "${PROVIDER_EDGE_LISTEN:-127.0.0.1:8931}" \
   --auth-token "${CHIO_EDGE_TOKEN:-demo-token}" \
   --admin-token "${CHIO_ADMIN_TOKEN:-demo-admin-token}" \
-  ${EDGE_CONTROL_ARGS[@]+"${EDGE_CONTROL_ARGS[@]}"} \
   ${AUTHORITY_ARGS[@]+"${AUTHORITY_ARGS[@]}"} \
   --session-db "${SESSION_DB}" \
   --resume-hmac-keyring "$(chio_write_resume_hmac_keyring "${PRIVATE_STATE}/resume-hmac-keyring.json")" \

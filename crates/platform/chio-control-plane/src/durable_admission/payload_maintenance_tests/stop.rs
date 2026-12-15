@@ -19,8 +19,11 @@ fn durable_stop_survives_restart_denies_and_resumes() -> TestResult {
     let directory = private_tempdir()?;
     let database = directory.path().join("stop.db");
     let calls = Arc::new(AtomicU64::new(0));
-    let runtime =
-        DurableAdmissionRuntime::open_with_clock(&database, chio_test_support::clock::clock())?;
+    let runtime = DurableAdmissionRuntime::open_with_clock(
+        &database,
+        &crate::test_keys::durable_kernel_keypair().public_key(),
+        chio_test_support::clock::clock(),
+    )?;
     let kernel = configured_kernel(&runtime, calls.clone())?;
     let sibling = configured_kernel(&runtime, calls.clone())?;
     let status = runtime.stop_control().stop(stop_command())?;
@@ -30,12 +33,19 @@ fn durable_stop_survives_restart_denies_and_resumes() -> TestResult {
     drop(kernel);
     drop(runtime);
 
-    let reopened =
-        DurableAdmissionRuntime::open_with_clock(&database, chio_test_support::clock::clock())?;
+    let reopened = DurableAdmissionRuntime::open_with_clock(
+        &database,
+        &crate::test_keys::durable_kernel_keypair().public_key(),
+        chio_test_support::clock::clock(),
+    )?;
     let control = reopened.stop_control();
     assert_eq!(control.status().readiness, StopReadiness::ReadyStopped);
     let kernel = configured_kernel(&reopened, calls.clone())?;
-    let request = request_with_credentials(&kernel, &reopened.kernel_keypair(), "after-restart")?;
+    let request = request_with_credentials(
+        &kernel,
+        &crate::test_keys::durable_kernel_keypair(),
+        "after-restart",
+    )?;
     let denied = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(denied.verdict, Verdict::Deny);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -50,7 +60,11 @@ fn durable_stop_survives_restart_denies_and_resumes() -> TestResult {
         requested_via: StopRequestPath::OfflineCli,
     })?;
     assert!(!resumed.stopped);
-    let request = request_with_credentials(&kernel, &reopened.kernel_keypair(), "after-resume")?;
+    let request = request_with_credentials(
+        &kernel,
+        &crate::test_keys::durable_kernel_keypair(),
+        "after-resume",
+    )?;
     let allowed = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(allowed.verdict, Verdict::Allow, "{:?}", allowed.reason);
     assert_eq!(calls.load(Ordering::SeqCst), 1);

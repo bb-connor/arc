@@ -194,12 +194,9 @@ impl From<(StatusCode, String)> for UploadVerificationError {
 
 async fn proof_room_upload_verify(headers: HeaderMap, body: Bytes) -> Response {
     match verify_uploaded_proof_room_bundle(&headers, &body) {
-        Ok(bundle_id) => proof_room_upload_verification_response(
-            StatusCode::OK,
-            "verified",
-            None,
-            Some(bundle_id),
-        ),
+        Ok((bundle_id, verdict)) => {
+            proof_room_upload_verification_response(StatusCode::OK, verdict, None, Some(bundle_id))
+        }
         Err(error) => {
             let status = match &error {
                 UploadVerificationError::Upload { status, .. } => *status,
@@ -220,11 +217,11 @@ async fn proof_room_upload_verify(headers: HeaderMap, body: Bytes) -> Response {
 fn verify_uploaded_proof_room_bundle(
     headers: &HeaderMap,
     body: &[u8],
-) -> Result<String, UploadVerificationError> {
+) -> Result<(String, &'static str), UploadVerificationError> {
     let upload = UploadedProofRoomBundle::create().map_err(upload_io_error)?;
     write_uploaded_proof_room_bundle(headers, body, upload.path())?;
     let verified = super::verify_proof_room_bundle(&upload.path().join("manifest.json"))?;
-    Ok(verified.bundle_id().to_owned())
+    Ok((verified.bundle_id().to_owned(), verified.verdict()))
 }
 
 fn write_uploaded_proof_room_bundle(

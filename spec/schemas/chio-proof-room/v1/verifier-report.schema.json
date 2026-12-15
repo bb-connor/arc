@@ -19,7 +19,7 @@
     "schema": { "const": "chio.proof-room.verifier-report.v1" },
     "id": { "type": "string", "minLength": 1 },
     "issued_at": { "type": "string", "minLength": 1 },
-    "verdict": { "type": "string", "enum": ["verified", "failed"] },
+    "verdict": { "type": "string", "enum": ["verified", "structural_check_passed", "failed"] },
     "bundle_id": { "type": "string", "minLength": 1 },
     "fixture_id": { "type": "string", "minLength": 1 },
     "source_verifier_report_ref": { "$ref": "#/$defs/artifactRef" },
@@ -61,7 +61,7 @@
       "properties": {
         "claim_id": { "type": "string", "minLength": 1 },
         "source": { "$ref": "#/$defs/bundleRelativePath" },
-        "verdict": { "type": "string", "enum": ["verified", "failed", "unsupported"] },
+        "verdict": { "type": "string", "enum": ["verified", "structurally_checked", "failed", "unsupported"] },
         "checker": { "type": "string", "minLength": 1 }
       }
     }

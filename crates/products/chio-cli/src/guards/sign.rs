@@ -1,40 +1,46 @@
 //! Implementation of `chio guard sign` and `chio guard verify`.
 //!
-//! `sign` reads a `.wasm` file, loads an Ed25519 signing seed from a file,
-//! and writes a JSON `.wasm.sig` sidecar next to the WASM binary.
+//! `sign` reads a `.wasm` file, loads a `guard_module` role seed file and
+//! writes a JSON `.wasm.sig` sidecar next to the WASM binary.
 //!
-//! `verify` reads a `.wasm` file and its `.wasm.sig` sidecar and verifies the
-//! signature. If a `guard-manifest.yaml` is adjacent, it is consulted for the
-//! trusted `signer_public_key`; otherwise the sidecar's embedded public key is
-//! trusted on its own (useful for operators who only have a `.sig` file).
+//! `verify` reads a `.wasm` file, its `.wasm.sig` sidecar and the adjacent
+//! `guard-manifest.yaml`, and admits the module only under the manifest's
+//! name, version and signer pin and the trusted keys the operator names.
 
-#[cfg(test)]
-use std::fmt::Display;
 use std::fs;
 use std::path::Path;
-#[cfg(test)]
-use std::path::PathBuf;
 
+use chio_core::crypto::{AuthorityRole, PublicKey};
+use chio_keyring::seed_file::SeedBinding;
 use chio_wasm_guards::manifest::{
-    load_manifest, load_signature_sidecar, signed_module_message, verify_signed_module,
-    write_signature_sidecar, SignedWasmModule,
+    load_manifest, load_signature_sidecar, sign_module, verify_guard_signature,
+    write_signature_sidecar, TrustedGuardModuleKeys,
 };
 use chio_wasm_guards::WasmGuardError;
-use ed25519_dalek::{Signer, SigningKey};
-use sha2::{Digest, Sha256};
 
 use crate::CliError;
 
-/// `chio guard sign` -- sign a `.wasm` module and write a `.sig` sidecar.
+/// Load the `guard_module` signer from its owner-only seed file.
+pub(crate) fn load_guard_module_signer(
+    seed_file: &Path,
+) -> Result<chio_core::crypto::RoleSigner, CliError> {
+    let seed = chio_control_plane::load_role_seed(
+        seed_file,
+        SeedBinding::Role(AuthorityRole::GuardModule),
+    )?;
+    Ok(seed.role_signer(AuthorityRole::GuardModule)?)
+}
+
+/// `chio guard sign`: sign a `.wasm` module and write a `.sig` sidecar.
 ///
 /// - `wasm_path`: path to the `.wasm` binary.
-/// - `key_path`: path to a file containing a hex-encoded 32-byte Ed25519 seed.
-/// - `name`: module name to embed in the signed envelope (typically matches
-///   the `name` field in `guard-manifest.yaml`).
-/// - `version`: module version to embed in the signed envelope.
+/// - `seed_file`: a `guard_module` seed file (`chio key generate --role
+///   guard_module`).
+/// - `name`, `version`: the module identity the statement signs (matches
+///   `guard-manifest.yaml`).
 pub fn cmd_guard_sign(
     wasm_path: &Path,
-    key_path: &Path,
+    seed_file: &Path,
     name: &str,
     version: &str,
 ) -> Result<(), CliError> {
@@ -44,22 +50,10 @@ pub fn cmd_guard_sign(
             wasm_path.display()
         ))
     })?;
-
-    let signing_key = load_signing_key(key_path)?;
-    let signer_public_key = hex::encode(signing_key.verifying_key().to_bytes());
-
-    let module_hash = hex::encode(Sha256::digest(&wasm_bytes));
-    let message = signed_module_message(&module_hash, name, version, &signer_public_key)
-        .map_err(|e| CliError::cli_other_error(format!("failed to build module statement: {e}")))?;
-    let signature = signing_key.sign(&message);
-
-    let signed = SignedWasmModule {
-        module_hash: module_hash.clone(),
-        module_name: name.to_string(),
-        version: version.to_string(),
-        signer_public_key: signer_public_key.clone(),
-        signature: hex::encode(signature.to_bytes()),
-    };
+    let signer = load_guard_module_signer(seed_file)?;
+    let signed = sign_module(&signer, &wasm_bytes, name, version).map_err(|e| {
+        CliError::manifest_signature_error(format!("failed to sign guard module: {e}"))
+    })?;
 
     let wasm_path_str = wasm_path_to_str(wasm_path)?;
     let sidecar_path = write_signature_sidecar(wasm_path_str, &signed)
@@ -67,105 +61,72 @@ pub fn cmd_guard_sign(
 
     println!("signed {}", wasm_path.display());
     println!("  sidecar:   {}", sidecar_path.display());
-    println!("  signer_pk: {signer_public_key}");
+    println!("  signer:    {}", signed.signer.to_hex());
     println!("  module:    {name}@{version}");
-    println!("  digest:    {module_hash}");
+    println!("  digest:    {}", signed.module_hash);
 
     Ok(())
 }
 
-/// `chio guard verify` -- verify the `.sig` sidecar for a `.wasm` module.
+/// `chio guard verify`: admit a `.wasm` module under its sidecar.
 ///
-/// Returns `Ok(())` (exit code 0) on success and `Err(CliError)` (exit code 1)
-/// on any failure: missing sidecar, hash mismatch, untrusted signer, or bad
-/// signature. If `guard-manifest.yaml` is adjacent to the `.wasm` file, its
-/// `signer_public_key` is used as the trust anchor; otherwise the sidecar's
-/// embedded key is trusted on its own.
-pub fn cmd_guard_verify(wasm_path: &Path) -> Result<(), CliError> {
+/// The adjacent `guard-manifest.yaml` supplies the expected name, version
+/// and signer pin; `trusted_keys` (at least one `pk1.` key) is the host's
+/// trusted guard module key set. A missing manifest, sidecar or trusted key
+/// refuses. Exits 0 only when the module is admitted.
+pub fn cmd_guard_verify(wasm_path: &Path, trusted_keys: &[String]) -> Result<(), CliError> {
+    let trusted = trusted_guard_module_keys(trusted_keys)?;
     let wasm_bytes = fs::read(wasm_path).map_err(|e| {
         CliError::cli_io_error(format!(
             "failed to read wasm module {}: {e}",
             wasm_path.display()
         ))
     })?;
-
     let wasm_path_str = wasm_path_to_str(wasm_path)?;
-
-    let signed = load_signature_sidecar(wasm_path_str)
+    if load_signature_sidecar(wasm_path_str)
         .map_err(map_signature_sidecar_load_error)?
-        .ok_or_else(|| {
-            CliError::manifest_signature_error(format!(
-                "guard module {} is not signed (missing {}.sig sidecar)",
-                wasm_path.display(),
-                wasm_path.display()
-            ))
-        })?;
-
-    // Prefer the manifest's declared signer_public_key if adjacent. Only a
-    // genuine "no manifest here" falls back to the sidecar-embedded key;
-    // parse errors, permission errors, or any other I/O failure must reject
-    // fail-closed so a malformed or unreadable manifest cannot silently
-    // bypass the pinned trust anchor.
-    let manifest_parent = wasm_path.parent().ok_or_else(|| {
+        .is_none()
+    {
+        return Err(CliError::manifest_signature_error(format!(
+            "guard module {} is not signed (missing {}.sig sidecar)",
+            wasm_path.display(),
+            wasm_path.display()
+        )));
+    }
+    let manifest = load_manifest(wasm_path_str).map_err(|e| {
         CliError::manifest_schema_error(format!(
-            "wasm path {} has no parent directory; cannot locate adjacent guard-manifest.yaml",
+            "failed to load adjacent guard-manifest.yaml for {}: {e}",
             wasm_path.display()
         ))
     })?;
-    let manifest_path = manifest_parent.join(chio_wasm_guards::manifest::MANIFEST_FILENAME);
-    // Distinguish a real "not found" (fall back to sidecar key) from any
-    // other I/O failure (permission denied, broken symlink, etc.), which
-    // must abort verification instead of silently reverting to the
-    // sidecar-embedded trust anchor.
-    let manifest_exists = match manifest_path.try_exists() {
-        Ok(v) => v,
-        Err(e) => {
-            return Err(CliError::manifest_schema_error(format!(
-                "failed to stat adjacent guard-manifest.yaml at {}: {e}",
-                manifest_path.display()
-            )));
-        }
-    };
-
-    let trusted_key = if manifest_exists {
-        let manifest = load_manifest(wasm_path_str).map_err(|e| {
-            CliError::manifest_schema_error(format!(
-                "failed to load adjacent guard-manifest.yaml for {}: {e}",
+    let verified =
+        verify_guard_signature(wasm_path_str, wasm_bytes, &manifest, &trusted).map_err(|e| {
+            CliError::manifest_signature_error(format!(
+                "signature verification failed for {}: {e}",
                 wasm_path.display()
             ))
         })?;
-        match manifest.signer_public_key {
-            Some(k) => k,
-            None => {
-                // Manifest exists but does not pin a signer -- reject per
-                // fail-closed policy so operators add the key to the manifest.
-                return Err(CliError::manifest_signature_error(format!(
-                    "adjacent guard-manifest.yaml does not declare signer_public_key; \
-                     refusing to verify {}",
-                    wasm_path.display()
-                )));
-            }
-        }
-    } else {
-        // No adjacent manifest. Fall back to trusting the key embedded in the
-        // sidecar. Useful for standalone verification of a `.wasm` + `.sig`
-        // pair outside a guard project.
-        signed.signer_public_key.clone()
-    };
-
-    verify_signed_module(&wasm_bytes, &signed, &trusted_key).map_err(|e| {
-        CliError::manifest_signature_error(format!(
-            "signature verification failed for {}: {e}",
-            wasm_path.display()
-        ))
-    })?;
 
     println!("verified {}", wasm_path.display());
-    println!("  signer_pk: {}", signed.signer_public_key);
-    println!("  module:    {}@{}", signed.module_name, signed.version);
-    println!("  digest:    {}", signed.module_hash);
+    println!("  signer:    {}", manifest.signer.to_hex());
+    println!("  module:    {}@{}", manifest.name, manifest.version);
+    println!("  digest:    {}", verified.module_hash());
 
     Ok(())
+}
+
+/// Parse the operator's trusted guard module keys (`pk1.` text). An empty
+/// set is refused.
+pub(crate) fn trusted_guard_module_keys(
+    keys: &[String],
+) -> Result<TrustedGuardModuleKeys, CliError> {
+    let keys = keys
+        .iter()
+        .map(|key| PublicKey::from_text(key).map_err(CliError::from))
+        .collect::<Result<Vec<_>, _>>()?;
+    TrustedGuardModuleKeys::new(keys).map_err(|e| {
+        CliError::manifest_signature_error(format!("trusted guard module keys refused: {e}"))
+    })
 }
 
 fn wasm_path_to_str(path: &Path) -> Result<&str, CliError> {
@@ -196,64 +157,22 @@ fn map_signature_sidecar_load_error(error: WasmGuardError) -> CliError {
     }
 }
 
-/// Read a 32-byte Ed25519 seed from the given file.
-///
-/// The file must contain hex-encoded bytes (with optional `0x` prefix and
-/// trailing whitespace). This matches the `.chio-authority-seed` format used
-/// by other CLI commands.
-fn load_signing_key(path: &Path) -> Result<SigningKey, CliError> {
-    let contents = fs::read_to_string(path).map_err(|e| {
-        CliError::cli_io_error(format!(
-            "failed to read signing key file {}: {e}",
-            path.display()
-        ))
-    })?;
-    let trimmed = contents.trim();
-    let hex_str = trimmed.strip_prefix("0x").unwrap_or(trimmed);
-    let bytes = hex::decode(hex_str).map_err(|e| {
-        CliError::cli_other_error(format!(
-            "signing key file {} is not valid hex: {e}",
-            path.display()
-        ))
-    })?;
-    if bytes.len() != 32 {
-        return Err(CliError::cli_other_error(format!(
-            "signing key file {} must contain 32 bytes (got {})",
-            path.display(),
-            bytes.len()
-        )));
-    }
-    let mut seed = [0u8; 32];
-    seed.copy_from_slice(&bytes);
-    Ok(SigningKey::from_bytes(&seed))
-}
-
-/// Generate a random Ed25519 seed and write it (hex-encoded) to `path`.
-/// Intended for tests and local development bootstrap; the production
-/// `.chio-authority-seed` flow is handled in chio-control-plane.
-#[cfg(test)]
-fn write_random_seed(path: &Path) -> Result<SigningKey, CliError> {
-    use rand_core::OsRng;
-    let sk = SigningKey::generate(&mut OsRng);
-    let hex_seed = hex::encode(sk.to_bytes());
-    fs::write(path, hex_seed).map_err(|e| {
-        CliError::cli_io_error(format!("failed to write seed file {}: {e}", path.display()))
-    })?;
-    Ok(sk)
-}
-
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
+    use std::fmt::Display;
+    use std::path::PathBuf;
+
+    use chio_keyring::seed_file::RoleSeed;
+
     use super::*;
 
     const MINIMAL_WASM: &[u8] = b"\x00asm\x01\x00\x00\x00";
     const CLI_IO_CODE: &str = "urn:chio:error:cli:io";
-    const CLI_OTHER_CODE: &str = "urn:chio:error:cli:other";
     const MANIFEST_SCHEMA_INVALID_CODE: &str = "urn:chio:error:manifest:schema-invalid";
     const MANIFEST_SIGNATURE_INVALID_CODE: &str = "urn:chio:error:manifest:signature-invalid";
 
@@ -261,6 +180,23 @@ mod tests {
         let p = dir.join(filename);
         fs::write(&p, MINIMAL_WASM).unwrap();
         p
+    }
+
+    fn write_seed(dir: &Path, name: &str, role: AuthorityRole) -> (PathBuf, RoleSeed) {
+        let path = dir.join(name);
+        let seed = chio_keyring::write_new_seed_file(&path, SeedBinding::Role(role)).unwrap();
+        (path, seed)
+    }
+
+    fn write_manifest(dir: &Path, wasm: &[u8], signer: &str) {
+        let digest = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(wasm));
+        fs::write(
+            dir.join("guard-manifest.yaml"),
+            format!(
+                "name: g\nversion: \"0.1.0\"\nabi_version: \"1\"\nwasm_path: g.wasm\nwasm_sha256: \"{digest}\"\nsigner: \"{signer}\"\n"
+            ),
+        )
+        .unwrap();
     }
 
     fn assert_registry_error(err: &CliError, expected_code: &str, expected_domain: &str) {
@@ -288,209 +224,188 @@ mod tests {
     }
 
     #[test]
-    fn sign_writes_sidecar_with_expected_contents() {
-        let dir = tempfile::tempdir().unwrap();
+    fn sign_writes_sidecar_naming_the_guard_module_key() {
+        let dir = chio_test_support::private_tempdir().unwrap();
         let wasm = write_minimal_wasm(dir.path(), "g.wasm");
-        let seed_path = dir.path().join("key.seed");
-        let sk = write_random_seed(&seed_path).unwrap();
+        let (seed_path, seed) = write_seed(dir.path(), "guard.seed", AuthorityRole::GuardModule);
 
         cmd_guard_sign(&wasm, &seed_path, "g", "0.1.0").unwrap();
 
-        let sidecar = dir.path().join("g.wasm.sig");
-        assert!(sidecar.exists(), "sidecar should have been written");
-
-        let signed: SignedWasmModule =
-            serde_json::from_str(&fs::read_to_string(&sidecar).unwrap()).unwrap();
+        let signed = load_signature_sidecar(wasm.to_str().unwrap())
+            .unwrap()
+            .expect("sidecar written");
+        assert_eq!(signed.signer, seed.key_id());
         assert_eq!(signed.module_name, "g");
         assert_eq!(signed.version, "0.1.0");
         assert_eq!(
-            signed.signer_public_key,
-            hex::encode(sk.verifying_key().to_bytes())
-        );
-        assert_eq!(
             signed.module_hash,
-            hex::encode(Sha256::digest(MINIMAL_WASM))
+            hex::encode(<sha2::Sha256 as sha2::Digest>::digest(MINIMAL_WASM))
         );
     }
 
     #[test]
-    fn sign_reports_sidecar_write_failures_as_cli_io() {
-        let dir = tempfile::tempdir().unwrap();
+    fn sign_refuses_a_seed_bound_to_another_role() {
+        let dir = chio_test_support::private_tempdir().unwrap();
         let wasm = write_minimal_wasm(dir.path(), "g.wasm");
-        let seed_path = dir.path().join("key.seed");
-        let _sk = write_random_seed(&seed_path).unwrap();
-        fs::create_dir(dir.path().join("g.wasm.sig")).unwrap();
-
-        let err = must_cli_err(cmd_guard_sign(&wasm, &seed_path, "g", "0.1.0"), "sign wasm");
-        assert_registry_error(&err, CLI_IO_CODE, "cli");
-        let msg = err.to_string();
-        assert!(msg.contains("failed to write signature sidecar"), "{msg}");
+        let (seed_path, _) = write_seed(dir.path(), "receipt.seed", AuthorityRole::Receipt);
+        assert!(cmd_guard_sign(&wasm, &seed_path, "g", "0.1.0").is_err());
+        assert!(!dir.path().join("g.wasm.sig").exists());
     }
 
     #[test]
-    fn verify_succeeds_after_sign_when_no_manifest_present() {
-        let dir = tempfile::tempdir().unwrap();
+    fn sign_refuses_a_missing_seed_and_creates_none() {
+        let dir = chio_test_support::private_tempdir().unwrap();
         let wasm = write_minimal_wasm(dir.path(), "g.wasm");
-        let seed_path = dir.path().join("key.seed");
-        let _sk = write_random_seed(&seed_path).unwrap();
-
-        cmd_guard_sign(&wasm, &seed_path, "g", "0.1.0").unwrap();
-        cmd_guard_verify(&wasm).unwrap();
-    }
-
-    #[test]
-    fn verify_succeeds_when_manifest_matches_signer() {
-        let dir = tempfile::tempdir().unwrap();
-        let wasm = write_minimal_wasm(dir.path(), "g.wasm");
-        let seed_path = dir.path().join("key.seed");
-        let sk = write_random_seed(&seed_path).unwrap();
-
-        cmd_guard_sign(&wasm, &seed_path, "g", "0.1.0").unwrap();
-
-        // Write a manifest pinning the same signer key.
-        let pk_hex = hex::encode(sk.verifying_key().to_bytes());
-        let manifest = format!(
-            "name: g\n\
-             version: \"0.1.0\"\n\
-             abi_version: \"1\"\n\
-             wit_world: \"chio:guard/guard@0.2.0\"\n\
-             wasm_path: g.wasm\n\
-             wasm_sha256: {}\n\
-             signer_public_key: \"{pk_hex}\"\n",
-            hex::encode(Sha256::digest(MINIMAL_WASM))
+        let seed_path = dir.path().join("absent.seed");
+        let err = must_cli_err(
+            cmd_guard_sign(&wasm, &seed_path, "g", "0.1.0"),
+            "sign with a missing seed",
         );
-        fs::write(dir.path().join("guard-manifest.yaml"), manifest).unwrap();
-
-        cmd_guard_verify(&wasm).unwrap();
+        assert!(err.to_string().contains("chio key generate"), "{err}");
+        assert!(!seed_path.exists());
     }
 
     #[test]
-    fn verify_fails_when_manifest_pins_different_signer() {
-        let dir = tempfile::tempdir().unwrap();
+    fn verify_admits_a_signed_module_under_the_pinned_trusted_key() {
+        let dir = chio_test_support::private_tempdir().unwrap();
         let wasm = write_minimal_wasm(dir.path(), "g.wasm");
-        let seed_path = dir.path().join("key.seed");
-        let _sk = write_random_seed(&seed_path).unwrap();
-
+        let (seed_path, seed) = write_seed(dir.path(), "guard.seed", AuthorityRole::GuardModule);
         cmd_guard_sign(&wasm, &seed_path, "g", "0.1.0").unwrap();
+        write_manifest(dir.path(), MINIMAL_WASM, &seed.key_id().to_hex());
 
-        // Manifest pins a DIFFERENT signer.
-        let other_seed = dir.path().join("other.seed");
-        let other_sk = write_random_seed(&other_seed).unwrap();
-        let other_pk_hex = hex::encode(other_sk.verifying_key().to_bytes());
-        let manifest = format!(
-            "name: g\n\
-             version: \"0.1.0\"\n\
-             abi_version: \"1\"\n\
-             wit_world: \"chio:guard/guard@0.2.0\"\n\
-             wasm_path: g.wasm\n\
-             wasm_sha256: {}\n\
-             signer_public_key: \"{other_pk_hex}\"\n",
-            hex::encode(Sha256::digest(MINIMAL_WASM))
+        cmd_guard_verify(&wasm, &[seed.public_key().to_text()]).unwrap();
+    }
+
+    #[test]
+    fn verify_refuses_an_untrusted_signer() {
+        let dir = chio_test_support::private_tempdir().unwrap();
+        let wasm = write_minimal_wasm(dir.path(), "g.wasm");
+        let (seed_path, seed) = write_seed(dir.path(), "guard.seed", AuthorityRole::GuardModule);
+        let (_, other) = write_seed(dir.path(), "other.seed", AuthorityRole::GuardModule);
+        cmd_guard_sign(&wasm, &seed_path, "g", "0.1.0").unwrap();
+        write_manifest(dir.path(), MINIMAL_WASM, &seed.key_id().to_hex());
+
+        let err = must_cli_err(
+            cmd_guard_verify(&wasm, &[other.public_key().to_text()]),
+            "verify under another trusted key",
         );
-        fs::write(dir.path().join("guard-manifest.yaml"), manifest).unwrap();
-
-        let err = must_cli_err(cmd_guard_verify(&wasm), "verify with mismatched signer");
         assert_registry_error(&err, MANIFEST_SIGNATURE_INVALID_CODE, "manifest");
-        let msg = err.to_string();
-        assert!(msg.contains("signature verification failed"), "{msg}");
+    }
+
+    #[test]
+    fn verify_refuses_a_manifest_pinning_another_signer() {
+        let dir = chio_test_support::private_tempdir().unwrap();
+        let wasm = write_minimal_wasm(dir.path(), "g.wasm");
+        let (seed_path, seed) = write_seed(dir.path(), "guard.seed", AuthorityRole::GuardModule);
+        let (_, other) = write_seed(dir.path(), "other.seed", AuthorityRole::GuardModule);
+        cmd_guard_sign(&wasm, &seed_path, "g", "0.1.0").unwrap();
+        write_manifest(dir.path(), MINIMAL_WASM, &other.key_id().to_hex());
+
+        let err = must_cli_err(
+            cmd_guard_verify(
+                &wasm,
+                &[seed.public_key().to_text(), other.public_key().to_text()],
+            ),
+            "verify with a manifest pinning another signer",
+        );
+        assert_registry_error(&err, MANIFEST_SIGNATURE_INVALID_CODE, "manifest");
+    }
+
+    #[test]
+    fn verify_refuses_without_trusted_keys() {
+        let dir = chio_test_support::private_tempdir().unwrap();
+        let wasm = write_minimal_wasm(dir.path(), "g.wasm");
+        let err = must_cli_err(cmd_guard_verify(&wasm, &[]), "verify with no trust");
+        assert_registry_error(&err, MANIFEST_SIGNATURE_INVALID_CODE, "manifest");
     }
 
     #[test]
     fn verify_fails_when_sidecar_missing() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = chio_test_support::private_tempdir().unwrap();
         let wasm = write_minimal_wasm(dir.path(), "g.wasm");
-        let err = must_cli_err(cmd_guard_verify(&wasm), "verify unsigned wasm");
+        let (_, seed) = write_seed(dir.path(), "guard.seed", AuthorityRole::GuardModule);
+        let err = must_cli_err(
+            cmd_guard_verify(&wasm, &[seed.public_key().to_text()]),
+            "verify unsigned wasm",
+        );
         assert_registry_error(&err, MANIFEST_SIGNATURE_INVALID_CODE, "manifest");
-        let msg = err.to_string();
-        assert!(msg.contains("not signed"), "{msg}");
+        assert!(err.to_string().contains("not signed"), "{err}");
     }
 
     #[test]
     fn verify_reports_sidecar_read_failures_as_cli_io() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = chio_test_support::private_tempdir().unwrap();
         let wasm = write_minimal_wasm(dir.path(), "g.wasm");
+        let (_, seed) = write_seed(dir.path(), "guard.seed", AuthorityRole::GuardModule);
         fs::create_dir(dir.path().join("g.wasm.sig")).unwrap();
 
-        let err = must_cli_err(cmd_guard_verify(&wasm), "verify unreadable sidecar");
+        let err = must_cli_err(
+            cmd_guard_verify(&wasm, &[seed.public_key().to_text()]),
+            "verify unreadable sidecar",
+        );
         assert_registry_error(&err, CLI_IO_CODE, "cli");
-        let msg = err.to_string();
-        assert!(msg.contains("failed to load signature sidecar"), "{msg}");
+        assert!(
+            err.to_string().contains("failed to load signature sidecar"),
+            "{err}"
+        );
     }
 
     #[test]
     fn verify_fails_with_cli_io_when_wasm_missing() {
-        let dir = must(tempfile::tempdir(), "create tempdir");
+        let dir = must(chio_test_support::private_tempdir(), "create tempdir");
+        let (_, seed) = write_seed(dir.path(), "guard.seed", AuthorityRole::GuardModule);
         let wasm = dir.path().join("missing.wasm");
-        let err = must_cli_err(cmd_guard_verify(&wasm), "verify missing wasm");
+        let err = must_cli_err(
+            cmd_guard_verify(&wasm, &[seed.public_key().to_text()]),
+            "verify missing wasm",
+        );
         assert_registry_error(&err, CLI_IO_CODE, "cli");
-        let msg = err.to_string();
-        assert!(msg.contains("failed to read wasm module"), "{msg}");
+        assert!(
+            err.to_string().contains("failed to read wasm module"),
+            "{err}"
+        );
     }
 
     #[test]
-    fn verify_fails_with_manifest_schema_when_adjacent_manifest_is_invalid() {
-        let dir = must(tempfile::tempdir(), "create tempdir");
+    fn verify_fails_with_manifest_schema_when_adjacent_manifest_is_invalid_or_missing() {
+        let dir = must(chio_test_support::private_tempdir(), "create tempdir");
         let wasm = write_minimal_wasm(dir.path(), "g.wasm");
-        let seed_path = dir.path().join("key.seed");
-        let _sk = must(write_random_seed(&seed_path), "write seed");
-
+        let (seed_path, seed) = write_seed(dir.path(), "guard.seed", AuthorityRole::GuardModule);
         must(cmd_guard_sign(&wasm, &seed_path, "g", "0.1.0"), "sign wasm");
+        let trusted = [seed.public_key().to_text()];
+
+        let err = must_cli_err(cmd_guard_verify(&wasm, &trusted), "verify without manifest");
+        assert_registry_error(&err, MANIFEST_SCHEMA_INVALID_CODE, "manifest");
+
         must(
             fs::write(dir.path().join("guard-manifest.yaml"), "name: ["),
             "write invalid manifest",
         );
-
-        let err = must_cli_err(cmd_guard_verify(&wasm), "verify invalid manifest");
+        let err = must_cli_err(cmd_guard_verify(&wasm, &trusted), "verify invalid manifest");
         assert_registry_error(&err, MANIFEST_SCHEMA_INVALID_CODE, "manifest");
-        let msg = err.to_string();
         assert!(
-            msg.contains("failed to load adjacent guard-manifest.yaml"),
-            "{msg}"
+            err.to_string()
+                .contains("failed to load adjacent guard-manifest.yaml"),
+            "{err}"
         );
     }
 
     #[test]
     fn verify_fails_when_wasm_bytes_tampered_after_signing() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = chio_test_support::private_tempdir().unwrap();
         let wasm = write_minimal_wasm(dir.path(), "g.wasm");
-        let seed_path = dir.path().join("key.seed");
-        let _sk = write_random_seed(&seed_path).unwrap();
-
+        let (seed_path, seed) = write_seed(dir.path(), "guard.seed", AuthorityRole::GuardModule);
         cmd_guard_sign(&wasm, &seed_path, "g", "0.1.0").unwrap();
+        write_manifest(dir.path(), MINIMAL_WASM, &seed.key_id().to_hex());
 
-        // Modify the wasm bytes in place.
         let mut tampered = MINIMAL_WASM.to_vec();
         tampered.push(0xAA);
         fs::write(&wasm, &tampered).unwrap();
 
-        let err = must_cli_err(cmd_guard_verify(&wasm), "verify tampered wasm");
-        assert_registry_error(&err, MANIFEST_SIGNATURE_INVALID_CODE, "manifest");
-        let msg = err.to_string();
-        assert!(
-            msg.contains("verification failed") || msg.contains("hash"),
-            "{msg}"
+        let err = must_cli_err(
+            cmd_guard_verify(&wasm, &[seed.public_key().to_text()]),
+            "verify tampered wasm",
         );
-    }
-
-    #[test]
-    fn load_signing_key_rejects_non_hex_seed_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let seed_path = dir.path().join("bad.seed");
-        fs::write(&seed_path, "not-hex!!!").unwrap();
-        let err = must_cli_err(load_signing_key(&seed_path), "load invalid hex seed");
-        assert_registry_error(&err, CLI_OTHER_CODE, "cli");
-        let msg = err.to_string();
-        assert!(msg.contains("not valid hex"), "{msg}");
-    }
-
-    #[test]
-    fn load_signing_key_rejects_wrong_length_seed_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let seed_path = dir.path().join("short.seed");
-        fs::write(&seed_path, "aabbccdd").unwrap();
-        let err = must_cli_err(load_signing_key(&seed_path), "load short seed");
-        assert_registry_error(&err, CLI_OTHER_CODE, "cli");
-        let msg = err.to_string();
-        assert!(msg.contains("must contain 32 bytes"), "{msg}");
+        assert_registry_error(&err, MANIFEST_SIGNATURE_INVALID_CODE, "manifest");
     }
 }

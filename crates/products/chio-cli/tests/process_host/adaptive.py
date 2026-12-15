@@ -240,7 +240,7 @@ def exercise(binary, directory, host_crash):
             "verify",
             "--input",
             str(receipt_path),
-            "--trusted-kernel-pubkey",
+            "--trusted-receipt-key",
             str(key_path),
         ],
         capture_output=True,

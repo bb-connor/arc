@@ -440,18 +440,6 @@ fn test_liability_claim_workflow_surfaces_inner() {
         .verify_signature(&dispute.signer_key)
         .expect("verify dispute signature"));
 
-    let roster_policy_path = dir.join("roster-policy.json");
-    std::fs::write(
-        &roster_policy_path,
-        serde_json::to_vec_pretty(&serde_json::json!({
-            "roster": ["arbiter@example.com"],
-            "allowed_decision_rules": ["rule.auto-settle.v1"],
-            "roster_anchor": "integration-test-roster-anchor-1"
-        }))
-        .expect("serialize roster policy"),
-    )
-    .expect("write roster policy file");
-
     let adjudication_input_path = dir.join("liability-adjudication.json");
     std::fs::write(
         &adjudication_input_path,
@@ -484,20 +472,11 @@ fn test_liability_claim_workflow_surfaces_inner() {
             adjudication_input_path
                 .to_str()
                 .expect("adjudication input path"),
-            "--roster-policy-file",
-            roster_policy_path.to_str().expect("roster policy path"),
         ])
         .output()
         .expect("run liability adjudication CLI");
-    assert!(
-        adjudication_output.status.success(),
-        "liability adjudication CLI failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&adjudication_output.stdout),
-        String::from_utf8_lossy(&adjudication_output.stderr)
-    );
-    let adjudication_json =
-        String::from_utf8(adjudication_output.stdout).expect("adjudication CLI json");
-    assert!(adjudication_json.contains("\"adjudicationId\""));
+
+    assert_local_export_refused(&adjudication_output);
 
     let rc_liability_claims_payout_1 = make_governed_authorization_receipt_with_options(
         "rc-liability-claims-payout-1",
@@ -584,29 +563,11 @@ fn test_liability_claim_workflow_surfaces_inner() {
                 .to_str()
                 .expect("payout capital instruction path"),
         ])
-        .args(capital_authority_key_args())
         .output()
         .expect("run payout capital instruction CLI");
-    assert!(
-        capital_instruction_output.status.success(),
-        "payout capital instruction CLI failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&capital_instruction_output.stdout),
-        String::from_utf8_lossy(&capital_instruction_output.stderr)
-    );
-    let capital_instruction_json =
-        String::from_utf8(capital_instruction_output.stdout).expect("capital instruction json");
-    assert!(capital_instruction_json.contains("\"instructionId\""));
-    assert!(capital_instruction_json.contains("\"transfer_funds\""));
-    assert!(capital_instruction_json.contains("\"facility_commitment\""));
+    assert_local_export_refused(&capital_instruction_output);
 
     let payout_instruction_input_path = dir.join("liability-payout-instruction.json");
-    std::fs::write(
-        &payout_instruction_input_path,
-        format!(
-            "{{\n  \"adjudication\": {adjudication_json},\n  \"capitalInstruction\": {capital_instruction_json},\n  \"note\": \"execute the adjudicated automatic payout\"\n}}\n"
-        ),
-    )
-    .expect("write payout instruction input");
 
     let payout_instruction_output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
@@ -623,30 +584,13 @@ fn test_liability_claim_workflow_surfaces_inner() {
             payout_instruction_input_path
                 .to_str()
                 .expect("payout instruction input path"),
-            "--roster-policy-file",
-            roster_policy_path.to_str().expect("roster policy path"),
         ])
         .output()
         .expect("run payout instruction CLI");
-    assert!(
-        payout_instruction_output.status.success(),
-        "payout instruction CLI failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&payout_instruction_output.stdout),
-        String::from_utf8_lossy(&payout_instruction_output.stderr)
-    );
-    let payout_instruction_json =
-        String::from_utf8(payout_instruction_output.stdout).expect("payout instruction json");
-    assert!(payout_instruction_json.contains("\"payoutInstructionId\""));
+
+    assert_local_export_refused(&payout_instruction_output);
 
     let payout_receipt_input_path = dir.join("liability-payout-receipt.json");
-    std::fs::write(
-        &payout_receipt_input_path,
-        format!(
-            "{{\n  \"payoutInstruction\": {payout_instruction_json},\n  \"payoutReceiptRef\": \"claim-payout-confirmation-1\",\n  \"reconciliationState\": \"matched\",\n  \"observedExecution\": {{\n    \"observedAt\": {},\n    \"externalReferenceId\": \"claim-payout-wire-1\",\n    \"amount\": {{ \"units\": 18000, \"currency\": \"USD\" }}\n  }},\n  \"note\": \"custodian matched the payout transfer\"\n}}\n",
-            unix_now_secs()
-        ),
-    )
-    .expect("write payout receipt input");
 
     let payout_receipt_output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
@@ -666,40 +610,11 @@ fn test_liability_claim_workflow_surfaces_inner() {
         ])
         .output()
         .expect("run payout receipt CLI");
-    assert!(
-        payout_receipt_output.status.success(),
-        "payout receipt CLI failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&payout_receipt_output.stdout),
-        String::from_utf8_lossy(&payout_receipt_output.stderr)
-    );
-    let payout_receipt_json =
-        String::from_utf8(payout_receipt_output.stdout).expect("payout receipt json");
-    assert!(payout_receipt_json.contains("\"payoutReceiptId\""));
-    assert!(payout_receipt_json.contains("\"matched\""));
+
+    assert_local_export_refused(&payout_receipt_output);
 
     let stale_settlement_instruction_input_path =
         dir.join("liability-stale-settlement-instruction.json");
-    let stale_settlement_now = unix_now_secs();
-    let (stale_settlement_authority_chain, stale_settlement_custodian_id) =
-        signed_capital_authority_chain(
-            CapitalExecutionRole::FacilityProvider,
-            stale_settlement_now.saturating_sub(600),
-            stale_settlement_now.saturating_sub(10),
-            stale_settlement_now.saturating_sub(60),
-            stale_settlement_now.saturating_add(3600),
-        );
-    let stale_settlement_authority_chain_json =
-        serde_json::to_string_pretty(&stale_settlement_authority_chain)
-            .expect("serialize stale settlement authority chain");
-    std::fs::write(
-        &stale_settlement_instruction_input_path,
-        format!(
-            "{{\n  \"payoutReceipt\": {payout_receipt_json},\n  \"capitalBook\": {capital_book_json},\n  \"settlementKind\": \"facility_reimbursement\",\n  \"settlementAmount\": {{ \"units\": 18000, \"currency\": \"USD\" }},\n  \"topology\": {{\n    \"payer\": {{ \"role\": \"facility_provider\", \"partyId\": \"facility-provider-claims-1\" }},\n    \"payee\": {{ \"role\": \"operator_treasury\", \"partyId\": \"operator-treasury-claims-1\" }},\n    \"beneficiary\": {{ \"role\": \"agent_counterparty\", \"partyId\": \"acme@example.com\" }}\n  }},\n  \"authorityChain\": {stale_settlement_authority_chain_json},\n  \"executionWindow\": {{\n    \"notBefore\": {},\n    \"notAfter\": {}\n  }},\n  \"rail\": {{\n    \"kind\": \"wire\",\n    \"railId\": \"claims-settlement-wire-1\",\n    \"custodyProviderId\": \"{stale_settlement_custodian_id}\",\n    \"sourceAccountRef\": \"facility-provider-recovery-1\"\n  }},\n  \"settlementReference\": \"facility-recovery-reference-1\",\n  \"note\": \"reimburse the operator treasury after claim payout\"\n}}\n",
-            stale_settlement_now.saturating_sub(120),
-            stale_settlement_now.saturating_add(3600)
-        ),
-    )
-    .expect("write stale settlement instruction input");
 
     let stale_settlement_instruction_output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
@@ -715,45 +630,13 @@ fn test_liability_claim_workflow_surfaces_inner() {
             stale_settlement_instruction_input_path
                 .to_str()
                 .expect("stale settlement instruction input path"),
-            "--roster-policy-file",
-            roster_policy_path.to_str().expect("roster policy path"),
         ])
-        .args(capital_authority_key_args())
         .output()
         .expect("run stale settlement instruction CLI");
-    assert!(
-        !stale_settlement_instruction_output.status.success(),
-        "stale settlement instruction CLI unexpectedly succeeded\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&stale_settlement_instruction_output.stdout),
-        String::from_utf8_lossy(&stale_settlement_instruction_output.stderr)
-    );
-    assert!(
-        String::from_utf8_lossy(&stale_settlement_instruction_output.stderr).contains("stale"),
-        "unexpected stale settlement instruction stderr\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&stale_settlement_instruction_output.stdout),
-        String::from_utf8_lossy(&stale_settlement_instruction_output.stderr)
-    );
+
+    assert_local_export_refused(&stale_settlement_instruction_output);
 
     let settlement_instruction_input_path = dir.join("liability-settlement-instruction.json");
-    let settlement_now = unix_now_secs();
-    let (settlement_authority_chain, settlement_custodian_id) = signed_capital_authority_chain(
-        CapitalExecutionRole::FacilityProvider,
-        settlement_now.saturating_sub(30),
-        settlement_now.saturating_add(3600),
-        settlement_now.saturating_sub(20),
-        settlement_now.saturating_add(3600),
-    );
-    let settlement_authority_chain_json = serde_json::to_string_pretty(&settlement_authority_chain)
-        .expect("serialize settlement authority chain");
-    std::fs::write(
-        &settlement_instruction_input_path,
-        format!(
-            "{{\n  \"payoutReceipt\": {payout_receipt_json},\n  \"capitalBook\": {capital_book_json},\n  \"settlementKind\": \"facility_reimbursement\",\n  \"settlementAmount\": {{ \"units\": 18000, \"currency\": \"USD\" }},\n  \"topology\": {{\n    \"payer\": {{ \"role\": \"facility_provider\", \"partyId\": \"facility-provider-claims-1\" }},\n    \"payee\": {{ \"role\": \"operator_treasury\", \"partyId\": \"operator-treasury-claims-1\" }},\n    \"beneficiary\": {{ \"role\": \"agent_counterparty\", \"partyId\": \"acme@example.com\" }}\n  }},\n  \"authorityChain\": {settlement_authority_chain_json},\n  \"executionWindow\": {{\n    \"notBefore\": {},\n    \"notAfter\": {}\n  }},\n  \"rail\": {{\n    \"kind\": \"wire\",\n    \"railId\": \"claims-settlement-wire-1\",\n    \"custodyProviderId\": \"{settlement_custodian_id}\",\n    \"sourceAccountRef\": \"facility-provider-recovery-1\"\n  }},\n  \"settlementReference\": \"facility-recovery-reference-1\",\n  \"note\": \"reimburse the operator treasury after claim payout\"\n}}\n",
-            settlement_now.saturating_sub(120),
-            settlement_now.saturating_add(3600)
-        ),
-    )
-    .expect("write settlement instruction input");
 
     let settlement_instruction_output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
@@ -770,33 +653,14 @@ fn test_liability_claim_workflow_surfaces_inner() {
             settlement_instruction_input_path
                 .to_str()
                 .expect("settlement instruction input path"),
-            "--roster-policy-file",
-            roster_policy_path.to_str().expect("roster policy path"),
         ])
-        .args(capital_authority_key_args())
         .output()
         .expect("run settlement instruction CLI");
-    assert!(
-        settlement_instruction_output.status.success(),
-        "settlement instruction CLI failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&settlement_instruction_output.stdout),
-        String::from_utf8_lossy(&settlement_instruction_output.stderr)
-    );
-    let settlement_instruction_json = String::from_utf8(settlement_instruction_output.stdout)
-        .expect("settlement instruction json");
-    assert!(settlement_instruction_json.contains("\"settlementInstructionId\""));
-    assert!(settlement_instruction_json.contains("\"facility_reimbursement\""));
+
+    assert_local_export_refused(&settlement_instruction_output);
 
     let mismatched_settlement_receipt_input_path =
         dir.join("liability-settlement-receipt-mismatched.json");
-    std::fs::write(
-        &mismatched_settlement_receipt_input_path,
-        format!(
-            "{{\n  \"settlementInstruction\": {settlement_instruction_json},\n  \"settlementReceiptRef\": \"claim-settlement-confirmation-bad-1\",\n  \"reconciliationState\": \"matched\",\n  \"observedExecution\": {{\n    \"observedAt\": {},\n    \"externalReferenceId\": \"claim-settlement-wire-bad-1\",\n    \"amount\": {{ \"units\": 18000, \"currency\": \"USD\" }}\n  }},\n  \"observedPayerId\": \"unexpected-facility-provider\",\n  \"observedPayeeId\": \"operator-treasury-claims-1\",\n  \"note\": \"this should fail closed because the observed payer does not match\"\n}}\n",
-            unix_now_secs()
-        ),
-    )
-    .expect("write mismatched settlement receipt input");
 
     let mismatched_settlement_receipt_output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
@@ -815,29 +679,10 @@ fn test_liability_claim_workflow_surfaces_inner() {
         ])
         .output()
         .expect("run mismatched settlement receipt CLI");
-    assert!(
-        !mismatched_settlement_receipt_output.status.success(),
-        "mismatched settlement receipt CLI unexpectedly succeeded\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&mismatched_settlement_receipt_output.stdout),
-        String::from_utf8_lossy(&mismatched_settlement_receipt_output.stderr)
-    );
-    assert!(
-        String::from_utf8_lossy(&mismatched_settlement_receipt_output.stderr)
-            .contains("payer/payee"),
-        "unexpected mismatched settlement receipt stderr\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&mismatched_settlement_receipt_output.stdout),
-        String::from_utf8_lossy(&mismatched_settlement_receipt_output.stderr)
-    );
+
+    assert_local_export_refused(&mismatched_settlement_receipt_output);
 
     let settlement_receipt_input_path = dir.join("liability-settlement-receipt.json");
-    std::fs::write(
-        &settlement_receipt_input_path,
-        format!(
-            "{{\n  \"settlementInstruction\": {settlement_instruction_json},\n  \"settlementReceiptRef\": \"claim-settlement-confirmation-1\",\n  \"reconciliationState\": \"matched\",\n  \"observedExecution\": {{\n    \"observedAt\": {},\n    \"externalReferenceId\": \"claim-settlement-wire-1\",\n    \"amount\": {{ \"units\": 18000, \"currency\": \"USD\" }}\n  }},\n  \"observedPayerId\": \"facility-provider-claims-1\",\n  \"observedPayeeId\": \"operator-treasury-claims-1\",\n  \"note\": \"facility reimbursement matched the settlement topology\"\n}}\n",
-            unix_now_secs()
-        ),
-    )
-    .expect("write settlement receipt input");
 
     let settlement_receipt_output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
@@ -857,16 +702,8 @@ fn test_liability_claim_workflow_surfaces_inner() {
         ])
         .output()
         .expect("run settlement receipt CLI");
-    assert!(
-        settlement_receipt_output.status.success(),
-        "settlement receipt CLI failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&settlement_receipt_output.stdout),
-        String::from_utf8_lossy(&settlement_receipt_output.stderr)
-    );
-    let settlement_receipt_json =
-        String::from_utf8(settlement_receipt_output.stdout).expect("settlement receipt json");
-    assert!(settlement_receipt_json.contains("\"settlementReceiptId\""));
-    assert!(settlement_receipt_json.contains("\"matched\""));
+
+    assert_local_export_refused(&settlement_receipt_output);
 
     let duplicate_payout_receipt_output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
@@ -885,12 +722,8 @@ fn test_liability_claim_workflow_surfaces_inner() {
         ])
         .output()
         .expect("run duplicate payout receipt CLI");
-    assert!(
-        !duplicate_payout_receipt_output.status.success(),
-        "duplicate payout receipt CLI unexpectedly succeeded\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&duplicate_payout_receipt_output.stdout),
-        String::from_utf8_lossy(&duplicate_payout_receipt_output.stderr)
-    );
+
+    assert_local_export_refused(&duplicate_payout_receipt_output);
 
     let cli_output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())

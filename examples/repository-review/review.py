@@ -407,7 +407,7 @@ def run(args):
                 "verify",
                 "--input",
                 str(receipt_path),
-                "--trusted-kernel-pubkey",
+                "--trusted-receipt-key",
                 str(key_path),
             ],
             capture_output=True,

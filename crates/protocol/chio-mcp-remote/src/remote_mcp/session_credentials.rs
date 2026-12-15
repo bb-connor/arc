@@ -136,7 +136,9 @@ fn open_db(path: &FsPath) -> Result<rusqlite::Connection, CliError> {
     Ok(conn)
 }
 
-fn operator_runtime(state: &RemoteAppState) -> Result<(&FsPath, Keypair), Response> {
+fn operator_runtime(
+    state: &RemoteAppState,
+) -> Result<(&FsPath, super::KernelReceiptSigner), Response> {
     if !matches!(
         state.auth_mode.as_ref(),
         RemoteAuthMode::StaticBearer { .. }
@@ -157,13 +159,19 @@ fn operator_runtime(state: &RemoteAppState) -> Result<(&FsPath, Keypair), Respon
                 "session credentials require durable session storage",
             )
         })?;
-    let runtime = state.factory.durable_admission.as_ref().ok_or_else(|| {
-        plain_http_error(
+    if state.factory.durable_admission.is_none() {
+        return Err(plain_http_error(
             StatusCode::CONFLICT,
             "session credentials require durable admission",
+        ));
+    }
+    let signer = state.factory.config.kernel_receipt_signer().map_err(|_| {
+        plain_http_error(
+            StatusCode::CONFLICT,
+            "session credentials require the kernel Receipt role seed file",
         )
     })?;
-    Ok((path, runtime.kernel_keypair()))
+    Ok((path, signer))
 }
 
 async fn issue(
@@ -235,7 +243,7 @@ async fn issue(
     for tool in &allowed_tools {
         let covered = session.issued_capabilities.iter().any(|capability| {
             capability.expires_at > now
-                && capability.subject.to_hex() == session.agent_id
+                && capability.subject.to_hex() == session.agent_subject
                 && capability.scope.grants.iter().any(|grant| {
                     (grant.server_id == "*" || grant.server_id == state.factory.config.server_id)
                         && (grant.tool_name == "*" || grant.tool_name == *tool)
@@ -272,7 +280,7 @@ async fn issue(
         schema: SCHEMA.to_owned(),
         token_hash: sha256_hex(token.as_bytes()),
         session_id,
-        subject_key: session.agent_id.clone(),
+        subject_key: session.agent_subject.clone(),
         capability_ids: session
             .capabilities
             .iter()
@@ -324,7 +332,7 @@ async fn issue(
 
 fn persist_record(
     path: &FsPath,
-    keypair: &Keypair,
+    keypair: &super::KernelReceiptSigner,
     record: &SessionCredential,
 ) -> Result<(), CliError> {
     let signature = keypair.sign_wrapped(
@@ -335,7 +343,7 @@ fn persist_record(
         "INSERT INTO {TABLE} (session_id, token_hash, record_json, signature) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(session_id) DO UPDATE SET token_hash=excluded.token_hash,
          record_json=excluded.record_json, signature=excluded.signature"
-    ), params![record.session_id, record.token_hash, serde_json::to_string(record)?, signature.to_hex()])?;
+    ), params![record.session_id, record.token_hash, serde_json::to_string(record)?, signature.to_text()])?;
     Ok(())
 }
 
@@ -378,7 +386,7 @@ async fn revoke(
 
 fn load_record(
     path: &FsPath,
-    keypair: &Keypair,
+    keypair: &super::KernelReceiptSigner,
     token_hash: &str,
 ) -> Result<Option<SessionCredential>, CliError> {
     let stored: Option<(String, String, String)> = open_db(path)?
@@ -392,7 +400,7 @@ fn load_record(
         return Ok(None);
     };
     let record: SessionCredential = decode_json(encoded.as_bytes(), MAX_SESSION_JSON_BYTES)?;
-    let signature = Ed25519Signature::from_hex(&signature)?;
+    let signature = ChioSignature::from_text(&signature)?;
     if record.schema != SCHEMA
         || record.token_hash != token_hash
         || record.session_id != session_id
@@ -448,7 +456,7 @@ pub(super) async fn authenticate_request(
         .seconds()
         .map_err(clock::rejection)?;
     if record.session_id != session_id
-        || record.subject_key != session.agent_id
+        || record.subject_key != session.agent_subject
         || record.server_id != state.factory.config.server_id
         || record.endpoint_path != target
         || record.capability_ids
@@ -574,14 +582,14 @@ fn parse_call(encoded: &str) -> Result<CredentialCall, Response> {
 }
 
 fn decode_call(
-    keypair: &Keypair,
+    keypair: &super::KernelReceiptSigner,
     session_id: &str,
     request_id: &str,
     encoded: &str,
     signature: &str,
 ) -> Result<CredentialCall, Response> {
     let call = parse_call(encoded)?;
-    let signature = Ed25519Signature::from_hex(signature).map_err(storage_error)?;
+    let signature = ChioSignature::from_text(signature).map_err(storage_error)?;
     if call.schema != CALL_SCHEMA
         || call.session_id != session_id
         || call.request_id != request_id
@@ -595,7 +603,7 @@ fn decode_call(
 
 fn read_latch(
     conn: &rusqlite::Connection,
-    keypair: &Keypair,
+    keypair: &super::KernelReceiptSigner,
     session_id: &str,
 ) -> Result<Option<CredentialCall>, Response> {
     let row: Option<(String, String, String)> = conn
@@ -616,7 +624,7 @@ fn read_latch(
 
 fn write_call(
     conn: &rusqlite::Connection,
-    keypair: &Keypair,
+    keypair: &super::KernelReceiptSigner,
     call: &CredentialCall,
 ) -> Result<(), Response> {
     let encoded = input::encode_session(call).map_err(storage_error)?;
@@ -635,7 +643,7 @@ fn write_call(
             call.session_id,
             call.request_id,
             encoded,
-            signature.to_hex()
+            signature.to_text()
         ],
     )
     .map_err(storage_error)?;
@@ -649,7 +657,7 @@ fn write_call(
             call.session_id,
             call.request_id,
             encoded,
-            signature.to_hex()
+            signature.to_text()
         ],
     )
     .map_err(storage_error)?;
@@ -678,7 +686,7 @@ pub(super) fn reserve_call(
 
 fn reserve_at(
     path: &FsPath,
-    keypair: &Keypair,
+    keypair: &super::KernelReceiptSigner,
     credential: &SessionCredential,
     message: &Value,
     now: u64,
@@ -768,7 +776,11 @@ fn reserve_at(
 }
 
 #[cfg(test)]
-fn verified_completed_response(keypair: &Keypair, call: &CredentialCall, message: &Value) -> bool {
+fn verified_completed_response(
+    keypair: &super::KernelReceiptSigner,
+    call: &CredentialCall,
+    message: &Value,
+) -> bool {
     completed_result::verified_receipt(keypair, call, message).is_some()
 }
 
@@ -778,12 +790,19 @@ pub(super) fn finish_call(
     message: &Value,
 ) -> Result<Value, Response> {
     let (path, keypair) = operator_runtime(state)?;
-    finish_at(path, &keypair, pending, message)
+    finish_at(
+        path,
+        &keypair,
+        state.factory.kernel_snapshot(),
+        pending,
+        message,
+    )
 }
 
 fn finish_at(
     path: &FsPath,
-    keypair: &Keypair,
+    keypair: &super::KernelReceiptSigner,
+    kernel: &chio_kernel::KernelAuthoritySnapshot,
     pending: &CredentialCall,
     message: &Value,
 ) -> Result<Value, Response> {
@@ -797,7 +816,7 @@ fn finish_at(
     }
     let mut terminal = pending.clone();
     let mut response;
-    if let Some(completed) = completed_result::verify(keypair, pending, message) {
+    if let Some(completed) = completed_result::verify(keypair, kernel, pending, message) {
         response = completed.message;
         // The caller receives the canonical projection of the verified output.
         let delivery = DeliveryAcknowledgement {
@@ -842,7 +861,7 @@ pub(super) fn acknowledge_call(
 
 fn acknowledge_at(
     path: &FsPath,
-    keypair: &Keypair,
+    keypair: &super::KernelReceiptSigner,
     credential: &SessionCredential,
     acknowledgement: &DeliveryAcknowledgement,
 ) -> Result<(), Response> {
@@ -1012,7 +1031,7 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     pub(super) fn completed_response(
-        keypair: &Keypair,
+        keypair: &super::KernelReceiptSigner,
         call: &CredentialCall,
         arguments: Value,
         is_error: bool,

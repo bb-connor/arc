@@ -41,6 +41,24 @@ fn local_directory(contents: [(AuthorityRole, u8); 3]) -> TestResult<tempfile::T
     Ok(dir)
 }
 
+/// The strict-wrap kernel role files under `directory`, each checked
+/// against the standard enrolled key.
+fn load_local(
+    directory: Option<&std::path::Path>,
+) -> Result<chio_kernel::KernelAuthorities, CliError> {
+    let file =
+        |role: AuthorityRole| directory.map(|dir| dir.join(format!("{}.seed", role.as_str())));
+    crate::KernelRoleSeedFiles {
+        receipt_seed_file: file(AuthorityRole::Receipt),
+        receipt_key: Some(public_pin(RECEIPT)),
+        dispatch_seed_file: file(AuthorityRole::Dispatch),
+        dispatch_key: Some(public_pin(DISPATCH)),
+        capability_seed_file: file(AuthorityRole::Capability),
+        capability_key: Some(public_pin(CAPABILITY)),
+    }
+    .authorities("--strict-execution-nonce")
+}
+
 #[cfg(unix)]
 fn test_authorities() -> TestResult<chio_kernel::KernelAuthorities> {
     let dir = local_directory(LOCAL_SLOTS)?;
@@ -205,11 +223,8 @@ fn strict_wrap_refuses_misbound_and_reused_local_slots() -> TestResult {
     let mut duplicate = LOCAL_SLOTS;
     duplicate[1] = (AuthorityRole::Dispatch, RECEIPT);
     for (contents, expected) in [
-        (swapped, "seed source unavailable for receipt"),
-        (
-            duplicate,
-            "one key is assigned to both receipt and dispatch",
-        ),
+        (swapped, "signing seed binding mismatch"),
+        (duplicate, "signer key does not match the pinned key"),
     ] {
         let dir = local_directory(contents)?;
         let error = load_local(Some(dir.path()))

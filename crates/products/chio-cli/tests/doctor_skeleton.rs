@@ -49,17 +49,10 @@ fn doctor_json_envelope_carries_schema_and_reports() {
         .iter()
         .map(|r| r["probe"].as_str().unwrap().to_string())
         .collect();
-    // The six canonical probes must be present in canonical order.
+    // The five canonical probes must be present in canonical order.
     assert_eq!(
         names,
-        vec![
-            "toolchain",
-            "oci",
-            "cosign",
-            "otel",
-            "kernel_runtime",
-            "chio_yaml",
-        ]
+        vec!["toolchain", "oci", "otel", "kernel_runtime", "chio_yaml"]
     );
 }
 
@@ -77,7 +70,7 @@ fn doctor_human_output_includes_probe_markers() {
 
 #[test]
 fn doctor_exit_code_is_zero_when_all_probes_pass_or_warn() {
-    // The default workspace has no chio.yaml / OCI / cosign config, so
+    // The default workspace has no chio.yaml / OCI config, so
     // every probe falls back to info/ok and the exit code is zero.
     let status = Command::new(cargo_bin("chio"))
         .args(["doctor", "--skip-network"])
