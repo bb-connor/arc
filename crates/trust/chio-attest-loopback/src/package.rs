@@ -10,6 +10,7 @@ pub(super) fn build_proof_package_unchecked(
     input: ProofPackageInput,
 ) -> Result<ChioProofPackage, ChioPackageError> {
     let buyer_key = keypair(&seeds.lease_authority);
+    let governance_key = keypair(&seeds.governance_authority).public_key();
     let buyer_dsse = seeds.buyer_dsse_signer();
     let signer_key = |signer: &RoleSigner| {
         signer
@@ -176,6 +177,7 @@ pub(super) fn build_proof_package_unchecked(
                     expected_parent_sha256: previous_step_sha256.as_deref(),
                     lease: &lease,
                     governance_receipt: governance_receipt.as_ref(),
+                    governance_key: &governance_key,
                 })?;
                 (envelope, step)
             }
