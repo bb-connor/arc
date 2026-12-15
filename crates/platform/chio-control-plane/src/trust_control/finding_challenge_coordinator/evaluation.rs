@@ -256,15 +256,22 @@ impl FindingChallengeCoordinator {
             )
             .map_err(ChallengeCoordinatorError::EvaluatorPolicyRetention)?;
 
-        let evaluator = role_key(self.evaluator_authority.as_ref())?.id();
+        let evaluator_key = role_key(self.evaluator_authority.as_ref())?.id();
+        let role_keys = self
+            .market_config
+            .role_keys()
+            .map_err(|error| ChallengeCoordinatorError::Configuration(error.to_string()))?;
+        let evaluator = chio_store_sqlite::FindingEvaluatorTrust {
+            authority: &evaluator_key,
+            keys: &role_keys,
+        };
         let state = match signed.body.penalty_calculation.as_ref() {
             Some(calculation) => self
                 .challenges
                 .record_authenticated_upheld_verdict_with_exposure_fence(
                     &body.challenge_id,
                     &signed,
-                    &evaluator,
-                    &self.market_config,
+                    evaluator,
                     &admission.body.backing_allocation_id,
                     calculation.open_per_sale_encumbrance_units,
                     request.now,
@@ -272,8 +279,7 @@ impl FindingChallengeCoordinator {
             None => self.challenges.record_authenticated_verdict(
                 &body.challenge_id,
                 &signed,
-                &evaluator,
-                &self.market_config,
+                evaluator,
                 request.now,
             ),
         }

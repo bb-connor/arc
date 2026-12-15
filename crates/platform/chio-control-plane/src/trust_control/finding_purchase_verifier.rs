@@ -171,6 +171,41 @@ pub(super) fn trusted_now(clock: &dyn Clock, observed: u64) -> Result<u64, Findi
 }
 
 impl OriginalCaller<'_> {
+    /// The retained original must match the kernel's own binding for this
+    /// operation. The binding is evidence only; this is the corroboration.
+    pub(super) fn check_binding(
+        &self,
+        candidate: &FindingCallerBinding<'_>,
+        usage: PurchaseSubjectUse,
+    ) -> Result<(), FindingDenial> {
+        let expected = &self.binding;
+        if expected.tenant_id != candidate.tenant_id
+            || expected.durable_operation_id != candidate.durable_operation_id
+            || !expected.admission.same_verified_body(candidate.admission)
+            || (usage == PurchaseSubjectUse::Historical
+                && expected.admission.evaluated_at() != candidate.admission.evaluated_at())
+            || !candidate
+                .admission
+                .matches_verified_token_body(&candidate.request.capability)
+        {
+            return Err(FindingDenial::binding_mismatch(
+                "original finding admission does not match this operation",
+            ));
+        }
+        // Include per-attempt proofs. An attempt identity intentionally drops
+        // some fields and cannot corroborate an authenticated request.
+        let original = canonical_json_bytes_zeroizing(expected.request)
+            .map_err(|_| FindingDenial::unavailable("original finding request unavailable"))?;
+        let supplied = canonical_json_bytes_zeroizing(candidate.request)
+            .map_err(|_| FindingDenial::carrier_invalid("invalid finding request"))?;
+        if original.as_slice() != supplied.as_slice() {
+            return Err(FindingDenial::binding_mismatch(
+                "original finding request mismatch",
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn verify(
         &self,
         keys: &dyn RoleKeyResolver,

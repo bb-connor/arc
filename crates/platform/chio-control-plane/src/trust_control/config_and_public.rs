@@ -855,14 +855,12 @@ pub(crate) fn oid4vp_cross_device_url(
 pub(crate) fn build_oid4vp_wallet_exchange_response(
     config: &TrustServiceConfig,
     request: &Oid4vpRequestObject,
-    request_jwt: &str,
     transaction: WalletExchangeTransactionState,
     same_device_url: &str,
     cross_device_url: &str,
 ) -> Result<WalletExchangeStatusResponse, CliError> {
     let descriptor = build_wallet_exchange_descriptor_for_oid4vp(
         request,
-        request_jwt,
         &oid4vp_wallet_exchange_url(config, &request.jti)?,
         same_device_url,
         cross_device_url,
@@ -990,29 +988,15 @@ pub(crate) fn build_oid4vp_verifier_jwks(
     config: &TrustServiceConfig,
     clock: &Arc<dyn Clock>,
 ) -> Result<PortableJwkSet, CliError> {
-    let advertise_url = config.advertise_url.as_deref().ok_or_else(|| {
-        CliError::cli_other_error(
-            "OID4VP verifier jwks requires --advertise-url on the trust-control service"
-                .to_string(),
-        )
-    })?;
     let trusted_public_keys = resolve_public_oid4vp_verifier_trusted_public_keys(config, clock)?;
-    build_portable_jwks(advertise_url, &trusted_public_keys)
-        .map_err(|error| CliError::cli_other_error(error.to_string()))
+    Ok(build_portable_jwks(&trusted_public_keys))
 }
 
 pub(crate) fn build_oid4vp_verifier_jwks_from_status(
     config: &TrustServiceConfig,
     status: &TrustAuthorityStatus,
 ) -> Result<PortableJwkSet, CliError> {
-    let advertise_url = config.advertise_url.as_deref().ok_or_else(|| {
-        CliError::cli_other_error(
-            "OID4VP verifier jwks requires --advertise-url on the trust-control service"
-                .to_string(),
-        )
-    })?;
-    build_portable_jwks(advertise_url, &trusted_public_keys_from_status(status)?)
-        .map_err(|error| CliError::cli_other_error(error.to_string()))
+    Ok(build_portable_jwks(&trusted_public_keys_from_status(status)?))
 }
 
 pub(crate) fn now_unix_secs() -> Result<u64, chio_security_types::clock::ClockError> {
@@ -1059,7 +1043,10 @@ pub(crate) fn build_public_issuer_discovery_with_status(
         .map(|profile| profile.passport_status_distribution.clone())
         .unwrap_or_default();
     create_signed_public_issuer_discovery(
-        &signing_key,
+        &discovery_signer(
+            &signing_key,
+            chio_credentials::CHIO_PUBLIC_ISSUER_DISCOVERY_SCHEMA,
+        )?,
         chio_credentials::SignedPublicIssuerDiscoveryInput {
             discovery_id: format!("issuer-discovery:{}", metadata.credential_issuer),
             issuer: metadata.credential_issuer.clone(),
@@ -1078,6 +1065,21 @@ pub(crate) fn build_public_issuer_discovery_with_status(
         },
     )
     .map_err(CliError::from)
+}
+
+/// The authority key signs each discovery document under the role its
+/// schema registers.
+fn discovery_signer(
+    signing_key: &Keypair,
+    schema: &str,
+) -> Result<chio_core::crypto::RoleSigner, CliError> {
+    let role = chio_core::crypto::registered_wrapper_schema_role(schema).ok_or_else(|| {
+        CliError::cli_other_error(format!("{schema} has no registered signing role"))
+    })?;
+    Ok(chio_core::crypto::RoleSigner::new(
+        role,
+        Arc::new(signing_key.clone()),
+    ))
 }
 
 pub(crate) fn build_public_verifier_discovery(
@@ -1105,7 +1107,10 @@ pub(crate) fn build_public_verifier_discovery_with_status(
     let now = now_unix_secs()?;
     let metadata_sha256 = sha256_hex(&canonical_json_bytes(&metadata)?);
     create_signed_public_verifier_discovery(
-        &signing_key,
+        &discovery_signer(
+            &signing_key,
+            chio_credentials::CHIO_PUBLIC_VERIFIER_DISCOVERY_SCHEMA,
+        )?,
         chio_credentials::SignedPublicVerifierDiscoveryInput {
             discovery_id: format!("verifier-discovery:{}", metadata.verifier_id),
             verifier: metadata.verifier_id.clone(),
@@ -1157,7 +1162,7 @@ pub(crate) fn build_public_discovery_transparency_with_status(
             kind: PublicDiscoveryEntryKind::Issuer,
             discovery_id: issuer.body.discovery_id.clone(),
             metadata_url: issuer.body.metadata_url.clone(),
-            document_sha256: sha256_hex(&canonical_json_bytes(&issuer)?),
+            document_body_digest: sha256_hex(&canonical_json_bytes(&issuer.body)?),
             published_at: issuer.body.published_at,
             expires_at: issuer.body.expires_at,
         },
@@ -1165,13 +1170,16 @@ pub(crate) fn build_public_discovery_transparency_with_status(
             kind: PublicDiscoveryEntryKind::Verifier,
             discovery_id: verifier.body.discovery_id.clone(),
             metadata_url: verifier.body.metadata_url.clone(),
-            document_sha256: sha256_hex(&canonical_json_bytes(&verifier)?),
+            document_body_digest: sha256_hex(&canonical_json_bytes(&verifier.body)?),
             published_at: verifier.body.published_at,
             expires_at: verifier.body.expires_at,
         },
     ];
     create_signed_public_discovery_transparency(
-        &signing_key,
+        &discovery_signer(
+            &signing_key,
+            chio_credentials::CHIO_PUBLIC_DISCOVERY_TRANSPARENCY_SCHEMA,
+        )?,
         chio_credentials::SignedPublicDiscoveryTransparencyInput {
             transparency_id: format!("public-discovery-transparency:{publisher}"),
             publisher: publisher.to_string(),
@@ -1529,6 +1537,7 @@ mod config_and_public_tests {
             enterprise_providers_file: None,
             federation_policies_file: None,
             federation_identity: None,
+            runtime_attestation_import_signers: None,
             scim_lifecycle_file: None,
             verifier_policies_file: None,
             verifier_challenge_db_path: None,
