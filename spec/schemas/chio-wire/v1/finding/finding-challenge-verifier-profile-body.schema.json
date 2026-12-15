@@ -19,6 +19,7 @@
     "receipt_signers",
     "required_facets",
     "required_receipt_semantics",
+    "reservation_authority",
     "resolver_policy_ref",
     "resource_caps",
     "retention_policy_ref",
@@ -240,6 +241,42 @@
     },
     "required_receipt_semantics": {
       "type": "string"
+    },
+    "reservation_authority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "authority_id",
+        "key",
+        "key_epoch",
+        "revocation_status_ref",
+        "rotation_policy_ref",
+        "valid_from",
+        "valid_until"
+      ],
+      "properties": {
+        "authority_id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "key_epoch": {
+          "type": "integer"
+        },
+        "revocation_status_ref": {
+          "type": "string"
+        },
+        "rotation_policy_ref": {
+          "type": "string"
+        },
+        "valid_from": {
+          "type": "integer"
+        },
+        "valid_until": {
+          "type": "integer"
+        }
+      }
     },
     "resolver_policy_ref": {
       "type": "string"

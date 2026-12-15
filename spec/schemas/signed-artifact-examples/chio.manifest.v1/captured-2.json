@@ -1,9 +1,14 @@
 {
-  "description": "Streaming test",
-  "name": "Streaming Server",
-  "public_key": "6e7a1cdd29b0b78fd13af4c5598feff4ef2a97166e3ca6f2e4fbfccd80505bf1",
+  "description": "Explicit Anthropic test manifest",
+  "name": "Anthropic Messages",
   "schema": "chio.manifest.v1",
-  "server_id": "streaming-srv",
+  "server_id": "anthropic-1",
+  "server_tools": [
+    "computer_use",
+    "bash",
+    "text_editor"
+  ],
+  "signer": "db299b78b292950c4810b29c795504d80a87c027af2b82ea1b4113c8a1f993b5",
   "tools": [
     {
       "annotations": {
@@ -12,15 +17,100 @@
         "read_only": true,
         "requires_approval": false
       },
-      "description": "Stream search results",
+      "description": "Explicit test tool get_weather",
       "input_schema": {
-        "type": "object",
-        "x-chio-cancellation": true,
-        "x-chio-partial-output": true,
-        "x-chio-streaming": true
+        "type": "object"
       },
-      "name": "search_stream"
+      "name": "get_weather"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "idempotent": false,
+        "read_only": true,
+        "requires_approval": false
+      },
+      "description": "Explicit test tool search_web",
+      "input_schema": {
+        "type": "object"
+      },
+      "name": "search_web"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "idempotent": false,
+        "read_only": true,
+        "requires_approval": false
+      },
+      "description": "Explicit test tool translate_text",
+      "input_schema": {
+        "type": "object"
+      },
+      "name": "translate_text"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "idempotent": false,
+        "read_only": true,
+        "requires_approval": false
+      },
+      "description": "Explicit test tool first",
+      "input_schema": {
+        "type": "object"
+      },
+      "name": "first"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "idempotent": false,
+        "read_only": true,
+        "requires_approval": false
+      },
+      "description": "Explicit test tool second",
+      "input_schema": {
+        "type": "object"
+      },
+      "name": "second"
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "idempotent": false,
+        "read_only": true,
+        "requires_approval": false
+      },
+      "description": "Explicit test tool regular_tool",
+      "flow": {
+        "declassification_purposes": [
+          "audit",
+          "support"
+        ],
+        "egress": true,
+        "input_clearance": {
+          "compartments": [
+            "customer",
+            "restricted"
+          ],
+          "kind": "known",
+          "owners": {}
+        },
+        "output_label": {
+          "compartments": [
+            "audit",
+            "pii"
+          ],
+          "kind": "known",
+          "owners": {}
+        }
+      },
+      "input_schema": {
+        "type": "object"
+      },
+      "name": "regular_tool"
     }
   ],
-  "version": "1.0.0"
+  "version": "0.1.0"
 }

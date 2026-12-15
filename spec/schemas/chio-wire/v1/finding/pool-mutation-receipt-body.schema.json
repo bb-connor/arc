@@ -1,0 +1,228 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chio-protocol.dev/schemas/chio-wire/v1/finding/pool-mutation-receipt-body.schema.json",
+  "title": "chio.finding.pool-mutation-receipt.v1 signed body",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "body",
+    "id"
+  ],
+  "properties": {
+    "body": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "boundary_class",
+        "capability_id",
+        "content_hash",
+        "decision",
+        "metadata",
+        "policy_hash",
+        "receipt_kind",
+        "redaction_mode",
+        "signer",
+        "timestamp",
+        "tool_name",
+        "tool_origin",
+        "tool_server",
+        "trust_level"
+      ],
+      "properties": {
+        "action": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "parameter_hash",
+            "parameters"
+          ],
+          "properties": {
+            "parameter_hash": {
+              "type": "string"
+            },
+            "parameters": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "allocation_envelope_sha256": {
+                  "type": "string"
+                },
+                "allocation_id": {
+                  "type": "string"
+                },
+                "amount_units": {
+                  "type": "string"
+                },
+                "currency": {
+                  "type": "string"
+                },
+                "durable_admission_operation_id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "occurred_at_unix_ms": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "purchase_id": {
+                  "type": "string"
+                },
+                "remaining_after_units": {
+                  "type": "string"
+                },
+                "reserved_after_units": {
+                  "type": "string"
+                },
+                "schema": {
+                  "type": "string"
+                },
+                "spent_after_units": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "tenant_id": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "boundary_class": {
+          "type": "string"
+        },
+        "capability_id": {
+          "type": "string"
+        },
+        "content_hash": {
+          "type": "string"
+        },
+        "decision": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "verdict"
+          ],
+          "properties": {
+            "verdict": {
+              "type": "string"
+            }
+          }
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "chio_receipt_signing_nonce"
+          ],
+          "properties": {
+            "chio_receipt_signing_nonce": {
+              "type": "string"
+            },
+            "finding_pool_mutation": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "allocation_envelope_sha256",
+                "allocation_id",
+                "amount_units",
+                "currency",
+                "kind",
+                "occurred_at_unix_ms",
+                "purchase_id",
+                "remaining_after_units",
+                "reserved_after_units",
+                "schema",
+                "spent_after_units",
+                "state"
+              ],
+              "properties": {
+                "allocation_envelope_sha256": {
+                  "type": "string"
+                },
+                "allocation_id": {
+                  "type": "string"
+                },
+                "amount_units": {
+                  "type": "string"
+                },
+                "currency": {
+                  "type": "string"
+                },
+                "durable_admission_operation_id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "occurred_at_unix_ms": {
+                  "type": "string"
+                },
+                "purchase_id": {
+                  "type": "string"
+                },
+                "remaining_after_units": {
+                  "type": "string"
+                },
+                "reserved_after_units": {
+                  "type": "string"
+                },
+                "schema": {
+                  "type": "string"
+                },
+                "spent_after_units": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string"
+                },
+                "tenant_id": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "policy_hash": {
+          "type": "string"
+        },
+        "receipt_kind": {
+          "type": "string"
+        },
+        "redaction_mode": {
+          "type": "string"
+        },
+        "signer": {
+          "type": "string"
+        },
+        "tenant_id": {
+          "type": "string"
+        },
+        "timestamp": {
+          "type": "integer"
+        },
+        "tool_name": {
+          "type": "string"
+        },
+        "tool_origin": {
+          "type": "string"
+        },
+        "tool_server": {
+          "type": "string"
+        },
+        "trust_level": {
+          "type": "string"
+        }
+      }
+    },
+    "id": {
+      "type": "string"
+    }
+  }
+}

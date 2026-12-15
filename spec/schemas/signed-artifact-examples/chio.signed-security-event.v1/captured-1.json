@@ -1,23 +1,23 @@
 {
-  "event_id": "event-1",
+  "event_id": "event-a",
   "event_kind": "tripwire_observation",
-  "event_time_unix_ms": 100,
+  "event_time_unix_ms": 1710000000000,
   "evidence_references": [
-    "evidence-1"
+    "evidence-a"
   ],
-  "ingest_time_unix_ms": 101,
-  "policy_version": "policy-1",
-  "producer_id": "producer-1",
-  "producer_key_id": "key-1",
+  "ingest_time_unix_ms": 1710000000100,
+  "policy_version": "policy-a",
+  "producer_id": "detector-a",
+  "producer_key_id": "detector-key-a",
   "severity": "high",
-  "source_receipt_id": "receipt-1",
+  "source_receipt_id": "receipt-a",
   "subject": {
-    "agent_id": "agent-1",
-    "capability_id": "capability-1",
-    "lineage_seed": "lineage-1",
-    "session_id": "session-1",
-    "subject_id": "subject-1"
+    "agent_id": "agent-a",
+    "capability_id": "capability-a",
+    "lineage_seed": "lineage-a",
+    "session_id": "session-a",
+    "subject_id": "subject-a"
   },
-  "tenant_id": "tenant-1",
+  "tenant_id": "tenant-a",
   "trust_class": "internal_detector"
 }

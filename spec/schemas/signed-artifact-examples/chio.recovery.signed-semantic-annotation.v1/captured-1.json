@@ -1,10 +1,8 @@
 {
   "confidence_basis_points": 10000,
   "domain_version": 1,
-  "externally_influenced": false,
-  "facts": [
-    "customer-instructions-reviewed"
-  ],
+  "externally_influenced": true,
+  "facts": [],
   "input": {
     "content": [
       39,

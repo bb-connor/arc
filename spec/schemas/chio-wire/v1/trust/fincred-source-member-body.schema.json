@@ -42,7 +42,7 @@
       }
     },
     "schema": {
-      "type": "string"
+      "const": "chio.fincred.source-member.v1"
     }
   }
 }

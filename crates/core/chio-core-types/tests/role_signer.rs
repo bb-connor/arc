@@ -1321,15 +1321,15 @@ fn receipt_role_signs_export_commitment_and_compliance_certificate() {
 }
 
 #[test]
-fn subject_signs_certify_check_and_no_role_signs_the_deleted_workflow_receipt() {
-    // Lead ruling, 2026-12-12: the only workflow-receipt signer is the
-    // loopback fixture, so the id is pending deletion and has no role.
+fn subject_signs_certify_check_and_receipt_signs_the_workflow_receipt() {
+    // Ship blocker 3 (lead, 2026-12-15): the workflow receipt is live
+    // (chio-workflow, chio-attest-buyer-core) and kernel-signed under the
+    // Receipt role, so it is not pending deletion.
     assert!(signs(AuthorityRole::Subject, "chio.certify.check.v1"));
-    assert_no_role("chio.workflow-receipt.v1");
-    assert!(IDS_DELETED_PENDING_REMOVAL
+    assert!(signs(AuthorityRole::Receipt, "chio.workflow-receipt.v1"));
+    assert!(!IDS_DELETED_PENDING_REMOVAL
         .iter()
-        .any(|(id, _, owner)| *id == "chio.workflow-receipt.v1"
-            && *owner == Owner::Wave(3, "chio-attest-loopback")));
+        .any(|(id, _, _)| *id == "chio.workflow-receipt.v1"));
 }
 
 #[test]
@@ -1395,7 +1395,7 @@ fn unsigned_envelope_tags_have_no_role() {
 fn role_table_matches_the_card() {
     use AuthorityRole::*;
     let expected: BTreeMap<AuthorityRole, usize> = [
-        (Receipt, 16),
+        (Receipt, 18),
         (Dispatch, 5),
         (Capability, 21),
         (Checkpoint, 1),
@@ -1447,7 +1447,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 279);
+    assert_eq!(schema_role_rows().len(), 280);
 }
 
 #[test]
@@ -1503,20 +1503,6 @@ fn role_rows_name_registered_schema_ids_only() {
     for schema_id in any_role_schemas() {
         assert!(KNOWN_SIGNED_ARTIFACT_SCHEMAS.contains(schema_id));
     }
-}
-
-#[test]
-#[ignore = "pq-cutover-freeze: role assignment for every schema id"]
-fn every_registered_schema_has_a_role() {
-    let missing: Vec<&str> = KNOWN_SIGNED_ARTIFACT_SCHEMAS
-        .iter()
-        .copied()
-        .filter(|schema_id| {
-            registered_wrapper_schema_role(schema_id).is_none()
-                && !any_role_schemas().contains(schema_id)
-        })
-        .collect();
-    assert!(missing.is_empty(), "schema ids with no role: {missing:?}");
 }
 
 /// Reason for every id the w1b lane run finds without a home.
@@ -1731,9 +1717,9 @@ fn role_rows_and_lists_partition_the_registry() {
             unsigned.len(),
             sealed.len()
         ),
-        (279, 2, 0, 74, 49, 2)
+        (280, 2, 0, 62, 49, 2)
     );
-    assert_eq!(registry.len(), 406);
+    assert_eq!(registry.len(), 395);
 }
 
 #[test]

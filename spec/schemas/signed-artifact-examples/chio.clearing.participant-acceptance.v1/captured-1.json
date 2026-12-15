@@ -1,11 +1,11 @@
 {
-  "acceptedAtUnixMs": 511,
-  "expiresAtUnixMs": 600,
+  "acceptedAtUnixMs": 510,
+  "expiresAtUnixMs": 550,
   "keyEpoch": 1,
-  "outputManifestDigest": "bdef2c04a42711fccbeb1e1d2b18028371af42fdc9eac42e1e81bb2d5209bf44",
+  "outputManifestDigest": "972bffe6e2f410510e9b51a343ceb44ca7ee866fce6c8aed1cd8ffad82d93b9b",
   "participantId": "A",
-  "participantStatementDigest": "490e4bd365b7c45ffcef763186d46b130092e36b226e1b70c100316bc7add3d4",
-  "roundCoreDigest": "a698cce5d9ccf489b3d08ee346a090cf3472ca0e5534fec703c786dd2cfb128d",
+  "participantStatementDigest": "85afc798bdeac10b309a8a47bb1550dffba3e615f047278345f99b08b5e93d62",
+  "roundCoreDigest": "0e666495dd1022cbe1d166c8f2d1c426f53448ee3ba3437da96b3370882a9362",
   "roundId": "round-1",
   "schema": "chio.clearing.participant-acceptance.v1"
 }

@@ -1,10 +1,10 @@
 {
-  "atomTransformationCount": 2,
-  "atomTransformationRoot": "abbf1b33dcf05ccc4e53862164e9361babbbaf0170c9bdb5c786ecaf88dea53f",
-  "participantStatementCount": 3,
-  "participantStatementRoot": "4ef4e645691992aa52a11391548afc049e2701a7eaab6874b6abf052f2732ab8",
-  "roundCoreDigest": "a698cce5d9ccf489b3d08ee346a090cf3472ca0e5534fec703c786dd2cfb128d",
+  "atomTransformationCount": 1,
+  "atomTransformationRoot": "5c0b9e2ce02c7c71707b63a81fd3471ac2171add783eae8d9f0a08b9d8bcee82",
+  "participantStatementCount": 2,
+  "participantStatementRoot": "09e48ad1df7dd8e9f73ece346a4095eb1ecb2b3501bbeb6a20d0dc821a1030f2",
+  "roundCoreDigest": "c5335dc7bcfbe077f72aab3ccdf67f24ca2b19832f34e36d276b3d757ecf50d0",
   "schema": "chio.clearing.output-manifest.v1",
   "settlementIntentCount": 1,
-  "settlementIntentRoot": "a4e5d285aad31b52b5f573886ea02ac3cacfc8d94718d272a92827fff1365cc5"
+  "settlementIntentRoot": "f6c6334b16927ab1252906765daea967c71f6b7ef2547427a0c1d4dccce24d74"
 }

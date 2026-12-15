@@ -8,7 +8,7 @@ lock. Written by `scripts/check-wire-schemas.py --update`; the gate fails
 when an unpinned constant is missing from this list, and an entry that has
 since been pinned is removed by the next `--update`.
 
-140 of 606 identifier constants in the security crates are unpinned.
+137 of 594 identifier constants in the security crates are unpinned.
 
 ## crates/core/chio-core-types (51)
 
@@ -70,7 +70,7 @@ since been pinned is removed by the next `--update`.
 - `crates/kernel/chio-kernel/src/admission_operation/caller_dispatch_context.rs:9` `SCHEMA` = `chio.admission-caller-dispatch-context.v1`
 - `crates/kernel/chio-kernel/src/admission_operation/native_security_binding.rs:6` `SCHEMA` = `chio.native-security-authority-binding.v1`
 - `crates/kernel/chio-kernel/src/dpop/replay_source/snapshot.rs:24` `SCHEMA` = `chio.dpop-replay-source-seal.v1`
-- `crates/kernel/chio-kernel/src/finding_pool.rs:29` `FINDING_POOL_MUTATION_SCHEMA_V1` = `chio.finding.pool-mutation.v1`
+- `crates/kernel/chio-kernel/src/finding_purchase.rs:53` `FINDING_PURCHASE_REPLAY_SNAPSHOT_SCHEMA` = `chio.finding.purchase-replay-snapshot.v1`
 - `crates/kernel/chio-kernel/src/finding_recovery.rs:63` `FINDING_RECOVERY_REPLAY_SNAPSHOT_SCHEMA` = `chio.finding.recovery-replay-snapshot.v1`
 - `crates/kernel/chio-kernel/src/kernel/active_response_artifact.rs:14` `ACTIVE_RESPONSE_ADMISSION_ARTIFACT_PAYLOAD_SCHEMA` = `chio.attested-finding-admission-artifact-payload.v1`
 - `crates/kernel/chio-kernel/src/kernel/active_response_policy.rs:25` `ACTIVE_RESPONSE_POLICY_DECISION_SCHEMA` = `chio.active-response-policy-decision.v1`
@@ -121,7 +121,7 @@ since been pinned is removed by the next `--update`.
 - `crates/platform/chio-control-plane/src/trust_control/finding_verified_fix.rs:75` `VERIFIED_FIX_PAYLOAD_SCHEMA` = `chio.finding.verified-fix-payload.v1`
 - `crates/platform/chio-control-plane/src/trust_control/service_types/structured_budget.rs:4` `STRUCTURED_BUDGET_RESPONSE_SCHEMA` = `chio.structured-budget-response.v1`
 
-## crates/platform/chio-store-sqlite (13)
+## crates/platform/chio-store-sqlite (14)
 
 - `crates/platform/chio-store-sqlite/src/admission_operation_store/security_participant_state/egress/record.rs:5` `FORMAT` = `chio.native-security-egress.v1`
 - `crates/platform/chio-store-sqlite/src/admission_operation_store/security_participant_state/egress/record.rs:6` `DECLASSIFIED_FORMAT` = `chio.native-security-egress.v2`
@@ -129,6 +129,7 @@ since been pinned is removed by the next `--update`.
 - `crates/platform/chio-store-sqlite/src/admission_operation_store/security_participant_state/output/record.rs:7` `FORMAT` = `chio.native-security-output-join.v1`
 - `crates/platform/chio-store-sqlite/src/admission_operation_store/security_participant_state/output/record.rs:8` `DECLASSIFIED_FORMAT` = `chio.native-security-output-join.v2`
 - `crates/platform/chio-store-sqlite/src/channel_release_publisher_store.rs:45` `CHANNEL_ROOT_PUBLICATION_RESULT_SCHEMA` = `chio.channel.root-publication-result.v1`
+- `crates/platform/chio-store-sqlite/src/economic_state_cache.rs:49` `ADMISSION_TERMINAL_EFFECT_RESULT_SCHEMA` = `chio.admission.terminal-effect-result.v1`
 - `crates/platform/chio-store-sqlite/src/finding_challenge_store.rs:126` `DISPUTE_BOND_FUNDING_DOMAIN` = `chio.finding.dispute-bond-funding.v1`
 - `crates/platform/chio-store-sqlite/src/finding_challenge_store.rs:127` `DISPUTE_BOND_RETURN_DOMAIN` = `chio.finding.dispute-bond-return.v1`
 - `crates/platform/chio-store-sqlite/src/finding_challenge_store.rs:129` `DISPUTE_FEE_OPERATION_DOMAIN` = `chio.finding.dispute-fee-operation.v1`
@@ -136,13 +137,6 @@ since been pinned is removed by the next `--update`.
 - `crates/platform/chio-store-sqlite/src/security_state/participant_source/evidence.rs:10` `SCHEMA` = `chio.security-participant-source-fingerprint.v1`
 - `crates/platform/chio-store-sqlite/src/serving_owner/path_identity.rs:21` `FORMAT` = `chio.sqlite-local-path-identity.v1`
 - `crates/platform/chio-store-sqlite/src/serving_owner/relocation.rs:55` `RELOCATION_SEAL_FORMAT` = `chio.sqlite-authority-relocation-seal.v1`
-
-## crates/security/chio-active-response-authority (4)
-
-- `crates/security/chio-active-response-authority/src/config.rs:18` `AUTHORITY_RUNTIME_CONFIG_SCHEMA` = `chio.active-response-authority.runtime-config.v1`
-- `crates/security/chio-active-response-authority/src/config.rs:20` `ACTIVE_DEFENSE_DEPLOYMENT_CONFIG_SCHEMA` = `chio.active-defense.deployment-config.v1`
-- `crates/security/chio-active-response-authority/src/store.rs:31` `AUTHORITY_STORE_BUNDLE_SCHEMA` = `chio.active-response-authority.bundle.v1`
-- `crates/security/chio-active-response-authority/src/store.rs:32` `AUTHORITY_STORE_MANIFEST_SCHEMA` = `chio.active-response-authority.store-manifest.v1`
 
 ## crates/security/chio-cage (1)
 
@@ -160,7 +154,7 @@ since been pinned is removed by the next `--update`.
 - `crates/security/chio-keyring/src/service.rs:16` `KEY_LOG_POLICY_DOCUMENT_SCHEMA` = `chio.key-log.policy.v1`
 - `crates/security/chio-keyring/src/service.rs:17` `KEY_LOG_WITNESS_REQUEST_SCHEMA` = `chio.key-log.witness-request.v1`
 - `crates/security/chio-keyring/src/service.rs:19` `KEY_LOG_AUDIT_COMMAND_SCHEMA` = `chio.key-log.audit-command.v1`
-- `crates/security/chio-keyring/src/witness.rs:15` `CHECKPOINT_EQUIVOCATION_SCHEMA` = `chio.key-log.equivocation.v1`
+- `crates/security/chio-keyring/src/witness.rs:16` `CHECKPOINT_EQUIVOCATION_SCHEMA` = `chio.key-log.equivocation.v1`
 
 ## crates/security/chio-secret-broker (11)
 

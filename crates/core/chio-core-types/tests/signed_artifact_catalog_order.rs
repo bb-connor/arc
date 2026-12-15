@@ -10,7 +10,7 @@ const CATALOG_ROWS: usize = 448;
 /// has no registry entry.
 const CATALOG_SHA256: &str = "a2b93c0bad5433f26685768981506ccbdd9b104c548745eb6a7462137fbecbf8";
 
-const RETIRED: [&str; 54] = [
+const RETIRED: [&str; 65] = [
     // W3a retires two wrappers. The third id survives only on stored records.
     "chio.call_chain_continuation.v1",
     "chio.governed-upstream-call-chain-proof.v1",
@@ -81,6 +81,21 @@ const RETIRED: [&str; 54] = [
     "chio.parametric.policy.v1",
     // Body tag with a registry row only; nothing signs it.
     "chio.runtime.execution-lease.v1",
+    // D2: the proof-room commerce and trust-market family is deleted; no
+    // signer or verifier survives.
+    "chio.commerce.payment-lifecycle.v1",
+    "chio.commerce.provider-passport.v1",
+    "chio.commerce.reputation-snapshot.v1",
+    "chio.commerce.federation-trust-bundle.v1",
+    "chio.commerce.reservation-receipt.v1",
+    "chio.commerce.escrow-acceptance.v1",
+    "chio.commerce.provider-discovery-snapshot.v1",
+    "chio.commerce.provider-selection-report.v1",
+    "chio.commerce.sla-commitment.v1",
+    "chio.commerce.sla-performance-report.v1",
+    // D1: the store-postgres replicator is deleted, and with it the market
+    // server's replication check, the id's only producer.
+    "chio.finding.hosted-replication-check.v1",
 ];
 
 /// The body freeze gives these pinned ids, recorded without metadata, their
@@ -196,7 +211,7 @@ fn built_in_catalog_matches_pinned_rows_in_order() -> Result<(), serde_json::Err
         "chio.federation.governance-ladder-manifest.v1\tchio_federation_governance_ladder_manifest\tchio-final-architecture/v1\n",
         "chio.bedrock.iam-principals.v1\tbedrock_iam_principals\tsigning-wrapper-v2\n",
     )) else {
-        panic!("expected the pending CR-7, B3, CR-4, f1-seal, CR-1, CR-6, B2, model-card, governance ladder and Bedrock IAM principals rows last");
+        panic!("expected the CR-7, B3, CR-4, f1-seal, CR-1, CR-6, B2, model-card, governance ladder and Bedrock IAM principals rows last");
     };
     assert_eq!(
         current,

@@ -20,22 +20,21 @@ fn read_json(path: &Path) -> Value {
     .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-/// Every known wrapper id carries registry metadata: the body freeze left no
-/// id without a registry row.
+/// The body freeze is complete: every known id has registry metadata.
 #[test]
 fn every_known_id_has_registry_metadata() {
     let described: BTreeSet<String> = chio_core_types::built_in_signed_artifact_registry()
         .into_iter()
         .map(|entry| entry.schema)
         .collect();
-    let missing: Vec<&str> = chio_core_types::KNOWN_SIGNED_ARTIFACT_SCHEMAS
+    let undescribed: Vec<&str> = chio_core_types::KNOWN_SIGNED_ARTIFACT_SCHEMAS
         .iter()
         .copied()
         .filter(|id| !described.contains(*id))
         .collect();
     assert!(
-        missing.is_empty(),
-        "known ids without registry metadata: {missing:?}"
+        undescribed.is_empty(),
+        "known ids without registry metadata: {undescribed:?}"
     );
 }
 

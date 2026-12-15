@@ -80,9 +80,15 @@
     ],
     "subject_id": "8c3da879bd09c821b6356d9524de7386e422416aec74139a46f0301197d1b2db",
     "target_label": {
-      "compartments": [],
+      "compartments": [
+        "restricted"
+      ],
       "kind": "known",
-      "owners": {}
+      "owners": {
+        "bob": [
+          "bob"
+        ]
+      }
     },
     "tenant_id": "tenant",
     "tool_name": "send"
@@ -227,7 +233,7 @@
       60
     ],
     "challenge": "challenge",
-    "continuation_id": "continuation:aef35e451b6c8dbfe1121121f2cdb8323da8754c7a9028795adcd19d54a34956",
+    "continuation_id": "foreign-context",
     "contract_digest": [
       58,
       55,
@@ -263,38 +269,38 @@
       141
     ],
     "coverage_digest": [
-      176,
-      208,
-      194,
-      255,
-      229,
-      12,
-      186,
-      253,
-      25,
-      113,
-      54,
-      97,
-      156,
-      243,
-      231,
-      164,
-      209,
-      63,
-      200,
-      106,
-      169,
-      254,
-      40,
-      54,
-      173,
-      232,
-      57,
-      69,
-      136,
-      171,
-      28,
-      243
+      11,
+      198,
+      230,
+      166,
+      30,
+      233,
+      128,
+      107,
+      79,
+      47,
+      212,
+      172,
+      202,
+      147,
+      105,
+      26,
+      87,
+      185,
+      53,
+      58,
+      158,
+      13,
+      118,
+      59,
+      67,
+      75,
+      29,
+      247,
+      112,
+      43,
+      86,
+      117
     ],
     "isolation_epoch": 1,
     "isolation_lineage": "cap-01a10e99-dcd8-7077-baf0-59d847d71b1d",

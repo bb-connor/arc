@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chio-protocol.dev/schemas/chio-wire/v1/release/release-manifest-body.schema.json",
+  "title": "chio.release-manifest.v1 signed body",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "artifacts",
+    "release"
+  ],
+  "properties": {
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "release": {
+      "type": "string"
+    }
+  }
+}

@@ -55,6 +55,80 @@
       "properties": {
         "kind": {
           "type": "string"
+        },
+        "leafProof": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "indexProof",
+            "leaf"
+          ],
+          "properties": {
+            "indexProof": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "auditPath",
+                "leafIndex",
+                "treeSize"
+              ],
+              "properties": {
+                "auditPath": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "leafIndex": {
+                  "type": "integer"
+                },
+                "treeSize": {
+                  "type": "integer"
+                }
+              }
+            },
+            "leaf": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "index",
+                "queryKey",
+                "sourceArtifactDigest"
+              ],
+              "properties": {
+                "index": {
+                  "type": "integer"
+                },
+                "queryKey": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "artifactId",
+                    "occurredAt",
+                    "sourceFamily",
+                    "subject"
+                  ],
+                  "properties": {
+                    "artifactId": {
+                      "type": "string"
+                    },
+                    "occurredAt": {
+                      "type": "integer"
+                    },
+                    "sourceFamily": {
+                      "type": "string"
+                    },
+                    "subject": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "sourceArtifactDigest": {
+                  "type": "string"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -79,6 +153,80 @@
       "properties": {
         "kind": {
           "type": "string"
+        },
+        "leafProof": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "indexProof",
+            "leaf"
+          ],
+          "properties": {
+            "indexProof": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "auditPath",
+                "leafIndex",
+                "treeSize"
+              ],
+              "properties": {
+                "auditPath": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "leafIndex": {
+                  "type": "integer"
+                },
+                "treeSize": {
+                  "type": "integer"
+                }
+              }
+            },
+            "leaf": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "index",
+                "queryKey",
+                "sourceArtifactDigest"
+              ],
+              "properties": {
+                "index": {
+                  "type": "integer"
+                },
+                "queryKey": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "artifactId",
+                    "occurredAt",
+                    "sourceFamily",
+                    "subject"
+                  ],
+                  "properties": {
+                    "artifactId": {
+                      "type": "string"
+                    },
+                    "occurredAt": {
+                      "type": "integer"
+                    },
+                    "sourceFamily": {
+                      "type": "string"
+                    },
+                    "subject": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "sourceArtifactDigest": {
+                  "type": "string"
+                }
+              }
+            }
+          }
         }
       }
     },

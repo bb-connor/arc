@@ -1,0 +1,54 @@
+{
+  "body": {
+    "action": {
+      "parameter_hash": "cce189662ff102f33a1cb5a8f1b79e7545734a95aa3bd197819210b4d9cd5ee9",
+      "parameters": {
+        "allocation_envelope_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "allocation_id": "allocation:test",
+        "amount_units": "25",
+        "currency": "USD",
+        "kind": "reserve",
+        "occurred_at_unix_ms": "1",
+        "purchase_id": "purchase:first",
+        "remaining_after_units": "75",
+        "reserved_after_units": "25",
+        "schema": "chio.finding.pool-mutation.v1",
+        "spent_after_units": "0",
+        "state": "reserved"
+      }
+    },
+    "boundary_class": "prevent",
+    "capability_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "content_hash": "cce189662ff102f33a1cb5a8f1b79e7545734a95aa3bd197819210b4d9cd5ee9",
+    "decision": {
+      "verdict": "allow"
+    },
+    "metadata": {
+      "chio_receipt_signing_nonce": "rcpt-01a27a4c-9189-72c1-a1f4-4f79f89c6098",
+      "finding_pool_mutation": {
+        "allocation_envelope_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "allocation_id": "allocation:test",
+        "amount_units": "25",
+        "currency": "USD",
+        "kind": "reserve",
+        "occurred_at_unix_ms": "1",
+        "purchase_id": "purchase:first",
+        "remaining_after_units": "75",
+        "reserved_after_units": "25",
+        "schema": "chio.finding.pool-mutation.v1",
+        "spent_after_units": "0",
+        "state": "reserved"
+      }
+    },
+    "policy_hash": "finding-pool-terminal-test",
+    "receipt_kind": "mediated_decision",
+    "redaction_mode": "none",
+    "signer": "4f559ea08341c8a6eaf8c148fecd92f4c23cb184c1e6a0e22aa93dcaf0891748",
+    "timestamp": 0,
+    "tool_name": "finding_pool_mutation",
+    "tool_origin": "caller_executed",
+    "tool_server": "chio-kernel",
+    "trust_level": "mediated"
+  },
+  "id": "6f4cdf2eff3077c3312296642f8c552f8224f39046f42e9508f91af262f853b8"
+}

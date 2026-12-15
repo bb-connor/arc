@@ -1898,6 +1898,12 @@
       "schemaFile": "spec/schemas/chio-wire/v1/kernel/authority-lifecycle.schema.json"
     },
     {
+      "schema": "chio.authority-recovery.v1",
+      "artifactKind": "authority_recovery",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/kernel/authority-recovery-body.schema.json"
+    },
+    {
       "schema": "chio.authority-snapshot.v1",
       "artifactKind": "authority_snapshot",
       "introducedBy": "signing-wrapper-v1",
@@ -2076,6 +2082,18 @@
       "payloadSchemaFile": "spec/schemas/chio-wire/v1/economy/channel-release-authorization-body.schema.json"
     },
     {
+      "schema": "chio.channel.reservation-authority.v1",
+      "artifactKind": "channel_reservation_authority",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/economy/channel-reservation-authority-body.schema.json"
+    },
+    {
+      "schema": "chio.channel.reservation-payer.v1",
+      "artifactKind": "channel_reservation_payer",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/economy/channel-reservation-payer-body.schema.json"
+    },
+    {
       "schema": "chio.channel.reservation.v1",
       "kind": "unsigned-body",
       "artifactKind": "channel_reservation",
@@ -2225,74 +2243,6 @@
       "artifactKind": "cluster_peer_request",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/trust-control/cluster-peer-request-body.schema.json"
-    },
-    {
-      "schema": "chio.commerce.escrow-acceptance.v1",
-      "artifactKind": "commerce_escrow_acceptance",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-escrow-acceptance-body.schema.json"
-    },
-    {
-      "schema": "chio.commerce.federation-trust-bundle.v1",
-      "artifactKind": "commerce_federation_trust_bundle",
-      "introducedBy": "commerce-payments-v1",
-      "schemaFile": "spec/schemas/chio-commerce/v1/federation-trust-bundle.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-federation-trust-bundle-body.schema.json"
-    },
-    {
-      "schema": "chio.commerce.payment-lifecycle.v1",
-      "artifactKind": "commerce_payment_lifecycle",
-      "introducedBy": "commerce-payments-v1",
-      "schemaFile": "spec/schemas/chio-commerce/v1/payment-lifecycle.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-payment-lifecycle-body.schema.json"
-    },
-    {
-      "schema": "chio.commerce.provider-discovery-snapshot.v1",
-      "artifactKind": "commerce_provider_discovery_snapshot",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-commerce/v1/provider-discovery-snapshot.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-provider-discovery-snapshot-body.schema.json"
-    },
-    {
-      "schema": "chio.commerce.provider-passport.v1",
-      "artifactKind": "commerce_provider_passport",
-      "introducedBy": "commerce-payments-v1",
-      "schemaFile": "spec/schemas/chio-commerce/v1/provider-passport.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-provider-passport-body.schema.json"
-    },
-    {
-      "schema": "chio.commerce.provider-selection-report.v1",
-      "artifactKind": "commerce_provider_selection_report",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-commerce/v1/provider-selection-report.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-provider-selection-report-body.schema.json"
-    },
-    {
-      "schema": "chio.commerce.reputation-snapshot.v1",
-      "artifactKind": "commerce_reputation_snapshot",
-      "introducedBy": "commerce-payments-v1",
-      "schemaFile": "spec/schemas/chio-commerce/v1/reputation-snapshot.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-reputation-snapshot-body.schema.json"
-    },
-    {
-      "schema": "chio.commerce.reservation-receipt.v1",
-      "artifactKind": "commerce_reservation_receipt",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-reservation-receipt-body.schema.json"
-    },
-    {
-      "schema": "chio.commerce.sla-commitment.v1",
-      "artifactKind": "commerce_sla_commitment",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-commerce/v1/sla-commitment.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-sla-commitment-body.schema.json"
-    },
-    {
-      "schema": "chio.commerce.sla-performance-report.v1",
-      "artifactKind": "commerce_sla_performance_report",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-commerce/v1/sla-performance-report.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-sla-performance-report-body.schema.json"
     },
     {
       "schema": "chio.compliance.certificate.v1",
@@ -2725,12 +2675,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/finding/hosted-quota-alert.schema.json"
     },
     {
-      "schema": "chio.finding.hosted-replication-check.v1",
-      "artifactKind": "hosted_replication_check",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/finding/hosted-replication-check.schema.json"
-    },
-    {
       "schema": "chio.finding.hosted-replication-event.v1",
       "artifactKind": "hosted_replication_event",
       "introducedBy": "signing-wrapper-v1",
@@ -2793,6 +2737,12 @@
       "artifactKind": "finding_pool_debit_authorization",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/finding/pool-debit-authorization.schema.json"
+    },
+    {
+      "schema": "chio.finding.pool-mutation-receipt.v1",
+      "artifactKind": "finding_pool_mutation_receipt",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/finding/pool-mutation-receipt-body.schema.json"
     },
     {
       "schema": "chio.finding.purchase-record.v1",
@@ -2952,6 +2902,12 @@
       "payloadSchemaFile": "spec/schemas/chio-wire/v1/transaction/guard-decision-body.schema.json"
     },
     {
+      "schema": "chio.holder-key-binding.v1",
+      "artifactKind": "holder_key_binding",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/trust/holder-key-binding-body.schema.json"
+    },
+    {
       "schema": "chio.http-receipt.v1",
       "artifactKind": "http_receipt",
       "introducedBy": "signing-wrapper-v1",
@@ -2969,6 +2925,12 @@
       "introducedBy": "enterprise-security-execution-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/security/key-log-checkpoint-envelope-v1.schema.json",
       "payloadSchemaFile": "spec/schemas/chio-wire/v1/security/key-log-checkpoint-body.schema.json"
+    },
+    {
+      "schema": "chio.key-log.key-authorization.v1",
+      "artifactKind": "key_log_key_authorization",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/security/key-log-key-authorization-body.schema.json"
     },
     {
       "schema": "chio.key-log.witness-statement.v1",
@@ -3318,6 +3280,30 @@
       "schemaFile": "spec/schemas/chio-wire/v1/trust/public-verifier-discovery.schema.json"
     },
     {
+      "schema": "chio.quorum.authorization-slot-checkpoint.v1",
+      "artifactKind": "quorum_authorization_slot_checkpoint",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/quorum/quorum-authorization-slot-checkpoint-body.schema.json"
+    },
+    {
+      "schema": "chio.quorum.authorization.v1",
+      "artifactKind": "quorum_authorization",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/quorum/quorum-authorization-body.schema.json"
+    },
+    {
+      "schema": "chio.quorum.epoch-checkpoint.v1",
+      "artifactKind": "quorum_epoch_checkpoint",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/quorum/quorum-epoch-checkpoint-body.schema.json"
+    },
+    {
+      "schema": "chio.quorum.roster-acceptance.v1",
+      "artifactKind": "quorum_roster_acceptance",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/quorum/quorum-roster-acceptance-body.schema.json"
+    },
+    {
       "schema": "chio.receipt.v1",
       "artifactKind": "receipt",
       "introducedBy": "schema-registry/v1/receipt-v1",
@@ -3407,6 +3393,12 @@
       "artifactKind": "regulatory_receipt_export",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/regulatory/receipt-export.schema.json"
+    },
+    {
+      "schema": "chio.release-manifest.v1",
+      "artifactKind": "release_manifest",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/release/release-manifest-body.schema.json"
     },
     {
       "schema": "chio.release-qualification-manifest.v1",
@@ -3524,6 +3516,20 @@
       "introducedBy": "chio-runtime-policy-schema-cutover/v1",
       "schemaFile": "spec/schemas/chio-runtime/v1/verifier-trust-bundle.schema.json",
       "payloadSchemaFile": "spec/schemas/chio-wire/v1/runtime/runtime-verifier-trust-bundle-body.schema.json"
+    },
+    {
+      "schema": "chio.seal.key-delegation.v1",
+      "artifactKind": "seal_key_delegation",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/seal/seal-key-delegation.schema.json",
+      "payloadSchemaFile": "spec/schemas/chio-wire/v1/seal/seal-key-delegation-body.schema.json"
+    },
+    {
+      "schema": "chio.seal.operator-enrolment.v1",
+      "artifactKind": "seal_operator_enrolment",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/seal/seal-operator-enrolment.schema.json",
+      "payloadSchemaFile": "spec/schemas/chio-wire/v1/seal/seal-operator-enrolment-body.schema.json"
     },
     {
       "schema": "chio.session-compliance-certificate.v1",
@@ -3693,6 +3699,24 @@
       "artifactKind": "wasm_module",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/runtime/wasm-module.schema.json"
+    },
+    {
+      "schema": "chio.web3-bond-release-key-offer.v1",
+      "artifactKind": "web3_bond_release_key_offer",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/economy/web3-bond-release-key-offer-body.schema.json"
+    },
+    {
+      "schema": "chio.web3-escrow-release-key-offer.v1",
+      "artifactKind": "web3_escrow_release_key_offer",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/economy/web3-escrow-release-key-offer-body.schema.json"
+    },
+    {
+      "schema": "chio.weights.model-card.v1",
+      "artifactKind": "weights_model_card",
+      "introducedBy": "signing-wrapper-v2",
+      "schemaFile": "spec/schemas/chio-wire/v1/trust/weights-model-card-body.schema.json"
     },
     {
       "schema": "chio.work-dispatch-permit.v1",

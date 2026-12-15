@@ -1,5 +1,5 @@
 {
-  "manifestSha256": "fdcd9c4898513ce3e015be21edfbcea730ed9f63ed37b1ce2edf0c17d8de6b4b",
-  "payloadSha256": "ba6604336fe2fb50f40f530b798a1c617b0986f1a6e92ba4ca84c3c6e9ab55e0",
+  "manifestSha256": "925aae970d14aee30383dedffe219a72661ade67c72cd7e8068cafd8cf140821",
+  "payloadSha256": "b505b6da23b6bc7d674186cee3e0fabfc1565ffd7436384476a21b146c3aa814",
   "schema": "chio.other_commitment.v1"
 }

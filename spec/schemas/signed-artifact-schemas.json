@@ -488,89 +488,102 @@
       "title": "Chio cluster peer request signed body"
     },
     {
-      "schema": "chio.commerce.escrow-acceptance.v1",
-      "artifactKind": "commerce_escrow_acceptance",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-escrow-acceptance-body.schema.json",
-      "title": "Chio commerce escrow acceptance signed body"
-    },
-    {
-      "schema": "chio.commerce.federation-trust-bundle.v1",
-      "artifactKind": "commerce_federation_trust_bundle",
-      "introducedBy": "commerce-payments-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-federation-trust-bundle-body.schema.json",
-      "title": "chio.commerce.federation-trust-bundle.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-commerce/v1/federation-trust-bundle.schema.json"
-    },
-    {
-      "schema": "chio.commerce.payment-lifecycle.v1",
-      "artifactKind": "commerce_payment_lifecycle",
-      "introducedBy": "commerce-payments-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-payment-lifecycle-body.schema.json",
-      "title": "chio.commerce.payment-lifecycle.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-commerce/v1/payment-lifecycle.schema.json"
-    },
-    {
-      "schema": "chio.commerce.provider-discovery-snapshot.v1",
-      "artifactKind": "commerce_provider_discovery_snapshot",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-provider-discovery-snapshot-body.schema.json",
-      "title": "chio.commerce.provider-discovery-snapshot.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-commerce/v1/provider-discovery-snapshot.schema.json"
-    },
-    {
-      "schema": "chio.commerce.provider-passport.v1",
-      "artifactKind": "commerce_provider_passport",
-      "introducedBy": "commerce-payments-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-provider-passport-body.schema.json",
-      "title": "chio.commerce.provider-passport.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-commerce/v1/provider-passport.schema.json"
-    },
-    {
-      "schema": "chio.commerce.provider-selection-report.v1",
-      "artifactKind": "commerce_provider_selection_report",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-provider-selection-report-body.schema.json",
-      "title": "chio.commerce.provider-selection-report.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-commerce/v1/provider-selection-report.schema.json"
-    },
-    {
-      "schema": "chio.commerce.reputation-snapshot.v1",
-      "artifactKind": "commerce_reputation_snapshot",
-      "introducedBy": "commerce-payments-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-reputation-snapshot-body.schema.json",
-      "title": "chio.commerce.reputation-snapshot.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-commerce/v1/reputation-snapshot.schema.json"
-    },
-    {
-      "schema": "chio.commerce.reservation-receipt.v1",
-      "artifactKind": "commerce_reservation_receipt",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-reservation-receipt-body.schema.json",
-      "title": "Chio commerce reservation receipt signed body"
-    },
-    {
-      "schema": "chio.commerce.sla-commitment.v1",
-      "artifactKind": "commerce_sla_commitment",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-sla-commitment-body.schema.json",
-      "title": "chio.commerce.sla-commitment.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-commerce/v1/sla-commitment.schema.json"
-    },
-    {
-      "schema": "chio.commerce.sla-performance-report.v1",
-      "artifactKind": "commerce_sla_performance_report",
-      "introducedBy": "trust-market-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/commerce/commerce-sla-performance-report-body.schema.json",
-      "title": "chio.commerce.sla-performance-report.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-commerce/v1/sla-performance-report.schema.json"
-    },
-    {
       "schema": "chio.compliance.certificate.v1",
       "artifactKind": "compliance_certificate",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/compliance/certificate.schema.json",
-      "title": "Chio compliance certificate signed body"
+      "title": "Chio compliance certificate signed body",
+      "overrides": {
+        "/coverage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "archived_through_entry_seq": {
+              "type": "integer"
+            },
+            "checkpoint": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "body",
+                "signature"
+              ],
+              "properties": {
+                "body": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "batch_end_seq",
+                    "batch_start_seq",
+                    "chain_root",
+                    "checkpoint_seq",
+                    "issued_at",
+                    "merkle_root",
+                    "schema",
+                    "signer",
+                    "tree_size"
+                  ],
+                  "properties": {
+                    "batch_end_seq": {
+                      "type": "integer"
+                    },
+                    "batch_start_seq": {
+                      "type": "integer"
+                    },
+                    "chain_root": {
+                      "type": "string"
+                    },
+                    "checkpoint_seq": {
+                      "type": "integer"
+                    },
+                    "issued_at": {
+                      "type": "integer"
+                    },
+                    "merkle_root": {
+                      "type": "string"
+                    },
+                    "previous_checkpoint_sha256": {
+                      "type": "string"
+                    },
+                    "schema": {
+                      "type": "string"
+                    },
+                    "signer": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "tree_size": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "signature": {
+                  "type": "string"
+                }
+              }
+            },
+            "kind": {
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "snapshot_end_entry_seq": {
+              "type": "integer"
+            },
+            "tenant_id": {
+              "type": "null"
+            }
+          }
+        },
+        "/receipt_signer": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
     },
     {
       "schema": "chio.credit.bond.v1",
@@ -614,12 +627,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/credit/exposure-ledger.schema.json",
       "title": "Chio credit exposure ledger signed body",
       "overrides": {
-        "/decisions": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
-        },
         "/receipts": {
           "type": "array",
           "items": {
@@ -1714,13 +1721,6 @@
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/finding/hosted-quota-alert.schema.json",
       "title": "Chio finding hosted quota alert signed body"
-    },
-    {
-      "schema": "chio.finding.hosted-replication-check.v1",
-      "artifactKind": "hosted_replication_check",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/finding/hosted-replication-check.schema.json",
-      "title": "Chio finding hosted replication check signed body"
     },
     {
       "schema": "chio.finding.hosted-replication-event.v1",
@@ -3069,7 +3069,2581 @@
       "introducedBy": "schema-registry/v1/receipt-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/receipt/receipt-body.schema.json",
       "title": "chio.receipt.v1 signed body",
-      "envelopeSchemaFile": "spec/schemas/chio-wire/v1/receipt/record.schema.json"
+      "envelopeSchemaFile": "spec/schemas/chio-wire/v1/receipt/record.schema.json",
+      "overrides": {
+        "/body/action/parameters": {
+          "$comment": "Lead ruling (PQ cutover regen), the single approved no-shrink exception: tool call arguments are arbitrary by contract (serde_json::Value); the cutover typing was an artifact of five test fixtures, so this location is free-form."
+        },
+        "/body/metadata": {
+          "$comment": "Decision (PQ cutover): receipt metadata is caller data (Option<serde_json::Value>); an object, an array or null is valid. The fifteen known members are typed from the cutover examples and the full workspace capture; any other member is open to the typed JSON value union. A Rust ReceiptMetadata type replaces this override post-ship.",
+          "type": [
+            "array",
+            "null",
+            "object"
+          ],
+          "items": {
+            "type": [
+              "array",
+              "boolean",
+              "integer",
+              "null",
+              "number",
+              "object",
+              "string"
+            ]
+          },
+          "properties": {
+            "active_defense_body": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "body",
+                "kind"
+              ],
+              "properties": {
+                "body": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "header"
+                  ],
+                  "properties": {
+                    "applying_lease_expires_at_unix_ms": {
+                      "type": "integer"
+                    },
+                    "artifact_id_hash": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
+                    "artifact_version_hash": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
+                    "attempts": {
+                      "type": "integer"
+                    },
+                    "cause": {
+                      "type": "string"
+                    },
+                    "denial_code": {
+                      "type": "string"
+                    },
+                    "destination_label_hash": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
+                    "dispatch_authorization_hash": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          }
+                        }
+                      ]
+                    },
+                    "effect": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "contribution_hash",
+                        "effect_id",
+                        "kind",
+                        "observed_base_version_hash",
+                        "ordinal",
+                        "target"
+                      ],
+                      "properties": {
+                        "contribution_hash": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          }
+                        },
+                        "effect_id": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "observed_base_version_hash": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          }
+                        },
+                        "ordinal": {
+                          "type": "integer"
+                        },
+                        "target": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "session_id",
+                            "target_type"
+                          ],
+                          "properties": {
+                            "session_id": {
+                              "type": "string"
+                            },
+                            "target_type": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "effects": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                          "contribution_hash": {
+                            "type": "array",
+                            "items": {
+                              "type": "integer"
+                            }
+                          },
+                          "effect": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "contribution_hash",
+                              "effect_id",
+                              "kind",
+                              "observed_base_version_hash",
+                              "ordinal",
+                              "target"
+                            ],
+                            "properties": {
+                              "contribution_hash": {
+                                "type": "array",
+                                "items": {
+                                  "type": "integer"
+                                }
+                              },
+                              "effect_id": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string"
+                              },
+                              "observed_base_version_hash": {
+                                "type": "array",
+                                "items": {
+                                  "type": "integer"
+                                }
+                              },
+                              "ordinal": {
+                                "type": "integer"
+                              },
+                              "target": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "required": [
+                                  "session_id",
+                                  "target_type"
+                                ],
+                                "properties": {
+                                  "session_id": {
+                                    "type": "string"
+                                  },
+                                  "target_type": {
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "effect_id": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string"
+                          },
+                          "observed_base_version_hash": {
+                            "type": "array",
+                            "items": {
+                              "type": "integer"
+                            }
+                          },
+                          "ordinal": {
+                            "type": "integer"
+                          },
+                          "outcome": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "resulting_version_hash",
+                              "state"
+                            ],
+                            "properties": {
+                              "resulting_version_hash": {
+                                "type": "array",
+                                "items": {
+                                  "type": "integer"
+                                }
+                              },
+                              "state": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "target": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "session_id",
+                              "target_type"
+                            ],
+                            "properties": {
+                              "session_id": {
+                                "type": "string"
+                              },
+                              "target_type": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "error_code": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "event_id": {
+                      "type": "string"
+                    },
+                    "evidence_hash": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
+                    "execution_dispatch": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "action_id",
+                            "admission_artifact_fingerprint",
+                            "approval",
+                            "authorization_capability_hash",
+                            "authorized_at_unix_ms",
+                            "dispatch_id",
+                            "executor_authority_generation",
+                            "executor_authority_id",
+                            "governed_intent_hash",
+                            "plan_hash",
+                            "policy_decision_hash",
+                            "schema_version",
+                            "tenant_id"
+                          ],
+                          "properties": {
+                            "action_id": {
+                              "type": "string"
+                            },
+                            "admission_artifact_fingerprint": {
+                              "type": "array",
+                              "items": {
+                                "type": "integer"
+                              }
+                            },
+                            "approval": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "approval_mode"
+                              ],
+                              "properties": {
+                                "admission_operation_id": {
+                                  "type": "string"
+                                },
+                                "admission_operation_version": {
+                                  "type": "integer"
+                                },
+                                "approval_mode": {
+                                  "type": "string"
+                                },
+                                "approval_set_hash": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "integer"
+                                  }
+                                }
+                              }
+                            },
+                            "authorization_capability_hash": {
+                              "type": "array",
+                              "items": {
+                                "type": "integer"
+                              }
+                            },
+                            "authorized_at_unix_ms": {
+                              "type": "integer"
+                            },
+                            "dispatch_id": {
+                              "type": "string"
+                            },
+                            "executor_authority_generation": {
+                              "type": "integer"
+                            },
+                            "executor_authority_id": {
+                              "type": "string"
+                            },
+                            "governed_intent_hash": {
+                              "type": "array",
+                              "items": {
+                                "type": "integer"
+                              }
+                            },
+                            "plan_hash": {
+                              "type": "array",
+                              "items": {
+                                "type": "integer"
+                              }
+                            },
+                            "policy_decision_hash": {
+                              "type": "array",
+                              "items": {
+                                "type": "integer"
+                              }
+                            },
+                            "schema_version": {
+                              "type": "integer"
+                            },
+                            "tenant_id": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    "final_state": {
+                      "type": "string"
+                    },
+                    "finding_hash": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
+                    "finding_id": {
+                      "type": "string"
+                    },
+                    "first_event_time_unix_ms": {
+                      "type": "integer"
+                    },
+                    "first_failure_at_unix_ms": {
+                      "type": "integer"
+                    },
+                    "from_state": {
+                      "type": "string"
+                    },
+                    "generation": {
+                      "type": "integer"
+                    },
+                    "grant_hash": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
+                    "grant_id": {
+                      "type": "string"
+                    },
+                    "group_binding": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "group_key_hash",
+                        "kind"
+                      ],
+                      "properties": {
+                        "group_key_hash": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          }
+                        },
+                        "kind": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "group_key_hash": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
+                    "guard_evidence_hash": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
+                    "header": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "occurred_at_unix_ms",
+                        "prior_receipt_ids",
+                        "schema_version",
+                        "tenant_id",
+                        "transition_id"
+                      ],
+                      "properties": {
+                        "occurred_at_unix_ms": {
+                          "type": "integer"
+                        },
+                        "prior_receipt_ids": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "schema_version": {
+                          "type": "integer"
+                        },
+                        "tenant_id": {
+                          "type": "string"
+                        },
+                        "transition_id": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "health_kind": {
+                      "type": "string"
+                    },
+                    "last_event_time_unix_ms": {
+                      "type": "integer"
+                    },
+                    "lineage_seed": {
+                      "type": "string"
+                    },
+                    "observation_hash": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
+                    "ordered_event_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "ordered_evidence_digests": {
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "ordered_source_receipt_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "outcome": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "resulting_version_hash",
+                        "state"
+                      ],
+                      "properties": {
+                        "resulting_version_hash": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          }
+                        },
+                        "state": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "plan_created_at_unix_ms": {
+                      "type": "integer"
+                    },
+                    "policy": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "policy_hash",
+                        "policy_version"
+                      ],
+                      "properties": {
+                        "policy_hash": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          }
+                        },
+                        "policy_version": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "request_hash": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
+                    "request_id": {
+                      "type": "string"
+                    },
+                    "response": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "action_id",
+                        "affected_set_hash",
+                        "plan_expires_at_unix_ms",
+                        "plan_hash",
+                        "policy",
+                        "trigger_finding_hash",
+                        "trigger_finding_id",
+                        "trigger_finding_receipt_id"
+                      ],
+                      "properties": {
+                        "action_id": {
+                          "type": "string"
+                        },
+                        "affected_set_hash": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          }
+                        },
+                        "plan_expires_at_unix_ms": {
+                          "type": "integer"
+                        },
+                        "plan_hash": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          }
+                        },
+                        "policy": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "policy_hash",
+                            "policy_version"
+                          ],
+                          "properties": {
+                            "policy_hash": {
+                              "type": "array",
+                              "items": {
+                                "type": "integer"
+                              }
+                            },
+                            "policy_version": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "trigger_finding_hash": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          }
+                        },
+                        "trigger_finding_id": {
+                          "type": "string"
+                        },
+                        "trigger_finding_receipt_id": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "response_body_hash": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
+                    "response_generation": {
+                      "type": "integer"
+                    },
+                    "rule_id": {
+                      "type": "string"
+                    },
+                    "rule_version_hash": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
+                    "scheduler_fencing_token": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "scheduler_lease_owner_id": {
+                      "type": "null"
+                    },
+                    "severity": {
+                      "type": "string"
+                    },
+                    "source_label_hash": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      }
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "to_state": {
+                      "type": "string"
+                    },
+                    "tripwire_kind": {
+                      "type": "string"
+                    },
+                    "watermark": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "kind",
+                        "unix_ms"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "unix_ms": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                },
+                "kind": {
+                  "type": "string"
+                }
+              }
+            },
+            "active_defense_evidence_id": {
+              "type": "string"
+            },
+            "admission_operation": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "operation_id"
+              ],
+              "properties": {
+                "compensation_status": {
+                  "type": "string"
+                },
+                "coordinator_lease_epoch": {
+                  "type": "integer"
+                },
+                "coordinator_lease_id": {
+                  "type": "string"
+                },
+                "operation_id": {
+                  "type": "string"
+                },
+                "projected_dispatch_state": {
+                  "type": "string"
+                },
+                "projected_operation_version": {
+                  "type": "integer"
+                },
+                "projected_state": {
+                  "type": "string"
+                },
+                "request_binding_hash": {
+                  "type": "string"
+                },
+                "request_id": {
+                  "type": "string"
+                },
+                "request_namespace_digest": {
+                  "type": "string"
+                },
+                "retained_dispatch_commit": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "committed_version"
+                      ],
+                      "properties": {
+                        "committed_version": {
+                          "type": "integer"
+                        },
+                        "coordinator_lease_epoch": {
+                          "type": "integer"
+                        },
+                        "coordinator_lease_id": {
+                          "type": "string"
+                        },
+                        "dispatch_launch": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "native_launch",
+                            "worker_profile"
+                          ],
+                          "properties": {
+                            "native_launch": {
+                              "type": "null"
+                            },
+                            "worker_profile": {
+                              "type": "null"
+                            }
+                          }
+                        },
+                        "provider_attempt": {
+                          "anyOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "attempt_id",
+                                "operation_id",
+                                "transport_id",
+                                "transport_key_epoch"
+                              ],
+                              "properties": {
+                                "attempt_id": {
+                                  "type": "string"
+                                },
+                                "operation_id": {
+                                  "type": "string"
+                                },
+                                "transport_id": {
+                                  "type": "string"
+                                },
+                                "transport_key_epoch": {
+                                  "type": "integer"
+                                }
+                              }
+                            }
+                          ]
+                        },
+                        "store_fence": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "lease_id",
+                            "owner_epoch",
+                            "store_uuid"
+                          ],
+                          "properties": {
+                            "lease_id": {
+                              "type": "string"
+                            },
+                            "owner_epoch": {
+                              "type": "integer"
+                            },
+                            "store_uuid": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "schema": {
+                  "type": "string"
+                },
+                "store_fence": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "lease_id",
+                    "owner_epoch",
+                    "store_uuid"
+                  ],
+                  "properties": {
+                    "lease_id": {
+                      "type": "string"
+                    },
+                    "owner_epoch": {
+                      "type": "integer"
+                    },
+                    "store_uuid": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "tool_outcome_id": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "tool_outcome_version": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "trusted_time_unix_ms": {
+                  "type": "integer"
+                }
+              }
+            },
+            "attribution": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "delegation_depth": {
+                  "type": "integer"
+                },
+                "grant_index": {
+                  "type": "integer"
+                },
+                "issuer_key": {
+                  "type": "string"
+                },
+                "subject_key": {
+                  "type": "string"
+                }
+              }
+            },
+            "budget_authority": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "admission_may_be_retained": {
+                  "type": "boolean"
+                },
+                "admission_release_unconfirmed": {
+                  "type": "boolean"
+                },
+                "authority": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "authority_id",
+                    "lease_epoch",
+                    "lease_id"
+                  ],
+                  "properties": {
+                    "authority_id": {
+                      "type": "string"
+                    },
+                    "lease_epoch": {
+                      "type": "integer"
+                    },
+                    "lease_id": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "authority_profile": {
+                  "type": "string"
+                },
+                "authorize": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "committed_cost_units_after"
+                  ],
+                  "properties": {
+                    "budget_commit_index": {
+                      "type": "integer"
+                    },
+                    "committed_cost_units_after": {
+                      "type": "integer"
+                    },
+                    "event_id": {
+                      "type": "string"
+                    },
+                    "exposure_units": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "budget_term": {
+                  "type": "string"
+                },
+                "cleanup_attempt_event_id": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "cleanup_attempt_event_id_available": {
+                  "type": "boolean"
+                },
+                "cleanup_capability_id": {
+                  "type": "string"
+                },
+                "cleanup_custody": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "cleanup_grant_index": {
+                  "type": "integer"
+                },
+                "cleanup_hold_id": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "cleanup_mutation_kind": {
+                  "type": "string"
+                },
+                "cleanup_retains_prior_hold": {
+                  "type": "boolean"
+                },
+                "execution_nonce_id": {
+                  "type": "string"
+                },
+                "guarantee_level": {
+                  "type": "string"
+                },
+                "hold_id": {
+                  "type": "string"
+                },
+                "invocation_capture": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "budget_commit_index",
+                    "invocation_count_after"
+                  ],
+                  "properties": {
+                    "budget_commit_index": {
+                      "type": "integer"
+                    },
+                    "event_id": {
+                      "type": "string"
+                    },
+                    "invocation_count_after": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "mediated_spend": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "profile"
+                  ],
+                  "properties": {
+                    "profile": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "metering_profile": {
+                  "type": "string"
+                },
+                "pre_dispatch_cleanup_unconfirmed": {
+                  "type": "boolean"
+                },
+                "terminal": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "disposition",
+                    "event_id",
+                    "realized_spend_units"
+                  ],
+                  "properties": {
+                    "budget_commit_index": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "budget_commit_index_decimal": {
+                      "type": "string"
+                    },
+                    "budget_commit_index_omitted": {
+                      "type": "boolean"
+                    },
+                    "committed_cost_units_after": {
+                      "type": "integer"
+                    },
+                    "disposition": {
+                      "type": "string"
+                    },
+                    "event_id": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "event_id_omitted": {
+                      "type": "boolean"
+                    },
+                    "event_id_sha256": {
+                      "type": "string"
+                    },
+                    "exposure_units": {
+                      "type": "integer"
+                    },
+                    "realized_spend_units": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "realized_spend_units_decimal": {
+                      "type": "string"
+                    },
+                    "realized_spend_units_omitted": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            },
+            "chio_receipt_signing_nonce": {
+              "type": "string"
+            },
+            "chio_runtime": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "accepted": {
+                  "type": "boolean"
+                },
+                "admission_id": {
+                  "type": "string"
+                },
+                "destructive": {
+                  "type": "boolean"
+                },
+                "evaluation_started_at": {
+                  "type": "integer"
+                },
+                "failure_code": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "federation_treaty_dsse": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "capability_lease_ref",
+                    "consistency_anchor",
+                    "consistency_model",
+                    "cross_org_visibility",
+                    "governance_receipt_ref",
+                    "policy_evaluation_summary",
+                    "treaty_binding_ref"
+                  ],
+                  "properties": {
+                    "capability_lease_ref": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "expires_at_unix_ms",
+                        "issuer",
+                        "lease_id"
+                      ],
+                      "properties": {
+                        "expires_at_unix_ms": {
+                          "type": "integer"
+                        },
+                        "issuer": {
+                          "type": "string"
+                        },
+                        "lease_id": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "consistency_anchor": {
+                      "type": "string"
+                    },
+                    "consistency_model": {
+                      "type": "string"
+                    },
+                    "cross_org_visibility": {
+                      "type": "string"
+                    },
+                    "governance_receipt_ref": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "digest",
+                            "kernel_id",
+                            "receipt_id"
+                          ],
+                          "properties": {
+                            "digest": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "alg",
+                                "value"
+                              ],
+                              "properties": {
+                                "alg": {
+                                  "type": "string"
+                                },
+                                "value": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "kernel_id": {
+                              "type": "string"
+                            },
+                            "receipt_id": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      ]
+                    },
+                    "policy_evaluation_summary": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "joint_disposition",
+                        "server_a_verdict",
+                        "server_b_verdict"
+                      ],
+                      "properties": {
+                        "joint_disposition": {
+                          "type": "string"
+                        },
+                        "server_a_verdict": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "policy_id",
+                            "policy_version",
+                            "verdict"
+                          ],
+                          "properties": {
+                            "policy_id": {
+                              "type": "string"
+                            },
+                            "policy_version": {
+                              "type": "string"
+                            },
+                            "verdict": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "server_b_verdict": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "policy_id",
+                            "policy_version",
+                            "verdict"
+                          ],
+                          "properties": {
+                            "policy_id": {
+                              "type": "string"
+                            },
+                            "policy_version": {
+                              "type": "string"
+                            },
+                            "verdict": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "treaty_binding_ref": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "action_class_id",
+                        "admission_report_sha256",
+                        "consistency_model",
+                        "continuation_sha256",
+                        "governance_refs",
+                        "ladder_intersection_sha256",
+                        "lease_refs",
+                        "lineage_bundle_sha256",
+                        "local_receipt_sha256",
+                        "outcome_sha256",
+                        "remote_receipt_sha256",
+                        "request_sha256",
+                        "signer_kernel_ids",
+                        "treaty_id",
+                        "treaty_scope_sha256"
+                      ],
+                      "properties": {
+                        "action_class_id": {
+                          "type": "string"
+                        },
+                        "admission_report_sha256": {
+                          "type": "string"
+                        },
+                        "consistency_model": {
+                          "type": "string"
+                        },
+                        "continuation_sha256": {
+                          "type": "string"
+                        },
+                        "governance_refs": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "ladder_intersection_sha256": {
+                          "type": "string"
+                        },
+                        "lease_refs": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "lineage_bundle_sha256": {
+                          "type": "string"
+                        },
+                        "local_receipt_sha256": {
+                          "type": "string"
+                        },
+                        "outcome_sha256": {
+                          "type": "string"
+                        },
+                        "remote_receipt_sha256": {
+                          "type": "string"
+                        },
+                        "request_sha256": {
+                          "type": "string"
+                        },
+                        "signer_kernel_ids": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "treaty_id": {
+                          "type": "string"
+                        },
+                        "treaty_scope_sha256": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "governance_receipt_id": {
+                  "type": "string"
+                },
+                "identity_disposition": {
+                  "type": "string"
+                },
+                "lease_id": {
+                  "type": "string"
+                },
+                "observe_only": {
+                  "type": "boolean"
+                },
+                "operation_owned_replay": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "bundle_sha256",
+                    "plan_sha256",
+                    "reference",
+                    "resources_sha256",
+                    "swarm_evidence_sha256",
+                    "treaty_evidence_sha256"
+                  ],
+                  "properties": {
+                    "bundle_sha256": {
+                      "type": "string"
+                    },
+                    "plan_sha256": {
+                      "type": "string"
+                    },
+                    "reference": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "claimDigest",
+                        "episodeId",
+                        "operationId"
+                      ],
+                      "properties": {
+                        "claimDigest": {
+                          "type": "string"
+                        },
+                        "episodeId": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "resources_sha256": {
+                      "type": "string"
+                    },
+                    "swarm_evidence_sha256": {
+                      "type": "string"
+                    },
+                    "treaty_evidence_sha256": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "post_effect_fault": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "code",
+                    "original_receipt_id",
+                    "step"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "observed_at": {
+                      "type": "integer"
+                    },
+                    "original_receipt_id": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "step": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "pre_dispatch_cleanup_failed": {
+                  "type": "boolean"
+                },
+                "pre_dispatch_cleanup_faults": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "hold_ids",
+                      "reason",
+                      "step"
+                    ],
+                    "properties": {
+                      "hold_ids": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "reason": {
+                        "type": "string"
+                      },
+                      "step": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                },
+                "pre_dispatch_cleanup_reason": {
+                  "type": "string"
+                },
+                "reservation_release_failed": {
+                  "type": "boolean"
+                },
+                "reservation_retained": {
+                  "type": "boolean"
+                },
+                "reservations_retained_fail_closed": {
+                  "type": "boolean"
+                },
+                "reserved_destructive_lease_id": {
+                  "type": "string"
+                },
+                "reserved_treaty_continuation_id": {
+                  "type": "string"
+                },
+                "retained_destructive_lease_id": {
+                  "type": "string"
+                },
+                "retained_treaty_continuation_id": {
+                  "type": "string"
+                },
+                "retryable_after_resume": {
+                  "type": "boolean"
+                },
+                "step_index": {
+                  "type": "integer"
+                },
+                "trust_bundle_sha256": {
+                  "type": "string"
+                },
+                "verification_context_sha256": {
+                  "type": "string"
+                },
+                "verified_swarm_request_binding": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "capability_sha256",
+                    "evidence_refs_sha256",
+                    "graph_id",
+                    "scope_sha256",
+                    "task_id"
+                  ],
+                  "properties": {
+                    "capability_sha256": {
+                      "type": "string"
+                    },
+                    "evidence_refs_sha256": {
+                      "type": "string"
+                    },
+                    "graph_id": {
+                      "type": "string"
+                    },
+                    "scope_sha256": {
+                      "type": "string"
+                    },
+                    "task_id": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "verified_swarm_route_metadata": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "route"
+                  ],
+                  "properties": {
+                    "route": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "bridge",
+                        "protocolTarget",
+                        "selectedRoute"
+                      ],
+                      "properties": {
+                        "bridge": {
+                          "type": "string"
+                        },
+                        "protocolTarget": {
+                          "type": "string"
+                        },
+                        "selectedRoute": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "workflow_grant_id": {
+                  "type": "string"
+                },
+                "workflow_id": {
+                  "type": "string"
+                }
+              }
+            },
+            "delivery_contract": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "expected_digest",
+                "observed_digest",
+                "result",
+                "schema"
+              ],
+              "properties": {
+                "expected_digest": {
+                  "type": "string"
+                },
+                "observed_digest": {
+                  "type": "string"
+                },
+                "result": {
+                  "type": "string"
+                },
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "execution_nonce": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "stage",
+                "tool_dispatched"
+              ],
+              "properties": {
+                "hold_disposition": {
+                  "type": "string"
+                },
+                "stage": {
+                  "type": "string"
+                },
+                "tool_dispatched": {
+                  "type": "boolean"
+                }
+              }
+            },
+            "financial": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "attempted_cost": {
+                      "type": "integer"
+                    },
+                    "authorization_id": {
+                      "type": "string"
+                    },
+                    "budget_remaining": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "budget_total": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "cost_breakdown": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "payment"
+                      ],
+                      "properties": {
+                        "payment": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "authorization_id",
+                            "preauthorized_units",
+                            "recorded_units"
+                          ],
+                          "properties": {
+                            "adapter_metadata": {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": [
+                                "adapter"
+                              ],
+                              "properties": {
+                                "adapter": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "authorization_id": {
+                              "type": "string"
+                            },
+                            "budget_exposure_units": {
+                              "type": "integer"
+                            },
+                            "preauthorized_units": {
+                              "type": "integer"
+                            },
+                            "pricing_failure": {
+                              "type": [
+                                "null",
+                                "string"
+                              ]
+                            },
+                            "rail": {
+                              "type": "string"
+                            },
+                            "rail_mode": {
+                              "type": "string"
+                            },
+                            "recorded_units": {
+                              "type": "integer"
+                            },
+                            "reported_cost": {
+                              "anyOf": [
+                                {
+                                  "type": "null"
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "currency",
+                                    "units"
+                                  ],
+                                  "properties": {
+                                    "currency": {
+                                      "type": "string"
+                                    },
+                                    "units": {
+                                      "type": "integer"
+                                    }
+                                  }
+                                }
+                              ]
+                            },
+                            "transaction_id": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "cost_charged": {
+                      "type": [
+                        "integer",
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "cost_charged_decimal": {
+                      "type": "string"
+                    },
+                    "cost_charged_omitted": {
+                      "type": "boolean"
+                    },
+                    "currency": {
+                      "type": "string"
+                    },
+                    "delegation_depth": {
+                      "type": "integer"
+                    },
+                    "grant_index": {
+                      "type": "integer"
+                    },
+                    "oracle_evidence": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "authority",
+                        "base",
+                        "cache_age_seconds",
+                        "converted_cost_units",
+                        "feed_address",
+                        "grant_currency",
+                        "max_age_seconds",
+                        "original_cost_units",
+                        "original_currency",
+                        "quote",
+                        "rate_denominator",
+                        "rate_numerator",
+                        "schema",
+                        "source",
+                        "updated_at"
+                      ],
+                      "properties": {
+                        "authority": {
+                          "type": "string"
+                        },
+                        "base": {
+                          "type": "string"
+                        },
+                        "cache_age_seconds": {
+                          "type": "integer"
+                        },
+                        "converted_cost_units": {
+                          "type": "integer"
+                        },
+                        "feed_address": {
+                          "type": "string"
+                        },
+                        "grant_currency": {
+                          "type": "string"
+                        },
+                        "max_age_seconds": {
+                          "type": "integer"
+                        },
+                        "original_cost_units": {
+                          "type": "integer"
+                        },
+                        "original_currency": {
+                          "type": "string"
+                        },
+                        "quote": {
+                          "type": "string"
+                        },
+                        "rate_denominator": {
+                          "type": "integer"
+                        },
+                        "rate_numerator": {
+                          "type": "integer"
+                        },
+                        "schema": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string"
+                        },
+                        "updated_at": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "payment_attempt_reference": {
+                      "type": "string"
+                    },
+                    "payment_authorization_ambiguous": {
+                      "type": [
+                        "boolean",
+                        "integer",
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "payment_authorization_error_code": {
+                      "type": "string"
+                    },
+                    "payment_authorization_retained": {
+                      "type": "boolean"
+                    },
+                    "payment_reference": {
+                      "type": [
+                        "integer",
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "payment_reference_omitted": {
+                      "type": "boolean"
+                    },
+                    "payment_reference_sha256": {
+                      "type": "string"
+                    },
+                    "payment_release_confirmed": {
+                      "type": "boolean"
+                    },
+                    "rail_status": {
+                      "type": "string"
+                    },
+                    "release_outcome": {
+                      "type": "string"
+                    },
+                    "root_budget_holder": {
+                      "type": "string"
+                    },
+                    "settlement_status": {
+                      "type": "string"
+                    },
+                    "units": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              ]
+            },
+            "finding_delivery": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "accepted_bid_envelope_sha256",
+                "authoritative_payment_operation_id",
+                "digest_check",
+                "finding_id",
+                "listing_id",
+                "media_type_check",
+                "purchase_intent_id",
+                "reservation_id",
+                "schema",
+                "settlement_mode",
+                "transform_profile",
+                "venue_admission_envelope_sha256"
+              ],
+              "properties": {
+                "accepted_bid_envelope_sha256": {
+                  "type": "string"
+                },
+                "authoritative_payment_operation_id": {
+                  "type": "string"
+                },
+                "digest_check": {
+                  "type": "string"
+                },
+                "finding_id": {
+                  "type": "string"
+                },
+                "listing_id": {
+                  "type": "string"
+                },
+                "media_type_check": {
+                  "type": "string"
+                },
+                "purchase_intent_id": {
+                  "type": "string"
+                },
+                "reservation_id": {
+                  "type": "string"
+                },
+                "schema": {
+                  "type": "string"
+                },
+                "settlement_mode": {
+                  "type": "string"
+                },
+                "status_proof": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "feed_id",
+                    "key_domain_nonce",
+                    "map_epoch",
+                    "non_inclusion_checked_at",
+                    "proof_sha256",
+                    "root_hash",
+                    "status_epoch_artifact_sha256"
+                  ],
+                  "properties": {
+                    "feed_id": {
+                      "type": "string"
+                    },
+                    "key_domain_nonce": {
+                      "type": "integer"
+                    },
+                    "map_epoch": {
+                      "type": "integer"
+                    },
+                    "non_inclusion_checked_at": {
+                      "type": "integer"
+                    },
+                    "proof_sha256": {
+                      "type": "string"
+                    },
+                    "root_hash": {
+                      "type": "string"
+                    },
+                    "status_epoch_artifact_sha256": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "transform_profile": {
+                  "type": "string"
+                },
+                "venue_admission_envelope_sha256": {
+                  "type": "string"
+                }
+              }
+            },
+            "governed_transaction": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "approval": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "approved",
+                    "approver_key",
+                    "token_id"
+                  ],
+                  "properties": {
+                    "approval_artifact_digest": {
+                      "type": "string"
+                    },
+                    "approved": {
+                      "type": "boolean"
+                    },
+                    "approver_key": {
+                      "type": "string"
+                    },
+                    "token_id": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "autonomy": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "tier"
+                  ],
+                  "properties": {
+                    "delegationBondId": {
+                      "type": "string"
+                    },
+                    "tier": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "call_chain": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "chainId",
+                    "delegatorSubject",
+                    "evidenceClass",
+                    "originSubject",
+                    "parentRequestId"
+                  ],
+                  "properties": {
+                    "chainId": {
+                      "type": "string"
+                    },
+                    "delegatorSubject": {
+                      "type": "string"
+                    },
+                    "evidenceClass": {
+                      "type": "string"
+                    },
+                    "evidenceSources": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "originSubject": {
+                      "type": "string"
+                    },
+                    "parentReceiptId": {
+                      "type": "string"
+                    },
+                    "parentRequestId": {
+                      "type": "string"
+                    },
+                    "upstreamProof": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "chainId",
+                        "delegatorSubject",
+                        "expiresAt",
+                        "issuedAt",
+                        "originSubject",
+                        "parentReceiptId",
+                        "parentRequestId",
+                        "signature",
+                        "signer",
+                        "subject"
+                      ],
+                      "properties": {
+                        "chainId": {
+                          "type": "string"
+                        },
+                        "delegatorSubject": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "integer"
+                        },
+                        "issuedAt": {
+                          "type": "integer"
+                        },
+                        "originSubject": {
+                          "type": "string"
+                        },
+                        "parentReceiptId": {
+                          "type": "string"
+                        },
+                        "parentRequestId": {
+                          "type": "string"
+                        },
+                        "signature": {
+                          "type": "string"
+                        },
+                        "signer": {
+                          "type": "string"
+                        },
+                        "subject": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "commerce": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "seller",
+                    "shared_payment_token_id"
+                  ],
+                  "properties": {
+                    "seller": {
+                      "type": "string"
+                    },
+                    "settlement_destination_ref": {
+                      "type": "string"
+                    },
+                    "shared_payment_token_id": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "economic_authorization": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "budget",
+                    "economic_mode",
+                    "version"
+                  ],
+                  "properties": {
+                    "amount_bounds": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "approved_max",
+                        "settlement_cap"
+                      ],
+                      "properties": {
+                        "approved_max": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "currency",
+                            "units"
+                          ],
+                          "properties": {
+                            "currency": {
+                              "type": "string"
+                            },
+                            "units": {
+                              "type": "integer"
+                            }
+                          }
+                        },
+                        "hold_amount": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "currency",
+                            "units"
+                          ],
+                          "properties": {
+                            "currency": {
+                              "type": "string"
+                            },
+                            "units": {
+                              "type": "integer"
+                            }
+                          }
+                        },
+                        "settlement_cap": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "currency",
+                            "units"
+                          ],
+                          "properties": {
+                            "currency": {
+                              "type": "string"
+                            },
+                            "units": {
+                              "type": "integer"
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "budget": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "budget_remaining",
+                        "budget_total",
+                        "cost_charged",
+                        "currency"
+                      ],
+                      "properties": {
+                        "budget_remaining": {
+                          "type": "integer"
+                        },
+                        "budget_total": {
+                          "type": "integer"
+                        },
+                        "cost_charged": {
+                          "type": "integer"
+                        },
+                        "currency": {
+                          "type": "string"
+                        },
+                        "delegation_depth": {
+                          "type": "integer"
+                        },
+                        "grant_index": {
+                          "type": "integer"
+                        },
+                        "root_budget_holder": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "credit_authority_digest": {
+                      "type": "string"
+                    },
+                    "economic_intent_digest": {
+                      "type": "string"
+                    },
+                    "economic_mode": {
+                      "type": "string"
+                    },
+                    "liability_refs": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "bond_id",
+                        "dispute_policy_ref",
+                        "policy_id"
+                      ],
+                      "properties": {
+                        "bond_id": {
+                          "type": "string"
+                        },
+                        "dispute_policy_ref": {
+                          "type": "string"
+                        },
+                        "policy_id": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "merchant": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "merchant_id"
+                      ],
+                      "properties": {
+                        "merchant_id": {
+                          "type": "string"
+                        },
+                        "merchant_of_record": {
+                          "type": "string"
+                        },
+                        "order_ref": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "metering": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "billing_unit",
+                        "max_billable_units",
+                        "meter_profile_hash",
+                        "provider"
+                      ],
+                      "properties": {
+                        "billing_unit": {
+                          "type": "string"
+                        },
+                        "max_billable_units": {
+                          "type": "integer"
+                        },
+                        "meter_profile_hash": {
+                          "type": "string"
+                        },
+                        "provider": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "payee": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "beneficiary_id",
+                        "settlement_destination_ref"
+                      ],
+                      "properties": {
+                        "beneficiary_id": {
+                          "type": "string"
+                        },
+                        "settlement_destination_ref": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "payee_binding_digest": {
+                      "type": "string"
+                    },
+                    "payer": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "funding_source_ref",
+                        "party_id"
+                      ],
+                      "properties": {
+                        "custody_provider": {
+                          "type": "string"
+                        },
+                        "funding_source_ref": {
+                          "type": "string"
+                        },
+                        "obligor_ref": {
+                          "type": "string"
+                        },
+                        "party_id": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "pre_action_authority_digest": {
+                      "type": "string"
+                    },
+                    "pricing_basis": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "quote_expiry",
+                        "quote_hash",
+                        "tariff_hash"
+                      ],
+                      "properties": {
+                        "quote_expiry": {
+                          "type": "integer"
+                        },
+                        "quote_hash": {
+                          "type": "string"
+                        },
+                        "tariff_hash": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "rail": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "asset",
+                        "kind"
+                      ],
+                      "properties": {
+                        "asset": {
+                          "type": "string"
+                        },
+                        "contract_or_account_ref": {
+                          "type": "string"
+                        },
+                        "facilitator": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "network": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "settlement": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "settlement_status"
+                      ],
+                      "properties": {
+                        "settlement_status": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "version": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "intent_hash": {
+                  "type": "string"
+                },
+                "intent_id": {
+                  "type": "string"
+                },
+                "max_amount": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "currency",
+                    "units"
+                  ],
+                  "properties": {
+                    "currency": {
+                      "type": "string"
+                    },
+                    "units": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "metered_billing": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "maxBilledUnits",
+                    "quote",
+                    "settlementMode"
+                  ],
+                  "properties": {
+                    "maxBilledUnits": {
+                      "type": "integer"
+                    },
+                    "quote": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "billingUnit",
+                        "expiresAt",
+                        "issuedAt",
+                        "provider",
+                        "quoteId",
+                        "quotedCost",
+                        "quotedUnits"
+                      ],
+                      "properties": {
+                        "billingUnit": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": "integer"
+                        },
+                        "issuedAt": {
+                          "type": "integer"
+                        },
+                        "provider": {
+                          "type": "string"
+                        },
+                        "quoteId": {
+                          "type": "string"
+                        },
+                        "quotedCost": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": [
+                            "currency",
+                            "units"
+                          ],
+                          "properties": {
+                            "currency": {
+                              "type": "string"
+                            },
+                            "units": {
+                              "type": "integer"
+                            }
+                          }
+                        },
+                        "quotedUnits": {
+                          "type": "integer"
+                        }
+                      }
+                    },
+                    "settlementMode": {
+                      "type": "string"
+                    },
+                    "usageEvidence": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "evidenceId",
+                        "evidenceKind",
+                        "evidenceSha256",
+                        "observedUnits"
+                      ],
+                      "properties": {
+                        "evidenceId": {
+                          "type": "string"
+                        },
+                        "evidenceKind": {
+                          "type": "string"
+                        },
+                        "evidenceSha256": {
+                          "type": "string"
+                        },
+                        "observedUnits": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  }
+                },
+                "purpose": {
+                  "type": "string"
+                },
+                "runtime_assurance": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "evidenceSha256",
+                    "schema",
+                    "tier",
+                    "verifier",
+                    "verifierFamily"
+                  ],
+                  "properties": {
+                    "evidenceSha256": {
+                      "type": "string"
+                    },
+                    "schema": {
+                      "type": "string"
+                    },
+                    "tier": {
+                      "type": "string"
+                    },
+                    "verifier": {
+                      "type": "string"
+                    },
+                    "verifierFamily": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "server_id": {
+                  "type": "string"
+                },
+                "tool_name": {
+                  "type": "string"
+                }
+              }
+            },
+            "occurred_at_unix_ms": {
+              "type": "integer"
+            },
+            "receipt_context": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "authorization_capability_hash": {
+                  "type": "string"
+                },
+                "authorization_correlation_id": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "authorization_operation": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "authorization_parameter_hash": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "authorization_receipt_id": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "authorization_resource": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "evaluation_id": {
+                  "type": "string"
+                },
+                "request_id": {
+                  "type": [
+                    "null",
+                    "string"
+                  ]
+                },
+                "request_namespace_digest": {
+                  "type": "string"
+                },
+                "session_id": {
+                  "type": "string"
+                },
+                "tool_call_id": {
+                  "type": "string"
+                }
+              }
+            },
+            "route": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "bridge",
+                "protocolTarget"
+              ],
+              "properties": {
+                "bridge": {
+                  "type": "string"
+                },
+                "protocolTarget": {
+                  "type": "string"
+                },
+                "selectedRoute": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "additionalProperties": {
+            "type": [
+              "array",
+              "boolean",
+              "integer",
+              "null",
+              "number",
+              "object",
+              "string"
+            ]
+          }
+        }
+      }
     },
     {
       "schema": "chio.receipt_lineage_statement.v1",
@@ -3400,14 +5974,16 @@
       "artifactKind": "seal_key_delegation",
       "introducedBy": "signing-wrapper-v2",
       "schemaFile": "spec/schemas/chio-wire/v1/seal/seal-key-delegation-body.schema.json",
-      "title": "chio.seal.key-delegation.v1 signed body"
+      "title": "chio.seal.key-delegation.v1 signed body",
+      "envelopeSchemaFile": "spec/schemas/chio-wire/v1/seal/seal-key-delegation.schema.json"
     },
     {
       "schema": "chio.seal.operator-enrolment.v1",
       "artifactKind": "seal_operator_enrolment",
       "introducedBy": "signing-wrapper-v2",
       "schemaFile": "spec/schemas/chio-wire/v1/seal/seal-operator-enrolment-body.schema.json",
-      "title": "chio.seal.operator-enrolment.v1 signed body"
+      "title": "chio.seal.operator-enrolment.v1 signed body",
+      "envelopeSchemaFile": "spec/schemas/chio-wire/v1/seal/seal-operator-enrolment.schema.json"
     },
     {
       "schema": "chio.session-compliance-certificate.v1",
@@ -3726,6 +6302,87 @@
     ],
     "chio.signed-security-event.v1": [
       "/subject/lineage_seed"
+    ]
+  },
+  "keepCutover": {
+    "$comment": "Lead ruling (PQ cutover regen): no generated id ships with a narrower schema than the cutover (eac702e039). Each id listed here keeps the examples committed at the cutover, and --import-captures leaves it alone: the ids whose captured bodies would drop a member, and the ids whose only recorded body is an ad-hoc test value. Post-ship: merge the live captures with the cutover members still present in the Rust types, removing dead members deliberately, and shorten this list.",
+    "ids": [
+      "chio.agent-passport-presentation-response.v1",
+      "chio.authority-lifecycle.v1",
+      "chio.authority-snapshot.v1",
+      "chio.caller-delivery-report.v1",
+      "chio.caller-dispatch-authorization.v1",
+      "chio.capability.v1",
+      "chio.channel.funding-acknowledgement.v1",
+      "chio.channel.funding-evidence.v1",
+      "chio.channel.open-intent.v1",
+      "chio.channel.open.v1",
+      "chio.child-request-receipt.v1",
+      "chio.credit.bond.v1",
+      "chio.credit.capital-allocation.v1",
+      "chio.credit.capital-book.v1",
+      "chio.credit.capital-instruction.v1",
+      "chio.credit.facility.v1",
+      "chio.credit.iou-envelope.v1",
+      "chio.credit.loss-lifecycle.v1",
+      "chio.credit.provider-risk-package.v1",
+      "chio.credit.receivable-iou-envelope.v1",
+      "chio.credit.scorecard.v1",
+      "chio.delegation-link.v1",
+      "chio.dpop_proof.v1",
+      "chio.economy.anchor-view.v1",
+      "chio.economy.state-batch.v1",
+      "chio.factor.assignment-acknowledgement.v1",
+      "chio.factor.assignment-agreement.v1",
+      "chio.factor.assignment-not-applied.v1",
+      "chio.federation-kernel-handshake.v1",
+      "chio.fincred.premium-history.v1",
+      "chio.finding.admission.v1",
+      "chio.finding.audit-epoch.v1",
+      "chio.finding.audit-report.v1",
+      "chio.finding.bond-backing.v1",
+      "chio.finding.bond-store-snapshot.v1",
+      "chio.finding.challenge-enforcement.v1",
+      "chio.finding.challenge-outcome.v1",
+      "chio.finding.challenge.v1",
+      "chio.finding.failed-delivery.v1",
+      "chio.finding.finalized-bond-snapshot.v1",
+      "chio.finding.market-terms.v1",
+      "chio.finding.purchase-record.v1",
+      "chio.finding.seller-authorization.v1",
+      "chio.finding.v1",
+      "chio.finding.verifier-report.v1",
+      "chio.fiscal.activation.v1",
+      "chio.fiscal.approval.v1",
+      "chio.fiscal.charter.v1",
+      "chio.fiscal.continuity-checkpoint.v1",
+      "chio.fiscal.proposal-admission.v1",
+      "chio.fiscal.proposal.v1",
+      "chio.fiscal.schedule.v1",
+      "chio.http-receipt.v1",
+      "chio.key-binding-certificate.v1",
+      "chio.mcp.session-credential-call.v1",
+      "chio.passport-verifier-policy.v1",
+      "chio.portable-negative-event.v1",
+      "chio.portable-reputation-summary.v1",
+      "chio.proof-room.receipt-evidence.v1",
+      "chio.proof.first-run.trust-roots.v1",
+      "chio.public-issuer-discovery.v1",
+      "chio.registry.listing.v1",
+      "chio.registry.market-fee-schedule.v1",
+      "chio.registry.market-penalty.v1",
+      "chio.regulatory.receipt-export.v1",
+      "chio.reputation-credential.v1",
+      "chio.root-policy.v1",
+      "chio.runtime-attestation-evidence.v1",
+      "chio.runtime-attestation.appraisal-report.v1",
+      "chio.runtime-attestation.appraisal-result.v1",
+      "chio.session_anchor.v1",
+      "chio.settlement-closure.v1",
+      "chio.signed-admission-terminal-projection.v1",
+      "chio.trace-observation.v1",
+      "chio.underwriting.decision.v1",
+      "chio.workflow-receipt.v1"
     ]
   }
 }

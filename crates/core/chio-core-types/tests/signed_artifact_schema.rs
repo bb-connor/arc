@@ -706,7 +706,8 @@ fn known_signed_artifact_schemas_match_public_registry_or_internal_exemption() {
         .iter()
         .copied()
         .filter(|schema| {
-            !registered_schemas.contains(schema) && !internal_only_schemas.contains(schema)
+            !registered_schemas.contains(schema)
+                && !internal_only_schemas.contains(schema)
         })
         .collect();
 
@@ -871,12 +872,6 @@ fn finding_family_schema_registry_parity_is_bidirectional() {
             "hosted_quota_alert",
             "signing-wrapper-v2",
             "spec/schemas/chio-wire/v1/finding/hosted-quota-alert.schema.json",
-        ),
-        (
-            "chio.finding.hosted-replication-check.v1",
-            "hosted_replication_check",
-            "signing-wrapper-v2",
-            "spec/schemas/chio-wire/v1/finding/hosted-replication-check.schema.json",
         ),
         (
             "chio.finding.hosted-replication-event.v1",

@@ -1,11 +1,11 @@
 {
-  "name": "Platform server",
-  "public_key": "9475c6cf0eda34057528d8694781ecc92ad639d7e2bd27761ed3ef74924beb07",
+  "description": "Manifest vector for bindings-core SDK fixtures",
+  "name": "Bindings Demo",
   "required_permissions": {
     "environment_variables": [
-      "CHIO_MODE"
+      "CHIO_ENV"
     ],
-    "native_syscall_profile": "brokered_native_v1",
+    "native_syscall_profile": "native_standard_v1",
     "network_destinations": [
       {
         "host": "api.example.com",
@@ -13,40 +13,59 @@
       }
     ],
     "read_paths": [
-      "/srv/data"
+      "/workspace"
+    ],
+    "write_paths": [
+      "/workspace/output"
     ]
   },
   "schema": "chio.manifest.v1",
-  "server_id": "srv-platform",
+  "server_id": "srv-bindings-demo",
+  "signer": "e5dda405934ee5d3116055f55cc7adf86d101db5c6cfc7565fbbdaa15f3af78f",
   "tools": [
     {
       "annotations": {
         "destructive": false,
-        "idempotent": true,
+        "idempotent": false,
         "read_only": true,
         "requires_approval": false
       },
-      "description": "Read",
+      "description": "Tool definition for file_read",
+      "flow": {
+        "egress": true,
+        "input_clearance": {
+          "compartments": [],
+          "kind": "known",
+          "owners": {}
+        },
+        "output_label": {
+          "compartments": [],
+          "kind": "known",
+          "owners": {}
+        }
+      },
       "input_schema": {
         "properties": {
-          "large": {
-            "maximum": 18446744073709551615,
-            "type": "integer"
-          },
-          "whole": {
-            "minimum": 1,
-            "type": "number"
-          },
-          "zero": {
-            "minimum": 0,
-            "type": "number"
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "latency_hint": "fast",
+      "name": "file_read",
+      "output_schema": {
+        "properties": {
+          "ok": {
+            "type": "boolean"
           }
         },
         "type": "object"
-      },
-      "latency_hint": "instant",
-      "name": "read"
+      }
     }
   ],
-  "version": "2.0.0"
+  "version": "1.0.0"
 }

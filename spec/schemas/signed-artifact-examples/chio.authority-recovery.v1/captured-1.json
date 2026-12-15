@@ -1,0 +1,15 @@
+{
+  "anchorDigest": "c4585d90667f56c63e78668325f86a443740269fdc9c89406f787ff95c878eb3",
+  "change": {
+    "operation": "rotate",
+    "verifyUntil": 3710
+  },
+  "generation": 2,
+  "issuerSetDigest": "9030922b8f59988096b1b4e682d73b8781539321e11279517ade605404495208",
+  "keyId": "15fd997bfceb271fbb8f0a6115a9792c4efbfe2daae6704cab045157b49829c0",
+  "previousCommitment": "c4585d90667f56c63e78668325f86a443740269fdc9c89406f787ff95c878eb3",
+  "rotatedAt": 110,
+  "schema": "chio.authority-recovery.v1",
+  "signer": "c07bc79ed364184e2bf5d6a68196b7588423a26fbe33b63893f938ca6e644252",
+  "streamId": "authority-role-tests"
+}

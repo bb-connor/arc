@@ -1,9 +1,9 @@
 {
-  "authority_id": "authority-production",
-  "key": "d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da",
+  "authority_id": "purchase",
+  "key": "7d3a17c3aafdef2b10334b480a1e76666cf2a89f1871c2c2f18373c95c9f31cc",
   "key_epoch": 1,
-  "recorded_at": 1740000000,
-  "revocation_status_ref": "revocations/elsewhere",
-  "revoked_from": 1699999999,
+  "recorded_at": 101,
+  "revocation_status_ref": "status/purchase",
+  "revoked_from": 100,
   "schema": "chio.finding.key-revocation.v1"
 }

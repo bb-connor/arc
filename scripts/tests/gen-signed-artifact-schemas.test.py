@@ -52,12 +52,13 @@ def wrapper_ids(*ids: str) -> str:
     return f"KNOWN_SIGNED_ARTIFACT_SCHEMAS: frozenset[str] = frozenset(\n    {{\n{lines}    }}\n)\n"
 
 
-def tree(root: Path, entries, examples: dict[str, object], allow: dict | None = None) -> None:
+def tree(root: Path, entries, examples: dict[str, object], allow: dict | None = None, keep: list | None = None) -> None:
     files: dict[str, object] = {
         "spec/schemas/signed-artifact-schemas.json": {
             "schema": "chio.signed-artifact-schemas.v1",
             "artifacts": entries,
             "secretShapedMembers": allow or {},
+            "keepCutover": {"$comment": "self-test", "ids": keep or []},
         },
         "spec/schemas/registry.json": {"schema": "chio.signed_artifact_registry.v1", "artifacts": [HAND_ROW]},
         "spec/schemas/chio-wire/v1/hand.schema.json": {"type": "object"},
@@ -231,6 +232,18 @@ if schema["properties"]["offer_id"] != {"type": ["null", "string"]} or schema.ge
 again = run(root, "--import-captures", str(captures))
 if again.returncode != 0 or run(root, "--check").returncode != 0:
     failures.append("import: a second import is not a no-op")
+kept_dir = tempfile.TemporaryDirectory()
+kept_root = Path(kept_dir.name)
+tree(kept_root, [entry()], {"hand.json": {"schema": "chio.work-offer.v1", "offer_id": "h"}}, keep=["chio.work-offer.v1"])
+kept = run(kept_root, "--import-captures", str(captures))
+if kept.returncode != 0 or sorted(p.name for p in (kept_root / OFFER).glob("*.json")) != ["hand.json"]:
+    failures.append(f"import: a keepCutover id took recorded bodies\n{kept.stderr}")
+for bad_keep in (["chio.missing.v1"], ["chio.work-offer.v1", "chio.work-offer.v1"]):
+    tree(kept_root, [entry()], {"hand.json": {"schema": "chio.work-offer.v1", "offer_id": "h"}}, keep=bad_keep)
+    refused = run(kept_root)
+    if refused.returncode != 1 or "keepCutover" not in refused.stderr:
+        failures.append(f"keepCutover: accepted {bad_keep}\n{refused.stderr}")
+kept_dir.cleanup()
 tampered = captures / "chio.work-offer.v1" / ("0" * 64 + ".json")
 tampered.write_text("{}", encoding="utf-8")
 bad = run(root, "--import-captures", str(captures))
@@ -245,7 +258,7 @@ holder.cleanup()
 
 holder, root = generate("example cap", [entry()], {"hand.json": {"schema": "chio.work-offer.v1", "offer_id": "h"}})
 captures = root / "target/captures"
-for index in range(9):
+for index in range(11):
     capture(captures, "chio.work-offer.v1", {"schema": "chio.work-offer.v1", "offer_id": "a", f"m{index}": "v"})
 capped = run(root, "--import-captures", str(captures))
 if capped.returncode != 1 or "cannot show every recorded feature" not in capped.stderr:
@@ -354,6 +367,13 @@ PINNED_UNCAPTURED = (
     "chio.anchor-proof-bundle.v1",
     "chio.attest.selective-disclosure-proof.v1",
     "chio.bbs-projection.manifest.v1",
+    "chio.bedrock.iam-principals.v1",
+    "chio.broker-authority-request.v1",
+    "chio.broker-authority-response.v1",
+    "chio.broker-capability.v1",
+    "chio.broker-execution-receipt.v1",
+    "chio.broker-register-attempt-authorization.v1",
+    "chio.broker-request-proof.v1",
     "chio.commerce.event-log.v1",
     "chio.commerce.mandate-allowance-ledger.v1",
     "chio.commerce.order-context.v1",
@@ -369,9 +389,12 @@ PINNED_UNCAPTURED = (
     "chio.enterprise.data-governance-report.v1",
     "chio.enterprise.evidence-export-bundle.v1",
     "chio.enterprise.telemetry-projection.v1",
+    "chio.federation.governance-ladder-manifest.v1",
     "chio.fincred.credit-scorecard.v1",
     "chio.fincred.exposure-history.v1",
     "chio.fincred.loss-history.v1",
+    "chio.key-log.audit-readiness.v1",
+    "chio.oracle-conversion-evidence.v1",
     "chio.policy.activation-receipt.v1",
     "chio.policy.bundle.v1",
     "chio.proof-room.fixture-catalog.v1",
@@ -403,6 +426,7 @@ PINNED_UNCAPTURED = (
     "chio.transaction.verifier-report.v1",
     "chio.transparency.inclusion-proof.v1",
     "chio.transparency.receipt-inclusion-proof.v1",
+    "chio.treaty-epoch.v1",
     "chio.trust.key-state.v1",
     "chio.trust.revocation-snapshot.v1",
     "chio.web3-settlement-dispatch.v1",
@@ -452,10 +476,6 @@ PINNED_PLACEHOLDERS = (
     (
         "chio.behavioral-feed.v1",
         "/receipts",
-    ),
-    (
-        "chio.credit.exposure-ledger.v1",
-        "/decisions",
     ),
     (
         "chio.credit.exposure-ledger.v1",

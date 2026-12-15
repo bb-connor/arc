@@ -1,10 +1,10 @@
 {
-  "batch_end_seq": 6,
-  "batch_start_seq": 4,
-  "checkpoint_seq": 2,
+  "batch_end_seq": 3,
+  "batch_start_seq": 3,
+  "checkpoint_seq": 4,
   "issued_at": 1792234800,
-  "merkle_root": "0xa6cf01294e6332d36c451b7f71d07a049f575ec289e9a3331df6c87e6cc5bf30",
+  "merkle_root": "0xd100c79c078877da6a3404b29fa554330dd4ebf0711fa2f13c4f68431597fb94",
   "schema": "chio.checkpoint_statement.v1",
-  "signer": "2306061aea6a44ea9367aa4926816dfc7e6bbd65d718a75e6a8c100fa1d7b155",
-  "tree_size": 3
+  "signer": "3607cf84c8f540cc53b0f24bb1e63ff6749d60319dd04757725c0e270e29f0db",
+  "tree_size": 1
 }

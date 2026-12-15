@@ -1,40 +1,60 @@
 {
-  "decisions": [],
+  "decisions": [
+    {
+      "agentSubject": "did:chio:e5dda405934ee5d3116055f55cc7adf86d101db5c6cfc7565fbbdaa15f3af78f",
+      "decisionId": "first",
+      "issuedAt": 150,
+      "lifecycleState": "active",
+      "outcome": "approve",
+      "reviewState": "approved",
+      "riskClass": "baseline"
+    },
+    {
+      "agentSubject": "did:chio:e5dda405934ee5d3116055f55cc7adf86d101db5c6cfc7565fbbdaa15f3af78f",
+      "decisionId": "second",
+      "issuedAt": 150,
+      "lifecycleState": "active",
+      "outcome": "approve",
+      "reviewState": "approved",
+      "riskClass": "baseline"
+    }
+  ],
   "filters": {
-    "agentSubject": "subject",
     "decisionLimit": 50,
-    "receiptLimit": 100
+    "receiptLimit": 100,
+    "since": 100,
+    "until": 200
   },
-  "generatedAt": 1,
+  "generatedAt": 200,
   "positions": [
     {
       "activeQuotedPremiumUnits": 0,
       "currency": "USD",
       "failedUnits": 0,
-      "governedMaxExposureUnits": 4000,
+      "governedMaxExposureUnits": 0,
       "pendingUnits": 0,
       "provisionalLossUnits": 0,
       "quotedPremiumUnits": 0,
       "recoveredUnits": 0,
       "reservedUnits": 0,
-      "settledUnits": 4000
+      "settledUnits": 0
     }
   ],
   "receipts": [],
   "schema": "chio.credit.exposure-ledger.v1",
   "summary": {
     "actionableReceipts": 0,
-    "activeDecisions": 0,
+    "activeDecisions": 2,
     "currencies": [
       "USD"
     ],
     "failedSettlementReceipts": 0,
-    "matchingDecisions": 0,
-    "matchingReceipts": 1,
+    "matchingDecisions": 2,
+    "matchingReceipts": 0,
     "mixedCurrencyBook": false,
     "pendingSettlementReceipts": 0,
-    "returnedDecisions": 0,
-    "returnedReceipts": 1,
+    "returnedDecisions": 2,
+    "returnedReceipts": 0,
     "supersededDecisions": 0,
     "truncatedDecisions": false,
     "truncatedReceipts": false

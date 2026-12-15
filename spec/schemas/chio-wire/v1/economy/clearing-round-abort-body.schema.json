@@ -49,6 +49,9 @@
     "outputManifestDigest": {
       "type": "string"
     },
+    "quorumBurnCheckpointDigest": {
+      "type": "string"
+    },
     "reason": {
       "type": "string"
     },

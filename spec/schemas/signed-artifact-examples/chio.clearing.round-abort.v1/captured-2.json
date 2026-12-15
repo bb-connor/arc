@@ -1,0 +1,20 @@
+{
+  "authorityDigest": "d8a94f57debcadb087e46a1fa8673a757785987908683ef87fdabe4521f760ba",
+  "authorizedAtUnixMs": 525,
+  "dispositionAuthorityId": "obligation-authority",
+  "dispositionAuthorityKeyEpoch": 11,
+  "governanceScopeId": "clearing-governance",
+  "nextLifecycleFence": 3,
+  "nextLifecycleVersion": 3,
+  "outputManifestDigest": "972bffe6e2f410510e9b51a343ceb44ca7ee866fce6c8aed1cd8ffad82d93b9b",
+  "reason": "operator_cancelled",
+  "reservationCount": 2,
+  "reservationRoot": "0e94a45f540c2421301cd68d86324bb00ff285220fe1cd2ec4a8b49598a2f163",
+  "roundCoreDigest": "0e666495dd1022cbe1d166c8f2d1c426f53448ee3ba3437da96b3370882a9362",
+  "roundId": "round-1",
+  "schema": "chio.clearing.round-abort.v1",
+  "sourceLifecycleFence": 2,
+  "sourceLifecycleHeadDigest": "ea0c080b597c6665e1d005620aa04edf97ea9b9dcf6e6cb8d9160c8de220659b",
+  "sourceLifecycleVersion": 2,
+  "zeroDispatchProofDigest": "79cdf97bd348cee01603658823715c017338c778d43f9e13212e2c623d8b53bd"
+}

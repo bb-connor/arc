@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chio-protocol.dev/schemas/chio-wire/v1/economy/web3-escrow-release-key-offer-body.schema.json",
+  "title": "chio.web3-escrow-release-key-offer.v1 signed body",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "beneficiary",
+    "capability_id",
+    "chain_id",
+    "deadline",
+    "depositor",
+    "derivation_nonce",
+    "escrow_contract",
+    "issued_at",
+    "max_amount",
+    "operator_key_id",
+    "release_key",
+    "release_key_identifier",
+    "schema",
+    "token"
+  ],
+  "properties": {
+    "beneficiary": {
+      "type": "string"
+    },
+    "capability_id": {
+      "type": "string"
+    },
+    "chain_id": {
+      "type": "string"
+    },
+    "deadline": {
+      "type": "integer"
+    },
+    "depositor": {
+      "type": "string"
+    },
+    "derivation_nonce": {
+      "type": "string"
+    },
+    "escrow_contract": {
+      "type": "string"
+    },
+    "issued_at": {
+      "type": "integer"
+    },
+    "max_amount": {
+      "type": "string"
+    },
+    "operator_key_id": {
+      "type": "string"
+    },
+    "release_key": {
+      "type": "string"
+    },
+    "release_key_identifier": {
+      "type": "string"
+    },
+    "schema": {
+      "type": "string"
+    },
+    "token": {
+      "type": "string"
+    }
+  }
+}

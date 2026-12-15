@@ -1,68 +1,87 @@
 {
-  "description": "Manifest vector for bindings-core SDK fixtures",
-  "name": "Bindings Demo",
-  "public_key": "d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da",
-  "required_permissions": {
-    "environment_variables": [
-      "CHIO_ENV"
-    ],
-    "native_syscall_profile": "native_standard_v1",
-    "network_destinations": [
-      {
-        "host": "api.example.com",
-        "port": 443
-      }
-    ],
-    "read_paths": [
-      "/workspace"
-    ],
-    "write_paths": [
-      "/workspace/output"
-    ]
-  },
+  "description": "Signed local no-op authority fixture",
+  "name": "ACP authority test server",
   "schema": "chio.manifest.v1",
-  "server_id": "srv-bindings-demo",
+  "server_id": "proxy-server",
+  "signer": "6f3200d61e43e576219ba1aab8e85539c67544259e1a5c9cd5b74c7d9342ed9c",
   "tools": [
     {
       "annotations": {
         "destructive": false,
-        "idempotent": false,
+        "idempotent": true,
         "read_only": true,
         "requires_approval": false
       },
-      "description": "Tool definition for file_read",
-      "flow": {
-        "egress": true,
-        "input_clearance": {
-          "compartments": [],
-          "kind": "known",
-          "owners": {}
-        },
-        "output_label": {
-          "compartments": [],
-          "kind": "known",
-          "owners": {}
-        }
-      },
+      "description": "ACP authority check for fs/read_text_file",
       "input_schema": {
-        "properties": {
-          "path": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "path"
-        ],
         "type": "object"
       },
-      "latency_hint": "fast",
-      "name": "file_read",
+      "name": "fs/read_text_file",
       "output_schema": {
-        "properties": {
-          "ok": {
-            "type": "boolean"
-          }
-        },
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "idempotent": true,
+        "read_only": true,
+        "requires_approval": false
+      },
+      "description": "ACP authority check for fs/write_text_file",
+      "input_schema": {
+        "type": "object"
+      },
+      "name": "fs/write_text_file",
+      "output_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "idempotent": true,
+        "read_only": true,
+        "requires_approval": false
+      },
+      "description": "ACP authority check for terminal/create",
+      "input_schema": {
+        "type": "object"
+      },
+      "name": "terminal/create",
+      "output_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "idempotent": true,
+        "read_only": true,
+        "requires_approval": false
+      },
+      "description": "ACP authority check for terminal/kill",
+      "input_schema": {
+        "type": "object"
+      },
+      "name": "terminal/kill",
+      "output_schema": {
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructive": false,
+        "idempotent": true,
+        "read_only": true,
+        "requires_approval": false
+      },
+      "description": "ACP authority check for terminal/release",
+      "input_schema": {
+        "type": "object"
+      },
+      "name": "terminal/release",
+      "output_schema": {
         "type": "object"
       }
     }

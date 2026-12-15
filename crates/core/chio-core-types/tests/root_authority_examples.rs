@@ -338,7 +338,7 @@ fn valid_examples_decode_and_round_trip() {
         assert_eq!(value, original, "{name} does not round-trip");
         decoded += 1;
     }
-    assert_eq!(decoded, 12);
+    assert_eq!(decoded, 10);
 }
 
 #[test]

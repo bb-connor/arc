@@ -1,11 +1,11 @@
 {
-  "agentId": "agent-alpha",
-  "askDigest": "98cb1815d947038c770f047a249e1b47b600b19e75a473dc8ea282240fa6ac52",
-  "listingId": "listing-1",
-  "receiptId": "",
+  "agentId": "c019d52f9265acb798febb5360551619a87cf9f6c9a848bc708cbc0dcc3fdf71",
+  "askDigest": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "listingId": "finding-listing-01",
+  "receiptId": "reservation-42",
   "reservedAmount": {
     "currency": "USD",
-    "units": 1000
+    "units": 5000
   },
   "schema": "chio.marketplace.reservation-receipt.v1"
 }

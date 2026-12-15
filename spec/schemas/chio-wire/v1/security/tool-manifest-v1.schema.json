@@ -5,7 +5,7 @@
   "description": "Strict signed platform manifest body combining normative tool flow metadata and typed native cage permissions.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "server_id", "name", "version", "tools", "public_key"],
+  "required": ["schema", "server_id", "name", "version", "tools", "signer"],
   "properties": {
     "schema": { "const": "chio.manifest.v1" },
     "server_id": { "type": "string", "minLength": 1 },
@@ -24,7 +24,7 @@
       "items": { "enum": ["computer_use", "bash", "text_editor"] }
     },
     "required_permissions": { "$ref": "#/$defs/requiredPermissions" },
-    "public_key": { "type": "string", "minLength": 1 }
+    "signer": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
   },
   "$defs": {
     "toolDefinition": {

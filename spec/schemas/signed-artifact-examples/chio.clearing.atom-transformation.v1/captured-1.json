@@ -3,13 +3,13 @@
     "currency": "USD",
     "units": 100
   },
-  "atomDigest": "62615150fdc9d4de7c98ddb2fd75e78531e5873dc0d29d242f083844b446f222",
-  "creditorIdentity": "B",
-  "creditorParticipantId": "B",
-  "debtorIdentity": "A",
-  "debtorParticipantId": "A",
-  "obligationId": "93ea4aa60517497f9fcb3c7bbf517759e41e5f513e6d82677cadb8e9ee32df7b",
-  "roundCoreDigest": "a698cce5d9ccf489b3d08ee346a090cf3472ca0e5534fec703c786dd2cfb128d",
+  "atomDigest": "f4b156629e11d6dd168e7bba369291151879408d9d7c17e1139c144439b9c07b",
+  "creditorIdentity": "C",
+  "creditorParticipantId": "C",
+  "debtorIdentity": "B",
+  "debtorParticipantId": "B",
+  "obligationId": "10ce1174462cdf64208de1f53f7de491c437ec66d11000256385c618d188bb4b",
+  "roundCoreDigest": "0e666495dd1022cbe1d166c8f2d1c426f53448ee3ba3437da96b3370882a9362",
   "schema": "chio.clearing.atom-transformation.v1",
-  "sourceSequence": 1
+  "sourceSequence": 2
 }

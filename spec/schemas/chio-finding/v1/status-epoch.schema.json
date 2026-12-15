@@ -63,7 +63,7 @@
           "$ref": "#/$defs/boundedIdentifier"
         },
         "operator_key": {
-          "$ref": "#/$defs/ed25519PublicKey"
+          "$ref": "#/$defs/keyId"
         },
         "operator_key_epoch": {
           "$ref": "#/$defs/iJsonU64NonZero"
@@ -128,7 +128,7 @@
       "pattern": "^[ -~]*[!-~][ -~]*$",
       "maxLength": 512
     },
-    "ed25519PublicKey": {
+    "keyId": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
