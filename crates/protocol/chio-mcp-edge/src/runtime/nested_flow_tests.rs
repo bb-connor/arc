@@ -200,13 +200,13 @@ fn exercise_replenished_poll(case: PollCase) {
         .unwrap();
     let expires_at = UnixMillis::from_secs(capability.expires_at).unwrap();
     let session_id = kernel
-        .open_session(agent.public_key().to_hex(), vec![capability])
+        .open_session(agent.public_key().id().to_hex(), vec![capability])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     let parent_context = OperationContext::new(
         session_id.clone(),
         RequestId::new("poll-parent"),
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
     );
     kernel
         .begin_session_request(&parent_context, OperationKind::ToolCall, true)

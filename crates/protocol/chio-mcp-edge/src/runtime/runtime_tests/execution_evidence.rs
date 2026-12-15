@@ -51,7 +51,7 @@ fn execution_evidence_is_advertised_and_binds_real_kernel_result() {
     let mut edge = ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -87,7 +87,7 @@ fn execution_evidence_is_advertised_and_binds_real_kernel_result() {
     );
     assert_eq!(
         receipt.metadata.as_ref().unwrap()["attribution"]["subject_key"],
-        agent.public_key().to_hex()
+        agent.public_key().id().to_hex()
     );
     assert_eq!(
         receipt.action.parameter_hash,
@@ -150,7 +150,7 @@ fn execution_evidence_reports_kernel_denial_without_invoking_or_exposing_output(
     let mut edge = ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        caller.public_key().to_hex(),
+        caller.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )

@@ -78,7 +78,7 @@ mod tests {
         }));
         let baseline: chio_kernel::ToolCallRequest = serde_json::from_value(json!({
             "request_id":"ordinary-positive", "capability":capability_for_tool(&issuer, &subject, "test-srv", "echo"),
-            "agent_id":subject.public_key().to_hex(), "server_id":"test-srv", "tool_name":"echo", "arguments":{}
+            "agent_id":subject.public_key().id().to_hex(), "server_id":"test-srv", "tool_name":"echo", "arguments":{}
         })).test_unwrap();
         let source = SendMessageRequest {
             message: A2aMessage {
@@ -783,7 +783,7 @@ mod tests {
             };
         let execution = A2aKernelExecutionContext {
             capability,
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -835,7 +835,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&issuer, &subject, "test-srv", "echo"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -882,7 +882,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&issuer, &subject, "test-srv", "echo"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -966,7 +966,7 @@ mod tests {
         );
         let execution = A2aKernelExecutionContext {
             capability,
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1093,7 +1093,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "test-srv", "echo"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1193,7 +1193,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "test-srv", "echo"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1236,7 +1236,7 @@ mod tests {
             .test_expect("threshold artifacts must yield at least one approval token");
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "test-srv", "echo"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1276,7 +1276,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "test-srv", "echo"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1322,7 +1322,7 @@ mod tests {
         .test_unwrap();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&Keypair::generate(), &subject, "test-srv", "echo"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1354,7 +1354,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&Keypair::generate(), &subject, "test-srv", "echo"),
-            agent_id: format!("{}{}suffix", subject.public_key().to_hex(), '\u{7}'),
+            agent_id: format!("{}{}suffix", subject.public_key().id().to_hex(), '\u{7}'),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1386,7 +1386,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "test-srv", "echo"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1434,7 +1434,7 @@ mod tests {
                 &kernel,
                 &A2aKernelExecutionContext {
                     capability: capability_for_tool(&kernel_issuer, &subject, "test-srv", "echo"),
-                    agent_id: subject.public_key().to_hex(),
+                    agent_id: subject.public_key().id().to_hex(),
                     dpop_proof: None,
                     execution_nonce: None,
                     governed_intent: None,
@@ -1488,7 +1488,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "test-srv", "echo"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1526,7 +1526,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "test-srv", "echo"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1603,7 +1603,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "fail-srv", "fail_tool"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1833,7 +1833,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "test-srv", "echo"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1884,7 +1884,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "test-srv", "echo"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1930,7 +1930,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "test-srv", "echo"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -1977,7 +1977,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "test-srv", "echo"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2017,7 +2017,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "test-srv", "echo"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2054,7 +2054,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "stream-srv", "stream"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2093,7 +2093,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "test-srv", "echo"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2135,7 +2135,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "test-srv", "echo"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2257,7 +2257,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "stream-srv", "stream"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2301,7 +2301,7 @@ mod tests {
     fn stream_execution(issuer: &Keypair, subject: &Keypair) -> A2aKernelExecutionContext {
         A2aKernelExecutionContext {
             capability: capability_for_tool(issuer, subject, "stream-srv", "stream"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2537,7 +2537,7 @@ mod tests {
         let kernel = ChioKernel::new(config);
         let subject = Keypair::generate();
         let mut execution = stream_execution(&kernel_issuer, &subject);
-        execution.agent_id = format!(" {} ", subject.public_key().to_hex());
+        execution.agent_id = format!(" {} ", subject.public_key().id().to_hex());
 
         let rejected =
             edge.handle_jsonrpc_value(stream_send_request(2_500, "padded"), &kernel, &execution);
@@ -2705,7 +2705,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "test-srv", "echo"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,
@@ -2768,7 +2768,7 @@ mod tests {
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&kernel_issuer, &subject, "test-srv", "echo"),
-            agent_id: subject.public_key().to_hex(),
+            agent_id: subject.public_key().id().to_hex(),
             dpop_proof: None,
             execution_nonce: None,
             governed_intent: None,

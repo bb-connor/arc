@@ -81,7 +81,7 @@ fn native_cross_protocol_unnegotiated_extensions_deny_before_dispatch_or_receipt
     }));
     let mut baseline = boundary_request(registry.bridge_security("test-srv", "echo").unwrap());
     baseline.capability = capability_for_tool(&issuer, &subject, "test-srv", "echo");
-    baseline.agent_id = subject.public_key().to_hex();
+    baseline.agent_id = subject.public_key().id().to_hex();
     let orchestrator = CrossProtocolOrchestrator::new(&kernel, &registry);
     let positive = orchestrator.execute(&MockBridge, baseline.clone()).unwrap();
     assert_eq!(positive.response.verdict, KernelVerdict::Allow);
@@ -287,7 +287,7 @@ fn test_manifest_registry() -> VerifiedManifestRegistry {
             .collect(),
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        public_key: signer.public_key().to_text(),
     };
     let signed = sign_manifest(&manifest, &signer).unwrap();
     let mut registry = VerifiedManifestRegistry::default();
@@ -322,7 +322,7 @@ fn flow_manifest_registry() -> VerifiedManifestRegistry {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        public_key: signer.public_key().to_text(),
     };
     let signed = sign_manifest(&manifest, &signer).unwrap();
     let mut registry = VerifiedManifestRegistry::default();
@@ -341,7 +341,7 @@ fn boundary_request(bridge_security: BridgeSecurityMetadata) -> CrossProtocolExe
         target_protocol: DiscoveryProtocol::Native,
         target_server_id: "test-srv".to_string(),
         target_tool_name: "echo".to_string(),
-        agent_id: subject.public_key().to_hex(),
+        agent_id: subject.public_key().id().to_hex(),
         arguments: json!({"message": "security boundary"}),
         capability: capability_for_tool(&issuer, &subject, "test-srv", "echo"),
         source_envelope: json!({"message": {"role": "user"}}),
@@ -717,7 +717,7 @@ fn orchestrator_rejects_empty_origin_request_id_before_signed_lineage() {
                 target_server_id: "test-srv".to_string(),
                 target_tool_name: "echo".to_string(),
                 bridge_security: registry.bridge_security("test-srv", "echo").unwrap(),
-                agent_id: subject.public_key().to_hex(),
+                agent_id: subject.public_key().id().to_hex(),
                 arguments: json!({"message":"hello"}),
                 capability: capability_for_tool(&issuer, &subject, "test-srv", "echo"),
                 source_envelope: json!({
@@ -751,7 +751,7 @@ fn orchestrator_rejects_padded_or_control_execution_identity_before_signed_linea
     let registry = test_manifest_registry();
     let orchestrator = CrossProtocolOrchestrator::new(&kernel, &registry);
     let capability = capability_for_tool(&issuer, &subject, "test-srv", "echo");
-    let agent_id = subject.public_key().to_hex();
+    let agent_id = subject.public_key().id().to_hex();
 
     let cases = [
         ("origin_request_id", " a2a-padded-origin "),
@@ -826,7 +826,7 @@ fn orchestrator_rejects_forged_capability_ref_parent_hash() {
                 target_server_id: "test-srv".to_string(),
                 target_tool_name: "echo".to_string(),
                 bridge_security: registry.bridge_security("test-srv", "echo").unwrap(),
-                agent_id: subject.public_key().to_hex(),
+                agent_id: subject.public_key().id().to_hex(),
                 arguments: json!({"message":"hello"}),
                 capability,
                 source_envelope: json!({
@@ -882,7 +882,7 @@ fn orchestrator_rejects_capability_ref_origin_protocol_drift() {
                 target_server_id: "test-srv".to_string(),
                 target_tool_name: "echo".to_string(),
                 bridge_security: registry.bridge_security("test-srv", "echo").unwrap(),
-                agent_id: subject.public_key().to_hex(),
+                agent_id: subject.public_key().id().to_hex(),
                 arguments: json!({"message":"hello"}),
                 capability,
                 source_envelope: json!({
@@ -936,7 +936,7 @@ fn orchestrator_executes_and_preserves_bridge_lineage() {
                 target_server_id: "test-srv".to_string(),
                 target_tool_name: "echo".to_string(),
                 bridge_security: registry.bridge_security("test-srv", "echo").unwrap(),
-                agent_id: subject.public_key().to_hex(),
+                agent_id: subject.public_key().id().to_hex(),
                 arguments: json!({"message":"hello"}),
                 capability: capability_for_tool(&issuer, &subject, "test-srv", "echo"),
                 source_envelope: json!({
@@ -1022,7 +1022,7 @@ fn orchestrator_fail_closes_with_empty_attenuation_on_out_of_scope_target() {
                 target_server_id: "test-srv".to_string(),
                 target_tool_name: "write".to_string(),
                 bridge_security: registry.bridge_security("test-srv", "write").unwrap(),
-                agent_id: subject.public_key().to_hex(),
+                agent_id: subject.public_key().id().to_hex(),
                 arguments: json!({"message":"nope"}),
                 capability: capability_for_tool(&issuer, &subject, "test-srv", "echo"),
                 source_envelope: json!({
@@ -1073,7 +1073,7 @@ fn pending_approval_metadata_is_not_labeled_allow() {
                 target_server_id: "test-srv".to_string(),
                 target_tool_name: "echo".to_string(),
                 bridge_security: registry.bridge_security("test-srv", "echo").unwrap(),
-                agent_id: subject.public_key().to_hex(),
+                agent_id: subject.public_key().id().to_hex(),
                 arguments: json!({"message":"hello"}),
                 capability: capability_for_tool(&issuer, &subject, "test-srv", "echo"),
                 source_envelope: json!({
@@ -1125,7 +1125,7 @@ fn orchestrator_dispatches_to_registered_target_executor() {
                 target_server_id: "test-srv".to_string(),
                 target_tool_name: "echo".to_string(),
                 bridge_security: registry.bridge_security("test-srv", "echo").unwrap(),
-                agent_id: subject.public_key().to_hex(),
+                agent_id: subject.public_key().id().to_hex(),
                 arguments: json!({"message":"hello"}),
                 capability: capability_for_tool(&issuer, &subject, "test-srv", "echo"),
                 source_envelope: json!({
@@ -1195,7 +1195,7 @@ fn orchestrator_capability_envelope_uses_selected_native_fallback_target() {
                 target_server_id: "test-srv".to_string(),
                 target_tool_name: "echo".to_string(),
                 bridge_security: registry.bridge_security("test-srv", "echo").unwrap(),
-                agent_id: subject.public_key().to_hex(),
+                agent_id: subject.public_key().id().to_hex(),
                 arguments: json!({"message":"hello"}),
                 capability: capability_for_tool(&issuer, &subject, "test-srv", "echo"),
                 source_envelope: json!({
@@ -1253,7 +1253,7 @@ fn orchestrator_preserves_model_metadata_for_model_constrained_grant() {
                 target_server_id: "test-srv".to_string(),
                 target_tool_name: "echo".to_string(),
                 bridge_security: registry.bridge_security("test-srv", "echo").unwrap(),
-                agent_id: subject.public_key().to_hex(),
+                agent_id: subject.public_key().id().to_hex(),
                 arguments: json!({"message":"hello"}),
                 capability: capability_for_tool_with_constraints(
                     &issuer,
@@ -1309,7 +1309,7 @@ fn orchestrator_denies_unregistered_non_native_target_with_signed_route_selectio
                 target_server_id: "test-srv".to_string(),
                 target_tool_name: "echo".to_string(),
                 bridge_security: registry.bridge_security("test-srv", "echo").unwrap(),
-                agent_id: subject.public_key().to_hex(),
+                agent_id: subject.public_key().id().to_hex(),
                 arguments: json!({"message":"hello"}),
                 capability: capability_for_tool(&issuer, &subject, "test-srv", "echo"),
                 source_envelope: json!({
@@ -1359,7 +1359,7 @@ fn orchestrator_dispatches_to_registered_openai_target_executor() {
                 target_server_id: "test-srv".to_string(),
                 target_tool_name: "echo".to_string(),
                 bridge_security: registry.bridge_security("test-srv", "echo").unwrap(),
-                agent_id: subject.public_key().to_hex(),
+                agent_id: subject.public_key().id().to_hex(),
                 arguments: json!({"message":"hello"}),
                 capability: capability_for_tool(&issuer, &subject, "test-srv", "echo"),
                 source_envelope: json!({
@@ -1776,7 +1776,7 @@ fn orchestrator_metadata_projects_an_incomplete_denial_without_its_reason() {
                 target_server_id: "test-srv".to_string(),
                 target_tool_name: "echo".to_string(),
                 bridge_security: registry.bridge_security("test-srv", "echo").unwrap(),
-                agent_id: subject.public_key().to_hex(),
+                agent_id: subject.public_key().id().to_hex(),
                 arguments: json!({"message":"hello"}),
                 capability: capability_for_tool(&issuer, &subject, "test-srv", "echo"),
                 source_envelope: json!({

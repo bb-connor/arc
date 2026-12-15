@@ -42,7 +42,7 @@ fn edge_with_clock(clock: Arc<dyn chio_security_types::clock::Clock>) -> ChioMcp
     let mut edge = ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )

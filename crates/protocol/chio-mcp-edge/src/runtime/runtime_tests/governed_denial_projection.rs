@@ -61,7 +61,7 @@ fn governed_denial_display_preserves_the_real_signed_receipt() {
     let mut edge = ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )

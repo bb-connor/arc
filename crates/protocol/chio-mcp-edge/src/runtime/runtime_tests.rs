@@ -550,7 +550,7 @@ fn make_kernel_error_bridge_fixture(
         server_id: server_id.to_string(),
         tool_name: tool_name.to_string(),
         arguments: json!({}),
-        agent_id: agent.public_key().to_hex(),
+        agent_id: agent.public_key().id().to_hex(),
         execution_nonce: None,
         governed_intent: None,
         approval_token: None,
@@ -758,7 +758,7 @@ fn sample_manifest() -> ToolManifest {
         ],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: Keypair::from_seed(&[7u8; 32]).public_key().to_hex(),
+        public_key: Keypair::from_seed(&[7u8; 32]).public_key().to_text(),
     }
 }
 
@@ -803,7 +803,7 @@ fn streaming_manifest() -> ToolManifest {
         ],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: Keypair::from_seed(&[8u8; 32]).public_key().to_hex(),
+        public_key: Keypair::from_seed(&[8u8; 32]).public_key().to_text(),
     }
 }
 
@@ -814,12 +814,12 @@ fn edge_rejects_manifest_with_unsupported_schema_version() {
         let agent = Keypair::generate();
         let mut manifest = sample_manifest();
         manifest.schema = unsupported.into();
-        manifest.public_key = Keypair::from_seed(&[11u8; 32]).public_key().to_hex();
+        manifest.public_key = Keypair::from_seed(&[11u8; 32]).public_key().to_text();
 
         let err = match ChioMcpEdge::new(
             McpEdgeConfig::default(),
             kernel,
-            agent.public_key().to_hex(),
+            agent.public_key().id().to_hex(),
             vec![],
             vec![manifest],
         ) {
@@ -845,7 +845,7 @@ fn edge_rejects_non_object_manifest_input_schema() {
     let err = match ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         vec![],
         vec![manifest],
     ) {
@@ -870,7 +870,7 @@ fn edge_rejects_non_object_manifest_output_schema() {
     let err = match ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         vec![],
         vec![manifest],
     ) {
@@ -906,7 +906,7 @@ fn make_model_constrained_edge(page_size: usize) -> ChioMcpEdge {
             logging_enabled: false,
         },
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -966,7 +966,7 @@ fn make_edge_with_config(page_size: usize, logging_enabled: bool) -> ChioMcpEdge
             logging_enabled,
         },
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -991,7 +991,7 @@ fn make_edge_with_route_selection_admission(page_size: usize) -> ChioMcpEdge {
             logging_enabled: false,
         },
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -1028,7 +1028,7 @@ fn execute_bridge_mcp_tool_call_preserves_model_metadata() {
             server_id: "srv".to_string(),
             tool_name: "read_file".to_string(),
             arguments: json!({"path":"/tmp/demo.txt"}),
-            agent_id: agent.public_key().to_hex(),
+            agent_id: agent.public_key().id().to_hex(),
             execution_nonce: None,
             governed_intent: None,
             approval_token: None,
@@ -1066,7 +1066,7 @@ fn pending_approval_receipt_write_uses_pending_outcome_label() {
             server_id: "srv".to_string(),
             tool_name: "read_file".to_string(),
             arguments: json!({"path":"/tmp/demo.txt"}),
-            agent_id: agent.public_key().to_hex(),
+            agent_id: agent.public_key().id().to_hex(),
             execution_nonce: None,
             governed_intent: None,
             approval_token: None,
@@ -1240,7 +1240,7 @@ fn tools_call_jsonrpc_path_records_receipt_write_deny() {
     let mut edge = ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        caller.public_key().to_hex(),
+        caller.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -1369,7 +1369,7 @@ fn kernel_error_records_receipt_write_error_outcome() {
             server_id: "srv".to_string(),
             tool_name: "read_file".to_string(),
             arguments: json!({"path":"/tmp/demo.txt"}),
-            agent_id: agent.public_key().to_hex(),
+            agent_id: agent.public_key().id().to_hex(),
             execution_nonce: None,
             governed_intent: None,
             approval_token: None,
@@ -1528,7 +1528,7 @@ async fn execute_bridge_mcp_tool_call_async_preserves_model_metadata() {
             server_id: "srv".to_string(),
             tool_name: "read_file".to_string(),
             arguments: json!({"path":"/tmp/demo.txt"}),
-            agent_id: agent.public_key().to_hex(),
+            agent_id: agent.public_key().id().to_hex(),
             execution_nonce: None,
             governed_intent: None,
             approval_token: None,
@@ -1615,7 +1615,7 @@ fn make_streaming_edge(page_size: usize) -> ChioMcpEdge {
             logging_enabled: false,
         },
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest(), streaming_manifest()],
     )
@@ -1669,7 +1669,7 @@ fn make_dispatched_url_elicitation_edge() -> ChioMcpEdge {
     ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![ToolManifest {
             schema: chio_manifest::TOOL_MANIFEST_SCHEMA.into(),
@@ -1694,7 +1694,7 @@ fn make_dispatched_url_elicitation_edge() -> ChioMcpEdge {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: Keypair::from_seed(&[9u8; 32]).public_key().to_hex(),
+            public_key: Keypair::from_seed(&[9u8; 32]).public_key().to_text(),
         }],
     )
     .unwrap()
@@ -1740,7 +1740,7 @@ fn make_event_edge(server: Arc<AsyncEventServer>) -> ChioMcpEdge {
             ..McpEdgeConfig::default()
         },
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -3340,7 +3340,7 @@ fn resources_read_allows_in_root_filesystem_resources() {
     let mut edge = ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -3392,7 +3392,7 @@ fn resources_read_denies_out_of_root_filesystem_resources() {
     let mut edge = ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -3455,7 +3455,7 @@ fn resources_read_denies_filesystem_resources_when_roots_are_missing() {
     let mut edge = ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -3504,7 +3504,7 @@ fn resources_subscribe_tracks_session_state() {
             ..McpEdgeConfig::default()
         },
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -3563,7 +3563,7 @@ fn resources_unsubscribe_clears_session_state() {
             ..McpEdgeConfig::default()
         },
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -3612,7 +3612,7 @@ fn resource_update_notifications_only_emit_for_subscribed_uris() {
             ..McpEdgeConfig::default()
         },
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )

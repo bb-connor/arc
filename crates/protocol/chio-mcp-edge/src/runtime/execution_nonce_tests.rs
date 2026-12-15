@@ -107,7 +107,7 @@ fn make_bridge_nonce_request(kernel: &ChioKernel, agent: &Keypair) -> BridgeMcpT
         server_id: "srv".to_string(),
         tool_name: "read_file".to_string(),
         arguments: json!({}),
-        agent_id: agent.public_key().to_hex(),
+        agent_id: agent.public_key().id().to_hex(),
         execution_nonce: None,
         governed_intent: None,
         approval_token: None,
@@ -144,7 +144,7 @@ fn nonce_manifest() -> ToolManifest {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: Keypair::from_seed(&[7u8; 32]).public_key().to_hex(),
+        public_key: Keypair::from_seed(&[7u8; 32]).public_key().to_text(),
     }
 }
 
@@ -211,7 +211,7 @@ fn tools_call_round_trips_execution_nonce_through_meta() {
             logging_enabled: false,
         },
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![nonce_manifest()],
     )

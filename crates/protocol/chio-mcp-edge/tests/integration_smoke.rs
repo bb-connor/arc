@@ -80,7 +80,7 @@ fn make_edge() -> ChioMcpEdge {
     ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![ToolManifest {
             schema: chio_manifest::TOOL_MANIFEST_SCHEMA.to_string(),
@@ -111,7 +111,7 @@ fn make_edge() -> ChioMcpEdge {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: manifest_key.public_key().to_hex(),
+            public_key: manifest_key.public_key().to_text(),
         }],
     )
     .expect("create MCP edge")

@@ -172,7 +172,7 @@ mod tests {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: Keypair::from_seed(&[4; 32]).public_key().to_hex(),
+            public_key: Keypair::from_seed(&[4; 32]).public_key().to_text(),
         };
         let security = BridgeSecurityMetadata::from_tool(&manifest.tools[0]);
         assert!(security.flow().is_some_and(|flow| flow.egress));

@@ -51,7 +51,7 @@ const FUZZ_AGENT_SEED: [u8; 32] = [
 fn agent_id() -> &'static str {
     static AGENT_ID: OnceLock<String> = OnceLock::new();
     AGENT_ID
-        .get_or_init(|| Keypair::from_seed(&FUZZ_AGENT_SEED).public_key().to_hex())
+        .get_or_init(|| Keypair::from_seed(&FUZZ_AGENT_SEED).public_key().id().to_hex())
         .as_str()
 }
 

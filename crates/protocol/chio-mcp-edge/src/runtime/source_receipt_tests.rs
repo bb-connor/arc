@@ -95,7 +95,7 @@ fn mcp_target_executor_carries_source_receipt_context_into_kernel_receipt_metada
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: manifest_signer.public_key().to_hex(),
+        public_key: manifest_signer.public_key().to_text(),
     };
     let signed = sign_manifest(&manifest, &manifest_signer).unwrap();
     let mut manifest_registry = VerifiedManifestRegistry::default();
@@ -112,7 +112,7 @@ fn mcp_target_executor_carries_source_receipt_context_into_kernel_receipt_metada
         target_protocol: DiscoveryProtocol::Mcp,
         target_server_id: "srv".to_string(),
         target_tool_name: "read_file".to_string(),
-        agent_id: agent.public_key().to_hex(),
+        agent_id: agent.public_key().id().to_hex(),
         arguments: json!({"path": "/tmp/demo.txt"}),
         capability: capability.clone(),
         source_envelope: json!({

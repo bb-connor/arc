@@ -9,7 +9,7 @@ fn v1_execution(issuer: &Keypair) -> A2aKernelExecutionContext {
     let subject = Keypair::generate();
     A2aKernelExecutionContext {
         capability: capability_for_tool(issuer, &subject, "test-srv", "echo"),
-        agent_id: subject.public_key().to_hex(),
+        agent_id: subject.public_key().id().to_hex(),
         dpop_proof: None,
         execution_nonce: None,
         governed_intent: None,

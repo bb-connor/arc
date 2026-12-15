@@ -244,7 +244,7 @@ fn edge_over(
     ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        caller.public_key().to_hex(),
+        caller.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -264,7 +264,7 @@ fn subject_mismatch_denial_projects_capability_invalid() {
         &result,
         "capability_invalid",
         "Capability is not valid for this request",
-        &subject.public_key().to_hex(),
+        &subject.public_key().id().to_hex(),
     );
 }
 

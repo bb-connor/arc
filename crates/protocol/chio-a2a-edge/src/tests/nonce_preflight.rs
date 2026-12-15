@@ -156,7 +156,7 @@ fn strict_nonce_retries_require_and_accept_stable_request_ids() {
     let subject = Keypair::generate();
     let execution = A2aKernelExecutionContext {
         capability: capability_for_tool(&kernel_issuer, &subject),
-        agent_id: subject.public_key().to_hex(),
+        agent_id: subject.public_key().id().to_hex(),
         dpop_proof: None,
         execution_nonce: None,
         governed_intent: None,

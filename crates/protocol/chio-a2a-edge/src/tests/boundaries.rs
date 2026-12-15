@@ -43,7 +43,7 @@ fn harness() -> (
     let capability = capability_for_tool(&config.keypair, &subject, "test-srv", "echo");
     let execution = A2aKernelExecutionContext {
         capability,
-        agent_id: subject.public_key().to_hex(),
+        agent_id: subject.public_key().id().to_hex(),
         dpop_proof: None,
         execution_nonce: None,
         governed_intent: None,
