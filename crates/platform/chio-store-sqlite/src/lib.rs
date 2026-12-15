@@ -55,7 +55,6 @@ use std::path::{Path, PathBuf};
 const AUTHORIZATION_STATEMENT_CACHE_CAPACITY: usize = 64;
 
 pub mod admission_operation_store;
-mod agent_web_replay_store;
 mod approval_replay_store;
 pub mod approval_store;
 pub mod authority;
@@ -405,9 +404,6 @@ pub use admission_operation_store::{
     SecurityParticipantMigrationRecord, SecurityParticipantStateInitialization,
     SqliteAdmissionOperationStore,
 };
-pub use agent_web_replay_store::{
-    SqliteAgentWebReplayReservationState, SqliteAgentWebReplayStore, SqliteAgentWebReplayStoreError,
-};
 pub use approval_replay_store::{SqliteApprovalReplayStore, SqliteApprovalReplayStoreError};
 pub use approval_store::SqliteApprovalStore;
 pub use authority::SqliteCapabilityAuthority;
@@ -456,7 +452,8 @@ pub use finding_challenge_store::{
     FindingChallengeWriteOutcome, FindingClaimSnapshotInput, FindingClaimSnapshotRecord,
     FindingDisputeLockDisposition, FindingDisputeLockInput, FindingDisputeLockRecord,
     FindingDisputeLockState, FindingEffectIntentKind, FindingEffectIntentRecord,
-    FindingEffectIntentState, FindingEffectRootBindingRecord, FindingFinalizingAuthorizationInput,
+    FindingEffectIntentState, FindingEffectRootBindingRecord, FindingEvaluatorTrust,
+    FindingFinalizingAuthorizationInput,
     FindingFinalizingAuthorizationRecord, FindingGovernanceCaseInput, FindingGovernanceCaseKind,
     FindingGovernanceCaseRecord, FindingLiabilityInput, FindingLiabilityRecord,
     FindingLiabilityState, FindingSellerImpairmentReconciliationRecord,
@@ -525,7 +522,7 @@ pub use quorum_store::{
 pub use receipt_store::{
     collect_retained_session_receipts_read_only, BackgroundCheckpointSigner,
     RetainedSessionReceipt, RetainedSessionReceipts, RetainedSessionSnapshotCoverage,
-    SqliteReceiptStore,
+    SessionReadTrust, SqliteReceiptStore,
 };
 pub use revocation_store::SqliteRevocationStore;
 pub use schema_version::{

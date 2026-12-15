@@ -1,6 +1,6 @@
 use chio_core::crypto::{
-    ensure_schema_role, sign_wrapped, verify_wrapped, AuthorityRole, KeyId, RoleKeyResolver,
-    RoleSigner, Signature, Signer,
+    ensure_schema_role, sign_wrapped, verify_wrapped, AuthorityRole, KeyId, PublicKey,
+    RoleKeyResolver, RoleSigner, Signature, Signer,
 };
 use serde::{Deserialize, Serialize};
 
@@ -72,16 +72,12 @@ impl ChannelSignatureV1 {
     ) -> Result<Self, ChannelError> {
         validate_text("signer_id", &signer_id)?;
         validate_positive("signer_key_epoch", key_epoch)?;
-        let (outcome, _) = sign_wrapped(signer, schema, payload)
-            .map_err(|error| ChannelError::Canonicalization(error.to_string()))?;
-        if outcome.public_key.id() != key_id {
-            return Err(ChannelError::AuthorityVerification);
-        }
+        let signature = sign_as_key_id(schema, payload, key_id, signer)?;
         Ok(Self {
             signer_id,
             key_epoch,
             signer: key_id,
-            signature: outcome.signature,
+            signature,
         })
     }
 
@@ -133,13 +129,51 @@ impl ChannelSignatureV1 {
         payload: &P,
         keys: &dyn RoleKeyResolver,
     ) -> Result<(), ChannelError> {
-        ensure_schema_role(schema, role).map_err(|_| ChannelError::AuthorityVerification)?;
-        let key = keys
-            .resolve(role, &self.signer)
-            .ok_or(ChannelError::UnresolvedSigner { role })?;
-        verify_wrapped(&key, schema, payload, &self.signature)
-            .map_err(|_| ChannelError::AuthorityVerification)
+        verify_resolved(schema, role, &self.signer, payload, &self.signature, keys)
     }
+}
+
+/// Sign `payload` under the fixed wrapper `schema` with `signer`, which must
+/// hold the key `key_id` names.
+pub(super) fn sign_as_key_id<P: Serialize>(
+    schema: &'static str,
+    payload: &P,
+    key_id: KeyId,
+    signer: &RoleSigner,
+) -> Result<Signature, ChannelError> {
+    let (outcome, _) = sign_wrapped(signer, schema, payload)
+        .map_err(|error| ChannelError::Canonicalization(error.to_string()))?;
+    if outcome.public_key.id() != key_id {
+        return Err(ChannelError::AuthorityVerification);
+    }
+    Ok(outcome.signature)
+}
+
+/// Resolve `signer` under `role`, then verify `signature` over `payload`
+/// under the fixed wrapper `schema`. An unresolved signer returns
+/// [`ChannelError::UnresolvedSigner`] without calling the verifier.
+pub(super) fn verify_resolved<P: Serialize>(
+    schema: &'static str,
+    role: AuthorityRole,
+    signer: &KeyId,
+    payload: &P,
+    signature: &Signature,
+    keys: &dyn RoleKeyResolver,
+) -> Result<(), ChannelError> {
+    ensure_schema_role(schema, role).map_err(|_| ChannelError::AuthorityVerification)?;
+    let key = resolve_signer(role, signer, keys)?;
+    verify_wrapped(&key, schema, payload, signature)
+        .map_err(|_| ChannelError::AuthorityVerification)
+}
+
+/// The key `signer` names under `role`, or [`ChannelError::UnresolvedSigner`].
+pub(super) fn resolve_signer(
+    role: AuthorityRole,
+    signer: &KeyId,
+    keys: &dyn RoleKeyResolver,
+) -> Result<PublicKey, ChannelError> {
+    keys.resolve(role, signer)
+        .ok_or(ChannelError::UnresolvedSigner { role })
 }
 
 pub(super) fn signer_key_id(signer: &RoleSigner) -> Result<KeyId, ChannelError> {

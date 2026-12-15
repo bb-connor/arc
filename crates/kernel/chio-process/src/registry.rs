@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use chio_core_types::capability::token::CapabilityToken;
-use chio_core_types::crypto::Keypair;
+use chio_core_types::crypto::{AuthorityRole, Keypair};
 use chio_kernel::admission_operation::DurableAdmissionMode;
 use chio_kernel::{ChioKernel, ToolInvocationContext};
 use serde::{Deserialize, Serialize};
@@ -63,10 +63,15 @@ impl ProcessRegistry {
                 .ok_or(ProcessError::Configuration(
                     "a qualified durable admission store is required",
                 ))?;
+        let kernel_key = kernel
+            .key_id(AuthorityRole::Receipt)
+            .ok_or(ProcessError::Configuration(
+                "the kernel has no Receipt signing identity",
+            ))?;
         let store = Store::open(
             path.as_ref(),
             authority,
-            &kernel.public_key().to_hex(),
+            &kernel_key.to_hex(),
             kernel.authority_clock(),
         )?;
         let namespace = store.namespace.clone();

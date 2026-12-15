@@ -504,7 +504,6 @@
     "crates/security/chio-cage/src/launch/linux.rs",
     "crates/security/chio-decoy/src/materialize.rs",
     "crates/security/chio-decoy/src/registry.rs",
-    "crates/security/chio-decoy/src/watermark.rs",
     "crates/security/chio-flow/src/classification.rs",
     "crates/security/chio-flow/src/declassification.rs",
     "crates/security/chio-keyring/src/checkpoint.rs",
@@ -2430,7 +2429,6 @@
     "crates/security/chio-decoy/src/registry.rs::open_envelope::from_slice",
     "crates/security/chio-decoy/src/registry.rs::serialize::custom_deserialize",
     "crates/security/chio-decoy/src/registry.rs::validate_materialization_binding::from_slice",
-    "crates/security/chio-decoy/src/watermark.rs::decode_token::from_slice",
     "crates/security/chio-keyring/src/checkpoint.rs::from_canonical_bytes::custom_deserialize",
     "crates/security/chio-keyring/src/event.rs::as_str::custom_deserialize",
     "crates/security/chio-keyring/src/event.rs::fmt::custom_deserialize",
@@ -4864,7 +4862,6 @@
     "crates/security/chio-decoy/src/registry.rs::open_envelope::from_slice": "Reviewed existing decoy custody: bounded EncryptedDecoyEnvelope and authenticated decryption precede canonical plaintext decoding; exact typed re-encoding, schema, tenant/artifact and materialization receipt identity validation follow. Nested receipt input also requires canonical equality. Shape parsing alone does not authenticate a decoy.",
     "crates/security/chio-decoy/src/registry.rs::serialize::custom_deserialize": "Reviewed existing decoy custody: bounded EncryptedDecoyEnvelope and authenticated decryption precede canonical plaintext decoding; exact typed re-encoding, schema, tenant/artifact and materialization receipt identity validation follow. Nested receipt input also requires canonical equality. Shape parsing alone does not authenticate a decoy.",
     "crates/security/chio-decoy/src/registry.rs::validate_materialization_binding::from_slice": "Reviewed existing decoy custody: bounded EncryptedDecoyEnvelope and authenticated decryption precede canonical plaintext decoding; exact typed re-encoding, schema, tenant/artifact and materialization receipt identity validation follow. Nested receipt input also requires canonical equality. Shape parsing alone does not authenticate a decoy.",
-    "crates/security/chio-decoy/src/watermark.rs::decode_token::from_slice": "Reviewed existing token contract: 16 KiB token and bounded base64 bytes, canonical base64 and original typed canonical JSON equality, exact encoded-payload binding and shape validation precede separate watermark signature/time/context verification. It creates a candidate, not VerifiedWatermark.",
     "crates/security/chio-keyring/src/checkpoint.rs::from_canonical_bytes::custom_deserialize": "Reviewed existing shared from_bounded_json contract: bounded canonical original bytes reject alternate/ambiguous encodings before typed value use. Identifier/reason constraints and capped recovery/witness sequence visitors remain. Event/checkpoint signatures, quorum, epoch and replay checks are separate authority gates.",
     "crates/security/chio-keyring/src/event.rs::as_str::custom_deserialize": "Reviewed existing shared from_bounded_json contract: bounded canonical original bytes reject alternate/ambiguous encodings before typed value use. Identifier/reason constraints and capped recovery/witness sequence visitors remain. Event/checkpoint signatures, quorum, epoch and replay checks are separate authority gates.",
     "crates/security/chio-keyring/src/event.rs::fmt::custom_deserialize": "Reviewed existing shared from_bounded_json contract: bounded canonical original bytes reject alternate/ambiguous encodings before typed value use. Identifier/reason constraints and capped recovery/witness sequence visitors remain. Event/checkpoint signatures, quorum, epoch and replay checks are separate authority gates.",
@@ -4951,10 +4948,6 @@
     {
       "type": "VerifiedBrokerAuditRunnerAuthorization",
       "path": "crates/security/chio-secret-broker/src/audit.rs"
-    },
-    {
-      "type": "VerifiedWatermark",
-      "path": "crates/security/chio-decoy/src/watermark.rs"
     },
     {
       "type": "VerifiedAuthorizationReceiptConsumption",
@@ -6441,9 +6434,6 @@
       "open_envelope::from_slice",
       "serialize::custom_deserialize",
       "validate_materialization_binding::from_slice"
-    ],
-    "crates/security/chio-decoy/src/watermark.rs": [
-      "decode_token::from_slice"
     ],
     "crates/security/chio-keyring/src/checkpoint.rs": [
       "from_canonical_bytes::custom_deserialize"
@@ -10540,22 +10530,6 @@
         },
         {
           "reader": "validate_materialization_binding",
-          "decoders": [
-            "from_slice"
-          ],
-          "apis": [
-            "canonical_json_bytes+original_equality"
-          ],
-          "checked": true
-        }
-      ]
-    },
-    "crates/security/chio-decoy/src/watermark.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Reviewed existing token contract: 16 KiB token and bounded base64 bytes, canonical base64 and original typed canonical JSON equality, exact encoded-payload binding and shape validation precede separate watermark signature/time/context verification. It creates a candidate, not VerifiedWatermark.",
-      "readers": [
-        {
-          "reader": "decode_token",
           "decoders": [
             "from_slice"
           ],
@@ -16699,10 +16673,6 @@
     "crates/security/chio-decoy/src/registry.rs": {
       "kind": "parser-internal-or-typed",
       "contract": "Reviewed existing decoy custody: bounded EncryptedDecoyEnvelope and authenticated decryption precede canonical plaintext decoding; exact typed re-encoding, schema, tenant/artifact and materialization receipt identity validation follow. Nested receipt input also requires canonical equality. Shape parsing alone does not authenticate a decoy."
-    },
-    "crates/security/chio-decoy/src/watermark.rs": {
-      "kind": "parser-internal-or-typed",
-      "contract": "Reviewed existing token contract: 16 KiB token and bounded base64 bytes, canonical base64 and original typed canonical JSON equality, exact encoded-payload binding and shape validation precede separate watermark signature/time/context verification. It creates a candidate, not VerifiedWatermark."
     },
     "crates/security/chio-keyring/src/checkpoint.rs": {
       "kind": "parser-internal-or-typed",

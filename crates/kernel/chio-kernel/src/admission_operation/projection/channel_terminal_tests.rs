@@ -40,6 +40,15 @@ use crate::tool_outcome::test_support::{
 use super::*;
 use crate::admission_operation::test_signing::TestOriginalReceipt;
 
+/// Channel verifiers resolve the kernel key under the Receipt role from
+/// local pins only.
+fn receipt_pins(kernel_key: &chio_core::crypto::PublicKey) -> TestResult<DisjointRoleKeys> {
+    Ok(DisjointRoleKeys::from_pins([(
+        AuthorityRole::Receipt,
+        kernel_key.clone(),
+    )])?)
+}
+
 #[path = "channel_terminal_tests/authority.rs"]
 mod authority;
 
@@ -437,7 +446,7 @@ fn funding_body() -> ChannelFundingEvidenceBodyV1 {
         max_token_base_units: "1500000".to_owned(),
         deadline_unix_secs: 2_000,
         operator: operator.clone(),
-        operator_key_hash: operator_key_hash.clone(),
+        operator_key_hash,
     };
     ChannelFundingEvidenceBodyV1 {
         schema: CHANNEL_FUNDING_EVIDENCE_SCHEMA.to_owned(),
@@ -476,15 +485,7 @@ fn funding_body() -> ChannelFundingEvidenceBodyV1 {
             token_address: terms.token_address.clone(),
             max_token_base_units: terms.max_token_base_units.clone(),
             deadline_unix_secs: terms.deadline_unix_secs,
-            operator: operator.clone(),
-        },
-        identity_observation: ChannelIdentityRegistryObservationV1 {
-            registry_contract: "0x6666666666666666666666666666666666666666".to_owned(),
             operator,
-            active: true,
-            operator_key_hash,
-            block_number: 100,
-            block_hash: block_hash.clone(),
         },
         token_observation: ChannelTokenObservationV1 {
             token_address: terms.token_address.clone(),
@@ -523,7 +524,6 @@ fn funding_authority(
         trusted_time_unix_ms: 1_500,
         chain_id: body.escrow_reference.chain_id.clone(),
         escrow_contract: body.escrow_reference.escrow_contract.clone(),
-        identity_registry_contract: body.identity_observation.registry_contract.clone(),
         token_address: body.asset_binding.token_address.clone(),
         token_symbol: body.asset_binding.token_symbol.clone(),
         currency: body.asset_binding.currency.clone(),
@@ -841,7 +841,7 @@ fn build_advance_fixture(
         next_sequence: 1,
         prior_state_digest: prior_digest.clone(),
         service_binding_digest: service.digest()?,
-        receipt_authority_digest: derive_channel_receipt_authority_digest(&kernel_key)?,
+        receipt_authority_digest: derive_channel_receipt_authority_digest(&kernel_key.id())?,
         maximum_charge: MonetaryAmount {
             units: 40,
             currency: "USD".to_owned(),
@@ -1273,10 +1273,11 @@ fn build_advance_fixture(
         .transpose()?;
     let channel_receipt = verify_channel_receipt_binding(
         &raw_receipt,
-        &kernel_key,
+        &kernel_key.id(),
         &reservation,
         &channel_fixture.open,
         atom.as_ref(),
+        &receipt_pins(&kernel_key)?,
     )?;
     let next_body = build_channel_state_transition(
         &prior,
@@ -1409,9 +1410,10 @@ fn build_advance_fixture(
     )?;
     let terminal_outcome = verify_channel_terminal_outcome_commitment(
         &signed_terminal_outcome,
-        &kernel_key,
+        &kernel_key.id(),
         &reservation,
         receipt.receipt(),
+        &receipt_pins(&kernel_key)?,
     )?;
     let verified_advance = verify_channel_terminal_advance(
         &channel_fixture.open,
@@ -1678,11 +1680,13 @@ fn kernel_terminal_outcome_adapter_derives_exact_private_evidence() -> TestResul
         signed.body.terminalized_at_unix_ms,
         fixture.base.context.trusted_time_unix_ms
     );
+    let pins = receipt_pins(&kernel_key)?;
     verify_channel_terminal_outcome_commitment(
         &signed,
-        &kernel_key,
+        &kernel_key.id(),
         &fixture.base.reservation,
         fixture.base.receipt.receipt(),
+        &pins,
     )?;
     for (label, kernel_signature) in
         crate::wrapper_refusals::refused_signatures(kernel.receipt_key(), &signed.body)
@@ -1695,9 +1699,10 @@ fn kernel_terminal_outcome_adapter_derives_exact_private_evidence() -> TestResul
             matches!(
                 verify_channel_terminal_outcome_commitment(
                     &refused,
-                    &kernel_key,
+                    &kernel_key.id(),
                     &fixture.base.reservation,
                     fixture.base.receipt.receipt(),
+                    &pins,
                 ),
                 Err(ChannelError::AuthorityVerification)
             ),
@@ -1936,10 +1941,11 @@ fn channel_receipt_rejects_every_substituted_obligation_binding() -> TestResult<
         assert!(
             verify_channel_receipt_binding(
                 fixture.base.receipt.receipt(),
-                &kernel_key,
+                &kernel_key.id(),
                 &fixture.base.reservation,
                 &fixture.base.open,
                 Some(&substituted),
+                &receipt_pins(&kernel_key)?,
             )
             .is_err(),
             "substituted obligation field was accepted: {field}"
