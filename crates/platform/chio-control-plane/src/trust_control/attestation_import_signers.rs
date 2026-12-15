@@ -100,7 +100,7 @@ pub(crate) mod test_fixture {
     /// A fixed TrustServiceAttestation key, disjoint from every test
     /// Capability key.
     pub(crate) fn attestation() -> Arc<TrustServiceAttestation> {
-        let keypair = chio_core::Keypair::from_seed(&[88; 32]);
+        let keypair = crate::test_keys::keypair(crate::test_keys::TSA_SEED);
         let public_key = keypair.public_key();
         Arc::new(TrustServiceAttestation {
             signer: Arc::new(RoleSigner::new(

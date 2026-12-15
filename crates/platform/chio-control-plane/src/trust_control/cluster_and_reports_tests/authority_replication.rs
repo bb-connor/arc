@@ -197,7 +197,7 @@ fn unsigned_authority_full_snapshot_cannot_insert_issuer() {
     forged
         .trusted_keys
         .push(chio_kernel::AuthorityTrustedKeySnapshot {
-            public_key_hex: Keypair::generate().public_key().to_text(),
+            key_id: Keypair::generate().public_key().id(),
             generation: 1,
             activated_at: before.rotated_at,
             lifecycle: chio_kernel::authority::lifecycle::AuthorityKeyLifecycle::Active,
@@ -393,7 +393,7 @@ fn authority_replication_both_import_paths_reject_injected_issuer_and_kernel_den
         .snapshot
         .trusted_keys
         .push(chio_kernel::AuthorityTrustedKeySnapshot {
-            public_key_hex: attacker.public_key().to_text(),
+            key_id: attacker.public_key().id(),
             generation: 2,
             activated_at: signed.snapshot.rotated_at,
             lifecycle: chio_kernel::authority::lifecycle::AuthorityKeyLifecycle::Active,

@@ -849,7 +849,7 @@ fn finding_challenge_a_foreign_recipe_preimage_never_reaches_a_verdict() -> Test
 
     // A recipe that is canonical and binds the admitted profile, and is
     // not the recipe the finding committed.
-    let mut foreign = replay_recipe(&challenged.profile_envelope_sha256);
+    let mut foreign = replay_recipe(&challenged.profile_ref);
     foreign.parameters_sha256 = hex64('d');
     let foreign_preimage = canonical_json_string(&foreign)?;
     assert_ne!(
@@ -923,7 +923,7 @@ fn finding_challenge_a_malformed_recipe_preimage_is_refused_at_submission() -> T
     )?;
     let FindingChallengeEvidence::ReplayContradiction {
         reproduction,
-        purchase_record_envelope_sha256,
+        purchase_record_ref,
         ..
     } = &sound.challenge.body.evidence
     else {
@@ -934,18 +934,18 @@ fn finding_challenge_a_malformed_recipe_preimage_is_refused_at_submission() -> T
     // encoding of the recipe they claim to be. Neither is the seller's
     // precommitment, so neither may open an adjudication at all.
     let non_canonical =
-        serde_json::to_string_pretty(&replay_recipe(&challenged.profile_envelope_sha256))?;
+        serde_json::to_string_pretty(&replay_recipe(&challenged.profile_ref))?;
     for preimage in [String::new(), non_canonical] {
         let branch = FindingChallengeEvidence::ReplayContradiction {
             reproduction: reproduction.clone(),
             recipe_preimage: preimage,
-            purchase_record_envelope_sha256: purchase_record_envelope_sha256.clone(),
+            purchase_record_ref: *purchase_record_ref,
         };
         let authorization = challenged.buyer_authorization(
             "malformed",
             FindingChallengeStanding::FinalizedPurchase {
                 purchase_key: sale.purchase_key.clone(),
-                purchase_record_envelope_sha256: sale.record_envelope_sha256.clone(),
+                purchase_record_ref: sale.record_ref,
             },
         )?;
         let challenge = challenged.sign_challenge(
@@ -1811,8 +1811,8 @@ fn finding_challenge_an_expired_reservation_neither_wedges_nor_inflates_the_clai
             listing_id: LISTING_ID,
             bid_envelope_sha256: &digest("bid-abandoned"),
             ask_digest: &digest("ask-abandoned"),
-            admission_envelope_sha256: &deployment.admission_envelope_sha256,
-            fee_schedule_envelope_sha256: &deployment.fee_schedule_envelope_sha256,
+            admission_envelope_sha256: &deployment.admission_ref.to_hex(),
+            fee_schedule_envelope_sha256: &deployment.fee_schedule_ref.to_hex(),
             participation_epoch: 0,
             amount_units: 100,
             currency: "USD",
@@ -1826,7 +1826,7 @@ fn finding_challenge_an_expired_reservation_neither_wedges_nor_inflates_the_clai
         .purchases
         .reserve_slot("reservation-abandoned", NOW + 1)?;
 
-    let challenge = buyer_challenge(&keypair(41))?;
+    let challenge = buyer_challenge(41)?;
     coordinator.submit(&challenge, &raw, NOW + 2)?;
     let outcome = upheld_outcome(&challenge, &deployment.allocation_id, 100, "USD")?;
     let outcome_json = canonical_json_bytes(&outcome)?;
