@@ -10,6 +10,9 @@ pub(crate) use budget_fixture::seed_budget_exposure;
 
 #[path = "private_fixture.rs"]
 mod private_fixture;
+#[path = "role_seed.rs"]
+mod role_seed;
+pub(crate) use role_seed::write_role_seed_file;
 
 pub(crate) use super::receipt_query_capital_authority::*;
 pub(crate) use super::receipt_query_helpers::*;
@@ -53,7 +56,7 @@ pub(crate) use chio_core::credit::{
     CREDIT_LOSS_LIFECYCLE_REPORT_SCHEMA,
 };
 pub(crate) use chio_core::crypto::Keypair;
-use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey, RoleSigner};
+pub(crate) use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeyId, PublicKey, RoleSigner};
 pub(crate) use chio_core::receipt::evidence::CapabilitySnapshot;
 pub(crate) use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
@@ -97,11 +100,15 @@ pub(crate) const TEST_REPUTATION_RECEIPT_TARGET: u64 = 100;
 pub(crate) const LARGE_RECEIPT_HISTORY_LEN: u64 = 128;
 pub(crate) const CAPITAL_ALLOCATION_QUEUE_HISTORY_LEN: u64 = 240;
 
+/// Seed of the test kernel: it signs receipts under the Receipt role.
+pub(crate) const TEST_KERNEL_SEED: [u8; 32] = [0x11; 32];
+
+/// [`TEST_KERNEL_SEED`] as hex, for flags that take a hex seed file.
 pub(crate) const TEST_KERNEL_SEED_HEX: &str =
     "1111111111111111111111111111111111111111111111111111111111111111";
 
 pub(crate) fn test_kernel_keypair() -> Keypair {
-    Keypair::from_seed_hex(TEST_KERNEL_SEED_HEX).expect("test kernel keypair")
+    Keypair::from_seed(&TEST_KERNEL_SEED)
 }
 
 /// Seed of the test capability authority: it issues test capabilities and
@@ -120,14 +127,64 @@ pub(crate) fn test_checkpoint_keypair() -> Keypair {
     Keypair::from_seed(&TEST_CHECKPOINT_SEED)
 }
 
+/// Seed of the test trust service's TrustServiceAttestation key. It signs the
+/// service's attesting exports (feeds, ledgers, scorecards, appraisals) and
+/// differs from the authority and capability keys.
+pub(crate) const TEST_TRUST_SERVICE_ATTESTATION_SEED: [u8; 32] = [0x44; 32];
+
+pub(crate) fn test_trust_service_attestation_keypair() -> Keypair {
+    Keypair::from_seed(&TEST_TRUST_SERVICE_ATTESTATION_SEED)
+}
+
+/// Verify an export the test trust service signed. It must verify under the
+/// pinned TrustServiceAttestation key, which is the only export signer
+/// `trust serve` has in these tests.
+pub(crate) fn verify_test_service_export<T>(
+    envelope: &chio_core::receipt::lineage::SignedExportEnvelope<T>,
+) -> chio_core::receipt::lineage::VerifiedExport<T>
+where
+    T: chio_core::receipt::lineage::SignedExportPayload + Clone,
+{
+    let keys = DisjointRoleKeys::from_pins([(
+        AuthorityRole::TrustServiceAttestation,
+        test_trust_service_attestation_keypair().public_key(),
+    )])
+    .test_expect("test trust service export pins");
+    envelope
+        .clone()
+        .verify(&keys)
+        .test_expect("verify test trust service export")
+}
+
+/// A checkpoint over `receipt_bytes`, signed by the test checkpoint key under
+/// the Checkpoint role.
+pub(crate) fn build_test_checkpoint(
+    checkpoint_seq: u64,
+    batch_start_seq: u64,
+    batch_end_seq: u64,
+    receipt_bytes: &[Vec<u8>],
+) -> chio_core::receipt::checkpoint::KernelCheckpoint {
+    let signer = role_signer(AuthorityRole::Checkpoint, &test_checkpoint_keypair());
+    build_checkpoint(
+        checkpoint_seq,
+        batch_start_seq,
+        batch_end_seq,
+        receipt_bytes,
+        chio_kernel_core::evidence_verify::CheckpointSigner::new(&signer)
+            .test_expect("test checkpoint signer"),
+    )
+    .test_expect("build test checkpoint")
+}
+
 /// `keypair` as a signer for `role`.
 pub(crate) fn role_signer(role: AuthorityRole, keypair: &Keypair) -> RoleSigner {
     RoleSigner::new(role, Arc::new(keypair.clone()))
 }
 
 /// The role enrollment of a test receipt store: the test kernel signs
-/// receipts, the test checkpoint key signs checkpoints, and the test
-/// capability authority plus `capability_issuers` issue capabilities and sign
+/// receipts, the test checkpoint key signs checkpoints, the test trust
+/// service's attestation key signs attesting exports, and the test capability
+/// authority plus `capability_issuers` issue capabilities and sign
 /// capability-role exports.
 pub(crate) fn test_store_role_keys(capability_issuers: &[PublicKey]) -> Arc<DisjointRoleKeys> {
     let mut pins = vec![
@@ -135,6 +192,10 @@ pub(crate) fn test_store_role_keys(capability_issuers: &[PublicKey]) -> Arc<Disj
         (
             AuthorityRole::Checkpoint,
             test_checkpoint_keypair().public_key(),
+        ),
+        (
+            AuthorityRole::TrustServiceAttestation,
+            test_trust_service_attestation_keypair().public_key(),
         ),
         (
             AuthorityRole::Capability,
@@ -350,6 +411,29 @@ pub(crate) fn write_trust_service_authority_seed(receipt_db_path: &Path) -> Path
     authority_seed_path
 }
 
+/// `trust serve` arguments enrolling the test kernel's Receipt key, the key
+/// every support receipt maker signs with.
+pub(crate) fn trusted_receipt_key_args() -> Vec<String> {
+    vec![
+        "--trusted-receipt-key".to_string(),
+        test_kernel_keypair().public_key().to_text(),
+    ]
+}
+
+/// The test trust service's attestation seed file beside `receipt_db_path`,
+/// written once and reused when the service restarts over the same store.
+pub(crate) fn trust_service_attestation_seed_file(receipt_db_path: &Path) -> String {
+    let path = receipt_db_path.with_file_name("trust-service-attestation.seed");
+    if path.exists() {
+        return path.to_str().test_expect("seed path is utf8").to_owned();
+    }
+    write_role_seed_file(
+        &path,
+        AuthorityRole::TrustServiceAttestation,
+        &TEST_TRUST_SERVICE_ATTESTATION_SEED,
+    )
+}
+
 pub(crate) fn spawn_trust_service(
     listen: std::net::SocketAddr,
     service_token: &str,
@@ -383,8 +467,11 @@ pub(crate) fn spawn_trust_service(
             &super::trust_access::write_access_config(service_token, &[]),
             "--policy",
             policy_path.to_str().expect("policy path"),
+            "--trust-service-attestation-seed-file",
+            &trust_service_attestation_seed_file(receipt_db_path),
         ])
         .args(capital_authority_key_args())
+        .args(trusted_receipt_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
