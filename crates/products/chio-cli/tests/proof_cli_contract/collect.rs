@@ -13,6 +13,10 @@ fn proof_collect_outputs_servable_bundle_for_passport_artifacts() {
     let output = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",
@@ -90,6 +94,10 @@ fn proof_collect_outputs_servable_bundle_for_passport_artifacts() {
     let export_output = chio(&[
         "proof",
         "export",
+        "--bundle-issuer-seed-file",
+        export_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        export_dsse_seed_file(),
         out_dir.as_str(),
         "--out",
         archive.as_str(),
@@ -109,10 +117,10 @@ fn proof_collect_accepts_launch_documented_collection_kinds() {
             "claim.transaction.passport_root_verified",
         ),
         (
-            "replay",
-            "fixtures/proof-room/commerce-payments/offline-psp-valid",
-            Some("commerce"),
-            "claim.commerce.order_replay_consistent",
+            "transaction-passport",
+            "fixtures/proof-room/public-settlement/valid-offline-finality",
+            Some("settlement"),
+            "claim.public_settlement.finality_verified",
         ),
         (
             "buyer-package",
@@ -129,6 +137,10 @@ fn proof_collect_accepts_launch_documented_collection_kinds() {
         let output = chio(&[
             "proof",
             "collect",
+            "--bundle-issuer-seed-file",
+            collect_issuer_seed_file(),
+            "--bundle-dsse-seed-file",
+            collect_dsse_seed_file(),
             "--kind",
             kind,
             "--artifact-dir",
@@ -169,6 +181,10 @@ fn proof_collect_binds_bundle_signature_to_manifest_trust_roots() {
     let collect = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",
@@ -191,321 +207,80 @@ fn proof_collect_binds_bundle_signature_to_manifest_trust_roots() {
 }
 
 #[test]
-fn proof_collect_requires_configured_bundle_signer() {
+fn proof_collect_refuses_a_seed_bound_to_another_role() {
     let tempdir = tempfile::tempdir().test_expect("tempdir");
     let artifact_dir = workspace_root().join("fixtures/proof-room/minimal-passport/valid");
     let out_path = tempdir.path().join("collected-passport");
-    let mut command = chio_command();
-    let output = command
-        .env_remove("CHIO_PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX")
-        .args([
-            "proof",
-            "collect",
-            "--kind",
-            "transaction-passport",
-            "--artifact-dir",
-            utf8_path(&artifact_dir).as_str(),
-            "--out",
-            utf8_path(&out_path).as_str(),
-        ])
-        .output()
-        .test_expect("proof collect runs");
+    let output = chio(&[
+        "proof",
+        "collect",
+        "--bundle-issuer-seed-file",
+        collect_dsse_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
+        "--kind",
+        "transaction-passport",
+        "--artifact-dir",
+        utf8_path(&artifact_dir).as_str(),
+        "--out",
+        utf8_path(&out_path).as_str(),
+    ]);
 
     assert_failure(
         &output,
-        "proof collect requires CHIO_PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX",
+        "--bundle-issuer-seed-file is not a usable proof_bundle_issuer seed",
     );
     assert!(!out_path.join("bundle-signature.dsse.json").exists());
 }
 
 #[test]
-fn proof_collect_ioa_web3_outputs_verifiable_commerce_settlement_bundle() {
-    let (tempdir, artifact_dir) = build_commerce_settlement_passport_bundle();
-    let out_path = tempdir.path().join("collected-ioa-web3");
+fn proof_collect_refuses_a_group_readable_seed_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let tempdir = tempfile::tempdir().test_expect("tempdir");
+    let artifact_dir = workspace_root().join("fixtures/proof-room/minimal-passport/valid");
+    let out_path = tempdir.path().join("collected-passport");
+    let issuer = write_role_seed_file(
+        &tempdir.path().join("issuer.seed"),
+        chio_core_types::crypto::AuthorityRole::ProofBundleIssuer,
+        &COLLECT_SIGNATURE_SEED,
+    );
+    std::fs::set_permissions(&issuer, std::fs::Permissions::from_mode(0o640))
+        .test_expect("loosen seed mode");
     let output = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        issuer.as_str(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
-        "ioa-web3",
+        "transaction-passport",
         "--artifact-dir",
         utf8_path(&artifact_dir).as_str(),
         "--out",
         utf8_path(&out_path).as_str(),
-        "--json",
     ]);
 
-    assert_success(&output);
-    let report: serde_json::Value =
-        serde_json::from_slice(&output.stdout).test_expect("collect report parses");
-    assert_eq!(
-        report.get("kind").and_then(serde_json::Value::as_str),
-        Some("ioa-web3")
-    );
-
-    let verify = chio(&[
-        "proof",
-        "verify",
-        utf8_path(&out_path).as_str(),
-        "--require",
-        "commerce",
-        "--require",
-        "settlement",
-    ]);
-    assert_success(&verify);
-    let stdout = stdout(verify);
-    assert!(stdout.contains("\"claim.commerce.order_replay_consistent\""));
-    assert!(stdout.contains("\"claim.public_settlement.finality_verified\""));
-}
-
-#[test]
-fn proof_collect_agent_web_envelope_outputs_verifiable_external_envelope_bundle() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let artifact_dir =
-        workspace_root().join("fixtures/proof-room/agent-web/valid-webhook-cloudevents");
-    let out_path = tempdir.path().join("collected-agent-web-envelope");
-    let output = chio(&[
-        "proof",
-        "collect",
-        "--kind",
-        "agent-web-envelope",
-        "--artifact-dir",
-        utf8_path(&artifact_dir).as_str(),
-        "--out",
-        utf8_path(&out_path).as_str(),
-        "--json",
-    ]);
-
-    assert_success(&output);
-    let report: serde_json::Value =
-        serde_json::from_slice(&output.stdout).test_expect("collect report parses");
-    assert_eq!(
-        report.get("kind").and_then(serde_json::Value::as_str),
-        Some("agent-web-envelope")
-    );
-
-    let verify = chio(&[
-        "proof",
-        "verify",
-        utf8_path(&out_path).as_str(),
-        "--require",
-        "external-envelope",
-    ]);
-    assert_success(&verify);
-    let stdout = stdout(verify);
-    assert!(stdout.contains("\"claim.agent_web.external_subject_digest_bound\""));
-}
-
-#[test]
-fn proof_collect_agent_web_envelope_requires_durable_replay_store() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let artifact_dir =
-        workspace_root().join("fixtures/proof-room/agent-web/valid-webhook-cloudevents");
-    let out_path = tempdir.path().join("collected-agent-web-envelope");
-    let output = chio_command()
-        .env_remove("CHIO_AGENT_WEB_REPLAY_STORE_PATH")
-        .arg("proof")
-        .arg("collect")
-        .arg("--kind")
-        .arg("agent-web-envelope")
-        .arg("--artifact-dir")
-        .arg(artifact_dir)
-        .arg("--out")
-        .arg(out_path)
-        .arg("--json")
-        .output()
-        .test_expect("proof collect runs");
-
-    assert!(!output.status.success());
-    let stderr = String::from_utf8(output.stderr).test_expect("stderr is utf8");
-    assert!(
-        stderr.contains("CHIO_AGENT_WEB_REPLAY_STORE_PATH must be set and non-empty"),
-        "unexpected proof collect error: {stderr}"
-    );
-}
-
-#[test]
-fn proof_collect_consumes_replay_while_proof_verify_remains_idempotent() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let artifact_dir =
-        workspace_root().join("fixtures/proof-room/agent-web/valid-webhook-cloudevents");
-    let out_path = tempdir.path().join("collected-agent-web-envelope");
-    let second_out_path = tempdir.path().join("second-collected-agent-web-envelope");
-    let replay_store_path = tempdir.path().join("agent-web-replay.sqlite");
-    let collect = chio_command()
-        .env("CHIO_AGENT_WEB_REPLAY_STORE_PATH", &replay_store_path)
-        .arg("proof")
-        .arg("collect")
-        .arg("--kind")
-        .arg("agent-web-envelope")
-        .arg("--artifact-dir")
-        .arg(&artifact_dir)
-        .arg("--out")
-        .arg(&out_path)
-        .arg("--json")
-        .output()
-        .test_expect("proof collect runs");
-    assert_success(&collect);
-
-    let verify = chio_command()
-        .env("CHIO_AGENT_WEB_REPLAY_STORE_PATH", &replay_store_path)
-        .arg("proof")
-        .arg("verify")
-        .arg(&out_path)
-        .arg("--require")
-        .arg("external-envelope")
-        .output()
-        .test_expect("proof verify runs");
-    assert_success(&verify);
-
-    let repeated_verify = chio_command()
-        .env("CHIO_AGENT_WEB_REPLAY_STORE_PATH", &replay_store_path)
-        .arg("proof")
-        .arg("verify")
-        .arg(&out_path)
-        .arg("--require")
-        .arg("external-envelope")
-        .output()
-        .test_expect("repeated proof verify runs");
-    assert_success(&repeated_verify);
-
-    let second_collect = chio_command()
-        .env("CHIO_AGENT_WEB_REPLAY_STORE_PATH", replay_store_path)
-        .arg("proof")
-        .arg("collect")
-        .arg("--kind")
-        .arg("agent-web-envelope")
-        .arg("--artifact-dir")
-        .arg(artifact_dir)
-        .arg("--out")
-        .arg(second_out_path)
-        .arg("--json")
-        .output()
-        .test_expect("second proof collect runs");
-    assert!(!second_collect.status.success());
-    let stderr = String::from_utf8(second_collect.stderr).test_expect("stderr is utf8");
-    assert!(
-        stderr.contains("replayed Standard Webhooks id"),
-        "unexpected second proof collect error: {stderr}"
-    );
-}
-
-#[test]
-fn proof_collect_late_seal_failure_does_not_consume_replay() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let artifact_dir =
-        workspace_root().join("fixtures/proof-room/agent-web/valid-webhook-cloudevents");
-    let failed_out_path = tempdir.path().join("failed-agent-web-collection");
-    let retry_out_path = tempdir.path().join("retried-agent-web-collection");
-    let replay_store_path = tempdir.path().join("agent-web-replay.sqlite");
-
-    let failed_collect = chio_command()
-        .env("CHIO_AGENT_WEB_REPLAY_STORE_PATH", &replay_store_path)
-        .env_remove("CHIO_PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX")
-        .arg("proof")
-        .arg("collect")
-        .arg("--kind")
-        .arg("agent-web-envelope")
-        .arg("--artifact-dir")
-        .arg(&artifact_dir)
-        .arg("--out")
-        .arg(failed_out_path)
-        .arg("--json")
-        .output()
-        .test_expect("proof collect with missing signer runs");
     assert_failure(
-        &failed_collect,
-        "proof collect requires CHIO_PROOF_COLLECT_BUNDLE_SIGNER_SEED_HEX",
+        &output,
+        "--bundle-issuer-seed-file is not a usable proof_bundle_issuer seed",
     );
-
-    let retry = chio_command()
-        .env("CHIO_AGENT_WEB_REPLAY_STORE_PATH", replay_store_path)
-        .arg("proof")
-        .arg("collect")
-        .arg("--kind")
-        .arg("agent-web-envelope")
-        .arg("--artifact-dir")
-        .arg(artifact_dir)
-        .arg("--out")
-        .arg(retry_out_path)
-        .arg("--json")
-        .output()
-        .test_expect("proof collect retry runs");
-    assert_success(&retry);
-}
-
-#[test]
-fn proof_collect_disclosure_agent_web_envelope_outputs_verifiable_combined_bundle() {
-    let (tempdir, artifact_dir) = build_disclosure_agent_web_bundle();
-    let out_path = tempdir
-        .path()
-        .join("collected-disclosure-agent-web-envelope");
-    let output = chio(&[
-        "proof",
-        "collect",
-        "--kind",
-        "disclosure-agent-web-envelope",
-        "--artifact-dir",
-        utf8_path(&artifact_dir).as_str(),
-        "--out",
-        utf8_path(&out_path).as_str(),
-        "--json",
-    ]);
-
-    assert_success(&output);
-    let report: serde_json::Value =
-        serde_json::from_slice(&output.stdout).test_expect("collect report parses");
-    assert_eq!(
-        report.get("kind").and_then(serde_json::Value::as_str),
-        Some("disclosure-agent-web-envelope")
-    );
-
-    let verify = chio(&[
-        "proof",
-        "verify",
-        utf8_path(&out_path).as_str(),
-        "--require",
-        "disclosure",
-        "--require",
-        "external-envelope",
-    ]);
-    assert_success(&verify);
-    let stdout = stdout(verify);
-    assert!(stdout.contains("\"claim.disclosure.lineage_subgraph_bound\""));
-    assert!(stdout.contains("\"claim.agent_web.external_subject_digest_bound\""));
-}
-
-#[test]
-fn proof_collect_disclosure_agent_web_envelope_rejects_missing_disclosure_family() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let artifact_dir =
-        workspace_root().join("fixtures/proof-room/agent-web/valid-webhook-cloudevents");
-    let out_path = tempdir
-        .path()
-        .join("collected-disclosure-agent-web-missing-disclosure");
-    let output = chio(&[
-        "proof",
-        "collect",
-        "--kind",
-        "disclosure-agent-web-envelope",
-        "--artifact-dir",
-        utf8_path(&artifact_dir).as_str(),
-        "--out",
-        utf8_path(&out_path).as_str(),
-        "--json",
-    ]);
-
-    assert_failure(&output, "required proof claim family missing: disclosure");
+    assert!(!out_path.join("bundle-signature.dsse.json").exists());
 }
 
 #[test]
 fn proof_collect_binds_catalog_semantic_negative_cases() {
     let tempdir = tempfile::tempdir().test_expect("tempdir");
     let artifact_dir =
-        workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let out_path = tempdir.path().join("collected-commerce-passport");
+        workspace_root().join("fixtures/proof-room/public-settlement/valid-offline-finality");
+    let out_path = tempdir.path().join("collected-settlement-passport");
     let output = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",
@@ -525,23 +300,23 @@ fn proof_collect_binds_catalog_semantic_negative_cases() {
         .and_then(|negative_cases| {
             negative_cases.iter().find(|negative_case| {
                 negative_case.get("id").and_then(serde_json::Value::as_str)
-                    == Some("commerce-payment-wrong-merchant")
+                    == Some("public-settlement-wrong-chain-id")
             })
         })
-        .test_expect("collected commerce bundle includes catalog semantic negative case");
+        .test_expect("collected settlement bundle includes catalog semantic negative case");
     assert_eq!(
         negative_case
             .get("path")
             .and_then(serde_json::Value::as_str),
-        Some("negatives/catalog/commerce-payment-wrong-merchant/transaction-passport.json")
+        Some("negatives/catalog/public-settlement-wrong-chain-id/transaction-passport.json")
     );
     assert!(out_path
-        .join("negatives/catalog/commerce-payment-wrong-merchant/transaction-passport.json")
+        .join("negatives/catalog/public-settlement-wrong-chain-id/transaction-passport.json")
         .is_file());
     assert!(negative_case
         .get("observed_failure_code")
         .and_then(serde_json::Value::as_str)
-        .is_some_and(|code| code.contains("proof-room.negative.payment-merchant-mismatch")));
+        .is_some_and(|code| code.contains("proof-room.negative.settlement-chain-id-mismatch")));
 
     let serve_output = chio(&[
         "proof",
@@ -559,11 +334,15 @@ fn proof_collect_binds_catalog_semantic_negative_cases() {
 fn proof_collect_preserves_domain_claims_in_manifest() {
     let tempdir = tempfile::tempdir().test_expect("tempdir");
     let artifact_dir =
-        workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let out_path = tempdir.path().join("collected-commerce-passport");
+        workspace_root().join("fixtures/proof-room/public-settlement/valid-offline-finality");
+    let out_path = tempdir.path().join("collected-settlement-passport");
     let output = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",
@@ -592,20 +371,20 @@ fn proof_collect_preserves_domain_claims_in_manifest() {
     )
     .test_expect("collected ui report parses");
 
-    let verified_commerce_claim = verifier_report["family_reports"]
+    let verified_settlement_claim = verifier_report["family_reports"]
         .as_array()
         .test_expect("family reports array")
         .iter()
         .flat_map(|report| report["verified_claims"].as_array().into_iter().flatten())
         .filter_map(serde_json::Value::as_str)
-        .find(|claim| claim.starts_with("claim.commerce."))
-        .test_expect("commerce verifier report includes commerce claim");
+        .find(|claim| claim.starts_with("claim.public_settlement."))
+        .test_expect("settlement verifier report includes settlement claim");
     let checker_provenance = verifier_report["checker_provenance"]
         .as_array()
         .test_expect("collected verifier report includes checker provenance");
     assert!(checker_provenance.iter().any(|entry| {
-        entry["claim_id"] == verified_commerce_claim
-            && entry["checker"] == "chio proof verify --require commerce"
+        entry["claim_id"] == verified_settlement_claim
+            && entry["checker"] == "chio proof verify --require settlement"
     }));
     let manifest_claims = manifest["claims"]
         .as_array()
@@ -613,23 +392,23 @@ fn proof_collect_preserves_domain_claims_in_manifest() {
         .iter()
         .filter_map(|claim| claim["claim_id"].as_str())
         .collect::<BTreeSet<_>>();
-    assert!(manifest_claims.contains(verified_commerce_claim));
+    assert!(manifest_claims.contains(verified_settlement_claim));
     let rendered_claims = ui_report["rendered_claims"]
         .as_array()
         .test_expect("ui rendered claims array")
         .iter()
         .filter_map(|claim| claim["claim_id"].as_str())
         .collect::<BTreeSet<_>>();
-    assert!(rendered_claims.contains(verified_commerce_claim));
-    let rendered_commerce_claim = ui_report["rendered_claims"]
+    assert!(rendered_claims.contains(verified_settlement_claim));
+    let rendered_settlement_claim = ui_report["rendered_claims"]
         .as_array()
         .test_expect("ui rendered claims array")
         .iter()
-        .find(|claim| claim["claim_id"] == verified_commerce_claim)
-        .test_expect("ui renders commerce claim");
+        .find(|claim| claim["claim_id"] == verified_settlement_claim)
+        .test_expect("ui renders settlement claim");
     assert_eq!(
-        rendered_commerce_claim["checker"].as_str(),
-        Some("chio proof verify --require commerce")
+        rendered_settlement_claim["checker"].as_str(),
+        Some("chio proof verify --require settlement")
     );
 }
 
@@ -637,20 +416,19 @@ fn proof_collect_preserves_domain_claims_in_manifest() {
 fn proof_collect_rejects_catalog_negative_fixture_expected_failure_mismatch() {
     let tempdir = tempfile::tempdir().test_expect("tempdir");
     let installed_root = tempdir.path().join("installed-proof-room");
-    let installed_fixture = installed_root.join("commerce-payments/payment-wrong-merchant");
-    let installed_metadata = installed_root.join("commerce-payments/negatives");
-    let source =
-        workspace_root().join("fixtures/proof-room/commerce-payments/payment-wrong-merchant");
+    let installed_fixture = installed_root.join("public-settlement/wrong-chain-id");
+    let installed_metadata = installed_root.join("public-settlement/negatives");
+    let source = workspace_root().join("fixtures/proof-room/public-settlement/wrong-chain-id");
     copy_dir_all(&source, &installed_fixture).test_expect("copy installed negative fixture");
     std::fs::create_dir_all(&installed_metadata).test_expect("create negative metadata directory");
     std::fs::write(
-        installed_metadata.join("payment-wrong-merchant.json"),
+        installed_metadata.join("wrong-chain-id.json"),
         serde_json::json!({
-            "schema": "chio.commerce.negative-fixture.v1",
-            "id": "payment-wrong-merchant",
-            "claim_ref": "claim.commerce.payment_lifecycle_bound",
-            "base_fixture": "fixtures/proof-room/commerce-payments/offline-psp-valid/transaction-passport.json",
-            "case": "PaymentWrongMerchant",
+            "schema": "chio.public-settlement.negative-fixture.v1",
+            "id": "wrong-chain-id",
+            "claim_ref": "claim.public_settlement.chain_context_verified",
+            "base_fixture": "fixtures/proof-room/public-settlement/valid-offline-finality/settlement-proof-bundle.json",
+            "case": "WrongChainId",
             "expected_failure_code": "expected failure that does not occur"
         })
         .to_string(),
@@ -662,10 +440,10 @@ fn proof_collect_rejects_catalog_negative_fixture_expected_failure_mismatch() {
             "schema": "chio.proof-room.fixture-root-catalog.v1",
             "fixtures": [
                 {
-                    "id": "commerce-payment-wrong-merchant",
+                    "id": "public-settlement-wrong-chain-id",
                     "kind": "negative-transaction-passport",
-                    "path": "commerce-payments/payment-wrong-merchant",
-                    "description": "Packaged commerce payment mismatch fixture"
+                    "path": "public-settlement/wrong-chain-id",
+                    "description": "Packaged public settlement chain id mismatch fixture"
                 }
             ]
         })
@@ -673,13 +451,19 @@ fn proof_collect_rejects_catalog_negative_fixture_expected_failure_mismatch() {
     )
     .test_expect("write installed fixture catalog");
     let artifact_dir =
-        workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let out_path = tempdir.path().join("collected-commerce-passport");
+        workspace_root().join("fixtures/proof-room/public-settlement/valid-offline-finality");
+    let out_path = tempdir.path().join("collected-settlement-passport");
 
     let output = chio_command()
         .env("CHIO_PROOF_FIXTURE_ROOT", &installed_root)
         .arg("proof")
         .arg("collect")
+        .args([
+            "--bundle-issuer-seed-file",
+            collect_issuer_seed_file(),
+            "--bundle-dsse-seed-file",
+            collect_dsse_seed_file(),
+        ])
         .arg("--kind")
         .arg("transaction-passport")
         .arg("--artifact-dir")
@@ -700,21 +484,20 @@ fn proof_collect_rejects_catalog_negative_fixture_expected_failure_mismatch() {
 fn proof_collect_rejects_catalog_negative_fixture_failure_prefix() {
     let tempdir = tempfile::tempdir().test_expect("tempdir");
     let installed_root = tempdir.path().join("installed-proof-room");
-    let installed_fixture = installed_root.join("commerce-payments/payment-wrong-merchant");
-    let installed_metadata = installed_root.join("commerce-payments/negatives");
-    let source =
-        workspace_root().join("fixtures/proof-room/commerce-payments/payment-wrong-merchant");
+    let installed_fixture = installed_root.join("public-settlement/wrong-chain-id");
+    let installed_metadata = installed_root.join("public-settlement/negatives");
+    let source = workspace_root().join("fixtures/proof-room/public-settlement/wrong-chain-id");
     copy_dir_all(&source, &installed_fixture).test_expect("copy installed negative fixture");
     std::fs::create_dir_all(&installed_metadata).test_expect("create negative metadata directory");
     std::fs::write(
-        installed_metadata.join("payment-wrong-merchant.json"),
+        installed_metadata.join("wrong-chain-id.json"),
         serde_json::json!({
-            "schema": "chio.commerce.negative-fixture.v1",
-            "id": "payment-wrong-merchant",
-            "claim_ref": "claim.commerce.payment_lifecycle_bound",
-            "base_fixture": "fixtures/proof-room/commerce-payments/offline-psp-valid/transaction-passport.json",
-            "case": "PaymentWrongMerchant",
-            "expected_failure_code": "proof-room.negative.payment-merchant"
+            "schema": "chio.public-settlement.negative-fixture.v1",
+            "id": "wrong-chain-id",
+            "claim_ref": "claim.public_settlement.chain_context_verified",
+            "base_fixture": "fixtures/proof-room/public-settlement/valid-offline-finality/settlement-proof-bundle.json",
+            "case": "WrongChainId",
+            "expected_failure_code": "proof-room.negative.settlement-chain-id"
         })
         .to_string(),
     )
@@ -725,10 +508,10 @@ fn proof_collect_rejects_catalog_negative_fixture_failure_prefix() {
             "schema": "chio.proof-room.fixture-root-catalog.v1",
             "fixtures": [
                 {
-                    "id": "commerce-payment-wrong-merchant",
+                    "id": "public-settlement-wrong-chain-id",
                     "kind": "negative-transaction-passport",
-                    "path": "commerce-payments/payment-wrong-merchant",
-                    "description": "Packaged commerce payment mismatch fixture"
+                    "path": "public-settlement/wrong-chain-id",
+                    "description": "Packaged public settlement chain id mismatch fixture"
                 }
             ]
         })
@@ -736,13 +519,19 @@ fn proof_collect_rejects_catalog_negative_fixture_failure_prefix() {
     )
     .test_expect("write installed fixture catalog");
     let artifact_dir =
-        workspace_root().join("fixtures/proof-room/commerce-payments/offline-psp-valid");
-    let out_path = tempdir.path().join("collected-commerce-passport");
+        workspace_root().join("fixtures/proof-room/public-settlement/valid-offline-finality");
+    let out_path = tempdir.path().join("collected-settlement-passport");
 
     let output = chio_command()
         .env("CHIO_PROOF_FIXTURE_ROOT", &installed_root)
         .arg("proof")
         .arg("collect")
+        .args([
+            "--bundle-issuer-seed-file",
+            collect_issuer_seed_file(),
+            "--bundle-dsse-seed-file",
+            collect_dsse_seed_file(),
+        ])
         .arg("--kind")
         .arg("transaction-passport")
         .arg("--artifact-dir")
@@ -756,7 +545,7 @@ fn proof_collect_rejects_catalog_negative_fixture_failure_prefix() {
         &output,
         "catalog negative proof fixture failed for the wrong reason",
     );
-    assert_failure(&output, "proof-room.negative.payment-merchant-mismatch");
+    assert_failure(&output, "proof-room.negative.settlement-chain-id-mismatch");
 }
 
 #[test]
@@ -768,6 +557,10 @@ fn proof_collect_binds_runtime_catalog_semantic_negative_cases() {
     let output = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",
@@ -834,53 +627,6 @@ fn proof_collect_binds_runtime_catalog_semantic_negative_cases() {
 }
 
 #[test]
-fn proof_collect_binds_risk_catalog_semantic_negative_cases() {
-    let tempdir = tempfile::tempdir().test_expect("tempdir");
-    let artifact_dir =
-        workspace_root().join("fixtures/proof-room/enterprise-export/standalone-risk-comptroller");
-    let out_path = tempdir.path().join("collected-risk-passport");
-    let output = chio(&[
-        "proof",
-        "collect",
-        "--kind",
-        "transaction-passport",
-        "--artifact-dir",
-        utf8_path(&artifact_dir).as_str(),
-        "--out",
-        utf8_path(&out_path).as_str(),
-    ]);
-    assert_success(&output);
-
-    let manifest: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(out_path.join("manifest.json")).test_expect("read collected manifest"),
-    )
-    .test_expect("collected manifest parses");
-    let negative_case = manifest
-        .get("negative_cases")
-        .and_then(serde_json::Value::as_array)
-        .and_then(|negative_cases| {
-            negative_cases.iter().find(|negative_case| {
-                negative_case.get("id").and_then(serde_json::Value::as_str)
-                    == Some("enterprise-double-consumed-reserve")
-            })
-        })
-        .test_expect("collected risk bundle includes catalog semantic negative case");
-    assert_eq!(
-        negative_case
-            .get("path")
-            .and_then(serde_json::Value::as_str),
-        Some("negatives/catalog/enterprise-double-consumed-reserve/transaction-passport.json")
-    );
-    assert!(out_path
-        .join("negatives/catalog/enterprise-double-consumed-reserve/transaction-passport.json")
-        .is_file());
-    assert!(negative_case
-        .get("observed_failure_code")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|code| code.contains("proof-room.negative.risk-reserve-double-consumption")));
-}
-
-#[test]
 fn proof_assemble_writes_deterministic_verifiable_passport_roots() {
     let tempdir = tempfile::tempdir().test_expect("tempdir");
     let source = workspace_root().join("fixtures/proof-room/minimal-passport/valid");
@@ -906,6 +652,8 @@ fn proof_assemble_writes_deterministic_verifiable_passport_roots() {
         let output = chio(&[
             "proof",
             "assemble",
+            "--bundle-issuer-seed-file",
+            collect_issuer_seed_file(),
             "--artifact-dir",
             utf8_path(&artifact_dir).as_str(),
             "--verifier-policy",
@@ -964,6 +712,8 @@ fn proof_assemble_rejects_reserved_roots_without_partial_output() {
     let output = chio(&[
         "proof",
         "assemble",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
         "--artifact-dir",
         utf8_path(&artifact_dir).as_str(),
         "--verifier-policy",
@@ -1005,6 +755,8 @@ fn proof_assemble_rejects_missing_required_receipt_without_partial_output() {
     let output = chio(&[
         "proof",
         "assemble",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
         "--artifact-dir",
         utf8_path(&artifact_dir).as_str(),
         "--verifier-policy",
@@ -1053,6 +805,8 @@ fn proof_assemble_outputs_runtime_security_bundle_verifiable_by_runtime_requirem
     let assemble = chio(&[
         "proof",
         "assemble",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
         "--artifact-dir",
         utf8_path(&artifact_dir).as_str(),
         "--verifier-policy",
@@ -1145,6 +899,10 @@ fn proof_collect_derives_receipt_coverage_for_each_terminal_status() {
     let output = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",
@@ -1255,6 +1013,10 @@ fn proof_collect_rejects_unsafe_receipt_coverage_node_path() {
     let output = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",
@@ -1321,6 +1083,10 @@ fn proof_collect_records_receipt_coverage_exclusions_for_missing_terminal_status
     let output = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",
@@ -1378,6 +1144,10 @@ fn proof_collect_rejects_existing_output_directory() {
     let output = chio(&[
         "proof",
         "collect",
+        "--bundle-issuer-seed-file",
+        collect_issuer_seed_file(),
+        "--bundle-dsse-seed-file",
+        collect_dsse_seed_file(),
         "--kind",
         "transaction-passport",
         "--artifact-dir",

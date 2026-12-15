@@ -1160,28 +1160,21 @@ fn post_bytes(
     bytes: &[u8],
 ) -> Result<serde_json::Value, CliError> {
     let endpoint = format!("{}{path}", base_url.trim_end_matches('/'));
-    // CHIO_EGRESS_LINT_ALLOW_DIRECT_UREQ: operator CLI request to the --control-url venue the
-    // operator named
-    let response = match ureq::post(&endpoint)
-        .timeout(std::time::Duration::from_secs(30))
-        .set("authorization", &format!("Bearer {token}"))
-        .set("content-type", "application/json")
-        .send_bytes(bytes)
-    {
-        Ok(response) => response,
-        Err(ureq::Error::Status(status, response)) => {
+    let response = match super::finding_http::post_json(&endpoint, token, bytes) {
+        Ok(super::finding_http::Reply::Success(response)) => response,
+        Ok(super::finding_http::Reply::Status(status, response)) => {
             let _ = response;
             return Err(CliError::transport_error(format!(
                 "operator request to {path} failed with HTTP {status}"
             )));
         }
-        Err(ureq::Error::Transport(error)) => {
+        Err(error) => {
             return Err(CliError::transport_error(format!(
                 "operator request to {path} failed: {error}"
             )));
         }
     };
-    let body = crate::input::read_stream(response.into_reader(), 1024 * 1024)?;
+    let body = crate::input::read_stream(super::finding_http::into_reader(response), 1024 * 1024)?;
     if body.is_empty() {
         return Ok(serde_json::json!({}));
     }

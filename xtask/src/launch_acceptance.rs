@@ -16,55 +16,6 @@ const ACCEPTANCE_REPORT_SCHEMA: &str = "chio.proof-room.launch-acceptance-report
 const HOMEPAGE_COPY_MAP_SCHEMA: &str = "chio.proof-room.homepage-copy-map.v1";
 const NON_CLAIMS_SCHEMA: &str = "chio.proof-room.non-claims.v1";
 const NEGATIVE_CATALOG_SCHEMA: &str = "chio.proof-room.negative-catalog.v1";
-const AGENT_WEB_STAGE_ID: &str = "disclosure-and-agent-web-envelope";
-const AGENT_WEB_STANDARDS_SIGNOFF_PATH: &str =
-    "docs/standards/CHIO_AGENT_WEB_STANDARDS_SIGNOFF.json";
-const AGENT_WEB_STANDARDS_SIGNOFF_SCHEMA: &str = "chio.agent-web.standards-signoff.v1";
-const AGENT_WEB_PROJECTION_MANIFEST_SCHEMA: &str = "chio.agent-web.external-projection-manifest.v1";
-const REQUIRED_AGENT_WEB_SIGNOFF_TERMS: [&str; 4] =
-    ["standard", "compatible", "native", "universal"];
-const REQUIRED_AGENT_WEB_PROTOCOLS: [&str; 30] = [
-    "a2a",
-    "acp-client",
-    "acp-commerce",
-    "ag-ui",
-    "ap2",
-    "asyncapi",
-    "bbs",
-    "browser-automation",
-    "gmail-api",
-    "cloudevents",
-    "dsse",
-    "google-calendar-api",
-    "graphql-http",
-    "in-toto",
-    "kubernetes-admission",
-    "mcp",
-    "oauth2",
-    "oci",
-    "openapi",
-    "openid-connect",
-    "rpa",
-    "scim",
-    "sd-jwt-vc",
-    "sigstore",
-    "slack",
-    "slsa-provenance",
-    "spiffe",
-    "standard-webhooks",
-    "vc",
-    "x402",
-];
-const REQUIRED_AGENT_WEB_NEGATIVE_IDS: [&str; 8] = [
-    "agent-web-external-digest-mismatch",
-    "agent-web-missing-required-signature",
-    "agent-web-unsupported-claim-not-limited",
-    "agent-web-sidecar-claim-marked-native",
-    "agent-web-x402-detached-from-order",
-    "agent-web-ap2-detached-from-order",
-    "agent-web-oci-tag-only-ref",
-    "agent-web-slsa-unverified-provenance",
-];
 const REQUIRED_PRODUCT_OVERLAY_NEGATIVE_IDS: [&str; 3] = [
     "product-private-credential-required",
     "product-plugin-cached-verdict",
@@ -75,26 +26,15 @@ const PRODUCT_OVERLAY_NEGATIVE_ROOT: &str = "fixtures/proof-room/product-overlay
 const VERDICT_VERIFIED: &str = "verified";
 const VERDICT_FAILED: &str = "failed";
 const VERDICT_SCHEMA_ONLY_UNVERIFIED: &str = "schema-only-unverified";
-const DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS: &str =
-    "e8da63a40ca687c87cfce05cb24a786c7e75cc49c70db5573f026f1c6a86ceaa";
 
-const STAGES: [StageSpec; 4] = [
+const STAGES: [StageSpec; 2] = [
     StageSpec {
         fixture_id: "single-call-authority",
         source: "fixtures/proof-room/first-run/single-call-authority/proof-room-bundle",
     },
     StageSpec {
-        fixture_id: "commerce-transaction-passport",
-        source: "fixtures/proof-room/public-stages/commerce-transaction-passport/proof-room-bundle",
-    },
-    StageSpec {
         fixture_id: "recursive-runtime-swarm",
         source: "fixtures/proof-room/public-stages/recursive-runtime-swarm/proof-room-bundle",
-    },
-    StageSpec {
-        fixture_id: "disclosure-and-agent-web-envelope",
-        source:
-            "fixtures/proof-room/public-stages/disclosure-and-agent-web-envelope/proof-room-bundle",
     },
 ];
 
@@ -114,7 +54,6 @@ struct StageEvidence {
     transaction_passport_sha256: String,
     evidence_graph_sha256: String,
     negative_cases: Vec<Value>,
-    agent_web_exit_gate: Option<Value>,
 }
 
 struct CommandRecord {
@@ -301,12 +240,6 @@ fn copy_and_validate_stages(root: &Path, out: &Path) -> Result<Vec<StageEvidence
             }
         }
 
-        let agent_web_exit_gate = if spec.fixture_id == AGENT_WEB_STAGE_ID {
-            Some(validate_agent_web_exit_gate(root, &source, negative_cases)?)
-        } else {
-            None
-        };
-
         stages.push(StageEvidence {
             fixture_id: spec.fixture_id,
             output_path: format!("stages/{}/proof-room-bundle", spec.fixture_id),
@@ -318,146 +251,9 @@ fn copy_and_validate_stages(root: &Path, out: &Path) -> Result<Vec<StageEvidence
             transaction_passport_sha256: sha256_file(&transaction_passport_path)?,
             evidence_graph_sha256: sha256_file(&evidence_graph_path)?,
             negative_cases: negative_cases.clone(),
-            agent_web_exit_gate,
         });
     }
     Ok(stages)
-}
-
-fn validate_agent_web_exit_gate(
-    root: &Path,
-    source: &Path,
-    negative_cases: &[Value],
-) -> Result<Value, XtaskError> {
-    let signoff = validate_agent_web_standards_signoff(root)?;
-
-    let mut source_protocols = BTreeSet::new();
-    let mut manifest_count = 0usize;
-    for entry in
-        fs::read_dir(source).map_err(|err| XtaskError::Io(crate::display_path(source), err))?
-    {
-        let entry = entry.map_err(|err| XtaskError::Io(crate::display_path(source), err))?;
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-        let Some(envelope_stem) = file_name.strip_suffix("-manifest.json") else {
-            continue;
-        };
-        let manifest = read_json(&path)?;
-        if manifest.get("schema").and_then(Value::as_str)
-            != Some(AGENT_WEB_PROJECTION_MANIFEST_SCHEMA)
-        {
-            continue;
-        }
-        let source_protocol = required_json_string(&manifest, "source_protocol", &path)?;
-        required_json_string(&manifest, "source_version", &path)?;
-        require_non_empty_json_array(&manifest, "claim_mapping", &path)?;
-        require_non_empty_json_array(&manifest, "unsupported_claims", &path)?;
-        require_non_empty_json_array(&manifest, "copy_limitations", &path)?;
-
-        let envelope_path = source.join(format!("{envelope_stem}-envelope.json"));
-        require_file(&envelope_path)?;
-        source_protocols.insert(source_protocol.to_string());
-        manifest_count += 1;
-    }
-
-    for protocol in REQUIRED_AGENT_WEB_PROTOCOLS {
-        if !source_protocols.contains(protocol) {
-            return Err(XtaskError::Validation(format!(
-                "Agent Web exit gate missing projection manifest for {protocol}"
-            )));
-        }
-    }
-
-    let negative_ids = negative_cases
-        .iter()
-        .filter_map(|case| case.get("id").and_then(Value::as_str))
-        .collect::<BTreeSet<_>>();
-    for case_id in REQUIRED_AGENT_WEB_NEGATIVE_IDS {
-        if !negative_ids.contains(case_id) {
-            return Err(XtaskError::Validation(format!(
-                "Agent Web exit gate missing negative fixture {case_id}"
-            )));
-        }
-    }
-
-    Ok(json!({
-        "verdict": "verified",
-        "standards_signoff_path": AGENT_WEB_STANDARDS_SIGNOFF_PATH,
-        "standards_signoff_status": signoff.status,
-        "standards_signoff_terms": signoff.terms,
-        "projection_manifest_schema": AGENT_WEB_PROJECTION_MANIFEST_SCHEMA,
-        "manifest_count": manifest_count,
-        "source_protocols": source_protocols.into_iter().collect::<Vec<_>>(),
-        "negative_case_ids": negative_ids.into_iter().collect::<Vec<_>>(),
-    }))
-}
-
-struct AgentWebStandardsSignoff {
-    status: String,
-    terms: Vec<String>,
-}
-
-fn validate_agent_web_standards_signoff(
-    root: &Path,
-) -> Result<AgentWebStandardsSignoff, XtaskError> {
-    let path = root.join(AGENT_WEB_STANDARDS_SIGNOFF_PATH);
-    require_file(&path)?;
-    let signoff = read_json(&path)?;
-    if signoff.get("schema").and_then(Value::as_str) != Some(AGENT_WEB_STANDARDS_SIGNOFF_SCHEMA) {
-        return Err(XtaskError::Validation(format!(
-            "{}: unsupported Agent Web standards sign-off schema",
-            crate::display_path(&path)
-        )));
-    }
-    let status = required_json_string(&signoff, "status", &path)?.to_string();
-    if status != "approved" {
-        return Err(XtaskError::Validation(format!(
-            "{}: Agent Web standards sign-off is not approved",
-            crate::display_path(&path)
-        )));
-    }
-    let terms = signoff
-        .get("terms")
-        .and_then(Value::as_array)
-        .ok_or_else(|| {
-            XtaskError::Validation(format!(
-                "{}: Agent Web standards sign-off terms missing",
-                crate::display_path(&path)
-            ))
-        })?
-        .iter()
-        .map(|term| {
-            term.as_str()
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| {
-                    XtaskError::Validation(format!(
-                        "{}: Agent Web standards sign-off term must be a string",
-                        crate::display_path(&path)
-                    ))
-                })
-        })
-        .collect::<Result<BTreeSet<_>, _>>()?;
-    for term in REQUIRED_AGENT_WEB_SIGNOFF_TERMS {
-        if !terms.contains(term) {
-            return Err(XtaskError::Validation(format!(
-                "{}: Agent Web standards sign-off missing term {term}",
-                crate::display_path(&path)
-            )));
-        }
-    }
-    require_non_empty_json_array(&signoff, "checked_public_surfaces", &path)?;
-    Ok(AgentWebStandardsSignoff {
-        status,
-        terms: REQUIRED_AGENT_WEB_SIGNOFF_TERMS
-            .iter()
-            .map(|term| (*term).to_string())
-            .collect(),
-    })
 }
 
 fn copy_roots_from_stage_zero(root: &Path, out: &Path) -> Result<(), XtaskError> {
@@ -507,21 +303,6 @@ fn write_homepage_copy_map(out: &Path) -> Result<(), XtaskError> {
         "schema": HOMEPAGE_COPY_MAP_SCHEMA,
         "copy_claims": [
             {
-                "copy_claim": "The trust network for autonomous commerce",
-                "claim_ids": [
-                    "claim.commerce.order_replay_consistent",
-                    "claim.commerce.payment_lifecycle_bound",
-                    "claim.commerce.mandate_allowance_bound",
-                    "claim.commerce.admission_gates_bound",
-                    "claim.commerce.settlement_lifecycle_bound",
-                    "claim.commerce.trust_market_context_bound",
-                    "claim.trust_market.provider_discovery_bound",
-                    "claim.trust_market.provider_selection_bound",
-                    "claim.public_settlement.order_binding_verified"
-                ],
-                "fixture_ids": ["commerce-transaction-passport"]
-            },
-            {
                 "copy_claim": "Proof layer",
                 "claim_ids": [
                     "claim.transaction.passport_root_verified",
@@ -530,16 +311,6 @@ fn write_homepage_copy_map(out: &Path) -> Result<(), XtaskError> {
                     "claim.proof_room.verifier_report_bound"
                 ],
                 "fixture_ids": ["single-call-authority"]
-            },
-            {
-                "copy_claim": "Emerging agent web",
-                "claim_ids": [
-                    "claim.agent_web.external_subject_digest_bound",
-                    "claim.agent_web.projection_manifest_bound",
-                    "claim.agent_web.unsupported_claims_limited",
-                    "claim.agent_web.sidecar_not_native_authority"
-                ],
-                "fixture_ids": ["disclosure-and-agent-web-envelope"]
             },
             {
                 "copy_claim": "Every action",
@@ -588,58 +359,6 @@ fn write_homepage_copy_map(out: &Path) -> Result<(), XtaskError> {
                     "claim.swarm.revocation_epoch_bound"
                 ],
                 "fixture_ids": ["recursive-runtime-swarm"]
-            },
-            {
-                "copy_claim": "Lineage",
-                "claim_ids": [
-                    "claim.disclosure.lineage_subgraph_bound",
-                    "claim.disclosure.leakage_ledger_complete"
-                ],
-                "fixture_ids": ["disclosure-and-agent-web-envelope"]
-            },
-            {
-                "copy_claim": "Selective disclosure",
-                "claim_ids": [
-                    "claim.disclosure.crypto_context_bound",
-                    "claim.disclosure.profile_context_policy_enforced",
-                    "claim.disclosure.lineage_subgraph_bound",
-                    "claim.disclosure.leakage_ledger_complete"
-                ],
-                "fixture_ids": ["disclosure-and-agent-web-envelope"]
-            },
-            {
-                "copy_claim": "Settlement context",
-                "claim_ids": [
-                    "claim.public_settlement.order_binding_verified",
-                    "claim.public_settlement.chain_context_verified",
-                    "claim.public_settlement.finality_verified",
-                    "claim.public_settlement.oracle_conversion_bound",
-                    "claim.public_settlement.dispute_posture_bound"
-                ],
-                "fixture_ids": ["commerce-transaction-passport"]
-            },
-            {
-                "copy_claim": "Across trust boundaries",
-                "claim_ids": [
-                    "claim.agent_web.external_subject_digest_bound",
-                    "claim.agent_web.projection_manifest_bound",
-                    "claim.agent_web.unsupported_claims_limited",
-                    "claim.agent_web.sidecar_not_native_authority"
-                ],
-                "fixture_ids": ["disclosure-and-agent-web-envelope"]
-            },
-            {
-                "copy_claim": "Autonomous commerce",
-                "claim_ids": [
-                    "claim.commerce.order_replay_consistent",
-                    "claim.commerce.payment_lifecycle_bound",
-                    "claim.commerce.mandate_allowance_bound",
-                    "claim.commerce.trust_market_context_bound",
-                    "claim.commerce.settlement_lifecycle_bound",
-                    "claim.public_settlement.order_binding_verified",
-                    "claim.public_settlement.dispute_posture_bound"
-                ],
-                "fixture_ids": ["commerce-transaction-passport"]
             }
         ]
     });
@@ -809,17 +528,6 @@ fn copy_static_ui(root: &Path, out: &Path) -> Result<(), XtaskError> {
     crate::copy_dir_recursive(&dist, &out.join("ui/proof-room-static"))
 }
 
-fn agent_web_exit_gate_json(stages: &[StageEvidence]) -> Value {
-    stages
-        .iter()
-        .find_map(|stage| stage.agent_web_exit_gate.clone())
-        .unwrap_or_else(|| {
-            json!({
-                "verdict": "missing",
-            })
-        })
-}
-
 /// Per-stage parity between the CLI verifier report and the Proof Room load
 /// report. Only two identical "verified" verdicts count as parity; anything
 /// else fails closed.
@@ -835,15 +543,9 @@ fn stage_verdict_parity(stage: &StageEvidence) -> &'static str {
 
 /// Aggregate verdict derived from actual gate execution. Schema-only runs
 /// skip the fixture verifier gate, so they can never claim "verified"; a
-/// missing or unverified Agent Web exit gate or any stage parity failure
-/// downgrades the verdict to "failed" regardless of mode.
-fn overall_verdict(
-    schema_only: bool,
-    stages: &[StageEvidence],
-    agent_web_exit_gate: &Value,
-) -> &'static str {
-    let gate_verified =
-        agent_web_exit_gate.get("verdict").and_then(Value::as_str) == Some(VERDICT_VERIFIED);
+/// missing stage or any stage parity failure downgrades the verdict to
+/// "failed" regardless of mode.
+fn overall_verdict(schema_only: bool, stages: &[StageEvidence]) -> &'static str {
     let stage_ids = stages
         .iter()
         .map(|stage| stage.fixture_id)
@@ -854,7 +556,7 @@ fn overall_verdict(
     let stages_verified = stages
         .iter()
         .all(|stage| stage_verdict_parity(stage) == VERDICT_VERIFIED);
-    if !(gate_verified && stages_complete && stages_verified) {
+    if !(stages_complete && stages_verified) {
         VERDICT_FAILED
     } else if schema_only {
         VERDICT_SCHEMA_ONLY_UNVERIFIED
@@ -864,15 +566,13 @@ fn overall_verdict(
 }
 
 fn acceptance_report(schema_only: bool, git_commit: &str, stages: &[StageEvidence]) -> Value {
-    let agent_web_exit_gate = agent_web_exit_gate_json(stages);
-    let verdict = overall_verdict(schema_only, stages, &agent_web_exit_gate);
+    let verdict = overall_verdict(schema_only, stages);
     json!({
         "schema": ACCEPTANCE_REPORT_SCHEMA,
         "verdict": verdict,
         "mode": if schema_only { "schema-only" } else { "full" },
         "git_commit": git_commit,
         "stages": stages.iter().map(stage_json).collect::<Vec<_>>(),
-        "agent_web_exit_gate": agent_web_exit_gate,
         "negative_case_count": stages
             .iter()
             .map(|stage| stage.negative_cases.len())
@@ -997,14 +697,6 @@ fn run_fixture_verifier_gate(root: &Path) -> Result<CommandRecord, XtaskError> {
         .arg(&script)
         .current_dir(root)
         .env("CARGO_INCREMENTAL", "0")
-        .env(
-            "CHIO_DISCLOSURE_TRUSTED_LINEAGE_SIGNER_KEYS",
-            DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS,
-        )
-        .env(
-            "CHIO_DISCLOSURE_TRUSTED_CRYPTO_CONTEXT_REPORT_SIGNER_KEYS",
-            DISCLOSURE_FIXTURE_TRUSTED_SIGNER_KEYS,
-        )
         .output()
         .map_err(|err| XtaskError::Io(crate::display_path(&script), err))?;
     let record = CommandRecord {
@@ -1172,16 +864,6 @@ fn required_json_string<'a>(
         })
 }
 
-fn require_non_empty_json_array(value: &Value, field: &str, path: &Path) -> Result<(), XtaskError> {
-    match value.get(field).and_then(Value::as_array) {
-        Some(values) if !values.is_empty() => Ok(()),
-        _ => Err(XtaskError::Validation(format!(
-            "{}: required non-empty array field is missing: {field}",
-            crate::display_path(path)
-        ))),
-    }
-}
-
 fn write_json(path: &Path, value: &Value) -> Result<(), XtaskError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
@@ -1267,7 +949,7 @@ fn required_stdout(root: &Path, program: &str, args: &[&str]) -> Result<String, 
 mod tests {
     use super::*;
 
-    fn test_stage(spec: &StageSpec, agent_web_exit_gate: Option<Value>) -> StageEvidence {
+    fn test_stage(spec: &StageSpec) -> StageEvidence {
         StageEvidence {
             fixture_id: spec.fixture_id,
             output_path: format!("stages/{}/proof-room-bundle", spec.fixture_id),
@@ -1279,22 +961,11 @@ mod tests {
             transaction_passport_sha256: "2".repeat(64),
             evidence_graph_sha256: "3".repeat(64),
             negative_cases: vec![json!({ "id": "example-negative" })],
-            agent_web_exit_gate,
         }
     }
 
     fn verified_stages() -> Vec<StageEvidence> {
-        STAGES
-            .iter()
-            .map(|spec| {
-                let gate = if spec.fixture_id == AGENT_WEB_STAGE_ID {
-                    Some(json!({ "verdict": VERDICT_VERIFIED }))
-                } else {
-                    None
-                };
-                test_stage(spec, gate)
-            })
-            .collect()
+        STAGES.iter().map(test_stage).collect()
     }
 
     fn report_verdict(report: &Value) -> &str {
@@ -1356,42 +1027,6 @@ mod tests {
             Some("schema-only")
         );
         assert_ne!(report_verdict(&report), VERDICT_VERIFIED);
-    }
-
-    #[test]
-    fn missing_agent_web_exit_gate_downgrades_verdict() {
-        let stages = STAGES
-            .iter()
-            .map(|spec| test_stage(spec, None))
-            .collect::<Vec<_>>();
-        for schema_only in [false, true] {
-            let report = acceptance_report(schema_only, "abc123", &stages);
-            assert_eq!(report_verdict(&report), VERDICT_FAILED);
-            assert_eq!(
-                report
-                    .get("agent_web_exit_gate")
-                    .and_then(|gate| gate.get("verdict"))
-                    .and_then(Value::as_str),
-                Some("missing")
-            );
-        }
-    }
-
-    #[test]
-    fn failed_agent_web_exit_gate_downgrades_verdict() {
-        let stages = STAGES
-            .iter()
-            .map(|spec| {
-                let gate = if spec.fixture_id == AGENT_WEB_STAGE_ID {
-                    Some(json!({ "verdict": VERDICT_FAILED }))
-                } else {
-                    None
-                };
-                test_stage(spec, gate)
-            })
-            .collect::<Vec<_>>();
-        let report = acceptance_report(false, "abc123", &stages);
-        assert_eq!(report_verdict(&report), VERDICT_FAILED);
     }
 
     #[test]

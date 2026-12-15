@@ -75,7 +75,9 @@ fn role_custody(dir: &std::path::Path) -> Result<ProtectRoleCustody, Box<dyn Err
     }
     let [receipt, dispatch, capability]: [_; 3] = keys.try_into().map_err(|_| "three role keys")?;
     Ok(ProtectRoleCustody {
-        seed_dir: dir.to_path_buf(),
+        receipt_seed_file: dir.join("receipt.seed"),
+        dispatch_seed_file: dir.join("dispatch.seed"),
+        capability_seed_file: dir.join("capability.seed"),
         receipt,
         dispatch,
         capability,

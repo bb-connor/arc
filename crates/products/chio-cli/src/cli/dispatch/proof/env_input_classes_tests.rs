@@ -1,4 +1,4 @@
-use super::super::unit_tests::{TestEnvGuard, AGENT_WEB_ENV_LOCK};
+use super::super::unit_tests::{TestEnvGuard, PROOF_ENV_LOCK};
 use super::*;
 use chio_errors::_generated::error_codes::{CLI_IO, TRANSACTION_VERIFIER_CONTEXT_INVALID};
 
@@ -19,7 +19,7 @@ fn assert_context_rejection(error: CliError) {
 }
 
 fn with_pinned_document<T>(name: &'static str, bytes: &[u8], read: impl FnOnce() -> T) -> T {
-    let _lock = AGENT_WEB_ENV_LOCK
+    let _lock = PROOF_ENV_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let file = tempfile::NamedTempFile::new().unwrap();
@@ -156,7 +156,7 @@ fn malformed_pinned_authority_policy_is_context_invalid() {
 fn malformed_pinned_status_authorization_is_context_invalid() {
     let policy = authority_policy();
     let error = with_pinned_document(FINDING_STATUS_OPERATOR_AUTHORIZATION_PATH_ENV, b"{", || {
-        cognition_market_status_trust_from_env(&policy, &policy.key, 10, 5)
+        cognition_market_status_trust_from_env(&policy, 10, 5)
             .map(|_| ())
             .unwrap_err()
     });

@@ -43,7 +43,7 @@ pub enum DivergenceKind {
     /// Stored decision disagrees with what the current build produces
     /// (drives exit code 10).
     VerdictDrift,
-    /// Ed25519 signature re-verification failed (drives exit code 20).
+    /// Signature re-verification failed (drives exit code 20).
     SignatureMismatch,
     /// Receipt could not be deserialized (drives exit code 30).
     ParseError,
@@ -312,7 +312,7 @@ mod replay_report_tests {
             byte_offset: None,
             expected: None,
             observed: None,
-            detail: Some("signer=ed25519:deadbeef... signature mismatch".to_string()),
+            detail: Some("signer=pk1.deadbeef... signature mismatch".to_string()),
         };
         let report = ReplayReport::diverged(
             "./capture.ndjson",
@@ -334,7 +334,7 @@ mod replay_report_tests {
         assert!(div.get("observed").is_none());
         assert_eq!(
             div["detail"],
-            "signer=ed25519:deadbeef... signature mismatch",
+            "signer=pk1.deadbeef... signature mismatch",
         );
     }
 

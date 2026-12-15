@@ -97,7 +97,7 @@ class RecordedInvocationTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "did not verify"):
                 invoke_recorded(self.chio, self.connection, "pinned-key", self.request, output)
             self.assertEqual(client.return_value.invoke.call_count, 1)
-            self.assertIn("--trusted-kernel-pubkey", verifier.call_args.args[0])
+            self.assertIn("--trusted-receipt-key", verifier.call_args.args[0])
             self.assertIn("verify-process-response", verifier.call_args.args[0])
             self.assertIn(str(output / "request.json"), verifier.call_args.args[0])
             self.assertIn(str(output / "verification-context.json"), verifier.call_args.args[0])

@@ -13,7 +13,7 @@ pub(super) fn invocation(
         capability: capability.clone(),
         tool_name: intent.tool_name.clone(),
         server_id: intent.server_id.clone(),
-        agent_id: session.agent_id.clone(),
+        agent_id: session.agent_subject.clone(),
         arguments: arguments.clone(),
         dpop_proof: None,
         execution_nonce: None,
@@ -81,14 +81,14 @@ pub(super) fn decision(
         || token.issued_at < record.created_at
         || token.expires_at > record.expires_at
         || !token.is_valid_at(now)
-        || !approval.approvers.contains(&token.approver)
+        || !super::is_configured_approver(&approval.approvers, &token.approver)
     {
         return Err(failure(
             StatusCode::CONFLICT,
             "approval token does not authorize this record",
         ));
     }
-    if !token.verify_integrity_embedded_key().map_err(|error| {
+    if !super::verify_approver_signature(token, &approval.approvers).map_err(|error| {
         warn!(error = %error, "operator approval signature could not be verified");
         failure(StatusCode::BAD_REQUEST, "approval signature is invalid")
     })? {

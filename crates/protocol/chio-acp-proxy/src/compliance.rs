@@ -470,14 +470,14 @@ pub fn generate_compliance_certificate(
     session_id: &str,
     receipts: &[ComplianceReceiptEntry],
     config: &ComplianceConfig,
-    keypair: &Keypair,
+    signer: &dyn chio_core::crypto::Signer,
     clock: &AcpClock,
 ) -> Result<ComplianceCertificate, ComplianceCertificateError> {
     generate_compliance_certificate_with_coverage(
         session_id,
         receipts,
         config,
-        keypair,
+        signer,
         clock,
         ComplianceCoverage::SuppliedReceiptSet,
     )
@@ -490,7 +490,7 @@ pub fn generate_compliance_certificate_with_coverage(
     session_id: &str,
     receipts: &[ComplianceReceiptEntry],
     config: &ComplianceConfig,
-    keypair: &Keypair,
+    signer: &dyn chio_core::crypto::Signer,
     clock: &AcpClock,
     coverage: ComplianceCoverage,
 ) -> Result<ComplianceCertificate, ComplianceCertificateError> {
@@ -505,7 +505,10 @@ pub fn generate_compliance_certificate_with_coverage(
     }
     let now = clock.seconds()?;
     let summary = compliance_bundle::validate_set(session_id, receipts, config, now, &coverage)?;
-    if keypair.public_key().id() != summary.receipt_signer {
+    let signer_key = signer
+        .public_key()
+        .map_err(|_| ComplianceCertificateError::SelfVerification)?;
+    if signer_key.id() != summary.receipt_signer {
         return Err(ComplianceCertificateError::SelfVerification);
     }
     let body = ComplianceCertificateBody {
@@ -532,10 +535,14 @@ pub fn generate_compliance_certificate_with_coverage(
     };
     compliance_bundle::preflight_body(&body)?;
     let outcome = chio_core::crypto::sign_wrapped_bytes(
-        keypair,
+        signer,
         COMPLIANCE_CERTIFICATE_SCHEMA,
         &chio_core::canonical::CanonicalBytes::from_serializable(&body)?,
     )?;
+    // A rotating signer reports the key it used; it must be the session's.
+    if outcome.public_key.id() != summary.receipt_signer {
+        return Err(ComplianceCertificateError::SelfVerification);
+    }
     let certificate = ComplianceCertificate {
         body,
         signer: outcome.public_key.id(),

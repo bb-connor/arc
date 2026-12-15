@@ -1,16 +1,14 @@
 //! CLI subcommands for WASM guard module signing and verification.
 //!
-//! WASM Guard Module Signing: requires Ed25519 signatures on
-//! `.wasm` guard binaries. This module provides:
+//! Guard modules carry an ML-DSA-87 signature by a `guard_module` key:
 //!
-//! - `chio guard sign <wasm> --key <seed-file>` -- produce a `.wasm.sig` sidecar
-//!   alongside the given WASM file.
-//! - `chio guard verify <wasm>` -- verify the sidecar signature for the guard
-//!   (returns exit code 0 on success, 1 on any failure).
+//! - `chio guard sign <wasm> --signing-seed-file <seed-file> --name --version`
+//!   writes a `.wasm.sig` sidecar alongside the given WASM file.
+//! - `chio guard verify <wasm> --trusted-key <pk1.>...` admits the module
+//!   under the adjacent `guard-manifest.yaml` and the trusted keys (exit 0
+//!   on success, 1 on any failure).
 //!
-//! The signing key is loaded from a hex-encoded 32-byte seed file, matching
-//! the `.chio-authority-seed` convention used elsewhere in the CLI.
-//!
-//! See `docs/protocols/STRUCTURAL-SECURITY-FIXES.md` section 4 for the design.
+//! The seed file is a `chio-seed.v1` file bound to `guard_module`, made by
+//! `chio key generate --role guard_module`.
 
 pub mod sign;

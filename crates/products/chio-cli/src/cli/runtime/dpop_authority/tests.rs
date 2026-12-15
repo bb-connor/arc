@@ -192,6 +192,7 @@ fn off_mode_refuses_even_an_activated_authority_without_attaching_stores() -> Te
     let clock: Arc<dyn Clock> = Arc::new(FixedClock::new(1_800_000_000));
     let runtime = DurableAdmissionRuntime::open_with_clock(
         &directory.path().join("authority.db"),
+        &chio_control_plane::test_keys::durable_kernel_keypair().public_key(),
         clock.clone(),
     )?;
     let store = runtime
@@ -210,9 +211,11 @@ fn off_mode_refuses_even_an_activated_authority_without_attaching_stores() -> Te
     )?;
     let mut kernel = chio_control_plane::build_kernel_with_clock(
         chio_control_plane::policy::load_policy(&policy_path)?,
-        &runtime.kernel_keypair(),
+        chio_control_plane::test_keys::kernel_inputs(
+            chio_control_plane::test_keys::durable_kernel_keypair(),
+        )?,
         clock.clone(),
-    );
+    )?;
     assert_eq!(kernel.durable_admission_mode(), DurableAdmissionMode::Off);
     let operations = store.admission_operation_store();
     let before = operations

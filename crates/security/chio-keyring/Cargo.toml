@@ -20,6 +20,7 @@ test-support = ["dep:slh-dsa"]
 chio-security-types = { workspace = true, features = ["std"] }
 chio-core-types = { workspace = true }
 chio-secure-ipc = { workspace = true }
+rand_core = { workspace = true }
 rusqlite = { workspace = true }
 rustix = { workspace = true }
 serde = { workspace = true }

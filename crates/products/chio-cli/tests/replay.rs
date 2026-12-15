@@ -121,7 +121,7 @@ fn run_replay_json(log_path: &Path) -> ReplayRun {
     let output = Command::new(env!("CARGO_BIN_EXE_chio"))
         .arg("replay")
         .arg(log_path)
-        .arg("--trusted-kernel-pubkey")
+        .arg("--trusted-receipt-key")
         .arg(trusted_key.path())
         .arg("--json")
         .output()
