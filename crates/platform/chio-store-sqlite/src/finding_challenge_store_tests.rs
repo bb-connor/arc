@@ -481,7 +481,6 @@ fn confirm_settlement_effects(fixture: &Fixture, liability_key: &str, now: u64) 
                 .bind_effect_root(
                     &intent_key,
                     liability_key,
-                    &chain_hash(&format!("{liability_key}-{tag}-root")),
                     &chain_hash(&format!("{liability_key}-{tag}-evidence")),
                     now,
                 )
@@ -496,7 +495,6 @@ fn confirm_settlement_effects(fixture: &Fixture, liability_key: &str, now: u64) 
                 .store
                 .confirm_effect_root(
                     &intent_key,
-                    &chain_hash(&format!("{liability_key}-{tag}-root")),
                     &chain_hash(&format!("{liability_key}-{tag}-evidence")),
                     now,
                 )
@@ -2861,14 +2859,12 @@ fn finalizing_wins_the_race_against_appeal_supersession() {
     assert_eq!(retained.authorization_json, refreshed_json);
     assert_eq!(retained.authorization_sha256, refreshed_sha256);
 
-    let merkle_root = format!("0x{}", digest("root-finality-race-merkle"));
     let evidence_hash = format!("0x{}", digest("root-finality-race-evidence"));
     fixture
         .store
         .bind_effect_root(
             &root_intent,
             &head.liability_key,
-            &merkle_root,
             &evidence_hash,
             NOW + 7,
         )
@@ -2879,7 +2875,7 @@ fn finalizing_wins_the_race_against_appeal_supersession() {
         .expect("dispatch root publication");
     fixture
         .store
-        .confirm_effect_root(&root_intent, &merkle_root, &evidence_hash, NOW + 9)
+        .confirm_effect_root(&root_intent, &evidence_hash, NOW + 9)
         .expect("confirm root publication");
     assert!(matches!(
         fixture.store.refresh_finalizing_authorization(
@@ -3322,7 +3318,6 @@ fn settlement_waits_for_every_required_effect_confirmation() {
                 .bind_effect_root(
                     intent_key,
                     &head.liability_key,
-                    &chain_hash("settlement-gate-root"),
                     &chain_hash("settlement-gate-evidence"),
                     NOW + 7,
                 )
@@ -3346,7 +3341,6 @@ fn settlement_waits_for_every_required_effect_confirmation() {
                 .store
                 .confirm_effect_root(
                     intent_key,
-                    &chain_hash("settlement-gate-root"),
                     &chain_hash("settlement-gate-evidence"),
                     NOW + 7,
                 )
@@ -3753,7 +3747,6 @@ fn root_effect_intents_bind_exact_anchor_before_dispatch() {
     let head = Liability::new("root-binding", LISTING_ID, &fixture.allocation_id);
     open_liability(&fixture, &head);
     let intent_key = digest("root-binding-intent");
-    let merkle_root = chain_hash("root-binding-merkle-root");
     let evidence_hash = chain_hash("root-binding-evidence");
     fixture
         .store
@@ -3784,7 +3777,6 @@ fn root_effect_intents_bind_exact_anchor_before_dispatch() {
             .bind_effect_root(
                 &intent_key,
                 &head.liability_key,
-                &merkle_root,
                 &evidence_hash,
                 NOW + 2,
             )
@@ -3800,7 +3792,6 @@ fn root_effect_intents_bind_exact_anchor_before_dispatch() {
         FindingEffectRootBindingRecord {
             intent_key: intent_key.clone(),
             liability_key: head.liability_key.clone(),
-            merkle_root: merkle_root.clone(),
             evidence_hash: evidence_hash.clone(),
             bound_at: NOW + 2,
         }
@@ -3811,7 +3802,6 @@ fn root_effect_intents_bind_exact_anchor_before_dispatch() {
             .bind_effect_root(
                 &intent_key,
                 &head.liability_key,
-                &merkle_root,
                 &evidence_hash,
                 NOW + 3,
             )
@@ -3823,13 +3813,12 @@ fn root_effect_intents_bind_exact_anchor_before_dispatch() {
             fixture.store.bind_effect_root(
                 &intent_key,
                 &head.liability_key,
-                &chain_hash("different-root"),
-                &evidence_hash,
+                &chain_hash("different-evidence"),
                 NOW + 3,
             ),
             Err(FindingChallengeStoreError::Conflict(_))
         ),
-        "one root intent cannot authorize a different Merkle root"
+        "one root intent cannot authorize a different anchor proof"
     );
     fixture
         .store
@@ -3846,15 +3835,14 @@ fn root_effect_intents_bind_exact_anchor_before_dispatch() {
     assert!(matches!(
         fixture.store.confirm_effect_root(
             &intent_key,
-            &chain_hash("different-root"),
-            &evidence_hash,
+            &chain_hash("different-evidence"),
             NOW + 5,
         ),
         Err(FindingChallengeStoreError::Conflict(_))
     ));
     fixture
         .store
-        .confirm_effect_root(&intent_key, &merkle_root, &evidence_hash, NOW + 5)
+        .confirm_effect_root(&intent_key, &evidence_hash, NOW + 5)
         .expect("confirm bound root");
 }
 
