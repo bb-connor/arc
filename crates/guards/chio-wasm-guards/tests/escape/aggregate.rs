@@ -17,11 +17,8 @@ use chio_wasm_guards::abi::{GuardVerdict, WasmGuardAbi};
 use chio_wasm_guards::component::ComponentBackend;
 use chio_wasm_guards::error::WasmGuardError;
 use chio_wasm_guards::host::create_shared_engine;
-use chio_wasm_guards::manifest::{signed_module_message, verify_signed_module, SignedWasmModule};
+use chio_wasm_guards::manifest::verify_signed_module;
 use chio_wasm_guards::runtime::wasmtime_backend::WasmtimeBackend;
-use ed25519_dalek::{Signer, SigningKey};
-use rand_core::OsRng;
-use sha2::Digest;
 
 use super::common::{load_frozen_config, minimal_request};
 
@@ -193,29 +190,24 @@ fn run_class(class: &str) -> Outcome {
             "#;
             let bytes = wat::parse_str(wat).expect("wat compile");
 
-            let sk = SigningKey::generate(&mut OsRng);
-            let module_hash = hex::encode(sha2::Sha256::digest(&bytes));
-            let signer_public_key = hex::encode(sk.verifying_key().to_bytes());
-            let message =
-                signed_module_message(&module_hash, "evil-aggregate", "1.0.0", &signer_public_key)
-                    .unwrap_or_else(|error| panic!("signed module message: {error}"));
-            let signature = sk.sign(&message);
-            let signed = SignedWasmModule {
-                module_hash,
-                module_name: "evil-aggregate".to_string(),
-                version: "1.0.0".to_string(),
-                signer_public_key: signer_public_key.clone(),
-                signature: hex::encode(signature.to_bytes()),
-            };
+            let (signed, trusted) =
+                super::common::sign_with_fresh_publisher(&bytes, "evil-aggregate");
 
             // Signing layer accepts.
-            verify_signed_module(&bytes, &signed, &signer_public_key)
-                .expect("signing layer accepts a malicious-but-signed module");
+            let module = verify_signed_module(
+                bytes.clone(),
+                &signed,
+                "evil-aggregate",
+                "1.0.0",
+                &signed.signer,
+                &trusted,
+            )
+            .expect("signing layer accepts a malicious-but-signed module");
 
             // Runtime layer denies.
             let engine = create_shared_engine().expect("engine");
             let mut backend = WasmtimeBackend::with_engine(Arc::clone(&engine));
-            match backend.load_module(&bytes, cfg.escape_fuel_limit) {
+            match backend.load_module(module.bytes(), cfg.escape_fuel_limit) {
                 Err(e) => Outcome::Denied(e),
                 Ok(()) => panic!("signed_but_malicious: runtime must reject"),
             }

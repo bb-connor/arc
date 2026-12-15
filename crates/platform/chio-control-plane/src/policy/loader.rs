@@ -22,9 +22,9 @@ impl chio_kernel::threshold_approval::ApproverDirectory for HexApproverDirectory
         &self,
         identifier: &str,
     ) -> Result<chio_kernel::threshold_approval::ResolvedApproverIdentity, String> {
-        let public_key = chio_core::PublicKey::from_hex(identifier)
+        let public_key = chio_core::PublicKey::from_text(identifier)
             .map_err(|error| format!("approver identifier is not a public key: {error}"))?;
-        if public_key.to_hex() != identifier {
+        if public_key.to_text() != identifier {
             return Err("approver public key identifier is not canonical".to_owned());
         }
         Ok(chio_kernel::threshold_approval::ResolvedApproverIdentity {

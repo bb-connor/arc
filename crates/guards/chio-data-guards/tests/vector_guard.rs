@@ -37,20 +37,21 @@ fn make_request(
     scope: ChioScope,
 ) -> (ChioScope, String, String, ToolCallRequest) {
     let kp = Keypair::generate();
-    let agent_id = kp.public_key().to_hex();
+    let subject_key = Keypair::generate();
+    let agent_id = subject_key.public_key().id().to_hex();
     let server_id = "srv-vec".to_string();
 
     let cap_body = CapabilityTokenBody {
         id: "cap-test".to_string(),
-        issuer: kp.public_key(),
-        subject: kp.public_key(),
+        issuer: kp.public_key().id(),
+        subject: subject_key.public_key().id(),
         scope: scope.clone(),
         issued_at: 0,
         expires_at: u64::MAX,
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    let cap = CapabilityToken::sign(cap_body, &kp).expect("sign cap");
+    let cap = CapabilityToken::sign(cap_body, &chio_core::crypto::RoleSigner::new(chio_core::crypto::AuthorityRole::Capability, std::sync::Arc::new(kp.clone()))).expect("sign cap");
 
     let req = ToolCallRequest {
         request_id: "req-vec".to_string(),

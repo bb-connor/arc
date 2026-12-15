@@ -4,7 +4,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use chio_core::canonical::canonical_json_bytes;
 use chio_core::capability::attenuation::scope_hash;
@@ -74,8 +74,11 @@ fn artifact(atom_count: u16, rules: &[(u16, RulePolarity)]) -> Vec<u8> {
 }
 
 // Publisher configuration is independent of the card and its issuer text.
+// The key is generated once per test process, never derived from a fixed
+// seed, so every call names the same publisher.
 fn publisher() -> Keypair {
-    Keypair::from_seed(&[21; 32])
+    static PUBLISHER: OnceLock<Keypair> = OnceLock::new();
+    PUBLISHER.get_or_init(Keypair::generate).clone()
 }
 
 fn trusted_publishers() -> TrustedModelCardKeys {
@@ -417,7 +420,7 @@ fn a_changed_card_body_is_refused_before_guard_load() {
 fn load_rechecks_a_cached_card_against_current_publisher_policy() {
     let bytes = deny_on_path();
     let card = card_for(&bytes, &[]);
-    let rotated = TrustedModelCardKeys::new([Keypair::from_seed(&[22; 32]).public_key()]).unwrap();
+    let rotated = TrustedModelCardKeys::new([Keypair::generate().public_key()]).unwrap();
     assert!(matches!(
         load_card(&card, &bytes, &rotated, fixed_now()),
         Err(DecisionModelLoadError::Binding(

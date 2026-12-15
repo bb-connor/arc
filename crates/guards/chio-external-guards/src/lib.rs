@@ -291,20 +291,21 @@ mod tests {
     ) -> (chio_kernel::ToolCallRequest, ChioScope, String, String) {
         let keypair = Keypair::generate();
         let scope = ChioScope::default();
-        let agent_id = keypair.public_key().to_hex();
+        let subject_key = Keypair::generate();
+        let agent_id = subject_key.public_key().id().to_hex();
         let server_id = "srv-test".to_string();
         let capability = CapabilityToken::sign(
             CapabilityTokenBody {
                 id: format!("cap-{tool_name}"),
-                issuer: keypair.public_key(),
-                subject: keypair.public_key(),
+                issuer: keypair.public_key().id(),
+                subject: subject_key.public_key().id(),
                 scope: scope.clone(),
                 issued_at: 0,
                 expires_at: u64::MAX,
                 delegation_chain: Vec::new(),
                 aggregate_invocation_budget: None,
             },
-            &keypair,
+            &chio_core_types::crypto::RoleSigner::new(chio_core_types::crypto::AuthorityRole::Capability, std::sync::Arc::new(keypair.clone())),
         )
         .expect("test capability should sign");
         let request = chio_kernel::ToolCallRequest {
@@ -355,12 +356,13 @@ mod tests {
         );
         let keypair = Keypair::generate();
         let scope = ChioScope::default();
-        let agent_id = keypair.public_key().to_hex();
+        let subject_key = Keypair::generate();
+        let agent_id = subject_key.public_key().id().to_hex();
         let server_id = "srv-test".to_string();
         let cap_body = CapabilityTokenBody {
             id: "cap-test".to_string(),
-            issuer: keypair.public_key(),
-            subject: keypair.public_key(),
+            issuer: keypair.public_key().id(),
+            subject: subject_key.public_key().id(),
             scope: scope.clone(),
             issued_at: 0,
             expires_at: u64::MAX,
@@ -368,7 +370,7 @@ mod tests {
             aggregate_invocation_budget: None,
         };
         let capability =
-            CapabilityToken::sign(cap_body, &keypair).expect("test capability should sign");
+            CapabilityToken::sign(cap_body, &chio_core_types::crypto::RoleSigner::new(chio_core_types::crypto::AuthorityRole::Capability, std::sync::Arc::new(keypair.clone()))).expect("test capability should sign");
         let request = chio_kernel::ToolCallRequest {
             request_id: "req-test".to_string(),
             capability,

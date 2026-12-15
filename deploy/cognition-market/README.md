@@ -49,8 +49,8 @@ Before applying the Deployment:
 3. Provision the PostgreSQL CA ConfigMap and enforce separate non-superuser
    migration, runtime, replicator, and worker database roles. The replicator
    Secret exposes only the profile-named replicator database URL and the
-   profile-named AuthorityStatus remote-signer token. The runtime container
-   must not receive either value.
+   AuthorityStatus seed file. The runtime container must not receive either
+   value.
 4. Label only the approved ingress controller, PostgreSQL, and HTTPS egress
    gateway pods and namespaces with the exact `chio.world/market-*` selectors
    in the two NetworkPolicies, then apply the remaining objects. Direct
@@ -101,7 +101,8 @@ inactive Findings, symlinks, and pools outside the 2 to 128 entry bound reject
 before any network mutation.
 
 Every principal admitted to submit signed artifacts must carry its signer key
-in `capabilityPublicKeyHex`, including principals that authenticate by API key.
+in `capabilityPublicKey` as canonical ML-DSA-87 `pk1` text, including
+principals that authenticate by API key. Hex keys are refused.
 The replicated principal record is the authenticated signer pin; a request
 cannot select a different artifact signer.
 
@@ -118,7 +119,7 @@ Signed replication freshness continues through rollback-window,
 authoritative, and retired PostgreSQL modes so every writable mode can pass
 the database append fence.
 
-The proxy token, remote-signer tokens, API-key pepper, database URLs, TLS
+The proxy token, signer seed files, API-key pepper, database URLs, TLS
 private key, and network canary credentials are secret values. They must never
 enter these manifests, Git, command arguments, or qualification logs. The
 proxy token must be 43 to 128 base64url characters; use at least 32 random

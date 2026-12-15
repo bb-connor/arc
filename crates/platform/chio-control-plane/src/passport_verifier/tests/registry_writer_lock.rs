@@ -9,6 +9,7 @@ use std::sync::{Arc, Barrier};
 use super::test_fixtures::{passport_issued_at, Fallible};
 use super::*;
 use crate::signed_input::lock_registry;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -26,6 +27,7 @@ fn one_published(path: &Path) -> Fallible<String> {
             &passport,
             PUBLISHED_AT,
             PassportStatusDistribution::default(),
+            &fixture_issuer_keys(),
         )
     })?;
     Ok(record.passport_id)
@@ -61,6 +63,7 @@ fn an_update_overlapping_a_publish_is_busy_and_the_revocation_persists_on_retry(
                     &fresh,
                     PUBLISHED_AT + 10,
                     PassportStatusDistribution::default(),
+                    &fixture_issuer_keys(),
                 )
             })
             .map(|record| record.passport_id)
@@ -117,6 +120,7 @@ fn a_publish_overlapping_a_revocation_is_busy_and_never_reverts_it() -> TestResu
                 &fresh,
                 PUBLISHED_AT + 10,
                 PassportStatusDistribution::default(),
+                &fixture_issuer_keys(),
             )
         })
     };

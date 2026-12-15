@@ -42,22 +42,22 @@ impl FindingChallengeCoordinator {
             FindingChallengeAuthorization::VenueAudit(audit) => {
                 let round = self
                     .filings
-                    .audit_round(&audit.audit_epoch_envelope_sha256)
+                    .audit_round(&audit.audit_epoch_ref)
                     .map_err(ChallengeCoordinatorError::FilingResolver)?
                     .ok_or(ChallengeCoordinatorError::UnknownAuditRound)?;
-                if self.envelope_digest(&round.epoch)? != audit.audit_epoch_envelope_sha256 {
+                if self.envelope_ref(&round.epoch.statement)? != audit.audit_epoch_ref {
                     return Err(ChallengeCoordinatorError::AuditRoundBinding(
-                        "audit_epoch_envelope_sha256",
+                        "audit_epoch_ref",
                     ));
                 }
-                if challenge.signer_key != round.epoch.signer_key {
+                if challenge.signer != round.epoch.statement.signer {
                     return Err(ChallengeCoordinatorError::AuditRoundBinding(
                         "challenge_signer",
                     ));
                 }
                 let historical_policy = self
                     .filings
-                    .audit_policy_for_epoch(&audit.audit_epoch_envelope_sha256)
+                    .audit_policy_for_epoch(&audit.audit_epoch_ref)
                     .map_err(ChallengeCoordinatorError::FilingResolver)?
                     .ok_or(ChallengeCoordinatorError::UnknownAuditAuthorityPolicy)?;
                 self.require_live_role(&historical_policy, now, now, "historical audit")?
@@ -68,8 +68,25 @@ impl FindingChallengeCoordinator {
                 .key()
                 .map_err(|_| ChallengeCoordinatorError::AuthorityPinMismatch("audit"))?,
         };
-        verify_signed_challenge(challenge, &audit_authority)
-            .map_err(|error| ChallengeCoordinatorError::ChallengeEnvelope(error.to_string()))?;
+        // A buyer challenger must be an enrolled market party; the pin comes
+        // from the market configuration, not from the challenge.
+        let pinned_challenger = match &body.authorization {
+            FindingChallengeAuthorization::BuyerSubmission(submission) => Some(
+                self.market_config
+                    .enrolled_party(&submission.challenger)
+                    .ok_or(ChallengeCoordinatorError::AuthorityPinMismatch(
+                        "challenger",
+                    ))?,
+            ),
+            FindingChallengeAuthorization::VenueAudit(_) => None,
+        };
+        verify_signed_challenge(
+            challenge,
+            &audit_authority.id(),
+            pinned_challenger.as_ref(),
+            &self.market_config,
+        )
+        .map_err(|error| ChallengeCoordinatorError::ChallengeEnvelope(error.to_string()))?;
         if body.filed_at > now {
             return Err(ChallengeCoordinatorError::FilingClock);
         }
@@ -83,7 +100,7 @@ impl FindingChallengeCoordinator {
         )
         .map_err(|error| ChallengeCoordinatorError::ClassIncompatible(error.to_string()))?;
 
-        let challenge_envelope_sha256 = self.envelope_digest(challenge)?;
+        let challenge_envelope_sha256 = self.envelope_bytes_sha256(challenge)?;
         let challenge_envelope_json =
             canonical_json_bytes(challenge).map_err(|_| ChallengeCoordinatorError::Canonical)?;
         let (branch, challenger_hex) = match &body.authorization {
@@ -240,7 +257,7 @@ impl FindingChallengeCoordinator {
             lock_id: &lock.lock_id,
             challenge_id: &body.challenge_id,
             owner_hex,
-            schedule_envelope_sha256: &lock.fee_schedule_envelope_sha256,
+            schedule_envelope_sha256: &lock.fee_schedule_ref.to_hex(),
             amount_units: lock.amount.units,
             currency: &lock.amount.currency,
             pool_principal_id: &pool.principal_id,

@@ -16,8 +16,7 @@ use super::{
 };
 use crate::passport_revocation::passport_revocation_oracle_path;
 use crate::passport_revocation_feed::{
-    passport_revocation_leaves_page, passport_revocation_root_signer_id,
-    sign_passport_revocation_root, PassportRevocationLeavesPage,
+    passport_revocation_leaves_page, sign_passport_revocation_root, PassportRevocationLeavesPage,
     MAX_PASSPORT_REVOCATION_PAGE_LEAVES, PASSPORT_REVOCATION_LEAVES_SCHEMA,
 };
 use crate::revocation_partner::{RevocationPartner, RevocationPartnerRegistry};
@@ -162,15 +161,20 @@ fn mirror(dir: &Path) -> Fallible<PartnerRevocationMirror> {
 }
 
 fn sign(root: EpochRoot, key: &Keypair) -> Fallible<SignedEpochRoot> {
-    let signer = chio_revocation_oracle::Ed25519RootSigner::new(
-        passport_revocation_root_signer_id(&key.public_key()),
-        key.clone(),
-    );
-    Ok(SignedEpochRoot::sign(root, &signer)?)
+    let signer =
+        chio_revocation_oracle::EpochRootAuthority::new(chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Revocation,
+            std::sync::Arc::new(key.clone()),
+        ))?;
+    Ok(signer.sign(&root)?)
 }
 
 fn accepted(mirror: &PartnerRevocationMirror) -> Fallible<SignedEpochRoot> {
-    Ok(mirror.accepted()?.ok_or("no accepted root")?)
+    Ok(mirror
+        .accepted(&partner())?
+        .ok_or("no accepted root")?
+        .signed()
+        .clone())
 }
 
 #[test]
@@ -292,7 +296,7 @@ fn a_root_signed_by_another_key_is_refused_and_changes_nothing() -> TestResult {
         b.sync(&partner(), &mut forged, &FixedClock::from_millis(10_000)),
         Err(PartnerRevocationError::UnverifiableRoot(PARTNER.to_owned()))
     );
-    assert_eq!(b.accepted()?, None);
+    assert_eq!(b.accepted(&partner())?, None);
     assert!(forged.requested.is_empty());
     Ok(())
 }
@@ -434,7 +438,7 @@ fn leaves_that_do_not_rebuild_the_signed_root_are_refused_and_recorded() -> Test
             error: PartnerMirrorRefusal::RootMismatch { epoch: 1 }.into(),
         })
     );
-    assert_eq!(b.accepted()?, None);
+    assert_eq!(b.accepted(&partner())?, None);
     assert_eq!(b.store.view(&[])?.tree.leaf_count, 0);
     let conflicts = b.store.conflicts()?;
     assert_eq!(conflicts.len(), 1);
@@ -563,7 +567,7 @@ fn leaves_that_end_before_the_signed_count_are_refused() -> TestResult {
         b.sync(&partner(), &mut short, &FixedClock::from_millis(10_000)),
         Err(PartnerRevocationError::TruncatedLeaves(PARTNER.to_owned()))
     );
-    assert_eq!(b.accepted()?, None);
+    assert_eq!(b.accepted(&partner())?, None);
     Ok(())
 }
 
@@ -592,7 +596,7 @@ fn a_page_out_of_sequence_is_refused() -> TestResult {
             error: PartnerMirrorRefusal::DuplicateLeaf { seq: 2 }.into(),
         })
     );
-    assert_eq!(b.accepted()?, None);
+    assert_eq!(b.accepted(&partner())?, None);
     Ok(())
 }
 
@@ -843,7 +847,7 @@ fn a_failing_clock_refuses_the_sync_after_the_fetch() -> TestResult {
             chio_security_types::clock::ClockError::Overflow.to_string()
         ))
     );
-    assert_eq!(b.accepted()?, None);
+    assert_eq!(b.accepted(&partner())?, None);
     Ok(())
 }
 
@@ -852,7 +856,7 @@ fn registry_listing(partner_ids: &[&str]) -> Fallible<RevocationPartnerRegistry>
         .iter()
         .zip(40_u8..)
         .map(|(partner_id, seed)| {
-            let key = Keypair::from_seed(&[seed; 32]).public_key().to_hex();
+            let key = Keypair::from_seed(&[seed; 32]).public_key().to_text();
             (
                 (*partner_id).to_owned(),
                 serde_json::json!({
@@ -897,12 +901,12 @@ fn a_cached_mirror_handle_is_reused_across_syncs_and_dropped_when_the_registry_f
 
     let reopened = cache.mirror(&registry, PARTNER)?;
     assert!(!Arc::ptr_eq(&first, &reopened));
-    assert_eq!(reopened.accepted()?, first.accepted()?);
+    assert_eq!(reopened.accepted(&partner())?, first.accepted(&partner())?);
 
     let moved = dir.path().join("moved-revocation-partners.json");
     let relocated = cache.mirror(&moved, PARTNER)?;
     assert!(!Arc::ptr_eq(&reopened, &relocated));
-    assert_eq!(relocated.accepted()?, None);
+    assert_eq!(relocated.accepted(&partner())?, None);
     Ok(())
 }
 

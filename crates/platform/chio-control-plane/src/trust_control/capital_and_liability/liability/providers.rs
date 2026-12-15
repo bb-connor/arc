@@ -2,21 +2,20 @@ use super::*;
 
 pub fn issue_signed_liability_provider(
     receipt_store: &SqliteReceiptStore,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     report: &LiabilityProviderReport,
     supersedes_provider_record_id: Option<&str>,
 ) -> Result<SignedLiabilityProvider, CliError> {
     let clock_now = unix_timestamp_now()?;
     report.validate().map_err(CliError::cli_other_error)?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = signers.signer::<LiabilityProviderArtifact>()?;
     let issued_at = clock_now;
     let artifact = build_liability_provider_artifact(
         report.clone(),
         issued_at,
         supersedes_provider_record_id.map(ToOwned::to_owned),
     )?;
-    let signed = SignedLiabilityProvider::sign(artifact, &keypair).map_err(|error| {
+    let signed = keypair.sign(artifact).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to sign liability provider artifact: {error}"
         ))
