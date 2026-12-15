@@ -8,13 +8,17 @@ use chio_core::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner};
 use chio_core::receipt::body::ChioReceipt;
 use chio_kernel::{
     ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection,
 };
+
+#[path = "../support.rs"]
+mod common;
 use chio_manifest::{RuntimeToolTopology, VerifiedManifestRegistry};
-use chio_store_sqlite::{SqliteAuthorityStore, SqliteReceiptStore};
+use chio_store_sqlite::SqliteAuthorityStore;
+pub use common::{shared_role, signer_key, LocalKernelKeys};
 use serde_json::{json, Value};
 
 #[path = "a2a_continuation_clock.rs"]
@@ -41,11 +45,15 @@ pub enum Protocol {
 
 pub struct Fixture {
     pub directory: tempfile::TempDir,
-    pub signer: Keypair,
+    /// The kernel's slots: its Capability slot issues the fixture
+    /// capability and signs threshold proposals; its Receipt slot signs
+    /// every receipt.
+    pub keys: LocalKernelKeys,
+    pub manifest: Arc<RoleSigner>,
     pub agent: Keypair,
     pub calls: Arc<AtomicU64>,
     pub capability: CapabilityToken,
-    pub approvers: [Keypair; 2],
+    pub approvers: [Arc<RoleSigner>; 2],
     require_approvals: bool,
 }
 
@@ -61,7 +69,7 @@ impl Fixture {
             std::fs::set_permissions(&locks, std::fs::Permissions::from_mode(0o700))?;
         }
         SqliteAuthorityStore::provision(directory.path().join("authority.db"), locks)?;
-        let signer = Keypair::generate();
+        let keys = LocalKernelKeys::generate();
         let agent = Keypair::generate();
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
@@ -69,8 +77,8 @@ impl Fixture {
         let capability = CapabilityToken::sign(
             CapabilityTokenBody {
                 id: "consumer-aggregate".to_string(),
-                issuer: signer.public_key(),
-                subject: agent.public_key(),
+                issuer: keys.capability_key().id(),
+                subject: agent.public_key().id(),
                 scope: ChioScope {
                     grants: vec![ToolGrant {
                         server_id: SERVER.to_string(),
@@ -93,15 +101,19 @@ impl Fixture {
                     root_binding: None,
                 }),
             },
-            &signer,
+            &keys.capability,
         )?;
         Ok(Self {
             directory,
-            signer,
+            keys,
+            manifest: shared_role(AuthorityRole::Manifest),
             agent,
             capability,
             calls: Arc::new(AtomicU64::new(0)),
-            approvers: [Keypair::generate(), Keypair::generate()],
+            approvers: [
+                shared_role(AuthorityRole::Subject),
+                shared_role(AuthorityRole::Subject),
+            ],
             require_approvals: false,
         })
     }
@@ -122,14 +134,46 @@ impl Fixture {
                 cumulative_approval_root_binding: None,
             },
         );
-        self.capability = CapabilityToken::sign(body, &self.signer)?;
+        self.capability = self.sign_capability(body)?;
         self.require_approvals = true;
         Ok(self)
     }
 
+    /// Re-sign a capability body under the kernel's Capability slot.
+    pub fn sign_capability(&self, body: CapabilityTokenBody) -> TestResult<CapabilityToken> {
+        Ok(CapabilityToken::sign(body, &self.keys.capability)?)
+    }
+
+    /// The receipt names and verifies under the kernel's Receipt key.
+    pub fn assert_kernel_receipt(&self, receipt: &ChioReceipt) -> TestResult {
+        let key = self.keys.receipt_key();
+        assert_eq!(receipt.signer, key.id());
+        assert!(receipt.verify_signature(&key)?);
+        Ok(())
+    }
+
+    /// The proposal names and verifies under the kernel's Capability key.
+    pub fn assert_policy_proposal(
+        &self,
+        proposal: &chio_core::capability::governance::ThresholdApprovalProposal,
+    ) -> TestResult {
+        let key = self.keys.capability_key();
+        assert_eq!(proposal.body.policy_authority, key.id());
+        let pinned = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, key.clone())])?;
+        assert!(proposal.verify_signature(&key.id(), &pinned)?);
+        Ok(())
+    }
+
+    fn approver_keys(&self) -> Vec<chio_core::crypto::PublicKey> {
+        self.approvers
+            .iter()
+            .map(|approver| signer_key(approver))
+            .collect()
+    }
+
     pub fn request(&self, id: &str) -> TestResult<ToolCallRequest> {
         Ok(serde_json::from_value(json!({
-            "request_id":id, "capability":self.capability, "agent_id":self.agent.public_key().to_hex(),
+            "request_id":id, "capability":self.capability, "agent_id":self.agent.public_key().id().to_hex(),
             "server_id":SERVER, "tool_name":TOOL, "arguments":{"record":"consumer-record"}
         }))?)
     }
@@ -176,8 +220,8 @@ impl Fixture {
                 GovernedApprovalToken::sign(
                     GovernedApprovalTokenBody {
                         id: format!("consumer-approval-{index}"),
-                        approver: approver.public_key(),
-                        subject: self.agent.public_key(),
+                        approver: signer_key(approver).id(),
+                        subject: self.agent.public_key().id(),
                         governed_intent_hash: intent_hash.clone(),
                         request_id: request.request_id.clone(),
                         threshold_proposal_hash: Some(proposal_hash.clone()),
@@ -208,32 +252,22 @@ impl Fixture {
         )?;
         let mut kernel = ChioKernel::new_with_clock(
             KernelConfig {
-                keypair: self.signer.clone(),
-                ca_public_keys: vec![self.signer.public_key()],
-                max_delegation_depth: 5,
-                policy_hash: policy_hash(),
-                allow_sampling: false,
-                allow_sampling_tool_use: false,
-                allow_elicitation: false,
-                max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-                max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-                require_web3_evidence: false,
                 allow_ephemeral_receipt_log: false,
                 allow_ephemeral_revocation_store: false,
-                checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-                retention_config: None,
-                memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-                deadlines: chio_kernel::HotPathDeadlineConfig::default(),
+                ..common::kernel_config(self.keys.authorities(), &policy_hash(), 5)
             },
             clock,
-        );
-        let receipts = SqliteReceiptStore::open(self.directory.path().join("receipts.db"))?;
+        )?;
+        let receipts =
+            common::trusted_receipt_store(&self.directory.path().join("receipts.db"), &self.keys);
         receipts.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
         kernel.set_receipt_store_handle(Arc::new(receipts))?;
         kernel.set_durable_admission_store(
             Arc::new(authority.admission_operation_store()),
             Arc::new(authority.tool_outcome_store()),
             authority.mutation_fence(),
+            chio_kernel::test_support::RetainedTestOrigins::new(),
+            chio_kernel::test_support::RetainedTestOrigins::new(),
         )?;
         kernel.set_budget_store_handle(Arc::new(authority.budget_store()));
         kernel.set_revocation_store_handle(Arc::new(authority.revocation_store()));
@@ -241,20 +275,17 @@ impl Fixture {
             use chio_core::capability::threshold_approval::{
                 ThresholdApprovalRequirement, ThresholdApproverIdentity,
             };
-            kernel.set_governed_approval_policy(
-                APPROVAL_TENANT.into(),
-                self.approvers.iter().map(Keypair::public_key).collect(),
-            )?;
+            kernel.set_governed_approval_policy(APPROVAL_TENANT.into(), self.approver_keys())?;
             let policy = policy_hash();
             let requirement = ThresholdApprovalRequirement::new(
                 policy.clone(),
                 2,
-                self.approvers
-                    .iter()
+                self.approver_keys()
+                    .into_iter()
                     .enumerate()
-                    .map(|(index, key)| ThresholdApproverIdentity {
+                    .map(|(index, public_key)| ThresholdApproverIdentity {
                         identifier: format!("reviewer-{index}"),
-                        public_key: key.public_key(),
+                        public_key,
                     })
                     .collect(),
                 "consumer-approver-directory-v1".to_string(),
@@ -278,7 +309,7 @@ impl Fixture {
             name: "Consumer boundary fixture".to_string(),
             description: None,
             version: "1.0.0".to_string(),
-            public_key: self.signer.public_key().to_hex(),
+            signer: signer_key(&self.manifest).id(),
             server_tools: vec![],
             required_permissions: None,
             tools: vec![chio_manifest::ToolDefinition {
@@ -299,8 +330,9 @@ impl Fixture {
         };
         let mut registry = VerifiedManifestRegistry::default();
         registry.register_public_only(
-            chio_manifest::sign_manifest(&manifest, &self.signer)?,
-            &self.signer.public_key(),
+            chio_manifest::sign_manifest(&manifest, &self.manifest)?,
+            SERVER,
+            &signer_key(&self.manifest),
             RuntimeToolTopology::local(),
         )?;
         let peer = chio_mcp_edge::authorization::authorization_capabilities();
@@ -310,7 +342,7 @@ impl Fixture {
                 let mut edge = chio_mcp_edge::ChioMcpEdge::new_with_manifest_registry(
                     Default::default(),
                     kernel,
-                    self.agent.public_key().to_hex(),
+                    self.agent.public_key().id().to_hex(),
                     vec![self.capability.clone()],
                     &registry,
                 )?;
@@ -349,6 +381,7 @@ impl Fixture {
             frontend,
             registry,
             authority,
+            receipt_key: self.keys.receipt_key(),
         })
     }
 }
@@ -384,6 +417,7 @@ pub struct Consumer {
     frontend: Frontend,
     registry: VerifiedManifestRegistry,
     pub authority: SqliteAuthorityStore,
+    receipt_key: chio_core::crypto::PublicKey,
 }
 
 pub struct Observed {
@@ -506,7 +540,7 @@ impl Consumer {
             }
         };
         let receipt: ChioReceipt = serde_json::from_value(metadata["chio"]["receipt"].clone())?;
-        assert!(receipt.verify_integrity_embedded_key()?);
+        assert!(receipt.verify_signature(&self.receipt_key)?);
         Ok(Observed {
             receipt,
             decision: metadata["chio"]["decision"]

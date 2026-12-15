@@ -1,25 +1,70 @@
-//! Public JSON Web Keys and the admitted JWS algorithms.
+//! Public JSON Web Keys and bounded JWS algorithm labels.
 
+use alloc::string::String;
 use alloc::vec::Vec;
+use core::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::wire::{check_items, validated_type, Base64Text, Base64UrlText, Identifier, Uri};
 use super::RootAuthorityShapeError;
 
-/// Asymmetric JWS algorithms. `none` and the HMAC algorithms are never admitted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub enum JwsAlgorithm {
-    RS256,
-    RS384,
-    RS512,
-    PS256,
-    PS384,
-    PS512,
-    ES256,
-    ES384,
-    ES512,
-    EdDSA,
+/// A bounded JWS `alg` label: 1 to 16 ASCII uppercase letters, digits or
+/// hyphens. Core carries only the label. Which algorithms are admitted, and
+/// how each one verifies, is decided at the protocol boundary.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct JwsAlgLabel(String);
+
+impl JwsAlgLabel {
+    const MAX: usize = 16;
+
+    /// Validate `value` as a label.
+    pub fn new(value: impl Into<String>) -> Result<Self, RootAuthorityShapeError> {
+        let value = value.into();
+        let actual = value.len();
+        if actual == 0 || actual > Self::MAX {
+            return Err(RootAuthorityShapeError::Length {
+                field: "alg",
+                min: 1,
+                max: Self::MAX,
+                actual,
+            });
+        }
+        if !value
+            .bytes()
+            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'-')
+        {
+            return Err(RootAuthorityShapeError::Pattern {
+                field: "alg",
+                expected: "^[A-Z0-9-]{1,16}$",
+            });
+        }
+        Ok(Self(value))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for JwsAlgLabel {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl Serialize for JwsAlgLabel {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for JwsAlgLabel {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        Self::new(value).map_err(serde::de::Error::custom)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -28,8 +73,10 @@ pub enum JwkKeyType {
     Rsa,
     #[serde(rename = "EC")]
     Ec,
-    #[serde(rename = "OKP")]
-    Okp,
+    /// An algorithm key pair (ML-DSA): the `alg` names the scheme and `pub`
+    /// carries the encoded public key.
+    #[serde(rename = "AKP")]
+    Akp,
 }
 
 impl JwkKeyType {
@@ -37,7 +84,7 @@ impl JwkKeyType {
         match self {
             Self::Rsa => "RSA",
             Self::Ec => "EC",
-            Self::Okp => "OKP",
+            Self::Akp => "AKP",
         }
     }
 }
@@ -50,7 +97,6 @@ pub enum JwkCurve {
     P384,
     #[serde(rename = "P-521")]
     P521,
-    Ed25519,
 }
 
 /// The only admitted `use` value.
@@ -67,7 +113,7 @@ pub struct JwkFields {
     pub kid: Identifier,
     pub kty: JwkKeyType,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub alg: Option<JwsAlgorithm>,
+    pub alg: Option<JwsAlgLabel>,
     #[serde(rename = "use", default, skip_serializing_if = "Option::is_none")]
     pub key_use: Option<JwkUse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -80,6 +126,9 @@ pub struct JwkFields {
     pub x: Option<Base64UrlText<128>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub y: Option<Base64UrlText<128>>,
+    /// The `AKP` public key. 3456 characters holds an unpadded ML-DSA-87 key.
+    #[serde(rename = "pub", default, skip_serializing_if = "Option::is_none")]
+    pub akp_public: Option<Base64UrlText<3456>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x5c: Option<Vec<Base64Text<16384>>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -96,7 +145,8 @@ validated_type!(
     /// A public JSON Web Key. Private key members are not admitted.
     ///
     /// `RSA` keys carry `n` and `e` and no curve members; `EC` keys carry a
-    /// NIST curve, `x` and `y`; `OKP` keys carry `Ed25519` and `x` only.
+    /// NIST curve, `x` and `y`; `AKP` keys carry `alg` and `pub` only. There
+    /// is no `OKP` key type and no Ed25519 curve.
     #[derive(Debug, Clone, PartialEq, Eq)]
     Jwk(JwkFields)
 );
@@ -121,13 +171,6 @@ impl JwkFields {
                 Ok(())
             }
         };
-        let curve_admitted = |admitted: bool| {
-            if admitted {
-                Ok(())
-            } else {
-                Err(RootAuthorityShapeError::NotAdmittedFor { field: "crv", kind })
-            }
-        };
         match self.kty {
             JwkKeyType::Rsa => {
                 required("n", self.n.is_some())?;
@@ -135,6 +178,7 @@ impl JwkFields {
                 forbidden("crv", self.crv.is_some())?;
                 forbidden("x", self.x.is_some())?;
                 forbidden("y", self.y.is_some())?;
+                forbidden("pub", self.akp_public.is_some())?;
             }
             JwkKeyType::Ec => {
                 required("crv", self.crv.is_some())?;
@@ -142,15 +186,16 @@ impl JwkFields {
                 required("y", self.y.is_some())?;
                 forbidden("n", self.n.is_some())?;
                 forbidden("e", self.e.is_some())?;
-                curve_admitted(self.crv != Some(JwkCurve::Ed25519))?;
+                forbidden("pub", self.akp_public.is_some())?;
             }
-            JwkKeyType::Okp => {
-                required("crv", self.crv.is_some())?;
-                required("x", self.x.is_some())?;
+            JwkKeyType::Akp => {
+                required("alg", self.alg.is_some())?;
+                required("pub", self.akp_public.is_some())?;
                 forbidden("n", self.n.is_some())?;
                 forbidden("e", self.e.is_some())?;
+                forbidden("crv", self.crv.is_some())?;
+                forbidden("x", self.x.is_some())?;
                 forbidden("y", self.y.is_some())?;
-                curve_admitted(self.crv == Some(JwkCurve::Ed25519))?;
             }
         }
         Ok(())

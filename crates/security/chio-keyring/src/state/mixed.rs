@@ -4,9 +4,9 @@
 use chio_core_types::{CanonicalBytes, Hash};
 
 use super::{KeyLogPolicy, KeyLogState, WitnessedActivationSet};
+use crate::seal::SealedHead;
 use crate::{
-    KeyLogLeafKind, LogPosition, Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint,
-    SignedKeyLogEvent,
+    KeyLogLeafKind, Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint, SignedKeyLogEvent,
 };
 
 /// One leaf in sequence order, starting at genesis. Quorum bodies must be the
@@ -143,7 +143,7 @@ impl KeyLogState {
         checkpoints: &[SignedKeyLogCheckpoint],
         activation_commits: &[SignedKeyActivationCommit],
         policy: &KeyLogPolicy,
-        sealed_through: Option<LogPosition>,
+        sealed_through: Option<SealedHead>,
     ) -> Result<Self> {
         let verified = WitnessedActivationSet::verify_history(
             leaves,

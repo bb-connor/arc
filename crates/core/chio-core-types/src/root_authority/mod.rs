@@ -1,7 +1,7 @@
 //! Root-authority artifacts: the delegation context an exchange records for
 //! each anchored root, the provider-signed root policy, provider identity
-//! projections, identity-provider key snapshots, and offline consistency
-//! checks between a root capability and that evidence.
+//! projections, and offline consistency checks between a root capability
+//! and that evidence.
 //!
 //! Decoding is strict: unknown members, out-of-range values and every
 //! per-kind presence rule of the `root_authority` wire schemas reject at
@@ -12,7 +12,6 @@ use core::fmt;
 pub mod claims;
 pub mod consistency;
 pub mod delegation_context;
-pub mod idp_key_snapshot;
 pub mod jwk;
 pub mod presentation;
 pub mod provider_identity;
@@ -30,11 +29,7 @@ pub use delegation_context::{
     DelegationAnchor, DelegationAnchorFields, DelegationContext, DelegationContextFields,
     DelegationExchange, HolderClass, CHIO_DELEGATION_CONTEXT_SCHEMA, OPERATOR_ISSUER,
 };
-pub use idp_key_snapshot::{
-    IdpKeySnapshot, IdpKeySnapshotFields, IdpKeySnapshotSignatureError, KeySnapshotSource,
-    CHIO_IDP_KEY_SNAPSHOT_SCHEMA,
-};
-pub use jwk::{Jwk, JwkCurve, JwkFields, JwkKeyType, JwkUse, JwsAlgorithm};
+pub use jwk::{Jwk, JwkCurve, JwkFields, JwkKeyType, JwkUse, JwsAlgLabel};
 pub use presentation::{
     chain_digest, CapabilityPresentation, CapabilityPresentationFields,
     CHIO_CAPABILITY_PRESENTATION_SCHEMA, MAX_PRESENTATION_ANCESTORS,

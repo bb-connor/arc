@@ -9,7 +9,12 @@ projects registry-bound tools into MCP discovery. Borrowed and owned
 Parse and inspect a bridge without making an HTTP request.
 
 ```rust
+use chio_core::crypto::PublicKey;
 use chio_openapi_mcp_bridge::{BridgeConfig, OpenApiMcpBridge};
+
+// The Manifest-role key registered for this server, as `pk1.` text.
+// Hex is refused.
+let signer_public_key = PublicKey::from_text(manifest_key_pk1)?;
 
 let spec = r#"{
   "openapi":"3.0.3", "info":{"title":"Echo","version":"1"},
@@ -19,7 +24,7 @@ let spec = r#"{
 let bridge = OpenApiMcpBridge::from_spec(spec, BridgeConfig {
     server_id: "echo-api".into(), server_name: "Echo API".into(),
     server_version: "1".into(),
-    public_key: chio_core::crypto::Keypair::from_seed(&[7; 32]).public_key().to_hex(),
+    signer_public_key,
     base_url: "https://api.example.com".into(), egress_contract: None,
 })?;
 assert!(!bridge.tool_names().is_empty());

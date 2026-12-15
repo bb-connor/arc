@@ -28,7 +28,7 @@ fn concurrent_calls_over_half_budget_yield_exactly_one_allow() {
     for i in 0..2 {
         let kernel = Arc::clone(&kernel);
         let cap = cap.clone();
-        let agent_hex = agent.public_key().to_hex();
+        let agent_hex = agent.public_key().id().to_hex();
         handles.push(thread::spawn(move || {
             let request = ToolCallRequest {
                 request_id: format!("req-concurrent-{i}"),

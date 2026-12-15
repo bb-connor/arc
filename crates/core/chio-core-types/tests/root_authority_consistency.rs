@@ -1,4 +1,4 @@
-//! Root policy load rules, key snapshot signatures and the consistency of an
+//! Root policy load rules and the consistency of an
 //! anchored root with its delegation context and the loaded root policy.
 //! Every refusal is pinned to its exact error.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
@@ -14,9 +14,9 @@ use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_core_types::crypto::{AuthorityRole, KeySet, Keypair, PublicKey, RoleSigner};
 use chio_core_types::root_authority::{
-    check_root_consistency, DelegationContext, HolderClass, IdpKeySnapshot,
-    IdpKeySnapshotSignatureError, KeySnapshotSource, LoadedRootPolicy, RootAuthorityShapeError,
-    RootConsistencyError, RootConsistencyInput, RootPolicy, RootPolicyLoadError, Sha256Digest,
+    check_root_consistency, DelegationContext, HolderClass, LoadedRootPolicy,
+    RootAuthorityShapeError, RootConsistencyError, RootConsistencyInput, RootPolicy,
+    RootPolicyLoadError, Sha256Digest,
 };
 use chio_core_types::{canonical_json_bytes, sha256};
 use serde_json::{json, Value};
@@ -160,7 +160,6 @@ fn context_json(root_scope: &ChioScope) -> Value {
             "issuer": "https://acme.okta.com",
             "provider_record_id": "acme-okta",
             "provider_identity_digest": PROVIDER_DIGEST,
-            "key_snapshot_digest": format!("sha256:{}", "3a".repeat(32)),
             "kid": "k-okta-1",
             "alg": "RS256",
             "artifact_digest": format!("sha256:{}", "cd".repeat(32)),
@@ -858,28 +857,6 @@ fn artifact_retention_must_match_the_rule() {
     assert_eq!(error, RootConsistencyError::ArtifactRetentionMismatch);
 }
 
-fn snapshot_signed_by(exchange_key: &PublicKey, signer: &Keypair) -> IdpKeySnapshot {
-    let unsigned: IdpKeySnapshot = serde_json::from_value(json!({
-        "schema": "chio.idp-key-snapshot.v1",
-        "issuer": "https://acme.okta.com",
-        "source": "https://acme.okta.com/oauth2/v1/keys",
-        "keys": [{ "kid": "k-okta-1", "kty": "OKP", "crv": "Ed25519", "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" }],
-        "observed_at": NOW,
-        "exchange_key": exchange_key,
-        "signature": placeholder_signature()
-    }))
-    .unwrap();
-    let signature = signer
-        .sign_wrapped(
-            chio_core_types::root_authority::CHIO_IDP_KEY_SNAPSHOT_SCHEMA,
-            &chio_core_types::CanonicalBytes::from_serializable(&unsigned.signing_body()).unwrap(),
-        )
-        .unwrap();
-    let mut fields = unsigned.into_fields();
-    fields.signature = signature;
-    IdpKeySnapshot::new(fields).unwrap()
-}
-
 fn static_bearer_policy(ceiling_tools: &[&str]) -> impl FnOnce(&mut Value) {
     let ceiling = scope(ceiling_tools.iter().map(|tool| grant(tool)).collect());
     move |policy| {
@@ -998,91 +975,4 @@ fn policy_load_refuses_the_policy_key_as_an_exchange_key() {
     }))
     .unwrap_err();
     assert_eq!(error, RootPolicyLoadError::PolicyKeyIsExchangeKey);
-}
-
-#[test]
-fn key_snapshot_verifies_under_the_pinned_exchange_key() {
-    let pinned = exchange_keypair().public_key();
-    let snapshot = snapshot_signed_by(&pinned, &exchange_keypair());
-    assert_eq!(snapshot.verify_signature(&pinned), Ok(()));
-}
-
-#[test]
-fn key_snapshot_signed_by_a_key_that_is_not_pinned_is_refused() {
-    let pinned = exchange_keypair().public_key();
-    let self_asserted = snapshot_signed_by(&other_keypair().public_key(), &other_keypair());
-    assert_eq!(
-        self_asserted.verify_signature(&pinned),
-        Err(IdpKeySnapshotSignatureError::ExchangeKeyNotPinned)
-    );
-    let forged = snapshot_signed_by(&pinned, &other_keypair());
-    assert_eq!(
-        forged.verify_signature(&pinned),
-        Err(IdpKeySnapshotSignatureError::InvalidSignature)
-    );
-}
-
-#[test]
-fn key_snapshot_digest_is_domain_separated_and_covers_the_signature() {
-    let pinned = exchange_keypair().public_key();
-    let snapshot = snapshot_signed_by(&pinned, &exchange_keypair());
-    let mut preimage = b"chio.idp-key-snapshot.v1\0".to_vec();
-    preimage.extend_from_slice(&canonical_json_bytes(&snapshot).unwrap());
-    assert_eq!(
-        snapshot.digest().unwrap(),
-        Sha256Digest::from_hash(sha256(&preimage))
-    );
-    let resigned = snapshot_signed_by(&pinned, &other_keypair());
-    assert_ne!(resigned.digest().unwrap(), snapshot.digest().unwrap());
-}
-
-/// Signing is hedged, so a vector over a fresh signing cannot hold. The
-/// vector pins fixed bytes: a fixed exchange key and the fixed placeholder
-/// signature.
-#[test]
-fn key_snapshot_digest_vector() {
-    let snapshot: IdpKeySnapshot = serde_json::from_value(json!({
-        "schema": "chio.idp-key-snapshot.v1",
-        "issuer": "https://acme.okta.com",
-        "source": "https://acme.okta.com/oauth2/v1/keys",
-        "keys": [{ "kid": "k-okta-1", "kty": "OKP", "crv": "Ed25519", "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" }],
-        "observed_at": NOW,
-        "exchange_key": format!("pk1.{}", "B".repeat(3456)),
-        "signature": placeholder_signature()
-    }))
-    .unwrap();
-    assert_eq!(
-        snapshot.digest().unwrap().to_string(),
-        "sha256:274ce04fc464ee8c32bb4ed6da804d27e0754f6f50967df33623da727e860585"
-    );
-}
-
-/// The snapshot digest pins one exact signed artifact, signature included.
-/// Hedged signing makes two signings of one body differ, so their digests
-/// differ too, by design.
-#[test]
-fn key_snapshot_signed_twice_has_two_digests_by_design() {
-    let pinned = exchange_keypair().public_key();
-    let first = snapshot_signed_by(&pinned, &exchange_keypair());
-    let second = snapshot_signed_by(&pinned, &exchange_keypair());
-    assert_eq!(
-        canonical_json_bytes(&first.signing_body()).unwrap(),
-        canonical_json_bytes(&second.signing_body()).unwrap()
-    );
-    assert_ne!(first.signature, second.signature);
-    assert_eq!(first.verify_signature(&pinned), Ok(()));
-    assert_eq!(second.verify_signature(&pinned), Ok(()));
-    assert_ne!(first.digest().unwrap(), second.digest().unwrap());
-}
-
-#[test]
-fn registry_snapshot_source_refuses_a_byte_order_mark() {
-    assert_eq!(
-        KeySnapshotSource::parse("registry:acme\u{feff}okta").unwrap_err(),
-        RootAuthorityShapeError::Pattern {
-            field: "source",
-            expected: "registry:<1 to 128 characters without NUL or whitespace>",
-        }
-    );
-    assert!(KeySnapshotSource::parse("registry:acme-okta").is_ok());
 }

@@ -68,6 +68,35 @@ fn verified_frames(body: &str) -> Vec<chio_tee::VerifiedFrame> {
         .collect()
 }
 
+/// A non-zero tenant at-rest key for the configured runs.
+const TENANT_AT_REST_KEY: &str = "4444444444444444444444444444444444444444444444444444444444444444";
+
+/// `chio-tee run` with a configured tenant: capture seed, key id, tenant id
+/// and at-rest key. `envs` override or add variables.
+fn tenant_command(
+    runtime_dir: &std::path::Path,
+    seed_file: &std::path::Path,
+    key_id: &str,
+    envs: &[(&str, &str)],
+) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_chio-tee"));
+    command
+        .arg("run")
+        .env("CHIO_TEE_RUNTIME_DIR", runtime_dir)
+        .env("CHIO_TEE_TENANT_KEY_FILE", seed_file)
+        .env("CHIO_TEE_TENANT_KEY_ID", key_id)
+        .env("CHIO_TEE_TENANT_ID", "tenant-cli-test")
+        .env("CHIO_TEE_TENANT_AT_REST_KEY", TENANT_AT_REST_KEY)
+        .env_remove("CHIO_TEE_BLOB_STORE")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    command
+}
+
 /// Run `chio-tee run` with a configured tenant and the given stdin.
 fn run_with_tenant(
     runtime_dir: &std::path::Path,
@@ -76,19 +105,9 @@ fn run_with_tenant(
     envs: &[(&str, &str)],
     stdin_body: &str,
 ) -> std::process::Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_chio-tee"));
-    command
-        .arg("run")
-        .env("CHIO_TEE_RUNTIME_DIR", runtime_dir)
-        .env("CHIO_TEE_TENANT_KEY_FILE", seed_file)
-        .env("CHIO_TEE_TENANT_KEY_ID", key_id)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    for (key, value) in envs {
-        command.env(key, value);
-    }
-    let mut child = command.spawn().expect("spawn chio-tee run");
+    let mut child = tenant_command(runtime_dir, seed_file, key_id, envs)
+        .spawn()
+        .expect("spawn chio-tee run");
     child
         .stdin
         .take()
@@ -428,4 +447,59 @@ fn seed_file_bound_to_another_role_is_refused() {
         !output.status.success(),
         "a non-capture seed must fail closed"
     );
+}
+
+/// Run with one tenant variable removed or replaced, and no stdin.
+fn run_with_tenant_config(remove: &[&str], envs: &[(&str, &str)]) -> (bool, String, bool) {
+    let dir = chio_test_support::private_tempdir().expect("tempdir");
+    let seed_file = write_tenant_seed_file(dir.path());
+    let mut command = tenant_command(dir.path(), &seed_file, &tenant_key_id().to_hex(), envs);
+    for key in remove {
+        command.env_remove(key);
+    }
+    let output = command
+        .stdin(Stdio::null())
+        .output()
+        .expect("run chio-tee binary");
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        dir.path().join("captures").exists(),
+    )
+}
+
+#[test]
+fn run_without_a_tenant_id_fails_closed() {
+    for (remove, envs) in [
+        (&["CHIO_TEE_TENANT_ID"][..], &[][..]),
+        (&[][..], &[("CHIO_TEE_TENANT_ID", "  ")][..]),
+    ] {
+        let (succeeded, stderr, captured) = run_with_tenant_config(remove, envs);
+        assert!(!succeeded, "a run with no tenant id must fail closed");
+        assert!(stderr.contains("CHIO_TEE_TENANT_ID"), "{stderr}");
+        assert!(!captured, "no capture may open without a tenant");
+    }
+}
+
+#[test]
+fn run_without_an_at_rest_key_fails_closed() {
+    for (remove, envs) in [
+        (&["CHIO_TEE_TENANT_AT_REST_KEY"][..], &[][..]),
+        (&[][..], &[("CHIO_TEE_TENANT_AT_REST_KEY", "")][..]),
+    ] {
+        let (succeeded, stderr, captured) = run_with_tenant_config(remove, envs);
+        assert!(!succeeded, "a run with no at-rest key must fail closed");
+        assert!(stderr.contains("CHIO_TEE_TENANT_AT_REST_KEY"), "{stderr}");
+        assert!(!captured, "no capture may open without an at-rest key");
+    }
+}
+
+#[test]
+fn run_with_an_all_zero_at_rest_key_fails_closed() {
+    let zero = "0".repeat(64);
+    let (succeeded, stderr, captured) =
+        run_with_tenant_config(&[], &[("CHIO_TEE_TENANT_AT_REST_KEY", zero.as_str())]);
+    assert!(!succeeded, "an all-zero at-rest key must fail closed");
+    assert!(stderr.contains("must not be all zero"), "{stderr}");
+    assert!(!captured, "no capture may open under an all-zero key");
 }

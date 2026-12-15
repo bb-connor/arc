@@ -3,7 +3,8 @@
 ## Responsibility and boundary
 
 The harness executes local runtime scenarios and assembles proof-regeneration output.
-Its public entrypoints accept paths, evaluation time, and optional static baseline JSON.
+Its public entrypoints accept loopback role seeds, paths, evaluation time, and
+optional static baseline JSON.
 `RuntimeLoopbackError` wraps parsing, filesystem, runtime, and verification failures.
 The native kernel still owns capability admission, effects, and signed receipts.
 The harness owns deterministic fixture composition and output manifests.
@@ -13,10 +14,13 @@ Fixture evidence and artificial authority identities define its test-support bou
 
 - `lib.rs` loads baselines, qualifies the platform, and creates stores.
 - `scenario.rs` parses and normalizes scenario steps.
-- `kernel.rs` constructs the local kernel and fixture tool connection.
+- `keys.rs` derives each step's role keys: seeded vendor Receipt and DSSE keys
+  and buyer DSSE key, and fresh Capability, Dispatch, Checkpoint,
+  OperatorConfig, FederationIdentity and capability-subject keys.
+- `kernel.rs` constructs the local kernel on those role slots, pins the origin
+  kernel through a FederationIdentity handshake, and installs the fixture tool.
 - `admission_loop.rs` evaluates runtime admission and invokes local tool calls.
 - `treaty.rs` constructs signed treaty context for the fixture.
-- `buyer_closure.rs` prepares buyer-side closure evidence.
 - `proof_assembly.rs` binds runtime outputs to proof artifacts.
 - `proof_parity.rs` compares regenerated evidence with the static baseline.
 - `evidence_io.rs` validates paths, writes files, and computes artifact hashes.
@@ -30,10 +34,13 @@ A process-local mutex serializes runs that use the artificial authority identity
 Scenario normalization precedes store and output directory creation.
 The runner checks that SQLite authority serving is supported on this platform.
 It prepares private store directories and provisions a SQLite authority.
-It opens the receipt store and waits for the writer's durable head verification.
+It opens the receipt store under every step's Receipt and Capability pins and
+waits for the writer's durable head verification.
 The admission loop inserts each step's bundle and prepares signed policy inputs.
 Runtime admission produces reports; local kernel execution produces live receipts.
-Assembly combines those receipts, treaty evidence, buyer closure, and baseline proofs.
+A destructive step is refused (`destructive_admission_gate_unavailable`): no
+destructive admission gate exists, so the run stops and no proof is regenerated.
+Assembly combines accepted receipts, treaty evidence, and baseline proofs.
 The result includes workflow reports, proof-regeneration artifacts, and an evidence manifest.
 
 ## Trust and invariants
@@ -65,8 +72,8 @@ These checks support reproducible local evidence; operators supply deployment tr
 
 Unit tests in `lib.rs` cover startup rejection before path mutation,
 step-binding cardinality and exact indexing, and report-hash preservation.
-They also check native output schemas, static-package drift rejection,
-and semantic determinism of regenerated proof packages.
+They also check that the runtime spine's destructive step is refused before
+proof regeneration and that the routine steps carry the seeded Receipt keys.
 Run `cargo test -p chio-runtime-harness` from the workspace root.
 Successful scenarios create local stores and evidence files.
 The README sample only exercises malformed-baseline parsing and creates no files.
