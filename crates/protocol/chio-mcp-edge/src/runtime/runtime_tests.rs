@@ -18,8 +18,9 @@ use chio_core::{
     ResourceContent, ResourceDefinition, ResourceTemplateDefinition, SamplingMessage, SamplingTool,
     SamplingToolChoice,
 };
+use chio_kernel::test_support::edge;
 use chio_kernel::{
-    KernelConfig, KernelError, PromptProvider, ResourceProvider, RuntimeAdmissionContext,
+    KernelError, PromptProvider, ResourceProvider, RuntimeAdmissionContext,
     RuntimeAdmissionDecision, RuntimeAdmissionHook, ToolCallChunk, ToolCallStream,
     ToolServerConnection, ToolServerEvent, ToolServerStreamResult,
 };
@@ -471,25 +472,14 @@ fn make_kernel() -> (ChioKernel, Keypair) {
 
 fn make_web3_required_kernel() -> (ChioKernel, Keypair) {
     let keypair = Keypair::generate();
-    let config = KernelConfig {
-        keypair: keypair.clone(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 5,
-        policy_hash: "edge-policy".to_string(),
-        allow_sampling: true,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: true,
-        allow_ephemeral_receipt_log: false,
-        allow_ephemeral_revocation_store: false,
-        checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    };
-    let mut kernel = ChioKernel::new(config);
+    let mut config = edge::test_kernel_config(edge::role_authorities(keypair.clone()).unwrap());
+    config.max_delegation_depth = 5;
+    config.policy_hash = "edge-policy".to_string();
+    config.allow_sampling = true;
+    config.require_web3_evidence = true;
+    config.allow_ephemeral_receipt_log = false;
+    config.allow_ephemeral_revocation_store = false;
+    let mut kernel = ChioKernel::new(config).unwrap();
     kernel.register_tool_server(Box::new(EchoServer));
     (kernel, keypair)
 }
@@ -501,47 +491,34 @@ fn make_kernel_error_bridge_fixture(
     request_id: &str,
 ) -> (ChioKernel, BridgeMcpToolCallRequest) {
     let keypair = Keypair::generate();
-    let config = KernelConfig {
-        keypair: keypair.clone(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 5,
-        policy_hash: "edge-policy".to_string(),
-        allow_sampling: true,
-        allow_sampling_tool_use: false,
-        allow_elicitation: true,
-        max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    };
-    let mut kernel = ChioKernel::new(config);
+    let mut config = edge::test_kernel_config(edge::role_authorities(keypair.clone()).unwrap());
+    config.max_delegation_depth = 5;
+    config.policy_hash = "edge-policy".to_string();
+    config.allow_sampling = true;
+    config.allow_elicitation = true;
+    let mut kernel = ChioKernel::new(config).unwrap();
     kernel.register_tool_server(server);
     let agent = Keypair::generate();
-    let capability = kernel
-        .issue_capability(
-            &agent.public_key(),
-            ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: server_id.to_string(),
-                    tool_name: tool_name.to_string(),
-                    operations: vec![Operation::Invoke],
-                    constraints: vec![],
-                    max_invocations: None,
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
-                }],
-                resource_grants: vec![],
-                prompt_grants: vec![],
-            },
-            300,
-        )
-        .unwrap();
+    let capability = edge::make_pinned_capability(
+        &kernel,
+        &agent.public_key(),
+        ChioScope {
+            grants: vec![ToolGrant {
+                server_id: server_id.to_string(),
+                tool_name: tool_name.to_string(),
+                operations: vec![Operation::Invoke],
+                constraints: vec![],
+                max_invocations: None,
+                max_cost_per_invocation: None,
+                max_total_cost: None,
+                dpop_required: None,
+            }],
+            resource_grants: vec![],
+            prompt_grants: vec![],
+        },
+        300,
+    )
+    .unwrap();
     let request = BridgeMcpToolCallRequest {
         dpop_proof: None,
         peer_capabilities: Default::default(),
@@ -550,7 +527,7 @@ fn make_kernel_error_bridge_fixture(
         server_id: server_id.to_string(),
         tool_name: tool_name.to_string(),
         arguments: json!({}),
-        agent_id: agent.public_key().to_hex(),
+        agent_id: agent.public_key().id().to_hex(),
         execution_nonce: None,
         governed_intent: None,
         approval_token: None,
@@ -574,43 +551,19 @@ fn issue_capabilities(kernel: &ChioKernel, agent: &Keypair) -> Vec<CapabilityTok
     issue_capabilities_with_resource_operations(kernel, agent, vec![Operation::Read])
 }
 
+/// One issuer pins one scope, so the streaming grants join the base scope in
+/// a single capability.
 fn issue_streaming_capabilities(kernel: &ChioKernel, agent: &Keypair) -> Vec<CapabilityToken> {
-    let mut capabilities = issue_capabilities(kernel, agent);
-    capabilities.push(
-        kernel
-            .issue_capability(
-                &agent.public_key(),
-                ChioScope {
-                    grants: vec![
-                        ToolGrant {
-                            server_id: "stream-srv".to_string(),
-                            tool_name: "stream_file".to_string(),
-                            operations: vec![Operation::Invoke],
-                            constraints: vec![],
-                            max_invocations: None,
-                            max_cost_per_invocation: None,
-                            max_total_cost: None,
-                            dpop_required: None,
-                        },
-                        ToolGrant {
-                            server_id: "stream-srv".to_string(),
-                            tool_name: "stream_file_incomplete".to_string(),
-                            operations: vec![Operation::Invoke],
-                            constraints: vec![],
-                            max_invocations: None,
-                            max_cost_per_invocation: None,
-                            max_total_cost: None,
-                            dpop_required: None,
-                        },
-                    ],
-                    resource_grants: vec![],
-                    prompt_grants: vec![],
-                },
-                300,
-            )
-            .unwrap(),
-    );
-    capabilities
+    let mut scope = base_scope(vec![ResourceGrant {
+        uri_pattern: "repo://docs/*".to_string(),
+        operations: vec![Operation::Read],
+    }]);
+    for tool in ["stream_file", "stream_file_incomplete"] {
+        scope
+            .grants
+            .push(edge::invoke_scope("stream-srv", tool).grants.remove(0));
+    }
+    vec![edge::make_pinned_capability(kernel, &agent.public_key(), scope, 300).unwrap()]
 }
 
 fn issue_capabilities_with_resource_operations(
@@ -633,67 +586,52 @@ fn issue_capabilities_with_resource_grants(
     agent: &Keypair,
     resource_grants: Vec<ResourceGrant>,
 ) -> Vec<CapabilityToken> {
-    vec![kernel
-        .issue_capability(
-            &agent.public_key(),
-            ChioScope {
-                grants: vec![
-                    ToolGrant {
-                        server_id: "srv".to_string(),
-                        tool_name: "read_file".to_string(),
-                        operations: vec![Operation::Invoke],
-                        constraints: vec![],
-                        max_invocations: None,
-                        max_cost_per_invocation: None,
-                        max_total_cost: None,
-                        dpop_required: None,
-                    },
-                    ToolGrant {
-                        server_id: "srv".to_string(),
-                        tool_name: "echo_json".to_string(),
-                        operations: vec![Operation::Invoke],
-                        constraints: vec![],
-                        max_invocations: None,
-                        max_cost_per_invocation: None,
-                        max_total_cost: None,
-                        dpop_required: None,
-                    },
-                ],
-                resource_grants,
-                prompt_grants: vec![PromptGrant {
-                    prompt_name: "summarize_*".to_string(),
-                    operations: vec![Operation::Get],
-                }],
-            },
-            300,
-        )
-        .unwrap()]
+    vec![edge::make_pinned_capability(
+        kernel,
+        &agent.public_key(),
+        base_scope(resource_grants),
+        300,
+    )
+    .unwrap()]
+}
+
+fn base_scope(resource_grants: Vec<ResourceGrant>) -> ChioScope {
+    let mut scope = edge::invoke_scope("srv", "read_file");
+    scope
+        .grants
+        .push(edge::invoke_scope("srv", "echo_json").grants.remove(0));
+    scope.resource_grants = resource_grants;
+    scope.prompt_grants = vec![PromptGrant {
+        prompt_name: "summarize_*".to_string(),
+        operations: vec![Operation::Get],
+    }];
+    scope
 }
 
 fn issue_model_constrained_capability(kernel: &ChioKernel, agent: &Keypair) -> CapabilityToken {
-    kernel
-        .issue_capability(
-            &agent.public_key(),
-            ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: "srv".to_string(),
-                    tool_name: "read_file".to_string(),
-                    operations: vec![Operation::Invoke],
-                    constraints: vec![Constraint::ModelConstraint {
-                        allowed_model_ids: vec!["gpt-5".to_string()],
-                        min_safety_tier: Some(ModelSafetyTier::High),
-                    }],
-                    max_invocations: None,
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
+    edge::make_pinned_capability(
+        kernel,
+        &agent.public_key(),
+        ChioScope {
+            grants: vec![ToolGrant {
+                server_id: "srv".to_string(),
+                tool_name: "read_file".to_string(),
+                operations: vec![Operation::Invoke],
+                constraints: vec![Constraint::ModelConstraint {
+                    allowed_model_ids: vec!["gpt-5".to_string()],
+                    min_safety_tier: Some(ModelSafetyTier::High),
                 }],
-                resource_grants: vec![],
-                prompt_grants: vec![],
-            },
-            300,
-        )
-        .unwrap()
+                max_invocations: None,
+                max_cost_per_invocation: None,
+                max_total_cost: None,
+                dpop_required: None,
+            }],
+            resource_grants: vec![],
+            prompt_grants: vec![],
+        },
+        300,
+    )
+    .unwrap()
 }
 
 fn sample_manifest() -> ToolManifest {
@@ -758,7 +696,7 @@ fn sample_manifest() -> ToolManifest {
         ],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: Keypair::from_seed(&[7u8; 32]).public_key().to_hex(),
+        signer: Keypair::from_seed(&[7u8; 32]).public_key().id(),
     }
 }
 
@@ -803,7 +741,7 @@ fn streaming_manifest() -> ToolManifest {
         ],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: Keypair::from_seed(&[8u8; 32]).public_key().to_hex(),
+        signer: Keypair::from_seed(&[8u8; 32]).public_key().id(),
     }
 }
 
@@ -814,12 +752,12 @@ fn edge_rejects_manifest_with_unsupported_schema_version() {
         let agent = Keypair::generate();
         let mut manifest = sample_manifest();
         manifest.schema = unsupported.into();
-        manifest.public_key = Keypair::from_seed(&[11u8; 32]).public_key().to_hex();
+        manifest.signer = Keypair::from_seed(&[11u8; 32]).public_key().id();
 
         let err = match ChioMcpEdge::new(
             McpEdgeConfig::default(),
             kernel,
-            agent.public_key().to_hex(),
+            agent.public_key().id().to_hex(),
             vec![],
             vec![manifest],
         ) {
@@ -845,7 +783,7 @@ fn edge_rejects_non_object_manifest_input_schema() {
     let err = match ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         vec![],
         vec![manifest],
     ) {
@@ -870,7 +808,7 @@ fn edge_rejects_non_object_manifest_output_schema() {
     let err = match ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         vec![],
         vec![manifest],
     ) {
@@ -906,7 +844,7 @@ fn make_model_constrained_edge(page_size: usize) -> ChioMcpEdge {
             logging_enabled: false,
         },
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -966,7 +904,7 @@ fn make_edge_with_config(page_size: usize, logging_enabled: bool) -> ChioMcpEdge
             logging_enabled,
         },
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -991,7 +929,7 @@ fn make_edge_with_route_selection_admission(page_size: usize) -> ChioMcpEdge {
             logging_enabled: false,
         },
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -1028,7 +966,7 @@ fn execute_bridge_mcp_tool_call_preserves_model_metadata() {
             server_id: "srv".to_string(),
             tool_name: "read_file".to_string(),
             arguments: json!({"path":"/tmp/demo.txt"}),
-            agent_id: agent.public_key().to_hex(),
+            agent_id: agent.public_key().id().to_hex(),
             execution_nonce: None,
             governed_intent: None,
             approval_token: None,
@@ -1066,7 +1004,7 @@ fn pending_approval_receipt_write_uses_pending_outcome_label() {
             server_id: "srv".to_string(),
             tool_name: "read_file".to_string(),
             arguments: json!({"path":"/tmp/demo.txt"}),
-            agent_id: agent.public_key().to_hex(),
+            agent_id: agent.public_key().id().to_hex(),
             execution_nonce: None,
             governed_intent: None,
             approval_token: None,
@@ -1240,7 +1178,7 @@ fn tools_call_jsonrpc_path_records_receipt_write_deny() {
     let mut edge = ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        caller.public_key().to_hex(),
+        caller.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -1369,7 +1307,7 @@ fn kernel_error_records_receipt_write_error_outcome() {
             server_id: "srv".to_string(),
             tool_name: "read_file".to_string(),
             arguments: json!({"path":"/tmp/demo.txt"}),
-            agent_id: agent.public_key().to_hex(),
+            agent_id: agent.public_key().id().to_hex(),
             execution_nonce: None,
             governed_intent: None,
             approval_token: None,
@@ -1528,7 +1466,7 @@ async fn execute_bridge_mcp_tool_call_async_preserves_model_metadata() {
             server_id: "srv".to_string(),
             tool_name: "read_file".to_string(),
             arguments: json!({"path":"/tmp/demo.txt"}),
-            agent_id: agent.public_key().to_hex(),
+            agent_id: agent.public_key().id().to_hex(),
             execution_nonce: None,
             governed_intent: None,
             approval_token: None,
@@ -1615,7 +1553,7 @@ fn make_streaming_edge(page_size: usize) -> ChioMcpEdge {
             logging_enabled: false,
         },
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest(), streaming_manifest()],
     )
@@ -1624,52 +1562,39 @@ fn make_streaming_edge(page_size: usize) -> ChioMcpEdge {
 
 fn make_dispatched_url_elicitation_edge() -> ChioMcpEdge {
     let keypair = Keypair::generate();
-    let config = KernelConfig {
-        keypair: keypair.clone(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 5,
-        policy_hash: "edge-policy".to_string(),
-        allow_sampling: true,
-        allow_sampling_tool_use: false,
-        allow_elicitation: true,
-        max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    };
-    let mut kernel = ChioKernel::new(config);
+    let mut config = edge::test_kernel_config(edge::role_authorities(keypair.clone()).unwrap());
+    config.max_delegation_depth = 5;
+    config.policy_hash = "edge-policy".to_string();
+    config.allow_sampling = true;
+    config.allow_elicitation = true;
+    let mut kernel = ChioKernel::new(config).unwrap();
     kernel.register_tool_server(Box::new(DispatchedUrlElicitationServer));
     let agent = Keypair::generate();
-    let capabilities = vec![kernel
-        .issue_capability(
-            &agent.public_key(),
-            ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: "url-srv".to_string(),
-                    tool_name: "authorize".to_string(),
-                    operations: vec![Operation::Invoke],
-                    constraints: vec![],
-                    max_invocations: None,
-                    max_cost_per_invocation: None,
-                    max_total_cost: None,
-                    dpop_required: None,
-                }],
-                resource_grants: vec![],
-                prompt_grants: vec![],
-            },
-            300,
-        )
-        .unwrap()];
+    let capabilities = vec![edge::make_pinned_capability(
+        &kernel,
+        &agent.public_key(),
+        ChioScope {
+            grants: vec![ToolGrant {
+                server_id: "url-srv".to_string(),
+                tool_name: "authorize".to_string(),
+                operations: vec![Operation::Invoke],
+                constraints: vec![],
+                max_invocations: None,
+                max_cost_per_invocation: None,
+                max_total_cost: None,
+                dpop_required: None,
+            }],
+            resource_grants: vec![],
+            prompt_grants: vec![],
+        },
+        300,
+    )
+    .unwrap()];
 
     ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![ToolManifest {
             schema: chio_manifest::TOOL_MANIFEST_SCHEMA.into(),
@@ -1694,7 +1619,7 @@ fn make_dispatched_url_elicitation_edge() -> ChioMcpEdge {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: Keypair::from_seed(&[9u8; 32]).public_key().to_hex(),
+            signer: Keypair::from_seed(&[9u8; 32]).public_key().id(),
         }],
     )
     .unwrap()
@@ -1702,25 +1627,12 @@ fn make_dispatched_url_elicitation_edge() -> ChioMcpEdge {
 
 fn make_event_edge(server: Arc<AsyncEventServer>) -> ChioMcpEdge {
     let keypair = Keypair::generate();
-    let config = KernelConfig {
-        keypair: keypair.clone(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 5,
-        policy_hash: "edge-policy".to_string(),
-        allow_sampling: true,
-        allow_sampling_tool_use: false,
-        allow_elicitation: true,
-        max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    };
-    let mut kernel = ChioKernel::new(config);
+    let mut config = edge::test_kernel_config(edge::role_authorities(keypair.clone()).unwrap());
+    config.max_delegation_depth = 5;
+    config.policy_hash = "edge-policy".to_string();
+    config.allow_sampling = true;
+    config.allow_elicitation = true;
+    let mut kernel = ChioKernel::new(config).unwrap();
     kernel.register_tool_server(Box::new(AsyncEventServerConnection(server)));
     kernel.register_resource_provider(Box::new(DocsResourceProvider));
     kernel.register_prompt_provider(Box::new(ExamplePromptProvider));
@@ -1740,7 +1652,7 @@ fn make_event_edge(server: Arc<AsyncEventServer>) -> ChioMcpEdge {
             ..McpEdgeConfig::default()
         },
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -3340,7 +3252,7 @@ fn resources_read_allows_in_root_filesystem_resources() {
     let mut edge = ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -3392,7 +3304,7 @@ fn resources_read_denies_out_of_root_filesystem_resources() {
     let mut edge = ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -3455,7 +3367,7 @@ fn resources_read_denies_filesystem_resources_when_roots_are_missing() {
     let mut edge = ChioMcpEdge::new(
         McpEdgeConfig::default(),
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -3504,7 +3416,7 @@ fn resources_subscribe_tracks_session_state() {
             ..McpEdgeConfig::default()
         },
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -3563,7 +3475,7 @@ fn resources_unsubscribe_clears_session_state() {
             ..McpEdgeConfig::default()
         },
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )
@@ -3612,7 +3524,7 @@ fn resource_update_notifications_only_emit_for_subscribed_uris() {
             ..McpEdgeConfig::default()
         },
         kernel,
-        agent.public_key().to_hex(),
+        agent.public_key().id().to_hex(),
         capabilities,
         vec![sample_manifest()],
     )

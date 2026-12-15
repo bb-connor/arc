@@ -191,7 +191,12 @@ fn retained_lookup_queries_the_archive_connection_that_was_authenticated(
     )?
     .ok_or("the held authenticated archive connection lost its receipt")?;
     assert_eq!(loaded.id, archived_receipt.id);
-    assert_eq!(loaded.signature, archived_receipt.signature);
+    // ML-DSA signatures are randomized, so the regenerated fixture shares the
+    // archived body but not its signature bytes.
+    assert_eq!(
+        serde_json::to_value(loaded.body())?,
+        serde_json::to_value(archived_receipt.body())?
+    );
 
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(&archive);
@@ -1008,9 +1013,16 @@ fn non_incremental_rotation_validates_chain_before_deleting(
         .ok_or(
             "rotation on a corrupt non-incremental chain must fail closed, not archive-and-delete",
         )?;
+    // The pre-rotation verification re-verifies each claim under its signer
+    // and refuses the tampered row by its own id.
     assert!(
-        matches!(error, ReceiptStoreError::Conflict(_)),
-        "expected a fail-closed Conflict from the pre-rotation verification, got {error:?}"
+        matches!(
+            &error,
+            ReceiptStoreError::ReceiptTrust(
+                chio_kernel::receipt_store::ReceiptTrustError::UnverifiedReceiptInSignedArtifact { receipt_id: refused }
+            ) if refused == &receipt_id
+        ),
+        "expected a fail-closed refusal of {receipt_id} from the pre-rotation verification, got {error:?}"
     );
 
     // Fail-closed: nothing was deleted; the live evidence is intact.
@@ -1057,6 +1069,7 @@ fn incremental_rotation_rejects_projection_drift() -> Result<(), Box<dyn std::er
     let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys)?;
     assert!(store.incremental_verification_enabled());
     store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
+    let mut first_id = String::new();
     for i in 0..4u64 {
         let r = super::support::sample_receipt_with_keypair_and_timestamp(
             &format!("id-{i}"),
@@ -1064,6 +1077,9 @@ fn incremental_rotation_rejects_projection_drift() -> Result<(), Box<dyn std::er
             100,
             &keypair,
         );
+        if i == 0 {
+            first_id = r.id.clone();
+        }
         store.append_chio_receipt_returning_seq(&r)?;
     }
     store.flush_receipt_writes()?;
@@ -1102,9 +1118,16 @@ fn incremental_rotation_rejects_projection_drift() -> Result<(), Box<dyn std::er
         .archive_receipts_before(150, archive_path)
         .err()
         .ok_or("rotation over a drifted projection must fail closed, not archive-and-delete")?;
+    // The first orphaned claim has no source row, so it cannot be verified
+    // and the audit refuses it by its own id.
     assert!(
-        matches!(error, ReceiptStoreError::Conflict(_)),
-        "expected a fail-closed Conflict from the projection audit, got {error:?}"
+        matches!(
+            &error,
+            ReceiptStoreError::ReceiptTrust(
+                chio_kernel::receipt_store::ReceiptTrustError::UnverifiedReceiptInSignedArtifact { receipt_id }
+            ) if receipt_id == &first_id
+        ),
+        "expected a fail-closed refusal of {first_id} from the projection audit, got {error:?}"
     );
 
     // Fail-closed: the orphaned claim-log rows survive, so repair can still run.
@@ -1667,6 +1690,11 @@ fn bricked_store_repair_restores_append() -> Result<(), Box<dyn std::error::Erro
                         tool_name TEXT, raw_json TEXT NOT NULL); \
                      INSERT OR IGNORE INTO archive.claim_receipt_log_entries \
                        SELECT * FROM main.claim_receipt_log_entries WHERE entry_seq <= 2; \
+                     INSERT OR IGNORE INTO archive.chio_tool_receipts \
+                       (seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be) \
+                       SELECT seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be FROM main.chio_tool_receipts \
+                       WHERE seq IN (SELECT source_seq FROM archive.claim_receipt_log_entries \
+                                     WHERE receipt_kind = 'tool_receipt'); \
                      DROP TRIGGER IF EXISTS chio_tool_receipts_reject_delete; \
                      DELETE FROM main.chio_tool_receipts WHERE seq <= 2;",
                 )?;
@@ -1735,12 +1763,12 @@ fn co_archival_rejects_reused_seq_archive() -> Result<(), Box<dyn std::error::Er
     // with that receipt under a DIVERGENT primary-key `seq`. The rotation's
     // INSERT OR IGNORE copy keeps this row on the receipt_id UNIQUE conflict, so
     // a receipt_id+raw_json-only check would pass while source_seq points nowhere.
-    let (receipt_id, raw_json): (String, String) = {
+    let (receipt_id, raw_json, kernel_key_id): (String, String, String) = {
         let live = store.reader_connection_for_test()?;
         live.query_row(
-            "SELECT receipt_id, raw_json FROM chio_tool_receipts WHERE seq = 1",
+            "SELECT receipt_id, raw_json, kernel_key_id FROM chio_tool_receipts WHERE seq = 1",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )?
     };
     {
@@ -1748,9 +1776,9 @@ fn co_archival_rejects_reused_seq_archive() -> Result<(), Box<dyn std::error::Er
         let seed = rusqlite::Connection::open(&archive)?;
         seed.execute(
             "INSERT INTO chio_tool_receipts \
-             (seq, receipt_id, timestamp, capability_id, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json) \
-             VALUES (9001, ?1, 100, 'cap', 'srv', 'tool', 'allow', 'ph', 'ch', ?2)",
-            rusqlite::params![receipt_id, raw_json],
+             (seq, receipt_id, timestamp, capability_id, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, kernel_key_id) \
+             VALUES (9001, ?1, 100, 'cap', 'srv', 'tool', 'allow', 'ph', 'ch', ?2, ?3)",
+            rusqlite::params![receipt_id, raw_json, kernel_key_id],
         )?;
     }
 
@@ -1834,9 +1862,9 @@ fn co_archival_rejects_divergent_attribution_columns() -> Result<(), Box<dyn std
         seed.execute_batch(
             "INSERT INTO chio_tool_receipts \
              (seq, receipt_id, timestamp, capability_id, subject_key, issuer_key, grant_index, \
-              tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id) \
+              tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, kernel_key_id) \
              SELECT seq, receipt_id, timestamp, capability_id, 'tampered-attribution-' || COALESCE(subject_key, ''), issuer_key, grant_index, \
-              tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id \
+              tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, kernel_key_id \
              FROM live.chio_tool_receipts WHERE seq = 1;",
         )?;
         seed.execute_batch("DETACH DATABASE live;")?;
@@ -1891,6 +1919,8 @@ fn repair_rejects_divergent_archive_identity() -> Result<(), Box<dyn std::error:
     let (_path_dir, path) = temp_sqlite_path("repair-divergent-archive");
     let (_archive_dir, archive) = temp_sqlite_path("repair-divergent-archive-archive");
     let archive_path = archive.to_str().ok_or("archive path invalid")?;
+    // Repair refuses any archive outside the canonical Chio catalog.
+    create_canonical_archive(&archive)?;
     let keypair = super::support::receipt_test_keypair();
 
     {
@@ -1926,6 +1956,11 @@ fn repair_rejects_divergent_archive_identity() -> Result<(), Box<dyn std::error:
                        SELECT entry_seq, receipt_id, receipt_kind, source_seq + 500, timestamp, capability_id, session_id, \
                         parent_request_id, request_id, subject_key, issuer_key, tool_server, tool_name, raw_json \
                        FROM main.claim_receipt_log_entries WHERE entry_seq <= 2; \
+                     INSERT OR IGNORE INTO archive.chio_tool_receipts \
+                       (seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be) \
+                       SELECT seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be FROM main.chio_tool_receipts \
+                       WHERE seq IN (SELECT source_seq FROM archive.claim_receipt_log_entries \
+                                     WHERE receipt_kind = 'tool_receipt'); \
                      DROP TRIGGER IF EXISTS chio_tool_receipts_reject_delete; \
                      DELETE FROM main.chio_tool_receipts WHERE seq <= 2; \
                      CREATE TRIGGER IF NOT EXISTS chio_tool_receipts_reject_delete \
@@ -1977,6 +2012,8 @@ fn repair_refuses_partial_checkpoint_batch() -> Result<(), Box<dyn std::error::E
     let (_path_dir, path) = temp_sqlite_path("repair-partial-batch");
     let (_archive_dir, archive) = temp_sqlite_path("repair-partial-batch-archive");
     let archive_path = archive.to_str().ok_or("archive path invalid")?;
+    // Repair refuses any archive outside the canonical Chio catalog.
+    create_canonical_archive(&archive)?;
     let keypair = super::support::receipt_test_keypair();
 
     {
@@ -2014,6 +2051,11 @@ fn repair_refuses_partial_checkpoint_batch() -> Result<(), Box<dyn std::error::E
                         tool_name TEXT, raw_json TEXT NOT NULL); \
                      INSERT OR IGNORE INTO archive.claim_receipt_log_entries \
                        SELECT * FROM main.claim_receipt_log_entries WHERE entry_seq <= 2; \
+                     INSERT OR IGNORE INTO archive.chio_tool_receipts \
+                       (seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be) \
+                       SELECT seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be FROM main.chio_tool_receipts \
+                       WHERE seq IN (SELECT source_seq FROM archive.claim_receipt_log_entries \
+                                     WHERE receipt_kind = 'tool_receipt'); \
                      DROP TRIGGER IF EXISTS chio_tool_receipts_reject_delete; \
                      DELETE FROM main.chio_tool_receipts WHERE seq <= 2; \
                      CREATE TRIGGER IF NOT EXISTS chio_tool_receipts_reject_delete \
@@ -2067,6 +2109,8 @@ fn repair_refuses_incomplete_prefix_archive() -> Result<(), Box<dyn std::error::
     let (_path_dir, path) = temp_sqlite_path("repair-incomplete-prefix");
     let (_archive_dir, archive) = temp_sqlite_path("repair-incomplete-prefix-archive");
     let archive_path = archive.to_str().ok_or("archive path invalid")?;
+    // Repair refuses any archive outside the canonical Chio catalog.
+    create_canonical_archive(&archive)?;
     let keypair = super::support::receipt_test_keypair();
 
     {
@@ -2103,6 +2147,11 @@ fn repair_refuses_incomplete_prefix_archive() -> Result<(), Box<dyn std::error::
                         tool_name TEXT, raw_json TEXT NOT NULL); \
                      INSERT OR IGNORE INTO archive.claim_receipt_log_entries \
                        SELECT * FROM main.claim_receipt_log_entries WHERE entry_seq IN (3, 4); \
+                     INSERT OR IGNORE INTO archive.chio_tool_receipts \
+                       (seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be) \
+                       SELECT seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be FROM main.chio_tool_receipts \
+                       WHERE seq IN (SELECT source_seq FROM archive.claim_receipt_log_entries \
+                                     WHERE receipt_kind = 'tool_receipt'); \
                      DROP TRIGGER IF EXISTS chio_tool_receipts_reject_delete; \
                      DROP TRIGGER IF EXISTS claim_receipt_log_entries_reject_delete; \
                      DELETE FROM main.chio_tool_receipts WHERE seq <= 4; \
@@ -3191,8 +3240,13 @@ fn watermark_trust_rejects_tampered_archive_contents() -> Result<(), Box<dyn std
     // Tamper the archived claim-log contents WITHOUT changing the row count: the
     // archive still holds two entries for [1,2], but one no longer matches the
     // receipt that was checkpointed.
-    {
+    let tampered_id = {
         let tampered = rusqlite::Connection::open(&archive)?;
+        let tampered_id: String = tampered.query_row(
+            "SELECT receipt_id FROM claim_receipt_log_entries WHERE entry_seq = 1",
+            [],
+            |row| row.get(0),
+        )?;
         let changed = super::support::tamper_archive_row(
             &tampered,
             "claim_receipt_log_entries_reject_update",
@@ -3200,15 +3254,21 @@ fn watermark_trust_rejects_tampered_archive_contents() -> Result<(), Box<dyn std
              WHERE entry_seq = 1",
         )?;
         assert_eq!(changed, 1, "exactly one archived row tampered");
-    }
+        tampered_id
+    };
 
-    // The row count is still 2, but the archived prefix no longer re-derives the
-    // signed checkpoint root, so the exemption is withdrawn fail-closed.
+    // The row count is still 2, but the archived claim no longer verifies
+    // under its signer, so the watermark is refused fail-closed.
     let connection = store.reader_connection_for_test()?;
-    assert_eq!(
-        trusted_retention_watermark(&connection, test_trusted(), &test_checkpoints())?,
-        0,
-        "a watermark whose archive no longer matches the signed roots must not be trusted"
+    let result = trusted_retention_watermark(&connection, test_trusted(), &test_checkpoints());
+    assert!(
+        matches!(
+            &result,
+            Err(ReceiptStoreError::ReceiptTrust(
+                chio_kernel::receipt_store::ReceiptTrustError::UnverifiedReceiptInSignedArtifact { receipt_id }
+            )) if receipt_id == &tampered_id
+        ),
+        "a watermark whose archive no longer verifies must not be trusted: {result:?}"
     );
 
     drop(connection);
@@ -3259,6 +3319,11 @@ fn repair_tombstones_archived_ids_to_block_reuse() -> Result<(), Box<dyn std::er
                         tool_name TEXT, raw_json TEXT NOT NULL); \
                      INSERT OR IGNORE INTO archive.claim_receipt_log_entries \
                        SELECT * FROM main.claim_receipt_log_entries WHERE entry_seq <= 2; \
+                     INSERT OR IGNORE INTO archive.chio_tool_receipts \
+                       (seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be) \
+                       SELECT seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be FROM main.chio_tool_receipts \
+                       WHERE seq IN (SELECT source_seq FROM archive.claim_receipt_log_entries \
+                                     WHERE receipt_kind = 'tool_receipt'); \
                      DROP TRIGGER IF EXISTS chio_tool_receipts_reject_delete; \
                      DELETE FROM main.chio_tool_receipts WHERE seq <= 2; \
                      CREATE TRIGGER IF NOT EXISTS chio_tool_receipts_reject_delete \
@@ -3339,6 +3404,11 @@ fn repair_tombstones_already_deleted_prefix_ids() -> Result<(), Box<dyn std::err
                         tool_name TEXT, raw_json TEXT NOT NULL); \
                      INSERT OR IGNORE INTO archive.claim_receipt_log_entries \
                        SELECT * FROM main.claim_receipt_log_entries WHERE entry_seq <= 2; \
+                     INSERT OR IGNORE INTO archive.chio_tool_receipts \
+                       (seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be) \
+                       SELECT seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be FROM main.chio_tool_receipts \
+                       WHERE seq IN (SELECT source_seq FROM archive.claim_receipt_log_entries \
+                                     WHERE receipt_kind = 'tool_receipt'); \
                      DROP TRIGGER IF EXISTS chio_tool_receipts_reject_delete; \
                      DELETE FROM main.chio_tool_receipts WHERE seq <= 2; \
                      CREATE TRIGGER IF NOT EXISTS chio_tool_receipts_reject_delete \
@@ -3404,6 +3474,9 @@ fn repair_rejects_archive_that_does_not_back_the_watermark(
         .to_str()
         .ok_or("supplied archive path invalid")?;
     let keypair = super::support::receipt_test_keypair();
+    // Repair refuses any archive outside the canonical Chio catalog.
+    create_canonical_archive(&ledger_archive)?;
+    create_canonical_archive(&supplied_archive)?;
 
     // Mixed drift: co-archive [1,2] into the LEDGER archive, delete the source
     // rows for [1,2] and the LIVE claim-log row for entry 1 (fully deleted,
@@ -3438,7 +3511,12 @@ fn repair_rejects_archive_that_does_not_back_the_watermark(
                         parent_request_id TEXT, request_id TEXT, subject_key TEXT, issuer_key TEXT, tool_server TEXT, \
                         tool_name TEXT, raw_json TEXT NOT NULL); \
                      INSERT OR IGNORE INTO archive.claim_receipt_log_entries \
-                       SELECT * FROM main.claim_receipt_log_entries WHERE entry_seq <= 2;",
+                       SELECT * FROM main.claim_receipt_log_entries WHERE entry_seq <= 2; \
+                     INSERT OR IGNORE INTO archive.chio_tool_receipts \
+                       (seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be) \
+                       SELECT seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be FROM main.chio_tool_receipts \
+                       WHERE seq IN (SELECT source_seq FROM archive.claim_receipt_log_entries \
+                                     WHERE receipt_kind = 'tool_receipt');",
                 )?;
                 connection.execute_batch("DETACH DATABASE archive")?;
 
@@ -3455,6 +3533,11 @@ fn repair_rejects_archive_that_does_not_back_the_watermark(
                         tool_name TEXT, raw_json TEXT NOT NULL); \
                      INSERT OR IGNORE INTO supplied.claim_receipt_log_entries \
                        SELECT * FROM main.claim_receipt_log_entries WHERE entry_seq = 2; \
+                     INSERT OR IGNORE INTO supplied.chio_tool_receipts \
+                       (seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be) \
+                       SELECT seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be FROM main.chio_tool_receipts \
+                       WHERE seq IN (SELECT source_seq FROM supplied.claim_receipt_log_entries \
+                                     WHERE receipt_kind = 'tool_receipt'); \
                      INSERT INTO supplied.claim_receipt_log_entries \
                        (entry_seq, receipt_id, receipt_kind, source_seq, timestamp, raw_json) \
                        VALUES (1, 'wrong-archived-id', 'tool_receipt', 1, 100, '{\"wrong\":true}');",
@@ -3720,6 +3803,8 @@ fn repair_rejects_corrupted_archive_prefix() -> Result<(), Box<dyn std::error::E
     let (_path_dir, path) = temp_sqlite_path("repair-corrupt-prefix");
     let (_archive_dir, archive) = temp_sqlite_path("repair-corrupt-prefix-archive");
     let archive_path = archive.to_str().ok_or("archive path invalid")?;
+    // Repair refuses any archive outside the canonical Chio catalog.
+    create_canonical_archive(&archive)?;
     let keypair = super::support::receipt_test_keypair();
 
     {
@@ -3756,7 +3841,11 @@ fn repair_rejects_corrupted_archive_prefix() -> Result<(), Box<dyn std::error::E
                         tool_name TEXT, raw_json TEXT NOT NULL); \
                      INSERT OR IGNORE INTO archive.claim_receipt_log_entries \
                        SELECT * FROM main.claim_receipt_log_entries WHERE entry_seq <= 4; \
-                     UPDATE archive.claim_receipt_log_entries SET raw_json = '{\"tampered\":true}' WHERE entry_seq = 1; \
+                     INSERT OR IGNORE INTO archive.chio_tool_receipts \
+                       (seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be) \
+                       SELECT seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be FROM main.chio_tool_receipts \
+                       WHERE seq IN (SELECT source_seq FROM archive.claim_receipt_log_entries \
+                                     WHERE receipt_kind = 'tool_receipt'); \
                      DROP TRIGGER IF EXISTS chio_tool_receipts_reject_delete; \
                      DROP TRIGGER IF EXISTS claim_receipt_log_entries_reject_delete; \
                      DELETE FROM main.chio_tool_receipts WHERE seq <= 4; \
@@ -3773,6 +3862,18 @@ fn repair_rejects_corrupted_archive_prefix() -> Result<(), Box<dyn std::error::E
                 Ok(())
             }
         })?;
+    }
+    // Corrupt archived entry 1 through its immutability guard, which the
+    // helper restores afterwards so the archive catalog stays canonical.
+    {
+        let archive_connection = rusqlite::Connection::open(&archive)?;
+        let changed = super::support::tamper_archive_row(
+            &archive_connection,
+            "claim_receipt_log_entries_reject_update",
+            "UPDATE claim_receipt_log_entries SET raw_json = '{\"tampered\":true}' \
+             WHERE entry_seq = 1",
+        )?;
+        assert_eq!(changed, 1, "exactly one archived row tampered");
     }
 
     let store = SqliteReceiptStore::open_existing(&path, receipt_trust()).map(with_test_keys)?;
@@ -3822,6 +3923,8 @@ fn repair_refuses_when_ledger_names_missing_archive() -> Result<(), Box<dyn std:
     let (_path_dir, path) = temp_sqlite_path("repair-ledger-missing-archive");
     let (_archive_dir, archive) = temp_sqlite_path("repair-ledger-missing-archive-archive");
     let archive_path = archive.to_str().ok_or("archive path invalid")?;
+    // Repair refuses any archive outside the canonical Chio catalog.
+    create_canonical_archive(&archive)?;
     let keypair = super::support::receipt_test_keypair();
 
     {
@@ -3855,6 +3958,11 @@ fn repair_refuses_when_ledger_names_missing_archive() -> Result<(), Box<dyn std:
                         tool_name TEXT, raw_json TEXT NOT NULL); \
                      INSERT OR IGNORE INTO archive.claim_receipt_log_entries \
                        SELECT * FROM main.claim_receipt_log_entries WHERE entry_seq <= 2; \
+                     INSERT OR IGNORE INTO archive.chio_tool_receipts \
+                       (seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be) \
+                       SELECT seq, receipt_id, kernel_key_id, timestamp, capability_id, subject_key, issuer_key, grant_index, tool_server, tool_name, decision_kind, policy_hash, content_hash, raw_json, tenant_id, cost_currency, cost_charged_be, attempted_cost_be FROM main.chio_tool_receipts \
+                       WHERE seq IN (SELECT source_seq FROM archive.claim_receipt_log_entries \
+                                     WHERE receipt_kind = 'tool_receipt'); \
                      DROP TRIGGER IF EXISTS chio_tool_receipts_reject_delete; \
                      DELETE FROM main.chio_tool_receipts WHERE seq <= 2; \
                      CREATE TRIGGER IF NOT EXISTS chio_tool_receipts_reject_delete \

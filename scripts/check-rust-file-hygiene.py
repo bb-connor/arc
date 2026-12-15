@@ -190,11 +190,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "launch proof verifier integration suite; capped to current size until split",
         max_lines=3_094,
     ),
-    "crates/platform/chio-enterprise-export/tests/enterprise_export.rs": allow(
-        "2026-12-31",
-        "launch enterprise export integration suite; capped to current size until split",
-        max_lines=2_724,
-    ),
     "crates/products/chio-cli/tests/federated_issue.rs": allow(
         "2026-11-30",
         "existing oversized CLI federated issue integration suite; capped to current size until split",
@@ -225,11 +220,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "2026-10-31",
         "launch selective disclosure verifier surface; capped to current size until split",
         max_lines=1_346,
-    ),
-    "crates/platform/chio-risk-comptroller/src/lib.rs": allow(
-        "2026-10-31",
-        "launch risk comptroller verifier surface; capped to current size until split",
-        max_lines=1_327,
     ),
     "crates/economy/chio-web3/src/tests.rs": allow(
         "2026-12-31",
@@ -512,12 +502,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         max_lines=2_168,
         max_fragments=1,
     ),
-    "crates/platform/chio-agent-web-interop/tests/agent_web_interop/core_tests.rs": allow(
-        "2026-11-30",
-        "agent-web interop core suite assembled from include! fragments; capped until the fragments become modules",
-        max_lines=2_143,
-        max_fragments=1,
-    ),
     "crates/tooling/chio-conformance/tests/active_defense.rs": allow(
         "2026-10-31",
         "active-defense conformance suite assembled from include! fragments; capped until the fragments become modules",
@@ -543,12 +527,6 @@ ALLOWLIST: dict[str, AllowlistEntry] = {
         "reputation surface assembled from include! fragments; capped until the fragments become modules",
         max_lines=1_718,
         max_fragments=5,
-    ),
-    "crates/platform/chio-agent-web-interop/src/lib.rs": allow(
-        "2026-10-31",
-        "agent-web interop surface assembled from include! fragments; capped until the fragments become modules",
-        max_lines=1_425,
-        max_fragments=1,
     ),
     "crates/platform/chio-manifest/src/lib.rs": allow(
         "2026-10-31",

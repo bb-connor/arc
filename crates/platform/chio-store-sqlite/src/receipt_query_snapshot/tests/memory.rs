@@ -55,10 +55,21 @@ fn claim_metadata_counts_toward_the_step_byte_budget() {
     let fixture = tail_fixture();
     let tamper = fixture.tamper();
     for entry in 1..=3 {
+        // The claim copy reads each source row's signer index, so the source
+        // row carries the same padded id and stays consistent with its claim.
+        let padded = format!("{entry}-{}", "y".repeat(600 * 1024));
+        tamper
+            .execute(
+                "UPDATE chio_tool_receipts SET receipt_id = ?1 WHERE seq = \
+                 (SELECT source_seq FROM claim_receipt_log_entries \
+                  WHERE entry_seq = ?2 AND receipt_kind = 'tool_receipt')",
+                params![padded, entry],
+            )
+            .unwrap();
         tamper
             .execute(
                 "UPDATE claim_receipt_log_entries SET receipt_id = ?1 WHERE entry_seq = ?2",
-                params![format!("{entry}-{}", "y".repeat(600 * 1024)), entry],
+                params![padded, entry],
             )
             .unwrap();
     }

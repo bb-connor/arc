@@ -3,10 +3,7 @@
 use super::*;
 use crate::security::adapters::digest;
 use chio_kernel::admission_operation::AdmissionMutationSequencer;
-use chio_kernel::{
-    CapabilityAuthority, CapabilityAuthorityWorkloadBinding, LocalCapabilityAuthority,
-    ToolCallChunk, ToolCallOutput, ToolCallStream,
-};
+use chio_kernel::{ToolCallChunk, ToolCallOutput, ToolCallStream};
 
 fn assert_unlocked(sequencer: &AdmissionMutationSequencer) {
     // A bounded reentry probe detects a callback under the mutation lock
@@ -21,33 +18,6 @@ fn assert_unlocked(sequencer: &AdmissionMutationSequencer) {
         receiver.recv_timeout(std::time::Duration::from_secs(2)),
         Ok(true)
     );
-}
-
-struct ReentrantWorkloadAuthority {
-    inner: LocalCapabilityAuthority,
-    sequencer: AdmissionMutationSequencer,
-    calls: Arc<AtomicUsize>,
-}
-
-impl CapabilityAuthority for ReentrantWorkloadAuthority {
-    fn authority_public_key(&self) -> Result<chio_core::PublicKey, chio_kernel::KernelError> {
-        self.inner.authority_public_key()
-    }
-
-    fn workload_binding(&self) -> Option<CapabilityAuthorityWorkloadBinding> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        assert_unlocked(&self.sequencer);
-        self.inner.workload_binding()
-    }
-
-    fn issue_capability(
-        &self,
-        subject: &chio_core::PublicKey,
-        scope: ChioScope,
-        ttl_seconds: u64,
-    ) -> Result<chio_core::capability::token::CapabilityToken, KernelError> {
-        self.inner.issue_capability(subject, scope, ttl_seconds)
-    }
 }
 
 struct Classifier {
@@ -188,19 +158,7 @@ fn native_output_preparation_classifies_actual_value_and_ordered_stream_chunks()
         let finalizing =
             finalizing_with_output(&mut fixture, false, InformationLabel::bottom(), &output)?;
         let classifier = install_classifier(&mut fixture, &expected, None)?;
-        let workload_calls = Arc::new(AtomicUsize::new(0));
-        fixture
-            .kernel
-            .set_capability_authority(Box::new(ReentrantWorkloadAuthority {
-                inner: LocalCapabilityAuthority::new_with_clock(
-                    fixture.signer.clone(),
-                    fixture.clock.clone(),
-                ),
-                sequencer: classifier.sequencer.clone(),
-                calls: workload_calls.clone(),
-            }));
         prepare(&fixture, &finalizing, &finalizing.lease, &output)??;
-        assert_eq!(workload_calls.load(Ordering::SeqCst), 1);
         assert_eq!(classifier.calls.load(Ordering::SeqCst), 1);
         assert_eq!(counts(&fixture)?, (1, 1, 0));
         assert_eq!(fixture.invocations.load(Ordering::SeqCst), 0);

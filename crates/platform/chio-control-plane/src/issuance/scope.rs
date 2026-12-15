@@ -18,8 +18,16 @@ pub(in crate::issuance) fn enforce_tier_scope(
     enforce_scope_ceiling(scope, ttl_seconds, &tier.name, &tier.max_scope)
 }
 
-fn enforce_scope_ceiling(
-    scope: &ChioScope,
+/// A reputation credential grants no scope, so only the tier's lifetime
+/// ceiling applies to its validity.
+pub(in crate::issuance) fn enforce_tier_credential(
+    validity_seconds: u64,
+    tier: &ReputationTierPolicy,
+) -> Result<(), KernelError> {
+    enforce_ttl_ceiling(validity_seconds, &tier.name, &tier.max_scope)
+}
+
+fn enforce_ttl_ceiling(
     ttl_seconds: u64,
     ceiling_name: &str,
     max_scope: &TierScopeCeiling,
@@ -30,6 +38,16 @@ fn enforce_scope_ceiling(
             ceiling_name, max_scope.ttl_seconds
         )));
     }
+    Ok(())
+}
+
+fn enforce_scope_ceiling(
+    scope: &ChioScope,
+    ttl_seconds: u64,
+    ceiling_name: &str,
+    max_scope: &TierScopeCeiling,
+) -> Result<(), KernelError> {
+    enforce_ttl_ceiling(ttl_seconds, ceiling_name, max_scope)?;
 
     for grant in &scope.grants {
         enforce_tool_grant(grant, ceiling_name, max_scope)?;
@@ -53,11 +71,7 @@ pub(in crate::issuance) fn enforce_runtime_assurance_policy(
     let actual_tier = runtime_attestation
         .map(VerifiedRuntimeAttestationRecord::effective_tier)
         .unwrap_or(RuntimeAssuranceTier::None);
-    let tier = resolve_runtime_assurance_tier(policy, actual_tier).ok_or_else(|| {
-        KernelError::CapabilityIssuanceDenied(format!(
-            "runtime assurance tier '{actual_tier:?}' does not satisfy any configured assurance tier"
-        ))
-    })?;
+    let tier = admitted_runtime_assurance_tier(policy, actual_tier)?;
 
     enforce_scope_ceiling(scope, ttl_seconds, &tier.name, &tier.max_scope)?;
 
@@ -79,6 +93,27 @@ pub(in crate::issuance) fn enforce_runtime_assurance_policy(
     }
 
     Ok(constrained)
+}
+
+/// The service issues a reputation credential without attestation evidence,
+/// so its validity must fit the tier that admits unattested runtimes.
+pub(in crate::issuance) fn enforce_runtime_assurance_credential(
+    validity_seconds: u64,
+    policy: &RuntimeAssuranceIssuancePolicy,
+) -> Result<(), KernelError> {
+    let tier = admitted_runtime_assurance_tier(policy, RuntimeAssuranceTier::None)?;
+    enforce_ttl_ceiling(validity_seconds, &tier.name, &tier.max_scope)
+}
+
+fn admitted_runtime_assurance_tier(
+    policy: &RuntimeAssuranceIssuancePolicy,
+    actual_tier: RuntimeAssuranceTier,
+) -> Result<&RuntimeAssuranceTierPolicy, KernelError> {
+    resolve_runtime_assurance_tier(policy, actual_tier).ok_or_else(|| {
+        KernelError::CapabilityIssuanceDenied(format!(
+            "runtime assurance tier '{actual_tier:?}' does not satisfy any configured assurance tier"
+        ))
+    })
 }
 
 fn resolve_runtime_assurance_tier(

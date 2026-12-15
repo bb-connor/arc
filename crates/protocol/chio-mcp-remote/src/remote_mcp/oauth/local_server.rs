@@ -582,7 +582,7 @@ impl LocalAuthorizationServer {
         let (header, claims, signed_input, signature) = decode_jwt_parts(token, None)?;
         let alg = bearer_jws_algorithm(&header, None)?;
         if alg != JwsAlgorithm::MlDsa87
-            || !JwsVerifyingKey::ml_dsa_87(self.signing_key.public_key()).verify(
+            || !JwsVerifyingKey::ml_dsa_87(self.signing_public_key.clone()).verify(
                 alg,
                 signed_input.as_bytes(),
                 &signature,
@@ -688,7 +688,7 @@ impl LocalAuthorizationServer {
         {
             claims["cnf"] = json!(sender_constraint);
         }
-        sign_jwt(&self.signing_key, &claims)
+        sign_jwt(self.signing_key.as_ref(), &claims)
     }
 
     pub(super) fn jwks(&self) -> Value {
@@ -697,8 +697,8 @@ impl LocalAuthorizationServer {
                 "kty": "AKP",
                 "alg": JwsAlgorithm::MlDsa87.as_str(),
                 "use": "sig",
-                "kid": jwk_key_id(&self.signing_key.public_key()),
-                "pub": URL_SAFE_NO_PAD.encode(self.signing_key.public_key().as_bytes()),
+                "kid": jwk_key_id(&self.signing_public_key),
+                "pub": URL_SAFE_NO_PAD.encode(self.signing_public_key.as_bytes()),
             }]
         })
     }

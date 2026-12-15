@@ -161,7 +161,11 @@ fn snapshots_of_killed_owners_are_reclaimed_while_the_writer_seed_is_unavailable
     let leftovers = snapshot_databases(directory.path());
     assert_eq!(leftovers.len(), 2, "{leftovers:?}");
 
-    let store = Arc::new(open_store(directory.path().join("live.db")));
+    // Installing checkpoint keys reseeds the writer under them, and that full
+    // reseed would replace the injected seed failure. Keep the store unkeyed.
+    let store = Arc::new(
+        SqliteReceiptStore::open(directory.path().join("live.db"), receipt_trust()).unwrap(),
+    );
     let service = ReceiptQuerySnapshots::start(store, config()).unwrap();
     // The walker reports the failed seed only from inside its seed wait, so
     // this state is observed after any cleanup that runs before that wait.
@@ -496,11 +500,14 @@ fn reclamation_continues_on_the_store_clock_while_the_writer_never_seeds() {
     let remaining = || dead.iter().filter(|path| path.exists()).count();
 
     let clock = Arc::new(SteppedClock(AtomicU64::new(1_760_000_000_000)));
+    // Unkeyed: a checkpoint key install would reseed past the injected failure.
     let store = Arc::new(
-        with_keys(
-            SqliteReceiptStore::open_with_clock(directory.path().join("live.db"), clock.clone(), receipt_trust())
-            .unwrap(),
-            ),
+        SqliteReceiptStore::open_with_clock(
+            directory.path().join("live.db"),
+            clock.clone(),
+            receipt_trust(),
+        )
+        .unwrap(),
     );
     let service = ReceiptQuerySnapshots::start(store, config()).unwrap();
     wait_for(

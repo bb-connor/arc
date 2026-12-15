@@ -1,3 +1,4 @@
+use chio_test_support::prelude::TestResultOk;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -7,7 +8,8 @@ use chio_control_plane::security::{
     NativeActiveResponseFindingAuthority, NativeSecurityReceiptSink, SecurityReceiptAuthority,
     SqliteSiemOutbox,
 };
-use chio_core::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner};
+use chio_control_plane::test_keys;
+use chio_core::crypto::{AuthorityRole, PublicKey, RoleSigner};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::kinds::ToolOrigin;
 use chio_core::receipt::metadata::ActorRef;
@@ -43,17 +45,22 @@ struct ReceiptFixture {
 impl ReceiptFixture {
     fn new(seed: u8) -> Self {
         // Select the trusted key before the sink signs or looks up any records.
-        let key = Arc::new(Keypair::from_seed(&[seed; 32]));
-        let pinned = key.public_key();
-        let signer = Arc::new(RoleSigner::new(AuthorityRole::Receipt, key));
-        let authority = SecurityReceiptAuthority::new(Arc::clone(&signer), pinned.clone())
-            .unwrap_or_else(|error| panic!("receipt authority: {error}"));
         Self {
-            pinned,
-            signer,
-            authority: Arc::new(authority),
+            pinned: test_keys::public_key(seed),
+            signer: test_keys::shared_role_signer(seed, AuthorityRole::Receipt),
+            authority: test_keys::security_receipt_authority(seed).test_expect("test key fixture"),
         }
     }
+}
+
+/// The Receipt seeds this file's receipt fixtures sign with.
+const RECEIPT_SEEDS: std::ops::RangeInclusive<u8> = 78..=87;
+
+/// Receipt stores here trust every fixture Receipt key, so one database can
+/// hold receipts from more than one fixture signer.
+fn receipt_trust() -> chio_kernel::receipt_store::ReceiptTrustSource {
+    let keys: Vec<PublicKey> = RECEIPT_SEEDS.map(test_keys::public_key).collect();
+    test_keys::receipt_trust(&keys).test_expect("test key fixture")
 }
 
 fn digest(byte: u8) -> Digest32 {
@@ -224,7 +231,7 @@ fn native_sink_signs_appends_idempotently_and_verifies_the_exact_stored_receipt(
     let tempdir = TempDir::new().unwrap_or_else(|error| panic!("tempdir: {error}"));
     let database_path = tempdir.path().join("receipts.sqlite");
     let store = Arc::new(
-        SqliteReceiptStore::open(&database_path)
+        SqliteReceiptStore::open(&database_path, receipt_trust())
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
     let receipts = ReceiptFixture::new(85);
@@ -320,7 +327,7 @@ fn native_sink_signs_appends_idempotently_and_verifies_the_exact_stored_receipt(
         .enable_background_checkpoints(chio_store_sqlite::BackgroundCheckpointSigner {
             signer: std::sync::Arc::new(chio_core::crypto::RoleSigner::new(
                 chio_core::crypto::AuthorityRole::Checkpoint,
-                Arc::new(Keypair::from_seed(&[77_u8; 32])),
+                Arc::new(test_keys::keypair(77)),
             )),
             max_batch: 1,
         })
@@ -351,7 +358,7 @@ fn native_sink_signs_appends_idempotently_and_verifies_the_exact_stored_receipt(
         chio_core::canonical_json_bytes(&signed)
             .unwrap_or_else(|error| panic!("canonical original: {error}"))
     );
-    let reopened = SqliteReceiptStore::open(&database_path)
+    let reopened = SqliteReceiptStore::open(&database_path, receipt_trust())
         .unwrap_or_else(|error| panic!("reopen receipt store: {error}"));
     let reopened_receipt = reopened
         .load_indexed_security_evidence(&request.evidence_id)
@@ -392,7 +399,7 @@ fn native_sink_signs_appends_idempotently_and_verifies_the_exact_stored_receipt(
 fn indexed_evidence_readiness_rejects_same_name_no_op_trigger() {
     let tempdir = TempDir::new().unwrap_or_else(|error| panic!("tempdir: {error}"));
     let database_path = tempdir.path().join("receipts.sqlite");
-    let store = SqliteReceiptStore::open(&database_path)
+    let store = SqliteReceiptStore::open(&database_path, receipt_trust())
         .unwrap_or_else(|error| panic!("receipt store: {error}"));
     store
         .ensure_indexed_security_evidence_ready()
@@ -424,7 +431,7 @@ fn indexed_evidence_readiness_rejects_same_name_no_op_trigger() {
 fn indexed_evidence_rejects_conflicting_logical_mapping() {
     let tempdir = TempDir::new().unwrap_or_else(|error| panic!("tempdir: {error}"));
     let store = Arc::new(
-        SqliteReceiptStore::open(tempdir.path().join("receipts.sqlite"))
+        SqliteReceiptStore::open(tempdir.path().join("receipts.sqlite"), receipt_trust())
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
     let receipts = ReceiptFixture::new(79);
@@ -467,7 +474,7 @@ fn indexed_evidence_rejects_conflicting_logical_mapping() {
 fn native_finding_authority_loads_only_trusted_indexed_correlated_findings() {
     let tempdir = TempDir::new().unwrap_or_else(|error| panic!("tempdir: {error}"));
     let store = Arc::new(
-        SqliteReceiptStore::open(tempdir.path().join("receipts.sqlite"))
+        SqliteReceiptStore::open(tempdir.path().join("receipts.sqlite"), receipt_trust())
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
     let receipts = ReceiptFixture::new(80);
@@ -553,7 +560,7 @@ fn native_finding_authority_restarts_from_the_durable_index_without_a_caller_bod
     let receipts = ReceiptFixture::new(79);
     let evidence_id = {
         let store = Arc::new(
-            SqliteReceiptStore::open(&database_path)
+            SqliteReceiptStore::open(&database_path, receipt_trust())
                 .unwrap_or_else(|error| panic!("initial receipt store: {error}")),
         );
         let sink = NativeSecurityReceiptSink::new(
@@ -567,7 +574,7 @@ fn native_finding_authority_restarts_from_the_durable_index_without_a_caller_bod
     };
 
     let reopened = Arc::new(
-        SqliteReceiptStore::open(&database_path)
+        SqliteReceiptStore::open(&database_path, receipt_trust())
             .unwrap_or_else(|error| panic!("reopened receipt store: {error}")),
     );
     let authority = NativeActiveResponseFindingAuthority::new(
@@ -637,7 +644,7 @@ fn detector_health_evidence_is_signed_persisted_and_append_failure_propagates() 
     let tempdir = TempDir::new().unwrap_or_else(|error| panic!("tempdir: {error}"));
     let database_path = tempdir.path().join("detector-health.sqlite");
     let store = Arc::new(
-        SqliteReceiptStore::open(&database_path)
+        SqliteReceiptStore::open(&database_path, receipt_trust())
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
     let receipts = ReceiptFixture::new(84);
@@ -754,7 +761,7 @@ fn attested_correlation_writer_publishes_only_read_back_authoritative_evidence()
     let tempdir = TempDir::new().unwrap_or_else(|error| panic!("tempdir: {error}"));
     let database_path = tempdir.path().join("correlated-findings.sqlite");
     let store = Arc::new(
-        SqliteReceiptStore::open(&database_path)
+        SqliteReceiptStore::open(&database_path, receipt_trust())
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
     let receipts = ReceiptFixture::new(82);
@@ -829,7 +836,7 @@ fn attested_correlation_writer_fails_closed_before_append_without_exact_policy_h
     let tempdir = TempDir::new().unwrap_or_else(|error| panic!("tempdir: {error}"));
     let database_path = tempdir.path().join("missing-policy.sqlite");
     let store = Arc::new(
-        SqliteReceiptStore::open(&database_path)
+        SqliteReceiptStore::open(&database_path, receipt_trust())
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
     let receipts = ReceiptFixture::new(83);
@@ -870,7 +877,7 @@ fn attested_correlation_writer_fails_closed_before_append_without_exact_policy_h
 fn native_finding_authority_fails_closed_on_tampering_mismatch_and_outage() {
     let tempdir = TempDir::new().unwrap_or_else(|error| panic!("tempdir: {error}"));
     let store = Arc::new(
-        SqliteReceiptStore::open(tempdir.path().join("receipts.sqlite"))
+        SqliteReceiptStore::open(tempdir.path().join("receipts.sqlite"), receipt_trust())
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
     let receipts = ReceiptFixture::new(81);
@@ -974,7 +981,7 @@ fn native_finding_authority_fails_closed_on_tampering_mismatch_and_outage() {
 fn native_sink_rejects_every_claim_that_disagrees_with_the_closed_body() {
     let tempdir = TempDir::new().unwrap_or_else(|error| panic!("tempdir: {error}"));
     let store = Arc::new(
-        SqliteReceiptStore::open(tempdir.path().join("receipts.sqlite"))
+        SqliteReceiptStore::open(tempdir.path().join("receipts.sqlite"), receipt_trust())
             .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
     let receipts = ReceiptFixture::new(78);

@@ -343,14 +343,7 @@ fn fingerprint_remote_auth_contract(
             enterprise_provider_registry_hash,
         }
     } else if let Some(seed_path) = config.auth_server_seed_path.as_deref() {
-        let verification_key_identity = authority_public_key_from_seed_file(seed_path)?
-            .map(|public_key| public_key.to_text())
-            .ok_or_else(|| {
-                CliError::cli_other_error(format!(
-                    "auth server seed file `{}` did not yield a public key",
-                    seed_path.display()
-                ))
-            })?;
+        let verification_key_identity = local_auth_server_public_key(seed_path)?.to_text();
         RemoteAuthContractFingerprint {
             mode: "jwt_bearer",
             issuer: config.auth_jwt_issuer.clone(),
@@ -433,7 +426,7 @@ fn derive_session_agent_public_key(
         SessionAuthMethod::OAuthBearer {
             principal: Some(principal),
             ..
-        } => Ok(derive_federated_agent_keypair(seed_path, principal)?.public_key()),
+        } => derive_federated_agent_public_key(seed_path, principal),
         _ => Ok(Keypair::generate().public_key()),
     }
 }
@@ -764,9 +757,7 @@ fn expected_resume_agent_id(
             principal: Some(principal),
             ..
         } => Ok(Some(
-            derive_federated_agent_keypair(seed_path, principal)?
-                .public_key()
-                .to_text(),
+            derive_federated_agent_public_key(seed_path, principal)?.to_text(),
         )),
         _ => Ok(None),
     }

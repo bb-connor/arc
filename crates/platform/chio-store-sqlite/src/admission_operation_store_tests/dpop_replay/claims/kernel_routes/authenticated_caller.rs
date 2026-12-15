@@ -105,6 +105,7 @@ fn authenticated_caller_start_retains_physical_dpop_and_reports_after_proof_expi
         },
     )?;
     let mut reopened = kernel(&route.fixture, route.signer.clone(), &route.origins)?;
+    crate::test_authority::pin_capability_scope(&reopened, &policy_scope(&[1]))?;
     reopened.set_caller_executor(executor)?;
     reopened.set_operation_owned_dpop_authority(route.domain.clone())?;
     reopened.set_execution_nonce_store(
