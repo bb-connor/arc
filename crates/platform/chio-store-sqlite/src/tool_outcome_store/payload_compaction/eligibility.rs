@@ -72,7 +72,7 @@ pub(super) fn qualified_replay_owners(
         // commitment. Retaining unsupported bytes needs no sidecar payload.
         let envelope = authenticated_owner_envelope(transaction, &owner_id)?;
         if unsupported_owner_profile(&envelope) {
-            return Ok(ReplayOwners::Unsupported);
+            eprintln!("PROBE-UNSUPPORTED 1 {:?}", envelope.binding().participant_requirements()); return Ok(ReplayOwners::Unsupported);
         }
         require_no_unaccounted_sidecars(transaction, &owner_id)?;
         // The complete existing qualified reader still authorizes every erase
@@ -110,7 +110,7 @@ pub(super) fn qualified_replay_owners(
         if retained.native_security_authority_binding().is_some()
             || !raw.matches_compacted_original_request(&retained)
         {
-            return Ok(ReplayOwners::Unsupported);
+            eprintln!("PROBE-UNSUPPORTED 2"); return Ok(ReplayOwners::Unsupported);
         }
         let projection = super::super::projection::load_verified_projection_with_retained_inputs(
             transaction,
@@ -127,13 +127,13 @@ pub(super) fn qualified_replay_owners(
                 )
             })
         {
-            return Ok(ReplayOwners::Unsupported);
+            eprintln!("PROBE-UNSUPPORTED 3"); return Ok(ReplayOwners::Unsupported);
         }
         let Some(AdmissionTerminalReplay::Receipt { .. }) = operation.terminal_replay() else {
-            return Ok(ReplayOwners::Unsupported);
+            eprintln!("PROBE-UNSUPPORTED 4"); return Ok(ReplayOwners::Unsupported);
         };
         let Some(receipt_bytes) = receipt_bytes else {
-            return Ok(ReplayOwners::Unsupported);
+            eprintln!("PROBE-UNSUPPORTED 5"); return Ok(ReplayOwners::Unsupported);
         };
         let receipt: ChioReceipt =
             chio_core::canonical::UntrustedJsonText::from_wire(&receipt_bytes, 1048576)
@@ -147,7 +147,7 @@ pub(super) fn qualified_replay_owners(
                 Some(Decision::Allow | Decision::Incomplete { .. })
             )
         {
-            return Ok(ReplayOwners::Unsupported);
+            eprintln!("PROBE-UNSUPPORTED 6"); return Ok(ReplayOwners::Unsupported);
         }
         let metadata: AdmissionReceiptMetadataV1 = serde_json::from_value(
             receipt

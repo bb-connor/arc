@@ -295,6 +295,7 @@ impl SqliteToolOutcomeStore {
                     let Some(raw) = RawInvocationOutcomeV1::decode_compaction_candidate(&bytes)
                         .map_err(|error| invariant(error.to_string()))?
                     else {
+                        eprintln!("PROBE-UNSUPPORTED 0");
                         page.retained_unsupported = page.retained_unsupported.saturating_add(1);
                         last_inspected = Some(digest);
                         continue;
