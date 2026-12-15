@@ -20,7 +20,7 @@ use chio_security_types::ports::{
 use chio_security_types::{
     DecoyArtifactLookup, DecoyScan, DecoySurface,
     DecoyVersion, EncryptedDecoyEnvelope, SealedDecoyCasRequest, SealedDecoyPage,
-    SealedDecoyRecord, SealedMarkerLookup, SealedPublicRefLookup,
+    SealedDecoyRecord, SealedMarkerLookup,
 };
 use chio_test_support::prelude::*;
 
@@ -133,22 +133,6 @@ impl SealedDecoyRegistryStore for MemoryStore {
                 row.tenant_id == lookup.tenant_id
                     && row.surface == lookup.surface
                     && row.marker_token == lookup.marker_token
-            })
-            .cloned())
-    }
-
-    fn load_by_public_ref(
-        &self,
-        lookup: &SealedPublicRefLookup,
-    ) -> PortResult<Option<SealedDecoyRecord>> {
-        Ok(self
-            .rows
-            .lock()
-            .map_err(|_| PortError::unavailable())?
-            .values()
-            .find(|row| {
-                row.tenant_id == lookup.tenant_id
-                    && row.public_ref_token == Some(lookup.public_ref_token)
             })
             .cloned())
     }
