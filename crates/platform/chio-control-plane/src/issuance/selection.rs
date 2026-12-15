@@ -1,7 +1,9 @@
 //! Select one independently enrolled Capability head and pin the local policy
 //! for the same operation. A signer never supplies its own verification pin.
 use super::SqliteAuthorityHost;
+use chio_core::canonical::CanonicalBytes;
 use chio_core::crypto::PublicKey;
+use chio_core::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
 use chio_kernel::{
     CapabilityAuthority, CapabilityIssuerLease, CapabilityIssuerView, ChioKernel,
     KernelAuthorities, KernelError,
@@ -198,6 +200,37 @@ impl CapabilityIssuanceSource {
             clock: self.clock(),
             policy,
             acquire: Box::new(move || parent.select()),
+        })
+    }
+
+    /// Sign a Capability-role export under this operation's enrolled head.
+    /// The schema check runs inside, before any head is selected. The batch
+    /// holds both publication guards through signing and the final freshness
+    /// check. No signer leaves the batch.
+    ///
+    /// # Errors
+    /// Refuse a schema that is not a Capability-role export, an unenrolled
+    /// or retired head, a backend that does not sign exports, and an outcome
+    /// from any key but the batch issuer.
+    pub(crate) fn sign_export<T: SignedExportPayload + Clone>(
+        &self,
+        body: T,
+    ) -> Result<SignedExportEnvelope<T>, KernelError> {
+        chio_kernel::ensure_capability_export_schema(T::SCHEMA_ID)?;
+        let canonical = CanonicalBytes::from_serializable(&body)
+            .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))?;
+        let batch = self.select()?;
+        let outcome = batch
+            .authority
+            .sign_capability_export(T::SCHEMA_ID, &canonical)?;
+        if outcome.public_key.as_bytes() != batch.issuer.as_bytes() {
+            return Err(KernelError::UntrustedIssuer);
+        }
+        self.require_current(&batch)?;
+        Ok(SignedExportEnvelope {
+            body,
+            signer: outcome.public_key.id(),
+            signature: outcome.signature,
         })
     }
 

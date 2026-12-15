@@ -34,6 +34,7 @@ struct TestHead {
     released: AtomicUsize,
     drops: std::sync::Mutex<Vec<&'static str>>,
     reads: AtomicUsize,
+    exports: AtomicUsize,
     retire_on_read: AtomicBool,
 }
 
@@ -47,6 +48,7 @@ impl TestHead {
             released: AtomicUsize::new(0),
             drops: std::sync::Mutex::new(Vec::new()),
             reads: AtomicUsize::new(0),
+            exports: AtomicUsize::new(0),
             retire_on_read: AtomicBool::new(false),
         })
     }
@@ -127,6 +129,72 @@ impl CapabilityAuthority for Backend {
     ) -> Result<CapabilityToken, KernelError> {
         Err(KernelError::UntrustedIssuer)
     }
+    fn sign_capability_export(
+        &self,
+        schema_id: &str,
+        canonical: &CanonicalBytes<chio_core::canonical::CanonicalJsonWitness>,
+    ) -> Result<chio_core::crypto::SigningOutcome, KernelError> {
+        self.head.exports.fetch_add(1, SeqCst);
+        let head = chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Capability,
+            Arc::new(Keypair::from_seed(&[43; 32])),
+        );
+        chio_kernel::sign_capability_export_with(&head, schema_id, canonical)
+    }
+}
+
+#[derive(Clone, serde::Serialize)]
+struct Decision {
+    decision: &'static str,
+}
+impl SignedExportPayload for Decision {
+    const SCHEMA_ID: &'static str = "chio.underwriting.decision.v1";
+}
+
+#[derive(Clone, serde::Serialize)]
+struct Facility {
+    facility: &'static str,
+}
+impl SignedExportPayload for Facility {
+    const SCHEMA_ID: &'static str = "chio.credit.facility.v1";
+}
+
+#[test]
+fn a_capability_export_verifies_under_the_lease() -> TestResult {
+    let (kernel, slots) = kernel()?;
+    let host = TestHead::new(slots);
+    let source = host.source(&kernel);
+    let envelope = source.sign_export(Decision {
+        decision: "approve",
+    })?;
+    assert_eq!(envelope.signer, host.expected.id());
+    assert_eq!(host.exports.load(SeqCst), 1);
+    assert_eq!(host.released.load(SeqCst), 1);
+    let lease = source.verification_keys()?;
+    assert_eq!(envelope.verify(&lease)?.body().decision, "approve");
+    host.live.store(false, SeqCst);
+    assert!(source
+        .sign_export(Decision {
+            decision: "approve"
+        })
+        .is_err());
+    assert_eq!(host.exports.load(SeqCst), 1);
+    Ok(())
+}
+
+#[test]
+fn a_trust_service_attestation_schema_passed_to_sign_export_refuses() -> TestResult {
+    let (kernel, slots) = kernel()?;
+    let host = TestHead::new(slots);
+    let source = host.source(&kernel);
+    let refused = source.sign_export(Facility { facility: "f" });
+    assert!(matches!(
+        refused,
+        Err(KernelError::CapabilityIssuanceDenied(_))
+    ));
+    assert_eq!(host.reads.load(SeqCst), 0);
+    assert_eq!(host.exports.load(SeqCst), 0);
+    Ok(())
 }
 
 #[test]
@@ -300,8 +368,9 @@ fn host_issuer_refuses_before_signing_when_the_policy_denies() -> TestResult {
     let (kernel, slots) = kernel()?;
     let host = TestHead::new(slots);
     let policy = Arc::new(DenyingPolicy(AtomicUsize::new(0)));
-    let source = Arc::new(host.source(&kernel))
-        .with_issuance_policy(Some(Arc::clone(&policy) as Arc<dyn chio_kernel::CapabilityIssuancePolicy>));
+    let source = Arc::new(host.source(&kernel)).with_issuance_policy(Some(
+        Arc::clone(&policy) as Arc<dyn chio_kernel::CapabilityIssuancePolicy>
+    ));
     let issuer = crate::issuance::host_capability_issuer(source, None, None, false);
     let subject = Keypair::from_seed(&[44; 32]).public_key();
     match issuer.issue_capability(&subject, ChioScope::default(), 60) {
