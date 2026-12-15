@@ -352,6 +352,13 @@ fn check_governed_append(
     let lineage = sqlite_bool(materializes_lineage);
     let (first, canonical) = signed_governed_append_receipt(1, valid.clone())?;
     append(&store, &first, canonical)?;
+    // The stored row keeps the signed receipt id the lineage lookup uses.
+    let stored_id: String = store.connection()?.query_row(
+        "SELECT receipt_id FROM chio_tool_receipts WHERE seq = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(stored_id, first.id);
     assert_governed_append_state(&store, 1, lineage)?;
 
     let mut retired = valid.clone();
@@ -914,17 +921,25 @@ fn qualified_receipt_sink_anchors_retention_rotation() -> Result<(), Box<dyn std
     std::fs::copy(&database, &snapshot)?;
 
     assert_eq!(store.archive_receipts_before(150, archive_path)?, 1);
+    // Close every pooled connection before replacing the file, so the
+    // rollback is a whole-database restore and not a torn live file.
+    drop(store);
     let connection = rusqlite::Connection::open(&database)?;
     connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
     drop(connection);
     std::fs::copy(&snapshot, &database)?;
 
-    let error = store
-        .max_tool_receipt_seq()
-        .err()
-        .ok_or("retention rollback must fail a qualified receipt read")?;
+    // The anchor refuses the restored generation at open, before any read.
+    let error = SqliteReceiptStore::open_for_finding_pool(
+        &database,
+        anchor_directory.path(),
+        receipt_trust(),
+    )
+    .err()
+    .ok_or("a retention rollback must refuse the qualified receipt store at open")?;
     assert!(
-        matches!(error, ReceiptStoreError::Conflict(ref message) if message.contains("rollback protection")),
+        matches!(&error, ReceiptStoreError::Conflict(message)
+            if message.starts_with("receipt rollback protection failed: ")),
         "unexpected retention rollback error: {error}"
     );
     Ok(())

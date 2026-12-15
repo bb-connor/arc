@@ -35,8 +35,9 @@ pub fn primitive<T: serde::de::DeserializeOwned>(name: &str) -> T {
         .and_then(|cases| cases.iter().find(|case| case["name"] == name))
         .unwrap_or_else(|| panic!("missing protocol primitive {name}"));
     let mut instance = case["instance"].clone();
-    // The schema corpus uses arbitrary hex strings. Rust also validates curve
-    // points during decoding, so use deterministic real keys in typed tests.
+    // The schema corpus uses arbitrary key ids. Use deterministic real keys in
+    // typed tests: key-id fields take the key's KeyId and the executor subject
+    // takes its `pk1.` text.
     for (field, seed) in [
         ("issuer", 80),
         ("subject", 81),
@@ -45,13 +46,38 @@ pub fn primitive<T: serde::de::DeserializeOwned>(name: &str) -> T {
         ("executor_subject", 84),
     ] {
         if instance.get(field).is_some() {
-            instance[field] = serde_json::json!(chio_core::crypto::Keypair::from_seed(&[seed; 32])
-                .public_key()
-                .to_hex());
+            let key = chio_core::crypto::Keypair::from_seed(&[seed; 32]).public_key();
+            instance[field] = if field == "executor_subject" {
+                serde_json::json!(key.to_text())
+            } else {
+                serde_json::json!(key.id())
+            };
         }
     }
+    // The corpus still spells signatures as classical hex. Wire projection
+    // only needs the `sig1.` shape; nothing here verifies them.
+    replace_signatures(&mut instance);
     serde_json::from_value(instance)
         .unwrap_or_else(|error| panic!("protocol primitive {name}: {error}"))
+}
+
+fn replace_signatures(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            for (field, inner) in fields.iter_mut() {
+                if field == "signature" && inner.is_string() {
+                    let bytes = [7; chio_core::crypto::SIGNATURE_LEN];
+                    let signature = chio_core::crypto::Signature::from_bytes(&bytes)
+                        .unwrap_or_else(|error| panic!("fixture signature: {error}"));
+                    *inner = serde_json::json!(signature.to_text());
+                } else {
+                    replace_signatures(inner);
+                }
+            }
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(replace_signatures),
+        _ => {}
+    }
 }
 
 pub fn complete_wire_request() -> chio_kernel::ToolCallRequest {
@@ -71,7 +97,7 @@ pub fn complete_wire_request() -> chio_kernel::ToolCallRequest {
         "body": { "kind": "active_response_plan", "value":plan }
     });
     let key = chio_core::crypto::Keypair::from_seed(&[82; 32]);
-    let proof = chio_kernel::dpop::DpopProof::sign(
+    let proof = chio_kernel::dpop::sign_dpop_proof(
         chio_kernel::dpop::DpopProofBody {
             schema: chio_kernel::dpop::DPOP_SCHEMA.to_string(),
             replay_authority: serde_json::from_value(serde_json::json!({
@@ -88,14 +114,14 @@ pub fn complete_wire_request() -> chio_kernel::ToolCallRequest {
             action_hash: "a".repeat(64),
             nonce: "consumer-projection-dpop".to_string(),
             issued_at: 100,
-            agent_key: key.public_key(),
+            agent_key_id: key.public_key().id(),
         },
-        &key,
+        &chio_core::RoleSigner::new(chio_core::AuthorityRole::Subject, std::sync::Arc::new(key)),
     )
     .unwrap_or_else(|error| panic!("projection proof: {error}"));
     serde_json::from_value(serde_json::json!({
         "request_id": "request-1", "capability": capability,
-        "agent_id": capability.subject.to_hex(), "server_id": "server-1",
+        "agent_id": capability.subject, "server_id": "server-1",
         "tool_name": "tool-1", "arguments": {"value": 7},
         "dpop_proof": proof,
         "execution_nonce": primitive::<serde_json::Value>("operation-execution-nonce"),

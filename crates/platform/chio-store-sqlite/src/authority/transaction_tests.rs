@@ -473,7 +473,9 @@ fn paired_status_rolls_back_the_clock_write_when_the_fence_changes() -> TestResu
 fn paired_status_requires_the_current_owner_and_exposes_a_stale_fence() -> TestResult {
     let directory = chio_test_support::private_tempdir()?;
     let path = directory.path().join("authority.db");
-    let host = TestAuthorityHost::new(24, NOW)?;
+    // The cluster fence must name the election both signing heads carry.
+    let election = std::num::NonZeroU64::new(7).map(|term| ("https://node-b", term));
+    let host = TestAuthorityHost::with_elections(24, NOW, election, election)?;
     let authority = provision(&path, Arc::new(FixedClock::new(NOW)), &host)?;
     assert!(authority.seed_cluster_fence(Some("https://node-b"), 7)?);
     let (previous, fence) = authority.status_and_cluster_fence()?;

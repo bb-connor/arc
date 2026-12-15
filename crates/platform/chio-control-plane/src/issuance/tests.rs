@@ -119,9 +119,15 @@ fn read_scope(operations: Vec<Operation>, constraints: Vec<Constraint>) -> ChioS
 
 #[test]
 fn no_configured_policy_installs_no_gate() {
-    let configured =
-        CapabilityIssuanceGate::new(chio_test_support::clock::clock(), None, None, None, None, None)
-            .test_expect("no policy is not an error");
+    let configured = CapabilityIssuanceGate::new(
+        chio_test_support::clock::clock(),
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .test_expect("no policy is not an error");
     assert!(configured.is_none());
 }
 
@@ -411,4 +417,75 @@ fn injected_reputation_time_cannot_decay_denials_into_authority(
         Err(KernelError::CapabilityIssuanceDenied(_))
     ));
     Ok(())
+}
+
+#[test]
+fn service_policy_admits_a_credential_within_both_gate_lifetimes() {
+    let (_controller, receipts) = receipt_trust();
+    let directory = chio_test_support::private_tempdir().test_unwrap();
+    let database = directory.path().join("receipts.db");
+    let gate = gate(
+        chio_test_support::clock::clock(),
+        Some(test_policy()),
+        Some(test_runtime_assurance_policy()),
+        Some(&database),
+        Some(&receipts),
+    );
+    gate.authorize_reputation_credential(&crate::test_keys::public_key(44), 30)
+        .test_expect("a credential within the probationary and baseline lifetimes is admitted");
+}
+
+#[test]
+fn service_policy_refuses_a_credential_past_the_reputation_tier_lifetime() {
+    let (_controller, receipts) = receipt_trust();
+    let directory = chio_test_support::private_tempdir().test_unwrap();
+    let database = directory.path().join("receipts.db");
+    let gate = gate(
+        chio_test_support::clock::clock(),
+        Some(test_policy()),
+        None,
+        Some(&database),
+        Some(&receipts),
+    );
+    assert!(matches!(
+        gate.authorize_reputation_credential(&crate::test_keys::public_key(44), 300),
+        Err(KernelError::CapabilityIssuanceDenied(reason))
+            if reason == "requested ttl_seconds 300 exceeds policy tier 'probationary' ceiling 60"
+    ));
+}
+
+#[test]
+fn service_policy_refuses_a_credential_past_the_unattested_runtime_lifetime() {
+    let gate = gate(
+        chio_test_support::clock::clock(),
+        None,
+        Some(test_runtime_assurance_policy()),
+        None,
+        None,
+    );
+    assert!(matches!(
+        gate.authorize_reputation_credential(&crate::test_keys::public_key(44), 60),
+        Err(KernelError::CapabilityIssuanceDenied(reason))
+            if reason == "requested ttl_seconds 60 exceeds policy tier 'baseline' ceiling 30"
+    ));
+}
+
+#[test]
+fn service_policy_refuses_a_credential_when_no_tier_admits_unattested_runtimes() {
+    let mut policy = test_runtime_assurance_policy();
+    policy
+        .tiers
+        .retain(|tier| tier.minimum_attestation_tier > RuntimeAssuranceTier::None);
+    let gate = gate(
+        chio_test_support::clock::clock(),
+        None,
+        Some(policy),
+        None,
+        None,
+    );
+    assert!(matches!(
+        gate.authorize_reputation_credential(&crate::test_keys::public_key(44), 1),
+        Err(KernelError::CapabilityIssuanceDenied(reason))
+            if reason == "runtime assurance tier 'None' does not satisfy any configured assurance tier"
+    ));
 }

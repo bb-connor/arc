@@ -117,8 +117,8 @@ fn insert_orphan(fixture: &Fixture, id: &str) -> i64 {
     tamper
         .execute(
             "INSERT INTO chio_tool_receipts (receipt_id, timestamp, capability_id, tool_server, tool_name,
-                decision_kind, policy_hash, content_hash, raw_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'allow', ?6, ?7, ?8)",
+                decision_kind, policy_hash, content_hash, raw_json, kernel_key_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'allow', ?6, ?7, ?8, ?9)",
             params![
                 receipt.id,
                 i64::try_from(receipt.timestamp).unwrap(),
@@ -127,7 +127,8 @@ fn insert_orphan(fixture: &Fixture, id: &str) -> i64 {
                 receipt.tool_name,
                 receipt.policy_hash,
                 receipt.content_hash,
-                serde_json::to_string(&receipt).unwrap()
+                serde_json::to_string(&receipt).unwrap(),
+                receipt.signer.to_hex()
             ],
         )
         .unwrap();
@@ -208,9 +209,11 @@ fn a_receipt_signed_by_another_key_inside_a_checkpointed_batch_is_refused() {
     let replacement = Spec::varied(13).sign(&other_keypair());
     substitute(&fixture, &original, &replacement);
     let message = integrity(build(&fixture));
-    assert!(
-        message.contains("mixed receipt signer range"),
-        "{message}"
+    // The indexed signer column still names the batch key, so the signer
+    // index refuses the substituted body before any range check.
+    assert_eq!(
+        message,
+        format!("receipt {} does not match the indexed signer", replacement.id)
     );
 }
 

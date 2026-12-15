@@ -74,11 +74,15 @@ fn append_chio_receipt_rejects_invalid_signature() {
     receipt.tool_name = "sh".to_string();
 
     let error = store.append_chio_receipt(&receipt).test_unwrap_err();
-    assert!(matches!(
-        error,
-        chio_kernel::ReceiptStoreError::Conflict(message)
-            if message.contains("invalid signature")
-    ));
+    assert!(
+        matches!(
+            &error,
+            chio_kernel::ReceiptStoreError::ReceiptTrust(
+                chio_kernel::receipt_store::ReceiptTrustError::InvalidSignature { receipt_id }
+            ) if receipt_id == &receipt.id
+        ),
+        "{error:?}"
+    );
 
     let _ = fs::remove_file(path);
 }
@@ -165,11 +169,15 @@ fn append_chio_receipt_rejects_mismatched_parameter_hash() {
     .test_unwrap();
 
     let error = store.append_chio_receipt(&receipt).test_unwrap_err();
-    assert!(matches!(
-        error,
-        chio_kernel::ReceiptStoreError::Conflict(message)
-            if message.contains("mismatched action parameter hash")
-    ));
+    assert!(
+        matches!(
+            &error,
+            chio_kernel::ReceiptStoreError::ReceiptTrust(
+                chio_kernel::receipt_store::ReceiptTrustError::InvalidActionHash { receipt_id }
+            ) if receipt_id == &receipt.id
+        ),
+        "{error:?}"
+    );
 
     let _ = fs::remove_file(path);
 }
@@ -182,12 +190,15 @@ fn append_child_receipt_rejects_invalid_signature() {
     receipt.outcome_hash = "outcome-mutated".to_string();
 
     let error = store.append_child_receipt(&receipt).test_unwrap_err();
-    assert!(matches!(
-        error,
-        chio_kernel::ReceiptStoreError::Conflict(message)
-            if message.contains("child-invalid-signature")
-                && message.contains("has invalid signature")
-    ));
+    assert!(
+        matches!(
+            &error,
+            chio_kernel::ReceiptStoreError::ReceiptTrust(
+                chio_kernel::receipt_store::ReceiptTrustError::InvalidSignature { receipt_id }
+            ) if receipt_id == &receipt.id
+        ),
+        "{error:?}"
+    );
 
     let _ = fs::remove_file(path);
 }
@@ -206,9 +217,13 @@ fn evidence_export_rejects_tampered_persisted_tool_receipt() {
         .build_evidence_export_bundle(&EvidenceExportQuery::admin_all())
         .test_unwrap_err();
     let message = error.to_string();
-    assert!(message.contains("persisted tool receipt seq"));
-    assert!(message.contains(&receipt.id));
-    assert!(message.contains("invalid signature"));
+    assert_eq!(
+        message,
+        format!(
+            "receipt store error: receipt {} does not verify under its enrolled kernel key",
+            receipt.id
+        )
+    );
 
     let _ = fs::remove_file(path);
 }
@@ -231,9 +246,13 @@ fn behavioral_feed_report_rejects_tampered_persisted_tool_receipt() {
         .query_behavioral_feed_receipts(&query)
         .test_unwrap_err();
     let message = error.to_string();
-    assert!(message.contains("persisted tool receipt seq"));
-    assert!(message.contains(&receipt.id));
-    assert!(message.contains("invalid signature"));
+    assert_eq!(
+        message,
+        format!(
+            "signed artifact refused for unverified receipt {}",
+            receipt.id
+        )
+    );
 
     let _ = fs::remove_file(path);
 }
@@ -254,9 +273,13 @@ fn claim_log_replay_rejects_tampered_persisted_tool_receipt() {
         .receipts_canonical_bytes_range(seq, seq)
         .test_unwrap_err();
     let message = error.to_string();
-    assert!(message.contains("claim-log tool receipt seq"));
-    assert!(message.contains(&receipt.id));
-    assert!(message.contains("invalid signature"));
+    assert_eq!(
+        message,
+        format!(
+            "signed artifact refused for unverified receipt {}",
+            receipt.id
+        )
+    );
 
     let _ = fs::remove_file(path);
 }
@@ -581,7 +604,6 @@ fn trait_store_checkpoint_rejects_conflicting_rewritten_checkpoint_rows() {
 fn store_checkpoint_rejects_wrong_predecessor_digest() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-continuity");
     let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
-    let kp = receipt_test_keypair();
 
     let mut seqs = Vec::new();
     for i in 0..4usize {
@@ -619,7 +641,7 @@ fn store_checkpoint_rejects_wrong_predecessor_digest() {
     )
     .test_unwrap();
     second.body.previous_checkpoint_sha256 = Some("00".repeat(32));
-    second.signature = kp
+    second.signature = checkpoint_test_keypair()
         .sign_wrapped(
             chio_core::receipt::checkpoint::CHECKPOINT_SCHEMA,
             &chio_core::CanonicalBytes::from_serializable(&second.body).test_unwrap(),
@@ -850,9 +872,20 @@ fn open_existing_checkpoint_status_does_not_repair_missing_projection() {
     );
 
     drop(reopened);
-    assert!(matches!(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys),
-        Err(ReceiptStoreError::Conflict(message))
-            if message == "checkpoint publication metadata projection for checkpoint 1 is missing"));
+    // Checkpoint projections verify only under the pinned Checkpoint keys,
+    // so open defers the refusal to the keyed checkpoint reads.
+    let keyed = SqliteReceiptStore::open(&path, receipt_trust())
+        .map(with_test_keys)
+        .test_unwrap();
+    assert_eq!(
+        keyed
+            .receipt_checkpoint_status(Some(10))
+            .test_unwrap()
+            .checkpoint_error
+            .as_deref(),
+        Some("conflict: checkpoint publication metadata projection for checkpoint 1 is missing")
+    );
+    drop(keyed);
     let connection = Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .test_unwrap();
     let remaining: i64 = connection
@@ -999,9 +1032,32 @@ fn receipt_checkpoint_status_reports_extra_projection_drift() {
 #[test]
 fn store_checkpoint_rejects_mixed_receipt_signer_range() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-mixed-signer-range");
-    let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let first_keypair = receipt_test_keypair();
     let second_keypair = Keypair::from_seed(&[0x43; 32]);
+    // Enroll both kernel keys so each receipt appends; only the checkpoint
+    // range mixes them.
+    let pins = Arc::new(
+        chio_core::crypto::DisjointRoleKeys::from_pins([
+            (chio_core::crypto::AuthorityRole::Receipt, first_keypair.public_key()),
+            (chio_core::crypto::AuthorityRole::Receipt, second_keypair.public_key()),
+            (chio_core::crypto::AuthorityRole::Checkpoint, checkpoint_test_keypair().public_key()),
+        ])
+        .test_unwrap(),
+    );
+    let trust = chio_kernel::receipt_store::ReceiptTrustSource::fixed(
+        chio_kernel::receipt_store::TrustedKernelKeys::new(
+            [first_keypair.public_key(), second_keypair.public_key()],
+            &pins,
+        )
+        .test_unwrap(),
+    );
+    let store = SqliteReceiptStore::open(&path, trust)
+        .map(|store| {
+            store
+                .with_export_signer_keys(test_role_keys())
+                .with_checkpoint_signer_keys(pins)
+        })
+        .test_unwrap();
     let first_receipt = sample_receipt_with_keypair("rcpt-mixed-signer-1", 1, &first_keypair);
     let second_receipt = sample_receipt_with_keypair("rcpt-mixed-signer-2", 2, &second_keypair);
     let first_seq = store
@@ -1029,7 +1085,7 @@ fn store_checkpoint_rejects_mixed_receipt_signer_range() {
 }
 
 #[test]
-fn store_checkpoint_rejects_checkpoint_key_that_does_not_match_receipt_signer() {
+fn store_checkpoint_rejects_an_unpinned_checkpoint_key() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-cp-wrong-kernel-key");
     let store = SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap();
     let receipt = sample_receipt_with_id("rcpt-wrong-checkpoint-key");
@@ -1045,12 +1101,11 @@ fn store_checkpoint_rejects_checkpoint_key_that_does_not_match_receipt_signer() 
     )
     .test_unwrap();
 
+    // Checkpoints verify under the pinned Checkpoint keys only.
     let error = ReceiptStore::store_checkpoint(&store, &checkpoint).test_unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("does not match receipt signer key"),
-        "unexpected error: {error}"
+    assert_eq!(
+        error.to_string(),
+        "conflict: checkpoint integrity failure: checkpoint signer is not a trusted checkpoint key"
     );
 
     let _ = fs::remove_file(path);
@@ -1092,10 +1147,13 @@ fn health_detects_invalid_uncheckpointed_receipt_bytes() {
     });
 
     let error = store.receipt_store_health().test_unwrap_err();
-    let message = error.to_string();
-    assert!(
-        message.contains("invalid signature") || message.contains("verification failed"),
-        "unexpected health error: {message}"
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "signed artifact refused for unverified receipt {}",
+            receipt.id
+        ),
+        "unexpected health error"
     );
 
     let _ = fs::remove_file(path);

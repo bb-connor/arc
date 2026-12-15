@@ -1578,7 +1578,7 @@ mod roster_enforcement {
                     mixed_currency_book: false,
                     confidence: CreditScorecardConfidence::High,
                     band: CreditScorecardBand::Prime,
-                    overall_score: 0.95,
+                    overall_score_ppm: chio_core::ppm::Ppm::from_const(950_000),
                     anomaly_count: 0,
                     probationary: false,
                 },
@@ -1672,12 +1672,12 @@ mod roster_enforcement {
                 mixed_currency_book: false,
                 confidence: CreditScorecardConfidence::High,
                 band: CreditScorecardBand::Prime,
-                overall_score: 0.95,
+                overall_score_ppm: chio_core::ppm::Ppm::from_const(950_000),
                 anomaly_count: 0,
                 probationary: false,
             },
             reputation: CreditScorecardReputationContext {
-                effective_score: 0.95,
+                effective_score_ppm: chio_core::ppm::Ppm::from_const(950_000),
                 probationary: false,
                 resolved_tier: None,
                 imported_signal_count: 0,
@@ -1722,7 +1722,7 @@ mod roster_enforcement {
                     mixed_currency_book: false,
                     confidence: CreditScorecardConfidence::High,
                     band: CreditScorecardBand::Prime,
-                    overall_score: 0.95,
+                    overall_score_ppm: chio_core::ppm::Ppm::from_const(950_000),
                     anomaly_count: 0,
                     probationary: false,
                 },
@@ -1945,12 +1945,8 @@ mod roster_enforcement {
             note: None,
         };
         let authority = TestAuthority::new(Vec::new());
-        build_liability_claim_payout_instruction_artifact(
-            &request,
-            1_700_010_900,
-            policy,
-            &authority.keys(),
-        )
+        let keys = authority.keys();
+        build_liability_claim_payout_instruction_artifact(&request, 1_700_010_900, policy, &keys)
     }
 
     fn stub_payout_receipt_wrapping(
@@ -2060,12 +2056,13 @@ mod roster_enforcement {
         let capital_authority =
             TrustedCapitalAuthority::new(vec![kp.public_key()]).test_unwrap("capital authority");
         let authority = TestAuthority::new(capital_authority.keys().to_vec());
+        let keys = authority.keys();
         build_liability_claim_settlement_instruction_artifact(
             &request,
             1_700_011_100,
             policy,
             &capital_authority,
-            &authority.keys(),
+            &keys,
         )
     }
 

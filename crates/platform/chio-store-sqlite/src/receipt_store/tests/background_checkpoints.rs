@@ -386,7 +386,7 @@ fn shared_db_background_build_adopts_external_checkpoint() -> Result<(), Box<dyn
     let receipt_bytes = canonical_receipt_bytes(&store, 1, max_batch);
     let mut external = build_checkpoint(1, 1, max_batch, &receipt_bytes, checkpoint_signer(&checkpoint_role_signer()))?;
     external.body.issued_at = external.body.issued_at.saturating_add(1_000);
-    external.signature = keypair
+    external.signature = checkpoint_test_keypair()
         .sign_wrapped(
             chio_core::receipt::checkpoint::CHECKPOINT_SCHEMA,
             &chio_core::CanonicalBytes::from_serializable(&external.body).test_unwrap(),
@@ -626,7 +626,7 @@ fn flush_report_rejects_disconnected_checkpoint() -> Result<(), Box<dyn std::err
     // point at a digest that is NOT cp1's, then re-sign so the body/signature
     // still verify (same mechanics as the clock-skew re-sign fixtures).
     disconnected_two.body.previous_checkpoint_sha256 = Some("00".repeat(32));
-    disconnected_two.signature = keypair
+    disconnected_two.signature = checkpoint_test_keypair()
         .sign_wrapped(
             chio_core::receipt::checkpoint::CHECKPOINT_SCHEMA,
             &chio_core::CanonicalBytes::from_serializable(&disconnected_two.body).test_unwrap(),
@@ -890,7 +890,7 @@ fn concurrent_valid_checkpoint_is_adopted_not_conflicted() -> Result<(), Box<dyn
     let receipt_bytes = canonical_receipt_bytes(&store, 1, max_batch);
     let mut loser = build_checkpoint(1, 1, max_batch, &receipt_bytes, checkpoint_signer(&checkpoint_role_signer()))?;
     loser.body.issued_at = winner.body.issued_at.saturating_add(1_000);
-    loser.signature = keypair
+    loser.signature = checkpoint_test_keypair()
         .sign_wrapped(
             chio_core::receipt::checkpoint::CHECKPOINT_SCHEMA,
             &chio_core::CanonicalBytes::from_serializable(&loser.body).test_unwrap(),
@@ -1134,11 +1134,9 @@ fn frontier_cache_miss_rejects_disconnected_prefix_after_failed_build(
     .err()
     .ok_or("the mismatched signer must fail after consuming the cached frontier")?;
     assert!(
-        matches!(error, ReceiptStoreError::Conflict(_))
-            && error
-                .to_string()
-                .contains("does not match receipt signer key"),
-        "expected the mismatched signer to fail closed, got {error:?}"
+        matches!(&error, ReceiptStoreError::Conflict(message)
+            if message == "checkpoint integrity failure: checkpoint signer is not a trusted checkpoint key"),
+        "expected the unpinned signer to fail closed, got {error:?}"
     );
     assert_eq!(
         head.chain_frontier
@@ -1163,7 +1161,7 @@ fn frontier_cache_miss_rejects_disconnected_prefix_after_failed_build(
         .issued_at
         .checked_sub(1)
         .ok_or("checkpoint timestamp must permit a distinct predecessor")?;
-    replacement.signature = keypair.sign_wrapped(
+    replacement.signature = checkpoint_test_keypair().sign_wrapped(
         chio_core::receipt::checkpoint::CHECKPOINT_SCHEMA,
         &chio_core::CanonicalBytes::from_serializable(&replacement.body)?,
     )?;
@@ -1261,7 +1259,7 @@ fn frontier_cache_miss_rejects_disconnected_prefix_after_failed_build(
     replacement_two.body.previous_checkpoint_sha256 = Some(
         chio_kernel_core::evidence_verify::checkpoint_body_sha256(&replacement.body)?,
     );
-    replacement_two.signature = keypair.sign_wrapped(
+    replacement_two.signature = checkpoint_test_keypair().sign_wrapped(
         chio_core::receipt::checkpoint::CHECKPOINT_SCHEMA,
         &chio_core::CanonicalBytes::from_serializable(&replacement_two.body)?,
     )?;
@@ -1424,7 +1422,7 @@ fn checkpoint_insert_rejects_prefix_replaced_after_frontier_audit(
         .issued_at
         .checked_sub(1)
         .ok_or("checkpoint timestamp must permit a distinct predecessor")?;
-    replacement_one.signature = keypair.sign_wrapped(
+    replacement_one.signature = checkpoint_test_keypair().sign_wrapped(
         chio_core::receipt::checkpoint::CHECKPOINT_SCHEMA,
         &chio_core::CanonicalBytes::from_serializable(&replacement_one.body)?,
     )?;

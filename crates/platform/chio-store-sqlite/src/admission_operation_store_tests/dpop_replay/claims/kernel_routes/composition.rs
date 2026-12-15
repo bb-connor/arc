@@ -37,6 +37,7 @@ fn add_approval(route: &mut Route, request: &mut ToolCallRequest) -> AnchoredTes
             .constraints
             .push(chio_core::capability::scope::Constraint::GovernedIntentRequired);
     }
+    crate::test_authority::pin_capability_scope(&route.kernel, &body.scope)?;
     request.capability =
         chio_core::capability::token::CapabilityToken::sign(body, &capability_signer())?;
     let mut intent = GovernedTransactionIntent {

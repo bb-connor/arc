@@ -8,9 +8,22 @@ use chio_credentials::{
     CHIO_PASSPORT_SD_JWT_VC_FORMAT, OID4VCI_PRE_AUTHORIZED_GRANT_TYPE,
 };
 
+/// The loader refusal for an issuer whose authority is SQLite custody.
+const SQLITE_RAW_KEY_UNAVAILABLE: &str =
+    "SQLite authority custody does not export a raw signing key";
+
+/// The enrolled generation-1 Capability head of the issuer authority.
+const HEAD_SEED: u8 = 0x62;
+/// The enrolled successor a rotation activates.
+const SUCCESSOR_SEED: u8 = 0x63;
+/// A Capability key the enrollment never selects as its head.
+const UNADMITTED_SEED: u8 = 0x64;
+
 struct IssuerFixture {
     _directory: tempfile::TempDir,
     _issuers: PinnedPassportIssuers,
+    _kernel: crate::issuance::test_authority_head::TestKernelInstallation,
+    chain: crate::issuance::test_authority_head::TestAuthorityChain,
     state: TrustServiceState,
     offers: PathBuf,
     passport: chio_credentials::AgentPassport,
@@ -22,27 +35,34 @@ struct IssuerFixture {
 }
 
 impl IssuerFixture {
-    fn new(recover: bool) -> Result<Self, Box<dyn std::error::Error>> {
+    /// With `unadmitted`, the actual signer is a key the enrolled head is
+    /// not: recovery cannot install it and the signer source refuses it.
+    fn new(unadmitted: bool) -> Result<Self, Box<dyn std::error::Error>> {
+        use crate::issuance::test_authority_head::{install_chain_authority, TestAuthorityChain};
         let directory = chio_test_support::private_tempdir()?;
         let authority_path = directory.path().join("custodian.sqlite3");
         let offers = directory.path().join("offers.json");
         let mut state = metrics_state("service-secret");
         state.finding_challenge_clock = chio_test_support::clock::clock();
         state.config.advertise_url = Some(ADVERTISE_URL.to_string());
-        state.config.authority_db_path = Some(authority_path.clone());
         state.config.passport_issuance_offers_file = Some(offers.clone());
         let issuers = pin_passport_fixture_issuers(&mut state)?;
-        let custodian = SqliteCapabilityAuthority::open_with_clock(
+        let at = chio_test_support::clock::unix_seconds();
+        let chain = TestAuthorityChain::new("issuer-binding", &[HEAD_SEED, SUCCESSOR_SEED], at, None)?;
+        let kernel = install_chain_authority(
+            &mut state.config,
             &authority_path,
+            &chain,
             Arc::clone(&state.finding_challenge_clock),
         )?;
-        let actual = custodian.local_keypair()?.public_key();
-        let recovery_root = Keypair::from_seed(&[99; 32]);
-        let anchor = custodian.initialize_replication_with_recovery(
-            "issuer-binding",
-            Some(&recovery_root.public_key()),
+        state.finding_challenge_clock = state.config.authority_clock();
+        let admitted = crate::test_keys::public_key(HEAD_SEED);
+        // Offers are built with a metadata signer named outright: SQLite
+        // custody exports no raw signing key to any loader.
+        let metadata = crate::trust_control::config_and_public::passport_credential_issuer_with(
+            &state.config,
+            |_| Ok(crate::test_keys::keypair(HEAD_SEED)),
         )?;
-        let metadata = configured_passport_credential_issuer(&state.config)?;
         let now = chio_test_support::clock::unix_seconds();
         let passport = issuable_passport(now)?;
         let mut registry = PassportIssuanceOfferRegistry::default();
@@ -76,34 +96,69 @@ impl IssuerFixture {
         )?;
         let waiting_code = waiting.offer.pre_authorized_code()?.to_string();
         registry.save_for_issuance(&offers)?;
-        let admitted = if recover {
-            let recovered = SqliteCapabilityAuthority::open_with_clock(
-                directory.path().join("recovered.sqlite3"),
-                Arc::clone(&state.finding_challenge_clock),
+        let actual = if unadmitted {
+            let host = state
+                .config
+                .sqlite_authority
+                .as_ref()
+                .ok_or("missing SQLite authority host")?;
+            // Offline recovery cannot move the admitted head to another key.
+            let custodian = host.open_existing()?;
+            assert!(matches!(
+                custodian.recover_authority(),
+                Err(chio_kernel::AuthorityStoreError::Fence(message))
+                    if message == "authority recovery is disabled"
+            ));
+            // A backend for a key other than the enrolled head is refused
+            // by the signer source before any signing lease exists.
+            let enrollment = chain.enrollment();
+            let publication = chio_store_sqlite::authority::AuthorityPublication::new(
+                &enrollment,
+                admitted.id(),
+                std::num::NonZeroU64::MIN,
             )?;
-            recovered.pin_replication_anchor(&anchor)?;
-            recovered.apply_signed_snapshot(&custodian.signed_snapshot()?)?;
-            recovered.recover_authority(&recovery_root)?;
-            let admitted = recovered.status()?.public_key;
-            custodian.apply_signed_snapshot(&recovered.signed_snapshot()?)?;
-            admitted
+            let foreign = crate::issuance::test_authority_head::TestAuthorityHead::new(
+                publication,
+                Some(Arc::new(crate::test_keys::keypair(UNADMITTED_SEED))),
+                false,
+            );
+            let head = chio_store_sqlite::authority::AuthorityHeadSource::observe_head(
+                foreign.as_ref(),
+            )?;
+            assert!(matches!(
+                chio_store_sqlite::authority::AuthoritySigningLease::acquire(
+                    head,
+                    foreign.as_ref()
+                ),
+                Err(chio_kernel::AuthorityStoreError::Fence(message))
+                    if message == "authority signing backend unavailable"
+            ));
+            assert_eq!(
+                foreign
+                    .counts
+                    .signer_requests
+                    .load(std::sync::atomic::Ordering::SeqCst),
+                1
+            );
+            crate::test_keys::public_key(UNADMITTED_SEED)
         } else {
-            actual.clone()
+            admitted.clone()
         };
-        // Both issuer loaders select the local key; recovery changes the
-        // admitted head and live set independently of that private key.
-        assert_eq!(
-            resolve_oid4vp_verifier_signing_key(&state.config)?.public_key(),
-            actual
-        );
-        assert_eq!(
+        // Neither issuer loader exports a raw key from SQLite custody.
+        for refused in [
+            resolve_oid4vp_verifier_signing_key(&state.config).map(|_| ()),
             crate::trust_control::config_and_public::resolve_public_registry_signing_key(
                 &state.config,
-                &state.finding_challenge_clock
-            )?
-            .public_key(),
-            actual
-        );
+                &state.finding_challenge_clock,
+            )
+            .map(|_| ()),
+        ] {
+            let error = refused.err().ok_or("SQLite custody exported a raw signing key")?;
+            assert!(
+                error.to_string().contains(SQLITE_RAW_KEY_UNAVAILABLE),
+                "{error}"
+            );
+        }
         let status =
             crate::trust_control::report_validation::load_authority_status_for_state(&state)
                 .map_err(|response| {
@@ -111,15 +166,17 @@ impl IssuerFixture {
                 })?;
         assert_eq!(
             status.public_key.as_deref(),
-            Some(admitted.to_hex().as_str())
+            Some(admitted.to_text().as_str())
         );
         assert_eq!(status.trusted_public_keys, vec![admitted.to_text()]);
-        if recover {
+        if unadmitted {
             assert_ne!(actual, admitted);
         }
         Ok(Self {
             _directory: directory,
             _issuers: issuers,
+            _kernel: kernel,
+            chain,
             state,
             offers,
             passport,
@@ -181,24 +238,24 @@ impl IssuerFixture {
         .await
     }
 
+    /// SQLite custody exports no raw issuer key, so every issuer operation
+    /// refuses before its registry transaction persists anything.
     async fn assert_refused(&self, response: Response, before: &[u8]) -> TestResult {
         let status = response.status();
         let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await?;
         assert_eq!(
             status,
-            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::CONFLICT,
             "admitted head {} excludes selected {}, but issuer returned {}: {}",
-            self.admitted.to_hex(),
-            self.actual.to_hex(),
+            self.admitted.to_text(),
+            self.actual.to_text(),
             status,
             String::from_utf8_lossy(&body)
         );
         let value: serde_json::Value = serde_json::from_slice(&body)?;
         assert_eq!(
             value,
-            serde_json::json!({
-                "error": "passport issuer signing key is not the admitted live authority head"
-            })
+            serde_json::json!({ "error": SQLITE_RAW_KEY_UNAVAILABLE })
         );
         assert_eq!(std::fs::read(&self.offers)?, before);
         Ok(())
@@ -254,12 +311,15 @@ async fn a_rotation_after_provisional_credential_construction_refuses_without_co
 ) -> TestResult {
     let fixture = IssuerFixture::new(false)?;
     let original = std::fs::read(&fixture.offers)?;
-    let authority_path = fixture
-        .state
-        .config
-        .authority_db_path
-        .clone()
-        .ok_or("missing authority path")?;
+    let host = Arc::clone(
+        fixture
+            .state
+            .config
+            .sqlite_authority
+            .as_ref()
+            .ok_or("missing SQLite authority host")?,
+    );
+    let chain = fixture.chain.clone();
     let (reached, reached_rx) = std::sync::mpsc::channel();
     let (release_tx, release) = std::sync::mpsc::channel();
     let _observation = crate::trust_control::passport_handlers::observe_provisional_issuer_once(
@@ -297,14 +357,13 @@ async fn a_rotation_after_provisional_credential_construction_refuses_without_co
                     chio_test_support::clock::unix_seconds(),
                 )
                 .is_ok();
-            let authority = SqliteCapabilityAuthority::open(&authority_path)
-                .map_err(|error| error.to_string())?;
+            let authority = host.open_existing().map_err(|error| error.to_string())?;
             let selected = authority
-                .local_keypair()
+                .status()
                 .map_err(|error| error.to_string())?
-                .public_key();
-            let rotated = authority
-                .rotate()
+                .public_key;
+            let rotated = chain
+                .rotate(&authority, SUCCESSOR_SEED, None)
                 .map_err(|error| error.to_string())?
                 .public_key;
             Ok((before, entitled, selected, rotated, constructed_signer))
@@ -335,7 +394,7 @@ async fn a_rotation_after_provisional_credential_construction_refuses_without_co
             .map_err(|response| format!("rotated status refused: {}", response.status()))?;
     assert_eq!(
         status.public_key.as_deref(),
-        Some(rotated.to_hex().as_str())
+        Some(rotated.to_text().as_str())
     );
     let reopened = PassportIssuanceOfferRegistry::load(&fixture.offers)?;
     assert!(reopened

@@ -36,6 +36,7 @@ fn publish(path: &Path, passport: &AgentPassport) -> Fallible<PassportLifecycleR
             passport,
             PUBLISHED_AT,
             PassportStatusDistribution::default(),
+            &fixture_issuer_keys(),
         )
     })?)
 }
@@ -171,7 +172,7 @@ fn a_revoked_passport_with_rewritten_proof_metadata_is_refused() -> TestResult {
     for credential in &mut rewritten.credentials {
         credential.proof.created = "2030-01-01T00:00:00Z".to_string();
     }
-    verify_agent_passport(&rewritten, NOW)?;
+    verify_agent_passport(&rewritten, &fixture_issuer_keys(), NOW)?;
     let resolution = PassportStatusRegistry::load(&path)?.resolve_for_passport(
         &rewritten,
         NOW,

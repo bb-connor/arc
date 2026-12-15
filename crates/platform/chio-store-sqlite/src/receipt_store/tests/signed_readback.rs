@@ -26,25 +26,6 @@ fn replace_raw(store: &SqliteReceiptStore, table: &str, raw: &str) {
 }
 
 #[test]
-fn signed_readback_underwriting_rejects_precision_alias_before_verification() {
-    let (_directory, path) = temp_db("signed-underwriting-alias").test_unwrap();
-    let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap());
-    let decision = underwriting_fixture();
-    store.record_underwriting_decision(&decision).test_unwrap();
-    let raw = serde_json::to_string(&decision).test_unwrap();
-    assert!(raw.contains("0.8"));
-    let aliased = raw.replacen("0.8", "0.80000000000000004", 1);
-    // The old typed reader silently erased the extra precision and verified it.
-    let decoded: SignedUnderwritingDecision = serde_json::from_str(&aliased).test_unwrap();
-    assert!(decoded.verify(export_signer_keys().as_ref()).is_ok());
-    replace_raw(&store, "underwriting_decisions", &aliased);
-    assert!(matches!(
-        store.query_underwriting_decisions(&UnderwritingDecisionQuery::default()),
-        Err(ReceiptStoreError::UntrustedInput(error)) if matches!(error.as_ref(), chio_core::canonical::UntrustedJsonError::SignedInput(chio_core::Error::CanonicalJson(reason)) if reason.contains("loses precision"))
-    ));
-}
-
-#[test]
 fn signed_readback_preserves_historical_encodings_and_full_width_premiums() {
     let (_directory, path) = temp_db("signed-underwriting-encoding").test_unwrap();
     let store = with_export_keys(SqliteReceiptStore::open(&path, receipt_trust()).map(with_test_keys).test_unwrap());
@@ -83,7 +64,7 @@ fn signed_readback_reports_reject_changed_signed_bodies() {
     );
     assert!(matches!(
         store.query_underwriting_decisions(&UnderwritingDecisionQuery::default()),
-        Err(ReceiptStoreError::Conflict(reason)) if reason.contains("signature verification failed")
+        Err(ReceiptStoreError::Conflict(reason)) if reason == "signed export verification failed: signature rejected"
     ));
 
     let mut facility = signed_credit_facility_fixture(
@@ -104,7 +85,7 @@ fn signed_readback_reports_reject_changed_signed_bodies() {
     );
     assert!(matches!(
         store.query_credit_facilities(&CreditFacilityListQuery::default()),
-        Err(ReceiptStoreError::Conflict(reason)) if reason.contains("signature verification failed")
+        Err(ReceiptStoreError::Conflict(reason)) if reason == "signed export verification failed: signature rejected"
     ));
 }
 
@@ -144,11 +125,11 @@ fn signed_readback_provider_resolution_and_successor_reject_damaged_signature() 
     };
     assert!(matches!(
         store.resolve_liability_provider(&query),
-        Err(ReceiptStoreError::Conflict(reason)) if reason.contains("signature verification failed")
+        Err(ReceiptStoreError::Conflict(reason)) if reason == "signed export verification failed: signature rejected"
     ));
     assert!(matches!(
         store.record_liability_provider(&successor),
-        Err(ReceiptStoreError::Conflict(reason)) if reason.contains("signature verification failed")
+        Err(ReceiptStoreError::Conflict(reason)) if reason == "signed export verification failed: signature rejected"
     ));
     let rows: i64 = store
         .connection()
@@ -184,11 +165,11 @@ fn signed_readback_quote_workflow_rejects_corrupt_persisted_predecessor() {
     );
     assert!(matches!(
         store.record_liability_quote_response(&response),
-        Err(ReceiptStoreError::Conflict(reason)) if reason.contains("signature verification failed")
+        Err(ReceiptStoreError::Conflict(reason)) if reason == "signed export verification failed: signature rejected"
     ));
     assert!(matches!(
         store.query_liability_market_workflows(&LiabilityMarketWorkflowQuery::default()),
-        Err(ReceiptStoreError::Conflict(reason)) if reason.contains("signature verification failed")
+        Err(ReceiptStoreError::Conflict(reason)) if reason == "signed export verification failed: signature rejected"
     ));
     let rows: i64 = store
         .connection()

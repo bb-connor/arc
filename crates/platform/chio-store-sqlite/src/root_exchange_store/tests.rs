@@ -7,8 +7,12 @@ use chio_core::root_authority::Sha256Digest;
 use chio_core::tenant_index::KeyedIndexValue;
 use serde_json::{json, Value};
 
+use chio_core::root_authority::RootPolicy;
+
 use super::projection::RootRow;
-use super::{canonical_blob, RootExchangeStoreError, RootTags};
+use super::reads::retain_policy;
+use super::support;
+use super::{canonical_blob, RetainedArtifact, RootExchangeStoreError, RootTags};
 
 type TestResult<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -111,6 +115,87 @@ fn row_check_refuses_a_non_jws_context_carrying_artifact_digest() -> TestResult 
         row.verify().err(),
         Some(RootExchangeStoreError::AnchoredRootTampered {
             capability_id: "cap-1".into()
+        })
+    );
+    Ok(())
+}
+
+/// A connection holding the store schema, for retention checks.
+fn retention_connection() -> TestResult<rusqlite::Connection> {
+    let connection = rusqlite::Connection::open_in_memory()?;
+    connection.execute_batch(include_str!("../root_exchange_store.sql"))?;
+    Ok(connection)
+}
+
+fn stored_policy_bytes(connection: &rusqlite::Connection, policy: &RootPolicy) -> TestResult<Vec<u8>> {
+    Ok(connection.query_row(
+        "SELECT policy FROM root_exchange_policies WHERE root_policy_digest = ?1",
+        [super::digest_column(&policy.digest()?)],
+        |row| row.get(0),
+    )?)
+}
+
+/// `policy` with the same signing body, signed again by `signer`.
+fn resigned(policy: &RootPolicy, signer: &Keypair) -> TestResult<RootPolicy> {
+    let signature = signer.sign_wrapped(
+        chio_core::root_authority::CHIO_ROOT_POLICY_SCHEMA,
+        &chio_core::canonical::CanonicalBytes::from_serializable(&policy.signing_body())?,
+    )?;
+    let mut fields = policy.clone().into_fields();
+    fields.signature = signature;
+    Ok(RootPolicy::new(fields)?)
+}
+
+#[test]
+fn retaining_a_resigned_policy_is_idempotent_and_keeps_the_first_bytes() -> TestResult {
+    let mut connection = retention_connection()?;
+    let first = support::loaded_policy("retain-resigned")?.policy().clone();
+    let again = resigned(&first, &support::policy_keypair())?;
+    // Hedged signing: the same body, different signature bytes.
+    assert_eq!(first.digest()?, again.digest()?);
+    assert_ne!(canonical_blob(&first)?, canonical_blob(&again)?);
+    let tx = connection.transaction()?;
+    retain_policy(&tx, &first)?;
+    retain_policy(&tx, &again)?;
+    tx.commit()?;
+    assert_eq!(stored_policy_bytes(&connection, &first)?, canonical_blob(&first)?);
+    Ok(())
+}
+
+#[test]
+fn retaining_a_policy_resigned_by_an_unpinned_key_refuses() -> TestResult {
+    let mut connection = retention_connection()?;
+    let first = support::loaded_policy("retain-unpinned")?.policy().clone();
+    let forged = resigned(&first, &Keypair::from_seed(&[0x44; 32]))?;
+    let tx = connection.transaction()?;
+    retain_policy(&tx, &first)?;
+    assert_eq!(
+        retain_policy(&tx, &forged).err(),
+        Some(RootExchangeStoreError::RetainedDigestMismatch {
+            kind: RetainedArtifact::RootPolicy
+        })
+    );
+    tx.commit()?;
+    assert_eq!(stored_policy_bytes(&connection, &first)?, canonical_blob(&first)?);
+    Ok(())
+}
+
+#[test]
+fn retaining_a_policy_over_a_different_stored_body_refuses() -> TestResult {
+    let mut connection = retention_connection()?;
+    let policy = support::loaded_policy("retain-different")?.policy().clone();
+    let other = support::loaded_policy("retain-other")?.policy().clone();
+    assert_ne!(policy.digest()?, other.digest()?);
+    // Plant another body's bytes under this policy's digest.
+    connection.execute(
+        "INSERT INTO root_exchange_policies (root_policy_digest, policy) VALUES (?1, ?2)",
+        rusqlite::params![super::digest_column(&policy.digest()?), canonical_blob(&other)?],
+    )?;
+    let tx = connection.transaction()?;
+    assert_eq!(
+        retain_policy(&tx, &policy).err(),
+        Some(RootExchangeStoreError::RetainedDigestMismatch {
+            kind: RetainedArtifact::RootPolicy
         })
     );
     Ok(())

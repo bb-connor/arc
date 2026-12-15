@@ -2,7 +2,8 @@
 use super::*;
 use chio_core::session::{
     CreateElicitationOperation, CreateElicitationResult, CreateMessageOperation,
-    CreateMessageResult, OperationContext, RequestId, RootDefinition, ToolCallOperation,
+    CreateMessageResult, OAuthBearerFederatedClaims, OAuthBearerSessionAuthInput,
+    OperationContext, RequestId, RootDefinition, SessionAuthContext, ToolCallOperation,
 };
 use chio_kernel::{NestedFlowClient, NestedToolCallProofs, ToolCallResponse};
 
@@ -122,6 +123,25 @@ fn session_call(
     let session = route
         .kernel
         .open_session(request.agent_id.clone(), vec![request.capability.clone()])?;
+    // A session tool request runs only under a current authenticated anchor
+    // that names its tenant.
+    route.kernel.set_session_auth_context(
+        &session,
+        SessionAuthContext::streamable_http_oauth_bearer_with_claims(OAuthBearerSessionAuthInput {
+            principal: Some(format!("oidc:https://issuer.example#sub:{}", request.agent_id)),
+            issuer: Some("https://issuer.example".to_owned()),
+            subject: Some(request.agent_id.clone()),
+            audience: Some("chio-mcp".to_owned()),
+            scopes: vec!["mcp:invoke".to_owned()],
+            federated_claims: OAuthBearerFederatedClaims {
+                tenant_id: Some("nested-session-tenant".to_owned()),
+                ..OAuthBearerFederatedClaims::default()
+            },
+            enterprise_identity: None,
+            token_fingerprint: Some("nested-session-token".to_owned()),
+            origin: Some("https://app.example".to_owned()),
+        }),
+    )?;
     route.kernel.activate_session(&session)?;
     let mut operation: ToolCallOperation = serde_json::from_value(serde_json::to_value(request)?)?;
     // These fixtures supply proofs through the explicit bundle. A missing-proof

@@ -9,7 +9,7 @@ use chio_core_types::{
 };
 use serde_json::{json, Value};
 
-const COVERAGE_SEED: [u8; 32] = [142; 32];
+pub(super) const COVERAGE_SEED: [u8; 32] = [142; 32];
 // The common Flow case evaluates one millisecond after the authored approval.
 const REVIEW_TIME_MS: u64 = 1_791_246_330_024;
 
