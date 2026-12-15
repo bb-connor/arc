@@ -13,18 +13,18 @@ pub(crate) fn dispatch_receipt(
     match command {
         ReceiptCommands::Verify {
             input,
-            trusted_kernel_pubkey,
-        } => crate::receipt_verify::cmd_receipt_verify(&input, &trusted_kernel_pubkey, json_output),
+            trusted_receipt_key,
+        } => crate::receipt_verify::cmd_receipt_verify(&input, &trusted_receipt_key, json_output),
         ReceiptCommands::VerifyProcessResponse {
             response,
             request,
             context,
-            trusted_kernel_pubkey,
+            trusted_receipt_key,
         } => crate::process_response_verify::cmd_verify_process_response(
             &response,
             &request,
             &context,
-            &trusted_kernel_pubkey,
+            &trusted_receipt_key,
             json_output,
         ),
         ReceiptCommands::VerifyNativeStart {
@@ -170,7 +170,7 @@ pub(crate) fn dispatch_receipt(
             inspect_bilateral,
             tenant,
             admin_all,
-            trusted_kernel_pubkey,
+            trusted_receipt_key,
         } => cmd_receipt_explain(
             receipt_keys.select_for_explanation(control_url.as_deref(), input_file.as_deref())?,
             ReceiptExplainArgs {
@@ -181,7 +181,7 @@ pub(crate) fn dispatch_receipt(
                 inspect_bilateral,
                 tenant: tenant.as_deref(),
                 admin_all,
-                trusted_kernel_pubkeys: &trusted_kernel_pubkey,
+                trusted_receipt_keys: &trusted_receipt_key,
             },
             QueryBackend {
                 json_output,
@@ -204,7 +204,9 @@ pub(crate) fn dispatch_evidence(
     match command {
         EvidenceCommands::Export {
             output,
-            kernel_seed_file,
+            kernel_roles,
+            receipt_keys,
+            checkpoint_keys,
             capability,
             agent_subject,
             since,
@@ -215,8 +217,24 @@ pub(crate) fn dispatch_evidence(
             federation_policy,
             require_proofs,
         } => {
-            let signing_key =
-                chio_control_plane::load_existing_authority_keypair(&kernel_seed_file)?;
+            // The commitment is signed with the kernel's Receipt role file,
+            // checked against the enrolled --kernel-receipt-key.
+            let (signer, signer_pin) = kernel_roles.receipt_signer("evidence export")?;
+            let enrolled = chio_core::crypto::DisjointRoleKeys::from_pins(
+                receipt_keys
+                    .receipt
+                    .iter()
+                    .cloned()
+                    .map(|key| (chio_core::crypto::AuthorityRole::Receipt, key)),
+            )
+            .map_err(|_| CliError::policy_error("--trusted-receipt-key repeats a key"))?;
+            let receipt_trust = chio_kernel::receipt_store::ReceiptTrustSource::fixed(
+                chio_kernel::receipt_store::TrustedKernelKeys::new(
+                    receipt_keys.receipt.iter().cloned(),
+                    &enrolled,
+                )
+                .map_err(|error| CliError::policy_error(error.to_string()))?,
+            );
             evidence_export::cmd_evidence_export(
                 &output,
                 capability.as_deref(),
@@ -231,7 +249,12 @@ pub(crate) fn dispatch_evidence(
                 receipt_db.as_deref(),
                 control_url.as_deref(),
                 control_token.as_deref(),
-                &signing_key,
+                evidence_export::EvidenceExportAuthorities {
+                    signer: std::sync::Arc::new(signer),
+                    signer_pin: &signer_pin,
+                    receipt_trust: &receipt_trust,
+                    checkpoint_keys: &checkpoint_keys.checkpoint,
+                },
             )
         }
         EvidenceCommands::Verify { input, trust } => {
@@ -245,19 +268,36 @@ pub(crate) fn dispatch_evidence(
                 Err(error) => exit_evidence_verify_error(error, json_output),
             }
         }
-        EvidenceCommands::Import { input, trust } => {
-            let imported = chio_bundle_verify::read_trust_file(&trust)
-                .map_err(CliError::from)
-                .and_then(|trust| {
-                    evidence_export::cmd_evidence_import(
-                        &input,
-                        receipt_db.as_deref(),
-                        control_url.as_deref(),
-                        control_token.as_deref(),
-                        json_output,
-                        &trust,
+        EvidenceCommands::Import {
+            input,
+            trust,
+            trusted_receipt_keys_file,
+        } => {
+            let receipt_trust = trusted_receipt_keys_file
+                .as_deref()
+                .map(|path| {
+                    crate::pinned_keys::trusted_receipt_keys_from_file(
+                        path,
+                        "--trusted-receipt-keys-file",
                     )
-                });
+                    .map(chio_kernel::receipt_store::ReceiptTrustSource::fixed)
+                })
+                .transpose();
+            let imported = receipt_trust.and_then(|receipt_trust| {
+                chio_bundle_verify::read_trust_file(&trust)
+                    .map_err(CliError::from)
+                    .and_then(|trust| {
+                        evidence_export::cmd_evidence_import(
+                            &input,
+                            receipt_db.as_deref(),
+                            control_url.as_deref(),
+                            control_token.as_deref(),
+                            json_output,
+                            &trust,
+                            receipt_trust.as_ref(),
+                        )
+                    })
+            });
             match imported {
                 Ok(()) => Ok(()),
                 Err(error) => exit_evidence_verify_error(error, json_output),

@@ -380,7 +380,10 @@ mod tests {
             observe_commitment(&selected, AdapterResult::EnrollmentChanged),
             Err(Error::SigningFailed(_))
         ));
-        assert!(source.snapshot().is_err());
+        assert!(matches!(
+            source.snapshot(),
+            Err(ReceiptTrustError::TrustedKernelSetEmpty)
+        ));
         assert_eq!(backend.calls.load(Ordering::SeqCst), 1);
         Ok(())
     }
@@ -398,7 +401,12 @@ mod tests {
             }
             .select()
         };
-        assert!(select(AuthorityRole::Checkpoint, &pin(PACKAGE), &[pin(CHECKPOINT)]).is_err());
+        assert!(matches!(
+            select(AuthorityRole::Checkpoint, &pin(PACKAGE), &[pin(CHECKPOINT)]),
+            Err(CliError::Core(Error::RoleRefusedSchema {
+                role: AuthorityRole::Checkpoint
+            }))
+        ));
         assert!(matches!(
             select(
                 AuthorityRole::Receipt,
@@ -407,13 +415,20 @@ mod tests {
             ),
             Err(CliError::Core(Error::SignerKeyMismatch))
         ));
-        for bad in [
-            vec![],
-            vec![pin(CHECKPOINT), pin(CHECKPOINT)],
-            vec![pin(PACKAGE)],
-            vec![pin(RECEIPT)],
+        let disjoint = "Receipt and Checkpoint enrollments must be disjoint";
+        for (bad, expected) in [
+            (vec![], "no Checkpoint keys enrolled".to_owned()),
+            (
+                vec![pin(CHECKPOINT), pin(CHECKPOINT)],
+                format!("duplicate role key {}", pin(CHECKPOINT).id()),
+            ),
+            (vec![pin(PACKAGE)], disjoint.to_owned()),
+            (vec![pin(RECEIPT)], disjoint.to_owned()),
         ] {
-            assert!(select(AuthorityRole::Receipt, &pin(PACKAGE), &bad).is_err());
+            match select(AuthorityRole::Receipt, &pin(PACKAGE), &bad) {
+                Ok(_) => return Err(format!("{expected}: selection was accepted").into()),
+                Err(error) => assert!(error.to_string().contains(&expected), "{error}"),
+            }
         }
         assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
         Ok(())
@@ -424,14 +439,21 @@ mod tests {
         let backend = Backend::new(Fault::None);
         let selected = backend.select(&ReceiptTrustSource::fixed(receipts()?))?;
         let signer = selected.commitment_signer();
-        assert!(chio_core::sign_wrapped(&signer, CHIO_RECEIPT_SCHEMA, &commitment()).is_err());
+        assert!(matches!(
+            chio_core::sign_wrapped(&signer, CHIO_RECEIPT_SCHEMA, &commitment()),
+            Err(Error::SigningFailed(message)) if message == "expected an evidence export commitment"
+        ));
         assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
         let envelope = EvidencePackageEnvelope::sign(commitment(), &signer)?;
         let expected = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, pin(PACKAGE))])?;
-        assert!(envelope
-            .clone()
-            .verify(selected.receipts().as_ref())
-            .is_err());
+        // The receipt verification set does not hold the PACKAGE commitment
+        // key, so the envelope cannot borrow receipt trust.
+        assert!(matches!(
+            envelope.clone().verify(selected.receipts().as_ref()),
+            Err(Error::UnresolvedSigner {
+                role: AuthorityRole::Receipt
+            })
+        ));
         assert!(envelope.verify(&expected).is_ok());
         assert_eq!(backend.calls.load(Ordering::SeqCst), 1);
         Ok(())
@@ -456,18 +478,23 @@ mod tests {
         let backend = Backend::new(Fault::None);
         let selected = backend.select(&source)?;
         controller.replace(receipts()?)?;
-        assert!(
-            EvidencePackageEnvelope::sign(commitment(), &selected.commitment_signer()).is_err()
-        );
+        assert!(matches!(
+            EvidencePackageEnvelope::sign(commitment(), &selected.commitment_signer()),
+            Err(Error::SigningFailed(message)) if message == "Receipt enrollment changed during export"
+        ));
         assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
 
         let withdrawing = Backend::new(Fault::Withdraw(controller));
         let selected = withdrawing.select(&source)?;
-        assert!(
-            EvidencePackageEnvelope::sign(commitment(), &selected.commitment_signer()).is_err()
-        );
+        assert!(matches!(
+            EvidencePackageEnvelope::sign(commitment(), &selected.commitment_signer()),
+            Err(Error::SigningFailed(message)) if message == "Receipt enrollment changed during export"
+        ));
         assert_eq!(withdrawing.calls.load(Ordering::SeqCst), 1);
-        assert!(source.snapshot().is_err());
+        assert!(matches!(
+            source.snapshot(),
+            Err(ReceiptTrustError::TrustedKernelSetEmpty)
+        ));
         Ok(())
     }
 
@@ -561,7 +588,15 @@ mod tests {
             witness_checkpoint_sha256: sha256_hex(b"witness"),
             witnessed_at: 26,
         });
-        assert!(selected.verify_evidence(&bundle, Some(&supplied)).is_err());
+        match selected.verify_evidence(&bundle, Some(&supplied)) {
+            Ok(_) => return Err("a foreign witness record was accepted".into()),
+            Err(error) => assert!(
+                error
+                    .to_string()
+                    .contains("checkpoint transparency verification failed: "),
+                "{error}"
+            ),
+        }
         assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
         Ok(())
     }
@@ -573,11 +608,23 @@ mod tests {
         let good = evidence(RECEIPT, RECEIPT)?;
         let summary = selected.verify_evidence(&good, None)?;
         selected.verify_evidence(&good, Some(&summary))?;
+        let unverified = |result: Result<CheckpointTransparencySummary, CliError>| match result {
+            Err(CliError::ReceiptStore(ReceiptStoreError::ReceiptTrust(
+                ReceiptTrustError::UnverifiedReceiptInSignedArtifact { receipt_id },
+            ))) => Some(receipt_id),
+            _ => None,
+        };
         for (tool, child) in [(PACKAGE, RECEIPT), (RECEIPT, PACKAGE)] {
             let untrusted = evidence(tool, child)?;
-            assert!(selected
-                .verify_evidence(&untrusted, Some(&summary))
-                .is_err());
+            let expected = if tool == PACKAGE {
+                untrusted.tool_receipts[0].receipt.id.clone()
+            } else {
+                "child".to_owned()
+            };
+            assert_eq!(
+                unverified(selected.verify_evidence(&untrusted, Some(&summary))),
+                Some(expected)
+            );
         }
         let mut changed = good.clone();
         changed
@@ -586,7 +633,10 @@ mod tests {
             .ok_or("missing child")?
             .receipt
             .timestamp += 1;
-        assert!(selected.verify_evidence(&changed, None).is_err());
+        assert_eq!(
+            unverified(selected.verify_evidence(&changed, None)),
+            Some("child".to_owned())
+        );
         let mut changed = good;
         changed
             .tool_receipts
@@ -594,7 +644,11 @@ mod tests {
             .ok_or("missing tool")?
             .receipt
             .timestamp += 1;
-        assert!(selected.verify_evidence(&changed, None).is_err());
+        let tool_id = changed.tool_receipts[0].receipt.id.clone();
+        assert_eq!(
+            unverified(selected.verify_evidence(&changed, None)),
+            Some(tool_id)
+        );
         assert_eq!(backend.calls.load(Ordering::SeqCst), 0);
         Ok(())
     }

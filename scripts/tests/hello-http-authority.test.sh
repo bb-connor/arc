@@ -39,9 +39,12 @@ trust_authority_public_key "${control_url}" fixture-only-token >"${fixture_root}
 issue_demo_capability "${control_url}" fixture-only-token "${fixture_root}/capability.json"
 materialize_capability_token "${fixture_root}/capability.json" "${fixture_root}/capability.token"
 
-create_demo_signing_custody "${fixture_root}/state/sidecar.seed"
+kernel_role_args=()
+while IFS= read -r arg; do
+  kernel_role_args+=("${arg}")
+done < <(create_kernel_role_custody "${CHIO_BIN}" "${fixture_root}/state/sidecar-kernel")
 sidecar_url="http://127.0.0.1:$(pick_free_port)"
-"${CHIO_BIN}" --authority-seed-file "${fixture_root}/state/sidecar.seed" api protect \
+"${CHIO_BIN}" api protect "${kernel_role_args[@]}" \
   --upstream http://127.0.0.1:1 \
   --spec "${repo_root}/examples/hello-drogon/openapi.yaml" \
   --allow-anonymous-reads \
@@ -66,10 +69,12 @@ for path in (root / "state").iterdir():
     else:
         assert stat.S_ISREG(mode), path
         assert stat.S_IMODE(mode) == 0o600, path
-assert len(bytes.fromhex((root / "state/sidecar.seed").read_text().strip())) == 32
+for role in ("receipt", "dispatch", "capability"):
+    seed = (root / "state/sidecar-kernel" / f"{role}.seed").read_text()
+    assert seed.startswith(f"chio-seed.v1 {role} "), role
 for name in ("public-key", "capability.json", "capability.token"):
     assert stat.S_IMODE((root / name).stat().st_mode) == 0o600, name
-assert len(bytes.fromhex((root / "public-key").read_text().strip())) == 32
+assert (root / "public-key").read_text().strip().startswith("pk1.")
 assert json.loads((root / "capability.token").read_text())
 print("private authority setup, issuance and token permissions passed")
 PY

@@ -12,15 +12,16 @@ pub struct ReplayArgs {
     #[arg(long)]
     pub from_tee: bool,
 
-    /// Ed25519 tenant public-key file required when `--from-tee` is used.
-    /// Raw 32-byte and 64-lowercase-hex files are accepted.
+    /// Tenant `CaptureFrame` public-key file, required with `--from-tee`
+    /// and `--bless`. Supply one canonical `pk1.` public key without
+    /// whitespace or a trailing newline.
     #[arg(long, value_name = "PATH")]
     pub tenant_pubkey: Option<PathBuf>,
 
     /// Trusted kernel public-key file required for receipt-log replay.
     /// Supply one canonical `pk1.` public key without whitespace or a trailing newline.
     #[arg(long, value_name = "PATH")]
-    pub trusted_kernel_pubkey: Option<PathBuf>,
+    pub trusted_receipt_key: Option<PathBuf>,
 
     /// Assert the recomputed Merkle root matches this hex string.
     #[arg(long, value_name = "HEX")]
@@ -70,11 +71,10 @@ pub struct TrafficArgs {
     #[arg(long, default_value = "chio-tee-frame.v1")]
     pub schema: String,
 
-    /// Optional path to an Ed25519 tenant public-key file (32 raw bytes
-    /// or 64 lowercase-hex characters). When supplied, every frame's
-    /// `tenant_sig` is verified against this key; mismatches fail
-    /// closed. When omitted, the verifier is skipped (frames are still
-    /// schema-validated).
+    /// Tenant `CaptureFrame` public-key file. Required. Supply one
+    /// canonical `pk1.` public key without whitespace or a trailing
+    /// newline. Every frame's ML-DSA-87 `tenant_sig` is verified under
+    /// this key; a mismatch fails closed.
     #[arg(long, value_name = "PATH")]
     pub tenant_pubkey: Option<PathBuf>,
 
@@ -95,6 +95,12 @@ pub struct TrafficArgs {
     /// prevent collisions with production receipts.
     #[arg(long, value_name = "POLICY-PATH")]
     pub against: Option<String>,
+
+    /// The replay kernel's role seed files and enrolled keys. Required with
+    /// --against: replay receipts are signed with the operator's kernel
+    /// roles, never a key generated for the run.
+    #[command(flatten)]
+    pub kernel_roles: crate::KernelRoleSeedFiles,
 
     /// Optional caller-supplied replay run-id. When omitted a fresh
     /// random UUID-v4 is generated per invocation. Useful for

@@ -3,34 +3,13 @@
 
 use super::super::payment_config::PaymentAdapterConfig;
 use super::{CliError, KernelMediatedMcpTransport};
-use chio_control_plane::{RoleSeedDirectory, SeedBinding};
 use chio_core::{AuthorityRole, PublicKey};
-use chio_kernel::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesError};
+use chio_kernel::KernelAuthorities;
 use chio_manifest::VerifiedManifestRegistry;
 use chio_mcp_adapter::adapter::{McpAdapter, McpAdapterConfig};
 use chio_mcp_adapter::server::AdaptedMcpServer;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::sync::Arc;
-
-pub(super) fn load_local(directory: Option<&Path>) -> Result<KernelAuthorities, CliError> {
-    let directory = directory
-        .filter(|path| !path.as_os_str().is_empty())
-        .ok_or_else(|| {
-            CliError::cli_other_error("--strict-execution-nonce requires --kernel-seed-dir")
-        })?;
-    RoleSeedDirectory::new(directory)
-        .load(AuthorityProfile::Local)
-        .map_err(|error| match error {
-            KernelAuthoritiesError::MissingSeed { role } => CliError::MissingSeed {
-                binding: SeedBinding::Role(role),
-                path: directory.join(format!("{}.seed", role.as_str())),
-            },
-            other => {
-                CliError::cli_other_error(format!("strict MCP kernel authority error: {other}"))
-            }
-        })
-}
 
 enum ManifestSource {
     Admitted(Arc<VerifiedManifestRegistry>),

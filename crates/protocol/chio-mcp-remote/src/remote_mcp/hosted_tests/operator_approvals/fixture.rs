@@ -67,7 +67,10 @@ capabilities:
         .session_db_path
         .as_deref()
         .ok_or("session database")?;
-    let runtime = DurableAdmissionRuntime::open(&durable_admission_sidecar_path(session_db)?)?;
+    let runtime = DurableAdmissionRuntime::open(
+        &durable_admission_sidecar_path(session_db)?,
+        &super::super::support::kernel_receipt_keypair().public_key(),
+    )?;
     let authority = runtime.local_authority_store().ok_or("local authority")?;
     let store = authority.admission_operation_store();
     let fence = authority.mutation_fence();

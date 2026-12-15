@@ -98,7 +98,7 @@ PY
   done
   "$chio" process verify-outcomes \
     --artifact "$out/outcomes.json" \
-    --trusted-kernel-pubkey "$out/campaign/state/authority.db.kernel.pub" \
+    --trusted-receipt-key "$out/campaign/state/authority.db.kernel.pub" \
     --runtime-id "$runtime_id" \
     "${trust_args[@]}"
   install -m 0644 "$out/outcomes.json" "$fixtures/current-native-$name.json"

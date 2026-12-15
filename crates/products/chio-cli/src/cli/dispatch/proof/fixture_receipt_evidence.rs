@@ -18,7 +18,7 @@ pub(super) fn generate_minimal_receipt_evidence(
     let keypair = Keypair::from_seed(&[53u8; 32]);
     let mut receipt = serde_json::json!({
         "schema": RECEIPT_EVIDENCE_SCHEMA,
-        "kernel_key": keypair.public_key().to_hex(),
+        "kernel_key": keypair.public_key().to_text(),
     });
     for field in [
         "receipt_id",
@@ -64,7 +64,7 @@ pub(super) fn write_terminal_receipt_evidence(
         "policy_digest": policy_sha256,
         "request_digest": chio_core::sha256_hex(b"{}"),
         "response_digest": chio_core::sha256_hex(b"{}"),
-        "kernel_key": keypair.public_key().to_hex(),
+        "kernel_key": keypair.public_key().to_text(),
     });
     sign_receipt_evidence(&mut receipt, &keypair)?;
     write_json_line_file(destination, &receipt)
@@ -80,6 +80,6 @@ fn sign_receipt_evidence(
                 "proof fixture receipt evidence signing failed: {error}"
             ))
         })?;
-    receipt["signature"] = serde_json::Value::String(signature.to_hex());
+    receipt["signature"] = serde_json::Value::String(signature.to_text());
     Ok(())
 }

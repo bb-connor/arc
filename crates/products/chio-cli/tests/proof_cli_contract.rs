@@ -6,6 +6,8 @@ mod explain;
 mod export;
 #[path = "proof_cli_contract/fixture.rs"]
 mod fixture;
+#[path = "support/fixture_trust_pins.rs"]
+mod fixture_trust_pins;
 #[path = "proof_cli_contract/regenerate.rs"]
 mod regenerate;
 #[path = "proof_cli_contract/serve.rs"]

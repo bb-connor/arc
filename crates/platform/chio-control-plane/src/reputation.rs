@@ -43,7 +43,7 @@ fn reputation_backend<'a>(
     }
     let receipt_trust = receipt_trust.ok_or_else(|| {
         CliError::cli_other_error(
-            "local reputation requires at least one explicit --trusted-kernel-key".to_owned(),
+            "local reputation requires at least one explicit --trusted-receipt-key".to_owned(),
         )
     })?;
     let selected = receipt_trust

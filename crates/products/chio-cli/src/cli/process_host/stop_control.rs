@@ -270,13 +270,26 @@ fn via_socket(state: &Path, op: ControlOp) -> Result<Option<serde_json::Value>, 
         .map_err(error)
 }
 
-fn offline(state: &Path, op: ControlOp) -> Result<serde_json::Value, CliError> {
+/// Refusal when no host is serving and the operator named no Receipt key.
+pub(super) const OFFLINE_REQUIRES_RECEIPT_KEY: &str =
+    "PROCESS_STOP_OFFLINE_REQUIRES_KERNEL_RECEIPT_KEY";
+
+fn offline(
+    state: &Path,
+    op: ControlOp,
+    receipt_key: Option<&chio_core::crypto::PublicKey>,
+) -> Result<serde_json::Value, CliError> {
+    let receipt_key = receipt_key.ok_or_else(|| {
+        error(format!(
+            "{OFFLINE_REQUIRES_RECEIPT_KEY}: no host is serving; pass --kernel-receipt-key with the kernel's enrolled Receipt key"
+        ))
+    })?;
     let lease = Lease::acquire(state, false)?;
     let database = lease.directory.path().join("authority.db");
     if !std::fs::symlink_metadata(&database)?.is_file() {
         return Err(error("host authority database is not a regular file"));
     }
-    let authority = chio_control_plane::DurableAdmissionRuntime::open(&database)?;
+    let authority = chio_control_plane::DurableAdmissionRuntime::open(&database, receipt_key)?;
     Ok(apply(
         &authority.stop_control(),
         op,
@@ -287,11 +300,15 @@ fn offline(state: &Path, op: ControlOp) -> Result<serde_json::Value, CliError> {
 
 /// Drive a serving host through its control socket, or append offline when
 /// no host is serving.
-pub(super) fn run(state: &Path, action: Action) -> Result<(), CliError> {
+pub(super) fn run(
+    state: &Path,
+    action: Action,
+    receipt_key: Option<&chio_core::crypto::PublicKey>,
+) -> Result<(), CliError> {
     let op = action.op();
     let (via, response) = match via_socket(state, op.clone())? {
         Some(response) => ("control_socket", response),
-        None => ("offline", offline(state, op)?),
+        None => ("offline", offline(state, op, receipt_key)?),
     };
     println!(
         "{}",

@@ -279,7 +279,7 @@ capabilities:
             "--json",
             "--input",
             str(verified_path),
-            "--trusted-kernel-pubkey",
+            "--trusted-receipt-key",
             str(directory / "kernel.pub"),
         ],
         capture_output=True,
