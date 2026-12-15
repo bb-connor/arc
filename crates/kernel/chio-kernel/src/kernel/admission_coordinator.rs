@@ -607,6 +607,140 @@ fn immutable_tool_admission_request_hash(
     .map_err(durable_store_error)
 }
 
+fn cumulative_matching_grant_count(matching_grants: &[MatchingGrant<'_>]) -> usize {
+    matching_grants
+        .iter()
+        .filter(|matching| {
+            matching.grant.constraints.iter().any(|constraint| {
+                matches!(constraint, Constraint::RequireCumulativeApprovalAbove { .. })
+            })
+        })
+        .count()
+}
+
+/// Participants of a tool admission that its request alone does not decide.
+#[derive(Clone, Copy)]
+pub(crate) struct ToolAdmissionParticipants {
+    pub(crate) execution_nonce: bool,
+    pub(crate) payment: bool,
+    pub(crate) observation_attempt_zero: bool,
+}
+
+/// The selections that fix one tool admission's durable binding. Admission
+/// and the test pre-enrollment build the binding from these through
+/// [`ChioKernel::tool_admission_binding`] alone.
+pub(crate) struct ToolAdmissionBindingInput<'a, 'g> {
+    pub(crate) request: &'a ToolCallRequest,
+    pub(crate) matching_grants: &'a [MatchingGrant<'g>],
+    pub(crate) post_return_plan: &'a DurablePostReturnPlan,
+    pub(crate) security_binding: Option<&'a crate::admission_operation::AdmissionSecurityBindingV1>,
+    pub(crate) authority_profile: &'a crate::admission_operation::AdmissionAuthorityProfileV1,
+    pub(crate) signing_identity: &'a crate::FrozenSignerIdentityV1,
+    pub(crate) admitted_receipt_metadata:
+        Option<&'a crate::admission_operation::AdmittedReceiptMetadata>,
+    pub(crate) namespace: AuthenticatedRequestNamespace,
+    pub(crate) participants: ToolAdmissionParticipants,
+    pub(crate) effect_class: SideEffectClass,
+}
+
+impl ChioKernel {
+    /// Build the durable binding and the retained request of one tool
+    /// admission. This is the only place either is derived.
+    pub(crate) fn tool_admission_binding(
+        &self,
+        input: ToolAdmissionBindingInput<'_, '_>,
+    ) -> Result<
+        (
+            AdmissionOperationBindingV1,
+            crate::admission_operation::RetainedToolAdmissionRequestV1,
+        ),
+        KernelError,
+    > {
+        let ToolAdmissionBindingInput {
+            request,
+            matching_grants,
+            post_return_plan,
+            security_binding,
+            authority_profile,
+            signing_identity,
+            admitted_receipt_metadata,
+            namespace,
+            participants,
+            effect_class,
+        } = input;
+        let immutable_request_hash = immutable_tool_admission_request_hash(
+            request,
+            matching_grants,
+            post_return_plan,
+            security_binding,
+            authority_profile,
+            signing_identity,
+            admitted_receipt_metadata,
+        )?;
+        let action =
+            ToolCallAction::from_parameters(request.arguments.clone()).map_err(|error| {
+                KernelError::DurableAdmission(format!(
+                    "tool action parameters are invalid: {error}"
+                ))
+            })?;
+        let action_parameter_hash =
+            AdmissionDigest::try_new("action_parameter_hash", action.parameter_hash.clone())?;
+        let authorization_capability_hash =
+            admission_digest("authorization_capability_hash", &request.capability)?;
+        let policy_hash = AdmissionDigest::try_new("policy_hash", self.config.policy_hash.clone())
+            .map_err(|_| {
+                KernelError::DurableAdmission(
+                    "durable admission requires a canonical SHA-256 policy hash".to_owned(),
+                )
+            })?;
+        let cumulative = cumulative_matching_grant_count(matching_grants);
+        if cumulative != 0 && cumulative != matching_grants.len() {
+            return Err(KernelError::DurableAdmission(
+                "matching grants disagree on cumulative approval requirements".to_owned(),
+            ));
+        }
+        let requirements = AdmissionParticipantRequirements {
+            broker_attempt: true,
+            budget_capture: true,
+            approval: cumulative != 0
+                || request.approval_token.is_some()
+                || !request.approval_tokens.is_empty(),
+            execution_nonce: participants.execution_nonce,
+            payment: participants.payment,
+            observation_attempt_zero: participants.observation_attempt_zero,
+            ..AdmissionParticipantRequirements::NONE
+        };
+        let binding = AdmissionOperationBindingV1::new(AdmissionOperationBindingInputV1 {
+            kind: AdmissionOperationKind::ToolDispatch,
+            namespace,
+            request_id: AdmissionIdentifier::try_new("request_id", request.request_id.clone())?,
+            capability_id: AdmissionIdentifier::try_new(
+                "capability_id",
+                request.capability.id.clone(),
+            )?,
+            authorization_capability_hash,
+            request_binding: AdmissionRequestBindingV1::new_with_action_parameter_hash(
+                immutable_request_hash,
+                action_parameter_hash,
+                requirements,
+            )?,
+            policy_hash,
+            effect_class,
+        })?;
+        let retained = crate::admission_operation::RetainedToolAdmissionRequestV1::from_admission(
+            request,
+            matching_grants,
+            &post_return_plan.frozen_steps,
+            security_binding,
+            authority_profile,
+            signing_identity,
+            admitted_receipt_metadata,
+        )
+        .map_err(durable_store_error)?;
+        Ok((binding, retained))
+    }
+}
+
 impl ChioKernel {
     pub(crate) fn load_durable_admission_receipt(
         &self,
@@ -733,17 +867,7 @@ impl ChioKernel {
                 request,
                 trusted_now_unix_ms / 1_000,
             )?;
-            let cumulative_matching_grant_count = matching_grants
-                .iter()
-                .filter(|matching| {
-                    matching.grant.constraints.iter().any(|constraint| {
-                        matches!(
-                            constraint,
-                            Constraint::RequireCumulativeApprovalAbove { .. }
-                        )
-                    })
-                })
-                .count();
+            let cumulative_matching_grant_count = cumulative_matching_grant_count(matching_grants);
             let recovery_matching_grant_count = matching_grants
                 .iter()
                 .filter(|matching| {
@@ -941,87 +1065,30 @@ impl ChioKernel {
                     }
                 }
             };
-            let immutable_request_hash = immutable_tool_admission_request_hash(
-                request,
-                matching_grants,
-                &post_return_plan,
-                security_binding.as_ref(),
-                &authority_profile,
-                &signing_identity,
-                admitted_receipt_metadata,
-            )?;
-            let action =
-                ToolCallAction::from_parameters(request.arguments.clone()).map_err(|error| {
-                    KernelError::DurableAdmission(format!(
-                        "tool action parameters are invalid: {error}"
-                    ))
-                })?;
-            let action_parameter_hash =
-                AdmissionDigest::try_new("action_parameter_hash", action.parameter_hash.clone())?;
-            let authorization_capability_hash =
-                admission_digest("authorization_capability_hash", &request.capability)?;
-            let policy_hash =
-                AdmissionDigest::try_new("policy_hash", self.config.policy_hash.clone()).map_err(
-                    |_| {
-                        KernelError::DurableAdmission(
-                            "durable admission requires a canonical SHA-256 policy hash".to_owned(),
-                        )
+            let (binding, retained_request) =
+                self.tool_admission_binding(ToolAdmissionBindingInput {
+                    request,
+                    matching_grants,
+                    post_return_plan: &post_return_plan,
+                    security_binding: security_binding.as_ref(),
+                    authority_profile: &authority_profile,
+                    signing_identity: &signing_identity,
+                    admitted_receipt_metadata,
+                    namespace,
+                    participants: ToolAdmissionParticipants {
+                        execution_nonce: nonce_participant,
+                        payment: payment_required,
+                        observation_attempt_zero: observer_required,
                     },
-                )?;
-            if cumulative_matching_grant_count != 0
-                && cumulative_matching_grant_count != matching_grants.len()
-            {
-                return Err(KernelError::DurableAdmission(
-                    "matching grants disagree on cumulative approval requirements".to_owned(),
-                ));
-            }
-            let matching_grant_requires_cumulative_approval = cumulative_matching_grant_count != 0;
-            let requirements = AdmissionParticipantRequirements {
-                broker_attempt: true,
-                budget_capture: true,
-                approval: matching_grant_requires_cumulative_approval
-                    || request.approval_token.is_some()
-                    || !request.approval_tokens.is_empty(),
-                execution_nonce: nonce_participant,
-                payment: payment_required,
-                observation_attempt_zero: observer_required,
-                ..AdmissionParticipantRequirements::NONE
-            };
-            let binding = AdmissionOperationBindingV1::new(AdmissionOperationBindingInputV1 {
-                kind: AdmissionOperationKind::ToolDispatch,
-                namespace,
-                request_id: AdmissionIdentifier::try_new("request_id", request.request_id.clone())?,
-                capability_id: AdmissionIdentifier::try_new(
-                    "capability_id",
-                    request.capability.id.clone(),
-                )?,
-                authorization_capability_hash,
-                request_binding: AdmissionRequestBindingV1::new_with_action_parameter_hash(
-                    immutable_request_hash,
-                    action_parameter_hash,
-                    requirements,
-                )?,
-                policy_hash,
-                effect_class,
-            })?;
+                    effect_class,
+                })?;
             let supplemental_quota = self.verify_supplemental_quota_for_admission(
                 request,
                 &binding,
                 trusted_now_unix_ms / 1000,
             )?;
             let prepared = AdmissionOperationV1::prepare(binding, runtime.fence.owner_epoch)?;
-            let retained_request = Some(
-                crate::admission_operation::RetainedToolAdmissionRequestV1::from_admission(
-                    request,
-                    matching_grants,
-                    &post_return_plan.frozen_steps,
-                    security_binding.as_ref(),
-                    &authority_profile,
-                    &signing_identity,
-                    admitted_receipt_metadata,
-                )
-                .map_err(durable_store_error)?,
-            );
+            let retained_request = Some(retained_request);
             receipt_disposition = None;
             let live_owner = runtime
                 .mutation_sequencer
