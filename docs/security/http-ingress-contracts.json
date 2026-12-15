@@ -1563,7 +1563,12 @@
     },
     "crates/kernel/chio-kernel-mobile/src/lib.rs": {
       "semantics": "False positive for HTTP response input: evaluate calls the local EvaluateResponse::json, which serializes the outgoing verdict with serde_json::to_string. No response body is read; request input enters only through decode_evaluate_request and the bounded UntrustedJsonText readers.",
-      "remaining_risk": "None from this site. If evaluate ever reads a peer HTTP response, that reader needs its own bounded original-byte disposition."
+      "remaining_risk": "None from these three sites. The exemption is pinned to call_sites: any other format or response reader in this file, or a fourth .json() in evaluate, fails the gate and needs its own disposition.",
+      "call_sites": [
+        "evaluate::http-response-json::json",
+        "evaluate::http-response-json::json",
+        "evaluate::http-response-json::json"
+      ]
     },
     "crates/observability/chio-siem/src/exporters/elastic.rs": {
       "semantics": "Elasticsearch bulk-export replies report per-item delivery errors to the exporter.",

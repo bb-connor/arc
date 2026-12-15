@@ -313,6 +313,14 @@ class IngressContractCalibration(unittest.TestCase):
         census["crates/platform/demo/src/authority.rs"] = ["fetch::http-response-json::json"]
         self.assertTrue(any("alternate-format" in error for error in self.errors(census=census)))
 
+    def test_false_positive_exemption_is_pinned_to_its_call_sites(self):
+        path = "crates/kernel/chio-kernel-mobile/src/lib.rs"
+        self.assertFalse(any(path in error for error in self.errors()))
+        census = {key: list(rows) for key, rows in self.census.items()}
+        census[path].append("verify_capability::http-response-json::json")
+        self.assertTrue(any("pinned call sites changed" in error and path in error
+                            for error in self.errors(census=census)))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -191,6 +191,12 @@ class BoundaryGateCalibration(unittest.TestCase):
         errors = self.errors(path, lambda text: text.replace("pub checkpoint_seq: u64,", "pub checkpoint_seq: serde_json::Value,", 1))
         self.assertTrue(any("reader evidence" in error and "checkpoint_validate.rs" in error for error in errors), errors)
 
+    def test_checkpoint_typed_evidence_refuses_the_retired_public_key_signer(self):
+        path = "crates/core/chio-core-types/src/receipt/checkpoint.rs"
+        self.assertEqual(self.files[path].count("pub signer: KeyId,"), 1)
+        errors = self.errors(path, lambda text: text.replace("pub signer: KeyId,", "pub signer: PublicKey,", 1))
+        self.assertTrue(any("reader evidence" in error and "writer_snapshot.rs" in error for error in errors), errors)
+
     def test_unsigned_document_and_typed_projection_contracts_remain_supported(self):
         self.assertTrue(any(site.endswith("::decode_document") for site in self.catalog["decoding_contracts"]))
         path = "crates/products/chio-api-protect/src/proxy/input.rs"
