@@ -428,7 +428,7 @@ fn derive_session_agent_public_key(
         SessionAuthMethod::OAuthBearer {
             principal: Some(principal),
             ..
-        } => Ok(derive_federated_agent_keypair(seed_path, principal)?.public_key()),
+        } => derive_federated_agent_public_key(seed_path, principal),
         _ => Ok(Keypair::generate().public_key()),
     }
 }
@@ -759,9 +759,7 @@ fn expected_resume_agent_id(
             principal: Some(principal),
             ..
         } => Ok(Some(
-            derive_federated_agent_keypair(seed_path, principal)?
-                .public_key()
-                .to_text(),
+            derive_federated_agent_public_key(seed_path, principal)?.to_text(),
         )),
         _ => Ok(None),
     }

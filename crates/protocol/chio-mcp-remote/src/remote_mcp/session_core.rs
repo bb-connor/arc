@@ -78,9 +78,9 @@ use chio_control_plane::{
     enterprise_federation::{
         EnterpriseProviderKind, EnterpriseProviderRecord, EnterpriseProviderRegistry,
     },
-    issue_default_capabilities, load_or_create_authority_keypair, open_durable_admission_runtime,
-    require_control_token, validate_distinct_database_paths,
-    validate_durable_admission_participant_paths, DurableAdmissionRuntime,
+    issue_default_capabilities, open_durable_admission_runtime, require_control_token,
+    validate_distinct_database_paths, validate_durable_admission_participant_paths,
+    DurableAdmissionRuntime,
 };
 
 const MCP_ENDPOINT_PATH: &str = "/mcp";
@@ -197,6 +197,8 @@ pub struct RemoteServeHttpConfig {
     pub auth_introspection_client_secret: Option<String>,
     pub auth_jwt_provider_profile: Option<JwtProviderProfile>,
     pub auth_server_seed_path: Option<PathBuf>,
+    /// Dedicated Subject role seed file for federated agent subjects. It only
+    /// derives public keys and is never loaded as a signer.
     pub identity_federation_seed_path: Option<PathBuf>,
     pub enterprise_providers_file: Option<PathBuf>,
     pub auth_jwt_issuer: Option<String>,
