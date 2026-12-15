@@ -3635,8 +3635,9 @@ pub(crate) mod funding {
         };
         let verifier = enroll(Mandate::TenantDelivery)?;
         let caller = buyer();
+        let admitted = admitted_caller();
         let lookup = |purchase: &VerifiedFindingPurchase, operation: &str, tenant| {
-            verifier.verify_funding(purchase, operation, tenant, &caller)
+            verifier.verify_funding(&admitted.bind(tenant, operation), purchase, &caller)
         };
         assert_eq!(
             lookup(&original, "operation:test", Some("tenant-A")),
@@ -3644,18 +3645,16 @@ pub(crate) mod funding {
         );
         assert_eq!(
             enroll(Mandate::StartupOutbox)?.verify_funding(
+                &admitted.bind(None, "operation:startup-outbox"),
                 &original,
-                "operation:startup-outbox",
-                None,
                 &caller,
             ),
             Ok(expected.clone())
         );
         assert_eq!(
             enroll(Mandate::LocalDelivery)?.verify_funding(
+                &admitted.bind(None, "operation:test"),
                 &original,
-                "operation:test",
-                None,
                 &caller
             ),
             Ok(expected)
@@ -3684,15 +3683,27 @@ pub(crate) mod funding {
         for seed in [41, 44] {
             let wrong = Keypair::from_seed(&[seed; 32]).public_key();
             assert!(matches!(
-                verifier.verify_funding(&original, "operation:test", Some("tenant-A"), &wrong),
+                verifier.verify_funding(
+                    &admitted.bind(Some("tenant-A"), "operation:test"),
+                    &original,
+                    &wrong
+                ),
                 Err(error) if error.code() == FindingDenialCode::AuthorityInvalid
             ));
         }
         assert!(
-            matches!(Verifier(None).verify_funding(&original, "operation:test", Some("tenant-A"), &caller),
+            matches!(Verifier(None).verify_funding(
+                &admitted.bind(Some("tenant-A"), "operation:test"),
+                &original,
+                &caller
+            ),
             Err(error) if error.code() == FindingDenialCode::Unavailable)
         );
-        assert!(matches!(verifier.mark_capture_pending(&original, 2),
+        assert!(matches!(verifier.mark_capture_pending(
+                &admitted.bind(Some("tenant-A"), "operation:test"),
+                &original,
+                2
+            ),
             Err(error) if error.code() == FindingDenialCode::Unavailable));
         Ok(())
     }
