@@ -191,7 +191,7 @@
           "$ref": "#/$defs/sha256"
         },
         "verifier_authority": {
-          "$ref": "#/$defs/ed25519PublicKey"
+          "$ref": "#/$defs/keyId"
         },
         "verifier_key_epoch": {
           "$ref": "#/$defs/iJsonU64NonZero"
@@ -279,7 +279,7 @@
     }
   },
   "$defs": {
-    "ed25519PublicKey": {
+    "keyId": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },

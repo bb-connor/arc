@@ -60,7 +60,7 @@
           "$ref": "#/$defs/nonBlankString"
         },
         "purchaser_key": {
-          "$ref": "#/$defs/ed25519PublicKey"
+          "$ref": "#/$defs/keyId"
         },
         "currency": {
           "type": "string",
@@ -73,7 +73,7 @@
           "$ref": "#/$defs/nonBlankString"
         },
         "authority": {
-          "$ref": "#/$defs/ed25519PublicKey"
+          "$ref": "#/$defs/keyId"
         },
         "issued_at_unix_ms": {
           "$ref": "#/$defs/u64"
@@ -99,7 +99,7 @@
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
-    "ed25519PublicKey": {
+    "keyId": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },

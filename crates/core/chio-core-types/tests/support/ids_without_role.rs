@@ -5,8 +5,8 @@
 //! ruling. The body freeze and the wave cards shrink it, each by moving an
 //! id to a role row or deleting the id.
 //!
-//! This list is about roles. Registry metadata is a separate question:
-//! `every_known_id_has_registry_metadata` requires it for every known id.
+//! This list is about roles. `pending_body_freeze.rs` is separate: it names
+//! the ids that have no registry metadata yet.
 //!
 //! `every_registered_signed_id_has_exactly_one_home` checks it against the
 //! compiled registry: each registered id is in exactly one of a role row,
