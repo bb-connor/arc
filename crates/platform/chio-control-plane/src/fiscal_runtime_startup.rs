@@ -44,8 +44,9 @@ pub fn reconcile_fiscal_runtime_startup(
     let recovery =
         reconcile_fiscal_startup(store, anchor, configured_policy, &stored_charters, fence)?;
     let readiness = store.load_runtime_readiness(
-        &recovery.checkpoint.body().runtime_readiness_digest,
+        &recovery.checkpoint.body().runtime_readiness_ref.to_hex(),
         configured_policy,
+        enrollment.keys(),
     )?;
     if readiness.runtime_registry() != installed_registry {
         return Err(FiscalRuntimeStartupError::RuntimeRegistryMismatch);

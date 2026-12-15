@@ -84,7 +84,7 @@ impl RemoteFiscalStateAnchorConfig {
             .charters
             .resolve(
                 &self.policy.genesis_charter_id,
-                &self.policy.genesis_charter_digest,
+                &self.policy.genesis_charter_ref,
             )
             .map_err(|error| FiscalStateAnchorConfigError::InvalidPins(error.to_string()))?;
         self.policy
