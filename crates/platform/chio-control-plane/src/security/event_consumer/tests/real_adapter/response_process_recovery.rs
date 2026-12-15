@@ -1,6 +1,6 @@
 //! Owned process death at report commit and recovery, using the production planner.
 use super::response_dry_run::{
-    dry_run_receipt_authority, signed_receipt_bytes, DryRunFixturePolicy, DryRunStateSource,
+    signed_receipt_bytes, DRY_RUN_RECEIPT_SEED, DryRunFixturePolicy, DryRunStateSource,
 };
 use super::*;
 use crate::security::event_consumer::build_attested_finding_response_plan_publication;
@@ -115,14 +115,17 @@ fn response_process_child() -> TestResult {
         from_field(&value, "tokens")?,
     );
     let receipts = Arc::new(CutpointReceipts {
-        inner: Arc::new(SqliteReceiptStore::open(&paths.receipts)?),
+        inner: Arc::new(SqliteReceiptStore::open(
+            &paths.receipts,
+            real_adapter_receipt_trust(),
+        )?),
         phase: std::env::var("CHIO_RESPONSE_RECOVERY_PHASE")?,
         socket: root.join("cutpoint.sock"),
     });
     let simulator = Arc::new(crate::security::ProductionResponseSimulator::new(
         Arc::new(DryRunStateSource(state.clone())),
         receipts,
-        dry_run_receipt_authority(),
+        crate::test_keys::security_receipt_authority(DRY_RUN_RECEIPT_SEED),
         Digest32::new([0x91; 32]),
     )?);
     let coordinator = Arc::new(KernelAttestedFindingResponseCoordinator::new_unbound(

@@ -1,5 +1,6 @@
 // Actual native authority, resolver, committed caller start and durable executor.
 use super::*;
+use chio_core::crypto::{AuthorityRole, RoleSigner, Signer};
 use chio_kernel::caller_delivery::CallerExecutorIdentityV1;
 use chio_kernel::tool_outcome::ToolOutcomeStore;
 use chio_kernel::{CallerExecutionReport, CallerStartCredentials, CallerStartResponse};
@@ -78,10 +79,10 @@ fn exercise_delivery(
     legacy: Arc<AtomicUsize>,
     mode: DeliveryMode,
 ) -> TestResult {
-    let executor_key = Keypair::generate();
+    let executor_key = crate::test_keys::role_signer(0x41, AuthorityRole::Subject);
     let executor = CallerExecutorIdentityV1 {
         executor_id: AdmissionIdentifier::try_new("executor_id", "native-caller-executor")?,
-        public_key: executor_key.public_key(),
+        public_key: executor_key.public_key()?,
         key_epoch: 41,
     };
     fixture.kernel.set_caller_executor(executor.clone())?;
@@ -123,7 +124,7 @@ fn exercise_delivery(
     );
     let report = ledger.execute_once(
         &authorization,
-        &fixture.signer.public_key(),
+        &fixture.roles.original,
         &authorization.authorization.invocation,
         &executor_key,
         || {
@@ -182,7 +183,7 @@ fn exercise_delivery(
     assert!(
         matches!(&completed.output, Some(chio_kernel::ToolCallOutput::Value(value)) if value == &report.report.output)
     );
-    assert!(completed.receipt.verify_integrity_embedded_key()?);
+    assert!(crate::security::adapters::tests::native_flow::support::receipt_verifies(&fixture.kernel, &completed.receipt)?);
     assert!(completed.execution_nonce.is_none());
     assert_eq!(
         fixture
@@ -247,7 +248,7 @@ fn assert_captured_quota(fixture: &Fixture) -> TestResult {
 fn assert_native_original_evidence(
     fixture: &Fixture,
     id: &chio_kernel::admission_operation::AdmissionOperationId,
-    executor_key: &Keypair,
+    executor_key: &RoleSigner,
     observed_at: u64,
 ) -> TestResult {
     use chio_kernel::admission_operation::AdmissionCallerDispatchContextV1;
@@ -271,34 +272,42 @@ fn assert_native_original_evidence(
         .to_persisted()
         .caller_delivery_evidence
         .ok_or("private signed evidence")?;
-    let custody = evidence.validate_native_original(&operation, &original, &nonce, &frame)?;
+    let custody = fixture
+        .roles
+        .validate_native_original(&evidence, &operation, &original, &nonce, &frame)?;
     for replace_kernel in [false, true] {
         use chio_kernel::caller_delivery::{
             CallerDeliveryEvidenceV1, SignedCallerDeliveryReportV1,
             SignedCallerDispatchAuthorizationV1,
         };
-        let replacement = Keypair::generate();
-        let (kernel_key, executor_key) = if replace_kernel {
-            (&replacement, executor_key)
+        // A different, internally valid kernel Dispatch key or executor key.
+        let replacement_kernel = FixtureRoles::new(
+            &Keypair::generate(),
+            Keypair::generate(),
+            Keypair::generate(),
+            Keypair::generate(),
+        )?;
+        let replacement_executor = crate::test_keys::role_signer(0x42, AuthorityRole::Subject);
+        let (kernel, executor_key) = if replace_kernel {
+            (&replacement_kernel.original, executor_key)
         } else {
-            (&fixture.signer, &replacement)
+            (&fixture.roles.original, &replacement_executor)
         };
         let mut authorization_body = evidence.authorization.authorization.clone();
-        authorization_body.kernel_public_key = kernel_key.public_key();
-        authorization_body.executor.public_key = executor_key.public_key();
-        let authorization =
-            SignedCallerDispatchAuthorizationV1::sign(authorization_body, kernel_key)?;
+        authorization_body.signer = kernel.dispatch_id();
+        authorization_body.executor.public_key = executor_key.public_key()?;
+        let authorization = SignedCallerDispatchAuthorizationV1::sign(authorization_body, kernel)?;
         let mut report_body = evidence.report.report.clone();
         report_body.executor = authorization.authorization.executor.clone();
         report_body.authorization_digest = authorization.verify_historical(
-            &kernel_key.public_key(),
+            kernel,
             &authorization.authorization.executor,
             &authorization.authorization.invocation,
         )?;
         let report = SignedCallerDeliveryReportV1::sign(report_body, executor_key)?;
         report.verify(
             &authorization,
-            &kernel_key.public_key(),
+            kernel,
             &authorization.authorization.executor,
             &authorization.authorization.invocation,
         )?;
@@ -308,8 +317,9 @@ fn assert_native_original_evidence(
             authorization,
             report,
         };
-        assert!(substituted
-            .validate_native_original(&operation, &original, &nonce, &frame)
+        assert!(fixture
+            .roles
+            .validate_native_original(&substituted, &operation, &original, &nonce, &frame)
             .is_err());
     }
     let ledger = store

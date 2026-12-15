@@ -21,9 +21,8 @@ use crate::security::{
     ProductionActiveDefenseHost, ProductionActiveDefenseHostConfig,
     ProductionResponseSchedulerConfig, ProductionResponseWorkerLoopConfig,
     ProductionSecurityStateAuthority, ResponseWorkerLifecycle, SecurityDurability,
-    SecurityReceiptAuthority, SqliteSiemOutbox, TrustedSecurityEventProducer,
+    SqliteSiemOutbox, TrustedSecurityEventProducer,
 };
-use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_core::Keypair;
 use chio_kernel::{ActiveResponseExecutorAuthorityIdentity, IndexedSecurityEvidenceStore};
 use chio_quarantine::{
@@ -283,6 +282,8 @@ struct HostFixture {
 
 impl HostFixture {
     fn new() -> Self {
+        // The executor's Receipt key, independent of every event producer.
+        const RECEIPT_SEED: u8 = 96;
         let directory =
             chio_test_support::private_tempdir().unwrap_or_else(|error| panic!("tempdir: {error}"));
         let security_path = directory.path().join("security-state.sqlite");
@@ -298,8 +299,11 @@ impl HostFixture {
                 .unwrap_or_else(|error| panic!("security state inspection store: {error:?}")),
         );
         let receipt_store = Arc::new(
-            SqliteReceiptStore::open(directory.path().join("receipts.sqlite"))
-                .unwrap_or_else(|error| panic!("receipt store: {error}")),
+            SqliteReceiptStore::open(
+                directory.path().join("receipts.sqlite"),
+                crate::test_keys::receipt_trust(&[crate::test_keys::public_key(RECEIPT_SEED)]),
+            )
+            .unwrap_or_else(|error| panic!("receipt store: {error}")),
         );
         let alert_outbox = Arc::new(
             SqliteSiemOutbox::open(
@@ -314,17 +318,8 @@ impl HostFixture {
             .unwrap_or_else(|error| panic!("alert outbox: {error}")),
         );
         // Event producer 91 is independent of the executor's Receipt authority.
-        let producer_key = Keypair::from_seed(&[91_u8; 32]).public_key();
-        const RECEIPT_SEED: &[u8; 32] = b"chio.cp7.service.receipt.test.v1";
-        let pinned = Keypair::from_seed(RECEIPT_SEED).public_key();
-        let receipt_backend = Arc::new(RoleSigner::new(
-            AuthorityRole::Receipt,
-            Arc::new(Keypair::from_seed(RECEIPT_SEED)),
-        ));
-        let signer = Arc::new(
-            SecurityReceiptAuthority::new(receipt_backend, pinned)
-                .unwrap_or_else(|error| panic!("enroll service receipt signer: {error}")),
-        );
+        let producer_key = crate::test_keys::public_key(91);
+        let signer = crate::test_keys::security_receipt_authority(RECEIPT_SEED);
         let indexed_evidence_store: Arc<dyn IndexedSecurityEvidenceStore> = receipt_store;
         let alert_health = Arc::clone(&alert_outbox);
         let tenant_id = TenantId::new("tenant-host-lifecycle")

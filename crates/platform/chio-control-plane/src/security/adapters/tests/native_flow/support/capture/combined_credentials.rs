@@ -46,7 +46,7 @@ fn native_captured_lifecycle_executes_with_original_runtime_approval_and_dpop() 
         assert!(
             matches!(&response.output, Some(chio_kernel::ToolCallOutput::Value(value)) if value == &fixture.request.arguments)
         );
-        assert!(response.receipt.verify_integrity_embedded_key()?);
+        assert!(crate::security::adapters::tests::native_flow::support::receipt_verifies(&fixture.kernel, &response.receipt)?);
         assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1);
         let replay = fixture
             .kernel
@@ -114,7 +114,6 @@ impl Fixture {
         self.kernel
             .set_operation_owned_governed_approval_authority(binding)?;
         self.request.governed_intent = Some(self.kernel.bind_tool_approval_intent(&self.request)?);
-        let approver = native_approval_keypair();
         let intent = self
             .request
             .governed_intent
@@ -124,8 +123,8 @@ impl Fixture {
         self.request.approval_token = Some(GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: format!("approval-{}", self.request.request_id),
-                approver: approver.public_key(),
-                subject: self.request.capability.subject.clone(),
+                approver: crate::test_keys::key_id(NATIVE_APPROVAL_SEED),
+                subject: self.request.capability.subject,
                 governed_intent_hash: intent.binding_hash()?,
                 request_id: self.request.request_id.clone(),
                 threshold_proposal_hash: None,
@@ -133,7 +132,10 @@ impl Fixture {
                 expires_at: now + 120,
                 decision: GovernedApprovalDecision::Approved,
             },
-            &approver,
+            &crate::test_keys::role_signer(
+                NATIVE_APPROVAL_SEED,
+                chio_core::crypto::AuthorityRole::Subject,
+            ),
         )?);
         Ok(())
     }

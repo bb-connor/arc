@@ -935,7 +935,17 @@ async fn public_authority_routes_publish_rotation_and_lifecycle() -> TestResult 
     let (status, body) = fixture.get(PUBLIC_PASSPORT_ISSUER_DISCOVERY_PATH).await?;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let discovery: SignedPublicIssuerDiscovery = serde_json::from_slice(&body)?;
-    assert_eq!(discovery.body.signer, rotated.public_key.id());
+    // Public discovery documents are signed by the TrustServiceAttestation
+    // signer, never the Capability head.
+    assert_eq!(
+        discovery.body.signer,
+        fixture
+            .state
+            .trust_service_attestation()
+            .ok_or("the fixture state has no TrustServiceAttestation signer")?
+            .public_key()
+            .id()
+    );
     assert_eq!(discovery.body.version, rotated.generation);
 
     chain.revoke(&writer, &original.public_key.id())?;
@@ -958,7 +968,17 @@ async fn public_authority_routes_publish_rotation_and_lifecycle() -> TestResult 
         .await?;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let transparency: SignedPublicDiscoveryTransparency = serde_json::from_slice(&body)?;
-    assert_eq!(transparency.body.signer, rotated.public_key.id());
+    // Public discovery documents are signed by the TrustServiceAttestation
+    // signer, never the Capability head.
+    assert_eq!(
+        transparency.body.signer,
+        fixture
+            .state
+            .trust_service_attestation()
+            .ok_or("the fixture state has no TrustServiceAttestation signer")?
+            .public_key()
+            .id()
+    );
     Ok(())
 }
 

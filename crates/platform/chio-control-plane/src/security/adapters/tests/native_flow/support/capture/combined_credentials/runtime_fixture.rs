@@ -54,7 +54,7 @@ pub(super) fn install(fixture: &mut Fixture) -> TestResult {
     )?;
     let binding =
         RuntimeParticipantAuthorityBindingV1::new(authority, installed.qualification_id().clone());
-    let verifier = Keypair::generate();
+    const VERIFIER_SEED: u8 = 0x47;
     let verifier_id = "native-runtime-verifier";
     let key_id = "native-runtime-key";
     let hook = ChioRuntimeAdmissionHook::new(RuntimeAdmissionProfile {
@@ -68,8 +68,8 @@ pub(super) fn install(fixture: &mut Fixture) -> TestResult {
             trust_bundle_sha256: "b".repeat(64), verification_context_sha256: "c".repeat(64),
             revocation_checkpoint_sha256: "d".repeat(64), revocation_authority_roots: vec!["native-revocation-root".into()],
             issued_at_unix_ms: now, expires_at_unix_ms: expires,
-        }, &verifier)?, vec![RuntimeTrustedVerifierKey {
-            verifier_id: verifier_id.into(), key_id: key_id.into(), public_key: verifier.public_key(),
+        }, &crate::test_keys::schema_signer(VERIFIER_SEED, CHIO_RUNTIME_VERIFIER_TRUST_BUNDLE_SCHEMA))?, vec![RuntimeTrustedVerifierKey {
+            verifier_id: verifier_id.into(), key_id: key_id.into(), public_key: crate::test_keys::public_key(VERIFIER_SEED),
             valid_from_unix_ms: now, valid_until_unix_ms: expires, status: "active".into(),
         }]);
     fixture.kernel.set_runtime_admission_hook(Arc::new(hook));

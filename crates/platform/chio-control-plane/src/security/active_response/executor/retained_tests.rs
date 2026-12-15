@@ -19,9 +19,17 @@ fn completion_readback_accepts_only_committed_governed_origins() -> TestResult {
     for origin in [CommittedDispatch, CommittedAdmission] {
         require_retained_governed(origin, &governed)?;
     }
-    assert!(require_retained_governed(Fresh, &governed).is_err());
+    assert!(matches!(
+        require_retained_governed(Fresh, &governed),
+        Err(ActiveResponseExecutorError::OutcomeUnknown(reason))
+            if reason == "completion readback requires a committed governed request"
+    ));
     for origin in [Fresh, CommittedDispatch, CommittedAdmission] {
-        assert!(require_retained_governed(origin, &ResponseDispatchApproval::Automatic).is_err());
+        assert!(matches!(
+            require_retained_governed(origin, &ResponseDispatchApproval::Automatic),
+            Err(ActiveResponseExecutorError::OutcomeUnknown(reason))
+            if reason == "completion readback requires a committed governed request"
+        ));
     }
     Ok(())
 }

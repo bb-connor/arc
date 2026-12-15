@@ -2,7 +2,7 @@
 use super::*;
 use chio_kernel::approval::{
     ApprovalDecision, ApprovalFilter, ApprovalRequest, ApprovalReservation,
-    ApprovalReservationCommitOutcome, ApprovalReservationCreateOutcome,
+    ApprovalReservationCommitOutcome, ApprovalReservationInsertOutcome,
     ApprovalSetReservationInput, ApprovalStoreError, ApprovalStoreProfile, ResolvedApproval,
 };
 use chio_kernel::security_admission_operation::{
@@ -10,7 +10,7 @@ use chio_kernel::security_admission_operation::{
     AdmissionOperationCompareAndSwap, AdmissionOperationCreateOutcome, AdmissionOperationError,
     AdmissionOperationStoreProfile,
 };
-use chio_test_support::prelude::TestResultOk;
+use chio_test_support::prelude::{TestResultErr, TestResultOk};
 
 struct AnchorReadFault {
     inner: Arc<SqliteSecurityAdmissionOperationStore>,
@@ -113,7 +113,7 @@ impl ApprovalStore for ApprovalReadFault {
         &self,
         id: &str,
         set: &ApprovalSetReservationInput,
-    ) -> Result<ApprovalReservationCreateOutcome, ApprovalStoreError> {
+    ) -> Result<ApprovalReservationInsertOutcome, ApprovalStoreError> {
         if self.fail_reserve.swap(false, Ordering::AcqRel) {
             // Reconciliation reads remain healthy until the failing write.
             self.fail_readback.store(true, Ordering::Release);
@@ -141,6 +141,31 @@ fn operation_id(prepared: &chio_kernel::PreparedActiveResponseAdmission) -> &str
         panic!("governed preparation required");
     };
     reservation.operation_id()
+}
+
+/// One fresh governed preparation and the request allocation that owns it.
+struct Fresh {
+    request: Arc<chio_kernel::ActiveResponseAdmissionRequest>,
+    owner: chio_kernel::FreshActiveResponsePreparation,
+    prepared: chio_kernel::PreparedActiveResponseAdmission,
+}
+
+fn prepare_fresh(
+    kernel: &Arc<ChioKernel>,
+    request: &chio_kernel::ActiveResponseAdmissionRequest,
+) -> Fresh {
+    let request = Arc::new(request.clone());
+    let owner = kernel
+        .prepare_fresh_active_response(&request)
+        .test_expect("fresh governed preparation");
+    let prepared = owner
+        .prepared_admission()
+        .test_expect("fresh preparation projection");
+    Fresh {
+        request,
+        owner,
+        prepared,
+    }
 }
 
 fn assert_retry_preserved(
