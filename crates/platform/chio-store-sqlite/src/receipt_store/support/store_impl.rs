@@ -195,6 +195,7 @@ pub(crate) fn load_chio_receipt_batch_with_snapshot_hook(
 fn load_receipt_lineage_statement_row(
     connection: &Connection,
     receipt_id: &str,
+    trusted: &TrustedKernelKeys,
 ) -> Result<Option<chio_core::receipt::lineage::ReceiptLineageStatement>, ReceiptStoreError> {
     connection
         .query_row(
@@ -203,7 +204,7 @@ fn load_receipt_lineage_statement_row(
             |row| row.get::<_, String>(0),
         )
         .optional()?
-        .map(|raw| decode_verified_lineage_statement(&raw, receipt_id))
+        .map(|raw| decode_verified_lineage_statement(&raw, receipt_id, trusted))
         .transpose()
 }
 
@@ -357,14 +358,16 @@ impl SqliteReceiptStore {
         &self,
         receipt_id: &str,
     ) -> Result<Option<ReceiptLineageVerification>, ReceiptStoreError> {
-        self.read_receipt_lineage(receipt_id, false, load_receipt_lineage_verification)
+        self.read_receipt_lineage(receipt_id, false, |connection, receipt_id, _| {
+            load_receipt_lineage_verification(connection, receipt_id)
+        })
     }
 
     fn read_receipt_lineage<T: Send + 'static>(
         &self,
         receipt_id: &str,
         retained: bool,
-        read: fn(&Connection, &str) -> Result<Option<T>, ReceiptStoreError>,
+        read: fn(&Connection, &str, &TrustedKernelKeys) -> Result<Option<T>, ReceiptStoreError>,
     ) -> Result<Option<T>, ReceiptStoreError> {
         // Pin before checking the archive. A fallback to the live writer must
         // not switch enrollment between the first lookup and the refresh.
@@ -372,18 +375,18 @@ impl SqliteReceiptStore {
         if retained {
             if let Some(archive) = trusted_retention_archive(self, &trusted)? {
                 let connection = self.connection()?;
-                if let Some(row) = read(&connection, receipt_id)? {
+                if let Some(row) = read(&connection, receipt_id, &trusted)? {
                     return Ok(Some(row));
                 }
                 drop(connection);
-                return read(&archive, receipt_id);
+                return read(&archive, receipt_id, &trusted);
             }
         }
         let receipt_id = receipt_id.to_string();
         let writer = self.writer_handle_with_trust(&trusted);
         writer.run_write_anchored_metadata(move |tx| {
             ensure_receipt_lineage_statement_for_receipt_id_tx(tx, &receipt_id, &trusted)?;
-            read(tx, &receipt_id)
+            read(tx, &receipt_id, &trusted)
         })
     }
 

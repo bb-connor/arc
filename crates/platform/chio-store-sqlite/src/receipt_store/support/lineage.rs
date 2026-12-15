@@ -225,20 +225,6 @@ fn extract_receipt_lineage_statement_identifiers(
         };
     }
 
-    if let Ok(statement) = serde_json::from_value::<
-        chio_core::receipt::lineage::ReceiptLineageStatementBody,
-    >(statement_json.clone())
-    {
-        return ReceiptLineageStatementIdentifiers {
-            statement_id: Some(statement.id),
-            child_receipt_id: Some(statement.child_receipt_id),
-            child_request_id: Some(statement.child_request_id.to_string()),
-            child_session_anchor_id: Some(statement.child_session_anchor.session_anchor_id),
-            parent_request_id: Some(statement.parent_request_id.to_string()),
-            parent_receipt_id: Some(statement.parent_receipt_id),
-        };
-    }
-
     ReceiptLineageStatementIdentifiers::default()
 }
 
@@ -707,6 +693,19 @@ pub(crate) fn persist_receipt_lineage_statement_tx(
         "child_receipt_id",
         child_receipt_id,
     )?;
+    // A statement under the lineage statement schema is recorded only when
+    // it verifies under the pinned Receipt key its signer id names. An
+    // unsigned or self-signed statement never reaches the INSERT.
+    if statement_json
+        .get("schema")
+        .and_then(serde_json::Value::as_str)
+        == Some(chio_core::receipt::lineage::CHIO_RECEIPT_LINEAGE_STATEMENT_SCHEMA)
+    {
+        let statement: chio_core::receipt::lineage::ReceiptLineageStatement =
+            serde_json::from_value(statement_json.clone())
+                .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?;
+        verify_pinned_lineage_statement(&statement, trusted)?;
+    }
     let extracted = extract_receipt_lineage_statement_identifiers(statement_json);
     if let Some(extracted_child_receipt_id) = extracted.child_receipt_id.as_deref() {
         let extracted_child_receipt_id = sanitize_required_identifier(

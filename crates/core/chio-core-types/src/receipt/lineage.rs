@@ -391,10 +391,24 @@ impl ReceiptLineageStatement {
         ))
     }
 
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(&self) -> Result<bool> {
-        self.verify_signature(&self.kernel_key)
+    /// Verify under the key `keys` enrolls, for the role the schema table
+    /// gives this statement's schema, under the statement's signer id. The
+    /// key the statement carries never selects itself.
+    ///
+    /// Refuses, before any signature check: a schema id with no wrapper row
+    /// with [`Error::UnregisteredSchemaId`]; a signer id `keys` does not
+    /// resolve for that role with [`Error::UnresolvedSigner`]; a carried key
+    /// other than the resolved one with [`Error::SignerKeyMismatch`]. Then a
+    /// signature that does not verify with [`Error::SignatureRejected`].
+    pub fn verify(&self, keys: &dyn RoleKeyResolver) -> Result<()> {
+        let role = registered_role(CHIO_RECEIPT_LINEAGE_STATEMENT_SCHEMA)?;
+        let pinned = keys
+            .resolve(role, &self.kernel_key.id())
+            .ok_or(Error::UnresolvedSigner { role })?;
+        if !self.verify_signature(&pinned)? {
+            return Err(Error::SignatureRejected);
+        }
+        Ok(())
     }
 
     #[must_use]
@@ -451,7 +465,7 @@ impl SignedBodyRef {
         signer: &KeyId,
         body: &B,
     ) -> Result<Self> {
-        export_role(schema_id)?;
+        registered_role(schema_id)?;
         let canonical = CanonicalBytes::from_serializable(body)?;
         Ok(Self::compute(schema_id, signer, canonical.as_bytes()))
     }
@@ -576,7 +590,7 @@ where
     /// role.
     pub fn sign(body: T, signer: &RoleSigner) -> Result<Self> {
         // Even an any-role custody schema cannot be used as an export.
-        export_role(T::SCHEMA_ID)?;
+        registered_role(T::SCHEMA_ID)?;
         let outcome = sign_wrapped_bytes(
             signer,
             T::SCHEMA_ID,
@@ -598,7 +612,7 @@ where
     /// role, with [`Error::UnresolvedSigner`], before any signature check;
     /// then a signature that does not verify.
     pub fn verify(self, keys: &dyn RoleKeyResolver) -> Result<VerifiedExport<T>> {
-        let role = export_role(T::SCHEMA_ID)?;
+        let role = registered_role(T::SCHEMA_ID)?;
         let key = keys
             .resolve(role, &self.signer)
             .ok_or(Error::UnresolvedSigner { role })?;
@@ -614,7 +628,7 @@ where
     /// id absent from `side_keys` with [`Error::UnresolvedSigner`], each
     /// before any signature check.
     pub fn verify_as(self, expected: &KeyId, side_keys: &KeySet) -> Result<VerifiedExport<T>> {
-        let role = export_role(T::SCHEMA_ID)?;
+        let role = registered_role(T::SCHEMA_ID)?;
         if self.signer != *expected {
             return Err(Error::SignerKeyMismatch);
         }
@@ -652,7 +666,8 @@ where
 
 /// The role an export schema is verified under: its wrapper row. An id with
 /// no row, the two any-role key-custody ids included, is refused.
-fn export_role(schema_id: &str) -> Result<AuthorityRole> {
+/// The role the schema table registers `schema_id` under.
+fn registered_role(schema_id: &str) -> Result<AuthorityRole> {
     let role = registered_wrapper_schema_role(schema_id)
         .ok_or_else(|| Error::UnregisteredSchemaId(schema_id.to_string()))?;
     ensure_schema_role(schema_id, role)?;

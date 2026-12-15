@@ -2,6 +2,7 @@ use chio_core::receipt::lineage::{
     ReceiptLineageStatement, SignedExportEnvelope, SignedExportPayload,
 };
 use chio_core::crypto::RoleKeyResolver;
+use chio_kernel::receipt_store::{ReceiptTrustError, TrustedKernelKeys};
 use serde::de::DeserializeOwned;
 
 use super::*;
@@ -98,6 +99,7 @@ impl SqliteReceiptStore {
 pub(crate) fn decode_verified_lineage_statement(
     raw: &str,
     receipt_id: &str,
+    trusted: &TrustedKernelKeys,
 ) -> Result<ReceiptLineageStatement, ReceiptStoreError> {
     let statement: ReceiptLineageStatement = decode_signed_json(raw)?;
     if statement.child_receipt_id != receipt_id {
@@ -105,13 +107,22 @@ pub(crate) fn decode_verified_lineage_statement(
             "persisted lineage statement does not match the requested child receipt".to_owned(),
         ));
     }
-    if !statement
-        .verify_integrity_embedded_key()
-        .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-    {
-        return Err(ReceiptStoreError::Conflict(
-            "persisted lineage statement signature verification failed".to_owned(),
-        ));
-    }
+    verify_pinned_lineage_statement(&statement, trusted)?;
     Ok(statement)
+}
+
+/// Verify a lineage statement under the pinned key its signer id resolves to
+/// in `trusted`. The key the statement carries never selects itself: an
+/// unpinned signer is refused before the signature check.
+pub(crate) fn verify_pinned_lineage_statement(
+    statement: &ReceiptLineageStatement,
+    trusted: &TrustedKernelKeys,
+) -> Result<(), ReceiptStoreError> {
+    let receipt_id = statement.child_receipt_id.clone();
+    statement.verify(trusted).map_err(|error| match error {
+        chio_core::Error::UnresolvedSigner { .. } => {
+            ReceiptStoreError::ReceiptTrust(ReceiptTrustError::UnenrolledKernelKey { receipt_id })
+        }
+        _ => ReceiptStoreError::ReceiptTrust(ReceiptTrustError::InvalidSignature { receipt_id }),
+    })
 }
