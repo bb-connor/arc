@@ -253,6 +253,8 @@ impl TrustServiceState {
         &self,
     ) -> Option<&crate::trust_control::attestation_import_signers::TrustServiceAttestation> {
         self.trust_service_attestation.as_deref()
+    }
+
     /// The one resolver for registry passport verifier policy signers. The
     /// set is shared, so a registry write lane can carry it. No pinned set
     /// refuses with the named unconfigured error.
