@@ -21,6 +21,7 @@ mod dispatch;
 #[cfg(feature = "fuzz")]
 pub mod fuzz;
 
+use chio_core::crypto::PublicKey;
 use chio_egress_contract::HttpEgressContract;
 use chio_kernel::{KernelError, NestedFlowBridge, ToolServerConnection};
 use chio_manifest::{
@@ -117,8 +118,11 @@ pub struct BridgeConfig {
     pub server_name: String,
     /// Server version.
     pub server_version: String,
-    /// Public key (hex-encoded) for the manifest.
-    pub public_key: String,
+    /// The Manifest-role public key registered for this tool server. Callers
+    /// parse it from its `pk1.` text with [`PublicKey::from_text`], which
+    /// refuses hex. The manifest names it by [`PublicKey::id`]; the bridge
+    /// never signs, so it holds no seed.
+    pub signer_public_key: PublicKey,
     /// Base URL for the upstream HTTP API.
     pub base_url: String,
     /// Typed HTTP egress contract that gates every dispatcher invocation.
@@ -255,7 +259,7 @@ impl OpenApiMcpBridge {
             tools,
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: config.public_key.clone(),
+            signer: config.signer_public_key.id(),
         };
 
         chio_manifest::validate_manifest(&manifest)?;
