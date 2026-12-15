@@ -376,6 +376,68 @@ def scan(root, catalog):
     return found, files
 
 
+CLASSICAL_SIGNING = re.compile(r"\bSigningKey\b|\bRsaPrivateKey\b|\bSecretKey\b|\bsign(?:_prehash)?\s*\(")
+
+
+def manifest_sections(text):
+    """Map each top-level Cargo.toml section header to its dependency names."""
+    sections, current = {}, ""
+    for line in text.splitlines():
+        header = re.match(r"\s*\[([^\]]+)\]\s*$", line)
+        if header:
+            current = header.group(1).strip()
+            continue
+        name = re.match(r"\s*([A-Za-z0-9_-]+)\s*=", line)
+        if name:
+            sections.setdefault(current, set()).add(name.group(1))
+    return sections
+
+
+def sanctioned_classical_boundaries(root, catalog, files):
+    """Keep each sanctioned classical boundary confined to its listed files.
+
+    Within the boundary crate, only the listed production files may name the
+    listed classical dependencies, and no production file may name a
+    dev-only one. A verification-only boundary may hold no classical signing
+    key or signing call. Production dependencies must stay normal
+    dependencies, so the row cannot outlive its code, and a dev-only
+    dependency may be declared only under [dev-dependencies].
+    """
+    errors = []
+    for name, boundary in catalog.get("sanctioned_classical_boundaries", {}).items():
+        if not boundary.get("plan") or not boundary.get("contract"):
+            errors.append(f"sanctioned classical boundary lacks its plan row or contract: {name}")
+        crate = boundary.get("crate", "")
+        dependencies = boundary.get("dependencies", [])
+        dev_only = boundary.get("dev_only_dependencies", [])
+        allowed = set(boundary.get("files", []))
+        manifest = root / crate / "Cargo.toml"
+        sections = manifest_sections(manifest.read_text()) if manifest.is_file() else {}
+        for dependency in dependencies:
+            if dependency not in sections.get("dependencies", set()):
+                errors.append(f"sanctioned classical boundary names an undeclared dependency: {name}: {dependency}")
+        for dependency in dev_only:
+            declared = {section for section, names in sections.items() if dependency in names}
+            if declared - {"dev-dependencies"}:
+                errors.append(f"dev-only classical dependency is a production dependency: {name}: {dependency}")
+        pattern = lambda names: re.compile(r"\b(?:" + "|".join(map(re.escape, names)) + r")::") if names else None
+        uses, dev_uses = pattern(dependencies), pattern(dev_only)
+        for path in allowed:
+            if path not in files:
+                errors.append(f"sanctioned classical boundary file is missing: {name}: {path}")
+        for path, text in files.items():
+            if not path.startswith(crate + "/"):
+                continue
+            code = _lexer.blank_rust_noise(text)
+            if uses is not None and uses.search(code) and path not in allowed:
+                errors.append(f"classical dependency used outside its sanctioned boundary: {name}: {path}")
+            if dev_uses is not None and dev_uses.search(code):
+                errors.append(f"dev-only classical dependency used in production code: {name}: {path}")
+            if path in allowed and boundary.get("use") == "verification-only" and CLASSICAL_SIGNING.search(code):
+                errors.append(f"verification-only classical boundary signs: {name}: {path}")
+    return errors
+
+
 def check(root, catalog):
     found, files = scan(root, catalog)
     errors = []
@@ -467,6 +529,7 @@ def check(root, catalog):
             r"impl\s*(?:<[^{};]*>\s*)?(?:[\w:]+::)?Deserialize(?:<[^{};]*>)?\s+for\s+" + proof["type"] + r"\b", code
         ):
             errors.append(f"proof implements Deserialize: {proof['type']}")
+    errors.extend(sanctioned_classical_boundaries(root, catalog, files))
     for path, text in files.items():
         if "with_strict_tenant_isolation" in text or "include_null_tenant" in text:
             errors.append(f"tenant compatibility fallback reintroduced: {path}")

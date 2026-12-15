@@ -22985,5 +22985,24 @@
       "scope": "Bounded original JSON reader migration only. Canonicalization and generic JSON signing normalize document numbers; capability and receipt readers enforce signed-number rules. Evaluate envelopes preserve unsigned argument numbers and re-check original signed members. This is not complete caller or semantic acceptance.",
       "remaining_acceptance": "Retain the original file-level debt until caller authentication, authority provenance and downstream semantic acceptance receive a separate complete source review and execution evidence."
     }
+  },
+  "sanctioned_classical_boundaries": {
+    "external-idp-jwt-verification": {
+      "plan": "MASTER-PLAN section 3.1; classical boundary row 14 (External IdP JWT algorithms | IdPs)",
+      "crate": "crates/protocol/chio-mcp-remote",
+      "dependencies": [
+        "p384",
+        "rsa"
+      ],
+      "use": "verification-only",
+      "files": [
+        "crates/protocol/chio-mcp-remote/src/remote_mcp/root_exchange/jws.rs",
+        "crates/protocol/chio-mcp-remote/src/remote_mcp/session_core.rs"
+      ],
+      "contract": "Verifies JWTs signed by explicitly pinned external identity providers with the classical algorithms JwsAlgorithm admits next to ML-DSA-87 (ES384, RS256/384/512, PS256/384/512). Chio never signs with these keys and never trusts them for its own authority. p384 and rsa are the production verifiers; p256 is a development dependency for test fixtures only. No other production file in the crate may name p384 or rsa, no production file may name p256, and the listed files may hold no classical signing key.",
+      "dev_only_dependencies": [
+        "p256"
+      ]
+    }
   }
 }
