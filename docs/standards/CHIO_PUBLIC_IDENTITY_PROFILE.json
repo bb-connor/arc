@@ -18,7 +18,7 @@
     "jwt_vc_json"
   ],
   "supportedProofFamilies": [
-    "ed25519-signature-2020",
+    "chio-signature",
     "dc+sd-jwt",
     "jwt_vc_json"
   ],
