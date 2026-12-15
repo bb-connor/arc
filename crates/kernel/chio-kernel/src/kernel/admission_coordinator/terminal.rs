@@ -814,12 +814,14 @@ impl ChioKernel {
                         PurchaseSubjectUse::Historical,
                     )?;
                     self.lookup_finding_pool_delivery_terminal(
-                        &bound.binding(),
+                        crate::finding_purchase::FindingBuyer {
+                            binding: &bound.binding(),
+                            key: &caller,
+                        },
                         admission.operation.binding().operation_id().as_str(),
                         tenant_id,
                         purchase,
                         settlement_disposition,
-                        &caller,
                         &receipt,
                     )
                 }

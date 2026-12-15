@@ -16,7 +16,7 @@ use std::path::Path;
 
 use chio_kernel::approval::{
     ApprovalReservation, ApprovalReservationCancelOutcome, ApprovalReservationCommitOutcome,
-    ApprovalReservationCreateOutcome, ApprovalReservationMember, ApprovalSetReservationInput,
+    ApprovalReservationInsertOutcome, ApprovalReservationMember, ApprovalSetReservationInput,
     ApprovalStoreProfile,
 };
 use chio_kernel::security_admission_operation::ReplayReservationState;
@@ -726,7 +726,7 @@ impl ApprovalStore for SqliteApprovalStore {
         &self,
         operation_id: &str,
         approval_set: &ApprovalSetReservationInput,
-    ) -> Result<ApprovalReservationCreateOutcome, ApprovalStoreError> {
+    ) -> Result<ApprovalReservationInsertOutcome, ApprovalStoreError> {
         let requested = ApprovalReservation::new(operation_id.to_string(), approval_set.clone())?;
         if requested.approval_set() != approval_set {
             return Err(ApprovalStoreError::Invalid(
@@ -748,7 +748,7 @@ impl ApprovalStore for SqliteApprovalStore {
                 tx.rollback().map_err(|e| {
                     ApprovalStoreError::Backend(format!("rollback reservation retry: {e}"))
                 })?;
-                return Ok(ApprovalReservationCreateOutcome::Existing(existing));
+                return Ok(ApprovalReservationInsertOutcome::Existing(existing));
             }
             return Err(ApprovalStoreError::Replay(format!(
                 "operation `{operation_id}` is already bound to a different approval-token set"
@@ -857,7 +857,7 @@ impl ApprovalStore for SqliteApprovalStore {
         tx.commit().map_err(|e| {
             ApprovalStoreError::Backend(format!("commit approval reservation: {e}"))
         })?;
-        Ok(ApprovalReservationCreateOutcome::Created(requested))
+        Ok(ApprovalReservationInsertOutcome::Created(requested))
     }
 
     fn commit_approval_reservation(
@@ -1226,7 +1226,7 @@ mod tests {
 
         {
             let store = SqliteApprovalStore::open(&path).unwrap();
-            let ApprovalReservationCreateOutcome::Created(reserved) = store
+            let ApprovalReservationInsertOutcome::Created(reserved) = store
                 .reserve_approval_set(&operation_id, &approval_set)
                 .unwrap()
             else {
@@ -1237,7 +1237,7 @@ mod tests {
                 store
                     .reserve_approval_set(&operation_id, &approval_set)
                     .unwrap(),
-                ApprovalReservationCreateOutcome::Existing(reserved)
+                ApprovalReservationInsertOutcome::Existing(reserved)
             );
         }
 

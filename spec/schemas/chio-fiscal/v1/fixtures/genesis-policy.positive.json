@@ -1,10 +1,9 @@
 {
-  "anchorAuthorityKey": "1398f62c6d1a457c51ba6a4b5f3dbd2f69fca93216218dc8997e416bd17d93ca",
+  "anchorAuthorityKey": "b37f2f79f4509615486d0073b68d55e388f349f29bdf75a13e8c58da21ef3392",
   "anchorId": "fiscal-anchor",
   "anchorNamespace": "fiscal-main",
   "anchorSignerKeyEpoch": 1,
-  "anchorSignerKeyId": "5c29b78f10a35a49a6231d08ee840a04bcc3a37a4f9d46df327dec56b8a9b7c9",
-  "bootstrapAuthorityKey": "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618",
+  "bootstrapAuthorityKey": "42d8b872179dd3f6c4c190fff45cf8cff64913accc3e9eab7a225e1bbcb76834",
   "bootstrapTierLimits": {
     "USD": [
       100,
@@ -13,9 +12,9 @@
       400
     ]
   },
-  "genesisCharterDigest": "ab49db4861722b5fdc0c8cbd1bbd340cf3f8563e3301941ad239b1c79c3ec48a",
-  "genesisCharterId": "8e486b91278e696d27603e62e2192af0667d5417891379a354b4113be30bb375",
+  "genesisCharterId": "a71c987c4eb29874e8defa88cba94b685f72a6fa2feb7b137cc59b77e98d747b",
+  "genesisCharterRef": "faca65861db7d2657c66c0ad30521e9a797c58a759526e67f8d038ec1aef5348",
   "governingOperatorId": "operator.example",
-  "policyId": "b567fc99500509c4f9e611958122520ee82212de4335a185bad0624e7316b41b",
+  "policyId": "720d7c18169a89bf5e17e058cf9d6eea9e9e5331a99a6c005fea21361b55e60b",
   "schema": "chio.fiscal.genesis-policy.v1"
 }

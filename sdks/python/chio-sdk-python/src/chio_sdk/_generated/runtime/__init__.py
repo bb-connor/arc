@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: fb0611717f2ad2aeff942f9d1c86a3b150706318d21cab316babc3a8de369b56
+# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -14,8 +14,6 @@ from .attack_simulation_report_signature_schema import ChioRuntimeAttackSimulati
 from .chaos_run_report_signature_schema import ChioRuntimeChaosRunReportSignatureSignedBody
 from .execution_lease_signature_schema import ChioRuntimeExecutionLeaseSignatureSignedBody
 from .revocation_freshness_proof_signature_schema import ChioRuntimeRevocationFreshnessProofSignatureSignedBody
-from .runtime_peer_weights_body_schema import ChioRuntimePeerWeightsV1SignedBody, Weight
-from .runtime_pheromone_policy_body_schema import ChioRuntimePheromonePolicyV1SignedBody, Rule
 from .runtime_verifier_trust_bundle_body_schema import ChioRuntimeVerifierTrustBundleV1SignedBody
 from .sandbox_attestation_signature_schema import ChioRuntimeSandboxAttestationSignatureSignedBody
 from .tee_bless_audit_schema import Capture, ChioTeeBlessAuditSignedBody, Fixture, Operator
@@ -30,8 +28,6 @@ __all__ = [
     "ChioRuntimeAttackSimulationReportSignatureSignedBody",
     "ChioRuntimeChaosRunReportSignatureSignedBody",
     "ChioRuntimeExecutionLeaseSignatureSignedBody",
-    "ChioRuntimePeerWeightsV1SignedBody",
-    "ChioRuntimePheromonePolicyV1SignedBody",
     "ChioRuntimeRevocationFreshnessProofSignatureSignedBody",
     "ChioRuntimeSandboxAttestationSignatureSignedBody",
     "ChioRuntimeTerminalReceiptSignatureSignedBody",
@@ -46,7 +42,5 @@ __all__ = [
     "Operator",
     "Otel",
     "Provenance",
-    "Rule",
     "Upstream",
-    "Weight",
 ]

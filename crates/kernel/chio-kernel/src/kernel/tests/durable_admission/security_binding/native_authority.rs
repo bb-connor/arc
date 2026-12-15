@@ -66,9 +66,7 @@ fn historical_native_response(
         .begin_durable_tool_admission_for_transport(
             &snapshot,
             &verified,
-            crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
-                security_context.as_v1().tenant_id().as_str(),
-            ),
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             request,
             &matching,
             Some(security_context),
@@ -360,9 +358,7 @@ fn native_selection_requires_retained_admission_outside_mode_coverage() -> TestR
         let admission = kernel.begin_durable_tool_admission_for_transport(
             &snapshot,
             &verified,
-            crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
-                original.as_v1().tenant_id().as_str(),
-            ),
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &matching(&request)?,
             Some(&original),
@@ -415,9 +411,7 @@ fn native_selection_cannot_fall_back_without_a_durable_store() -> TestResult {
         let result = kernel.begin_durable_tool_admission_for_transport(
             &snapshot,
             &verified,
-            crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
-                original.as_v1().tenant_id().as_str(),
-            ),
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &matching(&request)?,
             Some(&original),
@@ -455,9 +449,7 @@ fn native_selection_change_is_rejected_before_dispatch_capture() -> TestResult {
         .begin_durable_tool_admission_for_transport(
             &snapshot,
             &verified,
-            crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
-                original.as_v1().tenant_id().as_str(),
-            ),
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &matching,
             Some(&original),

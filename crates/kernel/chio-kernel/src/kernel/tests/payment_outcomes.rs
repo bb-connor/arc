@@ -216,7 +216,7 @@ impl Fixture {
             invocations: Arc::clone(&counters.invocations),
         }));
         let agent = make_keypair();
-        let cap = kernel.issue_capability(&agent.public_key(), make_scope(vec![grant]), 300)?;
+        let cap = make_pinned_capability(&kernel, &agent, make_scope(vec![grant]), 300);
         let mut intent = super::sim_payment::make_mustprepay_intent(
             "outcome-intent",
             "cost-srv",
@@ -316,7 +316,9 @@ impl Fixture {
         assert_eq!(self.counters.authorizations.load(Ordering::SeqCst), 1);
         assert_eq!(self.counters.invocations.load(Ordering::SeqCst), 1);
         assert_eq!(self.counters.captures.load(Ordering::SeqCst), 1);
-        assert!(response.receipt.verify_signature(&kernel_receipt_key(&self.kernel))?);
+        assert!(response
+            .receipt
+            .verify_signature(&kernel_receipt_key(&self.kernel))?);
         let terminals: Vec<_> = self
             .kernel
             .receipt_log()

@@ -63,7 +63,7 @@ fn memory_read_request(request_id: &str, cap: &CapabilityToken, key: &str) -> To
 #[test]
 fn memory_write_appends_provenance_entry_linked_to_receipt() {
     let (kernel, agent_kp, scope, store) = kernel_with_memory_tools();
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     let response = kernel
         .evaluate_tool_call_blocking(&memory_write_request("req-write-1", &cap, "doc-42"))
@@ -89,7 +89,7 @@ fn memory_write_appends_provenance_entry_linked_to_receipt() {
 #[test]
 fn memory_read_surfaces_verified_provenance_metadata_on_receipt() {
     let (kernel, agent_kp, scope, _store) = kernel_with_memory_tools();
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     let write_response = kernel
         .evaluate_tool_call_blocking(&memory_write_request("req-write-2", &cap, "doc-99"))
@@ -127,7 +127,7 @@ fn memory_read_surfaces_verified_provenance_metadata_on_receipt() {
 #[test]
 fn memory_read_without_prior_write_is_flagged_unverified() {
     let (kernel, agent_kp, scope, _store) = kernel_with_memory_tools();
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     let response = kernel
         .evaluate_tool_call_blocking(&memory_read_request("req-read-ghost", &cap, "doc-ghost"))
@@ -149,7 +149,7 @@ fn memory_read_without_prior_write_is_flagged_unverified() {
 #[test]
 fn memory_read_flags_chain_tamper_as_unverified() {
     let (kernel, agent_kp, scope, store) = kernel_with_memory_tools();
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     let write_response = kernel
         .evaluate_tool_call_blocking(&memory_write_request(
@@ -199,7 +199,7 @@ fn memory_provenance_hook_is_noop_when_store_absent() {
         make_grant("srv-mem", "memory_write"),
         make_grant("srv-mem", "memory_read"),
     ]);
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
 
     let write_response = kernel
         .evaluate_tool_call_blocking(&memory_write_request("req-write-noop", &cap, "doc-noop"))
@@ -536,6 +536,9 @@ fn finding_memory_status_is_rechecked_after_checkpoint_preflight() {
         .expect("open checkpointing receipt store");
     store.flip_status_on_checkpoint(Arc::clone(&retracted));
     store
+        .pin_receipt_key(delivery_key.public_key())
+        .expect("pin the delivery receipt signer");
+    store
         .append_chio_receipt(&parent)
         .expect("seed delivery receipt");
     kernel
@@ -547,7 +550,7 @@ fn finding_memory_status_is_rechecked_after_checkpoint_preflight() {
     }));
 
     let agent = make_keypair();
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
         make_scope(vec![make_grant("srv-mem", "memory_write")]),

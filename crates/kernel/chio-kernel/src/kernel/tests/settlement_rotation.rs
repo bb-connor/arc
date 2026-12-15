@@ -1,5 +1,7 @@
 use super::make_config;
-use crate::kernel::authorities::{KernelAuthorities, KernelAuthoritySnapshot};
+use crate::kernel::authorities::{
+    FrozenSignerMismatch, KernelAuthorities, KernelAuthoritySnapshot,
+};
 use crate::kernel::{ChioKernel, KernelBuildError, KernelConfig, KernelError};
 use crate::{SettlementDrainTrust, SettlementRuntimeConfigError};
 use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey, RoleKeyResolver};
@@ -126,7 +128,12 @@ fn settlement_rotation_requires_drain_overlap_before_publication(
     assert!(published
         .resolve(AuthorityRole::Receipt, &old_key.id())
         .is_none());
-    assert!(published.authorities().require_frozen(&frozen).is_err());
+    assert_eq!(
+        published.authorities().require_frozen(&frozen),
+        Err(FrozenSignerMismatch {
+            role: AuthorityRole::Receipt
+        })
+    );
     assert!(matches!(
         reload(&kernel, &retained, &candidate),
         Err(KernelBuildError::Stale)

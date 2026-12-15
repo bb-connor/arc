@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: fb0611717f2ad2aeff942f9d1c86a3b150706318d21cab316babc3a8de369b56
+# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -25,6 +25,14 @@ class RequiredColumn(Enum):
     decision = "decision"
     content = "content"
     settlement = "settlement"
+
+
+class PinnedKernel(BaseModel):
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    receipt: root_anchor_schema.PublicKeyHex
+    checkpoint: root_anchor_schema.PublicKeyHex | None = None
 
 
 class Kind(Enum):
@@ -78,8 +86,11 @@ class ChioVerifierTrust(BaseModel):
         extra="forbid",
     )
     schema_: Literal["chio.verifier-trust.v1"] = Field(..., alias="schema")
-    kernel_keys: list[root_anchor_schema.PublicKeyHex] = Field(
-        ..., max_length=64, min_length=1
+    kernels: list[PinnedKernel] = Field(
+        ...,
+        description="Pinned kernels. Each pairs the Receipt key that signs a kernel's receipts and export envelopes with the Checkpoint key, if any, that signs its checkpoints. An inclusion proof binds a receipt only to a checkpoint of the same kernel. Receipt keys are unique.",
+        max_length=64,
+        min_length=1,
     )
     exchange_keys: list[root_anchor_schema.PublicKeyHex] = Field(
         ...,
@@ -99,9 +110,6 @@ class ChioVerifierTrust(BaseModel):
     )
     pep_keys: dict[str, root_anchor_schema.PublicKeyHex] | None = Field(
         None, description="Policy enforcement point id to its pinned key."
-    )
-    checkpoint_keys: list[root_anchor_schema.PublicKeyHex] | None = Field(
-        None, max_length=64
     )
     checkpoint_trust_anchor: CheckpointTrustAnchorBinding | None = Field(
         None,

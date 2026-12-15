@@ -251,9 +251,7 @@ fn native_recovery_lease_panic_does_not_poison_the_mutation_sequencer(
         .begin_durable_tool_admission_for_transport(
             &snapshot,
             &verified,
-            crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
-                context.as_v1().tenant_id().as_str(),
-            ),
+            crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             &request,
             &security_binding::matching(&request)?,
             Some(&context),
@@ -533,9 +531,7 @@ fn native_dispatch_retains_original_requirement_when_live_selection_is_absent(
                     .begin_durable_tool_admission_for_transport(
                         &snapshot,
                         &verified,
-                        crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
-                            context.as_v1().tenant_id().as_str(),
-                        ),
+                        crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
                         &request,
                         &security_binding::matching(&request)?,
                         Some(&context),
@@ -703,9 +699,7 @@ fn native_preparation_rejects_substituted_original_request_before_any_join(
             .begin_durable_tool_admission_for_transport(
                 &snapshot,
                 &verified,
-                crate::kernel::receipt_identity::ReceiptTenant::Authenticated(
-                    context.as_v1().tenant_id().as_str(),
-                ),
+                crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
                 &request,
                 &security_binding::matching(&request)?,
                 Some(&context),

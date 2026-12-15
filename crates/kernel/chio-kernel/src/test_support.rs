@@ -5,6 +5,8 @@
 //! [`InProcessToolCustody`], with an in-memory fence in place of a durable
 //! one. It has no constructor for an authority, recovery or enrollment.
 
+pub mod active_response;
+
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
