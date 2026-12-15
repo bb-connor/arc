@@ -110,9 +110,9 @@ pub trait PurchaseReservationReader: Send + Sync {
     ) -> Result<(), FindingDenial>;
 }
 
-/// One independently authenticated request. Each installation retains the
-/// frozen role resolver and the original full admission for this operation.
-/// A capability, submitted context or row cannot establish this selection.
+/// One independently authenticated request: the kernel's own caller binding
+/// and the buyer the retained terms name. A capability, submitted context or
+/// row cannot establish this selection.
 pub(super) struct OriginalCaller<'a> {
     pub binding: FindingCallerBinding<'a>,
     pub buyer: &'a PublicKey,
@@ -170,39 +170,6 @@ pub(super) fn trusted_now(clock: &dyn Clock, observed: u64) -> Result<u64, Findi
 }
 
 impl OriginalCaller<'_> {
-    pub(super) fn check_binding(
-        &self,
-        candidate: &FindingCallerBinding<'_>,
-        usage: PurchaseSubjectUse,
-    ) -> Result<(), FindingDenial> {
-        let expected = &self.binding;
-        if expected.tenant_id != candidate.tenant_id
-            || expected.durable_operation_id != candidate.durable_operation_id
-            || !expected.admission.same_verified_body(candidate.admission)
-            || (usage == PurchaseSubjectUse::Historical
-                && expected.admission.evaluated_at() != candidate.admission.evaluated_at())
-            || !candidate
-                .admission
-                .matches_verified_token_body(&candidate.request.capability)
-        {
-            return Err(FindingDenial::binding_mismatch(
-                "original finding admission does not match this operation",
-            ));
-        }
-        // Include per-attempt proofs. An attempt identity intentionally drops
-        // some fields and cannot corroborate an authenticated request.
-        let original = canonical_json_bytes_zeroizing(expected.request)
-            .map_err(|_| FindingDenial::unavailable("original finding request unavailable"))?;
-        let supplied = canonical_json_bytes_zeroizing(candidate.request)
-            .map_err(|_| FindingDenial::carrier_invalid("invalid finding request"))?;
-        if original.as_slice() != supplied.as_slice() {
-            return Err(FindingDenial::binding_mismatch(
-                "original finding request mismatch",
-            ));
-        }
-        Ok(())
-    }
-
     pub(super) fn verify(
         &self,
         keys: &dyn RoleKeyResolver,
@@ -264,7 +231,13 @@ pub(super) struct OriginalPurchase<'a> {
 /// selection must be immutable and must refuse absent, ambiguous or
 /// unauthorized evidence. Historical lookups never renew an admission.
 pub(super) trait TrustedPurchaseAuthority: Send + Sync {
-    fn original(&self, usage: PurchaseSubjectUse) -> Result<OriginalPurchase<'_>, FindingDenial>;
+    /// Select the retained terms for exactly `caller.request`. The binding
+    /// is the kernel's own; the authority never reconstructs it.
+    fn original<'a>(
+        &'a self,
+        caller: FindingCallerBinding<'a>,
+        usage: PurchaseSubjectUse,
+    ) -> Result<OriginalPurchase<'a>, FindingDenial>;
     /// Grant only this capture fence under renewed authority. A historical
     /// match alone cannot authorize a new store mutation.
     fn authorize_capture(
@@ -370,15 +343,9 @@ impl OriginalPurchase<'_> {
         Ok(())
     }
 
-    fn check_funding(
-        &self,
-        durable_operation_id: &str,
-        tenant_id: Option<&str>,
-        caller: &PublicKey,
-    ) -> Result<FindingPoolFunding, FindingDenial> {
+    fn check_funding(&self, caller: &PublicKey) -> Result<FindingPoolFunding, FindingDenial> {
         let binding = &self.caller.binding;
-        if binding.durable_operation_id != durable_operation_id
-            || binding.tenant_id != tenant_id
+        if binding.durable_operation_id.trim().is_empty()
             || self.caller.buyer.as_bytes() != caller.as_bytes()
         {
             return Err(FindingDenial::binding_mismatch(
@@ -446,9 +413,23 @@ impl OriginalPurchase<'_> {
     }
 }
 
+/// Reborrow the kernel's binding; it is not `Copy`.
+fn reborrow<'a>(caller: &'a FindingCallerBinding<'_>) -> FindingCallerBinding<'a> {
+    FindingCallerBinding {
+        request: caller.request,
+        admission: caller.admission,
+        tenant_id: caller.tenant_id,
+        durable_operation_id: caller.durable_operation_id,
+    }
+}
+
 impl MarketFindingPurchaseVerifier {
-    fn original(&self, usage: PurchaseSubjectUse) -> Result<OriginalPurchase<'_>, FindingDenial> {
-        let original = self.original.original(usage)?;
+    fn original<'a>(
+        &'a self,
+        caller: &'a FindingCallerBinding<'_>,
+        usage: PurchaseSubjectUse,
+    ) -> Result<OriginalPurchase<'a>, FindingDenial> {
+        let original = self.original.original(reborrow(caller), usage)?;
         let keys = self.authorities.keys.as_ref();
         if original.usage != usage || original.purchase.payer_key_hex != original.payer.to_text() {
             return Err(FindingDenial::binding_mismatch(
@@ -471,40 +452,34 @@ impl MarketFindingPurchaseVerifier {
 impl FindingPurchaseVerifier for MarketFindingPurchaseVerifier {
     fn resolve_caller(
         &self,
-        binding: &FindingCallerBinding<'_>,
+        caller: &FindingCallerBinding<'_>,
         usage: PurchaseSubjectUse,
     ) -> Result<PublicKey, FindingDenial> {
-        let original = self.original(usage)?;
-        original.caller.check_binding(binding, usage)?;
+        let original = self.original(caller, usage)?;
         Ok(original.caller.buyer.clone())
     }
 
     fn verify_purchase(
         &self,
+        caller: &FindingCallerBinding<'_>,
         view: &FindingPurchaseContextView<'_>,
     ) -> Result<VerifiedFindingPurchase, FindingDenial> {
         let outcome = verify_purchase_context_pure(&Self::inputs(view), &self.authorities)
             .map_err(purchase_denial)?;
-        let original = self.original(PurchaseSubjectUse::Fresh)?;
+        let original = self.original(caller, PurchaseSubjectUse::Fresh)?;
         original.check_view(view)?;
         original.project(view, &outcome)
     }
 
     fn resolve_purchase_subject(
         &self,
-        request_id: &str,
-        capability_id: &str,
+        caller: &FindingCallerBinding<'_>,
         purchase: &VerifiedFindingPurchase,
-        expected: &KeyId,
         usage: PurchaseSubjectUse,
     ) -> Result<PublicKey, FindingDenial> {
-        let original = self.original(usage)?;
+        let original = self.original(caller, usage)?;
         original.check_purchase(purchase)?;
-        let binding = &original.caller.binding;
-        if binding.request.request_id != request_id
-            || binding.admission.id() != capability_id
-            || binding.admission.subject() != *expected
-        {
+        if original.caller.buyer.id() != caller.admission.subject() {
             return Err(FindingDenial::binding_mismatch(
                 "purchase Subject is outside the authenticated request",
             ));
@@ -514,23 +489,23 @@ impl FindingPurchaseVerifier for MarketFindingPurchaseVerifier {
 
     fn verify_funding(
         &self,
+        caller: &FindingCallerBinding<'_>,
         purchase: &VerifiedFindingPurchase,
-        durable_operation_id: &str,
-        tenant_id: Option<&str>,
-        caller: &PublicKey,
+        caller_key: &PublicKey,
     ) -> Result<FindingPoolFunding, FindingDenial> {
-        let original = self.original(PurchaseSubjectUse::Historical)?;
+        let original = self.original(caller, PurchaseSubjectUse::Historical)?;
         original.check_purchase(purchase)?;
-        original.check_funding(durable_operation_id, tenant_id, caller)
+        original.check_funding(caller_key)
     }
 
     fn verify_purchase_admission(
         &self,
+        caller: &FindingCallerBinding<'_>,
         view: &FindingPurchaseContextView<'_>,
         verified: &VerifiedFindingPurchase,
         now_unix_secs: u64,
     ) -> Result<(), FindingDenial> {
-        let original = self.original(PurchaseSubjectUse::Fresh)?;
+        let original = self.original(caller, PurchaseSubjectUse::Fresh)?;
         original.check_view(view)?;
         original.check_purchase(verified)?;
         let outcome = verify_purchase_context_pure(&Self::inputs(view), &self.authorities)
@@ -584,10 +559,11 @@ impl FindingPurchaseVerifier for MarketFindingPurchaseVerifier {
 
     fn mark_capture_pending(
         &self,
+        caller: &FindingCallerBinding<'_>,
         verified: &VerifiedFindingPurchase,
         now_unix_secs: u64,
     ) -> Result<(), FindingDenial> {
-        let original = self.original(PurchaseSubjectUse::Historical)?;
+        let original = self.original(caller, PurchaseSubjectUse::Historical)?;
         original.check_purchase(verified)?;
         let now = trusted_now(self.original.clock(), now_unix_secs)?;
         self.original.authorize_capture(&original, now)?;
@@ -764,39 +740,34 @@ mod economy_input_tests {
     }
 
     #[test]
-    fn authenticated_finding_caller_checks_exact_request_tenant_operation_and_full_admission(
+    fn authenticated_finding_caller_checks_signature_enrollment_and_full_admission(
     ) -> TestResult {
         let call = Call::signed()?;
         let other = Call::signed()?;
         let original = call.original();
         original.verify(&call.keys, &call.issuer.id())?;
-        original.check_binding(&call.original().binding, PurchaseSubjectUse::Fresh)?;
-        original.check_binding(&call.original().binding, PurchaseSubjectUse::Historical)?;
-        let mut changed = call.request.clone();
-        changed.arguments = serde_json::json!({"finding_id":"other"});
-        for mismatch in [
-            FindingCallerBinding {
-                tenant_id: None,
-                ..call.original().binding
-            },
-            FindingCallerBinding {
-                durable_operation_id: "other",
-                ..call.original().binding
-            },
-            FindingCallerBinding {
-                request: &changed,
-                ..call.original().binding
-            },
-            FindingCallerBinding {
+        let mismatched = OriginalCaller {
+            binding: FindingCallerBinding {
                 admission: &other.admission,
                 ..call.original().binding
             },
-        ] {
-            assert!(
-                matches!(original.check_binding(&mismatch, PurchaseSubjectUse::Fresh),
-                Err(denial) if denial.code() == FindingDenialCode::BindingMismatch)
-            );
-        }
+            ..call.original()
+        };
+        assert!(
+            matches!(mismatched.verify(&call.keys, &call.issuer.id()),
+            Err(denial) if denial.code() == FindingDenialCode::BindingMismatch)
+        );
+        let unbound = OriginalCaller {
+            binding: FindingCallerBinding {
+                durable_operation_id: " ",
+                ..call.original().binding
+            },
+            ..call.original()
+        };
+        assert!(
+            matches!(unbound.verify(&call.keys, &call.issuer.id()),
+            Err(denial) if denial.code() == FindingDenialCode::BindingMismatch)
+        );
         assert!(original.verify(&other.keys, &call.issuer.id()).is_err());
         let wrong_role = DisjointRoleKeys::from_pins([
             (AuthorityRole::Receipt, call.buyer.clone()),
@@ -879,26 +850,13 @@ mod economy_input_tests {
             venue_admission_ref: SignedBodyRef::from_hex(&"e".repeat(64))?,
         };
         original.check_purchase(&purchase)?;
-        assert_eq!(
-            original.check_funding("operation", Some("tenant"), &call.buyer)?,
-            funding
-        );
-        assert!(original
-            .check_funding("operation", None, &call.buyer)
-            .is_err());
-        assert!(original
-            .check_funding("other", Some("tenant"), &call.buyer)
-            .is_err());
-        assert!(original
-            .check_funding("operation", Some("tenant"), &payer)
-            .is_err());
+        assert_eq!(original.check_funding(&call.buyer)?, funding);
+        assert!(original.check_funding(&payer).is_err());
         original.funding = &invalid_funding;
-        assert!(original
-            .check_funding("operation", Some("tenant"), &call.buyer)
-            .is_err());
+        assert!(original.check_funding(&call.buyer).is_err());
         original.funding = &non_pool;
         assert_eq!(
-            original.check_funding("operation", Some("tenant"), &call.buyer)?,
+            original.check_funding(&call.buyer)?,
             FindingPoolFunding::NonPool
         );
         let mut altered = purchase.clone();

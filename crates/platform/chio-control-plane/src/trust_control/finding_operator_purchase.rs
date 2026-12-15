@@ -668,10 +668,12 @@ impl FindingOperatorPurchaseExecutor {
             )
             .map_err(execution_internal)?,
         ));
-        // StorePurchaseAuthority needs the kernel's durable admission
-        // operation id and verified admission for this request, which the
-        // kernel derives internally and does not expose before dispatch.
-        // Without them the kernel denies every purchase-marked grant, so
+        // StorePurchaseAuthority now takes the kernel's own caller binding,
+        // but it must also retain the exact VerifiedFindingPurchase,
+        // including the status proof the kernel attaches during dispatch.
+        // The host cannot reproduce that proof (its check time and evidence
+        // digests come from the kernel's status verifier) before calling the
+        // kernel. Without it every purchase-marked grant would deny, so
         // refuse here, before dispatch, where the reservation is released.
         drop(kernel);
         Err(FindingPurchaseExecutionError::Unavailable(
