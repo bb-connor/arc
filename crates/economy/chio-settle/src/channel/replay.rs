@@ -84,7 +84,7 @@ struct ChannelTransitionReplayAuthorityBindingsV1 {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "super::validation::deserialize_present_option"
     )]
-    trusted_kernel_key: Option<PublicKey>,
+    trusted_kernel_key_id: Option<KeyId>,
     anchor: ChannelTransitionReplayAnchorPinsV1,
 }
 
@@ -116,10 +116,11 @@ impl ChannelTransitionReplayAuthorityPinsV1 {
         open_trust: ChannelOpenTrustV1,
         funding_authority: ChannelFundingAuthorityV1,
         reservation_authority: ChannelReservationAuthorityV1,
-        trusted_kernel_key: Option<PublicKey>,
+        trusted_kernel_key_id: Option<KeyId>,
         anchor: &EconomicStateAnchorPins,
         keys: &dyn RoleKeyResolver,
     ) -> Result<Self, ChannelError> {
+        let kernel = trusted_kernel_key_id.map(|id| (AuthorityRole::Receipt, id));
         let role_keys = [
             (AuthorityRole::Subject, open_trust.payer_key_id),
             (AuthorityRole::Subject, open_trust.payee_key_id),
@@ -133,6 +134,7 @@ impl ChannelTransitionReplayAuthorityPinsV1 {
             ),
         ]
         .into_iter()
+        .chain(kernel)
         .map(|(role, id)| {
             keys.resolve(role, &id)
                 .map(|key| (role, key))
@@ -144,7 +146,7 @@ impl ChannelTransitionReplayAuthorityPinsV1 {
                 open_trust,
                 funding_authority,
                 reservation_authority,
-                trusted_kernel_key,
+                trusted_kernel_key_id,
                 anchor: ChannelTransitionReplayAnchorPinsV1::from_runtime(anchor),
             },
             anchor: anchor.clone(),
@@ -694,23 +696,26 @@ impl ChannelTransitionReplayWireV1 {
                 let reservation_view = verify_replay_view(reservation_view, authority_pins)?;
                 let reservation =
                     verify_admitted_channel_reservation(proposal, prepared, &reservation_view)?;
-                let trusted_kernel_key = authority_pins
+                let trusted_kernel_key_id = authority_pins
                     .bindings
-                    .trusted_kernel_key
+                    .trusted_kernel_key_id
                     .as_ref()
                     .ok_or(ChannelError::AuthorityVerification)?;
+                let pinned_keys = authority_pins.role_resolver()?;
                 let receipt = verify_channel_receipt_binding(
                     signed_receipt,
-                    trusted_kernel_key,
+                    trusted_kernel_key_id,
                     &reservation,
                     open,
                     obligation.as_deref(),
+                    &pinned_keys,
                 )?;
                 let outcome = verify_channel_terminal_outcome_commitment(
                     terminal_outcome,
-                    trusted_kernel_key,
+                    trusted_kernel_key_id,
                     &reservation,
                     signed_receipt,
+                    &pinned_keys,
                 )?;
                 let next = verify_channel_state_transition(
                     signed_next_state,
@@ -719,7 +724,7 @@ impl ChannelTransitionReplayWireV1 {
                     &receipt,
                     open,
                     &authority_pins.bindings.open_trust,
-                    &authority_pins.role_resolver()?,
+                    &pinned_keys,
                 )?;
                 compose_channel_terminal_transition(
                     open,
@@ -1083,9 +1088,10 @@ mod tests {
                 authority_key_id: Keypair::from_seed(&[34; 32]).public_key().id(),
                 trusted_time_unix_ms: 1500,
             },
-            Some(Keypair::from_seed(&[35; 32]).public_key()),
+            Some(Keypair::from_seed(&[35; 32]).public_key().id()),
             &anchor,
             &DisjointRoleKeys::from_pins([
+                (AuthorityRole::Receipt, Keypair::from_seed(&[35; 32]).public_key()),
                 (AuthorityRole::Subject, Keypair::from_seed(&[31; 32]).public_key()),
                 (AuthorityRole::Subject, Keypair::from_seed(&[32; 32]).public_key()),
                 (
@@ -1150,7 +1156,7 @@ mod tests {
                 "/anchor/signerKeyId",
                 serde_json::json!("channel-anchor-key"),
             ),
-            ("/trustedKernelKey", serde_json::Value::Null),
+            ("/trustedKernelKeyId", serde_json::Value::Null),
         ] {
             let mut malformed = value.clone();
             *malformed

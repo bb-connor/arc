@@ -15,6 +15,7 @@ use chio_core_types::{
     receipt::lineage::{SignedBodyRef, SignedExportEnvelope},
 };
 use serde::{Deserialize, Serialize};
+use chio_core_types::Ppm;
 
 pub const MAX_I_JSON_SAFE_INTEGER: u64 = (1 << 53) - 1;
 pub const FINANCIAL_CREDENTIAL_SCHEMA_CREDIT_SCORECARD_V1: &str =
@@ -45,7 +46,7 @@ pub enum FinancialCredentialFamilyV1 {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FinancialVerifierThresholdsV1 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub min_credit_score: Option<f64>,
+    pub min_credit_score_ppm: Option<Ppm>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_open_exposure_ratio_bps: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -153,7 +154,7 @@ pub struct CreditScorecardCredentialSubjectV1 {
     pub id: String,
     pub band: CreditScorecardRiskBandV1,
     pub confidence: CreditScorecardConfidenceV1,
-    pub overall_score: f64,
+    pub overall_score_ppm: Ppm,
     pub probationary: bool,
     pub imported_signals: CreditScorecardImportedSignalContextV1,
 }

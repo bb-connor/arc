@@ -108,6 +108,8 @@ pub(super) struct SecretSeedsCustody {
     verifier_report: SecretText,
     collateral: SecretText,
     purchase: SecretText,
+    reservation_authority: SecretText,
+    seller_capability_issuer: SecretText,
     failed_delivery: SecretText,
     challenge_evaluator: SecretText,
     venue_finalization: SecretText,
@@ -133,6 +135,8 @@ impl From<SecretSeedsCustody> for FindingOperatorSecretSeeds {
             verifier_report: value.verifier_report.into_owned(),
             collateral: value.collateral.into_owned(),
             purchase: value.purchase.into_owned(),
+            reservation_authority: value.reservation_authority.into_owned(),
+            seller_capability_issuer: value.seller_capability_issuer.into_owned(),
             failed_delivery: value.failed_delivery.into_owned(),
             challenge_evaluator: value.challenge_evaluator.into_owned(),
             venue_finalization: value.venue_finalization.into_owned(),
@@ -159,6 +163,8 @@ impl Zeroize for FindingOperatorSecretSeeds {
         self.verifier_report.zeroize();
         self.collateral.zeroize();
         self.purchase.zeroize();
+        self.reservation_authority.zeroize();
+        self.seller_capability_issuer.zeroize();
         self.failed_delivery.zeroize();
         self.challenge_evaluator.zeroize();
         self.venue_finalization.zeroize();

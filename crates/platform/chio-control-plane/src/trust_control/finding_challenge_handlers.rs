@@ -313,7 +313,7 @@ pub(crate) async fn handle_submit_finding_challenge(
                     bearer_token(&headers).and_then(|token| executor.authenticate_buyer(token).ok())
                 });
                 if let Some(buyer) = authenticated {
-                    if buyer.public_key() != &submission.challenger {
+                    if buyer.public_key().id() != submission.challenger {
                         return plain_http_error(
                             StatusCode::UNAUTHORIZED,
                             "buyer challenge credential does not match the challenger",
@@ -402,17 +402,20 @@ pub(crate) async fn handle_submit_finding_challenge(
         // The seller is a market party: its key resolves only through the
         // market resolver (the listing pin or `partyKeys`), so an unenrolled
         // seller refuses here.
-        if chio_finding::verify_finding(&stored_finding, &stored_finding.issuer, &config).is_err()
-            || stored_finding.finding_id != finding_id
-        {
-            return plain_http_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "stored finding failed integrity verification",
-            );
-        }
-        if chio_core::sha256_hex(raw_finding.as_bytes())
-            != request.challenge.body.finding_artifact_sha256
-        {
+        let finding_ref = match chio_finding::verify_finding(
+            &stored_finding,
+            &stored_finding.issuer,
+            &config,
+        ) {
+            Ok(finding_ref) if stored_finding.finding_id == finding_id => finding_ref,
+            _ => {
+                return plain_http_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "stored finding failed integrity verification",
+                );
+            }
+        };
+        if finding_ref != request.challenge.body.finding_artifact_ref {
             return plain_http_error(
                 StatusCode::BAD_REQUEST,
                 "challenge does not bind the stored finding",

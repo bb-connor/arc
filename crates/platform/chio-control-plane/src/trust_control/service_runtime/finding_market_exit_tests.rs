@@ -168,7 +168,7 @@ fn missing(context: &'static str) -> AnyError {
 fn authority_pin(seed: u8, label: &str) -> FindingAuthorityPin {
     FindingAuthorityPin {
         authority_id: format!("authority-{label}"),
-        key_hex: keypair(seed).public_key().to_text(),
+        public_key: keypair(seed).public_key().to_text(),
         key_epoch: 1,
         valid_from: ISSUED_AT,
         valid_until: WINDOW_EXPIRES_AT,

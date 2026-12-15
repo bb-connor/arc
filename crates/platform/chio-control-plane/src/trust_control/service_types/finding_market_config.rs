@@ -45,7 +45,7 @@ pub const FINDING_STATUS_OPERATOR_ROLE: &str = "finding_status_operator";
 pub struct FindingAuthorityPin {
     pub authority_id: String,
     /// Canonical `pk1.` text of the ML-DSA-87 key.
-    pub key_hex: String,
+    pub public_key: String,
     pub key_epoch: u64,
     pub valid_from: u64,
     pub valid_until: u64,
@@ -59,10 +59,10 @@ impl FindingAuthorityPin {
                 "finding-market {label} authority id must be non-empty"
             )));
         }
-        let key = PublicKey::from_text(&self.key_hex).map_err(|_| {
+        let key = PublicKey::from_text(&self.public_key).map_err(|_| {
             CliError::cli_other_error(format!("finding-market {label} key is not valid"))
         })?;
-        if key.to_text() != self.key_hex {
+        if key.to_text() != self.public_key {
             return Err(CliError::cli_other_error(format!(
                 "finding-market {label} key must be a canonical ML-DSA-87 key"
             )));
@@ -110,7 +110,7 @@ impl FindingAuthorityPin {
             })?;
         Ok(Self {
             authority_id: policy.authority_id.clone(),
-            key_hex: key.to_text(),
+            public_key: key.to_text(),
             key_epoch: policy.key_epoch,
             valid_from: policy.valid_from,
             valid_until: policy.valid_until,
@@ -121,7 +121,7 @@ impl FindingAuthorityPin {
     /// The parsed pinned key. Only meaningful after `validate` accepted
     /// the enclosing configuration; parse failures afterward still deny.
     pub fn key(&self) -> Result<PublicKey, CliError> {
-        PublicKey::from_text(&self.key_hex)
+        PublicKey::from_text(&self.public_key)
             .map_err(|_| CliError::cli_other_error("pinned finding-market key is not valid"))
     }
 
@@ -448,6 +448,44 @@ impl FindingStatusServiceBond {
     }
 }
 
+/// Role keys of the chain anchor operator (canonical `pk1.` text).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FindingAnchorOperatorPin {
+    pub subject: String,
+    pub receipt: String,
+    pub checkpoint: String,
+}
+
+impl FindingAnchorOperatorPin {
+    fn keys(&self) -> Result<[(AuthorityRole, PublicKey); 3], CliError> {
+        Ok([
+            (
+                AuthorityRole::Subject,
+                pinned_key(&self.subject, "anchor operator subject")?,
+            ),
+            (
+                AuthorityRole::Receipt,
+                pinned_key(&self.receipt, "anchor operator receipt")?,
+            ),
+            (
+                AuthorityRole::Checkpoint,
+                pinned_key(&self.checkpoint, "anchor operator checkpoint")?,
+            ),
+        ])
+    }
+
+    /// The role tuple settlement selects before inspecting an anchor proof.
+    pub fn pins(&self) -> Result<chio_core::web3::anchors::Web3OperatorPins, CliError> {
+        let [(_, subject), (_, receipt), (_, checkpoint)] = self.keys()?;
+        Ok(chio_core::web3::anchors::Web3OperatorPins {
+            subject: subject.id(),
+            receipt: receipt.id(),
+            checkpoint: checkpoint.id(),
+        })
+    }
+}
+
 /// The finding-market deployment configuration. `None` on
 /// `TrustServiceConfig` keeps every finding surface at 409, matching the
 /// fiscal-runtime gating convention.
@@ -475,6 +513,12 @@ pub struct FindingMarketConfig {
     pub verifier_report: FindingAuthorityPin,
     pub collateral: FindingAuthorityPin,
     pub purchase: FindingAuthorityPin,
+    /// Signs reservations, enrolled under `FindingPool`. Disjoint from the
+    /// purchase record signer, as the verifier profile requires.
+    pub reservation_authority: FindingAuthorityPin,
+    /// Capability issuer designated for seller offers. Enrolled under
+    /// `Capability`; never the finding issuer, the seller or the listing key.
+    pub seller_capability_issuer: FindingAuthorityPin,
     pub failed_delivery: FindingAuthorityPin,
     /// Signs challenge outcomes. Disjoint from every other role: a key
     /// that adjudicates must not also be able to authorize the
@@ -492,6 +536,12 @@ pub struct FindingMarketConfig {
     /// Kernel authorized to publish the mediated enforcement-root receipt
     /// that the settlement planner accepts.
     pub anchor_publisher: FindingAuthorityPin,
+    /// Operator whose bond offer and vault terms settlement accepts. Every
+    /// bond snapshot must name it. Never a key the market pins.
+    pub bond_operator_key_id: KeyId,
+    /// The operator whose chain anchor proofs settlement accepts. Its keys
+    /// enroll under `Subject`, `Receipt` and `Checkpoint`.
+    pub anchor_operator: FindingAnchorOperatorPin,
     /// Oldest collateral snapshot the settlement choke point may accept.
     pub max_snapshot_age_secs: u64,
     /// Chain finality required before a finding enforcement may impair
@@ -588,6 +638,20 @@ impl FindingMarketConfig {
             ));
         }
         self.status_feed_operator.validate()?;
+        if roster
+            .iter()
+            .any(|(_, _, key)| key.id() == self.bond_operator_key_id)
+            || self
+                .anchor_operator
+                .keys()?
+                .iter()
+                .any(|(_, key)| key.id() == self.bond_operator_key_id)
+        {
+            return Err(CliError::cli_other_error(
+                "finding-market bond operator must be distinct from every pinned authority"
+                    .to_string(),
+            ));
+        }
         self.status_feed_service_bond
             .validate(&self.status_feed_operator)?;
         if self.status_max_epoch_age_secs == 0
@@ -604,13 +668,13 @@ impl FindingMarketConfig {
             ));
         }
         let mut fee_schedule_operators = Vec::with_capacity(self.fee_schedule_operator_keys.len());
-        for key_hex in &self.fee_schedule_operator_keys {
-            let key = PublicKey::from_text(key_hex).map_err(|_| {
+        for public_key in &self.fee_schedule_operator_keys {
+            let key = PublicKey::from_text(public_key).map_err(|_| {
                 CliError::cli_other_error(
                     "finding-market fee schedule operator key is not valid".to_string(),
                 )
             })?;
-            if key.to_text() != *key_hex {
+            if key.to_text() != *public_key {
                 return Err(CliError::cli_other_error(
                     "finding-market fee schedule operator key must be a canonical ML-DSA-87 key"
                         .to_string(),
@@ -651,7 +715,7 @@ impl FindingMarketConfig {
     /// reads the collateral would be able to authorize the impairment it
     /// reported.
     pub fn roster(&self) -> Result<Vec<(&'static str, AuthorityRole, PublicKey)>, CliError> {
-        use AuthorityRole::{GovernanceAuthority, Subject};
+        use AuthorityRole::{Capability, FindingPool, GovernanceAuthority, Subject};
         let roster = [
             ("venue", Subject, &self.venue),
             ("listing", Subject, &self.listing),
@@ -665,6 +729,12 @@ impl FindingMarketConfig {
             ("verifier report", Subject, &self.verifier_report),
             ("collateral", Subject, &self.collateral),
             ("purchase", Subject, &self.purchase),
+            ("reservation", FindingPool, &self.reservation_authority),
+            (
+                "seller capability issuer",
+                Capability,
+                &self.seller_capability_issuer,
+            ),
             ("failed delivery", Subject, &self.failed_delivery),
             ("challenge evaluator", Subject, &self.challenge_evaluator),
             ("venue finalization", Subject, &self.venue_finalization),
@@ -733,6 +803,14 @@ impl FindingMarketConfig {
                 AuthorityRole::Checkpoint,
                 pinned_key(text, "checkpoint signer")?,
             ));
+        }
+        // The anchor operator's keys join their roles unless the same key is
+        // already enrolled there. One key under two roles still refuses,
+        // which keeps the operator's subject, receipt and checkpoint distinct.
+        for (role, key) in self.anchor_operator.keys()? {
+            if !enrolled.contains(&(role, key.clone())) {
+                enrolled.push((role, key));
+            }
         }
         DisjointRoleKeys::from_pins(authorities.chain(operators).chain(enrolled)).map_err(|_| {
             CliError::cli_other_error(
@@ -815,8 +893,8 @@ impl FindingMarketConfig {
     pub fn fee_schedule_operators(&self) -> Result<Vec<PublicKey>, CliError> {
         self.fee_schedule_operator_keys
             .iter()
-            .map(|key_hex| {
-                PublicKey::from_text(key_hex).map_err(|_| {
+            .map(|public_key| {
+                PublicKey::from_text(public_key).map_err(|_| {
                     CliError::cli_other_error(
                         "pinned finding-market fee schedule operator key is not valid".to_string(),
                     )
@@ -895,7 +973,7 @@ mod status_feed_config_tests {
             role: FINDING_STATUS_OPERATOR_ROLE.to_string(),
             authority: FindingAuthorityPin {
                 authority_id: "status-operator".to_string(),
-                key_hex: Keypair::from_seed(&[91; 32]).public_key().to_text(),
+                public_key: Keypair::from_seed(&[91; 32]).public_key().to_text(),
                 key_epoch: 7,
                 valid_from: 100,
                 valid_until: 500,

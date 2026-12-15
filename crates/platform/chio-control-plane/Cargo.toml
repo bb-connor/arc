@@ -68,7 +68,6 @@ chio-security-kernel = { workspace = true }
 chio-security-types = { workspace = true, features = ["std"] }
 chio-settle = { workspace = true }
 chio-siem = { workspace = true }
-chio-signing-remote = { workspace = true }
 chio-tls = { workspace = true }
 chio-transaction-passport = { workspace = true }
 chio-trust-market-context = { workspace = true }

@@ -3076,7 +3076,6 @@ dependencies = [
  "chio-security-types",
  "chio-settle",
  "chio-siem",
- "chio-signing-remote",
  "chio-spec-validate",
  "chio-store-sqlite",
  "chio-test-support",

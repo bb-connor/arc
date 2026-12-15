@@ -1,9 +1,11 @@
 //! Durable storage for the cognition finding market: publication,
 //! discovery, collateral backing, fee accounting, and venue admission.
-//! Seven tables back the cognition market: `findings` (the exact accepted
+//! Eight tables back the cognition market: `findings` (the exact accepted
 //! canonical artifact bytes plus the descriptor index), `recipe_blobs`
 //! (content-addressed replay-recipe preimages, retained without
-//! deletion), `collateral_allocations` (live, exclusive, non-reusable
+//! deletion), `signed_artifacts` (signed envelopes keyed by the body ref
+//! derived from their stored bytes, retained without deletion),
+//! `collateral_allocations` (live, exclusive, non-reusable
 //! backing allocations), `fee_events` (the durable idempotency fence for
 //! evidenced fee collection), `finding_activation_attempts` (the durable
 //! prepare record that owns an allocation before any fee dispatch),
@@ -26,7 +28,7 @@ use crate::finding_status_store::{status_for_purchase_tx, FindingStatusDecision}
 use crate::store_connection::{StoreConnection, StoreGuard};
 use crate::{admission_operation_store::verify_active_owner, serving_owner::SqliteServingOwner};
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::receipt::lineage::SignedBodyRef;
+use chio_core::receipt::lineage::{SignedBodyRef, SignedExportEnvelope, SignedExportPayload};
 use chio_core::sha256_hex;
 use chio_finding::{
     FindingAdmission, FindingBondBacking, FindingFeeEvent, SignedFindingAdmission,
@@ -628,6 +630,101 @@ impl SqliteFindingMarketStore {
         };
         verify_stored_digest(&bytes, canonical_sha256, "recipe blob")?;
         Ok(Some(bytes))
+    }
+
+    /// Persist a signed envelope keyed by its body ref, idempotently. The ref
+    /// is derived from the supplied bytes and must equal the claimed one.
+    /// A different envelope for a retained ref is refused. This retains
+    /// bytes only: callers verify the signature under their pinned role.
+    pub fn put_signed_artifact<T>(
+        &self,
+        body_ref: &SignedBodyRef,
+        envelope_bytes: &[u8],
+        stored_at: u64,
+    ) -> Result<FindingPutOutcome, FindingMarketStoreError>
+    where
+        T: SignedExportPayload + serde::de::DeserializeOwned,
+    {
+        if envelope_bytes.is_empty() || envelope_bytes.len() > MAX_RECIPE_BLOB_BYTES {
+            return Err(invariant("signed artifact byte length is out of bounds"));
+        }
+        if stored_at == 0 {
+            return Err(invariant("signed artifact stored_at must be nonzero"));
+        }
+        decode_signed_artifact::<T>(envelope_bytes, body_ref).map_err(|_| {
+            FindingMarketStoreError::Conflict(
+                "signed artifact bytes do not carry the claimed body ref".to_owned(),
+            )
+        })?;
+        let key = body_ref.to_hex();
+        let mut connection = self.connection()?;
+        let transaction = self.begin_write(&mut connection)?;
+        let existing: Option<(String, Vec<u8>)> = transaction
+            .query_row(
+                "SELECT schema_id, envelope_bytes FROM signed_artifacts WHERE body_ref = ?1",
+                [&key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(sqlite_error)?;
+        if let Some((schema_id, existing)) = existing {
+            if schema_id == T::SCHEMA_ID && existing == envelope_bytes {
+                return Ok(FindingPutOutcome::ExactReplay);
+            }
+            return Err(FindingMarketStoreError::Conflict(
+                "a different signed envelope is retained for this body ref".to_owned(),
+            ));
+        }
+        let inserted = transaction
+            .execute(
+                r#"
+                INSERT INTO signed_artifacts (body_ref, schema_id, envelope_bytes, stored_at)
+                VALUES (?1, ?2, ?3, ?4)
+                "#,
+                params![
+                    &key,
+                    T::SCHEMA_ID,
+                    envelope_bytes,
+                    sqlite_i64(stored_at, "stored_at")?
+                ],
+            )
+            .map_err(sqlite_error)?;
+        if inserted != 1 {
+            return Err(invariant("signed artifact insert did not affect one row"));
+        }
+        self.commit_write(transaction)?;
+        self.sync_after_write(&connection)?;
+        Ok(FindingPutOutcome::Inserted)
+    }
+
+    /// Load a retained signed envelope by body ref. The stored schema must
+    /// be `T`'s and the ref is re-derived from the stored bytes.
+    pub fn get_signed_artifact<T>(
+        &self,
+        body_ref: &SignedBodyRef,
+    ) -> Result<Option<SignedExportEnvelope<T>>, FindingMarketStoreError>
+    where
+        T: SignedExportPayload + serde::de::DeserializeOwned,
+    {
+        let mut connection = self.connection()?;
+        let transaction = self.begin_read(&mut connection)?;
+        let row: Option<(String, Vec<u8>)> = transaction
+            .query_row(
+                "SELECT schema_id, envelope_bytes FROM signed_artifacts WHERE body_ref = ?1",
+                [body_ref.to_hex()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(sqlite_error)?;
+        let Some((schema_id, bytes)) = row else {
+            return Ok(None);
+        };
+        if schema_id != T::SCHEMA_ID {
+            return Err(FindingMarketStoreError::Conflict(
+                "retained signed artifact has a different schema".to_owned(),
+            ));
+        }
+        decode_signed_artifact::<T>(&bytes, body_ref).map(Some)
     }
 
     /// Consume a live allocation exactly once; a second call rejects.
@@ -2232,6 +2329,27 @@ fn verify_stored_digest(
 
 type SchemaCatalogEntry = (String, String, String, Option<String>);
 
+/// Decode a signed envelope and require its derived body ref to equal `expected`.
+fn decode_signed_artifact<T>(
+    bytes: &[u8],
+    expected: &SignedBodyRef,
+) -> Result<SignedExportEnvelope<T>, FindingMarketStoreError>
+where
+    T: SignedExportPayload + serde::de::DeserializeOwned,
+{
+    let envelope: SignedExportEnvelope<T> =
+        chio_core::canonical::UntrustedJsonText::from_wire(bytes, MAX_RECIPE_BLOB_BYTES)
+            .and_then(|input| input.decode_signed())
+            .map_err(FindingMarketStoreError::from)?;
+    let derived = envelope
+        .body_ref()
+        .map_err(|error| invariant(format!("signed artifact ref: {error}")))?;
+    if derived != *expected {
+        return Err(invariant("retained signed artifact does not carry its body ref"));
+    }
+    Ok(envelope)
+}
+
 fn finding_market_schema_catalog(
     connection: &Connection,
 ) -> Result<Vec<SchemaCatalogEntry>, FindingMarketStoreError> {
@@ -2242,6 +2360,7 @@ fn finding_market_schema_catalog(
             FROM sqlite_schema
             WHERE name GLOB 'findings*' OR tbl_name GLOB 'findings*'
                OR name GLOB 'recipe_blobs*' OR tbl_name GLOB 'recipe_blobs*'
+               OR name GLOB 'signed_artifacts*' OR tbl_name GLOB 'signed_artifacts*'
                OR name GLOB 'collateral_allocations*'
                OR tbl_name GLOB 'collateral_allocations*'
                OR name GLOB 'fee_events*' OR tbl_name GLOB 'fee_events*'

@@ -476,7 +476,7 @@ async fn run_finding_status_retraction_scenario() -> TestResult {
         status_gate_publisher.publish_retraction(&second_intent_id, &[], second_publish_now)?;
     let refresh_candidates = status_gate_store.list_publication_candidates(
         &config.status_feed_operator_ref,
-        &config.status_feed_operator.authority.key_hex,
+        &config.status_feed_operator.authority.public_key,
         &config.status_feed_operator.authorization_sha256,
         second_publish_now,
         200,
@@ -500,7 +500,7 @@ async fn run_finding_status_retraction_scenario() -> TestResult {
     assert!(!status_gate_store
         .list_publication_candidates(
             &config.status_feed_operator_ref,
-            &config.status_feed_operator.authority.key_hex,
+            &config.status_feed_operator.authority.public_key,
             &config.status_feed_operator.authorization_sha256,
             second_publish_now,
             200,
@@ -539,7 +539,7 @@ async fn run_finding_status_retraction_scenario() -> TestResult {
     assert!(!status_gate_store
         .list_publication_candidates(
             &config.status_feed_operator_ref,
-            &config.status_feed_operator.authority.key_hex,
+            &config.status_feed_operator.authority.public_key,
             &config.status_feed_operator.authorization_sha256,
             anchor_refresh_at,
             200,
@@ -548,7 +548,7 @@ async fn run_finding_status_retraction_scenario() -> TestResult {
         .any(|candidate| candidate.intent_id == intent_id));
 
     let mut rotated_operator = config.status_feed_operator.clone();
-    rotated_operator.authority.key_hex = keypair(46).public_key().to_text();
+    rotated_operator.authority.public_key = keypair(46).public_key().to_text();
     rotated_operator.authority.key_epoch += 1;
     rotated_operator.authorization_sha256 = sha256_hex(b"rotated-status-operator-authorization");
     let rotated_publisher =

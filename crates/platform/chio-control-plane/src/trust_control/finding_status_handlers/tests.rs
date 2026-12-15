@@ -20,7 +20,7 @@ fn operator_key() -> Keypair {
 fn authority_pin(seed: u8, authority_id: &str, now: u64) -> FindingAuthorityPin {
     FindingAuthorityPin {
         authority_id: authority_id.to_string(),
-        key_hex: Keypair::from_seed(&[seed; 32]).public_key().to_text(),
+        public_key: Keypair::from_seed(&[seed; 32]).public_key().to_text(),
         key_epoch: 1,
         valid_from: now.saturating_sub(100),
         valid_until: now.saturating_add(10_000),
@@ -34,7 +34,7 @@ fn config() -> (FindingStatusOperatorPin, FindingStatusServiceBond) {
         role: FINDING_STATUS_OPERATOR_ROLE.to_string(),
         authority: FindingAuthorityPin {
             authority_id: "status-operator".to_string(),
-            key_hex: operator_key().public_key().to_text(),
+            public_key: operator_key().public_key().to_text(),
             key_epoch: 4,
             valid_from: NOW - 100,
             valid_until: NOW + 10_000,
@@ -104,7 +104,7 @@ fn live_market_config(now: u64) -> FindingMarketConfig {
         role: FINDING_STATUS_OPERATOR_ROLE.to_string(),
         authority: FindingAuthorityPin {
             authority_id: "status-operator".to_string(),
-            key_hex: operator_key().public_key().to_text(),
+            public_key: operator_key().public_key().to_text(),
             key_epoch: 4,
             valid_from: now.saturating_sub(100),
             valid_until: now.saturating_add(10_000),
@@ -124,12 +124,20 @@ fn live_market_config(now: u64) -> FindingMarketConfig {
         verifier_report: authority_pin(3, "verifier", now),
         collateral: authority_pin(4, "collateral", now),
         purchase: authority_pin(5, "purchase", now),
+        reservation_authority: authority_pin(94, "reservation", now),
+        seller_capability_issuer: authority_pin(95, "seller-capability-issuer", now),
         failed_delivery: authority_pin(6, "failed-delivery", now),
         challenge_evaluator: authority_pin(7, "challenge-evaluator", now),
         venue_finalization: authority_pin(8, "venue-finalization", now),
         market_penalty: authority_pin(9, "market-penalty", now),
         settlement_observer: authority_pin(10, "settlement-observer", now),
         anchor_publisher: authority_pin(15, "anchor-publisher", now),
+        bond_operator_key_id: Keypair::from_seed(&[96; 32]).public_key().id(),
+        anchor_operator: FindingAnchorOperatorPin {
+            subject: Keypair::from_seed(&[98; 32]).public_key().to_text(),
+            receipt: Keypair::from_seed(&[91; 32]).public_key().to_text(),
+            checkpoint: Keypair::from_seed(&[93; 32]).public_key().to_text(),
+        },
         max_snapshot_age_secs: 3_600,
         settlement_finality_requirement: chio_settle::FindingFinalityRequirement::Confirmations {
             min_depth: 64,
@@ -633,7 +641,7 @@ fn root_projection_rejects_stale_or_substituted_epoch_authority(
         .test_expect_err("substitute epoch operator must reject");
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
 
-    epoch.operator_key = operator.authority.key_hex.clone();
+    epoch.operator_key = operator.authority.public_key.clone();
     epoch.valid_until = NOW;
     let response = require_current_epoch(&operator, &bond, 300, &epoch, NOW)
         .test_expect_err("stale epoch must reject");
@@ -790,7 +798,7 @@ fn changed_operator_authorization_advances_an_unchanged_status_root(
 
     let mut refreshed_operator = operator;
     let rotated_key = Keypair::from_seed(&[82; 32]);
-    refreshed_operator.authority.key_hex = rotated_key.public_key().to_text();
+    refreshed_operator.authority.public_key = rotated_key.public_key().to_text();
     refreshed_operator.authority.key_epoch += 1;
     refreshed_operator.revoked_from = Some(NOW + 1_000);
     refreshed_operator.authorization_sha256 = sha256_hex(b"refreshed-status-authorization");

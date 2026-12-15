@@ -6,18 +6,18 @@ use std::path::{Path, PathBuf};
 use chio_trace_validate::TraceError;
 
 #[test]
-fn checked_signed_traces_match_the_deterministic_builder() -> Result<(), TraceError> {
+fn checked_traces_match_the_deterministic_builder() -> Result<(), TraceError> {
     let root = workspace_root();
     let fixture_dir = root.join("formal/tla/trace/fixtures");
     let good = support::good_trace()?;
     let bad = support::bad_trace()?;
-    let trusted_key = format!("{}\n", good.observer_key.to_text());
+    let trusted_key = format!("{}\n", support::authority().public_key().to_text());
 
     let expected = [
         (fixture_dir.join("revocation-good.ndjson"), good.ndjson),
         (fixture_dir.join("allow-after-revoke.ndjson"), bad.ndjson),
         (
-            fixture_dir.join("trusted-observer-key.txt"),
+            fixture_dir.join("trusted-receipt-key.txt"),
             trusted_key.into_bytes(),
         ),
     ];

@@ -17,7 +17,10 @@ use std::sync::Arc;
 
 use chio_core::canonical_json_bytes;
 use chio_core::capability::scope::{Constraint, FindingSettlementSelector, Operation};
-use chio_core::crypto::{sha256_hex, DisjointRoleKeys, Keypair, PublicKey, Signer};
+use chio_core::crypto::{
+    sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, PublicKey, RoleKeyResolver,
+    RoleSigner, Signer,
+};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::decision::Decision;
 use chio_core::receipt::metadata::{
@@ -47,7 +50,8 @@ use chio_kernel_core::evidence_verify::{
     checkpoint_body_sha256, checkpoint_log_id, validate_checkpoint,
 };
 use chio_open_market::bidding::{
-    ReservationReceipt, SignedAskResponse, SignedBidRequest, SignedReservationReceipt,
+    ReservationReceipt, SellerCapabilityBinding, SignedAcceptedBid, SignedAskResponse,
+    SignedBidRequest, SignedReservationReceipt,
     ASK_RESPONSE_SCHEMA, RESERVATION_RECEIPT_SCHEMA,
 };
 use chio_open_market::purchase_verification::{
@@ -81,6 +85,25 @@ pub(crate) fn sign_buyer_ask(
         FINDING_BUYER_ASK_SIGNATURE_SCHEMA,
         &chio_core::CanonicalBytes::from_serializable(ask_body)?,
     )
+}
+
+/// The accepted bid's signed body reference, accepted only for the exact
+/// envelope whose digest the kernel signed into the terminal receipt.
+fn accepted_bid_ref(
+    accepted_bid: &SignedAcceptedBid,
+    delivery: &FindingDelivery,
+) -> Result<chio_core::receipt::lineage::SignedBodyRef, PurchaseCoordinatorError> {
+    let digest = canonical_json_bytes(accepted_bid)
+        .map(|bytes| sha256_hex(&bytes))
+        .map_err(|_| PurchaseCoordinatorError::Canonical)?;
+    if digest != delivery.accepted_bid_envelope_sha256 {
+        return Err(PurchaseCoordinatorError::TerminalEvidence(
+            "accepted bid is not the envelope the terminal receipt binds".to_owned(),
+        ));
+    }
+    accepted_bid
+        .body_ref()
+        .map_err(|_| PurchaseCoordinatorError::Canonical)
 }
 
 /// Whether `signature` is `buyer`'s signature over the canonical ask body.
@@ -255,8 +278,11 @@ pub struct FindingPurchaseCoordinator {
     admissions: SqliteFindingMarketStore,
     operations: SqliteAdmissionOperationStore,
     outcomes: SqliteToolOutcomeStore,
-    purchase_authority: Arc<dyn Signer>,
-    failed_delivery_authority: Arc<dyn Signer>,
+    purchase_authority: Arc<RoleSigner>,
+    failed_delivery_authority: Arc<RoleSigner>,
+    /// FindingPool signer of reservation receipts, distinct from the
+    /// Subject purchase-record signer.
+    reservation_authority: Arc<RoleSigner>,
     authority_status: Arc<dyn FindingAuthorityStatusResolver>,
     authority_status_pin: FindingAuthorityPin,
     status_feed_operator: FindingStatusOperatorPin,
@@ -284,55 +310,11 @@ impl FindingPurchaseCoordinator {
         admissions: SqliteFindingMarketStore,
         operations: SqliteAdmissionOperationStore,
         outcomes: SqliteToolOutcomeStore,
-        purchase_authority: Keypair,
+        purchase_authority: Arc<RoleSigner>,
         purchase_pin: &PublicKey,
-        failed_delivery_authority: Keypair,
+        failed_delivery_authority: Arc<RoleSigner>,
         failed_delivery_pin: &PublicKey,
-        authority_status: Arc<dyn FindingAuthorityStatusResolver>,
-        authority_status_pin: &FindingAuthorityPin,
-        status_feed_operator: &FindingStatusOperatorPin,
-        status_feed_service_bond: &FindingStatusServiceBond,
-        status_max_epoch_age_secs: u64,
-        listing_pin: &FindingAuthorityPin,
-        venue_pin: &FindingAuthorityPin,
-        venue_id: &str,
-        role_keys: Arc<DisjointRoleKeys>,
-    ) -> Result<Self, PurchaseCoordinatorError> {
-        Self::new_with_signing_backends(
-            store,
-            admissions,
-            operations,
-            outcomes,
-            Arc::new(purchase_authority),
-            purchase_pin,
-            Arc::new(failed_delivery_authority),
-            failed_delivery_pin,
-            authority_status,
-            authority_status_pin,
-            status_feed_operator,
-            status_feed_service_bond,
-            status_max_epoch_age_secs,
-            listing_pin,
-            venue_pin,
-            venue_id,
-            role_keys,
-        )
-    }
-
-    /// Build with custody-backed purchase and failed-delivery signers.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules."
-    )]
-    pub fn new_with_signing_backends(
-        store: SqliteFindingPurchaseStore,
-        admissions: SqliteFindingMarketStore,
-        operations: SqliteAdmissionOperationStore,
-        outcomes: SqliteToolOutcomeStore,
-        purchase_authority: Arc<dyn Signer>,
-        purchase_pin: &PublicKey,
-        failed_delivery_authority: Arc<dyn Signer>,
-        failed_delivery_pin: &PublicKey,
+        reservation_authority: Arc<RoleSigner>,
         authority_status: Arc<dyn FindingAuthorityStatusResolver>,
         authority_status_pin: &FindingAuthorityPin,
         status_feed_operator: &FindingStatusOperatorPin,
@@ -349,9 +331,19 @@ impl FindingPurchaseCoordinator {
         let failed_delivery_key = failed_delivery_authority
             .public_key()
             .map_err(|_| PurchaseCoordinatorError::Signing)?;
-        if purchase_key != *purchase_pin
+        let reservation_key = reservation_authority
+            .public_key()
+            .map_err(|_| PurchaseCoordinatorError::Signing)?;
+        // Purchase and failed-delivery records verify under `Subject`;
+        // reservation receipts verify under `FindingPool`.
+        if purchase_authority.role() != AuthorityRole::Subject
+            || failed_delivery_authority.role() != AuthorityRole::Subject
+            || reservation_authority.role() != AuthorityRole::FindingPool
+            || purchase_key != *purchase_pin
             || failed_delivery_key != *failed_delivery_pin
             || purchase_key == failed_delivery_key
+            || reservation_key == purchase_key
+            || reservation_key == failed_delivery_key
         {
             return Err(PurchaseCoordinatorError::AuthorityPinMismatch);
         }
@@ -407,6 +399,7 @@ impl FindingPurchaseCoordinator {
             outcomes,
             purchase_authority,
             failed_delivery_authority,
+            reservation_authority,
             authority_status,
             authority_status_pin: authority_status_pin.clone(),
             status_feed_operator: status_feed_operator.clone(),
@@ -485,6 +478,12 @@ impl FindingPurchaseCoordinator {
 
     fn purchase_key(&self) -> Result<PublicKey, PurchaseCoordinatorError> {
         self.purchase_authority
+            .public_key()
+            .map_err(|_| PurchaseCoordinatorError::Signing)
+    }
+
+    fn reservation_key(&self) -> Result<PublicKey, PurchaseCoordinatorError> {
+        self.reservation_authority
             .public_key()
             .map_err(|_| PurchaseCoordinatorError::Signing)
     }
@@ -654,9 +653,15 @@ impl FindingPurchaseCoordinator {
             return Err(reject("authority-status signer window is not live"));
         }
         let body = &authorization.body;
+        let issuer = chio_core::crypto::RoleKeyResolver::resolve(
+            self.role_keys.as_ref(),
+            chio_core::crypto::AuthorityRole::Subject,
+            &body.issuer,
+        )
+        .ok_or_else(|| reject("seller authorization issuer is not an enrolled Subject"))?;
         let pin = FindingAuthorityPin {
             authority_id: body.authorization_id.clone(),
-            key_hex: body.issuer.to_hex(),
+            public_key: issuer.to_text(),
             key_epoch: FINDING_SELLER_AUTHORIZATION_KEY_EPOCH_V1,
             valid_from: body.issued_at,
             valid_until: body.expires_at,
@@ -789,16 +794,19 @@ impl FindingPurchaseCoordinator {
         now: u64,
         public_request: Option<&FindingPublicPurchaseRequestBinding<'_>>,
     ) -> Result<SignedReservationReceipt, PurchaseCoordinatorError> {
+        // The ask and its token offer verify only under a `Capability` key
+        // the market resolver pins, never under a key the ask carries.
         if ask.body.schema != ASK_RESPONSE_SCHEMA
-            || !matches!(ask.verify_signature(&ask.signer_key), Ok(true))
-            || ask.body.token_offer.issuer != ask.signer_key
+            || ask.body.token_offer.issuer != ask.signer
+            || ask.clone().verify(self.role_keys.as_ref()).is_err()
         {
             return Err(PurchaseCoordinatorError::AskEnvelope);
         }
-        if !matches!(
-            ask.body.token_offer.verify_integrity_embedded_key(),
-            Ok(true)
-        ) {
+        let ask_issuer = self
+            .role_keys
+            .resolve(AuthorityRole::Capability, &ask.signer)
+            .ok_or(PurchaseCoordinatorError::TokenOffer)?;
+        if !matches!(ask.body.token_offer.verify_signature(&ask_issuer), Ok(true)) {
             return Err(PurchaseCoordinatorError::TokenOffer);
         }
         if ask.body.token_offer.issued_at > ask.body.issued_at
@@ -818,13 +826,18 @@ impl FindingPurchaseCoordinator {
         bid.body
             .validate()
             .map_err(|_| PurchaseCoordinatorError::BidEnvelope)?;
-        if !matches!(bid.verify_signature(&bid.signer_key), Ok(true)) {
-            return Err(PurchaseCoordinatorError::BidEnvelope);
+        // The bid verifies under the buyer the token offer names, enrolled
+        // as a market party under `Subject`.
+        let payer = ask.body.token_offer.subject;
+        if bid.signer != payer {
+            return Err(PurchaseCoordinatorError::BidBinding);
         }
-        let bid_body_digest = canonical_json_bytes(&bid.body)
-            .map(|bytes| sha256_hex(&bytes))
-            .map_err(|_| PurchaseCoordinatorError::Canonical)?;
-        if bid_body_digest != ask.body.bid_digest
+        let bid_ref = bid
+            .clone()
+            .verify(self.role_keys.as_ref())
+            .map_err(|_| PurchaseCoordinatorError::BidEnvelope)?
+            .body_ref();
+        if bid_ref != ask.body.bid_digest
             || bid.body.agent_id != ask.body.agent_id
             || bid.body.listing_id != ask.body.listing_id
             || bid.body.requested_scope.max_invocations != Some(1)
@@ -843,13 +856,13 @@ impl FindingPurchaseCoordinator {
         })?;
         let payout_destination = chio_finding::canonical_evm_payout_destination(payout_destination)
             .map_err(|error| PurchaseCoordinatorError::PayoutDestination(error.to_string()))?;
-        let payer = &ask.body.token_offer.subject;
-        if bid.signer_key != *payer {
-            return Err(PurchaseCoordinatorError::BidBinding);
-        }
+        let buyer_key = self
+            .role_keys
+            .resolve(AuthorityRole::Subject, &payer)
+            .ok_or(PurchaseCoordinatorError::BuyerSignature)?;
         let buyer_signature = chio_core::crypto::Signature::from_text(buyer_ask_signature)
             .map_err(|_| PurchaseCoordinatorError::BuyerSignature)?;
-        if !verify_buyer_ask(payer, &ask.body, &buyer_signature) {
+        if !verify_buyer_ask(&buyer_key, &ask.body, &buyer_signature) {
             return Err(PurchaseCoordinatorError::BuyerSignature);
         }
         // The finding, listing, and backing allocation this reservation
@@ -894,6 +907,11 @@ impl FindingPurchaseCoordinator {
                 &admission.body.failed_delivery_authority,
                 self.failed_delivery_key()?,
             ),
+            (
+                "reservation",
+                &admission.body.reservation_authority,
+                self.reservation_key()?,
+            ),
         ] {
             if policy.key != signing_key.id() {
                 return Err(PurchaseCoordinatorError::DeclaredAuthorityMismatch(role));
@@ -903,9 +921,8 @@ impl FindingPurchaseCoordinator {
             }
         }
         // The digest is derived from the envelope just verified, never
-        // accepted from the caller: it gates the sale below and is signed
-        // into the settlement record as the venue admission this sale was
-        // made under.
+        // accepted from the caller: it keys the durable admission row this
+        // sale is reserved under.
         let admission_envelope_sha256 = canonical_json_bytes(admission)
             .map(|bytes| sha256_hex(&bytes))
             .map_err(|_| PurchaseCoordinatorError::Canonical)?;
@@ -917,10 +934,10 @@ impl FindingPurchaseCoordinator {
         // the moment exposure opens. Without it, any holder of the live
         // admission could mint an ask under its own key at its own price
         // and encumber the seller's allocation.
-        let authorization_sha256 = canonical_json_bytes(seller_authorization)
-            .map(|bytes| sha256_hex(&bytes))
+        let authorization_ref = seller_authorization
+            .body_ref()
             .map_err(|_| PurchaseCoordinatorError::Canonical)?;
-        if authorization_sha256 != admission.body.seller_authorization_envelope_sha256 {
+        if authorization_ref != admission.body.seller_authorization_ref {
             return Err(PurchaseCoordinatorError::SellerAuthorizationBinding);
         }
         // The seller is a market party: its key resolves only through the
@@ -945,31 +962,45 @@ impl FindingPurchaseCoordinator {
             .ok_or_else(|| {
                 PurchaseCoordinatorError::FindingArtifact("finding is not retained".to_owned())
             })?;
-        if sha256_hex(finding_json.as_bytes()) != admission.body.finding_artifact_sha256 {
-            return Err(PurchaseCoordinatorError::FindingArtifact(
-                "stored artifact digest does not match the admission".to_owned(),
-            ));
-        }
         let finding: Finding = chio_core::canonical::UntrustedJsonText::from_wire(
             finding_json.as_bytes(),
             64 * 1024 * 1024,
         )
         .and_then(|input| input.decode_signed())
         .map_err(PurchaseCoordinatorError::from)?;
-        verify_finding(&finding, &finding.issuer, self.role_keys.as_ref())
+        let finding_ref = verify_finding(&finding, &finding.issuer, self.role_keys.as_ref())
             .map_err(|error| PurchaseCoordinatorError::FindingArtifact(error.to_string()))?;
+        if finding_ref != admission.body.finding_artifact_ref {
+            return Err(PurchaseCoordinatorError::FindingArtifact(
+                "stored artifact does not match the admission".to_owned(),
+            ));
+        }
         if finding.finding_id != admission.body.finding_id
             || authorization.issuer != finding.issuer
-            || authorization.finding_artifact_sha256 != admission.body.finding_artifact_sha256
+            || authorization.finding_artifact_ref != admission.body.finding_artifact_ref
         {
             return Err(PurchaseCoordinatorError::SellerAuthorizationBinding);
         }
         if now < authorization.issued_at || now >= authorization.expires_at {
             return Err(PurchaseCoordinatorError::SellerAuthorizationWindow);
         }
-        if ask.signer_key != authorization.issuer && ask.signer_key != authorization.seller {
-            return Err(PurchaseCoordinatorError::AskMinterUnauthorized);
+        // The ask minter is a `Capability` key designated for the issuer or
+        // its authorized seller, and both must be enrolled in the resolver.
+        let seller = if authorization.seller == authorization.issuer {
+            authorization.issuer
+        } else {
+            authorization.seller
+        };
+        SellerCapabilityBinding {
+            seller,
+            issuer: ask.signer,
         }
+        .verify_for_finding(
+            &authorization.issuer,
+            &authorization.seller,
+            self.role_keys.as_ref(),
+        )
+        .map_err(|_| PurchaseCoordinatorError::AskMinterUnauthorized)?;
         let [grant] = ask.body.token_offer.scope.grants.as_slice() else {
             return Err(PurchaseCoordinatorError::AskEnvelope);
         };
@@ -1040,9 +1071,9 @@ impl FindingPurchaseCoordinator {
         let reservation_id = derive_reservation_id(&ask_digest, &payer_hex);
         let encumbrance_id =
             sha256_hex(format!("{ENCUMBRANCE_DOMAIN}\0{reservation_id}").as_bytes());
-        let bid_envelope_sha256 = canonical_json_bytes(bid)
-            .map(|bytes| sha256_hex(&bytes))
-            .map_err(|_| PurchaseCoordinatorError::Canonical)?;
+        // The reservation row records the bid by its signed body reference,
+        // the identity the reveal-time expectation carries.
+        let bid_envelope_sha256 = bid_ref.to_hex();
         let requested_expiry = now
             .checked_add(reservation_ttl_secs)
             .ok_or(PurchaseCoordinatorError::ReservationWindow)?;
@@ -1055,6 +1086,7 @@ impl FindingPurchaseCoordinator {
             .min(self.venue_authority.valid_until)
             .min(admission.body.purchase_authority.valid_until)
             .min(admission.body.failed_delivery_authority.valid_until)
+            .min(admission.body.reservation_authority.valid_until)
             .min(authorization.expires_at);
         let replay_probe_expires_at = if expires_at > now {
             expires_at
@@ -1062,6 +1094,7 @@ impl FindingPurchaseCoordinator {
             now.checked_add(1)
                 .ok_or(PurchaseCoordinatorError::ReservationWindow)?
         };
+        let fee_schedule_key = admission.body.fee_schedule_ref.to_hex();
         let mut input = FindingPurchaseReservationInput {
             reservation_id: &reservation_id,
             purchase_intent_id: &derive_purchase_intent_id(&reservation_id),
@@ -1074,7 +1107,7 @@ impl FindingPurchaseCoordinator {
             bid_envelope_sha256: &bid_envelope_sha256,
             ask_digest: &ask_digest,
             admission_envelope_sha256: &admission_envelope_sha256,
-            fee_schedule_envelope_sha256: &admission.body.fee_schedule_envelope_sha256,
+            fee_schedule_envelope_sha256: &fee_schedule_key,
             // The exact replay probe compares immutable purchase identity and
             // ignores this new-reservation-only value. It is populated from
             // the current admission before any new reservation is opened.
@@ -1115,22 +1148,29 @@ impl FindingPurchaseCoordinator {
                     "reservation clock predates admission activation".to_owned(),
                 ));
             }
-            let terms_bytes = self
+            let terms: SignedFindingMarketTerms = self
                 .admissions
-                .get_recipe_blob(&admission.body.terms_envelope_sha256)
+                .get_signed_artifact(&admission.body.terms_ref)
                 .map_err(|error| PurchaseCoordinatorError::Store(error.to_string()))?
                 .ok_or_else(|| {
                     PurchaseCoordinatorError::ParticipationBinding(
                         "admission-bound terms are not retained".to_owned(),
                     )
                 })?;
-            let terms: SignedFindingMarketTerms =
-                chio_core::canonical::UntrustedJsonText::from_wire(&terms_bytes, 64 * 1024 * 1024)
-                    .and_then(|input| input.decode_signed())
-                    .map_err(PurchaseCoordinatorError::from)?;
             terms.body.validate().map_err(|error| {
                 PurchaseCoordinatorError::ParticipationBinding(error.to_string())
             })?;
+            // The venue-verified admission binds the terms by signed body
+            // reference; a retained blob under any other statement refuses.
+            if terms
+                .body_ref()
+                .map_err(|_| PurchaseCoordinatorError::Canonical)?
+                != admission.body.terms_ref
+            {
+                return Err(PurchaseCoordinatorError::ParticipationBinding(
+                    "retained terms are not the admission-bound statement".to_owned(),
+                ));
+            }
             if terms.body.finding_id != admission.body.finding_id
                 || terms.body.listing_id != admission.body.listing_id
             {
@@ -1199,7 +1239,7 @@ impl FindingPurchaseCoordinator {
             ask_digest,
             reserved_amount: ask.body.quoted_price.clone(),
         };
-        SignedReservationReceipt::sign(receipt, self.purchase_authority.as_ref())
+        SignedReservationReceipt::sign(receipt, self.reservation_authority.as_ref())
             .map_err(|_| PurchaseCoordinatorError::Signing)
     }
 
@@ -1482,6 +1522,7 @@ impl FindingPurchaseCoordinator {
         reservation_id: &str,
         receipt: &ChioReceipt,
         admission: &SignedFindingAdmission,
+        accepted_bid: &SignedAcceptedBid,
         backing: &SignedFindingBondBacking,
         now: u64,
     ) -> Result<SignedFindingPurchaseRecord, PurchaseCoordinatorError> {
@@ -1510,12 +1551,12 @@ impl FindingPurchaseCoordinator {
         if realized_spend_units > reservation.amount_units {
             return Err(PurchaseCoordinatorError::RealizedSpendAboveAcceptedPrice);
         }
-        let seller_backing_envelope_sha256 = canonical_json_bytes(backing)
-            .map(|bytes| sha256_hex(&bytes))
+        let seller_backing_ref = backing
+            .body_ref()
             .map_err(|_| PurchaseCoordinatorError::Canonical)?;
-        if seller_backing_envelope_sha256 != admission.body.backing_envelope_sha256 {
+        if seller_backing_ref != admission.body.backing_ref {
             return Err(PurchaseCoordinatorError::SellerBacking(
-                "envelope digest does not match the admission".to_owned(),
+                "backing reference does not match the admission".to_owned(),
             ));
         }
         verify_signed_bond_backing(
@@ -1533,8 +1574,7 @@ impl FindingPurchaseCoordinator {
             || backing.body.allocation_id != encumbrance.allocation_id
             || backing.body.finding_id != reservation.finding_id
             || backing.body.listing_id != reservation.listing_id
-            || backing.body.authorization_envelope_sha256
-                != admission.body.seller_authorization_envelope_sha256
+            || backing.body.authorization_ref != admission.body.seller_authorization_ref
             || backing.body.maximum_sale_exposure.currency != reservation.currency
         {
             return Err(PurchaseCoordinatorError::SellerBacking(
@@ -1565,7 +1605,10 @@ impl FindingPurchaseCoordinator {
                 "backing expires before the liability retention horizon".to_owned(),
             ));
         }
-        let accepted_bid_envelope_sha256 = &terminal.delivery.accepted_bid_envelope_sha256;
+        let accepted_bid_ref = accepted_bid_ref(accepted_bid, &terminal.delivery)?;
+        let venue_admission_ref = admission
+            .body_ref()
+            .map_err(|_| PurchaseCoordinatorError::Canonical)?;
         let delivery_receipt_id = &receipt.id;
         let buyer = chio_core::crypto::KeyId::from_hex(&reservation.payer_hex)
             .map_err(|_| PurchaseCoordinatorError::Store("payer key malformed".to_owned()))?;
@@ -1575,7 +1618,7 @@ impl FindingPurchaseCoordinator {
         let record = FindingPurchaseRecord {
             schema: FINDING_PURCHASE_RECORD_SCHEMA_V1.to_owned(),
             purchase_key: derive_purchase_key(
-                accepted_bid_envelope_sha256,
+                &accepted_bid_ref,
                 &reservation.authoritative_payment_operation_id,
             ),
             purchase_intent_id: reservation.purchase_intent_id.clone(),
@@ -1586,8 +1629,8 @@ impl FindingPurchaseCoordinator {
             payer: buyer,
             finding_id: reservation.finding_id.clone(),
             listing_id: reservation.listing_id.clone(),
-            accepted_bid_envelope_sha256: accepted_bid_envelope_sha256.to_owned(),
-            venue_admission_envelope_sha256: reservation.admission_envelope_sha256.clone(),
+            accepted_bid_ref,
+            venue_admission_ref,
             accepted_price: chio_core::capability::scope::MonetaryAmount {
                 units: reservation.amount_units,
                 currency: reservation.currency.clone(),
@@ -1596,7 +1639,7 @@ impl FindingPurchaseCoordinator {
                 units: realized_spend_units,
                 currency: reservation.currency.clone(),
             },
-            seller_backing_envelope_sha256,
+            seller_backing_ref,
             encumbrance_id: sha256_hex(
                 format!("{ENCUMBRANCE_DOMAIN}\0{reservation_id}").as_bytes(),
             ),
@@ -1687,6 +1730,7 @@ impl FindingPurchaseCoordinator {
         reservation_id: &str,
         receipt: &ChioReceipt,
         admission: &SignedFindingAdmission,
+        accepted_bid: &SignedAcceptedBid,
         checkpoint: &KernelCheckpoint,
         inclusion_proof: &ReceiptInclusionProof,
         now: u64,
@@ -1758,7 +1802,10 @@ impl FindingPurchaseCoordinator {
                 "deny receipt is not included in the checkpoint".to_owned(),
             ));
         }
-        let accepted_bid_envelope_sha256 = &terminal.delivery.accepted_bid_envelope_sha256;
+        let accepted_bid_ref = accepted_bid_ref(accepted_bid, &terminal.delivery)?;
+        let venue_admission_ref = admission
+            .body_ref()
+            .map_err(|_| PurchaseCoordinatorError::Canonical)?;
         let deny_receipt_id = &receipt.id;
         let deny_receipt_sha256 = sha256_hex(&receipt_bytes);
         let deny_checkpoint_ref = format!(
@@ -1776,9 +1823,9 @@ impl FindingPurchaseCoordinator {
             buyer,
             finding_id: reservation.finding_id.clone(),
             listing_id: reservation.listing_id.clone(),
-            accepted_bid_envelope_sha256: accepted_bid_envelope_sha256.clone(),
-            venue_admission_envelope_sha256: reservation.admission_envelope_sha256.clone(),
-            seller_backing_envelope_sha256: admission.body.backing_envelope_sha256.clone(),
+            accepted_bid_ref,
+            venue_admission_ref,
+            seller_backing_ref: admission.body.backing_ref,
             reservation_id: reservation.reservation_id.clone(),
             purchase_intent_id: reservation.purchase_intent_id.clone(),
             authoritative_payment_operation_id: reservation
@@ -1928,11 +1975,10 @@ impl PurchaseReservationReader for CoordinatorReservationReader {
         if record.purchase_intent_id != expectation.purchase_intent_id
             || record.authoritative_payment_operation_id
                 != expectation.authoritative_payment_operation_id
-            || record.payer_hex != expectation.payer_key_hex
+            || record.payer_hex != expectation.payer.to_hex()
             || record.finding_id != expectation.finding_id
             || record.listing_id != expectation.listing_id
-            || record.bid_envelope_sha256 != expectation.bid_request_envelope_sha256
-            || record.admission_envelope_sha256 != expectation.admission_envelope_sha256
+            || record.bid_envelope_sha256 != expectation.bid_request_ref.to_hex()
             || record.amount_units != expectation.amount_units
             || record.currency != expectation.currency
         {
@@ -1957,6 +2003,24 @@ impl PurchaseReservationReader for CoordinatorReservationReader {
         if current.envelope_sha256 != record.admission_envelope_sha256 {
             return Err(FindingDenial::stale_or_superseded(
                 "reservation admission is superseded or retired",
+            ));
+        }
+        // The row keys the admission by envelope digest; the expectation
+        // names it by signed body reference. Both must name the same
+        // retained statement.
+        let current_admission: SignedFindingAdmission =
+            chio_core::canonical::UntrustedJsonText::from_wire(
+                current.envelope_json.as_bytes(),
+                64 * 1024 * 1024,
+            )
+            .and_then(|input| input.decode_signed())
+            .map_err(|error| FindingDenial::unavailable(error.to_string()))?;
+        let current_ref = current_admission
+            .body_ref()
+            .map_err(|error| FindingDenial::unavailable(error.to_string()))?;
+        if current_ref != *expectation.venue_admission_ref {
+            return Err(FindingDenial::binding_mismatch(
+                "reservation admission is not the expected statement",
             ));
         }
         Ok(())

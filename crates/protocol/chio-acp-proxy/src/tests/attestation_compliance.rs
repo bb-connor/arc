@@ -11,6 +11,7 @@ fn compliance_certificate_rejects_empty_invalid_and_non_compliant_receipts() {
         authorized_scopes: vec!["fs/".to_string()],
         expected_tenant_id: None,
         trusted_kernel_keys: crate::test_trusted_receipt_keys(&[signer.public_key()]),
+        trusted_checkpoint_keys: None,
     };
 
     let empty = generate_compliance_certificate(
@@ -300,6 +301,7 @@ fn compliance_certificate_round_trips_and_detects_full_bundle_tampering() {
         authorized_scopes: vec!["fs/".to_string()],
         expected_tenant_id: None,
         trusted_kernel_keys: crate::test_trusted_receipt_keys(&[signer.public_key()]),
+        trusted_checkpoint_keys: None,
     };
 
     let cert = generate_compliance_certificate(
@@ -418,6 +420,7 @@ fn compliance_verification_signer_mismatch_omits_redundant_body_reason() {
             receipt_signer.public_key(),
             certificate_signer.public_key(),
         ]),
+        trusted_checkpoint_keys: None,
     };
 
     let mut cert = generate_compliance_certificate(
@@ -481,6 +484,7 @@ fn compliance_certificate_serializes_snake_case() {
         authorized_scopes: vec!["fs/".to_string()],
         expected_tenant_id: None,
         trusted_kernel_keys: crate::test_trusted_receipt_keys(&[signer.public_key()]),
+        trusted_checkpoint_keys: None,
     };
 
     let cert = generate_compliance_certificate(

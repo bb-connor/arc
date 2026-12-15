@@ -165,32 +165,42 @@ pub fn collect_retained_session_receipts_read_only(
     path: &Path,
     session_id: &str,
     read_context: &ReceiptReadContext,
-    receipt_trust: &ReceiptTrustSource,
-    checkpoint_signer_keys: &(dyn RoleKeyResolver + Send + Sync),
-    capability_issuer_keys: &dyn RoleKeyResolver,
+    trust: SessionReadTrust<'_>,
 ) -> Result<RetainedSessionReceipts, ReceiptStoreError> {
     collect_with_limits(
         path,
         session_id,
         read_context,
-        receipt_trust,
-        checkpoint_signer_keys,
-        capability_issuer_keys,
+        trust,
         SessionReadLimits::default(),
         |_| Ok(()),
     )
+}
+
+/// Independently pinned keys that a retained session read authenticates under.
+#[derive(Clone, Copy)]
+pub struct SessionReadTrust<'a> {
+    /// Trusted kernel `Receipt` keys.
+    pub receipts: &'a ReceiptTrustSource,
+    /// `Checkpoint` role signer keys.
+    pub checkpoints: &'a (dyn RoleKeyResolver + Send + Sync),
+    /// `Capability` issuer keys for lineage attribution.
+    pub capability_issuers: &'a dyn RoleKeyResolver,
 }
 
 fn collect_with_limits(
     path: &Path,
     session_id: &str,
     read_context: &ReceiptReadContext,
-    receipt_trust: &ReceiptTrustSource,
-    checkpoint_signer_keys: &(dyn RoleKeyResolver + Send + Sync),
-    capability_issuer_keys: &dyn RoleKeyResolver,
+    trust: SessionReadTrust<'_>,
     limits: SessionReadLimits,
     after_authentication: impl FnOnce(&RetainedSnapshot<'_>) -> Result<(), ReceiptStoreError>,
 ) -> Result<RetainedSessionReceipts, ReceiptStoreError> {
+    let SessionReadTrust {
+        receipts: receipt_trust,
+        checkpoints: checkpoint_signer_keys,
+        capability_issuers: capability_issuer_keys,
+    } = trust;
     if session_id.is_empty() || session_id.len() > 1024 || session_id.trim() != session_id {
         return Err(boundary("session identifier is invalid"));
     }

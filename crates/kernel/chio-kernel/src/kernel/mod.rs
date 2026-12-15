@@ -345,6 +345,19 @@ pub trait CapabilityIssuanceAdmissionAuthority: Send + Sync {
     ) -> chio_security_types::ports::PortResult<()>;
 }
 
+/// Host issuance policy consulted before the kernel signs a capability through
+/// [`ChioKernel::issue_capability`] or
+/// [`ChioKernel::issue_capability_with_security_context`]. An error refuses
+/// issuance before anything is signed or recorded.
+pub trait CapabilityIssuancePolicy: Send + Sync {
+    fn authorize(
+        &self,
+        subject: &chio_core::PublicKey,
+        scope: &ChioScope,
+        ttl_seconds: u64,
+    ) -> Result<(), KernelError>;
+}
+
 /// Authoritative security identity and isolation state supplied by a trusted
 /// runtime boundary. Tool-call request fields are not a source for this data.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]

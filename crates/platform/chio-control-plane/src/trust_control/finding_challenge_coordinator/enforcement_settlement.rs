@@ -46,13 +46,13 @@ impl FindingChallengeCoordinator {
             },
         };
         self.require_sealed_matches_store(&record.liability_key, &sealed)?;
-        let outcome_digest = self.envelope_digest(outcome)?;
+        let outcome_ref = self.envelope_ref(outcome)?;
         if retained_at != enforcement.body.finalized_at
             || enforcement.body.liability_key != record.liability_key
             || enforcement.body.finding_id != record.finding_id
             || enforcement.body.listing_id != record.listing_id
             || enforcement.body.outcome_id != outcome.body.outcome_id
-            || enforcement.body.outcome_envelope_sha256 != outcome_digest
+            || enforcement.body.outcome_ref != outcome_ref
             || enforcement.body.purchase_snapshot_digest != sealed.snapshot_digest
             || enforcement.body.deterministic_allocation_digest != sealed.allocation_digest
             || enforcement.body.seller_allocation_id != record.allocation_id
@@ -87,11 +87,11 @@ impl FindingChallengeCoordinator {
                 return Err(ChallengeCoordinatorError::EffectIntentUnfenced);
             }
         }
-        let enforcement_envelope_sha256 = self.envelope_digest(enforcement)?;
+        let enforcement_ref = self.envelope_ref(enforcement)?;
         Ok(AppealResolution::Finalizing(Box::new(
             AuthorizedImpairment {
                 enforcement: retained.enforcement,
-                enforcement_envelope_sha256,
+                enforcement_ref,
                 slash: retained.slash,
                 effect_intent_keys,
             },
@@ -119,7 +119,7 @@ impl FindingChallengeCoordinator {
         held_penalty_id: &str,
         authenticated_admission: &SignedFindingAdmission,
         operator_id: &str,
-        bond_snapshot_envelope_sha256: &str,
+        bond_snapshot_ref: &SignedBodyRef,
         now: u64,
     ) -> Result<AppealResolution, ChallengeCoordinatorError> {
         if sealed.distribution.slash.units == 0 || sealed.distribution.entries.is_empty() {
@@ -134,7 +134,7 @@ impl FindingChallengeCoordinator {
         }
         self.require_finalizing_status_feed_binding(record, authenticated_admission)?;
         let liability_key = record.liability_key.as_str();
-        let outcome_envelope_sha256 = self.envelope_digest(outcome)?;
+        let outcome_ref = self.envelope_ref(outcome)?;
         let seller_impair_key = derive_seller_impair_intent_key(
             &record.chain_id,
             &record.vault_contract,
@@ -193,7 +193,7 @@ impl FindingChallengeCoordinator {
             (
                 FindingEffectIntentKind::RootIntent,
                 root_intent_key.clone(),
-                root_intent_commitment(liability_key, &slash.penalty_envelope_sha256),
+                root_intent_commitment(liability_key, &slash.penalty_ref),
             ),
             (
                 FindingEffectIntentKind::Retraction,
@@ -313,9 +313,9 @@ impl FindingChallengeCoordinator {
             finding_id: record.finding_id.clone(),
             listing_id: record.listing_id.clone(),
             outcome_id: outcome.body.outcome_id.clone(),
-            outcome_envelope_sha256,
-            penalty_envelope_sha256: slash.penalty_envelope_sha256.clone(),
-            bond_snapshot_envelope_sha256: bond_snapshot_envelope_sha256.to_owned(),
+            outcome_ref,
+            penalty_ref: slash.penalty_ref,
+            bond_snapshot_ref: *bond_snapshot_ref,
             purchase_snapshot_digest: sealed.snapshot_digest.clone(),
             deterministic_allocation_digest: sealed.allocation_digest.clone(),
             seller_allocation_id: record.allocation_id.clone(),
@@ -328,13 +328,13 @@ impl FindingChallengeCoordinator {
             destinations,
             effect_intents: bindings,
             penalty_authority_id: self.penalty_pin.authority_id.clone(),
-            penalty_key: role_key(self.penalty_authority.as_ref())?,
+            penalty_key: role_key(self.penalty_authority.as_ref())?.id(),
             penalty_key_epoch: self.penalty_pin.key_epoch,
             penalty_valid_from: self.penalty_pin.valid_from,
             penalty_valid_until: self.penalty_pin.valid_until,
             penalty_revocation_status_ref: self.penalty_pin.revocation_status_ref.clone(),
             finalization_authority_id: self.finalization_pin.authority_id.clone(),
-            finalization_key: role_key(self.finalization_authority.as_ref())?,
+            finalization_key: role_key(self.finalization_authority.as_ref())?.id(),
             finalization_key_epoch: self.finalization_pin.key_epoch,
             finalization_valid_from: self.finalization_pin.valid_from,
             finalization_valid_until: self.finalization_pin.valid_until,
@@ -349,13 +349,13 @@ impl FindingChallengeCoordinator {
         self.require_live_role(&self.finalization_pin, now, now, "finalization")?;
         let signed = SignedFindingChallengeEnforcement::sign(
             enforcement,
-            self.finalization_authority.as_ref(),
+            &schema_signer::<FindingChallengeEnforcement>(&self.finalization_authority)?,
         )
         .map_err(|_| ChallengeCoordinatorError::Signing)?;
-        let enforcement_envelope_sha256 = self.envelope_digest(&signed)?;
+        let enforcement_ref = self.envelope_ref(&signed)?;
         let authorized = AuthorizedImpairment {
             enforcement: signed.clone(),
-            enforcement_envelope_sha256,
+            enforcement_ref,
             slash: slash.clone(),
             effect_intent_keys: fenced
                 .into_iter()
@@ -474,7 +474,9 @@ impl FindingChallengeCoordinator {
         self.require_current_role(&self.penalty_pin, issued_at, now, "penalty")?;
         let penalty_key = role_key(self.penalty_authority.as_ref())?;
         let pinned = self.require_pinned_governance(governance, case, prior_penalty, now)?;
-        let outcome_envelope_sha256 = self.envelope_digest(outcome)?;
+        // The penalty's sole evidence reference carries the digest of the
+        // exact retained outcome envelope bytes, signature included.
+        let outcome_envelope_sha256 = self.envelope_bytes_sha256(outcome)?;
         let (action, state, supersedes) = match branch {
             FindingPenaltyBranch::PendingAppeal => (
                 OpenMarketPenaltyAction::HoldBond,
@@ -535,9 +537,14 @@ impl FindingChallengeCoordinator {
             &authority,
         )
         .map_err(ChallengeCoordinatorError::PenaltyMint)?;
-        let penalty = SignedOpenMarketPenalty::sign(artifact, self.penalty_authority.as_ref())
-            .map_err(|_| ChallengeCoordinatorError::Signing)?;
-        let penalty_envelope_sha256 = self.envelope_digest(&penalty)?;
+        let penalty = SignedOpenMarketPenalty::sign(
+            artifact,
+            &schema_signer::<chio_open_market::penalty::OpenMarketPenaltyArtifact>(
+                &self.penalty_authority,
+            )?,
+        )
+        .map_err(|_| ChallengeCoordinatorError::Signing)?;
+        let penalty_ref = self.envelope_ref(&penalty)?;
         let request = OpenMarketPenaltyEvaluationRequest {
             fee_schedule: governance.fee_schedule.clone(),
             listing: governance.listing.clone(),
@@ -564,11 +571,11 @@ impl FindingChallengeCoordinator {
         )
         .map_err(|error| ChallengeCoordinatorError::PenaltyEvaluation(error.to_string()))?;
         self.filings
-            .retain_penalty_policy(&penalty_envelope_sha256, &self.penalty_pin)
+            .retain_penalty_policy(&penalty_ref, &self.penalty_pin)
             .map_err(ChallengeCoordinatorError::PenaltyPolicyRetention)?;
         Ok(FindingPenaltyOutcome {
             penalty,
-            penalty_envelope_sha256,
+            penalty_ref,
             evaluation,
         })
     }
@@ -587,19 +594,19 @@ impl FindingChallengeCoordinator {
             FindingChallengeClassEvidence::EvidenceInvalid(resolved) => {
                 let standing = &resolved.purchase_standing;
                 let mut digests = vec![
-                    self.envelope_digest(standing.purchase_record)?,
+                    self.envelope_bytes_sha256(standing.purchase_record)?,
                     self.resolved_receipt_digest(
                         &standing.delivery_receipt.canonical_receipt_bytes,
                         &standing.delivery_receipt.inclusion_proof,
                     )?,
                     self.canonical_digest(standing.delivery_checkpoint)?,
                     self.canonical_digest(standing.delivery_checkpoint_transparency)?,
-                    self.envelope_digest(standing.delivery_authority_status)?,
-                    self.envelope_digest(resolved.checkpoint_authority_status)?,
-                    self.envelope_digest(resolved.production_authority_status)?,
+                    self.envelope_bytes_sha256(standing.delivery_authority_status)?,
+                    self.envelope_bytes_sha256(resolved.checkpoint_authority_status)?,
+                    self.envelope_bytes_sha256(resolved.production_authority_status)?,
                 ];
                 if let Some(status) = purchase_authority_status {
-                    digests.push(self.envelope_digest(status)?);
+                    digests.push(self.envelope_bytes_sha256(status)?);
                 }
                 for receipt in resolved.challenged_receipts {
                     digests.push(self.resolved_receipt_digest(
@@ -610,18 +617,18 @@ impl FindingChallengeCoordinator {
                 digests.push(self.canonical_digest(resolved.challenged_checkpoint)?);
                 digests.push(self.canonical_digest(resolved.checkpoint_transparency)?);
                 for proof in resolved.revoked_keys {
-                    digests.push(self.envelope_digest(proof.statement)?);
-                    digests.push(self.envelope_digest(proof.publication_status)?);
-                    digests.push(self.envelope_digest(proof.governance_authority_status)?);
+                    digests.push(self.envelope_bytes_sha256(proof.statement)?);
+                    digests.push(self.envelope_bytes_sha256(proof.publication_status)?);
+                    digests.push(self.envelope_bytes_sha256(proof.governance_authority_status)?);
                 }
                 ("evidence_invalid", digests)
             }
             FindingChallengeClassEvidence::DigestMismatch(resolved) => (
                 "digest_mismatch",
                 vec![
-                    self.envelope_digest(resolved.failed_delivery)?,
-                    self.envelope_digest(resolved.failed_delivery_authority_status)?,
-                    self.envelope_digest(resolved.delivery_authority_status)?,
+                    self.envelope_bytes_sha256(resolved.failed_delivery)?,
+                    self.envelope_bytes_sha256(resolved.failed_delivery_authority_status)?,
+                    self.envelope_bytes_sha256(resolved.delivery_authority_status)?,
                     self.resolved_receipt_digest(
                         &resolved.deny_receipt.canonical_receipt_bytes,
                         &resolved.deny_receipt.inclusion_proof,
@@ -633,18 +640,18 @@ impl FindingChallengeCoordinator {
             FindingChallengeClassEvidence::ReplayContradiction(resolved) => {
                 let standing = &resolved.purchase_standing;
                 let mut digests = vec![
-                    self.envelope_digest(standing.purchase_record)?,
+                    self.envelope_bytes_sha256(standing.purchase_record)?,
                     self.resolved_receipt_digest(
                         &standing.delivery_receipt.canonical_receipt_bytes,
                         &standing.delivery_receipt.inclusion_proof,
                     )?,
                     self.canonical_digest(standing.delivery_checkpoint)?,
                     self.canonical_digest(standing.delivery_checkpoint_transparency)?,
-                    self.envelope_digest(standing.delivery_authority_status)?,
-                    self.envelope_digest(resolved.replay_authority_status)?,
+                    self.envelope_bytes_sha256(standing.delivery_authority_status)?,
+                    self.envelope_bytes_sha256(resolved.replay_authority_status)?,
                 ];
                 if let Some(status) = purchase_authority_status {
-                    digests.push(self.envelope_digest(status)?);
+                    digests.push(self.envelope_bytes_sha256(status)?);
                 }
                 for reproduction in resolved.reproductions {
                     let reproduction_digest = self.canonical_digest(&(
@@ -660,20 +667,20 @@ impl FindingChallengeCoordinator {
                 ("replay_contradiction", digests)
             }
         };
-        supplemental_digests.insert(0, self.envelope_digest(governance_authority_status)?);
+        supplemental_digests.insert(0, self.envelope_bytes_sha256(governance_authority_status)?);
         if let Some(selection) = audit_selection {
-            supplemental_digests.push(self.envelope_digest(&selection.round.epoch)?);
-            supplemental_digests.push(self.envelope_digest(&selection.round.authorization)?);
+            supplemental_digests.push(self.canonical_digest(&selection.round.epoch)?);
+            supplemental_digests.push(self.envelope_bytes_sha256(&selection.round.authorization)?);
             supplemental_digests.push(self.canonical_digest(&selection.round.revealed_seed)?);
             supplemental_digests.push(
                 derive_eligible_snapshot_digest(&selection.round.eligible)
                     .map_err(|_| ChallengeCoordinatorError::Canonical)?,
             );
-            supplemental_digests.push(self.canonical_digest(&selection.audit_authority.to_hex())?);
+            supplemental_digests.push(self.canonical_digest(&selection.audit_authority)?);
             supplemental_digests
-                .push(self.canonical_digest(&selection.randomness_witness.to_hex())?);
+                .push(self.canonical_digest(&selection.randomness_witness)?);
             supplemental_digests
-                .push(self.canonical_digest(&selection.governance_authority.to_hex())?);
+                .push(self.canonical_digest(&selection.governance_authority)?);
         }
         let resolved_bytes = self.canonical_bytes(&(branch, supplemental_digests))?;
         let mut preimage = Vec::with_capacity(
@@ -709,10 +716,21 @@ impl FindingChallengeCoordinator {
         canonical_json_bytes(value).map_err(|_| ChallengeCoordinatorError::Canonical)
     }
 
-    fn envelope_digest<T: serde::Serialize>(
+    /// Digest of the exact canonical envelope bytes a store row retains.
+    /// Store rows key retained bytes; signed bodies bind [`Self::envelope_ref`].
+    fn envelope_bytes_sha256<T: Serialize>(
         &self,
         envelope: &chio_core::receipt::lineage::SignedExportEnvelope<T>,
     ) -> Result<String, ChallengeCoordinatorError> {
-        signed_envelope_sha256(envelope).map_err(|_| ChallengeCoordinatorError::Canonical)
+        Ok(sha256_hex(&self.canonical_bytes(envelope)?))
+    }
+
+    fn envelope_ref<T: chio_core::receipt::lineage::SignedExportPayload>(
+        &self,
+        envelope: &chio_core::receipt::lineage::SignedExportEnvelope<T>,
+    ) -> Result<SignedBodyRef, ChallengeCoordinatorError> {
+        envelope
+            .body_ref()
+            .map_err(|_| ChallengeCoordinatorError::Canonical)
     }
 }

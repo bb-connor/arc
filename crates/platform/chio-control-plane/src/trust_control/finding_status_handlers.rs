@@ -182,8 +182,8 @@ fn compute_intent_id(body: &FindingStatusIntentSubmission) -> Result<String, Res
 /// seller key is its issuer.
 pub fn build_operator_voluntary_retraction(
     market: &FindingMarketConfig,
-    seller: &chio_core::crypto::Keypair,
-    status_operator: &chio_core::crypto::Keypair,
+    seller: &chio_core::crypto::RoleSigner,
+    status_operator: &chio_core::crypto::RoleSigner,
     finding_id: &str,
     issued_at: u64,
 ) -> Result<Vec<u8>, String> {
@@ -194,10 +194,15 @@ pub fn build_operator_voluntary_retraction(
         .authority
         .key()
         .map_err(|error| error.to_string())?;
-    if status_operator.public_key() != expected_operator {
+    if chio_core::crypto::Signer::public_key(status_operator).map_err(|error| error.to_string())?
+        != expected_operator
+    {
         return Err("status operator key does not match the configured pin".to_owned());
     }
-    let source_authority_id = seller.public_key().id().to_hex();
+    let source_authority_id = chio_core::crypto::Signer::public_key(seller)
+        .map_err(|error| error.to_string())?
+        .id()
+        .to_hex();
     let source_receipt = SignedExportEnvelope::sign(
         FindingVoluntaryRetractionReceipt {
             schema: FINDING_VOLUNTARY_RETRACTION_RECEIPT_SCHEMA.to_owned(),
@@ -210,8 +215,10 @@ pub fn build_operator_voluntary_retraction(
         seller,
     )
     .map_err(|error| error.to_string())?;
-    let source_receipt_sha256 =
-        chio_finding::signed_envelope_sha256(&source_receipt).map_err(|error| error.to_string())?;
+    let source_receipt_sha256 = source_receipt
+        .body_ref()
+        .map_err(|error| error.to_string())?
+        .to_hex();
     let inclusion_deadline = issued_at
         .checked_add(market.status_feed_service_bond.inclusion_sla_secs)
         .ok_or_else(|| "status intent inclusion deadline overflowed".to_owned())?;
@@ -519,7 +526,7 @@ fn validate_intent_submission(
     }
     // The source signature verifies in `require_authorized_voluntary_source`
     // under the market resolver.
-    let source_digest = chio_finding::signed_envelope_sha256(source).map_err(|_| {
+    let source_digest = source.body_ref().map(|reference| reference.to_hex()).map_err(|_| {
         plain_http_error(
             StatusCode::BAD_REQUEST,
             "voluntary retraction source receipt is not canonical",

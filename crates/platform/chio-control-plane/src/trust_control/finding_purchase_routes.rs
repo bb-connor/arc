@@ -405,9 +405,9 @@ impl FindingPurchaseResult {
                     .purchase_record
                     .as_ref()
                     .ok_or_else(|| "captured purchase omitted its purchase record".to_owned())?;
-                if record.body.venue_admission_envelope_sha256
-                    != chio_core::canonical_json_bytes(admission)
-                        .map(|bytes| sha256_hex(&bytes))
+                if record.body.venue_admission_ref
+                    != admission
+                        .body_ref()
                         .map_err(|_| "retained admission canonicalization failed".to_owned())?
                     || record.body.recorded_at < admission.body.purchase_authority.valid_from
                     || record.body.recorded_at >= admission.body.purchase_authority.valid_until
@@ -422,8 +422,8 @@ impl FindingPurchaseResult {
                     || record.body.purchase_intent_id != self.purchase_intent_id
                     || record.body.authoritative_payment_operation_id
                         != self.authoritative_payment_operation_id
-                    || record.body.payer != self.payer_key
-                    || record.body.buyer != self.payer_key
+                    || record.body.payer != self.payer_key.id()
+                    || record.body.buyer != self.payer_key.id()
                     || record.body.accepted_price != self.accepted_price
                     || record.body.realized_spend != self.realized_spend
                     || record.body.delivery_receipt_id != self.delivery_receipt.id
@@ -435,9 +435,9 @@ impl FindingPurchaseResult {
                 let failed = self.failed_delivery.as_ref().ok_or_else(|| {
                     "released purchase omitted failed-delivery evidence".to_owned()
                 })?;
-                if failed.body.venue_admission_envelope_sha256
-                    != chio_core::canonical_json_bytes(admission)
-                        .map(|bytes| sha256_hex(&bytes))
+                if failed.body.venue_admission_ref
+                    != admission
+                        .body_ref()
                         .map_err(|_| "retained admission canonicalization failed".to_owned())?
                     || failed.body.recorded_at < admission.body.failed_delivery_authority.valid_from
                     || failed.body.recorded_at
@@ -463,7 +463,7 @@ impl FindingPurchaseResult {
                     || failed.body.authoritative_payment_operation_id
                         != self.authoritative_payment_operation_id
                     || failed.body.hold_attempt_reference != self.authoritative_payment_operation_id
-                    || failed.body.buyer != self.payer_key
+                    || failed.body.buyer != self.payer_key.id()
                     || failed.body.release_terminal != FindingHoldReleaseTerminal::Released
                     || failed.body.deny_receipt_id != self.delivery_receipt.id
                     || failed.body.deny_receipt_sha256 != receipt_sha256
@@ -1080,21 +1080,23 @@ pub(crate) async fn handle_purchase_finding(
         FindingPurchaseVerdict::Allow => result
             .purchase_record
             .as_ref()
-            .map(|record| record.body.venue_admission_envelope_sha256.as_str()),
+            .map(|record| record.body.venue_admission_ref),
         FindingPurchaseVerdict::Deny => result
             .failed_delivery
             .as_ref()
-            .map(|failed| failed.body.venue_admission_envelope_sha256.as_str()),
+            .map(|failed| failed.body.venue_admission_ref),
     };
-    let Some(admission_digest) = admission_digest else {
+    let Some(admission_ref) = admission_digest else {
         return purchase_error(
             StatusCode::BAD_GATEWAY,
             "purchase_terminal_invalid",
             "purchase executor returned an invalid terminal",
         );
     };
-    let admission_json = match store.get_admission_by_envelope_sha256(admission_digest) {
-        Ok(Some(json)) => json,
+    // The store indexes admissions by envelope digest, not by signed body
+    // reference, so the terminal must name the current admission exactly.
+    let admission_json = match store.get_current_admission(&finding_id) {
+        Ok(Some(current)) => current.envelope_json,
         Ok(None) | Err(_) => {
             return purchase_error(
                 StatusCode::BAD_GATEWAY,
@@ -1117,7 +1119,9 @@ pub(crate) async fn handle_purchase_finding(
     // it names for itself.
     let venue_ok = market.venue.key().is_ok_and(|venue| {
         verify_signed_admission(&admission, &venue.id(), &market.venue_id, &market).is_ok()
-    });
+    }) && admission
+        .body_ref()
+        .is_ok_and(|reference| reference == admission_ref);
     if !venue_ok {
         return purchase_error(
             StatusCode::BAD_GATEWAY,

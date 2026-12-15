@@ -80,9 +80,11 @@ impl FindingChallengeCoordinator {
     fn require_impairable_collateral(
         &self,
         collateral: &FindingCollateralFacts<'_>,
+        seller: &KeyId,
         now: u64,
     ) -> Result<(), ChallengeCoordinatorError> {
-        let live_allocated_collateral = self.authenticated_live_collateral(collateral, now)?;
+        let live_allocated_collateral =
+            self.authenticated_live_collateral(collateral, seller, now)?;
         let open = self.outstanding_exposure(&collateral.bond_snapshot.body.allocation_id, now)?;
         let candidate = collateral
             .base_finding_stake
@@ -100,10 +102,12 @@ impl FindingChallengeCoordinator {
     }
 
     /// Authenticate and derive the only live collateral figure penalty math
-    /// may consume.
+    /// may consume. `seller` is the seller of the admitted, seller-signed
+    /// market terms, never a value read out of the snapshot.
     fn authenticated_live_collateral(
         &self,
         collateral: &FindingCollateralFacts<'_>,
+        seller: &KeyId,
         now: u64,
     ) -> Result<u64, ChallengeCoordinatorError> {
         let snapshot = &collateral.bond_snapshot;
@@ -128,16 +132,19 @@ impl FindingChallengeCoordinator {
         }
         verify_finding_collateral_snapshot(
             snapshot,
-            &settlement_observer,
+            &settlement_observer.id(),
             FindingSettlementObserverEvidence {
                 retained_policy: &settlement_observer_policy,
                 signed_status: &settlement_observer_status,
-                status_authority: &authority_status_authority,
+                status_authority: &authority_status_authority.id(),
+                seller,
+                operator_key_id: &self.pins.bond_operator,
                 max_status_age_secs: MAX_REVOCATION_STATUS_AGE_SECS,
             },
             self.pins.settlement_finality_requirement,
             self.market_config.max_snapshot_age_secs,
             now,
+            &self.market_config,
         )
         .map_err(|_| {
             ChallengeCoordinatorError::CollateralSnapshot(
@@ -208,7 +215,7 @@ impl FindingChallengeCoordinator {
         self.require_confirmed_enforcement_root_binding(
             liability_key,
             verified.root_intent_id(),
-            &verified.enforcement().penalty_envelope_sha256,
+            &verified.enforcement().penalty_ref,
             planned,
         )
     }
@@ -222,7 +229,7 @@ impl FindingChallengeCoordinator {
         self.require_confirmed_enforcement_root_binding(
             liability_key,
             verified.root_intent_id(),
-            &verified.enforcement().penalty_envelope_sha256,
+            &verified.enforcement().penalty_ref,
             planned.intent(),
         )
     }
@@ -231,7 +238,7 @@ impl FindingChallengeCoordinator {
         &self,
         liability_key: &str,
         root_intent_id: &str,
-        penalty_envelope_sha256: &str,
+        penalty_ref: &SignedBodyRef,
         planned: &chio_settle::FindingImpairmentIntent,
     ) -> Result<(), ChallengeCoordinatorError> {
         let root = self
@@ -247,7 +254,7 @@ impl FindingChallengeCoordinator {
             ));
         }
         let expected =
-            sha256_hex(root_intent_commitment(liability_key, penalty_envelope_sha256).as_bytes());
+            sha256_hex(root_intent_commitment(liability_key, penalty_ref).as_bytes());
         if root.intent_digest != expected {
             return Err(ChallengeCoordinatorError::EnforcementRootUnconfirmed(
                 "the fenced root does not commit to the penalty this enforcement pays",
@@ -261,11 +268,10 @@ impl FindingChallengeCoordinator {
                 "the enforcement root has no prepared anchor binding",
             ))?;
         if binding.liability_key != liability_key
-            || binding.merkle_root != planned.merkle_root
             || binding.evidence_hash != planned.evidence_hash
         {
             return Err(ChallengeCoordinatorError::EnforcementRootUnconfirmed(
-                "the confirmed root does not bind this Merkle root and evidence hash",
+                "the confirmed root does not bind this evidence hash",
             ));
         }
         if root.state != FindingEffectIntentState::Confirmed {
@@ -347,8 +353,7 @@ impl FindingChallengeCoordinator {
         let commitment = anchor_evidence_intent_commitment(
             liability_key,
             &intent.intent_id,
-            &verified.enforcement().penalty_envelope_sha256,
-            &intent.merkle_root,
+            &verified.enforcement().penalty_ref,
         );
         let anchor_key = derive_anchor_evidence_intent_key(&intent.evidence_hash);
         self.challenges
@@ -365,7 +370,6 @@ impl FindingChallengeCoordinator {
             .bind_effect_root(
                 &anchor_key,
                 liability_key,
-                &intent.merkle_root,
                 &intent.evidence_hash,
                 now,
             )
@@ -526,10 +530,10 @@ impl FindingChallengeCoordinator {
             .body
             .validate()
             .map_err(|error| ChallengeCoordinatorError::Settlement(error.to_string()))?;
-        let digest = self.envelope_digest(penalty)?;
+        let penalty_ref = self.envelope_ref(penalty)?;
         let historical_pin = self
             .filings
-            .penalty_policy_for_penalty(&digest)
+            .penalty_policy_for_penalty(&penalty_ref)
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .ok_or(ChallengeCoordinatorError::UnknownPenaltyAuthorityPolicy)?;
         if enforcement.body.penalty_authority_id != historical_pin.authority_id
@@ -558,7 +562,7 @@ impl FindingChallengeCoordinator {
             &self.market_config,
         )
         .map_err(|error| ChallengeCoordinatorError::Settlement(error.to_string()))?;
-        if digest != enforcement.body.penalty_envelope_sha256 {
+        if penalty_ref != enforcement.body.penalty_ref {
             return Err(ChallengeCoordinatorError::Settlement(
                 "enforcement does not bind the presented penalty envelope".to_owned(),
             ));
@@ -637,7 +641,7 @@ impl FindingChallengeCoordinator {
             .ok_or_else(|| {
                 ChallengeCoordinatorError::ChallengeStore("challenge is not recorded".to_owned())
             })?;
-        let presented = self.envelope_digest(outcome)?;
+        let presented = self.envelope_bytes_sha256(outcome)?;
         if challenge.outcome_envelope_sha256.as_deref() != Some(presented.as_str()) {
             return Err(ChallengeCoordinatorError::OutcomeBinding);
         }
@@ -660,7 +664,7 @@ impl FindingChallengeCoordinator {
             .ok_or_else(|| {
                 ChallengeCoordinatorError::ChallengeStore("challenge is not recorded".to_owned())
             })?;
-        let presented = self.envelope_digest(outcome)?;
+        let presented = self.envelope_bytes_sha256(outcome)?;
         if challenge.outcome_envelope_sha256.as_deref() != Some(presented.as_str()) {
             return Err(ChallengeCoordinatorError::OutcomeBinding);
         }
@@ -670,7 +674,7 @@ impl FindingChallengeCoordinator {
             .map_err(|error| ChallengeCoordinatorError::OutcomeEnvelope(error.to_string()))?;
         let historical_pin = self
             .filings
-            .evaluator_policy_for_outcome(&presented)
+            .evaluator_policy_for_outcome(&self.envelope_ref(outcome)?)
             .map_err(ChallengeCoordinatorError::FilingResolver)?
             .ok_or(ChallengeCoordinatorError::UnknownEvaluatorPolicy)?;
         if historical_pin.authority_id != outcome.body.evaluator_authority_id

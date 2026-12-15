@@ -22,14 +22,10 @@ pub(super) fn live_admission_epoch(
     if now >= snapshot.expires_at || snapshot.allocation_state != FindingAllocationState::Consumed {
         return None;
     }
-    let terms_bytes = store
-        .get_recipe_blob(&admission.body.terms_envelope_sha256)
+    let terms: SignedFindingMarketTerms = store
+        .get_signed_artifact(&admission.body.terms_ref)
         .ok()
         .flatten()?;
-    let terms: SignedFindingMarketTerms =
-        chio_core::canonical::UntrustedJsonText::from_wire(&terms_bytes, 64 * 1024 * 1024)
-            .and_then(|input| input.decode_signed())
-            .ok()?;
     let epoch_length = terms.body.audit_epoch_length_secs.max(1);
     Some(now.saturating_sub(snapshot.activated_at) / epoch_length)
 }
@@ -152,14 +148,12 @@ pub(super) fn verify_current_admission_authorities(
             now,
         )?;
     }
-    let authorization_bytes = store
-        .get_recipe_blob(&admission.body.seller_authorization_envelope_sha256)
+    // The store re-derives the ref on read, so the envelope returned is
+    // the admission-bound statement.
+    let authorization: SignedFindingSellerAuthorization = store
+        .get_signed_artifact(&admission.body.seller_authorization_ref)
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "admission-bound seller authorization is not retained".to_owned())?;
-    let authorization: SignedFindingSellerAuthorization =
-        chio_core::canonical::UntrustedJsonText::from_wire(&authorization_bytes, 64 * 1024 * 1024)
-            .and_then(|input| input.decode_signed())
-            .map_err(|error| error.code().to_owned())?;
     // The seller is a market party. Its key resolves only through the market
     // resolver (the listing pin or `partyKeys`), so an unenrolled seller
     // refuses here.
@@ -177,7 +171,7 @@ pub(super) fn verify_current_admission_authorities(
     }
     let seller_pin = FindingAuthorityPin {
         authority_id: authorization.body.authorization_id.clone(),
-        key_hex: seller_key.to_text(),
+        public_key: seller_key.to_text(),
         key_epoch: FINDING_SELLER_AUTHORIZATION_KEY_EPOCH_V1,
         valid_from: authorization.body.issued_at,
         valid_until: authorization.body.expires_at,
@@ -260,7 +254,7 @@ pub(super) fn current_admission_view(
         .paid_through_epoch(
             finding_id,
             &snapshot.listing_id,
-            &admission.body.fee_schedule_envelope_sha256,
+            &admission.body.fee_schedule_ref.to_hex(),
         )
         .ok()
         .flatten()?;

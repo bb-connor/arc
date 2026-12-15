@@ -161,7 +161,7 @@ use crate::trust_control::finding_challenge_coordinator::{
     FINDING_AUTHORITY_STATUS_SCHEMA_V1,
 };
 use crate::trust_control::{
-    FederationAdmissionRateLimiter, FindingAuthorityPin, FindingChallengeSubmissionExecutor,
+    FederationAdmissionRateLimiter, FindingAnchorOperatorPin, FindingAuthorityPin, FindingChallengeSubmissionExecutor,
     FindingChallengeSubmissionRequest, FindingChallengeSubmissionResponse,
     FindingChallengeSubmissionRuntime, FindingChallengeSubmissionWrite, FindingMarketConfig,
     FindingPoolPin, FindingStatusOperatorPin, FindingStatusServiceBond, TrustServiceConfig,
@@ -326,7 +326,7 @@ fn secure_directory(path: &std::path::Path) -> TestResult {
 fn authority_pin(seed: u8, id: &str) -> FindingAuthorityPin {
     FindingAuthorityPin {
         authority_id: id.to_string(),
-        key_hex: keypair(seed).public_key().to_text(),
+        public_key: keypair(seed).public_key().to_text(),
         key_epoch: PINNED_KEY_EPOCH,
         valid_from: 1,
         valid_until: I_JSON_MAX_SAFE_INTEGER,
@@ -413,12 +413,20 @@ fn market_config() -> FindingMarketConfig {
         verifier_report: authority_pin(15, "verifier-report"),
         collateral: authority_pin(4, "collateral"),
         purchase: authority_pin(16, "purchase"),
+        reservation_authority: authority_pin(91, "reservation"),
+        seller_capability_issuer: authority_pin(92, "seller-capability-issuer"),
         failed_delivery: authority_pin(17, "failed-delivery"),
         challenge_evaluator: authority_pin(31, "challenge-evaluator"),
         venue_finalization: authority_pin(32, "venue-finalization"),
         market_penalty: authority_pin(33, "market-penalty"),
         settlement_observer: authority_pin(34, "settlement-observer"),
         anchor_publisher: authority_pin(7, "anchor-publisher"),
+        bond_operator_key_id: keypair(96).public_key().id(),
+        anchor_operator: FindingAnchorOperatorPin {
+            subject: keypair(98).public_key().to_text(),
+            receipt: production_kernel().public_key().to_text(),
+            checkpoint: production_log_signer().public_key().to_text(),
+        },
         max_snapshot_age_secs: MAX_SNAPSHOT_AGE_SECS,
         settlement_finality_requirement: chio_settle::FindingFinalityRequirement::Confirmations {
             min_depth: 64,

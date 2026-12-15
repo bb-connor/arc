@@ -7,7 +7,9 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use chio_core::capability::governance::{GovernedTransactionIntent, GovernedTransactionIntentBody};
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
+use chio_core::crypto::{
+    AuthorityRole, DisjointRoleKeys, KeySet, Keypair, RoleKeyResolver, RoleSigner,
+};
 use chio_core::merkle::MerkleTree;
 use chio_core::receipt::decision::Decision;
 use chio_core::{canonical_json_bytes, sha256_hex};
@@ -21,8 +23,9 @@ use chio_kernel::finding_purchase::{
 };
 use chio_kernel::receipt_store::ReceiptTrustSource;
 use chio_kernel::{
-    ChioKernel, DpopProofBody, KernelConfig, ReceiptStore, ToolCallOutput, ToolCallRequest,
-    Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
+    AuthorityProfile, ChioKernel, DpopProofBody, KernelAuthorities, KernelAuthoritiesSpec,
+    KernelConfig, ReceiptStore, ToolCallOutput, ToolCallRequest, Verdict,
+    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES, DPOP_SCHEMA,
 };
 use chio_kernel_core::evidence_verify::{build_inclusion_proof, CheckpointSigner};
@@ -37,8 +40,9 @@ use chio_open_market::finding_admission::{
     FindingConstituentExpiryBounds, FindingFeeScheduleGate, VerifiedFindingAdmission,
     VerifiedFindingPurchaseAsk,
 };
+use chio_open_market::bidding::SellerCapabilityBinding;
 use chio_open_market::purchase_verification::{
-    derive_payment_operation_id, derive_purchase_intent_id, PurchaseVerificationAuthorities,
+    derive_payment_operation_id, derive_purchase_intent_id,
 };
 use chio_store_sqlite::{
     FindingAllocationState, FindingOperatorBundleStoreError, FindingPublicPurchaseRequestBinding,
@@ -51,16 +55,13 @@ use subtle::ConstantTimeEq;
 
 use super::finding_challenge_coordinator::FindingAuthorityStatusResolver;
 use super::finding_operator_bundle::FindingOperatorBundle;
-use super::finding_purchase_coordinator::{
-    CoordinatorReservationReader, FindingPurchaseCoordinator, PurchaseCoordinatorError,
-};
+use super::finding_purchase_coordinator::{FindingPurchaseCoordinator, PurchaseCoordinatorError};
 use super::finding_purchase_routes::{
     AuthenticatedFindingBuyer, FindingBuyerAuthenticationError, FindingPublicProofError,
     FindingPurchaseExecutionError, FindingPurchaseExecutor, FindingPurchaseRequest,
     FindingPurchaseResult, FindingPurchaseSettlementTerminal, FindingPurchaseVerdict,
     FindingPurchasedOutput, FINDING_PURCHASE_RESULT_SCHEMA,
 };
-use super::finding_purchase_verifier::MarketFindingPurchaseVerifier;
 use super::finding_reveal_server::{
     FindingRevealServer, SqliteFindingPayloadResolver, READ_FINDING_TOOL,
 };
@@ -127,14 +128,29 @@ impl FindingOperatorBuyerCredential {
 }
 
 /// Private signing material required by the operator purchase runtime.
+/// Each key signs only under the role its artifacts' schemas register.
 pub struct FindingOperatorPurchaseKeys {
-    pub listing: Keypair,
+    /// Purchase record signer, enrolled under `Subject`.
     pub purchase: Keypair,
+    /// Reservation receipt signer, enrolled under `FindingPool`.
+    pub reservation: Keypair,
+    /// Seller offer issuer, enrolled under `Capability`. It is also the
+    /// purchase kernel's own `Capability` slot.
+    pub seller_capability_issuer: Keypair,
+    /// Failed-delivery record signer, enrolled under `Subject`.
     pub failed_delivery: Keypair,
+    /// Status feed operator, enrolled under `Subject`.
     pub status_operator: Keypair,
+    /// Kernel receipt signer, enrolled under `Receipt`.
     pub kernel: Keypair,
-    pub checkpoint: RoleSigner,
-    pub sellers: Vec<Keypair>,
+    /// Kernel execution-nonce signer, enrolled under `Dispatch`.
+    pub dispatch: Keypair,
+    /// Evidence checkpoint signer, enrolled under `Checkpoint`.
+    pub checkpoint: Keypair,
+}
+
+fn role_signer(key: &Keypair, role: AuthorityRole) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
 }
 
 /// Durable paths and private payload scope used to compose the executor.
@@ -217,8 +233,17 @@ impl FindingOperatorPurchaseExecutor {
                     .ok_or("DPoP authority clock exceeds its range")?,
             )
             .map_err(|error| error.to_string())?;
-        if keys.listing.public_key() != market.listing.key().map_err(|e| e.to_string())?
-            || keys.purchase.public_key() != market.purchase.key().map_err(|e| e.to_string())?
+        if keys.purchase.public_key() != market.purchase.key().map_err(|e| e.to_string())?
+            || keys.reservation.public_key()
+                != market
+                    .reservation_authority
+                    .key()
+                    .map_err(|e| e.to_string())?
+            || keys.seller_capability_issuer.public_key()
+                != market
+                    .seller_capability_issuer
+                    .key()
+                    .map_err(|e| e.to_string())?
             || keys.failed_delivery.public_key()
                 != market.failed_delivery.key().map_err(|e| e.to_string())?
             || keys.status_operator.public_key()
@@ -232,19 +257,6 @@ impl FindingOperatorPurchaseExecutor {
         }
         if buyers.is_empty() {
             return Err("finding operator requires at least one buyer credential".to_owned());
-        }
-        if keys.sellers.is_empty() {
-            return Err("finding operator requires at least one seller signing key".to_owned());
-        }
-        for (index, seller) in keys.sellers.iter().enumerate() {
-            if keys
-                .sellers
-                .iter()
-                .skip(index.saturating_add(1))
-                .any(|other| other.public_key() == seller.public_key())
-            {
-                return Err("finding operator seller signing keys must be distinct".to_owned());
-            }
         }
         for (index, buyer) in buyers.iter().enumerate() {
             if bool::from(
@@ -382,19 +394,55 @@ impl FindingOperatorPurchaseExecutor {
             })
     }
 
-    fn seller_key(
+    fn role_keys(&self) -> Result<DisjointRoleKeys, FindingPurchaseExecutionError> {
+        self.market.role_keys().map_err(execution_internal)
+    }
+
+    /// The configured seller Capability issuer bound to the admitted seller.
+    fn seller_capability(
         &self,
         bundle: &FindingOperatorBundle,
-    ) -> Result<&Keypair, FindingPurchaseExecutionError> {
-        self.keys
-            .sellers
-            .iter()
-            .find(|key| key.public_key().id() == bundle.seller_authorization.body.seller)
-            .ok_or_else(|| {
-                FindingPurchaseExecutionError::Rejected(
-                    "admitted Finding seller has no local signing key".to_owned(),
-                )
-            })
+    ) -> SellerCapabilityBinding {
+        SellerCapabilityBinding {
+            seller: bundle.seller_authorization.body.seller,
+            issuer: self.keys.seller_capability_issuer.public_key().id(),
+        }
+    }
+
+    /// Mint the seller ask for `bid` under the seller Capability issuer.
+    fn mint_ask(
+        &self,
+        bid: &SignedBidRequest,
+        credential: &FindingOperatorBuyerCredential,
+        request: &FindingPurchaseRequest,
+        bundle: &FindingOperatorBundle,
+        witness: &VerifiedFindingAdmission,
+        now: u64,
+    ) -> Result<VerifiedFindingPurchaseAsk, FindingPurchaseExecutionError> {
+        let listing = self.market.listing.key().map_err(execution_internal)?;
+        let buyer = credential.signing_key.public_key();
+        let side_keys = KeySet::from_untrusted_keys([buyer.clone(), listing.clone()])
+            .map_err(execution_internal)?;
+        let issuer = role_signer(&self.keys.seller_capability_issuer, AuthorityRole::Capability);
+        bid_with_finding_purchase(
+            bid,
+            BidMintContext {
+                listing: &bundle.listing,
+                issuer: &issuer,
+                issuer_id: self.keys.seller_capability_issuer.public_key().id(),
+                listing_signer: listing.id(),
+                agent_subject: buyer.id(),
+                side_keys: &side_keys,
+                token_id: format!("finding-token-{}", request.request_id),
+                now,
+                grant_constraints: Vec::new(),
+                dpop_required: None,
+            },
+            witness,
+            &bundle.finding,
+            &self.role_keys()?,
+        )
+        .map_err(execution_internal)
     }
 
     fn coordinator(&self) -> Result<FindingPurchaseCoordinator, FindingPurchaseExecutionError> {
@@ -403,10 +451,11 @@ impl FindingOperatorPurchaseExecutor {
             self.authority.finding_market_store(),
             self.authority.admission_operation_store(),
             self.authority.tool_outcome_store(),
-            self.keys.purchase.clone(),
+            Arc::new(role_signer(&self.keys.purchase, AuthorityRole::Subject)),
             &self.keys.purchase.public_key(),
-            self.keys.failed_delivery.clone(),
+            Arc::new(role_signer(&self.keys.failed_delivery, AuthorityRole::Subject)),
             &self.keys.failed_delivery.public_key(),
+            Arc::new(role_signer(&self.keys.reservation, AuthorityRole::FindingPool)),
             self.authority_status.clone(),
             &self.market.authority_status,
             &self.market.status_feed_operator,
@@ -454,24 +503,58 @@ impl FindingOperatorPurchaseExecutor {
                     "admission backing allocation is not retained".to_owned(),
                 )
             })?;
-        let collateral = self.market.collateral.key().map_err(execution_internal)?;
-        let trusted_fee_signers = self
+        let collateral = self.market.collateral.key().map_err(execution_internal)?.id();
+        let venue = self.market.venue.key().map_err(execution_internal)?.id();
+        // The schedule signer must be one of the configured fee-schedule operators.
+        let fee_schedule_signer = bundle.fee_schedule.signer;
+        if !self
             .market
             .fee_schedule_operators()
-            .map_err(execution_internal)?;
+            .map_err(execution_internal)?
+            .iter()
+            .any(|key| key.id() == fee_schedule_signer)
+        {
+            return Err(FindingPurchaseExecutionError::Rejected(
+                "fee schedule signer is not a configured fee-schedule operator".to_owned(),
+            ));
+        }
+        let governance = self
+            .market
+            .governance_authority
+            .key()
+            .map_err(execution_internal)?
+            .id();
+        let role_keys = self.role_keys()?;
+        let authority = chio_open_market::OpenMarketAuthority {
+            keys: &role_keys,
+            listing: self.market.listing.key().map_err(execution_internal)?.id(),
+            activation: governance,
+            charter: governance,
+            case: governance,
+            fee_schedule: fee_schedule_signer,
+            penalty: self
+                .market
+                .market_penalty
+                .key()
+                .map_err(execution_internal)?
+                .id(),
+            prior_penalty: None,
+        };
         let context = FindingAdmissionContext {
-            venue_authority: &self.market.venue.key().map_err(execution_internal)?,
+            venue_authority: &venue,
+            finding_issuer: &bundle.finding.issuer,
+            seller_capability: self.seller_capability(bundle),
             venue_id: &self.market.venue_id,
             now,
             fee_schedule: &bundle.fee_schedule,
             fee_schedule_gate: FindingFeeScheduleGate::Ungoverned,
-            trusted_local_operator_signers: &trusted_fee_signers,
+            authority: &authority,
             seller_authorization: &bundle.seller_authorization,
             terms: &bundle.market_terms,
             backing: &bundle.bond_backing,
             allocation_snapshot: AdmissionAllocationSnapshot {
                 allocation_id: allocation.backing.allocation_id.clone(),
-                backing_envelope_sha256: allocation.backing_envelope_sha256.clone(),
+                backing_ref: allocation.backing_ref,
                 expires_at: allocation.backing.expires_at,
                 status: match allocation.state {
                     FindingAllocationState::Live => FindingAllocationStatus::Available,
@@ -510,12 +593,30 @@ impl FindingOperatorPurchaseExecutor {
         &self,
         bundle: &FindingOperatorBundle,
     ) -> Result<ChioKernel, FindingPurchaseExecutionError> {
+        let authorities = KernelAuthorities::new(
+            KernelAuthoritiesSpec {
+                receipt: role_signer(&self.keys.kernel, AuthorityRole::Receipt),
+                dispatch: role_signer(&self.keys.dispatch, AuthorityRole::Dispatch),
+                capability: role_signer(
+                    &self.keys.seller_capability_issuer,
+                    AuthorityRole::Capability,
+                ),
+                checkpoint: Some(role_signer(&self.keys.checkpoint, AuthorityRole::Checkpoint)),
+                finding_pool: None,
+                exempt_dsse: None,
+            },
+            AuthorityProfile::Checkpointing,
+        )
+        .map_err(execution_internal)?;
         let mut kernel = ChioKernel::new(KernelConfig {
-            keypair: self.keys.kernel.clone(),
-            ca_public_keys: vec![
-                self.keys.listing.public_key(),
-                bundle.seller_authorization.body.seller.clone(),
-            ],
+            authorities: Arc::new(authorities),
+            verify_only_keys: std::collections::BTreeMap::new(),
+            capability_issuers: KeySet::from_untrusted_keys([self
+                .keys
+                .seller_capability_issuer
+                .public_key()])
+            .map_err(execution_internal)?,
+            capability_trust_roots: std::collections::BTreeMap::new(),
             max_delegation_depth: 5,
             policy_hash: sha256_hex(b"cognition-market-single-operator-v1"),
             allow_sampling: false,
@@ -530,7 +631,8 @@ impl FindingOperatorPurchaseExecutor {
             retention_config: None,
             memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
             deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-        });
+        })
+        .map_err(execution_internal)?;
         kernel
             .set_receipt_store_handle(self.receipt_store.clone())
             .map_err(execution_internal)?;
@@ -557,17 +659,6 @@ impl FindingOperatorPurchaseExecutor {
         kernel
             .set_operation_owned_dpop_authority(self.dpop_authority.clone())
             .map_err(execution_internal)?;
-        kernel.set_finding_purchase_verifier(Arc::new(MarketFindingPurchaseVerifier::new(
-            PurchaseVerificationAuthorities {
-                venue_authority: self.market.venue.key().map_err(execution_internal)?,
-                venue_id: self.market.venue_id.clone(),
-                reservation_authority: self.keys.purchase.public_key(),
-            },
-            CoordinatorReservationReader::shared(
-                self.authority.finding_purchase_store(),
-                self.authority.finding_market_store(),
-            ),
-        )));
         kernel.set_finding_status_proof_verifier(Arc::new(
             MarketFindingStatusVerifier::new(
                 self.market.status_feed_operator.clone(),
@@ -577,7 +668,14 @@ impl FindingOperatorPurchaseExecutor {
             )
             .map_err(execution_internal)?,
         ));
-        Ok(kernel)
+        // Purchase verification needs a per-operation trusted original
+        // purchase authority, which the control plane does not provide yet.
+        // The kernel would deny every purchase-marked grant without it, so
+        // refuse here, before dispatch, where the reservation is released.
+        drop(kernel);
+        Err(FindingPurchaseExecutionError::Unavailable(
+            "finding purchase verification has no trusted original purchase authority".to_owned(),
+        ))
     }
 
     fn cached_terminal(
@@ -675,26 +773,31 @@ impl FindingOperatorPurchaseExecutor {
             }
             let job: FindingOperatorPurchaseJob = serde_json::from_slice(&job_record.job_json)
                 .map_err(|error| execution_internal(error.to_string()))?;
-            let bid_digest = canonical_json_bytes(&job.bid.body)
-                .map(|bytes| sha256_hex(&bytes))
-                .map_err(execution_internal)?;
             let ask_digest = canonical_json_bytes(&job.ask.body)
                 .map(|bytes| sha256_hex(&bytes))
                 .map_err(execution_internal)?;
             let buyer_signature = chio_core::Signature::from_text(&job.buyer_signature)
                 .map_err(execution_internal)?;
+            let role_keys = self.role_keys()?;
+            let buyer_key = role_keys.resolve(AuthorityRole::Subject, &job.bid.signer);
+            let bid_ref = job
+                .bid
+                .clone()
+                .verify(&role_keys)
+                .map(|verified| verified.body_ref());
             if job.schema != FINDING_OPERATOR_PURCHASE_JOB_SCHEMA
                 || job.principal_id != claim.principal_id
                 || job.request_sha256 != claim.request_sha256
                 || job.prepared_at != job.bid.body.issued_at
-                || !matches!(job.bid.verify_signature(&job.bid.signer_key), Ok(true))
-                || !matches!(job.ask.verify_signature(&job.ask.signer_key), Ok(true))
-                || job.ask.body.bid_digest != bid_digest
-                || !super::finding_purchase_coordinator::verify_buyer_ask(
-                    &job.bid.signer_key,
-                    &job.ask.body,
-                    &buyer_signature,
-                )
+                || job.ask.clone().verify(&role_keys).is_err()
+                || !bid_ref.is_ok_and(|bid_ref| job.ask.body.bid_digest == bid_ref)
+                || !buyer_key.is_some_and(|buyer| {
+                    super::finding_purchase_coordinator::verify_buyer_ask(
+                        &buyer,
+                        &job.ask.body,
+                        &buyer_signature,
+                    )
+                })
             {
                 return Err(execution_internal(
                     "terminal capacity claim has an invalid prepared purchase job",
@@ -705,7 +808,7 @@ impl FindingOperatorPurchaseExecutor {
             }
             let reservation_id = super::finding_purchase_coordinator::derive_reservation_id(
                 &ask_digest,
-                &job.bid.signer_key.to_hex(),
+                &job.bid.signer.to_hex(),
             );
             match coordinator.resolve(&reservation_id) {
                 Err(PurchaseCoordinatorError::UnknownReservation) => {
@@ -849,29 +952,15 @@ impl FindingOperatorPurchaseExecutor {
                 },
                 issued_at: now,
             },
-            &credential.signing_key,
+            &role_signer(&credential.signing_key, AuthorityRole::Subject),
         )
         .map_err(execution_internal)?;
-        let verified_ask = bid_with_finding_purchase(
-            &bid,
-            BidMintContext {
-                listing: &bundle.listing,
-                issuer_keypair: self.seller_key(bundle)?,
-                agent_subject: credential.signing_key.public_key(),
-                token_id: format!("finding-token-{}", request.request_id),
-                now,
-                grant_constraints: Vec::new(),
-                dpop_required: None,
-            },
-            witness,
-            &bundle.finding,
-        )
-        .map_err(execution_internal)?;
+        let verified_ask = self.mint_ask(&bid, credential, request, bundle, witness, now)?;
         let ask = verified_ask.signed_ask().clone();
         let buyer_signature =
             super::finding_purchase_coordinator::sign_buyer_ask(&credential.signing_key, &ask.body)
                 .map_err(execution_internal)?
-                .to_hex();
+                .to_text();
         let job = FindingOperatorPurchaseJob {
             schema: FINDING_OPERATOR_PURCHASE_JOB_SCHEMA.to_owned(),
             principal_id: buyer.principal_id().to_owned(),
@@ -903,29 +992,31 @@ impl FindingOperatorPurchaseExecutor {
         bundle: &FindingOperatorBundle,
     ) -> Result<(), FindingPurchaseExecutionError> {
         let expected_window = request.deadline_secs.unwrap_or(3_600);
-        let bid_digest = canonical_json_bytes(&job.bid.body)
-            .map(|bytes| sha256_hex(&bytes))
-            .map_err(execution_internal)?;
+        let role_keys = self.role_keys()?;
+        let bid_ref = job
+            .bid
+            .clone()
+            .verify(&role_keys)
+            .map(|verified| verified.body_ref());
+        let buyer = credential.signing_key.public_key();
         let signature =
             chio_core::Signature::from_text(&job.buyer_signature).map_err(execution_internal)?;
         if job.schema != FINDING_OPERATOR_PURCHASE_JOB_SCHEMA
             || job.principal_id != credential.principal_id
             || job.request_sha256 != request_sha256
             || job.prepared_at != job.bid.body.issued_at
-            || job.bid.signer_key != credential.signing_key.public_key()
-            || !matches!(job.bid.verify_signature(&job.bid.signer_key), Ok(true))
-            || !matches!(job.ask.verify_signature(&job.ask.signer_key), Ok(true))
-            || job.ask.body.bid_digest != bid_digest
+            || job.bid.signer != buyer.id()
+            || job.ask.clone().verify(&role_keys).is_err()
+            || !bid_ref.is_ok_and(|bid_ref| job.ask.body.bid_digest == bid_ref)
             || job.ask.body.listing_id != bundle.admission.body.listing_id
             || job.ask.body.agent_id != credential.signing_key.public_key().id().to_hex()
             || job.bid.body.max_price_per_call != request.max_price
             || job.bid.body.window_seconds != expected_window
             || job.bid.body.payout_destination.as_deref()
                 != Some(credential.payout_destination.as_str())
-            || (job.ask.signer_key != bundle.seller_authorization.body.issuer
-                && job.ask.signer_key != bundle.seller_authorization.body.seller)
+            || job.ask.signer != self.seller_capability(bundle).issuer
             || !super::finding_purchase_coordinator::verify_buyer_ask(
-                &credential.signing_key.public_key(),
+                &buyer,
                 &job.ask.body,
                 &signature,
             )
@@ -1228,24 +1319,9 @@ impl FindingOperatorPurchaseExecutor {
             ));
         }
         let bid = &job.bid;
-        let seller_key = self
-            .seller_key(&bundle)
+        let ask = self
+            .mint_ask(bid, credential, request, &bundle, &witness, job.prepared_at)
             .map_err(&release_unreserved_capacity)?;
-        let ask = bid_with_finding_purchase(
-            bid,
-            BidMintContext {
-                listing: &bundle.listing,
-                issuer_keypair: seller_key,
-                agent_subject: credential.signing_key.public_key(),
-                token_id: format!("finding-token-{}", request.request_id),
-                now: job.prepared_at,
-                grant_constraints: Vec::new(),
-                dpop_required: None,
-            },
-            &witness,
-            &bundle.finding,
-        )
-        .map_err(|error| release_unreserved_capacity(execution_internal(error)))?;
         if canonical_json_bytes(ask.signed_ask())
             .map_err(|error| release_unreserved_capacity(execution_internal(error)))?
             != canonical_json_bytes(&job.ask)
@@ -1358,18 +1434,21 @@ impl FindingOperatorPurchaseExecutor {
                 original,
             )
         };
+        let role_keys = self.role_keys().map_err(&release_predispatch)?;
         let verified_reservation = VerifiedReservationReceipt::from_signed(
             &reservation_receipt,
-            &self.keys.purchase.public_key(),
+            &self.keys.reservation.public_key().id(),
+            &role_keys,
         )
         .map_err(|error| release_predispatch(execution_internal(error)))?;
         let accepted = accept_finding_purchase(
             &ask,
             &verified_reservation,
-            &credential.signing_key,
+            &role_signer(&credential.signing_key, AuthorityRole::Subject),
             job.prepared_at,
             &witness,
             &bundle.finding,
+            &role_keys,
         )
         .map_err(|error| release_predispatch(execution_internal(error)))?;
         coordinator
@@ -1397,7 +1476,7 @@ impl FindingOperatorPurchaseExecutor {
             self.authority.finding_status_store(),
             self.market.status_feed_operator.clone(),
             self.market.status_feed_service_bond.clone(),
-            self.keys.status_operator.clone(),
+            role_signer(&self.keys.status_operator, AuthorityRole::Subject),
             self.market.status_max_epoch_age_secs,
         )
         .map_err(|error| release_predispatch(execution_internal(error)))?;
@@ -1500,6 +1579,7 @@ impl FindingOperatorPurchaseExecutor {
                         &reservation_id,
                         &response.receipt,
                         &bundle.admission,
+                        &accepted,
                         &bundle.bond_backing,
                         finalized_at,
                     )
@@ -1537,12 +1617,13 @@ impl FindingOperatorPurchaseExecutor {
                     canonical_json_bytes(&response.receipt).map_err(execution_internal)?;
                 let tree = MerkleTree::from_leaves(std::slice::from_ref(&receipt_bytes))
                     .map_err(execution_internal)?;
+                let checkpoint_signer = role_signer(&self.keys.checkpoint, AuthorityRole::Checkpoint);
                 let checkpoint = build_checkpoint(
                     1,
                     1,
                     1,
                     std::slice::from_ref(&receipt_bytes),
-                    CheckpointSigner::new(&self.keys.checkpoint).map_err(execution_internal)?,
+                    CheckpointSigner::new(&checkpoint_signer).map_err(execution_internal)?,
                 )
                 .map_err(execution_internal)?;
                 let proof = build_inclusion_proof(&tree, 0, checkpoint.body.checkpoint_seq, 1)
@@ -1552,6 +1633,7 @@ impl FindingOperatorPurchaseExecutor {
                         &reservation_id,
                         &response.receipt,
                         &bundle.admission,
+                        &accepted,
                         &checkpoint,
                         &proof,
                         finalized_at,
@@ -1627,7 +1709,7 @@ impl FindingPurchaseExecutor for FindingOperatorPurchaseExecutor {
             self.authority.finding_status_store(),
             self.market.status_feed_operator.clone(),
             self.market.status_feed_service_bond.clone(),
-            self.keys.status_operator.clone(),
+            role_signer(&self.keys.status_operator, AuthorityRole::Subject),
             self.market.status_max_epoch_age_secs,
         )?;
         let proof = publisher.publish_non_inclusion(finding_id, &[], now)?;
