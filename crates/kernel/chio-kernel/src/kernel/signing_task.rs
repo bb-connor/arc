@@ -920,9 +920,9 @@ pub(crate) fn sign_one(
         .receipt()
         .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))?;
     match verified {
-        Some(verified) => chio_kernel_core::sign_receipt_for_verified_capability(
-            body, &signer, handle, verified,
-        ),
+        Some(verified) => {
+            chio_kernel_core::sign_receipt_for_verified_capability(body, &signer, handle, verified)
+        }
         None => chio_kernel_core::sign_receipt_with_handle(body, &signer, handle),
     }
     .map_err(signing_error)
@@ -965,12 +965,12 @@ mod admission_tests {
         sha256_hex, KeyId, KeySet, Keypair, PublicKey, RoleSigner, Signer, SigningMessage,
         SigningOutcome,
     };
-    use chio_kernel_core::{
-        verify_capability_full, FixedClock, NoopBudgetRegistry, VerifiedCapability,
-    };
     use chio_core_types::receipt::{
         decision::{Decision, ToolCallAction},
         kinds::TrustLevel,
+    };
+    use chio_kernel_core::{
+        verify_capability_full, FixedClock, NoopBudgetRegistry, VerifiedCapability,
     };
     use std::collections::BTreeMap;
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -1230,11 +1230,21 @@ mod admission_tests {
         let budget = CONTENT.len() * 2;
         let task = SigningTaskHandle::with_capacity_max_content_and_queued_bytes(1, 0, budget);
         let queued = task
-            .try_sign(Arc::clone(&snapshot), denied("queued")?, CONTENT.to_vec(), None)
+            .try_sign(
+                Arc::clone(&snapshot),
+                denied("queued")?,
+                CONTENT.to_vec(),
+                None,
+            )
             .map_err(|_| "first signing request was not queued")?;
         drop(queued);
         let inline = task
-            .sign(Arc::clone(&snapshot), denied("inline")?, CONTENT.to_vec(), None)
+            .sign(
+                Arc::clone(&snapshot),
+                denied("inline")?,
+                CONTENT.to_vec(),
+                None,
+            )
             .await?;
         assert!(inline.verify_signature(&backend.key.public_key())?);
         assert_eq!(backend.calls.load(SeqCst), 1);

@@ -231,9 +231,7 @@ impl LocalEchoSelection {
         assert_eq!(request.tool_name, "read_file");
         assert_eq!(request.agent_id, self.subject.to_hex());
         assert_eq!(request.capability.subject, self.subject);
-        let response = kernel
-            .evaluate_tool_call_blocking(request)
-            .unwrap();
+        let response = kernel.evaluate_tool_call_blocking(request).unwrap();
         assert!(response
             .receipt
             .verify_signature_for_subject(&self.receipt_key, &self.subject)
