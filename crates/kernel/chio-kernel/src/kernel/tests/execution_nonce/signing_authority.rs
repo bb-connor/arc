@@ -282,9 +282,17 @@ fn reconcile_by_nonce_rejects_receipt_signature_and_substituted_dispatch_body() 
         .verify_signature(&keys.receipt.public_key())
         .unwrap());
     assert_eq!(result.receipt.subject, Some(request.capability.subject));
-    assert!(kernel
-        .reconcile_reserved_authorization_by_nonce(&nonce, &request.arguments, &measured_cost())
-        .is_err());
+    // The successful reconcile removed the reservation, so a replay of the
+    // original nonce finds nothing to settle.
+    assert!(matches!(
+        kernel.reconcile_reserved_authorization_by_nonce(
+            &nonce,
+            &request.arguments,
+            &measured_cost()
+        ),
+        Err(KernelError::Internal(detail))
+            if detail == "execution nonce lacks its original mediated reservation"
+    ));
 }
 
 #[test]

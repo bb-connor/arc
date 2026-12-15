@@ -1249,8 +1249,16 @@ fn pool_allocation_authority_rejects_non_ml_dsa_keys_before_configuration() {
     let mut kernel = kernel_without_receipt_store(91, 92);
     let mut p256_bytes = [0_u8; 65];
     p256_bytes[0] = 0x04;
-    assert!(PublicKey::from_bytes(&p256_bytes).is_err());
-    assert!(PublicKey::from_bytes(&[1_u8; 32]).is_err());
+    assert!(matches!(
+        PublicKey::from_bytes(&p256_bytes),
+        Err(chio_core::Error::InvalidPublicKey(detail))
+            if detail.ends_with("ML-DSA-87 public key, got 65 bytes")
+    ));
+    assert!(matches!(
+        PublicKey::from_bytes(&[1_u8; 32]),
+        Err(chio_core::Error::InvalidPublicKey(detail))
+            if detail.ends_with("ML-DSA-87 public key, got 32 bytes")
+    ));
     assert_eq!(kernel.finding_pool_allocation_authority(), None);
 
     let valid = Keypair::from_seed(&[93; 32]).public_key();
