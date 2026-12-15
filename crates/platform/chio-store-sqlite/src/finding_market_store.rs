@@ -643,7 +643,7 @@ impl SqliteFindingMarketStore {
         stored_at: u64,
     ) -> Result<FindingPutOutcome, FindingMarketStoreError>
     where
-        T: SignedExportPayload + serde::de::DeserializeOwned,
+        T: SignedExportPayload + Clone + serde::de::DeserializeOwned,
     {
         if envelope_bytes.is_empty() || envelope_bytes.len() > MAX_RECIPE_BLOB_BYTES {
             return Err(invariant("signed artifact byte length is out of bounds"));
@@ -704,7 +704,7 @@ impl SqliteFindingMarketStore {
         body_ref: &SignedBodyRef,
     ) -> Result<Option<SignedExportEnvelope<T>>, FindingMarketStoreError>
     where
-        T: SignedExportPayload + serde::de::DeserializeOwned,
+        T: SignedExportPayload + Clone + serde::de::DeserializeOwned,
     {
         let mut connection = self.connection()?;
         let transaction = self.begin_read(&mut connection)?;
@@ -2335,7 +2335,7 @@ fn decode_signed_artifact<T>(
     expected: &SignedBodyRef,
 ) -> Result<SignedExportEnvelope<T>, FindingMarketStoreError>
 where
-    T: SignedExportPayload + serde::de::DeserializeOwned,
+    T: SignedExportPayload + Clone + serde::de::DeserializeOwned,
 {
     let envelope: SignedExportEnvelope<T> =
         chio_core::canonical::UntrustedJsonText::from_wire(bytes, MAX_RECIPE_BLOB_BYTES)
