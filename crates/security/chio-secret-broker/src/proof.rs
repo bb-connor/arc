@@ -1,5 +1,5 @@
 use chio_core_types::crypto::verify_wrapped;
-use chio_core_types::{canonical_json_bytes, CanonicalBytes, KeyId, Keypair, PublicKey, Signature};
+use chio_core_types::{canonical_json_bytes, CanonicalBytes, KeyId, PublicKey, Signature};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -42,11 +42,14 @@ pub fn issue_request_proof(
     request: &BrokerRequest,
     nonce: String,
     issued_at_unix_seconds: u64,
-    signer: &Keypair,
+    signer: &dyn chio_core_types::crypto::Signer,
 ) -> Result<RequestProof> {
     request.validate_bounds()?;
     validate_nonce(&nonce)?;
-    if signer.public_key().id() != capability.body.subject {
+    let signer_key = signer
+        .public_key()
+        .map_err(|error| BrokerError::Invariant(format!("proof signer unavailable: {error}")))?;
+    if signer_key.id() != capability.body.subject {
         return Err(BrokerError::AuthorizationDenied(
             "proof signer does not match the capability subject".to_string(),
         ));
@@ -63,11 +66,19 @@ pub fn issue_request_proof(
         caller_options_sha256: caller_option_digest(&request.options)?,
         nonce,
         issued_at_unix_seconds,
-        signer: signer.public_key().id(),
+        signer: signer_key.id(),
     };
-    let signature = CanonicalBytes::from_serializable(&body)
-        .and_then(|canonical| signer.sign_wrapped(BROKER_PROOF_SCHEMA, &canonical))
+    let outcome = CanonicalBytes::from_serializable(&body)
+        .and_then(|canonical| {
+            chio_core_types::crypto::sign_wrapped_bytes(signer, BROKER_PROOF_SCHEMA, &canonical)
+        })
         .map_err(|error| BrokerError::Invariant(format!("proof signing failed: {error}")))?;
+    if outcome.public_key != signer_key {
+        return Err(BrokerError::Invariant(
+            "proof signer changed identity while signing".to_string(),
+        ));
+    }
+    let signature = outcome.signature;
     Ok(RequestProof { body, signature })
 }
 
@@ -206,6 +217,7 @@ mod tests {
         HeaderField, ProofBinding, ProofMode, RedirectPolicy, RequestConstraints,
         BROKER_CAPABILITY_SCHEMA,
     };
+    use chio_core_types::Keypair;
 
     fn fixture() -> (Keypair, SignedBrokerCapability, BrokerRequest) {
         let issuer = Keypair::from_seed(&[1; 32]);

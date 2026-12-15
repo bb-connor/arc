@@ -96,7 +96,14 @@ pub(super) struct SpawnTemplate {
     pub id: String,
     pub tools: Vec<Route>,
     pub max_budget_share_bps: u16,
+    /// The bounded pool of existing Subject role seed files this template's
+    /// dynamic children consume, one per child for life. An exhausted pool
+    /// refuses with SPAWN_IDENTITY_POOL_EXHAUSTED; files are never reused.
+    pub subject_seed_files: Vec<PathBuf>,
 }
+
+/// Most identities one spawn template's pool may name.
+pub(super) const MAX_SPAWN_POOL: usize = 128;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -325,6 +332,23 @@ impl Config {
             {
                 return Err(error(
                     "invalid spawn template identity, routes or budget share",
+                ));
+            }
+            if template.subject_seed_files.is_empty()
+                || template.subject_seed_files.len() > MAX_SPAWN_POOL
+                || template
+                    .subject_seed_files
+                    .iter()
+                    .collect::<BTreeSet<_>>()
+                    .len()
+                    != template.subject_seed_files.len()
+                || template
+                    .subject_seed_files
+                    .iter()
+                    .any(|path| !path.is_absolute())
+            {
+                return Err(error(
+                    "spawn template subject_seed_files must name 1 to 128 distinct absolute seed files",
                 ));
             }
             let mut routes = BTreeSet::new();
@@ -695,12 +719,14 @@ impl Host {
             kernel_roles,
         )?;
         let lifecycle = if connect && !record.config.spawn_templates.is_empty() {
+            let registry = chio_process::ProcessRegistry::open(
+                lease.directory.path().join("process.db"),
+                &kernel,
+            )
+            .map_err(error)?;
+            super::provision::install_process_signers(&record.config, &registry)?;
             Some(Arc::new(super::lifecycle::Service::new(
-                chio_process::ProcessRegistry::open(
-                    lease.directory.path().join("process.db"),
-                    &kernel,
-                )
-                .map_err(error)?,
+                registry,
                 record.config.spawn_templates.clone(),
                 record.config.supervised_children,
                 issuer,
@@ -777,6 +803,9 @@ impl Host {
                     .map_err(error)?,
                 None => runtime,
             };
+        if !record.config.spawn_templates.is_empty() || record.config.native_broker.is_some() {
+            super::provision::install_process_signers(&record.config, &runtime.registry())?;
+        }
         enrollment.require_files(&lease.directory, false)?;
         enrollment.require_key(kernel.key_id(chio_core_types::AuthorityRole::Receipt))?;
         lease.require_lock()?;

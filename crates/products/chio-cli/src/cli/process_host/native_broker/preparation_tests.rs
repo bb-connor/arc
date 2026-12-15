@@ -61,9 +61,22 @@ fn resource_preparation_binds_original_caller_and_survives_restart(
     };
     runtime.create_root("root", &parent, limits)?;
     runtime.create_root("other", &other, limits)?;
-    runtime
-        .registry()
-        .provision_signers(&[("root".into(), &subject), ("other".into(), &other_subject)])?;
+    runtime.registry().provision_signers(&[
+        (
+            "root".into(),
+            Arc::new(RoleSigner::new(
+                AuthorityRole::Subject,
+                Arc::new(subject.clone()),
+            )),
+        ),
+        (
+            "other".into(),
+            Arc::new(RoleSigner::new(
+                AuthorityRole::Subject,
+                Arc::new(other_subject.clone()),
+            )),
+        ),
+    ])?;
     let issuer = Keypair::from_seed(&[81; 32]);
     let quota = BrokerQuotaVerifierConfig {
         issuer: issuer.public_key(),
