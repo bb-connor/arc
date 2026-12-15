@@ -207,8 +207,6 @@ fn dead_commit_writer_denies_before_the_capability_lineage_write() {
 /// These local echo fixtures select their pins after installing the single
 /// grant and before issuing the capability used by the store probes.
 struct LocalEchoSelection {
-    snapshot: Arc<KernelAuthoritySnapshot>,
-    tenant: crate::kernel::receipt_identity::ReceiptTenant<'static>,
     subject: chio_core_types::crypto::KeyId,
     receipt_key: PublicKey,
 }
@@ -223,8 +221,6 @@ impl LocalEchoSelection {
             .all(|(_, key)| key.id() != subject));
         let receipt_key = selected_receipt_key(&snapshot);
         Self {
-            snapshot,
-            tenant: crate::kernel::receipt_identity::ReceiptTenant::LocalSystem,
             subject,
             receipt_key,
         }

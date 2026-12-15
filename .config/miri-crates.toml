@@ -165,7 +165,3 @@ reason = "its two reachable unsafe sites are reached only by the ignored process
 [[ineligible]]
 name = "chio-guard-sdk-macros"
 reason = "its single unsafe site has no unit test reaching it, and Miri does not run proc-macro crate tests"
-
-[[ineligible]]
-name = "chio-commerce-order"
-reason = "the word unsafe appears only in a comment; the crate has no unsafe code"

@@ -32,7 +32,9 @@ use chio_runtime_core::{
     CHIO_RUNTIME_PROOF_REGENERATION_INPUT_SCHEMA, CHIO_RUNTIME_PROOF_REGENERATION_REPORT_SCHEMA,
     CHIO_RUNTIME_STEP_EVIDENCE_SCHEMA, CHIO_RUNTIME_WORKFLOW_RUN_REPORT_SCHEMA,
 };
+use std::collections::BTreeMap;
 use std::io;
+use std::sync::{Mutex, OnceLock};
 
 #[test]
 fn buyer_attestation_packet_preserves_verified_lineage_boundary_without_accepting_unresolved_dsse(
@@ -206,7 +208,15 @@ type BuyerFixture = (
     BilateralInvocation,
 );
 
-/// Receipt keys are separate from the DSSE Subject keys of the two kernels.
+/// A participant's bilateral envelope key under the ExemptDsse role.
+fn exempt_dsse_signer(key: &Keypair) -> chio_core_types::crypto::RoleSigner {
+    chio_core_types::crypto::RoleSigner::new(
+        chio_core_types::crypto::AuthorityRole::ExemptDsse,
+        std::sync::Arc::new(key.clone()),
+    )
+}
+
+/// Receipt keys are separate from the DSSE keys of the two kernels.
 fn buyer_receipt_key() -> Keypair {
     Keypair::from_seed(&[101; 32])
 }
@@ -249,7 +259,7 @@ fn strict_dsse_fixture_receipt_with_id(
     signer: &Keypair,
     receipt_action: Option<ToolCallAction>,
 ) -> Result<ChioReceipt, Box<dyn std::error::Error>> {
-    ChioReceipt::sign(
+    sign_fixture_receipt(
         ChioReceiptBody {
             id: receipt_id.to_string(),
             timestamp: 1_800_000_010,
@@ -281,7 +291,27 @@ fn strict_dsse_fixture_receipt_with_id(
         },
         signer,
     )
-    .map_err(Into::into)
+}
+
+/// ML-DSA signatures are hedged, so signing one body twice yields two
+/// different receipts. Sign each fixture body once so every hash in a
+/// fixture binds the same receipt bytes.
+fn sign_fixture_receipt(
+    body: ChioReceiptBody,
+    signer: &Keypair,
+) -> Result<ChioReceipt, Box<dyn std::error::Error>> {
+    static SIGNED: OnceLock<Mutex<BTreeMap<Vec<u8>, ChioReceipt>>> = OnceLock::new();
+    let key = chio_core_types::crypto::canonical_json_bytes(&body)?;
+    let mut signed = SIGNED
+        .get_or_init(Mutex::default)
+        .lock()
+        .map_err(|_| io::Error::other("receipt fixture cache is poisoned"))?;
+    if let Some(receipt) = signed.get(&key) {
+        return Ok(receipt.clone());
+    }
+    let receipt = ChioReceipt::sign(body, signer)?;
+    signed.insert(key, receipt.clone());
+    Ok(receipt)
 }
 
 fn buyer_fixture() -> Result<BuyerFixture, Box<dyn std::error::Error>> {
@@ -593,8 +623,11 @@ fn strict_dsse_fixture_with_keypairs(
         });
     let envelope = sign_chio_bilateral_dsse_envelope(
         &receipt,
-        &signer_a,
-        &signer_b,
+        &exempt_dsse_signer(&signer_a),
+        chio_federation::bilateral_dsse::ToolHostSigningKeys {
+            dsse: &exempt_dsse_signer(&signer_b),
+            receipt: &vendor_receipt_key().public_key(),
+        },
         signer_a_kernel_id,
         signer_b_kernel_id,
         &receipt.tool_name,
@@ -1286,10 +1319,15 @@ fn buyer_review_package_hydrates_required_artifacts_by_role(
         .and_then(serde_json::Value::as_u64)
         .ok_or_else(|| io::Error::other("verification context missing issue time"))?
         .saturating_add(10_000);
+    let vendor_receipt_pin =
+        chio_attest_loopback::runtime_vendor_receipt_keypair(proof_step_index)?.public_key();
     let bilateral_dsse = sign_chio_bilateral_dsse_envelope(
         &receipt_typed,
-        &buyer_key,
-        &vendor_key,
+        &exempt_dsse_signer(&buyer_key),
+        chio_federation::bilateral_dsse::ToolHostSigningKeys {
+            dsse: &exempt_dsse_signer(&vendor_key),
+            receipt: &vendor_receipt_pin,
+        },
         buyer_kernel_id,
         vendor_kernel_id,
         &receipt_typed.tool_name,
