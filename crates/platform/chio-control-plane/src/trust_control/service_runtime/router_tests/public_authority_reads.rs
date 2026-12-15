@@ -668,7 +668,7 @@ async fn public_issuer_metadata_is_identical_to_the_owner_view() -> TestResult {
 
     let directory = chio_test_support::private_tempdir()?;
     let seed = directory.path().join("authority.seed");
-    crate::test_keys::write_authority_seed_file(&seed, 0x4d).unwrap_or_else(|error| panic!("test key fixture: {error}"));
+    crate::test_keys::write_authority_seed_file(&seed, 0x4d).map_err(|error| error.to_string())?;
     let mut config = fixture.state.config.clone();
     config.authority_db_path = None;
     config.authority_seed_path = Some(seed);
