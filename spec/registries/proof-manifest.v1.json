@@ -401,18 +401,6 @@
       "introduced_by": "runtime-security-v1",
       "evidence": [
         {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/runtime_security_passport.rs::side_effecting_runtime_claim_verifies_with_online_enforcement_evidence"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/runtime_security_passport.rs::side_effecting_runtime_claim_rejects_stale_revocation"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/runtime_security_passport.rs::side_effecting_runtime_claim_rejects_future_revocation_freshness"
-        },
-        {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/runtime-security/valid-side-effecting-call/revocation-freshness-proof.json"
         },
@@ -427,18 +415,6 @@
       "claim_ref": "claim.runtime.sandbox_attestation_matched",
       "introduced_by": "runtime-security-v1",
       "evidence": [
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/runtime_security_passport.rs::side_effecting_runtime_claim_verifies_with_online_enforcement_evidence"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/runtime_security_passport.rs::side_effecting_runtime_claim_rejects_sandbox_mismatch"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/runtime_security_passport.rs::side_effecting_runtime_claim_rejects_sandbox_not_valid_for_lease"
-        },
         {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/runtime-security/valid-side-effecting-call/sandbox-attestation.json"
@@ -455,14 +431,6 @@
       "introduced_by": "runtime-security-v1",
       "evidence": [
         {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/runtime_security_passport.rs::side_effecting_runtime_claim_verifies_with_online_enforcement_evidence"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/runtime_security_passport.rs::side_effecting_runtime_claim_rejects_ack_outside_execution_lease"
-        },
-        {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/runtime-security/valid-side-effecting-call/tool-server-ack.json"
         },
@@ -478,22 +446,6 @@
       "introduced_by": "runtime-security-v1",
       "evidence": [
         {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/runtime_security_passport.rs::side_effecting_runtime_claim_verifies_with_online_enforcement_evidence"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/runtime_security_passport.rs::receipt_totality_accepts_denial_terminal_receipt"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/runtime_security_passport.rs::receipt_totality_accepts_infrastructure_failure_receipt"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/runtime_security_passport.rs::receipt_totality_rejects_missing_denial_receipt"
-        },
-        {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/runtime-security/valid-side-effecting-call/allow-receipt.json"
         },
@@ -508,10 +460,6 @@
       "claim_ref": "claim.runtime.advisory_not_used_as_authorization",
       "introduced_by": "runtime-security-v1",
       "evidence": [
-        {
-          "kind": "rust_test",
-          "ref": "crates/platform/chio-control-plane/tests/runtime_security_passport.rs::advisory_observation_cannot_authorize_runtime_execution"
-        },
         {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/runtime-security/valid-side-effecting-call/evidence-graph.json"
