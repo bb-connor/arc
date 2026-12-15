@@ -497,7 +497,6 @@ Wrapper schema ids, one per signed artifact type:
 | `SignedPassportVerifierPolicy` | `chio.passport-verifier-policy.v1` |
 | `PasskeyCapability` | `chio.passkey-capability.v1` |
 | `DisclosureCryptoContextReport` | `chio.disclosure.crypto-context-report.v1` |
-| `DkgPackage` transport signature | `chio.frost.dkg-package.v1` |
 | tool-server ack | `chio.runtime.tool-server-ack-signature.v1` |
 | public settlement proof bundle | `chio.web3-settlement-proof-bundle.v1` |
 | checkpoint statement | `chio.checkpoint_statement.v1` |
@@ -593,37 +592,19 @@ Verifier builds also expose the same IDs through
 `KNOWN_SIGNED_ARTIFACT_SCHEMAS`. Unknown signed-artifact schemas are rejected at
 load time and again at signature verification time.
 
-The FROST quorum substrate and sealed ceremony register five signed artifact schemas:
+The quorum substrate registers four signed artifact schemas:
 
-- `chio.frost.dkg-round2-sealed.v1`
-- `chio.frost.roster.v1`
-- `chio.frost.epoch-checkpoint.v1`
-- `chio.frost.authorization-slot-checkpoint.v1`
-- `chio.frost.authorization.v1`
+- `chio.quorum.roster-acceptance.v1`, signed by each `QuorumMember` seat
+- `chio.quorum.authorization.v1`, signed by each `QuorumMember` seat
+- `chio.quorum.epoch-checkpoint.v1`, signed by the `EpochAnchor` key
+- `chio.quorum.authorization-slot-checkpoint.v1`, signed by the `SlotAnchor` key
 
-Round-two DKG shares MUST be transported only as recipient-bound sealed packages.
-Every participant registers a separate X25519 sealing key and Ed25519 signing key;
-the ceremony roster digest covers both. The v1 suite is
-`X25519HkdfSha256ChaCha20Poly1305`: HKDF-SHA256 uses the decoded roster digest
-as salt and canonical metadata as info, producing 32 key bytes and 12 nonce
-bytes. Metadata contains every field except `ciphertext` and
-`transportSignature`, including `round: 2`. It is also the AEAD associated data.
-The sender signs the concatenation of canonical metadata and raw ciphertext.
-
-Receivers MUST compare the ceremony, epoch, roster, round, recipient and key id
-with their validated local configuration before opening. They MUST authenticate
-the sender against that roster before decrypting. Accepting an envelope and
-persisting its opened share under encrypted custody MUST be atomic and durable.
-The acceptance key is `(ceremony_id, key_epoch, round, sender, recipient)`.
-An identical envelope digest is an idempotent retry; a different authenticated,
-decryptable envelope for an accepted key MUST durably fail the ceremony before
-returning the conflict. Failed configurations cannot restart. A fresh epoch is
-required. Invalid unauthenticated input MUST NOT fail an otherwise valid ceremony.
-
-Completion authenticates the full public ciphertext transcript and consumes only
-recipient-local accepted shares. It MUST NOT request other participants' plaintext
-shares. The transcript digest commits the round-one digest and the canonically
-sorted sealed envelopes under `chio.frost.sealed-transcript.digest.v1\0`.
+A quorum certificate is a list of independent ML-DSA-87 signatures over one
+body, in roster member order. No signature or key aggregation takes place, so a
+forgery needs signatures under the missing honest keys. A member signature
+verifies under the seat key of a chain-verified roster, and the body MUST bind
+that roster. One valid member signature counts toward no quorum by itself.
+Anchors and the sealed log establish consistency, never quorum.
 
 The parametric-insurance contract registers no signed artifact schema. The
 policy body, trigger-instance keys and evidence-corpus manifests are canonical
@@ -701,13 +682,13 @@ Their registry kinds use the `outcome_` prefix and are introduced by
 schemas.
 
 Roster, epoch-checkpoint, and authorization-slot signatures MUST verify against
-separately configured Ed25519 trust roots for their exact authority role and
-key id. Those artifacts carry key ids, never authority public keys. A verifier
-MUST reject an embedded-key field, an unknown key id, a key trusted for another
-role, or a signature that does not verify over the artifact's domain-separated
-RFC 8785 preimage. The corresponding prefixes are
-`CHIO-FROST-ROSTER-V1\0`, `CHIO-FROST-EPOCH-CHECKPOINT-V1\0`, and
-`CHIO-FROST-AUTHORIZATION-SLOT-CHECKPOINT-V1\0`.
+separately configured trust pins for their exact authority role and key id.
+Those artifacts carry key ids, never authority public keys. A verifier MUST
+reject an embedded-key field, an unknown key id, a key trusted for another role,
+or a signature that does not verify over the signing wrapper (section 4.5) of
+the artifact's canonical body under its schema id. Rosters and checkpoints are
+read only from a key log whose head is sealed under a cold-root delegation. A
+witnessed root or key-status result alone cannot establish log continuity.
 
 Checkpoint digests commit the signed checkpoint, including its authority
 signature. Sequence one has no predecessor; every later sequence names the
@@ -4613,7 +4594,7 @@ regeneration accepted by the existing proof verification implementation. Hash-on
 self-attestation, copied static proof packages, compatibility-only bilateral
 predicates, and package-carried trust roots do not satisfy closure. The
 boundary remains local evidence only and does not add dynamic trust, settlement
-finality, hidden predicates, new transports, or FROST.
+finality, hidden predicates, or new transports.
 
 `POST /v1/registry/market/fees/issue`,
 `POST /v1/registry/market/penalties/issue`, and
