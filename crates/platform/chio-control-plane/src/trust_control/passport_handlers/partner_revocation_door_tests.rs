@@ -1630,7 +1630,18 @@ fn startup_refuses_every_rejected_partner_issuer_pin_file() {
             |e| matches!(e, E::DuplicateIssuerKey { partner_id, .. } if partner_id == OTHER_PARTNER),
         ),
         (
-            "own authority key",
+            // The kernel slot from kernel_builder::tests::inputs (seed 43).
+            "current own Capability head",
+            Some(file(vec![entry(
+                PARTNER,
+                vec![Keypair::from_seed(&[43; 32]).public_key().to_text()],
+            )])),
+            |e| matches!(e, E::OwnAuthorityKey { partner_id, .. } if partner_id == PARTNER),
+        ),
+        (
+            // The door authority is configured as an external Capability
+            // issuer on the kernel, so it is operator-pinned own trust.
+            "configured external capability issuer",
             Some(file(vec![entry(PARTNER, vec![door.authority.public_key().to_text()])])),
             |e| matches!(e, E::OwnAuthorityKey { partner_id, .. } if partner_id == PARTNER),
         ),
