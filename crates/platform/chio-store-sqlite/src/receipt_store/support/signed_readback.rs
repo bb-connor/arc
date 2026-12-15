@@ -1,7 +1,7 @@
 use chio_core::receipt::lineage::{
     ReceiptLineageStatement, SignedExportEnvelope, SignedExportPayload,
 };
-use chio_core::crypto::{AuthorityRole, RoleKeyResolver};
+use chio_core::crypto::RoleKeyResolver;
 use chio_kernel::receipt_store::{ReceiptTrustError, TrustedKernelKeys};
 use serde::de::DeserializeOwned;
 
@@ -138,30 +138,18 @@ pub(crate) fn decode_verified_lineage_statement(
     Ok(statement)
 }
 
-/// Verify a lineage statement under the pinned `Receipt` key its signer id
-/// resolves to. The key the statement carries never selects itself: an
+/// Verify a lineage statement under the pinned key its signer id resolves to
+/// in `trusted`. The key the statement carries never selects itself: an
 /// unpinned signer is refused before the signature check.
 pub(crate) fn verify_pinned_lineage_statement(
     statement: &ReceiptLineageStatement,
     trusted: &TrustedKernelKeys,
 ) -> Result<(), ReceiptStoreError> {
-    let refused = || {
-        ReceiptStoreError::ReceiptTrust(ReceiptTrustError::UnenrolledKernelKey {
-            receipt_id: statement.child_receipt_id.clone(),
-        })
-    };
-    let pinned = trusted
-        .resolve(AuthorityRole::Receipt, &statement.kernel_key.id())
-        .ok_or_else(refused)?;
-    if !statement
-        .verify_signature(&pinned)
-        .map_err(|error| ReceiptStoreError::Canonical(error.to_string()))?
-    {
-        return Err(ReceiptStoreError::ReceiptTrust(
-            ReceiptTrustError::InvalidSignature {
-                receipt_id: statement.child_receipt_id.clone(),
-            },
-        ));
-    }
-    Ok(())
+    let receipt_id = statement.child_receipt_id.clone();
+    statement.verify(trusted).map_err(|error| match error {
+        chio_core::Error::UnresolvedSigner { .. } => {
+            ReceiptStoreError::ReceiptTrust(ReceiptTrustError::UnenrolledKernelKey { receipt_id })
+        }
+        _ => ReceiptStoreError::ReceiptTrust(ReceiptTrustError::InvalidSignature { receipt_id }),
+    })
 }
