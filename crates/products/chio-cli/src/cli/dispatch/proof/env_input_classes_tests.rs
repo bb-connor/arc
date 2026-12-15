@@ -28,10 +28,28 @@ fn with_pinned_document<T>(name: &'static str, bytes: &[u8], read: impl FnOnce()
     read()
 }
 
+/// A resolver enrolling the test authority key under the authority-status role.
+fn authority_keys() -> chio_core_types::crypto::DisjointRoleKeys {
+    let Some(role) = chio_core_types::crypto::registered_wrapper_schema_role(
+        chio_finding::FINDING_AUTHORITY_STATUS_SCHEMA_V1,
+    ) else {
+        panic!("the authority-status schema has no registered role");
+    };
+    match chio_core_types::crypto::DisjointRoleKeys::from_pins([(
+        role,
+        chio_core_types::Keypair::from_seed(&[121_u8; 32]).public_key(),
+    )]) {
+        Ok(keys) => keys,
+        Err(error) => panic!("authority key enrollment refused: {error}"),
+    }
+}
+
 fn authority_policy() -> chio_finding::FindingAuthorityKeyPolicy {
     chio_finding::FindingAuthorityKeyPolicy {
         authority_id: "verifier-input-test".to_owned(),
-        key: chio_core_types::Keypair::from_seed(&[121_u8; 32]).public_key(),
+        key: chio_core_types::Keypair::from_seed(&[121_u8; 32])
+            .public_key()
+            .id(),
         key_epoch: 1,
         valid_from: 1,
         valid_until: 1000,
@@ -127,6 +145,7 @@ fn malformed_pinned_authority_status_is_context_invalid() {
             FINDING_VERIFIER_AUTHORITY_STATUS_PATH_ENV,
             &policy.key,
             &policy,
+            &authority_keys(),
             10,
             5,
         )
@@ -156,7 +175,7 @@ fn malformed_pinned_authority_policy_is_context_invalid() {
 fn malformed_pinned_status_authorization_is_context_invalid() {
     let policy = authority_policy();
     let error = with_pinned_document(FINDING_STATUS_OPERATOR_AUTHORIZATION_PATH_ENV, b"{", || {
-        cognition_market_status_trust_from_env(&policy, 10, 5)
+        cognition_market_status_trust_from_env(&policy, &authority_keys(), 10, 5)
             .map(|_| ())
             .unwrap_err()
     });
@@ -231,7 +250,9 @@ fn verifier_context_sites_carry_typed_codes() {
         &TRANSACTION_VERIFIER_CONTEXT_INVALID,
         50,
     );
-    let signer = chio_core_types::Keypair::from_seed(&[115_u8; 32]).public_key();
+    let signer = chio_core_types::Keypair::from_seed(&[115_u8; 32])
+        .public_key()
+        .id();
     assert_rejection(
         require_independent_verifier_status_authority(&signer, &signer).unwrap_err(),
         &TRANSACTION_VERIFIER_CONTEXT_INVALID,

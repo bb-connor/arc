@@ -13,7 +13,7 @@ pub(crate) fn cmd_trust_trace_verify(
 ) -> Result<(), CliError> {
     // Nested receipts verify only under these enrolled Receipt pins.
     let trusted_receipt_keys =
-        crate::pinned_keys::trusted_receipt_keys_from_list(trusted_keys, "--trusted-key")?;
+        crate::pinned_keys::trusted_receipt_keys_from_list(trusted_keys, "--trusted-receipt-key")?;
     let report = chio_trace_validate::validate_file(&chio_trace_validate::ValidationOptions {
         log_path: log.to_path_buf(),
         trusted_receipt_keys,

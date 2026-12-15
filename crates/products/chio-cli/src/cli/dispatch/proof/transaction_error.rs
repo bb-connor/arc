@@ -1,4 +1,10 @@
 use super::*;
+use chio_errors::ErrorCodeSpec;
+use chio_errors::_generated::error_codes::{
+    TRANSACTION_AGENT_WEB_CLAIMS_REMOVED, TRANSACTION_COMMERCE_ORDER_CLAIMS_REMOVED,
+    TRANSACTION_ENTERPRISE_EXPORT_CLAIMS_REMOVED, TRANSACTION_RISK_CLAIMS_REMOVED,
+    TRANSACTION_RUNTIME_SECURITY_CLAIMS_REMOVED, TRANSACTION_TRUST_MARKET_CLAIMS_REMOVED,
+};
 use chio_errors::_generated::error_codes::{
     TRANSACTION_ARTIFACT_HASH_MISMATCH, TRANSACTION_ARTIFACT_SCHEMA_INVALID,
     TRANSACTION_AUTHORIZATION_NOT_BOUND, TRANSACTION_BUYER_REVIEW_REJECTED,
@@ -11,12 +17,6 @@ use chio_errors::_generated::error_codes::{
     TRANSACTION_TRANSPARENCY_PREVIEW_NOT_ALLOWED, TRANSACTION_VERIFIER_CONTEXT_INVALID,
     TRANSACTION_VERIFIER_FEATURE_UNSUPPORTED,
 };
-use chio_errors::_generated::error_codes::{
-    TRANSACTION_AGENT_WEB_CLAIMS_REMOVED, TRANSACTION_COMMERCE_ORDER_CLAIMS_REMOVED,
-    TRANSACTION_ENTERPRISE_EXPORT_CLAIMS_REMOVED, TRANSACTION_RISK_CLAIMS_REMOVED,
-    TRANSACTION_RUNTIME_SECURITY_CLAIMS_REMOVED, TRANSACTION_TRUST_MARKET_CLAIMS_REMOVED,
-};
-use chio_errors::ErrorCodeSpec;
 
 const PROOF_VERIFY_EXIT_GENERIC: i32 = 1;
 const PROOF_VERIFY_EXIT_REQUIRED_CLAIM_FAILED: i32 = 10;
@@ -107,7 +107,8 @@ const PROOF_VERIFY_EXIT_BY_CODE: &[(&ErrorCodeSpec, i32)] = &[
     (
         &TRANSACTION_VERIFIER_CONTEXT_INVALID,
         PROOF_VERIFY_EXIT_UNSUPPORTED_FEATURE,
-    ),    (
+    ),
+    (
         &TRANSACTION_RUNTIME_SECURITY_CLAIMS_REMOVED,
         PROOF_VERIFY_EXIT_UNSUPPORTED_FEATURE,
     ),
@@ -243,6 +244,10 @@ pub(super) fn map_public_settlement_proof_error(
             &TRANSACTION_ARTIFACT_SCHEMA_INVALID
         }
         Error::UnknownReference(_) => &TRANSACTION_GRAPH_NOT_CLOSED,
+        Error::EmptyTrustSet(_) => &TRANSACTION_VERIFIER_CONTEXT_INVALID,
+        Error::UnresolvedSigner { .. } | Error::SignerKeyMismatch | Error::RoleRefused { .. } => {
+            &TRANSACTION_SIGNATURE_INVALID
+        }
         Error::InvalidProof(message) if is_public_settlement_identity_not_bound_error(message) => {
             &TRANSACTION_IDENTITY_NOT_BOUND
         }
@@ -353,10 +358,6 @@ pub(super) fn verifier_feature_unsupported(message: impl Into<String>) -> CliErr
 
 pub(super) fn verifier_context_invalid(message: impl Into<String>) -> CliError {
     CliError::registry_error(&TRANSACTION_VERIFIER_CONTEXT_INVALID, message)
-}
-
-pub(super) fn authorization_not_bound(message: impl Into<String>) -> CliError {
-    CliError::registry_error(&TRANSACTION_AUTHORIZATION_NOT_BOUND, message)
 }
 
 fn evidence_graph_artifact_spec(message: &str) -> &'static ErrorCodeSpec {
@@ -502,7 +503,7 @@ mod tests {
         );
         assert_typed(
             map_public_settlement_proof_error(chio_web3::error::Web3ContractError::MissingField(
-                "public_settlement.commerce_order_id",
+                "public_settlement.chain_id",
             )),
             &TRANSACTION_ARTIFACT_SCHEMA_INVALID,
             30,

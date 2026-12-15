@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey};
 
 use crate::CliError;
 
@@ -15,6 +15,15 @@ pub fn load_pinned_key_file(
     path: &Path,
     role: AuthorityRole,
 ) -> Result<DisjointRoleKeys, CliError> {
+    load_pinned_keys(path, role).map(|(_, roles)| roles)
+}
+
+/// [`load_pinned_key_file`], also returning the pinned keys in file order
+/// for callers that select among them.
+pub fn load_pinned_keys(
+    path: &Path,
+    role: AuthorityRole,
+) -> Result<(Vec<PublicKey>, DisjointRoleKeys), CliError> {
     let refused = |reason: &dyn std::fmt::Display| {
         CliError::cli_other_error(format!(
             "pinned key file {} refused: {reason}",
@@ -29,5 +38,8 @@ pub fn load_pinned_key_file(
     )
     .map_err(|error| refused(&error))?;
     let text = std::str::from_utf8(&bytes).map_err(|error| refused(&error))?;
-    chio_core::crypto::parse_pinned_key_file_for_role(text, role).map_err(|error| refused(&error))
+    let keys = chio_core::crypto::parse_pinned_key_file(text).map_err(|error| refused(&error))?;
+    let roles = chio_core::crypto::parse_pinned_key_file_for_role(text, role)
+        .map_err(|error| refused(&error))?;
+    Ok((keys, roles))
 }

@@ -120,6 +120,7 @@ pub(crate) use types_cli::{
 };
 pub(crate) use types_cli::{
     FindingChallengeClassArg, FindingCommands, FindingOperatorCommands, FindingPackageCommands,
+    KeyCommands,
 };
 #[path = "cli/chio/types.rs"]
 mod chio_types;
@@ -216,8 +217,8 @@ mod process_host;
 mod runtime_cli;
 pub(crate) use runtime_cli::{
     cmd_api_protect, cmd_check, cmd_mcp_serve, cmd_mcp_serve_http, cmd_run, cmd_start,
-    cmd_trust_revoke, cmd_trust_serve, cmd_trust_status, load_roster_policy,
-    parse_capital_authority_keys, require_federation_identity_keys, require_receipt_db_path,
+    cmd_trust_revoke, cmd_trust_serve, cmd_trust_status, require_federation_identity_keys,
+    require_receipt_db_path,
 };
 #[path = "cli/runtime/trust_reports.rs"]
 mod runtime_trust_reports;

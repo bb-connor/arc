@@ -223,7 +223,11 @@ fn expected_web3(error: &chio_web3::error::Web3ContractError) -> i32 {
         | E::ProofDigestMismatch(_)
         | E::SettlementDigestMismatch(_)
         | E::ProofSignatureInvalid(_)
-        | E::SettlementSignatureInvalid(_) => INTEGRITY,
+        | E::SettlementSignatureInvalid(_)
+        | E::UnresolvedSigner { .. }
+        | E::SignerKeyMismatch
+        | E::RoleRefused { .. } => INTEGRITY,
+        E::EmptyTrustSet(_) => UNSUPPORTED,
         E::InvalidBinding(_)
         | E::InvalidProof(_)
         | E::InvalidSettlement(_)
@@ -248,6 +252,14 @@ fn every_public_settlement_variant_has_its_exit_class() {
         E::ProofSignatureInvalid(text()),
         E::SettlementSignatureInvalid(text()),
         E::InvalidQualificationCase(text()),
+        E::EmptyTrustSet("trust set"),
+        E::UnresolvedSigner {
+            role: chio_core_types::crypto::AuthorityRole::Checkpoint,
+        },
+        E::SignerKeyMismatch,
+        E::RoleRefused {
+            role: chio_core_types::crypto::AuthorityRole::Checkpoint,
+        },
     ];
     assert_classes(samples, expected_web3, map_public_settlement_proof_error);
 }

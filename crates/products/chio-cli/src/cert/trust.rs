@@ -67,6 +67,7 @@ pub(crate) struct CertificateSessionKeys {
 /// The validated, disjoint role sets for one certificate command.
 pub(crate) struct CertificateTrust {
     receipt: Vec<PublicKey>,
+    checkpoint: Vec<PublicKey>,
     has_checkpoint_keys: bool,
     has_capability_keys: bool,
     roles: DisjointRoleKeys,
@@ -104,6 +105,7 @@ impl CertificateTrust {
         })?;
         Ok(Self {
             receipt: receipt.to_vec(),
+            checkpoint: session.checkpoints.checkpoint.clone(),
             has_checkpoint_keys: !session.checkpoints.checkpoint.is_empty(),
             has_capability_keys: !session.capability.is_empty(),
             roles,
@@ -113,6 +115,16 @@ impl CertificateTrust {
     /// The pinned Receipt keys.
     pub(crate) fn receipt_keys(&self) -> &[PublicKey] {
         &self.receipt
+    }
+
+    /// The pinned Checkpoint keys as a key set, `None` when none is pinned.
+    pub(super) fn checkpoint_key_set(&self) -> Result<Option<chio_core::crypto::KeySet>, CliError> {
+        if self.checkpoint.is_empty() {
+            return Ok(None);
+        }
+        chio_core::crypto::KeySet::from_untrusted_keys(self.checkpoint.iter().cloned())
+            .map(Some)
+            .map_err(|error| CliError::policy_error(error.to_string()))
     }
 
     /// The pinned roles, resolved by role for Checkpoint and Capability.

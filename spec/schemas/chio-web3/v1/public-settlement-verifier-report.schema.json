@@ -10,7 +10,6 @@
     "verdict",
     "bundle_id",
     "transaction_passport_id",
-    "commerce_order_id",
     "recomputed_settlement_state",
     "chain_context",
     "public_witness",
@@ -25,7 +24,6 @@
     "verdict": { "enum": ["verified", "failed"] },
     "bundle_id": { "type": "string", "minLength": 1 },
     "transaction_passport_id": { "type": "string", "minLength": 1 },
-    "commerce_order_id": { "type": "string", "minLength": 1 },
     "recomputed_settlement_state": {
       "enum": [
         "pending_dispatch",

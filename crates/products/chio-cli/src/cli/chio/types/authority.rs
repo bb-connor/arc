@@ -64,10 +64,6 @@ pub(crate) enum ChioTrustBundleCommands {
         #[arg(long, value_name = "PATH")]
         workflow_intersection: PathBuf,
 
-        /// Disclosure policy JSON.
-        #[arg(long, value_name = "PATH")]
-        disclosure_policy: PathBuf,
-
         /// Signed revocation checkpoint JSON.
         #[arg(long, value_name = "PATH")]
         checkpoint: PathBuf,

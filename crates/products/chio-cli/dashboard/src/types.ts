@@ -272,52 +272,6 @@ export interface ProofRoomRiskComptrollerReport {
   sanction_reserve_ledger?: ProofRoomRiskSanctionReserveLedgerEntry[]
 }
 
-export interface ProofRoomCommerceOrderContext {
-  schema: 'chio.commerce.order-context.v1'
-  id?: string
-  order_id?: string
-  buyer_subject?: string
-  agent_subject?: string
-  merchant_subject?: string
-  quote_id?: string
-  quote_amount_minor?: number
-  quote_currency?: string
-  current_state?: string
-}
-
-export interface ProofRoomCommercePaymentLifecycle {
-  schema: 'chio.commerce.payment-lifecycle.v1'
-  id?: string
-  order_id?: string
-  merchant_subject?: string
-  psp?: string
-  payment_intent_id?: string
-  amount_minor?: number
-  currency?: string
-  payment_status?: string
-}
-
-export interface ProofRoomCommerceEvent {
-  event_id?: string
-  transition?: string
-  prior_state?: string
-  next_state?: string
-  authority_receipt_ref?: string
-}
-
-export interface ProofRoomCommerceEventLog {
-  schema: 'chio.commerce.event-log.v1'
-  id?: string
-  order_id?: string
-  events?: ProofRoomCommerceEvent[]
-}
-
-export interface ProofRoomCommerceEvidence {
-  orderContext?: ProofRoomCommerceOrderContext
-  paymentLifecycle?: ProofRoomCommercePaymentLifecycle
-  eventLog?: ProofRoomCommerceEventLog
-}
-
 export interface ProofRoomDisclosureCapsule {
   schema: 'chio.disclosure.capsule.v1'
   id?: string
@@ -637,246 +591,6 @@ export interface ProofRoomWorkflowPreflightEvidence {
   report?: ProofRoomWorkflowPreflightReport
 }
 
-export interface ProofRoomEnterpriseExportArtifact {
-  role?: string
-  path?: string
-  sha256?: string
-}
-
-export interface ProofRoomEnterpriseEvidenceExportBundle {
-  schema: 'chio.enterprise.evidence-export-bundle.v1'
-  id?: string
-  issued_at?: string
-  passport_id?: string
-  risk_comptroller_report_ref?: string
-  approval_case_ref?: string
-  bundle_digest?: string
-  artifacts?: ProofRoomEnterpriseExportArtifact[]
-}
-
-export interface ProofRoomEnterpriseFieldClassification {
-  field?: string
-  classification?: string
-  export_action?: string
-}
-
-export interface ProofRoomEnterpriseDataGovernanceReport {
-  schema: 'chio.enterprise.data-governance-report.v1'
-  id?: string
-  issued_at?: string
-  passport_id?: string
-  risk_comptroller_report_ref?: string
-  allowed_regions?: string[]
-  observed_region?: string
-  retention_class?: string
-  legal_hold_status?: string
-  redaction_profile_ref?: string
-  disclosure_capsule_ref?: string
-  leakage_ledger_ref?: string
-  field_classifications?: ProofRoomEnterpriseFieldClassification[]
-}
-
-export interface ProofRoomEnterpriseTelemetryEvent {
-  event_id?: string
-  event_kind?: string
-  artifact_ref?: string
-  artifact_sha256?: string
-}
-
-export interface ProofRoomEnterpriseTelemetryProjection {
-  schema: 'chio.enterprise.telemetry-projection.v1'
-  id?: string
-  issued_at?: string
-  passport_id?: string
-  risk_comptroller_report_ref?: string
-  events?: ProofRoomEnterpriseTelemetryEvent[]
-}
-
-export interface ProofRoomEnterpriseApprovalCase {
-  schema: 'chio.enterprise.approval-case.v1'
-  id?: string
-  issued_at?: string
-  passport_id?: string
-  risk_comptroller_report_ref?: string
-  decision?: string
-  decision_subject?: string
-  approvers?: string[]
-  required_quorum?: number
-  expires_at?: string
-}
-
-export interface ProofRoomEnterpriseControl {
-  control_id?: string
-  control_family?: string
-  claim_ref?: string
-  gate_ref?: string
-}
-
-export interface ProofRoomEnterpriseControlEvidenceMap {
-  schema: 'chio.enterprise.control-evidence-map.v1'
-  id?: string
-  issued_at?: string
-  passport_id?: string
-  risk_comptroller_report_ref?: string
-  controls?: ProofRoomEnterpriseControl[]
-}
-
-export interface ProofRoomEnterpriseEvidence {
-  exportBundle?: ProofRoomEnterpriseEvidenceExportBundle
-  dataGovernanceReport?: ProofRoomEnterpriseDataGovernanceReport
-  telemetryProjection?: ProofRoomEnterpriseTelemetryProjection
-  approvalCase?: ProofRoomEnterpriseApprovalCase
-  controlEvidenceMap?: ProofRoomEnterpriseControlEvidenceMap
-}
-
-export interface ProofRoomTrustMarketCandidate {
-  subject?: string
-  jurisdiction_ref?: string
-  excluded?: boolean
-}
-
-export interface ProofRoomTrustMarketDiscoverySnapshot {
-  schema: 'chio.commerce.provider-discovery-snapshot.v1'
-  id?: string
-  passport_id?: string
-  order_id?: string
-  market_scope?: string
-  provider_candidates?: ProofRoomTrustMarketCandidate[]
-  discovery_authority_ref?: string
-}
-
-export interface ProofRoomTrustMarketRankingResult {
-  provider_subject?: string
-  rank?: number
-  total_score?: number
-}
-
-export interface ProofRoomTrustMarketProviderSelection {
-  schema: 'chio.commerce.provider-selection-report.v1'
-  id?: string
-  passport_id?: string
-  order_id?: string
-  discovery_snapshot_ref?: string
-  selected_provider_subject?: string
-  scorecard_ref?: string
-  sla_commitment_ref?: string
-  risk_report_ref?: string
-  selection_reason_codes?: string[]
-  ranking_results?: ProofRoomTrustMarketRankingResult[]
-}
-
-export interface ProofRoomTrustMarketScoreComponent {
-  component?: string
-  score?: number
-  weight?: number
-  evidence_ref?: string
-  stale?: boolean
-}
-
-export interface ProofRoomTrustMarketScorecard {
-  schema: 'chio.trust.scorecard-snapshot.v1'
-  id?: string
-  subject?: string
-  scope?: string
-  component_scores?: ProofRoomTrustMarketScoreComponent[]
-  computed_score?: number
-  downgrade_reasons?: string[]
-}
-
-export interface ProofRoomTrustMarketReputationImport {
-  schema: 'chio.trust.reputation-import-report.v1'
-  id?: string
-  subject?: string
-  source_network?: string
-  issuer?: string
-  local_weight?: number
-  import_verdict?: string
-  usage?: string
-}
-
-export interface ProofRoomTrustMarketMetricDefinition {
-  metric?: string
-  target?: number
-  unit?: string
-}
-
-export interface ProofRoomTrustMarketSlaCommitment {
-  schema: 'chio.commerce.sla-commitment.v1'
-  id?: string
-  order_id?: string
-  provider_subject?: string
-  buyer_subject?: string
-  service_scope?: string
-  collateral_position_ref?: string
-  guarantee_decision_ref?: string
-  metric_definitions?: ProofRoomTrustMarketMetricDefinition[]
-}
-
-export interface ProofRoomTrustMarketMetricResult {
-  metric?: string
-  value?: number
-  unit?: string
-  passed?: boolean
-}
-
-export interface ProofRoomTrustMarketSlaPerformance {
-  schema: 'chio.commerce.sla-performance-report.v1'
-  id?: string
-  sla_ref?: string
-  order_id?: string
-  provider_subject?: string
-  computed_metric_results?: ProofRoomTrustMarketMetricResult[]
-  breach_verdict?: string
-}
-
-export interface ProofRoomTrustMarketCollateralPosition {
-  schema: 'chio.risk.collateral-position-report.v1'
-  id?: string
-  subject?: string
-  order_id?: string
-  currency_or_asset?: string
-  amount?: number
-  source_type?: string
-  available_amount?: number
-}
-
-export interface ProofRoomTrustMarketGuaranteeDecision {
-  schema: 'chio.risk.guarantee-decision.v1'
-  id?: string
-  order_id?: string
-  provider_subject?: string
-  beneficiary_subject?: string
-  guarantee_type?: string
-  maximum_remedy?: number
-  currency?: string
-  backing_refs?: string[]
-  adjudication_jurisdiction_ref?: string
-  verdict?: string
-}
-
-export interface ProofRoomTrustMarketJurisdictionReceipt {
-  schema: 'chio.risk.adjudication-jurisdiction-receipt.v1'
-  id?: string
-  jurisdiction_id?: string
-  order_id?: string
-  policy_ref?: string
-  covered_dispute_types?: string[]
-  adjudicator_subjects?: string[]
-  slash_authority_refs?: string[]
-}
-
-export interface ProofRoomTrustMarketEvidence {
-  discoverySnapshot?: ProofRoomTrustMarketDiscoverySnapshot
-  providerSelection?: ProofRoomTrustMarketProviderSelection
-  scorecard?: ProofRoomTrustMarketScorecard
-  reputationImport?: ProofRoomTrustMarketReputationImport
-  slaCommitment?: ProofRoomTrustMarketSlaCommitment
-  slaPerformance?: ProofRoomTrustMarketSlaPerformance
-  collateralPosition?: ProofRoomTrustMarketCollateralPosition
-  guaranteeDecision?: ProofRoomTrustMarketGuaranteeDecision
-  jurisdictionReceipt?: ProofRoomTrustMarketJurisdictionReceipt
-}
-
 export interface ProofRoomRuntimeExecutionLease {
   schema: 'chio.runtime.execution-lease.v1'
   lease_id?: string
@@ -1090,7 +804,6 @@ export interface ProofRoomPublicSettlementProofBundle {
   schema: 'chio.web3-settlement-proof-bundle.v1'
   bundle_id?: string
   transaction_passport_id?: string
-  commerce_order_id?: string
   chain_id?: string
   required_confirmations?: number
   observed_confirmations?: number
@@ -1106,7 +819,6 @@ export interface ProofRoomPublicSettlementVerifierReport {
   verdict?: string
   bundle_id?: string
   transaction_passport_id?: string
-  commerce_order_id?: string
   recomputed_settlement_state?: string
   chain_context?: {
     chain_id?: string
@@ -1152,56 +864,18 @@ export interface ProofRoomPublicSettlementVerifierReport {
   verified_claims?: string[]
 }
 
-export interface ProofRoomAgentWebEnvelope {
-  schema: 'chio.agent-web-proof-envelope.v1'
-  envelope_id?: string
-  transaction_passport_ref?: string
-  source_protocol?: string
-  source_protocol_version?: string
-  external_subject?: string
-  external_subject_path?: string
-  external_subject_digest?: string
-  external_subject_signature_ref?: string
-  projection_manifest_ref?: string
-  chio_claim_refs?: string[]
-  receipt_refs?: string[]
-  agent_web_passport_scope_sha256?: string
-  limitations?: string[]
-}
-
-export interface ProofRoomAgentWebProjectionManifest {
-  schema: 'chio.agent-web.external-projection-manifest.v1'
-  projection_id?: string
-  source_protocol?: string
-  source_version?: string
-  digest_algorithm?: string
-  signature_algorithm?: string
-  requires_external_signature?: boolean
-  unsupported_claims?: string[]
-  copy_limitations?: string[]
-}
-
-export interface ProofRoomAgentWebProjection {
-  envelope: ProofRoomAgentWebEnvelope
-  projectionManifest?: ProofRoomAgentWebProjectionManifest
-}
-
 export interface ProofRoomStaticBundle {
   manifest: ProofRoomBundleManifest
   loadReport: ProofRoomLoadReport
   verifierReport: ProofRoomCanonicalVerifierReport
-  commerceEvidence?: ProofRoomCommerceEvidence
   disclosureEvidence?: ProofRoomDisclosureEvidence
   swarmEvidence?: ProofRoomSwarmEvidence
   workflowPreflightEvidence?: ProofRoomWorkflowPreflightEvidence
-  enterpriseEvidence?: ProofRoomEnterpriseEvidence
-  trustMarketEvidence?: ProofRoomTrustMarketEvidence
   runtimeEvidence?: ProofRoomRuntimeEvidence
   cryptoContextEvidence?: ProofRoomCryptoContextEvidence
   publicSettlementProof?: ProofRoomPublicSettlementProofBundle
   publicSettlementVerifierReport?: ProofRoomPublicSettlementVerifierReport
   riskReport?: ProofRoomRiskComptrollerReport
-  agentWebProjections?: ProofRoomAgentWebProjection[]
 }
 
 export type AnalyticsTimeBucket = 'hour' | 'day'

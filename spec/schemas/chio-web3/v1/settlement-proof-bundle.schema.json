@@ -8,7 +8,6 @@
     "schema",
     "bundle_id",
     "transaction_passport_id",
-    "commerce_order_id",
     "order_binding",
     "chain_id",
     "settlement_receipt",
@@ -24,7 +23,6 @@
     "schema": { "const": "chio.web3-settlement-proof-bundle.v1" },
     "bundle_id": { "type": "string", "minLength": 1 },
     "transaction_passport_id": { "type": "string", "minLength": 1 },
-    "commerce_order_id": { "type": "string", "minLength": 1 },
     "order_binding": { "$ref": "#/$defs/orderBinding" },
     "chain_id": { "$ref": "#/$defs/chainId" },
     "settlement_receipt": { "$ref": "#/$defs/settlementReceipt" },
@@ -78,7 +76,6 @@
       "additionalProperties": false,
       "required": [
         "transaction_passport_id",
-        "commerce_order_id",
         "chain_id",
         "settlement_rail_id",
         "custody_provider_id",
@@ -90,7 +87,6 @@
       ],
       "properties": {
         "transaction_passport_id": { "type": "string", "minLength": 1 },
-        "commerce_order_id": { "type": "string", "minLength": 1 },
         "chain_id": { "$ref": "#/$defs/chainId" },
         "settlement_rail_id": { "type": "string", "minLength": 1 },
         "custody_provider_id": { "type": "string", "minLength": 1 },

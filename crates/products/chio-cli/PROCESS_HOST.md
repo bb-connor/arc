@@ -88,24 +88,27 @@ information-flow runtime are refused by this process-host profile.
         {"server_id": "reports", "tool_name": "publish"}
       ],
       "budget_share_bps": 3000
-    },
-    {
-      "id": "publisher",
-      "parent": "editor",
-      "subject_seed_file": "/private/operator/publisher.subject.seed",
-      "tools": [{"server_id": "reports", "tool_name": "publish"}],
-      "budget_share_bps": 1000
     }
   ]
 }
 ```
 
 Parents precede children. The automatically created `root` has the policy's
-default scope. Child and grandchild capabilities carry the original signed
-ancestor evidence and are checked by the process runtime and kernel. Budget
-shares are basis points of the root allocation; a child's share cannot exceed
-its parent's, and sibling shares cannot overallocate their parent. Cancelled
-processes retain their shares and consume their process slots.
+default scope. Child capabilities carry the original signed ancestor evidence
+and are checked by the process runtime and kernel. Budget shares are basis
+points of the root allocation; a child's share cannot exceed its parent's, and
+sibling shares cannot overallocate their parent. A child that omits
+`budget_share_bps` takes its parent's whole budget. Cancelled processes retain
+their shares and consume their process slots.
+
+Only a child of `root` may narrow its parent's tools or set a budget share.
+Below that depth a child must be a plain delegation: its tools equal its
+parent's scope, it sets no budget share, and its parent is itself plain and
+outside an aggregate invocation family. Anything else is refused at
+initialization or spawn with `PROCESS_ATTENUATED_CHILD_TOO_DEEP`, which names
+the reason. Spawned children always carry a share, so only children of `root`
+can spawn. A narrowing hop below `root` needs per-hop scope witnesses that the
+capability format does not carry yet.
 
 Each process identity is an operator-provisioned `subject` role seed file
 named in the host config. The kernel signs with three role seed files:
@@ -193,53 +196,12 @@ private tool results. Signed receipts still need independent verification.
 
 ## Move or restore host state
 
-The state directory path must contain no symlinked components; relocation refuses directory nesting deeper than 64 levels below that root.
-
 The authority store binds itself to its path and to the inodes of its
 database and serving lock, so a copied or restored state directory refuses
-to serve. Relocation is the supported way to move that binding. With the host
-stopped:
-
-```bash
-chio process export --state /private/host
-cp -a /private/host /new/private/host
-chio process import --state /new/private/host
-```
-
-`export` folds every application database's write-ahead log into its main
-file, retires the authority where it is, and writes `relocation.json`: the
-sealed commit chain heads and a SHA-256 digest of every file that must travel.
-From that moment the original directory refuses to serve or run until it is
-imported in place. Repeating export verifies and returns the same seal, so a
-failed manifest write can be resumed without retiring a second lineage.
-Export rejects an unsupported host ABI and unreadable files before retirement.
-Copy the directory with any tool that preserves
-regular files and their modes; the host lock and live sockets are excluded.
-`import` verifies the application and authority files against the manifest,
-proves the copied authority reproduces the sealed heads exactly, replaces the lock artifacts
-with fresh ones bound to the new location, records the import, and removes
-the manifest. `serve`, `run`, `status` and the offline commands then work at
-the new path, and interrupted workers resume their original operations with
-their original receipts.
-
-Copied lock artifacts are replaced before the database commit and may be
-partially replaced when an import fails. They do not authenticate the new
-location; the verified authority database and seal do. Repeating import
-rebuilds them while that database still matches the export.
-
-If import stops after its database commit, repeating it with the retained
-manifest finishes the anchor, path marker and manifest removal at that same
-location. Application files are verified on every attempt. A retry cannot
-re-anchor an imported copy elsewhere or reuse a seal after the host has served.
-
-Keep the policy file, worker programs and application directories reachable
-at the paths recorded in the host and its run plan; the plan binding is
-unchanged by relocation. A copy taken before the export, or one that drifted
-from the manifest, is refused. Importing the same copy twice creates two
-lineages that share history only up to the seal; destroy the source copy
-after a successful import. Relocation moves state within one process ABI
-only: `export` records the ABI and `import` refuses another, and the schema
-version checks still apply at the new location.
+to serve. `chio process export` and `chio process import` currently refuse
+with `PROCESS_HOST_RELOCATION_UNAVAILABLE`: moving that binding needs
+production durable-admission custody, which is a known gap. Keep a host at
+the path where it was initialized.
 
 ## Process ABI
 
@@ -247,10 +209,10 @@ Every surface an application or operator depends on is covered by one
 declared compatibility contract, `chio.process.abi.v1`, exported by the
 `chio-process` crate as `PROCESS_ABI`: the process journal schema with its
 checkpoint and blob bounds, the worker protocol `chio.process.v1` with its
-bootstrap and connection descriptors, the host configuration, the run plan,
-the status, log and report documents, and the relocation manifest. `init`
+bootstrap and connection descriptors, the host configuration, the run plan
+and the status, log and report documents. `init`
 records the ABI and the build that wrote the state in `host.json`; `serve`,
-`run`, `credential`, `revoke`, `cancel`, `export` and `import` refuse state
+`run`, `credential`, `revoke` and `cancel` refuse state
 recorded under another ABI, `status` reports the recorded and the serving
 ABI, and every connection descriptor names the ABI its worker is speaking.
 An incompatible change to any covered surface is a new ABI; state never

@@ -1770,14 +1770,6 @@
         },
         {
           "kind": "rust_test",
-          "ref": "crates/economy/chio-web3/src/tests.rs::public_settlement_proof_rejects_missing_commerce_order_binding"
-        },
-        {
-          "kind": "rust_test",
-          "ref": "crates/economy/chio-web3/src/tests.rs::public_settlement_proof_rejects_mismatched_commerce_order_evidence_ref"
-        },
-        {
-          "kind": "rust_test",
           "ref": "crates/economy/chio-web3/src/tests.rs::public_settlement_proof_rejects_order_binding_settlement_tx_mismatch"
         },
         {
@@ -1787,14 +1779,6 @@
         {
           "kind": "positive_fixture",
           "ref": "fixtures/proof-room/public-settlement/valid-offline-finality/settlement-proof-bundle.json"
-        },
-        {
-          "kind": "negative_fixture",
-          "ref": "fixtures/proof-room/public-settlement/negatives/missing-commerce-order-binding.json"
-        },
-        {
-          "kind": "negative_fixture",
-          "ref": "fixtures/proof-room/public-settlement/negatives/order-evidence-mismatch.json"
         },
         {
           "kind": "schema",

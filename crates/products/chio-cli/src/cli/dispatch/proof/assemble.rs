@@ -334,11 +334,6 @@ fn evidence_role_for_schema(path: &str, schema: &str) -> String {
         "chio.swarm.budget-pool.v1" => "swarm-budget-pool".to_string(),
         "chio.swarm.join-receipt.v1" => "swarm-join-receipt".to_string(),
         "chio.swarm.route-plan-receipt.v1" => "swarm-route-plan-receipt".to_string(),
-        "chio.enterprise.data-governance-report.v1" => "data-governance-report".to_string(),
-        "chio.enterprise.evidence-export-bundle.v1" => "evidence-export-bundle".to_string(),
-        "chio.enterprise.telemetry-projection.v1" => "telemetry-projection".to_string(),
-        "chio.enterprise.approval-case.v1" => "approval-case".to_string(),
-        "chio.enterprise.control-evidence-map.v1" => "control-evidence-map".to_string(),
         "chio.web3-settlement-proof-bundle.v1" => "public-settlement-proof-bundle".to_string(),
         _ => schema
             .trim_start_matches("chio.")

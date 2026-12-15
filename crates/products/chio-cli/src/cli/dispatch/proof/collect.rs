@@ -15,7 +15,7 @@ const PROOF_ROOM_PENDING_BUNDLE_SIGNATURE_PATH: &str = ".bundle-signature.dsse.j
 const PROOF_ROOM_TRUST_ROOTS_PATH: &str = "artifacts/authority/trust-roots.json";
 const PROOF_ROOM_TRUST_ROOTS_SCHEMA: &str = "chio.proof.first-run.trust-roots.v1";
 const CHIO_RECEIPT_SCHEMA: &str = "chio.receipt.v1";
-const RECEIPT_EVIDENCE_SCHEMA: &str = "chio.proof-room.receipt-evidence.v1";
+pub(super) const RECEIPT_EVIDENCE_SCHEMA: &str = "chio.proof-room.receipt-evidence.v1";
 const RUNTIME_TERMINAL_RECEIPT_SCHEMA: &str = "chio.runtime.terminal-receipt.v1";
 const REPORT_HASH_MISMATCH_NEGATIVE_ID: &str = "report-hash-mismatch";
 const REPORT_HASH_MISMATCH_NEGATIVE_PATH: &str = "negatives/report-hash-mismatch.json";
@@ -127,6 +127,22 @@ pub(super) fn seal_generated_fixture_bundle(
         kind,
         bundle,
         None,
+        SealVerificationMode::IsolatedFixture,
+        signers,
+    )
+}
+
+/// Seal a generated public fixture bundle under its catalog `fixture_id`.
+pub(super) fn seal_public_fixture_bundle(
+    kind: ProofCollectKind,
+    bundle: &Path,
+    fixture_id: &str,
+    signers: &ProofBundleSigners,
+) -> Result<serde_json::Value, CliError> {
+    seal_collected_proof_bundle_with_fixture_id(
+        kind,
+        bundle,
+        Some(fixture_id),
         SealVerificationMode::IsolatedFixture,
         signers,
     )
