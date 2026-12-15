@@ -1,5 +1,8 @@
 use std::process::Command;
 
+use std::sync::Arc;
+
+use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_core::Keypair;
 use chio_manifest::{
     sign_manifest, ToolAnnotations, ToolDefinition, ToolFlowDeclaration, ToolManifest,
@@ -42,13 +45,19 @@ fn mcp_serve_rejects_flow_before_store_acquisition_and_launch_policy_loading() {
             }],
             server_tools: Vec::new(),
             required_permissions: None,
-            public_key: signer.public_key().to_hex(),
+            signer: signer.public_key().id(),
         };
         let manifest_path = directory.path().join("signed-manifest.json");
         std::fs::write(
             &manifest_path,
-            serde_json::to_vec(&sign_manifest(&manifest, &signer).test_unwrap("sign manifest"))
-                .test_unwrap("serialize signed manifest"),
+            serde_json::to_vec(
+                &sign_manifest(
+                    &manifest,
+                    &RoleSigner::new(AuthorityRole::Manifest, Arc::new(signer.clone())),
+                )
+                .test_unwrap("sign manifest"),
+            )
+            .test_unwrap("serialize signed manifest"),
         )
         .test_unwrap("write signed manifest");
         let admission_path = directory.path().join("admission.sqlite3");
@@ -64,10 +73,10 @@ fn mcp_serve_rejects_flow_before_store_acquisition_and_launch_policy_loading() {
             .arg(&policy_path)
             .args(["--server-id", "startup-fixture", "--signed-manifest"])
             .arg(&manifest_path)
-            .args(["--manifest-public-key", &signer.public_key().to_hex()])
+            .args(["--manifest-public-key", &signer.public_key().to_text()])
             .arg("--cage-policy")
             .arg(directory.path().join("absent-cage-policy.json"))
-            .args(["--cage-policy-signer", &signer.public_key().to_hex(), "--"])
+            .args(["--cage-policy-signer", &signer.public_key().to_text(), "--"])
             .arg(env!("CARGO_BIN_EXE_chio"))
             .output()
             .test_unwrap("invoke public MCP serve startup");

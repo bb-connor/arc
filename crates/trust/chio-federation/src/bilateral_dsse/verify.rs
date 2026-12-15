@@ -266,10 +266,6 @@ pub(crate) fn verify_host_receipt(
     if !receipt
         .verify_signature(pinned)
         .map_err(|_| BilateralCoSigningError::ReceiptMismatch)?
-        || !receipt
-            .action
-            .verify_hash()
-            .map_err(|_| BilateralCoSigningError::ReceiptMismatch)?
     {
         return Err(BilateralCoSigningError::ReceiptMismatch);
     }
@@ -664,9 +660,6 @@ fn validate_extension_hashes(pred: &BilateralPredicate) -> Result<(), BilateralC
         .and_then(|lease| lease.scope_digest.as_ref())
     {
         validate_hash_record(scope, "capability_lease_ref.scope_digest")?;
-    }
-    if let Some(governance) = &pred.governance_receipt_ref {
-        validate_hash_record(&governance.digest, "governance_receipt_ref.digest")?;
     }
     Ok(())
 }

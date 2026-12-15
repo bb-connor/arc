@@ -51,12 +51,28 @@ capabilities:
             fixed: FixedClock::from_millis(epoch),
             unavailable: AtomicBool::new(false),
         });
-        let host = kernel_with_clock(directory.path(), loaded, true, None, clock.clone())?;
+        let kernel_roles = crate::KernelRoleSeedFiles::fresh_for_tests(directory.path());
+        let receipt_key = kernel_roles.receipt_key.clone().ok_or("receipt key")?;
+        let capability_key = kernel_roles
+            .capability_key
+            .clone()
+            .ok_or("capability key")?;
+        let receipt_trust = chio_control_plane::test_keys::receipt_trust(&[receipt_key])
+            .map_err(|error| -> Box<dyn std::error::Error> { error })?;
+        let host = kernel_with_clock(
+            directory.path(),
+            loaded,
+            true,
+            None,
+            clock.clone(),
+            &receipt_trust,
+            &kernel_roles,
+        )?;
         let subject = Keypair::generate().public_key();
         let token = host.kernel.issue_capability(&subject, scope.clone(), 60)?;
         assert_eq!(token.issued_at, epoch / 1000);
         assert_eq!(token.expires_at, epoch / 1000 + 60);
-        assert!(token.verify_integrity_embedded_key()?);
+        assert!(token.verify_signature(&capability_key)?);
         clock.unavailable.store(true, Ordering::SeqCst);
         assert!(host.kernel.issue_capability(&subject, scope, 60).is_err());
         assert!(host.kernel.revoke_capability(&token.id).is_err());

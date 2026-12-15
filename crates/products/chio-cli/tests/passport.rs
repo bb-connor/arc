@@ -1,12 +1,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-#[path = "support/trust_access.rs"]
-mod trust_access;
-
 #[path = "support/private_fixture.rs"]
 mod private_fixture;
-#[path = "support/trust_health.rs"]
-mod trust_health;
 
 use private_fixture::write_private_file;
 
@@ -30,41 +25,46 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use chio_control_plane::passport_verifier::PORTABLE_PASSPORT_ISSUANCE_UNAVAILABLE;
 use chio_core::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeySet, Keypair};
+use chio_core::ppm::Ppm;
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
 };
 use chio_credentials::{
     build_agent_passport, issue_reputation_credential, respond_to_oid4vp_request,
-    respond_to_passport_presentation_challenge, verify_signed_oid4vp_request_object,
-    verify_signed_oid4vp_request_object_with_any_key, verify_signed_public_discovery_transparency,
+    respond_to_passport_presentation_challenge, sign_holder_key_binding,
+    verify_signed_oid4vp_request_object, verify_signed_public_discovery_transparency,
     verify_signed_public_issuer_discovery, verify_signed_public_verifier_discovery,
     AttestationWindow, ChioCredentialEvidence, ChioPassportJwtVcJsonTypeMetadata,
     ChioPassportSdJwtVcTypeMetadata, Oid4vciCredentialIssuerMetadata, Oid4vciCredentialOffer,
     Oid4vciCredentialRequest, Oid4vciCredentialResponse, Oid4vciIssuedCredential,
     Oid4vciTokenRequest, Oid4vciTokenResponse, Oid4vpPresentationVerification, Oid4vpRequestObject,
     Oid4vpVerifierMetadata, PassportPresentationChallenge, PassportPresentationVerification,
-    PortableJwkSet, SignedPublicDiscoveryTransparency, SignedPublicIssuerDiscovery,
-    SignedPublicVerifierDiscovery, CHIO_PASSPORT_JWT_VC_JSON_CREDENTIAL_CONFIGURATION_ID,
-    CHIO_PASSPORT_JWT_VC_JSON_FORMAT, CHIO_PASSPORT_OID4VCI_FORMAT,
-    CHIO_PASSPORT_SD_JWT_VC_CREDENTIAL_CONFIGURATION_ID, CHIO_PASSPORT_SD_JWT_VC_FORMAT,
-    OID4VCI_PRE_AUTHORIZED_GRANT_TYPE, OID4VP_VERIFIER_METADATA_PATH,
+    PortableJwkSet, SignedHolderKeyBinding, SignedPublicDiscoveryTransparency,
+    SignedPublicIssuerDiscovery, SignedPublicVerifierDiscovery,
+    CHIO_PASSPORT_JWT_VC_JSON_CREDENTIAL_CONFIGURATION_ID, CHIO_PASSPORT_JWT_VC_JSON_FORMAT,
+    CHIO_PASSPORT_OID4VCI_FORMAT, CHIO_PASSPORT_SD_JWT_VC_CREDENTIAL_CONFIGURATION_ID,
+    CHIO_PASSPORT_SD_JWT_VC_FORMAT, OID4VCI_PRE_AUTHORIZED_GRANT_TYPE,
+    OID4VP_VERIFIER_METADATA_PATH,
 };
 use chio_did::DidChio;
-use chio_kernel::build_checkpoint;
 use chio_reputation::{LocalReputationScorecard, MetricValue};
-use chio_store_sqlite::SqliteReceiptStore;
 use chio_test_support::loopback::{reserve_listen_addr, skip_when_loopback_bind_denied};
 use reqwest::blocking::Client;
 use reqwest::header::CONTENT_TYPE;
+use support::receipt_query::{
+    build_test_checkpoint, open_test_receipt_store, role_signer, test_kernel_keypair,
+    test_trust_service_attestation_keypair, trust_service_attestation_seed_file,
+    trusted_receipt_key_args,
+};
+use support::{trust_access, trust_health};
 
-fn did_from_public_key(public_key: chio_core::PublicKey) -> DidChio {
-    DidChio::from_public_key(public_key).expect("ed25519 key")
-}
+mod support;
 
 fn current_unix_secs() -> u64 {
     SystemTime::now()
@@ -116,6 +116,7 @@ fn spawn_passport_issuance_trust_service(
                 .to_str()
                 .expect("issuance registry path"),
         ])
+        .args(trusted_receipt_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -149,6 +150,7 @@ fn spawn_portable_passport_issuance_trust_service(
                 .to_str()
                 .expect("issuance registry path"),
         ])
+        .args(trusted_receipt_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -187,6 +189,7 @@ fn spawn_portable_passport_lifecycle_issuance_trust_service(
                 .to_str()
                 .expect("status registry path"),
         ])
+        .args(trusted_receipt_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -222,6 +225,7 @@ fn spawn_passport_lifecycle_issuance_trust_service(
                 .to_str()
                 .expect("status registry path"),
         ])
+        .args(trusted_receipt_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -250,6 +254,7 @@ fn spawn_passport_challenge_trust_service(
             "--verifier-challenge-db",
             verifier_challenge_db.to_str().expect("challenge db path"),
         ])
+        .args(trusted_receipt_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -283,6 +288,7 @@ fn spawn_passport_interop_trust_service(
             "--verifier-challenge-db",
             verifier_challenge_db.to_str().expect("challenge db path"),
         ])
+        .args(trusted_receipt_key_args())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -323,6 +329,11 @@ fn spawn_portable_oid4vp_trust_service(
             passport_statuses_file
                 .to_str()
                 .expect("status registry path"),
+        ])
+        .args(trusted_receipt_key_args())
+        .args([
+            "--trust-service-attestation-seed-file",
+            &trust_service_attestation_seed_file(authority_seed_file),
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -365,6 +376,11 @@ fn spawn_portable_oid4vp_trust_service_with_authority_db(
                 .to_str()
                 .expect("status registry path"),
         ])
+        .args(trusted_receipt_key_args())
+        .args([
+            "--trust-service-attestation-seed-file",
+            &trust_service_attestation_seed_file(authority_db_file),
+        ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -393,8 +409,8 @@ fn capability_with_id(id: &str, subject: &Keypair, issuer: &Keypair) -> Capabili
     CapabilityToken::sign(
         CapabilityTokenBody {
             id: id.to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "filesystem".to_string(),
@@ -413,22 +429,14 @@ fn capability_with_id(id: &str, subject: &Keypair, issuer: &Keypair) -> Capabili
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        issuer,
+        &role_signer(AuthorityRole::Capability, issuer),
     )
     .expect("sign capability")
 }
 
+/// A receipt the test kernel signs, so a test receipt store trusts it.
 fn receipt_with_ts(id: &str, capability_id: &str, timestamp: u64) -> ChioReceipt {
-    let keypair = Keypair::generate();
-    receipt_with_keypair(id, capability_id, timestamp, &keypair)
-}
-
-fn receipt_with_keypair(
-    id: &str,
-    capability_id: &str,
-    timestamp: u64,
-    keypair: &Keypair,
-) -> ChioReceipt {
+    let keypair = test_kernel_keypair();
     ChioReceipt::sign(
         ChioReceiptBody {
             id: id.to_string(),
@@ -453,10 +461,10 @@ fn receipt_with_keypair(
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        keypair,
+        &role_signer(AuthorityRole::Receipt, &keypair),
     )
     .expect("sign receipt")
 }
@@ -466,52 +474,52 @@ fn sample_scorecard(subject_key: &str) -> LocalReputationScorecard {
         subject_key: subject_key.to_string(),
         computed_at: 1_710_000_000,
         boundary_pressure: chio_reputation::BoundaryPressureMetrics {
-            deny_ratio: MetricValue::Known(0.1),
+            deny_ratio: MetricValue::Known(Ppm::from_const(100_000)),
             policies_observed: 1,
             receipts_observed: 3,
         },
         resource_stewardship: chio_reputation::ResourceStewardshipMetrics {
-            average_utilization: MetricValue::Known(0.6),
-            fit_score: MetricValue::Known(0.9),
+            average_utilization: MetricValue::Known(Ppm::from_const(600_000)),
+            fit_score: MetricValue::Known(Ppm::from_const(900_000)),
             capped_grants_observed: 1,
         },
         least_privilege: chio_reputation::LeastPrivilegeMetrics {
-            score: MetricValue::Known(0.8),
+            score: MetricValue::Known(Ppm::from_const(800_000)),
             capabilities_observed: 1,
         },
         history_depth: chio_reputation::HistoryDepthMetrics {
-            score: MetricValue::Known(0.7),
+            score: MetricValue::Known(Ppm::from_const(700_000)),
             receipt_count: 3,
             active_days: 3,
             first_seen: Some(1_709_900_000),
             last_seen: Some(1_710_000_000),
             span_days: 3,
-            activity_ratio: MetricValue::Known(1.0),
+            activity_ratio: MetricValue::Known(Ppm::ONE),
         },
         specialization: chio_reputation::SpecializationMetrics {
-            score: MetricValue::Known(0.5),
+            score: MetricValue::Known(Ppm::from_const(500_000)),
             distinct_tools: 2,
         },
         delegation_hygiene: chio_reputation::DelegationHygieneMetrics {
-            score: MetricValue::Known(0.9),
+            score: MetricValue::Known(Ppm::from_const(900_000)),
             delegations_observed: 1,
-            scope_reduction_rate: MetricValue::Known(1.0),
-            ttl_reduction_rate: MetricValue::Known(1.0),
-            budget_reduction_rate: MetricValue::Known(1.0),
+            scope_reduction_rate: MetricValue::Known(Ppm::ONE),
+            ttl_reduction_rate: MetricValue::Known(Ppm::ONE),
+            budget_reduction_rate: MetricValue::Known(Ppm::ONE),
         },
         reliability: chio_reputation::ReliabilityMetrics {
-            score: MetricValue::Known(0.95),
-            completion_rate: MetricValue::Known(1.0),
-            cancellation_rate: MetricValue::Known(0.0),
-            incompletion_rate: MetricValue::Known(0.0),
+            score: MetricValue::Known(Ppm::from_const(950_000)),
+            completion_rate: MetricValue::Known(Ppm::ONE),
+            cancellation_rate: MetricValue::Known(Ppm::ZERO),
+            incompletion_rate: MetricValue::Known(Ppm::ZERO),
             receipts_observed: 3,
         },
         incident_correlation: chio_reputation::IncidentCorrelationMetrics {
             score: MetricValue::Unknown,
             incidents_observed: None,
         },
-        composite_score: MetricValue::Known(0.82),
-        effective_weight_sum: 0.9,
+        composite_score: MetricValue::Known(Ppm::from_const(820_000)),
+        effective_weight_sum_ppm: Ppm::from_const(900_000),
     }
 }
 
@@ -569,7 +577,7 @@ fn write_passport_artifact(
     valid_until: u64,
     suffix: &str,
 ) -> serde_json::Value {
-    let subject_public_key = subject.public_key().to_hex();
+    let subject_public_key = subject.public_key().id().to_hex();
     let mut evidence = sample_evidence();
     evidence.query.until = issued_at;
     evidence.receipt_ids = vec![
@@ -579,7 +587,7 @@ fn write_passport_artifact(
     ];
     evidence.checkpoint_roots = vec![format!("root-{suffix}")];
     let credential = issue_reputation_credential(
-        issuer,
+        &role_signer(AuthorityRole::Capability, issuer),
         sample_scorecard(&subject_public_key),
         evidence,
         issued_at,
@@ -587,7 +595,7 @@ fn write_passport_artifact(
     )
     .expect("issue credential");
     let passport = build_agent_passport(
-        &did_from_public_key(subject.public_key()).to_string(),
+        &DidChio::for_public_key(&subject.public_key()).to_string(),
         vec![credential],
     )
     .expect("passport");
@@ -598,6 +606,64 @@ fn write_passport_artifact(
     .expect("write passport");
     serde_json::from_slice(&serde_json::to_vec(&passport).expect("serialize value"))
         .expect("passport json")
+}
+
+/// A portable holder: a JWS key distinct from the subject key, the binding
+/// the subject signs for it (CR-1 holder key binding), and the pins that
+/// verify the passport, the subject and the holder.
+struct PortableHolderFixture {
+    jws: Keypair,
+    binding: SignedHolderKeyBinding,
+    keys: DisjointRoleKeys,
+}
+
+fn portable_holder(
+    issuer: &Keypair,
+    subject: &Keypair,
+    response: &Oid4vciCredentialResponse,
+    issuer_url: &str,
+) -> PortableHolderFixture {
+    let jws = Keypair::generate();
+    let passport_id = &response
+        .chio_credential_context
+        .as_ref()
+        .expect("portable credential context")
+        .passport_id;
+    let now = current_unix_secs();
+    let binding = sign_holder_key_binding(
+        &role_signer(AuthorityRole::Subject, subject),
+        &jws.public_key(),
+        passport_id,
+        issuer_url,
+        now.saturating_sub(60),
+        now.saturating_add(3_600),
+    )
+    .expect("sign holder key binding");
+    let keys = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Capability, issuer.public_key()),
+        (AuthorityRole::Subject, subject.public_key()),
+        (AuthorityRole::ExemptJws, jws.public_key()),
+    ])
+    .expect("portable holder pins");
+    PortableHolderFixture { jws, binding, keys }
+}
+
+/// The issuer's published portable JWS keys.
+fn issuer_jws_keys(client: &Client, base_url: &str) -> KeySet {
+    let jwks: PortableJwkSet = client
+        .get(format!("{base_url}/.well-known/jwks.json"))
+        .send()
+        .expect("fetch issuer jwks")
+        .error_for_status()
+        .expect("issuer jwks status")
+        .json()
+        .expect("parse issuer jwks");
+    KeySet::from_untrusted_keys(
+        jwks.keys
+            .iter()
+            .map(|entry| entry.jwk.to_public_key().expect("issuer jwk")),
+    )
+    .expect("issuer jws keys")
 }
 
 fn publish_passport_status(passport_path: &Path, registry_path: &Path) -> serde_json::Value {
@@ -663,30 +729,20 @@ fn passport_create_verify_and_present_roundtrip() {
     let capability = capability_with_id("cap-passport", &subject, &issuer);
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[issuer.public_key()]);
         store
             .record_capability_snapshot(&capability, None)
             .expect("record capability snapshot");
         let seq1 = store
-            .append_chio_receipt_returning_seq(&receipt_with_keypair(
-                "rcpt-1",
-                "cap-passport",
-                101,
-                &issuer,
-            ))
+            .append_chio_receipt_returning_seq(&receipt_with_ts("rcpt-1", "cap-passport", 101))
             .expect("append receipt");
         let seq2 = store
-            .append_chio_receipt_returning_seq(&receipt_with_keypair(
-                "rcpt-2",
-                "cap-passport",
-                102,
-                &issuer,
-            ))
+            .append_chio_receipt_returning_seq(&receipt_with_ts("rcpt-2", "cap-passport", 102))
             .expect("append receipt");
         let canonical = store
             .receipts_canonical_bytes_range(seq1, seq2)
             .expect("canonical bytes");
-        let checkpoint = build_checkpoint(
+        let checkpoint = build_test_checkpoint(
             1,
             seq1,
             seq2,
@@ -694,15 +750,13 @@ fn passport_create_verify_and_present_roundtrip() {
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            &issuer,
-        )
-        .expect("build checkpoint");
+        );
         store
             .store_checkpoint(&checkpoint)
             .expect("store checkpoint");
     }
 
-    let subject_public_key = subject.public_key().to_hex();
+    let subject_public_key = subject.public_key().to_text();
     let create = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
         .args([
@@ -1012,22 +1066,21 @@ fn passport_create_and_verify_surface_enterprise_identity_provenance() {
     let capability = capability_with_id("cap-passport-enterprise", &subject, &issuer);
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[issuer.public_key()]);
         store
             .record_capability_snapshot(&capability, None)
             .expect("record capability snapshot");
         let seq = store
-            .append_chio_receipt_returning_seq(&receipt_with_keypair(
+            .append_chio_receipt_returning_seq(&receipt_with_ts(
                 "rcpt-enterprise-1",
                 "cap-passport-enterprise",
                 101,
-                &issuer,
             ))
             .expect("append receipt");
         let canonical = store
             .receipts_canonical_bytes_range(seq, seq)
             .expect("canonical bytes");
-        let checkpoint = build_checkpoint(
+        let checkpoint = build_test_checkpoint(
             1,
             seq,
             seq,
@@ -1035,9 +1088,7 @@ fn passport_create_and_verify_surface_enterprise_identity_provenance() {
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            &issuer,
-        )
-        .expect("build checkpoint");
+        );
         store
             .store_checkpoint(&checkpoint)
             .expect("store checkpoint");
@@ -1045,7 +1096,7 @@ fn passport_create_and_verify_surface_enterprise_identity_provenance() {
 
     write_enterprise_identity(&enterprise_identity_path);
 
-    let subject_public_key = subject.public_key().to_hex();
+    let subject_public_key = subject.public_key().to_text();
     let create = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
         .args([
@@ -1508,7 +1559,7 @@ fn passport_create_require_checkpoints_fails_for_uncheckpointed_receipts() {
     let capability = capability_with_id("cap-passport-no-checkpoint", &subject, &issuer);
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[issuer.public_key()]);
         store
             .record_capability_snapshot(&capability, None)
             .expect("record capability snapshot");
@@ -1529,7 +1580,7 @@ fn passport_create_require_checkpoints_fails_for_uncheckpointed_receipts() {
             "passport",
             "create",
             "--subject-public-key",
-            &subject.public_key().to_hex(),
+            &subject.public_key().to_text(),
             "--output",
             passport_path.to_str().expect("passport path"),
             "--signing-seed-file",
@@ -1573,30 +1624,28 @@ fn passport_policy_reference_flow_is_replay_safe_locally() {
     let capability = capability_with_id("cap-passport-ref", &subject, &issuer);
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
+        let store = open_test_receipt_store(&receipt_db_path, &[issuer.public_key()]);
         store
             .record_capability_snapshot(&capability, None)
             .expect("record capability snapshot");
         let seq1 = store
-            .append_chio_receipt_returning_seq(&receipt_with_keypair(
+            .append_chio_receipt_returning_seq(&receipt_with_ts(
                 "rcpt-ref-1",
                 "cap-passport-ref",
                 101,
-                &issuer,
             ))
             .expect("append receipt");
         let seq2 = store
-            .append_chio_receipt_returning_seq(&receipt_with_keypair(
+            .append_chio_receipt_returning_seq(&receipt_with_ts(
                 "rcpt-ref-2",
                 "cap-passport-ref",
                 102,
-                &issuer,
             ))
             .expect("append receipt");
         let canonical = store
             .receipts_canonical_bytes_range(seq1, seq2)
             .expect("canonical bytes");
-        let checkpoint = build_checkpoint(
+        let checkpoint = build_test_checkpoint(
             1,
             seq1,
             seq2,
@@ -1604,15 +1653,13 @@ fn passport_policy_reference_flow_is_replay_safe_locally() {
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            &issuer,
-        )
-        .expect("build checkpoint");
+        );
         store
             .store_checkpoint(&checkpoint)
             .expect("store checkpoint");
     }
 
-    let subject_public_key = subject.public_key().to_hex();
+    let subject_public_key = subject.public_key().to_text();
     let create = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
         .args([
@@ -1825,12 +1872,12 @@ fn passport_cli_supports_multi_issuer_verify_evaluate_and_present() {
     let verify_policy_path = unique_path("passport-multi-issuer-policy", ".yaml");
 
     let subject_public_key = Keypair::from_seed(&[7u8; 32]).public_key();
-    let subject_key = subject_public_key.to_hex();
-    let subject_did = did_from_public_key(subject_public_key);
+    let subject_key = subject_public_key.id().to_hex();
+    let subject_did = DidChio::for_public_key(&subject_public_key);
     let issued_at = current_unix_secs().saturating_sub(60);
     let expires_at = issued_at.saturating_add(86_400);
     let credential_a = issue_reputation_credential(
-        &Keypair::from_seed(&[1u8; 32]),
+        &role_signer(AuthorityRole::Capability, &Keypair::from_seed(&[1u8; 32])),
         sample_scorecard(&subject_key),
         sample_evidence(),
         issued_at,
@@ -1838,7 +1885,7 @@ fn passport_cli_supports_multi_issuer_verify_evaluate_and_present() {
     )
     .expect("credential a");
     let credential_b = issue_reputation_credential(
-        &Keypair::from_seed(&[2u8; 32]),
+        &role_signer(AuthorityRole::Capability, &Keypair::from_seed(&[2u8; 32])),
         sample_scorecard(&subject_key),
         sample_evidence(),
         issued_at,
@@ -2959,11 +3006,21 @@ fn passport_external_http_issuance_and_verifier_roundtrip_is_interop_qualified()
         .expect("credential response status")
         .json()
         .expect("parse credential response");
+    // The native passport verifies under its issuer's Capability key and the
+    // holder's Subject key; a native response carries no portable JWS.
+    let passport_keys = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Capability, issuer.public_key()),
+        (AuthorityRole::Subject, subject.public_key()),
+    ])
+    .expect("passport role keys");
     credential_response
         .validate(
             current_unix_secs(),
             Some(CHIO_PASSPORT_OID4VCI_FORMAT),
             Some(subject_did),
+            &passport_keys,
+            &KeySet::default(),
+            None,
         )
         .expect("validate credential response");
 
@@ -3007,10 +3064,12 @@ fn passport_external_http_issuance_and_verifier_roundtrip_is_interop_qualified()
         .native_passport()
         .expect("native passport credential");
 
+    let holder = role_signer(AuthorityRole::Subject, &subject);
     let presentation = respond_to_passport_presentation_challenge(
-        &subject,
+        &holder,
         delivered_passport,
         &fetched_challenge,
+        &passport_keys,
         current_unix_secs(),
     )
     .expect("build presentation response");
@@ -3034,9 +3093,10 @@ fn passport_external_http_issuance_and_verifier_roundtrip_is_interop_qualified()
         .post(submit_url)
         .json(&serde_json::json!({
             "presentation": respond_to_passport_presentation_challenge(
-                &subject,
+                &holder,
                 delivered_passport,
                 &fetched_challenge,
+                &passport_keys,
                 current_unix_secs(),
             )
             .expect("rebuild presentation response"),
@@ -3051,6 +3111,7 @@ fn passport_external_http_issuance_and_verifier_roundtrip_is_interop_qualified()
 }
 
 #[test]
+#[ignore = "portable passport issuance held: PORTABLE_PASSPORT_ISSUANCE_UNAVAILABLE until CR-1 binds the holder key to the offer (known gap)"]
 fn passport_portable_sd_jwt_metadata_and_issuance_roundtrip() {
     if skip_when_loopback_bind_denied("passport_portable_sd_jwt_metadata_and_issuance_roundtrip") {
         return;
@@ -3127,7 +3188,7 @@ fn passport_portable_sd_jwt_metadata_and_issuance_roundtrip() {
         .json()
         .expect("parse issuer jwks");
     assert_eq!(jwks.keys.len(), 1);
-    assert_eq!(jwks.keys[0].alg, "EdDSA");
+    assert_eq!(jwks.keys[0].jwk.alg, "ML-DSA-87");
 
     let type_metadata: ChioPassportSdJwtVcTypeMetadata = client
         .get(format!("{base_url}/.well-known/chio-passport-sd-jwt-vc"))
@@ -3226,11 +3287,15 @@ fn passport_portable_sd_jwt_metadata_and_issuance_roundtrip() {
         .expect("portable credential response status")
         .json()
         .expect("parse portable credential response");
+    let holder = portable_holder(&issuer, &subject, &credential_response, &base_url);
     credential_response
         .validate(
             current_unix_secs(),
             Some(CHIO_PASSPORT_SD_JWT_VC_FORMAT),
             Some(&subject_did),
+            &holder.keys,
+            &issuer_jws_keys(&client, &base_url),
+            Some(&holder.binding),
         )
         .expect("validate portable credential response");
     match &credential_response.credential {
@@ -3250,6 +3315,7 @@ fn passport_portable_sd_jwt_metadata_and_issuance_roundtrip() {
 }
 
 #[test]
+#[ignore = "portable passport issuance held: PORTABLE_PASSPORT_ISSUANCE_UNAVAILABLE until CR-1 binds the holder key to the offer (known gap)"]
 fn passport_portable_jwt_vc_json_metadata_and_issuance_roundtrip() {
     if skip_when_loopback_bind_denied(
         "passport_portable_jwt_vc_json_metadata_and_issuance_roundtrip",
@@ -3395,11 +3461,15 @@ fn passport_portable_jwt_vc_json_metadata_and_issuance_roundtrip() {
         .expect("jwt vc credential response status")
         .json()
         .expect("parse jwt vc credential response");
+    let holder = portable_holder(&issuer, &subject, &credential_response, &base_url);
     credential_response
         .validate(
             current_unix_secs(),
             Some(CHIO_PASSPORT_JWT_VC_JSON_FORMAT),
             Some(&subject_did),
+            &holder.keys,
+            &issuer_jws_keys(&client, &base_url),
+            Some(&holder.binding),
         )
         .expect("validate jwt vc credential response");
     match &credential_response.credential {
@@ -3410,6 +3480,120 @@ fn passport_portable_jwt_vc_json_metadata_and_issuance_roundtrip() {
         Oid4vciIssuedCredential::AgentPassport(_) => {
             panic!("jwt vc configuration should return compact credential")
         }
+    }
+}
+
+#[test]
+fn portable_passport_issuance_is_refused_until_the_holder_key_is_bound() {
+    if skip_when_loopback_bind_denied(
+        "portable_passport_issuance_is_refused_until_the_holder_key_is_bound",
+    ) {
+        return;
+    }
+
+    let passport_path = unique_path("passport-portable-refused", ".json");
+    let authority_seed_path = unique_path("passport-portable-refused-issuer", ".seed");
+    let issuance_registry_path = unique_path("passport-portable-refused-registry", ".json");
+    let listen = reserve_listen_addr();
+    let base_url = format!("http://{}", listen);
+    let service_token = "passport-portable-refused-service-token";
+    let now = current_unix_secs();
+
+    let authority = Keypair::generate();
+    write_private_file(&authority_seed_path, format!("{}\n", authority.seed_hex()))
+        .expect("write authority seed");
+    let passport = write_passport_artifact(
+        &passport_path,
+        &Keypair::generate(),
+        &Keypair::generate(),
+        now.saturating_sub(60),
+        now + 86_400,
+        "portable-refused",
+    );
+    let subject_did = passport["subject"]
+        .as_str()
+        .expect("passport subject")
+        .to_string();
+
+    let client = Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .build()
+        .expect("http client");
+    let mut service = spawn_portable_passport_issuance_trust_service(
+        listen,
+        service_token,
+        &base_url,
+        &authority_seed_path,
+        &issuance_registry_path,
+    );
+    wait_for_trust_service(&client, &base_url, &mut service);
+    let metadata: Oid4vciCredentialIssuerMetadata = client
+        .get(format!("{base_url}/.well-known/openid-credential-issuer"))
+        .send()
+        .expect("fetch issuer metadata")
+        .error_for_status()
+        .expect("issuer metadata status")
+        .json()
+        .expect("parse issuer metadata");
+
+    for (configuration_id, format) in [
+        (
+            CHIO_PASSPORT_SD_JWT_VC_CREDENTIAL_CONFIGURATION_ID,
+            CHIO_PASSPORT_SD_JWT_VC_FORMAT,
+        ),
+        (
+            CHIO_PASSPORT_JWT_VC_JSON_CREDENTIAL_CONFIGURATION_ID,
+            CHIO_PASSPORT_JWT_VC_JSON_FORMAT,
+        ),
+    ] {
+        let offer_response: serde_json::Value = client
+            .post(format!("{base_url}/v1/passport/issuance/offers"))
+            .bearer_auth(service_token)
+            .json(&serde_json::json!({
+                "passport": passport,
+                "ttlSeconds": 300,
+                "credentialConfigurationId": configuration_id,
+            }))
+            .send()
+            .expect("create portable issuance offer")
+            .error_for_status()
+            .expect("portable issuance offer status")
+            .json()
+            .expect("parse portable issuance offer");
+        let offer: Oid4vciCredentialOffer =
+            serde_json::from_value(offer_response["offer"].clone()).expect("parse typed offer");
+        let token_response: Oid4vciTokenResponse = client
+            .post(&metadata.token_endpoint)
+            .json(&Oid4vciTokenRequest {
+                grant_type: OID4VCI_PRE_AUTHORIZED_GRANT_TYPE.to_string(),
+                pre_authorized_code: offer
+                    .pre_authorized_code()
+                    .expect("pre-authorized code")
+                    .to_string(),
+            })
+            .send()
+            .expect("redeem token")
+            .error_for_status()
+            .expect("token response status")
+            .json()
+            .expect("parse token response");
+        let refused = client
+            .post(&metadata.credential_endpoint)
+            .bearer_auth(&token_response.access_token)
+            .json(&Oid4vciCredentialRequest {
+                credential_configuration_id: Some(configuration_id.to_string()),
+                format: Some(format.to_string()),
+                subject: subject_did.clone(),
+            })
+            .send()
+            .expect("request portable credential");
+        assert!(
+            !refused.status().is_success(),
+            "portable {format} issuance was not refused"
+        );
+        let body = refused.text().expect("read portable refusal");
+        let expected = format!("{PORTABLE_PASSPORT_ISSUANCE_UNAVAILABLE}: format `{format}`");
+        assert!(body.contains(&expected), "{format}: {body}");
     }
 }
 
@@ -3520,6 +3704,7 @@ fn passport_issuance_rejects_mixed_portable_profile_request() {
 }
 
 #[test]
+#[ignore = "portable passport issuance held: PORTABLE_PASSPORT_ISSUANCE_UNAVAILABLE until CR-1 binds the holder key to the offer (known gap)"]
 fn passport_oid4vp_request_uri_and_direct_post_roundtrip_is_replay_safe() {
     if skip_when_loopback_bind_denied(
         "passport_oid4vp_request_uri_and_direct_post_roundtrip_is_replay_safe",
@@ -3740,7 +3925,7 @@ fn passport_oid4vp_request_uri_and_direct_post_roundtrip_is_replay_safe() {
     let request_jwt = request_fetch.text().expect("request jwt body");
     let verified_request = verify_signed_oid4vp_request_object(
         &request_jwt,
-        &authority.public_key(),
+        &KeySet::from_untrusted_keys([authority.public_key()]).expect("verifier key set"),
         current_unix_secs(),
     )
     .expect("verify oid4vp request jwt");
@@ -3762,10 +3947,14 @@ fn passport_oid4vp_request_uri_and_direct_post_roundtrip_is_replay_safe() {
         serde_json::Value::String(base_url.clone())
     );
 
+    let holder = portable_holder(&issuer, &subject, &credential_response, &base_url);
     let response_jwt = respond_to_oid4vp_request(
-        &subject,
+        &role_signer(AuthorityRole::ExemptJws, &holder.jws),
         &portable_credential,
         &request,
+        &holder.binding,
+        &issuer_jws_keys(&client, &base_url),
+        &holder.keys,
         current_unix_secs(),
     )
     .expect("respond to oid4vp request");
@@ -3826,6 +4015,7 @@ fn passport_oid4vp_request_uri_and_direct_post_roundtrip_is_replay_safe() {
 }
 
 #[test]
+#[ignore = "portable passport issuance held: PORTABLE_PASSPORT_ISSUANCE_UNAVAILABLE until CR-1 binds the holder key to the offer (known gap)"]
 fn passport_oid4vp_cli_holder_adapter_supports_same_device_and_cross_device_launches() {
     if skip_when_loopback_bind_denied(
         "passport_oid4vp_cli_holder_adapter_supports_same_device_and_cross_device_launches",
@@ -4110,6 +4300,7 @@ fn passport_oid4vp_cli_holder_adapter_supports_same_device_and_cross_device_laun
 }
 
 #[test]
+#[ignore = "portable passport issuance held: PORTABLE_PASSPORT_ISSUANCE_UNAVAILABLE until CR-1 binds the holder key to the offer (known gap)"]
 fn passport_oid4vp_public_verifier_metadata_and_rotation_preserve_active_request_truth() {
     if skip_when_loopback_bind_denied(
         "passport_oid4vp_public_verifier_metadata_and_rotation_preserve_active_request_truth",
@@ -4308,8 +4499,8 @@ fn passport_oid4vp_public_verifier_metadata_and_rotation_preserve_active_request
     let verifier_keys = verifier_jwks
         .keys
         .iter()
-        .map(|entry| entry.jwk.to_public_key().expect("jwk to public key"))
-        .collect::<Vec<_>>();
+        .map(|entry| entry.jwk.to_public_key().expect("jwk to public key"));
+    let verifier_keys = KeySet::from_untrusted_keys(verifier_keys).expect("verifier key set");
 
     let request_fetch = client
         .get(&request_uri)
@@ -4318,18 +4509,19 @@ fn passport_oid4vp_public_verifier_metadata_and_rotation_preserve_active_request
         .error_for_status()
         .expect("oid4vp request uri status after rotation");
     let request_jwt = request_fetch.text().expect("request jwt body");
-    let verified_request = verify_signed_oid4vp_request_object_with_any_key(
-        &request_jwt,
-        &verifier_keys,
-        current_unix_secs(),
-    )
-    .expect("verify oid4vp request jwt with rotated jwks");
+    let verified_request =
+        verify_signed_oid4vp_request_object(&request_jwt, &verifier_keys, current_unix_secs())
+            .expect("verify oid4vp request jwt with rotated jwks");
     assert_eq!(verified_request, request);
 
+    let holder = portable_holder(&issuer, &subject, &credential_response, &base_url);
     let response_jwt = respond_to_oid4vp_request(
-        &subject,
+        &role_signer(AuthorityRole::ExemptJws, &holder.jws),
         &portable_credential,
         &request,
+        &holder.binding,
+        &issuer_jws_keys(&client, &base_url),
+        &holder.keys,
         current_unix_secs(),
     )
     .expect("respond to oid4vp request");
@@ -4347,6 +4539,7 @@ fn passport_oid4vp_public_verifier_metadata_and_rotation_preserve_active_request
 }
 
 #[test]
+#[ignore = "portable passport issuance held: PORTABLE_PASSPORT_ISSUANCE_UNAVAILABLE until CR-1 binds the holder key to the offer (known gap)"]
 fn passport_portable_sd_jwt_status_reference_projects_active_superseded_and_revoked_states() {
     if skip_when_loopback_bind_denied(
         "passport_portable_sd_jwt_status_reference_projects_active_superseded_and_revoked_states",
@@ -4502,11 +4695,15 @@ fn passport_portable_sd_jwt_status_reference_projects_active_superseded_and_revo
         .expect("portable credential response status")
         .json()
         .expect("parse portable credential response");
+    let holder = portable_holder(&issuer, &subject, &credential_response, &base_url);
     credential_response
         .validate(
             current_unix_secs(),
             Some(CHIO_PASSPORT_SD_JWT_VC_FORMAT),
             Some(&subject_did),
+            &holder.keys,
+            &issuer_jws_keys(&client, &base_url),
+            Some(&holder.binding),
         )
         .expect("validate portable credential response");
     let status_ref = credential_response

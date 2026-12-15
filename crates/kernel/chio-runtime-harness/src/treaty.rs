@@ -108,7 +108,6 @@ pub(crate) fn insert_runtime_loopback_treaty_context(
     let mut participant_modes = std::collections::BTreeMap::new();
     participant_modes.insert(source_kernel_id.clone(), "receipt_backed".to_string());
     participant_modes.insert(target_kernel_id.clone(), "receipt_backed".to_string());
-    let governance_receipt_id = step.admission_bundle.governance_receipt_id.clone();
     let evidence_required = vec![
         "receipt_lineage".to_string(),
         "bilateral_invocation".to_string(),
@@ -280,18 +279,6 @@ pub(crate) fn insert_runtime_loopback_treaty_context(
         )
         .as_bytes(),
     );
-    let governance_receipt_ref = governance_receipt_id.clone().map(|governance_receipt_id| {
-        chio_federation::bilateral_dsse::GovernanceReceiptRef {
-            receipt_id: governance_receipt_id,
-            kernel_id: source_kernel_id.clone(),
-            digest: chio_federation::bilateral_dsse::HashRecord {
-                alg: "sha256".to_string(),
-                value: chio_core::sha256_hex(
-                    format!("runtime-loopback:{step_index}:governance").as_bytes(),
-                ),
-            },
-        }
-    });
     let dsse_consistency_model = chio_runtime_core::bilateral_dsse_consistency_model(
         &bilateral_invocation.consistency_model,
     )
@@ -325,7 +312,9 @@ pub(crate) fn insert_runtime_loopback_treaty_context(
                 }),
             }),
             policy_evaluation_summary: Some(runtime_loopback_policy_summary(step)),
-            governance_receipt_ref,
+            // The loopback carries no governance receipt for a step, so the
+            // DSSE names none; destructive admission is refused before this.
+            governance_receipt_ref: None,
             consistency_anchor: Some(format!("chio:runtime-loopback:{step_index}")),
             consistency_model: Some(dsse_consistency_model.clone()),
             cross_org_visibility: None,
@@ -343,7 +332,7 @@ pub(crate) fn insert_runtime_loopback_treaty_context(
                 local_receipt_sha256: bilateral_invocation.local_receipt_sha256.clone(),
                 remote_receipt_sha256: bilateral_invocation.remote_receipt_sha256.clone(),
                 lease_refs: vec![lease_id],
-                governance_refs: governance_receipt_id.into_iter().collect(),
+                governance_refs: Vec::new(),
                 signer_kernel_ids: bilateral_invocation.signer_kernel_ids.clone(),
             }),
         },
@@ -646,14 +635,17 @@ mod tests {
                 "runtime loopback bilateral DSSE decode failed: {error}"
             ))
         })?;
-        assert_eq!(
-            statement
-                .predicate
-                .treaty_binding_ref
-                .as_ref()
-                .map(|binding| binding.governance_refs.as_slice()),
-            Some(&["gov-refund-stage-authorization".to_string()][..])
-        );
+        let binding = statement
+            .predicate
+            .treaty_binding_ref
+            .as_ref()
+            .ok_or_else(|| {
+                crate::RuntimeLoopbackError::message(
+                    "runtime loopback bilateral DSSE missing treaty binding".to_string(),
+                )
+            })?;
+        assert!(binding.governance_refs.is_empty());
+        assert!(statement.predicate.governance_receipt_ref.is_none());
         Ok(())
     }
 

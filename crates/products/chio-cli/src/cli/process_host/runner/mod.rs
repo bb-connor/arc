@@ -533,6 +533,9 @@ fn ready_indices(
 }
 
 #[cfg(test)]
+mod test_enrollment;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

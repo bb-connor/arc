@@ -716,8 +716,11 @@ fn final_f11_repair_signer_rechecks_term_before_artifact_return() {
 }
 
 #[tokio::test]
-async fn final_f11_repair_revoked_local_seed_cannot_sign_discovery() {
+async fn final_f11_repair_converged_observer_cannot_sign_discovery() {
     let mut fixture = recovered_lowest_url_custodian();
+    // A third node observes the same enrollment. It converges on the
+    // exporter's history, which revokes the former custodian's issuer.
+    let follower_path = fixture._directory.path().join("discovery-follower.sqlite3");
     let mut follower = state_with_cluster(
         &fixture.third_url,
         &[fixture._exporter.url.as_str()],
@@ -725,8 +728,12 @@ async fn final_f11_repair_revoked_local_seed_cannot_sign_discovery() {
         None,
         None,
     );
-    follower.config.authority_db_path = fixture.state.config.authority_db_path.clone();
-    follower.finding_challenge_clock = fixed_clock(fixture.at + 1);
+    fixture.authority.install_observer(
+        &mut follower,
+        &follower_path,
+        &NodeClock::at(fixture.at + 1),
+        true,
+    );
     let served_follower = ServedPeer::serve(
         fixture.third_listener.take().test_unwrap(),
         fixture.third_url.clone(),
@@ -741,24 +748,20 @@ async fn final_f11_repair_revoked_local_seed_cannot_sign_discovery() {
     assert!(!admitted
         .trusted_public_keys
         .contains(&fixture.old_issuer.to_text()));
+    // An observer holds no signing custody and exports no raw key.
+    let refusal = resolve_public_registry_signing_key(
+        &follower.config,
+        &follower.finding_challenge_clock,
+    )
+    .err()
+    .test_unwrap();
     assert_eq!(
-        resolve_public_registry_signing_key(&follower.config, &follower.finding_challenge_clock)
-            .test_unwrap()
-            .public_key(),
-        fixture.old_issuer
+        refusal.to_string(),
+        CliError::cli_other_error("SQLite authority custody does not export a raw signing key")
+            .to_string()
     );
     follower.config.advertise_url = Some("https://trust.example.com".to_string());
     let response = handle_public_passport_verifier_discovery(State(follower)).await;
-    if response.status() == StatusCode::OK {
-        let signed: SignedPublicVerifierDiscovery = serde_json::from_slice(
-            &to_bytes(response.into_body(), 64 * 1024)
-                .await
-                .test_unwrap(),
-        )
-        .test_unwrap();
-        assert_eq!(signed.body.signer, fixture.old_issuer.id());
-        panic!("public discovery returned a document signed by the revoked former custodian");
-    }
     assert_eq!(response.status(), StatusCode::CONFLICT);
     let body: Value = serde_json::from_slice(
         &to_bytes(response.into_body(), 64 * 1024)
@@ -1021,16 +1024,14 @@ async fn final_f11_repair_peer_identity_distinct_node_establishes_signed_quorum(
 #[tokio::test]
 async fn final_f11_repair_peer_identity_mismatch_preserves_newer_signed_convergence() {
     let pair = replication_pair(AuthorityFault::LaggingImporterClock);
-    let peer = pair._importer_peer.as_ref().test_unwrap();
     let authority = pair.authority.as_ref().test_unwrap();
-    let old = authority_store(&pair.exporter.state).status().test_unwrap();
-    // This distinct peer authenticates a genuine extension that the enrolled
-    // keys signed off-host; it remains importable despite an incorrect
-    // advertised identity. No agreement is fabricated.
+    let old = authority_store(&pair.importer).status().test_unwrap();
+    // The elected peer serves a genuine extension that the enrolled keys
+    // signed off-host. The observer imports it despite the peer's incorrect
+    // advertised identity. No import confirmation is fabricated.
     let enrollment = authority.chain.enrollment();
     let anchor = enrollment.anchor();
-    let peer_authority = authority_store(&peer.state);
-    let base = peer_authority.signed_snapshot().test_unwrap();
+    let base = signed_envelope(&pair.importer);
     let proof = base.proof.as_ref().test_unwrap();
     let at = pair.provisioned_at + 1;
     let mut transitions = proof.transitions.clone();
@@ -1054,17 +1055,20 @@ async fn final_f11_repair_peer_identity_mismatch_preserves_newer_signed_converge
         enrollment.keys(),
     )
     .test_unwrap();
-    peer_authority.apply_signed_snapshot(&extension).test_unwrap();
-    let newer = peer_authority.status().test_unwrap();
-    assert_ne!(newer.public_key, old.public_key);
-    peer.state
+    *pair
+        .exporter
+        .authority_snapshot_override
+        .lock()
+        .test_unwrap() = Some(extension);
+    pair.exporter
+        .state
         .cluster
         .as_ref()
         .test_unwrap()
         .lock()
         .test_unwrap()
         .self_url = "http://127.0.0.3:3300".to_string();
-    let result = sync_peer(&pair.exporter.state, &peer.url).test_unwrap_err();
+    let result = sync_peer(&pair.importer, &pair.exporter.url).test_unwrap_err();
     assert!(
         matches!(result, CliError::Chio(_)),
         "unexpected identity refusal: {result}"
@@ -1077,18 +1081,22 @@ async fn final_f11_repair_peer_identity_mismatch_preserves_newer_signed_converge
         .to_string()
     );
     let converged = public_authority_status(
-        &pair.exporter.state.config,
-        &pair.exporter.state.finding_challenge_clock,
+        &pair.importer.config,
+        &pair.importer.finding_challenge_clock,
     )
     .test_unwrap();
     assert_eq!(converged.generation, Some(2));
-    assert_eq!(converged.public_key, Some(newer.public_key.to_text()));
-    assert!(with_peer_state(&pair.exporter.state, &peer.url, |peer| peer
-        .authority_agreement_confirmation
+    assert_eq!(
+        converged.public_key,
+        Some(crate::test_keys::public_key(SUCCESSOR_SEED).to_text())
+    );
+    assert_ne!(converged.public_key, Some(old.public_key.to_text()));
+    assert!(with_peer_state(&pair.importer, &pair.exporter.url, |peer| peer
+        .authority_import_confirmation
         .is_none())
     .test_unwrap());
     assert_unresolved(
-        handle_authority_status(State(pair.exporter.state.clone()), workload_headers()).await,
+        handle_authority_status(State(pair.importer.clone()), workload_headers()).await,
     )
     .await;
 }

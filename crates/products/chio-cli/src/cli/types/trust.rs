@@ -1748,4 +1748,9 @@ pub(crate) struct TrustServicePinFiles {
     /// publish is refused with CERTIFIER_PINS_UNCONFIGURED.
     #[command(flatten)]
     pub(crate) certifier_pins: super::CertifierPinsFile,
+    /// The Checkpoint keys the service receipt store verifies checkpoints
+    /// under. Without it checkpoint reads and writes refuse with
+    /// CHECKPOINT_KEYS_UNCONFIGURED.
+    #[command(flatten)]
+    pub(crate) checkpoint_pins: crate::runtime_cli::receipt_trust::CheckpointPinsFile,
 }

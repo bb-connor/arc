@@ -10,6 +10,9 @@ use tracing::warn;
 #[path = "admission_coordinator/authority_profile.rs"]
 mod authority_profile;
 #[cfg(test)]
+#[path = "admission_coordinator/test_asserts.rs"]
+mod test_asserts;
+#[cfg(test)]
 #[path = "admission_coordinator/test_enrollment.rs"]
 mod test_enrollment;
 #[cfg(test)]

@@ -111,10 +111,10 @@ fn trust_service_enforces_reputation_gated_issuance_policy() {
     wait_for_trust_service(&client, &base_url);
 
     let subject_kp = chio_core::crypto::Keypair::generate();
-    let subject_hex = subject_kp.public_key().to_hex();
+    let subject_key = subject_kp.public_key().to_text();
 
     let denied_issue_body = serde_json::json!({
-        "subjectPublicKey": subject_hex,
+        "subjectPublicKey": subject_key,
         "scope": {
             "grants": [{
                 "server_id": "filesystem",
@@ -142,7 +142,7 @@ fn trust_service_enforces_reputation_gated_issuance_policy() {
     );
 
     let allowed_issue_body = serde_json::json!({
-        "subjectPublicKey": subject_hex,
+        "subjectPublicKey": subject_key,
         "scope": {
             "grants": [{
                 "server_id": "filesystem",

@@ -179,7 +179,7 @@ fn receipt_paths_and_identifiers_are_checked_without_opening_files() {
         signer_seed_path: "/state/signer".into(),
         rollback_anchor_root: None,
         trusted_signer_public_key: chio_core::PublicKey::from_bytes(
-            &[18; chio_core::PUBLIC_KEY_LEN],
+            &[18; chio_core::crypto::PUBLIC_KEY_LEN],
         )
         .test_unwrap()
         .to_text(),
@@ -209,7 +209,8 @@ fn migration_requires_the_exact_deployment_server_control_and_nonzero_digest() {
         deployment_id: deployment_id.clone(),
         trusted_transition_signers: (1..=16)
             .map(|byte| {
-                chio_core::PublicKey::from_bytes(&[byte; chio_core::PUBLIC_KEY_LEN]).test_unwrap()
+                chio_core::PublicKey::from_bytes(&[byte; chio_core::crypto::PUBLIC_KEY_LEN])
+                    .test_unwrap()
             })
             .collect(),
         head: EnterpriseMigrationHead {
@@ -241,9 +242,9 @@ fn migration_requires_the_exact_deployment_server_control_and_nonzero_digest() {
     let mut changed = migration.clone();
     changed.head.transition_digest = Digest32::new([0; 32]);
     assert!(validate_migration(&changed, "server").is_err());
-    migration
-        .trusted_transition_signers
-        .push(chio_core::PublicKey::from_bytes(&[17; chio_core::PUBLIC_KEY_LEN]).test_unwrap());
+    migration.trusted_transition_signers.push(
+        chio_core::PublicKey::from_bytes(&[17; chio_core::crypto::PUBLIC_KEY_LEN]).test_unwrap(),
+    );
     migration
         .trusted_transition_signers
         .sort_by_key(chio_core::PublicKey::id);

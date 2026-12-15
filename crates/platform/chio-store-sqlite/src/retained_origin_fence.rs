@@ -17,7 +17,8 @@ use chio_kernel::admission_operation::{
 use chio_sqlite_file_identity::{main_database_file_identity, SqliteFileIdentity};
 use rusqlite::{params, Connection, ErrorCode, OpenFlags};
 
-use crate::private_db_path::{self as path, PrivateDbPathError};
+use crate::private_db_path as path;
+pub use crate::private_db_path::PrivateDbPathError;
 use crate::{SchemaTransaction, SchemaVersionError};
 
 const SCHEMA_KEY: &str = "retained_origin_fence";

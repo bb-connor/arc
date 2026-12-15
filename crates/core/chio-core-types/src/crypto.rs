@@ -86,7 +86,9 @@ use backend_awslc as backend;
 #[cfg(not(all(feature = "std", not(target_arch = "wasm32"))))]
 use backend_portable as backend;
 
-pub use crate::signed_artifact::registered_wrapper_schema_role;
+pub use crate::signed_artifact::{
+    capability_schema_use, registered_wrapper_schema_role, CapabilityUse,
+};
 pub use key_id::KeyId;
 pub use key_set::{KeyResolver, KeySet};
 pub use operator_enrolment::{
@@ -372,14 +374,7 @@ impl Keypair {
     /// system's random source fails.
     #[must_use]
     pub fn generate() -> Self {
-        let mut seed = Zeroizing::new([0u8; SEED_LEN]);
-        if rand_core::OsRng
-            .try_fill_bytes(seed.as_mut_slice())
-            .is_err()
-        {
-            fatal_keygen();
-        }
-        Self::from_seed(&seed)
+        Self::from_seed(&generate_seed())
     }
 
     /// Expand a 32-byte FIPS 204 seed (`ML-DSA.KeyGen_internal`).
@@ -457,6 +452,21 @@ impl Keypair {
     pub fn seed_hex(&self) -> String {
         hex::encode(*self.seed)
     }
+}
+
+/// A fresh 32-byte FIPS 204 seed from the operating system's random source,
+/// filled in place in zeroizing memory. Ends the process if the source fails:
+/// no seed is ever derived from a weaker one.
+#[must_use]
+pub fn generate_seed() -> Zeroizing<[u8; SEED_LEN]> {
+    let mut seed = Zeroizing::new([0u8; SEED_LEN]);
+    if rand_core::OsRng
+        .try_fill_bytes(seed.as_mut_slice())
+        .is_err()
+    {
+        fatal_keygen();
+    }
+    seed
 }
 
 /// Key generation from a seed cannot fail mathematically; a backend error

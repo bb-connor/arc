@@ -735,7 +735,7 @@ mod receipt_args_tests {
             assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
             assert!(error.to_string().contains("--trusted-receipt-key"));
             let keys = parse_keys(command, options, &[&first.to_text(), &second.to_text()])?;
-            keys.with_source(|source| {
+            keys.with_source(|source, _| {
                 let selected = source.snapshot().map_err(super::state::error)?;
                 assert_eq!(selected.keys().count(), 2);
                 for expected in [&first, &second] {
@@ -760,6 +760,7 @@ mod receipt_args_tests {
             ProcessHostKeys {
                 trusted_receipt_keys: Vec::new(),
                 kernel_roles: crate::KernelRoleSeedFiles::default(),
+                trusted_operator_config_keys_file: None,
             },
             parse_keys("init", &["--config", "config"], &["invalid"])?,
             parse_keys("serve", &["--socket", "socket"], &[&key, &key])?,

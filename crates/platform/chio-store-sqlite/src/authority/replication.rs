@@ -111,13 +111,6 @@ impl SqliteCapabilityAuthority {
         Ok(history.state.anchor)
     }
 
-    /// A missing anchor is an error even for an observer.
-    pub fn pinned_replication_anchor(
-        &self,
-    ) -> Result<Option<AuthorityReplicationAnchor>, AuthorityStoreError> {
-        self.replication_anchor().map(Some)
-    }
-
     fn replication_owner(&self) -> Result<Option<AuthorityHeadLease>, AuthorityStoreError> {
         let local = self.enrollment.observe_head()?;
         if self.signers.is_some() && local.is_none() {
@@ -144,8 +137,8 @@ impl SqliteCapabilityAuthority {
         let now = self.clock.unix_millis()?;
         let local = selected.as_ref().map(AuthoritySigningLease::head);
         let policy = replication_policy(self.replication_clock_policy, local);
-        let relay = history.validate_time(&transaction, now, policy, local, selected.is_none())?;
         let (envelope, expires_at, election) = if let Some(lease) = &selected {
+            let _ = history.validate_time(&transaction, now, policy, local, false)?;
             history.check_replay(now.as_secs(), now, policy)?;
             let election = SnapshotElection::capture(&transaction, &history.current, lease.head())?;
             let signed = SignedAuthoritySnapshot::sign(
@@ -159,8 +152,8 @@ impl SqliteCapabilityAuthority {
             let expires_at = history.verify_current(&signed, now, policy)?.expires_at;
             (signed, expires_at, Some(election))
         } else {
-            let (existing, expires_at) =
-                relay.ok_or_else(|| refused("no live authority envelope to relay"))?;
+            history.check_time_floor(&transaction, now, local)?;
+            let (existing, expires_at) = history.verify_live_envelope(now, policy)?;
             (existing.clone(), expires_at, None)
         };
         let verified_at = self.clock.unix_millis()?;
@@ -323,6 +316,22 @@ impl<'a> AuthenticatedHistory<'a> {
         local: Option<&AuthorityHeadLease>,
         require_live: bool,
     ) -> Result<Option<(&SignedAuthoritySnapshot, u64)>, AuthorityStoreError> {
+        let changed = self.check_time_floor(connection, now, local)?;
+        if require_live || now.as_secs() < changed {
+            return self
+                .verify_live_envelope(now, replication_policy(policy, local))
+                .map(Some);
+        }
+        Ok(None)
+    }
+
+    /// Returns the persisted rotation time the clock floor was checked against.
+    fn check_time_floor(
+        &self,
+        connection: &Connection,
+        now: UnixMillis,
+        local: Option<&AuthorityHeadLease>,
+    ) -> Result<u64, AuthorityStoreError> {
         let (observed, changed) = super::lifecycle::persisted_time_floor(connection)?;
         if changed != self.current.rotated_at {
             return Err(refused(
@@ -336,12 +345,7 @@ impl<'a> AuthenticatedHistory<'a> {
             owner.require_current(&self.current)?;
             require_live_head(&self.current, now)?;
         }
-        if require_live || now.as_secs() < changed {
-            return self
-                .verify_live_envelope(now, replication_policy(policy, local))
-                .map(Some);
-        }
-        Ok(None)
+        Ok(changed)
     }
 
     fn verify_current<'s>(

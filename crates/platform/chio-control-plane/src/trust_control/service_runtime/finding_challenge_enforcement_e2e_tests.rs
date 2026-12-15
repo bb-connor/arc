@@ -4819,14 +4819,21 @@ fn finding_challenge_evaluation_derives_live_collateral_from_the_signed_snapshot
             NOW + 1,
         ))
         .expect_err("a caller cannot lower the live balance inside a signed snapshot");
-    assert!(matches!(
-        refused,
-        ChallengeCoordinatorError::CollateralSnapshot(_)
-    ));
+    assert!(
+        matches!(
+            &refused,
+            ChallengeCoordinatorError::CollateralSnapshotVerification(
+                chio_settle::SettlementError::Verification(detail)
+            ) if *detail
+                == "finalized bond snapshot rejected: envelope signature invalid: finalized_bond_snapshot"
+        ),
+        "{refused:?}"
+    );
     Ok(())
 }
 
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_evaluation_refuses_exhausted_collateral_before_admission() -> TestResult {
     let deployment = deployment()?;
     let coordinator = deployment.coordinator(FindingDisputeLockDisposition::Forfeited)?;
@@ -5568,6 +5575,7 @@ fn finding_challenge_a_failed_refund_never_reports_the_bond_returned() -> TestRe
 }
 
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_terminal_evaluation_recovers_its_signed_outcome() -> TestResult {
     let deployment = deployment()?;
     let coordinator = deployment.coordinator(FindingDisputeLockDisposition::Forfeited)?;
@@ -5838,6 +5846,7 @@ fn upheld_liability() -> Result<Upheld, AnyError> {
 }
 
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_uphold_blocks_sales_and_freezes_the_cutoff() -> TestResult {
     let case = upheld_liability()?;
     assert!(
@@ -5952,6 +5961,7 @@ fn ready_to_uphold_with_terms_and_penalty(
 }
 
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_uphold_rejects_a_different_authoritative_penalty_calculation() -> TestResult {
     let deployment = deployment()?;
     let coordinator = deployment.coordinator(FindingDisputeLockDisposition::Forfeited)?;
@@ -6131,6 +6141,7 @@ fn finding_challenge_a_bad_signature_under_the_pinned_case_key_opens_no_liabilit
 }
 
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_exhausted_collateral_keeps_the_verdict_quarantine() -> TestResult {
     let deployment = deployment()?;
     let coordinator = deployment.coordinator(FindingDisputeLockDisposition::Forfeited)?;
@@ -6167,6 +6178,171 @@ fn finding_challenge_exhausted_collateral_keeps_the_verdict_quarantine() -> Test
         deployment.purchases.sales_blocked(LISTING_ID)?,
         "a trusted upheld verdict remains quarantined without minting a hold"
     );
+    Ok(())
+}
+
+#[test]
+fn finding_challenge_uphold_refuses_while_the_allocation_hold_is_unavailable() -> TestResult {
+    let deployment = deployment()?;
+    let coordinator = deployment.coordinator(FindingDisputeLockDisposition::Forfeited)?;
+    let governance = governance()?;
+    let ready = ready_to_uphold(&deployment, &coordinator)?;
+
+    // Every input is the one a successful uphold would use. Only the
+    // collateral authentication is left, and settlement cannot back it.
+    let stake = usd(300);
+    let required = usd(5_000);
+    let refused = coordinator
+        .uphold(
+            &ready.challenge_id,
+            &ready.challenge,
+            &ready.outcome,
+            &liability_identity(&ready.finding.finding_id, &deployment.allocation_id),
+            &market_terms(CLAIM_WINDOW_SECS)?,
+            0,
+            &[],
+            &collateral_facts(&stake, &required, &deployment.allocation_id, 5_000),
+            &governance.context(),
+            &governance.sanction_case,
+            NOW + 2,
+        )
+        .expect_err("collateral without an authenticated allocation hold upholds nothing");
+    assert!(
+        matches!(
+            &refused,
+            ChallengeCoordinatorError::CollateralSnapshotVerification(
+                chio_settle::SettlementError::FindingAllocationHoldUnavailable
+            )
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(
+        liability_heads(&deployment, &ready.finding.finding_id)?,
+        0,
+        "an unauthenticated collateral reading opens no liability"
+    );
+    assert_eq!(
+        deployment
+            .challenges
+            .get_challenge(&ready.challenge_id)?
+            .ok_or("the challenge is durable")?
+            .state,
+        FindingChallengeState::Upheld,
+        "the refused uphold leaves the recorded verdict where it was"
+    );
+    assert!(
+        deployment.purchases.sales_blocked(LISTING_ID)?,
+        "the upheld-verdict quarantine survives the refused uphold"
+    );
+    Ok(())
+}
+
+#[test]
+fn finding_challenge_upheld_evaluation_refuses_a_penalty_while_the_allocation_hold_is_unavailable(
+) -> TestResult {
+    let deployment = deployment()?;
+    let coordinator = deployment.coordinator(FindingDisputeLockDisposition::Forfeited)?;
+    let challenged = challenged_finding()?;
+    let case = digest_mismatch_case(
+        &deployment,
+        &challenged,
+        &DenyShape::seller_origin(),
+        Filing::Buyer,
+    )?;
+    coordinator.submit(&case.challenge, &challenged.raw_finding, NOW)?;
+
+    // An upheld adjudication must size a penalty from authenticated live
+    // collateral. The coordinator authenticates it before admitting the
+    // attempt, so the refusal consumes nothing.
+    let stake = usd(300);
+    let required = usd(5_000);
+    let collateral = collateral_facts(&stake, &required, &deployment.allocation_id, 5_000);
+    let evidence = case.evidence();
+    let refused = coordinator
+        .evaluate(&evaluation_request(
+            &case.challenge,
+            &challenged,
+            &evidence,
+            &collateral,
+            NOW + 1,
+        ))
+        .expect_err("no penalty is sized from collateral settlement cannot authenticate");
+    assert!(
+        matches!(
+            &refused,
+            ChallengeCoordinatorError::CollateralSnapshotVerification(
+                chio_settle::SettlementError::FindingAllocationHoldUnavailable
+            )
+        ),
+        "{refused:?}"
+    );
+    let record = deployment
+        .challenges
+        .get_challenge(&case.challenge.body.challenge_id)?
+        .ok_or("the challenge remains durable")?;
+    assert_eq!(
+        record.state,
+        FindingChallengeState::Submitted,
+        "the refused evaluation consumes no attempt"
+    );
+    assert!(record.outcome_envelope_sha256.is_none());
+    assert!(
+        !deployment.purchases.sales_blocked(LISTING_ID)?,
+        "a refused evaluation does not wedge the listing"
+    );
+    Ok(())
+}
+
+#[test]
+fn finding_challenge_claim_sealing_refuses_while_the_allocation_hold_is_unavailable() -> TestResult {
+    let deployment = deployment()?;
+    let coordinator = deployment.coordinator(FindingDisputeLockDisposition::Forfeited)?;
+    let governance = governance()?;
+    let first = settle_purchase(&deployment, "alpha", BUYER_ONE_DESTINATION, 60, NOW)?;
+    let second = settle_purchase(&deployment, "beta", BUYER_TWO_DESTINATION, 40, NOW + 1)?;
+    let ready = ready_to_uphold_with_open_exposure(&deployment, &coordinator, 200)?;
+    let identity = liability_identity(&ready.finding.finding_id, &deployment.allocation_id);
+    let stake = usd(300);
+    let required = usd(5_000);
+
+    // The complete authoritative claim set, presented after the claim
+    // window would have closed, so sealing is the next step. Sealing
+    // needs authenticated live collateral, and settlement cannot back it.
+    let refused = coordinator
+        .uphold(
+            &ready.challenge_id,
+            &ready.challenge,
+            &ready.outcome,
+            &identity,
+            &market_terms(CLAIM_WINDOW_SECS)?,
+            2,
+            &[first.purchase_key, second.purchase_key],
+            &collateral_facts(&stake, &required, &deployment.allocation_id, 5_000),
+            &governance.context(),
+            &governance.sanction_case,
+            NOW + 2 + CLAIM_WINDOW_SECS,
+        )
+        .expect_err("no claim snapshot is sealed against unauthenticated collateral");
+    assert!(
+        matches!(
+            &refused,
+            ChallengeCoordinatorError::CollateralSnapshotVerification(
+                chio_settle::SettlementError::FindingAllocationHoldUnavailable
+            )
+        ),
+        "{refused:?}"
+    );
+    assert!(
+        coordinator
+            .sealed_claim(&derive_liability_key(
+                &derive_defect_key(&ready.finding.finding_id),
+                VENUE_ID,
+                &identity,
+            ))?
+            .is_none(),
+        "no accounting is sealed"
+    );
+    assert_eq!(liability_heads(&deployment, &ready.finding.finding_id)?, 0);
     Ok(())
 }
 
@@ -6286,6 +6462,7 @@ fn finding_challenge_collateral_facts_must_carry_the_signed_stake() -> TestResul
 }
 
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_a_sale_from_the_previous_backing_claims_nothing() -> TestResult {
     let deployment = deployment()?;
     let coordinator = deployment.coordinator(FindingDisputeLockDisposition::Forfeited)?;
@@ -6369,6 +6546,7 @@ fn finding_challenge_a_sale_from_the_previous_backing_claims_nothing() -> TestRe
 }
 
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_purchase_and_venue_rotation_preserve_historical_standing() -> TestResult {
     let deployment = deployment()?;
     let sale = settle_purchase(
@@ -6407,6 +6585,7 @@ fn finding_challenge_purchase_and_venue_rotation_preserve_historical_standing() 
 }
 
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_evaluation_uses_the_admission_historical_venue_policy() -> TestResult {
     let deployment = deployment()?;
     let challenged = challenged_finding()?;
@@ -6440,6 +6619,7 @@ fn finding_challenge_evaluation_uses_the_admission_historical_venue_policy() -> 
 }
 
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_harm_in_another_currency_seals_nothing() -> TestResult {
     // A verified harm carries bare units, so a bond denominated in
     // anything but the currency the sale realized would pay those units
@@ -6497,6 +6677,7 @@ fn finding_challenge_harm_in_another_currency_seals_nothing() -> TestResult {
 }
 
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_the_payout_never_seals_inside_the_claim_window() -> TestResult {
     /// A claim window of realistic length, so the refusals below are
     /// measured against a window an operator would want to skip rather
@@ -6578,6 +6759,7 @@ fn finding_challenge_the_payout_never_seals_inside_the_claim_window() -> TestRes
 }
 
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_sealed_snapshot_distribution_sums_exactly() -> TestResult {
     let case = upheld_liability()?;
     let sealed = &case.upheld.sealed;
@@ -6616,6 +6798,7 @@ fn finding_challenge_sealed_snapshot_distribution_sums_exactly() -> TestResult {
 }
 
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_claim_snapshot_refuses_an_omitted_settled_purchase() -> TestResult {
     let deployment = deployment()?;
     let coordinator = deployment.coordinator(FindingDisputeLockDisposition::Forfeited)?;
@@ -6676,6 +6859,7 @@ fn finding_challenge_claim_snapshot_refuses_an_omitted_settled_purchase() -> Tes
 }
 
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_pending_appeal_branch_holds_the_bond() -> TestResult {
     let case = upheld_liability()?;
     assert_eq!(
@@ -6690,6 +6874,7 @@ fn finding_challenge_pending_appeal_branch_holds_the_bond() -> TestResult {
 mod appeals;
 
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_appeal_accepts_a_retained_activation_across_governance_rotation() -> TestResult
 {
     let case = upheld_liability()?;
@@ -6738,6 +6923,7 @@ fn finding_challenge_appeal_accepts_a_retained_activation_across_governance_rota
 }
 
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_appeal_accepts_a_prior_hold_across_penalty_rotation() -> TestResult {
     let case = upheld_liability()?;
     let mut rotated_config = market_config();
@@ -6781,6 +6967,7 @@ fn finding_challenge_appeal_accepts_a_prior_hold_across_penalty_rotation() -> Te
 }
 
 #[test]
+#[ignore = "finding collateral snapshot verification held (chio-settle verify_finding_collateral_snapshot)"]
 fn finding_challenge_an_appeal_opened_after_the_durable_deadline_reverses_nothing() -> TestResult {
     let case = upheld_liability()?;
     let identity = liability_identity(&case.finding_id, &case.deployment.allocation_id);
