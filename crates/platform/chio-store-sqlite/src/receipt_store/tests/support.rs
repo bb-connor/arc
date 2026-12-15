@@ -627,7 +627,7 @@ pub(super) fn sample_credit_scorecard_summary() -> chio_kernel::CreditScorecardS
         mixed_currency_book: false,
         confidence: chio_kernel::CreditScorecardConfidence::High,
         band: chio_kernel::CreditScorecardBand::Prime,
-        overall_score: 0.95,
+        overall_score_ppm: chio_core::Ppm::from_const(950_000),
         anomaly_count: 0,
         probationary: false,
     }
@@ -689,7 +689,7 @@ pub(super) fn sample_risk_package(
             support_boundary: chio_kernel::CreditScorecardSupportBoundary::default(),
             summary: sample_credit_scorecard_summary(),
             reputation: chio_kernel::CreditScorecardReputationContext {
-                effective_score: 0.95,
+                effective_score_ppm: chio_core::Ppm::from_const(950_000),
                 probationary: false,
                 resolved_tier: None,
                 imported_signal_count: 0,
@@ -919,7 +919,7 @@ pub(super) fn sample_underwriting_input(subject_key: &str) -> chio_kernel::Under
         },
         reputation: Some(chio_kernel::UnderwritingReputationEvidence {
             subject_key: subject_key.to_string(),
-            effective_score: 0.94,
+            effective_score_ppm: chio_core::Ppm::from_const(940_000),
             probationary: false,
             resolved_tier: Some("prime".to_string()),
             imported_signal_count: 0,
@@ -965,7 +965,7 @@ pub(super) fn sample_underwriting_decision(
             policy: chio_kernel::UnderwritingDecisionPolicy::default(),
             outcome: chio_kernel::UnderwritingDecisionOutcome::Approve,
             risk_class: chio_kernel::UnderwritingRiskClass::Baseline,
-            suggested_ceiling_factor: Some(1.0),
+            suggested_ceiling_factor_ppm: Some(chio_core::Ppm::ONE),
             findings: Vec::new(),
             input: sample_underwriting_input(subject_key),
         },
@@ -974,7 +974,7 @@ pub(super) fn sample_underwriting_decision(
         supersedes_decision_id: None,
         budget: chio_kernel::UnderwritingBudgetRecommendation {
             action: chio_kernel::UnderwritingBudgetAction::Preserve,
-            ceiling_factor: Some(1.0),
+            ceiling_factor_ppm: Some(chio_core::Ppm::ONE),
             rationale: "approved under baseline risk profile".to_string(),
         },
         premium: chio_kernel::UnderwritingPremiumQuote {
@@ -1208,10 +1208,10 @@ pub(super) fn signed_underwriting_decision_fixture(
     let (budget_action, ceiling_factor) = match outcome {
         chio_kernel::UnderwritingDecisionOutcome::Approve
         | chio_kernel::UnderwritingDecisionOutcome::StepUp => {
-            (chio_kernel::UnderwritingBudgetAction::Preserve, Some(1.0))
+            (chio_kernel::UnderwritingBudgetAction::Preserve, Some(chio_core::Ppm::ONE))
         }
         chio_kernel::UnderwritingDecisionOutcome::ReduceCeiling => {
-            (chio_kernel::UnderwritingBudgetAction::Reduce, Some(0.8))
+            (chio_kernel::UnderwritingBudgetAction::Reduce, Some(chio_core::Ppm::from_const(800_000)))
         }
         chio_kernel::UnderwritingDecisionOutcome::Deny => {
             (chio_kernel::UnderwritingBudgetAction::Deny, None)
@@ -1239,7 +1239,7 @@ pub(super) fn signed_underwriting_decision_fixture(
             policy: chio_kernel::UnderwritingDecisionPolicy::default(),
             outcome,
             risk_class,
-            suggested_ceiling_factor: ceiling_factor,
+            suggested_ceiling_factor_ppm: ceiling_factor,
             findings: Vec::new(),
             input: sample_underwriting_input(subject_key),
         },
@@ -1248,7 +1248,7 @@ pub(super) fn signed_underwriting_decision_fixture(
         supersedes_decision_id: supersedes_decision_id.map(str::to_string),
         budget: chio_kernel::UnderwritingBudgetRecommendation {
             action: budget_action,
-            ceiling_factor,
+            ceiling_factor_ppm: ceiling_factor,
             rationale: format!("fixture decision for {decision_id}"),
         },
         premium: chio_kernel::UnderwritingPremiumQuote {

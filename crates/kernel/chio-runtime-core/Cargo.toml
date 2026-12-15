@@ -35,7 +35,7 @@ libc = { workspace = true }
 work = ["dep:chio-workflow"]
 
 [dev-dependencies]
-chio-kernel = { workspace = true, features = ["admission-test-support"] }
+chio-kernel = { workspace = true, features = ["admission-test-support", "test-support"] }
 jsonschema = { workspace = true }
 chio-test-support = { workspace = true }
 async-trait = { workspace = true }

@@ -22,7 +22,12 @@ pub(super) struct DurablePaymentSettlementInput<'a> {
     pub(super) journal: crate::payment::PaymentJournalRecord,
     pub(super) disposition: &'a SettlementDispositionV1,
     pub(super) context: &'a AdmissionProjectionContext,
-    pub(super) purchase: Option<&'a crate::finding_purchase::VerifiedFindingPurchase>,
+    /// The kernel's own admitted purchase, with its attached status proof,
+    /// and the bound caller of this durable operation.
+    pub(super) purchase: Option<(
+        &'a crate::finding_purchase::VerifiedFindingPurchase,
+        crate::finding_purchase::FindingCallerBinding<'a>,
+    )>,
     pub(super) trusted_now_unix_ms: u64,
 }
 
@@ -198,14 +203,14 @@ impl ChioKernel {
             ));
         }
         if settle_action == crate::payment::PaymentSettleAction::Capture {
-            if let Some(purchase) = purchase {
+            if let Some((purchase, caller)) = purchase {
                 let verifier = self.finding_purchase_verifier.as_ref().ok_or_else(|| {
                     KernelError::DurableAdmission(
                         "purchase capture lost its configured verifier".to_owned(),
                     )
                 })?;
                 verifier
-                    .mark_capture_pending(purchase, trusted_now_unix_ms / 1_000)
+                    .mark_capture_pending(&caller, purchase, trusted_now_unix_ms / 1_000)
                     .map_err(|error| {
                         KernelError::DurableAdmission(format!(
                             "purchase capture fence failed: {error}"

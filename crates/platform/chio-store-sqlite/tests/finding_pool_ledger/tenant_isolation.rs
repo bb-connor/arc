@@ -1,5 +1,72 @@
 use super::*;
 use chio_kernel::finding_denial::FindingDenialCode;
+use chio_kernel::ToolCallRequest;
+use chio_kernel_core::{verify_capability, FixedClock, VerifiedCapability};
+
+/// A verified admission naming `subject`, for verifier lookups that read the
+/// request and capability from the kernel's caller binding.
+struct AdmittedCaller {
+    request: ToolCallRequest,
+    admission: VerifiedCapability,
+}
+
+impl AdmittedCaller {
+    fn new(request_id: &str, capability_id: &str, subject: &PublicKey) -> Self {
+        let issuer = Keypair::from_seed(&[75; 32]);
+        let capability = CapabilityToken::sign(
+            CapabilityTokenBody {
+                id: capability_id.to_owned(),
+                issuer: issuer.public_key().id(),
+                subject: subject.id(),
+                scope: ChioScope::default(),
+                issued_at: 1,
+                expires_at: 10,
+                delegation_chain: Vec::new(),
+                aggregate_invocation_budget: None,
+            },
+            &signer(AuthorityRole::Capability, &issuer),
+        )
+        .test_expect("sign caller capability");
+        let pins = DisjointRoleKeys::from_pins([(AuthorityRole::Capability, issuer.public_key())])
+            .test_expect("pin caller issuer");
+        let admission = verify_capability(&capability, &pins, &FixedClock::new(5))
+            .test_expect("verify caller capability");
+        Self {
+            request: ToolCallRequest {
+                request_id: request_id.to_owned(),
+                capability,
+                tool_name: "read_finding".to_owned(),
+                server_id: "finding-server".to_owned(),
+                agent_id: subject.id().to_hex(),
+                arguments: serde_json::json!({}),
+                dpop_proof: None,
+                execution_nonce: None,
+                governed_intent: None,
+                approval_token: None,
+                approval_tokens: Vec::new(),
+                threshold_approval_proposal: None,
+                supplemental_authorization: None,
+                model_metadata: None,
+                federated_origin_kernel_id: None,
+                declassification_grant: None,
+            },
+            admission,
+        }
+    }
+
+    fn bind<'a>(
+        &'a self,
+        tenant_id: Option<&'a str>,
+        operation: &'a str,
+    ) -> FindingCallerBinding<'a> {
+        FindingCallerBinding {
+            request: &self.request,
+            tenant_id,
+            durable_operation_id: operation,
+            admission: &self.admission,
+        }
+    }
+}
 
 #[test]
 fn purchase_subject_enrollment_binds_context_tenant_and_usage() {
@@ -24,7 +91,8 @@ fn purchase_subject_enrollment_binds_context_tenant_and_usage() {
     let request = "request:purchase:authenticated-tenant";
     let capability = "capability:purchase:authenticated-tenant";
     let resolve = |host: &StaticPurchaseVerifier, usage, key: &PublicKey| {
-        host.resolve_purchase_subject(request, capability, &purchase, &key.id(), usage)
+        let caller = AdmittedCaller::new(request, capability, key);
+        host.resolve_purchase_subject(&caller.bind(None, "operation:test"), &purchase, usage)
     };
     assert_eq!(
         resolve(&verifier, PurchaseSubjectUse::Historical, &subject),
@@ -47,8 +115,9 @@ fn purchase_subject_enrollment_binds_context_tenant_and_usage() {
         (request, "other-capability", &purchase),
         (request, capability, &altered),
     ] {
+        let caller = AdmittedCaller::new(request_id, capability_id, &subject);
         assert!(matches!(verifier.resolve_purchase_subject(
-            request_id, capability_id, presented, &subject.id(), PurchaseSubjectUse::Historical,
+            &caller.bind(None, "operation:test"), presented, PurchaseSubjectUse::Historical,
         ), Err(error) if error.code() == FindingDenialCode::BindingMismatch));
     }
     verifier.subject_pins = Arc::new(DebitPins {
@@ -95,12 +164,15 @@ fn signed_allocation_and_enrolled_subject_do_not_prove_durable_funding() {
         reject_verification: false,
         reject_admission: false,
     };
+    let caller = AdmittedCaller::new(
+        "request:purchase:authenticated-tenant",
+        "capability:purchase:authenticated-tenant",
+        &fixture.purchaser.public_key(),
+    );
     let subject = verifier
         .resolve_purchase_subject(
-            "request:purchase:authenticated-tenant",
-            "capability:purchase:authenticated-tenant",
+            &caller.bind(Some("tenant-A"), "operation:test"),
             &purchase,
-            &fixture.purchaser.public_key().id(),
             PurchaseSubjectUse::Fresh,
         )
         .test_expect("independently enrolled subject of the verified allocation");
@@ -123,7 +195,7 @@ fn signed_allocation_and_enrolled_subject_do_not_prove_durable_funding() {
         (&purchase, None, FindingDenialCode::BindingMismatch),
     ] {
         assert!(matches!(
-            verifier.verify_funding(presented, &operation, tenant, &subject),
+            verifier.verify_funding(&caller.bind(tenant, &operation), presented, &subject),
             Err(error) if error.code() == denial
         ));
     }

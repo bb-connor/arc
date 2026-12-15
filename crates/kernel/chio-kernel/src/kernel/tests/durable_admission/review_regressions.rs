@@ -478,6 +478,7 @@ fn durable_startup_reconciliation_drains_the_pool_receipt_outbox() {
     funding::install(&mut kernel, funding::Mandate::StartupOutbox);
     kernel
         .claim_finding_pool_delivery(
+            &funding::admitted_caller().bind(None, "operation:startup-outbox"),
             &purchase(),
             None,
             12_345,
