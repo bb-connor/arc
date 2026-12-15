@@ -219,30 +219,6 @@ fn response_dry_run_receipt_failures_do_not_create_authority_or_effects() {
     }
 }
 
-fn resign_dry_run_artifacts(
-    fixture: &RealAdapterFixture,
-    artifacts: &mut AttestedFindingAdmissionArtifacts,
-) {
-    let AttestedFindingAdmissionArtifactPayload::Kernel(payload) = &mut artifacts.payload else {
-        panic!("native payload required");
-    };
-    let mut body = payload.authority_attestation.body.clone();
-    body.artifact_payload_digest = chio_kernel::active_response_admission_artifact_payload_digest(
-        &fixture.plan.response_plan().authorization_body(),
-        &payload.operator_capability,
-        &payload.governed_intent,
-        &payload.submission_proof,
-        &payload.threshold_proposal,
-        &payload.approval_tokens,
-    )
-    .unwrap_or_else(|e| panic!("artifact digest: {e}"));
-    payload.authority_attestation = ActiveResponseArtifactAuthorityAttestation::sign_with_backend(
-        body,
-        &Ed25519Backend::new(fixture.submission_authority.clone()),
-    )
-    .unwrap_or_else(|e| panic!("authority attestation: {e}"));
-}
-
 #[test]
 fn response_dry_run_missing_and_expired_real_approvals_are_denied_without_reservation() {
     for expired in [false, true] {
@@ -275,7 +251,6 @@ fn response_dry_run_missing_and_expired_real_approvals_are_denied_without_reserv
         } else {
             payload.approval_tokens.clear();
         }
-        resign_dry_run_artifacts(&fixture, &mut artifacts);
         let request = artifacts
             .into_simulation_request(fixture.plan.response_plan().clone())
             .unwrap_or_else(|e| panic!("simulation request: {e}"));
@@ -321,14 +296,10 @@ fn response_dry_run_profile_cannot_prepare_live_dispatch() {
 
 pub(super) struct DryRunFixturePolicy {
     pub(super) artifacts: AttestedFindingAdmissionArtifacts,
-    pub(super) authority: PublicKey,
 }
 impl AttestedFindingResponsePolicyPlanner for DryRunFixturePolicy {
     fn ensure_ready(&self) -> PortResult<()> {
         Ok(())
-    }
-    fn trusted_artifact_authority(&self) -> PortResult<PublicKey> {
-        Ok(self.authority.clone())
     }
     fn load_admission_artifacts(
         &self,
@@ -405,7 +376,6 @@ fn response_dry_run_scheduler_outbox_completes_without_live_work_and_recovers_re
             std::slice::from_ref(&fixture.finding),
             Arc::new(DryRunFixturePolicy {
                 artifacts: fixture.artifacts.clone(),
-                authority: fixture.submission_authority.public_key(),
             }),
             coordinator,
             fixture.clock.clone(),

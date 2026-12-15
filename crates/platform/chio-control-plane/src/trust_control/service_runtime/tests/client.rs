@@ -136,7 +136,7 @@ fn request_json_retries_retryable_status_and_marks_preferred_endpoint() {
                 assert_eq!(token, "secret");
                 agent
                     .get(url)
-                    .set(AUTHORIZATION.as_str(), &format!("Bearer {token}"))
+                    .header(AUTHORIZATION.as_str(), format!("Bearer {token}"))
                     .call()
             },
             "/status",
@@ -997,8 +997,8 @@ fn sample_tool_receipt(id: &str) -> ChioReceipt {
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
         &keypair,
     )
@@ -1147,4 +1147,61 @@ fn remote_child_point_load_rejects_mismatched_receipt_id() {
         loaded.is_none(),
         "a child receipt whose id does not match the requested id must be rejected as a miss"
     );
+}
+
+#[test]
+fn control_agent_without_roots_reaches_plain_http() -> Result<(), Box<dyn std::error::Error>> {
+    let agent = control_agent(std::time::Duration::from_secs(2))?;
+    assert!(
+        matches!(agent.config().tls_config().root_certs(), ureq::tls::RootCerts::Specific(roots) if roots.is_empty())
+    );
+    let server = StaticResponseServer::spawn(200, "ready", "text/plain", 1);
+    assert_eq!(
+        agent
+            .get(&server.url)
+            .call()?
+            .into_body()
+            .read_to_string()?,
+        "ready"
+    );
+    Ok(())
+}
+
+#[test]
+fn control_agent_returns_error_statuses_as_responses() -> Result<(), Box<dyn std::error::Error>> {
+    use super::super::client::{answer, Answer};
+    let agent = control_agent(std::time::Duration::from_secs(2))?;
+    let server = StaticResponseServer::spawn(409, "conflict", "text/plain", 1);
+    let Answer::Status(409, response) = answer(agent.get(&server.url).call()) else {
+        return Err("409 must reach the status arm".into());
+    };
+    assert_eq!(response.into_body().read_to_string()?, "conflict");
+    Ok(())
+}
+
+#[test]
+fn control_client_refuses_plain_http_to_a_non_loopback_host() {
+    let message = "control URL must use https unless the host is loopback";
+    for url in [
+        "http://control.invalid",
+        "http://192.0.2.1",
+        "http://localhost.example",
+        "http://[::2]",
+    ] {
+        let error = build_client(url, "secret")
+            .err()
+            .test_expect("reject before dialing");
+        assert!(error.to_string().contains(message));
+        let agent = control_agent(std::time::Duration::from_secs(1)).test_unwrap();
+        assert!(
+            matches!(agent.post(url).send("secret"), Err(ureq::Error::BadUri(reason)) if reason == message)
+        );
+    }
+}
+
+#[test]
+fn control_client_allows_plain_http_to_loopback() {
+    for url in ["http://localhost", "http://127.42.0.1", "http://[::1]"] {
+        assert!(build_client(url, "secret").is_ok());
+    }
 }

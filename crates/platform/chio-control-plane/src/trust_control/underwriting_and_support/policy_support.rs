@@ -48,8 +48,8 @@ pub(crate) fn build_underwriting_policy_input(
                 generated_at,
                 receipt_trust,
             )
-            .map(underwriting_reputation_from_behavioral_summary)
-            .map_err(|error| TrustHttpError::internal(error.to_string()))?,
+            .map_err(|error| TrustHttpError::internal(error.to_string()))
+            .and_then(underwriting_reputation_from_behavioral_summary)?,
         ),
         None => None,
     };
@@ -162,15 +162,24 @@ pub(crate) fn build_underwriting_compliance_evidence(
 
 fn underwriting_reputation_from_behavioral_summary(
     summary: chio_kernel::BehavioralFeedReputationSummary,
-) -> UnderwritingReputationEvidence {
-    UnderwritingReputationEvidence {
+) -> Result<UnderwritingReputationEvidence, TrustHttpError> {
+    // The signed evidence carries parts per million. A non-finite local
+    // score has no ppm form, so the report is refused.
+    let effective_score_ppm = chio_core::ppm::Ppm::from_fraction(summary.effective_score)
+        .ok_or_else(|| {
+            TrustHttpError::internal(format!(
+                "behavioral reputation score for `{}` is not finite",
+                summary.subject_key
+            ))
+        })?;
+    Ok(UnderwritingReputationEvidence {
         subject_key: summary.subject_key,
-        effective_score: summary.effective_score,
+        effective_score_ppm,
         probationary: summary.probationary,
         resolved_tier: summary.resolved_tier,
         imported_signal_count: summary.imported_signal_count,
         accepted_imported_signal_count: summary.accepted_imported_signal_count,
-    }
+    })
 }
 
 fn resolve_underwriting_certification_evidence(
@@ -348,13 +357,13 @@ fn derive_underwriting_signals(
                 evidence_refs: vec![reputation_ref.clone()],
             });
         }
-        if reputation.effective_score < 0.4 {
+        if reputation.effective_score_ppm.get() < 400_000 {
             signals.push(UnderwritingSignal {
                 class: UnderwritingRiskClass::Elevated,
                 reason: UnderwritingReasonCode::LowReputation,
                 description: format!(
                     "effective local reputation score {:.4} is below the baseline threshold",
-                    reputation.effective_score
+                    reputation.effective_score_ppm.fraction()
                 ),
                 evidence_refs: vec![reputation_ref.clone()],
             });
@@ -653,38 +662,308 @@ fn underwriting_receipt_call_chain(
         })
 }
 
-/// Load owner-provisioned custody for node-local signed observations.
-/// A follower's local signer does not assert ownership of the replicated head.
-pub(crate) fn load_behavioral_feed_signing_keypair(
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
-) -> Result<Keypair, CliError> {
-    match (authority_seed_path, authority_db_path) {
-        (Some(_), Some(_)) => Err(CliError::cli_other_error(
-            "behavioral feed export requires either --authority-seed-file or --authority-db, not both"
-                .to_string(),
-        )),
-        (Some(path), None) => crate::load_existing_authority_keypair(path),
-        (None, Some(path)) => {
-            use chio_store_sqlite::authority::{
-                AuthorityInspectionError, SqliteAuthorityInspection,
-            };
+/// Refusal code for a signed export whose schema role is
+/// TrustServiceAttestation when no attestation signer is provisioned.
+pub(crate) const TRUST_SERVICE_ATTESTATION_UNAVAILABLE: &str =
+    "TRUST_SERVICE_ATTESTATION_UNAVAILABLE";
 
-            let inspection_error = |error| match error {
-                AuthorityInspectionError::Uninitialized => CliError::cli_other_error(
-                    "behavioral feed export requires an authority database already initialized by its owner",
-                ),
-                AuthorityInspectionError::Store(error) => error.into(),
-            };
-            SqliteAuthorityInspection::open_existing_with_clock(path, Arc::new(report_clock()))
-                .map_err(inspection_error)?
-                .local_keypair()
-                .map_err(inspection_error)
+/// Refusal code for a signed export whose schema role this service does
+/// not sign with: only TrustServiceAttestation and Capability.
+pub(crate) const EXPORT_ROLE_NOT_SERVICE_SIGNED: &str = "EXPORT_ROLE_NOT_SERVICE_SIGNED";
+
+/// Refusal code for a capital-authority step whose principal is not pinned
+/// by the operator capital authority.
+pub(crate) const CAPITAL_PRINCIPAL_NOT_PINNED: &str = "CAPITAL_PRINCIPAL_NOT_PINNED";
+
+/// Refusal code for every signed export requested outside a running trust
+/// service. Only the service holds the attestation and Capability
+/// authorities, so local callers point to `--control-url`.
+pub const LOCAL_EXPORT_REQUIRES_TRUST_SERVICE: &str = "LOCAL_EXPORT_REQUIRES_TRUST_SERVICE";
+
+/// The one signer selection for every export this service signs. The role
+/// always comes from `registered_wrapper_schema_role(T::SCHEMA_ID)`:
+///
+/// - TrustServiceAttestation signs with the attestation signer loaded once
+///   into service state. Absent, the export refuses with
+///   `TRUST_SERVICE_ATTESTATION_UNAVAILABLE`.
+/// - Capability signs through the Capability issuance source, under the
+///   enrolled current head and the same fencing as issuance. Absent, the
+///   export refuses with `CAPABILITY_AUTHORITY_UNAVAILABLE`. No Capability
+///   signer leaves the source.
+/// - Every other role refuses with `EXPORT_ROLE_NOT_SERVICE_SIGNED`.
+#[derive(Clone, Copy)]
+pub struct ExportSigners<'a> {
+    attestation: Option<&'a chio_core::crypto::RoleSigner>,
+    capability: Option<&'a crate::issuance::CapabilityIssuanceSource>,
+}
+
+impl<'a> ExportSigners<'a> {
+    /// The signers of the running trust service.
+    pub(crate) fn from_state(state: &'a TrustServiceState) -> Self {
+        Self::new(
+            state
+                .trust_service_attestation()
+                .map(|attestation| attestation.signer()),
+            state.config.capability_issuance.as_deref(),
+        )
+    }
+
+    pub(crate) fn new(
+        attestation: Option<&'a chio_core::crypto::RoleSigner>,
+        capability: Option<&'a crate::issuance::CapabilityIssuanceSource>,
+    ) -> Self {
+        Self {
+            attestation,
+            capability,
         }
-        (None, None) => Err(CliError::cli_other_error(
-            "behavioral feed export requires --authority-seed-file or --authority-db so the export can be signed"
-                .to_string(),
-        )),
+    }
+
+    /// The signer for export `T`, chosen by its registered schema role.
+    ///
+    /// # Errors
+    /// Refuse an unregistered or non-service role, a missing attestation
+    /// signer, or a missing Capability issuance source.
+    pub(crate) fn signer<T: chio_core::receipt::lineage::SignedExportPayload>(
+        &self,
+    ) -> Result<ExportSigner<'a, T>, ExportSignerError> {
+        let role = chio_core::crypto::registered_wrapper_schema_role(T::SCHEMA_ID);
+        let key = match role {
+            Some(chio_core::crypto::AuthorityRole::TrustServiceAttestation) => self
+                .attestation
+                .map(ExportKey::Attestation)
+                .ok_or(ExportSignerError::AttestationUnavailable {
+                    schema: T::SCHEMA_ID,
+                })?,
+            Some(chio_core::crypto::AuthorityRole::Capability) => self
+                .capability
+                .map(ExportKey::Capability)
+                .ok_or(ExportSignerError::CapabilityUnavailable {
+                    schema: T::SCHEMA_ID,
+                    reason: "this service has no Capability issuance source".to_owned(),
+                })?,
+            _ => {
+                return Err(ExportSignerError::RoleNotServiceSigned {
+                    schema: T::SCHEMA_ID,
+                })
+            }
+        };
+        Ok(ExportSigner {
+            key,
+            payload: std::marker::PhantomData,
+        })
+    }
+}
+
+/// The signer selected for one export type. It signs only `T`.
+pub(crate) struct ExportSigner<'a, T> {
+    key: ExportKey<'a>,
+    payload: std::marker::PhantomData<fn(T)>,
+}
+
+#[derive(Clone, Copy)]
+enum ExportKey<'a> {
+    Attestation(&'a chio_core::crypto::RoleSigner),
+    Capability(&'a crate::issuance::CapabilityIssuanceSource),
+}
+
+impl<T> ExportSigner<'_, T>
+where
+    T: chio_core::receipt::lineage::SignedExportPayload + Clone,
+{
+    /// Sign `body` under the selected key.
+    ///
+    /// # Errors
+    /// Refuse a signer that refuses `T`. A Capability refusal (no enrolled
+    /// head, a retired head, a backend that does not sign exports) is
+    /// `CAPABILITY_AUTHORITY_UNAVAILABLE`.
+    pub(crate) fn sign(
+        &self,
+        body: T,
+    ) -> Result<chio_core::receipt::lineage::SignedExportEnvelope<T>, ExportSignerError> {
+        match self.key {
+            ExportKey::Attestation(signer) => {
+                chio_core::receipt::lineage::SignedExportEnvelope::sign(body, signer)
+                    .map_err(|error| ExportSignerError::Signing(error.to_string()))
+            }
+            ExportKey::Capability(source) => {
+                source
+                    .sign_export(body)
+                    .map_err(|error| ExportSignerError::CapabilityUnavailable {
+                        schema: T::SCHEMA_ID,
+                        reason: error.to_string(),
+                    })
+            }
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ExportSignerError {
+    #[error("{TRUST_SERVICE_ATTESTATION_UNAVAILABLE}: {schema} is signed by the TrustServiceAttestation key and this service has none provisioned")]
+    AttestationUnavailable { schema: &'static str },
+    #[error("{CAPABILITY_AUTHORITY_UNAVAILABLE}: {schema} is signed by the enrolled Capability head: {reason}")]
+    CapabilityUnavailable {
+        schema: &'static str,
+        reason: String,
+    },
+    #[error("{EXPORT_ROLE_NOT_SERVICE_SIGNED}: this service does not sign {schema}")]
+    RoleNotServiceSigned { schema: &'static str },
+    #[error("failed to sign export: {0}")]
+    Signing(String),
+}
+
+impl From<ExportSignerError> for CliError {
+    fn from(error: ExportSignerError) -> Self {
+        CliError::cli_other_error(error.to_string())
+    }
+}
+
+impl From<ExportSignerError> for TrustHttpError {
+    fn from(error: ExportSignerError) -> Self {
+        match error {
+            ExportSignerError::AttestationUnavailable { .. }
+            | ExportSignerError::CapabilityUnavailable { .. } => {
+                TrustHttpError::new(StatusCode::SERVICE_UNAVAILABLE, error.to_string())
+            }
+            ExportSignerError::RoleNotServiceSigned { .. } | ExportSignerError::Signing(_) => {
+                TrustHttpError::internal(error.to_string())
+            }
+        }
+    }
+}
+
+impl IntoResponse for ExportSignerError {
+    fn into_response(self) -> Response {
+        TrustHttpError::from(self).into_response()
+    }
+}
+
+/// The one key resolver for nested liability artifacts, built from the
+/// trust-control runtime authority and never from a seed path.
+///
+/// - Capability resolves from the issuance lease: the current head plus
+///   every retained verification key.
+/// - TrustServiceAttestation resolves only the provisioned attestation
+///   signer key, current only: a rotated-out attestation fails closed.
+/// - Subject resolves only for capital-authority step proofs, and only from
+///   the operator capital-authority pins (the pins settlement `verify_chain`
+///   uses). A key this service holds is never a capital principal.
+/// - Every other role resolves to nothing.
+///
+/// Hold one value for a single verification. It records the first refused
+/// capital principal so the caller can name the refusal.
+pub(crate) struct LiabilityVerificationKeys<'a> {
+    capability: Box<dyn chio_core::crypto::RoleKeyResolver + 'a>,
+    attestation: &'a chio_core::crypto::PublicKey,
+    capital_principals: &'a [chio_core::crypto::PublicKey],
+    refused_principal: std::cell::Cell<Option<chio_core::crypto::KeyId>>,
+}
+
+impl<'a> LiabilityVerificationKeys<'a> {
+    /// Build the resolver from the running service authority.
+    ///
+    /// # Errors
+    /// Refuse with a 503 when the service has no attestation signer, no
+    /// Capability issuance source, or no current verification lease.
+    pub(crate) fn from_service(state: &'a TrustServiceState) -> Result<Self, TrustHttpError> {
+        let unavailable =
+            |message: String| TrustHttpError::new(StatusCode::SERVICE_UNAVAILABLE, message);
+        let config = &state.config;
+        let attestation = state.trust_service_attestation().ok_or_else(|| {
+            unavailable(format!(
+                "{TRUST_SERVICE_ATTESTATION_UNAVAILABLE}: liability verification requires a provisioned TrustServiceAttestation signer"
+            ))
+        })?;
+        let source = config.capability_issuance.as_ref().ok_or_else(|| {
+            unavailable(
+                "liability verification requires the trust-control Capability issuance authority"
+                    .to_owned(),
+            )
+        })?;
+        let lease = source.verification_keys().map_err(|error| {
+            unavailable(format!(
+                "liability verification could not pin Capability keys: {error}"
+            ))
+        })?;
+        Ok(Self::new(
+            Box::new(lease),
+            attestation.public_key(),
+            config
+                .capital_authority
+                .as_ref()
+                .map_or(&[][..], |authority| authority.keys()),
+        ))
+    }
+
+    pub(crate) fn new(
+        capability: Box<dyn chio_core::crypto::RoleKeyResolver + 'a>,
+        attestation: &'a chio_core::crypto::PublicKey,
+        capital_principals: &'a [chio_core::crypto::PublicKey],
+    ) -> Self {
+        Self {
+            capability,
+            attestation,
+            capital_principals,
+            refused_principal: std::cell::Cell::new(None),
+        }
+    }
+
+    /// Run one verification under these keys. A refused capital principal
+    /// fails closed with `CAPITAL_PRINCIPAL_NOT_PINNED`.
+    pub(crate) fn verify<T, E: std::fmt::Display>(
+        &self,
+        check: impl FnOnce(&dyn chio_core::crypto::RoleKeyResolver) -> Result<T, E>,
+    ) -> Result<T, CliError> {
+        self.refused_principal.set(None);
+        let result = check(self);
+        if let Some(principal) = self.refused_principal.take() {
+            return Err(CliError::cli_other_error(format!(
+                "{CAPITAL_PRINCIPAL_NOT_PINNED}: capital principal {principal} is not pinned by the operator capital authority"
+            )));
+        }
+        result.map_err(|error| CliError::cli_other_error(error.to_string()))
+    }
+
+    fn capital_principal(
+        &self,
+        id: &chio_core::crypto::KeyId,
+    ) -> Option<chio_core::crypto::PublicKey> {
+        let own = self.attestation.id() == *id
+            || self
+                .capability
+                .resolve(chio_core::crypto::AuthorityRole::Capability, id)
+                .is_some();
+        let pinned = self
+            .capital_principals
+            .iter()
+            .find(|key| key.id() == *id)
+            .cloned();
+        match pinned {
+            Some(key) if !own => Some(key),
+            _ => {
+                if self.refused_principal.get().is_none() {
+                    self.refused_principal.set(Some(*id));
+                }
+                None
+            }
+        }
+    }
+}
+
+impl chio_core::crypto::RoleKeyResolver for LiabilityVerificationKeys<'_> {
+    fn resolve(
+        &self,
+        role: chio_core::crypto::AuthorityRole,
+        id: &chio_core::crypto::KeyId,
+    ) -> Option<chio_core::crypto::PublicKey> {
+        match role {
+            chio_core::crypto::AuthorityRole::Capability => self.capability.resolve(role, id),
+            chio_core::crypto::AuthorityRole::TrustServiceAttestation => {
+                (self.attestation.id() == *id).then(|| self.attestation.clone())
+            }
+            chio_core::crypto::AuthorityRole::Subject => self.capital_principal(id),
+            _ => None,
+        }
     }
 }
 

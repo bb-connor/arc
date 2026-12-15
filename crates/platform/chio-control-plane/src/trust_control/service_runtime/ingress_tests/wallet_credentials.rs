@@ -1,5 +1,6 @@
 //! Wallet access tokens must be entitled before the credential upload is polled.
 use super::*;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 use crate::passport_verifier::{PassportIssuanceOfferRegistry, PassportIssuanceOfferState};
 use chio_credentials::{
     build_agent_passport, default_oid4vci_passport_issuer_metadata, issue_reputation_credential,
@@ -17,6 +18,7 @@ mod wallet_ingress;
 
 struct WalletFixture {
     _directory: tempfile::TempDir,
+    _issuers: PinnedPassportIssuers,
     registry_path: std::path::PathBuf,
     seed_path: std::path::PathBuf,
     state: TrustServiceState,
@@ -34,7 +36,7 @@ impl WalletFixture {
             .ok_or("test clock before offer age")?;
         let subject = Keypair::from_seed(&[93; 32]);
         let scorecard = chio_reputation::compute_local_scorecard(
-            &subject.public_key().to_hex(),
+            &subject.public_key().id().to_hex(),
             issued_at,
             &chio_reputation::LocalReputationCorpus::default(),
             &chio_reputation::ReputationConfig::default(),
@@ -62,7 +64,14 @@ impl WalletFixture {
         let passport = build_agent_passport(&subject_did, vec![credential])?;
         let metadata = default_oid4vci_passport_issuer_metadata("https://wallet.example.test")?;
         let mut registry = PassportIssuanceOfferRegistry::default();
-        let offer = registry.issue_offer(&metadata, passport, None, offer_ttl, issued_at)?;
+        let offer = registry.issue_offer(
+            &metadata,
+            passport,
+            None,
+            offer_ttl,
+            issued_at,
+            &fixture_issuer_keys(),
+        )?;
         let response = registry.redeem_pre_authorized_code(
             &metadata,
             &Oid4vciTokenRequest {
@@ -71,6 +80,7 @@ impl WalletFixture {
             },
             issued_at,
             token_ttl,
+            &fixture_issuer_keys(),
         )?;
         std::fs::write(&registry_path, canonical_json_bytes(&registry)?)?;
         assert_eq!(
@@ -83,8 +93,10 @@ impl WalletFixture {
         // A duplicate must be rejected before the normal metadata/signing path
         // can create this configured seed. Entitlement has no signing dependency.
         state.config.authority_seed_path = Some(seed_path.clone());
+        let issuers = pin_passport_fixture_issuers(&mut state)?;
         Ok(Self {
             _directory: directory,
+            _issuers: issuers,
             registry_path,
             seed_path,
             state,

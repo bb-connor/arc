@@ -3,10 +3,11 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chio_core::{canonical_json_bytes, sha256_hex, Keypair};
+use chio_core::crypto::{AuthorityRole, KeySet, RoleKeyResolver};
+use chio_core::{canonical_json_bytes, sha256_hex};
 use chio_credentials::{
     build_oid4vci_passport_offer, ensure_signed_passport_verifier_policy_active,
-    issue_chio_passport_jwt_vc_json, issue_chio_passport_sd_jwt_vc, verify_agent_passport,
+    verify_agent_passport,
     verify_passport_presentation_challenge, verify_signed_passport_verifier_policy, AgentPassport,
     Oid4vciChioPassportStatusReference, Oid4vciCredentialIssuerMetadata, Oid4vciCredentialOffer,
     Oid4vciCredentialRequest, Oid4vciCredentialResponse, Oid4vciTokenRequest, Oid4vciTokenResponse,
@@ -50,6 +51,23 @@ mod registry_writer_lock_tests;
 #[path = "passport_verifier/tests/adjacent_registry_transactions.rs"]
 mod adjacent_registry_transactions;
 
+/// No verifier policy signer is pinned: every registry policy is refused.
+pub const PASSPORT_VERIFIER_POLICY_SIGNERS_UNCONFIGURED: &str = "passport_verifier_policy_trusted_signers_unconfigured: no trusted passport verifier policy keys file is configured; every registry verifier policy is refused";
+/// Loads the pinned Subject signers of registry verifier policies through the
+/// one pk1 key-file loader. `None` is no pin set; a load error refuses to
+/// start.
+pub(crate) fn load_trusted_passport_verifier_policy_keys(
+    path: Option<&Path>,
+) -> Result<Option<std::sync::Arc<chio_core::crypto::DisjointRoleKeys>>, CliError> {
+    path.map(|path| {
+        crate::load_pinned_key_file(path, AuthorityRole::Subject).map(std::sync::Arc::new)
+    })
+    .transpose()
+}
+
+/// Both portable passport formats bind a holder key that an issuance offer
+/// does not carry yet. They are refused until CR-1 adds it.
+pub const PORTABLE_PASSPORT_ISSUANCE_UNAVAILABLE: &str = "portable_passport_issuance_unavailable: sd-jwt vc and jwt_vc_json passport issuance is refused until CR-1 binds the holder key to the offer";
 const VERIFIER_POLICY_REGISTRY_VERSION: &str = "chio.passport-verifier-policies.v1";
 const PASSPORT_STATUS_REGISTRY_VERSION: &str = "chio.passport-status-registry.v1";
 const PASSPORT_ISSUANCE_REGISTRY_VERSION: &str = "chio.passport-issuance-offers.v1";
@@ -105,12 +123,12 @@ impl VerifierPolicyRegistry {
                         registry.version
                     )));
                 }
+                // Integrity only: a stored policy from an unpinned signer stays
+                // listable and deletable, but is never stored or applied.
                 for (key, document) in &registry.policies {
                     if key != &document.body.policy_id {
                         return Err(CliError::RecordBinding("policy_id"));
                     }
-                    verify_signed_passport_verifier_policy(document)
-                        .map_err(|error| CliError::policy_error(error.to_string()))?;
                 }
                 Ok(registry)
             }
@@ -150,26 +168,32 @@ impl VerifierPolicyRegistry {
         self.policies.get(policy_id)
     }
 
+    /// The stored policy `policy_id`, signed by a `trusted` Subject key and
+    /// active at `now`.
     pub fn active_policy(
         &self,
         policy_id: &str,
         now: u64,
+        trusted: &dyn RoleKeyResolver,
     ) -> Result<&SignedPassportVerifierPolicy, CliError> {
         let Some(document) = self.get(policy_id) else {
             return Err(CliError::policy_error(format!(
                 "verifier policy `{policy_id}` was not found"
             )));
         };
-        verify_signed_passport_verifier_policy(document)
-            .map_err(|error| CliError::policy_error(error.to_string()))?;
+        verify_trusted_passport_verifier_policy(document, trusted)?;
         ensure_signed_passport_verifier_policy_active(document, now)
             .map_err(|error| CliError::policy_error(error.to_string()))?;
         Ok(document)
     }
 
-    pub fn upsert(&mut self, document: SignedPassportVerifierPolicy) -> Result<(), CliError> {
-        verify_signed_passport_verifier_policy(&document)
-            .map_err(|error| CliError::policy_error(error.to_string()))?;
+    /// Stores `document` only when a `trusted` Subject key signed it.
+    pub fn upsert(
+        &mut self,
+        document: SignedPassportVerifierPolicy,
+        trusted: &dyn RoleKeyResolver,
+    ) -> Result<(), CliError> {
+        verify_trusted_passport_verifier_policy(&document, trusted)?;
         self.policies
             .insert(document.body.policy_id.clone(), document);
         Ok(())
@@ -178,6 +202,26 @@ impl VerifierPolicyRegistry {
     pub fn remove(&mut self, policy_id: &str) -> bool {
         self.policies.remove(policy_id).is_some()
     }
+}
+
+/// Accepts a registry verifier policy only from a pinned signer: an unpinned
+/// signer is refused before any signature work, then the signature is
+/// checked under the pinned Subject key.
+pub fn verify_trusted_passport_verifier_policy(
+    document: &SignedPassportVerifierPolicy,
+    trusted: &dyn RoleKeyResolver,
+) -> Result<(), CliError> {
+    if trusted
+        .resolve(AuthorityRole::Subject, &document.body.signer)
+        .is_none()
+    {
+        return Err(CliError::policy_error(format!(
+            "passport_verifier_policy_signer_untrusted: passport verifier policy signer {} is not a trusted signer",
+            document.body.signer
+        )));
+    }
+    verify_signed_passport_verifier_policy(document, trusted)
+        .map_err(|error| CliError::policy_error(error.to_string()))
 }
 
 /// A registry transaction failure, preserving the caller's typed refusal.
@@ -417,8 +461,9 @@ impl PassportStatusRegistry {
         passport: &AgentPassport,
         published_at: u64,
         distribution: PassportStatusDistribution,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<PassportLifecycleRecord, CliError> {
-        let verification = verify_agent_passport(passport, published_at)
+        let verification = verify_agent_passport(passport, keys, published_at)
             .map_err(|error| CliError::policy_error(error.to_string()))?;
         self.version = PASSPORT_STATUS_REGISTRY_VERSION.to_string();
         if let Some(existing) = self.passports.get(&verification.passport_id) {
@@ -474,12 +519,15 @@ impl PassportStatusRegistry {
         Ok(record)
     }
 
+    /// The lifecycle of `passport`, whose credentials must verify under
+    /// `keys`.
     pub fn resolve_for_passport(
         &self,
         passport: &AgentPassport,
         at: u64,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<PassportLifecycleResolution, CliError> {
-        let verification = verify_agent_passport(passport, at)
+        let verification = verify_agent_passport(passport, keys, at)
             .map_err(|error| CliError::policy_error(error.to_string()))?;
         Ok(self
             .get(&verification.passport_id)
@@ -575,8 +623,9 @@ impl PassportStatusRegistry {
         &self,
         passport: &AgentPassport,
         at: u64,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<Oid4vciChioPassportStatusReference, CliError> {
-        let resolution = self.resolve_for_passport(passport, at)?;
+        let resolution = self.resolve_for_passport(passport, at, keys)?;
         resolution
             .validate()
             .map_err(|error| CliError::policy_error(error.to_string()))?;
@@ -643,11 +692,13 @@ impl PassportIssuanceOfferRegistry {
                         registry.version
                     )));
                 }
+                // Structure only: the embedded passport is verified under the
+                // issuer set whenever an offer is issued or redeemed.
                 for (key, record) in &registry.offers {
                     if key != &record.offer_id {
                         return Err(CliError::RecordBinding("offer_id"));
                     }
-                    verify_passport_issuance_offer_record(record)?;
+                    check_passport_issuance_offer_record_shape(record)?;
                 }
                 Ok(registry)
             }
@@ -737,6 +788,7 @@ impl PassportIssuanceOfferRegistry {
         credential_configuration_id: Option<&str>,
         ttl_secs: u64,
         now: u64,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<PassportIssuanceOfferRecord, CliError> {
         if ttl_secs == 0 {
             return Err(CliError::cli_other_error(
@@ -757,6 +809,7 @@ impl PassportIssuanceOfferRegistry {
             credential_configuration_id,
             &pre_authorized_code,
             &passport,
+            keys,
             expires_at,
         )?;
         let record = PassportIssuanceOfferRecord {
@@ -771,7 +824,7 @@ impl PassportIssuanceOfferRegistry {
             token_issued_at: None,
             credential_issued_at: None,
         };
-        verify_passport_issuance_offer_record(&record)?;
+        verify_passport_issuance_offer_record(&record, keys)?;
         self.offers.insert(offer_id, record.clone());
         Ok(record)
     }
@@ -782,6 +835,7 @@ impl PassportIssuanceOfferRegistry {
         request: &Oid4vciTokenRequest,
         now: u64,
         token_ttl_secs: u64,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<Oid4vciTokenResponse, CliError> {
         request.validate()?;
         metadata.validate()?;
@@ -807,6 +861,8 @@ impl PassportIssuanceOfferRegistry {
                 "pre-authorized code resolved to a missing issuance offer".to_string(),
             ));
         };
+        // A stored offer is acted on only after its passport verifies.
+        verify_passport_issuance_offer_record(record, keys)?;
         refresh_passport_issuance_offer_state(record, now);
         if normalize_credential_issuer(&record.offer.credential_issuer)?
             != normalize_credential_issuer(&metadata.credential_issuer)?
@@ -909,8 +965,8 @@ impl PassportIssuanceOfferRegistry {
         access_token: &str,
         request: &Oid4vciCredentialRequest,
         now: u64,
-        portable_signing_keypair: Option<&Keypair>,
         portable_status_registry: Option<(&Path, &PassportStatusRegistry)>,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<Oid4vciCredentialResponse, CliError> {
         request.validate()?;
         metadata.validate()?;
@@ -923,6 +979,8 @@ impl PassportIssuanceOfferRegistry {
                 "access token resolved to a missing issuance offer".to_string(),
             ));
         };
+        // A stored offer is acted on only after its passport verifies.
+        verify_passport_issuance_offer_record(record, keys)?;
         refresh_passport_issuance_offer_state(record, now);
 
         let credential_configuration_id = request
@@ -969,67 +1027,32 @@ impl PassportIssuanceOfferRegistry {
                     registry,
                     &record.passport,
                     now,
+                    keys,
                 )
             })
             .transpose()?;
 
-        let response = if format == CHIO_PASSPORT_SD_JWT_VC_FORMAT {
-            let keypair = portable_signing_keypair.ok_or_else(|| {
-                CliError::cli_other_error(
-                    "portable sd-jwt vc issuance requires a signing keypair".to_string(),
-                )
-            })?;
-            let status_reference = portable_status_reference.clone();
-            let envelope = issue_chio_passport_sd_jwt_vc(
-                &record.passport,
-                &metadata.credential_issuer,
-                keypair,
-                now,
-                status_reference.clone(),
-            )
-            .map_err(|error| CliError::policy_error(error.to_string()))?;
-            Oid4vciCredentialResponse::new_portable_sd_jwt(
-                format.clone(),
-                envelope.compact,
-                envelope.passport_id,
-                envelope.subject_did,
-                status_reference,
-                envelope.issuer_jwk,
-            )
-            .map_err(|error| CliError::policy_error(error.to_string()))?
-        } else if format == CHIO_PASSPORT_JWT_VC_JSON_FORMAT {
-            let keypair = portable_signing_keypair.ok_or_else(|| {
-                CliError::cli_other_error(
-                    "portable jwt_vc_json issuance requires a signing keypair".to_string(),
-                )
-            })?;
-            let status_reference = portable_status_reference.clone();
-            let envelope = issue_chio_passport_jwt_vc_json(
-                &record.passport,
-                &metadata.credential_issuer,
-                keypair,
-                now,
-                status_reference.clone(),
-            )
-            .map_err(|error| CliError::policy_error(error.to_string()))?;
-            Oid4vciCredentialResponse::new_portable_jwt_vc_json(
-                format.clone(),
-                envelope.compact,
-                envelope.passport_id,
-                envelope.subject_did,
-                status_reference,
-                envelope.issuer_jwk,
-            )
-            .map_err(|error| CliError::policy_error(error.to_string()))?
-        } else {
-            Oid4vciCredentialResponse::new_with_status_reference(
-                format.clone(),
-                record.passport.clone(),
-                portable_status_reference,
-            )
-            .map_err(|error| CliError::policy_error(error.to_string()))?
-        };
-        response.validate(now, Some(&format), Some(expected_subject))?;
+        // A portable credential binds a holder key the offer does not carry
+        // yet; both portable formats stay refused until CR-1 lands it.
+        if format == CHIO_PASSPORT_SD_JWT_VC_FORMAT || format == CHIO_PASSPORT_JWT_VC_JSON_FORMAT {
+            return Err(CliError::policy_error(format!(
+                "{PORTABLE_PASSPORT_ISSUANCE_UNAVAILABLE}: format `{format}`"
+            )));
+        }
+        let response = Oid4vciCredentialResponse::new_with_status_reference(
+            format.clone(),
+            record.passport.clone(),
+            portable_status_reference,
+        )
+        .map_err(|error| CliError::policy_error(error.to_string()))?;
+        response.validate(
+            now,
+            Some(&format),
+            Some(expected_subject),
+            keys,
+            &KeySet::default(),
+            None,
+        )?;
         record.state = PassportIssuanceOfferState::CredentialIssued;
         record.credential_issued_at = Some(now);
         Ok(response)
@@ -1810,7 +1833,9 @@ fn passport_lifecycle_is_stale(record: &PassportLifecycleRecord, at: u64) -> boo
         .is_some_and(|ttl| record.updated_at.saturating_add(ttl) < at)
 }
 
-fn verify_passport_issuance_offer_record(
+/// The stored shape of an offer record: id, offer and state invariants. It
+/// trusts nothing about the embedded passport.
+fn check_passport_issuance_offer_record_shape(
     record: &PassportIssuanceOfferRecord,
 ) -> Result<(), CliError> {
     if record.offer_id.trim().is_empty() {
@@ -1819,8 +1844,33 @@ fn verify_passport_issuance_offer_record(
         ));
     }
     record.offer.validate().map_err(CliError::from)?;
-    let verification =
-        verify_agent_passport(&record.passport, record.issued_at).map_err(CliError::from)?;
+    if record.state == PassportIssuanceOfferState::TokenIssued && record.access_token.is_none() {
+        return Err(CliError::cli_other_error(format!(
+            "passport issuance offer `{}` cannot be token-issued without an access_token",
+            record.offer_id
+        )));
+    }
+    if record.state == PassportIssuanceOfferState::CredentialIssued
+        && record.credential_issued_at.is_none()
+    {
+        return Err(CliError::cli_other_error(format!(
+            "passport issuance offer `{}` cannot be credential-issued without credential_issued_at",
+            record.offer_id
+        )));
+    }
+    Ok(())
+}
+
+/// An offer record the service may act on: its shape, its embedded passport
+/// verified under `keys` at the offer's issue time, and the offer context
+/// bound to that verified passport.
+fn verify_passport_issuance_offer_record(
+    record: &PassportIssuanceOfferRecord,
+    keys: &dyn RoleKeyResolver,
+) -> Result<(), CliError> {
+    check_passport_issuance_offer_record_shape(record)?;
+    let verification = verify_agent_passport(&record.passport, keys, record.issued_at)
+        .map_err(CliError::from)?;
     if let Some(context) = record.offer.chio_offer_context.as_ref() {
         if context.passport_id != verification.passport_id {
             return Err(CliError::cli_other_error(format!(
@@ -1840,20 +1890,6 @@ fn verify_passport_issuance_offer_record(
                 record.offer_id
             )));
         }
-    }
-    if record.state == PassportIssuanceOfferState::TokenIssued && record.access_token.is_none() {
-        return Err(CliError::cli_other_error(format!(
-            "passport issuance offer `{}` cannot be token-issued without an access_token",
-            record.offer_id
-        )));
-    }
-    if record.state == PassportIssuanceOfferState::CredentialIssued
-        && record.credential_issued_at.is_none()
-    {
-        return Err(CliError::cli_other_error(format!(
-            "passport issuance offer `{}` cannot be credential-issued without credential_issued_at",
-            record.offer_id
-        )));
     }
     Ok(())
 }
@@ -1888,7 +1924,7 @@ struct KeyId;
 
 impl KeyId {
     fn generate() -> String {
-        chio_core::Keypair::generate().public_key().to_hex()
+        chio_core::Keypair::generate().public_key().id().to_hex()
     }
 }
 

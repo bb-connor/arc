@@ -63,11 +63,17 @@ fn metrics_state(service_token: &str) -> TrustServiceState {
         fiscal_runtime: None,
         enterprise_providers_file: None,
         federation_policies_file: None,
+        federation_identity: None,
+        runtime_attestation_import_signers_file: None,
+        trust_service_attestation_seed_path: None,
         scim_lifecycle_file: None,
         verifier_policies_file: None,
         verifier_challenge_db_path: None,
         passport_statuses_file: None,
         revocation_partners_file: None,
+        trusted_partner_issuers_file: None,
+        trusted_passport_verifier_policy_keys_file: None,
+        trusted_certifier_keys_file: None,
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         certification_discovery_file: None,
@@ -95,6 +101,11 @@ fn metrics_state(service_token: &str) -> TrustServiceState {
         revocation_store: None,
         passport_revocation_oracle: None,
         partner_revocation_door: Arc::new(crate::trust_control::PartnerRevocationDoor::strict()),
+        trusted_partner_issuer_keys: Default::default(),
+        runtime_attestation_import_keys: None,
+        trust_service_attestation: None,
+        trusted_passport_verifier_policy_keys: None,
+        trusted_certifier_keys: None,
         receipt_store: None,
         receipt_query_snapshots: None,
         receipt_query_lane: Arc::new(tokio::sync::Semaphore::new(4)),
@@ -124,6 +135,58 @@ fn metrics_state(service_token: &str) -> TrustServiceState {
         finding_authority_status_resolver: None,
         finding_challenge_executor: None,
     }
+}
+
+/// The passport issuer authority every router suite that offers, redeems or
+/// publishes passports runs under: a real Capability issuance lineage over a
+/// test kernel (verify only; its signer selection refuses) and the fixture
+/// passport issuers pinned as one trusted partner, loaded as at startup, and
+/// the shared TrustServiceAttestation fixture signer for discovery.
+/// Hold it for the test: dropping it withdraws the lineage.
+pub(super) struct PinnedPassportIssuers {
+    _kernel: chio_kernel::ChioKernel,
+    _directory: tempfile::TempDir,
+}
+
+/// Installs [`PinnedPassportIssuers`] on `state`. The lineage reads the
+/// state's current challenge clock.
+pub(super) fn pin_passport_fixture_issuers(
+    state: &mut TrustServiceState,
+) -> Result<PinnedPassportIssuers, Box<dyn std::error::Error>> {
+    let directory = chio_test_support::private_tempdir()?;
+    let kernel = crate::build_kernel_with_clock(
+        crate::kernel_builder::tests::policy_fixture(),
+        crate::kernel_builder::tests::inputs(Keypair::from_seed(&[41; 32]))?,
+        Arc::clone(&state.finding_challenge_clock),
+    )?;
+    state.config.capability_issuance = Some(Arc::new(
+        crate::issuance::CapabilityIssuanceSource::new(&kernel, || {
+            Err(chio_kernel::KernelError::UntrustedIssuer)
+        }),
+    ));
+    let issuers = crate::passport_verifier::test_fixtures::FIXTURE_ISSUER_SEEDS
+        .iter()
+        .map(|seed| Keypair::from_seed(&[*seed; 32]).public_key().to_text())
+        .collect::<Vec<_>>();
+    let pins = directory.path().join("trusted-partner-issuers.json");
+    std::fs::write(
+        &pins,
+        serde_json::to_vec(&serde_json::json!({
+            "partners": [{
+                "partnerId": "passport-fixture-issuers",
+                "issuerPublicKeys": issuers,
+            }],
+        }))?,
+    )?;
+    state.config.trusted_partner_issuers_file = Some(pins);
+    state.trusted_partner_issuer_keys =
+        crate::trust_control::load_trusted_partner_issuers(&state.config)?;
+    state.trust_service_attestation =
+        Some(crate::trust_control::attestation_import_signers::test_fixture::attestation());
+    Ok(PinnedPassportIssuers {
+        _kernel: kernel,
+        _directory: directory,
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -216,6 +279,61 @@ async fn retained_hold_route_requires_service_auth_and_the_current_owner(
             );
         }
     }
+    Ok(())
+}
+
+/// No pinned verifier policy signer set refuses every registry verifier
+/// policy with the named unconfigured error.
+#[test]
+fn verifier_policy_signers_unconfigured_refuse_with_the_named_error() {
+    let state = metrics_state("service-secret");
+    let error = state.passport_verifier_policy_keys().test_unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains(crate::passport_verifier::PASSPORT_VERIFIER_POLICY_SIGNERS_UNCONFIGURED),
+        "{error}"
+    );
+}
+
+/// Missing pinned policy signers are server configuration: the verifier
+/// policy upsert answers the named 503 and leaves the registry file absent.
+#[tokio::test]
+async fn verifier_policy_upsert_without_pinned_signers_is_the_named_503(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let directory = chio_test_support::private_tempdir()?;
+    let path = directory.path().join("verifier-policies.json");
+    let mut state = metrics_state("service-secret");
+    state.config.verifier_policies_file = Some(path.clone());
+    let document = chio_credentials::create_signed_passport_verifier_policy(
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Subject,
+            Arc::new(chio_core::Keypair::from_seed(&[73; 32])),
+        ),
+        "policy-unconfigured",
+        "verifier",
+        1_730_000_000,
+        1_730_003_600,
+        chio_credentials::PassportVerifierPolicy::default(),
+    )?;
+    let mut headers = HeaderMap::new();
+    headers.insert(AUTHORIZATION, "Bearer service-secret".parse()?);
+    let response = crate::trust_control::handle_upsert_verifier_policy(
+        State(state),
+        axum::extract::Path("policy-unconfigured".to_string()),
+        headers,
+        axum::Json(document),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024).await?;
+    assert!(
+        String::from_utf8_lossy(&body)
+            .contains(crate::passport_verifier::PASSPORT_VERIFIER_POLICY_SIGNERS_UNCONFIGURED),
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    assert!(!path.exists());
     Ok(())
 }
 

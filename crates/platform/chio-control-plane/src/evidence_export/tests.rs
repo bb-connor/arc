@@ -91,8 +91,8 @@ fn sample_receipt_with_key(keypair: &Keypair) -> ChioReceipt {
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
         keypair,
     )
@@ -131,12 +131,16 @@ fn sample_bundle() -> EvidenceExportBundle {
     let checkpoint_keypair = package_keypair();
     let receipt = sample_receipt_with_key(&checkpoint_keypair);
     let canonical = canonical_json_bytes(&receipt).test_unwrap();
+    let checkpoint_role = chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Checkpoint,
+        std::sync::Arc::new(checkpoint_keypair.clone()),
+    );
     let checkpoint = build_checkpoint(
         1,
         1,
         1,
         std::slice::from_ref(&canonical),
-        &checkpoint_keypair,
+        chio_kernel_core::evidence_verify::CheckpointSigner::new(&checkpoint_role).test_unwrap(),
     )
     .test_unwrap();
     let tree = chio_core::merkle::MerkleTree::from_leaves(&[canonical]).test_unwrap();

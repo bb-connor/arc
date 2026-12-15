@@ -8,6 +8,7 @@ use chio_credentials::{
     AttestationWindow, ChioCredentialEvidence, PassportPresentationVerification,
     PassportVerifierPolicy,
 };
+use chio_test_support::prelude::*;
 use std::path::PathBuf;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -33,6 +34,13 @@ impl RunningService {
         if let Some(registry) = initial {
             std::fs::write(&policies, chio_core::canonical_json_bytes(registry)?)?;
         }
+        let policy_signers = directory.path().join("verifier-policy-signers.json");
+        std::fs::write(
+            &policy_signers,
+            serde_json::to_vec(&serde_json::json!({
+                "signerPublicKeys": [policy_signer_key().to_text()],
+            }))?,
+        )?;
         let reservation = std::net::TcpListener::bind("127.0.0.1:0")?;
         let address = reservation.local_addr()?;
         drop(reservation);
@@ -41,6 +49,7 @@ impl RunningService {
             directory.path().join("revocations.db"),
             policies.clone(),
             directory.path().join("verifier-challenges.sqlite3"),
+            policy_signers,
         );
         let server = tokio::spawn(serve_async(config, None, None, None, None, None, None));
         let service = Self {
@@ -162,7 +171,7 @@ impl Holder {
         let now = unix_timestamp_now()?;
         let keypair = Keypair::from_seed(&[71; 32]);
         let scorecard = chio_reputation::compute_local_scorecard(
-            &keypair.public_key().to_hex(),
+            &keypair.public_key().id().to_hex(),
             now,
             &chio_reputation::LocalReputationCorpus::default(),
             &chio_reputation::ReputationConfig::default(),
@@ -197,6 +206,7 @@ fn service_config(
     revocation_db_path: PathBuf,
     verifier_policies_file: PathBuf,
     verifier_challenge_db_path: PathBuf,
+    policy_signers_file: PathBuf,
 ) -> TrustServiceConfig {
     TrustServiceConfig {
         transport: Default::default(),
@@ -218,11 +228,17 @@ fn service_config(
         fiscal_runtime: None,
         enterprise_providers_file: None,
         federation_policies_file: None,
+        federation_identity: None,
+        runtime_attestation_import_signers_file: None,
+        trust_service_attestation_seed_path: None,
         scim_lifecycle_file: None,
         verifier_policies_file: Some(verifier_policies_file),
         verifier_challenge_db_path: Some(verifier_challenge_db_path),
         passport_statuses_file: None,
         revocation_partners_file: None,
+        trusted_partner_issuers_file: None,
+        trusted_passport_verifier_policy_keys_file: Some(policy_signers_file),
+        trusted_certifier_keys_file: None,
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         certification_discovery_file: None,
@@ -240,12 +256,31 @@ fn service_config(
     }
 }
 
+/// The pinned Subject signer of every registry policy in these tests.
+fn policy_signer_key() -> chio_core::PublicKey {
+    Keypair::from_seed(&[73; 32]).public_key()
+}
+
+/// The pin set the service loads from its signer file.
+fn policy_pins() -> std::sync::Arc<chio_core::crypto::DisjointRoleKeys> {
+    std::sync::Arc::new(
+        chio_core::crypto::DisjointRoleKeys::from_pins([(
+            chio_core::crypto::AuthorityRole::Subject,
+            policy_signer_key(),
+        )])
+        .test_unwrap(),
+    )
+}
+
 fn signed_policy(
     policy: PassportVerifierPolicy,
 ) -> Result<SignedPassportVerifierPolicy, Box<dyn std::error::Error>> {
     let now = unix_timestamp_now()?;
     Ok(chio_credentials::create_signed_passport_verifier_policy(
-        &Keypair::from_seed(&[73; 32]),
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Subject,
+            std::sync::Arc::new(Keypair::from_seed(&[73; 32])),
+        ),
         POLICY_ID,
         VERIFIER,
         now.saturating_sub(60),
@@ -258,7 +293,7 @@ fn registry_with(
     document: SignedPassportVerifierPolicy,
 ) -> Result<VerifierPolicyRegistry, Box<dyn std::error::Error>> {
     let mut registry = VerifierPolicyRegistry::default();
-    registry.upsert(document)?;
+    registry.upsert(document, policy_pins().as_ref())?;
     Ok(registry)
 }
 
@@ -279,7 +314,7 @@ async fn a_policy_deleted_after_startup_refuses_the_next_challenge() -> TestResu
         .await?;
     assert_eq!(deleted.status(), reqwest::StatusCode::OK);
     let expected = VerifierPolicyRegistry::load(&service.policies)?
-        .active_policy(POLICY_ID, unix_timestamp_now()?)
+        .active_policy(POLICY_ID, unix_timestamp_now()?, policy_pins().as_ref())
         .err()
         .ok_or("the deleted policy is still on disk")?;
     let response = service.create_challenge().await?;

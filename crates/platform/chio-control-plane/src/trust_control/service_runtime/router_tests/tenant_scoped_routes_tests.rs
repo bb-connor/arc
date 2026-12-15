@@ -160,7 +160,7 @@ async fn tenant_credential_reads_only_its_tenant_on_agent_receipts() -> TestResu
     let subject =
         super::receipt_store_ownership_tests::signed_receipt(&Keypair::from_seed(&[61; 32]))?
             .body()
-            .kernel_key
+            .signer
             .to_hex();
     let uri = AGENT_RECEIPTS_PATH.replace("{subject_key}", &subject);
     let (status, admin) = send(&fixture.state, "GET", &uri, ADMIN, None).await?;

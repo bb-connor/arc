@@ -59,8 +59,7 @@ pub(super) fn reject_signed_capture_substitutions(
             _ => receipt.evidence.revocation_set_digest = "f".repeat(64),
         }
         changed.evidence = receipt.evidence.clone();
-        changed.receipt =
-            sign_execution_receipt(receipt.clone(), &Ed25519Backend::new(signer.clone()))?;
+        changed.receipt = sign_execution_receipt(receipt.clone(), &signer.clone())?;
         changed.receipt_reference = format!(
             "broker-receipt-sha256-{}",
             receipt_digest(&changed.receipt)?

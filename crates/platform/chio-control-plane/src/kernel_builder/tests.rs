@@ -4,12 +4,20 @@ use chio_kernel::admission_operation::DurableAdmissionMode;
 use chio_kernel::{AuthorityProfile, KernelAuthoritiesError, KernelAuthoritiesSpec};
 
 pub(crate) fn inputs(receipt: Keypair) -> Result<KernelAuthorityInputs, KernelAuthoritiesError> {
+    inputs_with_capability(receipt, Keypair::from_seed(&[43; 32]))
+}
+
+/// As [`inputs`], with `capability` installed in the Capability slot.
+pub(crate) fn inputs_with_capability(
+    receipt: Keypair,
+    capability: Keypair,
+) -> Result<KernelAuthorityInputs, KernelAuthoritiesError> {
     let role = |r, n| RoleSigner::new(r, Arc::new(Keypair::from_seed(&[n; 32])));
     let slots = KernelAuthorities::new(
         KernelAuthoritiesSpec {
             receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(receipt)),
             dispatch: role(AuthorityRole::Dispatch, 42),
-            capability: role(AuthorityRole::Capability, 43),
+            capability: RoleSigner::new(AuthorityRole::Capability, Arc::new(capability)),
             checkpoint: Some(role(AuthorityRole::Checkpoint, 44)),
             finding_pool: None,
             exempt_dsse: None,
@@ -24,7 +32,7 @@ pub(crate) fn inputs(receipt: Keypair) -> Result<KernelAuthorityInputs, KernelAu
     })
 }
 
-fn policy_fixture() -> policy::LoadedPolicy {
+pub(crate) fn policy_fixture() -> policy::LoadedPolicy {
     policy::LoadedPolicy {
         format: policy::PolicyFormat::ChioYaml,
         identity: policy::PolicyIdentity {

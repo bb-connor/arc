@@ -48,12 +48,6 @@ fn registry_failures(registry_url: &str) -> Vec<String> {
         resolve_public_certification_metadata(registry_url)
             .err()
             .map(message),
-        resolve_public_generic_namespace(registry_url)
-            .err()
-            .map(message),
-        search_public_generic_listings(registry_url, &GenericListingQuery::default())
-            .err()
-            .map(message),
         search_public_certifications(registry_url, &CertificationPublicSearchQuery::default())
             .err()
             .map(message),
@@ -86,15 +80,12 @@ fn public_registry_refuses_a_private_target_before_dialing() {
         host: "0.0.0.0".to_owned(),
     };
     let certification = "public certification registry";
-    let generic = "public registry";
     let detail = format!("egress to {registry_url} failed: {refusal}");
     assert_eq!(
         failures,
         vec![
             expected(certification, detail.clone()),
             expected(certification, detail.clone()),
-            expected(generic, detail.clone()),
-            expected(generic, detail.clone()),
             expected(certification, detail.clone()),
             expected(certification, detail),
         ]
@@ -103,21 +94,11 @@ fn public_registry_refuses_a_private_target_before_dialing() {
 
 #[test]
 fn public_registry_does_not_follow_redirects() {
-    for (label, fetch) in [
-        (
-            "public registry",
-            (|url: &str| {
-                resolve_public_generic_namespace(url)
-                    .err()
-                    .map(|e| e.to_string())
-            }) as fn(&str) -> Option<String>,
-        ),
-        ("public certification registry", |url: &str| {
-            resolve_public_certification_metadata(url)
-                .err()
-                .map(|e| e.to_string())
-        }),
-    ] {
+    for (label, fetch) in [("public certification registry", |url: &str| {
+        resolve_public_certification_metadata(url)
+            .err()
+            .map(|e| e.to_string())
+    })] {
         let (port, dials) = watch_for_dials();
         let registry_url = redirect_once(format!("http://127.0.0.1:{port}/elsewhere"));
         let failure = fetch(&registry_url);

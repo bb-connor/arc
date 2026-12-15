@@ -1,7 +1,7 @@
 impl FindingChallengeCoordinator {
     /// Reconstruct the immutable anchor binding for a confirmed intent. The
     /// durable intent digest must equal the commitment to this liability's
-    /// seller-impair intent, penalty, and Merkle root.
+    /// seller-impair intent, and penalty.
     fn recover_anchor_binding(
         &self,
         liability_key: &str,
@@ -12,8 +12,7 @@ impl FindingChallengeCoordinator {
         let commitment = anchor_evidence_intent_commitment(
             liability_key,
             &intent.intent_id,
-            &verified.enforcement().penalty_envelope_sha256,
-            &intent.merkle_root,
+            &verified.enforcement().penalty_ref,
         );
         let anchor_key = derive_anchor_evidence_intent_key(&intent.evidence_hash);
         let durable_intent = self
@@ -31,7 +30,6 @@ impl FindingChallengeCoordinator {
                 &anchor_key,
                 liability_key,
                 &commitment,
-                &intent.merkle_root,
                 &intent.evidence_hash,
                 now,
             )
@@ -200,12 +198,7 @@ impl FindingChallengeCoordinator {
         }
         if let Some(binding) = root_binding {
             self.challenges
-                .confirm_effect_root(
-                    intent_key,
-                    &binding.merkle_root,
-                    &binding.evidence_hash,
-                    now,
-                )
+                .confirm_effect_root(intent_key, &binding.evidence_hash, now)
                 .map_err(|error| ChallengeCoordinatorError::ChallengeStore(error.to_string()))?;
         } else {
             self.challenges
@@ -353,25 +346,33 @@ impl FindingChallengeCoordinator {
                 now,
                 "historical settlement observer",
             )?;
-            let seller = PublicKey::from_hex(&liability.seller_hex).map_err(|_| {
-                ChallengeCoordinatorError::ChallengeStore(
-                    "liability carries an invalid durable seller key".to_owned(),
-                )
-            })?;
+            let seller =
+                chio_core::crypto::KeyId::from_hex(&liability.seller_hex).map_err(|_| {
+                    ChallengeCoordinatorError::ChallengeStore(
+                        "liability carries an invalid durable seller key".to_owned(),
+                    )
+                })?;
             let (finalization_authority, _) = self.require_enforcement_signature(
                 enforcement,
                 &retained.finalization_policy,
                 now,
             )?;
             let pins = FindingEnforcementPins {
-                finalization_authority,
-                settlement_observer,
+                finalization_authority: finalization_authority.id(),
+                settlement_observer: settlement_observer.id(),
                 seller,
+                operator_key_id: self.pins.bond_operator,
                 finality_requirement: self.pins.settlement_finality_requirement,
                 max_snapshot_age_secs: self.market_config.max_snapshot_age_secs,
             };
-            verify_finding_enforcement_for_reconciliation(enforcement, bond_snapshot, &pins, now)
-                .map_err(|error| ChallengeCoordinatorError::Settlement(error.to_string()))?;
+            verify_finding_enforcement_for_reconciliation(
+                enforcement,
+                bond_snapshot,
+                &pins,
+                now,
+                &self.market_config,
+            )
+            .map_err(|error| ChallengeCoordinatorError::Settlement(error.to_string()))?;
             self.require_canonical_recovery_observation(observation_authority, observations)?;
         }
         self.challenges

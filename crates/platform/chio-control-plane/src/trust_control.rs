@@ -9,8 +9,6 @@ pub mod finding_hosted_profile;
 mod fiscal_handlers;
 #[path = "trust_control/fiscal_runtime.rs"]
 mod fiscal_runtime;
-#[path = "trust_control/frost.rs"]
-pub mod frost;
 #[path = "trust_control/json_ingress.rs"]
 mod json_ingress;
 #[path = "trust_control/health.rs"]
@@ -63,17 +61,14 @@ use chio_core::session::{
 use chio_core::{canonical_json_bytes, sha256_hex, Signature};
 use chio_credentials::{
     build_chio_passport_jwt_vc_json_type_metadata, build_chio_passport_sd_jwt_type_metadata,
-    build_oid4vp_request_transport, build_portable_jwks, build_portable_negative_event_artifact,
+    build_portable_jwks, build_portable_negative_event_artifact,
     build_portable_reputation_summary_artifact, build_wallet_exchange_descriptor_for_oid4vp,
     create_passport_presentation_challenge_with_reference,
     create_signed_public_discovery_transparency, create_signed_public_issuer_discovery,
     create_signed_public_verifier_discovery,
     default_oid4vci_passport_issuer_metadata_with_signing_key,
-    ensure_signed_passport_verifier_policy_active, evaluate_portable_reputation,
+    ensure_signed_passport_verifier_policy_active,
     inspect_chio_passport_sd_jwt_vc_unverified, inspect_oid4vp_direct_post_response,
-    verify_oid4vp_direct_post_response_with_any_issuer_key,
-    verify_passport_presentation_response_with_policy,
-    verify_signed_oid4vp_request_object_with_any_key, verify_signed_passport_verifier_policy,
     AgentPassport, EnterpriseIdentityProvenance, Oid4vciCredentialIssuerMetadata,
     Oid4vciCredentialRequest, Oid4vciCredentialResponse, Oid4vciTokenRequest, Oid4vciTokenResponse,
     Oid4vpPresentationVerification, Oid4vpRequestObject, Oid4vpRequestedCredential,
@@ -111,27 +106,22 @@ use chio_kernel::budget_store::{
     BudgetReleaseHoldRequest, BudgetReverseHoldRequest, DeniedBudgetHold, RevocationCommitMetadata,
 };
 use chio_kernel::supplemental_quota::CanonicalRevocationSet;
+#[cfg(test)]
 use chio_kernel::{
     build_generic_governance_case_artifact, build_generic_governance_charter_artifact,
-    build_generic_trust_activation_artifact, build_open_market_fee_schedule_artifact,
-    build_open_market_penalty_artifact_with_trusted_signers,
-    ensure_generic_listing_namespace_consistency, evaluate_generic_governance_case,
-    evaluate_generic_trust_activation, evaluate_open_market_penalty_with_trusted_signers,
-    normalize_namespace, GenericGovernanceCaseEvaluation, GenericGovernanceCaseEvaluationRequest,
-    GenericGovernanceCaseIssueRequest, GenericGovernanceCharterIssueRequest,
-    GenericListingActorKind, GenericListingArtifact, GenericListingBoundary,
-    GenericListingCompatibilityReference, GenericListingFreshnessWindow, GenericListingQuery,
-    GenericListingReport, GenericListingSearchPolicy, GenericListingStatus, GenericListingSubject,
-    GenericListingSummary, GenericNamespaceArtifact, GenericNamespaceLifecycleState,
-    GenericNamespaceOwnership, GenericRegistryPublisher, GenericRegistryPublisherRole,
-    GenericTrustActivationEvaluation, GenericTrustActivationEvaluationRequest,
-    GenericTrustActivationIssueRequest, OpenMarketFeeScheduleIssueRequest,
-    OpenMarketPenaltyEvaluation, OpenMarketPenaltyEvaluationRequest, OpenMarketPenaltyIssueRequest,
-    SignedGenericGovernanceCase, SignedGenericGovernanceCharter, SignedGenericListing,
-    SignedGenericNamespace, SignedGenericTrustActivation, SignedOpenMarketFeeSchedule,
-    SignedOpenMarketPenalty, DEFAULT_GENERIC_LISTING_REPORT_MAX_AGE_SECS,
-    GENERIC_LISTING_ARTIFACT_SCHEMA, GENERIC_LISTING_REPORT_SCHEMA,
-    GENERIC_NAMESPACE_ARTIFACT_SCHEMA,
+    build_generic_trust_activation_artifact, GenericGovernanceCaseIssueRequest,
+    GenericGovernanceCharterIssueRequest, GenericTrustActivationIssueRequest,
+};
+use chio_kernel::{
+    build_open_market_fee_schedule_artifact, normalize_namespace, GenericListingActorKind,
+    GenericListingArtifact, GenericListingBoundary, GenericListingCompatibilityReference,
+    GenericListingStatus, GenericListingSubject, GenericNamespaceArtifact,
+    GenericNamespaceLifecycleState, GenericNamespaceOwnership, GenericRegistryPublisher,
+    GenericRegistryPublisherRole, OpenMarketFeeScheduleIssueRequest, OpenMarketPenaltyEvaluation,
+    OpenMarketPenaltyEvaluationRequest, OpenMarketPenaltyIssueRequest, SignedGenericGovernanceCase,
+    SignedGenericGovernanceCharter, SignedGenericListing, SignedGenericNamespace,
+    SignedGenericTrustActivation, SignedOpenMarketFeeSchedule, SignedOpenMarketPenalty,
+    GENERIC_LISTING_ARTIFACT_SCHEMA, GENERIC_NAMESPACE_ARTIFACT_SCHEMA,
 };
 use chio_kernel::{
     AuthorityStatus, AuthorizationContextReport, BehavioralFeedDecisionSummary,
@@ -302,6 +292,8 @@ mod budget_handlers;
 pub mod caller_credentials;
 #[path = "trust_control/capital_and_liability.rs"]
 mod capital_and_liability;
+#[path = "trust_control/attestation_import_signers.rs"]
+mod attestation_import_signers;
 #[path = "trust_control/certification_handlers.rs"]
 mod certification_handlers;
 #[path = "trust_control/cluster.rs"]
@@ -379,6 +371,7 @@ mod risk_finance_handlers;
 pub mod route_authorization;
 #[path = "trust_control/service_runtime.rs"]
 pub mod service_runtime;
+pub use service_runtime::client::{configure_control_tls, control_agent};
 #[path = "trust_control/service_types.rs"]
 mod service_types;
 #[path = "trust_control/stop_routes.rs"]

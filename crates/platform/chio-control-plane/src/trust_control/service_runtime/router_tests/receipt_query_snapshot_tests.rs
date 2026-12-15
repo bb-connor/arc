@@ -313,7 +313,10 @@ async fn http_pages_use_the_pinned_projection_and_refuse_a_changed_returned_leaf
     let store = Arc::new(SqliteReceiptStore::open(&path)?);
     let signer = Arc::new(Keypair::from_seed(&[43; 32]));
     store.enable_background_checkpoints(chio_store_sqlite::BackgroundCheckpointSigner {
-        keypair: Arc::clone(&signer),
+        signer: std::sync::Arc::new(chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Checkpoint,
+            Arc::clone(&signer),
+        )),
         max_batch: 10,
     })?;
     let template = super::receipt_store_ownership_tests::signed_receipt(&signer)?.body();

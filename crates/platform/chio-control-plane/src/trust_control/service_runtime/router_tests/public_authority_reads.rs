@@ -3,6 +3,7 @@
 //! provision a missing database or signing seed.
 
 use super::*;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 use chio_credentials::{
     build_oid4vp_request_transport, Oid4vpVerifierMetadata, PortableJwkSet,
     SignedPublicDiscoveryTransparency, SignedPublicIssuerDiscovery,
@@ -25,8 +26,6 @@ const UNISSUED_TOKEN_REQUEST: &str = r#"{"grantType":"urn:ietf:params:oauth:gran
 enum Surface {
     /// A signed or plain public metadata document.
     Document,
-    /// A generic-market document with its independent signer contract.
-    GenericDocument,
     /// The liveness report, which describes authority availability.
     Health,
     /// Pre-authorized code redemption, refused for an unissued code.
@@ -42,6 +41,7 @@ struct PublicAuthorityFixture {
     directory: tempfile::TempDir,
     state: TrustServiceState,
     request_id: String,
+    _issuers: PinnedPassportIssuers,
 }
 
 impl PublicAuthorityFixture {
@@ -75,11 +75,13 @@ impl PublicAuthorityFixture {
         state.config.passport_issuance_offers_file =
             Some(directory.path().join("issuance-offers.json"));
         configure(&mut state.config);
+        let issuers = pin_passport_fixture_issuers(&mut state)?;
         let request_id = register_oid4vp_request(&state.config, request_signer)?;
         Ok(Self {
             directory,
             state,
             request_id,
+            _issuers: issuers,
         })
     }
 
@@ -95,14 +97,6 @@ impl PublicAuthorityFixture {
             document(PUBLIC_PASSPORT_DISCOVERY_TRANSPARENCY_PATH),
             document(OID4VP_VERIFIER_METADATA_PATH),
             document(PASSPORT_ISSUER_JWKS_PATH),
-            PublicCall {
-                surface: Surface::GenericDocument,
-                path: PUBLIC_GENERIC_NAMESPACE_PATH.to_string(),
-            },
-            PublicCall {
-                surface: Surface::GenericDocument,
-                path: PUBLIC_GENERIC_LISTINGS_PATH.to_string(),
-            },
             document(&super::super::super::client::path_with_encoded_param(
                 PUBLIC_PASSPORT_OID4VP_REQUEST_PATH,
                 "request_id",
@@ -129,12 +123,10 @@ impl PublicAuthorityFixture {
                 .uri(&call.path)
                 .header("content-type", "application/json")
                 .body(axum::body::Body::from(UNISSUED_TOKEN_REQUEST))?,
-            Surface::Document | Surface::GenericDocument | Surface::Health => {
-                axum::http::Request::builder()
-                    .method("GET")
-                    .uri(&call.path)
-                    .body(axum::body::Body::empty())?
-            }
+            Surface::Document | Surface::Health => axum::http::Request::builder()
+                .method("GET")
+                .uri(&call.path)
+                .body(axum::body::Body::empty())?,
         };
         let response = super::super::build_router(self.state.clone())
             .oneshot(request)
@@ -186,7 +178,7 @@ fn excerpt(status: StatusCode, body: &[u8]) -> String {
 /// Why the route did not answer from existing authority state, if it did not.
 fn unserved(call: &PublicCall, status: StatusCode, body: &[u8]) -> Option<String> {
     let served = match call.surface {
-        Surface::Document | Surface::GenericDocument => status == StatusCode::OK,
+        Surface::Document => status == StatusCode::OK,
         Surface::Health => {
             status == StatusCode::OK
                 && health_authority(body)
@@ -239,12 +231,6 @@ impl AuthorityRefusal {
         match call.surface {
             Surface::Health => StatusCode::SERVICE_UNAVAILABLE,
             Surface::TokenRedemption => StatusCode::CONFLICT,
-            Surface::GenericDocument => match self {
-                Self::UninitializedSqlite | Self::MissingSeed => StatusCode::NOT_FOUND,
-                Self::ClockRegression | Self::UnsafeFile | Self::UnsafeParent => {
-                    StatusCode::CONFLICT
-                }
-            },
             Surface::Document if matches!(self, Self::MissingSeed) => match call.path.as_str() {
                 PUBLIC_PASSPORT_ISSUER_DISCOVERY_PATH
                 | PUBLIC_PASSPORT_VERIFIER_DISCOVERY_PATH
@@ -273,7 +259,7 @@ fn unrefused(
         ));
     }
     let refused = match call.surface {
-        Surface::Document | Surface::GenericDocument | Surface::TokenRedemption => {
+        Surface::Document | Surface::TokenRedemption => {
             serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|value| {
                 value == serde_json::json!({"error": refusal.error(call).to_string()})
             })
@@ -603,7 +589,7 @@ async fn health_reports_an_initialized_authority_as_the_status_owner_does() -> T
 fn issuable_passport(issued_at: u64) -> Result<AgentPassport, Box<dyn std::error::Error>> {
     let subject = Keypair::from_seed(&[93; 32]);
     let scorecard = chio_reputation::compute_local_scorecard(
-        &subject.public_key().to_hex(),
+        &subject.public_key().id().to_hex(),
         issued_at,
         &chio_reputation::LocalReputationCorpus::default(),
         &chio_reputation::ReputationConfig::default(),
@@ -673,6 +659,7 @@ async fn token_redemption_redeems_an_issued_code_without_authority_writes() -> T
         None,
         3_600,
         issued_at,
+        &fixture_issuer_keys(),
     )?;
     let offers = fixture
         .state
@@ -812,15 +799,6 @@ async fn public_authority_routes_preserve_unsigned_and_unconfigured_contracts() 
                     .credential_configurations_supported
                     .values()
                     .all(|configuration| configuration.portable_profile.is_none()));
-            }
-            Surface::GenericDocument => {
-                assert_eq!(status, StatusCode::NOT_FOUND);
-                assert_eq!(
-                    serde_json::from_slice::<serde_json::Value>(&body)?,
-                    serde_json::json!({"error": CliError::cli_other_error(
-                    "behavioral feed export requires --authority-seed-file or --authority-db so the export can be signed".to_string(),
-                ).to_string()})
-                );
             }
             Surface::Document => {
                 let discovery = matches!(
