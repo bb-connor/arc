@@ -147,8 +147,14 @@ fn build_kernel_with_admission_db(
     )
     .expect("build kernel");
     let receipt_db_path = unique_db_path("chio-cli-session-receipts");
-    configure_receipt_store(&mut kernel, Some(&receipt_db_path), None, None)
-        .expect("configure receipt store for session test");
+    configure_receipt_store(
+        &mut kernel,
+        Some(&receipt_db_path),
+        Some(&durable_receipt_trust()),
+        None,
+        None,
+    )
+    .expect("configure receipt store for session test");
     durable_admission
         .attach(&mut kernel, None)
         .expect("attach durable admission runtime");
@@ -168,6 +174,16 @@ fn first_default_capability(
         .into_iter()
         .next()
         .unwrap()
+}
+
+/// The Receipt key every session-test kernel signs receipts with.
+fn durable_receipt_key() -> chio_core::PublicKey {
+    chio_control_plane::test_keys::durable_kernel_keypair().public_key()
+}
+
+/// Receipt trust pinning [`durable_receipt_key`].
+fn durable_receipt_trust() -> chio_kernel::receipt_store::ReceiptTrustSource {
+    chio_control_plane::test_keys::receipt_trust(&[durable_receipt_key()]).expect("receipt trust")
 }
 
 fn open_ready_session(
@@ -257,7 +273,7 @@ capabilities:
         capability: cap,
         tool_name: "read_file".to_string(),
         server_id: "*".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({"path": "/app/src/main.rs"}),
         dpop_proof: None,
         execution_nonce: None,
@@ -313,7 +329,7 @@ capabilities:
         capability: cap,
         tool_name: "read_file".to_string(),
         server_id: "*".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({"path": "/app/src/main.rs"}),
         dpop_proof: None,
         execution_nonce: None,
@@ -366,7 +382,7 @@ capabilities:
         capability: cap,
         tool_name: "read_file".to_string(),
         server_id: "*".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({"path": "/home/user/.ssh/id_rsa"}),
         dpop_proof: None,
         execution_nonce: None,
@@ -447,7 +463,7 @@ fn mcp_edge_tool_call(
         capability: cap,
         tool_name: "read_file".to_string(),
         server_id: "*".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: serde_json::json!({"path": "/app/src/main.rs"}),
         dpop_proof: None,
         execution_nonce: None,
@@ -573,7 +589,7 @@ capabilities:
             .unwrap();
     let caps =
         issue_default_capabilities(&kernel, &agent_kp.public_key(), &default_capabilities).unwrap();
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
     let session_id = open_ready_session(&mut kernel, &agent_id, caps.clone());
 
     let mut stats = SessionStats::default();
@@ -613,7 +629,7 @@ capabilities:
             .unwrap();
     let caps =
         issue_default_capabilities(&kernel, &agent_kp.public_key(), &default_capabilities).unwrap();
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
     let session_id = open_ready_session(&mut kernel, &agent_id, caps.clone());
 
     let mut stats = SessionStats::default();
@@ -661,7 +677,7 @@ capabilities:
     let caps =
         issue_default_capabilities(&kernel, &agent_kp.public_key(), &default_capabilities).unwrap();
     let cap = caps[0].clone();
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
     let session_id = open_ready_session(&mut kernel, &agent_id, caps.clone());
 
     let message = AgentMessage::ToolCallRequest {
@@ -739,7 +755,7 @@ capabilities:
             .unwrap();
     let caps =
         issue_default_capabilities(&kernel, &agent_kp.public_key(), &default_capabilities).unwrap();
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
     let session_id = open_ready_session(&mut kernel, &agent_id, caps.clone());
     let mut message = AgentMessage::ToolCallRequest {
         dpop_proof: None,
@@ -832,7 +848,7 @@ capabilities:
         &default_capabilities,
     )
     .unwrap();
-    let session_agent_id = session_agent_kp.public_key().to_hex();
+    let session_agent_id = session_agent_kp.public_key().id().to_hex();
     let session_id = open_ready_session(&mut kernel, &session_agent_id, caps.clone());
     let stolen_capability = first_default_capability(&kernel, &policy, &stolen_agent_kp);
 
@@ -882,7 +898,7 @@ fn hushspec_policy_drives_tool_access_via_session_runtime_path() {
     let agent_kp = Keypair::generate();
     let caps =
         issue_default_capabilities(&kernel, &agent_kp.public_key(), &default_capabilities).unwrap();
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
     let session_id = open_ready_session(&mut kernel, &agent_id, caps.clone());
 
     let allowed_cap = select_capability_for_request(
@@ -1015,7 +1031,7 @@ extensions:
     let agent_kp = Keypair::generate();
     let caps =
         issue_default_capabilities(&kernel, &agent_kp.public_key(), &default_capabilities).unwrap();
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
     let session_id = open_ready_session(&mut kernel, &agent_id, caps.clone());
 
     let cap = select_capability_for_request(
@@ -1095,7 +1111,7 @@ guards:
     let agent_kp = Keypair::generate();
     let caps =
         issue_default_capabilities(&kernel, &agent_kp.public_key(), &default_capabilities).unwrap();
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
     let session_id = open_ready_session(&mut kernel, &agent_id, caps.clone());
 
     let allowed_cap = select_capability_for_request(
@@ -1188,7 +1204,7 @@ capabilities:
 
     let agent_kp = Keypair::generate();
     let cap = first_default_capability(&kernel, &policy, &agent_kp);
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
     let session_id = open_ready_session(&mut kernel, &agent_id, vec![cap.clone()]);
 
     let message = AgentMessage::ToolCallRequest {
@@ -1250,7 +1266,7 @@ capabilities:
 
     let agent_kp = Keypair::generate();
     let cap = first_default_capability(&kernel, &policy, &agent_kp);
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
     let session_id = open_ready_session(&mut kernel, &agent_id, vec![cap.clone()]);
 
     let message = AgentMessage::ToolCallRequest {
@@ -1304,7 +1320,7 @@ fn hushspec_policy_compiles_shell_guard_into_runtime_path() {
     let agent_kp = Keypair::generate();
     let caps =
         issue_default_capabilities(&kernel, &agent_kp.public_key(), &default_capabilities).unwrap();
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
     let session_id = open_ready_session(&mut kernel, &agent_id, caps.clone());
 
     let cap = select_capability_for_request(
@@ -1380,7 +1396,7 @@ guards:
     let agent_kp = Keypair::generate();
     let caps =
         issue_default_capabilities(&kernel, &agent_kp.public_key(), &default_capabilities).unwrap();
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
     let session_id = open_ready_session(&mut kernel, &agent_id, caps.clone());
 
     let cap = select_capability_for_request(
@@ -1456,7 +1472,7 @@ guards:
     let agent_kp = Keypair::generate();
     let caps =
         issue_default_capabilities(&kernel, &agent_kp.public_key(), &default_capabilities).unwrap();
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
     let session_id = open_ready_session(&mut kernel, &agent_id, caps.clone());
 
     let cap = select_capability_for_request(
@@ -1542,7 +1558,7 @@ guards:
     let agent_kp = Keypair::generate();
     let caps =
         issue_default_capabilities(&kernel, &agent_kp.public_key(), &default_capabilities).unwrap();
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
     let session_id = open_ready_session(&mut kernel, &agent_id, caps.clone());
 
     let cap = select_capability_for_request(
@@ -1644,7 +1660,7 @@ guards:
     let agent_kp = Keypair::generate();
     let caps =
         issue_default_capabilities(&kernel, &agent_kp.public_key(), &default_capabilities).unwrap();
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
     let session_id = open_ready_session(&mut kernel, &agent_id, caps.clone());
 
     let cap = select_capability_for_request(
@@ -1749,7 +1765,7 @@ guards:
     let agent_kp = Keypair::generate();
     let caps =
         issue_default_capabilities(&kernel, &agent_kp.public_key(), &default_capabilities).unwrap();
-    let agent_id = agent_kp.public_key().to_hex();
+    let agent_id = agent_kp.public_key().id().to_hex();
     let session_id = open_ready_session(&mut kernel, &agent_id, caps.clone());
 
     let cap = select_capability_for_request(
@@ -1794,6 +1810,9 @@ guards:
     assert_eq!(stats.denied, 1);
 }
 
+/// The DPoP-proving agent of the native session test.
+const AGENT_SEED: u8 = 79;
+
 #[test]
 fn inbound_authority_native_session_preserves_proof_and_authenticated_subject() {
     let policy =
@@ -1824,30 +1843,37 @@ fn inbound_authority_native_session_preserves_proof_and_authenticated_subject() 
     )
     .unwrap();
     let receipts = unique_db_path("native-dpop-receipts");
-    configure_receipt_store(&mut kernel, Some(&receipts), None, None).unwrap();
+    configure_receipt_store(
+        &mut kernel,
+        Some(&receipts),
+        Some(&durable_receipt_trust()),
+        None,
+        None,
+    )
+    .unwrap();
     runtime.attach(&mut kernel, Some(&domain)).unwrap();
     kernel.register_tool_server(Box::new(StubToolServer {
         id: "proof-srv".into(),
     }));
-    let agent = Keypair::generate();
+    let agent = chio_control_plane::test_keys::keypair(AGENT_SEED);
     let scope:ChioScope=serde_json::from_value(serde_json::json!({"grants":[{"server_id":"proof-srv","tool_name":"read_file","operations":["invoke"],"dpop_required":true}]})).unwrap();
     let defaults = vec![policy::DefaultCapability { scope, ttl: 300 }];
     assert!(crate::runtime_cli::resolve_agent_subject(None, &defaults).is_err());
     assert!(crate::runtime_cli::resolve_agent_subject(Some("invalid"), &defaults).is_err());
     let pinned =
-        crate::runtime_cli::resolve_agent_subject(Some(&agent.public_key().to_hex()), &defaults)
+        crate::runtime_cli::resolve_agent_subject(Some(&agent.public_key().to_text()), &defaults)
             .unwrap();
     let cap = issue_default_capabilities(&kernel, &pinned, &defaults)
         .unwrap()
         .remove(0);
-    assert_eq!(cap.subject, agent.public_key());
-    let subject = agent.public_key().to_hex();
+    assert_eq!(cap.subject, agent.public_key().id());
+    let subject = agent.public_key().id().to_hex();
     let session = open_ready_session(&mut kernel, &subject, vec![cap.clone()]);
     let arguments = serde_json::json!({"path":"/app/src/main.rs"});
-    let proof = chio_kernel::dpop::DpopProof::sign(
+    let proof = chio_kernel::dpop::sign_dpop_proof(
         chio_kernel::dpop::DpopProofBody {
             schema: chio_kernel::DPOP_SCHEMA.into(),
-            replay_authority: domain,
+            replay_authority: domain.proof_authority(),
             capability_id: cap.id.clone(),
             tool_server: "proof-srv".into(),
             tool_name: "read_file".into(),
@@ -1860,9 +1886,9 @@ fn inbound_authority_native_session_preserves_proof_and_authenticated_subject() 
                 .unwrap()
                 .unix_millis()
                 .as_secs(),
-            agent_key: agent.public_key(),
+            agent_key_id: agent.public_key().id(),
         },
-        &agent,
+        &chio_control_plane::test_keys::schema_signer(AGENT_SEED, chio_kernel::DPOP_SCHEMA),
     )
     .unwrap();
     let mut msg = AgentMessage::ToolCallRequest {
