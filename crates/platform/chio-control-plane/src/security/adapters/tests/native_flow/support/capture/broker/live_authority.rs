@@ -111,7 +111,7 @@ fn native_broker_live_authority_rechecks_original_parent_and_signs_actual_revoca
     for mutation in ["subject", "audience", "absent", "old", "future"] {
         let mut changed = parent_request.clone();
         match mutation {
-            "subject" => changed.expected_subject = Keypair::from_seed(&[37; 32]).public_key(),
+            "subject" => changed.expected_subject = crate::test_keys::key_id(37),
             "audience" => changed.expected_audience = "other-broker".into(),
             "absent" => changed.parent_capability_id = "absent-parent".into(),
             "old" => changed.now_unix_seconds = 0,

@@ -1,11 +1,15 @@
 // Native caller crash boundaries use real stores, process death and an external
 // effect marker. The parent never reconstructs a live admission or permission.
 use super::*;
+use chio_core::crypto::AuthorityRole;
 use chio_kernel::caller_delivery::{CallerExecutorIdentityV1, SignedCallerDispatchAuthorizationV1};
 use chio_kernel::{CallerExecutionReport, CallerStartCredentials, CallerStartResponse};
 use chio_store_sqlite::caller_execution_ledger::{
     CallerExecutionLedgerError, SqliteCallerExecutionLedger,
 };
+
+/// The executor key seed both the parent and recovery subprocess use.
+const PROCESS_EXECUTOR_SEED: u8 = 0x45;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cut {
@@ -58,10 +62,11 @@ fn execute_child(cut: Cut, combined_disclosure: bool) -> TestResult {
             fixture.clock.clone(),
         )?));
     nonce::execution::install_nonce(&mut fixture, 120);
-    let key = Keypair::generate();
+    // Parent and recovery subprocess derive the same executor key.
+    let key = crate::test_keys::role_signer(PROCESS_EXECUTOR_SEED, AuthorityRole::Subject);
     let executor = CallerExecutorIdentityV1 {
         executor_id: AdmissionIdentifier::try_new("executor", "native-process-executor")?,
-        public_key: key.public_key(),
+        public_key: key.public_key()?,
         key_epoch: 71,
     };
     fixture.kernel.set_caller_executor(executor.clone())?;
@@ -86,7 +91,6 @@ fn execute_child(cut: Cut, combined_disclosure: bool) -> TestResult {
         &chio_core::canonical_json_bytes(&restart_witness(&fixture, disclosure.as_ref()))?,
         false,
     )?;
-    sync_write(&root.join("executor-key"), key.seed_hex().as_bytes(), false)?;
     if matches!(cut, Cut::BeforeCaptureCommit | Cut::AfterCaptureCommit) {
         fixture
             .authority
@@ -126,7 +130,7 @@ fn execute_child(cut: Cut, combined_disclosure: bool) -> TestResult {
     )?;
     let report = ledger.execute_once(
         &authorization,
-        &fixture.signer.public_key(),
+        &fixture.roles.original,
         &authorization.authorization.invocation,
         &key,
         || {
@@ -257,8 +261,8 @@ fn verify_restart(root: &Path, witness: &Witness, cut: Cut) -> TestResult {
     assert_eq!(before.dispatch_commit().is_some(), committed);
     assert_eq!(before.native_dispatch_ledger_digest().is_some(), committed);
     assert_eq!(before.caller_dispatch_context_digest().is_some(), committed);
-    let (signer, roles) = witness.restore_roles()?;
-    let key = Keypair::from_seed_hex(&std::fs::read_to_string(root.join("executor-key"))?)?;
+    let (_, roles) = witness.restore_roles()?;
+    let key = crate::test_keys::role_signer(PROCESS_EXECUTOR_SEED, AuthorityRole::Subject);
     let executor = original
         .authority_profile()
         .caller_executor()
@@ -350,7 +354,7 @@ fn verify_restart(root: &Path, witness: &Witness, cut: Cut) -> TestResult {
             let replayed_effects = AtomicUsize::new(0);
             let report = ledger.execute_once(
                 &authorization,
-                &signer.public_key(),
+                &roles.original,
                 &authorization.authorization.invocation,
                 &key,
                 || {

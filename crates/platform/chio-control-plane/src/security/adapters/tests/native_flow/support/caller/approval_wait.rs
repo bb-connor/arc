@@ -41,10 +41,10 @@ impl chio_kernel::threshold_approval::ThresholdApprovalRequirementResolver for R
 struct ParkedApproval {
     fixture: Fixture,
     legacy: Arc<AtomicUsize>,
-    approver: Keypair,
+    approver: RoleSigner,
     requirement: ThresholdApprovalRequirement,
     executor: CallerExecutorIdentityV1,
-    executor_key: Keypair,
+    executor_key: RoleSigner,
     ledger: SqliteCallerExecutionLedger,
     operation_id: AdmissionOperationId,
     issued: SignedExecutionNonce,
@@ -75,7 +75,7 @@ fn nonce_expiry_ms(nonce: &SignedExecutionNonce) -> TestResult<u64> {
 
 impl ParkedApproval {
     fn new(nonce_ttl_secs: u64) -> TestResult<Self> {
-        let approver = Keypair::generate();
+        let approver = crate::test_keys::role_signer(0x43, AuthorityRole::Subject);
         let mut fixture = Fixture::new(std::array::from_fn(|_| InformationLabel::bottom()))?;
         let mut scope = fixture.request.capability.body().scope;
         scope.grants[0].max_invocations = Some(4);
@@ -127,7 +127,7 @@ impl ParkedApproval {
             1,
             vec![ThresholdApproverIdentity {
                 identifier: "native-original-reviewer".into(),
-                public_key: approver.public_key(),
+                public_key: approver.public_key()?,
             }],
             "native-original-directory".into(),
             APPROVAL_WINDOW_SECS,
@@ -139,10 +139,10 @@ impl ParkedApproval {
             )));
         super::super::nonce::execution::configure(&mut fixture, false)?;
         let legacy = super::super::nonce::execution::install_nonce(&mut fixture, nonce_ttl_secs);
-        let executor_key = Keypair::generate();
+        let executor_key = crate::test_keys::role_signer(0x44, AuthorityRole::Subject);
         let executor = CallerExecutorIdentityV1 {
             executor_id: AdmissionIdentifier::try_new("executor_id", "native-approval-executor")?,
-            public_key: executor_key.public_key(),
+            public_key: executor_key.public_key()?,
             key_epoch: 43,
         };
         fixture.kernel.set_caller_executor(executor.clone())?;
@@ -236,8 +236,8 @@ impl ParkedApproval {
         let token = GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: "native-original-approved-vote".into(),
-                approver: self.approver.public_key(),
-                subject: self.fixture.request.capability.subject.clone(),
+                approver: self.approver.public_key()?.id(),
+                subject: self.fixture.request.capability.subject,
                 governed_intent_hash: self.proposal.body.governed_intent_hash.clone(),
                 request_id: self.fixture.request.request_id.clone(),
                 threshold_proposal_hash: Some(self.proposal.artifact_digest()?),
@@ -316,7 +316,7 @@ impl ParkedApproval {
         );
         let report = self.ledger.execute_once(
             &authorization,
-            &self.fixture.signer.public_key(),
+            &self.fixture.roles.original,
             &authorization.authorization.invocation,
             &self.executor_key,
             || {
@@ -460,7 +460,9 @@ fn deliver_approved(window: NonceWindow) -> TestResult {
         authorization: authorization.clone(),
         report: executed.report.clone(),
     };
-    let retained = evidence.validate_native_original(&operation, &original, &nonce, &frame);
+    let retained = parked.fixture.roles.validate_native_original(
+        &evidence, &operation, &original, &nonce, &frame,
+    );
     let reconciled = parked
         .fixture
         .kernel
@@ -580,7 +582,7 @@ fn deliver_approved(window: NonceWindow) -> TestResult {
     assert_eq!(&restarted, authorization);
     let redelivered = parked.ledger.execute_once(
         &restarted,
-        &parked.fixture.signer.public_key(),
+        &parked.fixture.roles.original,
         &restarted.authorization.invocation,
         &parked.executor_key,
         || {
@@ -625,10 +627,10 @@ fn assert_retained_horizon_is_exact(
         let mut body = evidence.authorization.authorization.clone();
         body.expires_at_unix_ms = shifted;
         let authorization =
-            SignedCallerDispatchAuthorizationV1::sign(body, &parked.fixture.signer)?;
+            SignedCallerDispatchAuthorizationV1::sign(body, &parked.fixture.roles.original)?;
         let mut report = evidence.report.report.clone();
         report.authorization_digest = authorization.verify_historical(
-            &parked.fixture.signer.public_key(),
+            &parked.fixture.roles.original,
             &authorization.authorization.executor,
             &authorization.authorization.invocation,
         )?;
@@ -638,7 +640,10 @@ fn assert_retained_horizon_is_exact(
         };
         assert!(
             matches!(
-                resigned.validate_native_original(operation, original, nonce, frame),
+                parked
+                    .fixture
+                    .roles
+                    .validate_native_original(&resigned, operation, original, nonce, frame),
                 Err(CallerDeliveryError::Binding)
             ),
             "authorization interval ending at {shifted} must not verify"
@@ -656,7 +661,10 @@ fn assert_retained_horizon_is_exact(
         serde_json::from_value(persisted)?,
     )?;
     assert!(unbound.threshold_proposal().is_none());
-    let unbound = evidence.validate_native_original(&unbound, original, nonce, frame);
+    let unbound = parked
+        .fixture
+        .roles
+        .validate_native_original(evidence, &unbound, original, nonce, frame);
     assert!(
         match window {
             NonceWindow::Live => unbound.is_ok(),
