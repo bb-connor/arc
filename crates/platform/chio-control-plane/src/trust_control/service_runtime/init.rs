@@ -291,7 +291,7 @@ async fn serve_async_inner(
         joint_authority_store.as_ref(),
         finding_purchase_executor.as_ref(),
     )?;
-    let state = TrustServiceState {
+    let mut state = TrustServiceState {
         finding_challenge_clock,
         config,
         authority_keyring,
@@ -303,6 +303,7 @@ async fn serve_async_inner(
         revocation_store,
         passport_revocation_oracle,
         partner_revocation_door: Arc::new(crate::trust_control::PartnerRevocationDoor::strict()),
+        trusted_partner_issuer_keys: Default::default(),
         receipt_store,
         receipt_query_snapshots,
         receipt_query_lane: Arc::new(tokio::sync::Semaphore::new(4)),
@@ -338,6 +339,10 @@ async fn serve_async_inner(
     {
         provision_service_authority(&state.config, state.finding_challenge_clock.clone())?;
     }
+    // Partner issuer pins are validated once, after the own authority exists,
+    // so no request ever reads the pin file.
+    state.trusted_partner_issuer_keys =
+        crate::trust_control::passport_handlers::load_trusted_partner_issuers(&state.config)?;
     state.config.require_current_receipt_trust(&selected)?;
     drop(selected);
     let controller = Arc::new(ShutdownController::install());
@@ -662,6 +667,7 @@ mod windows_authority_tests {
             verifier_challenge_db_path: None,
             passport_statuses_file: None,
             revocation_partners_file: None,
+            trusted_partner_issuers_file: None,
             passport_issuance_offers_file: None,
             certification_registry_file: None,
             certification_discovery_file: None,

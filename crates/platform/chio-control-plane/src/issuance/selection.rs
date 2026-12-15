@@ -124,6 +124,19 @@ impl CapabilityIssuanceSource {
         Arc::clone(&self.clock)
     }
 
+    /// Pin the published Capability verification policy without selecting a
+    /// signer. The lease resolves the current head plus every Capability key
+    /// the lineage retains for verification after rotation. Hold it for the
+    /// whole check; it is never an issuance authorization.
+    ///
+    /// # Errors
+    /// Refuse a lost publisher, retired snapshot or missing local issuer.
+    pub(crate) fn verification_keys(
+        &self,
+    ) -> Result<CapabilityIssuerLease, chio_kernel::KernelBuildError> {
+        self.view.acquire_for_verification()
+    }
+
     /// Validate startup state under the enrolled generation and the kernel
     /// publication. The observer never gets a signer. A successful inspection
     /// cannot be reused to authorize a later operation.
