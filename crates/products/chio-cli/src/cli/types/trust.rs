@@ -1731,4 +1731,9 @@ pub(crate) struct TrustServicePinFiles {
     /// and transparency documents sign with it.
     #[arg(long = "trust-service-attestation-seed-file", value_name = "PATH")]
     pub(crate) trust_service_attestation_seed: Option<PathBuf>,
+
+    /// Certifier pins (Subject role). Without them every certification
+    /// publish is refused with CERTIFIER_PINS_UNCONFIGURED.
+    #[command(flatten)]
+    pub(crate) certifier_pins: super::CertifierPinsFile,
 }

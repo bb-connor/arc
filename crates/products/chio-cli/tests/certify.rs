@@ -10,7 +10,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -43,6 +43,50 @@ mod fixture;
 use fixture::{private_authority_database, workspace_root};
 
 static UNIQUE_PATH_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Every certification check in this file signs as this one certifier, so a
+/// single pin file (Subject role) covers them all.
+const CERTIFIER_SEED: [u8; 32] = [0x6c; 32];
+
+fn certifier_keypair() -> Keypair {
+    Keypair::from_seed(&CERTIFIER_SEED)
+}
+
+/// Write the fixed certifier seed (0600, create_new) before `certify check`
+/// reads it. A later check that reuses the path reads the same seed.
+fn write_certifier_seed(path: &Path) {
+    use std::os::unix::fs::OpenOptionsExt;
+    if path.exists() {
+        return;
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .expect("create certifier seed file");
+    file.write_all(certifier_keypair().seed_hex().as_bytes())
+        .expect("write certifier seed file");
+}
+
+/// pk1 pin file of the fixed certifier, written once per test binary.
+fn certifier_pins_arg() -> &'static str {
+    static PINS: OnceLock<PathBuf> = OnceLock::new();
+    PINS.get_or_init(|| {
+        let path = unique_path("chio-certify-certifier-pins", ".json");
+        let pins = serde_json::json!({
+            "signerPublicKeys": [certifier_keypair().public_key().to_text()],
+        });
+        fs::write(
+            &path,
+            serde_json::to_vec(&pins).expect("encode certifier pins"),
+        )
+        .expect("write certifier pins");
+        path
+    })
+    .to_str()
+    .expect("certifier pins path")
+}
 
 fn unique_path(prefix: &str, suffix: &str) -> PathBuf {
     let nonce = SystemTime::now()
@@ -148,6 +192,8 @@ fn spawn_trust_service(
         &listen.to_string(),
         "--access-config",
         &trust_access::write_access_config(service_token, &[]),
+        "--trusted-certifier-keys-file",
+        certifier_pins_arg(),
     ]);
     if let Some(certification_registry_file) = certification_registry_file {
         command.args([
@@ -206,6 +252,8 @@ fn spawn_trust_service_with_public_registry(
         &trust_access::write_access_config(service_token, &[]),
         "--advertise-url",
         advertise_url,
+        "--trusted-certifier-keys-file",
+        certifier_pins_arg(),
     ]);
     if let Some(certification_registry_file) = certification_registry_file {
         command.args([
@@ -317,6 +365,7 @@ fn run_certify_check(
     tool_server_id: &str,
     tool_server_name: Option<&str>,
 ) {
+    write_certifier_seed(seed_path);
     let mut command = Command::new(env!("CARGO_BIN_EXE_chio"));
     command.current_dir(workspace_root()).args([
         "certify",
@@ -596,8 +645,18 @@ fn certify_check_emits_signed_pass_artifact_and_report() {
     );
     assert_eq!(artifact["body"]["summary"]["passCount"], 1);
 
-    let public_key: PublicKey =
-        serde_json::from_value(artifact["signerPublicKey"].clone()).expect("public key");
+    // The check names its certifier by KeyId; the key comes from the seed.
+    let public_key: PublicKey = Keypair::from_seed_hex(
+        fs::read_to_string(&seed_path)
+            .expect("read certifier seed")
+            .trim(),
+    )
+    .expect("certifier seed")
+    .public_key();
+    assert_eq!(
+        artifact["signer"],
+        serde_json::to_value(public_key.id()).expect("signer key id")
+    );
     let signature: Signature =
         serde_json::from_value(artifact["signature"].clone()).expect("signature");
     let body = artifact["body"].clone();
@@ -658,8 +717,18 @@ fn certify_check_emits_signed_fail_artifact_with_findings() {
         .iter()
         .any(|finding| finding["kind"] == "non-pass-result"));
 
-    let public_key: PublicKey =
-        serde_json::from_value(artifact["signerPublicKey"].clone()).expect("public key");
+    // The check names its certifier by KeyId; the key comes from the seed.
+    let public_key: PublicKey = Keypair::from_seed_hex(
+        fs::read_to_string(&seed_path)
+            .expect("read certifier seed")
+            .trim(),
+    )
+    .expect("certifier seed")
+    .public_key();
+    assert_eq!(
+        artifact["signer"],
+        serde_json::to_value(public_key.id()).expect("signer key id")
+    );
     let signature: Signature =
         serde_json::from_value(artifact["signature"].clone()).expect("signature");
     let body = artifact["body"].clone();
@@ -696,6 +765,8 @@ fn certify_verify_accepts_signed_artifact() {
             "--json",
             "certify",
             "verify",
+            "--trusted-certifier-keys-file",
+            certifier_pins_arg(),
             "--input",
             output_path.to_str().expect("artifact path"),
         ])
@@ -755,6 +826,8 @@ fn certify_registry_local_publish_resolve_and_revoke_work() {
             "certify",
             "registry",
             "publish",
+            "--trusted-certifier-keys-file",
+            certifier_pins_arg(),
             "--input",
             output_path.to_str().expect("artifact path"),
             "--certification-registry-file",
@@ -784,6 +857,8 @@ fn certify_registry_local_publish_resolve_and_revoke_work() {
             "certify",
             "registry",
             "publish",
+            "--trusted-certifier-keys-file",
+            certifier_pins_arg(),
             "--input",
             replacement_output_path
                 .to_str()
@@ -1367,6 +1442,8 @@ fn certify_registry_publish_network_and_remote_discover_work() {
             "certify",
             "registry",
             "publish-network",
+            "--trusted-certifier-keys-file",
+            certifier_pins_arg(),
             "--input",
             output_path.to_str().expect("artifact path"),
         ])
@@ -1699,6 +1776,8 @@ fn certify_marketplace_search_transparency_consume_and_dispute_work() {
             "certify",
             "registry",
             "publish-network",
+            "--trusted-certifier-keys-file",
+            certifier_pins_arg(),
             "--input",
             output_path.to_str().expect("artifact path"),
         ])
@@ -1796,6 +1875,8 @@ fn certify_marketplace_search_transparency_consume_and_dispute_work() {
             "certify",
             "registry",
             "consume",
+            "--trusted-certifier-keys-file",
+            certifier_pins_arg(),
             "--tool-server-id",
             tool_server_id,
         ])
@@ -1865,6 +1946,8 @@ fn certify_marketplace_search_transparency_consume_and_dispute_work() {
             "certify",
             "registry",
             "consume",
+            "--trusted-certifier-keys-file",
+            certifier_pins_arg(),
             "--tool-server-id",
             tool_server_id,
             "--operator-id",

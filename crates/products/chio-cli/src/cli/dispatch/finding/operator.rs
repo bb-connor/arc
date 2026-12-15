@@ -1247,6 +1247,7 @@ fn trust_config(
         passport_statuses_file: None,
         revocation_partners_file: None,
         trusted_partner_issuers_file: None,
+        trusted_certifier_keys_file: None,
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         certification_discovery_file: None,

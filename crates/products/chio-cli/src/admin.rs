@@ -426,11 +426,13 @@ pub(crate) fn cmd_trust_federation_policy_evaluate(
 pub(crate) fn cmd_certify_registry_publish(
     input_path: &Path,
     certification_registry_file: Option<&Path>,
+    certifier_pins: &crate::CertifierPinsFile,
     json_output: bool,
     control_url: Option<&str>,
     control_token: Option<&str>,
 ) -> Result<(), CliError> {
     if let Some(url) = control_url {
+        // The service verifies the check under its own certifier pins.
         let token = require_control_token(control_token)?;
         let artifact: certify::SignedCertificationCheck =
             crate::input::json(&crate::input::read(input_path)?)?;
@@ -448,7 +450,12 @@ pub(crate) fn cmd_certify_registry_publish(
         Ok(())
     } else {
         let path = require_certification_registry_file(certification_registry_file)?;
-        certify::cmd_certify_registry_publish_local(input_path, path, json_output)
+        certify::cmd_certify_registry_publish_local(
+            input_path,
+            path,
+            certifier_pins.required()?,
+            json_output,
+        )
     }
 }
 

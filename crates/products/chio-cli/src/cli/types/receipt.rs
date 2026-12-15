@@ -336,6 +336,32 @@ pub(crate) enum EvidenceFederationPolicyCommands {
     },
 }
 
+/// The operator's pinned certifier keys. A certification check verifies only
+/// under a certifier pinned here (Subject role); its embedded key is never
+/// trusted.
+#[derive(clap::Args, Clone, Debug, Default)]
+pub(crate) struct CertifierPinsFile {
+    /// pk1 pin file (`{"signerPublicKeys":[...]}`) of the trusted certifier keys.
+    #[arg(long = "trusted-certifier-keys-file", value_name = "PATH")]
+    pub(crate) trusted_certifier_keys_file: Option<PathBuf>,
+}
+
+impl CertifierPinsFile {
+    /// The pin file, for commands that verify a check locally.
+    pub(crate) fn required(&self) -> Result<&std::path::Path, crate::CliError> {
+        self.trusted_certifier_keys_file.as_deref().ok_or_else(|| {
+            crate::CliError::attest_error(format!(
+                "{}: verifying a certification check requires --trusted-certifier-keys-file",
+                chio_control_plane::certify::CERTIFIER_PINS_UNCONFIGURED
+            ))
+        })
+    }
+
+    pub(crate) fn optional(&self) -> Option<&std::path::Path> {
+        self.trusted_certifier_keys_file.as_deref()
+    }
+}
+
 #[derive(Subcommand)]
 pub(crate) enum CertifyCommands {
     /// Evaluate conformance evidence and emit a signed pass/fail certification artifact.
@@ -371,6 +397,8 @@ pub(crate) enum CertifyCommands {
         /// Input path for the signed certification artifact JSON.
         #[arg(long)]
         input: PathBuf,
+        #[command(flatten)]
+        certifier_pins: CertifierPinsFile,
     },
 
     /// Publish, resolve, and revoke certification artifacts in a registry.
@@ -390,6 +418,8 @@ pub(crate) enum CertifyRegistryCommands {
         /// Local registry file to update when not using --control-url.
         #[arg(long)]
         certification_registry_file: Option<PathBuf>,
+        #[command(flatten)]
+        certifier_pins: CertifierPinsFile,
     },
 
     /// Publish one certification artifact across configured discovery-network operators.
@@ -403,6 +433,8 @@ pub(crate) enum CertifyRegistryCommands {
         /// Optional operator id allowlist. Repeat to target specific operators.
         #[arg(long = "operator-id")]
         operator_ids: Vec<String>,
+        #[command(flatten)]
+        certifier_pins: CertifierPinsFile,
     },
 
     /// List certification artifacts from a local or remote registry.
@@ -494,6 +526,9 @@ pub(crate) enum CertifyRegistryCommands {
         /// Optional allowed evidence profile. Repeat to allow multiple profiles.
         #[arg(long = "evidence-profile")]
         allowed_evidence_profiles: Vec<String>,
+        /// Required without --control-url: remote entries verify under these pins.
+        #[command(flatten)]
+        certifier_pins: CertifierPinsFile,
     },
 
     /// Revoke one certification artifact in a local or remote registry.

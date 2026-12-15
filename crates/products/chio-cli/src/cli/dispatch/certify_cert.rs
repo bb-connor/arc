@@ -30,14 +30,19 @@ pub(crate) fn dispatch_certify(
             &signing_seed_file,
             json_output,
         ),
-        CertifyCommands::Verify { input } => certify::cmd_certify_verify(&input, json_output),
+        CertifyCommands::Verify {
+            input,
+            certifier_pins,
+        } => certify::cmd_certify_verify(&input, certifier_pins.required()?, json_output),
         CertifyCommands::Registry { command } => match command {
             CertifyRegistryCommands::Publish {
                 input,
                 certification_registry_file,
+                certifier_pins,
             } => admin::cmd_certify_registry_publish(
                 &input,
                 certification_registry_file.as_deref(),
+                &certifier_pins,
                 json_output,
                 control_url.as_deref(),
                 control_token.as_deref(),
@@ -46,6 +51,7 @@ pub(crate) fn dispatch_certify(
                 input,
                 certification_discovery_file,
                 operator_ids,
+                certifier_pins,
             } => certify::network::cmd_certify_registry_publish_network(
                 &input,
                 certification_discovery_file.as_deref(),
@@ -53,6 +59,7 @@ pub(crate) fn dispatch_certify(
                 json_output,
                 control_url.as_deref(),
                 control_token.as_deref(),
+                certifier_pins.required()?,
             ),
             CertifyRegistryCommands::List {
                 certification_registry_file,
@@ -128,6 +135,7 @@ pub(crate) fn dispatch_certify(
                 operator_ids,
                 allowed_criteria_profiles,
                 allowed_evidence_profiles,
+                certifier_pins,
             } => certify::cmd_certify_registry_consume(
                 certification_discovery_file.as_deref(),
                 &tool_server_id,
@@ -137,6 +145,7 @@ pub(crate) fn dispatch_certify(
                 json_output,
                 control_url.as_deref(),
                 control_token.as_deref(),
+                certifier_pins.optional(),
             ),
             CertifyRegistryCommands::Revoke {
                 artifact_id,
