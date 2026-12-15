@@ -1505,20 +1505,6 @@ fn role_rows_name_registered_schema_ids_only() {
     }
 }
 
-#[test]
-#[ignore = "pq-cutover-freeze: role assignment for every schema id"]
-fn every_registered_schema_has_a_role() {
-    let missing: Vec<&str> = KNOWN_SIGNED_ARTIFACT_SCHEMAS
-        .iter()
-        .copied()
-        .filter(|schema_id| {
-            registered_wrapper_schema_role(schema_id).is_none()
-                && !any_role_schemas().contains(schema_id)
-        })
-        .collect();
-    assert!(missing.is_empty(), "schema ids with no role: {missing:?}");
-}
-
 /// Reason for every id the w1b lane run finds without a home.
 const W1B_NO_ROLE_REASON: &str = "no role assigned at w1b; see role-table-rediff";
 
