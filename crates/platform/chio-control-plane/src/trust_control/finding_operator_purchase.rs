@@ -171,6 +171,9 @@ pub struct FindingOperatorPurchaseStorage {
     pub receipt_trust: ReceiptTrustSource,
     pub payload_tenant_id: TenantId,
     pub payload_key: TenantKey,
+    /// Externally provisioned original tool custody. `None` refuses every
+    /// purchase with `FINDING_PURCHASE_CUSTODY_UNAVAILABLE`.
+    pub tool_custody: Option<Arc<dyn crate::durable_admission::IndependentToolCustody>>,
 }
 
 /// Production executor backed only by restart-safe stores and explicit keys.
@@ -187,6 +190,8 @@ pub struct FindingOperatorPurchaseExecutor {
     authority_status: Arc<dyn FindingAuthorityStatusResolver>,
     keys: FindingOperatorPurchaseKeys,
     buyers: Vec<FindingOperatorBuyerCredential>,
+    /// Both original slots of every purchase kernel. `None` builds no kernel.
+    tool_origins: Option<Arc<crate::durable_admission::RetainedToolOrigins>>,
     stop: TrustStop,
     #[cfg(test)]
     stop_after_purchase_job_once: std::sync::atomic::AtomicBool,
@@ -322,6 +327,9 @@ impl FindingOperatorPurchaseExecutor {
             authority_status,
             keys,
             buyers,
+            tool_origins: storage
+                .tool_custody
+                .map(|custody| Arc::new(crate::durable_admission::RetainedToolOrigins::new(custody))),
             #[cfg(test)]
             stop_after_purchase_job_once: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
@@ -647,11 +655,17 @@ impl FindingOperatorPurchaseExecutor {
             .map_err(execution_internal)?;
         kernel.set_stop_control(self.stop.control().clone());
         let operations = Arc::new(self.authority.admission_operation_store());
+        let origins = self
+            .tool_origins
+            .clone()
+            .ok_or(FindingPurchaseExecutionError::CustodyUnavailable)?;
         kernel
             .set_durable_admission_store(
                 operations,
                 Arc::new(self.authority.tool_outcome_store()),
                 self.authority.mutation_fence(),
+                origins.clone(),
+                origins,
             )
             .map_err(execution_internal)?;
         kernel.set_budget_store_handle(Arc::new(self.authority.budget_store()));
@@ -1828,6 +1842,9 @@ impl FindingPurchaseExecutor for FindingOperatorPurchaseExecutor {
         buyer: AuthenticatedFindingBuyer,
         request: FindingPurchaseRequest,
     ) -> Result<FindingPurchaseResult, FindingPurchaseExecutionError> {
+        if self.tool_origins.is_none() {
+            return Err(FindingPurchaseExecutionError::CustodyUnavailable);
+        }
         let request_bytes = canonical_json_bytes(&request).map_err(execution_internal)?;
         let request_sha256 = sha256_hex(&request_bytes);
         if let Some(cached) = self.cached_terminal(&buyer, &request, &request_sha256)? {

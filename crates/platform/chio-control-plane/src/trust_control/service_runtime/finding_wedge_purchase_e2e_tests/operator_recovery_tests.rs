@@ -146,6 +146,7 @@ fn production_purchase_executor(
             receipt_db_path: deployment.receipt_db.clone(),
             payload_tenant_id: TenantId::new("cognition-market-pilot"),
             payload_key: TenantKey::from_bytes(OPERATOR_PAYLOAD_KEY_BYTES),
+            tool_custody: None,
         },
         config,
         Arc::new(TestTerminalAuthorityStatusResolver::live()),
