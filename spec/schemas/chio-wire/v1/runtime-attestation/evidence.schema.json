@@ -58,39 +58,6 @@
               "type": "string"
             }
           }
-        },
-        "enterpriseVerifier": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "attestationType"
-          ],
-          "properties": {
-            "attestationType": {
-              "type": "string"
-            },
-            "digest": {
-              "type": "string"
-            },
-            "hardwareModel": {
-              "type": "string"
-            },
-            "pcrs": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "0"
-              ],
-              "properties": {
-                "0": {
-                  "type": "string"
-                }
-              }
-            },
-            "secureBoot": {
-              "type": "string"
-            }
-          }
         }
       }
     },

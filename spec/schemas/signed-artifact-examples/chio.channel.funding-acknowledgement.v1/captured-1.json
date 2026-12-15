@@ -1,6 +1,6 @@
 {
   "body": {
-    "anchoredHeadDigest": "f886c5cec0f5f15f47a969147f78ae4823243fc7a0d154edf13bbe7fae939708",
+    "anchoredHeadDigest": "f46c15da06490d46e8f7238be03f69472ba87d7ae9232f4721f682430f2683e8",
     "escrowReference": {
       "chainId": "eip155:31337",
       "escrowContract": "0x5555555555555555555555555555555555555555",
@@ -9,14 +9,14 @@
     "expiresAtUnixMs": 1700,
     "newState": "opening",
     "newVersion": 2,
-    "openIntentDigest": "b657b8e2a2d4c0947d53a15c402e1d33978655833bd6658ab0ccca4641454445",
-    "priorHeadDigest": "e31d8dd3db46bd17a258972c5d951c99a1230710327d3a827e179e14e5603ceb",
+    "openIntentDigest": "675b3634e142424bc6dd2c565098af945b78bf888c3fe0ec6bd1a4c737b18de1",
+    "priorHeadDigest": "7b100c15605b4e205914786d314be0d5ed7c8b4eeac9c7f244f8af9f648142f5",
     "priorState": "unreserved",
     "priorVersion": 1,
     "reservedAtUnixMs": 1400,
     "schema": "chio.channel.funding-acknowledgement.v1"
   },
   "keyEpoch": 4,
-  "signerId": "funding-authority",
-  "signerKey": "74f85cda34d1c27c4621484731e91579c3d9c6cfc0d94b281aa11e9162058aa9"
+  "signer": "e7d971398ef899fd072ecd07c18344eb87aaa42f5e8c405a42012dc30d079184",
+  "signerId": "funding-authority"
 }

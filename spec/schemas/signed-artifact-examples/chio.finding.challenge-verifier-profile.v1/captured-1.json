@@ -7,10 +7,10 @@
   ],
   "checkpoint_logs": [
     {
-      "log_id": "local-log-52168a9c192c6d153a2f0b1ce4f4144cd40ef9d86ad3fefc7f4caa1adb5ae969",
+      "log_id": "local-log-bc70a270453d9370fb74a0e5a28d47c8342cf6d450d586f9f50fa7a6b15d0271",
       "signer": {
         "authority_id": "authority-checkpoint",
-        "key": "0beef5a9e679e6a3e134fe27837bff32c7cb5f5d44ea09bcb0e542bad6a4c0cc",
+        "key": "bc70a270453d9370fb74a0e5a28d47c8342cf6d450d586f9f50fa7a6b15d0271",
         "key_epoch": 1,
         "revocation_status_ref": "revocations/finding-market",
         "rotation_policy_ref": "rotation-policy-v1",
@@ -22,21 +22,21 @@
   "expires_at": 1900000000,
   "failed_delivery_authority": {
     "authority_id": "authority-failed-delivery",
-    "key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+    "key": "0fa6e7c83d39c60687a6cd62999f430ad205f25f449ceec9b6f5dca5d561c0b6",
     "key_epoch": 1,
     "revocation_status_ref": "revocations/finding-market",
     "rotation_policy_ref": "rotation-policy-v1",
     "valid_from": 1700000000,
     "valid_until": 1900000000
   },
-  "governance_authority": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+  "governance_authority": "36eb3afbe289b9b16a7f89d0a911085b44b3147dfed1e5976b5a46bd4555865f",
   "issued_at": 1700000000,
   "operator": "venue-operator",
   "predicate_engine": "chio-replay-v1",
-  "profile_id": "9cdfc597044c13602ce86b8acaba8c919daa0faf63545c9ec5e4b9e3464ca987",
+  "profile_id": "fd3df826ea2fe6372f2015ca2f2f90c8c3ca2ba6729186ed974f8261988fba62",
   "purchase_authority": {
     "authority_id": "authority-purchase",
-    "key": "5c9c6df261c9cb840475776aaefcd944b405328fab28f9b3a95ef40490d3de84",
+    "key": "7d3a17c3aafdef2b10334b480a1e76666cf2a89f1871c2c2f18373c95c9f31cc",
     "key_epoch": 1,
     "revocation_status_ref": "revocations/finding-market",
     "rotation_policy_ref": "rotation-policy-v1",
@@ -47,7 +47,7 @@
     {
       "policy": {
         "authority_id": "authority-production",
-        "key": "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a",
+        "key": "f5bf09fcdc52f97a4c0dee64f1ec6a7101f8f793ef16d99ec7b6acfc50c0cfb3",
         "key_epoch": 1,
         "revocation_status_ref": "revocations/finding-market",
         "rotation_policy_ref": "rotation-policy-v1",
@@ -59,7 +59,7 @@
     {
       "policy": {
         "authority_id": "authority-delivery",
-        "key": "0b513ad9b4924015ca0902ed079044d3ac5dbec2306f06948c10da8eb6e39f2d",
+        "key": "9108e3dad2c9514c129292b2e214c543971cb72a594b7f2434ee582a727aa7af",
         "key_epoch": 1,
         "revocation_status_ref": "revocations/finding-market",
         "rotation_policy_ref": "rotation-policy-v1",
@@ -71,7 +71,7 @@
     {
       "policy": {
         "authority_id": "authority-replay",
-        "key": "91a28a0b74381593a4d9469579208926afc8ad82c8839b7644359b9eba9a4b3a",
+        "key": "8f61efc8ab0ad070a069f6df907b06b02e03bad04de819b1bc89d4b933345ac8",
         "key_epoch": 1,
         "revocation_status_ref": "revocations/finding-market",
         "rotation_policy_ref": "rotation-policy-v1",
@@ -89,6 +89,15 @@
     "guarantee_consistency"
   ],
   "required_receipt_semantics": "chio.mediated_spend.v1",
+  "reservation_authority": {
+    "authority_id": "authority-reservation",
+    "key": "2968c549f5df5a7ac15da01e594662e6c9f2280732ec62ea2f4b8ea62ec0d3d7",
+    "key_epoch": 1,
+    "revocation_status_ref": "revocations/finding-market",
+    "rotation_policy_ref": "rotation-policy-v1",
+    "valid_from": 1700000000,
+    "valid_until": 1900000000
+  },
   "resolver_policy_ref": "resolver-policy-v1",
   "resource_caps": {
     "max_evidence_receipts": 64,
@@ -100,7 +109,7 @@
   "schema": "chio.finding.challenge-verifier-profile.v1",
   "verifier_report_signer": {
     "authority_id": "authority-verifier-report",
-    "key": "d9bf2148748a85c89da5aad8ee0b0fc2d105fd39d41a4c796536354f0ae2900c",
+    "key": "e551b8d5d6e2fd1c2a08b1ba308570add992f04430a2f2ca57380437be59ae3f",
     "key_epoch": 1,
     "revocation_status_ref": "revocations/finding-market",
     "rotation_policy_ref": "rotation-policy-v1",

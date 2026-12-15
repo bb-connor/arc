@@ -7,7 +7,7 @@
   "required": [
     "chain_scope",
     "chio_identity",
-    "chio_public_key",
+    "chio_key",
     "expires_at",
     "issued_at",
     "nonce",
@@ -25,7 +25,7 @@
     "chio_identity": {
       "type": "string"
     },
-    "chio_public_key": {
+    "chio_key": {
       "type": "string"
     },
     "expires_at": {

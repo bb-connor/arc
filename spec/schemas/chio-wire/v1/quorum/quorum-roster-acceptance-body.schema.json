@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chio-protocol.dev/schemas/chio-wire/v1/quorum/quorum-roster-acceptance-body.schema.json",
+  "title": "chio.quorum.roster-acceptance.v1 signed body",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "memberId",
+    "rosterDigest"
+  ],
+  "properties": {
+    "memberId": {
+      "type": "string"
+    },
+    "rosterDigest": {
+      "type": "string"
+    }
+  }
+}

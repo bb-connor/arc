@@ -1,0 +1,30 @@
+{
+  "body": {
+    "action": {
+      "parameter_hash": "22962ab19e16bcc6c87760cc2a0d8706197bbeeb6864f00087d158bb65eac2ed",
+      "parameters": {
+        "path": "example.txt"
+      }
+    },
+    "boundary_class": "prevent",
+    "capability_id": "cap-1",
+    "content_hash": "4062edaf750fb8074e7e83e0c9028c94e32468a8b6f1614774328ef045150f93",
+    "decision": {
+      "verdict": "allow"
+    },
+    "metadata": {
+      "chio_receipt_signing_nonce": "pool"
+    },
+    "policy_hash": "823412d1eacb67956220e532959f0104603057c88704863ca38e7cd188fda812",
+    "receipt_kind": "mediated_decision",
+    "redaction_mode": "none",
+    "signer": "65931144ff742fdae11767fc93a1bede64d9941863df9a08a9fedffb8d7fc76e",
+    "tenant_id": "tenant-1",
+    "timestamp": 1710000000,
+    "tool_name": "read",
+    "tool_origin": "caller_executed",
+    "tool_server": "files",
+    "trust_level": "mediated"
+  },
+  "id": "8f057866dacfdc9d633ba0d71a0656e73621b5e625569da576ced7ee6f009805"
+}

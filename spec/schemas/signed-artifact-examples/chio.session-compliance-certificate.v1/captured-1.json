@@ -2,6 +2,6 @@
   "all_signatures_valid": true,
   "issued_at": 1792234800,
   "policy_hash": "policy-hash",
-  "receipt_count": 3,
-  "session_id": "sess-wrapper-refusal"
+  "receipt_count": 2,
+  "session_id": "sess-extra-member"
 }

@@ -1,5 +1,6 @@
 {
   "allowedAdmissionClasses": [
+    "public_untrusted",
     "reviewable",
     "bond_backed"
   ],
@@ -7,32 +8,32 @@
   "feeScheduleRef": {
     "artifactId": "fee-schedule-1",
     "kind": "open_market_fee_schedule",
-    "operatorId": "operator-alpha",
-    "schema": "chio.example.v1",
-    "sha256": "abababababababababababababababababababababababababababababababab",
-    "uri": "https://operator.example/fee-schedule-1"
+    "operatorId": "origin-operator",
+    "schema": "chio.registry.market-fee-schedule.v1",
+    "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+    "uri": "https://origin-operator.chio.example/artifacts/fee-schedule-1"
   },
   "governingCharterRef": {
     "artifactId": "charter-1",
     "kind": "governance_charter",
-    "operatorId": "operator-alpha",
-    "schema": "chio.example.v1",
-    "sha256": "abababababababababababababababababababababababababababababababab",
-    "uri": "https://operator.example/charter-1"
+    "operatorId": "origin-operator",
+    "schema": "chio.registry.governance-charter.v1",
+    "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+    "uri": "https://origin-operator.chio.example/artifacts/charter-1"
   },
-  "governingOperatorId": "operator-alpha",
-  "issuedAt": 1700000000,
-  "namespace": "chio://federation/open",
-  "note": "permissionless federation policy",
-  "policyId": "policy-anti-sybil",
+  "governingOperatorId": "origin-operator",
+  "issuedAt": 1743552120,
+  "namespace": "registry.chio.example/liability",
+  "note": "Allows public visibility, but runtime trust still requires explicit local review or bond-backed admission.",
+  "policyId": "foap-1",
   "schema": "chio.federation-open-admission-policy.v1",
   "stakeRequirements": [
     {
       "admissionClass": "bond_backed",
-      "governanceCaseRequired": true,
+      "governanceCaseRequired": false,
       "minimumBondAmount": {
         "currency": "USD",
-        "units": 5000
+        "units": 10000
       },
       "requiredBondClass": "listing",
       "slashable": true

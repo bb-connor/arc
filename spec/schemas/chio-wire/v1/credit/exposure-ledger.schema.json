@@ -18,7 +18,40 @@
     "decisions": {
       "type": "array",
       "items": {
-        "type": "object"
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "agentSubject",
+          "decisionId",
+          "issuedAt",
+          "lifecycleState",
+          "outcome",
+          "reviewState",
+          "riskClass"
+        ],
+        "properties": {
+          "agentSubject": {
+            "type": "string"
+          },
+          "decisionId": {
+            "type": "string"
+          },
+          "issuedAt": {
+            "type": "integer"
+          },
+          "lifecycleState": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "reviewState": {
+            "type": "string"
+          },
+          "riskClass": {
+            "type": "string"
+          }
+        }
       }
     },
     "filters": {
@@ -36,6 +69,12 @@
           "type": "integer"
         },
         "receiptLimit": {
+          "type": "integer"
+        },
+        "since": {
+          "type": "integer"
+        },
+        "until": {
           "type": "integer"
         }
       }

@@ -11,6 +11,6 @@
     "units": 100
   },
   "participantId": "A",
-  "roundCoreDigest": "a698cce5d9ccf489b3d08ee346a090cf3472ca0e5534fec703c786dd2cfb128d",
+  "roundCoreDigest": "0e666495dd1022cbe1d166c8f2d1c426f53448ee3ba3437da96b3370882a9362",
   "schema": "chio.clearing.participant-statement.v1"
 }

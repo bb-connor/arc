@@ -26,8 +26,8 @@
         "action": {
           "type": "string"
         },
-        "ceilingFactor": {
-          "type": "number"
+        "ceilingFactorPpm": {
+          "type": "integer"
         },
         "rationale": {
           "type": "string"
@@ -226,7 +226,7 @@
               "additionalProperties": false,
               "required": [
                 "acceptedImportedSignalCount",
-                "effectiveScore",
+                "effectiveScorePpm",
                 "importedSignalCount",
                 "probationary",
                 "resolvedTier",
@@ -236,8 +236,8 @@
                 "acceptedImportedSignalCount": {
                   "type": "integer"
                 },
-                "effectiveScore": {
-                  "type": "number"
+                "effectiveScorePpm": {
+                  "type": "integer"
                 },
                 "importedSignalCount": {
                   "type": "integer"
@@ -334,27 +334,27 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "denyReputationScoreBelow",
+            "denyReputationScoreBelowPpm",
             "maximumReceiptAgeSeconds",
-            "minimumApproveReputationScore",
+            "minimumApproveReputationScorePpm",
             "minimumApproveRuntimeAssuranceTier",
             "minimumReceiptHistory",
             "minimumStepUpRuntimeAssuranceTier",
-            "reduceCeilingFactor",
+            "reduceCeilingFactorPpm",
             "requireActiveToolCertification",
             "requireComplianceScoreReference",
             "schema",
             "version"
           ],
           "properties": {
-            "denyReputationScoreBelow": {
-              "type": "number"
+            "denyReputationScoreBelowPpm": {
+              "type": "integer"
             },
             "maximumReceiptAgeSeconds": {
               "type": "integer"
             },
-            "minimumApproveReputationScore": {
-              "type": "number"
+            "minimumApproveReputationScorePpm": {
+              "type": "integer"
             },
             "minimumApproveRuntimeAssuranceTier": {
               "type": "string"
@@ -365,8 +365,8 @@
             "minimumStepUpRuntimeAssuranceTier": {
               "type": "string"
             },
-            "reduceCeilingFactor": {
-              "type": "number"
+            "reduceCeilingFactorPpm": {
+              "type": "integer"
             },
             "requireActiveToolCertification": {
               "type": "boolean"
@@ -388,8 +388,8 @@
         "schema": {
           "type": "string"
         },
-        "suggestedCeilingFactor": {
-          "type": "number"
+        "suggestedCeilingFactorPpm": {
+          "type": "integer"
         }
       }
     },
@@ -403,6 +403,8 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
+        "basisPoints",
+        "quotedAmount",
         "rationale",
         "state"
       ],
@@ -439,9 +441,6 @@
     },
     "schema": {
       "const": "chio.underwriting.decision.v1"
-    },
-    "supersedesDecisionId": {
-      "type": "string"
     }
   }
 }

@@ -8,9 +8,9 @@
   "generatedAtUnixMs": 100,
   "governanceScopeId": "clearing-governance",
   "inputCount": 2,
-  "inputManifestDigest": "66fe4ef8dd0e664aa4c3c828743a1252428877a39744b7647ef7dde2244ebade",
-  "participantSnapshotDigest": "84756e8e170e5cdce1b8eccc02b6a38e8b7485dac5460c2069edb05969b81afa",
-  "reservationRoot": "5568169d269d465c3e802cb5a83b1e644a5d541578bb312d94c538b352aa2a80",
+  "inputManifestDigest": "961d24b40f17f65502c8982b5d87b4fb787921744ccf7e1c2ffe797af56a11ed",
+  "participantSnapshotDigest": "bbba4df7745d257c14c163a2eedecec7fba4c35d123dbd857cbef3ee5bc87c6e",
+  "reservationRoot": "e551662889f1d2a0379fe79a5c32251f180557251225eb52c61ec59e0241de8b",
   "roundId": "round-1",
   "schema": "chio.clearing.netting-round-core.v1"
 }

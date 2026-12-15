@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chio-protocol.dev/schemas/chio-wire/v1/kernel/authority-recovery-body.schema.json",
+  "title": "chio.authority-recovery.v1 signed body",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "anchorDigest",
+    "change",
+    "generation",
+    "issuerSetDigest",
+    "keyId",
+    "previousCommitment",
+    "rotatedAt",
+    "schema",
+    "signer",
+    "streamId"
+  ],
+  "properties": {
+    "anchorDigest": {
+      "type": "string"
+    },
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation"
+      ],
+      "properties": {
+        "operation": {
+          "type": "string"
+        },
+        "verifyUntil": {
+          "type": "integer"
+        }
+      }
+    },
+    "generation": {
+      "type": "integer"
+    },
+    "issuerSetDigest": {
+      "type": "string"
+    },
+    "keyId": {
+      "type": "string"
+    },
+    "previousCommitment": {
+      "type": "string"
+    },
+    "rotatedAt": {
+      "type": "integer"
+    },
+    "schema": {
+      "const": "chio.authority-recovery.v1"
+    },
+    "signer": {
+      "type": "string"
+    },
+    "streamId": {
+      "type": "string"
+    }
+  }
+}

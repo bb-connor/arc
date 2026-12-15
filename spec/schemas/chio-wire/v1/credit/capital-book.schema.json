@@ -147,6 +147,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "bondId",
           "capitalSource",
           "counterpartyId",
           "counterpartyRole",
@@ -258,9 +259,6 @@
                 "type": "integer"
               }
             }
-          },
-          "jurisdiction": {
-            "type": "string"
           },
           "kind": {
             "type": "string"

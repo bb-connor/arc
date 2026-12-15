@@ -2,8 +2,8 @@
   "chain_scope": [
     "eip155:8453"
   ],
-  "chio_identity": "did:chio:operator-1",
-  "chio_public_key": "a773550bdeabd6780091ee49d3be42aba867c5e68aab73f99020c57523d0bc05",
+  "chio_identity": "did:chio:5cce086fd1bd9c032f82a84a769f21702c72657998a237bc45c93b92826fa90f",
+  "chio_key": "5cce086fd1bd9c032f82a84a769f21702c72657998a237bc45c93b92826fa90f",
   "expires_at": 1775200000,
   "issued_at": 1775100000,
   "nonce": "bind-001",

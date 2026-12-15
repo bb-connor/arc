@@ -1,0 +1,37 @@
+{
+  "bindings": [
+    {
+      "keyEpoch": 2,
+      "signer": "522ec67fc9542e10750a4b3d9931f2e632ca1449c06cd98492bf032119910593",
+      "signerId": "channel-payer",
+      "slot": "payer"
+    },
+    {
+      "keyEpoch": 7,
+      "signer": "c07bc79ed364184e2bf5d6a68196b7588423a26fbe33b63893f938ca6e644252",
+      "signerId": "channel-authority",
+      "slot": "authority"
+    }
+  ],
+  "body": {
+    "channelId": "407ba6b7de8f5b38067213b3e7f14c588a6369a4f9e3d5b9d88639ef278998ed",
+    "channelStateExpectedVersion": 1,
+    "dispositionExpectedVersion": 1,
+    "expiresAtUnixMs": 2500,
+    "lifecycleFence": 2,
+    "maximumCharge": {
+      "currency": "USD",
+      "units": 40
+    },
+    "maximumTokenBaseUnits": "400000",
+    "nextSequence": 1,
+    "openDigest": "d93c9b10c26a8454e2b002fe6368001936402cd1bcd44047fbedebf6a0b50b49",
+    "operationId": "f9a7cd5b3ef4a8d5e773b73d905e7a56c78ebf4041ee98f36fcfd1aba7bc64f2",
+    "priorStateDigest": "54fa5c1bcd404bbc285e8b052ed17a75c73aea8a6f99131ed57584f4ab2f9f5f",
+    "receiptAuthorityDigest": "38ebcb3a5ea990713ac8608ee8877bd551c540a9e597a4b2532fcec190f0eb9e",
+    "requestId": "channel-request-positive",
+    "reservationId": "15ad9d73a6d5940f7521d71d2a5bc7823b5c588ba4e73b681998d64c59793e0f",
+    "schema": "chio.channel.reservation.v1",
+    "serviceBindingDigest": "e051c8e5f17cc33f96f7a17e08587e85a4401690fb570e4ba1b9b40e9ef88a41"
+  }
+}

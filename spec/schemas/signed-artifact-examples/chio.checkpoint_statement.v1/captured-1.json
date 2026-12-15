@@ -1,12 +1,12 @@
 {
-  "batch_end_seq": 9,
-  "batch_start_seq": 7,
-  "chain_root": "0x567f7181c4f4233b0c9e2b5bb1c827a50ea019b3fda155e2b320164955ddd8b7",
-  "checkpoint_seq": 3,
+  "batch_end_seq": 2,
+  "batch_start_seq": 2,
+  "chain_root": "0xf84cfcc0004b4a4a7d155c78e04f6009cdca453e34d30056f58ed300499dc93a",
+  "checkpoint_seq": 2,
   "issued_at": 1792234800,
-  "merkle_root": "0xa6cf01294e6332d36c451b7f71d07a049f575ec289e9a3331df6c87e6cc5bf30",
-  "previous_checkpoint_sha256": "f0af7c2a324b0f18691fbf8b2853fd47f2056f95f2d4043e5b1d33cee11fca12",
+  "merkle_root": "0x5462ffea863274d28ac2a8ae7a6835c7f6c500848e31ae7d44c8d8d399c63789",
+  "previous_checkpoint_sha256": "7b3a32d422e655b679ef458a49a2b3bcf7bbed36b5c04b121c82dc7a2f6d4813",
   "schema": "chio.checkpoint_statement.v1",
-  "signer": "ce1cf90431fac332176b4aaf3b8cb9f64215e1637c021514dd3a2a7cbfaecf8a",
-  "tree_size": 3
+  "signer": "dd8c62ef3b26fd7d039c0a9fc8b98874455af051ebbb41fe3a10670de1358c0e",
+  "tree_size": 1
 }

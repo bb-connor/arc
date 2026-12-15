@@ -1,0 +1,59 @@
+{
+  "body": {
+    "action": {
+      "parameter_hash": "df9b6715182996041a2330c5a2d124ebf9f287e5be9cc0ba41b22c307c351959",
+      "parameters": {
+        "allocation_envelope_sha256": "4301bee17c5468d6c743c366aed79f9c99ef26605bc2ad5bcc3a378e5663dbd5",
+        "allocation_id": "c62598f4698cdde5c6023f1f744e8124d2375a9e15f49a979b969ee9b05849b5",
+        "amount_units": "25",
+        "currency": "USD",
+        "durable_admission_operation_id": "operation:test",
+        "kind": "claim",
+        "occurred_at_unix_ms": "12345",
+        "purchase_id": "purchase:test",
+        "remaining_after_units": "75",
+        "reserved_after_units": "25",
+        "schema": "chio.finding.pool-mutation.v1",
+        "spent_after_units": "0",
+        "state": "reserved",
+        "tenant_id": "tenant-A"
+      }
+    },
+    "boundary_class": "prevent",
+    "capability_id": "4301bee17c5468d6c743c366aed79f9c99ef26605bc2ad5bcc3a378e5663dbd5",
+    "content_hash": "df9b6715182996041a2330c5a2d124ebf9f287e5be9cc0ba41b22c307c351959",
+    "decision": {
+      "verdict": "allow"
+    },
+    "metadata": {
+      "chio_receipt_signing_nonce": "rcpt-01a27a4c-9191-74b2-9924-f9b5d3971ee7",
+      "finding_pool_mutation": {
+        "allocation_envelope_sha256": "4301bee17c5468d6c743c366aed79f9c99ef26605bc2ad5bcc3a378e5663dbd5",
+        "allocation_id": "c62598f4698cdde5c6023f1f744e8124d2375a9e15f49a979b969ee9b05849b5",
+        "amount_units": "25",
+        "currency": "USD",
+        "durable_admission_operation_id": "operation:test",
+        "kind": "claim",
+        "occurred_at_unix_ms": "12345",
+        "purchase_id": "purchase:test",
+        "remaining_after_units": "75",
+        "reserved_after_units": "25",
+        "schema": "chio.finding.pool-mutation.v1",
+        "spent_after_units": "0",
+        "state": "reserved",
+        "tenant_id": "tenant-A"
+      }
+    },
+    "policy_hash": "finding-pool-terminal-test",
+    "receipt_kind": "mediated_decision",
+    "redaction_mode": "none",
+    "signer": "4f559ea08341c8a6eaf8c148fecd92f4c23cb184c1e6a0e22aa93dcaf0891748",
+    "tenant_id": "tenant-A",
+    "timestamp": 12,
+    "tool_name": "finding_pool_mutation",
+    "tool_origin": "caller_executed",
+    "tool_server": "chio-kernel",
+    "trust_level": "mediated"
+  },
+  "id": "d5343c6ccfda46fcd3a84ec269fe36350b2d44100c5099b65f43c09118979d9b"
+}

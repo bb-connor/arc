@@ -8,23 +8,23 @@
     "allocation_id",
     "appeal_horizon_secs",
     "audit_horizon_secs",
-    "authorization_envelope_sha256",
+    "authorization_ref",
     "bond_class",
     "claim_horizon_secs",
     "collateral_authority",
     "expires_at",
     "fee_requirement_sha256",
-    "fee_schedule_envelope_sha256",
+    "fee_schedule_ref",
     "finding_id",
     "issued_at",
     "listing_id",
     "locked_amount",
     "maximum_sale_exposure",
-    "profile_envelope_sha256",
+    "profile_ref",
     "schema",
     "seller",
     "settlement_buffer_secs",
-    "terms_envelope_sha256",
+    "terms_ref",
     "vault"
   ],
   "properties": {
@@ -37,7 +37,7 @@
     "audit_horizon_secs": {
       "type": "integer"
     },
-    "authorization_envelope_sha256": {
+    "authorization_ref": {
       "type": "string"
     },
     "bond_class": {
@@ -55,7 +55,7 @@
     "fee_requirement_sha256": {
       "type": "string"
     },
-    "fee_schedule_envelope_sha256": {
+    "fee_schedule_ref": {
       "type": "string"
     },
     "finding_id": {
@@ -99,7 +99,7 @@
         }
       }
     },
-    "profile_envelope_sha256": {
+    "profile_ref": {
       "type": "string"
     },
     "schema": {
@@ -111,7 +111,7 @@
     "settlement_buffer_secs": {
       "type": "integer"
     },
-    "terms_envelope_sha256": {
+    "terms_ref": {
       "type": "string"
     },
     "vault": {

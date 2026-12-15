@@ -30,7 +30,27 @@
     "query": {
       "type": "object",
       "additionalProperties": false,
-      "properties": {}
+      "properties": {
+        "readBoundary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "tenant"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string"
+            },
+            "tenant": {
+              "type": "string"
+            }
+          }
+        },
+        "tenant": {
+          "type": "string"
+        }
+      }
     },
     "requireProofs": {
       "type": "boolean"

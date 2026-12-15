@@ -1,35 +1,71 @@
 {
-  "affected_deliveries": [],
+  "affected_deliveries": [
+    {
+      "checkpoint_ref": "local-log-e5dda405934ee5d3116055f55cc7adf86d101db5c6cfc7565fbbdaa15f3af78f#1",
+      "checkpoint_sha256": "2a79ac0eee3e627b7fb8fd699a98c05e908a221177a719438a912cd01bbc49cb",
+      "receipt_id": "fe43b825c97cbb123fb23c249a64ec6b3e3bdca94420d8b67b20d324db2bdee6",
+      "receipt_sha256": "7f0bf941eb7783f2dafa3402ca15d7c2b456dc7599050c9fe825b4a30db15e10"
+    }
+  ],
   "authorization": {
-    "venue_audit": {
-      "audit_epoch_envelope_sha256": "a220372d821453ef42090d472744a852ef1d4317df6bd075668f3cf0d1d30243",
-      "authorization_digest": "3333333333333333333333333333333333333333333333333333333333333333",
-      "selection_digest": "52ded55cc8b5ba2f5a20e3993bede66e94e62d6d272ecfcb0738287e44af57c4"
+    "buyer_submission": {
+      "challenger": "a9b6e1f78e23be7bc7f2a157e18da435e73089478c636919f9b3796c65207972",
+      "dispute_fee_terminal": {
+        "amount": {
+          "currency": "USD",
+          "units": 2500
+        },
+        "beneficiary_pool_principal_id": "pool:challenge-administration",
+        "event": "challenge_filing",
+        "fee_schedule_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "payer": "a9b6e1f78e23be7bc7f2a157e18da435e73089478c636919f9b3796c65207972",
+        "rail_destination": "rail:venue-ledger:challenge-admin"
+      },
+      "dispute_lock_ref": {
+        "amount": {
+          "currency": "USD",
+          "units": 10000
+        },
+        "class": "dispute",
+        "expiry": 1760000000,
+        "fee_schedule_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "lock_id": "dispute-lock-42"
+      },
+      "standing": {
+        "finalized_purchase": {
+          "purchase_key": "13104ceae2fb1a7f1fb5daa86d2cfb5ae33946c61e773d835dcb59a5b07ae544",
+          "purchase_record_ref": "6cc2e43180e37a23ed2cf616ed44acb46bf660d49da1e3d2d1926a255c1423dc"
+        }
+      }
     }
   },
-  "backing_envelope_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
-  "challenge_id": "fdafe9d33284f0de32a1d23aba64a8ac2c4c6d6c615b4b8a9b6ee38468099b4d",
+  "backing_ref": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+  "challenge_id": "6db8d0c7eaab0b8779cb5988be6d458b7eebdc82effeddd33cba03481c8e8a78",
   "evidence": {
     "evidence_invalid": {
       "challenged_checkpoint_ref": {
-        "checkpoint_ref": "checkpoint-evidence-01",
-        "checkpoint_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        "checkpoint_ref": "local-log-e5dda405934ee5d3116055f55cc7adf86d101db5c6cfc7565fbbdaa15f3af78f#9",
+        "checkpoint_sha256": "499017aa8099dde7624f8918ca60fd9999cae172bfbde686be9179e39ac20a68"
       },
       "challenged_evidence_receipt_refs": [
         {
-          "receipt_id": "receipt-evidence-01",
-          "receipt_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          "receipt_id": "fe43b825c97cbb123fb23c249a64ec6b3e3bdca94420d8b67b20d324db2bdee6",
+          "receipt_sha256": "7f0bf941eb7783f2dafa3402ca15d7c2b456dc7599050c9fe825b4a30db15e10"
+        },
+        {
+          "receipt_id": "e1e5b4190ca484240240af75179eb95178e7f1867f05127cef8cb71840c4ede6",
+          "receipt_sha256": "f42575ccca1e7f37da83e846ae03fc034ecda021e927a523960cd53b0c18259d"
         }
       ],
-      "purchase_record_envelope_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      "purchase_record_ref": "6cc2e43180e37a23ed2cf616ed44acb46bf660d49da1e3d2d1926a255c1423dc"
     }
   },
   "filed_at": 1750000000,
-  "finding_artifact_sha256": "fe0c0c0400ba262ac8b636aaf0279806c4437e440c74700372ee7c06edc8fa16",
-  "finding_id": "4546b5252e9b3ee87bd38c9348683715b885b0e3fd8fab7cb04f3a8d84435daa",
-  "listing_id": "listing-42",
-  "profile_envelope_sha256": "90fb45c0aeb5a849868d4a2381dff27806cfb0efa09ad91b98ac94c96b762e07",
+  "finding_artifact_ref": "42c68e7cf9355b5c76637776deae56a087191ccec0ea5f40964c3c4b7ca3b009",
+  "finding_id": "4ce04278fd557f5884fe6324b241d958b3cd4be7a1c5cf6785f1a4423aa182cb",
+  "listing_id": "finding-listing-01",
+  "profile_ref": "7dbd64e7425bc477f11eebfdfcdd64559409eb3369b79cd9ac608f6dde854cb4",
   "schema": "chio.finding.challenge.v1",
-  "terms_envelope_sha256": "197787157b3d26c00eecd2b1418f5f21bec4197d89e3f2370d9ce72f4837f9a0",
-  "venue_admission_envelope_sha256": "7d0420e62f2836a3b785fb05f1d6a72f6c607a9d9ac6195506c92f468a124e8b"
+  "terms_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "venue_admission_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 }

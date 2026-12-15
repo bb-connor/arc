@@ -1,8 +1,8 @@
 {
-  "acceptedImportedSignalCount": 0,
-  "effectiveScore": 0.8,
+  "acceptedImportedSignalCount": 1,
+  "effectiveScorePpm": 800000,
   "expiresAt": 1700000500,
-  "importedSignalCount": 0,
+  "importedSignalCount": 1,
   "issuedAt": 1700000100,
   "issuerOperatorId": "https://issuer.example",
   "probationary": false,
@@ -11,48 +11,48 @@
     "boundary_pressure": {
       "deny_ratio": {
         "state": "known",
-        "value": 0.1
+        "value_ppm": 100000
       },
       "policies_observed": 4,
       "receipts_observed": 8
     },
     "composite_score": {
       "state": "known",
-      "value": 0.8
+      "value_ppm": 800000
     },
     "computed_at": 1700000100,
     "delegation_hygiene": {
       "budget_reduction_rate": {
         "state": "known",
-        "value": 0.8
+        "value_ppm": 800000
       },
       "delegations_observed": 2,
       "scope_reduction_rate": {
         "state": "known",
-        "value": 0.8
+        "value_ppm": 800000
       },
       "score": {
         "state": "known",
-        "value": 0.8
+        "value_ppm": 800000
       },
       "ttl_reduction_rate": {
         "state": "known",
-        "value": 0.8
+        "value_ppm": 800000
       }
     },
-    "effective_weight_sum": 1,
+    "effective_weight_sum_ppm": 1000000,
     "history_depth": {
       "active_days": 4,
       "activity_ratio": {
         "state": "known",
-        "value": 0.75
+        "value_ppm": 750000
       },
       "first_seen": 1700000000,
       "last_seen": 1700000100,
       "receipt_count": 8,
       "score": {
         "state": "known",
-        "value": 0.8
+        "value_ppm": 800000
       },
       "span_days": 4
     },
@@ -60,57 +60,57 @@
       "incidents_observed": 0,
       "score": {
         "state": "known",
-        "value": 0.9
+        "value_ppm": 900000
       }
     },
     "least_privilege": {
       "capabilities_observed": 6,
       "score": {
         "state": "known",
-        "value": 0.9
+        "value_ppm": 900000
       }
     },
     "reliability": {
       "cancellation_rate": {
         "state": "known",
-        "value": 0.02
+        "value_ppm": 20000
       },
       "completion_rate": {
         "state": "known",
-        "value": 0.95
+        "value_ppm": 950000
       },
       "incompletion_rate": {
         "state": "known",
-        "value": 0.03
+        "value_ppm": 30000
       },
       "receipts_observed": 8,
       "score": {
         "state": "known",
-        "value": 0.9
+        "value_ppm": 900000
       }
     },
     "resource_stewardship": {
       "average_utilization": {
         "state": "known",
-        "value": 0.8
+        "value_ppm": 800000
       },
       "capped_grants_observed": 3,
       "fit_score": {
         "state": "known",
-        "value": 0.9
+        "value_ppm": 900000
       }
     },
     "specialization": {
       "distinct_tools": 2,
       "score": {
         "state": "known",
-        "value": 0.7
+        "value_ppm": 700000
       }
     },
-    "subject_key": "f0e79eab73e19f316386ec08c6078ce08d77f110137b3c3c85671e0918e1ddfb"
+    "subject_key": "a58eb1d220460881ca03526869ad77e04b770e9906f0cad1ae98ad596e3c1d79"
   },
-  "subjectKey": "f0e79eab73e19f316386ec08c6078ce08d77f110137b3c3c85671e0918e1ddfb",
-  "summaryId": "portable-reputation-b0398fadea2b00391980c5dc4512cfb87e17aa86e51009f37896a25e4cc39af3",
+  "subjectKey": "a58eb1d220460881ca03526869ad77e04b770e9906f0cad1ae98ad596e3c1d79",
+  "summaryId": "portable-reputation-30cccde6509da5586918dd433a1b164feef7349f0ba1a21a8129ab11bb5146ae",
   "window": {
     "since": 1700000000,
     "until": 1700000100

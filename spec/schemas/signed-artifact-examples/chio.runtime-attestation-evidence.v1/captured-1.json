@@ -1,13 +1,21 @@
 {
   "claims": {
-    "enterpriseVerifier": {
-      "attestationType": "enterprise_confidential_vm"
+    "azureMaa": {
+      "attestationType": "sgx"
     }
   },
-  "evidence_sha256": "sha256-enterprise-attestation",
-  "expires_at": 1793190952,
-  "issued_at": 1793190622,
-  "schema": "chio.runtime-attestation.enterprise-verifier.json.v1",
+  "evidence_sha256": "abc123",
+  "expires_at": 200,
+  "issued_at": 100,
+  "runtime_identity": "spiffe://attacker.test/worker",
+  "schema": "chio.runtime-attestation.azure-maa.jwt.v1",
   "tier": "attested",
-  "verifier": "https://attest.contoso.example"
+  "verifier": "https://maa.contoso.test",
+  "workload_identity": {
+    "credentialKind": "uri",
+    "path": "/runtime/worker",
+    "scheme": "spiffe",
+    "trustDomain": "contoso.test",
+    "uri": "spiffe://contoso.test/runtime/worker"
+  }
 }

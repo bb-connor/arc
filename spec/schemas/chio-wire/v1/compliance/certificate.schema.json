@@ -74,81 +74,8 @@
         "kind"
       ],
       "properties": {
-        "archived_through_entry_seq": {
-          "type": "integer"
-        },
-        "checkpoint": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "body",
-            "signature"
-          ],
-          "properties": {
-            "body": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": [
-                "batch_end_seq",
-                "batch_start_seq",
-                "chain_root",
-                "checkpoint_seq",
-                "issued_at",
-                "merkle_root",
-                "schema",
-                "signer",
-                "tree_size"
-              ],
-              "properties": {
-                "batch_end_seq": {
-                  "type": "integer"
-                },
-                "batch_start_seq": {
-                  "type": "integer"
-                },
-                "chain_root": {
-                  "type": "string"
-                },
-                "checkpoint_seq": {
-                  "type": "integer"
-                },
-                "issued_at": {
-                  "type": "integer"
-                },
-                "merkle_root": {
-                  "type": "string"
-                },
-                "previous_checkpoint_sha256": {
-                  "type": "string"
-                },
-                "schema": {
-                  "type": "string"
-                },
-                "signer": {
-                  "type": "string",
-                  "pattern": "^[0-9a-f]{64}$"
-                },
-                "tree_size": {
-                  "type": "integer"
-                }
-              }
-            },
-            "signature": {
-              "type": "string"
-            }
-          }
-        },
         "kind": {
           "type": "string"
-        },
-        "session_id": {
-          "type": "string"
-        },
-        "snapshot_end_entry_seq": {
-          "type": "integer"
-        },
-        "tenant_id": {
-          "type": "null"
         }
       }
     },
@@ -174,8 +101,7 @@
       "type": "string"
     },
     "receipt_signer": {
-      "type": "string",
-      "pattern": "^[0-9a-f]{64}$"
+      "type": "string"
     },
     "schema": {
       "const": "chio.compliance.certificate.v1"

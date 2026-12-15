@@ -7,19 +7,18 @@
   "required": [
     "audit_authority",
     "audit_epoch_id",
-    "authorization_digest",
+    "authorization_ref",
     "available_budget",
     "committed_at",
     "eligible_listing_count",
     "eligible_snapshot_at",
     "eligible_snapshot_digest",
     "epoch_index",
-    "fee_schedule_envelope_sha256",
+    "fee_schedule_ref",
     "published_rate_bps",
     "schema",
     "seed_commitment",
     "seed_witness",
-    "seed_witness_signature",
     "seed_witnessed_at",
     "selection_algorithm_id"
   ],
@@ -30,7 +29,7 @@
     "audit_epoch_id": {
       "type": "string"
     },
-    "authorization_digest": {
+    "authorization_ref": {
       "type": "string"
     },
     "available_budget": {
@@ -64,7 +63,7 @@
     "epoch_index": {
       "type": "integer"
     },
-    "fee_schedule_envelope_sha256": {
+    "fee_schedule_ref": {
       "type": "string"
     },
     "published_rate_bps": {
@@ -77,9 +76,6 @@
       "type": "string"
     },
     "seed_witness": {
-      "type": "string"
-    },
-    "seed_witness_signature": {
       "type": "string"
     },
     "seed_witnessed_at": {

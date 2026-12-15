@@ -1,14 +1,14 @@
 {
-  "admission_id": "819f632632c7d50471b8634170d4dd10b8d88d95957925b25631c4bb31f93646",
+  "admission_id": "8f6614bc878f1b88d81bfa8f210284d2050db4e2460f9ed34b2880925481a4f2",
   "audit_pool": {
     "authority_epoch": 1,
     "currency": "USD",
     "principal_id": "pool:audit",
     "rail_destination": "rail:venue-ledger:audit-pool"
   },
-  "backing_allocation_id": "9de1fce0b7a07a080f8ccbf37514930142bf0897c4537ce94868aa01861e2be1",
-  "backing_envelope_sha256": "6666666666666666666666666666666666666666666666666666666666666666",
-  "capability_scope": "finding:4546b5252e9b3ee87bd38c9348683715b885b0e3fd8fab7cb04f3a8d84435daa",
+  "backing_allocation_id": "ee4ce8599650277b9c1682e2beebf32a0a9591dee5bfe675bf0ef5324983eda3",
+  "backing_ref": "428ff593a9f50eab67735f1709d773e017cbd93a981a1683464f96bea83c31b1",
+  "capability_scope": "finding:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "challenge_administration_pool": {
     "authority_epoch": 1,
     "currency": "USD",
@@ -16,27 +16,27 @@
     "rail_destination": "rail:venue-ledger:challenge-admin"
   },
   "community_fund_destination": "0xcccccccccccccccccccccccccccccccccccccccc",
-  "expires_at": 1900000000,
+  "expires_at": 1800000000,
   "failed_delivery_authority": {
     "authority_id": "authority-failed-delivery",
-    "key": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+    "key": "0fa6e7c83d39c60687a6cd62999f430ad205f25f449ceec9b6f5dca5d561c0b6",
     "key_epoch": 1,
     "revocation_status_ref": "revocations/finding-market",
     "rotation_policy_ref": "rotation-policy-v1",
-    "valid_from": 1600000000,
+    "valid_from": 1700000000,
     "valid_until": 1900000000
   },
-  "fee_schedule_envelope_sha256": "ef9a8f16ac448f45bc14c3a5b600d1ef4978fd1cd4b7f138683fc572dc163afd",
+  "fee_schedule_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "fee_terminals": [
     {
       "amount": {
         "currency": "USD",
-        "units": 100
+        "units": 5
       },
       "event": "publication",
-      "fee_schedule_envelope_sha256": "ef9a8f16ac448f45bc14c3a5b600d1ef4978fd1cd4b7f138683fc572dc163afd",
-      "instruction_sha256": "8888888888888888888888888888888888888888888888888888888888888888",
-      "observation_sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+      "fee_schedule_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "instruction_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "observation_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "payer": "seller-42",
       "pool_principal_id": "pool:audit",
       "rail_destination": "rail:venue-ledger:audit-pool"
@@ -44,47 +44,56 @@
     {
       "amount": {
         "currency": "USD",
-        "units": 500
+        "units": 3
       },
       "event": {
         "participation_epoch": {
           "epoch_index": 0
         }
       },
-      "fee_schedule_envelope_sha256": "ef9a8f16ac448f45bc14c3a5b600d1ef4978fd1cd4b7f138683fc572dc163afd",
-      "instruction_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "observation_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "fee_schedule_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "instruction_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "observation_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "payer": "seller-42",
       "pool_principal_id": "pool:audit",
       "rail_destination": "rail:venue-ledger:audit-pool"
     }
   ],
-  "finding_artifact_sha256": "fe0c0c0400ba262ac8b636aaf0279806c4437e440c74700372ee7c06edc8fa16",
-  "finding_id": "4546b5252e9b3ee87bd38c9348683715b885b0e3fd8fab7cb04f3a8d84435daa",
-  "issued_at": 1749992800,
-  "listing_envelope_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
-  "listing_id": "listing-42",
-  "metadata_url": "https://venue.example/findings/listing-42",
+  "finding_artifact_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "finding_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "issued_at": 1700000000,
+  "listing_id": "finding-listing-01",
+  "listing_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "metadata_url": "https://venue.example/v1/findings/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "payee_destination": "rail:venue-ledger:seller-42",
-  "pricing_hint_envelope_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
-  "profile_envelope_sha256": "90fb45c0aeb5a849868d4a2381dff27806cfb0efa09ad91b98ac94c96b762e07",
-  "publisher_operator_id": "https://registry.chio.example",
+  "pricing_hint_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "profile_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "publisher_operator_id": "venue-operator",
   "purchase_authority": {
     "authority_id": "authority-purchase",
-    "key": "5c9c6df261c9cb840475776aaefcd944b405328fab28f9b3a95ef40490d3de84",
+    "key": "7d3a17c3aafdef2b10334b480a1e76666cf2a89f1871c2c2f18373c95c9f31cc",
     "key_epoch": 1,
     "revocation_status_ref": "revocations/finding-market",
     "rotation_policy_ref": "rotation-policy-v1",
-    "valid_from": 1600000000,
+    "valid_from": 1700000000,
+    "valid_until": 1900000000
+  },
+  "reservation_authority": {
+    "authority_id": "authority-reservation",
+    "key": "2968c549f5df5a7ac15da01e594662e6c9f2280732ec62ea2f4b8ea62ec0d3d7",
+    "key_epoch": 1,
+    "revocation_status_ref": "revocations/finding-market",
+    "rotation_policy_ref": "rotation-policy-v1",
+    "valid_from": 1700000000,
     "valid_until": 1900000000
   },
   "schema": "chio.finding.admission.v1",
-  "seller_authorization_envelope_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+  "seller_authorization_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "server_id": "finding-server",
-  "status_feed_operator_ref": "status-feed/venue-challenge",
-  "terms_envelope_sha256": "197787157b3d26c00eecd2b1418f5f21bec4197d89e3f2370d9ce72f4837f9a0",
-  "venue": "8a875fff1eb38451577acd5afee405456568dd7c89e090863a0557bc7af49f17",
-  "venue_id": "venue-challenge",
-  "verifier_report_envelope_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
-  "verifier_report_id": "5555555555555555555555555555555555555555555555555555555555555555"
+  "status_feed_operator_ref": "status-feed/venue-wedge",
+  "terms_ref": "cb08b633b773d3d5567e31a470a3f846f4eb8fbf9a25a02165e658cb94b71bd6",
+  "venue": "4881e1a58983561e5122944d625cf241ea4baf23ac8172c4d7c50ffce68aa493",
+  "venue_id": "venue-wedge",
+  "verifier_report_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "verifier_report_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 }

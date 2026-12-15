@@ -8,7 +8,6 @@
     "checkpoint_sequence",
     "issued_at",
     "log_id",
-    "previous_checkpoint_hash",
     "root_hash",
     "schema",
     "tree_size"

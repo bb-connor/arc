@@ -245,7 +245,7 @@ holder.cleanup()
 
 holder, root = generate("example cap", [entry()], {"hand.json": {"schema": "chio.work-offer.v1", "offer_id": "h"}})
 captures = root / "target/captures"
-for index in range(9):
+for index in range(11):
     capture(captures, "chio.work-offer.v1", {"schema": "chio.work-offer.v1", "offer_id": "a", f"m{index}": "v"})
 capped = run(root, "--import-captures", str(captures))
 if capped.returncode != 1 or "cannot show every recorded feature" not in capped.stderr:
@@ -354,6 +354,7 @@ PINNED_UNCAPTURED = (
     "chio.anchor-proof-bundle.v1",
     "chio.attest.selective-disclosure-proof.v1",
     "chio.bbs-projection.manifest.v1",
+    "chio.bedrock.iam-principals.v1",
     "chio.commerce.event-log.v1",
     "chio.commerce.mandate-allowance-ledger.v1",
     "chio.commerce.order-context.v1",
@@ -369,6 +370,7 @@ PINNED_UNCAPTURED = (
     "chio.enterprise.data-governance-report.v1",
     "chio.enterprise.evidence-export-bundle.v1",
     "chio.enterprise.telemetry-projection.v1",
+    "chio.federation.governance-ladder-manifest.v1",
     "chio.fincred.credit-scorecard.v1",
     "chio.fincred.exposure-history.v1",
     "chio.fincred.loss-history.v1",
@@ -452,10 +454,6 @@ PINNED_PLACEHOLDERS = (
     (
         "chio.behavioral-feed.v1",
         "/receipts",
-    ),
-    (
-        "chio.credit.exposure-ledger.v1",
-        "/decisions",
     ),
     (
         "chio.credit.exposure-ledger.v1",

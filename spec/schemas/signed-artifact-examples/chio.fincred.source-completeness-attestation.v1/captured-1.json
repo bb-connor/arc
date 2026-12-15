@@ -1,8 +1,8 @@
 {
-  "attestationReference": "premium-window-proof",
+  "attestationReference": "proof",
   "checkpointAuthorityEpoch": 1,
-  "checkpointAuthorityKey": "5b8649c0cfcdbe78a5ff962edfa48914dfd45af22afe358de1f4dd7e4567d5ca",
-  "checkpointDigest": "1111111111111111111111111111111111111111111111111111111111111111",
+  "checkpointAuthorityKey": "a42ce27a89302d699f8b95e3a000b3396295b7d13851089cded5ea333e3891e8",
+  "checkpointDigest": "1ad84c246926e8323740ad2b86bd629b06047e900a3ac0e1ba91d915915537ae",
   "checkpointSequence": 1,
   "committedLeaves": [
     {
@@ -14,34 +14,34 @@
       "leaf": {
         "index": 0,
         "queryKey": {
-          "artifactId": "decision-at-window-end",
-          "occurredAt": 200,
-          "sourceFamily": "premium_history",
-          "subject": "did:chio:9475c6cf0eda34057528d8694781ecc92ad639d7e2bd27761ed3ef74924beb07"
+          "artifactId": "loss-150",
+          "occurredAt": 150,
+          "sourceFamily": "loss_history",
+          "subject": "did:chio:f640835959dd417f67ce4895aa7b4bac2b4f3b805742f51884fd884fc99257c4"
         },
-        "sourceArtifactDigest": "89168320360b066723f4de7146401ca65332662bc156ff69cccf559c05da3946"
+        "sourceArtifactDigest": "b0851cc881cea0929bc572e209e1b1d9ca453b65ccfd38f6a9712b004fe1cb67"
       }
     }
   ],
   "cutoff": 200,
-  "disclosureDigest": "0edfc133583c653ba6c77256482830086f802662be397a6b03be6a3fbe5ad1ad",
+  "disclosureDigest": "98ec2d589e21267a62e307a439163f5413311022f9f05bda910b0e8fecc160d3",
   "expiresAt": 300,
-  "indexRoot": "2962fd0a38f9312a634ce85bed1fe77013e818ac6bf7ea87c7fbc3172e84e31f",
+  "indexRoot": "3282a253f1341f5feb86ff55f89649a37cb5dc01ddfded5f97e02d7d07ca6ee9",
   "issuedAt": 200,
   "lowerBoundary": {
     "kind": "source_edge"
   },
-  "rangeRoot": "2962fd0a38f9312a634ce85bed1fe77013e818ac6bf7ea87c7fbc3172e84e31f",
+  "rangeRoot": "3282a253f1341f5feb86ff55f89649a37cb5dc01ddfded5f97e02d7d07ca6ee9",
   "schema": "chio.fincred.source-completeness-attestation.v1",
   "sourceArtifactDigests": [
-    "89168320360b066723f4de7146401ca65332662bc156ff69cccf559c05da3946"
+    "b0851cc881cea0929bc572e209e1b1d9ca453b65ccfd38f6a9712b004fe1cb67"
   ],
-  "sourceEvidenceClass": "asserted",
-  "sourceFamily": "premium_history",
-  "sourceId": "premium-source",
-  "sourceSignerKey": "4508a07aa941707f3eb2db94c8897a80b2c1197476b6de213ac273df7d86c4ff",
+  "sourceEvidenceClass": "verified",
+  "sourceFamily": "loss_history",
+  "sourceId": "source",
+  "sourceSignerKey": "fd67d412e5070b69aec49b96cd52036404be68fcd538177a806c4e98c241a786",
   "storeGeneration": 1,
-  "subject": "did:chio:9475c6cf0eda34057528d8694781ecc92ad639d7e2bd27761ed3ef74924beb07",
+  "subject": "did:chio:f640835959dd417f67ce4895aa7b4bac2b4f3b805742f51884fd884fc99257c4",
   "upperBoundary": {
     "kind": "source_edge"
   },

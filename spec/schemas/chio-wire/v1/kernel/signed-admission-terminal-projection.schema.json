@@ -5,63 +5,11 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "authorization_consumption",
-    "context",
-    "manifest_json",
-    "observer",
-    "projection_json",
-    "records",
-    "schema",
-    "signer_key",
-    "source_operation",
-    "terminal_operation"
+    "schema"
   ],
   "properties": {
     "authorization_consumption": {
-      "anyOf": [
-        {
-          "type": "null"
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "authorizationReceiptId",
-            "consumedAtUnixMs",
-            "consumerReceiptId",
-            "parameterHash",
-            "requestId",
-            "sessionId",
-            "toolCallId"
-          ],
-          "properties": {
-            "authorizationReceiptId": {
-              "type": "string"
-            },
-            "consumedAtUnixMs": {
-              "type": "integer"
-            },
-            "consumerReceiptId": {
-              "type": "string"
-            },
-            "parameterHash": {
-              "type": "string"
-            },
-            "requestId": {
-              "type": "string"
-            },
-            "sessionId": {
-              "type": "string"
-            },
-            "tenantId": {
-              "type": "string"
-            },
-            "toolCallId": {
-              "type": "string"
-            }
-          }
-        }
-      ]
+      "type": "null"
     },
     "context": {
       "type": "object",
@@ -150,6 +98,9 @@
           }
         }
       ]
+    },
+    "operation_id": {
+      "type": "string"
     },
     "projection_json": {
       "type": "string"
@@ -243,15 +194,6 @@
                 "type": "string"
               },
               "ChannelReservationProposalDigest": {
-                "type": "string"
-              },
-              "ExecutionNonceId": {
-                "type": "string"
-              },
-              "ExecutionNonceIssuanceDigest": {
-                "type": "string"
-              },
-              "ExecutionNoncePreflightDigest": {
                 "type": "string"
               },
               "PaymentParticipantId": {
@@ -565,15 +507,6 @@
                 "type": "string"
               },
               "ChannelReservationProposalDigest": {
-                "type": "string"
-              },
-              "ExecutionNonceId": {
-                "type": "string"
-              },
-              "ExecutionNonceIssuanceDigest": {
-                "type": "string"
-              },
-              "ExecutionNoncePreflightDigest": {
                 "type": "string"
               },
               "PaymentParticipantId": {

@@ -1,16 +1,16 @@
 {
-  "acceptedAt": 130,
-  "agentId": "agent-alpha",
-  "askDigest": "093fc98f980bda1bee2a0541b24f4aa0c384a2659489e05b11761dd042afceb9",
-  "bidDigest": "fee8fc90de2a14002dba3422f62a9a55139cffd0aad667974ac586e7165bf4c0",
-  "bidReceiptId": "receipt-42",
-  "listingId": "listing-1",
+  "acceptedAt": 1739999500,
+  "agentId": "c019d52f9265acb798febb5360551619a87cf9f6c9a848bc708cbc0dcc3fdf71",
+  "askDigest": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "bidDigest": "0e798c45c0f9a46607593894b643cdb393e1c41e02bae074ec78a9eb64628681",
+  "bidReceiptId": "reservation-42",
+  "listingId": "finding-listing-01",
   "quotedPrice": {
     "currency": "USD",
-    "units": 100
+    "units": 5000
   },
   "schema": "chio.marketplace.accepted-bid.v1",
-  "tokenExpiresAt": 420,
-  "tokenId": "token-1",
-  "tokenSubject": "6772829a852979afca12c31cf644a5f9a5fc41ec8ff3702040c9278779b415e6"
+  "tokenExpiresAt": 1800000000,
+  "tokenId": "finding-token-42",
+  "tokenSubject": "c019d52f9265acb798febb5360551619a87cf9f6c9a848bc708cbc0dcc3fdf71"
 }

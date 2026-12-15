@@ -1,36 +1,25 @@
 {
-  "checkpoint_hash": "0x7e8dd20f6068ca518f2a9feb833088aa067b2e31f1dcabd3575815b798a7fd6b",
-  "checkpoint_sequence": 1,
-  "event_envelope_hash": "0x0cf78637d35aa2af3ededfad4d48261f68d786848f16bd259d1049968a46e8a1",
-  "event_id": "event.recover.1",
-  "event_sequence": 1,
+  "checkpoint_hash": "0xc1deba9c5e16b4d5f0eef6d85239a56d5553d8e4e5a2281f7b364d32cb21d0b2",
+  "checkpoint_sequence": 0,
+  "event_body_hash": "0x2ebf1a65443502eaa13402bb0521b1eade4770f2eab3614298937c2c9932ba3f",
+  "event_id": "event.genesis",
+  "event_sequence": 0,
   "event_signers": [
     {
-      "key_id": "0x6c312db3f7a5c36c463005f9880f439607a0c0641a17e46377b419ac41dac8ee",
-      "role": "new_key"
-    },
-    {
-      "authorizer_id": "recovery.a",
-      "role": "recovery"
-    },
-    {
-      "authorizer_id": "recovery.b",
-      "role": "recovery"
+      "key_id": "36eb3afbe289b9b16a7f89d0a911085b44b3147dfed1e5976b5a46bd4555865f",
+      "role": "bootstrap"
     }
   ],
   "issued_at": 5000,
-  "log_id": "log.enterprise.test",
-  "operator_key_id": "0x0876ceb7c71bb4452e25f91174611f68792cc6704490ddccf580ad07d0beaae6",
+  "log_id": "0x039ac94aabfd31c5ecbe66cbf2a165638cb589394f1ff8fd50240807c3195c22",
+  "operator_key_id": "5af5eb5003b0245fe320369b226f5f1bafec94f136398157572d8b4421a94939",
   "outcome": "pending_committed",
-  "receipt_id": "key-receipt:c8993bf151de67a9008def9452160e2c8647d0d4b098af75c100fd69bf2e81f0",
-  "root_hash": "0x759e13b530c7f82d30149b06648365fbe508fac154fc786a4d5efbc3340cb5c0",
+  "receipt_id": "key-receipt:a54327651253fd573537cc330a637debf0cbb0737220151be0e03fee28c3753b",
+  "root_hash": "0xea021fcaf9685c5c0c9ddd60bf7ab77827882ad6fb6d67b57e97c53e5f04abde",
   "schema": "chio.key-log.enterprise-receipt.v1",
-  "source_receipt_ids": [
-    "key-receipt:a4fe7b81a7f70ca7903e31c332dde3b96db64b85b8ec08a3976b156beb0898f4"
-  ],
   "stage": "pending",
-  "transaction_id": "key-tx:7003ba490c00c5ebcec62d5895e58f52dec478041cc4fe74cd0088b3f5d6b33a",
-  "tree_size": 2,
-  "witness_roster_id": "roster.enterprise.v1",
+  "transaction_id": "key-tx:1c3898e423542e0ff101bdc0c8adb346eea560b06ea41c552ec0d8806b5e43d2",
+  "tree_size": 1,
+  "witness_roster_id": "roster.snapshot",
   "witness_signatures": []
 }

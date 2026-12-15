@@ -7,7 +7,7 @@
   "required": [
     "authorization",
     "backing_allocation_id",
-    "challenge_envelope_sha256",
+    "challenge_ref",
     "evaluated_at",
     "evaluator_authority_id",
     "evaluator_key",
@@ -25,19 +25,16 @@
     "schema",
     "trigger_digest",
     "verdict",
-    "verifier_profile_envelope_sha256"
+    "verifier_profile_ref"
   ],
   "properties": {
-    "audit_epoch_envelope_sha256": {
-      "type": "string"
-    },
     "authorization": {
       "type": "string"
     },
     "backing_allocation_id": {
       "type": "string"
     },
-    "challenge_envelope_sha256": {
+    "challenge_ref": {
       "type": "string"
     },
     "evaluated_at": {
@@ -91,25 +88,6 @@
               "type": "integer"
             },
             "transform_profile": {
-              "type": "string"
-            }
-          }
-        },
-        "evidence_invalid": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "challenged_receipt_ids",
-            "invalidity"
-          ],
-          "properties": {
-            "challenged_receipt_ids": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "invalidity": {
               "type": "string"
             }
           }
@@ -204,9 +182,6 @@
     "reason": {
       "type": "string"
     },
-    "retry_deadline": {
-      "type": "integer"
-    },
     "schema": {
       "const": "chio.finding.challenge-outcome.v1"
     },
@@ -216,7 +191,7 @@
     "verdict": {
       "type": "string"
     },
-    "verifier_profile_envelope_sha256": {
+    "verifier_profile_ref": {
       "type": "string"
     }
   }

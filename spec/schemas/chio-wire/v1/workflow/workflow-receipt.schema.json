@@ -13,10 +13,12 @@
     "kernel_key",
     "outcome",
     "schema",
+    "session_id",
     "skill_id",
     "skill_version",
     "started_at",
-    "steps"
+    "steps",
+    "total_cost"
   ],
   "properties": {
     "agent_id": {
@@ -44,29 +46,8 @@
         "status"
       ],
       "properties": {
-        "currency": {
-          "type": "string"
-        },
-        "elapsed_secs": {
-          "type": "integer"
-        },
-        "limit_secs": {
-          "type": "integer"
-        },
-        "limit_units": {
-          "type": "integer"
-        },
-        "reason": {
-          "type": "string"
-        },
-        "spent_units": {
-          "type": "integer"
-        },
         "status": {
           "type": "string"
-        },
-        "step_index": {
-          "type": "integer"
         }
       }
     },
@@ -92,11 +73,16 @@
         "additionalProperties": false,
         "required": [
           "allowed",
+          "bilateral_dsse_sha256",
+          "consistency_anchor",
+          "cost",
           "duration_ms",
           "outcome",
+          "output_hash",
           "server_id",
           "step_index",
-          "tool_name"
+          "tool_name",
+          "tool_receipt_id"
         ],
         "properties": {
           "allowed": {

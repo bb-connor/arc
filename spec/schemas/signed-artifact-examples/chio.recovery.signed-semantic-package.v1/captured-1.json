@@ -57,7 +57,7 @@
           "enabled": false
         }
       ],
-      "external_influence": false,
+      "external_influence": true,
       "implementation": [
         3,
         3,
@@ -93,7 +93,8 @@
         3
       ],
       "input_fields": [
-        "query"
+        "title",
+        "body"
       ],
       "input_schema": [
         1,
@@ -129,8 +130,8 @@
         1,
         1
       ],
-      "kind": "support_read",
-      "operation": "free",
+      "kind": "issue_write",
+      "operation": "support-remedy",
       "output_schema": [
         2,
         2,
@@ -167,8 +168,16 @@
       ],
       "prerequisites": [],
       "projection_fields": [],
-      "required_assertions": [],
-      "selectors": [],
+      "required_assertions": [
+        "customer-instructions-reviewed"
+      ],
+      "selectors": [
+        {
+          "bytes": 512,
+          "field": "title",
+          "kind": "text_bytes_at_most"
+        }
+      ],
       "source_label": {
         "compartments": [],
         "kind": "known",
@@ -176,5 +185,5 @@
       }
     }
   ],
-  "package": "support"
+  "package": "support-issue"
 }

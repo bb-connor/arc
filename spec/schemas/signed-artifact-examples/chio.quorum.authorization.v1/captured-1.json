@@ -1,0 +1,19 @@
+{
+  "actionDigest": "18b467dad93a726394ee2928c796385f83037d6ef8ebc557993af15783a8f4fa",
+  "authorizationId": "3e3f45dcdb78286cc280935c9a08e9beb3e6efb61d9b89465bf0680f3413bb47",
+  "domain": "chio.quorum.roster-rotate.v1",
+  "expiresAt": 210,
+  "issuedAt": 110,
+  "keyEpoch": 1,
+  "ladderActionClass": "governance.roster_rotate",
+  "ladderContractDigest": "71bfe3a6169955b51aa8fe351b6fd80d4f9a18991b016d18fbcb3d42d2e779d7",
+  "quorumM": 5,
+  "quorumN": 3,
+  "quorumScope": "treaty",
+  "resourceFence": 2,
+  "resourceId": "C",
+  "resourceVersion": 1,
+  "rosterDigest": "7331a7751a9939ee648c20cb2dd8b11f6117f7ba45c3ed66a1a977482c91d382",
+  "schema": "chio.quorum.authorization-body.v1",
+  "scopeId": "D"
+}

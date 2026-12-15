@@ -3,7 +3,7 @@
     "currency": "USD",
     "units": 120000
   },
-  "bond_snapshot_envelope_sha256": "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd",
+  "bond_snapshot_ref": "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd",
   "destinations": [
     {
       "amount": {
@@ -35,9 +35,9 @@
       "kind": "retraction"
     }
   ],
-  "enforcement_id": "2b3409e7f613ab585d675ba7cd398486edec1054b0966891fb11221e57164461",
+  "enforcement_id": "5fc90f3dfddd35fc7479f1f1a00fbbd651c395844e455535ce0f6684c80b28b4",
   "finalization_authority_id": "venue-finalization",
-  "finalization_key": "a87b8a99bd88a69686c994a80b629d8154871aa295540834c01d79f4f916502f",
+  "finalization_key": "8eff76ceee9272d0e2bd81df5c9dc2cae0be570ef34384ab64eb7b3ee20590b9",
   "finalization_key_epoch": 1,
   "finalization_revocation_status_ref": "revocations/venue-finalization",
   "finalization_valid_from": 1,
@@ -46,12 +46,12 @@
   "finding_id": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
   "liability_key": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "listing_id": "finding-listing-01",
-  "outcome_envelope_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "outcome_id": "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd",
+  "outcome_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "penalty_authority_id": "market-penalty",
-  "penalty_envelope_sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
-  "penalty_key": "a87b8a99bd88a69686c994a80b629d8154871aa295540834c01d79f4f916502f",
+  "penalty_key": "bb7cb6d3efac00b3332737f5a2025ebc5e705111ad599096e39f79a770a777cc",
   "penalty_key_epoch": 1,
+  "penalty_ref": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
   "penalty_revocation_status_ref": "revocations/market-penalty",
   "penalty_valid_from": 1,
   "penalty_valid_until": 1800000000,

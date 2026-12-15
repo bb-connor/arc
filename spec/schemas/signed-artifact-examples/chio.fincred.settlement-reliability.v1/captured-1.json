@@ -3,10 +3,10 @@
     "https://www.w3.org/2018/credentials/v1",
     "https://chio.world/credentials/v1"
   ],
-  "credentialId": "bc8350467950ca2f2bb58599b43308369a1bdb3645ab096ba9e9d5fc7f86ae8b",
+  "credentialId": "37182b9bfa1b45232b9dfc5aad95a9b2f127aedc65e1a2cba01b1800476bc45f",
   "credentialSubject": {
     "claims": {
-      "id": "did:chio:197f6b23e16c8532c6abc838facd5ea789be0c76b2920334039bfa8b3d368d61",
+      "id": "did:chio:1a550c75771be8947b31d432bc913e61ce617f9475f7be1f2ebc306e14c92d01",
       "obligationCount": 1,
       "onTimeCount": 1,
       "onTimeRatioBps": 10000
@@ -27,7 +27,7 @@
   "expirationDate": "1970-01-01T00:05:00Z",
   "family": "settlement_reliability",
   "issuanceDate": "1970-01-01T00:03:20Z",
-  "issuer": "did:chio:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565",
+  "issuer": "did:chio:a9b6e1f78e23be7bc7f2a157e18da435e73089478c636919f9b3796c65207972",
   "issuerKeyEpoch": 1,
   "presentationEvidenceClass": "asserted",
   "schema": "chio.fincred.settlement-reliability.v1",

@@ -27,6 +27,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "a": {
+          "type": "boolean"
+        },
         "message": {
           "type": "string"
         },
@@ -37,9 +40,6 @@
           "type": "boolean"
         },
         "outcome": {
-          "type": "string"
-        },
-        "source": {
           "type": "string"
         },
         "surface": {
@@ -53,6 +53,9 @@
               "type": "string"
             }
           }
+        },
+        "z": {
+          "type": "integer"
         }
       }
     },

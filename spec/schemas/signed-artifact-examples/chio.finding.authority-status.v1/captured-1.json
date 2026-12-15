@@ -1,9 +1,9 @@
 {
-  "authority_id": "venue",
-  "key": "8a875fff1eb38451577acd5afee405456568dd7c89e090863a0557bc7af49f17",
+  "authority_id": "authority-replay",
+  "key": "8f61efc8ab0ad070a069f6df907b06b02e03bad04de819b1bc89d4b933345ac8",
   "key_epoch": 1,
-  "observed_at": 1750000006,
-  "revoked_from": null,
+  "observed_at": 1750000500,
+  "revoked_from": 1746000000,
   "schema": "chio.finding.authority-status.v1",
   "status_ref": "revocations/finding-market"
 }

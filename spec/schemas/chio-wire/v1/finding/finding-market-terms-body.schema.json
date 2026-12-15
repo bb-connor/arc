@@ -14,7 +14,7 @@
     "decision_rule_refs",
     "expires_at",
     "filing_window_secs",
-    "finding_artifact_sha256",
+    "finding_artifact_ref",
     "finding_id",
     "issued_at",
     "listing_id",
@@ -22,7 +22,7 @@
     "schema",
     "seller",
     "terms_id",
-    "verifier_profile_envelope_sha256"
+    "verifier_profile_ref"
   ],
   "properties": {
     "appeal_window_secs": {
@@ -144,7 +144,7 @@
     "filing_window_secs": {
       "type": "integer"
     },
-    "finding_artifact_sha256": {
+    "finding_artifact_ref": {
       "type": "string"
     },
     "finding_id": {
@@ -168,7 +168,7 @@
     "terms_id": {
       "type": "string"
     },
-    "verifier_profile_envelope_sha256": {
+    "verifier_profile_ref": {
       "type": "string"
     }
   }

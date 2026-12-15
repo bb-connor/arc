@@ -1,0 +1,23 @@
+{
+  "actionDigest": "0808080808080808080808080808080808080808080808080808080808080808",
+  "anchorId": "slot",
+  "anchorKeyId": "4f559ea08341c8a6eaf8c148fecd92f4c23cb184c1e6a0e22aa93dcaf0891748",
+  "authorizationId": "71a78a45219fdc3daf237789848075ce6e1d7995122383121750cfb0027a08a3",
+  "clockHighWater": 105,
+  "domain": "chio.quorum.channel-close.v1",
+  "keyEpoch": 1,
+  "ladderActionClass": "channel.close",
+  "resourceFence": 1,
+  "resourceId": "test-resource",
+  "resourceVersion": 1,
+  "rosterDigest": "722f6bab9e2646ab4ae8bbca6487048e762f52182453040a2f29f8171ab76059",
+  "schema": "chio.quorum.authorization-slot-checkpoint.v1",
+  "scopeId": "treaty-1",
+  "sessionId": "ccda61b19e53894a2b0e64c38d286d7ef3f4863a8cc09da03d091e05b4c53eb5",
+  "signingMessageDigest": "92a70f04d58c494b1503421592530bdc0c0e2aa491b19dc89bf2b6eef5957c08",
+  "slotId": "4aca1b9e5225d284ced2cfece2ea5132a7d6aa6a35753e945f6ad07feedb88f0",
+  "slotVersion": 1,
+  "state": {
+    "status": "bound"
+  }
+}

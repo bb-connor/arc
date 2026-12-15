@@ -1,80 +1,91 @@
 {
-  "action": "transfer_funds",
+  "action": "lock_reserve",
   "amount": {
     "currency": "USD",
-    "units": 4000
+    "units": 400
   },
   "authorityChain": [
     {
-      "approvedAt": 1700000900,
+      "approvedAt": 9,
       "authorityProof": {
         "body": {
-          "approvedAt": 1700000900,
-          "expiresAt": 1700020500,
-          "principalId": "028e1fdaf00b3202b3e52e5cf42f726875fd64aa09cac92d75c3bd9711f6c760",
+          "approvedAt": 9,
+          "expiresAt": 20,
+          "principalId": "3eae1856d7428739a6ff37dc9e2502d30eeef1d20057cda656236d719f1cc3c3",
           "role": "operator_treasury",
           "schema": "chio.credit.capital-authority-step-proof.v1"
         },
-        "signature": "b836fc92905f4be18e60a52297c725b815a9982a31883b28deb875c6a378070a47ba26a4adcdefadd98a9b26f96bee9f62267726a31d5202eb7ffe9d9840d10c",
-        "signerKey": "028e1fdaf00b3202b3e52e5cf42f726875fd64aa09cac92d75c3bd9711f6c760"
+        "signature": "sig1.Wh-BmEjv9Z-1GOrZvFiMU8-dYCoRdACzA8Hi32lEMUI728HRRi-MNGXZFpyTOeA-LXGC1m9dBC_5y7UBNGl4RQE3SA4sPMaYiXpsTGeCBnnY_ZA8pWWvTGGDSgwMt--RP7rKvo8ewOtWtw8fVU63qdwY4H5cNE3WjdJGQkrJxDq8pt8qqKsH7fCWPxq1AruhJKqTA-HGTyW9pyIaDg9HOJkTyBHoHEnLuHRuaQLwUClvxZ57JOF45GFWgrP31hYDB5XjgP5KEnGiXe4uQCJfmVJnBAKAz57dE4mnyd_cuXmNcE7Qr6aqXSpeXnjVxZbNY0npW3oqmAlLk4xozBG3oPPl8saz99O3uRbEbJHGxKLG6g-fo0wak-tcJFmgGL3xJYkskbRPXNtokK46ZiiUeqHnuH7iu2KgIzC1o8Nk1l58jCM0KazMZWS9gmXAPlLn0E8abXsh4h5J0aaYQfkZoWnOnWeCADBKbXuwe84lYSxR4TPLaoVvq4lvP8gGR7Z2diUJbSX_yHmQo73fROvGdKFNcXMmd_yOCJ_0lvOKZ4YXZTdi9PjGQG5sxUh2yR7vUq3Zu5rFzCv-21MgCM5XDoqnAu_KaxgA6c58dNEnX5pf04w_z64aedz8tzK97UTF-seZewHHUJn6U6pDTdeLp8_UeERae_4T0ppHTucOne5xxlmjw93ObpgefmlscmpFV1lD1SDWi1d4Lbv-My3nvaSzDm_5TBO2Y9O56CzjhET6nZb-w426eAFDXHgr6WXidchbC6LeRZfQA2N6pzVuLq68YF2Tkru5eLFceIziXUbBU3Fg6ZsQntPae5pwcyWO5O0idAviZh8tI7uk98sOMOubF1QhBOJdgKoEgBdKvcf8s8yuXJIqeQvdtCGss4wzX3U-RK2XdHyur82HiYuvefYZ-bDBf6eOBRrXPH4Mmfa-XR9xeraslv4aDkHleyaTjRvkPsTn0Bf7OQg43ArihewiaT1kBfk7dII_lvfTtvMVROvgmF9s9SZ7Ikp_N4wtNLljDz01e5YukulJ5iWXn-K5PILnAGs_yObsX_ulDNVXI4sZ1FMWg2l9_hFjlPwmadCF3jVHLuYT3HLUSxrJFsSxzDzuBK_59Oe3TjmPwUslL-6h-5hqoEl0Omch6XByVbtr4JVkCqzOi4qwV8XEY2Wlu1uBP6QzoqvVQV6_T6oLVF2hd_QJy-ibrDoByWS2rXl5XxktoqyMHfbuXxdpteuBCH6dTdi6wlnkxnPP_IEZh_XsO00rF0d7zow4CPxEKXJvcrn4nmislegMdcIm8o-EyEwJy-Xx6xs3JCefGgAF76aaL6aTNpWncrMA98Wylb5LCTnZwPO1bfovHQSh2HG7NYp9Hn2_nxn3U_nYNBOTInkqcSaBDHDV5eTq02A5uthVd8gl-gMuGDB0s7Q3T0FWqM_ufUinKBbr2NmpFM_G1fAPTtMuX9aJ07h2R0LsyV-9T_D8CFbb_lZFusGiFpT-7RqGiLgMAevJHhQ9NKbi25Xre1ZqSLlJ_mnagsKS3xsgPHiNiguRz-wIcfYSK7F1wcjHWx9pu3Z3NJI288Y_ROLEqIXSKrdP9Z7VpV76oPrO8DloTZ7x_jcr9CyQ_njticRTbWdu5ia22w1hAhJro0vSGzpVuWcSejOSQi02og-XZ8LK7zCfvbxz4bi-LeuiaY7Rvls4gaBU7V9y3-uoVHyb8qBBN6fzO4aOExD6QS3PV3GNxNGVqklVstnh8hhWm7eaToXTPShM8g3j3QZ7aniaP-foq7gYQNrLeohpBenMpQSL0B0IgYeU7bFJPYD5gytOR2guKIj3Bsj-gbjt2c_PTGhWkXoNVvDitxrTmMAlGUFOZobIRvZ6AjIk1A0L71GezKevd9vvIDzHX_YnAr-hz6IU9IYDju0HVeG2HkEGU6gYW0DUzKhmp_j40F0V9uRYu1gIL4r5UbAnhAdl307uyigPpsGAt0qXO2s9UYaevWxDPKanyu9kxEA4pnWdNGueRM3DgY_Eti_7e4gieL9LGbL2Um_y9fFdZIWXlL9ADC5PnX8V9GcGCzi3VsRwnqtoGs0PnRKDUqOgYHt4qMl63dlcJu0VWei9RP1C9k5l3L6hF8FNB4pCbCXJK9jvx0flhE5bcCjA6b9P_4tm8qF6ePVQ2b-DiN5B0UEPxP-2jMyVf2xNurGjCiLwoNfxrR2Fms2INWS_bW3zwGaAZ_XDBQ2TN3qmkD4lgdPsg5MK4lMjSQf5-CNihHnfykfhGBlyMQVFL4Ki20AurhxviwKahmOD0XCpJCL7cnVxkKwcvIwCZ7zlnFr2kZYxpVMqvGAVGktcL3RtSssayKAYL33MrVZxGl5Feg0Ja-CpSvlKRryFlBDEslEnrcGQGoIv014tG9f8hdjpN2erzGbMGJOVZj4fzLcc5TlgidbzvQaAtkIEcTZAttXZpiNzLXbjS9kl7ukcIoGl1vbhASSIlB_EXUANfzGZSmyNd1W8ycIHN0IVwcrBTnT-WRfC0_Org_byUJlqx_xw1-xOQQBIeAiQKFRmjsY_Sw0CJBqwjRhvWJ7Q-Dj6IzPsfMTS35ofAsdmkteztJgjkWFkj1axCsskX3K_hHsiK7AcDmdcXit-gl8EdOs5xwSVDSpEfLjuqxrhAk1HjHlzIsa8WdZrYJbcZJ-nTdZ-G7py6ujSEhV7kEN6yOQz6C_-xS7ZMIFJvgQW4RIo6GvSt9GLip_LprAvOMrPCln8uf46OtBF5NWI2LDad55QhZ9msDuY_kVnfjtpGrNuc51nByrxA2R8unPah3oPbGowT5BwPoAjdMJI04NHyzstGP-p0iZPyu7pj5V3ExdERHInvh4YIzPoohNMiQQAWrhgTmBX__ZozPavJIeTy7nnNssIkmKZf2xQqnfcSrq_iCXEJagsd9B6subYB0-HGJVTZ2UZ8Psbc5rpd9pRlpL2T9uPlAaqlD7dtCdQmr5Hzz5eMOw-UXu7X1AY7wadtL56hs4bv1D-ZfxUv3FifX9fnGWNLPiQQsgM-KbhOoPWl8LvqNlkWSiz1kQSf5hl8D7zleqJS65JU78RaCg-9MUPH_0qNf-05SPcjWcJqZsRgZL5OKzO47RAiJYyTyeJTtCzbi_8PlImi9oxBpz2eYN6deoNyZ98yXx69KeExSC82AiS4ukk1HPFgQChE94S1FQf0RPVnExaVhTtlHcydJ8VCWz7elpb_2D42gELJLeeQJ0E4TE2R43musB5kYtrUrpDCArG1UWNsDE5zmCgADtPQEY00gRn0bRs9THGtQWKcqcOGSuJ_K5KnALeETzLO5f1DGBocH7ShtBETSlPf_Km8_9li-9G6ws7kDvZHp-i2FYYPinwSrrB3gHoJspGnrOpinAgjA7295zd2jWlq0SVf4TgI1r25ZRd2dI7T-wS-Tg_dgtt9OCx0iQbGWcp7wU7egd2f-45jW5l4ivetOFw9T-ZfxdPSbokWSZgc7JfyiCaPVRsDlnlujXPVcEdPG1kZkjJVKzeJoATqVwCZXn2XHZcISXd86DDAflOQHUstFiuYnoA2oqMx_jI9f6uXcd9UYABWtm5ut5VcL2SJzPze_OM6zT8cFcJIEeeY9OmpP7CmC-hiIQuYYmIpE9flIIONRia2alUc2_su3b2gSucIY-Su_eTQIdzsLCZRamuIIPSwxgVDGsRkksqtYhFnNXbx2HgQqdPTNZybFFuRQljkXL3m0MdL8jdxAAke0tM4uawOl-OgwqCaWBglecWYBPLalra_p5inbkuKhRQU6H7uo0ZHK1nd42KNZ3NWsdFuKbA-HL2wlePW_r7A4zpX4M2C5OhU6AdUXD0T_uoAVQbyYT24yUI6NMYdb_MU2xP2XzuxN9pUfCcWBljvj84KnAji90YlBxltgaXtI7lRKLZW4wHm9OUC-GbRokGbpdFrggd2axIVTWaZg250sMt08rDnZeOVCSfrOhBJ8V3emPQHw0h1CH7AaTSF_yInA4UCCFmWWgUgiMJLpdSBgcSq052-InTkQGzAPN-Uu0mhS7fBD82yQLJllv4JFjSI5L0Gk7rMW5XvRUhmfdJONV034sq6eNpjMZbfm94h5EcOXlcmxZ5fm0kuoupqBpfB911ot8GLg-LFPKtpX1c3BH5ds5zFF5HyueDVXvRhoTq2Eav5C8XlbSq0LUor_cZ_4db44M30ZqjguFVdS7gtUS3IUj89PSxk74-mnm7I4NDysFM5E9j4aT6pV1E76j6khqy-CYFa9tag7DZGNMEX0wtkwaQPEtZCGgGStMYZRNNAZzYe2WTX9CrLIjQU_xoJ_Gnzj2rl0VwQBWZ9YYKeWN-7_0LCH8sP6QoUEQWrRiUdRTs4fHFlS2YN8k-VWmjb0CUvrL0U32KIeij3-CRZ7vkTrZOQa5lc1OD4lVTnXCuo_bwISrtkYYLfPN8stz22HjKLaEmhw3bXiHwXT0h-12gFEBXpTLXfJsQpEY6nlX2DKpZSE95_0F6M4KoKwZG-BSo2355TqOm4F5ObYR3pJ3o96xB5CCDr08d1a3KxIqjbhLhGGC6L_BqsHbLvKTt-q2rsBZETwM1SyBecjaVHK1AnTZ5SnB0U53r8V0ibCky_3HhJpdYJMPiJNLIrZIK3LClTtj2I7g8WIFK9gE-oIb3T0B-TmQtD2TgO1FvGScvvxyNLS5Auij9o_RaC05QtpqKwvTJjC094KPMZhZKj9UljnZnCOI-XzakivSIOBtqsnSTB84Jj9s3KaBHUGzEdyiXvNbl1sbT2fGR-Phmx5UnurMGBjSlIyzIWbsqP5I6-2k-GjVvYG2knYDmzFXMQ7yDLHlb26l0pE-HxOodliUH61dxlHKagPxPv4YwYXWzyR-hdJM7dibuywgRrfgwDPN8psVMKmkReC1u1nvNgHdumodD3yiMdJvAhG8JEhcpFd--hxh2tjijXuvIifhOtu3pjhxI6eLlYhI5zRs2wQ1hKubqdqZHCSdQTBPCntBGSiC9XAF8FNsRtdZ-xQEdYrcaECKQwODf6mAKxIjbpXM5xN0kXtwLAmFlIeMt9bYh9DWNjesE3Nm6mZWvFdcSKz5GtHmLj7ooBqUc-FEEJyXKnsJ3Z6VGJaXlz4ODB5pMGGeATycHeuh9EnVaxCP7IMnzJS5ZkZiNbM_0oQXpUkxCNYkoflb2B0x8YedC8FGCgkSXzSfdSETSj-bu2-wDRF2vq166o9VXjQORdypDYApphUsTJt3psw9NjuTO8Duk0vNSJ3y1baOuyRDmkjkGS6iQXsVpFcDyjt2UW1bsjje8p4FPhYnc3vAJ0_PIUfMi9LiJupJ1LsSw91M2Gvud2uVsVD0RN6fjnWUk61pb8AyOLyXS_ZkavRLqLipQYKYaQkVjSoMoftC4XBtZKFl1PAgggvDRSz9MExhQVtExkc63BfCzqIabaBpbb2jmt-lJZ8MGP-hNwbc2xaxb8UFWOEXnEB0NQTJ8V0vbt1MMMEEU6_AQk36X2B5ZPtdcfrRG51DXHJL1fzi-F9aju0vdq4RLe2RXive8sIAcJnsx6YQfkt-E1Xrw6F1UMlYYou3A15mABBk90zOfB9-ncce8TExw2-SMUeuDwaWyL633ve0OcZC4HYR3nV93ng1AeuHfQF7IjePieseEhFqff1NuiPUkbyptnyQZC6S9ZR_kRnRsZggOIoW8KvoxnyZfk07vJ7pJ1rnJYE7q7P0dCewSAA2H0nuE40z58G6WsG3nqn5rapVb-FutI6P_v7FlTXUGq1v-uU24Em1jVfiKhILOF7TLgkLq3Of0jARK5MedxT7s1rCr_-W2GSL8Q-AvV3WFOMQil2X192j0oAmBsazNd1OeJBbtBx1YTEtFR78bjmOcV9-YxXdIHaeB8JXUK7bouaGkedMmakigiofgcAX3E8Q15aQNGDYORMr8p1n8sWn8shUP7GW3eKwyI5tFzWu-zEwcpR1EDM9ix-frQvFPM6_sBP6yMvcHK0zO1z6s3l-HzoxT1AU51wqHzI2fFVDDthb7vcTxGJXkEq6WnygSSVfxpdJwX64dHcJMx8jST1-HibjZ7vcZIYCGmLHaUGN62_cCBDA5YmOLuFaAg6TDGR4v5f0GT7W2ygAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEDBMYICUqLw",
+        "signer": "3eae1856d7428739a6ff37dc9e2502d30eeef1d20057cda656236d719f1cc3c3"
       },
-      "expiresAt": 1700020500,
-      "note": "fixture authority",
-      "principalId": "028e1fdaf00b3202b3e52e5cf42f726875fd64aa09cac92d75c3bd9711f6c760",
+      "expiresAt": 20,
+      "principalId": "3eae1856d7428739a6ff37dc9e2502d30eeef1d20057cda656236d719f1cc3c3",
       "role": "operator_treasury"
     },
     {
-      "approvedAt": 1700000900,
+      "approvedAt": 9,
       "authorityProof": {
         "body": {
-          "approvedAt": 1700000900,
-          "expiresAt": 1700020500,
-          "principalId": "f2bcf6e9bc2e6779f84104672eba350e913a216982a83429eaa816668e36acaf",
+          "approvedAt": 9,
+          "expiresAt": 20,
+          "principalId": "087c28434a61a0c6eca4b3ae3172b8cad027476c67f5dce9e1fbd03e29c9e5fc",
           "role": "custodian",
           "schema": "chio.credit.capital-authority-step-proof.v1"
         },
-        "signature": "26f104e33820db8363873a48ffa617339c2aff636d591d93acc2eb12a86a42782959593bd34f01209a46d6cdaf049d39564ec530dee31a44f3914d8b3f0a8b08",
-        "signerKey": "f2bcf6e9bc2e6779f84104672eba350e913a216982a83429eaa816668e36acaf"
+        "signature": "sig1.PVlOQbA1jDjLXzZK1LtQn8dq2VFXY2pyCjW0jjOuafr3pJK70CudZdWTHHFoeTTHWqfTF6JB5D_n6sj1omURTucrcGRO6a35_lF__v3rimYpHKP4eREJgRZ5VsAB9maLKI816kfp5J-oz-DsFBcxfIzko1G3sB_M5E5A_f35F6wIGDAAqsjc3VAvynxQyURU6wSUhhxYp08a6aloweI8H3Q5-beNAdQTLn-oLX6xPnkiG4aR5hRV_6isiM9IHC_na6lGD635wY9YrnoNdU140Cif04PntKnNV5lOGjBU7oIEV6tQTVgP109YLxmhG9oAI_aelCtFZQ8i-oIHCFttVp0_pIWv5m2rH_Ues1TjPmAnM9X43Hic5Bc0s8xOuYylDvt1UwXGq8eyA1aKSWar_kHyq79f2JaiUrvuU7AhMqUgzlzHKrHgRhUwkbpG8jVfRoQoAdgTTXquqP7C-AnGa2AU-GF053kmlG57g8HPNigQaF3CKDiewi2nkne_DSfNq1ag9vAdwQk0_t7Gk8OR8yifyq9hwqfnHwlLBwx1yLaRBHV0jqfZaiDW4S4NN2x5YLYZL6_piRQwGts2U-lIaqWzr96sV01-tyZHdniSDdawvVqz3R7LBkdlb2HcyT4C8B3JvC6sXFzn1nuH75RyJIn_hZim2y4wv2HN3kGsdV2OhSYideZ6zzV31_gueoZXJ9-QeSK-UzAhc6MD_RYRy5or6EZEb4klI_3jA40OM_VnK8T10INch5R92VKoafYVtyXtKN6AtBk4mY81wRKmljMPFCN02QYjf9m3TBPmTY7gQW8g8D23vUOI1q-sZihdacfp9gyJhTdty3ULpzsZRisL_EexuKYCK4ioZtpyoiagNIekrliYs2iUXnQRfpVhvoOjbpXb3TlGq6r1MVtlaOpx03rbBoe5p5Vr-_aYwRCX_AswNixv4abnrOOmjZNvGl8sv8gdZYKEHLh1HRGttguNerdHL0ENubhW-vVlxV6LbGi9fySFL0ZjJO9z8TxGDxurahrrM9gveqm05-t-fqOPwy8pD3omEDpfpHdTyW8_JQwESt0BU01CcG0-jpgaOh94sg75H2iJUd__ipbNv8aYv8lsashWVDZQwz9uHA6Ugp8QPb7DsUQt5JIUy20KTQj-Dm3jGwDxvmPZSdDK8sKHraWhcH665XGhCLy4_tHs12a5tF3mFBICzx3XbjyjUWSQ20JdVHk-cn9RTmBTM2t9yuHnfYg1KAqz4UhSRi0S9A6xEZAf0dKOzlq8i1Q-WGy2PiDSREvGxTj0D2JCz4k8CiUPzZewPy2jQ8YZstkGaMNI47vXi_Es36DyX5-L2j6Ht4PUHPwt1ypTvHQdd7N_bp9D1xMJnkrMXvyBRRYJ2Svdg4hCGpp6jvMyp5MHexgfgyGels6O4A-49x52cJ0wp8IgCForcVb2tmlyuFrfKEj9f6cpo8uXJK8AWtyPt2U3e-WeEbWSEq7VNvR4ceLzmKJoSSNMOwfbeUstec5tGEF6oxhQNeN50Zw1Sk4UhmPe9Hd668VwR1TV-dPVkUhp7yjBY5R6Ur_QFOWPsfMV5HFMHZWJb-9Gl_v9gLMgXyVQ6mOq8koJq5T7qo17ZWJaLLfSoYMCooKXMN81IoMPtVIZAptz4QOm2uT09nxSlXu75ukLYV-ShJBHK3rDaJBmwq_QPMO4vq-eXovWZy6EHRvtFkvTBtQ2gtgFSTRmUrWsVznbUoI9ybHUtytsnQq4uJ87--VF50hIdaiEoH1sbQurPZr4LvqnYw3ayi8s_1LhFvI6Jybl-Dw_Ul12r6KyPPaJefdljr4c2Xfxm5Nuo4rQuWpeNCWlCx0Shfgo7cRSZZJ1x2FsRZniWhXT1-bkmZ4ERydJkHVUczE7hlAG0EPnJG165nzpCxkN5labG2b0xl4Yzh20ElIJ6MtpFjytQRfFfP9s2r75ebGB52w-j0ovDiNrdEW4TEYWqC_FSVcREruympSuenEEWEXkgbtmO_J6zocSwMPoQZwnlgEjqwdcQ1ngHpfisxCkmoToHqhAGwoHpSXSHl6gEAZH8D4SWI8v3jnyscWcughu8NBwleaCspB45X-ceHQywGbq97EkTSG2NAHrIk3KtnbpBjopwfGyvuGoWvbiF45iw2REIgukrv_kmVs9FiYNHE30lDYGEr2qJBakHcAEytSDBPYBTMSgCb-ZXsLxPoVjS9XrA3wiF0hcrVSPQ5vxrPnCRE9pZGIkQCcbo8BYUBL1y8lExBAItnGqGN3KdQolerrndi82iq9YujK4tCCwmjZY0doIIY5iWV1M4vdRdPCv3MoexfFnugCJh9w1HRg6a8LQ2B36DPVbdvv90HQhs-c4FutyXKsNdcREBlMNw_BnnI02D12Y1h7YU_1fDzL4Q-Qpq_rwsitAShZta4HkgPqZ5xvmMf7idzigTNIh5HOWtA_vBF4PqCu8GyNhRkjp7zEEfaUj0T5Fdq7Ekql0c4LvWeHAaium2ebgrBl4gz_vGt2OPATv6U5pHC9CggjJ53R-8ql8_DbNxTbM5SZ31St0J_qGBH_I4GSM5LNJ8_bWC9VMda7EfPFQk0jMejWzDZ53aq-8bsN_W6LLuNarAFOD5S1O6qVYTX7wUQI6_eTUAa2bzxhD-pDB_Db7QmN3CsUq1dUeuMiUZHFvl-eIC4YvR4GJ3d7H_9aKQHLiYoIwSh1gPjVUj0VJFEWZ2IgwFRpCkM_-lCCAC5yBdVA2jbHunki4cVwEmp9U1F5GSsmZ8FTtii_yLeGWD9-BFMgvgXXUsrhWmnuMpmKd0haZ4djUMLXCFrubrzoiSGiFudCTW0UZJDHgVdZX_corPVF5-0VHZ-Gk4uOXQoDxTZQC_jcS3N96IGeGG-PSWsbhx4TF9phQwE_KiMMho2tX_g_BLyPhcYPMTpCyph8j6CSpVk7pXvf3TrcRkJFvhdOowfY9hOnZGHYNGKH2MuV1Y2P_j9K2s9oFEpz4hol44YnakGOQgj6miA-_H2nZsUmmGuJTqq7vbyVh4YkIMOh6AgpG51pClVm3juS4GkfUkeyr26NvbTHL-m9BpSlYQCPCVqNRkrRD0ZSYDjsW6dalXF5Qy-yZae_H1ljM0ic3BZJyKkXenikxidcT1q5FxHX3yQOAlmP2zX3wjXdEQr8GIp_LkcFkvt-6m4ozSWCCxhIRhbz_ZJXjwwCFWY_DpqmalbxzEZvEJRJEcg3FcVR3Z2ZRlFIT2MLXcNyoVbkGBp1pCM0atEBwarjCone17LeTHnyE73tpqnFS0oMk2B6YT9Kd9WtU3mTqV_vXxidK65OE78qOUYQT0Y_KsWK2_rLCw0cQa94vS-RHZM_oFjgrnHeOhAZK2RDSwfy7w1F5FdFBUVsV_VNvuOw1yGIPUhm9lAmct6_Sp0oYZ8FFBl2gOrGS9WMvHQZpIc_NbTVQYjEX7LWmaKN_5lsoTFHab93rPjSpZSCOVUN-o3S9qSusuKfpujWenBIQEcBElc4m0UPd8q6YkGZwQwj6tWksKAz2vl2gbXsuwvl84R1MgEvkQID1K7QCNbJ1eguJ3uVYC1m9dhFptOnsJdIMjhSnR-4UynxHaRvE4D4ZUyT3FGqXIbr3knADNAvz2W5X5K_fMq-LvSYnwH6LYIT93DB8mXUVu18BsyfxJSae5WKokwjmMuussuz4WeLHsIBPt41BC_FWz40SzjOQWHKUPwIKCE5LJKwBFEOKQnZZvzbI57vXbc12v--oGP0xC67NIKiUfYhuI_s22jwUYIFhcyGuVAG1KsOIox6OgwNJFCQ-8eJoMUM19HcHTEJJKbobvAqTY8yWfAmvlmqVFZfVr_Mm0qpX3rqYMu8bazJAChUZcUt22ztIuI22YYagVPkvrDBG1wE01lfidQOuoypNPjYbXeYPYEdEDXiclwzR0JpF5dt4hbpF79m249tEukfo9CURTCGDIzMfcGOudFCHjzFOJ12NGOj4gLh1MPFVbYSP_tgu60RRNsx8AT9w31xOukAYuvACZOuSG4dCzZo9PwDPZsykXH3jWjYAxgwViH5xIuRcYD2J9bAm78fij3ZPl5Wlxe7PhNL3iCP22jH8jahdTKmIbI5P2f2ooaQhwwNgaT3RXRa8VwbLjZX90ix1gQm96N9TT1nxx8DuQgSGlGWqMBMDXkWbR3q6ucBQdQrPFKStbMImYZKBelsmy5xdF6u1OikQGQI5apgT59fCh_b7vMQd4RTyt3SdhvdIsCZhMvKJHzThw4YpUKQA01H1x3pGl9HYPQOLkKyeRGVo_qygWWIeAOqOJdQA4iGtFnWVm9mj5ArhG6437SRZdhTrsJ8jJdaGHPuYDT_xFRg6Aspg7khRcaTe0SOhCeifhL3O6C98CZdIwcTP1i1p-Aw95pG3vmteDmwfAmPuH07LyUhym8pnb2g0-dqGxjrAIgDiN1x2xy3HsOSGZnB7GjK6r5rwlaiUh4yl0Ir2QxdkEi6LgdK2s-mYyANswhpcb-H2IEVGlb1ITR-7dx4ePvv8S9KxiUkWgnRoLyuZblJ0kLQK16Mgyvi15IngM0dPnw-G5bktK1yHbvF1yyCGeJa4J7PjBcjqU3jbPra2z1bPrj9TeGS_E1Iwe0iZtvPgVm04gQ3nmSJzOu1kw32kX8qX0dUtynxsBSRRf1LRKMqs59AMn_iF2AlEB4ick3InaeWsk8DQhWYhXF5xChBd-mGI-GV1UsO9WAwQDZFeLlqkdWRGZvCV6__lxx4M9Yzl79vbkkXyDv-dqVqU0xdpXiIrkhcffKkL02UJlVLp-yPZnhxN75onl7zDuEyVAehY2IiShxdcVmXlo42lDpKFFuvg_4Wy6YsG5OQxBMtWfVZ4ZnxCXrRWe-pIDQOy6hR4IeX9UWkf3t6paCESruC_0Ge3qXIQy7scPpALAfVQKE9rF2J5XDjPvDROuOwjFU4HhD0euCDwdeAkGtRwK5gbbX-RGqZxxCQuN3tElsaPukMB7PKVEPV7pANzEWp_gPB3GJMP7hQDZZS8yyOYnlCJYxAqbf9FFPNXVvYp8vi0UfbKA4DitTaqhROQSElPiIeiTI5IHM1G7iYAFkOL17oqfrqNNVfUFBgurz96lwUXg3PGp2n4iDRqyKacpuUp7tCFU14cZ2aWKZbldkvMCA0jjyAEcJl81mE8Pu57QExVLCcwFkt4ljAr-vaJa2MTAZWhsNGNClhWBO2lSfpmmdtRPcKzS96-qS6HTzYwHFZ6xc8Z-9KVzXq32S1BbrJVN5RT_7AeHgTKVnHXYtNyyM82VUkEiSTIngYVZYc1pCjQx2sGIZF6-bhbn8GFnYGMigu0lqgCA2QIv27oH6DfiQffjXJ0fNj5m-RT38fTt3UD3TvqIMXQk4hYw40PpoKpfNqzK3Q-qdJ_JuaGCN6LxF6pK9YPB5X9zvvpASzBIXZ0SnoudoFApPPFLcVnxpt27cIT1bW_Hlby_5BHLyQ0D3au81j5xskPcz5gaZs1UlUJSH6FuNptYEBT2FYq5XR3QYcQIg6Att4QraYhgjp3u-dQ5Wui6GZ7AfoksCXMqxT2b2vrCk_EvMBd5uiFHqSwWHsPIIn4CxypYhH45h_eyk1AsIit-L3WQiSQpy21X6dWTTroVIL_4lKZ5SLH0V9e7xxm7Fyc1b-3WjGOXWQiVMThxDH4hx7AE6HCXmev5XN5dc_FjpQ7JEBCIe1cSIMioW5IEVGgppGmGXocRe-wqENR-mr8102u4AjHi8B70gNYRkAV3W1107xR_JSaA68fVzR64wi3Br4WgrII59gGqGH0fZf3h00nPxOq6kslZareczc8KFInGnFzJZ8rkgsAC1P4jfH9rK1IWzHh0AUgPPog4DAS8FFX7B3Xj6hCvOWs57pifFArMNu6d_w8RXs0gATPo-IirgIgCc4PTzlbe0kvD7Cr26-eYPQm8YSsnCVyBRLlRW7_qNsEnILSGTApS-yKw9yHlbdJXEnnV9gXs12GS5pDcp8HKGQWqkPCU0BJeraMVLWeY0tmvJOBG_zWETW9yKz8AvHvmPwVZgIWNEBVqbLTM0Zjr7guX3eDkJ7w-PwlOz1daW-6_RZfwzVISVNVZ2540Bkvw-wwN0hK1gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHDBUdICktMg",
+        "signer": "087c28434a61a0c6eca4b3ae3172b8cad027476c67f5dce9e1fbd03e29c9e5fc"
       },
-      "expiresAt": 1700020500,
-      "note": "fixture custody authority",
-      "principalId": "f2bcf6e9bc2e6779f84104672eba350e913a216982a83429eaa816668e36acaf",
+      "expiresAt": 20,
+      "principalId": "087c28434a61a0c6eca4b3ae3172b8cad027476c67f5dce9e1fbd03e29c9e5fc",
       "role": "custodian"
     }
   ],
-  "completionFlowRowId": "economic-completion-flow:rc-claim-1",
-  "counterpartyId": "subject-claim",
+  "counterpartyId": "subject-1",
   "counterpartyRole": "agent_counterparty",
-  "description": "fixture payout transfer",
+  "description": "lock reserve",
+  "evidenceRefs": [
+    {
+      "kind": "credit_bond",
+      "locator": "credit-bond:cbd-1",
+      "observedAt": 10,
+      "referenceId": "cbd-1"
+    }
+  ],
   "executionWindow": {
-    "notAfter": 1700020500,
-    "notBefore": 1700010000
+    "notAfter": 20,
+    "notBefore": 10
   },
-  "governedReceiptId": "rc-claim-1",
-  "instructionId": "capital-claim-payout-instruction-1",
+  "instructionId": "cei-1",
   "intendedState": "pending_execution",
-  "issuedAt": 1700000900,
+  "issuedAt": 10,
+  "observedExecution": {
+    "amount": {
+      "currency": "USD",
+      "units": 400
+    },
+    "externalReferenceId": "wire-1",
+    "observedAt": 12
+  },
   "ownerRole": "operator_treasury",
   "query": {
-    "agentSubject": "subject-claim",
+    "agentSubject": "subject-1",
     "bondLimit": 10,
     "facilityLimit": 10,
     "lossEventLimit": 25,
     "receiptLimit": 100
   },
   "rail": {
-    "custodyProviderId": "f2bcf6e9bc2e6779f84104672eba350e913a216982a83429eaa816668e36acaf",
-    "destinationAccountRef": "acct-dst",
-    "jurisdiction": "us-ny",
-    "kind": "sandbox",
-    "railId": "rail-claim",
-    "sourceAccountRef": "acct-src"
+    "custodyProviderId": "087c28434a61a0c6eca4b3ae3172b8cad027476c67f5dce9e1fbd03e29c9e5fc",
+    "jurisdiction": "US-NY",
+    "kind": "manual",
+    "railId": "rail-1",
+    "sourceAccountRef": "reserve-main"
   },
-  "reconciledState": "not_observed",
+  "reconciledState": "matched",
   "schema": "chio.credit.capital-instruction.v1",
-  "sourceId": "facility-source-claim",
-  "sourceKind": "facility_commitment",
-  "subjectKey": "subject-claim",
+  "sourceId": "capital-source:bond:cbd-1",
+  "sourceKind": "reserve_book",
+  "subjectKey": "subject-1",
   "supportBoundary": {
     "automaticDispatchSupported": false,
     "capitalBookAuthoritative": true,

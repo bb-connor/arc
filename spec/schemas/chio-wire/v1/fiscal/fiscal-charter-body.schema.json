@@ -13,6 +13,7 @@
     "governingOperatorId",
     "issuedAt",
     "issuedBy",
+    "issuerKeyId",
     "proposalTtlSeconds",
     "schema",
     "sequence",
@@ -47,7 +48,10 @@
     "issuedBy": {
       "type": "string"
     },
-    "predecessorCharterDigest": {
+    "issuerKeyId": {
+      "type": "string"
+    },
+    "predecessorCharterRef": {
       "type": "string"
     },
     "proposalTtlSeconds": {
@@ -65,14 +69,10 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "keyId",
-          "publicKey"
+          "keyId"
         ],
         "properties": {
           "keyId": {
-            "type": "string"
-          },
-          "publicKey": {
             "type": "string"
           }
         }

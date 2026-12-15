@@ -13,10 +13,10 @@
     "genesisPolicyDigest",
     "genesisPolicyId",
     "governingOperatorId",
-    "pinnedCharterDigest",
     "pinnedCharterId",
+    "pinnedCharterRef",
     "pinnedCharterSequence",
-    "runtimeReadinessDigest",
+    "runtimeReadinessRef",
     "schema",
     "signerKeyEpoch",
     "signerKeyId",
@@ -49,15 +49,15 @@
             "type": "object",
             "additionalProperties": false,
             "required": [
-              "scheduleDigest",
               "scheduleId",
+              "scheduleRef",
               "sequence"
             ],
             "properties": {
-              "scheduleDigest": {
+              "scheduleId": {
                 "type": "string"
               },
-              "scheduleId": {
+              "scheduleRef": {
                 "type": "string"
               },
               "sequence": {
@@ -75,15 +75,15 @@
             "type": "object",
             "additionalProperties": false,
             "required": [
-              "scheduleDigest",
               "scheduleId",
+              "scheduleRef",
               "sequence"
             ],
             "properties": {
-              "scheduleDigest": {
+              "scheduleId": {
                 "type": "string"
               },
-              "scheduleId": {
+              "scheduleRef": {
                 "type": "string"
               },
               "sequence": {
@@ -103,19 +103,19 @@
     "governingOperatorId": {
       "type": "string"
     },
-    "pinnedCharterDigest": {
+    "pinnedCharterId": {
       "type": "string"
     },
-    "pinnedCharterId": {
+    "pinnedCharterRef": {
       "type": "string"
     },
     "pinnedCharterSequence": {
       "type": "integer"
     },
-    "previousCheckpointDigest": {
+    "previousCheckpointRef": {
       "type": "string"
     },
-    "runtimeReadinessDigest": {
+    "runtimeReadinessRef": {
       "type": "string"
     },
     "schema": {
@@ -131,14 +131,14 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "transitionDigest",
-        "transitionId"
+        "transitionId",
+        "transitionRef"
       ],
       "properties": {
-        "transitionDigest": {
+        "transitionId": {
           "type": "string"
         },
-        "transitionId": {
+        "transitionRef": {
           "type": "string"
         }
       }

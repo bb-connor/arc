@@ -5,42 +5,32 @@
       "collateralReferenceKind": "credit_bond",
       "requiredAmount": {
         "currency": "USD",
-        "units": 5000
+        "units": 500
       },
       "slashable": true
     }
   ],
   "disputeFee": {
     "currency": "USD",
-    "units": 2500
+    "units": 1
   },
-  "expiresAt": 204,
-  "feeScheduleId": "market-fee-schedule-e03e342fdc8ae009268b746c9eb65ada78d92252f089f08e43568eedb69abb24",
-  "governingOperatorId": "https://registry.chio.example",
-  "governingOperatorName": "Registry Operator",
-  "issuedAt": 202,
-  "issuedBy": "market@chio.example",
+  "expiresAt": 1900000000,
+  "feeScheduleId": "finding-verifier-schedule",
+  "governingOperatorId": "venue-operator",
+  "issuedAt": 1699000000,
+  "issuedBy": "venue-operator",
   "marketParticipationFee": {
     "currency": "USD",
-    "units": 500
+    "units": 1
   },
-  "namespace": "https://registry.chio.example",
+  "namespace": "dev.chio.cognition-market",
+  "note": "different signed schedule",
   "publicationFee": {
     "currency": "USD",
-    "units": 100
+    "units": 1
   },
   "schema": "chio.registry.market-fee-schedule.v1",
   "scope": {
-    "allowedActorKinds": [
-      "tool_server"
-    ],
-    "allowedAdmissionClasses": [
-      "bond_backed"
-    ],
-    "allowedListingOperatorIds": [
-      "https://registry.chio.example"
-    ],
-    "namespace": "https://registry.chio.example",
-    "policyReference": "policy/open-market/default"
+    "namespace": "dev.chio.cognition-market"
   }
 }

@@ -1,18 +1,18 @@
 {
-  "configuration_binding": "0x2de9d76dd17c5d346d016208d39adeaba6c62e37cd422d29cbd1c86c93ced06c",
+  "configuration_binding": "0xa08b42202bf811be0d2edb93eb55218491a0ed93e652cfb6abb4c431c6893112",
   "conflict_count": 0,
   "gossip_observation_count": 2,
   "nonce": "final-2",
   "pin": {
-    "checkpoint_hash": "0x9cb195fbeee9fdcc283c6dc455c757e1c19dd19eec42becd6fed321f5958239a",
+    "checkpoint_hash": "0x08ece8bb62334e62bef8669edd3412070b000ecf1a17ceda2e135053413aaf4e",
     "checkpoint_sequence": 0,
-    "root_hash": "0x888261605c54e3cce099e67f19a1c6c80d83203f8884f978678bfbd28c10021f",
+    "root_hash": "0x644987d94e965db5fb16c4a48b6b98293d18b0e57d1e6ef99d6a820c13f0e65d",
     "signing_epoch": 1,
     "tree_size": 1
   },
-  "process_id": 4173391,
+  "process_id": 3138813,
   "schema": "chio.key-log.witness-readiness.v1",
-  "started_at": 1793195596644,
-  "storage_identity": "0xc095991c089e8b36c399932647851a67c289ea2e4879faccf49e584807502c20",
+  "started_at": 1797348704830,
+  "storage_identity": "0x0085bd9773129886431f73114fb1ea851596f8000b48b019932c4cfa4a20eaab",
   "witness_id": "witness.c"
 }

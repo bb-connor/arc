@@ -2,14 +2,14 @@
   "affected_deliveries": [
     {
       "checkpoint_ref": "checkpoints/venue-wedge/9001",
-      "checkpoint_sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+      "checkpoint_sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
       "receipt_id": "delivery-receipt-42",
-      "receipt_sha256": "6666666666666666666666666666666666666666666666666666666666666666"
+      "receipt_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     }
   ],
   "authorization": {
     "buyer_submission": {
-      "challenger": "fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565",
+      "challenger": "a9b6e1f78e23be7bc7f2a157e18da435e73089478c636919f9b3796c65207972",
       "dispute_fee_terminal": {
         "amount": {
           "currency": "USD",
@@ -17,8 +17,8 @@
         },
         "beneficiary_pool_principal_id": "pool:challenge-administration",
         "event": "challenge_filing",
-        "fee_schedule_envelope_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
-        "payer": "fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565",
+        "fee_schedule_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "payer": "a9b6e1f78e23be7bc7f2a157e18da435e73089478c636919f9b3796c65207972",
         "rail_destination": "rail:venue-ledger:challenge-admin"
       },
       "dispute_lock_ref": {
@@ -28,38 +28,38 @@
         },
         "class": "dispute",
         "expiry": 1760000000,
-        "fee_schedule_envelope_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "fee_schedule_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         "lock_id": "dispute-lock-42"
       },
       "standing": {
         "failed_delivery": {
-          "failed_delivery_envelope_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
-          "failed_delivery_id": "6666666666666666666666666666666666666666666666666666666666666666"
+          "failed_delivery_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "failed_delivery_ref": "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"
         }
       }
     }
   },
-  "backing_envelope_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
-  "challenge_id": "68d0d3db7059385b22f5bb9d19ccb31a205ceaaa00ccd292592dd37393d73474",
+  "backing_ref": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+  "challenge_id": "48786ccba3d014a72af3709b40c74dbd7654252f84e290db2f130ce806fcebcf",
   "evidence": {
     "digest_mismatch": {
       "deny_checkpoint_ref": {
         "checkpoint_ref": "checkpoints/venue-wedge/9001",
-        "checkpoint_sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+        "checkpoint_sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
       },
       "deny_receipt_ref": {
         "receipt_id": "deny-receipt-42",
-        "receipt_sha256": "6666666666666666666666666666666666666666666666666666666666666666"
+        "receipt_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
       },
-      "failed_delivery_envelope_sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+      "failed_delivery_ref": "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd"
     }
   },
   "filed_at": 1750000000,
-  "finding_artifact_sha256": "48c374423137486ae8f3e76c5ae75c45acc73567b6e001dbaa6fc08b9019f36d",
-  "finding_id": "8a443add7dec171da989c96142316cd9b7d13584ae08336a7857a15b85f9478b",
+  "finding_artifact_ref": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+  "finding_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "listing_id": "finding-listing-01",
-  "profile_envelope_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+  "profile_ref": "abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdefabcd",
   "schema": "chio.finding.challenge.v1",
-  "terms_envelope_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
-  "venue_admission_envelope_sha256": "6666666666666666666666666666666666666666666666666666666666666666"
+  "terms_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "venue_admission_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 }

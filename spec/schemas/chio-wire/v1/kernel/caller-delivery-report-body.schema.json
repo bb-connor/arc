@@ -51,21 +51,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "closed": {
-          "type": "boolean"
-        },
-        "effect": {
-          "type": "string"
-        },
-        "external": {
-          "type": "boolean"
-        },
-        "historical": {
-          "type": "boolean"
-        },
-        "original_native_effect": {
-          "type": "boolean"
-        },
         "outcome": {
           "type": "string"
         },
@@ -76,9 +61,6 @@
           "type": "string"
         },
         "returned": {
-          "type": "boolean"
-        },
-        "safe": {
           "type": "boolean"
         }
       }

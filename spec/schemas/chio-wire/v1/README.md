@@ -74,6 +74,7 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.aggregate-budget-root.v1`: `capability/aggregate-budget-root-body.schema.json`
 - `chio.anchor_batch.v1`: `anchor/anchor-batch-body.schema.json`
 - `chio.authority-lifecycle.v1`: `kernel/authority-lifecycle.schema.json`
+- `chio.authority-recovery.v1`: `kernel/authority-recovery-body.schema.json`
 - `chio.authority-snapshot.v1`: `kernel/authority-snapshot.schema.json`
 - `chio.autonomous-comparison-report.v1`: `economy/autonomous-comparison-report.schema.json`
 - `chio.autonomous-drift-report.v1`: `economy/autonomous-drift-report.schema.json`
@@ -100,6 +101,8 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.channel.open-intent.v1`: `economy/channel-open-intent-body.schema.json`
 - `chio.channel.open.v1`: `economy/channel-open-body.schema.json`
 - `chio.channel.release-authorization.v1`: `economy/channel-release-authorization-body.schema.json`
+- `chio.channel.reservation-authority.v1`: `economy/channel-reservation-authority-body.schema.json`
+- `chio.channel.reservation-payer.v1`: `economy/channel-reservation-payer-body.schema.json`
 - `chio.channel.reservation.v1`: `economy/channel-reservation-body.schema.json`
 - `chio.channel.state.v1`: `economy/channel-state-body.schema.json`
 - `chio.channel.terminal-outcome-commitment.v1`: `economy/channel-terminal-outcome-commitment-body.schema.json`
@@ -146,7 +149,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.credit.provider-risk-package.v1`: `credit/provider-risk-package.schema.json`
 - `chio.credit.receivable-iou-envelope.v1`: `economy/credit-receivable-iou-envelope-body.schema.json`
 - `chio.credit.scorecard.v1`: `credit/scorecard.schema.json`
-- `chio.cross-issuer-migration.v1`: `federation/cross-issuer-migration.schema.json`
 - `chio.cumulative-approval-root.v1`: `capability/cumulative-approval-root-body.schema.json`
 - `chio.declassification-grant.v1`: `security/declassification-grant-body.schema.json`
 - `chio.delegation-link.v1`: `capability/delegation-link.schema.json`
@@ -167,16 +169,6 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.federation-kernel-handshake.v1`: `federation/federation-kernel-handshake.schema.json`
 - `chio.federation-open-admission-policy.v1`: `federation/federation-open-admission-policy.schema.json`
 - `chio.federation-policy.v1`: `federation/federation-policy.schema.json`
-- `chio.financial-agent-passport-presentation-challenge.v1`: `trust/financial-agent-passport-presentation-challenge-body.schema.json`
-- `chio.financial-agent-passport-presentation-response.v1`: `trust/financial-agent-passport-presentation-response.schema.json`
-- `chio.financial-agent-passport.source-manifest.v1`: `trust/financial-agent-passport-source-manifest-body.schema.json`
-- `chio.financial.cross-issuer-entry-activation-decision.v1`: `financial/cross-issuer-entry-activation-decision.schema.json`
-- `chio.financial.cross-issuer-migration.v1`: `financial/cross-issuer-migration.schema.json`
-- `chio.financial.cross-issuer-trust-pack.v1`: `financial/cross-issuer-trust-pack.schema.json`
-- `chio.financial.cross-issuer.lifecycle-checkpoint-pin.v1`: `financial/cross-issuer-lifecycle-checkpoint-pin.schema.json`
-- `chio.financial.cross-issuer.lifecycle-checkpoint.v1`: `financial/cross-issuer-lifecycle-checkpoint.schema.json`
-- `chio.financial.cross-issuer.lifecycle-generation-pin.v1`: `financial/cross-issuer-lifecycle-generation-pin.schema.json`
-- `chio.financial.cross-issuer.lifecycle-result.v1`: `financial/cross-issuer-lifecycle-result.schema.json`
 - `chio.fincred.premium-history.v1`: `trust/fincred-premium-history-body.schema.json`
 - `chio.fincred.settlement-reliability.v1`: `trust/fincred-settlement-reliability-body.schema.json`
 - `chio.fincred.source-checkpoint.v1`: `trust/fincred-source-checkpoint-body.schema.json`
@@ -220,6 +212,7 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.finding.operator-purchase-job.v1`: `finding/operator-purchase-job.schema.json`
 - `chio.finding.pool-allocation.v1`: `finding/finding-pool-allocation-body.schema.json`
 - `chio.finding.pool-debit-authorization.v1`: `finding/pool-debit-authorization.schema.json`
+- `chio.finding.pool-mutation-receipt.v1`: `finding/pool-mutation-receipt-body.schema.json`
 - `chio.finding.purchase-record.v1`: `finding/finding-purchase-record-body.schema.json`
 - `chio.finding.purchase-result.v1`: `finding/finding-purchase-result-body.schema.json`
 - `chio.finding.seller-authorization.v1`: `finding/finding-seller-authorization-body.schema.json`
@@ -243,9 +236,11 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.governance-receipt.v1`: `federation/governance-receipt-body.schema.json`
 - `chio.governed-approval-token.v1`: `capability/governed-approval-token-body.schema.json`
 - `chio.guard.decision.v1`: `transaction/guard-decision-body.schema.json`
+- `chio.holder-key-binding.v1`: `trust/holder-key-binding-body.schema.json`
 - `chio.http-receipt.v1`: `receipt/http-receipt.schema.json`
 - `chio.key-binding-certificate.v1`: `trust/key-binding-certificate.schema.json`
 - `chio.key-log.checkpoint.v1`: `security/key-log-checkpoint-body.schema.json`
+- `chio.key-log.key-authorization.v1`: `security/key-log-key-authorization-body.schema.json`
 - `chio.key-log.witness-statement.v1`: `security/witness-statement.schema.json`
 - `chio.keyring.artifact-signature.v1`: `security/keyring-artifact-signature-body.schema.json`
 - `chio.lineage.frontier-signature.v1`: `lineage/frontier-signature.schema.json`
@@ -301,6 +296,10 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.public-discovery-transparency.v1`: `trust/public-discovery-transparency.schema.json`
 - `chio.public-issuer-discovery.v1`: `trust/public-issuer-discovery.schema.json`
 - `chio.public-verifier-discovery.v1`: `trust/public-verifier-discovery.schema.json`
+- `chio.quorum.authorization-slot-checkpoint.v1`: `quorum/quorum-authorization-slot-checkpoint-body.schema.json`
+- `chio.quorum.authorization.v1`: `quorum/quorum-authorization-body.schema.json`
+- `chio.quorum.epoch-checkpoint.v1`: `quorum/quorum-epoch-checkpoint-body.schema.json`
+- `chio.quorum.roster-acceptance.v1`: `quorum/quorum-roster-acceptance-body.schema.json`
 - `chio.receipt.v1`: `receipt/receipt-body.schema.json`
 - `chio.receipt_lineage_statement.v1`: `receipt/receipt-lineage-statement-body.schema.json`
 - `chio.recovery.grant.v1`: `recovery/recovery-grant-body.schema.json`
@@ -315,6 +314,7 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.registry.namespace.v1`: `registry/namespace.schema.json`
 - `chio.registry.trust-activation.v1`: `registry/trust-activation.schema.json`
 - `chio.regulatory.receipt-export.v1`: `regulatory/receipt-export.schema.json`
+- `chio.release-manifest.v1`: `release/release-manifest-body.schema.json`
 - `chio.release-qualification-manifest.v1`: `release/release-qualification-manifest.schema.json`
 - `chio.reputation-credential.v1`: `trust/reputation-credential.schema.json`
 - `chio.revocation-request.v1`: `root_authority/revocation-request-body.schema.json`
@@ -360,6 +360,7 @@ Signed-artifact bodies generated from recorded examples by
 - `chio.underwriting.decision.v1`: `underwriting/decision.schema.json`
 - `chio.underwriting.policy-input.v1`: `underwriting/policy-input.schema.json`
 - `chio.wasm-module.v1`: `runtime/wasm-module.schema.json`
+- `chio.weights.model-card.v1`: `trust/weights-model-card-body.schema.json`
 - `chio.work-dispatch-permit.v1`: `work/work-dispatch-permit.schema.json`
 - `chio.work-offer.v1`: `work/work-offer.schema.json`
 - `chio.work-selection.v1`: `work/work-selection.schema.json`

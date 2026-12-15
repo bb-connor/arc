@@ -1,12 +1,22 @@
 {
   "anchorId": "fiscal-anchor",
   "anchorNamespace": "fiscal-main",
-  "checkpointId": "62db180174c99d9a76a3c1a98eb1bea69e5b3144ce10227b9a981cbca50c594c",
-  "continuitySequence": 0,
+  "checkpointId": "1878924644c56243f8975731f51debd45e456932da1a568242594d04f1f2c0dd",
+  "continuitySequence": 1,
   "domains": [
     {
+      "active": {
+        "scheduleId": "655cdc094f119d5c470211503a302c2c5db14ae4bff749202465868009d137f1",
+        "scheduleRef": "bbc446493685c5144f5da76de24d0be571585fe7d399c4b7fce2d15af7a2aa55",
+        "sequence": 1
+      },
       "domain": "tier_limits",
-      "everActivated": false
+      "everActivated": true,
+      "lastKnownGood": {
+        "scheduleId": "655cdc094f119d5c470211503a302c2c5db14ae4bff749202465868009d137f1",
+        "scheduleRef": "bbc446493685c5144f5da76de24d0be571585fe7d399c4b7fce2d15af7a2aa55",
+        "sequence": 1
+      }
     },
     {
       "domain": "marketplace_discount_per_hundred",
@@ -25,15 +35,20 @@
       "everActivated": false
     }
   ],
-  "genesisPolicyDigest": "cae65af4fa2f86f8a31387454fce3e81923b2ebc836ee13735b533e4fe45be52",
-  "genesisPolicyId": "b567fc99500509c4f9e611958122520ee82212de4335a185bad0624e7316b41b",
+  "genesisPolicyDigest": "3ba1f1c8b2fd28efbcb3ef92c2d766a18333eaf81fafb137537d75169ce182c6",
+  "genesisPolicyId": "720d7c18169a89bf5e17e058cf9d6eea9e9e5331a99a6c005fea21361b55e60b",
   "governingOperatorId": "operator.example",
-  "pinnedCharterDigest": "ab49db4861722b5fdc0c8cbd1bbd340cf3f8563e3301941ad239b1c79c3ec48a",
-  "pinnedCharterId": "8e486b91278e696d27603e62e2192af0667d5417891379a354b4113be30bb375",
+  "pinnedCharterId": "a71c987c4eb29874e8defa88cba94b685f72a6fa2feb7b137cc59b77e98d747b",
+  "pinnedCharterRef": "faca65861db7d2657c66c0ad30521e9a797c58a759526e67f8d038ec1aef5348",
   "pinnedCharterSequence": 1,
-  "runtimeReadinessDigest": "b377e5f5e9a7d62237be31d366595f2a636c6af5ccc23d79c4ab4c6803f7e47d",
+  "previousCheckpointRef": "b51e32bd5f441a3bb0b8fb8c5bddde772877cbbfe69fa467123105f895a1fc08",
+  "runtimeReadinessRef": "2be0b3185bbf6a9dfc319c2d91002852bcdaf3c11415f4a29cafb6532d740418",
   "schema": "chio.fiscal.continuity-checkpoint.v1",
   "signerKeyEpoch": 1,
-  "signerKeyId": "5c29b78f10a35a49a6231d08ee840a04bcc3a37a4f9d46df327dec56b8a9b7c9",
-  "trustedClockHighWater": 55
+  "signerKeyId": "b37f2f79f4509615486d0073b68d55e388f349f29bdf75a13e8c58da21ef3392",
+  "stagedTransition": {
+    "transitionId": "93eb1dc18671df7faed7a8d1b86cc9371ceabcfc1e7a5f56def6af7723bd1507",
+    "transitionRef": "f8f74d83e92336ab875babf3e93d2a3f16fa914c7dbfa09cdba093a3238c4ea0"
+  },
+  "trustedClockHighWater": 70
 }

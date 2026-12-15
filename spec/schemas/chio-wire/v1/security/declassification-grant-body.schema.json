@@ -89,9 +89,6 @@
         "owners": {
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "owner-a"
-          ],
           "properties": {
             "owner-a": {
               "type": "array",

@@ -100,17 +100,13 @@ DRAFT = "https://json-schema.org/draft/2020-12/schema"
 README_BEGIN = "<!-- BEGIN generated signed-artifact schemas -->"
 README_END = "<!-- END generated signed-artifact schemas -->"
 EXAMPLES = SCHEMAS / "signed-artifact-examples"
-MAX_EXAMPLES = 8
+MAX_EXAMPLES = 10
 MAX_EXAMPLE_BYTES = 64 * 1024
 PLACEHOLDER_ITEMS = {"type": "array", "items": {"type": "object"}}
 PLACEHOLDER_ARRAY_ITEMS: tuple[tuple[str, str], ...] = (
     (
         "chio.behavioral-feed.v1",
         "/receipts",
-    ),
-    (
-        "chio.credit.exposure-ledger.v1",
-        "/decisions",
     ),
     (
         "chio.credit.exposure-ledger.v1",
@@ -485,6 +481,17 @@ PLACEHOLDER_ARRAY_ITEMS: tuple[tuple[str, str], ...] = (
         "/negative_event_refs",
     ),
 )
+
+# Catalog ids registered ahead of their body freeze (the Rust list is
+# crates/core/chio-core-types/tests/support/pending_body_freeze.rs). They have
+# no registry row and no example until a producer test records a body.
+PENDING_WRAPPER_IDS: tuple[str, ...] = (
+    "chio.seal.key-delegation.v1",
+    "chio.seal.operator-enrolment.v1",
+    "chio.web3-bond-release-key-offer.v1",
+    "chio.web3-escrow-release-key-offer.v1",
+)
+
 UNCAPTURED_WRAPPER_IDS: tuple[str, ...] = (
     "chio.agent-web.external-projection-manifest.v1",
     "chio.agent-web.interop-verifier-report.v1",
@@ -492,6 +499,7 @@ UNCAPTURED_WRAPPER_IDS: tuple[str, ...] = (
     "chio.anchor-proof-bundle.v1",
     "chio.attest.selective-disclosure-proof.v1",
     "chio.bbs-projection.manifest.v1",
+    "chio.bedrock.iam-principals.v1",
     "chio.commerce.event-log.v1",
     "chio.commerce.mandate-allowance-ledger.v1",
     "chio.commerce.order-context.v1",
@@ -507,6 +515,7 @@ UNCAPTURED_WRAPPER_IDS: tuple[str, ...] = (
     "chio.enterprise.data-governance-report.v1",
     "chio.enterprise.evidence-export-bundle.v1",
     "chio.enterprise.telemetry-projection.v1",
+    "chio.federation.governance-ladder-manifest.v1",
     "chio.fincred.credit-scorecard.v1",
     "chio.fincred.exposure-history.v1",
     "chio.fincred.loss-history.v1",
@@ -1055,7 +1064,11 @@ def plan(root: Path) -> dict[str, bytes]:
     outputs[str(REGISTRY)] = registry_text(root, entries).encode("utf-8")
     registered = {row["schema"] for row in json.loads(outputs[str(REGISTRY)])["artifacts"]}
     wrapper_ids = load_wrapper_ids(root)
-    unregistered = [sid for sid in wrapper_ids if sid not in registered]
+    pending = set(PENDING_WRAPPER_IDS)
+    stale = sorted(pending & (registered | {sid for sid in wrapper_ids if examples_for(root, sid)}))
+    if stale:
+        raise GenerationError(f"PENDING_WRAPPER_IDS names ids with a registry row or an example: {stale}")
+    unregistered = [sid for sid in wrapper_ids if sid not in registered and sid not in pending]
     if unregistered:
         raise GenerationError(f"wrapper ids without a registry row: {unregistered}")
     by_id = {entry["schema"]: entry for entry in entries}
@@ -1090,7 +1103,7 @@ def plan(root: Path) -> dict[str, bytes]:
     controlled = sorted(entry["schema"] for entry in entries if entry["schema"] in uncaptured)
     if controlled:
         raise GenerationError(f"UNCAPTURED_WRAPPER_IDS names ids with a control row: {controlled}")
-    missing = [sid for sid in wrapper_ids if sid not in uncaptured and not examples_for(root, sid)]
+    missing = [sid for sid in wrapper_ids if sid not in uncaptured and sid not in pending and not examples_for(root, sid)]
     if missing:
         raise GenerationError(f"wrapper ids without an example: {missing}")
     escaped = {escape_schema_id(sid) for sid in wrapper_ids}

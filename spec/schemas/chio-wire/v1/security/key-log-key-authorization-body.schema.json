@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://chio-protocol.dev/schemas/chio-wire/v1/security/key-log-key-authorization-body.schema.json",
+  "title": "chio.key-log.key-authorization.v1 signed body",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "authorizer_key_id",
+    "event_body_hash",
+    "log_id",
+    "schema",
+    "slot"
+  ],
+  "properties": {
+    "authorizer_key_id": {
+      "type": "string"
+    },
+    "event_body_hash": {
+      "type": "string"
+    },
+    "log_id": {
+      "type": "string"
+    },
+    "schema": {
+      "const": "chio.key-log.key-authorization.v1"
+    },
+    "slot": {
+      "type": "string"
+    }
+  }
+}

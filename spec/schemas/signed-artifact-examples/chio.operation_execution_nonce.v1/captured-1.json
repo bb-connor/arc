@@ -1,16 +1,16 @@
 {
   "nonce": {
     "bound_to": {
-      "capability_id": "cap-wire-001",
-      "parameter_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-      "request_id": "req-wire-001",
-      "subject_id": "agent-wire-001",
-      "tool_name": "echo",
-      "tool_server": "srv"
+      "capability_id": "original-capability",
+      "parameter_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "request_id": "original-request",
+      "subject_id": "4134f6a9525d51470125a4a5ddcb3979eb8a60456be8094eea095cec7855da2e",
+      "tool_name": "append",
+      "tool_server": "original-server"
     },
-    "expires_at": 1030,
-    "issued_at": 1000,
-    "nonce_id": "nonce-wire-001",
+    "expires_at": 130,
+    "issued_at": 100,
+    "nonce_id": "original-nonce",
     "schema": "chio.operation_execution_nonce.v1"
   },
   "operation_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

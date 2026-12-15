@@ -5,26 +5,26 @@
   "authorityId": "admission-authority",
   "authorityKeyEpoch": 9,
   "dispatchStatusCount": 1,
-  "dispatchStatusRoot": "d93c628d3e0d847d84d015df59a3d380367244b1dd64c79eda112e4887b488b7",
+  "dispatchStatusRoot": "0728ed6320c2e7cf2c653e5474293d4377b86e439d66764cf74453ddefcd667c",
   "dispatchStatuses": [
     {
-      "dispatchIdempotencyKey": "3c28c4105f00eb57665b21cdaac3368560087be3b7061fd43b5c1dd6a9929364",
+      "dispatchIdempotencyKey": "f6c6df1bcb60ea93daa4c045b00b4c77c5b98be9635bd840fcb75c79e7a213cd",
       "disposition": {
         "kind": "absent"
       },
-      "intentDigest": "01bab620d8a60f46d2049fff7de9a6354becdd041154c7f2b81383f5126ab385",
-      "intentId": "6a88138e9492e55be14188b5a38b17d18f8dc6aad616ab6183b5adc0ee0cca01"
+      "intentDigest": "9a7d4ff6347c1ee4494c2e764ec0a9341871cf31e0a4541166250ead7a419387",
+      "intentId": "76d133b40681345c85bde43a556957fdddac181803a6ba79d889be14ce2ef892"
     }
   ],
   "expiresAtUnixMs": 560,
   "issuedAtUnixMs": 520,
-  "outputManifestDigest": "bdef2c04a42711fccbeb1e1d2b18028371af42fdc9eac42e1e81bb2d5209bf44",
-  "roundCoreDigest": "a698cce5d9ccf489b3d08ee346a090cf3472ca0e5534fec703c786dd2cfb128d",
+  "outputManifestDigest": "972bffe6e2f410510e9b51a343ceb44ca7ee866fce6c8aed1cd8ffad82d93b9b",
+  "roundCoreDigest": "0e666495dd1022cbe1d166c8f2d1c426f53448ee3ba3437da96b3370882a9362",
   "roundId": "round-1",
   "schema": "chio.clearing.zero-dispatch-proof.v1",
   "settlementIntentCount": 1,
-  "settlementIntentRoot": "a4e5d285aad31b52b5f573886ea02ac3cacfc8d94718d272a92827fff1365cc5",
+  "settlementIntentRoot": "4ddfd882e813a637749fdf476216d9cbfd8ea60147be66358b8fe2b66cc03205",
   "sourceLifecycleFence": 2,
-  "sourceLifecycleHeadDigest": "9dbb1778be50ce91b8e2fb84cc0d8094f9b0cb54fb63afedcee71f54826fa645",
+  "sourceLifecycleHeadDigest": "ea0c080b597c6665e1d005620aa04edf97ea9b9dcf6e6cb8d9160c8de220659b",
   "sourceLifecycleVersion": 2
 }

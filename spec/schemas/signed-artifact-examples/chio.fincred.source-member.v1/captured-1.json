@@ -1,11 +1,11 @@
 {
-  "artifactSchema": "chio.fincred.exposure-receipt-member.v1",
-  "canonicalArtifact": "{}",
+  "artifactSchema": "chio.fincred.exposure-decision-member.v1",
+  "canonicalArtifact": "{\"decisionId\":\"d\",\"issuedAt\":150,\"lifecycleState\":\"active\",\"outcome\":\"approve\",\"reviewState\":\"approved\",\"riskClass\":\"baseline\"}",
   "queryKey": {
-    "artifactId": "receipt-1",
+    "artifactId": "d",
     "occurredAt": 150,
     "sourceFamily": "exposure_history",
-    "subject": "did:chio:subject"
+    "subject": "did:chio:e5dda405934ee5d3116055f55cc7adf86d101db5c6cfc7565fbbdaa15f3af78f"
   },
-  "schema": "chio.fincred.source-member.v9"
+  "schema": "chio.fincred.source-member.v1"
 }

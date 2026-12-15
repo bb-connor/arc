@@ -1,10 +1,8 @@
 {
-  "checkpointId": "revocation-checkpoint:chio-refund:001",
-  "epochHeight": 64,
-  "expiresAtUnixMs": 1766000120000,
+  "checkpointId": "checkpoint-001",
+  "epochHeight": 11,
+  "expiresAtUnixMs": 1766000060000,
   "issuedAtUnixMs": 1766000000000,
-  "revokedKeyFingerprints": [
-    "ed23d853125a3acff2782dddf84e018ebc85942ebf328ff1287202a479964207"
-  ],
+  "revokedKeyFingerprints": [],
   "schema": "chio.federation.revocation-checkpoint.v1"
 }
