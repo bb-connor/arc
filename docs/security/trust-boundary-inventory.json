@@ -5937,7 +5937,7 @@
     ],
     "crates/platform/chio-store-sqlite/src/receipt_store/support/lineage.rs": [
       "extract_receipt_lineage_statement_identifiers::from_value",
-      "extract_receipt_lineage_statement_identifiers::from_value",
+      "persist_receipt_lineage_statement_tx::from_value",
       "validate_request_lineage_schema::from_value"
     ],
     "crates/platform/chio-store-sqlite/src/receipt_store/support/receipt_verify.rs": [
@@ -8840,7 +8840,16 @@
         {
           "reader": "extract_receipt_lineage_statement_identifiers",
           "decoders": [
-            "from_value",
+            "from_value"
+          ],
+          "apis": [
+            "serde_json::from_value"
+          ],
+          "checked": true
+        },
+        {
+          "reader": "persist_receipt_lineage_statement_tx",
+          "decoders": [
             "from_value"
           ],
           "apis": [
