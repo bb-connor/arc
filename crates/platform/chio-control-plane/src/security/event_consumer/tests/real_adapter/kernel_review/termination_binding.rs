@@ -134,7 +134,7 @@ fn commit_foreign_revoked_capability_cannot_cancel_the_actual_reservation() {
     let _committed = fixture
         .runtime
         .kernel
-        .commit_fresh_active_response(&request, retry)
+        .commit_fresh_active_response(&request, *retry)
         .test_expect("the owning request commits");
     assert_eq!(
         fixture

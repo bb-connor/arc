@@ -71,7 +71,7 @@ impl Wallet {
         let directory = chio_test_support::private_tempdir()?;
         let path = directory.path().join("offers.json");
         let seed = directory.path().join("authority.seed");
-        crate::test_keys::write_authority_seed_file(&seed, 0x4e)?;
+        crate::test_keys::write_authority_seed_file(&seed, 0x4e).map_err(|error| error.to_string())?;
         let mut state = metrics_state("service-secret");
         state.finding_challenge_clock = chio_test_support::clock::clock();
         state.config.advertise_url = Some("https://wallet.example.test".to_string());

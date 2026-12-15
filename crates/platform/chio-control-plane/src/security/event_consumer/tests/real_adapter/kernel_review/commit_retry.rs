@@ -101,7 +101,7 @@ fn commit_revocation_read_outage_preserves_reserved_approvals_and_exact_retry() 
         .test_expect("an unchanged reservation returns its owner for the exact retry");
 
     let _committed = kernel
-        .commit_fresh_active_response(&request, retry)
+        .commit_fresh_active_response(&request, *retry)
         .test_expect("the exact retry commits");
     let committed = admission_operations.load(id).test_unwrap().test_unwrap();
     assert!(committed.has_same_prepared_binding(&operation_before));

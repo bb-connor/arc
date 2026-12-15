@@ -362,7 +362,7 @@ fn commit_authority_outages_preserve_the_exact_operation_approval_and_retry() {
         let _committed = fixture
             .runtime
             .kernel
-            .commit_fresh_active_response(&request, retry)
+            .commit_fresh_active_response(&request, *retry)
             .test_expect("the exact retry commits");
         assert_eq!(
             fixture

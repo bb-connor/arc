@@ -125,7 +125,8 @@ fn response_process_child() -> TestResult {
     let simulator = Arc::new(crate::security::ProductionResponseSimulator::new(
         Arc::new(DryRunStateSource(state.clone())),
         receipts,
-        crate::test_keys::security_receipt_authority(DRY_RUN_RECEIPT_SEED)?,
+        crate::test_keys::security_receipt_authority(DRY_RUN_RECEIPT_SEED)
+            .map_err(|error| error.to_string())?,
         Digest32::new([0x91; 32]),
     )?);
     let coordinator = Arc::new(KernelAttestedFindingResponseCoordinator::new_unbound(
