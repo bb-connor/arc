@@ -65,7 +65,9 @@ async fn mcp_generation_original_same_id_after_disconnect_waits_for_its_actual_a
         &receipt.signer,
     )
     .test_unwrap("receipt signer is the enrolled Receipt key");
-    assert!(receipt.verify_signature(&receipt_key).unwrap());
+    assert!(receipt
+        .verify_signature(&receipt_key)
+        .test_unwrap("verify NEW body receipt"));
     assert_eq!(
         receipt.action.parameter_hash,
         sha256_hex(&canonical_json_bytes(&new_call["params"]["arguments"]).unwrap()),

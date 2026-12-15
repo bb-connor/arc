@@ -6,6 +6,7 @@ use super::tests::{completed_response, record};
 use super::*;
 use chio_core::canonical::UntrustedJsonError;
 use chio_core::receipt::body::ChioReceipt;
+use chio_test_support::ctx::TestUnwrap as _;
 use std::error::Error as _;
 
 const DEPTH_SEARCH_LIMIT: usize = 128;
@@ -58,7 +59,9 @@ fn signed_extension(
         serde_json::from_value(completed["result"]["_meta"]["chioEvidence"]["receipt"].clone())
             .unwrap();
     assert_eq!(signed.signer, keypair.public_key().id());
-    assert!(signed.verify_signature(&keypair.public_key()).unwrap());
+    assert!(signed
+        .verify_signature(&keypair.public_key())
+        .test_unwrap("verify signed receipt"));
     let mut output = completed["result"]["_meta"]["chioEvidence"]["output"].clone();
     assert!(output["content"].is_array() && output["isError"].is_boolean());
     output[field] = value;
