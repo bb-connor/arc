@@ -10,6 +10,15 @@ use chio_core::Keypair;
 /// `attestation_import_signers::test_fixture::attestation`).
 pub const TSA_SEED: u8 = 88;
 
+/// The durable-admission fixture kernel's Receipt seed.
+pub const DURABLE_KERNEL_SEED: u8 = 94;
+
+/// The fixture kernel's Receipt keypair: a durable admission store opened in
+/// tests is bound to its public key, and the fixture kernel signs with it.
+pub fn durable_kernel_keypair() -> Keypair {
+    keypair(DURABLE_KERNEL_SEED)
+}
+
 /// A deterministic keypair from a one-byte seed.
 pub fn keypair(seed: u8) -> Keypair {
     Keypair::from_seed(&[seed; 32])
