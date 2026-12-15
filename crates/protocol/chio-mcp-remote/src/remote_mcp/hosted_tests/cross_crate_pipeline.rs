@@ -76,7 +76,12 @@ fn export_receipts(
             base_backoff_ms: 0,
             dlq_capacity: 100,
             rate_limit: None,
-            trusted_kernel_keys: std::collections::BTreeSet::new(),
+            trusted_kernel_keys: Some(chio_kernel::receipt_store::ReceiptTrustSource::fixed(
+                chio_kernel::test_support::edge::receipt_trust(
+                    support::kernel_receipt_keypair().public_key(),
+                )
+                .expect("hosted kernel Receipt trust"),
+            )),
             read_context: chio_kernel::ReceiptReadContext::local_operator_admin_all(),
             cursor_db_path,
         })

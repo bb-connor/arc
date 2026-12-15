@@ -93,7 +93,7 @@ fn provider_rule(rule_id: &str, kind: &str, record: &EnterpriseProviderRecord) -
     rule["match"]["provider_record_id"] = json!(record.provider_id);
     rule["match"]["provider_identity_digest"] = json!(identity.identity_digest());
     if kind != "oauth_introspection" {
-        rule["match"]["allowed_algs"] = json!(["EdDSA"]);
+        rule["match"]["allowed_algs"] = json!(["ML-DSA-87"]);
     }
     rule["idp_scope_projection"] = json!({
         "crm.read": ["crm/search", "crm/get"],
@@ -216,7 +216,7 @@ impl TokenIntrospector for StubIntrospector {
 }
 
 fn idp_header() -> Value {
-    json!({ "alg": "EdDSA", "kid": IDP_KID })
+    json!({ "alg": "ML-DSA-87", "kid": IDP_KID })
 }
 
 fn oidc_claims() -> Value {
@@ -253,12 +253,13 @@ fn local_claims() -> Value {
 
 fn local_token(claims: &Value) -> String {
     compact(
-        &json!({ "alg": "EdDSA", "kid": "chio-local", "typ": "JWT" }),
+        &json!({ "alg": "ML-DSA-87", "kid": "chio-local", "typ": "JWT" }),
         claims,
         |input| {
             local_keypair()
                 .sign_exempt(chio_core::crypto::ExemptFormat::JwsSigningInput, input)
-                .to_bytes()
+                .expect("sign JWS")
+                .as_bytes()
                 .to_vec()
         },
     )
@@ -371,7 +372,7 @@ fn refusal_code(error: &RootExchangeError, expected: OAuthErrorCode) {
 }
 
 fn consistent(exchange: &RootExchange, prepared: &PreparedAnchoredRoot) {
-    let root = CapabilityToken::sign(prepared.body.clone(), &exchange_keypair()).unwrap();
+    let root = CapabilityToken::sign(prepared.body.clone(), &exchange_signer()).unwrap();
     check_root_consistency(RootConsistencyInput {
         root: &root,
         anchor: prepared.anchor(),
@@ -663,7 +664,8 @@ async fn oidc_jwt_refusals() {
     let unsigned = compact(&idp_header(), &oidc_claims(), |input| {
         Keypair::from_seed(&[99; 32])
             .sign_exempt(chio_core::crypto::ExemptFormat::JwsSigningInput, input)
-            .to_bytes()
+            .expect("sign JWS")
+            .as_bytes()
             .to_vec()
     });
     let error = oidc_jwt::verify(&every_kind(), &unsigned, NOW, &AnyRecordKeys::idp())
@@ -884,16 +886,17 @@ fn local_token_confirmation_is_read_strictly() {
         "{},\"cnf\":{{\"x5t#S256\":\"a\"}},\"cnf\":{{\"x5t#S256\":\"b\"}}}}",
         &claims[..claims.len() - 1]
     );
-    let header = b64(br#"{"alg":"EdDSA","kid":"chio-local"}"#);
+    let header = b64(br#"{"alg":"ML-DSA-87","kid":"chio-local"}"#);
     let input = format!("{header}.{}", b64(repeated.as_bytes()));
     let token = format!(
         "{input}.{}",
-        b64(&local_keypair()
+        b64(local_keypair()
             .sign_exempt(
                 chio_core::crypto::ExemptFormat::JwsSigningInput,
                 input.as_bytes(),
             )
-            .to_bytes())
+            .expect("sign JWS")
+            .as_bytes())
     );
     let verify = |token: &str| {
         reexchange_from(&local_server(&key), token, SenderRequest::from(&headers)).unwrap_err()

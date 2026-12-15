@@ -72,8 +72,8 @@ async fn capture(logical_id: &str) -> TestResult<CapturedCall> {
     let pending = status_call(&fixture, &session).await?;
     let receipt: ChioReceipt =
         serde_json::from_value(terminal["result"]["_meta"]["chioEvidence"]["receipt"].clone())?;
-    assert_eq!(receipt.kernel_key, fixture.trusted_key);
-    assert!(receipt.verify_integrity_embedded_key()?);
+    assert_eq!(receipt.signer, fixture.trusted_key.id());
+    assert!(receipt.verify_signature(&fixture.trusted_key)?);
     assert_eq!(
         receipt.content_hash,
         sha256_hex(&canonical_json_bytes(
@@ -176,7 +176,7 @@ async fn rejects_forged_projection(invalid_signed_evidence: bool) -> TestResult 
         let mut receipt: ChioReceipt =
             serde_json::from_value(forged["result"]["_meta"]["chioEvidence"]["receipt"].clone())?;
         receipt.tool_name = "unsigned-replacement-tool".into();
-        assert!(!receipt.verify_integrity_embedded_key()?);
+        assert!(!receipt.verify_signature(&captured.fixture.trusted_key)?);
         forged["result"]["_meta"]["chioEvidence"]["receipt"] = serde_json::to_value(receipt)?;
     } else {
         assert_eq!(
@@ -320,7 +320,13 @@ async fn mcp_projection_control_valid_v2_nonce_is_preserved_through_delivery_and
         .find(|capability| capability.id == receipt.capability_id)
         .ok_or("actual issued capability")?
         .clone();
-    assert!(capability.verify_integrity_embedded_key()?);
+    let issuer = chio_core::crypto::RoleKeyResolver::resolve(
+        captured.fixture.state.factory.kernel_snapshot(),
+        chio_core::crypto::AuthorityRole::Capability,
+        &capability.issuer,
+    )
+    .ok_or("issued capability names the enrolled Capability key")?;
+    assert!(capability.verify_signature(&issuer)?);
     let request = chio_kernel::ToolCallRequest {
         request_id: base.binding().request_id().as_str().into(),
         capability,
@@ -407,7 +413,7 @@ async fn mcp_projection_control_valid_v2_nonce_is_preserved_through_delivery_and
     let issuance = AdmissionExecutionNonceReservationV1::mint_for_operation(
         &operation,
         &original,
-        &chio_core::crypto::Ed25519Backend::new(keypair.clone()),
+        captured.fixture.state.factory.kernel_snapshot(),
         &chio_kernel::ExecutionNonceConfig::default(),
         now,
     )?;
@@ -417,7 +423,11 @@ async fn mcp_projection_control_valid_v2_nonce_is_preserved_through_delivery_and
     let admission = &mut body.metadata.as_mut().ok_or("receipt metadata")?["admission_operation"];
     admission["operation_id"] = json!(operation.binding().operation_id().as_str());
     admission["trusted_time_unix_ms"] = json!(now);
-    let timed_receipt = ChioReceipt::sign(body, &keypair)?;
+    let receipt_signer = chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Receipt,
+        Arc::new(keypair.clone()),
+    );
+    let timed_receipt = ChioReceipt::sign(body, &receipt_signer)?;
     let mut message = captured.terminal.clone();
     message["result"]["_meta"]["chioEvidence"]["receipt"] = serde_json::to_value(timed_receipt)?;
     message["result"]["_meta"]["chioExecutionNonce"] = serde_json::to_value(&signed)?;

@@ -60,7 +60,7 @@ pub(super) fn write_oversized_registry(path: &std::path::Path) {
 pub(super) fn signed_token(keypair: &Keypair) -> String {
     let header = URL_SAFE_NO_PAD.encode(
         serde_json::to_vec(&json!({
-            "alg": "EdDSA",
+            "alg": "ML-DSA-87",
             "typ": "JWT"
         }))
         .unwrap(),
@@ -82,7 +82,8 @@ pub(super) fn signed_token(keypair: &Keypair) -> String {
                 chio_core::crypto::ExemptFormat::JwsSigningInput,
                 signing_input.as_bytes(),
             )
-            .to_bytes(),
+            .expect("sign JWT")
+            .as_bytes(),
     );
     format!("{signing_input}.{signature}")
 }
