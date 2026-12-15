@@ -26,19 +26,39 @@ pub fn configure_capability_issuance_policy(
     receipt_trust: Option<&ReceiptTrustSource>,
     budget_db_path: Option<&Path>,
 ) -> Result<(), CliError> {
-    let Some(gate) = CapabilityIssuanceGate::new(
+    if let Some(policy) = capability_issuance_policy(
         kernel.authority_clock(),
         issuance_policy,
         runtime_assurance_policy,
         receipt_db_path,
         receipt_trust,
         budget_db_path,
-    )?
-    else {
-        return Ok(());
-    };
-    kernel.set_capability_issuance_policy(Arc::new(gate));
+    )? {
+        kernel.set_capability_issuance_policy(policy);
+    }
     Ok(())
+}
+
+/// The one issuance policy for every Capability issuer: the kernel's gate
+/// and the trust service's authority host both consult this, built once
+/// from configuration. `None` when no policy is configured.
+pub(crate) fn capability_issuance_policy(
+    clock: Arc<dyn Clock>,
+    issuance_policy: Option<ReputationIssuancePolicy>,
+    runtime_assurance_policy: Option<RuntimeAssuranceIssuancePolicy>,
+    receipt_db_path: Option<&Path>,
+    receipt_trust: Option<&ReceiptTrustSource>,
+    budget_db_path: Option<&Path>,
+) -> Result<Option<Arc<dyn chio_kernel::CapabilityIssuancePolicy>>, CliError> {
+    Ok(CapabilityIssuanceGate::new(
+        clock,
+        issuance_policy,
+        runtime_assurance_policy,
+        receipt_db_path,
+        receipt_trust,
+        budget_db_path,
+    )?
+    .map(|gate| Arc::new(gate) as Arc<dyn chio_kernel::CapabilityIssuancePolicy>))
 }
 
 /// The receipt history a reputation policy reads, under its own enrollment.

@@ -74,14 +74,6 @@
       "proof_manifest_ref": "manifest.http.egress_contract"
     },
     {
-      "id": "claim.anchor.batch_continuity",
-      "status": "enforced",
-      "schema_artifact": "spec/schemas/chio-wire/v1/anchor/batch.schema.json",
-      "summary": "A chio.anchor_batch.v1 signs a Merkle root over N receipts/checkpoints and can bind that root to a public witness lane through AnchorWitnessClient. Per-receipt local signatures stay authoritative. The enforced subset recomputes Merkle roots/proofs, checks witness root/body-hash binding, verifies Rekor signed-entry timestamps, rejects sync self-asserted Witnessed under require_public_witness, rejects OTS marker-only receipts as advisory until trusted Bitcoin header or calendar-backed commitment evidence exists, and admits Stale only from a verifier-owned batch_body_hash -> verified_at cache. Rekor Merkle inclusion-proof checking, OTS trusted-header verification, and formal public-witness anti-equivocation remain proposed evidence.",
-      "introduced_in": "anchor-public-witness-lane",
-      "proof_manifest_ref": "manifest.anchor.batch_continuity"
-    },
-    {
       "id": "claim.receipt.content_addressed_id",
       "status": "enforced",
       "schema_artifact": "spec/schemas/chio-wire/v1/receipt/record.schema.json",
@@ -375,7 +367,8 @@
     },
     {
       "id": "claim.agent_web.external_subject_digest_bound",
-      "status": "enforced",
+      "status": "fixture-only",
+      "status_reason": "D2 retired verified agent-web reports (#2054): the verifier never reaches a verified report, so only fixtures exercise this claim.",
       "schema_artifact": "spec/schemas/chio-agent-web/v1/proof-envelope.schema.json",
       "summary": "The Agent Web verifier recomputes each external subject digest and rejects any Standard Webhooks or CloudEvents envelope whose detached subject bytes do not match the envelope digest.",
       "introduced_in": "agent-web-interop-v1",
@@ -399,7 +392,8 @@
     },
     {
       "id": "claim.agent_web.sidecar_not_native_authority",
-      "status": "enforced",
+      "status": "fixture-only",
+      "status_reason": "D2 retired verified agent-web reports (#2054): the verifier never reaches a verified report, so only fixtures exercise this claim.",
       "schema_artifact": "spec/schemas/chio-agent-web/v1/interop-verifier-report.schema.json",
       "summary": "The Agent Web verifier rejects Chio sidecar proof claims that are presented as native external protocol authority, preserving the boundary that external objects are evidence subjects.",
       "introduced_in": "agent-web-interop-v1",

@@ -1139,7 +1139,7 @@ pub(crate) fn issue_signed_underwriting_decision_detailed(
 ) -> Result<SignedUnderwritingDecision, TrustHttpError> {
     let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
     let clock_now = unix_timestamp_now()?;
-    let keypair = load_report_signer::<UnderwritingDecisionArtifact>(authority_seed_path, authority_db_path)
+    let keypair = load_report_signer::<chio_underwriting::UnderwritingDecisionArtifact>(authority_seed_path, authority_db_path)
         .map_err(|error| TrustHttpError::internal(error.to_string()))?;
     let report = build_underwriting_decision_report_from_store(
         receipt_store,

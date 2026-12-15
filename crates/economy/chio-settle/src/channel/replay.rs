@@ -1072,7 +1072,6 @@ mod tests {
                 trusted_time_unix_ms: 1500,
                 chain_id: "eip155:1".into(),
                 escrow_contract: format!("0x{}", "1".repeat(40)),
-                identity_registry_contract: format!("0x{}", "2".repeat(40)),
                 token_address: format!("0x{}", "3".repeat(40)),
                 token_symbol: "USDC".into(),
                 currency: "USD".into(),
@@ -1136,8 +1135,8 @@ mod tests {
             ("/anchor/signerKeyEpoch", serde_json::json!(2)),
             ("/openTrust/payerKeyEpoch", serde_json::json!(7)),
             (
-                "/trustedKernelKey",
-                serde_json::json!(Keypair::from_seed(&[63; 32]).public_key()),
+                "/trustedKernelKeyId",
+                serde_json::json!(Keypair::from_seed(&[63; 32]).public_key().id()),
             ),
         ] {
             let mut altered = value.clone();

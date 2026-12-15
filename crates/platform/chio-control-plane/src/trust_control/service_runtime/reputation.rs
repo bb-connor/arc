@@ -12,7 +12,7 @@ pub fn issue_signed_portable_reputation_summary(
         ));
     };
     let selection = ReportReceiptTrust::select(receipt_store, &config.receipt_trust)?;
-    let signer_keypair = load_report_signer::<PortableReputationSummaryArtifact>(
+    let signer_keypair = load_report_signer::<chio_credentials::PortableReputationSummaryArtifact>(
         config.authority_seed_path.as_deref(),
         config.authority_db_path.as_deref(),
     )?;
@@ -64,7 +64,7 @@ pub fn issue_signed_portable_negative_event(
     config: &TrustServiceConfig,
     request: &PortableNegativeEventIssueRequest,
 ) -> Result<SignedPortableNegativeEvent, CliError> {
-    let signer_keypair = load_report_signer::<PortableNegativeEventArtifact>(
+    let signer_keypair = load_report_signer::<chio_credentials::PortableNegativeEventArtifact>(
         config.authority_seed_path.as_deref(),
         config.authority_db_path.as_deref(),
     )?;

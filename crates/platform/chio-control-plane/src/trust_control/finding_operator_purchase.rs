@@ -19,7 +19,7 @@ use chio_finding::{
 use chio_kernel::checkpoint::build_checkpoint;
 use chio_kernel::dpop::sign_dpop_proof;
 use chio_kernel::finding_purchase::{
-    FINDING_PURCHASE_CONTEXT_KEY, FINDING_STATUS_PROOF_CONTEXT_KEY,
+    FindingPoolFunding, FINDING_PURCHASE_CONTEXT_KEY, FINDING_STATUS_PROOF_CONTEXT_KEY,
 };
 use chio_kernel::receipt_store::ReceiptTrustSource;
 use chio_kernel::{
@@ -42,7 +42,8 @@ use chio_open_market::finding_admission::{
 };
 use chio_open_market::bidding::SellerCapabilityBinding;
 use chio_open_market::purchase_verification::{
-    derive_payment_operation_id, derive_purchase_intent_id,
+    derive_payment_operation_id, derive_purchase_intent_id, PurchaseVerificationAuthorities,
+    PurchaseVerificationInputs,
 };
 use chio_store_sqlite::{
     FindingAllocationState, FindingOperatorBundleStoreError, FindingPublicPurchaseRequestBinding,
@@ -55,7 +56,14 @@ use subtle::ConstantTimeEq;
 
 use super::finding_challenge_coordinator::FindingAuthorityStatusResolver;
 use super::finding_operator_bundle::FindingOperatorBundle;
-use super::finding_purchase_coordinator::{FindingPurchaseCoordinator, PurchaseCoordinatorError};
+use super::finding_purchase_coordinator::{
+    CoordinatorPurchaseAuthorityStatus, CoordinatorReservationReader, FindingPurchaseCoordinator,
+    PurchaseCoordinatorError,
+};
+use super::finding_purchase_verifier::{
+    retained_purchase_terms, MarketFindingPurchaseVerifier, PurchaseAuthorityPins,
+    RetainedPurchaseOriginal, StorePurchaseAuthority,
+};
 use super::finding_purchase_routes::{
     AuthenticatedFindingBuyer, FindingBuyerAuthenticationError, FindingPublicProofError,
     FindingPurchaseExecutionError, FindingPurchaseExecutor, FindingPurchaseRequest,
@@ -589,9 +597,10 @@ impl FindingOperatorPurchaseExecutor {
         })
     }
 
-    pub(crate) fn build_kernel(
+    pub(in crate::trust_control) fn build_kernel(
         &self,
         bundle: &FindingOperatorBundle,
+        original: RetainedPurchaseOriginal,
     ) -> Result<ChioKernel, FindingPurchaseExecutionError> {
         let authorities = KernelAuthorities::new(
             KernelAuthoritiesSpec {
@@ -668,15 +677,60 @@ impl FindingOperatorPurchaseExecutor {
             )
             .map_err(execution_internal)?,
         ));
-        // StorePurchaseAuthority needs the kernel's durable admission
-        // operation id and verified admission for this request, which the
-        // kernel derives internally and does not expose before dispatch.
-        // Without them the kernel denies every purchase-marked grant, so
-        // refuse here, before dispatch, where the reservation is released.
-        drop(kernel);
-        Err(FindingPurchaseExecutionError::Unavailable(
-            "finding purchase verification has no trusted original purchase authority".to_owned(),
-        ))
+        let pins = PurchaseAuthorityPins::new(
+            self.market.purchase.key().map_err(execution_internal)?,
+            self.market
+                .reservation_authority
+                .key()
+                .map_err(execution_internal)?,
+        )
+        .map_err(execution_internal)?;
+        let status = CoordinatorPurchaseAuthorityStatus::new(
+            Arc::new(self.coordinator()?),
+            bundle.admission.clone(),
+        );
+        let store_authority = StorePurchaseAuthority::new(
+            original,
+            pins,
+            self.authority.finding_market_store(),
+            Arc::new(status),
+            Arc::new(chio_security_types::clock::SystemClock),
+        );
+        kernel.set_finding_purchase_verifier(Arc::new(MarketFindingPurchaseVerifier::new(
+            self.purchase_authorities(bundle)?,
+            CoordinatorReservationReader::shared(
+                self.authority.finding_purchase_store(),
+                self.authority.finding_market_store(),
+            ),
+            Arc::new(store_authority),
+        )));
+        Ok(kernel)
+    }
+
+    /// The pinned authorities pure purchase verification runs under: the
+    /// configured market pins and the governance-signed profile's purchase
+    /// and reservation key policies.
+    fn purchase_authorities(
+        &self,
+        bundle: &FindingOperatorBundle,
+    ) -> Result<PurchaseVerificationAuthorities, FindingPurchaseExecutionError> {
+        Ok(PurchaseVerificationAuthorities {
+            keys: Arc::new(self.role_keys()?),
+            finding_issuer: bundle.seller_authorization.body.issuer,
+            venue_authority: self.market.venue.key().map_err(execution_internal)?.id(),
+            venue_id: self.market.venue_id.clone(),
+            listing_signer: self.market.listing.key().map_err(execution_internal)?.id(),
+            governance_authority: self
+                .market
+                .governance_authority
+                .key()
+                .map_err(execution_internal)?
+                .id(),
+            collateral_authority: self.market.collateral.key().map_err(execution_internal)?.id(),
+            seller_capability: self.seller_capability(bundle),
+            reservation_authority: bundle.verifier_profile.body.reservation_authority.clone(),
+            purchase_authority: bundle.verifier_profile.body.purchase_authority.clone(),
+        })
     }
 
     fn cached_terminal(
@@ -1510,31 +1564,70 @@ impl FindingOperatorPurchaseExecutor {
             &subject_signer,
         )
         .map_err(|error| release_predispatch(execution_internal(error)))?;
-        let kernel = self.build_kernel(&bundle).map_err(&release_predispatch)?;
+        let tool_request = ToolCallRequest {
+            request_id: request.request_id.clone(),
+            capability,
+            tool_name: READ_FINDING_TOOL.to_owned(),
+            server_id: bundle.admission.body.server_id.clone(),
+            agent_id: agent_key_id.to_hex(),
+            arguments,
+            dpop_proof: Some(dpop),
+            execution_nonce: None,
+            governed_intent: Some(governed_reveal_intent(
+                &request.request_id,
+                &bundle.admission.body.server_id,
+                &context_b64,
+                &status_proof_b64,
+            )),
+            approval_token: None,
+            approval_tokens: Vec::new(),
+            threshold_approval_proposal: None,
+            supplemental_authorization: None,
+            model_metadata: None,
+            federated_origin_kernel_id: None,
+            declassification_grant: None,
+        };
+        let payer_public_key = credential.signing_key.public_key();
+        let (marker, expected_output_digest) =
+            purchase_marker(&tool_request.capability).map_err(&release_predispatch)?;
+        let terms = retained_purchase_terms(
+            &PurchaseVerificationInputs {
+                marker_finding_id: &marker.finding_id,
+                marker_listing_id: &marker.listing_id,
+                expected_output_digest: &expected_output_digest,
+                context_b64: &context_b64,
+                caller_subject: payer_public_key.id(),
+                capability: &tool_request.capability,
+                server_id: &tool_request.server_id,
+                tool_name: &tool_request.tool_name,
+                arguments: &tool_request.arguments,
+            },
+            &self
+                .purchase_authorities(&bundle)
+                .map_err(&release_predispatch)?,
+            &payer_public_key,
+        )
+        .map_err(|error| release_predispatch(execution_internal(error)))?;
+        let reservation_ref = reservation_receipt
+            .body_ref()
+            .map_err(|error| release_predispatch(execution_internal(error)))?;
+        let original = RetainedPurchaseOriginal {
+            request: tool_request.clone(),
+            buyer: payer_public_key.clone(),
+            purchase: terms.purchase,
+            payer: payer_public_key,
+            funding: FindingPoolFunding::NonPool,
+            bid_request_ref: terms.bid_request_ref,
+            accepted_bid_ref: terms.accepted_bid_ref,
+            venue_admission_ref: terms.venue_admission_ref,
+            reservation_ref,
+            purchase_record_ref: None,
+        };
+        let kernel = self
+            .build_kernel(&bundle, original)
+            .map_err(&release_predispatch)?;
         let response = kernel
-            .evaluate_tool_call_blocking(&ToolCallRequest {
-                request_id: request.request_id.clone(),
-                capability,
-                tool_name: READ_FINDING_TOOL.to_owned(),
-                server_id: bundle.admission.body.server_id.clone(),
-                agent_id: agent_key_id.to_hex(),
-                arguments,
-                dpop_proof: Some(dpop),
-                execution_nonce: None,
-                governed_intent: Some(governed_reveal_intent(
-                    &request.request_id,
-                    &bundle.admission.body.server_id,
-                    &context_b64,
-                    &status_proof_b64,
-                )),
-                approval_token: None,
-                approval_tokens: Vec::new(),
-                threshold_approval_proposal: None,
-                supplemental_authorization: None,
-                model_metadata: None,
-                federated_origin_kernel_id: None,
-                declassification_grant: None,
-            })
+            .evaluate_tool_call_blocking(&tool_request)
             .map_err(|error| release_predispatch(execution_internal(error)))?;
         #[cfg(test)]
         if self
@@ -1776,6 +1869,41 @@ fn purchase_context_b64(
     canonical_json_bytes(&context)
         .map(|bytes| STANDARD.encode(bytes))
         .map_err(execution_internal)
+}
+
+/// The single finding-purchase marker and output digest on the grant the
+/// reveal uses. Anything other than exactly one of each refuses.
+fn purchase_marker(
+    capability: &chio_core::capability::token::CapabilityToken,
+) -> Result<
+    (
+        chio_core::capability::scope::FindingPurchaseMarkerV1,
+        String,
+    ),
+    FindingPurchaseExecutionError,
+> {
+    use chio_core::capability::scope::Constraint;
+    let mut found = None;
+    for grant in &capability.scope.grants {
+        let mut markers = grant.constraints.iter().filter_map(|constraint| match constraint {
+            Constraint::RequireFindingPurchase(marker) => Some(marker.as_ref()),
+            _ => None,
+        });
+        let Some(marker) = markers.next() else {
+            continue;
+        };
+        let mut digests = grant.constraints.iter().filter_map(|constraint| match constraint {
+            Constraint::OutputDigestSha256(digest) => Some(digest),
+            _ => None,
+        });
+        let (None, Some(digest), None) = (markers.next(), digests.next(), digests.next()) else {
+            return Err(execution_internal("purchase grant marker or digest is ambiguous"));
+        };
+        if found.replace((marker.clone(), digest.clone())).is_some() {
+            return Err(execution_internal("capability carries more than one purchase grant"));
+        }
+    }
+    found.ok_or_else(|| execution_internal("capability carries no purchase grant"))
 }
 
 fn governed_reveal_intent(

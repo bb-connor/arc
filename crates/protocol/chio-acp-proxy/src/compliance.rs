@@ -780,19 +780,22 @@ fn certificate_body_consistent(
     }
     let checks = &body.checks;
     let coverage = &body.coverage;
-    let Some(receipt_key) = config
+    let signer_trusted = config
         .trusted_kernel_keys
         .as_ref()
-        .and_then(|trusted| trusted.keys().find(|key| key.id() == body.receipt_signer))
-    else {
+        .is_some_and(|trusted| trusted.keys().any(|key| key.id() == body.receipt_signer));
+    let Ok(keys) = compliance_bundle::coverage_keys(config) else {
         return false;
     };
+    if !signer_trusted {
+        return false;
+    }
     body.scope_compliant == (checks.tool_targets == ComplianceCheckStatus::Passed)
         && body.guards_compliant == (checks.required_guards == ComplianceCheckStatus::Passed)
         && body.budget_compliant
             == (checks.allowed_mediated_receipt_limit == ComplianceCheckStatus::Passed)
         && coverage
-            .validate(&body.session_id, &[], receipt_key, body.issued_at)
+            .validate(&body.session_id, &[], &keys, body.issued_at)
             .is_ok()
 }
 

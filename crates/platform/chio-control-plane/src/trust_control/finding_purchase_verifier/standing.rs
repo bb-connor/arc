@@ -6,13 +6,13 @@
 
 use std::sync::Arc;
 
+use chio_core_types::canonical::canonical_json_bytes_zeroizing;
 use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey};
 use chio_core_types::receipt::lineage::SignedBodyRef;
 use chio_finding::{verify_signed_purchase_record, FindingPurchaseRecord, SignedFindingPurchaseRecord};
 use chio_kernel::finding_denial::FindingDenial;
 use chio_kernel::finding_purchase::{FindingPoolFunding, PurchaseSubjectUse, VerifiedFindingPurchase};
 use chio_kernel::ToolCallRequest;
-use chio_kernel_core::VerifiedCapability;
 use chio_open_market::bidding::{ReservationReceipt, VerifiedReservationReceipt};
 use chio_security_types::clock::Clock;
 use chio_store_sqlite::SqliteFindingMarketStore;
@@ -130,16 +130,14 @@ impl PurchaseAuthorityPins {
     }
 }
 
-/// The authenticated original of one purchase operation, retained by the
-/// host. The reservation is read back by ref under its own pin, and once a
-/// purchase record exists it is read back by ref under the purchase pin.
+/// The authenticated terms of one purchase operation, retained by the host
+/// and selected by an exact canonical match on the kernel's request. The
+/// admission, tenant and durable operation come from the kernel's caller
+/// binding. The reservation is read back by ref under its own pin, and once
+/// a purchase record exists it is read back by ref under the purchase pin.
 pub(in crate::trust_control) struct RetainedPurchaseOriginal {
     pub request: ToolCallRequest,
-    pub admission: VerifiedCapability,
-    pub tenant_id: Option<String>,
-    pub durable_operation_id: String,
     pub buyer: PublicKey,
-    pub usage: PurchaseSubjectUse,
     pub purchase: VerifiedFindingPurchase,
     pub payer: PublicKey,
     pub funding: FindingPoolFunding,
@@ -219,11 +217,23 @@ impl StorePurchaseAuthority {
 }
 
 impl TrustedPurchaseAuthority for StorePurchaseAuthority {
-    fn original(&self, usage: PurchaseSubjectUse) -> Result<OriginalPurchase<'_>, FindingDenial> {
+    fn original<'a>(
+        &'a self,
+        caller: FindingCallerBinding<'a>,
+        usage: PurchaseSubjectUse,
+    ) -> Result<OriginalPurchase<'a>, FindingDenial> {
+        // One operation asks for both uses: fresh verification before the
+        // status proof is attached and historical funding and capture after.
         let original = &self.original;
-        if usage != original.usage {
+        // Include per-attempt proofs: the retained terms belong only to the
+        // exact request the kernel authenticated.
+        let retained = canonical_json_bytes_zeroizing(&original.request)
+            .map_err(|_| FindingDenial::unavailable("retained finding request unavailable"))?;
+        let supplied = canonical_json_bytes_zeroizing(caller.request)
+            .map_err(|_| FindingDenial::carrier_invalid("invalid finding request"))?;
+        if retained.as_slice() != supplied.as_slice() {
             return Err(FindingDenial::binding_mismatch(
-                "purchase original was retained for another use",
+                "no retained purchase terms for this request",
             ));
         }
         self.check_reservation()?;
@@ -232,12 +242,7 @@ impl TrustedPurchaseAuthority for StorePurchaseAuthority {
         }
         Ok(OriginalPurchase {
             caller: OriginalCaller {
-                binding: FindingCallerBinding {
-                    request: &original.request,
-                    admission: &original.admission,
-                    tenant_id: original.tenant_id.as_deref(),
-                    durable_operation_id: &original.durable_operation_id,
-                },
+                binding: caller,
                 buyer: &original.buyer,
             },
             usage,
