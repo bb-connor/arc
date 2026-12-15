@@ -1,7 +1,7 @@
 use super::enums::{ComputerUseMode, DefaultAction, Severity};
 use super::{
-    default_1000, default_500, default_allow, default_block, default_burst_factor,
-    default_guardrail, default_imbalance_ratio, default_true, default_velocity_window_secs,
+    default_1000, default_500, default_allow, default_block, default_burst_factor_millis,
+    default_guardrail, default_imbalance_ratio_millis, default_true, default_velocity_window_secs,
 };
 use chio_core::capability::{
     runtime_attestation::RuntimeAssuranceTier,
@@ -176,8 +176,10 @@ pub struct PatchIntegrityRule {
     pub forbidden_patterns: Vec<String>,
     #[serde(default)]
     pub require_balance: bool,
-    #[serde(default = "default_imbalance_ratio")]
-    pub max_imbalance_ratio: f64,
+    /// Largest allowed ratio of the larger to the smaller of additions and
+    /// deletions, in thousandths (`10_000` is a ratio of 10).
+    #[serde(default = "default_imbalance_ratio_millis")]
+    pub max_imbalance_ratio_millis: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -325,8 +327,10 @@ pub struct VelocityRule {
     pub max_requests_per_session: Option<u32>,
     #[serde(default = "default_velocity_window_secs")]
     pub window_secs: u64,
-    #[serde(default = "default_burst_factor")]
-    pub burst_factor: f64,
+    /// Burst allowance as a multiple of the per-window limit, in thousandths
+    /// (`1_000` allows no burst above the limit).
+    #[serde(default = "default_burst_factor_millis")]
+    pub burst_factor_millis: u32,
 }
 
 /// Human-in-the-loop approval gating. Compiles to
