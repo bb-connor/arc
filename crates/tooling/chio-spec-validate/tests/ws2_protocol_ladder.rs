@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::io;
 use std::path::PathBuf;
 
+use chio_core_types::crypto::{KeyId, Keypair, Signature, SIGNATURE_LEN};
 use serde_json::{json, Value};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -150,12 +151,38 @@ fn financial_ladder_pins_governed_actions_and_refuses_unknown_classes() -> TestR
         .iter()
         .all(|action| action["id"] != "factor.assignment_bind.v9"));
 
+    let signer = Keypair::from_seed(&[7; 32]).public_key().id();
+    let value = Signature::from_bytes(&[0x42; SIGNATURE_LEN])?.to_text();
     manifest["signature"] = json!({
+        "signer": signer.to_hex(),
+        "value": value
+    });
+    chio_spec_validate::validate_value(&path, &schema, &path, &manifest)?;
+    let signature = &manifest["signature"];
+    assert_eq!(
+        signature["signer"].as_str().map(KeyId::from_hex).transpose()?,
+        Some(signer)
+    );
+    assert_eq!(
+        signature["value"]
+            .as_str()
+            .map(Signature::from_text)
+            .transpose()?
+            .as_ref()
+            .map(Signature::to_text),
+        Some(value)
+    );
+
+    let mut with_alg = manifest.clone();
+    with_alg["signature"]["alg"] = json!("ml-dsa-87");
+    assert!(chio_spec_validate::validate_value(&path, &schema, &path, &with_alg).is_err());
+    let mut classical = manifest.clone();
+    classical["signature"] = json!({
         "signer_key": "00",
         "alg": "ed25519",
         "value": "00"
     });
-    chio_spec_validate::validate_value(&path, &schema, &path, &manifest)?;
+    assert!(chio_spec_validate::validate_value(&path, &schema, &path, &classical).is_err());
 
     manifest["schema"] = json!("chio.federation.governance-ladder-manifest.v9");
     assert!(chio_spec_validate::validate_value(&path, &schema, &path, &manifest).is_err());
