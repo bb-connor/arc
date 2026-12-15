@@ -26,7 +26,7 @@ fn durable_admission_passes_opaque_supplemental_bytes_to_installed_verifier() {
                     profile: crate::supplemental_quota::BROKER_CAPABILITY_EXECUTION_PROFILE
                         .to_string(),
                     broker_capability_id: "broker-capability-7".to_string(),
-                    issuer: context.subject.clone(),
+                    issuer: context.subject,
                     request_constraint_digest: "a".repeat(64),
                     max_invocations: 7,
                     authorization_artifact_digest:
@@ -40,7 +40,7 @@ fn durable_admission_passes_opaque_supplemental_bytes_to_installed_verifier() {
                     capability_digest: context.capability_digest.clone(),
                     request_namespace_digest: context.request_namespace_digest.clone(),
                     operation_id: context.operation_id.clone(),
-                    subject: context.subject.clone(),
+                    subject: context.subject,
                     request_id: context.request_id.clone(),
                     normalized_destination: context.normalized_destination.clone(),
                     arguments_hash: context.arguments_hash.clone(),

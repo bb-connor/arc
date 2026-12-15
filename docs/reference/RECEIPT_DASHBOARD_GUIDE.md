@@ -68,8 +68,8 @@ hand-edited. There is no separately maintained mirror of these shapes inside the
 dashboard source; any shape change is propagated by re-running codegen from the
 schema.
 
-When the `check-comptroller-contract-no-drift.sh` gate is clean, the generated
-binding and the schema are in sync. Dashboard components import types from
+Re-run codegen after any schema change so the generated binding and the schema
+stay in sync. Dashboard components import types from
 `src/generated/comptroller-surface.ts` and rely on schema-validated responses
 from `GET /v1/reports/comptroller-surface`; they do not reconstruct surface
 fields from individual receipt or analytics endpoints.

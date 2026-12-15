@@ -14,7 +14,7 @@ public diagnostics.
 
 **Spec:** `docs/superpowers/specs/2026-09-26-unrepresentable-defects-design.md`,
 mechanisms A/B/C; `docs/security/signed-json-boundaries.md`;
-`docs/reviews/2026-09-28-remaining-security-work.md`, item 2.
+`docs/history/reviews/2026-09-28-remaining-security-work.md`, item 2.
 
 **Base:** `377ee5b773eff424d12182682b411867b4d643be` in
 `/tmp/arc-security-launch`, branch `packet/3-retention-accounting`.
@@ -97,13 +97,13 @@ introduce typed local input/protocol errors without changing persisted identity.
 ## Execution record
 
 The tracked execution ledger and evidence belong under
-`docs/reviews/artifacts/2026-10-01-platform-authority-readers/`.
-The [execution report](../../reviews/2026-10-01-platform-authority-readers-execution.md)
+`docs/history/reviews/artifacts/2026-10-01-platform-authority-readers/`.
+The [execution report](../../history/reviews/2026-10-01-platform-authority-readers-execution.md)
 and its qualification record state each task's actual terminal result.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [trust, guard, platform and economy readers review](../../reviews/2026-10-01-execution-review-trust-guard-platform-economy-readers.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [trust, guard, platform and economy readers review](../../history/reviews/2026-10-01-execution-review-trust-guard-platform-economy-readers.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** Done. Bundle budgets precede hashing and replay admission in production order, and the evidence-graph walk is now iterative. Causes are carried but never logged, artifact labels were lost, and helpers were duplicated as this plan required.
 

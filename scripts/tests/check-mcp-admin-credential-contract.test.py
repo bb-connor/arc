@@ -161,10 +161,12 @@ assert_rejected(
 
 assert_rejected(
     "equality-prone default",
-    "examples/internet-of-agents-incident-network/smoke.sh",
+    "examples/reference-swarm/run-edge.sh",
     replace_once(
-        'CHIO_ADMIN_TOKEN="${CHIO_ADMIN_TOKEN:-demo-admin-token}"',
-        'CHIO_ADMIN_TOKEN="${CHIO_ADMIN_TOKEN:-demo-token}"',
+        'CONTROL_TOKEN="${CHIO_CONTROL_TOKEN:-demo-control-token}"\n',
+        'CONTROL_TOKEN="${CHIO_CONTROL_TOKEN:-demo-control-token}"\n'
+        'CHIO_AUTH_TOKEN="${CHIO_AUTH_TOKEN:-demo-token}"\n'
+        'CHIO_ADMIN_TOKEN="${CHIO_ADMIN_TOKEN:-demo-token}"\n',
     ),
     "equality-prone admin/auth token default",
 )

@@ -612,7 +612,7 @@ fn threshold_approval_context_requires_explicit_trusted_source() {
 
 #[test]
 fn local_signing_key_does_not_enroll_an_approver() {
-    use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, RoleKeyResolver as _};
+    use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys};
     let signers = crate::proxy::test_custody::signers();
     // Without threshold configuration the sidecar exposes no collector.
     assert!(crate::proxy::test_custody::proxy(minimal_config())

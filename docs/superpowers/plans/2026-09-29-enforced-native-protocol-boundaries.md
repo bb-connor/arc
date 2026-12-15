@@ -22,7 +22,7 @@ Use focused regression failures where they distinguish a security property, foll
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [native consumers review](../../reviews/2026-10-01-execution-review-native-consumers.md), [protocol boundaries review](../../reviews/2026-10-01-execution-review-protocol-boundaries.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [native consumers review](../../history/reviews/2026-10-01-execution-review-native-consumers.md), [protocol boundaries review](../../history/reviews/2026-10-01-execution-review-protocol-boundaries.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** The native half conforms: the legacy launch types are gone, Shadow discovery refuses before the target runs, and all four consumers require Enforced inputs. On the protocol half both passthroughs are removed and the provisioning discovery bypass is fully closed; redacted external errors are partial.
 

@@ -106,7 +106,6 @@ mod eval_receipt_regen;
 mod fixtures;
 mod formal;
 mod formal_mirrors;
-mod hash_pinned;
 mod launch_acceptance;
 mod proof_coverage;
 mod qualify;

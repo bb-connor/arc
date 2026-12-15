@@ -1,4 +1,5 @@
 use super::*;
+use chio_test_support::ctx::TestUnwrap as _;
 use p256::ecdsa::signature::Signer as _;
 use rsa::pkcs1v15::SigningKey as RsaPkcs1v15SigningKey;
 use rsa::pss::BlindedSigningKey as RsaPssSigningKey;
@@ -31,25 +32,6 @@ fn sign_jwt_rs256(
         }),
         claims,
         |message| signing_key.sign(message).to_vec(),
-    )
-}
-
-fn sign_jwt_es256(
-    signing_key: &p256::ecdsa::SigningKey,
-    claims: &serde_json::Value,
-    kid: &str,
-) -> String {
-    sign_jwt_with_header(
-        json!({
-            "alg": "ES256",
-            "typ": "JWT",
-            "kid": kid,
-        }),
-        claims,
-        |message| {
-            let signature: p256::ecdsa::Signature = signing_key.sign(message);
-            signature.to_bytes().to_vec()
-        },
     )
 }
 
@@ -241,7 +223,7 @@ fn jwt_bearer_verifier_builds_oauth_session_auth_context() {
 
 #[test]
 fn jwt_bearer_verifier_authenticates_rs256_jwks_token() {
-    let private_key = rsa::RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
+    let private_key = rsa::RsaPrivateKey::new(&mut OsRng, 3072).unwrap();
     let public_key = private_key.to_public_key();
     let token = sign_jwt_rs256(
         &private_key,
@@ -260,8 +242,8 @@ fn jwt_bearer_verifier_authenticates_rs256_jwks_token() {
             keys_by_kid: HashMap::from([(
                 "rsa-key-1".to_string(),
                 JwtResolvedJwkPublicKey {
-                    key: JwtResolvedPublicKey::Rsa(public_key),
-                    alg_hint: Some("RS256".to_string()),
+                    key: JwsVerifyingKey::rsa(public_key).test_unwrap("3072-bit RSA key"),
+                    alg_hint: Some(JwsAlgorithm::Rs256),
                 },
             )]),
             anonymous_keys: vec![],
@@ -296,58 +278,8 @@ fn jwt_bearer_verifier_authenticates_rs256_jwks_token() {
 }
 
 #[test]
-fn jwt_bearer_verifier_authenticates_es256_jwks_token() {
-    let signing_key = p256::ecdsa::SigningKey::random(&mut p256::elliptic_curve::rand_core::OsRng);
-    let token = sign_jwt_es256(
-        &signing_key,
-        &json!({
-            "iss": "https://issuer.example",
-            "sub": "user-ec",
-            "aud": "chio-mcp",
-            "scope": "tools.read",
-            "exp": unix_now() + 300,
-        }),
-        "ec-key-1",
-    );
-    let verifier = JwtBearerVerifier {
-        clock: RemoteClock::default(),
-        key_source: JwtVerificationKeySource::Jwks(JwtJwksKeySet {
-            keys_by_kid: HashMap::from([(
-                "ec-key-1".to_string(),
-                JwtResolvedJwkPublicKey {
-                    key: JwtResolvedPublicKey::P256(*signing_key.verifying_key()),
-                    alg_hint: Some("ES256".to_string()),
-                },
-            )]),
-            anonymous_keys: vec![],
-        }),
-        issuer: Some("https://issuer.example".to_string()),
-        audience: Some("chio-mcp".to_string()),
-        required_scopes: vec![],
-        provider_profile: JwtProviderProfile::Generic,
-        enterprise_provider_registry: None,
-    };
-
-    let auth_context = verifier
-        .authenticate_token(&token, &empty_header_map(), None, None)
-        .unwrap();
-    match &auth_context.method {
-        SessionAuthMethod::OAuthBearer {
-            principal, subject, ..
-        } => {
-            assert_eq!(
-                principal.as_deref(),
-                Some("oidc:https://issuer.example#sub:user-ec")
-            );
-            assert_eq!(subject.as_deref(), Some("user-ec"));
-        }
-        other => panic!("unexpected auth method: {other:?}"),
-    }
-}
-
-#[test]
 fn jwt_bearer_verifier_authenticates_ps256_jwks_token() {
-    let private_key = rsa::RsaPrivateKey::new(&mut OsRng, 2048).unwrap();
+    let private_key = rsa::RsaPrivateKey::new(&mut OsRng, 3072).unwrap();
     let public_key = private_key.to_public_key();
     let token = sign_jwt_ps256(
         &private_key,
@@ -366,8 +298,8 @@ fn jwt_bearer_verifier_authenticates_ps256_jwks_token() {
             keys_by_kid: HashMap::from([(
                 "pss-key-1".to_string(),
                 JwtResolvedJwkPublicKey {
-                    key: JwtResolvedPublicKey::Rsa(public_key),
-                    alg_hint: Some("PS256".to_string()),
+                    key: JwsVerifyingKey::rsa(public_key).test_unwrap("3072-bit RSA key"),
+                    alg_hint: Some(JwsAlgorithm::Ps256),
                 },
             )]),
             anonymous_keys: vec![],
@@ -416,8 +348,8 @@ fn jwt_bearer_verifier_authenticates_es384_jwks_token() {
             keys_by_kid: HashMap::from([(
                 "ec384-key-1".to_string(),
                 JwtResolvedJwkPublicKey {
-                    key: JwtResolvedPublicKey::P384(*signing_key.verifying_key()),
-                    alg_hint: Some("ES384".to_string()),
+                    key: JwsVerifyingKey::p384(*signing_key.verifying_key()),
+                    alg_hint: Some(JwsAlgorithm::Es384),
                 },
             )]),
             anonymous_keys: vec![],
@@ -583,23 +515,23 @@ fn introspection_bearer_verifier_rejects_inactive_token() {
     assert_eq!(error.status(), StatusCode::UNAUTHORIZED);
 }
 
-fn sign_jwt(keypair: &Keypair, claims: &serde_json::Value) -> String {
+fn sign_jwt(signer: &dyn chio_core::crypto::Signer, claims: &serde_json::Value) -> String {
     let header = URL_SAFE_NO_PAD.encode(
         serde_json::to_vec(&json!({
-            "alg": "EdDSA",
+            "alg": "ML-DSA-87",
             "typ": "JWT"
         }))
         .unwrap(),
     );
     let payload = URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).unwrap());
     let signing_input = format!("{header}.{payload}");
-    let signature = keypair
-        .sign_exempt(
-            chio_core::crypto::ExemptFormat::JwsSigningInput,
-            signing_input.as_bytes(),
-        )
-        .to_bytes();
-    let signature = URL_SAFE_NO_PAD.encode(signature);
+    let message = chio_core::crypto::SigningMessage::exempt(
+        chio_core::crypto::ExemptFormat::JwsSigningInput,
+        signing_input.as_bytes(),
+    )
+    .test_unwrap("JWS signing input");
+    let outcome = signer.sign(message).test_unwrap("sign JWT");
+    let signature = URL_SAFE_NO_PAD.encode(outcome.signature.as_bytes());
     format!("{signing_input}.{signature}")
 }
 
@@ -616,35 +548,23 @@ fn inbound_sender_verifier(key: &Keypair) -> JwtBearerVerifier {
 }
 
 #[test]
-fn inbound_authority_jwt_rejects_weak_key_forgery() {
-    let mut identity = [0_u8; 32];
-    identity[0] = 1;
-    let key = PublicKey::from_bytes(&identity).unwrap();
-    let mut signature = [0_u8; 64];
-    signature[0] = 1;
+fn inbound_authority_jwt_rejects_eddsa_forgery() {
+    // EdDSA is refused at this boundary. A token labelled EdDSA carrying a
+    // forged signature fails under a static and a JWKS ML-DSA-87 key alike.
+    let key = Keypair::generate().public_key();
     let token = sign_jwt_with_header(
         json!({"alg": "EdDSA", "typ": "JWT"}),
         &json!({"iss": "https://issuer.example", "aud": "chio-mcp",
             "sub": "forged-subject", "exp": unix_now() + 300}),
-        |_| signature.to_vec(),
+        |_| vec![1_u8; 64],
     );
-    let signed_input = token.rsplit_once('.').unwrap().0.as_bytes();
-    assert!(matches!(
-        chio_core::crypto::verify_exempt(
-            &key,
-            chio_core::crypto::ExemptFormat::JwsSigningInput,
-            signed_input,
-            &ChioSignature::from_bytes(&signature)
-        ),
-        Err(chio_core::Error::SignatureRejected)
-    ));
     for key_source in [
         JwtVerificationKeySource::Static(key.clone()),
         JwtVerificationKeySource::Jwks(JwtJwksKeySet {
             keys_by_kid: Default::default(),
             anonymous_keys: vec![JwtResolvedJwkPublicKey {
-                alg_hint: Some("EdDSA".into()),
-                key: JwtResolvedPublicKey::Ed25519(key.clone()),
+                alg_hint: Some(JwsAlgorithm::MlDsa87),
+                key: JwsVerifyingKey::ml_dsa_87(key.clone()),
             }],
         }),
     ] {
@@ -707,7 +627,7 @@ fn inbound_authority_dpop_bound_jwt_is_refused_and_never_a_bearer() {
     let now = verifier.clock.seconds().unwrap();
     let token = sign_jwt(
         &issuer,
-        &json!({"iss":"https://issuer.example","aud":"chio-mcp","sub":"sender","exp":now+300,"jti":"subject-bootstrap","cnf":{"chioSenderKey":sender.public_key().to_hex()}}),
+        &json!({"iss":"https://issuer.example","aud":"chio-mcp","sub":"sender","exp":now+300,"jti":"subject-bootstrap","cnf":{"chioSenderKey":sender.public_key().to_text()}}),
     );
     let presented = HeaderMap::from_iter([(
         HeaderName::from_static(DPOP_HEADER),
@@ -900,7 +820,7 @@ async fn introspection_bearer_verifier_rejects_missing_or_mismatched_issuer() {
 fn local_authorization_server_rejects_subject_token_without_exp() {
     let server = test_local_authorization_server();
     let subject_token = sign_jwt(
-        &server.signing_key,
+        server.signing_key.as_ref(),
         &json!({"iss": server.issuer, "aud": server.default_audience, "sub": "operator",
             "scope": "mcp:invoke", "client_id": "client-abc"}),
     );

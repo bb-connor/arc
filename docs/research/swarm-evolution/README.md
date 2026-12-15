@@ -11,7 +11,7 @@ remain intact.
 - [Next integration and decisive evaluation](NEXT.md)
 - [Design](https://github.com/bb-connor/arc/blob/archive/pr1173-head-20261014/docs/superpowers/specs/2026-10-02-sovereign-swarm-evolution-design.md)
 - [Implementation plan](https://github.com/bb-connor/arc/blob/archive/pr1173-head-20261014/docs/superpowers/plans/2026-10-02-sovereign-swarm-evolution.md)
-- [Current combined qualification](../dynamic-delegation/evidence/qualification.json)
+- Current combined qualification
 - [Whitepaper](../../papers/verifiable-work/paper.pdf)
 
 The qualification runner reuses the existing D1 evidence machinery. It binds

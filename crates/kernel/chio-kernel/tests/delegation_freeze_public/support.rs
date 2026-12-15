@@ -269,7 +269,7 @@ impl Fixture {
         let link = DelegationLink::sign(
             DelegationLinkBody {
                 capability_id: parent.id.clone(),
-                delegator: parent.subject.clone(),
+                delegator: parent.subject,
                 delegatee: child_holder.public_key().id(),
                 attenuations: Vec::new(),
                 timestamp: parent.issued_at,

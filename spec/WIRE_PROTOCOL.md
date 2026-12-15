@@ -179,7 +179,7 @@ discriminator.
 `pending_approval` is not execution success, a terminal denial, or execution
 authority. Its `proposal` is the complete signed `ThresholdApprovalProposal`
 committed by the receipt's content hash. Senders **MUST** preserve the proposal
-without changing its signed fields, algorithm metadata or signature. The response,
+without changing its signed fields or signature. The response,
 receipt and proposal request identifiers **MUST** match. A pending response
 **MUST NOT** carry an execution nonce or emit tool-output chunks.
 
@@ -227,6 +227,28 @@ Normative requirements:
   fields prior to forwarding.
 - Receivers **SHOULD** verify signatures before treating capability or receipt
   content as authoritative.
+
+Signature and key forms:
+
+- Every `signature` member is an ML-DSA-87 (FIPS 204) signature with an empty
+  context string. It is written as `sig1.` followed by the unpadded base64url
+  encoding of the 4627 signature bytes.
+- The signature covers a 152-byte signing wrapper: the 24 bytes
+  `chio.signing-wrapper.v2` followed by a zero byte, then the SHA-512 digest of
+  the artifact's schema id, then the SHA-512 digest of the canonical JSON of
+  the signed body.
+- Signed artifacts name a signer by key id. They never embed the signer's
+  public key. A key id is 64 lowercase hex characters: the SHA-256 digest of
+  `chio.key-id.v1`, a zero byte, `pk1`, a zero byte and the 2592-byte public
+  key.
+- A receiver resolves a key id only through keys that it has pinned for the
+  artifact's authority role. It **MUST** reject an unknown key id or a key that
+  is pinned for a different role.
+- A `SignedExecutionNonce` names no signer. The receiver verifies it under the
+  pinned key of the kernel that issued it.
+- Public keys outside signed artifacts, such as `subjectPublicKey` in section
+  4.1, are written as `pk1.` followed by the unpadded base64url encoding of the
+  2592 key bytes.
 
 ## 3. Hosted MCP HTTP Session Transport
 
@@ -397,7 +419,7 @@ Request body:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `subjectPublicKey` | string | Ed25519 subject key in hex |
+| `subjectPublicKey` | string | ML-DSA-87 subject public key in `pk1.` text form |
 | `scope` | `ChioScope` | Capability scope to issue |
 | `ttlSeconds` | integer | Requested lifetime |
 | `runtimeAttestation` | object, optional | Attestation evidence used by issuance policy |

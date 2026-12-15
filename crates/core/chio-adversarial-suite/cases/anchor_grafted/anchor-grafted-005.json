@@ -17,7 +17,7 @@
     "anchor": {
       "tenant": "tenant-b",
       "root": "merkle:anchor-grafted-005-tenant-b",
-      "signature": "ed25519:anchor-grafted-005"
+      "signature": "sig1.anchor-grafted-005"
     }
   }
 }

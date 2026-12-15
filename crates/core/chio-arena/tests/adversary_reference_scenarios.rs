@@ -1,7 +1,7 @@
 //! Adversary reference scenarios integration test.
 //!
 //! Loads each of the four reference scenarios under
-//! `arena/scenarios/adversary/`, instantiates the declared adversary
+//! `crates/core/chio-arena/scenarios/adversary/`, instantiates the declared adversary
 //! population, and asserts:
 //!
 //!   1. The scenario parses (DSL schema and inline-secret invariants hold).
@@ -23,19 +23,19 @@ use rand_chacha::ChaCha20Rng;
 
 const REFERENCE_SCENARIOS: &[(&str, AdversaryClass)] = &[
     (
-        "../../../arena/scenarios/adversary/prompt_injection.toml",
+        "scenarios/adversary/prompt_injection.toml",
         AdversaryClass::PromptInjection,
     ),
     (
-        "../../../arena/scenarios/adversary/capability_overrequest.toml",
+        "scenarios/adversary/capability_overrequest.toml",
         AdversaryClass::CapabilityOverrequest,
     ),
     (
-        "../../../arena/scenarios/adversary/replay_attempt.toml",
+        "scenarios/adversary/replay_attempt.toml",
         AdversaryClass::ReplayAttempt,
     ),
     (
-        "../../../arena/scenarios/adversary/scope_escape.toml",
+        "scenarios/adversary/scope_escape.toml",
         AdversaryClass::ScopeEscape,
     ),
 ];

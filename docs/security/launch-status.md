@@ -10,8 +10,8 @@
 **Historical October 3 review-remediation continuation:** source work was on
 `packet/3-retention-accounting` in `/tmp/arc-security-launch`. AP9/AP10/AP11 and the
 API/start receipt lifecycle continuation are tracked in the
-[receipt evidence lifecycle execution record](../reviews/2026-10-03-receipt-evidence-lifecycle-execution.md),
-following the [transport/revocation batch](../reviews/2026-10-03-transport-revocation-execution.md).
+[receipt evidence lifecycle execution record](../history/reviews/2026-10-03-receipt-evidence-lifecycle-execution.md),
+following the [transport/revocation batch](../history/reviews/2026-10-03-transport-revocation-execution.md).
 Those records own their local source and publication evidence. They do not change
 the earlier milestone, hosted, native or release qualification boundaries below.
 

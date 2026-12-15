@@ -77,13 +77,13 @@ completion. These boundaries remain explicit launch gates.
 
 ## Compliance and product-truth review (October 1, 2026)
 
-The [compliance and product-truth review](../reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. The October 2 [issuer and approval execution record](../reviews/2026-10-02-issuer-lifecycle-approval-authority-execution.md)
+The [compliance and product-truth review](../history/reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. The October 2 [issuer and approval execution record](../history/reviews/2026-10-02-issuer-lifecycle-approval-authority-execution.md)
 locally accepts KG2/KG3 within its Linux and operator boundaries. Current
 dispositions against key custody and issuer trust:
 
 - **KG1, High, source repair.** Both cluster import paths now require an
   authenticated chain rooted in an operator-pinned checkpoint. Off-loopback
-  plaintext peers reject. The [execution record](../reviews/2026-10-02-identity-authority-release-closure-execution.md)
+  plaintext peers reject. The [execution record](../history/reviews/2026-10-02-identity-authority-release-closure-execution.md)
   owns local acceptance; deployed migration and hosted qualification remain separate.
 - **KG2, Medium, locally accepted source repair.** SQLite lifecycle now has
   signed rotation, retirement, revocation and independent-root recovery; live

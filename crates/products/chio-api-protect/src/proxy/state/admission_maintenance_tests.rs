@@ -1,5 +1,6 @@
 use super::*;
 use chio_core_types::capability::scope::MonetaryAmount;
+use chio_core_types::crypto::Keypair;
 use chio_kernel::admission_operation::{
     AdmissionOperationId, AdmissionOperationState, AdmissionOperationStore, AdmissionRecoveryError,
     AdmissionRecoveryFailureKind, AdmissionRecoveryPageQuery,
@@ -12,6 +13,7 @@ use chio_kernel::{
     KernelError, NestedFlowBridge, ToolCallRequest, ToolInvocationCost, ToolServerConnection,
 };
 use chio_security_types::clock::{Clock, ClockError, ClockReading, MonotonicInstant, UnixMillis};
+use chio_test_support::prelude::*;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex as StdMutex;
 
@@ -312,7 +314,7 @@ impl Fixture {
         let request = serde_json::from_value(serde_json::json!({
             "request_id": "api-protect-owned-retry-request", "capability": capability,
             "tool_name": "pay", "server_id": "api-protect-owned-retry-tool",
-            "agent_id": subject.to_hex(), "arguments": {},
+            "agent_id": subject.id().to_hex(), "arguments": {},
         }))?;
         let approvals: Arc<dyn ApprovalStore> = Arc::new(InMemoryApprovalStore::new());
         let contract = default_upstream_egress_contract("http://127.0.0.1:1")?;
@@ -664,7 +666,10 @@ async fn admission_host_retry_pending_payment_completes_without_new_request() ->
 async fn admission_host_settlement_drain_failure_fails_the_tick() -> TestResult {
     let directory = tempfile::tempdir()?;
     let database = directory.path().join("receipts.db");
-    let receipts = Arc::new(chio_store_sqlite::SqliteReceiptStore::open(&database)?);
+    let receipts = Arc::new(chio_store_sqlite::SqliteReceiptStore::open(
+        &database,
+        crate::proxy::test_custody::signers().receipt_trust()?,
+    )?);
     let outcomes = chio_store_sqlite::SqliteSettlementOutcomeStore::open_alongside(&receipts)?;
     let clock = chio_test_support::clock::clock();
     let mut kernel = build_mediation_kernel(
@@ -685,7 +690,9 @@ async fn admission_host_settlement_drain_failure_fails_the_tick() -> TestResult 
     kernel.install_settlement_ledger(
         Arc::new(outcomes),
         Default::default(),
-        chio_kernel::SettlementDrainTrust::from(kernel.public_key()),
+        chio_kernel::SettlementDrainTrust::from(crate::proxy::test_custody::pin(
+            crate::proxy::test_custody::RECEIPT,
+        )),
     )?;
     rusqlite::Connection::open(&database)?.execute_batch("DROP TABLE settle_attempts")?;
     let controller = Arc::new(ShutdownController::manual());

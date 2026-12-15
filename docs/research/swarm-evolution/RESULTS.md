@@ -38,7 +38,7 @@ tests, 9 native delegation labels, 5 existing native regression labels and 12
 artifact tests. One pre-existing workflow doctest remains ignored. All 11
 recorded commands exited zero, including strict Clippy, formatting and the
 runnable example. Counts include the documented subprocess helper labels.
-The [combined qualification](../dynamic-delegation/evidence/qualification.json)
+The combined qualification
 records the full changed-crate suites, lints and formatting on exact source
 inputs. Its command streams, not this prose, determine terminal status. The
 whole-change review is recorded in [REVIEW.md](REVIEW.md).

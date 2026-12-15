@@ -177,7 +177,7 @@ No mutants generated in the PR diff for \`${PACKAGE:-the changed crate}\`.
 This usually means the changes are outside trust-boundary modules
 covered by \`.cargo/mutants.toml\` examine_globs, or the diff touched
 only test/bench/build files. Lane mode is blocking; see
-\`docs/fuzzing/mutants.md\` for triage policy."
+\`docs/operations/testing/mutants.md\` for triage policy."
         post_or_edit_sticky "${body}"
     fi
     exit 0
@@ -188,7 +188,7 @@ if ! command -v jq >/dev/null 2>&1; then
 
 \`outcomes.json\` written to \`${OUTCOMES_JSON}\` but \`jq\` not available
 on the runner; raw report attached as a workflow artifact. The lane is
-\`${GATE_MODE}\`; see \`docs/fuzzing/mutants.md\` for triage policy."
+\`${GATE_MODE}\`; see \`docs/operations/testing/mutants.md\` for triage policy."
     post_or_edit_sticky "${body}"
     exit 0
 fi
@@ -332,6 +332,6 @@ ${top_survivors_block}
 
 Mode: \`${GATE_MODE}\` | Threshold: ${TARGET_PERCENT}% | Cycle: \`releases.toml\`.
 Triage policy:
-\`docs/fuzzing/mutants.md\`."
+\`docs/operations/testing/mutants.md\`."
 
 post_or_edit_sticky "${body}"

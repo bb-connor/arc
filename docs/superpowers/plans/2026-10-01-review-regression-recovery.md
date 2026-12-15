@@ -15,7 +15,7 @@ expiry and supported schema evolution from corruption or authority outages.
 **Tech stack:** Existing Rust/Serde/SQLite/clock and custody owners, Python/Bash
 source gates, provider conformance and xtask fixtures.
 
-**Spec:** `docs/reviews/2026-10-01-execution-review.md` and its GT, SR, PB and PR
+**Spec:** `docs/history/reviews/2026-10-01-execution-review.md` and its GT, SR, PB and PR
 slice reports; the existing unrepresentable-defects design, mechanisms A/B/C.
 Base: `fb1cfc30241592e6852226efbca6162f1b39c8e3`, existing isolated source
 worktree `/tmp/arc-security-launch`, branch `packet/3-retention-accounting`.

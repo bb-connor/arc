@@ -17,7 +17,7 @@
     "candidate_receipt": {
       "observed_at": "2026-04-30T15:02:00Z",
       "decision": "ALLOW",
-      "signature": "ed25519:replayed-nonce-005"
+      "signature": "sig1.replayed-nonce-005"
     }
   }
 }

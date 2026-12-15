@@ -8,7 +8,7 @@
 
 **Tech Stack:** Rust, Tokio, SQLite, Python, shell, Cargo and GitHub Actions.
 
-**Spec:** `docs/reviews/2026-10-01-regression-recovery-execution.md`, RC1 in `docs/reviews/2026-10-01-execution-review-reader-closures.md`, AC1 in `docs/reviews/2026-10-01-execution-review-accounting-clocks.md`, and `docs/security/trusted-time.md`.
+**Spec:** `docs/history/reviews/2026-10-01-regression-recovery-execution.md`, RC1 in `docs/history/reviews/2026-10-01-execution-review-reader-closures.md`, AC1 in `docs/history/reviews/2026-10-01-execution-review-accounting-clocks.md`, and `docs/security/trusted-time.md`.
 
 ## Global constraints
 
@@ -41,7 +41,7 @@
 
 ### Task 2: Existing Clippy diagnostics
 
-**Files:** The 26 exact diagnostic sites in `docs/reviews/artifacts/2026-10-01-regression-recovery/qualification.json`.
+**Files:** The 26 exact diagnostic sites in `docs/history/reviews/artifacts/2026-10-01-regression-recovery/qualification.json`.
 **Interfaces:** Preserve existing public behavior and error ownership.
 
 - [x] Fix redundant closures/conversions/borrows, archive counter, test-module placement and test clock error propagation.
@@ -78,7 +78,7 @@
 
 ### Task 6: Qualification, independent review and publication
 
-**Files:** New execution report and compact qualification artifact under `docs/reviews/`.
+**Files:** New execution report and compact qualification artifact under `docs/history/reviews/`.
 **Interfaces:** All earlier tasks feed exact commands, terminal outcomes, source hashes and remaining external requirements.
 
 - [x] Run formatting, changed-owner verification and the required structural boundary once on final source; schedule Cargo graphs serially.

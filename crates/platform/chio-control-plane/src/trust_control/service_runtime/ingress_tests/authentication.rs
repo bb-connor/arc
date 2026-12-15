@@ -213,3 +213,61 @@ async fn f047_nested_service_contract_rejects_before_body_polling() -> TestResul
     assert_eq!(polls.load(Ordering::SeqCst), 0);
     Ok(())
 }
+
+/// The shipped router composes the route authorizer and the original-byte
+/// reader in front of passport creation. A valid unsigned create body from a
+/// `passport:write` caller passes both and reaches the handler, which answers
+/// with its own named refusal on a service with no issuance authority. A
+/// caller without the scope is refused by the route table before any body
+/// read.
+#[tokio::test]
+async fn passport_create_is_served_to_passport_write_and_refused_without_it() -> TestResult {
+    let body = || {
+        Body::from(
+            serde_json::to_vec(&serde_json::json!({
+                "subjectPublicKey": crate::test_keys::pk1(44),
+                "validityDays": 30,
+            }))
+            .test_unwrap(),
+        )
+    };
+
+    let mut writer = metrics_state("service-secret");
+    writer.config.access = crate::trust_control::caller_credentials::tests::test_access_with_scopes(
+        "writer-secret",
+        &["passport:write"],
+    );
+    let router = super::super::super::build_router(writer);
+    let response = submit(
+        &router,
+        "POST",
+        PASSPORT_CREATE_PATH,
+        Some("Bearer writer-secret"),
+        body(),
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let text = axum::body::to_bytes(response.into_body(), 64 * 1024).await?;
+    let text = String::from_utf8_lossy(&text);
+    assert!(text.contains(CAPABILITY_AUTHORITY_UNAVAILABLE), "{text}");
+
+    let mut reader = metrics_state("service-secret");
+    reader.config.access = crate::trust_control::caller_credentials::tests::test_access_with_scopes(
+        "reader-secret",
+        &["passport:read"],
+    );
+    let router = super::super::super::build_router(reader);
+    let response = submit(
+        &router,
+        "POST",
+        PASSPORT_CREATE_PATH,
+        Some("Bearer reader-secret"),
+        body(),
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let text = axum::body::to_bytes(response.into_body(), 64 * 1024).await?;
+    let text = String::from_utf8_lossy(&text);
+    assert!(text.contains("lacks scope passport:write"), "{text}");
+    Ok(())
+}

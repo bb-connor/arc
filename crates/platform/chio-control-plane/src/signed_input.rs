@@ -4,7 +4,7 @@
 use std::io::Read;
 use std::path::Path;
 
-use chio_core::canonical::UntrustedJsonText;
+use chio_core::canonical::{UntrustedJsonError, UntrustedJsonText};
 use chio_core_types::rng::{Rng, RngError};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -59,6 +59,32 @@ pub(crate) fn read_bounded_with_limit(
         std::io::ErrorKind::Unsupported,
         "signed input requires nonblocking no-follow file reads",
     ))
+}
+
+/// Why a bounded operator document was refused.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum BoundedDocumentError {
+    /// The path is not a readable regular file.
+    #[error("{0}")]
+    Unreadable(std::io::Error),
+    /// The bytes exceed the bound or are not one strict JSON document of the
+    /// target type. Display carries only the reader's static code.
+    #[error("{0}")]
+    Refused(UntrustedJsonError),
+}
+
+/// Read an unsigned operator document: a regular file, no symlink followed,
+/// at most `max_bytes`, decoded through the original-byte reader so that a
+/// member given twice is refused rather than resolved to its last value.
+pub(crate) fn read_bounded_document<T: DeserializeOwned>(
+    path: &Path,
+    max_bytes: usize,
+) -> Result<T, BoundedDocumentError> {
+    let bytes =
+        read_bounded_with_limit(path, max_bytes).map_err(BoundedDocumentError::Unreadable)?;
+    UntrustedJsonText::from_wire(&bytes, max_bytes)
+        .and_then(|input| input.decode_document())
+        .map_err(BoundedDocumentError::Refused)
 }
 
 pub(crate) fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, CliError> {

@@ -259,11 +259,11 @@ fn configure(
     clock: &Arc<SharedClock>,
     config: KernelConfig,
     receipt_path: &std::path::Path,
-    executor: &CallerExecutorIdentityV1,
+    roles: &CallerRoles,
     remote_invocations: &Arc<AtomicU64>,
-    receipt: &PublicKey,
     origins: &Arc<RetainedTestOrigins>,
 ) -> TestResult<ChioKernel> {
+    let (executor, receipt) = (&roles.executor, &roles.receipt);
     let receipt_store = SqliteReceiptStore::open_with_clock(
         receipt_path,
         clock.port(false),
@@ -517,9 +517,8 @@ impl PendingCallers {
                 &clock,
                 config,
                 &receipts,
-                &roles.executor,
+                &roles,
                 &remote_invocations,
-                &roles.receipt,
                 &origins,
             )?;
             let first = prepare_caller(&kernel, &roles, &authority, mode, "a", clock.now())?;
@@ -562,9 +561,8 @@ impl PendingCallers {
             &clock,
             reopened,
             &receipts,
-            &roles.executor,
+            &roles,
             &remote_invocations,
-            &roles.receipt,
             &origins,
         )?;
         let pending = Self {

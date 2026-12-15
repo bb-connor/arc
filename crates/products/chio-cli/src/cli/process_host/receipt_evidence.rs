@@ -152,8 +152,9 @@ impl KernelEvidenceKeys {
     /// (`{"receipt": "pk1..", "capability": "pk1..", "dispatch"?, "checkpoint"?, "swarm"?}`).
     pub(super) fn load(path: &std::path::Path) -> Result<Self, CliError> {
         const FLAG: &str = "--trusted-kernel-keys-file";
-        let text = crate::input::read_text_bounded(path, 64 * 1024)?;
-        let file: KernelKeysFile = serde_json::from_str(&text)
+        const MAX_KERNEL_KEYS_BYTES: usize = 64 * 1024;
+        let bytes = crate::input::read_regular(path, MAX_KERNEL_KEYS_BYTES)?;
+        let file: KernelKeysFile = crate::input::decode(&bytes, MAX_KERNEL_KEYS_BYTES)
             .map_err(|cause| error(format!("{FLAG} is invalid: {cause}")))?;
         let key = |text: &str| {
             PublicKey::from_text(text)
@@ -168,5 +169,51 @@ impl KernelEvidenceKeys {
             optional(file.swarm.as_ref())?,
             FLAG,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chio_core::crypto::Keypair;
+    use chio_test_support::prelude::*;
+
+    fn write(text: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().test_unwrap();
+        let path = dir.path().join("kernel-keys.json");
+        std::fs::write(&path, text).test_unwrap();
+        (dir, path)
+    }
+
+    fn pin(seed: u8) -> String {
+        Keypair::from_seed(&[seed; 32]).public_key().to_text()
+    }
+
+    #[test]
+    fn kernel_keys_file_refuses_a_member_given_twice() {
+        let text = format!(
+            "{{\"receipt\":\"{}\",\"receipt\":\"{}\",\"capability\":\"{}\"}}",
+            pin(1),
+            pin(2),
+            pin(3)
+        );
+        let (_dir, path) = write(&text);
+        let error = KernelEvidenceKeys::load(&path)
+            .err()
+            .test_unwrap()
+            .to_string();
+        assert!(error.contains("signed-json-invalid-input"), "{error}");
+    }
+
+    #[test]
+    fn kernel_keys_file_refuses_an_oversized_file() {
+        let mut text = format!(
+            "{{\"receipt\":\"{}\",\"capability\":\"{}\"}}",
+            pin(1),
+            pin(3)
+        );
+        text.push_str(&" ".repeat(64 * 1024));
+        let (_dir, path) = write(&text);
+        assert!(KernelEvidenceKeys::load(&path).is_err());
     }
 }

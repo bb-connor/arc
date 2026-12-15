@@ -18,9 +18,8 @@ use serde_json::json;
 
 mod support;
 
-const TWO_AGENT_PATH: &str = "../../../arena/scenarios/multi/two_agent_tool_exchange.toml";
-const THREE_AGENT_PATH: &str =
-    "../../../arena/scenarios/multi/three_agent_triangular_delegation.toml";
+const TWO_AGENT_PATH: &str = "scenarios/multi/two_agent_tool_exchange.toml";
+const THREE_AGENT_PATH: &str = "scenarios/multi/three_agent_triangular_delegation.toml";
 
 #[tokio::test]
 async fn two_agent_scenario_runs_under_multi_agent_runtime(

@@ -171,7 +171,7 @@ CI files isolated).
   `scripts/tests/fuzz-budget-hard-halt.test.sh`,
   `.github/workflows/ci.yml`.
 - Defect: the repository contract says PR-time budget gates hard halt while
-  scheduled lanes are advisory (`docs/fuzzing/continuous.md`, both PR
+  scheduled lanes are advisory (`docs/operations/testing/continuous.md`, both PR
   budget-step comments, and the dedicated contract test
   `scripts/tests/fuzz-budget-hard-halt.test.sh`, which rejects an explicit
   warn on those steps). But neither PR budget step sets

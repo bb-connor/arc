@@ -14,13 +14,13 @@ Companion documents: [launch execution plan](launch-execution-plan.md),
 [assurance closeout plan](../superpowers/plans/2026-09-25-security-assurance-closeout.md),
 [engineering excellence addendum](../superpowers/plans/2026-09-26-security-engineering-excellence.md).
 Findings that produced these rules:
-[quality review pass 1](../reviews/2026-09-26-security-code-quality-review.md) (Q series),
-[pass 2](../reviews/2026-09-26-security-code-quality-review-pass-2.md) (R series),
-[performance pass 3](../reviews/2026-09-26-security-performance-review-pass-3.md) (P series),
-[pass 4](../reviews/2026-09-26-security-review-pass-4.md) (S series),
+[quality review pass 1](../history/reviews/2026-09-26-security-code-quality-review.md) (Q series),
+[pass 2](../history/reviews/2026-09-26-security-code-quality-review-pass-2.md) (R series),
+[performance pass 3](../history/reviews/2026-09-26-security-performance-review-pass-3.md) (P series),
+[pass 4](../history/reviews/2026-09-26-security-review-pass-4.md) (S series),
 the [unrepresentable-defects design](../superpowers/specs/2026-09-26-unrepresentable-defects-design.md) (pass 5, T series),
-and the [pass 6](../reviews/2026-09-26-review-validation-pass-6.md) and
-[pass 7](../reviews/2026-09-26-review-validation-pass-7.md) validations, which together
+and the [pass 6](../history/reviews/2026-09-26-review-validation-pass-6.md) and
+[pass 7](../history/reviews/2026-09-26-review-validation-pass-7.md) validations, which together
 corrected twenty-three figures and retracted one finding across the earlier passes.
 
 The organizing principle, from which most rules below are derivable:
