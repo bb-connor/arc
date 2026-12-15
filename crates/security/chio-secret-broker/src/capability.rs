@@ -1,36 +1,19 @@
-use chio_core_types::crypto::{verify_wrapped, verify_wrapped_bytes};
-use chio_core_types::{canonical_json_bytes, CanonicalBytes, SigningBackend};
-use sha2::{Digest, Sha256};
+use chio_core_types::crypto::verify_wrapped;
+use chio_core_types::{sign_wrapped_for_identity, Signer};
 
 use crate::protocol::{BrokerCapabilityBody, SignedBrokerCapability, BROKER_CAPABILITY_SCHEMA};
 use crate::{BrokerError, Result};
 
 pub fn issue_capability(
     body: BrokerCapabilityBody,
-    signer: &dyn SigningBackend,
+    signer: &dyn Signer,
     production: bool,
 ) -> Result<SignedBrokerCapability> {
     body.validate(production)?;
-    let canonical = CanonicalBytes::from_serializable(&body).map_err(|error| {
-        BrokerError::Invariant(format!("capability signing input encoding failed: {error}"))
-    })?;
-    let signed = signer
-        .sign_wrapped_for_identity(&body.issuer, BROKER_CAPABILITY_SCHEMA, &canonical)
-        .map_err(|error| BrokerError::Invariant(format!("capability signing failed: {error}")))?;
-    if signed.public_key != body.issuer
-        || signed.algorithm != body.issuer.algorithm()
-        || verify_wrapped_bytes(
-            &body.issuer,
-            BROKER_CAPABILITY_SCHEMA,
-            &canonical,
-            &signed.signature,
-        )
-        .is_err()
-    {
-        return Err(BrokerError::Invariant(
-            "capability signing backend returned a mismatched identity or signature".to_string(),
-        ));
-    }
+    let (signed, _) =
+        sign_wrapped_for_identity(signer, &body.issuer, BROKER_CAPABILITY_SCHEMA, &body).map_err(
+            |error| BrokerError::Invariant(format!("capability signing failed: {error}")),
+        )?;
     Ok(SignedBrokerCapability {
         body,
         signature: signed.signature,
@@ -45,12 +28,9 @@ pub fn verify_capability(
     production: bool,
 ) -> Result<()> {
     capability.body.validate(production)?;
-    if &capability.body.issuer != trusted_issuer
-        || capability.signature.algorithm() != capability.body.issuer.algorithm()
-        || capability.body.audience != audience
-    {
+    if &capability.body.issuer != trusted_issuer || capability.body.audience != audience {
         return Err(BrokerError::AuthorizationDenied(
-            "broker capability issuer, algorithm, or audience is invalid".to_string(),
+            "broker capability issuer or audience is invalid".to_string(),
         ));
     }
     if now_unix_seconds < capability.body.not_before_unix_seconds
@@ -81,20 +61,18 @@ pub fn verify_capability(
     Ok(())
 }
 
+const CAPABILITY_BODY_DIGEST_DOMAIN: &[u8] = b"chio.secret-broker.capability.body-digest.v1\0";
+
+/// Body identity of the capability. A re-signed capability keeps it.
 pub fn capability_digest(capability: &SignedBrokerCapability) -> Result<String> {
-    let canonical = canonical_json_bytes(capability).map_err(|error| {
-        BrokerError::Invariant(format!("capability canonicalization failed: {error}"))
-    })?;
-    Ok(hex::encode(Sha256::digest(canonical)))
+    crate::body_identity(CAPABILITY_BODY_DIGEST_DOMAIN, &capability.body)
 }
 
 #[cfg(test)]
 mod tests {
-    use chio_core_types::{
-        Ed25519Backend, Error, Keypair, PublicKey, Signature, SigningBackend, SigningMessage,
-        SigningOutcome,
-    };
+    use chio_core_types::{Keypair, PublicKey, SigningMessage, SigningOutcome};
     use chio_test_support::prelude::*;
+    use sha2::{Digest, Sha256};
 
     use super::*;
     use crate::protocol::{
@@ -108,7 +86,7 @@ mod tests {
             issuer: signer.public_key(),
             capability_id: "broker-capability-1".to_string(),
             parent_capability_id: "parent-capability-1".to_string(),
-            subject: Keypair::from_seed(&[2; 32]).public_key(),
+            subject: Keypair::from_seed(&[2; 32]).public_key().id(),
             audience: "broker-service".to_string(),
             issued_at_unix_seconds: 10,
             not_before_unix_seconds: 10,
@@ -144,51 +122,26 @@ mod tests {
             revocation_id: "broker-revocation-1".to_string(),
             proof: ProofBinding {
                 mode: ProofMode::PublicKey,
-                caller_public_key: Keypair::from_seed(&[2; 32]).public_key(),
                 nonce_ttl_seconds: 30,
             },
         }
     }
 
     #[test]
-    fn broker_capability_rejects_weak_key_issuer_forgery() {
+    fn broker_capability_refuses_an_issuer_other_than_the_pin() {
         let signer = Keypair::from_seed(&[1; 32]);
-        let mut body = body(&signer);
-        let mut identity = [0_u8; 32];
-        identity[0] = 1;
-        let weak = PublicKey::from_bytes(&identity).test_expect("identity point");
-        body.issuer = weak.clone();
-        let mut signature = [0_u8; 64];
-        signature[0] = 1;
-        let capability = SignedBrokerCapability {
-            body,
-            signature: Signature::from_bytes(&signature),
-        };
+        let capability = issue_capability(body(&signer), &signer, true).test_expect("issue");
+        let other = Keypair::from_seed(&[3; 32]).public_key();
         assert!(matches!(
-            verify_capability(&capability, &weak, "broker-service", 20, true),
-            Err(BrokerError::InvalidRequest(_))
-        ));
-    }
-
-    #[test]
-    fn broker_capability_refuses_weak_key_caller_at_issuance() {
-        let signer = Keypair::from_seed(&[1; 32]);
-        let mut body = body(&signer);
-        let mut identity = [0_u8; 32];
-        identity[0] = 1;
-        let weak = PublicKey::from_bytes(&identity).test_expect("identity point");
-        body.subject = weak.clone();
-        body.proof.caller_public_key = weak;
-        assert!(matches!(
-            issue_capability(body, &Ed25519Backend::new(signer), true),
-            Err(BrokerError::InvalidRequest(_))
+            verify_capability(&capability, &other, "broker-service", 20, true),
+            Err(BrokerError::AuthorizationDenied(_))
         ));
     }
 
     #[test]
     fn every_body_byte_is_covered_by_canonical_signature() {
         let signer = Keypair::from_seed(&[1; 32]);
-        let backend = Ed25519Backend::new(signer.clone());
+        let backend = signer.clone();
         let capability = issue_capability(body(&signer), &backend, true).test_expect("issue");
         verify_capability(
             &capability,
@@ -205,79 +158,19 @@ mod tests {
         );
     }
 
-    struct AtomicOnlyBackend {
-        keypair: Keypair,
-    }
-
-    impl SigningBackend for AtomicOnlyBackend {
-        fn public_key(&self) -> chio_core_types::Result<PublicKey> {
-            Ok(self.keypair.public_key())
-        }
-
-        fn sign_bytes(&self, _message: SigningMessage<'_>) -> chio_core_types::Result<Signature> {
-            Err(Error::InvalidSignature(
-                "legacy split signing is disabled".to_string(),
-            ))
-        }
-
-        fn sign_bytes_with_identity(
-            &self,
-            message: SigningMessage<'_>,
-        ) -> chio_core_types::Result<SigningOutcome> {
-            Ok(SigningOutcome {
-                public_key: self.keypair.public_key(),
-                algorithm: self.keypair.public_key().algorithm(),
-                signature: Ed25519Backend::new(self.keypair.clone()).sign_bytes(message)?,
-            })
-        }
-    }
-
     struct SelectorCutoverBackend {
         selected_before_sign: Keypair,
         selected_during_sign: Keypair,
     }
 
-    impl SigningBackend for SelectorCutoverBackend {
+    impl Signer for SelectorCutoverBackend {
         fn public_key(&self) -> chio_core_types::Result<PublicKey> {
             Ok(self.selected_before_sign.public_key())
         }
 
-        fn sign_bytes(&self, _message: SigningMessage<'_>) -> chio_core_types::Result<Signature> {
-            Err(Error::InvalidSignature(
-                "legacy split signing is disabled".to_string(),
-            ))
+        fn sign(&self, message: SigningMessage<'_>) -> chio_core_types::Result<SigningOutcome> {
+            Signer::sign(&self.selected_during_sign, message)
         }
-
-        fn sign_bytes_with_identity(
-            &self,
-            message: SigningMessage<'_>,
-        ) -> chio_core_types::Result<SigningOutcome> {
-            Ok(SigningOutcome {
-                public_key: self.selected_during_sign.public_key(),
-                algorithm: self.selected_during_sign.public_key().algorithm(),
-                signature: Ed25519Backend::new(self.selected_during_sign.clone())
-                    .sign_bytes(message)?,
-            })
-        }
-    }
-
-    #[test]
-    fn capability_issuance_uses_atomic_identity_signing() {
-        let keypair = Keypair::from_seed(&[3; 32]);
-        let backend = AtomicOnlyBackend {
-            keypair: keypair.clone(),
-        };
-
-        let capability = issue_capability(body(&keypair), &backend, true).test_expect("issue");
-
-        verify_capability(
-            &capability,
-            &keypair.public_key(),
-            "broker-service",
-            20,
-            true,
-        )
-        .test_expect("verify");
     }
 
     #[test]

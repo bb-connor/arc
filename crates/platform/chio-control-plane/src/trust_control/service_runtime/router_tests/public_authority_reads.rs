@@ -3,12 +3,14 @@
 //! provision a missing database or signing seed.
 
 use super::*;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 use chio_credentials::{
     build_oid4vp_request_transport, Oid4vpVerifierMetadata, PortableJwkSet,
     SignedPublicDiscoveryTransparency, SignedPublicIssuerDiscovery,
 };
 use chio_kernel::AuthorityStoreError;
 use chio_security_types::clock::ClockError;
+use chio_core::crypto::RoleSigner;
 use chio_store_sqlite::SqliteCapabilityAuthority;
 use rusqlite::{Connection, OpenFlags};
 use std::collections::BTreeSet;
@@ -25,8 +27,6 @@ const UNISSUED_TOKEN_REQUEST: &str = r#"{"grantType":"urn:ietf:params:oauth:gran
 enum Surface {
     /// A signed or plain public metadata document.
     Document,
-    /// A generic-market document with its independent signer contract.
-    GenericDocument,
     /// The liveness report, which describes authority availability.
     Health,
     /// Pre-authorized code redemption, refused for an unissued code.
@@ -38,26 +38,45 @@ struct PublicCall {
     path: String,
 }
 
+/// The provisioned authority's enrolled Capability key; no fixture issuer.
+const AUTHORITY_SEED: u8 = 96;
+/// The request signer of fixtures whose authority storage is absent.
+const THROWAWAY_SIGNER_SEED: u8 = 97;
+
 struct PublicAuthorityFixture {
     directory: tempfile::TempDir,
     state: TrustServiceState,
     request_id: String,
+    _issuers: PinnedPassportIssuers,
+    /// The kernel behind a provisioned SQLite authority's issuance source.
+    _authority: Option<chio_kernel::ChioKernel>,
 }
 
 impl PublicAuthorityFixture {
     /// A service whose authority database was provisioned by the writable owner.
+    /// The authority is a one-key SQLite authority for `AUTHORITY_SEED`,
+    /// installed after the passport fixture issuers so its signing lineage
+    /// replaces their verify-only one.
     fn provisioned() -> Result<(Self, PathBuf), Box<dyn std::error::Error>> {
         let directory = chio_test_support::private_tempdir()?;
         let authority_db = directory.path().join("authority.sqlite3");
-        let signer = SqliteCapabilityAuthority::open_with_clock(
-            &authority_db,
-            chio_test_support::clock::clock(),
-        )?
-        .local_keypair()?;
-        let fixture = Self::with_authority(
+        let database = authority_db.clone();
+        let fixture = Self::build(
             directory,
-            |config| config.authority_db_path = Some(authority_db.clone()),
-            &signer,
+            |_| {},
+            move |state| {
+                let at = state.finding_challenge_clock.unix_millis()?.as_secs();
+                let kernel = crate::issuance::test_authority_head::install_single_key_authority(
+                    &mut state.config,
+                    &database,
+                    crate::test_keys::keypair(AUTHORITY_SEED),
+                    Arc::clone(&state.finding_challenge_clock),
+                    at,
+                )?;
+                state.finding_challenge_clock = state.config.authority_clock();
+                Ok(Some(kernel))
+            },
+            &crate::test_keys::capability_signer(AUTHORITY_SEED),
         )?;
         Ok((fixture, authority_db))
     }
@@ -65,7 +84,19 @@ impl PublicAuthorityFixture {
     fn with_authority(
         directory: tempfile::TempDir,
         configure: impl FnOnce(&mut TrustServiceConfig),
-        request_signer: &Keypair,
+        request_signer: &RoleSigner,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::build(directory, configure, |_| Ok(None), request_signer)
+    }
+
+    fn build(
+        directory: tempfile::TempDir,
+        configure: impl FnOnce(&mut TrustServiceConfig),
+        install: impl FnOnce(
+            &mut TrustServiceState,
+        )
+            -> Result<Option<chio_kernel::ChioKernel>, Box<dyn std::error::Error>>,
+        request_signer: &RoleSigner,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let mut state = metrics_state("service-secret");
         state.finding_challenge_clock = chio_test_support::clock::clock();
@@ -75,11 +106,15 @@ impl PublicAuthorityFixture {
         state.config.passport_issuance_offers_file =
             Some(directory.path().join("issuance-offers.json"));
         configure(&mut state.config);
+        let issuers = pin_passport_fixture_issuers(&mut state)?;
+        let authority = install(&mut state)?;
         let request_id = register_oid4vp_request(&state.config, request_signer)?;
         Ok(Self {
             directory,
             state,
             request_id,
+            _issuers: issuers,
+            _authority: authority,
         })
     }
 
@@ -95,14 +130,6 @@ impl PublicAuthorityFixture {
             document(PUBLIC_PASSPORT_DISCOVERY_TRANSPARENCY_PATH),
             document(OID4VP_VERIFIER_METADATA_PATH),
             document(PASSPORT_ISSUER_JWKS_PATH),
-            PublicCall {
-                surface: Surface::GenericDocument,
-                path: PUBLIC_GENERIC_NAMESPACE_PATH.to_string(),
-            },
-            PublicCall {
-                surface: Surface::GenericDocument,
-                path: PUBLIC_GENERIC_LISTINGS_PATH.to_string(),
-            },
             document(&super::super::super::client::path_with_encoded_param(
                 PUBLIC_PASSPORT_OID4VP_REQUEST_PATH,
                 "request_id",
@@ -129,12 +156,10 @@ impl PublicAuthorityFixture {
                 .uri(&call.path)
                 .header("content-type", "application/json")
                 .body(axum::body::Body::from(UNISSUED_TOKEN_REQUEST))?,
-            Surface::Document | Surface::GenericDocument | Surface::Health => {
-                axum::http::Request::builder()
-                    .method("GET")
-                    .uri(&call.path)
-                    .body(axum::body::Body::empty())?
-            }
+            Surface::Document | Surface::Health => axum::http::Request::builder()
+                .method("GET")
+                .uri(&call.path)
+                .body(axum::body::Body::empty())?,
         };
         let response = super::super::build_router(self.state.clone())
             .oneshot(request)
@@ -155,7 +180,7 @@ impl PublicAuthorityFixture {
 
 fn register_oid4vp_request(
     config: &TrustServiceConfig,
-    signer: &Keypair,
+    signer: &RoleSigner,
 ) -> Result<String, Box<dyn std::error::Error>> {
     let request = build_oid4vp_request_for_service(
         config,
@@ -186,7 +211,7 @@ fn excerpt(status: StatusCode, body: &[u8]) -> String {
 /// Why the route did not answer from existing authority state, if it did not.
 fn unserved(call: &PublicCall, status: StatusCode, body: &[u8]) -> Option<String> {
     let served = match call.surface {
-        Surface::Document | Surface::GenericDocument => status == StatusCode::OK,
+        Surface::Document => status == StatusCode::OK,
         Surface::Health => {
             status == StatusCode::OK
                 && health_authority(body)
@@ -239,12 +264,6 @@ impl AuthorityRefusal {
         match call.surface {
             Surface::Health => StatusCode::SERVICE_UNAVAILABLE,
             Surface::TokenRedemption => StatusCode::CONFLICT,
-            Surface::GenericDocument => match self {
-                Self::UninitializedSqlite | Self::MissingSeed => StatusCode::NOT_FOUND,
-                Self::ClockRegression | Self::UnsafeFile | Self::UnsafeParent => {
-                    StatusCode::CONFLICT
-                }
-            },
             Surface::Document if matches!(self, Self::MissingSeed) => match call.path.as_str() {
                 PUBLIC_PASSPORT_ISSUER_DISCOVERY_PATH
                 | PUBLIC_PASSPORT_VERIFIER_DISCOVERY_PATH
@@ -273,7 +292,7 @@ fn unrefused(
         ));
     }
     let refused = match call.surface {
-        Surface::Document | Surface::GenericDocument | Surface::TokenRedemption => {
+        Surface::Document | Surface::TokenRedemption => {
             serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|value| {
                 value == serde_json::json!({"error": refusal.error(call).to_string()})
             })
@@ -463,7 +482,7 @@ async fn public_authority_routes_answer_while_an_authority_writer_holds_the_writ
 
 #[tokio::test]
 async fn public_authority_routes_refuse_absent_storage_without_creating_it() -> TestResult {
-    let throwaway_signer = Keypair::generate();
+    let throwaway_signer = crate::test_keys::capability_signer(THROWAWAY_SIGNER_SEED);
     let mut violations = Vec::new();
 
     let directory = chio_test_support::private_tempdir()?;
@@ -601,15 +620,15 @@ async fn health_reports_an_initialized_authority_as_the_status_owner_does() -> T
 }
 
 fn issuable_passport(issued_at: u64) -> Result<AgentPassport, Box<dyn std::error::Error>> {
-    let subject = Keypair::from_seed(&[93; 32]);
     let scorecard = chio_reputation::compute_local_scorecard(
-        &subject.public_key().to_hex(),
+        &crate::test_keys::key_id(93).to_hex(),
         issued_at,
         &chio_reputation::LocalReputationCorpus::default(),
         &chio_reputation::ReputationConfig::default(),
     );
     let credential = chio_credentials::issue_reputation_credential(
-        &Keypair::from_seed(&[94; 32]),
+        // A pinned passport fixture issuer.
+        &crate::test_keys::capability_signer(94),
         scorecard,
         chio_credentials::ChioCredentialEvidence {
             query: chio_credentials::AttestationWindow {
@@ -673,6 +692,7 @@ async fn token_redemption_redeems_an_issued_code_without_authority_writes() -> T
         None,
         3_600,
         issued_at,
+        &fixture_issuer_keys(),
     )?;
     let offers = fixture
         .state
@@ -712,7 +732,7 @@ async fn token_redemption_redeems_an_issued_code_without_authority_writes() -> T
 
 #[tokio::test]
 async fn public_routes_refuse_absent_authority_with_a_typed_message() -> TestResult {
-    let throwaway_signer = Keypair::generate();
+    let throwaway_signer = crate::test_keys::capability_signer(THROWAWAY_SIGNER_SEED);
     let directory = chio_test_support::private_tempdir()?;
     let absent_db = directory.path().join("authority.sqlite3");
     let fixture = PublicAuthorityFixture::with_authority(
@@ -813,15 +833,6 @@ async fn public_authority_routes_preserve_unsigned_and_unconfigured_contracts() 
                     .values()
                     .all(|configuration| configuration.portable_profile.is_none()));
             }
-            Surface::GenericDocument => {
-                assert_eq!(status, StatusCode::NOT_FOUND);
-                assert_eq!(
-                    serde_json::from_slice::<serde_json::Value>(&body)?,
-                    serde_json::json!({"error": CliError::cli_other_error(
-                    "behavioral feed export requires --authority-seed-file or --authority-db so the export can be signed".to_string(),
-                ).to_string()})
-                );
-            }
             Surface::Document => {
                 let discovery = matches!(
                     call.path.as_str(),
@@ -881,9 +892,9 @@ async fn public_authority_routes_publish_rotation_and_lifecycle() -> TestResult 
     let published = serde_json::from_slice::<PortableJwkSet>(&body)?
         .keys
         .iter()
-        .map(|entry| entry.jwk.to_public_key().map(|key| key.to_hex()))
+        .map(|entry| entry.jwk.to_public_key().map(|key| key.to_text()))
         .collect::<Result<BTreeSet<_>, _>>()?;
-    let expected = [original.public_key.to_hex(), rotated.public_key.to_hex()]
+    let expected = [original.public_key.to_text(), rotated.public_key.to_text()]
         .into_iter()
         .collect::<BTreeSet<_>>();
     assert_eq!(published, expected);
@@ -891,7 +902,7 @@ async fn public_authority_routes_publish_rotation_and_lifecycle() -> TestResult 
     let (status, body) = fixture.get(PUBLIC_PASSPORT_ISSUER_DISCOVERY_PATH).await?;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let discovery: SignedPublicIssuerDiscovery = serde_json::from_slice(&body)?;
-    assert_eq!(discovery.body.signer_public_key, rotated.public_key);
+    assert_eq!(discovery.body.signer, rotated.public_key.id());
     assert_eq!(discovery.body.version, rotated.generation);
 
     writer.revoke_issuer(&original.public_key)?;
@@ -900,11 +911,11 @@ async fn public_authority_routes_publish_rotation_and_lifecycle() -> TestResult 
     let published = serde_json::from_slice::<PortableJwkSet>(&body)?
         .keys
         .iter()
-        .map(|entry| entry.jwk.to_public_key().map(|key| key.to_hex()))
+        .map(|entry| entry.jwk.to_public_key().map(|key| key.to_text()))
         .collect::<Result<BTreeSet<_>, _>>()?;
     assert_eq!(
         published,
-        [rotated.public_key.to_hex()]
+        [rotated.public_key.to_text()]
             .into_iter()
             .collect::<BTreeSet<_>>()
     );
@@ -914,7 +925,7 @@ async fn public_authority_routes_publish_rotation_and_lifecycle() -> TestResult 
         .await?;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let transparency: SignedPublicDiscoveryTransparency = serde_json::from_slice(&body)?;
-    assert_eq!(transparency.body.signer_public_key, rotated.public_key);
+    assert_eq!(transparency.body.signer, rotated.public_key.id());
     Ok(())
 }
 

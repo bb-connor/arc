@@ -49,7 +49,9 @@ fn prepared_recovery_is_not_starved_by_sustained_fresh_ingress() {
         )
         .unwrap_or_else(|error| panic!("stage fairness prepared row: {error}"));
 
-    let mut completed_on_pass = None;
+    // A prepared row is never resumed. Fairness means it still takes the
+    // single slot on the first pass, where it is refused, before fresh rows.
+    let mut attempted_on_pass = None;
     for pass in 0_u8..3 {
         let finding_id = format!("finding-ingress-{pass}");
         let rule_id = format!("rule-ingress-{pass}");
@@ -66,20 +68,25 @@ fn prepared_recovery_is_not_starved_by_sustained_fresh_ingress() {
             Arc::new(RecoveryCoordinator::new(false, false, Arc::clone(&effects))),
             Arc::clone(&clock) as Arc<dyn Clock>,
         );
-        planner
-            .resume_incomplete_pass(1)
-            .unwrap_or_else(|error| panic!("fairness pass {pass}: {error}"));
+        let outcome = planner.resume_incomplete_pass(1);
         let original = store
             .load_attested_finding_response_outbox(&key)
             .unwrap_or_else(|error| panic!("load fairness result: {error}"))
             .unwrap_or_else(|| panic!("fairness result missing"));
-        if completed_on_pass.is_none()
-            && original.completion_state == AttestedFindingResponseCompletionState::Completed
+        if attempted_on_pass.is_none()
+            && original.last_error_code.as_ref().map(ErrorCode::as_str)
+                == Some("active_response.resume_refused")
         {
-            completed_on_pass = Some(pass.saturating_add(1));
+            let refusal = rejected(outcome, "the prepared row must be refused, not resumed");
+            assert_eq!(refusal.code().as_str(), "active_response.resume_refused");
+            attempted_on_pass = Some(pass.saturating_add(1));
         }
+        assert_ne!(
+            original.completion_state,
+            AttestedFindingResponseCompletionState::Completed
+        );
     }
 
-    assert_eq!(completed_on_pass, Some(1));
-    assert!(effects.load(Ordering::Acquire) >= 1);
+    assert_eq!(attempted_on_pass, Some(1));
+    assert_eq!(effects.load(Ordering::Acquire), 0);
 }

@@ -14,6 +14,7 @@ use chio_core_types::session::{
     EnterpriseIdentityContext, OAuthBearerFederatedClaims, OAuthBearerSessionAuthInput,
     OperationContext, RequestId, SessionAuthContext, SessionOperation, ToolCallOperation,
 };
+use chio_core_types::{AuthorityRole, RoleSigner};
 use chio_flow::CategoryLabelMap;
 use chio_kernel::admission_operation::{
     AdmissionIdentifier, AdmissionOperationId, AdmissionOperationState, AdmissionOperationStore,
@@ -307,7 +308,8 @@ impl DurableStore {
         let agent = Keypair::generate();
         let capability =
             kernel.issue_capability(&agent.public_key(), scope(TENANT_SERVER, TENANT_TOOL), 300)?;
-        let session = kernel.open_session(agent.public_key().to_hex(), vec![capability.clone()])?;
+        let session =
+            kernel.open_session(agent.public_key().id().to_hex(), vec![capability.clone()])?;
         kernel.set_session_auth_context(
             &session,
             SessionAuthContext::streamable_http_oauth_bearer_with_claims(
@@ -340,7 +342,7 @@ impl DurableStore {
             &OperationContext::new(
                 session,
                 RequestId::new(request_id),
-                agent.public_key().to_hex(),
+                agent.public_key().id().to_hex(),
             ),
             &SessionOperation::ToolCall(Box::new(operation)),
         )?;
@@ -404,7 +406,7 @@ impl DurableStore {
                 },
                 trusted_receipt_signer: Keypair::from_seed(&[35; 32]).public_key(),
             },
-            Arc::new(Ed25519Backend::new(Keypair::from_seed(&[34; 32]))),
+            Arc::new(Keypair::from_seed(&[34; 32])),
             "broker-revocation-domain".into(),
             &verifier,
         )?);
@@ -457,11 +459,7 @@ impl DurableStore {
         body.not_before_unix_seconds = now;
         body.expires_at_unix_seconds = now + 300;
         body.proof.nonce_ttl_seconds = 300;
-        execute.capability = issue_capability(
-            body,
-            &Ed25519Backend::new(Keypair::from_seed(&[31; 32])),
-            true,
-        )?;
+        execute.capability = issue_capability(body, &Keypair::from_seed(&[31; 32]), true)?;
         execute.invocation_id = request_id.into();
         execute.proof = issue_request_proof(
             &execute.capability,
@@ -473,7 +471,7 @@ impl DurableStore {
         let context = SecurityInvocationContext::v1(SecurityInvocationContextV1::new(
             TenantId::new("broker-selection-tenant")?,
             SessionId::new("broker-selection-session")?,
-            PrincipalId::new(caller.public_key().to_hex())?,
+            PrincipalId::new(caller.public_key().id().to_hex())?,
             IsolationEpochId::new("broker-selection-epoch")?,
             LineageId::new(&parent.id)?,
             1,
@@ -525,7 +523,7 @@ impl NativeBroker {
         let request: ToolCallRequest = serde_json::from_value(json!({
             "request_id": execute.invocation_id, "capability": self.parent,
             "tool_name": BROKER_TOOL, "server_id": BROKER_SERVER,
-            "agent_id": self.caller.public_key().to_hex(), "arguments": execute,
+            "agent_id": self.caller.public_key().id().to_hex(), "arguments": execute,
             "supplemental_authorization": {
                 "signed_extension": String::from_utf8(canonical_json_bytes(execute)?)?,
             },
@@ -765,7 +763,8 @@ fn initialize_native(
 }
 
 fn manifests() -> TestResult<Arc<VerifiedManifestRegistry>> {
-    let signer = Keypair::from_seed(&[73; 32]);
+    let key = Keypair::from_seed(&[73; 32]);
+    let signer = RoleSigner::new(AuthorityRole::Manifest, Arc::new(key.clone()));
     let manifest = ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.into(),
         server_id: BROKER_SERVER.into(),
@@ -789,7 +788,7 @@ fn manifests() -> TestResult<Arc<VerifiedManifestRegistry>> {
         }],
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: signer.public_key().to_hex(),
+        signer: key.public_key().id(),
     };
     let policy = AuthoritativeToolPolicy::new(
         vec![InformationLabel::bottom()],
@@ -799,7 +798,7 @@ fn manifests() -> TestResult<Arc<VerifiedManifestRegistry>> {
     let mut registry = VerifiedManifestRegistry::default();
     registry.register(
         sign_manifest(&manifest, &signer)?,
-        &signer.public_key(),
+        &key.public_key(),
         &BTreeMap::from([(BROKER_TOOL.into(), policy)]),
         &BTreeMap::from([(BROKER_TOOL.into(), RuntimeToolTopology::remote())]),
     )?;

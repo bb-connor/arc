@@ -88,7 +88,8 @@ impl FiscalEnrollment {
         }
     }
 
-    pub(crate) fn keys(&self) -> &dyn RoleKeyResolver {
+    /// The pinned role-key resolver this enrollment was built from.
+    pub fn keys(&self) -> &dyn RoleKeyResolver {
         self.keys.as_ref()
     }
 }

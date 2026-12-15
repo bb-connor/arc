@@ -94,13 +94,11 @@ fn response_process_child() -> TestResult {
     let clock = Arc::new(FixedClock(now.max(row.next_attempt_at_unix_ms)));
     let operator = Keypair::from_seed(&[0x81; 32]);
     let executor = Keypair::from_seed(&[0x82; 32]);
-    let submission = Keypair::from_seed(&[0x84; 32]);
     let threshold = Keypair::from_seed(&[0x85; 32]);
     let runtime = build_real_adapter_runtime(
         &paths,
         &operator,
         &executor,
-        &submission,
         &threshold,
         &from_field(&value, "threshold")?,
         &finding,
@@ -113,7 +111,6 @@ fn response_process_child() -> TestResult {
         from_field(&value, "capability")?,
         from_field(&value, "intent")?,
         from_field(&value, "proof")?,
-        from_field(&value, "attestation")?,
         from_field(&value, "proposal")?,
         from_field(&value, "tokens")?,
     );
@@ -137,10 +134,7 @@ fn response_process_child() -> TestResult {
     let planner = recovery_planner(
         state,
         &[finding],
-        Arc::new(DryRunFixturePolicy {
-            artifacts,
-            authority: submission.public_key(),
-        }),
+        Arc::new(DryRunFixturePolicy { artifacts }),
         coordinator,
         clock,
     );
@@ -191,7 +185,7 @@ fn response_simulation_process_death_preserves_exact_report_and_terminal_outbox(
             "threshold": fixture.threshold_requirement,
             "artifact_ref": payload.artifact_ref, "capability": payload.operator_capability,
             "intent": payload.governed_intent, "proof": payload.submission_proof,
-            "attestation": payload.authority_attestation, "proposal": payload.threshold_proposal,
+            "proposal": payload.threshold_proposal,
             "tokens": payload.approval_tokens,
         });
         std::fs::write(root.join("case.json"), serde_json::to_vec(&value)?)?;

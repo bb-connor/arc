@@ -4,6 +4,7 @@
 use super::*;
 use crate::certify::revocation_capacity as certification_fixture;
 use crate::passport_verifier::revocation_capacity_tests as passport_fixture;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 use crate::signed_input::REVOCATION_REASON_LIMIT_BYTES as REASON_LIMIT;
 use axum::body::{to_bytes, Body};
 use axum::http::Request;
@@ -200,6 +201,7 @@ async fn a_revocation_while_another_writer_holds_the_registry_is_busy_and_change
             &passport,
             passport_fixture::PUBLISHED_AT,
             Default::default(),
+            &fixture_issuer_keys(),
         )
     })?;
     let certifications = directory.path().join("certifications.json");

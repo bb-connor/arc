@@ -352,7 +352,7 @@ fn add_route_plan_binding(
             "attenuationDecision": "accepted",
             "policyDigest": policy_digest,
             "expiresAtUnixMs": 1800000300000_u64,
-            "issuer": format!("did:chio:{}", route_plan_signing_key.public_key().to_hex())
+            "issuer": format!("did:chio:{}", route_plan_signing_key.public_key().id().to_hex())
         });
         route_plan["signature"] =
             Value::String(sign_runtime_route_plan(route_plan, &route_plan_signing_key));
@@ -373,7 +373,7 @@ fn add_policy_activation_receipt(
         "activation_mode": "hot_reload",
         "narrowing_or_widening": narrowing_or_widening,
         "migration_rule": "remint_existing_authority",
-        "issuer": format!("did:chio:{}", signing_key.public_key().to_hex())
+        "issuer": format!("did:chio:{}", signing_key.public_key().id().to_hex())
     });
     receipt["signature"] = Value::String(sign_policy_activation_receipt(&receipt, &signing_key));
     let receipt_bytes =
@@ -424,7 +424,7 @@ fn add_attack_simulation_report(
         "chaos_knobs": ["policy_reload"],
         "status": status,
         "simulator_version_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-        "issuer": format!("did:chio:{}", signing_key.public_key().to_hex())
+        "issuer": format!("did:chio:{}", signing_key.public_key().id().to_hex())
     });
     report["signature"] = Value::String(sign_attack_simulation_report(&report, &signing_key));
     let report_bytes = serde_json::to_vec_pretty(&report).test_expect("attack report serializes");
@@ -473,7 +473,7 @@ fn add_chaos_run_report(
         "deterministic_seed_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
         "status": status,
         "runner_version_digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-        "issuer": format!("did:chio:{}", signing_key.public_key().to_hex())
+        "issuer": format!("did:chio:{}", signing_key.public_key().id().to_hex())
     });
     report["signature"] = Value::String(sign_chaos_run_report(&report, &signing_key));
     let report_bytes = serde_json::to_vec_pretty(&report).test_expect("chaos report serializes");
@@ -555,7 +555,7 @@ fn add_second_runtime_attempt_without_terminal_receipt(
     let sandbox_signing_key = Keypair::from_seed(&[44u8; 32]);
     sandbox["attester"] = Value::String(format!(
         "did:chio:{}",
-        sandbox_signing_key.public_key().to_hex()
+        sandbox_signing_key.public_key().id().to_hex()
     ));
     sandbox["signature"] = Value::String(sign_sandbox_attestation(&sandbox, &sandbox_signing_key));
 
@@ -698,7 +698,10 @@ fn sign_revocation_freshness(value: &Value, keypair: &Keypair) -> String {
 
 fn sign_runtime_lease_with_fixture_authority(value: &mut Value) {
     let signing_key = Keypair::from_seed(&[46u8; 32]);
-    value["issuer"] = Value::String(format!("did:chio:{}", signing_key.public_key().to_hex()));
+    value["issuer"] = Value::String(format!(
+        "did:chio:{}",
+        signing_key.public_key().id().to_hex()
+    ));
     value["signature"] = Value::String(sign_execution_lease(value, &signing_key));
 }
 
@@ -915,7 +918,7 @@ fn sign_tool_server_ack(value: &Value, keypair: &Keypair) -> String {
 
 fn sign_runtime_terminal_receipt_with_fixture_kernel(value: &mut Value) {
     let signing_key = Keypair::from_seed(&[23u8; 32]);
-    value["kernel_key"] = Value::String(signing_key.public_key().to_hex());
+    value["kernel_key"] = Value::String(signing_key.public_key().id().to_hex());
     value["signature"] = Value::String(sign_runtime_terminal_receipt(value, &signing_key));
 }
 
@@ -1380,8 +1383,10 @@ fn side_effecting_runtime_claim_rejects_tampered_revocation_signature() {
         &mut bundle,
         "revocation-freshness-proof.json",
         |freshness| {
-            freshness["oracle_id"] =
-                Value::String(format!("did:chio:{}", signing_key.public_key().to_hex()));
+            freshness["oracle_id"] = Value::String(format!(
+                "did:chio:{}",
+                signing_key.public_key().id().to_hex()
+            ));
             freshness["signature"] =
                 Value::String(sign_revocation_freshness(freshness, &signing_key));
         },
@@ -1410,8 +1415,10 @@ fn side_effecting_runtime_claim_rejects_untrusted_revocation_oracle() {
         &mut bundle,
         "revocation-freshness-proof.json",
         |freshness| {
-            freshness["oracle_id"] =
-                Value::String(format!("did:chio:{}", signing_key.public_key().to_hex()));
+            freshness["oracle_id"] = Value::String(format!(
+                "did:chio:{}",
+                signing_key.public_key().id().to_hex()
+            ));
             freshness["signature"] =
                 Value::String(sign_revocation_freshness(freshness, &signing_key));
         },
@@ -1523,8 +1530,10 @@ fn side_effecting_runtime_claim_rejects_tampered_sandbox_signature() {
     let signing_key = Keypair::from_seed(&[44u8; 32]);
     let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
     update_artifact(&mut bundle, "sandbox-attestation.json", |sandbox| {
-        sandbox["attester"] =
-            Value::String(format!("did:chio:{}", signing_key.public_key().to_hex()));
+        sandbox["attester"] = Value::String(format!(
+            "did:chio:{}",
+            signing_key.public_key().id().to_hex()
+        ));
         sandbox["signature"] = Value::String(sign_sandbox_attestation(sandbox, &signing_key));
     });
     update_artifact(&mut bundle, "sandbox-attestation.json", |sandbox| {
@@ -1544,8 +1553,10 @@ fn side_effecting_runtime_claim_rejects_untrusted_sandbox_attester() {
     let signing_key = Keypair::from_seed(&[92u8; 32]);
     let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
     update_artifact(&mut bundle, "sandbox-attestation.json", |sandbox| {
-        sandbox["attester"] =
-            Value::String(format!("did:chio:{}", signing_key.public_key().to_hex()));
+        sandbox["attester"] = Value::String(format!(
+            "did:chio:{}",
+            signing_key.public_key().id().to_hex()
+        ));
         sandbox["signature"] = Value::String(sign_sandbox_attestation(sandbox, &signing_key));
     });
 
@@ -1561,15 +1572,17 @@ fn side_effecting_runtime_claim_rejects_untrusted_sandbox_attester() {
 fn side_effecting_runtime_claim_rejects_tampered_tool_server_ack_signature() {
     let sandbox_key = Keypair::from_seed(&[44u8; 32]);
     let ack_key = Keypair::from_seed(&[45u8; 32]);
-    let tool_server_id = format!("did:chio:{}", ack_key.public_key().to_hex());
+    let tool_server_id = format!("did:chio:{}", ack_key.public_key().id().to_hex());
     let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
     update_artifact(&mut bundle, "execution-lease.json", |lease| {
         lease["tool_server_id"] = Value::String(tool_server_id.clone());
     });
     update_artifact(&mut bundle, "sandbox-attestation.json", |sandbox| {
         sandbox["tool_server_id"] = Value::String(tool_server_id.clone());
-        sandbox["attester"] =
-            Value::String(format!("did:chio:{}", sandbox_key.public_key().to_hex()));
+        sandbox["attester"] = Value::String(format!(
+            "did:chio:{}",
+            sandbox_key.public_key().id().to_hex()
+        ));
         sandbox["signature"] = Value::String(sign_sandbox_attestation(sandbox, &sandbox_key));
     });
     update_artifact(&mut bundle, "tool-server-ack.json", |ack| {
@@ -1592,7 +1605,7 @@ fn side_effecting_runtime_claim_rejects_tampered_tool_server_ack_signature() {
 fn side_effecting_runtime_claim_rejects_untrusted_tool_server_ack() {
     let ack_key = Keypair::from_seed(&[47u8; 32]);
     let sandbox_key = Keypair::from_seed(&[44u8; 32]);
-    let tool_server_id = format!("did:chio:{}", ack_key.public_key().to_hex());
+    let tool_server_id = format!("did:chio:{}", ack_key.public_key().id().to_hex());
     let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
     update_artifact(&mut bundle, "execution-lease.json", |lease| {
         lease["tool_server_id"] = Value::String(tool_server_id.clone());
@@ -1617,15 +1630,17 @@ fn side_effecting_runtime_claim_rejects_untrusted_tool_server_ack() {
 fn side_effecting_runtime_claim_rejects_forged_tool_server_bound_by_unsigned_lease() {
     let sandbox_key = Keypair::from_seed(&[44u8; 32]);
     let forged_ack_key = Keypair::from_seed(&[47u8; 32]);
-    let forged_tool_server_id = format!("did:chio:{}", forged_ack_key.public_key().to_hex());
+    let forged_tool_server_id = format!("did:chio:{}", forged_ack_key.public_key().id().to_hex());
     let mut bundle = load_runtime_security_fixture("valid-side-effecting-call");
     update_artifact(&mut bundle, "execution-lease.json", |lease| {
         lease["tool_server_id"] = Value::String(forged_tool_server_id.clone());
     });
     update_artifact(&mut bundle, "sandbox-attestation.json", |sandbox| {
         sandbox["tool_server_id"] = Value::String(forged_tool_server_id.clone());
-        sandbox["attester"] =
-            Value::String(format!("did:chio:{}", sandbox_key.public_key().to_hex()));
+        sandbox["attester"] = Value::String(format!(
+            "did:chio:{}",
+            sandbox_key.public_key().id().to_hex()
+        ));
         sandbox["signature"] = Value::String(sign_sandbox_attestation(sandbox, &sandbox_key));
     });
     update_artifact(&mut bundle, "tool-server-ack.json", |ack| {

@@ -823,15 +823,15 @@ fn wasmtime_fuel_consumed_tracked_on_wasm_guard() {
     let capability = chio_core::capability::token::CapabilityToken::sign(
         chio_core::capability::token::CapabilityTokenBody {
             id: "cap-fuel-test".to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: chio_core::capability::scope::ChioScope::default(),
             issued_at: 0,
             expires_at: u64::MAX,
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &issuer,
+        &chio_core::crypto::RoleSigner::new(chio_core::crypto::AuthorityRole::Capability, std::sync::Arc::new(issuer.clone())),
     )
     .unwrap();
     let scope = chio_core::capability::scope::ChioScope::default();

@@ -193,3 +193,173 @@ fn signed_workload_binding_must_be_expected_present_and_exact(
     assert!(mismatch(validate(&bound, Some(&other_binding))));
     Ok(())
 }
+
+/// Records every policy call and answers with a fixed decision.
+/// One recorded request: subject id, canonical scope bytes and TTL.
+/// `ChioScope` has no equality, so the canonical form is compared.
+type IssuanceCall = (chio_core::crypto::KeyId, Vec<u8>, u64);
+
+fn scope_bytes(scope: &ChioScope) -> Vec<u8> {
+    chio_core::canonical_json_bytes(scope)
+        .unwrap_or_else(|error| panic!("scope canonicalization failed: {error}"))
+}
+
+struct RecordingIssuancePolicy {
+    allow: bool,
+    calls: Mutex<Vec<IssuanceCall>>,
+}
+
+impl RecordingIssuancePolicy {
+    fn new(allow: bool) -> Arc<Self> {
+        Arc::new(Self {
+            allow,
+            calls: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn calls(&self) -> Vec<IssuanceCall> {
+        self.calls
+            .lock()
+            .unwrap_or_else(|_| panic!("policy calls poisoned"))
+            .clone()
+    }
+}
+
+impl crate::CapabilityIssuancePolicy for RecordingIssuancePolicy {
+    fn authorize(
+        &self,
+        subject: &PublicKey,
+        scope: &ChioScope,
+        ttl_seconds: u64,
+    ) -> Result<(), KernelError> {
+        let scope = chio_core::canonical_json_bytes(scope).map_err(|error| {
+            KernelError::CapabilityIssuanceDenied(format!("scope canonicalization: {error}"))
+        })?;
+        self.calls
+            .lock()
+            .map_err(|_| KernelError::CapabilityIssuanceDenied("policy poisoned".into()))?
+            .push((subject.id(), scope, ttl_seconds));
+        if self.allow {
+            Ok(())
+        } else {
+            Err(KernelError::CapabilityIssuanceDenied(
+                "issuance policy refused".into(),
+            ))
+        }
+    }
+}
+
+/// Counts every signature the Capability slot makes.
+struct CountingCapabilitySigner {
+    inner: Keypair,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl chio_core_types::crypto::Signer for CountingCapabilitySigner {
+    fn public_key(&self) -> chio_core::error::Result<PublicKey> {
+        chio_core_types::crypto::Signer::public_key(&self.inner)
+    }
+
+    fn sign(
+        &self,
+        message: chio_core_types::crypto::SigningMessage<'_>,
+    ) -> chio_core::error::Result<chio_core_types::crypto::SigningOutcome> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        chio_core_types::crypto::Signer::sign(&self.inner, message)
+    }
+}
+
+fn kernel_with_counting_capability_slot() -> (ChioKernel, Arc<CountingCapabilitySigner>) {
+    use crate::kernel::authorities::{AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec};
+    use chio_core_types::crypto::RoleSigner;
+    let counting = Arc::new(CountingCapabilitySigner {
+        inner: make_keypair(),
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let fresh = |role| RoleSigner::new(role, Arc::new(make_keypair()));
+    let authorities = KernelAuthorities::new(
+        KernelAuthoritiesSpec {
+            receipt: fresh(AuthorityRole::Receipt),
+            dispatch: fresh(AuthorityRole::Dispatch),
+            capability: RoleSigner::new(AuthorityRole::Capability, counting.clone()),
+            checkpoint: Some(fresh(AuthorityRole::Checkpoint)),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        AuthorityProfile::Checkpointing,
+    )
+    .unwrap_or_else(|error| panic!("install counting Capability slot: {error}"));
+    let mut config = make_config();
+    config.authorities = Arc::new(authorities);
+    (make_kernel(config), counting)
+}
+
+#[test]
+fn issuance_policy_denial_refuses_both_paths_before_signing_or_recording(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (mut kernel, signer) = kernel_with_counting_capability_slot();
+    let attempted = Arc::new(AtomicBool::new(false));
+    kernel.set_receipt_store(Box::new(SnapshotTrackingDeadWriterStore {
+        snapshot_attempted: attempted.clone(),
+        fail_snapshots: Arc::new(AtomicBool::new(true)),
+    }))?;
+    let policy = RecordingIssuancePolicy::new(false);
+    kernel.set_capability_issuance_policy(policy.clone());
+    let subject = make_keypair().public_key();
+    let denied = |result: Result<CapabilityToken, KernelError>| {
+        matches!(
+            result,
+            Err(KernelError::CapabilityIssuanceDenied(reason))
+                if reason == "issuance policy refused"
+        )
+    };
+
+    assert!(denied(kernel.issue_capability(
+        &subject,
+        ChioScope::default(),
+        60
+    )));
+
+    let checks = Arc::new(FreezeChecks::default());
+    kernel.set_capability_issuance_admission_authority(checks.clone())?;
+    let context = issuance_security_context(&subject);
+    assert!(denied(kernel.issue_capability_with_security_context(
+        &subject,
+        ChioScope::default(),
+        90,
+        &context
+    )));
+
+    assert_eq!(
+        policy.calls(),
+        vec![
+            (subject.id(), scope_bytes(&ChioScope::default()), 60),
+            (subject.id(), scope_bytes(&ChioScope::default()), 90)
+        ]
+    );
+    // The freeze check runs first; the denial stops before the second one.
+    checks.assert_checks(&context, 1);
+    assert_eq!(signer.calls.load(Ordering::SeqCst), 0);
+    assert!(!attempted.load(Ordering::SeqCst));
+    Ok(())
+}
+
+#[test]
+fn allowing_issuance_policy_sees_the_exact_request_and_issuance_proceeds(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let (mut kernel, signer) = kernel_with_counting_capability_slot();
+    let policy = RecordingIssuancePolicy::new(true);
+    kernel.set_capability_issuance_policy(policy.clone());
+    let subject = make_keypair().public_key();
+    let issuer = selected_issuer(&kernel);
+
+    let token = kernel.issue_capability(&subject, ChioScope::default(), 45)?;
+
+    assert!(token.verify_signature(&issuer)?);
+    assert_eq!(
+        policy.calls(),
+        vec![(subject.id(), scope_bytes(&ChioScope::default()), 45)]
+    );
+    assert_eq!(signer.calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}

@@ -15,7 +15,7 @@ pub(super) fn clone_resolved(
 pub(super) struct SettledPurchase {
     pub(super) purchase_key: String,
     pub(super) record: SignedFindingPurchaseRecord,
-    pub(super) record_envelope_sha256: String,
+    pub(super) record_ref: SignedBodyRef,
     pub(super) bid_request: SignedBidRequest,
     pub(super) accepted_bid: SignedAcceptedBid,
     pub(super) reservation_receipt: SignedReservationReceipt,
@@ -48,8 +48,8 @@ pub(super) fn settled_delivery_evidence(
             media_type_check: FindingMediaTypeCheck::Matched,
             settlement_mode: FindingDeliverySettlementMode::LocalReversibleHold,
             status_proof: None,
-            accepted_bid_envelope_sha256: record.accepted_bid_envelope_sha256.clone(),
-            venue_admission_envelope_sha256: record.venue_admission_envelope_sha256.clone(),
+            accepted_bid_envelope_sha256: record.accepted_bid_ref.to_hex(),
+            venue_admission_envelope_sha256: record.venue_admission_ref.to_hex(),
             reservation_id: reservation_id.to_owned(),
             purchase_intent_id: record.purchase_intent_id.clone(),
             authoritative_payment_operation_id: record
@@ -78,12 +78,9 @@ pub(super) fn settled_delivery_evidence(
         Some(metadata),
     )?;
     let leaves = vec![canonical_json_bytes(&receipt)?];
-    let checkpoint = build_checkpoint(1, 1, 1, &leaves, &delivery_log_signer())?;
+    let checkpoint = log_checkpoint(1, 1, 1, &leaves, &delivery_log_signer())?;
     let receipt = resolve(receipt, &leaves, 0, 1, 1)?;
-    let checkpoint_transparency = build_checkpoint_transparency(
-        core::slice::from_ref(&checkpoint),
-        std::slice::from_ref(&checkpoint.body.kernel_key),
-    )?;
+    let checkpoint_transparency = log_transparency(&checkpoint, &delivery_log_signer())?;
     let profile = verifier_profile()?;
     let delivery_policy = profile
         .body
@@ -101,7 +98,7 @@ pub(super) fn settled_delivery_evidence(
             revoked_from: None,
             observed_at: NOW,
         },
-        &keypair(37),
+        &schema_signer(37, FindingAuthorityStatus::SCHEMA_ID),
     )?;
     Ok(SettledDeliveryEvidence {
         receipt,
