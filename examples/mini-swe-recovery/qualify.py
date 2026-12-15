@@ -229,7 +229,7 @@ def exercise(binary, directory, image, worker_image=None):
                 "verify",
                 "--input",
                 directory / "receipts.ndjson",
-                "--trusted-kernel-pubkey",
+                "--trusted-receipt-key",
                 directory / "kernel.pub",
                 "--json",
             )

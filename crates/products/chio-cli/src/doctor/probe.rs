@@ -58,7 +58,7 @@ impl ProbeContext {
 /// Report emitted by a single probe.
 #[derive(Debug, Clone, Serialize)]
 pub struct ProbeReport {
-    /// Stable probe identifier, e.g. `toolchain`, `oci`, `cosign`.
+    /// Stable probe identifier, e.g. `toolchain`, `oci`, `otel`.
     pub probe: &'static str,
     /// Severity of this run.
     pub severity: ProbeSeverity,

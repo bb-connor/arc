@@ -305,7 +305,7 @@ def verify(binary, directory):
         "verify",
         "--input",
         directory / "receipts.ndjson",
-        "--trusted-kernel-pubkey",
+        "--trusted-receipt-key",
         directory / "kernel.pub",
     )
     assert checked["receipts_verified"] == len(receipts)

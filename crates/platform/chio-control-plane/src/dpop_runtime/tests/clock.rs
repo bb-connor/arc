@@ -22,6 +22,7 @@ fn initializer_preserves_supplied_clock_errors_without_registration() -> TestRes
     let directory = crate::durable_admission::private_tempdir()?;
     let runtime = DurableAdmissionRuntime::open_with_clock(
         &directory.path().join("authority.db"),
+        &crate::test_keys::durable_kernel_keypair().public_key(),
         fixture_clock(),
     )?;
     let store = runtime
@@ -71,6 +72,7 @@ fn owning_store_clock_faults_refuse_initialization_and_serving_without_mutation(
         let clock = Arc::new(ScriptedClock(Mutex::new(Ok(initial))));
         let runtime = DurableAdmissionRuntime::open_with_clock(
             &directory.path().join("authority.db"),
+            &crate::test_keys::durable_kernel_keypair().public_key(),
             clock.clone(),
         )?;
         let store = runtime

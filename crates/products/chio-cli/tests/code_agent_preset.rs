@@ -436,6 +436,7 @@ fn inbound_authority_check_signs_with_its_owned_subject_key() {
         let clock = chio_test_support::clock::clock();
         let runtime = chio_control_plane::DurableAdmissionRuntime::open_with_clock(
             &session_db,
+            &chio_control_plane::test_keys::durable_kernel_keypair().public_key(),
             clock.clone(),
         )
         .unwrap();

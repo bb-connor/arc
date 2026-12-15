@@ -16,6 +16,7 @@ fn serving_dpop_load_refuses_missing_authority_without_creating_one() -> TestRes
     let directory = crate::durable_admission::private_tempdir()?;
     let runtime = DurableAdmissionRuntime::open_with_clock(
         &directory.path().join("authority.db"),
+        &crate::test_keys::durable_kernel_keypair().public_key(),
         fixture_clock(),
     )?;
     let store = runtime
@@ -40,13 +41,21 @@ fn initialized_dpop_authority_survives_reopen_without_replacement() -> TestResul
     let database = directory.path().join("authority.db");
     let id = AdmissionIdentifier::try_new("dpop_authority", "serving")?;
     let expected = {
-        let runtime = DurableAdmissionRuntime::open_with_clock(&database, fixture_clock())?;
+        let runtime = DurableAdmissionRuntime::open_with_clock(
+            &database,
+            &crate::test_keys::durable_kernel_keypair().public_key(),
+            fixture_clock(),
+        )?;
         let store = runtime
             .local_authority_store()
             .ok_or("missing local store")?;
         initialize_local_dpop_authority(&store, &id, &DpopConfig::default(), fixture_clock())?
     };
-    let runtime = DurableAdmissionRuntime::open_with_clock(&database, fixture_clock())?;
+    let runtime = DurableAdmissionRuntime::open_with_clock(
+        &database,
+        &crate::test_keys::durable_kernel_keypair().public_key(),
+        fixture_clock(),
+    )?;
     let store = runtime
         .local_authority_store()
         .ok_or("missing local store")?;
@@ -78,6 +87,7 @@ fn dpop_initialization_refuses_to_replace_an_unactivated_source() -> TestResult 
     let directory = crate::durable_admission::private_tempdir()?;
     let runtime = DurableAdmissionRuntime::open_with_clock(
         &directory.path().join("authority.db"),
+        &crate::test_keys::durable_kernel_keypair().public_key(),
         fixture_clock(),
     )?;
     let store = runtime
@@ -144,6 +154,7 @@ fn invalid_freshness_neither_registers_nor_replaces_an_authority() -> TestResult
     let directory = crate::durable_admission::private_tempdir()?;
     let runtime = DurableAdmissionRuntime::open_with_clock(
         &directory.path().join("authority.db"),
+        &crate::test_keys::durable_kernel_keypair().public_key(),
         fixture_clock(),
     )?;
     let store = runtime

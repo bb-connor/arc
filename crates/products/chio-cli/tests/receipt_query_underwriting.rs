@@ -141,20 +141,7 @@ fn test_underwriting_policy_input_export_surfaces() {
         ])
         .output()
         .expect("run underwriting input CLI");
-    assert!(
-        cli_output.status.success(),
-        "underwriting input CLI failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&cli_output.stdout),
-        String::from_utf8_lossy(&cli_output.stderr)
-    );
-    let cli_input: SignedUnderwritingPolicyInput =
-        serde_json::from_slice(&cli_output.stdout).expect("parse underwriting input CLI json");
-    assert!(cli_input
-        .verify_signature(&cli_input.signer_key)
-        .expect("verify underwriting input CLI signature"));
-    assert_eq!(cli_input.body.schema, "chio.underwriting.policy-input.v1");
-    assert_eq!(cli_input.body.receipts.matching_receipts, 1);
-    assert_eq!(cli_input.signer_key, input.signer_key);
+    assert_local_export_refused(&cli_output);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -768,17 +755,8 @@ fn test_underwriting_decision_issue_and_list_surfaces() {
         ])
         .output()
         .expect("run underwriting decision issue CLI");
-    assert!(
-        cli_issue.status.success(),
-        "underwriting decision issue CLI failed\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&cli_issue.stdout),
-        String::from_utf8_lossy(&cli_issue.stderr)
-    );
-    let cli_decision: SignedUnderwritingDecision =
-        serde_json::from_slice(&cli_issue.stdout).expect("parse underwriting decision issue CLI");
-    assert!(cli_decision
-        .verify_signature(&cli_decision.signer_key)
-        .expect("verify underwriting decision issue CLI signature"));
+
+    assert_local_export_refused(&cli_issue);
 
     let cli_list = Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
@@ -805,10 +783,6 @@ fn test_underwriting_decision_issue_and_list_surfaces() {
     let cli_list_report: UnderwritingDecisionListReport =
         serde_json::from_slice(&cli_list.stdout).expect("parse underwriting decision list CLI");
     assert_eq!(cli_list_report.summary.matching_decisions, 2);
-    assert!(cli_list_report
-        .decisions
-        .iter()
-        .any(|row| row.decision.body.decision_id == cli_decision.body.decision_id));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

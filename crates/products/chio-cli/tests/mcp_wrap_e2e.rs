@@ -160,8 +160,7 @@ fn e2e_wrap_strict_execution_nonce_allows_call_through_kernel_path() {
     let custody = chio_test_support::private_tempdir().expect("private Local directory");
     wrap_authorities::install_local(custody.path(), None).expect("provision Local slots");
     let mut child = strict_fixture(&fixture_path())
-        .arg("--kernel-seed-dir")
-        .arg(custody.path())
+        .args(wrap_authorities::kernel_role_args(custody.path()))
         .arg("--fixture-manifest-key")
         .arg(wrap_authorities::manifest_pin())
         .stdin(Stdio::piped())
@@ -256,13 +255,13 @@ fn mcp_wrap_without_seed_refuses() {
         .arg(wrap_authorities::manifest_pin());
     assert_before_fixture(
         &mut command,
-        "--strict-execution-nonce requires --kernel-seed-dir",
+        "--strict-execution-nonce requires --kernel-receipt-seed-file",
     );
-    command.arg("--kernel-seed-dir").arg(empty.path());
+    command.args(wrap_authorities::kernel_role_args(empty.path()));
     #[cfg(unix)]
     assert_missing_slot(&mut command, empty.path(), "receipt");
     #[cfg(not(unix))]
-    assert_before_fixture(&mut command, "seed source unavailable for receipt");
+    assert_before_fixture(&mut command, "private role seed files require a Unix host");
     assert_eq!(
         empty
             .path()
@@ -300,8 +299,7 @@ fn strict_wrap_requires_each_local_slot_before_reading_fixture() -> std::io::Res
         wrap_authorities::install_local(custody.path(), Some(role))?;
         let mut command = strict_fixture(&custody.path().join("absent.json"));
         command
-            .arg("--kernel-seed-dir")
-            .arg(custody.path())
+            .args(wrap_authorities::kernel_role_args(custody.path()))
             .arg("--fixture-manifest-key")
             .arg(wrap_authorities::manifest_pin());
         assert_missing_slot(&mut command, custody.path(), role.as_str());
@@ -316,7 +314,7 @@ fn strict_wrap_requires_an_independent_fixture_manifest_key() -> std::io::Result
     let custody = chio_test_support::private_tempdir()?;
     wrap_authorities::install_local(custody.path(), None)?;
     let mut command = strict_fixture(&custody.path().join("absent.json"));
-    command.arg("--kernel-seed-dir").arg(custody.path());
+    command.args(wrap_authorities::kernel_role_args(custody.path()));
     assert_before_fixture(
         &mut command,
         "strict --e2e-fixture requires --fixture-manifest-key",

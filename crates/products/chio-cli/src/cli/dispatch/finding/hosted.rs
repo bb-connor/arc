@@ -4,8 +4,8 @@ use std::path::Path;
 
 use chio_control_plane::trust_control::finding_hosted_profile::{
     FindingHostedCanaryDecision, FindingHostedEdgeProfile, FindingHostedProfile,
-    FindingHostedRollbackReason, FindingHostedSignerTransport, FindingHostedSigningRole,
-    SignedFindingHostedCanaryObservation, FINDING_HOSTED_PROFILE_SCHEMA,
+    FindingHostedRollbackReason, FindingHostedSigningRole, SignedFindingHostedCanaryObservation,
+    FINDING_HOSTED_PROFILE_SCHEMA,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -246,15 +246,6 @@ fn validate_secret_environment(profile: &FindingHostedProfile) -> Result<(), Cli
     } = &profile.edge
     {
         require_secret_env(authentication_token_env)?;
-    }
-    for signer in &profile.signers {
-        let env_name = match &signer.transport {
-            FindingHostedSignerTransport::Http {
-                bearer_token_env, ..
-            } => bearer_token_env,
-            FindingHostedSignerTransport::VaultTransit { token_env, .. } => token_env,
-        };
-        require_secret_env(env_name)?;
     }
     Ok(())
 }

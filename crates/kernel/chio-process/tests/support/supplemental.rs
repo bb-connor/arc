@@ -64,7 +64,7 @@ impl SupplementalQuotaVerifier for Verifier {
             Ok(SupplementalQuotaVerificationRecord {
                 profile: BROKER_CAPABILITY_EXECUTION_PROFILE.into(),
                 broker_capability_id: "process-supplemental-budget".into(),
-                issuer: super::issuer().public_key(),
+                issuer: super::issuer().public_key().id(),
                 request_constraint_digest: sha256_hex(&canonical_json_bytes(&body)?),
                 max_invocations: 1,
                 authorization_artifact_digest: supplemental_authorization_artifact_digest(bytes),

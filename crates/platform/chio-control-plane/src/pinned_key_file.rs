@@ -11,7 +11,7 @@ use crate::CliError;
 /// Read the regular file at `path`, without following symlinks and within
 /// the parser's size bound, and enroll each pinned key under `role`. An
 /// unreadable file or any parse refusal refuses the whole file.
-pub(crate) fn load_pinned_key_file(
+pub fn load_pinned_key_file(
     path: &Path,
     role: AuthorityRole,
 ) -> Result<DisjointRoleKeys, CliError> {

@@ -13,7 +13,7 @@ from pathlib import Path
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ["chio", "evidence", "inputs", "trusted-kernel-pubkey", "output"]:
+    for name in ["chio", "evidence", "inputs", "trusted-receipt-key", "output"]:
         parser.add_argument(f"--{name}", type=Path, required=True)
     args = parser.parse_args()
     expected = json.loads(args.inputs.read_text())
@@ -63,8 +63,8 @@ def main():
                 str(directory / "context.json"),
                 "--response",
                 str(directory / "response.json"),
-                "--trusted-kernel-pubkey",
-                str(args.trusted_kernel_pubkey),
+                "--trusted-receipt-key",
+                str(args.trusted_receipt_key),
             ],
             capture_output=True,
             text=True,
