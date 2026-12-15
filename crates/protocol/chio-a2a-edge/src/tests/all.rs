@@ -130,10 +130,8 @@ mod tests {
     use chio_core::capability::{
         governance::{
             GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
-            ThresholdApprovalProposal, ThresholdApprovalProposalBody,
-            THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
+            ThresholdApprovalProposal,
         },
-        scope::{ChioScope, Operation, ToolGrant},
         token::CapabilityTokenBody,
     };
     use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner, Signer};
@@ -141,8 +139,7 @@ mod tests {
     use chio_kernel::{
         ChioKernel, KernelConfig, KernelError, NestedFlowBridge, RuntimeAdmissionContext,
         RuntimeAdmissionDecision, RuntimeAdmissionHook, ToolCallChunk, ToolCallStream,
-        ToolServerStreamResult, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-        DEFAULT_MAX_STREAM_TOTAL_BYTES,
+        ToolServerStreamResult,
     };
     use chio_manifest::LatencyHint;
 
@@ -708,52 +705,7 @@ mod tests {
         subject: &Keypair,
         request_id: &str,
     ) -> (Vec<GovernedApprovalToken>, ThresholdApprovalProposal) {
-        let policy_authority = Keypair::generate();
-        let approvers = [Keypair::generate(), Keypair::generate()];
-        let intent_hash = "a".repeat(64);
-        let proposal = ThresholdApprovalProposal::sign(
-            ThresholdApprovalProposalBody {
-                schema: THRESHOLD_APPROVAL_PROPOSAL_SCHEMA.to_string(),
-                proposal_id: format!("proposal-{request_id}"),
-                request_id: request_id.to_string(),
-                governed_intent_hash: intent_hash.clone(),
-                subject: subject.public_key(),
-                authorizing_capability_digest: "b".repeat(64),
-                policy_hash: "c".repeat(64),
-                threshold: 2,
-                eligible_set_digest: "d".repeat(64),
-                proposal_created_at: 100,
-                proposal_deadline: 200,
-                policy_authority: policy_authority.public_key(),
-            },
-            &policy_authority,
-        )
-        .test_expect("threshold proposal should sign");
-        let proposal_hash = proposal
-            .artifact_digest()
-            .test_expect("threshold proposal should hash");
-        let approvals = approvers
-            .iter()
-            .enumerate()
-            .map(|(index, approver)| {
-                GovernedApprovalToken::sign(
-                    GovernedApprovalTokenBody {
-                        id: format!("approval-{request_id}-{index}"),
-                        approver: approver.public_key(),
-                        subject: subject.public_key(),
-                        governed_intent_hash: intent_hash.clone(),
-                        request_id: request_id.to_string(),
-                        threshold_proposal_hash: Some(proposal_hash.clone()),
-                        issued_at: 100,
-                        expires_at: 200,
-                        decision: GovernedApprovalDecision::Approved,
-                    },
-                    approver,
-                )
-                .test_expect("approval should sign")
-            })
-            .collect();
-        (approvals, proposal)
+        edge::threshold_approval_artifacts(&subject.public_key(), request_id).test_unwrap()
     }
 
     #[test]
@@ -815,7 +767,7 @@ mod tests {
         let (registry, expected_flow) = registry_with_nontrivial_flow();
         let edge =
             ChioA2aEdge::new_with_registry(A2aEdgeConfig::default(), &registry).test_unwrap();
-        let (config, issuer) = test_kernel_config();
+        let (_config, issuer) = test_kernel_config();
         let subject = Keypair::generate();
         let execution = A2aKernelExecutionContext {
             capability: capability_for_tool(&issuer, &subject, "test-srv", "echo"),
@@ -1287,8 +1239,8 @@ mod tests {
         let token = GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: "approval-oversize".to_string(),
-                approver: approver.public_key(),
-                subject: subject.public_key(),
+                approver: approver.public_key().id(),
+                subject: subject.public_key().id(),
                 governed_intent_hash: "a".repeat(64),
                 request_id: "a2a-request".to_string(),
                 threshold_proposal_hash: Some("b".repeat(64)),
@@ -1296,7 +1248,7 @@ mod tests {
                 expires_at: 2,
                 decision: GovernedApprovalDecision::Approved,
             },
-            &approver,
+            &RoleSigner::new(AuthorityRole::Subject, Arc::new(approver)),
         )
         .test_unwrap();
         let execution = A2aKernelExecutionContext {

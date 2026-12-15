@@ -336,6 +336,7 @@ pub(super) fn make_kernel_with_clock_and_policy_hash(
     let keypair = Keypair::generate();
     let mut config = edge::test_kernel_config(edge::role_authorities(keypair.clone()).unwrap());
     config.max_delegation_depth = 5;
+    config.policy_hash = policy_hash;
     config.allow_sampling = true;
     let mut kernel = ChioKernel::new_with_clock(config, clock).unwrap();
     kernel.register_tool_server(Box::new(EchoServer));

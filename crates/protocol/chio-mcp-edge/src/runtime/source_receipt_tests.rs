@@ -16,8 +16,7 @@ use chio_cross_protocol::routing::{
 use chio_kernel::test_support::edge;
 use chio_kernel::{ChioKernel, KernelError, ToolServerConnection};
 use chio_manifest::{
-    RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolManifest, VerifiedManifestRegistry,
-    TOOL_MANIFEST_SCHEMA,
+    RuntimeToolTopology, ToolAnnotations, ToolDefinition, ToolManifest, TOOL_MANIFEST_SCHEMA,
 };
 use serde_json::{json, Value};
 use std::sync::{
