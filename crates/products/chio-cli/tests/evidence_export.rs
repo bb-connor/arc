@@ -25,7 +25,7 @@ use chio_test_support::prelude::*;
 use reqwest::blocking::Client;
 use support::receipt_query::{
     open_test_receipt_store, role_signer, test_capability_authority_keypair,
-    test_checkpoint_keypair, test_kernel_keypair,
+    test_checkpoint_keypair, test_kernel_keypair, write_role_seed_file, TEST_KERNEL_SEED,
 };
 use support::{trust_access, trust_health};
 
@@ -35,6 +35,8 @@ mod package_trust;
 #[path = "evidence_export/required_columns.rs"]
 mod required_columns;
 
+/// Write the test kernel's seed as hex, the form `--authority-seed-file`
+/// takes, at a path unique to the calling test.
 fn write_fixture_seed(path: &Path) {
     use std::io::Write;
     let mut options = fs::OpenOptions::new();
@@ -51,10 +53,28 @@ fn write_fixture_seed(path: &Path) {
         .test_unwrap();
 }
 
-fn fixture_seed_file(receipt_db: &Path) -> PathBuf {
-    let path = receipt_db.with_extension("kernel.seed");
-    write_fixture_seed(&path);
-    path
+/// The `chio evidence export` signing and trust flags for the test kernel:
+/// its Receipt role seed file, written once beside `receipt_db`, with the
+/// enrolled Receipt key and the trusted Receipt and Checkpoint keys.
+fn kernel_export_args(receipt_db: &Path) -> Vec<String> {
+    let seed_path = receipt_db.with_extension("kernel-receipt.seed");
+    let seed_file = if seed_path.exists() {
+        seed_path.to_str().test_unwrap().to_owned()
+    } else {
+        write_role_seed_file(&seed_path, AuthorityRole::Receipt, &TEST_KERNEL_SEED)
+    };
+    let receipt = test_kernel_keypair().public_key().to_text();
+    let checkpoint = test_checkpoint_keypair().public_key().to_text();
+    vec![
+        "--kernel-receipt-seed-file".to_owned(),
+        seed_file,
+        "--kernel-receipt-key".to_owned(),
+        receipt.clone(),
+        "--trusted-receipt-key".to_owned(),
+        receipt,
+        "--trusted-checkpoint-key".to_owned(),
+        checkpoint,
+    ]
 }
 
 fn unique_path(prefix: &str, suffix: &str) -> PathBuf {
@@ -271,8 +291,7 @@ fn export_fixture_package(receipt_db_path: &Path, output_dir: &Path) {
         .arg(receipt_db_path)
         .arg("evidence")
         .arg("export")
-        .arg("--kernel-seed-file")
-        .arg(fixture_seed_file(receipt_db_path))
+        .args(kernel_export_args(receipt_db_path))
         .arg("--admin-all")
         .arg("--output")
         .arg(output_dir)
@@ -408,8 +427,7 @@ capabilities:
         .arg(&receipt_db_path)
         .arg("evidence")
         .arg("export")
-        .arg("--kernel-seed-file")
-        .arg(fixture_seed_file(&receipt_db_path))
+        .args(kernel_export_args(&receipt_db_path))
         .arg("--admin-all")
         .arg("--output")
         .arg(&output_dir)
@@ -507,8 +525,7 @@ fn evidence_export_require_proofs_fails_when_receipts_are_uncheckpointed() {
         .arg(&receipt_db_path)
         .arg("evidence")
         .arg("export")
-        .arg("--kernel-seed-file")
-        .arg(fixture_seed_file(&receipt_db_path))
+        .args(kernel_export_args(&receipt_db_path))
         .arg("--admin-all")
         .arg("--output")
         .arg(&output_dir)
@@ -596,8 +613,7 @@ fn evidence_export_with_signed_federation_policy_roundtrips() {
         .arg(&receipt_db_path)
         .arg("evidence")
         .arg("export")
-        .arg("--kernel-seed-file")
-        .arg(fixture_seed_file(&receipt_db_path))
+        .args(kernel_export_args(&receipt_db_path))
         .arg("--admin-all")
         .arg("--output")
         .arg(&output_dir)
@@ -648,7 +664,6 @@ fn evidence_import_roundtrip_surfaces_imported_trust_without_rewriting_local_his
     let output_dir = unique_path("evidence-export-imported-trust-output", "");
     let federation_policy_path = unique_path("federation-policy-imported-trust", ".json");
     let signing_seed_path = unique_path("federation-policy-imported-trust-seed", ".txt");
-    let authority_seed_path = unique_path("evidence-import-authority-seed", ".txt");
 
     let issuer = test_capability_authority_keypair();
     let kernel = test_kernel_keypair();
@@ -657,10 +672,12 @@ fn evidence_import_roundtrip_surfaces_imported_trust_without_rewriting_local_his
 
     // The source receipts are signed with the test kernel's Receipt key; model
     // the importer choosing to trust that partner's kernel key by seeding the
-    // same key as the local authority seed. This lets the imported share's scorecard surface its 2
-    // receipts without rewriting the importer's (empty) local history. The
-    // share's federation-policy signer is a different key and is deliberately
-    // NOT auto-trusted (that would be fail-open).
+    // same key as the local authority seed. This lets the imported share's
+    // scorecard surface its 2 receipts without rewriting the importer's
+    // (empty) local history. The share's federation-policy signer is a
+    // different key and is deliberately NOT auto-trusted (that would be
+    // fail-open).
+    let authority_seed_path = unique_path("evidence-import-authority-seed", ".txt");
     write_fixture_seed(&authority_seed_path);
 
     {
@@ -722,8 +739,7 @@ fn evidence_import_roundtrip_surfaces_imported_trust_without_rewriting_local_his
         .arg(&source_receipt_db_path)
         .arg("evidence")
         .arg("export")
-        .arg("--kernel-seed-file")
-        .arg(fixture_seed_file(&source_receipt_db_path))
+        .args(kernel_export_args(&source_receipt_db_path))
         .arg("--admin-all")
         .arg("--output")
         .arg(&output_dir)
@@ -882,8 +898,7 @@ fn evidence_export_rejects_scope_outside_federation_policy() {
         .arg(&receipt_db_path)
         .arg("evidence")
         .arg("export")
-        .arg("--kernel-seed-file")
-        .arg(fixture_seed_file(&receipt_db_path))
+        .args(kernel_export_args(&receipt_db_path))
         .arg("--admin-all")
         .arg("--output")
         .arg(&output_dir)
@@ -1003,8 +1018,6 @@ fn evidence_export_supports_remote_trust_control_with_federation_policy() {
             service_token,
             "evidence",
             "export",
-            "--kernel-seed-file",
-            fixture_seed_file(&receipt_db_path).to_str().test_unwrap(),
             "--admin-all",
             "--output",
             output_dir.to_str().expect("output dir"),
@@ -1013,6 +1026,7 @@ fn evidence_export_supports_remote_trust_control_with_federation_policy() {
                 .to_str()
                 .expect("federation policy path"),
         ])
+        .args(kernel_export_args(&receipt_db_path))
         .output()
         .expect("run remote chio evidence export");
 
@@ -1245,8 +1259,7 @@ fn build_tenant_scoped_export_fixture(receipt_db_path: &Path, output_dir: &Path,
         .arg(receipt_db_path)
         .arg("evidence")
         .arg("export")
-        .arg("--kernel-seed-file")
-        .arg(fixture_seed_file(receipt_db_path))
+        .args(kernel_export_args(receipt_db_path))
         .arg("--tenant")
         .arg(tenant)
         .arg("--output")
@@ -1467,8 +1480,7 @@ fn admin_all_evidence_export_omits_tenant_disclosure_notice() {
         .arg(&receipt_db_path)
         .arg("evidence")
         .arg("export")
-        .arg("--kernel-seed-file")
-        .arg(fixture_seed_file(&receipt_db_path))
+        .args(kernel_export_args(&receipt_db_path))
         .arg("--admin-all")
         .arg("--output")
         .arg(&output_dir)

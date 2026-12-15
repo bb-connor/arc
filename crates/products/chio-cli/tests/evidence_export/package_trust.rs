@@ -3,7 +3,6 @@ use super::*;
 struct Fixture {
     directory: tempfile::TempDir,
     db: PathBuf,
-    seed: PathBuf,
     package: PathBuf,
     signer: Keypair,
 }
@@ -12,26 +11,8 @@ impl Fixture {
     fn new() -> Self {
         let directory = tempfile::tempdir().test_unwrap();
         let db = directory.path().join("receipts.sqlite3");
-        let seed = directory.path().join("kernel.seed");
         let package = directory.path().join("package");
-        // The test kernel's Receipt key, provisioned as an owner-only role
-        // seed file the way `chio key generate --role receipt` writes it.
         let signer = test_kernel_keypair();
-        let encoded = chio_keyring::seed_file::RoleSeed::encode(
-            chio_keyring::seed_file::SeedBinding::Role(chio_core::crypto::AuthorityRole::Receipt),
-            &signer.seed_bytes(),
-        );
-        {
-            use std::io::Write as _;
-            use std::os::unix::fs::OpenOptionsExt as _;
-            let mut file = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&seed)
-                .test_unwrap();
-            file.write_all(&encoded).test_unwrap();
-        }
         let store = open_test_receipt_store(&db, &[]);
         for timestamp in [100, 101] {
             store
@@ -61,7 +42,6 @@ impl Fixture {
         Self {
             directory,
             db,
-            seed,
             package,
             signer,
         }
@@ -73,8 +53,7 @@ impl Fixture {
             .arg(&self.db)
             .args(["evidence", "export", "--admin-all", "--output"])
             .arg(&self.package)
-            .arg("--kernel-seed-file")
-            .arg(&self.seed)
+            .args(kernel_export_args(&self.db))
             .output()
             .test_unwrap()
     }
@@ -127,10 +106,15 @@ fn package_cli_requires_signing_custody_before_export_effects() {
         .arg(&fixture.db)
         .args(["evidence", "export", "--admin-all", "--output"])
         .arg(&fixture.package)
+        // Trust is complete; only the kernel's Receipt signing custody is missing.
+        .arg("--trusted-receipt-key")
+        .arg(test_kernel_keypair().public_key().to_text())
+        .arg("--trusted-checkpoint-key")
+        .arg(test_checkpoint_keypair().public_key().to_text())
         .output()
         .test_unwrap();
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("--kernel-seed-file"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--kernel-receipt-seed-file"));
     assert!(!fixture.package.exists());
 }
 
