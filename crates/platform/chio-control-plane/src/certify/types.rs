@@ -184,7 +184,6 @@ pub struct CertificationDisputeRequest {
 #[serde(rename_all = "camelCase")]
 pub struct CertificationRegistryEntry {
     pub artifact_id: String,
-    pub artifact_sha256: String,
     pub tool_server_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_server_name: Option<String>,

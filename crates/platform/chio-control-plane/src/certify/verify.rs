@@ -1,11 +1,12 @@
 use chio_core::crypto::verify_wrapped;
-use chio_core::{canonical_json_bytes, sha256_hex};
+use chio_core::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
 
 use crate::CliError;
 
 use super::schema::CERTIFICATION_SCHEMA;
 use super::types::{
-    CertificationRegistryEntry, CertificationRegistryState, SignedCertificationCheck,
+    CertificationCheckBody, CertificationRegistryEntry, CertificationRegistryState,
+    SignedCertificationCheck,
 };
 use super::validators::validate_certification_artifact_body;
 
@@ -28,10 +29,22 @@ pub(crate) fn verify_signed_certification_check(
     Ok(())
 }
 
+impl SignedExportPayload for CertificationCheckBody {
+    const SCHEMA_ID: &'static str = CERTIFICATION_SCHEMA;
+}
+
+/// The check's `SignedBodyRef` in lowercase hex: its schema id, its signer's
+/// `KeyId` and its canonical body. Signature bytes play no part, so signing
+/// one body again with the same key keeps the id.
 pub(crate) fn certification_artifact_id(
     artifact: &SignedCertificationCheck,
 ) -> Result<String, CliError> {
-    Ok(sha256_hex(&canonical_json_bytes(artifact)?))
+    let statement = SignedExportEnvelope {
+        body: artifact.body.clone(),
+        signer: artifact.signer_public_key.id(),
+        signature: artifact.signature.clone(),
+    };
+    Ok(statement.body_ref()?.to_hex())
 }
 
 pub(crate) fn verify_certification_registry_entry(
@@ -42,12 +55,6 @@ pub(crate) fn verify_certification_registry_entry(
     if entry.artifact_id != expected_artifact_id {
         return Err(CliError::attest_error(format!(
             "certification registry entry `{}` has mismatched artifact_id",
-            entry.artifact_id
-        )));
-    }
-    if entry.artifact_sha256 != expected_artifact_id {
-        return Err(CliError::attest_error(format!(
-            "certification registry entry `{}` has mismatched artifact digest",
             entry.artifact_id
         )));
     }

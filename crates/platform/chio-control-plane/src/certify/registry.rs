@@ -39,6 +39,10 @@ mod older_registry_files;
 #[path = "registry/registry_writer_lock.rs"]
 mod registry_writer_lock;
 
+#[cfg(test)]
+#[path = "registry/artifact_identity.rs"]
+mod artifact_identity;
+
 impl Default for CertificationRegistry {
     fn default() -> Self {
         Self {
@@ -124,7 +128,6 @@ impl CertificationRegistry {
         }
 
         let entry = CertificationRegistryEntry {
-            artifact_sha256: artifact_id.clone(),
             artifact_id: artifact_id.clone(),
             tool_server_id: artifact.body.target.tool_server_id.clone(),
             tool_server_name: artifact.body.target.tool_server_name.clone(),

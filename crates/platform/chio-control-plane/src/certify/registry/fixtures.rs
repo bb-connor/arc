@@ -73,6 +73,12 @@ pub(crate) fn artifact(tool_server_id: &str, pad: usize) -> Fallible<SignedCerti
     )?)
 }
 
+/// `artifact`'s body signed again by its fixture signer: same body, fresh
+/// hedged signature.
+pub(crate) fn resigned(artifact: &SignedCertificationCheck) -> Fallible<SignedCertificationCheck> {
+    Ok(sign_artifact(artifact.body.clone(), &Keypair::from_seed(&[SIGNER_SEED; 32]))?)
+}
+
 /// The entry publish records for `artifact` at `published_at`.
 pub(crate) fn published_entry(
     artifact: SignedCertificationCheck,
@@ -81,7 +87,6 @@ pub(crate) fn published_entry(
     verify_signed_certification_check(&artifact)?;
     let artifact_id = certification_artifact_id(&artifact)?;
     Ok(CertificationRegistryEntry {
-        artifact_sha256: artifact_id.clone(),
         artifact_id,
         tool_server_id: artifact.body.target.tool_server_id.clone(),
         tool_server_name: artifact.body.target.tool_server_name.clone(),
