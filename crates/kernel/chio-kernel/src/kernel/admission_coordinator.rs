@@ -19,6 +19,11 @@ mod test_enrollment;
 pub(in crate::kernel) use test_enrollment::{
     CumulativeEnrollment, CumulativeProfile, EnrollmentInput, TestAdmissionEnrollment,
 };
+#[cfg(feature = "test-support")]
+#[path = "admission_coordinator/test_pre_enrollment.rs"]
+mod test_pre_enrollment;
+#[cfg(feature = "test-support")]
+pub(crate) use test_pre_enrollment::PreEnrolledOriginal;
 #[path = "admission_coordinator/dpop_acquisition.rs"]
 mod dpop_acquisition;
 #[path = "admission_coordinator/dpop_custody.rs"]
@@ -649,6 +654,29 @@ struct ToolAdmissionBindingInput<'a, 'g> {
 }
 
 impl ChioKernel {
+    /// Every matching grant priced makes the admission monetary; otherwise a
+    /// read-only tool is read-only and anything else has side effects.
+    fn tool_admission_effect_class(
+        &self,
+        request: &ToolCallRequest,
+        matching_grants: &[MatchingGrant<'_>],
+    ) -> SideEffectClass {
+        if matching_grants.iter().all(|matching| {
+            matching.grant.max_cost_per_invocation.is_some()
+                || matching.grant.max_total_cost.is_some()
+        }) {
+            SideEffectClass::Monetary
+        } else if self
+            .tool_servers
+            .get(&request.server_id)
+            .is_some_and(|server| server.tool_is_read_only(&request.tool_name))
+        {
+            SideEffectClass::ReadOnly
+        } else {
+            SideEffectClass::SideEffecting
+        }
+    }
+
     /// Build the durable binding and the retained request of one tool
     /// admission. This is the only place either is derived.
     fn tool_admission_binding(
@@ -921,20 +949,7 @@ impl ChioKernel {
                     SupplementalQuotaError::MissingVerifier.to_string(),
                 ));
             }
-            let effect_class = if matching_grants.iter().all(|matching| {
-                matching.grant.max_cost_per_invocation.is_some()
-                    || matching.grant.max_total_cost.is_some()
-            }) {
-                SideEffectClass::Monetary
-            } else if self
-                .tool_servers
-                .get(&request.server_id)
-                .is_some_and(|server| server.tool_is_read_only(&request.tool_name))
-            {
-                SideEffectClass::ReadOnly
-            } else {
-                SideEffectClass::SideEffecting
-            };
+            let effect_class = self.tool_admission_effect_class(request, matching_grants);
             // A recovery can be read-only at the tool boundary, but execution has
             // already been attempted under a durable retry quota. Always route it
             // through the recoverable terminal projection so its Allow receipt and

@@ -248,6 +248,11 @@ fn public_facade_revalidates_reserved_caller_without_replacing_custody() -> Test
     let _clock = chio_test_support::clock::scope_unix_secs(NOW / 1000);
     let fixture = Fixture::new()?;
     let kernel = fixture.kernel()?;
+    // A runtime-participant admission is not plain, so the host enrolls its
+    // original before the first admission (card (a) known gap in production).
+    fixture
+        .origins
+        .pre_enroll(&kernel, &fixture.request, None, None, None)?;
     let reserved = kernel.reserve_caller_execution_blocking(&fixture.request)?;
     assert_eq!(
         reserved.verdict,
@@ -294,6 +299,11 @@ fn public_facade_reserved_revalidation_preserves_binding_and_source_refusals() -
     let _clock = chio_test_support::clock::scope_unix_secs(NOW / 1000);
     let fixture = Fixture::new()?;
     let kernel = fixture.kernel()?;
+    // A runtime-participant admission is not plain, so the host enrolls its
+    // original before the first admission (card (a) known gap in production).
+    fixture
+        .origins
+        .pre_enroll(&kernel, &fixture.request, None, None, None)?;
     let reserved = kernel.reserve_caller_execution_blocking(&fixture.request)?;
     assert_eq!(
         reserved.verdict,
@@ -373,6 +383,11 @@ fn public_facade_reserved_revalidation_rejects_changed_prepared_plan() -> TestRe
     let _clock = chio_test_support::clock::scope_unix_secs(NOW / 1000);
     let fixture = Fixture::new()?;
     let kernel = fixture.kernel()?;
+    // A runtime-participant admission is not plain, so the host enrolls its
+    // original before the first admission (card (a) known gap in production).
+    fixture
+        .origins
+        .pre_enroll(&kernel, &fixture.request, None, None, None)?;
     let reserved = kernel.reserve_caller_execution_blocking(&fixture.request)?;
     assert_eq!(
         reserved.verdict,
