@@ -21,7 +21,8 @@ fn cold_kernel(fixture: &RealAdapterFixture) -> ChioKernel {
         threshold_requirement: &fixture.threshold_requirement,
         finding: &fixture.finding,
         operator_authority: fixture.operator_authority.public_key(),
-        threshold_policy_authority: fixture.threshold_policy_authority.public_key(),
+        operator_scope: &fixture.operator_scope,
+        threshold_policy_authority: fixture.threshold_policy_authority.clone(),
     })
     .unwrap_or_else(|error| panic!("cold kernel config: {error}"));
     ChioKernel::new_with_clock(config, chio_test_support::clock::clock())
@@ -55,7 +56,7 @@ fn cold_publication(
         ))),
         executor_authority: fixture.runtime.executor.clone(),
         capability_issuance_admission_authority: Arc::new(kernel_fixture::FixtureIssuanceAuthority),
-        threshold_policy_authorities: vec![fixture.threshold_policy_authority.public_key()],
+        threshold_policy_authorities: vec![fixture.threshold_policy_authority.clone()],
         guards: Vec::new(),
         pre_dispatch_hook: Arc::new(kernel_fixture::FixturePreDispatch),
         post_invocation_pipeline: chio_kernel::PostInvocationPipeline::new(),

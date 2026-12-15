@@ -1419,7 +1419,7 @@ fn role_table_matches_the_card() {
         (ChannelFunding, 2),
         (ChannelReservation, 1),
         (ChannelReleasePublisher, 1),
-        (Subject, 126),
+        (Subject, 116),
         (QuorumMember, 2),
         (EpochAnchor, 1),
         (SlotAnchor, 1),
@@ -1447,7 +1447,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 289);
+    assert_eq!(schema_role_rows().len(), 279);
 }
 
 #[test]
@@ -1728,7 +1728,7 @@ fn role_rows_and_lists_partition_the_registry() {
             unsigned.len(),
             sealed.len()
         ),
-        (289, 2, 0, 64, 49, 2)
+        (279, 2, 0, 74, 49, 2)
     );
     assert_eq!(registry.len(), 406);
 }

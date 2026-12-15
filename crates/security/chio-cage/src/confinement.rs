@@ -58,7 +58,6 @@ fn bound_launch_is_fully_enforced(
         || receipt.signer != kernel_id
         || launch.signer != launcher_id
         || !matches!(receipt.verify_signature(trusted_kernel_key), Ok(true))
-        || !matches!(receipt.action.verify_hash(), Ok(true))
     {
         return false;
     }

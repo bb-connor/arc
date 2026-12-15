@@ -291,7 +291,10 @@ use schema_specs::{SCHEMA_COUNT, SCHEMA_GROUPS};
 #[path = "signed_artifact/roles.rs"]
 mod roles;
 pub(crate) use roles::is_any_role_schema;
-pub use roles::{any_role_schemas, registered_wrapper_schema_role, schema_role_rows};
+pub use roles::{
+    any_role_schemas, capability_schema_use, registered_wrapper_schema_role, schema_role_rows,
+    CapabilityUse,
+};
 
 #[allow(
     clippy::indexing_slicing,

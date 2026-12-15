@@ -63,6 +63,7 @@ fn committed_admission_without_dispatch_survives_cold_recovery() {
             &fixture.operator_authority,
             &fixture.executor_signer,
             &fixture.threshold_policy_authority,
+            &fixture.operator_scope,
             &fixture.threshold_requirement,
             &fixture.finding,
             &plan,

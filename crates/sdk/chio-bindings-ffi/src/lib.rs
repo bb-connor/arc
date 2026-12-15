@@ -61,6 +61,7 @@ pub const CHIO_FFI_ERROR_INVALID_KEY_ID: i32 = 38;
 pub const CHIO_FFI_ERROR_EXEMPT_FORMAT_REJECTED: i32 = 39;
 pub const CHIO_FFI_ERROR_THRESHOLD_APPROVAL_REFUSED: i32 = 40;
 pub const CHIO_FFI_ERROR_UNRESOLVED_SIGNER: i32 = 41;
+pub const CHIO_FFI_ERROR_RECEIPT_PARAMETER_HASH_MISMATCH: i32 = 44;
 pub const CHIO_FFI_ERROR_INTERNAL: i32 = 255;
 
 #[repr(C)]
@@ -166,6 +167,7 @@ fn ffi_error_code_from_helper_code(code: ErrorCode) -> i32 {
         ErrorCode::ExemptFormatRejected => CHIO_FFI_ERROR_EXEMPT_FORMAT_REJECTED,
         ErrorCode::ThresholdApprovalRefused => CHIO_FFI_ERROR_THRESHOLD_APPROVAL_REFUSED,
         ErrorCode::UnresolvedSigner => CHIO_FFI_ERROR_UNRESOLVED_SIGNER,
+        ErrorCode::ReceiptParameterHashMismatch => CHIO_FFI_ERROR_RECEIPT_PARAMETER_HASH_MISMATCH,
         ErrorCode::EmptyManifest => CHIO_FFI_ERROR_EMPTY_MANIFEST,
         ErrorCode::DuplicateToolName => CHIO_FFI_ERROR_DUPLICATE_TOOL_NAME,
         ErrorCode::InvalidToolName => CHIO_FFI_ERROR_INVALID_TOOL_NAME,
