@@ -2,17 +2,24 @@
 
 use std::process::Command;
 
-use chio_core_types::crypto::Keypair;
+use std::sync::Arc;
+
+use chio_core_types::crypto::{AuthorityRole, Keypair, RoleSigner};
 use chio_core_types::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     kinds::TrustLevel,
 };
 use chio_federation::bilateral::{co_sign_with_origin, InProcessCoSigner};
+use chio_federation::bilateral_dsse::ToolHostSigningKeys;
 
 const ORG_A_KERNEL_ID: &str = "kernel.c4-org-a";
 const ORG_B_KERNEL_ID: &str = "kernel.c4-org-b";
 
-fn sample_receipt(tool_host_kp: &Keypair) -> ChioReceipt {
+fn signer(role: AuthorityRole, key: &Keypair) -> RoleSigner {
+    RoleSigner::new(role, Arc::new(key.clone()))
+}
+
+fn sample_receipt(receipt_kp: &Keypair) -> ChioReceipt {
     let body = ChioReceiptBody {
         id: "rcpt-release work-c4-fixture".to_string(),
         timestamp: 1_736_000_000,
@@ -34,22 +41,32 @@ fn sample_receipt(tool_host_kp: &Keypair) -> ChioReceipt {
         metadata: None,
         trust_level: TrustLevel::default(),
         tenant_id: None,
-        kernel_key: tool_host_kp.public_key(),
-        bbs_projection_version: None,
+        signer: receipt_kp.public_key().id(),
+        subject: None,
     };
-    ChioReceipt::sign(body, tool_host_kp).unwrap()
+    ChioReceipt::sign(body, &signer(AuthorityRole::Receipt, receipt_kp)).unwrap()
 }
 
 fn write_artifact_fixture(dir: &std::path::Path) -> std::path::PathBuf {
     let kp_a = Keypair::generate();
     let kp_b = Keypair::generate();
-    let receipt = sample_receipt(&kp_b);
-    let cosigner = InProcessCoSigner::new(ORG_A_KERNEL_ID, kp_a.clone(), kp_b.public_key());
+    let receipt_kp = Keypair::generate();
+    let receipt = sample_receipt(&receipt_kp);
+    let cosigner = InProcessCoSigner::new(
+        ORG_A_KERNEL_ID,
+        signer(AuthorityRole::ExemptDsse, &kp_a),
+        kp_b.public_key(),
+        receipt_kp.public_key(),
+    )
+    .expect("independent origin, tool-host and receipt keys");
     let envelope = co_sign_with_origin(
         ORG_A_KERNEL_ID,
         &kp_a.public_key(),
         ORG_B_KERNEL_ID,
-        &kp_b,
+        ToolHostSigningKeys {
+            dsse: &signer(AuthorityRole::ExemptDsse, &kp_b),
+            receipt: &receipt_kp.public_key(),
+        },
         &receipt,
         &cosigner,
         "file_read",

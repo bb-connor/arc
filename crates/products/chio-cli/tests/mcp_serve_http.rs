@@ -19,6 +19,8 @@ use serde_json::{json, Value};
 
 #[path = "support/closed_denial.rs"]
 mod closed_denial;
+#[path = "support/kernel_roles.rs"]
+mod kernel_roles;
 #[path = "support/trust_access.rs"]
 mod trust_access;
 #[path = "support/trust_health.rs"]
@@ -1137,15 +1139,6 @@ fn post_admin_rotate_authority(client: &Client, base_url: &str, token: &str) -> 
         .expect("send admin authority rotate request")
 }
 
-fn post_control_rotate_authority(client: &Client, base_url: &str, token: &str) -> Response {
-    client
-        .post(format!("{base_url}/v1/authority"))
-        .header(AUTHORIZATION, format!("Bearer {token}"))
-        .json(&json!({}))
-        .send()
-        .expect("send control authority rotate request")
-}
-
 fn get_admin_session_trust(
     client: &Client,
     base_url: &str,
@@ -1382,20 +1375,6 @@ fn get_admin_revocations(
         .header(AUTHORIZATION, format!("Bearer {token}"))
         .send()
         .expect("send admin revocations request")
-}
-
-fn get_control_revocations(
-    client: &Client,
-    base_url: &str,
-    token: &str,
-    query: &[(&str, &str)],
-) -> Response {
-    client
-        .get(format!("{base_url}/v1/revocations"))
-        .query(query)
-        .header(AUTHORIZATION, format!("Bearer {token}"))
-        .send()
-        .expect("send control revocations request")
 }
 
 fn post_admin_capability_revoke(
@@ -5652,7 +5631,7 @@ fn spawn_http_server_with_unbound_upstream(dir: &Path, token: &str) -> Child {
     ]);
     add_remote_session_state(&mut command, dir, &session_db_path);
     command
-        .args(security::kernel_role_args(dir))
+        .args(kernel_roles::kernel_role_args(dir))
         .arg("--")
         .arg(&security.target_command)
         .arg(&unbound_script)

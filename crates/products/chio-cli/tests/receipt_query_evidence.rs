@@ -688,9 +688,7 @@ fn test_runtime_attestation_appraisal_export_surfaces() {
 
 #[test]
 fn test_runtime_attestation_appraisal_result_import_export_surfaces() {
-    use chio_core::appraisal::{
-        RuntimeAttestationAppraisalVerdict, RuntimeAttestationNormalizedClaimConfidence,
-    };
+    use chio_core::appraisal::RuntimeAttestationAppraisalVerdict;
 
     skip_when_loopback_denied!(test_runtime_attestation_appraisal_result_import_export_surfaces);
     let dir = unique_dir("chio-runtime-appraisal-result");
@@ -783,9 +781,7 @@ fn test_runtime_attestation_appraisal_result_import_export_surfaces() {
 
     let import_policy = RuntimeAttestationImportedAppraisalPolicy {
         trusted_issuers: vec!["did:chio:test:remote-exporter".to_string()],
-        trusted_signer_keys: vec![test_trust_service_attestation_keypair()
-            .public_key()
-            .to_text()],
+        trusted_signer_ids: [test_trust_service_attestation_keypair().public_key().id()].into(),
         allowed_verifier_families: vec![
             chio_core::appraisal::AttestationVerifierFamily::GoogleAttestation,
         ],
@@ -855,9 +851,7 @@ fn test_runtime_attestation_appraisal_result_import_export_surfaces() {
 
     let rejecting_policy = RuntimeAttestationImportedAppraisalPolicy {
         trusted_issuers: vec!["did:chio:test:remote-exporter".to_string()],
-        trusted_signer_keys: vec![test_trust_service_attestation_keypair()
-            .public_key()
-            .to_text()],
+        trusted_signer_ids: [test_trust_service_attestation_keypair().public_key().id()].into(),
         allowed_verifier_families: vec![
             chio_core::appraisal::AttestationVerifierFamily::GoogleAttestation,
         ],
@@ -1096,9 +1090,7 @@ fn test_runtime_attestation_appraisal_result_qualification_covers_mixed_provider
 
         let import_policy = RuntimeAttestationImportedAppraisalPolicy {
             trusted_issuers: vec![exported.body.issuer.clone()],
-            trusted_signer_keys: vec![test_trust_service_attestation_keypair()
-                .public_key()
-                .to_text()],
+            trusted_signer_ids: [test_trust_service_attestation_keypair().public_key().id()].into(),
             allowed_verifier_families: vec![provider.expected_family],
             max_result_age_seconds: Some(300),
             max_evidence_age_seconds: Some(300),
@@ -1161,9 +1153,7 @@ fn test_runtime_attestation_appraisal_result_qualification_covers_mixed_provider
 
     let contradictory_policy = RuntimeAttestationImportedAppraisalPolicy {
         trusted_issuers: vec![exported_google.body.issuer.clone()],
-        trusted_signer_keys: vec![test_trust_service_attestation_keypair()
-            .public_key()
-            .to_text()],
+        trusted_signer_ids: [test_trust_service_attestation_keypair().public_key().id()].into(),
         allowed_verifier_families: vec![
             chio_core::appraisal::AttestationVerifierFamily::GoogleAttestation,
         ],
@@ -1204,9 +1194,7 @@ fn test_runtime_attestation_appraisal_result_qualification_covers_mixed_provider
 
     let unsupported_family_policy = RuntimeAttestationImportedAppraisalPolicy {
         trusted_issuers: vec![exported_google.body.issuer.clone()],
-        trusted_signer_keys: vec![test_trust_service_attestation_keypair()
-            .public_key()
-            .to_text()],
+        trusted_signer_ids: [test_trust_service_attestation_keypair().public_key().id()].into(),
         allowed_verifier_families: vec![chio_core::appraisal::AttestationVerifierFamily::AzureMaa],
         max_result_age_seconds: Some(300),
         max_evidence_age_seconds: Some(300),
@@ -1246,9 +1234,7 @@ fn test_runtime_attestation_appraisal_result_qualification_covers_mixed_provider
 
     let stale_evidence_policy = RuntimeAttestationImportedAppraisalPolicy {
         trusted_issuers: vec![exported_google.body.issuer.clone()],
-        trusted_signer_keys: vec![test_trust_service_attestation_keypair()
-            .public_key()
-            .to_text()],
+        trusted_signer_ids: [test_trust_service_attestation_keypair().public_key().id()].into(),
         allowed_verifier_families: vec![
             chio_core::appraisal::AttestationVerifierFamily::GoogleAttestation,
         ],
@@ -1322,7 +1308,7 @@ fn test_runtime_attestation_appraisal_result_qualification_covers_mixed_provider
         .expect("verify trusted exporter fixture");
     let replay_policy = RuntimeAttestationImportedAppraisalPolicy {
         trusted_issuers: vec!["did:chio:test:stale-replay-exporter".to_string()],
-        trusted_signer_keys: vec![replay_signer.public_key().to_text()],
+        trusted_signer_ids: [replay_signer.public_key().id()].into(),
         allowed_verifier_families: vec![
             chio_core::appraisal::AttestationVerifierFamily::GoogleAttestation,
         ],

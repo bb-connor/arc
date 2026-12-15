@@ -231,7 +231,7 @@ fn test_underwriting_decision_report_surfaces() {
     );
     assert_eq!(
         report.suggested_ceiling_factor_ppm,
-        Some(chio_core::Ppm::from_const(500_000))
+        Some(chio_core_types::Ppm::from_const(500_000))
     );
     assert_eq!(report.input.receipts.matching_receipts, 1);
     let metered_finding = report

@@ -135,7 +135,11 @@ fn test_lineage_get_capability_snapshot() {
     let subject_hex = subject_kp.public_key().id().to_hex();
     let issuer_hex = issuer_kp.public_key().id().to_hex();
 
-    prepopulate_lineage(&receipt_db_path, &[(&token, None)]);
+    prepopulate_lineage(
+        &receipt_db_path,
+        &[issuer_kp.public_key()],
+        &[(&token, None)],
+    );
 
     let listen = reserve_listen_addr();
     let service_token = "lineage-get-token";
@@ -205,6 +209,11 @@ fn test_lineage_get_delegation_chain() {
 
     prepopulate_lineage(
         &receipt_db_path,
+        &[
+            issuer_kp.public_key(),
+            root_kp.public_key(),
+            parent_kp.public_key(),
+        ],
         &[
             (&root, None),
             (&parent, Some("chain-root")),

@@ -94,7 +94,7 @@ fn mcp_serve_http_adapted_server_call_binds_its_verified_cage_launch() {
             .expect("trusted cage receipt signer"),
     )
     .expect("decode trusted cage receipt signer");
-    let kernel = security::kernel_receipt_key(&dir);
+    let kernel = kernel_roles::kernel_receipt_key(&dir);
 
     assert_eq!(tool.signer, kernel.id(), "tool receipt signer");
     assert!(tool.verify_signature(&kernel).expect("verify tool receipt"));
