@@ -199,7 +199,6 @@
           "enum": [
             "RSA",
             "EC",
-            "OKP",
             "AKP"
           ]
         },
@@ -227,8 +226,7 @@
           "enum": [
             "P-256",
             "P-384",
-            "P-521",
-            "Ed25519"
+            "P-521"
           ]
         },
         "x": {
@@ -350,62 +348,6 @@
                   ]
                 }
               ]
-            },
-            "properties": {
-              "crv": {
-                "enum": [
-                  "P-256",
-                  "P-384",
-                  "P-521"
-                ]
-              }
-            }
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "kty": {
-                "const": "OKP"
-              }
-            },
-            "required": [
-              "kty"
-            ]
-          },
-          "then": {
-            "required": [
-              "crv",
-              "x"
-            ],
-            "not": {
-              "anyOf": [
-                {
-                  "required": [
-                    "n"
-                  ]
-                },
-                {
-                  "required": [
-                    "e"
-                  ]
-                },
-                {
-                  "required": [
-                    "y"
-                  ]
-                },
-                {
-                  "required": [
-                    "pub"
-                  ]
-                }
-              ]
-            },
-            "properties": {
-              "crv": {
-                "const": "Ed25519"
-              }
             }
           }
         },

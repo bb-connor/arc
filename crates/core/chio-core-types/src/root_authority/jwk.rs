@@ -73,8 +73,6 @@ pub enum JwkKeyType {
     Rsa,
     #[serde(rename = "EC")]
     Ec,
-    #[serde(rename = "OKP")]
-    Okp,
     /// An algorithm key pair (ML-DSA): the `alg` names the scheme and `pub`
     /// carries the encoded public key.
     #[serde(rename = "AKP")]
@@ -86,7 +84,6 @@ impl JwkKeyType {
         match self {
             Self::Rsa => "RSA",
             Self::Ec => "EC",
-            Self::Okp => "OKP",
             Self::Akp => "AKP",
         }
     }
@@ -100,7 +97,6 @@ pub enum JwkCurve {
     P384,
     #[serde(rename = "P-521")]
     P521,
-    Ed25519,
 }
 
 /// The only admitted `use` value.
@@ -149,8 +145,8 @@ validated_type!(
     /// A public JSON Web Key. Private key members are not admitted.
     ///
     /// `RSA` keys carry `n` and `e` and no curve members; `EC` keys carry a
-    /// NIST curve, `x` and `y`; `OKP` keys carry `Ed25519` and `x` only; `AKP`
-    /// keys carry `alg` and `pub` only.
+    /// NIST curve, `x` and `y`; `AKP` keys carry `alg` and `pub` only. There
+    /// is no `OKP` key type and no Ed25519 curve.
     #[derive(Debug, Clone, PartialEq, Eq)]
     Jwk(JwkFields)
 );
@@ -175,13 +171,6 @@ impl JwkFields {
                 Ok(())
             }
         };
-        let curve_admitted = |admitted: bool| {
-            if admitted {
-                Ok(())
-            } else {
-                Err(RootAuthorityShapeError::NotAdmittedFor { field: "crv", kind })
-            }
-        };
         match self.kty {
             JwkKeyType::Rsa => {
                 required("n", self.n.is_some())?;
@@ -198,16 +187,6 @@ impl JwkFields {
                 forbidden("n", self.n.is_some())?;
                 forbidden("e", self.e.is_some())?;
                 forbidden("pub", self.akp_public.is_some())?;
-                curve_admitted(self.crv != Some(JwkCurve::Ed25519))?;
-            }
-            JwkKeyType::Okp => {
-                required("crv", self.crv.is_some())?;
-                required("x", self.x.is_some())?;
-                forbidden("n", self.n.is_some())?;
-                forbidden("e", self.e.is_some())?;
-                forbidden("y", self.y.is_some())?;
-                forbidden("pub", self.akp_public.is_some())?;
-                curve_admitted(self.crv == Some(JwkCurve::Ed25519))?;
             }
             JwkKeyType::Akp => {
                 required("alg", self.alg.is_some())?;

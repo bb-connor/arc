@@ -107,6 +107,15 @@ fn jwk_decode_admits_an_akp_key_with_alg_and_pub_only() {
 }
 
 #[test]
+fn jwk_decode_refuses_okp_and_the_ed25519_curve() {
+    let okp = json!({ "kid": "k-1", "kty": "OKP", "crv": "Ed25519", "x": "AQAB" });
+    assert!(refused!(Jwk, okp).contains("unknown variant `OKP`"));
+    let ec_ed25519 =
+        json!({ "kid": "k-2", "kty": "EC", "crv": "Ed25519", "x": "AQAB", "y": "AQAB" });
+    assert!(refused!(Jwk, ec_ed25519).contains("unknown variant `Ed25519`"));
+}
+
+#[test]
 fn delegation_anchor_decode_applies_its_kind_rules() {
     let anchor =
         example("invalid", "delegation-context.static-bearer-issuer.json")["anchor"].clone();
