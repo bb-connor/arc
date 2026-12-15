@@ -1023,6 +1023,35 @@ pub struct KernelStores {
     pub executor: Arc<dyn ActiveResponseExecutorAuthority>,
 }
 
+/// The kernel configuration the fixture kernel uses: its own local root
+/// seed for every kernel slot, the operator key as the one capability issuer,
+/// and the plan's policy hash.
+pub fn kernel_config(inputs: &KernelInputs<'_>) -> FixtureResult<KernelConfig> {
+    let policy_hash = digest_hex(&inputs.response_plan.policy_hash);
+    Ok(KernelConfig {
+        authorities: Arc::new(KernelAuthorities::derive_local(&LocalRootSeed::new(
+            KERNEL_ROOT_SEED,
+        ))?),
+        verify_only_keys: BTreeMap::new(),
+        capability_issuers: KeySet::from_untrusted_keys([inputs.operator_authority.clone()])?,
+        capability_trust_roots: BTreeMap::new(),
+        max_delegation_depth: 5,
+        policy_hash,
+        allow_sampling: false,
+        allow_sampling_tool_use: false,
+        allow_elicitation: false,
+        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
+        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
+        require_web3_evidence: false,
+        allow_ephemeral_receipt_log: true,
+        allow_ephemeral_revocation_store: true,
+        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
+        retention_config: None,
+        memory_budget: MemoryBudgetConfig::defaults(),
+        deadlines: HotPathDeadlineConfig::default(),
+    })
+}
+
 /// Build a kernel on the test clock that admits exactly these inputs.
 ///
 /// With `publish_runtime` the whole governed runtime is published. Without it
@@ -1034,7 +1063,6 @@ pub fn build_kernel(
     options: &KernelOptions<'_>,
 ) -> FixtureResult<Arc<ChioKernel>> {
     let response_plan = inputs.response_plan;
-    let policy_hash = digest_hex(&response_plan.policy_hash);
     let policy_version = response_plan.policy_version.clone();
     let approval_policy_id = match &response_plan.approval_requirement {
         ResponseApprovalRequirement::Governed { policy_id } => policy_id.clone(),
@@ -1044,7 +1072,7 @@ pub fn build_kernel(
         response_plan.approval_requirement,
         ResponseApprovalRequirement::Automatic
     );
-    let active_response_policy_hash = policy_hash.clone();
+    let active_response_policy_hash = digest_hex(&response_plan.policy_hash);
     let active_response_requirement: Arc<dyn ActiveResponseRequirementResolver> =
         Arc::new(move |_: &ActiveResponsePolicyRequest, received: &str| {
             if received != active_response_policy_hash {
@@ -1083,31 +1111,8 @@ pub fn build_kernel(
         Ok(Some(threshold_requirement.clone()))
     });
 
-    let mut kernel = ChioKernel::new_with_clock(
-        KernelConfig {
-            authorities: Arc::new(KernelAuthorities::derive_local(&LocalRootSeed::new(
-                KERNEL_ROOT_SEED,
-            ))?),
-            verify_only_keys: BTreeMap::new(),
-            capability_issuers: KeySet::from_untrusted_keys([inputs.operator_authority.clone()])?,
-            capability_trust_roots: BTreeMap::new(),
-            max_delegation_depth: 5,
-            policy_hash,
-            allow_sampling: false,
-            allow_sampling_tool_use: false,
-            allow_elicitation: false,
-            max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-            max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-            require_web3_evidence: false,
-            allow_ephemeral_receipt_log: true,
-            allow_ephemeral_revocation_store: true,
-            checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-            retention_config: None,
-            memory_budget: MemoryBudgetConfig::defaults(),
-            deadlines: HotPathDeadlineConfig::default(),
-        },
-        chio_test_support::clock::clock(),
-    )?;
+    let mut kernel =
+        ChioKernel::new_with_clock(kernel_config(inputs)?, chio_test_support::clock::clock())?;
 
     let executor_authority = options.executor_authority.map_or_else(
         || Arc::clone(&stores.executor),
