@@ -87,7 +87,6 @@ pub(crate) fn published_entry(
     verify_signed_certification_check(&artifact)?;
     let artifact_id = certification_artifact_id(&artifact)?;
     Ok(CertificationRegistryEntry {
-        artifact_sha256: artifact_id.clone(),
         artifact_id,
         tool_server_id: artifact.body.target.tool_server_id.clone(),
         tool_server_name: artifact.body.target.tool_server_name.clone(),

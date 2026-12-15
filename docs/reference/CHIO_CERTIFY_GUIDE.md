@@ -122,13 +122,14 @@ key to validate integrity.
 ## Registry Model
 
 The registry stores the signed certification artifact as the immutable payload
-and derives a stable `artifactId` from the canonical SHA-256 digest of the full
-signed JSON.
+and derives a stable `artifactId` from the artifact's signed-body reference:
+the schema id, the signer's key id and the canonical body. The signature is not
+part of it, so signing the same body again with the same key keeps the
+`artifactId`, and publishing it again returns the existing entry.
 
 Each registry entry tracks:
 
 - `artifactId`
-- `artifactSha256`
 - `toolServerId` and optional `toolServerName`
 - `verdict`
 - `checkedAt`

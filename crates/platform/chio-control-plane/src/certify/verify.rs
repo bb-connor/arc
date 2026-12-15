@@ -58,12 +58,6 @@ pub(crate) fn verify_certification_registry_entry(
             entry.artifact_id
         )));
     }
-    if entry.artifact_sha256 != expected_artifact_id {
-        return Err(CliError::attest_error(format!(
-            "certification registry entry `{}` has mismatched artifact digest",
-            entry.artifact_id
-        )));
-    }
     if entry.tool_server_id != entry.artifact.body.target.tool_server_id {
         return Err(CliError::attest_error(format!(
             "certification registry entry `{}` has mismatched tool_server_id",

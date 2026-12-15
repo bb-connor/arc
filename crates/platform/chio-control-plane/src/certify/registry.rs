@@ -128,7 +128,6 @@ impl CertificationRegistry {
         }
 
         let entry = CertificationRegistryEntry {
-            artifact_sha256: artifact_id.clone(),
             artifact_id: artifact_id.clone(),
             tool_server_id: artifact.body.target.tool_server_id.clone(),
             tool_server_name: artifact.body.target.tool_server_name.clone(),
