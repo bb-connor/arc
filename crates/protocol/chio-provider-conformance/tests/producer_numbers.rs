@@ -108,9 +108,7 @@ fn anthropic_producer_numbers() -> TestResult {
     use chio_anthropic_tools_adapter::{
         transport::MockTransport, AnthropicAdapter, AnthropicAdapterConfig,
     };
-    let key = chio_core::Keypair::from_seed(&[17; 32])
-        .public_key()
-        .to_hex();
+    let key = chio_core::Keypair::from_seed(&[17; 32]).public_key().id();
     let registry = registry()?;
     let adapter = AnthropicAdapter::new_with_registry(
         AnthropicAdapterConfig::new("provider", "Provider", "1", key, "producer"),
@@ -136,9 +134,7 @@ fn bedrock_producer_numbers() -> TestResult {
     use chio_bedrock_converse_adapter::{
         transport::MockTransport, BedrockAdapter, BedrockAdapterConfig,
     };
-    let key = chio_core::Keypair::from_seed(&[17; 32])
-        .public_key()
-        .to_hex();
+    let key = chio_core::Keypair::from_seed(&[17; 32]).public_key().id();
     let adapter = BedrockAdapter::new(
         BedrockAdapterConfig::new(
             "provider",
@@ -165,9 +161,7 @@ fn bedrock_producer_numbers() -> TestResult {
 #[test]
 fn gemini_producer_numbers() -> TestResult {
     use chio_gemini_tools_adapter::{transport::MockTransport, GeminiAdapter, GeminiAdapterConfig};
-    let key = chio_core::Keypair::from_seed(&[17; 32])
-        .public_key()
-        .to_hex();
+    let key = chio_core::Keypair::from_seed(&[17; 32]).public_key().id();
     let adapter = GeminiAdapter::new(
         GeminiAdapterConfig::new("provider", "Provider", "1", key, "producer"),
         Arc::new(MockTransport::new()),
@@ -189,9 +183,7 @@ fn gemini_producer_numbers() -> TestResult {
 #[test]
 fn groq_producer_numbers() -> TestResult {
     use chio_groq_tools_adapter::{transport::MockTransport, GroqAdapter, GroqAdapterConfig};
-    let key = chio_core::Keypair::from_seed(&[17; 32])
-        .public_key()
-        .to_hex();
+    let key = chio_core::Keypair::from_seed(&[17; 32]).public_key().id();
     let adapter = GroqAdapter::new(
         GroqAdapterConfig::new("provider", "Provider", "1", key, "producer"),
         Arc::new(MockTransport::new()),
@@ -215,9 +207,7 @@ fn mistral_producer_numbers() -> TestResult {
     use chio_mistral_tools_adapter::{
         transport::MockTransport, MistralAdapter, MistralAdapterConfig,
     };
-    let key = chio_core::Keypair::from_seed(&[17; 32])
-        .public_key()
-        .to_hex();
+    let key = chio_core::Keypair::from_seed(&[17; 32]).public_key().id();
     let adapter = MistralAdapter::new(
         MistralAdapterConfig::new("provider", "Provider", "1", key, "producer"),
         Arc::new(MockTransport::new()),
@@ -239,9 +229,7 @@ fn mistral_producer_numbers() -> TestResult {
 #[test]
 fn ollama_producer_numbers() -> TestResult {
     use chio_ollama_tools_adapter::{transport::MockTransport, OllamaAdapter, OllamaAdapterConfig};
-    let key = chio_core::Keypair::from_seed(&[17; 32])
-        .public_key()
-        .to_hex();
+    let key = chio_core::Keypair::from_seed(&[17; 32]).public_key().id();
     let adapter = OllamaAdapter::new(
         OllamaAdapterConfig::new("provider", "Provider", "1", key, "producer"),
         Arc::new(MockTransport::new("mock://ollama")),
@@ -263,9 +251,7 @@ fn ollama_producer_numbers() -> TestResult {
 #[test]
 fn cohere_producer_numbers() -> TestResult {
     use chio_cohere_tools_adapter::{transport::MockTransport, CohereAdapter, CohereAdapterConfig};
-    let key = chio_core::Keypair::from_seed(&[17; 32])
-        .public_key()
-        .to_hex();
+    let key = chio_core::Keypair::from_seed(&[17; 32]).public_key().id();
     let adapter = CohereAdapter::new(
         CohereAdapterConfig::new("provider", "Provider", "1", key, "producer"),
         Arc::new(MockTransport::new()),
@@ -311,14 +297,19 @@ fn registry() -> Result<chio_manifest::VerifiedManifestRegistry, Box<dyn std::er
     let signer = chio_core::Keypair::from_seed(&[17; 32]);
     let manifest: chio_manifest::ToolManifest = serde_json::from_value(serde_json::json!({
         "schema": chio_manifest::TOOL_MANIFEST_SCHEMA, "server_id":"provider",
-        "name":"Provider", "version":"1", "public_key":signer.public_key().to_hex(),
+        "name":"Provider", "version":"1", "signer":signer.public_key().id(),
         "tools":[{"name":"f", "description":"numeric producer", "input_schema":{"type":"object"},
             "annotations":{"read_only":true,"destructive":false,"idempotent":true,"requires_approval":false},
             "flow":chio_manifest::ToolFlowDeclaration::public_egress()}]
     }))?;
     let mut registry = chio_manifest::VerifiedManifestRegistry::default();
+    let manifest_signer = chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Manifest,
+        Arc::new(signer.clone()),
+    );
     registry.register_public_only(
-        chio_manifest::sign_manifest(&manifest, &signer)?,
+        chio_manifest::sign_manifest(&manifest, &manifest_signer)?,
+        "provider",
         &signer.public_key(),
         chio_manifest::RuntimeToolTopology::remote(),
     )?;
@@ -328,9 +319,7 @@ fn registry() -> Result<chio_manifest::VerifiedManifestRegistry, Box<dyn std::er
 #[test]
 fn producer_numbers_survive_fragmented_stream_gate_and_original_forwarding() -> TestResult {
     use chio_groq_tools_adapter::{transport::MockTransport, GroqAdapter, GroqAdapterConfig};
-    let key = chio_core::Keypair::from_seed(&[17; 32])
-        .public_key()
-        .to_hex();
+    let key = chio_core::Keypair::from_seed(&[17; 32]).public_key().id();
     let adapter = GroqAdapter::new_with_registry(
         GroqAdapterConfig::new("provider", "Provider", "1", key, "producer"),
         Arc::new(MockTransport::new()),
