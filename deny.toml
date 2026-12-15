@@ -407,6 +407,22 @@ name = "scrypt"
 name = "jsonwebtoken"
 
 [[bans.skip]]
+# last-checked = 2026-12-15. keccak 0.1 comes through sha3 0.10 from
+# alloy-primitives (the alloy family under chio-web3, chio-settle, chio-anchor,
+# chio-link and chio-web3-release). keccak 0.2 comes through shake from ml-dsa
+# 0.1, the RustCrypto ML-DSA-87 backend in chio-core-types. Unify after ship.
+name = "keccak"
+
+[[bans.skip]]
+# last-checked = 2026-12-15. pem 3 is used by chio-attest-verify and by
+# jsonwebtoken 10 (chio-custody-hw, and chio-conformance as a dev dependency).
+# pem 4 comes through rcgen 0.14, which chio-pki (under chio-cli) uses, and
+# which chio-tls, chio-control-plane, chio-a2a-adapter and
+# chio-finding-hosted-edge depend on directly.
+# Unify after ship.
+name = "pem"
+
+[[bans.skip]]
 name = "darling"
 
 [[bans.skip]]
