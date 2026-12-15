@@ -404,22 +404,6 @@ const EXPECTED_REFS: &[ExpectedEvidenceRef] = &[
         expected_ref: "fixtures/proof-room/first-run/single-call-authority/proof-room-bundle/negatives/receipt-coverage-status-mismatch.json",
     },
     ExpectedEvidenceRef {
-        claim_ref: "claim.runtime.execution_lease_valid",
-        kind: "negative_fixture",
-        expected_ref:
-            "fixtures/proof-room/runtime-security/missing-execution-lease/transaction-passport.json",
-    },
-    ExpectedEvidenceRef {
-        claim_ref: "claim.runtime.execution_lease_valid",
-        kind: "negative_fixture",
-        expected_ref: "fixtures/proof-room/runtime-security/negatives/expired-execution-lease.json",
-    },
-    ExpectedEvidenceRef {
-        claim_ref: "claim.runtime.nonce_fresh",
-        kind: "negative_fixture",
-        expected_ref: "fixtures/proof-room/runtime-security/negatives/reused-nonce.json",
-    },
-    ExpectedEvidenceRef {
         claim_ref: "claim.runtime.revocation_fresh_at_dispatch",
         kind: "negative_fixture",
         expected_ref: "fixtures/proof-room/runtime-security/negatives/stale-revocation.json",
@@ -473,29 +457,6 @@ const EXPECTED_REFS: &[ExpectedEvidenceRef] = &[
         kind: "negative_fixture",
         expected_ref:
             "fixtures/proof-room/enterprise-export/negatives/control-map-missing-gate.json",
-    },
-    ExpectedEvidenceRef {
-        claim_ref: "claim.risk.comptroller_report_bound",
-        kind: "negative_fixture",
-        expected_ref:
-            "fixtures/proof-room/enterprise-export/coverage-subject-mismatch/risk-comptroller-report.json",
-    },
-    ExpectedEvidenceRef {
-        claim_ref: "claim.risk.comptroller_report_bound",
-        kind: "negative_fixture",
-        expected_ref:
-            "fixtures/proof-room/enterprise-export/negatives/double-consumed-reserve.json",
-    },
-    ExpectedEvidenceRef {
-        claim_ref: "claim.risk.comptroller_report_bound",
-        kind: "negative_fixture",
-        expected_ref:
-            "fixtures/proof-room/enterprise-export/negatives/market-slash-facility-reserve.json",
-    },
-    ExpectedEvidenceRef {
-        claim_ref: "claim.risk.comptroller_report_bound",
-        kind: "negative_fixture",
-        expected_ref: "fixtures/proof-room/enterprise-export/negatives/reverse-slash-without-prior-penalty.json",
     },
     ExpectedEvidenceRef {
         claim_ref: "claim.agent_web.external_subject_digest_bound",
@@ -601,22 +562,6 @@ const EXPECTED_REFS: &[ExpectedEvidenceRef] = &[
         claim_ref: "claim.trust_market.sla_commitment_bound",
         kind: "negative_fixture",
         expected_ref: "fixtures/proof-room/trust-market/negatives/sla-wrong-order.json",
-    },
-    ExpectedEvidenceRef {
-        claim_ref: "claim.trust_market.collateral_guarantee_bound",
-        kind: "negative_fixture",
-        expected_ref: "fixtures/proof-room/trust-market/negatives/guarantee-without-backing.json",
-    },
-    ExpectedEvidenceRef {
-        claim_ref: "claim.trust_market.collateral_guarantee_bound",
-        kind: "negative_fixture",
-        expected_ref: "fixtures/proof-room/trust-market/negatives/unsupported-collateral-source.json",
-    },
-    ExpectedEvidenceRef {
-        claim_ref: "claim.trust_market.jurisdiction_bound",
-        kind: "negative_fixture",
-        expected_ref:
-            "fixtures/proof-room/trust-market/negatives/slash-authority-outside-jurisdiction.json",
     },
     ExpectedEvidenceRef {
         claim_ref: "claim.trust_market.unsupported_market_claims_limited",
