@@ -285,7 +285,6 @@
     "crates/products/chio-api-protect/src/proxy/sidecar.rs",
     "crates/products/chio-api-protect/src/proxy/state.rs",
     "crates/products/chio-cli/src/active_defense_migration.rs",
-    "crates/products/chio-cli/src/active_response_authority.rs",
     "crates/products/chio-cli/src/admin.rs",
     "crates/products/chio-cli/src/archive.rs",
     "crates/products/chio-cli/src/archive/namespace.rs",
@@ -458,8 +457,6 @@
     "crates/protocol/chio-tool-call-fabric/src/types.rs",
     "crates/protocol/chio-tower/src/error.rs",
     "crates/sdk/chio-cpp-kernel-ffi/src/evaluate_input.rs",
-    "crates/security/chio-active-response-authority/src/config.rs",
-    "crates/security/chio-active-response-authority/src/store.rs",
     "crates/security/chio-cage-init/src/bootstrap.rs",
     "crates/security/chio-cage-plan/src/model.rs",
     "crates/security/chio-cage/src/launch/linux.rs",
@@ -1041,18 +1038,6 @@
       "contract": "Trusted security runtime passes tenant-scoped port keys; global readiness, recovery, compaction and scheduler scans have named privileged contracts.",
       "runtime_family": "security-point-reads"
     },
-    "watermark_sequence_heads_v1": {
-      "class": "tenant-predicate",
-      "principal": "decoy-registry",
-      "contract": "Typed lookup includes authenticated tenant and the keyed artifact/marker reference.",
-      "runtime_family": "watermark-sequence"
-    },
-    "watermark_sequence_operations_v1": {
-      "class": "tenant-predicate",
-      "principal": "decoy-registry",
-      "contract": "Typed lookup includes authenticated tenant and the keyed artifact/marker reference.",
-      "runtime_family": "watermark-sequence"
-    },
     "security_response_effect_finality": {
       "class": "tenant-predicate",
       "principal": "security-runtime",
@@ -1362,6 +1347,7 @@
     "crates/platform/chio-store-sqlite/src/finding_challenge_store/input_validation.rs::require_outcome_allocation_binding::from_wire",
     "crates/platform/chio-store-sqlite/src/finding_challenge_store/submission_retention.rs::retained_challenge_ref::from_wire",
     "crates/platform/chio-store-sqlite/src/finding_market_participation.rs::require_current_participation_admission_tx::from_wire",
+    "crates/platform/chio-store-sqlite/src/finding_market_store.rs::decode_signed_artifact::from_wire",
     "crates/platform/chio-store-sqlite/src/finding_market_store.rs::load_activation_attempt_tx::from_wire",
     "crates/platform/chio-store-sqlite/src/finding_market_store.rs::load_allocation_snapshot_tx::from_wire",
     "crates/platform/chio-store-sqlite/src/finding_market_store.rs::validate_activation_envelope::from_wire",
@@ -1437,7 +1423,6 @@
     "crates/products/chio-api-protect/src/proxy/input.rs::validate_signed_value::from_wire",
     "crates/products/chio-cli/src/active_defense_migration.rs::parse_shadow_migration_input::from_wire",
     "crates/products/chio-cli/src/active_defense_migration.rs::parse_shadow_migration_input::from_wire",
-    "crates/products/chio-cli/src/active_response_authority.rs::read_canonical::from_wire",
     "crates/products/chio-cli/src/cli/dispatch/federation/replication.rs::pin::from_wire",
     "crates/products/chio-cli/src/cli/dispatch/finding/hosted.rs::read_canonical_private_json::from_wire",
     "crates/products/chio-cli/src/cli/dispatch/finding/operator.rs::load_profile::from_wire",
@@ -1503,8 +1488,6 @@
     "crates/sdk/chio-cpp-kernel-ffi/src/lib.rs::verify_capability::from_wire",
     "crates/sdk/chio-cpp-kernel-ffi/src/lib.rs::verify_capability_with_context::from_wire",
     "crates/sdk/chio-eval-receipt/src/verify.rs::verify_chio_receipt_payload::new",
-    "crates/security/chio-active-response-authority/src/config.rs::load_runtime_config::from_wire",
-    "crates/security/chio-active-response-authority/src/store.rs::decode_canonical::from_wire",
     "crates/security/chio-flow/src/classification.rs::decode_payload_document::from_wire",
     "crates/security/chio-flow/src/declassification.rs::canonical_request_hash::from_wire",
     "crates/security/chio-keyring/src/enterprise_receipt.rs::from_canonical_bytes::from_wire",
@@ -2345,9 +2328,6 @@
     "crates/protocol/chio-provider-adapter-core/src/input.rs::typed::from_value",
     "crates/sdk/chio-cpp-kernel-ffi/src/evaluate_input.rs::decode_evaluate_request::from_str",
     "crates/sdk/chio-cpp-kernel-ffi/src/evaluate_input.rs::decode_evaluate_request::from_str",
-    "crates/security/chio-active-response-authority/src/store.rs::prepare_logical_records::from_slice",
-    "crates/security/chio-active-response-authority/src/store.rs::validate_artifact_records::from_value",
-    "crates/security/chio-active-response-authority/src/store.rs::validate_policy_records::from_value",
     "crates/security/chio-cage-init/src/bootstrap.rs::child_main::from_slice",
     "crates/security/chio-cage-plan/src/model.rs::for_native_architecture::custom_deserialize",
     "crates/security/chio-cage/src/launch/linux.rs::read_status::from_slice",
@@ -2490,12 +2470,6 @@
       "crates/platform/chio-store-sqlite/src/sealed_decoy_registry.rs"
     ],
     "sealed_decoy_transitions_v1": [
-      "crates/platform/chio-store-sqlite/src/sealed_decoy_registry.rs"
-    ],
-    "watermark_sequence_heads_v1": [
-      "crates/platform/chio-store-sqlite/src/sealed_decoy_registry.rs"
-    ],
-    "watermark_sequence_operations_v1": [
       "crates/platform/chio-store-sqlite/src/sealed_decoy_registry.rs"
     ],
     "security_response_automatic_preparations": [
@@ -4740,9 +4714,6 @@
     "crates/protocol/chio-openapi/src/input.rs::decode::Deserializer::from_slice": "OpenApiSpec::parse bounds original bytes at 8 MiB before UTF-8 and format detection. Unsigned JSON uses duplicate-aware document decoding with ordinary numeric defaults and examples. YAML rejects duplicate/nonstring keys and multiple documents with depth 64, 100000 nodes and 8 MiB cumulative expanded strings before projection. Bridge and fuzz callers pass original bytes; native decoder sources remain local.",
     "crates/protocol/chio-openapi/src/input.rs::decode::custom_deserialize": "OpenApiSpec::parse bounds original bytes at 8 MiB before UTF-8 and format detection. Unsigned JSON uses duplicate-aware document decoding with ordinary numeric defaults and examples. YAML rejects duplicate/nonstring keys and multiple documents with depth 64, 100000 nodes and 8 MiB cumulative expanded strings before projection. Bridge and fuzz callers pass original bytes; native decoder sources remain local.",
     "crates/protocol/chio-provider-adapter-core/src/input.rs::typed::from_value": "Bounded original unsigned provider JSON uses duplicate-aware document decoding with ordinary finite numeric semantics and native full-width integers. Argument objects and appended fragments retain a 1 MiB cap; native canonical bytes bind the normalized argument object. This parser does not authenticate a call.",
-    "crates/security/chio-active-response-authority/src/store.rs::prepare_logical_records::from_slice": "This-process canonical serialization replay; no external raw bytes.",
-    "crates/security/chio-active-response-authority/src/store.rs::validate_artifact_records::from_value": "Typed projection after the constrained input parser; no fresh raw bytes.",
-    "crates/security/chio-active-response-authority/src/store.rs::validate_policy_records::from_value": "Typed projection after the constrained input parser; no fresh raw bytes.",
     "crates/security/chio-cage-init/src/bootstrap.rs::child_main::from_slice": "Reviewed existing bootstrap contract: sealed descriptor input uses MAX_ENVELOPE_BYTES bounded read, typed native decode then exact canonical re-encoding equality before envelope authentication, peer, binding and enforcement checks. No redundant parser or heavyweight core dependency added to the lightweight init binary.",
     "crates/security/chio-cage-plan/src/model.rs::for_native_architecture::custom_deserialize": "Reviewed existing FdPurpose custom deserializer: closed tagged wire variants reject unknown sibling fields even for unit purposes, then map into the public enum. Full launch envelope authority is established only by bounded canonical bootstrap and plan validation, not by this value decoder.",
     "crates/security/chio-cage/src/launch/linux.rs::read_status::from_slice": "Reviewed existing bounded status-pipe decoder: line bytes are capped before decode and exact canonical StatusRecord equality precedes protocol stage handling and prepared enforcement validation. Parsing status alone cannot mint launch authority. No native host enforcement qualification is inferred.",
@@ -6284,11 +6255,6 @@
       "read_request::from_slice",
       "read_request::from_slice"
     ],
-    "crates/security/chio-active-response-authority/src/store.rs": [
-      "prepare_logical_records::from_slice",
-      "validate_artifact_records::from_value",
-      "validate_policy_records::from_value"
-    ],
     "crates/security/chio-cage/src/launch/linux.rs": [
       "read_status::from_slice"
     ],
@@ -6620,6 +6586,12 @@
     ],
     "crates/platform/chio-store-sqlite/src/receipt_store/writer_snapshot.rs": [
       "verify_persisted_head::from_str"
+    ],
+    "crates/products/chio-mercury/src/commands/shared/authorities.rs": [
+      "load::from_slice"
+    ],
+    "crates/products/chio-wall/src/commands/authorities.rs": [
+      "load::from_slice"
     ],
     "crates/security/chio-cage/src/receipt/projection.rs": [
       "open_raw::from_slice"
@@ -10285,42 +10257,6 @@
       "kind": "raw-input-baseline",
       "contract": "Untrusted raw decoding outside the reviewed signed-owner set. Pinned for change detection; caller authentication and signed-input migration remain separate review work."
     },
-    "crates/security/chio-active-response-authority/src/store.rs": {
-      "kind": "reviewed-signed-owner",
-      "contract": "Constrained original-byte input; residual decoder sites require individual raw_decoder_contracts.",
-      "readers": [
-        {
-          "reader": "prepare_logical_records",
-          "decoders": [
-            "from_slice"
-          ],
-          "apis": [
-            "callers::prepare_artifact_records+prepare_policy_records::canonical_json_bytes+validate_payload_size"
-          ],
-          "checked": true
-        },
-        {
-          "reader": "validate_artifact_records",
-          "decoders": [
-            "from_value"
-          ],
-          "apis": [
-            "serde_json::from_value"
-          ],
-          "checked": true
-        },
-        {
-          "reader": "validate_policy_records",
-          "decoders": [
-            "from_value"
-          ],
-          "apis": [
-            "serde_json::from_value"
-          ],
-          "checked": true
-        }
-      ]
-    },
     "crates/security/chio-cage-init/src/bootstrap.rs": {
       "kind": "parser-internal-or-typed",
       "contract": "Reviewed existing bootstrap contract: sealed descriptor input uses MAX_ENVELOPE_BYTES bounded read, typed native decode then exact canonical re-encoding equality before envelope authentication, peer, binding and enforcement checks. No redundant parser or heavyweight core dependency added to the lightweight init binary.",
@@ -12967,18 +12903,6 @@
         {
           "path": "crates/platform/chio-store-sqlite/tests/session_throttles/tenant_isolation.rs",
           "test": "exact_tenant_identifiers_remain_isolated_after_restart"
-        }
-      ]
-    },
-    "watermark-sequence": {
-      "entry_points": [
-        "WatermarkSequenceStore::reserve"
-      ],
-      "evidence_kind": "exact-tenant-reopen",
-      "tests": [
-        {
-          "path": "crates/platform/chio-store-sqlite/tests/sealed_decoy_registry.rs",
-          "test": "watermark_sequence_operation_ids_are_tenant_wide"
         }
       ]
     },
@@ -16453,10 +16377,6 @@
       "kind": "reviewed-bounded-input",
       "contract": "Bounded original strict I-JSON feeds typed migration records. Only signed chio.manifest.v1 in the closed shape is accepted with registered pinned keys; no conversion or unsigned-output API exists. Shadow telemetry remains diagnostic and cannot grant enforcement authority."
     },
-    "crates/products/chio-cli/src/active_response_authority.rs": {
-      "kind": "reviewed-bounded-input",
-      "contract": "Authority bundles and deployments require bounded regular files and exact original canonical typed JSON. The owning authority library validates contents before building custody or reporting digests; decoding alone grants nothing."
-    },
     "crates/products/chio-cli/src/admin.rs": {
       "kind": "reviewed-bounded-input",
       "contract": "Bounded original signed documents and registry projections precede existing signing/authorization operations. Created-at observes the shared fallible fenced clock instead of converting clock failure to zero."
@@ -17437,6 +17357,7 @@
     "crates/platform/chio-store-sqlite/src/finding_challenge_store/input_validation.rs::require_outcome_allocation_binding::from_wire#1::decode_signed",
     "crates/platform/chio-store-sqlite/src/finding_challenge_store/submission_retention.rs::retained_challenge_ref::from_wire#1::decode_signed",
     "crates/platform/chio-store-sqlite/src/finding_market_participation.rs::require_current_participation_admission_tx::from_wire#1::decode_signed",
+    "crates/platform/chio-store-sqlite/src/finding_market_store.rs::decode_signed_artifact::from_wire#1::decode_signed",
     "crates/platform/chio-store-sqlite/src/finding_market_store.rs::load_activation_attempt_tx::from_wire#1::decode_signed",
     "crates/platform/chio-store-sqlite/src/finding_market_store.rs::load_allocation_snapshot_tx::from_wire#1::decode_signed",
     "crates/platform/chio-store-sqlite/src/finding_market_store.rs::validate_activation_envelope::from_wire#1::decode_signed",
@@ -17512,7 +17433,6 @@
     "crates/products/chio-api-protect/src/proxy/input.rs::validate_signed_value::from_wire#1::decode_signed",
     "crates/products/chio-cli/src/active_defense_migration.rs::parse_shadow_migration_input::from_wire#1::canonicalize",
     "crates/products/chio-cli/src/active_defense_migration.rs::parse_shadow_migration_input::from_wire#2::decode_signed",
-    "crates/products/chio-cli/src/active_response_authority.rs::read_canonical::from_wire#1::decode_canonical",
     "crates/products/chio-cli/src/cli/dispatch/federation/replication.rs::pin::from_wire#1::decode_signed",
     "crates/products/chio-cli/src/cli/dispatch/finding/hosted.rs::read_canonical_private_json::from_wire#1::decode_canonical",
     "crates/products/chio-cli/src/cli/dispatch/finding/operator.rs::load_profile::from_wire#1::decode_canonical",
@@ -17578,8 +17498,6 @@
     "crates/sdk/chio-cpp-kernel-ffi/src/lib.rs::verify_capability::from_wire#1::decode_signed",
     "crates/sdk/chio-cpp-kernel-ffi/src/lib.rs::verify_capability_with_context::from_wire#1::decode_signed",
     "crates/sdk/chio-eval-receipt/src/verify.rs::verify_chio_receipt_payload::new#1::decode_signed",
-    "crates/security/chio-active-response-authority/src/config.rs::load_runtime_config::from_wire#1::decode_canonical",
-    "crates/security/chio-active-response-authority/src/store.rs::decode_canonical::from_wire#1::decode_canonical",
     "crates/security/chio-flow/src/classification.rs::decode_payload_document::from_wire#1::decode_signed",
     "crates/security/chio-flow/src/declassification.rs::canonical_request_hash::from_wire#1::decode_canonical",
     "crates/security/chio-keyring/src/enterprise_receipt.rs::from_canonical_bytes::from_wire#1::decode_canonical",
@@ -20175,15 +20093,18 @@
       "activate_listing::shared-reader::crates/platform/chio-store-sqlite/src/finding_market_store.rs::load_activation_attempt_tx",
       "activate_listing::shared-reader::crates/platform/chio-store-sqlite/src/finding_market_store.rs::validate_activation_envelope",
       "activate_listing::shared-reader::crates/platform/chio-store-sqlite/src/finding_market_store.rs::verify_admission_storage_bindings_tx",
+      "decode_signed_artifact::original-json-reader::UntrustedJsonText",
       "get_activation_attempt::shared-reader::crates/platform/chio-store-sqlite/src/finding_market_store.rs::load_activation_attempt_tx",
       "get_allocation::shared-reader::crates/platform/chio-store-sqlite/src/finding_market_store.rs::load_allocation_snapshot_tx",
       "get_current_admission::shared-reader::crates/platform/chio-store-sqlite/src/finding_market_store.rs::load_allocation_snapshot_tx",
+      "get_signed_artifact::shared-reader::crates/platform/chio-store-sqlite/src/finding_market_store.rs::decode_signed_artifact",
       "load_activation_attempt_tx::original-json-reader::UntrustedJsonText",
       "load_allocation_snapshot_tx::original-json-reader::UntrustedJsonText",
       "prepare_listing_activation_inner::shared-reader::crates/platform/chio-store-sqlite/src/finding_market_store.rs::load_activation_attempt_tx",
       "prepare_listing_activation_inner::shared-reader::crates/platform/chio-store-sqlite/src/finding_market_store.rs::validate_activation_envelope",
       "prepare_listing_activation_inner::shared-reader::crates/platform/chio-store-sqlite/src/finding_market_store.rs::verify_admission_storage_bindings_tx",
       "prepare_listing_activation_inner::shared-reader::crates/platform/chio-store-sqlite/src/finding_market_store.rs::verify_admission_storage_bindings_tx",
+      "put_signed_artifact::shared-reader::crates/platform/chio-store-sqlite/src/finding_market_store.rs::decode_signed_artifact",
       "validate_activation_envelope::original-json-reader::UntrustedJsonText",
       "verify_admission_storage_bindings_tx::shared-reader::crates/platform/chio-store-sqlite/src/finding_market_store.rs::load_allocation_snapshot_tx"
     ],
@@ -21193,15 +21114,6 @@
       "load_and_build_report::shared-reader::crates/products/chio-cli/src/active_defense_migration.rs::parse_shadow_migration_input",
       "parse_shadow_migration_input::original-json-reader::UntrustedJsonText"
     ],
-    "crates/products/chio-cli/src/active_response_authority.rs": [
-      "cmd_authority_deployment_digest::shared-reader::crates/products/chio-cli/src/active_response_authority.rs::read_canonical",
-      "cmd_authority_deployment_validate::shared-reader::crates/products/chio-cli/src/active_response_authority.rs::read_canonical",
-      "cmd_authority_store_build::shared-reader::crates/products/chio-cli/src/active_response_authority.rs::read_canonical",
-      "cmd_authority_store_build::shared-reader::crates/security/chio-active-response-authority/src/store.rs::build_authority_store",
-      "cmd_authority_store_digest::shared-reader::crates/products/chio-cli/src/active_response_authority.rs::read_canonical",
-      "cmd_authority_store_digest::shared-reader::crates/security/chio-active-response-authority/src/store.rs::compute_authority_store_digest",
-      "read_canonical::original-json-reader::UntrustedJsonText"
-    ],
     "crates/products/chio-cli/src/admin.rs": [
       "cmd_certify_registry_publish::shared-reader::crates/platform/chio-control-plane/src/certify/commands.rs::cmd_certify_registry_publish_local",
       "cmd_trust_federated_delegation_policy_create::shared-reader::crates/products/chio-cli/src/admin.rs::load_single_default_capability",
@@ -21334,10 +21246,6 @@
     ],
     "crates/products/chio-cli/src/cli/dispatch/mod.rs": [
       "run::shared-reader::crates/products/chio-cli/src/active_defense_migration.rs::cmd_shadow_migrate",
-      "run::shared-reader::crates/products/chio-cli/src/active_response_authority.rs::cmd_authority_deployment_digest",
-      "run::shared-reader::crates/products/chio-cli/src/active_response_authority.rs::cmd_authority_deployment_validate",
-      "run::shared-reader::crates/products/chio-cli/src/active_response_authority.rs::cmd_authority_store_build",
-      "run::shared-reader::crates/products/chio-cli/src/active_response_authority.rs::cmd_authority_store_digest",
       "run::shared-reader::crates/products/chio-cli/src/cli/dispatch/federation.rs::dispatch_chio_federation_command"
     ],
     "crates/products/chio-cli/src/cli/dispatch/proof.rs": [
@@ -21651,6 +21559,11 @@
       "export_supervised_live_qualification::shared-reader::crates/products/chio-mercury/src/commands/core_cli/exports.rs::export_pilot_scenario",
       "export_supervised_live_qualification::shared-reader::crates/products/chio-mercury/src/commands/core_cli/exports.rs::export_supervised_live_capture"
     ],
+    "crates/products/chio-mercury/src/commands/shared/authorities.rs": [
+      "assemble::shared-reader::crates/products/chio-mercury/src/commands/shared/authorities.rs::load",
+      "assemble::shared-reader::crates/products/chio-mercury/src/commands/shared/authorities.rs::load",
+      "assemble::shared-reader::crates/products/chio-mercury/src/commands/shared/authorities.rs::load"
+    ],
     "crates/products/chio-mercury/src/commands/shared/builders.rs": [
       "build_proof_package::shared-reader::crates/platform/chio-control-plane/src/evidence_export.rs::load_verified_evidence_package",
       "build_proof_package::shared-reader::crates/products/chio-mercury/src/commands/shared/utils.rs::load_bundle_manifests"
@@ -21821,6 +21734,11 @@
       "verify_control_path_export::shared-reader::crates/products/chio-wall/src/commands.rs::read_json_file",
       "verify_control_path_export::shared-reader::crates/products/chio-wall/src/commands.rs::read_json_file",
       "verify_control_path_export::shared-reader::crates/products/chio-wall/src/commands.rs::read_json_file"
+    ],
+    "crates/products/chio-wall/src/commands/authorities.rs": [
+      "assemble::shared-reader::crates/products/chio-wall/src/commands/authorities.rs::load",
+      "assemble::shared-reader::crates/products/chio-wall/src/commands/authorities.rs::load",
+      "assemble::shared-reader::crates/products/chio-wall/src/commands/authorities.rs::load"
     ],
     "crates/products/chio-wall/src/commands/evidence.rs": [
       "write_chio_evidence_package::shared-reader::crates/platform/chio-control-plane/src/evidence_export.rs::cmd_evidence_export"
@@ -22248,38 +22166,6 @@
     "crates/sdk/chio-guard-sdk-macros/src/lib.rs": [
       "evaluate::shared-reader::crates/sdk/chio-guard-sdk/src/glue.rs::read_request"
     ],
-    "crates/security/chio-active-response-authority/src/bin/chio-active-response-authorityd.rs": [
-      "main::shared-reader::crates/security/chio-active-response-authority/src/bin/chio-active-response-authorityd.rs::run",
-      "run::shared-reader::crates/security/chio-active-response-authority/src/config.rs::load_runtime_config"
-    ],
-    "crates/security/chio-active-response-authority/src/config.rs": [
-      "load_runtime_config::original-json-reader::UntrustedJsonText"
-    ],
-    "crates/security/chio-active-response-authority/src/runtime.rs": [
-      "active_response_authority_helper_process::shared-reader::crates/security/chio-active-response-authority/src/config.rs::load_runtime_config"
-    ],
-    "crates/security/chio-active-response-authority/src/store.rs": [
-      "build_authority_store::shared-reader::crates/security/chio-active-response-authority/src/store.rs::prepare_artifact_records",
-      "build_authority_store::shared-reader::crates/security/chio-active-response-authority/src/store.rs::prepare_policy_records",
-      "compute_authority_store_digest::shared-reader::crates/security/chio-active-response-authority/src/store.rs::prepare_artifact_records",
-      "compute_authority_store_digest::shared-reader::crates/security/chio-active-response-authority/src/store.rs::prepare_policy_records",
-      "decode_canonical::original-json-reader::UntrustedJsonText",
-      "health#1::shared-reader::crates/security/chio-active-response-authority/src/store.rs::validate_store_contents",
-      "load_logical_records::shared-reader::crates/security/chio-active-response-authority/src/store.rs::decode_canonical",
-      "load_manifest::shared-reader::crates/security/chio-active-response-authority/src/store.rs::load_metadata",
-      "load_manifest::shared-reader::crates/security/chio-active-response-authority/src/store.rs::load_metadata",
-      "load_manifest::shared-reader::crates/security/chio-active-response-authority/src/store.rs::load_metadata",
-      "load_manifest::shared-reader::crates/security/chio-active-response-authority/src/store.rs::load_metadata",
-      "load_manifest::shared-reader::crates/security/chio-active-response-authority/src/store.rs::load_metadata",
-      "load_manifest::shared-reader::crates/security/chio-active-response-authority/src/store.rs::load_metadata",
-      "load_metadata::shared-reader::crates/security/chio-active-response-authority/src/store.rs::decode_canonical",
-      "open::shared-reader::crates/security/chio-active-response-authority/src/store.rs::validate_store_contents",
-      "prepare_artifact_records::shared-reader::crates/security/chio-active-response-authority/src/store.rs::prepare_logical_records",
-      "prepare_policy_records::shared-reader::crates/security/chio-active-response-authority/src/store.rs::prepare_logical_records",
-      "validate_store_contents::shared-reader::crates/security/chio-active-response-authority/src/store.rs::load_logical_records",
-      "validate_store_contents::shared-reader::crates/security/chio-active-response-authority/src/store.rs::load_logical_records",
-      "validate_store_contents::shared-reader::crates/security/chio-active-response-authority/src/store.rs::load_manifest"
-    ],
     "crates/security/chio-cage-init/src/bootstrap.rs": [
       "run_cage_init::shared-reader::crates/security/chio-cage-init/src/bootstrap.rs::child_main"
     ],
@@ -22326,8 +22212,12 @@
       "from_canonical_envelope_bytes::shared-reader::crates/security/chio-keyring/src/lib.rs::from_bounded_json"
     ],
     "crates/security/chio-keyring/src/gossip.rs": [
-      "load_conflicts::shared-reader::crates/security/chio-keyring/src/lib.rs::from_bounded_json",
-      "persist_conflict::shared-reader::crates/security/chio-keyring/src/lib.rs::from_bounded_json",
+      "load_conflicts::shared-reader::crates/security/chio-keyring/src/gossip.rs::load_evidence",
+      "load_dropped_branches::shared-reader::crates/security/chio-keyring/src/gossip.rs::load_evidence",
+      "load_evidence::shared-reader::crates/security/chio-keyring/src/lib.rs::from_bounded_json",
+      "persist_conflict::shared-reader::crates/security/chio-keyring/src/gossip.rs::persist_evidence",
+      "persist_dropped_branch::shared-reader::crates/security/chio-keyring/src/gossip.rs::persist_evidence",
+      "persist_evidence::shared-reader::crates/security/chio-keyring/src/lib.rs::from_bounded_json",
       "persist_gossip::shared-reader::crates/security/chio-keyring/src/lib.rs::from_bounded_json",
       "persist_gossip::shared-reader::crates/security/chio-keyring/src/lib.rs::from_bounded_json"
     ],
@@ -22346,7 +22236,8 @@
       "from_canonical_bytes::shared-reader::crates/security/chio-keyring/src/lib.rs::from_bounded_json"
     ],
     "crates/security/chio-keyring/src/seal.rs": [
-      "load::shared-reader::crates/security/chio-keyring/src/lib.rs::from_bounded_json"
+      "load::shared-reader::crates/security/chio-keyring/src/lib.rs::from_bounded_json",
+      "store::shared-reader::crates/security/chio-keyring/src/lib.rs::from_bounded_json"
     ],
     "crates/security/chio-keyring/src/service.rs": [
       "load_key_log_policy::original-json-reader::UntrustedJsonText",
@@ -22962,37 +22853,37 @@
         {
           "path": "crates/products/chio-mercury/src/commands/assurance_release/assurance_suite.rs",
           "owner": "export_assurance_suite",
-          "source_sha256": "69aec1757e1a2e624ca06561c1e809d7c1c737f191e0fe6f32a9b5becd111ab1"
+          "source_sha256": "2b3cef6b1be13e582f2955c99936ed1cc02a2bbb166f6458bf2fe41e54d382c5"
         },
         {
           "path": "crates/products/chio-mercury/src/commands/assurance_release/trust_network.rs",
           "owner": "export_trust_network",
-          "source_sha256": "68344ed6d2ede19c8c05326dd873527201d2910906c8cc0f744c79032eb9ccff"
+          "source_sha256": "764c7e041fab8c11bccff0c670ce96143872dadd8df8f3e2d05559505182c3cb"
         },
         {
           "path": "crates/products/chio-mercury/src/commands/core_cli/commands.rs",
           "owner": "cmd_mercury_inquiry_export",
-          "source_sha256": "1c0bb457005a6e15c52a1fd9ca848ab127b9f0f70de489e09d326ad87c3b0288"
+          "source_sha256": "2f00e84769c18fd0cdd6586199acd931f952e088ca530cd6c42f5a79c4a4793f"
         },
         {
           "path": "crates/products/chio-mercury/src/commands/core_cli/commands.rs",
           "owner": "cmd_mercury_supervised_live_export",
-          "source_sha256": "9273a3969dd66524ee6b8cfb118a44d3dad50a59bffb1f88536adfbf9a9081f9"
+          "source_sha256": "9175546927a363239efaad277ca4326bfbc355745880302626951ff12919c449"
         },
         {
           "path": "crates/products/chio-mercury/src/commands/core_cli/commands.rs",
           "owner": "cmd_mercury_verify",
-          "source_sha256": "3925054afe778dda4bfc61238260e9351b6fe17b611218ed5e54143efffa7183"
+          "source_sha256": "a59b89bad3e9f0ab763b1979aefd60d954b4de51038f1f0691bea42539a5d85c"
         },
         {
           "path": "crates/products/chio-mercury/src/commands/core_cli/exports.rs",
           "owner": "export_downstream_review",
-          "source_sha256": "094545c0c188e512ce49f6f4cc6f6e6d43319b4925104f1ca874e22fd04c24f6"
+          "source_sha256": "05bacb76c611628f7d383a7510652d4efe46958505e21ce133c6302647816d0b"
         },
         {
           "path": "crates/products/chio-mercury/src/commands/core_cli/exports.rs",
           "owner": "export_governance_workbench",
-          "source_sha256": "1ad513d4c9123c26e46111c4ff7efa21023ec85fe08e8d48579f0d08a6edc22d"
+          "source_sha256": "a6febef49107d77e8b0eb15c678dd4f9bf80992a2aadaaa6e830646eb92938f8"
         },
         {
           "path": "crates/products/chio-mercury/src/commands/shared/utils.rs",
