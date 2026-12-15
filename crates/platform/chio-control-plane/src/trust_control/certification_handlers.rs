@@ -1,10 +1,24 @@
-//! HTTP handlers for the certification surface: the certification registry,
-//! the public certification discovery/marketplace network, and the generic
-//! trust-activation, governance, and open-market artifact endpoints.
+//! HTTP handlers for the certification surface: the certification registry
+//! and the public certification discovery/marketplace network.
 
-use super::report_rendering::forward_post_to_leader;
-use super::report_validation::{inspect_authority_state, run_authority_commit, validate_caller};
+use super::report_validation::validate_caller;
 use super::*;
+
+/// The operator's pinned certifiers. A service with no certifier pin file
+/// refuses every certification publish and consume with a named 503.
+fn certifier_pins(
+    state: &TrustServiceState,
+) -> Result<Arc<chio_core::crypto::DisjointRoleKeys>, Response> {
+    state.trusted_certifier_keys.clone().ok_or_else(|| {
+        plain_http_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            &format!(
+                "{}: no trusted certifier keys file is configured; every certification publish and consume is refused",
+                crate::certify::CERTIFIER_PINS_UNCONFIGURED
+            ),
+        )
+    })
+}
 
 pub(crate) async fn handle_list_certifications(
     State(state): State<TrustServiceState>,
@@ -54,6 +68,10 @@ pub(crate) async fn handle_publish_certification(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::CertificationsWrite) {
         return response;
     }
+    let pins = match certifier_pins(&state) {
+        Ok(pins) => pins,
+        Err(response) => return response,
+    };
     let path = match configured_registry_file(
         state.config.certification_registry_file.as_deref(),
         "--certification-registry-file",
@@ -64,7 +82,7 @@ pub(crate) async fn handle_publish_certification(
     };
     let lane = state.operator_registry_write_lane.clone();
     run_registry_update(&lane, move || {
-        CertificationRegistry::update(&path, |registry| registry.publish(artifact))
+        CertificationRegistry::update(&path, |registry| registry.publish(artifact, &pins))
     })
     .await
 }
@@ -135,213 +153,6 @@ pub(crate) async fn handle_public_certification_transparency(
     certification_result(registry.transparency(&metadata.publisher, &query)).into_response()
 }
 
-pub(crate) async fn handle_public_generic_namespace(
-    State(state): State<TrustServiceState>,
-) -> Response {
-    match build_signed_generic_namespace(&state.config, &state.finding_challenge_clock) {
-        Ok(namespace) => Json(namespace).into_response(),
-        Err(error) => public_discovery_error_response(&error),
-    }
-}
-
-pub(crate) async fn handle_public_generic_listings(
-    State(state): State<TrustServiceState>,
-    Query(query): Query<GenericListingQuery>,
-) -> Response {
-    match build_public_generic_listing_report(
-        &state.config,
-        state.receipt_store.as_deref(),
-        &query,
-        &state.finding_challenge_clock,
-    ) {
-        Ok(report) => Json(report).into_response(),
-        Err(error) => public_discovery_error_response(&error),
-    }
-}
-
-pub(crate) async fn handle_issue_generic_trust_activation(
-    State(state): State<TrustServiceState>,
-    headers: HeaderMap,
-    Json(request): Json<GenericTrustActivationIssueRequest>,
-) -> Response {
-    if let Err(response) = validate_caller(&headers, &state.config, Scope::RegistryWrite) {
-        return response;
-    }
-    match inspect_authority_state(&state, move |state| {
-        service_runtime::issuance::issue_signed_generic_trust_activation(state, &request)
-    })
-    .await
-    {
-        Ok(artifact) => Json(artifact).into_response(),
-        Err(response) => response,
-    }
-}
-
-pub(crate) async fn handle_evaluate_generic_trust_activation(
-    State(state): State<TrustServiceState>,
-    headers: HeaderMap,
-    Json(request): Json<GenericTrustActivationEvaluationRequest>,
-) -> Response {
-    if let Err(response) = validate_caller(&headers, &state.config, Scope::RegistryWrite) {
-        return response;
-    }
-    match inspect_authority_state(&state, move |state| {
-        service_runtime::issuance::evaluate_generic_trust_activation_request(state, &request)
-    })
-    .await
-    {
-        Ok(report) => Json(report).into_response(),
-        Err(response) => response,
-    }
-}
-
-pub(crate) async fn handle_issue_generic_governance_charter(
-    State(state): State<TrustServiceState>,
-    headers: HeaderMap,
-    Json(request): Json<GenericGovernanceCharterIssueRequest>,
-) -> Response {
-    if let Err(response) = validate_caller(&headers, &state.config, Scope::RegistryWrite) {
-        return response;
-    }
-    match inspect_authority_state(&state, move |state| {
-        service_runtime::issuance::issue_signed_generic_governance_charter(state, &request)
-    })
-    .await
-    {
-        Ok(artifact) => Json(artifact).into_response(),
-        Err(response) => response,
-    }
-}
-
-pub(crate) async fn handle_issue_generic_governance_case(
-    State(state): State<TrustServiceState>,
-    headers: HeaderMap,
-    Json(request): Json<GenericGovernanceCaseIssueRequest>,
-) -> Response {
-    if let Err(response) = validate_caller(&headers, &state.config, Scope::RegistryWrite) {
-        return response;
-    }
-    match inspect_authority_state(&state, move |state| {
-        service_runtime::issuance::issue_signed_generic_governance_case(state, &request)
-    })
-    .await
-    {
-        Ok(artifact) => Json(artifact).into_response(),
-        Err(response) => response,
-    }
-}
-
-pub(crate) async fn handle_evaluate_generic_governance_case(
-    State(state): State<TrustServiceState>,
-    headers: HeaderMap,
-    Json(request): Json<GenericGovernanceCaseEvaluationRequest>,
-) -> Response {
-    if let Err(response) = validate_caller(&headers, &state.config, Scope::RegistryWrite) {
-        return response;
-    }
-    match service_runtime::issuance::evaluate_generic_governance_case_request(&request) {
-        Ok(report) => Json(report).into_response(),
-        Err(error) => plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
-    }
-}
-
-pub(crate) async fn handle_issue_open_market_fee_schedule(
-    State(state): State<TrustServiceState>,
-    headers: HeaderMap,
-    Json(request): Json<OpenMarketFeeScheduleIssueRequest>,
-) -> Response {
-    if let Err(response) = validate_caller(&headers, &state.config, Scope::RegistryWrite) {
-        return response;
-    }
-    // Governed issuance binds the signed schedule under the local fiscal fence, so
-    // it has to run on the leader. Ungoverned issuance stays local and keeps signing
-    // with this node's authority key.
-    if state.fiscal_runtime.is_some() {
-        match forward_post_to_leader(
-            &state,
-            &headers,
-            OPEN_MARKET_FEE_SCHEDULE_ISSUE_PATH,
-            &request,
-        )
-        .await
-        {
-            Ok(Some(response)) => return response,
-            Ok(None) => {}
-            Err(response) => return response,
-        }
-    }
-    let prepared = match inspect_authority_state(&state, move |state| {
-        service_runtime::issuance::prepare_open_market_fee_schedule(state, &request)
-    })
-    .await
-    {
-        Ok(prepared) => prepared,
-        Err(response) => return response,
-    };
-    let prepared = match prepared.into_unbound() {
-        Ok(artifact) => return Json(artifact).into_response(),
-        Err(prepared) => prepared,
-    };
-    // The binding observes the admitted authority inside its own commit
-    // transaction, so nothing after that commit may refuse it.
-    match run_authority_commit(&state, move |state| {
-        service_runtime::issuance::bind_governed_fee_schedule(state, prepared)
-    })
-    .await
-    {
-        Ok(artifact) => Json(artifact).into_response(),
-        Err(response) => response,
-    }
-}
-
-pub(crate) async fn handle_issue_open_market_penalty(
-    State(state): State<TrustServiceState>,
-    headers: HeaderMap,
-    Json(request): Json<OpenMarketPenaltyIssueRequest>,
-) -> Response {
-    if let Err(response) = validate_caller(&headers, &state.config, Scope::RegistryWrite) {
-        return response;
-    }
-    // A fiscal penalty is authoritative against the active fee-schedule binding.
-    // Followers can hold a stale resolver or still be in fallback, so governed
-    // issuance must run on the leader before any validation or signing occurs.
-    if state.fiscal_runtime.is_some() {
-        match forward_post_to_leader(&state, &headers, OPEN_MARKET_PENALTY_ISSUE_PATH, &request)
-            .await
-        {
-            Ok(Some(response)) => return response,
-            Ok(None) => {}
-            Err(response) => return response,
-        }
-    }
-    match inspect_authority_state(&state, move |state| {
-        service_runtime::issuance::issue_signed_open_market_penalty(state, &request)
-    })
-    .await
-    {
-        Ok(artifact) => Json(artifact).into_response(),
-        Err(response) => response,
-    }
-}
-
-pub(crate) async fn handle_evaluate_open_market_penalty(
-    State(state): State<TrustServiceState>,
-    headers: HeaderMap,
-    Json(request): Json<OpenMarketPenaltyEvaluationRequest>,
-) -> Response {
-    if let Err(response) = validate_caller(&headers, &state.config, Scope::RegistryWrite) {
-        return response;
-    }
-    match inspect_authority_state(&state, move |state| {
-        service_runtime::issuance::evaluate_open_market_penalty_request(state, &request)
-    })
-    .await
-    {
-        Ok(report) => Json(report).into_response(),
-        Err(response) => response,
-    }
-}
-
 pub(crate) async fn handle_publish_certification_network(
     State(state): State<TrustServiceState>,
     headers: HeaderMap,
@@ -350,6 +161,10 @@ pub(crate) async fn handle_publish_certification_network(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::CertificationsWrite) {
         return response;
     }
+    let pins = match certifier_pins(&state) {
+        Ok(pins) => pins,
+        Err(response) => return response,
+    };
     let (_, network) = match load_certification_discovery_network_for_admin(&state.config) {
         Ok(values) => values,
         Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
@@ -358,6 +173,7 @@ pub(crate) async fn handle_publish_certification_network(
         &network,
         &request.artifact,
         &request.operator_ids,
+        &pins,
     ) {
         Ok(response) => Json(response).into_response(),
         Err(error) => plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
@@ -427,12 +243,18 @@ pub(crate) async fn handle_consume_certification_marketplace(
     if let Err(response) = validate_caller(&headers, &state.config, Scope::CertificationsWrite) {
         return response;
     }
+    let pins = match certifier_pins(&state) {
+        Ok(pins) => pins,
+        Err(response) => return response,
+    };
     let (_, network) = match load_certification_discovery_network_for_admin(&state.config) {
         Ok(values) => values,
         Err(error) => return plain_http_error(StatusCode::CONFLICT, &error.to_string()),
     };
     certification_result(
-        crate::certify::network::consume_public_certification_across_network(&network, &request),
+        crate::certify::network::consume_public_certification_across_network(
+            &network, &request, &pins,
+        ),
     )
     .into_response()
 }

@@ -95,11 +95,8 @@ fn signed_host_event(
     .unwrap_or_else(|error| panic!("event body: {error}"));
     let canonical_body =
         canonical_json_bytes(&body).unwrap_or_else(|error| panic!("canonical body: {error}"));
-    let signed = SignedSecurityEvent::sign_with_backend(
-        body.clone(),
-        &Ed25519Backend::new(Keypair::from_seed(&[91_u8; 32])),
-    )
-    .unwrap_or_else(|error| panic!("sign event: {error}"));
+    let signed = SignedSecurityEvent::sign(body.clone(), &Keypair::from_seed(&[91_u8; 32]))
+        .unwrap_or_else(|error| panic!("sign event: {error}"));
     let source_evidence = canonical_json_bytes(&signed)
         .unwrap_or_else(|error| panic!("canonical signed event: {error}"));
     UnverifiedSecurityEvent {

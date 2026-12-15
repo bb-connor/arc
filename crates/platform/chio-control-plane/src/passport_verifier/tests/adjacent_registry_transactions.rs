@@ -3,14 +3,30 @@
 
 use super::test_fixtures::passport_issued_at;
 use super::*;
+use chio_core::Keypair;
+use chio_test_support::prelude::*;
 use std::sync::{Arc, Barrier};
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 const ISSUED_AT: u64 = 1_730_000_000;
 
+fn policy_signer() -> Keypair {
+    Keypair::from_seed(&[81; 32])
+}
+
+/// The pinned Subject signer every stored policy here is accepted under.
+fn pins() -> chio_core::crypto::DisjointRoleKeys {
+    chio_core::crypto::DisjointRoleKeys::from_pins([(
+        AuthorityRole::Subject,
+        policy_signer().public_key(),
+    )])
+    .test_unwrap()
+}
+
 fn signed_policy(id: &str) -> Result<SignedPassportVerifierPolicy, CliError> {
     Ok(chio_credentials::create_signed_passport_verifier_policy(
-        &Keypair::from_seed(&[81; 32]),
+        &chio_core::crypto::RoleSigner::new(AuthorityRole::Subject, Arc::new(policy_signer())),
         id,
         "verifier",
         ISSUED_AT,
@@ -23,7 +39,9 @@ fn signed_policy(id: &str) -> Result<SignedPassportVerifierPolicy, CliError> {
 fn unrelated_policy_update_preserves_a_deletion_after_busy_retry_and_reopen() -> TestResult {
     let directory = chio_test_support::private_tempdir()?;
     let path = directory.path().join("policies.json");
-    VerifierPolicyRegistry::update(&path, |registry| registry.upsert(signed_policy("removed")?))?;
+    VerifierPolicyRegistry::update(&path, |registry| {
+        registry.upsert(signed_policy("removed")?, &pins())
+    })?;
     let inside = Arc::new(Barrier::new(2));
     let attempted = Arc::new(Barrier::new(2));
     let deleter = {
@@ -42,7 +60,7 @@ fn unrelated_policy_update_preserves_a_deletion_after_busy_retry_and_reopen() ->
     let before = fs::read(&path)?;
     assert!(matches!(
         VerifierPolicyRegistry::update(&path, |registry| registry
-            .upsert(signed_policy("unrelated")?)),
+            .upsert(signed_policy("unrelated")?, &pins())),
         Err(RegistryTransactionError::Registry(
             RegistryUpdateError::Busy
         ))
@@ -51,7 +69,7 @@ fn unrelated_policy_update_preserves_a_deletion_after_busy_retry_and_reopen() ->
     attempted.wait();
     assert!(deleter.join().map_err(|_| "policy deleter panicked")??);
     VerifierPolicyRegistry::update(&path, |registry| {
-        registry.upsert(signed_policy("unrelated")?)
+        registry.upsert(signed_policy("unrelated")?, &pins())
     })?;
     let reopened = VerifierPolicyRegistry::load(&path)?;
     assert!(reopened.get("removed").is_none());
@@ -70,7 +88,7 @@ fn unrelated_offer_update_preserves_consumption_after_busy_retry_and_reopen() ->
         chio_credentials::default_oid4vci_passport_issuer_metadata("https://issuer.example.test")?;
     let passport = passport_issued_at(122, ISSUED_AT)?;
     let offered = PassportIssuanceOfferRegistry::update_for_issuance(&path, |registry| {
-        registry.issue_offer(&metadata, passport, None, 3_600, ISSUED_AT)
+        registry.issue_offer(&metadata, passport, None, 3_600, ISSUED_AT, &fixture_issuer_keys())
     })?;
     let request = Oid4vciTokenRequest {
         grant_type: chio_credentials::OID4VCI_PRE_AUTHORIZED_GRANT_TYPE.to_string(),
@@ -89,7 +107,13 @@ fn unrelated_offer_update_preserves_consumption_after_busy_retry_and_reopen() ->
         std::thread::spawn(move || {
             PassportIssuanceOfferRegistry::update(&path, |registry| {
                 let response =
-                    registry.redeem_pre_authorized_code(&metadata, &request, ISSUED_AT, 300)?;
+                    registry.redeem_pre_authorized_code(
+                        &metadata,
+                        &request,
+                        ISSUED_AT,
+                        300,
+                        &fixture_issuer_keys(),
+                    )?;
                 inside
                     .send(())
                     .map_err(|error| CliError::cli_other_error(error.to_string()))?;
@@ -114,7 +138,14 @@ fn unrelated_offer_update_preserves_consumption_after_busy_retry_and_reopen() ->
     let before = fs::read(&path)?;
     let create = || {
         PassportIssuanceOfferRegistry::update_for_issuance(&path, |registry| {
-            registry.issue_offer(&metadata, fresh.clone(), None, 3_600, ISSUED_AT)
+            registry.issue_offer(
+                &metadata,
+                fresh.clone(),
+                None,
+                3_600,
+                ISSUED_AT,
+                &fixture_issuer_keys(),
+            )
         })
     };
     assert!(matches!(
@@ -141,7 +172,13 @@ fn unrelated_offer_update_preserves_consumption_after_busy_retry_and_reopen() ->
     let before = fs::read(&path)?;
     assert!(matches!(
         PassportIssuanceOfferRegistry::update(&path, |registry| {
-            registry.redeem_pre_authorized_code(&metadata, &request, ISSUED_AT, 300)
+            registry.redeem_pre_authorized_code(
+                &metadata,
+                &request,
+                ISSUED_AT,
+                300,
+                &fixture_issuer_keys(),
+            )
         }),
         Err(RegistryTransactionError::Refused(error))
             if error.to_string() == CliError::cli_other_error("pre-authorized code has already been redeemed").to_string()
@@ -154,7 +191,9 @@ fn unrelated_offer_update_preserves_consumption_after_busy_retry_and_reopen() ->
 fn a_typed_operation_refusal_does_not_commit_and_the_next_update_progresses() -> TestResult {
     let directory = chio_test_support::private_tempdir()?;
     let path = directory.path().join("policies.json");
-    VerifierPolicyRegistry::update(&path, |registry| registry.upsert(signed_policy("kept")?))?;
+    VerifierPolicyRegistry::update(&path, |registry| {
+        registry.upsert(signed_policy("kept")?, &pins())
+    })?;
     let before = fs::read(&path)?;
     let outcome = VerifierPolicyRegistry::update(&path, |registry| {
         registry.remove("kept");
@@ -165,7 +204,9 @@ fn a_typed_operation_refusal_does_not_commit_and_the_next_update_progresses() ->
         Err(RegistryTransactionError::Refused("operator refusal"))
     ));
     assert_eq!(fs::read(&path)?, before);
-    VerifierPolicyRegistry::update(&path, |registry| registry.upsert(signed_policy("next")?))?;
+    VerifierPolicyRegistry::update(&path, |registry| {
+        registry.upsert(signed_policy("next")?, &pins())
+    })?;
     let reopened = VerifierPolicyRegistry::load(&path)?;
     assert!(reopened.get("kept").is_some());
     assert!(reopened.get("next").is_some());

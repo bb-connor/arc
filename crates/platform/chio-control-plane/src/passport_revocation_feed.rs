@@ -13,12 +13,14 @@
 
 use std::path::Path;
 
-use chio_core::crypto::{Keypair, PublicKey};
+use std::sync::Arc;
+
+use chio_core::crypto::{AuthorityRole, Keypair, PublicKey, RoleSigner};
 use chio_credentials::PassportLifecycleState;
 use chio_revocation_oracle::{
-    credential_revocation_key, passport_revocation_key, Ed25519RootSigner, Ed25519RootVerifier,
-    EpochRoot, InMemoryRevocationOracle, PassportRevocationLeaf, RevocationOracle, SignedEpochRoot,
-    SqliteRevocationOracle,
+    credential_revocation_key, passport_revocation_key, EpochRoot, EpochRootAuthority,
+    InMemoryRevocationOracle, PassportRevocationLeaf, RevocationFeedPin, RevocationOracle,
+    SignedEpochRoot, SqliteRevocationOracle,
 };
 use serde::{Deserialize, Serialize};
 
@@ -116,16 +118,10 @@ impl PassportRevocationLeavesPage {
     }
 }
 
-/// The signer id carried by a root signed with `key`.
+/// The resolver that accepts only roots signed with the pinned `key`.
 #[must_use]
-pub fn passport_revocation_root_signer_id(key: &PublicKey) -> String {
-    key.to_hex()
-}
-
-/// The verifier that accepts only roots signed with the pinned `key`.
-#[must_use]
-pub fn passport_revocation_root_verifier(key: &PublicKey) -> Ed25519RootVerifier {
-    Ed25519RootVerifier::new(passport_revocation_root_signer_id(key), key.clone())
+pub fn passport_revocation_root_verifier(key: &PublicKey) -> RevocationFeedPin {
+    RevocationFeedPin::new(key.clone())
 }
 
 /// Refuses when the oracle file beside `registry` is no longer a regular
@@ -199,7 +195,9 @@ pub fn sign_passport_revocation_root(
         .snapshot()
         .map_err(|error| PassportRevocationFeedError::OracleUnavailable(error.to_string()))?;
     require_snapshot_covers_registry(&snapshot, registry)?;
-    let root = snapshot.epoch_root();
+    let root = snapshot
+        .epoch_root()
+        .map_err(|error| PassportRevocationFeedError::OracleUnavailable(error.to_string()))?;
     if now_unix_ms < root.issued_at_unix_ms {
         return Err(PassportRevocationFeedError::ClockBehindOracle {
             now_unix_ms,
@@ -216,12 +214,12 @@ pub fn sign_passport_revocation_root(
         issued_at_unix_ms: now_unix_ms,
         ..root
     };
-    let signer = Ed25519RootSigner::new(
-        passport_revocation_root_signer_id(&authority.public_key()),
-        authority,
-    );
-    SignedEpochRoot::sign(attested, &signer)
-        .map_err(|error| PassportRevocationFeedError::Signing(error.to_string()))
+    EpochRootAuthority::new(RoleSigner::new(
+        AuthorityRole::Revocation,
+        Arc::new(authority),
+    ))
+    .and_then(|signer| signer.sign(&attested))
+    .map_err(|error| PassportRevocationFeedError::Signing(error.to_string()))
 }
 
 /// The page of leaves after `after` from `oracle`, the oracle beside

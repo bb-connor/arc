@@ -521,33 +521,20 @@ fn load_capability_authority_with_lineage_mode(
             },
         )
     });
-    // Selection, service admission and signing all run within a single
-    // operation. No unguarded backend is cached by this policy wrapper.
+    // Selection, service admission, the issuance policy and signing all run
+    // within a single operation. No unguarded backend is cached.
     Ok(match state.receipt_store.as_ref() {
-        Some(receipt_store) => issuance::wrap_capability_authority_with_receipt_store(
+        Some(receipt_store) => issuance::host_capability_issuer_with_receipt_store(
             source,
-            config.issuance_policy.clone(),
-            config.runtime_assurance_policy.clone(),
             Arc::clone(receipt_store),
             &config.receipt_trust,
-            config.budget_db_path.as_deref(),
             persist_lineage_immediately,
         ),
-        None if persist_lineage_immediately => issuance::wrap_capability_authority(
+        None => issuance::host_capability_issuer(
             source,
-            config.issuance_policy.clone(),
-            config.runtime_assurance_policy.clone(),
             None,
             Some(&config.receipt_trust),
-            config.budget_db_path.as_deref(),
-        ),
-        None => issuance::wrap_capability_authority_with_deferred_lineage(
-            source,
-            config.issuance_policy.clone(),
-            config.runtime_assurance_policy.clone(),
-            None,
-            Some(&config.receipt_trust),
-            config.budget_db_path.as_deref(),
+            persist_lineage_immediately,
         ),
     })
 }

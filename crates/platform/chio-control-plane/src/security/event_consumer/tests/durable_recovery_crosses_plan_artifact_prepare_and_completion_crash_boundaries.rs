@@ -94,16 +94,23 @@ fn durable_recovery_crosses_plan_artifact_prepare_and_completion_crash_boundarie
         Arc::new(RecoveryCoordinator::new(false, false, Arc::clone(&effects))),
         Arc::clone(&clock) as Arc<dyn Clock>,
     );
-    recovered
-        .resume_incomplete_pass(1)
-        .unwrap_or_else(|error| panic!("completion recovery: {error}"));
-    let completed = store
-        .load_attested_finding_response_outbox(&key)
-        .unwrap_or_else(|error| panic!("completed row: {error}"))
-        .unwrap_or_else(|| panic!("completed row missing"));
-    assert_eq!(
-        completed.completion_state,
-        AttestedFindingResponseCompletionState::Completed
+    // The prepared crash boundary is never resumed after a restart.
+    let refusal = rejected(
+        recovered.resume_incomplete_pass(1),
+        "a prepared row must not resume after a restart",
     );
-    assert_eq!(effects.load(Ordering::Acquire), 1);
+    assert_eq!(refusal.code().as_str(), "active_response.resume_refused");
+    let retained = store
+        .load_attested_finding_response_outbox(&key)
+        .unwrap_or_else(|error| panic!("retained row: {error}"))
+        .unwrap_or_else(|| panic!("retained row missing"));
+    assert_eq!(
+        retained.admission_state,
+        AttestedFindingResponseAdmissionState::Prepared
+    );
+    assert_eq!(
+        retained.completion_state,
+        AttestedFindingResponseCompletionState::OutcomeUnknownAfterDispatch
+    );
+    assert_eq!(effects.load(Ordering::Acquire), 0);
 }

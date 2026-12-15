@@ -10,6 +10,7 @@ use crate::signed_input::{
     RevocationReserve, MAX_SIGNED_FILE_BYTES, REVOCATION_REASON_LIMIT_BYTES as REASON_LIMIT,
 };
 use std::sync::OnceLock;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
@@ -81,14 +82,19 @@ impl Boundary {
                 .passports
                 .insert(record.passport_id.clone(), record);
         }
-        registry.publish(&self.top_off, PUBLISHED_AT, distribution(pad))?;
+        registry.publish(&self.top_off, PUBLISHED_AT, distribution(pad), &fixture_issuer_keys())?;
         Ok(registry)
     }
 
     fn search() -> Fallible<Self> {
         let mut seed = PassportStatusRegistry::default();
         let template =
-            seed.publish(&passport(BULK_SUBJECT_SEED)?, PUBLISHED_AT, distribution(0))?;
+            seed.publish(
+                &passport(BULK_SUBJECT_SEED)?,
+                PUBLISHED_AT,
+                distribution(0),
+                &fixture_issuer_keys(),
+            )?;
         let mut boundary = Self {
             template,
             top_off: passport(TOP_OFF_SUBJECT_SEED)?,
@@ -156,6 +162,7 @@ fn one_published(path: &Path) -> Fallible<(PassportStatusRegistry, String)> {
         &passport(FRESH_SUBJECT_SEED)?,
         PUBLISHED_AT,
         distribution(0),
+        &fixture_issuer_keys(),
     )?;
     registry.save(path)?;
     Ok((registry, record.passport_id))
@@ -213,6 +220,7 @@ fn publish_past_the_revocation_reserve_is_refused_and_the_file_is_unchanged() ->
         &passport(FRESH_SUBJECT_SEED)?,
         PUBLISHED_AT,
         distribution(0),
+        &fixture_issuer_keys(),
     )?;
     assert_eq!(record.status, PassportLifecycleState::Active);
     let error = registry
@@ -317,7 +325,7 @@ fn publish_that_load_would_refuse_is_refused_and_the_registry_stays_loadable() -
         cache_ttl_secs: None,
     };
     let error = registry
-        .publish(&passport(TOP_OFF_SUBJECT_SEED)?, PUBLISHED_AT, unloadable)
+        .publish(&passport(TOP_OFF_SUBJECT_SEED)?, PUBLISHED_AT, unloadable, &fixture_issuer_keys())
         .err()
         .ok_or("a lifecycle record load would refuse must not be published")?;
     assert!(matches!(error, CliError::Chio(_)));
@@ -340,10 +348,20 @@ fn revocation_is_terminal_across_reopen_republish_and_supersede() -> TestResult 
     registry.save(&path)?;
 
     let mut reopened = PassportStatusRegistry::load(&path)?;
-    let republished = reopened.publish(&first, PUBLISHED_AT + 2, distribution(0))?;
+    let republished = reopened.publish(
+        &first,
+        PUBLISHED_AT + 2,
+        distribution(0),
+        &fixture_issuer_keys(),
+    )?;
     assert_eq!(republished.status, PassportLifecycleState::Revoked);
     let successor = passport_issued_at(FRESH_SUBJECT_SEED, ISSUED_AT + 1)?;
-    let newer = reopened.publish(&successor, PUBLISHED_AT + 3, distribution(0))?;
+    let newer = reopened.publish(
+        &successor,
+        PUBLISHED_AT + 3,
+        distribution(0),
+        &fixture_issuer_keys(),
+    )?;
     assert_ne!(newer.passport_id, passport_id);
     assert_eq!(newer.status, PassportLifecycleState::Active);
     reopened.save(&path)?;
@@ -372,16 +390,19 @@ fn records_in_every_state() -> Fallible<Vec<PassportLifecycleRecord>> {
         &passport(FRESH_SUBJECT_SEED)?,
         PUBLISHED_AT,
         distribution(0),
+        &fixture_issuer_keys(),
     )?;
     registry.publish(
         &passport_issued_at(FRESH_SUBJECT_SEED, ISSUED_AT + 1)?,
         PUBLISHED_AT + 1,
         distribution(0),
+        &fixture_issuer_keys(),
     )?;
     let active = registry.publish(
         &passport(TOP_OFF_SUBJECT_SEED)?,
         PUBLISHED_AT,
         distribution(7),
+        &fixture_issuer_keys(),
     )?;
     let superseded = registry
         .get(&superseded.passport_id)
@@ -501,11 +522,17 @@ fn replacement_with_an_earlier_publication_time_is_refused_and_the_registry_relo
         &passport_issued_at(FRESH_SUBJECT_SEED, ISSUED_AT)?,
         PUBLISHED_AT + 100,
         distribution(0),
+        &fixture_issuer_keys(),
     )?;
     registry.save(&path)?;
     let before = serde_json::to_vec(&registry)?;
     let successor = passport_issued_at(FRESH_SUBJECT_SEED, ISSUED_AT + 1)?;
-    let published = registry.publish(&successor, PUBLISHED_AT + 50, distribution(0));
+    let published = registry.publish(
+        &successor,
+        PUBLISHED_AT + 50,
+        distribution(0),
+        &fixture_issuer_keys(),
+    );
     assert_replacement_predating_its_predecessor_is_refused(
         &path,
         &mut registry,
@@ -515,7 +542,12 @@ fn replacement_with_an_earlier_publication_time_is_refused_and_the_registry_relo
     )?;
 
     // A replacement published at the predecessor's own time still supersedes it.
-    let replacement = registry.publish(&successor, PUBLISHED_AT + 100, distribution(0))?;
+    let replacement = registry.publish(
+        &successor,
+        PUBLISHED_AT + 100,
+        distribution(0),
+        &fixture_issuer_keys(),
+    )?;
     registry.save(&path)?;
     let reopened = PassportStatusRegistry::load(&path)?;
     let superseded = reopened
@@ -544,6 +576,7 @@ fn replacement_read_from_a_regressed_clock_is_refused_and_the_registry_reloads()
             &passport_issued_at(FRESH_SUBJECT_SEED, ISSUED_AT)?,
             now(&clock)?,
             distribution(0),
+            &fixture_issuer_keys(),
         )?
     };
     registry.save(&path)?;
@@ -554,6 +587,7 @@ fn replacement_read_from_a_regressed_clock_is_refused_and_the_registry_reloads()
             &passport_issued_at(FRESH_SUBJECT_SEED, ISSUED_AT + 1)?,
             now(&clock)?,
             distribution(0),
+            &fixture_issuer_keys(),
         )
     };
     assert_replacement_predating_its_predecessor_is_refused(

@@ -194,13 +194,13 @@ impl SqliteReceiptStore {
         keys: &dyn RoleKeyResolver,
     ) -> Result<(), ProtectError> {
         let projection = receipt.to_chio_receipt(signer)?;
-        if !receipt.verify_chio_receipt_projection(&projection)? {
+        // Verifies the HTTP receipt and the projection under `keys` and
+        // compares the exact bodies.
+        if !receipt.verify_chio_receipt_projection(&projection, keys)? {
             return Err(ProtectError::ReceiptSign(
-                "receipt projection does not carry the signed HTTP receipt body".into(),
+                "receipt projection does not verify under the pinned Receipt keys or does not carry the signed HTTP receipt body".into(),
             ));
         }
-        chio_http_core::verify_chio_receipt(&projection, keys)
-            .map_err(|error| ProtectError::ReceiptSign(error.to_string()))?;
         self.append_tool_receipt(&projection)
     }
 

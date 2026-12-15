@@ -17,7 +17,6 @@
     clippy::too_many_arguments,
     reason = "Preserve the typed rejection and its source without allocating a box on the failure path. Keep the existing explicit boundary parameters together; changing the owning API is separate from enforcing unsafe and panic rules."
 )]
-pub use chio_agent_web_interop as agent_web;
 use chio_core::capability::threshold_approval::ThresholdApprovalRequirement;
 use chio_core::crypto::Keypair;
 use chio_kernel::receipt_store::{ReceiptTrustError, ReceiptTrustSource};
@@ -26,7 +25,6 @@ use std::fs;
 #[cfg(not(unix))]
 use std::fs::OpenOptions;
 use std::path::Path;
-use std::sync::Arc;
 mod anchor_egress;
 pub mod attestation;
 mod bounded_worker_pool;
@@ -42,7 +40,6 @@ mod error;
 mod integer;
 mod json_input;
 mod signed_input;
-pub use chio_enterprise_export as enterprise_export;
 #[cfg(test)]
 use durable_admission::create_private_directory;
 pub use durable_admission::*;
@@ -70,14 +67,10 @@ pub mod passport_verifier;
 pub mod policy;
 pub mod reputation;
 pub mod revocation_partner;
-pub use chio_risk_comptroller as risk_comptroller;
 pub mod scim_lifecycle;
 pub mod security;
-pub use chio_commerce_order as commerce_order;
 pub use chio_transaction_passport as transaction_passport;
-pub mod transaction_passport_risk;
 pub mod trust_control;
-pub use chio_trust_market_context as trust_market;
 pub use keyring_runtime::{
     key_log_verification_migration_posture_digest, load_keyring_runtime_composition,
     load_keyring_runtime_composition_with_clock, load_keyring_runtime_from_authority_seed,
@@ -216,84 +209,6 @@ pub fn configure_revocation_store(
     Ok(())
 }
 
-/// Pass the same reader as local receipt persistence. Capability authority
-/// selection does not enroll Receipt keys.
-pub fn configure_capability_authority(
-    kernel: &mut ChioKernel,
-    default_authority_keypair: &Keypair,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
-    receipt_db_path: Option<&Path>,
-    receipt_trust: Option<&ReceiptTrustSource>,
-    budget_db_path: Option<&Path>,
-    control_url: Option<&str>,
-    control_token: Option<&str>,
-    issuance_policy: Option<policy::ReputationIssuancePolicy>,
-    runtime_assurance_policy: Option<policy::RuntimeAssuranceIssuancePolicy>,
-) -> Result<(), CliError> {
-    if control_url.is_some() && (authority_seed_path.is_some() || authority_db_path.is_some()) {
-        return Err(CliError::cli_other_error(
-            "use either local authority flags or --control-url, not both".to_string(),
-        ));
-    }
-    if let Some(url) = control_url {
-        if issuance_policy.is_some() || runtime_assurance_policy.is_some() {
-            return Err(CliError::cli_other_error(
-                "policy-gated issuance must be enforced by the trust-control service itself; start `chio trust serve --policy <path>` instead of relying on client-side --control-url issuance".to_string(),
-            ));
-        }
-        let token = require_control_token(control_token)?;
-        kernel.set_capability_authority(
-            trust_control::service_runtime::remote_authority::build_remote_capability_authority_with_clock(
-                url, token, kernel.authority_clock(),
-            )?,
-        );
-        return Ok(());
-    }
-
-    let needs_receipts = issuance_policy.is_some() || receipt_db_path.is_some();
-    if needs_receipts {
-        receipt_trust
-            .ok_or(ReceiptTrustError::TrustedKernelSetEmpty)
-            .and_then(ReceiptTrustSource::snapshot)
-            .map_err(ReceiptStoreError::from)?;
-    }
-
-    let authority: Box<dyn chio_kernel::CapabilityAuthority> =
-        match (authority_seed_path, authority_db_path) {
-            (Some(_), Some(_)) => {
-                return Err(CliError::cli_other_error(
-                    "use either --authority-seed-file or --authority-db, not both".to_string(),
-                ));
-            }
-            (Some(path), None) => Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-                load_or_create_authority_keypair(path)?,
-                kernel.authority_clock(),
-            )),
-            (None, Some(path)) => Box::new(
-                chio_store_sqlite::SqliteCapabilityAuthority::open_with_clock(
-                    path,
-                    kernel.authority_clock(),
-                )?,
-            ),
-            (None, None) if !needs_receipts && runtime_assurance_policy.is_none() => return Ok(()),
-            (None, None) => Box::new(chio_kernel::LocalCapabilityAuthority::new_with_clock(
-                default_authority_keypair.clone(),
-                kernel.authority_clock(),
-            )),
-        };
-    kernel.set_capability_authority(issuance::wrap_capability_authority_with_clock(
-        authority,
-        issuance_policy,
-        runtime_assurance_policy,
-        receipt_db_path,
-        receipt_trust,
-        budget_db_path,
-        kernel.authority_clock(),
-    ));
-    Ok(())
-}
-
 pub fn configure_budget_store(
     kernel: &mut ChioKernel,
     budget_db_path: Option<&Path>,
@@ -359,6 +274,10 @@ pub fn load_or_create_authority_keypair(path: &Path) -> Result<Keypair, CliError
     }
 }
 
+mod pinned_key_file;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_keys;
+pub(crate) use pinned_key_file::load_pinned_key_file;
 mod role_seed_source;
 pub mod server_transport;
 pub use chio_keyring::seed_file::SeedBinding;
@@ -399,14 +318,15 @@ fn write_authority_seed_file(path: &Path, keypair: &Keypair) -> Result<(), CliEr
     reason = "Test and proof fixtures deliberately fail on violated setup invariants."
 )]
 mod tests {
+    use std::sync::Arc;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
+    use chio_errors::ErrorCodeSpec;
     use chio_errors::_generated::error_codes::{
         CLI_IO, CLI_YAML, GUARD_DENIED, MANIFEST_SCHEMA_INVALID, MANIFEST_SIGNATURE_INVALID,
         PROVIDER_TOOL_SERVER_ERROR, REPLAY_DETERMINISTIC_MISMATCH,
     };
-    use chio_errors::ErrorCodeSpec;
     use chio_guards::PostInvocationPipeline;
     use chio_kernel::KernelConfig;
 
@@ -591,7 +511,7 @@ mod tests {
     fn web3_evidence_requires_local_receipt_store() {
         let mut kernel = make_kernel(true);
 
-        let error = configure_receipt_store(&mut kernel, None, None, None).unwrap_err();
+        let error = configure_receipt_store(&mut kernel, None, None, None, None).unwrap_err();
         assert!(matches!(
             error,
             CliError::Kernel(chio_kernel::KernelError::Web3EvidenceUnavailable(_))
@@ -611,8 +531,9 @@ mod tests {
             "file:receipts.db?cache=shared&mode=memory",
         ] {
             let mut kernel = make_kernel(false);
-            let error = configure_receipt_store(&mut kernel, Some(Path::new(path)), None, None)
-                .unwrap_err();
+            let error =
+                configure_receipt_store(&mut kernel, Some(Path::new(path)), None, None, None)
+                    .unwrap_err();
             assert!(
                 error.to_string().contains("in-memory receipt database"),
                 "{path} must be refused as a non-durable receipt store, got: {error}"
@@ -620,9 +541,16 @@ mod tests {
         }
 
         let durable = unique_receipt_db_path("chio-control-plane-durable-receipts");
-        let mut kernel = make_kernel(false);
-        configure_receipt_store(&mut kernel, Some(&durable), None, None)
-            .expect("durable filesystem receipt path must be accepted");
+        let mut kernel = make_kernel_with_key(false, crate::test_keys::keypair(71));
+        let receipt_trust = trust_control::TrustServiceConfig::test_receipt_trust();
+        configure_receipt_store(
+            &mut kernel,
+            Some(&durable),
+            Some(&receipt_trust),
+            None,
+            None,
+        )
+        .expect("durable filesystem receipt path must be accepted");
         let _ = std::fs::remove_file(durable);
     }
 
@@ -683,9 +611,11 @@ mod tests {
     #[test]
     fn web3_evidence_accepts_checkpoint_capable_sqlite_receipt_store() {
         let path = unique_receipt_db_path("chio-control-plane-web3-evidence");
-        let mut kernel = make_kernel(true);
+        let mut kernel = make_kernel_with_key(true, crate::test_keys::keypair(71));
+        let receipt_trust = trust_control::TrustServiceConfig::test_receipt_trust();
 
-        configure_receipt_store(&mut kernel, Some(&path), None, None).unwrap();
+        configure_receipt_store(&mut kernel, Some(&path), Some(&receipt_trust), None, None)
+            .unwrap();
         kernel.validate_web3_evidence_prerequisites().unwrap();
 
         let _ = std::fs::remove_file(path);
@@ -697,6 +627,7 @@ mod tests {
 
         let error = configure_receipt_store(
             &mut kernel,
+            None,
             None,
             Some("http://127.0.0.1:8080"),
             Some("test-token"),

@@ -3,7 +3,7 @@ use super::*;
 use crate::proof::RequestProof;
 use crate::protocol::{
     BrokerDestination, BrokerRequest, CallerOptions, HeaderField, SignedBrokerCapability,
-    MAX_HEADER_VALUE_BYTES,
+    SubjectKey, MAX_HEADER_VALUE_BYTES,
 };
 use crate::service::{BoundedZeroizingByteArray, BoundedZeroizingString, SensitiveJsonParser};
 use serde::de::{DeserializeOwned, DeserializeSeed, IgnoredAny};
@@ -66,6 +66,7 @@ impl PrivateOpen {
                     approved_preview_sha256: self.request.request.approved_preview_sha256,
                     options: self.request.request.options,
                 },
+                keys: self.request.keys,
             },
             reference_commitment_salt: self.salt.into_string(),
             reference_commitment_sha256: self.commitment,
@@ -407,6 +408,7 @@ fn encode_private_open(open: &PrivateOpen) -> Result<Zeroizing<Vec<u8>>> {
                 invocation: &request.invocation_id,
                 capability: &request.capability,
                 proof: &request.proof,
+                keys: &request.keys,
                 destination: &request.request.destination,
                 options: &request.request.options,
                 body: request.request.body.as_slice(),
@@ -442,6 +444,7 @@ pub(crate) fn encode_open_wire(
                 invocation: &request.invocation_id,
                 capability: &request.capability,
                 proof: &request.proof,
+                keys: &request.keys,
                 destination: &request.request.destination,
                 options: &request.request.options,
                 body: &request.request.body,
