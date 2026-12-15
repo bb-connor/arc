@@ -1,5 +1,4 @@
-//! Keyring configuration and retained call-evidence verification for the
-//! broker host. The process host refuses a keyring config
+//! Keyring configuration for the broker host. The process host refuses a keyring config
 //! (PROCESS_HOST_KEYRING_ROTATION_UNSUPPORTED, state.rs); governed parent
 //! issuance returns with the L7 follow-up that reloads the kernel's
 //! authorities on key-log rotation.
@@ -7,12 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use chio_core_types::canonical_json_bytes;
-use chio_core_types::capability::token::CapabilityToken;
-use chio_keyring::{
-    KeyLogPolicyDocument, KeyringArtifactSignature, SignedArtifactTimeAnchor,
-    SqlitePinnedKeyLogVerifier, SystemClock,
-};
+use chio_keyring::{KeyLogPolicyDocument, SqlitePinnedKeyLogVerifier, SystemClock};
 use chio_security_types::clock::Clock;
 use serde::{Deserialize, Serialize};
 
@@ -61,45 +55,5 @@ impl Config {
             clock,
         )
         .map_err(|cause| error(format!("cannot open pinned key-log verifier: {cause}")))
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Evidence {
-    signature: KeyringArtifactSignature,
-    time_anchor: SignedArtifactTimeAnchor,
-}
-
-impl Evidence {
-    pub fn verify(
-        &self,
-        capability: &CapabilityToken,
-        verifier: &SqlitePinnedKeyLogVerifier,
-    ) -> Result<(), CliError> {
-        capability.validate_schema().map_err(error)?;
-        let key = verifier
-            .verify_artifact_signing_evidence(
-                &canonical_json_bytes(&capability.signing_body()).map_err(error)?,
-                &self.signature,
-                &self.time_anchor,
-            )
-            .map_err(error)?;
-        if key.public_key != capability.issuer
-            || self.signature.artifact_signature != capability.signature
-            || capability
-                .issued_at
-                .checked_mul(1000)
-                .is_none_or(|issued| self.time_anchor.body.anchored_at < issued)
-            || capability
-                .expires_at
-                .checked_mul(1000)
-                .is_none_or(|expires| self.time_anchor.body.anchored_at >= expires)
-        {
-            return Err(error(
-                "keyring evidence differs from the original capability signature",
-            ));
-        }
-        Ok(())
     }
 }

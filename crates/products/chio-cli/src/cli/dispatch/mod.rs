@@ -365,14 +365,9 @@ pub(crate) fn run() {
         }
         Commands::Key { command } => dispatch_key(command, json_output),
         Commands::Did { command } => dispatch_did(command, json_output),
-        Commands::Passport { command } => dispatch_passport(
-            command,
-            json_output,
-            receipt_db,
-            budget_db,
-            control_url,
-            control_token,
-        ),
+        Commands::Passport { command } => {
+            dispatch_passport(command, json_output, control_url, control_token)
+        }
         Commands::Proof { command } => dispatch_proof(command, json_output),
         Commands::Workflow { command } => dispatch_workflow(command, json_output),
         Commands::Cert { command } => dispatch_cert(command, json_output),

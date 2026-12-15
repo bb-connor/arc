@@ -35,23 +35,6 @@ pub(super) fn graph_nodes_by_role<'a>(
     nodes.iter().filter(|node| node.role == role).collect()
 }
 
-pub(super) fn select_required_graph_node_by_path<'a>(
-    nodes: &'a [GraphArtifactNode],
-    path: &str,
-    label: &str,
-) -> Result<&'a GraphArtifactNode, CliError> {
-    let matches: Vec<&GraphArtifactNode> = nodes.iter().filter(|node| node.path == path).collect();
-    match matches.as_slice() {
-        [node] => Ok(node),
-        [] => Err(graph_not_closed(format!(
-            "proof verify: missing {label} artifact path: {path}",
-        ))),
-        _ => Err(artifact_schema_invalid(format!(
-            "proof verify: multiple {label} artifact paths: {path}",
-        ))),
-    }
-}
-
 pub(super) fn load_required_graph_json_artifact<T: for<'de> serde::Deserialize<'de>>(
     bundle_dir: &Path,
     nodes: &[GraphArtifactNode],
@@ -73,18 +56,6 @@ pub(super) fn load_required_graph_bytes_artifact(
 ) -> Result<Vec<u8>, CliError> {
     let node = select_required_graph_node(nodes, role, label)?;
     load_graph_bytes_artifact(bundle_dir, node, expected_schema, label)
-}
-
-pub(super) fn load_required_graph_bytes_artifact_by_path(
-    bundle_dir: &Path,
-    budget: &mut crate::input::collection::Budget,
-    nodes: &[GraphArtifactNode],
-    path: &str,
-    expected_schema: &str,
-    label: &str,
-) -> Result<Vec<u8>, CliError> {
-    let node = select_required_graph_node_by_path(nodes, path, label)?;
-    load_graph_bytes_artifact_bounded(bundle_dir, node, expected_schema, label, budget)
 }
 
 pub(super) fn load_optional_graph_json_artifact<T: for<'de> serde::Deserialize<'de>>(
@@ -196,23 +167,6 @@ pub(super) fn graph_node_sha256<'a>(
             node.path,
         ))
     })
-}
-
-pub(super) fn load_graph_artifacts_matching(
-    bundle_dir: &Path,
-    evidence_graph_bytes: &[u8],
-    include_node: impl Fn(&GraphArtifactNode) -> bool,
-) -> Result<BTreeMap<String, Vec<u8>>, CliError> {
-    let graph = parse_graph_artifact_paths(evidence_graph_bytes)?;
-    let mut budget = crate::input::collection::Budget::default();
-    budget.charge(evidence_graph_bytes.len())?;
-    let mut artifacts = BTreeMap::new();
-    for node in graph.nodes.iter().filter(|node| include_node(node)) {
-        budget.enter(0)?;
-        let path = resolve_bundle_artifact_path(bundle_dir, &node.path)?;
-        artifacts.insert(node.path.clone(), budget.read(&path)?);
-    }
-    Ok(artifacts)
 }
 
 pub(super) fn load_required_graph_json_artifact_bounded<T: serde::de::DeserializeOwned>(

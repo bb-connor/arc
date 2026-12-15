@@ -410,18 +410,6 @@
       "description": "Public settlement fixture rejected when execution is observed outside the dispatch window"
     },
     {
-      "id": "public-settlement-missing-commerce-order-binding",
-      "kind": "negative-transaction-passport",
-      "path": "fixtures/proof-room/public-settlement/missing-commerce-order-binding",
-      "description": "Public settlement fixture rejected when the settlement bundle omits the bound commerce order"
-    },
-    {
-      "id": "public-settlement-order-evidence-mismatch",
-      "kind": "negative-transaction-passport",
-      "path": "fixtures/proof-room/public-settlement/order-evidence-mismatch",
-      "description": "Public settlement fixture rejected when order evidence references a different commerce order"
-    },
-    {
       "id": "public-settlement-missing-oracle-evidence",
       "kind": "negative-transaction-passport",
       "path": "fixtures/proof-room/public-settlement/missing-oracle-evidence",

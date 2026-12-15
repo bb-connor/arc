@@ -7,35 +7,21 @@
 
 use std::path::Path;
 
-use chio_core::crypto::{
-    parse_pinned_key_file, parse_pk1_key_list, AuthorityRole, DisjointRoleKeys, PublicKey,
-};
+use chio_core::crypto::{parse_pk1_key_list, AuthorityRole, DisjointRoleKeys, PublicKey};
 use chio_kernel::receipt_store::TrustedKernelKeys;
 
 use crate::CliError;
 
-/// A pin file is a short key list.
-const PINNED_KEY_FILE_MAX_BYTES: usize = 64 * 1024;
-
-/// The keys pinned by the file `flag` names, enrolled under `role`. An
-/// unreadable, malformed, empty or duplicated list is refused with an error
-/// that names the flag.
+/// The keys pinned by the file `flag` names, enrolled under `role` by the
+/// one pin-file loader. An unreadable, malformed, empty or duplicated list
+/// is refused with an error that names the flag.
 pub(crate) fn pinned_role_keys_from_file(
     path: &Path,
     flag: &str,
     role: AuthorityRole,
 ) -> Result<(Vec<PublicKey>, DisjointRoleKeys), CliError> {
-    let text =
-        crate::input::read_text_bounded(path, PINNED_KEY_FILE_MAX_BYTES).map_err(|error| {
-            CliError::policy_error(format!(
-                "{flag} {} could not be read: {error}",
-                path.display()
-            ))
-        })?;
-    let keys = parse_pinned_key_file(&text).map_err(|error| {
-        CliError::policy_error(format!("{flag} is not a pk1 pin file: {error}"))
-    })?;
-    enroll(keys, flag, role)
+    chio_control_plane::load_pinned_keys(path, role)
+        .map_err(|error| CliError::policy_error(format!("{flag}: {error}")))
 }
 
 fn enroll(
@@ -121,4 +107,56 @@ mod tests {
             assert!(error.to_string().contains("--trusted-receipt-keys-file"));
         }
     }
+}
+
+/// Keys pinned per signed schema, as deployment configuration names them:
+/// each schema id maps to the pk1 keys that may sign it.
+pub(crate) type SchemaKeyPins = std::collections::BTreeMap<String, Vec<String>>;
+
+/// Enroll `pins` plus the separately pinned `extra` keys, each under the
+/// role the signed-artifact registry assigns its schema. An unregistered
+/// schema, a malformed key, or one key enrolled for two roles is refused
+/// with an error that names `source`.
+pub(crate) fn schema_role_keys(
+    pins: &SchemaKeyPins,
+    extra: &[(&str, &PublicKey)],
+    source: &str,
+) -> Result<DisjointRoleKeys, String> {
+    let role_of = |schema: &str| {
+        chio_core::crypto::registered_wrapper_schema_role(schema).ok_or_else(|| {
+            format!("{source} names {schema}, which is not a registered signed schema")
+        })
+    };
+    let mut enrolled = Vec::new();
+    for (schema, keys) in pins {
+        let role = role_of(schema)?;
+        for text in keys {
+            let key = PublicKey::from_text(text)
+                .map_err(|error| format!("{source} key for {schema} is invalid: {error}"))?;
+            enrolled.push((role, key));
+        }
+    }
+    for (schema, key) in extra {
+        enrolled.push((role_of(schema)?, (*key).clone()));
+    }
+    enroll_disjoint(enrolled, source)
+}
+
+/// The one enrollment step for pinned role keys: a key repeated under the
+/// same role counts once, and a key under two roles is refused.
+pub(crate) fn enroll_disjoint(
+    pins: impl IntoIterator<Item = (AuthorityRole, PublicKey)>,
+    source: &str,
+) -> Result<DisjointRoleKeys, String> {
+    let mut enrolled = std::collections::BTreeMap::new();
+    for (role, key) in pins {
+        match enrolled.insert(key.id(), (role, key)) {
+            Some((existing, _)) if existing != role => {
+                return Err(format!("{source} enrolls one key for two roles"));
+            }
+            _ => {}
+        }
+    }
+    DisjointRoleKeys::from_pins(enrolled.into_values())
+        .map_err(|error| format!("{source} is invalid: {error}"))
 }

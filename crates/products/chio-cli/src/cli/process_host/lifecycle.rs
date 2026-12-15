@@ -162,14 +162,22 @@ impl Service {
                     signer,
                     super::provision::ChildGrant {
                         tools: &template.tools,
-                        budget_share_bps: input.budget_share_bps,
+                        budget_share_bps: Some(input.budget_share_bps),
                     },
                     subject,
                     &self.issuer,
                     &self.manifests,
                 )
-                .map_err(|_| {
-                    ProcessError::Invalid("template cannot attenuate this caller's authority")
+                .map_err(|refusal| match refusal {
+                    // KNOWN GAP: a spawn always carries a budget share, so a
+                    // caller below depth 1 cannot spawn until core has
+                    // per-hop scope witnesses.
+                    super::provision::ChildRefusal::TooDeep(_) => ProcessError::Invalid(
+                        "PROCESS_ATTENUATED_CHILD_TOO_DEEP: a spawned child below delegation depth 1 needs per-hop scope witnesses",
+                    ),
+                    super::provision::ChildRefusal::Failed(_) => {
+                        ProcessError::Invalid("template cannot attenuate this caller's authority")
+                    }
                 })
             },
         )?;
@@ -230,7 +238,7 @@ fn validate_wait(
 pub(super) fn manifest(
     templates: &[SpawnTemplate],
     supervised_children: bool,
-    public_key: &str,
+    signer: chio_core_types::crypto::KeyId,
 ) -> ToolManifest {
     let mut tools: Vec<_> = templates.iter().map(|template| ToolDefinition {
         name: format!("spawn_{}", template.id),
@@ -271,7 +279,7 @@ pub(super) fn manifest(
         tools,
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: public_key.to_owned(),
+        signer,
     }
 }
 
@@ -283,10 +291,12 @@ impl ToolServerConnection for Connection {
         SERVER_ID
     }
     fn tool_names(&self) -> Vec<String> {
-        manifest(&self.0.templates, self.0.supervised_children, "")
-            .tools
-            .into_iter()
-            .map(|tool| tool.name)
+        // The initialized lifecycle manifest is retained with the host record.
+        self.0
+            .manifests
+            .iter()
+            .filter(|manifest| manifest.server_id == SERVER_ID)
+            .flat_map(|manifest| manifest.tools.iter().map(|tool| tool.name.clone()))
             .collect()
     }
     async fn invoke(

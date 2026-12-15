@@ -71,6 +71,11 @@ pub(crate) struct ProcessHostKeys {
     /// The host kernel's role seed files and enrolled keys.
     #[command(flatten)]
     kernel_roles: crate::KernelRoleSeedFiles,
+
+    /// pk1 pin file of the OperatorConfig keys the host's signed swarm
+    /// profile verifies under. Required when swarm admission is on.
+    #[arg(long = "trusted-operator-config-keys-file", value_name = "PATH")]
+    trusted_operator_config_keys_file: Option<PathBuf>,
 }
 
 #[cfg(unix)]
@@ -87,7 +92,9 @@ impl ProcessHostKeys {
             &self.trusted_receipt_keys,
             None,
         )?;
-        run(&source, &self.kernel_roles)
+        let mut kernel_roles = self.kernel_roles.clone();
+        kernel_roles.operator_config_pins = self.trusted_operator_config_keys_file.clone();
+        run(&source, &kernel_roles)
     }
 }
 
@@ -125,8 +132,10 @@ pub(crate) enum ProcessCommands {
     VerifyOutcomes {
         #[arg(long)]
         artifact: PathBuf,
-        #[arg(long)]
-        trusted_receipt_key: PathBuf,
+        /// Role-keyed kernel keys file: `receipt` and `capability` pk1 keys
+        /// required; `dispatch`, `checkpoint` and `swarm` optional.
+        #[arg(long = "trusted-kernel-keys-file", value_name = "PATH")]
+        trusted_kernel_keys_file: PathBuf,
         #[arg(long)]
         runtime_id: String,
         /// External operator pin for each native server, repeated as SERVER=PUBLIC_KEY.
@@ -152,8 +161,10 @@ pub(crate) enum ProcessCommands {
     VerifyCall {
         #[arg(long)]
         artifact: PathBuf,
-        #[arg(long)]
-        trusted_receipt_key: PathBuf,
+        /// Role-keyed kernel keys file: `receipt` and `capability` pk1 keys
+        /// required; `dispatch`, `checkpoint` and `swarm` optional.
+        #[arg(long = "trusted-kernel-keys-file", value_name = "PATH")]
+        trusted_kernel_keys_file: PathBuf,
         #[arg(long)]
         runtime_id: String,
         /// Original caller request, independently retained by the verifier.
@@ -184,8 +195,10 @@ pub(crate) enum ProcessCommands {
     VerifyRun {
         #[arg(long)]
         artifact: PathBuf,
-        #[arg(long)]
-        trusted_receipt_key: PathBuf,
+        /// Role-keyed kernel keys file: `receipt` and `capability` pk1 keys
+        /// required; `dispatch`, `checkpoint` and `swarm` optional.
+        #[arg(long = "trusted-kernel-keys-file", value_name = "PATH")]
+        trusted_kernel_keys_file: PathBuf,
         #[arg(long)]
         runtime_id: String,
         /// External operator pin for each native server, repeated as SERVER=PUBLIC_KEY.
@@ -230,6 +243,10 @@ pub(crate) enum ProcessCommands {
         /// Bind a bounded fan-out plan to this host's actual issued capabilities.
         #[arg(long, requires = "aggregate_invocations")]
         swarm_plan: Option<PathBuf>,
+        /// Existing `operator_config` role seed file that signs the swarm
+        /// profile. Required with --swarm-plan.
+        #[arg(long, requires = "swarm_plan")]
+        operator_config_seed_file: Option<PathBuf>,
     },
     /// Serve authenticated workers until SIGINT or SIGTERM, then drain calls.
     Serve {
@@ -338,12 +355,12 @@ pub(crate) enum ProcessCommands {
         #[arg(long)]
         process: String,
     },
-    /// Retire the stopped host where it is and write the manifest that lets a copy be imported elsewhere.
+    /// Move a stopped host's state. Refused: PROCESS_HOST_RELOCATION_UNAVAILABLE (known gap).
     Export {
         #[arg(long)]
         state: PathBuf,
     },
-    /// Re-anchor a copied host state directory at its new location and verify it against its manifest.
+    /// Re-anchor a copied host state directory. Refused: PROCESS_HOST_RELOCATION_UNAVAILABLE (known gap).
     Import {
         #[arg(long)]
         state: PathBuf,
@@ -374,12 +391,12 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
             }
             ProcessCommands::VerifyOutcomes {
                 artifact,
-                trusted_receipt_key,
+                trusted_kernel_keys_file,
                 runtime_id,
                 trusted_launch_policy_signer,
             } => call_evidence::verify_outcomes(
                 &artifact,
-                &trusted_receipt_key,
+                &trusted_kernel_keys_file,
                 &runtime_id,
                 &trusted_launch_policy_signer,
             ),
@@ -412,7 +429,7 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
             }
             ProcessCommands::VerifyCall {
                 artifact,
-                trusted_receipt_key,
+                trusted_kernel_keys_file,
                 runtime_id,
                 request,
                 context,
@@ -420,7 +437,7 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
                 trusted_keylog_verifier,
             } => call_evidence::verify_file(
                 &artifact,
-                &trusted_receipt_key,
+                &trusted_kernel_keys_file,
                 &runtime_id,
                 &request,
                 &context,
@@ -447,12 +464,12 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
             }
             ProcessCommands::VerifyRun {
                 artifact,
-                trusted_receipt_key,
+                trusted_kernel_keys_file,
                 runtime_id,
                 trusted_launch_policy_signer,
             } => run_evidence::verify_file(
                 &artifact,
-                &trusted_receipt_key,
+                &trusted_kernel_keys_file,
                 &runtime_id,
                 &trusted_launch_policy_signer,
             ),
@@ -473,12 +490,14 @@ pub(crate) fn dispatch(command: ProcessCommands) -> Result<(), CliError> {
                 state,
                 aggregate_invocations,
                 swarm_plan,
+                operator_config_seed_file,
             } => receipt_keys.with_source(|receipt_trust, kernel_roles| {
                 provision::init(
                     &config,
                     &state,
                     aggregate_invocations,
                     swarm_plan.as_deref(),
+                    operator_config_seed_file.as_deref(),
                     receipt_trust, kernel_roles
                 )
             }),

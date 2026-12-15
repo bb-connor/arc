@@ -281,7 +281,7 @@ pub use export_registration::{ExportAuthorityRegistration, EXPORT_REGISTRATION_M
 mod pinned_key_file;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_keys;
-pub use pinned_key_file::load_pinned_key_file;
+pub use pinned_key_file::{load_pinned_key_file, load_pinned_keys};
 mod role_seed_source;
 pub mod server_transport;
 pub use chio_keyring::seed_file::SeedBinding;

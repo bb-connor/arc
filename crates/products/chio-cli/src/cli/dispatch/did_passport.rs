@@ -20,12 +20,9 @@ pub(crate) fn dispatch_did(command: DidCommands, json_output: bool) -> Result<()
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn dispatch_passport(
     command: PassportCommands,
     json_output: bool,
-    receipt_db: Option<PathBuf>,
-    budget_db: Option<PathBuf>,
     control_url: Option<String>,
     control_token: Option<String>,
 ) -> Result<(), CliError> {

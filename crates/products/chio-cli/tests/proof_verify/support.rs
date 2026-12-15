@@ -125,14 +125,18 @@ fn sign_transaction_passport_if_needed(mut value: serde_json::Value) -> serde_js
 
     let keypair = chio_core::Keypair::from_seed(&TEST_SIGNATURE_SEED);
     value["issuer"] =
-        serde_json::Value::String(format!("did:chio:{}", keypair.public_key().to_hex()));
-    value["signature"] = serde_json::Value::String(String::new());
+        serde_json::Value::String(format!("did:chio:{}", keypair.public_key().id().to_hex()));
+    value["signature"] = serde_json::to_value(
+        chio_core::Signature::from_bytes(&[0_u8; chio_core::crypto::SIGNATURE_LEN])
+            .test_expect("placeholder signature"),
+    )
+    .test_expect("placeholder signature encodes");
     let passport: chio_control_plane::transaction_passport::TransactionPassport =
         serde_json::from_value(value.clone()).test_expect("parse transaction passport");
     let signature =
         chio_control_plane::transaction_passport::sign_transaction_passport(&passport, &keypair)
             .test_expect("sign transaction passport");
-    value["signature"] = serde_json::Value::String(signature);
+    value["signature"] = serde_json::to_value(signature).test_expect("passport signature encodes");
     value
 }
 
@@ -540,11 +544,13 @@ fn refresh_bundle_signature(bundle_dir: &std::path::Path) {
     let keypair = chio_core::Keypair::from_seed(&COLLECT_SIGNATURE_SEED);
     signature["payloadRef"]["sha256"] =
         serde_json::Value::String(chio_core::sha256_hex(&manifest_bytes));
-    signature["signatures"][0]["keyid"] = serde_json::Value::String(keypair.public_key().to_hex());
+    signature["signatures"][0]["keyid"] =
+        serde_json::Value::String(keypair.public_key().id().to_hex());
     signature["signatures"][0]["sig"] = serde_json::Value::String(
         keypair
             .sign_exempt(chio_core::crypto::ExemptFormat::DssePae, &signed_payload)
-            .to_hex(),
+            .test_expect("manifest DSSE signs")
+            .to_text(),
     );
     std::fs::write(signature_path, json_bytes(signature)).test_expect("write signature");
 }
