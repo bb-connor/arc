@@ -82,6 +82,11 @@ fn strict_decode_rejects_noncanonical_json() -> Result<(), TraceError> {
     Ok(())
 }
 
+/// A well-formed JWS signing input, BASE64URL(`{"alg":"ML-DSA-87"}`) and
+/// BASE64URL(`observation`) joined by one '.', so the signature is real and
+/// the refusal comes from the signed observation shape.
+const OBSERVATION_JWS_SIGNING_INPUT: &[u8] = b"eyJhbGciOiJNTC1EU0EtODcifQ.b2JzZXJ2YXRpb24";
+
 #[test]
 fn signed_observation_shape_is_refused() -> Result<(), TraceError> {
     let signer = Keypair::from_seed(&[17; 32]);
@@ -90,7 +95,10 @@ fn signed_observation_shape_is_refused() -> Result<(), TraceError> {
         "body": body,
         "observerKey": signer.public_key().to_text(),
         "signature": signer
-            .sign_exempt(chio_core_types::crypto::ExemptFormat::JwsSigningInput, b"observation")?
+            .sign_exempt(
+                chio_core_types::crypto::ExemptFormat::JwsSigningInput,
+                OBSERVATION_JWS_SIGNING_INPUT,
+            )?
             .to_text(),
     });
     let mut encoded = chio_core_types::canonical::canonical_json_bytes(&signed)?;

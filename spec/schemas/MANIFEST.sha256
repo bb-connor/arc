@@ -1,4 +1,4 @@
-3d5376d5b0c772250053c0eff0d7e17c0ca27be87bc2ad3e0c477c4a2a40f919  spec/schemas/MANIFEST.sha256
+d6af49cd67d76a79d60737162ae837003d0a961c275a992c786b72f778f4c7e7  spec/schemas/MANIFEST.sha256
 59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03  spec/schemas/VERSION
 e90c7bc3c555c335559650c71f7fda1e3c13d134a5ff8ceaa0041000536c2ea9  spec/schemas/chio-agent-web/v1/external-projection-manifest.schema.json
 1cd24132ad8f98fad89bb62aa756304c2dee0b51aacd69c922e0f786dce2abec  spec/schemas/chio-agent-web/v1/interop-verifier-report.schema.json
@@ -266,7 +266,7 @@ bf066678f4f0ef31631c842086ed2569f063b75a8e8c493a3c77ead6cb20efd4  spec/schemas/c
 3809efece10681d9cc2a673d387428a6b1d5dcd40a4384890ddfe200528441f9  spec/schemas/chio-transaction/v1/verifier-policy.schema.json
 e8f2778d4f47b5da0d4a9ed05fb924fde328ef9984ab3a3f49ef26a52a0d9309  spec/schemas/chio-transaction/v1/verifier-report.schema.json
 d24ddeb9ab605a42e546b513bbae7af39e083f192e943c38d325ec517427d09b  spec/schemas/chio-transparency/v1/inclusion-proof.schema.json
-3410bcaf04d2bfaa2717ccb5e37121526c8c652ee72ed04d3c86a675214c564c  spec/schemas/chio-transparency/v1/receipt-inclusion-proof.schema.json
+0378d7df1d95bde83b57909280e3704016abc7d4836c52507f5196767f2ae5b0  spec/schemas/chio-transparency/v1/receipt-inclusion-proof.schema.json
 6864fb6e2ffadd43d25dc25a4a4bd92c7be351b77af820ee84c7c29f5855bd58  spec/schemas/chio-trust/v1/financial-credit-scorecard.schema.json
 9f2afe5b61891900413dd9067472ca02f4030afcb71302f2ef6c6caba0f2fc5a  spec/schemas/chio-trust/v1/financial-exposure-history.schema.json
 2d0c84baea1f8ee49ecc6d383485e01cf59eefce5cf0b04932ef8611a077d872  spec/schemas/chio-trust/v1/financial-loss-history.schema.json
@@ -326,7 +326,7 @@ b240c80cfad07a99d99118442cbeb80ce807523ada2f1d1d80178be2d09e7e74  spec/schemas/c
 86504a8e5208f4af6ba32c6c3b878ae30ae63bf0d66a26eb5f6634df8355f9f5  spec/schemas/chio-wire/v1/commerce/commerce-reservation-receipt-body.schema.json
 bdf094c3f009b0adf2b809ef48b226e01bc6ad6e6bb8e489c2f18f8b6ce93990  spec/schemas/chio-wire/v1/commerce/commerce-sla-commitment-body.schema.json
 d6ee994821dab26e463c24fe64169bb64fd1c29996bff2338c523cff8fc611af  spec/schemas/chio-wire/v1/commerce/commerce-sla-performance-report-body.schema.json
-e7530032dfdd8a1e6d12c5ef47555b8caf24fbf0d2b5fd60f580a60a0eac8284  spec/schemas/chio-wire/v1/compliance/certificate.schema.json
+49999a470913ae253dce7727ba7ee7b9b49a9f4a80579acf32e946782073b971  spec/schemas/chio-wire/v1/compliance/certificate.schema.json
 3ab36114df33a1c3353d7bbee6d51790ceaf51596f5935182b6da5f1e8fa3874  spec/schemas/chio-wire/v1/credit/bond.schema.json
 7bfce198d5ba59b2dbc51e2b99de79bbe5708a5dc84843f778114e7ccf83336e  spec/schemas/chio-wire/v1/credit/capital-allocation.schema.json
 721e330f3b973281b6066a9bbc8d571d22220a79cf6267eacbdbf99d12dada7c  spec/schemas/chio-wire/v1/credit/capital-authority-step-proof.schema.json
@@ -473,7 +473,7 @@ c7c0c99869c50fa7502862373458a37d2ad0e5fd5b25f758447e39b6fd038f0c  spec/schemas/c
 64914c0f4601614b5a5327f873ee551466d2cc266b1344b00cdae1920fb5af02  spec/schemas/chio-wire/v1/kernel/caller-delivery-report-body.schema.json
 87d7aec855a29915f672397d535ea03b8ba7807dbc578fc0872331f8c2df4e9f  spec/schemas/chio-wire/v1/kernel/caller-dispatch-authorization-body.schema.json
 c87d798925193de9117fd332bc6b67afb1a9c6a9376b8fae3b20c70e0cb40b9e  spec/schemas/chio-wire/v1/kernel/caller_delivery_report.schema.json
-4aa9fa48b0a79154139d6cadb9c6c81efd2fbcf16000b74a06665a34bac895d7  spec/schemas/chio-wire/v1/kernel/caller_dispatch_authorization.schema.json
+31a0e762e0fcd8761f80ad052c3a09f63344175c4cded33bd94cd6f4fcfa0f0c  spec/schemas/chio-wire/v1/kernel/caller_dispatch_authorization.schema.json
 07d2245e30a0569598f4d4b326786abc1d8eaed30b3c06e155bf40f2a797bfa1  spec/schemas/chio-wire/v1/kernel/capability_list.schema.json
 f09c34b5dde4bc60a5b8db14f40a3c9e10276aae7be54584a4667046e6cd25fc  spec/schemas/chio-wire/v1/kernel/capability_revoked.schema.json
 56eaf4269f7c8aabe9d828c918f48f909de3715323be146f4ebccdeb99ee0941  spec/schemas/chio-wire/v1/kernel/checkpoint-statement.schema.json
@@ -826,7 +826,7 @@ ffe10315224304ba8a46ba2f9ab553d2d8b6c4e0c2ed0f557178a253f39f6a47  spec/schemas/c
 4646a51a6d23c27f0ba3951923e029ab9568bfa87f1b373ad2b1334be0ca7f62  spec/schemas/chio-workflow/v1/preflight-plan.schema.json
 3374b9d40520b66cae420da1f9c8bb07fed6bfbd62ae918615e2f88b6e1b7700  spec/schemas/chio-workflow/v1/preflight-report.schema.json
 2172113dde955a9c38667e14fc8c7a22f11761201088befe36d6fddd61ef62be  spec/schemas/crypto-encodings.v1.schema.json
-a20841423f80f61417c486d987e6e1b0eecf5cc5ff8ab8189a1e6cc92c10a12b  spec/schemas/financial-credential-defs.v1.schema.json
+1b8237b77e65852dde9d0d6a82625d3b09a144061133cb2da7e876f5b63a6542  spec/schemas/financial-credential-defs.v1.schema.json
 8b3fa8e89238fa9a04cbace9b1a0ddd6c78597717bdb4af43007e3aefc0f869a  spec/schemas/fiscal-defs.v1.schema.json
 216ca7d9c174f728a1931f84791858702bb365cb5f5acba24c5e936bc923955e  spec/schemas/policy/analysis-report.schema.json
 322d6811e837c456bf608657355643744678ceb186ffb4ba68eb0cddb09a4f52  spec/schemas/registry.json
