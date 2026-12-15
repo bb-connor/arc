@@ -67,7 +67,7 @@ fuzz = []
 public_entrypoint = true
 
 [dependencies]
-chio-core = { package = "chio-core-types", version = "0.1.0", path = "../../core/chio-core-types" }
+chio-core = { package = "chio-core-types", version = "0.2.0", path = "../../core/chio-core-types" }
 chio-kernel = { workspace = true }
 chio-trace-validate = { workspace = true }
 chio-store-sqlite = { workspace = true }
