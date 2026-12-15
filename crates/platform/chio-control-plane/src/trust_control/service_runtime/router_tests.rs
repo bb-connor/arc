@@ -134,6 +134,55 @@ fn metrics_state(service_token: &str) -> TrustServiceState {
     }
 }
 
+/// The passport issuer authority every router suite that offers, redeems or
+/// publishes passports runs under: a real Capability issuance lineage over a
+/// test kernel (verify only; its signer selection refuses) and the fixture
+/// passport issuers pinned as one trusted partner, loaded as at startup.
+/// Hold it for the test: dropping it withdraws the lineage.
+pub(super) struct PinnedPassportIssuers {
+    _kernel: chio_kernel::ChioKernel,
+    _directory: tempfile::TempDir,
+}
+
+/// Installs [`PinnedPassportIssuers`] on `state`. The lineage reads the
+/// state's current challenge clock.
+pub(super) fn pin_passport_fixture_issuers(
+    state: &mut TrustServiceState,
+) -> Result<PinnedPassportIssuers, Box<dyn std::error::Error>> {
+    let directory = chio_test_support::private_tempdir()?;
+    let kernel = crate::build_kernel_with_clock(
+        crate::kernel_builder::tests::policy_fixture(),
+        crate::kernel_builder::tests::inputs(Keypair::from_seed(&[41; 32]))?,
+        Arc::clone(&state.finding_challenge_clock),
+    )?;
+    state.config.capability_issuance = Some(Arc::new(
+        crate::issuance::CapabilityIssuanceSource::new(&kernel, || {
+            Err(chio_kernel::KernelError::UntrustedIssuer)
+        }),
+    ));
+    let issuers = crate::passport_verifier::test_fixtures::FIXTURE_ISSUER_SEEDS
+        .iter()
+        .map(|seed| Keypair::from_seed(&[*seed; 32]).public_key().to_text())
+        .collect::<Vec<_>>();
+    let pins = directory.path().join("trusted-partner-issuers.json");
+    std::fs::write(
+        &pins,
+        serde_json::to_vec(&serde_json::json!({
+            "partners": [{
+                "partnerId": "passport-fixture-issuers",
+                "issuerPublicKeys": issuers,
+            }],
+        }))?,
+    )?;
+    state.config.trusted_partner_issuers_file = Some(pins);
+    state.trusted_partner_issuer_keys =
+        crate::trust_control::load_trusted_partner_issuers(&state.config)?;
+    Ok(PinnedPassportIssuers {
+        _kernel: kernel,
+        _directory: directory,
+    })
+}
+
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn admission_authority_authenticates_before_reading_the_body(
