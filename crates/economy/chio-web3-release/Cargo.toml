@@ -11,7 +11,7 @@ publish = false
 [dependencies]
 chio-core-types = { workspace = true }
 chio-lms = { workspace = true, default-features = false }
-chio-web3-bindings = { version = "=0.1.0", path = "../chio-web3-bindings", default-features = false, features = ["web3"] }
+chio-web3-bindings = { version = "=0.2.0", path = "../chio-web3-bindings", default-features = false, features = ["web3"] }
 alloy-primitives = { version = "1.5.7", default-features = false, features = ["std"] }
 alloy-sol-types = { version = "1.5.7", default-features = false, features = ["std"] }
 serde = { workspace = true }
