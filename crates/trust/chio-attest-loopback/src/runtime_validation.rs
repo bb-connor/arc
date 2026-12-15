@@ -133,6 +133,8 @@ pub(super) struct RuntimeIssuedMaterialValidation<'a> {
     pub(super) expected_parent_sha256: Option<&'a str>,
     pub(super) lease: &'a SignedCapabilityLease,
     pub(super) governance_receipt: Option<&'a SignedGovernanceReceipt>,
+    /// The pinned GovernanceAuthority key the issued receipt must verify under.
+    pub(super) governance_key: &'a PublicKey,
 }
 
 pub(super) fn validate_runtime_artifact_for_issued_material(
@@ -147,6 +149,7 @@ pub(super) fn validate_runtime_artifact_for_issued_material(
         expected_parent_sha256,
         lease,
         governance_receipt,
+        governance_key,
     } = validation;
 
     if step.step_index != index {
@@ -278,8 +281,24 @@ pub(super) fn validate_runtime_artifact_for_issued_material(
         predicate.governance_receipt_ref.as_ref(),
     ) {
         (Some(receipt), Some(predicate_ref)) => {
+            let pinned = chio_core_types::crypto::DisjointRoleKeys::from_pins([(
+                chio_core_types::crypto::AuthorityRole::GovernanceAuthority,
+                governance_key.clone(),
+            )])
+            .map_err(|error| ChioPackageError::Governance(error.to_string()))?;
+            receipt.clone().verify(&pinned).map_err(|error| {
+                ChioPackageError::Governance(format!(
+                    "runtime step {} governance receipt does not verify under the pinned governance key: {error}",
+                    index
+                ))
+            })?;
+            let body_ref = receipt
+                .body_ref()
+                .map_err(|error| ChioPackageError::Governance(error.to_string()))?;
             if step.governance_receipt_id.as_deref() != Some(receipt.body.receipt_id.as_str())
                 || predicate_ref.receipt_id.as_str() != receipt.body.receipt_id.as_str()
+                || predicate_ref.kernel_id.as_str() != receipt.body.authorizing_kernel.as_str()
+                || predicate_ref.body_ref != body_ref
             {
                 return Err(ChioPackageError::Workflow(format!(
                     "runtime step {} governance ref does not match issued receipt",
