@@ -420,34 +420,6 @@ impl ChioKernel {
         }
     }
 
-    /// Commits a governed prepared admission before its first idempotent response effect.
-    ///
-    /// This entry point is intended for trusted approval-verifier adapters. Automatic
-    /// preparations are not approval reservations and therefore fail closed here.
-    pub fn commit_prepared_active_response_admission(
-        &self,
-        original: &OriginalActiveResponseAuthority<'_>,
-        request: &ActiveResponseAdmissionRequest,
-        prepared: &PreparedActiveResponseAdmission,
-    ) -> Result<(), KernelError> {
-        self.require_governed_active_response_plans_enabled()?;
-        match prepared {
-            PreparedActiveResponseAdmission::Automatic(_) => Err(active_response_denied(
-                "approval-only active-response commitment requires a governed preparation",
-            )),
-            PreparedActiveResponseAdmission::Governed(reservation) => {
-                let installed = self.active_response_executor.as_ref().ok_or_else(|| {
-                    active_response_internal("active-response executor authority is not installed")
-                })?;
-                let _dispatch_gate = installed.dispatch_gate.lock().map_err(|_| {
-                    active_response_internal("active-response executor dispatch gate is poisoned")
-                })?;
-                self.commit_active_response_dispatch(original, request, reservation)?;
-                Ok(())
-            }
-        }
-    }
-
     /// Cancels one exact governed preparation before dispatch commitment.
     ///
     /// Automatic preparations have no approval reservation and fail closed.
