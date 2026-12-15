@@ -137,13 +137,28 @@ fn seed_for_another_role_is_refused_by_require() -> Outcome {
             })
         );
     }
-    assert!(parsed.role_signer(AuthorityRole::Capability).is_err());
-    assert!(RoleSeed::parse(&line("receipt"))?
-        .bootstrap_signer()
-        .is_err());
-    assert!(RoleSeed::parse(&line("key_log_bootstrap"))?
-        .role_signer(AuthorityRole::Receipt)
-        .is_err());
+    let receipt = SeedBinding::Role(AuthorityRole::Receipt);
+    assert!(matches!(
+        parsed.role_signer(AuthorityRole::Capability),
+        Err(SeedFileError::BindingMismatch {
+            expected: SeedBinding::Role(AuthorityRole::Capability),
+            found,
+        }) if found == receipt
+    ));
+    assert!(matches!(
+        RoleSeed::parse(&line("receipt"))?.bootstrap_signer(),
+        Err(SeedFileError::BindingMismatch {
+            expected: SeedBinding::KeyLogBootstrap,
+            found,
+        }) if found == receipt
+    ));
+    assert!(matches!(
+        RoleSeed::parse(&line("key_log_bootstrap"))?.role_signer(AuthorityRole::Receipt),
+        Err(SeedFileError::BindingMismatch {
+            expected,
+            found: SeedBinding::KeyLogBootstrap,
+        }) if expected == receipt
+    ));
     Ok(())
 }
 
@@ -234,11 +249,21 @@ mod write_new_seed_file {
         let target = dir.path().join("target");
         let link = dir.path().join("receipt.seed");
         std::os::unix::fs::symlink(&target, &link)?;
-        assert!(write_new_seed_file(&link, SeedBinding::Role(AuthorityRole::Receipt)).is_err());
+        let exists = |result: chio_keyring::Result<RoleSeed>| {
+            matches!(result, Err(chio_keyring::KeyringError::Io(error))
+                if error.kind() == std::io::ErrorKind::AlreadyExists)
+        };
+        assert!(exists(write_new_seed_file(
+            &link,
+            SeedBinding::Role(AuthorityRole::Receipt)
+        )));
         assert!(!target.exists());
 
         std::fs::write(&target, b"keep")?;
-        assert!(write_new_seed_file(&link, SeedBinding::Role(AuthorityRole::Receipt)).is_err());
+        assert!(exists(write_new_seed_file(
+            &link,
+            SeedBinding::Role(AuthorityRole::Receipt)
+        )));
         assert_eq!(std::fs::read(&target)?, b"keep");
         Ok(())
     }
@@ -248,7 +273,11 @@ mod write_new_seed_file {
         let dir = tempfile::tempdir()?;
         let parent = dir.path().join("absent");
         let path = parent.join("receipt.seed");
-        assert!(write_new_seed_file(&path, SeedBinding::Role(AuthorityRole::Receipt)).is_err());
+        assert!(matches!(
+            write_new_seed_file(&path, SeedBinding::Role(AuthorityRole::Receipt)),
+            Err(chio_keyring::KeyringError::Io(error))
+                if error.kind() == std::io::ErrorKind::NotFound
+        ));
         assert!(!parent.exists());
         Ok(())
     }
