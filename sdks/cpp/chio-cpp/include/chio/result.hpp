@@ -50,6 +50,7 @@ enum class ErrorCode {
   ExemptFormatRejected = 39,
   ThresholdApprovalRefused = 40,
   UnresolvedSigner = 41,
+  ReceiptParameterHashMismatch = 44,
   Transport = 200,
   Protocol = 201,
   Internal = 255,

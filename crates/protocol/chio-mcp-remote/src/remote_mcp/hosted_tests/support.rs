@@ -1,6 +1,7 @@
 #![cfg(test)]
 #![allow(clippy::expect_used, clippy::unwrap_used, dead_code)]
 
+use chio_test_support::ctx::TestUnwrap as _;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::net::{SocketAddr, TcpListener};
@@ -141,7 +142,7 @@ pub fn local_oauth_test_client() -> crate::OAuthClientRegistration {
 pub fn sign_jwt(keypair: &Keypair, claims: &Value) -> String {
     let header = URL_SAFE_NO_PAD.encode(
         serde_json::to_vec(&json!({
-            "alg": "EdDSA",
+            "alg": "ML-DSA-87",
             "typ": "JWT"
         }))
         .expect("serialize JWT header"),
@@ -154,7 +155,8 @@ pub fn sign_jwt(keypair: &Keypair, claims: &Value) -> String {
                 chio_core::crypto::ExemptFormat::JwsSigningInput,
                 signing_input.as_bytes(),
             )
-            .to_bytes(),
+            .test_unwrap("sign JWT")
+            .as_bytes(),
     );
     format!("{signing_input}.{signature}")
 }
@@ -700,6 +702,10 @@ pub fn base_remote_config(dir: &Path, listen: SocketAddr) -> RemoteServeHttpConf
         auth_code_ttl_secs: 300,
         auth_access_token_ttl_secs: 600,
         receipt_db_path: Some(dir.join("remote-receipts.sqlite3")),
+        receipt_trust: Some(chio_kernel::receipt_store::ReceiptTrustSource::fixed(
+            chio_kernel::test_support::edge::receipt_trust(kernel_receipt_keypair().public_key())
+                .test_unwrap("hosted kernel Receipt trust"),
+        )),
         revocation_db_path: None,
         kernel_receipt_seed_file: Some(write_kernel_receipt_seed(dir)),
         kernel_receipt_key: Some(kernel_receipt_keypair().public_key()),
@@ -746,8 +752,7 @@ pub fn base_remote_config(dir: &Path, listen: SocketAddr) -> RemoteServeHttpConf
 }
 
 fn write_signed_manifest(dir: &Path) -> (PathBuf, String) {
-    let signer = Keypair::generate();
-    let public_key = signer.public_key().to_hex();
+    let (signer, public_key) = crate::tests::test_manifest_signer();
     let manifest = ToolManifest {
         schema: TOOL_MANIFEST_SCHEMA.to_string(),
         server_id: "wrapped-http-mock".to_string(),
@@ -783,7 +788,7 @@ fn write_signed_manifest(dir: &Path) -> (PathBuf, String) {
             environment_variables: None,
             native_syscall_profile: chio_manifest::NativeSyscallProfile::NativeStandardV1,
         }),
-        public_key: public_key.clone(),
+        signer: public_key.id(),
     };
     let signed = sign_manifest(&manifest, &signer).expect("sign hosted MCP test manifest");
     let path = dir.join("signed-tool-manifest.json");
@@ -792,7 +797,7 @@ fn write_signed_manifest(dir: &Path) -> (PathBuf, String) {
         serde_json::to_vec_pretty(&signed).expect("serialize hosted MCP test manifest"),
     )
     .expect("write hosted MCP test manifest");
-    (path, public_key)
+    (path, public_key.to_text())
 }
 
 fn spawn_static_bearer_server_thread(

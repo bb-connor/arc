@@ -293,7 +293,7 @@ mod roles;
 pub(crate) use roles::is_any_role_schema;
 pub use roles::{
     any_role_schemas, capability_schema_use, registered_wrapper_schema_role, schema_role_rows,
-    CapabilityUse,
+    CapabilityUse, GOVERNANCE_RECEIPT_SCHEMA_ID,
 };
 
 #[allow(

@@ -3,17 +3,16 @@
 
 use std::path::Path;
 
-use chio_core::canonical::UntrustedJsonText;
 use chio_core::crypto::PublicKey;
 use serde::Deserialize;
 
-use crate::signed_input::read_bounded_with_limit;
+use crate::signed_input::{read_bounded_document, BoundedDocumentError};
 use crate::CliError;
 
 /// Four ML-DSA-87 `pk1.` keys (3,460 characters each) in a JSON object take
 /// about 14 KiB. The bound leaves room for whitespace and refuses anything
 /// larger before parsing.
-pub const EXPORT_REGISTRATION_MAX_BYTES: usize = 32 * 1024;
+const EXPORT_REGISTRATION_MAX_BYTES: usize = 32 * 1024;
 
 const REFUSED: &str =
     "authority registration must name exactly capability, subject, receipt and checkpoint pk1. keys";
@@ -35,31 +34,21 @@ impl ExportAuthorityRegistration {
     /// Refuse an unreadable file, a file over the bound, a duplicate or
     /// unknown member, a missing member, and any key that is not `pk1.` text.
     pub fn load(path: &Path) -> Result<Self, CliError> {
-        let bytes = read_bounded_with_limit(path, EXPORT_REGISTRATION_MAX_BYTES)?;
-        Self::parse(&bytes)
-    }
-
-    /// Parse registration bytes under the same rules as [`Self::load`].
-    ///
-    /// # Errors
-    /// See [`Self::load`].
-    pub fn parse(bytes: &[u8]) -> Result<Self, CliError> {
-        if bytes.len() > EXPORT_REGISTRATION_MAX_BYTES {
-            return Err(CliError::cli_other_error(
-                "authority registration exceeds 32 KiB",
-            ));
-        }
-        UntrustedJsonText::from_wire(bytes, EXPORT_REGISTRATION_MAX_BYTES)
-            .and_then(|input| input.decode_document())
-            .map_err(|_| CliError::cli_other_error(REFUSED))
+        read_bounded_document(path, EXPORT_REGISTRATION_MAX_BYTES).map_err(|error| match error {
+            BoundedDocumentError::Unreadable(error) => CliError::Io(error),
+            BoundedDocumentError::Refused(error) => {
+                CliError::cli_other_error(format!("{REFUSED}: {error}"))
+            }
+        })
     }
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
     use chio_core::crypto::Keypair;
+
+    type Outcome = Result<(), Box<dyn std::error::Error>>;
 
     fn pin(seed: u8) -> String {
         Keypair::from_seed(&[seed; 32]).public_key().to_text()
@@ -82,39 +71,46 @@ mod tests {
         ]
     }
 
+    fn load(bytes: &[u8]) -> Result<ExportAuthorityRegistration, Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("registration.json");
+        std::fs::write(&path, bytes)?;
+        Ok(ExportAuthorityRegistration::load(&path)?)
+    }
+
     #[test]
-    fn a_complete_registration_parses() {
-        let registration =
-            ExportAuthorityRegistration::parse(&document(&complete())).expect("registration");
+    fn a_complete_registration_loads() -> Outcome {
+        let registration = load(&document(&complete()))?;
         assert_eq!(registration.receipt.to_text(), pin(13));
+        Ok(())
     }
 
     #[test]
     fn a_duplicate_member_is_refused_even_when_the_last_value_is_valid() {
         let mut members = complete();
         members.insert(2, ("receipt", pin(99)));
-        assert!(ExportAuthorityRegistration::parse(&document(&members)).is_err());
+        assert!(load(&document(&members)).is_err());
     }
 
     #[test]
     fn an_unknown_member_is_refused() {
         let mut members = complete();
         members.push(("kernel", pin(13)));
-        assert!(ExportAuthorityRegistration::parse(&document(&members)).is_err());
+        assert!(load(&document(&members)).is_err());
     }
 
     #[test]
     fn a_missing_member_is_refused() {
         let mut members = complete();
         members.pop();
-        assert!(ExportAuthorityRegistration::parse(&document(&members)).is_err());
+        assert!(load(&document(&members)).is_err());
     }
 
     #[test]
     fn an_unlabelled_key_is_refused() {
         let mut members = complete();
         members[0].1 = members[0].1.trim_start_matches("pk1.").to_owned();
-        assert!(ExportAuthorityRegistration::parse(&document(&members)).is_err());
+        assert!(load(&document(&members)).is_err());
     }
 
     #[test]
@@ -126,13 +122,19 @@ mod tests {
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect();
-        assert!(ExportAuthorityRegistration::parse(&document(&members)).is_err());
+        assert!(load(&document(&members)).is_err());
     }
 
     #[test]
     fn an_oversized_registration_is_refused_before_parsing() {
         let mut bytes = document(&complete());
         bytes.resize(EXPORT_REGISTRATION_MAX_BYTES + 1, b' ');
-        assert!(ExportAuthorityRegistration::parse(&bytes).is_err());
+        let refused = load(&bytes).err().map(|error| error.to_string());
+        assert!(
+            refused
+                .as_deref()
+                .is_some_and(|error| error.contains("signed-json-too-large")),
+            "{refused:?}"
+        );
     }
 }

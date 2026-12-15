@@ -14,8 +14,8 @@
       "scopes": ["tool:invoke:billing.write"]
     },
     "signature": {
-      "algorithm": "ed25519",
-      "bytes": "ed25519:partial-signature-002"
+      "algorithm": "ml-dsa-87",
+      "bytes": "sig1.partial-signature-002"
     }
   },
   "notes": ["algebra-oracle: capability_identity_commits_to_scope"]

@@ -240,12 +240,14 @@ fn claim_fixture<V: RuntimeAdmissionHook + Clone + 'static>(
         .is_err());
     let enroll = |hook: Arc<V>| {
         enrollment.enroll_claiming_local(
-            &kernel,
-            snapshot.clone(),
-            &policy,
-            &request,
+            crate::kernel::admission_coordinator::EnrollmentInput {
+                kernel: &kernel,
+                snapshot: snapshot.clone(),
+                policy: &policy,
+                request: &request,
+                subject: &subject,
+            },
             &verified,
-            &subject,
             hook,
         )
     };

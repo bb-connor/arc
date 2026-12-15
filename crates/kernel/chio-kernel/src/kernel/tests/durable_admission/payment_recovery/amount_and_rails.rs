@@ -21,12 +21,14 @@ fn quoted_payment(
 
     // The standard payment profile must not admit governed quotes.
     let budgeted = origin.enrollment.enroll_budgeted_local(
-        &fixture.kernel,
-        origin.snapshot.clone(),
-        &origin.policy,
-        &fixture.request,
+        crate::kernel::admission_coordinator::EnrollmentInput {
+            kernel: &fixture.kernel,
+            snapshot: origin.snapshot.clone(),
+            policy: &origin.policy,
+            request: &fixture.request,
+            subject: &origin.subject,
+        },
         &verified,
-        &origin.subject,
         true,
     );
     assert!(
@@ -39,12 +41,14 @@ fn quoted_payment(
     match (name, units, currency) {
         ("review-payment-quote-five", 5, "USD") => {
             origin.enrollment.enroll_quoted_local(
-                &fixture.kernel,
-                origin.snapshot.clone(),
-                &origin.policy,
-                &fixture.request,
+                crate::kernel::admission_coordinator::EnrollmentInput {
+                    kernel: &fixture.kernel,
+                    snapshot: origin.snapshot.clone(),
+                    policy: &origin.policy,
+                    request: &fixture.request,
+                    subject: &origin.subject,
+                },
                 &verified,
-                &origin.subject,
                 &expected,
             )?;
         }
@@ -71,12 +75,14 @@ fn quoted_payment(
                 .quoted_cost = other;
             let enroll = |intent| {
                 origin.enrollment.enroll_unsupported_quote_local(
-                    &fixture.kernel,
-                    origin.snapshot.clone(),
-                    &origin.policy,
-                    &fixture.request,
+                    crate::kernel::admission_coordinator::EnrollmentInput {
+                        kernel: &fixture.kernel,
+                        snapshot: origin.snapshot.clone(),
+                        policy: &origin.policy,
+                        request: &fixture.request,
+                        subject: &origin.subject,
+                    },
                     &verified,
-                    &origin.subject,
                     intent,
                 )
             };
@@ -104,12 +110,14 @@ fn review_payment_quote_five_ceiling_cannot_cover_ten_exposure() -> TestResult {
     let origin = &fixture.origin;
     let verified = origin.verify(&fixture.kernel, &fixture.request)?;
     let quoted = origin.enrollment.enroll_quoted_local(
-        &fixture.kernel,
-        origin.snapshot.clone(),
-        &origin.policy,
-        &fixture.request,
+        crate::kernel::admission_coordinator::EnrollmentInput {
+            kernel: &fixture.kernel,
+            snapshot: origin.snapshot.clone(),
+            policy: &origin.policy,
+            request: &fixture.request,
+            subject: &origin.subject,
+        },
         &verified,
-        &origin.subject,
         &expected,
     );
     assert!(

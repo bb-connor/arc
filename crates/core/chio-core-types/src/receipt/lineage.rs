@@ -438,6 +438,24 @@ impl SignedBodyRef {
         Self(hasher.finalize().into())
     }
 
+    /// Reference of a registered export envelope from its raw parts, for a
+    /// caller that holds the envelope as JSON and cannot name its body type.
+    /// It equals [`SignedExportEnvelope::body_ref`] for the same schema id,
+    /// signer and body. Like that method, it never covers signature bytes.
+    ///
+    /// Refuses a schema id with no wrapper row with
+    /// [`Error::UnregisteredSchemaId`], and a body that does not
+    /// canonicalize.
+    pub fn from_export_parts<B: Serialize>(
+        schema_id: &str,
+        signer: &KeyId,
+        body: &B,
+    ) -> Result<Self> {
+        export_role(schema_id)?;
+        let canonical = CanonicalBytes::from_serializable(body)?;
+        Ok(Self::compute(schema_id, signer, canonical.as_bytes()))
+    }
+
     /// The 32 reference bytes.
     #[must_use]
     pub const fn as_bytes(&self) -> &[u8; 32] {

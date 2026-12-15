@@ -4,12 +4,6 @@ use std::error::Error;
 
 const UNAVAILABLE: &str = "urn:chio:error:transport:dpop-sender-proof-unavailable";
 
-fn weak_sender_key() -> PublicKey {
-    let mut identity = [0_u8; 32];
-    identity[0] = 1;
-    PublicKey::from_bytes(&identity).expect("encoded Ed25519 identity point")
-}
-
 fn dpop_header(value: &'static [u8]) -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(
@@ -27,8 +21,9 @@ fn assert_unavailable(error: SenderConstraintError) {
 #[tokio::test]
 async fn sender_dpop_public_key_token_request_is_refused() {
     for key in [
-        Keypair::generate().public_key().to_hex(),
-        weak_sender_key().to_hex(),
+        Keypair::generate().public_key().to_text(),
+        // A legacy Ed25519 identity-point key in hex is refused the same way.
+        format!("01{}", "00".repeat(31)),
     ] {
         let response = build_request_sender_constraint(Some(&key), None, None, None)
             .expect_err("a Chio DPoP sender binding cannot be issued");
@@ -50,7 +45,7 @@ async fn sender_dpop_public_key_token_request_is_refused() {
 #[test]
 fn dpop_bound_confirmation_is_refused_with_or_without_a_proof() {
     let claims = ChioSenderConstraintClaims {
-        chio_sender_key: Some(Keypair::generate().public_key().to_hex()),
+        chio_sender_key: Some(Keypair::generate().public_key().to_text()),
         ..Default::default()
     };
     for headers in [HeaderMap::new(), dpop_header(b"presented-proof")] {

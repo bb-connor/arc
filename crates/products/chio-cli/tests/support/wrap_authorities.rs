@@ -1,7 +1,7 @@
 //! Test-only Local slots and a separate Manifest identity chosen before reading the fixture.
 #[cfg(unix)]
-#[path = "private_fixture.rs"]
-mod private_fixture;
+#[path = "role_seed.rs"]
+mod role_seed;
 
 pub(super) fn manifest_pin() -> String {
     chio_core::Keypair::from_seed(&[0x74; 32])
@@ -13,27 +13,23 @@ pub(super) fn manifest_pin() -> String {
 pub(super) fn install_local(
     directory: &std::path::Path,
     omit: Option<chio_core::crypto::AuthorityRole>,
-) -> std::io::Result<()> {
+) {
     use chio_core::crypto::AuthorityRole;
 
-    for (role, digit) in [
-        (AuthorityRole::Receipt, b'1'),
-        (AuthorityRole::Dispatch, b'2'),
-        (AuthorityRole::Capability, b'3'),
+    for (role, seed) in [
+        (AuthorityRole::Receipt, 0x11_u8),
+        (AuthorityRole::Dispatch, 0x22),
+        (AuthorityRole::Capability, 0x33),
     ] {
         if Some(role) == omit {
             continue;
         }
-        let mut line = zeroize::Zeroizing::new(Vec::with_capacity(128));
-        line.extend_from_slice(b"chio-seed.v1 ");
-        line.extend_from_slice(role.as_str().as_bytes());
-        line.push(b' ');
-        line.extend_from_slice(&[digit; 64]);
-        line.push(b'\n');
-        let path = directory.join(format!("{}.seed", role.as_str()));
-        private_fixture::write_private_file(&path, line.as_slice())?;
+        role_seed::write_role_seed_file(
+            &directory.join(format!("{}.seed", role.as_str())),
+            role,
+            &[seed; 32],
+        );
     }
-    Ok(())
 }
 
 /// The kernel role flags for the Local slots under `directory`: each role's

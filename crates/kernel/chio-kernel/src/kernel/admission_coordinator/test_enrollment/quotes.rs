@@ -104,14 +104,17 @@ impl CheckedQuote {
 impl TestAdmissionEnrollment {
     pub(in crate::kernel) fn enroll_quoted_local(
         &self,
-        kernel: &ChioKernel,
-        snapshot: Arc<KernelAuthoritySnapshot>,
-        policy: &ChioScope,
-        request: &ToolCallRequest,
+        input: EnrollmentInput<'_>,
         verified: &VerifiedCapability,
-        subject: &PublicKey,
         expected_intent: &GovernedTransactionIntent,
     ) -> Result<(), KernelError> {
+        let EnrollmentInput {
+            kernel,
+            snapshot,
+            policy,
+            request,
+            subject,
+        } = input;
         let profile = CheckedQuote::check(Case::Five, expected_intent, request, verified)?;
         self.enroll(
             kernel,
@@ -125,14 +128,17 @@ impl TestAdmissionEnrollment {
 
     pub(in crate::kernel) fn enroll_unsupported_quote_local(
         &self,
-        kernel: &ChioKernel,
-        snapshot: Arc<KernelAuthoritySnapshot>,
-        policy: &ChioScope,
-        request: &ToolCallRequest,
+        input: EnrollmentInput<'_>,
         verified: &VerifiedCapability,
-        subject: &PublicKey,
         expected_intent: &GovernedTransactionIntent,
     ) -> Result<(), KernelError> {
+        let EnrollmentInput {
+            kernel,
+            snapshot,
+            policy,
+            request,
+            subject,
+        } = input;
         let profile = CheckedQuote::check(Case::Unsupported, expected_intent, request, verified)?;
         self.enroll(
             kernel,

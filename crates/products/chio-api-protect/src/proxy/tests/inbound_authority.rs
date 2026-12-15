@@ -1,5 +1,4 @@
 use super::*;
-use crate::proxy::test_custody::VerifiesUnderCustody as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const CLAIMED_SAFE_POST: &str = r#"openapi: 3.1.0
@@ -535,12 +534,12 @@ async fn security_binding_projection_refuses_without_upstream_effects() {
         tenant_id: "tenant-a".into(),
         lineage_id: "lineage-a".into(),
         session_id: "session-a".into(),
-        principal_id: issuer_key.to_hex(),
+        principal_id: issuer_key.id().to_hex(),
         isolation_epoch_id: "epoch-a".into(),
         context_generation: 1,
         workload_id: "workload-a".into(),
         server_id: chio_http_core::HTTP_AUTHORITY_SERVER_ID.into(),
-        workload_signer_public_key: issuer_key.to_hex(),
+        workload_signer_public_key: issuer_key.to_text(),
     };
     let token = CapabilityToken::sign_with_security_binding(
         CapabilityTokenBody {

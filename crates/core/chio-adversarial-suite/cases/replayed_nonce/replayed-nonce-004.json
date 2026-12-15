@@ -19,7 +19,7 @@
     },
     "receipt": {
       "decision": "ALLOW",
-      "signature": "ed25519:replayed-nonce-004"
+      "signature": "sig1.replayed-nonce-004"
     }
   }
 }

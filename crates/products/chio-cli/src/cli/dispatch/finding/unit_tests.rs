@@ -5,12 +5,14 @@ use super::finding_challenge::{
 };
 use super::finding_verify::{strict_finding_ingress, AcceptedFinding, CliFindingNonceResolver};
 use crate::cli_entrypoint_support::parse_cli;
+use chio_control_plane::test_keys;
 use chio_core_types::capability::scope::MonetaryAmount;
-use chio_core_types::crypto::{sha256_hex, Keypair};
+use chio_core_types::crypto::{sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, PublicKey};
 use chio_core_types::message::{ExecutionNonce, NonceBinding, SignedExecutionNonce};
 use chio_core_types::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core_types::receipt::decision::{Decision, ToolCallAction};
 use chio_core_types::receipt::kinds::TrustLevel;
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use chio_core_types::{canonical_json_bytes, canonical_json_string};
 use chio_finding::{
     compute_finding_id, derive_purchase_key, sign_finding, verify_signed_challenge, Finding,
@@ -29,6 +31,7 @@ use chio_finding_verifier::FindingNonceResolver;
 use chio_open_market::purchase_verification::{
     derive_payment_operation_id, derive_purchase_intent_id,
 };
+use chio_test_support::prelude::TestResultOk;
 use wiremock::matchers::{body_string, header, method, path as path_matcher, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -82,10 +85,10 @@ fn live_buy_fixture() -> LiveBuyFixture {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs();
-    let issuer = Keypair::from_seed(&[71; 32]);
+    let issuer = test_keys::role_signer(71, AuthorityRole::Subject);
     let buyer = Keypair::from_seed(&[72; 32]);
     let kernel = Keypair::from_seed(&[73; 32]);
-    let purchase_authority = Keypair::from_seed(&[74; 32]);
+    let purchase_authority = test_keys::role_signer(74, AuthorityRole::Subject);
     let payload = br#"{"fix":"verified through the public route"}"#;
     let media_type = "application/json";
     let payload_b64 = base64::engine::general_purpose::STANDARD.encode(payload);
@@ -120,7 +123,7 @@ fn live_buy_fixture() -> LiveBuyFixture {
         status_feed_ref: "status:test/live-buy".to_owned(),
         license_ref: None,
         price_hint_ref: None,
-        issuer: issuer.public_key(),
+        issuer: test_keys::key_id(71),
         issued_at: now.saturating_sub(60),
         expires_at: now.saturating_add(3_600),
         signature: String::new(),
@@ -129,7 +132,7 @@ fn live_buy_fixture() -> LiveBuyFixture {
     let finding = sign_finding(finding, &issuer).unwrap();
     let raw_finding =
         String::from_utf8(chio_core_types::canonical_json_bytes(&finding).unwrap()).unwrap();
-    let payer = buyer.public_key().to_hex();
+    let payer = buyer.public_key().id().to_hex();
     let request = FindingPurchaseRequest::new(
         finding.finding_id.clone(),
         400,
@@ -162,30 +165,27 @@ fn live_buy_fixture() -> LiveBuyFixture {
             metadata: None,
             trust_level: TrustLevel::Mediated,
             tenant_id: None,
-            kernel_key: kernel.public_key(),
-            bbs_projection_version: None,
+            signer: kernel.public_key().id(),
+            subject: None,
         },
         &kernel,
     )
     .unwrap();
-    let accepted_bid_envelope_sha256 = "3".repeat(64);
+    let accepted_bid_ref = body_ref(&"3".repeat(64));
     let reservation_id = "8".repeat(64);
     let purchase_intent_id = derive_purchase_intent_id(&reservation_id);
     let authoritative_payment_operation_id = derive_payment_operation_id(&reservation_id);
     let record = FindingPurchaseRecord {
         schema: FINDING_PURCHASE_RECORD_SCHEMA_V1.to_owned(),
-        purchase_key: derive_purchase_key(
-            &accepted_bid_envelope_sha256,
-            &authoritative_payment_operation_id,
-        ),
+        purchase_key: derive_purchase_key(&accepted_bid_ref, &authoritative_payment_operation_id),
         purchase_intent_id: purchase_intent_id.clone(),
         authoritative_payment_operation_id: authoritative_payment_operation_id.clone(),
-        buyer: buyer.public_key(),
-        payer: buyer.public_key(),
+        buyer: buyer.public_key().id(),
+        payer: buyer.public_key().id(),
         finding_id: finding.finding_id.clone(),
         listing_id: "listing-live-buy".to_owned(),
-        accepted_bid_envelope_sha256,
-        venue_admission_envelope_sha256: "6".repeat(64),
+        accepted_bid_ref,
+        venue_admission_ref: body_ref(&"6".repeat(64)),
         accepted_price: MonetaryAmount {
             units: 300,
             currency: "USD".to_owned(),
@@ -194,7 +194,7 @@ fn live_buy_fixture() -> LiveBuyFixture {
             units: 300,
             currency: "USD".to_owned(),
         },
-        seller_backing_envelope_sha256: "7".repeat(64),
+        seller_backing_ref: body_ref(&"7".repeat(64)),
         encumbrance_id: "encumbrance-live-buy".to_owned(),
         delivery_receipt_id: receipt.id.clone(),
         payment_reference: authoritative_payment_operation_id.clone(),
@@ -466,6 +466,7 @@ fn buy_requires_a_venue_url_and_service_token() {
 
 #[test]
 fn status_subcommand_parses() {
+    let status_operator = test_keys::pk1(91);
     let cli = parse_cli([
         "chio",
         "finding",
@@ -476,6 +477,8 @@ fn status_subcommand_parses() {
         "status-feed/venue-01",
         "--operator-authorization",
         "status-operator.json",
+        "--status-operator-key",
+        status_operator.as_str(),
         "--service-bond",
         "status-service-bond.json",
         "--rollback-floor",
@@ -491,6 +494,7 @@ fn status_subcommand_parses() {
                     id,
                     feed,
                     operator_authorization,
+                    status_operator_key,
                     service_bond,
                     rollback_floor,
                     max_epoch_age_secs,
@@ -502,6 +506,7 @@ fn status_subcommand_parses() {
                 operator_authorization,
                 PathBuf::from("status-operator.json")
             );
+            assert_eq!(status_operator_key.to_text(), status_operator);
             assert_eq!(service_bond, PathBuf::from("status-service-bond.json"));
             assert_eq!(rollback_floor, PathBuf::from("status-floor.json"));
             assert_eq!(max_epoch_age_secs, 300);
@@ -516,6 +521,7 @@ fn status_requires_a_venue_url() {
         GOLDEN_FINDING_ID,
         "status-feed/venue-01",
         Path::new("status-operator.json"),
+        &test_keys::public_key(91),
         Path::new("status-service-bond.json"),
         Path::new("status-floor.json"),
         300,
@@ -733,8 +739,8 @@ fn cli_nonce_evidence() -> (ChioReceipt, SignedExecutionNonce) {
             })),
             trust_level: TrustLevel::Mediated,
             tenant_id: None,
-            kernel_key: kernel.public_key(),
-            bbs_projection_version: None,
+            signer: kernel.public_key().id(),
+            subject: None,
         },
         &kernel,
     )
@@ -803,20 +809,20 @@ fn golden_trust_roots() -> String {
         chio_core_types::crypto::PublicKey::from_text(GOLDEN_GOVERNANCE_AUTHORITY).unwrap();
     let governance_policy = chio_finding::FindingAuthorityKeyPolicy {
         authority_id: "profile-governance".to_owned(),
-        key: governance_key.clone(),
+        key: governance_key.id(),
         key_epoch: 1,
         valid_from: 1_700_000_000,
         valid_until: 1_900_000_000,
         rotation_policy_ref: "rotation/profile-governance".to_owned(),
         revocation_status_ref: "revocations/profile-governance".to_owned(),
     };
-    let status_authority = Keypair::from_seed(&[99_u8; 32]);
+    let status_authority = test_keys::role_signer(99, AuthorityRole::Subject);
     let governance_status = chio_core_types::receipt::lineage::SignedExportEnvelope::sign(
         chio_finding::FindingAuthorityStatus {
             schema: chio_finding::FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_owned(),
             status_ref: governance_policy.revocation_status_ref.clone(),
             authority_id: governance_policy.authority_id.clone(),
-            key: governance_key,
+            key: governance_key.id(),
             key_epoch: governance_policy.key_epoch,
             revoked_from: None,
             observed_at: 1_784_880_000,
@@ -842,7 +848,7 @@ fn golden_trust_roots() -> String {
             "signed_statuses": [governance_status],
             "status_authority": {
                 "authority_id": "evidence-status-authority",
-                "key": status_authority.public_key(),
+                "key": test_keys::key_id(99),
                 "key_epoch": 1,
                 "valid_from": 1_700_000_000_u64,
                 "valid_until": 1_900_000_000_u64,
@@ -986,6 +992,21 @@ const CHALLENGE_CHECKPOINT_DIGEST: &str =
 const CHALLENGE_BUNDLE_DIGEST: &str =
     "8888888888888888888888888888888888888888888888888888888888888888";
 
+/// A fixed body reference from a 64-hex test digest.
+fn body_ref(hex: &str) -> SignedBodyRef {
+    SignedBodyRef::from_hex(hex).test_expect("fixture digest is a body reference")
+}
+
+/// The issuer key the verified-fix finding golden is signed by.
+fn golden_finding_issuer_key() -> PublicKey {
+    test_keys::public_key(9)
+}
+
+/// The issuer key of the asserted finding fixture.
+fn asserted_finding_issuer_key() -> PublicKey {
+    test_keys::public_key(10)
+}
+
 fn challenger_keypair() -> Keypair {
     Keypair::from_seed(&[41_u8; 32])
 }
@@ -1035,11 +1056,11 @@ fn buyer_authorization(
     standing: FindingChallengeStanding,
 ) -> FindingChallengeAuthorization {
     FindingChallengeAuthorization::BuyerSubmission(Box::new(FindingBuyerSubmission {
-        challenger: challenger.public_key(),
+        challenger: challenger.public_key().id(),
         dispute_fee_terminal: FindingDisputeFeeTerminal {
-            fee_schedule_envelope_sha256: CHALLENGE_TERMS_DIGEST.to_string(),
+            fee_schedule_ref: body_ref(CHALLENGE_TERMS_DIGEST),
             event: FindingDisputeFeeEvent::ChallengeFiling,
-            payer: challenger.public_key(),
+            payer: challenger.public_key().id(),
             amount: usd(2_500),
             beneficiary_pool_principal_id: "pool:challenge-administration".to_string(),
             rail_destination: "rail:venue-ledger:challenge-admin".to_string(),
@@ -1047,7 +1068,7 @@ fn buyer_authorization(
         dispute_lock_ref: FindingDisputeLockRef {
             lock_id: "dispute-lock-42".to_string(),
             class: FindingDisputeBondClass::Dispute,
-            fee_schedule_envelope_sha256: CHALLENGE_TERMS_DIGEST.to_string(),
+            fee_schedule_ref: body_ref(CHALLENGE_TERMS_DIGEST),
             amount: usd(10_000),
             expiry: 1_760_000_000,
         },
@@ -1057,15 +1078,15 @@ fn buyer_authorization(
 
 fn venue_audit_authorization() -> FindingChallengeAuthorization {
     FindingChallengeAuthorization::VenueAudit(FindingVenueAuditAuthorization {
-        audit_epoch_envelope_sha256: CHALLENGE_TERMS_DIGEST.to_string(),
+        audit_epoch_ref: body_ref(CHALLENGE_TERMS_DIGEST),
         selection_digest: CHALLENGE_BACKING_DIGEST.to_string(),
-        authorization_digest: CHALLENGE_PROFILE_DIGEST.to_string(),
+        authorization_ref: body_ref(CHALLENGE_PROFILE_DIGEST),
     })
 }
 
 fn digest_mismatch_evidence() -> FindingChallengeEvidence {
     FindingChallengeEvidence::DigestMismatch {
-        failed_delivery_envelope_sha256: CHALLENGE_FAILED_DELIVERY_DIGEST.to_string(),
+        failed_delivery_ref: body_ref(CHALLENGE_FAILED_DELIVERY_DIGEST),
         deny_receipt_ref: challenge_receipt_ref("deny-receipt-42"),
         deny_checkpoint_ref: challenge_checkpoint_ref(),
     }
@@ -1075,7 +1096,7 @@ fn evidence_invalid_evidence() -> FindingChallengeEvidence {
     FindingChallengeEvidence::EvidenceInvalid {
         challenged_evidence_receipt_refs: vec![challenge_receipt_ref("evidence-receipt-1")],
         challenged_checkpoint_ref: challenge_checkpoint_ref(),
-        purchase_record_envelope_sha256: CHALLENGE_PURCHASE_RECORD_DIGEST.to_string(),
+        purchase_record_ref: body_ref(CHALLENGE_PURCHASE_RECORD_DIGEST),
     }
 }
 
@@ -1083,7 +1104,7 @@ fn replay_recipe() -> FindingReplayRecipeInput {
     FindingReplayRecipeInput {
         schema: FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1.to_string(),
         decision_rule_ref: "decision/replay-v1".to_string(),
-        verifier_profile_envelope_sha256: CHALLENGE_PROFILE_DIGEST.to_string(),
+        verifier_profile_ref: body_ref(CHALLENGE_PROFILE_DIGEST),
         context_sha256: CHALLENGE_RECEIPT_DIGEST.to_string(),
         payload_sha256: CHALLENGE_CHECKPOINT_DIGEST.to_string(),
         runner_server: "finding-server".to_string(),
@@ -1130,7 +1151,7 @@ fn replay_observation(
     FindingReplayObservation {
         schema: FINDING_REPLAY_OBSERVATION_SCHEMA_V1.to_string(),
         recipe_digest: recipe_digest.to_string(),
-        verifier_profile_digest: CHALLENGE_PROFILE_DIGEST.to_string(),
+        verifier_profile_ref: body_ref(CHALLENGE_PROFILE_DIGEST),
         phase_id: phase,
         runner_manifest_digest: CHALLENGE_TERMS_DIGEST.to_string(),
         resolved_input_bundle_digest: match phase {
@@ -1177,7 +1198,7 @@ fn replay_contradiction_evidence() -> FindingChallengeEvidence {
     FindingChallengeEvidence::ReplayContradiction {
         reproduction,
         recipe_preimage: canonical_json_string(&recipe).unwrap(),
-        purchase_record_envelope_sha256: CHALLENGE_PURCHASE_RECORD_DIGEST.to_string(),
+        purchase_record_ref: body_ref(CHALLENGE_PURCHASE_RECORD_DIGEST),
     }
 }
 
@@ -1196,11 +1217,11 @@ fn class_standing(class: FindingChallengeClassArg) -> FindingChallengeStanding {
     match class {
         FindingChallengeClassArg::DigestMismatch => FindingChallengeStanding::FailedDelivery {
             failed_delivery_id: CHALLENGE_RECEIPT_DIGEST.to_string(),
-            failed_delivery_envelope_sha256: CHALLENGE_FAILED_DELIVERY_DIGEST.to_string(),
+            failed_delivery_ref: body_ref(CHALLENGE_FAILED_DELIVERY_DIGEST),
         },
         _ => FindingChallengeStanding::FinalizedPurchase {
             purchase_key: CHALLENGE_RECEIPT_DIGEST.to_string(),
-            purchase_record_envelope_sha256: CHALLENGE_PURCHASE_RECORD_DIGEST.to_string(),
+            purchase_record_ref: body_ref(CHALLENGE_PURCHASE_RECORD_DIGEST),
         },
     }
 }
@@ -1215,11 +1236,11 @@ fn challenge_document(
         "evidence": serde_json::to_value(evidence).unwrap(),
         "filed_at": 1_750_000_000_u64,
         "listing": {
-            "backing_envelope_sha256": CHALLENGE_BACKING_DIGEST,
+            "backing_ref": CHALLENGE_BACKING_DIGEST,
             "listing_id": "finding-listing-01",
-            "profile_envelope_sha256": CHALLENGE_PROFILE_DIGEST,
-            "terms_envelope_sha256": CHALLENGE_TERMS_DIGEST,
-            "venue_admission_envelope_sha256": CHALLENGE_RECEIPT_DIGEST,
+            "profile_ref": CHALLENGE_PROFILE_DIGEST,
+            "terms_ref": CHALLENGE_TERMS_DIGEST,
+            "venue_admission_ref": CHALLENGE_RECEIPT_DIGEST,
         },
     }))
     .unwrap()
@@ -1245,7 +1266,7 @@ fn accepted_golden_finding() -> AcceptedFinding {
 /// An `asserted` finding has no evidence to invalidate and committed no
 /// recipe to contradict, so only the digest-mismatch class can target it.
 fn accepted_asserted_finding() -> AcceptedFinding {
-    let issuer = Keypair::from_seed(&[10_u8; 32]);
+    let issuer = test_keys::role_signer(10, AuthorityRole::Subject);
     let mut finding = Finding {
         schema: FINDING_SCHEMA_V1.to_string(),
         finding_id: String::new(),
@@ -1268,7 +1289,7 @@ fn accepted_asserted_finding() -> AcceptedFinding {
         status_feed_ref: "finding-status/test".to_string(),
         license_ref: None,
         price_hint_ref: None,
-        issuer: issuer.public_key(),
+        issuer: test_keys::key_id(10),
         issued_at: 1_784_880_000,
         expires_at: 1_792_656_000,
         signature: String::new(),
@@ -1285,6 +1306,7 @@ fn load_document(dir: &tempfile::TempDir, contents: &str) -> PathBuf {
 
 #[test]
 fn challenge_subcommand_parses() {
+    let issuer_key = golden_finding_issuer_key().to_text();
     let cli = parse_cli([
         "chio",
         "finding",
@@ -1295,6 +1317,8 @@ fn challenge_subcommand_parses() {
         "replay-contradiction",
         "--evidence",
         "evidence.json",
+        "--trusted-finding-issuer-key",
+        issuer_key.as_str(),
         "--challenger-key",
         "challenger.seed",
         "--dry-run",
@@ -1307,6 +1331,7 @@ fn challenge_subcommand_parses() {
                     finding,
                     class,
                     evidence,
+                    trusted_finding_issuer_key,
                     challenger_key,
                     venue_audit,
                     dry_run,
@@ -1315,6 +1340,7 @@ fn challenge_subcommand_parses() {
             assert_eq!(finding, GOLDEN_FINDING_ID);
             assert_eq!(class, FindingChallengeClassArg::ReplayContradiction);
             assert_eq!(evidence, PathBuf::from("evidence.json"));
+            assert_eq!(trusted_finding_issuer_key.to_text(), issuer_key);
             assert_eq!(challenger_key, Some(PathBuf::from("challenger.seed")));
             assert!(!venue_audit);
             assert!(dry_run);
@@ -1325,6 +1351,7 @@ fn challenge_subcommand_parses() {
 
 #[test]
 fn challenge_venue_audit_subcommand_parses() {
+    let issuer_key = golden_finding_issuer_key().to_text();
     let cli = parse_cli([
         "chio",
         "finding",
@@ -1335,6 +1362,8 @@ fn challenge_venue_audit_subcommand_parses() {
         "digest-mismatch",
         "--evidence",
         "evidence.json",
+        "--trusted-finding-issuer-key",
+        issuer_key.as_str(),
         "--venue-audit",
     ])
     .unwrap();
@@ -1471,6 +1500,7 @@ fn challenge_requires_a_venue_url() {
         GOLDEN_FINDING_ID,
         FindingChallengeClassArg::DigestMismatch,
         &document,
+        &golden_finding_issuer_key(),
         Some(&key),
         false,
         true,
@@ -1507,6 +1537,7 @@ fn challenge_refuses_a_class_the_document_does_not_carry() {
             GOLDEN_FINDING_ID,
             named,
             &document,
+            &golden_finding_issuer_key(),
             Some(&key),
             false,
             true,
@@ -1535,6 +1566,7 @@ fn challenge_refuses_a_venue_audit_over_a_buyer_submission() {
         GOLDEN_FINDING_ID,
         FindingChallengeClassArg::DigestMismatch,
         &document,
+        &golden_finding_issuer_key(),
         None,
         true,
         true,
@@ -1562,6 +1594,7 @@ fn challenge_refuses_an_audit_document_without_the_audit_flag() {
         GOLDEN_FINDING_ID,
         FindingChallengeClassArg::DigestMismatch,
         &document,
+        &golden_finding_issuer_key(),
         Some(&key),
         false,
         true,
@@ -1586,6 +1619,7 @@ fn challenge_refuses_a_buyer_submission_without_a_challenger_key() {
         GOLDEN_FINDING_ID,
         FindingChallengeClassArg::DigestMismatch,
         &document,
+        &golden_finding_issuer_key(),
         None,
         false,
         true,
@@ -1611,11 +1645,16 @@ fn challenge_refuses_a_key_that_is_not_the_named_challenger() {
     );
     let other_key = write_challenger_key(&dir, [42_u8; 32]);
     let parsed = load_challenge_evidence_document(&document).unwrap();
-    let error = prepare_challenge(&accepted_golden_finding(), parsed, Some(&other_key))
-        .unwrap_err()
-        .to_string();
+    let error = prepare_challenge(
+        &accepted_golden_finding(),
+        &golden_finding_issuer_key(),
+        parsed,
+        Some(&other_key),
+    )
+    .unwrap_err()
+    .to_string();
     assert!(
-        error.contains("names") && error.contains(&challenger.public_key().to_hex()),
+        error.contains("names") && error.contains(&challenger.public_key().id().to_hex()),
         "unexpected error: {error}"
     );
 }
@@ -1688,9 +1727,14 @@ fn challenge_refuses_a_body_the_registered_schema_rejects() {
     let document = load_document(&dir, &canonical_json_string(&value).unwrap());
 
     let parsed = load_challenge_evidence_document(&document).unwrap();
-    let error = prepare_challenge(&accepted_golden_finding(), parsed, Some(&key))
-        .unwrap_err()
-        .to_string();
+    let error = prepare_challenge(
+        &accepted_golden_finding(),
+        &golden_finding_issuer_key(),
+        parsed,
+        Some(&key),
+    )
+    .unwrap_err()
+    .to_string();
     assert!(
         error.contains("rejected by the challenge schema"),
         "unexpected error: {error}"
@@ -1709,8 +1753,13 @@ fn challenge_accepts_every_class_against_a_compatible_finding() {
     ] {
         let document = load_document(&dir, &buyer_document(&challenger, class));
         let parsed = load_challenge_evidence_document(&document).unwrap();
-        let prepared = prepare_challenge(&accepted_golden_finding(), parsed, Some(&key))
-            .unwrap_or_else(|error| panic!("{class:?} rejected: {error}"));
+        let prepared = prepare_challenge(
+            &accepted_golden_finding(),
+            &golden_finding_issuer_key(),
+            parsed,
+            Some(&key),
+        )
+        .unwrap_or_else(|error| panic!("{class:?} rejected: {error}"));
         assert_eq!(prepared.challenge.evidence.kind(), class.kind());
         assert_eq!(prepared.challenge.finding_id, GOLDEN_FINDING_ID);
     }
@@ -1729,9 +1778,14 @@ fn challenge_refuses_a_class_the_targeted_finding_forbids() {
     ] {
         let document = load_document(&dir, &buyer_document(&challenger, class));
         let parsed = load_challenge_evidence_document(&document).unwrap();
-        let error = prepare_challenge(&asserted, parsed, Some(&key))
-            .unwrap_err()
-            .to_string();
+        let error = prepare_challenge(
+            &asserted,
+            &asserted_finding_issuer_key(),
+            parsed,
+            Some(&key),
+        )
+        .unwrap_err()
+        .to_string();
         assert!(
             error.contains("cannot challenge finding"),
             "unexpected error for {class:?}: {error}"
@@ -1745,7 +1799,13 @@ fn challenge_refuses_a_class_the_targeted_finding_forbids() {
         &buyer_document(&challenger, FindingChallengeClassArg::DigestMismatch),
     );
     let parsed = load_challenge_evidence_document(&document).unwrap();
-    prepare_challenge(&asserted, parsed, Some(&key)).unwrap();
+    prepare_challenge(
+        &asserted,
+        &asserted_finding_issuer_key(),
+        parsed,
+        Some(&key),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -1758,16 +1818,25 @@ fn challenge_signs_under_the_challenger_the_document_names() {
         &buyer_document(&challenger, FindingChallengeClassArg::EvidenceInvalid),
     );
     let parsed = load_challenge_evidence_document(&document).unwrap();
-    let prepared = prepare_challenge(&accepted_golden_finding(), parsed, Some(&key)).unwrap();
+    let prepared = prepare_challenge(
+        &accepted_golden_finding(),
+        &golden_finding_issuer_key(),
+        parsed,
+        Some(&key),
+    )
+    .unwrap();
 
     let signed = prepared
         .signed
         .as_ref()
         .expect("buyer submissions are signed");
-    assert_eq!(signed.signer_key, challenger.public_key());
+    let challenger_id = challenger.public_key().id();
+    assert_eq!(signed.signer, challenger_id);
     // The pinned audit authority is irrelevant to a buyer submission, which
     // the artifact authorizes by the challenger its body names.
-    verify_signed_challenge(signed, &Keypair::from_seed(&[9_u8; 32]).public_key()).unwrap();
+    let keys = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, challenger.public_key())])
+        .test_expect("challenger enrollment");
+    verify_signed_challenge(signed, &test_keys::key_id(9), Some(&challenger_id), &keys).unwrap();
 }
 
 #[test]
@@ -1778,7 +1847,13 @@ fn challenge_venue_audit_carries_no_signature() {
         &venue_audit_document(FindingChallengeClassArg::ReplayContradiction),
     );
     let parsed = load_challenge_evidence_document(&document).unwrap();
-    let prepared = prepare_challenge(&accepted_golden_finding(), parsed, None).unwrap();
+    let prepared = prepare_challenge(
+        &accepted_golden_finding(),
+        &golden_finding_issuer_key(),
+        parsed,
+        None,
+    )
+    .unwrap();
     assert!(
         prepared.signed.is_none(),
         "the audit branch is signed by the venue's pinned audit authority"
@@ -1796,7 +1871,8 @@ fn challenge_dry_run_digests_match_an_independent_computation() {
     );
     let parsed = load_challenge_evidence_document(&document).unwrap();
     let accepted = accepted_golden_finding();
-    let prepared = prepare_challenge(&accepted, parsed, Some(&key)).unwrap();
+    let prepared =
+        prepare_challenge(&accepted, &golden_finding_issuer_key(), parsed, Some(&key)).unwrap();
 
     let canonical = canonical_json_string(&prepared.challenge).unwrap();
     assert_eq!(prepared.canonical_challenge, canonical);
@@ -1814,10 +1890,13 @@ fn challenge_dry_run_digests_match_an_independent_computation() {
         "the challenge id is the content address of the body with the id cleared"
     );
 
+    let issuer = golden_finding_issuer_key();
+    let issuer_keys = DisjointRoleKeys::from_pins([(AuthorityRole::Subject, issuer.clone())])
+        .test_expect("issuer enrollment");
     assert_eq!(
-        prepared.challenge.finding_artifact_sha256,
-        sha256_hex(canonical_golden_finding().as_bytes()),
-        "the challenge binds the exact artifact bytes the venue served"
+        prepared.challenge.finding_artifact_ref,
+        chio_finding::verify_finding(&accepted.finding, &issuer.id(), &issuer_keys).unwrap(),
+        "the challenge binds the body reference of the finding the venue served"
     );
     assert_eq!(prepared.challenge.finding_id, accepted.finding.finding_id);
 }
@@ -1843,6 +1922,7 @@ async fn challenge_dry_run_emits_the_canonical_challenge_without_transmitting() 
             GOLDEN_FINDING_ID,
             FindingChallengeClassArg::DigestMismatch,
             &document,
+            &golden_finding_issuer_key(),
             Some(&key),
             false,
             true,
@@ -1869,6 +1949,7 @@ fn live_challenge_requires_service_authorization_before_contacting_the_venue() {
         GOLDEN_FINDING_ID,
         FindingChallengeClassArg::DigestMismatch,
         &document,
+        &golden_finding_issuer_key(),
         Some(&key),
         false,
         false,
@@ -1895,6 +1976,7 @@ fn live_venue_audit_is_reserved_for_the_pinned_scheduler() {
         GOLDEN_FINDING_ID,
         FindingChallengeClassArg::DigestMismatch,
         &document,
+        &golden_finding_issuer_key(),
         None,
         true,
         false,
@@ -1926,6 +2008,7 @@ async fn challenge_without_dry_run_posts_the_exact_canonical_envelope() {
     );
     let expected = prepare_challenge(
         &accepted_golden_finding(),
+        &golden_finding_issuer_key(),
         load_challenge_evidence_document(&document).unwrap(),
         Some(&key),
     )
@@ -1973,6 +2056,7 @@ async fn challenge_without_dry_run_posts_the_exact_canonical_envelope() {
             GOLDEN_FINDING_ID,
             FindingChallengeClassArg::DigestMismatch,
             &document,
+            &golden_finding_issuer_key(),
             Some(&key),
             false,
             false,

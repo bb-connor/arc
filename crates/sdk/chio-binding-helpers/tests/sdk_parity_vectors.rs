@@ -26,7 +26,6 @@ use chio_core::crypto::{
 use chio_test_support::ctx::TestUnwrap;
 use chio_test_support::stack::on_big_stack;
 use serde_json::{json, Value};
-use zeroize::Zeroizing;
 
 const CORPUS: &str = "spec/vectors/signing/mldsa87-sdk.v1.json";
 
@@ -102,7 +101,7 @@ fn parity_vectors() -> Value {
     let keys: Vec<Value> = seeds()
         .into_iter()
         .map(|(id, seed)| {
-            let text = public_key_from_seed(&Zeroizing::new(seed));
+            let text = public_key_from_seed(&seed);
             json!({
                 "id": id,
                 "seed_hex": hex(&seed),
@@ -127,15 +126,15 @@ fn parity_vectors() -> Value {
         .collect();
 
     let signer_seed = [0x09; 32];
-    let other_key = PublicKey::from_text(&public_key_from_seed(&Zeroizing::new([0x07; 32])))
-        .test_unwrap("sdk parity vector");
+    let other_key =
+        PublicKey::from_text(&public_key_from_seed(&[0x07; 32])).test_unwrap("sdk parity vector");
     let mut signatures = Vec::new();
     let mut verify_cases = Vec::new();
     for (id, schema_id, input) in BODIES {
         let role = registered_wrapper_schema_role(schema_id).test_unwrap("schema has one role");
         let signer = RoleSigner::new(role, Arc::new(KatSigner::from_seed(&signer_seed)));
         let signed = sign_json(schema_id, input, &signer).test_unwrap("sdk parity vector");
-        let key = PublicKey::from_text(&public_key_from_seed(&Zeroizing::new(signer_seed)))
+        let key = PublicKey::from_text(&public_key_from_seed(&signer_seed))
             .test_unwrap("sdk parity vector");
         signatures.push(json!({
             "id": format!("{id}_deterministic"),
@@ -200,7 +199,7 @@ fn parity_vectors() -> Value {
         }
     }
 
-    let key_text = public_key_from_seed(&Zeroizing::new([0x09; 32]));
+    let key_text = public_key_from_seed(&[0x09; 32]);
     let signature_text = signatures[0]["signature"]
         .as_str()
         .test_unwrap("sdk parity vector")

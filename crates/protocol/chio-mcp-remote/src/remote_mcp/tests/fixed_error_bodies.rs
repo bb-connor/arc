@@ -195,49 +195,6 @@ async fn every_control_backend_failure_answers_the_fixed_urn_without_the_backend
 }
 
 #[tokio::test]
-async fn a_local_authority_store_failure_answers_the_fixed_urn_without_its_cause() -> TestResult {
-    let directory = chio_test_support::private_tempdir()?;
-    let store = directory.path().join("authority.sqlite3");
-    std::fs::create_dir(&store)?;
-    let path_text = directory.path().to_string_lossy().into_owned();
-    let cause = match chio_store_sqlite::SqliteCapabilityAuthority::open(&store) {
-        Ok(_) => return Err("a directory opened as an authority store".into()),
-        Err(error) => error.to_string(),
-    };
-    assert!(cause.contains("authority file custody"), "{cause}");
-    let state = admin_state(directory.path(), |config| {
-        config.authority_db_path = Some(store.clone());
-    })?;
-    for (method, path) in [
-        ("GET", ADMIN_HEALTH_PATH),
-        ("GET", ADMIN_AUTHORITY_PATH),
-        ("POST", ADMIN_AUTHORITY_PATH),
-    ] {
-        let (status, response) = admin(&state, method, path, None).await?;
-        assert_admin_backend_failed(&format!("{method} {path}"), status, &response, &cause);
-        assert!(!response.contains(&path_text));
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn an_invalid_authority_seed_file_answers_the_fixed_urn_without_its_cause() -> TestResult {
-    let directory = chio_test_support::private_tempdir()?;
-    let seed = directory.path().join("authority.seed");
-    std::fs::write(&seed, "not-a-seed")?;
-    let cause = match authority_public_key_from_seed_file(&seed) {
-        Ok(_) => return Err("an invalid seed file loaded".into()),
-        Err(error) => error.to_string(),
-    };
-    let state = admin_state(directory.path(), |config| {
-        config.authority_seed_path = Some(seed.clone());
-    })?;
-    let (status, response) = admin(&state, "GET", ADMIN_AUTHORITY_PATH, None).await?;
-    assert_admin_backend_failed("GET authority", status, &response, &cause);
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_local_budget_store_failure_answers_the_fixed_urn_without_its_path() -> TestResult {
     let directory = chio_test_support::private_tempdir()?;
     let store = directory.path().join("budgets.sqlite3");
@@ -276,8 +233,11 @@ async fn an_unopenable_receipt_store_answers_the_fixed_urn_without_its_path() ->
     let store = directory.path().join("receipts.sqlite3");
     std::fs::create_dir(&store)?;
     let path_text = directory.path().to_string_lossy().into_owned();
+    let trust = chio_kernel::test_support::edge::receipt_trust(Keypair::generate().public_key())
+        .map_err(|error| error.to_string())?;
     let state = admin_state(directory.path(), |config| {
         config.receipt_db_path = Some(store.clone());
+        config.receipt_trust = Some(chio_kernel::receipt_store::ReceiptTrustSource::fixed(trust));
     })?;
     for path in [ADMIN_TOOL_RECEIPTS_PATH, ADMIN_CHILD_RECEIPTS_PATH] {
         let (status, response) = admin(&state, "GET", path, None).await?;

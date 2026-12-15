@@ -20,7 +20,7 @@
     "receipt": {
       "decision": "ALLOW",
       "observed_at": "2026-04-30T14:59:55Z",
-      "signature": "ed25519:clock-rewound-001"
+      "signature": "sig1.clock-rewound-001"
     }
   }
 }

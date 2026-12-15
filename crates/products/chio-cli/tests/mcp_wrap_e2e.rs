@@ -158,7 +158,7 @@ fn strict_fixture(path: &std::path::Path) -> Command {
 #[test]
 fn e2e_wrap_strict_execution_nonce_allows_call_through_kernel_path() {
     let custody = chio_test_support::private_tempdir().expect("private Local directory");
-    wrap_authorities::install_local(custody.path(), None).expect("provision Local slots");
+    wrap_authorities::install_local(custody.path(), None);
     let mut child = strict_fixture(&fixture_path())
         .args(wrap_authorities::kernel_role_args(custody.path()))
         .arg("--fixture-manifest-key")
@@ -296,7 +296,7 @@ fn strict_wrap_requires_each_local_slot_before_reading_fixture() -> std::io::Res
         AuthorityRole::Capability,
     ] {
         let custody = chio_test_support::private_tempdir()?;
-        wrap_authorities::install_local(custody.path(), Some(role))?;
+        wrap_authorities::install_local(custody.path(), Some(role));
         let mut command = strict_fixture(&custody.path().join("absent.json"));
         command
             .args(wrap_authorities::kernel_role_args(custody.path()))
@@ -312,7 +312,7 @@ fn strict_wrap_requires_each_local_slot_before_reading_fixture() -> std::io::Res
 #[test]
 fn strict_wrap_requires_an_independent_fixture_manifest_key() -> std::io::Result<()> {
     let custody = chio_test_support::private_tempdir()?;
-    wrap_authorities::install_local(custody.path(), None)?;
+    wrap_authorities::install_local(custody.path(), None);
     let mut command = strict_fixture(&custody.path().join("absent.json"));
     command.args(wrap_authorities::kernel_role_args(custody.path()));
     assert_before_fixture(

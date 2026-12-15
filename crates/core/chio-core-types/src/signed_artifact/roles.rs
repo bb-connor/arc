@@ -9,6 +9,9 @@
 use self::CapabilityUse::{Export, Issuance};
 use crate::crypto::AuthorityRole::{self, *};
 
+/// Schema id of a governance receipt, signed by the governance authority.
+pub const GOVERNANCE_RECEIPT_SCHEMA_ID: &str = "chio.governance-receipt.v1";
+
 /// What a Capability-role schema is. Every Capability row declares it: there
 /// is no default, so a new Capability schema is never exportable by
 /// omission.
@@ -284,17 +287,7 @@ const OTHER_ROLE_ROWS: &[(&str, AuthorityRole)] = &[
     ("chio.outcome.delivery-nonacceptance.v1", Subject),
     ("chio.outcome.output-provenance.v1", Subject),
     ("chio.outcome.contractual-zero.v1", Subject),
-    ("chio.commerce.payment-lifecycle.v1", Subject),
     ("chio.commerce.settlement-packet.v1", Subject),
-    ("chio.commerce.provider-passport.v1", Subject),
-    ("chio.commerce.reputation-snapshot.v1", Subject),
-    ("chio.commerce.federation-trust-bundle.v1", Subject),
-    ("chio.commerce.reservation-receipt.v1", Subject),
-    ("chio.commerce.escrow-acceptance.v1", Subject),
-    ("chio.commerce.provider-discovery-snapshot.v1", Subject),
-    ("chio.commerce.provider-selection-report.v1", Subject),
-    ("chio.commerce.sla-commitment.v1", Subject),
-    ("chio.commerce.sla-performance-report.v1", Subject),
     ("chio.finding.pool-debit-authorization.v1", Subject),
     ("chio.credit.capital-authority-step-proof.v1", Subject),
     ("chio.credit.iou-envelope.v1", Subject),
@@ -348,7 +341,7 @@ const OTHER_ROLE_ROWS: &[(&str, AuthorityRole)] = &[
     // ReleaseBuilder: Release manifests, signed by the release builder key only.
     ("chio.release-manifest.v1", ReleaseBuilder),
     // GovernanceAuthority: Governance receipts and authority-bearing registry records.
-    ("chio.governance-receipt.v1", GovernanceAuthority),
+    (GOVERNANCE_RECEIPT_SCHEMA_ID, GovernanceAuthority),
     // Ruled role table (2026-12-12).
     ("chio.registry.governance-case.v1", GovernanceAuthority),
     ("chio.registry.governance-charter.v1", GovernanceAuthority),

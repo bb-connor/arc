@@ -1522,10 +1522,12 @@ struct FiscalEnrollmentFile {
 /// The fiscal enrollment: every fiscal signer resolves under the role the
 /// registry assigns its schema, and only the listed charters are admitted.
 fn load_fiscal_enrollment(path: &Path) -> Result<trust_control::FiscalEnrollment, CliError> {
-    let text = crate::input::read_text_bounded(path, 256 * 1024)?;
-    let file: FiscalEnrollmentFile = serde_json::from_str(&text).map_err(|error| {
-        CliError::cli_other_error(format!("--fiscal-enrollment-file is invalid: {error}"))
-    })?;
+    const MAX_FISCAL_ENROLLMENT_BYTES: usize = 256 * 1024;
+    let bytes = crate::input::read_regular(path, MAX_FISCAL_ENROLLMENT_BYTES)?;
+    let file: FiscalEnrollmentFile = crate::input::decode(&bytes, MAX_FISCAL_ENROLLMENT_BYTES)
+        .map_err(|error| {
+            CliError::cli_other_error(format!("--fiscal-enrollment-file is invalid: {error}"))
+        })?;
     let keys =
         crate::pinned_keys::schema_role_keys(&file.schema_keys, &[], "--fiscal-enrollment-file")
             .map_err(CliError::cli_other_error)?;
@@ -1727,7 +1729,7 @@ pub(crate) fn cmd_trust_serve(
         revocation_partners_file: revocation_partners_file.map(Path::to_path_buf),
         trusted_partner_issuers_file: pin_files.trusted_partner_issuers,
         trusted_certifier_keys_file: pin_files.certifier_pins.trusted_certifier_keys_file,
-        trusted_checkpoint_keys_file: None,
+        trusted_checkpoint_keys_file: pin_files.checkpoint_pins.trusted_checkpoint_keys_file,
         passport_issuance_offers_file: passport_issuance_offers_file.map(Path::to_path_buf),
         certification_registry_file: certification_registry_file.map(Path::to_path_buf),
         certification_discovery_file: certification_discovery_file.map(Path::to_path_buf),
@@ -1871,7 +1873,7 @@ mod runtime_local_error_domain_tests {
             "file:audit?mode=memory&cache=shared",
         ] {
             let error = must_err(
-                require_durable_or_ephemeral_optin(Some(Path::new(sentinel)), false, None),
+                require_durable_or_ephemeral_optin(Some(Path::new(sentinel)), false),
                 "an in-memory receipt store must fail closed without --allow-ephemeral-receipts",
             );
             let message = error.to_string();
@@ -1885,21 +1887,8 @@ mod runtime_local_error_domain_tests {
     #[test]
     fn in_memory_receipt_store_boots_only_with_the_ephemeral_optin() {
         assert!(
-            require_durable_or_ephemeral_optin(Some(Path::new(":memory:")), true, None).is_ok(),
+            require_durable_or_ephemeral_optin(Some(Path::new(":memory:")), true).is_ok(),
             "an in-memory receipt store is allowed once ephemeral receipts are opted into"
-        );
-    }
-
-    #[test]
-    fn durable_receipt_path_requires_private_signing_custody() {
-        assert!(
-            require_durable_or_ephemeral_optin(
-                Some(Path::new("/var/lib/chio/receipts.db")),
-                false,
-                None,
-            )
-            .is_err(),
-            "a durable receipt path without private signing custody must fail closed"
         );
     }
 
@@ -1962,5 +1951,34 @@ mod trusted_issuer_tests {
             trusted_capability_issuers(vec![named.clone()], None),
             vec![named]
         );
+    }
+}
+
+#[cfg(test)]
+mod fiscal_enrollment_tests {
+    use super::*;
+    use chio_test_support::prelude::*;
+
+    fn load(text: &str) -> Result<trust_control::FiscalEnrollment, CliError> {
+        let dir = tempfile::tempdir().test_unwrap();
+        let path = dir.path().join("fiscal-enrollment.json");
+        std::fs::write(&path, text).test_unwrap();
+        load_fiscal_enrollment(&path)
+    }
+
+    #[test]
+    fn fiscal_enrollment_refuses_a_member_given_twice() {
+        let error = load(r#"{"schemaKeys":{},"schemaKeys":{},"charterRefs":[]}"#)
+            .err()
+            .test_unwrap()
+            .to_string();
+        assert!(error.contains("signed-json-invalid-input"), "{error}");
+    }
+
+    #[test]
+    fn fiscal_enrollment_refuses_an_oversized_file() {
+        let mut text = String::from(r#"{"schemaKeys":{},"charterRefs":[]}"#);
+        text.push_str(&" ".repeat(256 * 1024));
+        assert!(load(&text).is_err());
     }
 }

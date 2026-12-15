@@ -8,16 +8,20 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+mod support;
+
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chio_core::crypto::Keypair;
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     kinds::TrustLevel,
 };
-use chio_store_sqlite::SqliteReceiptStore;
+use support::receipt_query::{
+    open_test_receipt_store, role_signer, test_kernel_keypair, trusted_receipt_key_args,
+    AuthorityRole,
+};
 
 fn workspace_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -42,7 +46,7 @@ fn cleanup(path: &std::path::Path) {
 }
 
 fn signed_receipt(id: &str, capability_id: &str, tenant: Option<&str>) -> ChioReceipt {
-    let kp = Keypair::generate();
+    let kernel = test_kernel_keypair();
     ChioReceipt::sign(
         ChioReceiptBody {
             id: id.to_string(),
@@ -65,10 +69,10 @@ fn signed_receipt(id: &str, capability_id: &str, tenant: Option<&str>) -> ChioRe
             metadata: None,
             trust_level: TrustLevel::default(),
             tenant_id: tenant.map(str::to_string),
-            kernel_key: kp.public_key(),
-            bbs_projection_version: None,
+            signer: kernel.public_key().id(),
+            subject: None,
         },
-        &kp,
+        &role_signer(AuthorityRole::Receipt, &kernel),
     )
     .expect("signed receipt")
 }
@@ -89,7 +93,7 @@ struct MultiTenantFixture {
 /// the canonical receipt IDs assigned to each row by the signer).
 fn build_multi_tenant_receipt_db(prefix: &str) -> MultiTenantFixture {
     let path = unique_db_path(prefix);
-    let store = SqliteReceiptStore::open(&path).expect("open store");
+    let store = open_test_receipt_store(&path, &[]);
     let mut tenant_a_ids = Vec::new();
     let mut tenant_b_ids = Vec::new();
     for i in 0..3 {
@@ -126,6 +130,7 @@ fn run_chio(args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_chio"))
         .current_dir(workspace_root())
         .args(args)
+        .args(trusted_receipt_key_args())
         .output()
         .expect("run chio binary")
 }

@@ -14,7 +14,7 @@
       "observed_at": "2026-04-30T14:59:58Z",
       "log_index": 73,
       "decision": "ALLOW",
-      "signature": "ed25519:clock-rewound-003"
+      "signature": "sig1.clock-rewound-003"
     },
     "log_checkpoint": {
       "committed_at": "2026-04-30T15:00:10Z",

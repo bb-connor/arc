@@ -1,5 +1,5 @@
 use super::error::map_bilateral_error;
-use super::support::{is_sha256_hex, validate_hash_record};
+use super::support::is_sha256_hex;
 use super::*;
 
 // ---------------------------------------------------------------------------
@@ -318,8 +318,6 @@ pub(super) fn resolve_governance_receipt_ref(
     store: &dyn GovernanceReceiptStore,
     governance_ref: &GovernanceReceiptRef,
 ) -> Result<ResolvedGovernanceReceipt, VerifierError> {
-    validate_hash_record(&governance_ref.digest, "governance_receipt_ref.digest")
-        .map_err(VerifierError::GovernanceReceiptRequiredMissing)?;
     let resolved = store.resolve(&governance_ref.receipt_id).ok_or_else(|| {
         VerifierError::GovernanceReceiptRequiredMissing(format!(
             "receipt_id {:?} not resolvable in GovernanceReceiptStore",
@@ -332,13 +330,11 @@ pub(super) fn resolve_governance_receipt_ref(
             resolved.kernel_id, governance_ref.kernel_id
         )));
     }
-    let mut hasher = Sha256::new();
-    hasher.update(resolved.canonical_json.as_bytes());
-    let want = hex::encode(hasher.finalize());
-    if want != governance_ref.digest.value {
+    if resolved.body_ref != governance_ref.body_ref {
         return Err(VerifierError::GovernanceReceiptRequiredMissing(format!(
-            "governance receipt digest mismatch: computed={} predicate={}",
-            want, governance_ref.digest.value
+            "governance receipt body_ref mismatch: store={} predicate={}",
+            resolved.body_ref.to_hex(),
+            governance_ref.body_ref.to_hex()
         )));
     }
     Ok(resolved)

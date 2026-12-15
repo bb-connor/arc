@@ -22,7 +22,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use chio_credit::crypto::{sha256_hex, Ed25519Backend, Keypair};
+use chio_credit::crypto::{
+    sha256_hex, AuthorityRole, DisjointRoleKeys, Keypair, RoleSigner, Signer,
+};
 use chio_credit::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     economics::FinancialReceiptMetadata, economics::SettlementStatus, kinds::TrustLevel,
@@ -69,7 +71,7 @@ impl SettlementHook for CountingSettlementHook {
     }
 }
 
-fn signed_priced_receipt(kp: &Keypair, receipt_id: &str, amount: u64) -> ChioReceipt {
+fn signed_priced_receipt(kernel: &RoleSigner, receipt_id: &str, amount: u64) -> ChioReceipt {
     let metadata = FinancialReceiptMetadata {
         grant_index: 0,
         cost_charged: amount,
@@ -108,10 +110,10 @@ fn signed_priced_receipt(kp: &Keypair, receipt_id: &str, amount: u64) -> ChioRec
         metadata: Some(serde_json::json!({ "financial": metadata })),
         trust_level: TrustLevel::default(),
         tenant_id: Some("tenant-a".to_string()),
-        kernel_key: kp.public_key(),
-        bbs_projection_version: None,
+        signer: kernel.public_key().unwrap().id(),
+        subject: None,
     };
-    ChioReceipt::sign(body, kp).unwrap()
+    ChioReceipt::sign(body, kernel).unwrap()
 }
 
 #[test]
@@ -172,12 +174,21 @@ fn install_priced_guard_run_call_one_iou_one_settlement() {
     // 2) Run a tool call: build a signed receipt at the discounted
     //    price, mint an IOU through LocalCreditAccount, and observe
     //    exactly one settlement.
-    let kp = Keypair::generate();
-    let account = LocalCreditAccount::new_with_trusted_kernel_keys(
-        Ed25519Backend::new(kp.clone()),
-        [kp.public_key()],
+    // The kernel signs the receipt under Receipt; an independent Subject
+    // key issues the IOU.
+    let kernel = RoleSigner::new(
+        AuthorityRole::Receipt,
+        Arc::new(Keypair::from_seed(&[61; 32])),
     );
-    let receipt = signed_priced_receipt(&kp, "rcpt-demo-1", price.units);
+    let issuer = RoleSigner::new(
+        AuthorityRole::Subject,
+        Arc::new(Keypair::from_seed(&[62; 32])),
+    );
+    let receipt_keys =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, kernel.public_key().unwrap())])
+            .unwrap();
+    let account = LocalCreditAccount::new(Arc::new(issuer), Arc::new(receipt_keys));
+    let receipt = signed_priced_receipt(&kernel, "rcpt-demo-1", price.units);
 
     let envelope = account
         .evaluate(&receipt)

@@ -45,8 +45,10 @@ otel = ["chio-kernel/otel"]
 # Enables `chio_mcp_edge::fuzz`, the libFuzzer entry-point module driving
 # the decode-then-evaluator-dispatch pipeline. Off by default; turned on only
 # by the `chio-fuzz` standalone workspace at `../../fuzz`. Production builds
-# never pull in `arbitrary` and never expose `fuzz` symbols.
-fuzz = ["dep:arbitrary", "chio-kernel/test-support"]
+# never pull in `arbitrary` and never expose `fuzz` symbols. The fuzz
+# workspace enables `chio-kernel/test-support` itself, so this feature never
+# turns on a test-only kernel feature in any other build.
+fuzz = ["dep:arbitrary"]
 
 [lints]
 workspace = true

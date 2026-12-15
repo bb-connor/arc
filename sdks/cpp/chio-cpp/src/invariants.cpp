@@ -49,6 +49,7 @@ static_assert(static_cast<int>(ErrorCode::InvalidKeyId) == 38 && CHIO_FFI_ERROR_
 static_assert(static_cast<int>(ErrorCode::ExemptFormatRejected) == 39 && CHIO_FFI_ERROR_EXEMPT_FORMAT_REJECTED == 39);
 static_assert(static_cast<int>(ErrorCode::ThresholdApprovalRefused) == 40 && CHIO_FFI_ERROR_THRESHOLD_APPROVAL_REFUSED == 40);
 static_assert(static_cast<int>(ErrorCode::UnresolvedSigner) == 41 && CHIO_FFI_ERROR_UNRESOLVED_SIGNER == 41);
+static_assert(static_cast<int>(ErrorCode::ReceiptParameterHashMismatch) == 44 && CHIO_FFI_ERROR_RECEIPT_PARAMETER_HASH_MISMATCH == 44);
 static_assert(static_cast<int>(ErrorCode::Internal) == 255 && CHIO_FFI_ERROR_INTERNAL == 255);
 
 class FfiBuffer {

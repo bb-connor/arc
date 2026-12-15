@@ -1180,17 +1180,22 @@ pub(super) fn make_dpop_kernel_and_cap_with_store(
     (kernel, capability, store)
 }
 
+/// A DPoP kernel, its capability and store, and the one-shot enrollment of
+/// the completed request.
+pub(super) type DpopKernelWithEnrollment<E> = (
+    ChioKernel,
+    CapabilityToken,
+    Arc<super::durable_admission::TestAdmissionOperationStore>,
+    E,
+);
+
 /// Pin the agent and policy before issuance. Enroll the completed request once.
 pub(super) fn make_dpop_kernel_and_cap_with_enrollment(
     agent_kp: &Keypair,
     server: &str,
     tool: &str,
-) -> (
-    ChioKernel,
-    CapabilityToken,
-    Arc<super::durable_admission::TestAdmissionOperationStore>,
-    impl FnOnce(&ChioKernel, &ToolCallRequest) -> Result<(), KernelError>,
-) {
+) -> DpopKernelWithEnrollment<impl FnOnce(&ChioKernel, &ToolCallRequest) -> Result<(), KernelError>>
+{
     let authorities = make_config().authorities;
     let issuer = authorities
         .key_id(AuthorityRole::Capability)

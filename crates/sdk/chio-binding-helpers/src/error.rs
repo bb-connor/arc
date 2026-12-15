@@ -32,6 +32,7 @@ pub enum ErrorCode {
     UnresolvedSigner,
     SignatureRejected,
     SignerKeyMismatch,
+    ReceiptParameterHashMismatch,
     EmptyManifest,
     DuplicateToolName,
     InvalidToolName,
@@ -135,6 +136,9 @@ fn core_message(error: &chio_core::Error) -> &'static str {
         Core::UnresolvedSigner { .. } => "unresolved signer",
         Core::SignatureRejected => "signature rejected",
         Core::SignerKeyMismatch => "signer key does not match the pinned key",
+        Core::ReceiptParameterHashMismatch => {
+            "receipt parameter hash does not match its parameters"
+        }
         Core::Transport(_) => "signing service transport failed",
         Core::ServiceRefused { .. } => "signing service refused the request",
     }
@@ -209,6 +213,7 @@ fn core_error_code(error: &chio_core::Error) -> ErrorCode {
         chio_core::Error::UnresolvedSigner { .. } => ErrorCode::UnresolvedSigner,
         chio_core::Error::SignatureRejected => ErrorCode::SignatureRejected,
         chio_core::Error::SignerKeyMismatch => ErrorCode::SignerKeyMismatch,
+        chio_core::Error::ReceiptParameterHashMismatch => ErrorCode::ReceiptParameterHashMismatch,
         chio_core::Error::Transport(_) => ErrorCode::Transport,
         chio_core::Error::ServiceRefused { .. } => ErrorCode::ServiceRefused,
     }
@@ -457,6 +462,11 @@ mod tests {
                 ErrorCode::SignerKeyMismatch,
                 "signer_key_mismatch",
             ),
+            (
+                Core::ReceiptParameterHashMismatch,
+                ErrorCode::ReceiptParameterHashMismatch,
+                "receipt_parameter_hash_mismatch",
+            ),
             (Core::Transport(PRIVATE), ErrorCode::Transport, "transport"),
             (
                 Core::ServiceRefused { status: 429 },
@@ -464,7 +474,7 @@ mod tests {
                 "service_refused",
             ),
         ];
-        assert_eq!(cases.len(), 31);
+        assert_eq!(cases.len(), 32);
         let mut names = std::collections::BTreeSet::new();
         for (source, expected, name) in cases {
             assert!(names.insert(name));

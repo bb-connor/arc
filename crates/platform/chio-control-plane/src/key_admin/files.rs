@@ -3,13 +3,13 @@
 //! body, a detached authorization is one signature over a public statement.
 use std::path::Path;
 
-use chio_core_types::canonical::UntrustedJsonText;
 use chio_core_types::crypto::{KeyId, Signature};
 use chio_core_types::Hash;
 use chio_keyring::RecoveryAuthorizerId;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 use super::authorize::AuthorizeSlot;
+use crate::signed_input::{read_bounded_document, BoundedDocumentError};
 use crate::CliError;
 
 /// Schema of one detached authorization file.
@@ -48,31 +48,13 @@ pub(super) fn read_public_document<T: DeserializeOwned>(
     schema: &str,
     schema_of: impl Fn(&T) -> &str,
 ) -> Result<T, CliError> {
-    // Regular file, no symlink followed, read one byte past the cap so an
-    // oversized document is refused rather than truncated.
-    let bytes = crate::signed_input::read_bounded_with_limit(
-        path,
-        chio_keyring::MAX_CANONICAL_RECORD_BYTES,
-    )?;
-    if bytes.len() > chio_keyring::MAX_CANONICAL_RECORD_BYTES {
-        return Err(CliError::cli_other_error(format!(
-            "{} exceeds {} bytes",
-            path.display(),
-            chio_keyring::MAX_CANONICAL_RECORD_BYTES
-        )));
-    }
-    // Original-byte reader: a member given twice is refused rather than
-    // resolved to its last value.
-    let document: T =
-        UntrustedJsonText::from_wire(&bytes, chio_keyring::MAX_CANONICAL_RECORD_BYTES)
-            .and_then(|input| input.decode_document())
-            .map_err(|error| {
-                CliError::cli_other_error(format!(
-                    "{} does not parse: {}",
-                    path.display(),
-                    error.code()
-                ))
-            })?;
+    let document: T = read_bounded_document(path, chio_keyring::MAX_CANONICAL_RECORD_BYTES)
+        .map_err(|error| match error {
+            BoundedDocumentError::Unreadable(error) => CliError::Io(error),
+            BoundedDocumentError::Refused(error) => {
+                CliError::cli_other_error(format!("{} does not parse: {error}", path.display()))
+            }
+        })?;
     if schema_of(&document) != schema {
         return Err(CliError::cli_other_error(format!(
             "{} is not a {schema} document",

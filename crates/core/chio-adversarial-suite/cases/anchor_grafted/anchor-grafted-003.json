@@ -17,7 +17,7 @@
       "root": "merkle:anchor-grafted-003-candidate",
       "tree_size": 1024,
       "committed_at": "2026-04-30T15:03:00Z",
-      "signature": "ed25519:anchor-grafted-003"
+      "signature": "sig1.anchor-grafted-003"
     }
   }
 }

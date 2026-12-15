@@ -53,7 +53,9 @@ chio-eval-receipt = { path = "../crates/sdk/chio-eval-receipt" }
 chio-federation = { path = "../crates/trust/chio-federation" }
 chio-finding-worker = { path = "../crates/platform/chio-finding-worker" }
 chio-guards = { path = "../crates/guards/chio-guards" }
-chio-kernel = { path = "../crates/kernel/chio-kernel" }
+# The mcp-edge fuzz target drives the kernel through its test-support
+# fixtures; this standalone workspace is the only place that turns them on.
+chio-kernel = { path = "../crates/kernel/chio-kernel", features = ["test-support"] }
 chio-manifest = { path = "../crates/platform/chio-manifest" }
 chio-underwriting = { path = "../crates/economy/chio-underwriting" }
 chio-credentials = { path = "../crates/trust/chio-credentials", features = ["fuzz"] }
