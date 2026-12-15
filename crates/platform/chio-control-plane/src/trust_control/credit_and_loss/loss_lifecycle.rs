@@ -606,7 +606,8 @@ pub(crate) fn issue_signed_credit_loss_lifecycle_detailed(
         description,
         report,
     };
-    let keypair = load_report_signer::<CreditLossLifecycleArtifact>(authority_seed_path, authority_db_path)?;
+    let keypair =
+        load_report_signer::<CreditLossLifecycleArtifact>(authority_seed_path, authority_db_path)?;
     let signed = SignedCreditLossLifecycle::sign(event, &keypair)
         .map_err(|error| TrustHttpError::internal(error.to_string()))?;
     receipt_store
