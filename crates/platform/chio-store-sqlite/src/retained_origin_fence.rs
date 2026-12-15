@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use chio_core_types::canonical_json_bytes;
-use chio_core_types::crypto::sha256_hex;
+use chio_core::canonical_json_bytes;
+use chio_core::crypto::sha256_hex;
 use chio_kernel::admission_operation::{
     AdmissionOperationBindingV1, AdmissionOperationStoreError, FenceStore,
 };

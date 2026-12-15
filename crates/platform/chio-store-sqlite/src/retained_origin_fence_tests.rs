@@ -1,7 +1,7 @@
 use super::*;
 use std::sync::Arc;
 
-use chio_core_types::crypto::sha256_hex;
+use chio_core::crypto::sha256_hex;
 use chio_kernel::admission_operation::{
     AdmissionAuthorityUse, AdmissionDigest, AdmissionIdentifier, AdmissionOperationBindingInputV1,
     AdmissionOperationKind, AdmissionParticipantRequirements, AdmissionRequestBindingV1,
