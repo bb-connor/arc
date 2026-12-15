@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use chio_core_types::{PublicKey, Signature};
+use chio_core_types::{KeyId, KeySet, PublicKey, Signature};
 use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 
@@ -338,17 +338,11 @@ pub enum ProofMode {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProofBinding {
     pub mode: ProofMode,
-    pub caller_public_key: PublicKey,
     pub nonce_ttl_seconds: u64,
 }
 
 impl ProofBinding {
     pub fn validate(&self, production: bool) -> Result<()> {
-        if self.caller_public_key.is_weak_ed25519() {
-            return Err(BrokerError::InvalidRequest(
-                "broker proof requires a non-weak signing key".to_string(),
-            ));
-        }
         if self.nonce_ttl_seconds == 0 || self.nonce_ttl_seconds > 300 {
             return Err(BrokerError::InvalidRequest(
                 "proof nonce lifetime must be between 1 and 300 seconds".to_string(),
@@ -370,7 +364,7 @@ pub struct BrokerCapabilityBody {
     pub issuer: PublicKey,
     pub capability_id: String,
     pub parent_capability_id: String,
-    pub subject: PublicKey,
+    pub subject: KeyId,
     pub audience: String,
     pub issued_at_unix_seconds: u64,
     pub not_before_unix_seconds: u64,
@@ -404,12 +398,10 @@ impl BrokerCapabilityBody {
         ] {
             validate_identifier(value, label, MAX_IDENTIFIER_BYTES)?;
         }
-        if self.issuer.is_weak_ed25519()
-            || self.issued_at_unix_seconds > self.not_before_unix_seconds
+        if self.issued_at_unix_seconds > self.not_before_unix_seconds
             || self.not_before_unix_seconds >= self.expires_at_unix_seconds
             || self.maximum_executions == 0
             || self.provider_adapter_version == 0
-            || self.subject != self.proof.caller_public_key
             || self.capability_id == self.parent_capability_id
             || self.revocation_id == self.capability_id
             || self.revocation_id == self.parent_capability_id
@@ -510,6 +502,91 @@ pub struct BrokerExecuteRequest {
     pub capability: SignedBrokerCapability,
     pub proof: RequestProof,
     pub request: BrokerRequest,
+    pub keys: SubjectKey,
+}
+
+/// The unsigned `keys` side table: exactly one `"<keyId>": "<pk1.>"` entry
+/// carrying the capability subject's key. It grants no trust. The key is
+/// usable only because the verified capability names its id as `subject`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubjectKey {
+    id: KeyId,
+    key: PublicKey,
+}
+
+impl SubjectKey {
+    /// Re-hash `key` and refuse an entry whose claimed id is another key's.
+    pub fn new(id: KeyId, key: PublicKey) -> Result<Self> {
+        let set = KeySet::from_untrusted_entries([(id, key)]).map_err(|_| {
+            BrokerError::InvalidRequest("execute subject key entry is invalid".to_string())
+        })?;
+        let (id, key) = set.iter().next().ok_or_else(|| {
+            BrokerError::InvalidRequest("execute subject key entry is invalid".to_string())
+        })?;
+        Ok(Self {
+            id: *id,
+            key: key.clone(),
+        })
+    }
+
+    /// The key carried for `subject`, refused unless the one entry names it.
+    pub fn for_subject(&self, subject: &KeyId) -> Result<&PublicKey> {
+        if self.id != *subject {
+            return Err(BrokerError::AuthorizationDenied(
+                "execute keys do not hold exactly the capability subject".to_string(),
+            ));
+        }
+        Ok(&self.key)
+    }
+}
+
+impl Serialize for SubjectKey {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(1))?;
+        map.serialize_entry(&self.id, &self.key)?;
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for SubjectKey {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = SubjectKey;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str("an object with exactly one key id to pk1 entry")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<SubjectKey, A::Error> {
+                let (id, key) = map
+                    .next_entry::<KeyId, PublicKey>()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(0, &self))?;
+                // A second entry, duplicate name or not, is refused before
+                // any map is built.
+                if map.next_key::<serde::de::IgnoredAny>()?.is_some() {
+                    return Err(serde::de::Error::invalid_length(2, &self));
+                }
+                SubjectKey::new(id, key).map_err(serde::de::Error::custom)
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
+}
+
+impl BrokerExecuteRequest {
+    /// The subject key from `keys`, refused unless it is exactly the key the
+    /// capability names. Verify the capability under its pinned issuer first.
+    pub fn subject_key(&self) -> Result<&PublicKey> {
+        self.keys.for_subject(&self.capability.body.subject)
+    }
 }
 
 impl BrokerExecuteRequest {

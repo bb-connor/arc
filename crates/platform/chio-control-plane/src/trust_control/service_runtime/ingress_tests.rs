@@ -39,27 +39,45 @@ fn certification() -> Result<SignedCertificationCheck, Box<dyn std::error::Error
             "generatedReportMediaType": "text/markdown", "provenanceMode": "artifact-signer-key"
         }
     }))?;
-    let signer = Keypair::from_seed(&[74; 32]);
+    let signer = crate::test_keys::keypair(CERTIFIER_SEED);
     let signature = signer.sign_wrapped(
         crate::certify::CERTIFICATION_SCHEMA,
         &chio_core::CanonicalBytes::from_serializable(&body)?,
     )?;
     Ok(SignedCertificationCheck {
         body,
-        signer_public_key: signer.public_key(),
+        signer: signer.public_key().id(),
         signature,
     })
 }
 
+const CERTIFIER_SEED: u8 = 74;
+
+/// The pinned Subject certifier that signs `certification()`.
+fn certifier_pins() -> std::sync::Arc<chio_core::crypto::DisjointRoleKeys> {
+    std::sync::Arc::new(crate::test_keys::pins(&[(
+        chio_core::crypto::AuthorityRole::Subject,
+        CERTIFIER_SEED,
+    )]))
+}
+
+/// The pinned Subject signer of every registry policy in these tests.
+fn policy_pins() -> std::sync::Arc<chio_core::crypto::DisjointRoleKeys> {
+    std::sync::Arc::new(crate::test_keys::pins(&[(
+        chio_core::crypto::AuthorityRole::Subject,
+        75,
+    )]))
+}
+
 fn policy() -> Result<SignedPassportVerifierPolicy, Box<dyn std::error::Error>> {
     Ok(chio_credentials::create_signed_passport_verifier_policy(
-        &Keypair::from_seed(&[75; 32]),
+        &crate::test_keys::role_signer(75, chio_core::crypto::AuthorityRole::Subject),
         "ingress-policy",
         "https://verifier.example",
         1,
         u64::MAX,
         PassportVerifierPolicy {
-            min_composite_score: Some(0.1),
+            min_composite_score_ppm: Some(chio_core::ppm::Ppm::from_const(100_000)),
             ..Default::default()
         },
     )?)
@@ -93,6 +111,7 @@ async fn ingress_certification_rejects_duplicate_original_keys_without_store_cha
     let path = temp.path().join("certifications.json");
     let mut state = metrics_state("service-secret");
     state.config.certification_registry_file = Some(path.clone());
+    state.trusted_certifier_keys = Some(certifier_pins());
     let router = super::super::build_router(state);
     let honest = serde_json::to_string(&certification()?)?;
     let response = send(
@@ -133,6 +152,7 @@ async fn ingress_nested_routers_preserve_original_input_validation(
     let path = temp.path().join("nested-certifications.json");
     let mut state = metrics_state("service-secret");
     state.config.certification_registry_file = Some(path.clone());
+    state.trusted_certifier_keys = Some(certifier_pins());
     let inner = Router::new().nest("/{tenant}", super::super::build_router(state));
     let router = Router::new().nest("/mounted", inner);
     let uri = format!("/mounted/team{CERTIFICATIONS_PATH}");
@@ -170,6 +190,7 @@ async fn ingress_verifier_policy_rejects_lossy_numbers_and_invalid_signatures_wi
     let path = temp.path().join("policies.json");
     let mut state = metrics_state("service-secret");
     state.config.verifier_policies_file = Some(path.clone());
+    state.trusted_passport_verifier_policy_keys = Some(policy_pins());
     let router = super::super::build_router(state);
     let uri = PASSPORT_VERIFIER_POLICY_PATH.replace("{policy_id}", "ingress-policy");
     let honest = serde_json::to_string(&policy()?)?;
@@ -215,6 +236,7 @@ async fn ingress_router_preserves_media_auth_method_and_enforces_body_bound(
     let path = temp.path().join("certifications.json");
     let mut state = metrics_state("service-secret");
     state.config.certification_registry_file = Some(path.clone());
+    state.trusted_certifier_keys = Some(certifier_pins());
     let router = super::super::build_router(state);
     let honest = serde_json::to_string(&certification()?)?;
     for (method, media, token, body, expected) in [
@@ -273,6 +295,35 @@ async fn ingress_router_preserves_media_auth_method_and_enforces_body_bound(
 }
 
 #[tokio::test]
+async fn certification_publish_without_certifier_pins_is_unavailable(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let temp = tempfile::tempdir()?;
+    let path = temp.path().join("certifications.json");
+    let mut state = metrics_state("service-secret");
+    state.config.certification_registry_file = Some(path.clone());
+    assert!(state.trusted_certifier_keys.is_none());
+    let router = super::super::build_router(state);
+    let response = send(
+        &router,
+        "POST",
+        CERTIFICATIONS_PATH,
+        "application/json",
+        "service-secret",
+        serde_json::to_string(&certification()?)?,
+    )
+    .await?;
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+    assert!(String::from_utf8(body.to_vec())?.contains(crate::certify::CERTIFIER_PINS_UNCONFIGURED));
+    assert!(!path.exists(), "refused publish created a registry");
+
+    let empty = temp.path().join("certifiers.json");
+    std::fs::write(&empty, r#"{"signerPublicKeys":[]}"#)?;
+    assert!(crate::certify::load_certifier_pins(&empty).is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn ingress_nested_signed_certification_is_checked_before_network_dispatch(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let temp = tempfile::tempdir()?;
@@ -281,6 +332,7 @@ async fn ingress_nested_signed_certification_is_checked_before_network_dispatch(
     let before = std::fs::read(&path)?;
     let mut state = metrics_state("service-secret");
     state.config.certification_discovery_file = Some(path.clone());
+    state.trusted_certifier_keys = Some(certifier_pins());
     let router = super::super::build_router(state);
     let honest = serde_json::to_string(&CertificationNetworkPublishRequest {
         artifact: certification()?,
@@ -324,8 +376,11 @@ async fn ingress_unsigned_simulation_accepts_ordinary_decimals_and_rejects_dupli
 ) -> Result<(), Box<dyn std::error::Error>> {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("receipts.sqlite3");
-    let store = Arc::new(SqliteReceiptStore::open(&path)?);
     let mut state = metrics_state("service-secret");
+    let store = Arc::new(SqliteReceiptStore::open(
+        &path,
+        state.config.receipt_trust.clone(),
+    )?);
     state.config.receipt_db_path = Some(path);
     state.receipt_store = Some(store);
     let router = super::super::build_router(state);

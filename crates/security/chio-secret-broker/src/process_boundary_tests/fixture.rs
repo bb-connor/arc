@@ -101,7 +101,7 @@ pub(super) fn boundary_registration(request: &BrokerExecuteRequest) -> Result<At
         request_digest,
         request_canonical_digest: broker_execute_request_registration_digest(request)?,
         proof_digest: proof_digest(&request.proof)?,
-        proof_key_id: request.proof.body.authority_key.to_hex(),
+        proof_key_id: request.proof.body.signer,
         proof_nonce: request.proof.body.nonce.clone(),
         nonce_expires_at_unix_seconds,
         quotas: boundary_quotas(request)?,
@@ -286,6 +286,7 @@ pub(super) struct BoundaryFixture {
     pub(super) config: BrokerDaemonConfig,
     pub(super) config_path: PathBuf,
     pub(super) certificate_path: PathBuf,
+    pub(super) root_certificate_path: PathBuf,
     pub(super) private_key_path: PathBuf,
     pub(super) fallback_marker_path: PathBuf,
     pub(super) approver: Keypair,
@@ -300,13 +301,14 @@ pub(super) fn boundary_fixture(
     authority_identity: chio_core_types::PublicKey,
     service_uid: u32,
 ) -> BoundaryFixture {
-    let CertifiedKey { cert, key_pair } =
-        generate_simple_self_signed(vec![UPSTREAM_HOST.to_string()])
-            .test_expect("process-boundary certificate");
+    let upstream = chio_pki::fixtures::external_fixture(&[UPSTREAM_HOST])
+        .test_expect("process-boundary certificate");
     let certificate_path = directory.join("upstream-cert.der");
+    let root_certificate_path = directory.join("upstream-root.der");
     let private_key_path = directory.join("upstream-key.der");
-    write_private(&certificate_path, cert.der().as_ref());
-    write_private(&private_key_path, &key_pair.serialize_der());
+    write_private(&certificate_path, upstream.leaf_der.as_ref());
+    write_private(&root_certificate_path, upstream.root_der.as_ref());
+    write_private(&private_key_path, upstream.leaf_key_der.secret_pkcs8_der());
     let approver = Keypair::from_seed(&[205; 32]);
     let admin_subject = Keypair::from_seed(&[206; 32]).public_key();
     let broker_socket = directory.join("broker.sock");
@@ -370,6 +372,7 @@ pub(super) fn boundary_fixture(
         config,
         config_path,
         certificate_path,
+        root_certificate_path,
         private_key_path,
         fallback_marker_path,
         approver,
@@ -405,8 +408,8 @@ pub(super) fn provision_credential(
     let approval = GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: "approval-process-boundary".to_string(),
-            approver: approver.public_key(),
-            subject: admin_subject.clone(),
+            approver: approver.public_key().id(),
+            subject: admin_subject.id(),
             governed_intent_hash: intent,
             threshold_proposal_hash: Some("dd".repeat(32)),
             request_id: "admin-request-process-boundary".to_string(),
@@ -414,7 +417,10 @@ pub(super) fn provision_credential(
             expires_at: now + 60,
             decision: GovernedApprovalDecision::Approved,
         },
-        approver,
+        &chio_core_types::RoleSigner::new(
+            chio_core_types::AuthorityRole::Subject,
+            std::sync::Arc::new(approver.clone()),
+        ),
     )
     .test_expect("credential provisioning approval");
     let authorization = GovernedAdminAuthorizationEnvelope::new(vec![approval])
@@ -471,7 +477,7 @@ pub(super) fn execution_request(
             issuer: issuer.public_key(),
             capability_id: "broker-capability-process-boundary".to_string(),
             parent_capability_id: "parent-capability-process-boundary".to_string(),
-            subject: caller.public_key(),
+            subject: caller.public_key().id(),
             audience: BROKER_AUDIENCE.to_string(),
             issued_at_unix_seconds: now.saturating_sub(1),
             not_before_unix_seconds: now.saturating_sub(1),
@@ -497,11 +503,10 @@ pub(super) fn execution_request(
             revocation_id: "broker-revocation-process-boundary".to_string(),
             proof: ProofBinding {
                 mode: ProofMode::PublicKey,
-                caller_public_key: caller.public_key(),
                 nonce_ttl_seconds: 60,
             },
         },
-        &Ed25519Backend::new(issuer.clone()),
+        &issuer.clone(),
         true,
     )
     .test_expect("process-boundary capability");
@@ -519,6 +524,8 @@ pub(super) fn execution_request(
         capability,
         proof,
         request,
+        keys: crate::protocol::SubjectKey::new(caller.public_key().id(), caller.public_key())
+            .test_expect("subject key"),
     }
 }
 

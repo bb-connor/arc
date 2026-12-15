@@ -178,7 +178,7 @@ fn existing_signing_key(
     Ok(key)
 }
 
-/// The signer `load_behavioral_feed_signing_keypair` selects for public registry
+/// The authority signer selected for public registry
 /// documents, loaded only when it already exists.
 pub(crate) fn resolve_public_registry_signing_key(
     config: &TrustServiceConfig,

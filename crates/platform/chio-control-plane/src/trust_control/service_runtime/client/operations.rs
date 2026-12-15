@@ -155,62 +155,6 @@ impl TrustControlClient {
         self.post_json(FEDERATION_POLICY_EVALUATE_PATH, request)
     }
 
-    pub fn issue_generic_trust_activation(
-        &self,
-        request: &GenericTrustActivationIssueRequest,
-    ) -> Result<SignedGenericTrustActivation, CliError> {
-        self.post_json(GENERIC_TRUST_ACTIVATION_ISSUE_PATH, request)
-    }
-
-    pub fn evaluate_generic_trust_activation(
-        &self,
-        request: &GenericTrustActivationEvaluationRequest,
-    ) -> Result<GenericTrustActivationEvaluation, CliError> {
-        self.post_json(GENERIC_TRUST_ACTIVATION_EVALUATE_PATH, request)
-    }
-
-    pub fn issue_generic_governance_charter(
-        &self,
-        request: &GenericGovernanceCharterIssueRequest,
-    ) -> Result<SignedGenericGovernanceCharter, CliError> {
-        self.post_json(GENERIC_GOVERNANCE_CHARTER_ISSUE_PATH, request)
-    }
-
-    pub fn issue_generic_governance_case(
-        &self,
-        request: &GenericGovernanceCaseIssueRequest,
-    ) -> Result<SignedGenericGovernanceCase, CliError> {
-        self.post_json(GENERIC_GOVERNANCE_CASE_ISSUE_PATH, request)
-    }
-
-    pub fn evaluate_generic_governance_case(
-        &self,
-        request: &GenericGovernanceCaseEvaluationRequest,
-    ) -> Result<GenericGovernanceCaseEvaluation, CliError> {
-        self.post_json(GENERIC_GOVERNANCE_CASE_EVALUATE_PATH, request)
-    }
-
-    pub fn issue_open_market_fee_schedule(
-        &self,
-        request: &OpenMarketFeeScheduleIssueRequest,
-    ) -> Result<SignedOpenMarketFeeSchedule, CliError> {
-        self.post_json(OPEN_MARKET_FEE_SCHEDULE_ISSUE_PATH, request)
-    }
-
-    pub fn issue_open_market_penalty(
-        &self,
-        request: &OpenMarketPenaltyIssueRequest,
-    ) -> Result<SignedOpenMarketPenalty, CliError> {
-        self.post_json(OPEN_MARKET_PENALTY_ISSUE_PATH, request)
-    }
-
-    pub fn evaluate_open_market_penalty(
-        &self,
-        request: &OpenMarketPenaltyEvaluationRequest,
-    ) -> Result<OpenMarketPenaltyEvaluation, CliError> {
-        self.post_json(OPEN_MARKET_PENALTY_EVALUATE_PATH, request)
-    }
-
     pub fn list_certifications(&self) -> Result<CertificationRegistryListResponse, CliError> {
         self.get_json(CERTIFICATIONS_PATH)
     }

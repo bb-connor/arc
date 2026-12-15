@@ -98,7 +98,7 @@ impl ToolServerConnection for McpTool {
         );
         assert_eq!(
             context.subject_key(),
-            execute.capability.body.subject.to_hex()
+            execute.capability.body.subject.id().to_hex()
         );
         assert_eq!(self.calls.fetch_add(1, Ordering::SeqCst), 0);
 

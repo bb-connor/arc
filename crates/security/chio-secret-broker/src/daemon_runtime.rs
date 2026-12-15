@@ -9,7 +9,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use chio_core_types::{AuthorityRole, DisjointRoleKeys, Ed25519Backend, PublicKey, SigningBackend};
+use chio_core_types::{AuthorityRole, DisjointRoleKeys, PublicKey, RoleSigner, Signer};
 use chio_security_types::ports::RecordId;
 use chio_security_types::{
     EnterpriseMigrationControl, EnterpriseMigrationHead, EnterpriseMigrationKey,
@@ -634,8 +634,10 @@ impl BrokerDaemonRuntime {
                 "sealed signing key does not match the configured broker identity".to_string(),
             ));
         }
-        let signing_backend: Arc<dyn SigningBackend> =
-            Arc::new(Ed25519Backend::new(signing_key.clone()));
+        let signing_backend: Arc<dyn Signer> = Arc::new(RoleSigner::new(
+            AuthorityRole::SecretBroker,
+            Arc::new(signing_key.clone()),
+        ));
         let backend = Arc::new(EncryptedBlobSecretBackend::open(
             &config.databases.secret_database_path,
             config.tenant_scope.clone(),
