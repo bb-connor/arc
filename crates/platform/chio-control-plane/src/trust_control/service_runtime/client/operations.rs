@@ -257,6 +257,13 @@ impl TrustControlClient {
         self.public_get_json(PASSPORT_ISSUER_METADATA_PATH)
     }
 
+    pub fn create_agent_passport(
+        &self,
+        request: &CreateAgentPassportRequest,
+    ) -> Result<CreateAgentPassportResponse, CliError> {
+        self.post_json(PASSPORT_CREATE_PATH, request)
+    }
+
     pub fn create_passport_issuance_offer(
         &self,
         request: &CreatePassportIssuanceOfferRequest,
