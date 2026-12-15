@@ -1706,7 +1706,7 @@ fn startup_refuses_every_rejected_partner_issuer_pin_file() {
         (
             "no issuer keys",
             Some(file(vec![entry(PARTNER, Vec::new())])),
-            |e| matches!(e, E::NoIssuerKeys(id) if id == PARTNER),
+            |e| matches!(e, E::InvalidIssuerKey { partner_id, .. } if partner_id == PARTNER),
         ),
         (
             "hex issuer key",
