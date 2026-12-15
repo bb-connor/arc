@@ -1497,7 +1497,7 @@ pub(crate) fn require_receipt_db_path(receipt_db_path: Option<&Path>) -> Result<
     })
 }
 
-pub(crate) fn load_roster_policy(path: &Path) -> Result<trust_control::RosterPolicy, CliError> {
+fn load_roster_policy(path: &Path) -> Result<trust_control::RosterPolicy, CliError> {
     let bytes = crate::input::read(path).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to read roster policy file `{}`: {error}",
@@ -1537,7 +1537,7 @@ fn load_fiscal_enrollment(path: &Path) -> Result<trust_control::FiscalEnrollment
 
 /// Parses `--capital-authority-key` values. No keys yields `None`, which
 /// the service treats as unconfigured and refuses capital issuance.
-pub(crate) fn parse_capital_authority_keys(
+fn parse_capital_authority_keys(
     keys: &[String],
 ) -> Result<Option<chio_kernel::TrustedCapitalAuthority>, CliError> {
     if keys.is_empty() {

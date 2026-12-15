@@ -9,7 +9,7 @@ use chio_core::receipt::checkpoint::{
 };
 use chio_core_types::capability::runtime_attestation::RuntimeAttestationEvidence;
 use chio_core_types::capability::trust_policy::AttestationTrustPolicy;
-use chio_core_types::crypto::{sha256_hex, PublicKey};
+use chio_core_types::crypto::sha256_hex;
 use chio_core_types::message::SignedExecutionNonce;
 use chio_core_types::receipt::authoritative_spend::BudgetAuthorityReceiptRef;
 use chio_core_types::receipt::body::ChioReceipt;

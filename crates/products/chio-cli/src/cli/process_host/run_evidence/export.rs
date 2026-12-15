@@ -197,6 +197,8 @@ pub(crate) fn export(
         sign_swarm_terminal_graph_receipt(&terminal, &swarm_signer).map_err(error)?;
     authority.terminal_receipts.push(terminal);
     let native = super::native::export(&host.record.config, &results)?;
+    let keys = host.evidence_keys()?;
+    let snapshot = host.kernel.authority_snapshot();
     let evidence = Evidence {
         schema: SCHEMA.into(),
         runtime_id: host.runtime.runtime_id().into(),
@@ -216,11 +218,10 @@ pub(crate) fn export(
     body.action = ToolCallAction::from_parameters(value.clone()).map_err(error)?;
     body.content_hash = hash(&value)?;
     let signed = ChioReceipt::sign(body, &receipt_signer).map_err(error)?;
-    let snapshot = host.kernel.authority_snapshot();
     super::verification::verify(
         &signed,
         &evidence,
-        &host.evidence_keys()?,
+        &keys,
         super::super::nonce_evidence::NonceTrust::Live(&snapshot),
         host.runtime.runtime_id(),
         &native.pins,

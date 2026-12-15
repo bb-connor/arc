@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 
 use chio_core::receipt::evidence::{EvidenceChildReceiptScope, EvidenceExportQuery};
-use chio_core::{Keypair, PublicKey};
+use chio_core::PublicKey;
 use chio_credentials::{
     create_passport_presentation_challenge_with_reference, create_signed_passport_verifier_policy,
     ensure_signed_passport_verifier_policy_active, evaluate_agent_passport, passport_artifact_id,
@@ -1045,6 +1045,8 @@ fn resolve_challenge_policy_local(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod passport_error_classification_tests {
+    use chio_core::Keypair;
+
     use super::*;
     use chio_credentials::CredentialError;
 

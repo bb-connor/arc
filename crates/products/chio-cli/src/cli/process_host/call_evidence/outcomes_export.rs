@@ -136,7 +136,7 @@ pub(crate) fn export(
         &signed,
         &run,
         &host.evidence_keys()?,
-        super::super::nonce_evidence::NonceTrust::Live(&snapshot),
+        super::super::super::nonce_evidence::NonceTrust::Live(&snapshot),
         host.runtime.runtime_id(),
         &native.pins,
     )?;
