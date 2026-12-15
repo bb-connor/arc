@@ -1,16 +1,12 @@
 # Chio Binary Distribution
 
-This page defines the distribution contract for the signed `0.2.0-alpha.N`
-preview releases. No preview is published yet; build from source as described
-in [README.md](README.md). Publication and hosted acceptance must be checked
-for the exact intended tag; this page does not establish them. Authenticate
-signed artifacts using the canonical `bb-connor/arc` policy in
-[VERIFY.md](VERIFY.md) before execution.
+This page defines the distribution contract for signed Chio releases, starting
+with `v0.2.0`. Authenticate signed artifacts using the canonical
+`backbay-labs/chio` policy in [VERIFY.md](VERIFY.md) before execution.
 
 The deprecated `v0.1.0` release and its images and packages do not satisfy this
-contract. Do not install them, and do not use `latest` URLs or image tags:
-GitHub marks `v0.1.0` as the latest release, previews are prereleases that
-never become Latest, and the `latest` image tag tracks unreleased `main`.
+contract. Do not install them. The `latest` container image tag tracks
+unreleased `main`; select images by release tag.
 
 ## Supported Platforms
 
@@ -31,8 +27,8 @@ release workflow publishes them.
 ## Install via Homebrew After A Tagged Preview
 
 ```bash
-TAG=v0.2.0-alpha.1
-curl -fsSL -o /tmp/chio.rb "https://github.com/bb-connor/arc/releases/download/${TAG}/chio.rb"
+TAG=v0.2.0
+curl -fsSL -o /tmp/chio.rb "https://github.com/backbay-labs/chio/releases/download/${TAG}/chio.rb"
 brew install --formula /tmp/chio.rb
 chio --version
 ```
@@ -45,8 +41,8 @@ details.
 ## Install via Docker After A Tagged Preview
 
 ```bash
-docker pull ghcr.io/bb-connor/chio-sidecar:0.2.0-alpha.1
-docker run --rm ghcr.io/bb-connor/chio-sidecar:0.2.0-alpha.1 --help
+docker pull ghcr.io/backbay-labs/chio-sidecar:0.2.0
+docker run --rm ghcr.io/backbay-labs/chio-sidecar:0.2.0 --help
 ```
 
 Verify the image signature and pin its digest as described in
@@ -65,7 +61,7 @@ The published image must satisfy this contract:
 
 ```bash
 set -euo pipefail
-VERSION=0.2.0-alpha.1
+VERSION=0.2.0
 TAG="v${VERSION}"
 : "${SOURCE_SHA:?Set the independently accepted full source commit}"
 TARGET=$(uname -m | sed 's/x86_64/x86_64/; s/arm64/aarch64/; s/aarch64/aarch64/')
@@ -77,7 +73,7 @@ case "$OS" in
 esac
 
 ARCHIVE="chio-${VERSION}-${TRIPLE}.tar.gz"
-BASE="https://github.com/bb-connor/arc/releases/download/${TAG}"
+BASE="https://github.com/backbay-labs/chio/releases/download/${TAG}"
 
 curl -fsSL "${BASE}/${ARCHIVE}"        -o "${ARCHIVE}"
 curl -fsSL "${BASE}/${ARCHIVE}.sha256" -o "${ARCHIVE}.sha256"
@@ -111,13 +107,13 @@ Authenticate the archive with [VERIFY.md](VERIFY.md) first. The following
 checksum checks detect byte mismatches but provide no signer authentication:
 
 ```bash
-TAG=v0.2.0-alpha.1
+TAG=v0.2.0
 
 # Single archive
-shasum -a 256 -c chio-0.2.0-alpha.1-aarch64-apple-darwin.tar.gz.sha256
+shasum -a 256 -c chio-0.2.0-aarch64-apple-darwin.tar.gz.sha256
 
 # All archives at once
-curl -fsSL "https://github.com/bb-connor/arc/releases/download/${TAG}/SHA256SUMS" -o SHA256SUMS
+curl -fsSL "https://github.com/backbay-labs/chio/releases/download/${TAG}/SHA256SUMS" -o SHA256SUMS
 shasum -a 256 -c SHA256SUMS
 ```
 
@@ -126,7 +122,7 @@ Container image provenance must be attested by the build workflow
 workflow logs:
 
 ```bash
-docker buildx imagetools inspect ghcr.io/bb-connor/chio-sidecar:0.2.0-alpha.1
+docker buildx imagetools inspect ghcr.io/backbay-labs/chio-sidecar:0.2.0
 ```
 
 ## Troubleshooting
@@ -147,5 +143,5 @@ docker buildx imagetools inspect ghcr.io/bb-connor/chio-sidecar:0.2.0-alpha.1
 | Asset                                          | Built by                                              |
 | ---------------------------------------------- | ----------------------------------------------------- |
 | GitHub Release archives + `SHA256SUMS`         | `.github/workflows/release-binaries.yml`              |
-| `ghcr.io/bb-connor/chio-sidecar` container image | `.github/workflows/sidecar-image.yml`                 |
+| `ghcr.io/backbay-labs/chio-sidecar` container image | `.github/workflows/sidecar-image.yml`                 |
 | Homebrew formula template                      | `packaging/homebrew/chio.rb.tmpl` rendered into release asset `chio.rb` |

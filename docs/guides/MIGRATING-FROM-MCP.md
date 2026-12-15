@@ -42,7 +42,7 @@ chio --version
 You should see something like:
 
 ```
-chio 0.1.0
+chio 0.2.0
 ```
 
 ## Step 2: Bootstrap or copy the supported starter policy

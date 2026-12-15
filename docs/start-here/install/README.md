@@ -1,11 +1,24 @@
 # Install Chio
 
-Build the CLI from source. Install Rust with `rustup` and the Protocol Buffers
-compiler (`protoc`) first; the checkout's `rust-toolchain.toml` selects Rust.
+Install the signed release with the installer:
 
 ```bash
-git clone https://github.com/bb-connor/arc.git
-cd arc
+curl -fsSL https://www.chio.computer/install.sh | sh
+chio --help
+```
+
+The installer downloads the release archive for your platform from the
+`backbay-labs/chio` GitHub release and checks its SHA-256 checksum. To
+authenticate the signature as well, follow [VERIFY.md](VERIFY.md). Pin a version
+with `CHIO_VERSION`, for example `CHIO_VERSION=0.2.0`.
+
+To build from source instead, install Rust with `rustup` and the Protocol
+Buffers compiler (`protoc`) first; the checkout's `rust-toolchain.toml` selects
+Rust.
+
+```bash
+git clone https://github.com/backbay-labs/chio.git
+cd chio
 cargo build --locked --release -p chio-cli --bin chio
 export PATH="$PWD/target/release:$PATH"
 chio --help
@@ -16,23 +29,17 @@ For the process host with Python and Node workers, use the
 
 ## Release status
 
-No current Chio release is published. Build from source as described above.
-
-The next release is a signed `0.2.0-alpha.N` preview built from `main` (REL-1
-in [UNIFIED_ROADMAP.md](../../operations/UNIFIED_ROADMAP.md)). It will be a GitHub
-prerelease on `bb-connor/arc`, never marked Latest, and installed only by exact
-tag after [VERIFY.md](VERIFY.md) authenticates it. Previews carry no format
+The current release is `v0.2.0`, the post-quantum release: every Chio signature
+is ML-DSA-87. It is published as a signed GitHub release on `backbay-labs/chio`,
+and the website installer serves it. Releases before 1.0 carry no format
 compatibility with each other; see
 [Format Stability](../../release/FORMAT_STABILITY.md).
 
-> **Deprecated artifacts.** Do not use the website installer, the `v0.1.0`
-> GitHub release (which GitHub still marks Latest), the `0.1.0` packages on npm
-> (`@chio-protocol/*`) and PyPI (`chio-sdk`), or the `chio-*` 0.1.x crates on
-> crates.io. They were built in April 2026 or from the public mirror, far behind
-> `main`, and do not match the current protocol, receipt format or CLI. They
-> are unsigned under the [VERIFY.md](VERIFY.md) policy and cannot satisfy it.
-> Because `releases/latest` resolves to `v0.1.0`, never install from a
-> `latest` URL.
+> **Deprecated artifacts.** Do not use the `v0.1.0` GitHub release, the `0.1.0`
+> packages on npm (`@chio-protocol/*`) and PyPI (`chio-sdk`), or the `chio-*`
+> 0.1.x crates on crates.io. They predate the post-quantum cutover, do not match
+> the current protocol, receipt format or CLI, and are unsigned under the
+> [VERIFY.md](VERIFY.md) policy.
 
 ## Release distribution contract
 

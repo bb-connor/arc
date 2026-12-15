@@ -368,8 +368,8 @@ m08_internal_readiness_draft:
 """
 
 # Retraction record for earlier pre-release tagging attempts. These tags
-# were never promoted to a public release: the current baseline is 0.1.0
-# and remains unreleased. The tags, SHAs, and run URLs below are retained
+# were never promoted to a public release. The current release line is 0.2.0,
+# the post-quantum release. The tags, SHAs, and run URLs below are retained
 # only as provenance for the retraction.
 #
 # Canonical publication status lives here, not in gitignored close-bar snapshots
