@@ -61,9 +61,6 @@ const PROTOCOL_PRIMITIVES_CORPUS: &str = "tests/bindings/fixtures/protocol-primi
 /// listed file is regenerated, so the entry leaves this list with the
 /// regeneration.
 const WAVE8_PENDING: &[(&str, &str)] = &[
-    (RECEIPT_CORPUS, "kernel_key"),
-    (SIGNING_CORPUS, "public_key_hex"),
-    (CAPABILITY_CORPUS, "signature_valid"),
     (MANIFEST_CORPUS, "signer_key"),
     (PROTOCOL_PRIMITIVES_CORPUS, "kernel_key"),
 ];
