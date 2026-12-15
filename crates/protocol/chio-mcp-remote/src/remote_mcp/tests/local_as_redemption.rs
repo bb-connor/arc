@@ -48,7 +48,7 @@ fn redeemed_code_verifies_into_issue_evidence() {
         .expect("redemption");
     let claims = access_token_claims(&response);
     let now = claims["iat"].as_u64().expect("iat");
-    let key = server.signing_key.public_key();
+    let key = server.signing_public_key.clone();
     let local = local_as::LocalAuthorizationServer {
         key: &key,
         issuer: &server.issuer,
@@ -104,7 +104,7 @@ fn redeemed_code_refuses_another_local_authorization_server() {
         .redeem_authorization_code(SenderRequest::from(&headers), token_form(&code))
         .expect("redemption");
     let now = access_token_claims(&response)["iat"].as_u64().expect("iat");
-    let key = server.signing_key.public_key();
+    let key = server.signing_public_key.clone();
     let other = local_as::LocalAuthorizationServer {
         key: &key,
         issuer: "https://other-as.example",
@@ -135,7 +135,7 @@ fn sender_bound_redemption_carries_the_bound_cnf() {
         .expect("redemption");
     let claims = access_token_claims(&response);
     let now = claims["iat"].as_u64().expect("iat");
-    let key = server.signing_key.public_key();
+    let key = server.signing_public_key.clone();
     let local = local_as::LocalAuthorizationServer {
         key: &key,
         issuer: &server.issuer,

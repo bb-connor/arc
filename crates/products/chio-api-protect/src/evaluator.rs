@@ -965,7 +965,6 @@ mod tests {
 
     #[test]
     fn evaluate_get_allowed_with_explicit_anonymous_policy() {
-        let keypair = own_capability_signer();
         let routes = vec![RouteEntry {
             pattern: "/pets".to_string(),
             method: HttpMethod::Get,
@@ -1000,7 +999,6 @@ mod tests {
 
     #[test]
     fn evaluate_chio_request_signed_denies_unsupported_approval_sets() {
-        let keypair = own_capability_signer();
         let routes = vec![RouteEntry {
             pattern: "/pets".to_string(),
             method: HttpMethod::Get,
@@ -1101,7 +1099,6 @@ mod tests {
 
     #[test]
     fn evaluate_denies_get_reserved_tools_path_without_capability() {
-        let keypair = own_capability_signer();
         let evaluator = RequestEvaluator::new_ephemeral(
             registered_test_routes(),
             test_custody::signers().http_authority_signers(),
@@ -1384,7 +1381,6 @@ mod tests {
 
     #[test]
     fn evaluate_post_denied_without_capability() {
-        let keypair = own_capability_signer();
         let routes = vec![RouteEntry {
             pattern: "/pets".to_string(),
             method: HttpMethod::Post,
@@ -1501,7 +1497,6 @@ mod tests {
 
     #[test]
     fn finalize_receipt_rebinds_status_and_links_decision_receipt() {
-        let keypair = own_capability_signer();
         let routes = vec![RouteEntry {
             pattern: "/pets".to_string(),
             method: HttpMethod::Get,
@@ -1595,7 +1590,6 @@ mod tests {
 
     #[test]
     fn evaluate_with_body_hash() {
-        let keypair = own_capability_signer();
         let routes = vec![RouteEntry {
             pattern: "/data".to_string(),
             method: HttpMethod::Get,
@@ -1626,7 +1620,6 @@ mod tests {
 
     #[test]
     fn fallback_policy_for_unmatched_route() {
-        let keypair = own_capability_signer();
         let evaluator = RequestEvaluator::new_ephemeral(
             registered_test_routes(),
             test_custody::signers().http_authority_signers(),
@@ -1664,7 +1657,6 @@ mod tests {
 
     #[test]
     fn evaluate_invalid_capability_denied_fail_closed() {
-        let keypair = own_capability_signer();
         let routes = vec![RouteEntry {
             pattern: "/pets".to_string(),
             method: HttpMethod::Post,
@@ -1698,7 +1690,6 @@ mod tests {
 
     #[test]
     fn evaluate_query_parameters_affect_content_hash() {
-        let keypair = own_capability_signer();
         let routes = vec![RouteEntry {
             pattern: "/search".to_string(),
             method: HttpMethod::Get,

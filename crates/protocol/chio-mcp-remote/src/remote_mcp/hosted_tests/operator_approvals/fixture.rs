@@ -237,7 +237,7 @@ pub(super) fn token(
     Ok(GovernedApprovalToken::sign(
         GovernedApprovalTokenBody {
             id: format!("{}-decision", record["id"].as_str().ok_or("approval id")?),
-            approver: approver.public_key(),
+            approver: approver.public_key().id(),
             subject: serde_json::from_value(record["subject"].clone())?,
             governed_intent_hash: intent.binding_hash()?,
             request_id: record["request_id"].as_str().ok_or("request id")?.into(),
@@ -246,8 +246,16 @@ pub(super) fn token(
             expires_at: record["expires_at"].as_u64().ok_or("expires_at")?,
             decision: GovernedApprovalDecision::Approved,
         },
-        approver,
+        &approver_signer(approver),
     )?)
+}
+
+/// The approver's key as the Subject role signer approval tokens use.
+pub(super) fn approver_signer(approver: &Keypair) -> chio_core::crypto::RoleSigner {
+    chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Subject,
+        Arc::new(approver.clone()),
+    )
 }
 
 pub(super) async fn decide(
