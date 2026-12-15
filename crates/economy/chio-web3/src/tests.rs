@@ -25,6 +25,7 @@ use crate::crypto::{
     RoleSigner,
 };
 use crate::error::Web3ContractError;
+use crate::hashing::Hash;
 use crate::identity::{
     validate_web3_identity_binding, verify_web3_identity_binding, SignedWeb3IdentityBinding,
     Web3IdentityBindingCertificate, Web3KeyBindingPurpose, CHIO_KEY_BINDING_CERTIFICATE_SCHEMA,
