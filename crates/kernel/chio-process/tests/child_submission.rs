@@ -263,7 +263,7 @@ async fn dynamic_children_verify_issuer_and_links_under_host_capability_keys() -
                 return Err(ProcessError::Invalid("test chain is empty"));
             };
             link.signature = foreign.signature.clone();
-            support::signed_child(parent, "broken", subject, scope, chain).map_err(fault)
+            support::signed_child(parent, signer, "broken", subject, scope, chain).map_err(fault)
         },
     );
     assert!(matches!(

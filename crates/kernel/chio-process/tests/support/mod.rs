@@ -389,7 +389,7 @@ pub fn child(
     scope: ChioScope,
 ) -> Result<CapabilityToken> {
     let chain = delegation_chain(parent, parent_key, child_key, &scope)?;
-    signed_child(parent, id, child_key, scope, chain)
+    signed_child(parent, parent_key, id, child_key, scope, chain)
 }
 
 /// The parent's chain plus one Subject-signed hop from `parent_key` to
@@ -400,7 +400,12 @@ pub fn delegation_chain(
     child_key: &Keypair,
     scope: &ChioScope,
 ) -> Result<Vec<DelegationLink>> {
-    let trusted_scope_hash = scope_hash(&self::scope(&["append", "read"]))?;
+    // The root's own scope anchors a plain root; a delegated parent keeps
+    // the anchor its first hop recorded.
+    let trusted_scope_hash = match parent.delegation_chain.first() {
+        Some(first) => first.scope_hash.clone(),
+        None => scope_hash(&parent.scope)?,
+    };
     let receipt = delegate(
         DelegationParent {
             token: parent,
@@ -421,14 +426,24 @@ pub fn delegation_chain(
 }
 
 /// Issue a child over `chain` under the kernel's Capability key.
+/// `parent_key` is the parent Subject that signed the final hop.
 pub fn signed_child(
     parent: &CapabilityToken,
+    parent_key: &Keypair,
     id: &str,
     child_key: &Keypair,
     scope: ChioScope,
     chain: Vec<DelegationLink>,
 ) -> Result<CapabilityToken> {
-    Ok(CapabilityToken::sign_attenuated(
+    // The unsigned key table carries exactly the distinct link delegators.
+    let mut delegators: BTreeMap<_, _> = parent
+        .keys
+        .iter()
+        .flat_map(|keys| keys.iter().map(|(id, key)| (*id, key.clone())))
+        .collect();
+    let parent_public = parent_key.public_key();
+    delegators.insert(parent_public.id(), parent_public);
+    Ok(CapabilityToken::sign_attenuated_with_keys(
         CapabilityTokenAttenuationBody {
             body: CapabilityTokenBody {
                 id: id.to_owned(),
@@ -449,6 +464,7 @@ pub fn signed_child(
             },
             budget_share_bps: Some(parent.budget_share_bps.unwrap_or(10_000).min(1_000)),
         },
+        KeySet::from_untrusted_entries(delegators)?,
         &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer())),
     )?)
 }
