@@ -374,6 +374,34 @@ fn original_leaf_revocation_in_installed_view_fences_automatic_termination() {
     exercise_installed_view_leaf_revocation(false);
 }
 
+// Revoking the bound leaf must not strand the reservation: the owner of the
+// fresh preparation still cancels it, and the operation is compensated.
+#[test]
+fn original_leaf_revocation_in_installed_view_compensates_governed_owner_cancellation() {
+    let (_initial_time, mut fixture) = stable_fixture(true);
+    install_fresh_revocation_view(&mut fixture);
+    assert!(fixture
+        .native_request()
+        .authorization()
+        .operator_capability()
+        .delegation_chain
+        .is_empty());
+    let Fresh {
+        request,
+        owner,
+        prepared,
+    } = prepare_fresh(&fixture.runtime.kernel, fixture.native_request());
+    revoke_original_leaf_in_installed_view(&fixture);
+
+    fixture
+        .runtime
+        .kernel
+        .cancel_fresh_active_response(&request, owner, "operator cancel")
+        .test_unwrap();
+
+    assert_compensated(&fixture, &prepared);
+}
+
 #[test]
 fn coordinator_closes_a_never_committed_governed_preparation_only_after_plan_expiry() {
     let (_initial_time, fixture) = stable_fixture(true);
