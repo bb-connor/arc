@@ -2,8 +2,9 @@
 
 import PackageDescription
 
-// The local ChioKernel xcframework is produced by
-// `scripts/build-ios-framework.sh` and committed under Frameworks/.
+// The local ChioKernel xcframework is not committed. Build it into
+// Frameworks/ with `bash scripts/build-ios-framework.sh --install`
+// before resolving or testing this package.
 
 let package = Package(
     name: "Chio",
