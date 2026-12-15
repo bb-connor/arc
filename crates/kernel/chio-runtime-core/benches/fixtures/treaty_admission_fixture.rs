@@ -6,13 +6,13 @@ use chio_core_types::capability::{
 use chio_core_types::crypto::{
     canonical_json_bytes, sha256_hex, AuthorityRole, DisjointRoleKeys, KeySet, Keypair, RoleSigner,
 };
+use chio_core_types::receipt::lineage::SignedBodyRef;
 use chio_core_types::receipt::{
     body::{ChioReceipt, ChioReceiptBody},
     decision::{Decision, ToolCallAction},
     kinds::{BoundaryClass, ReceiptKind, RedactionMode, ToolOrigin, TrustLevel},
     metadata::ActorRef,
 };
-use chio_core_types::receipt::lineage::SignedBodyRef;
 use chio_federation::bilateral_dsse::{
     sign_chio_bilateral_dsse_envelope, BilateralPredicateExtensions, CapabilityLeaseRef,
     GovernanceReceiptRef, PolicyEvaluationSummary, PolicyVerdict, ToolHostSigningKeys,

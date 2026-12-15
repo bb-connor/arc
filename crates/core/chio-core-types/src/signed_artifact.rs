@@ -302,7 +302,8 @@ use schema_specs::{SCHEMA_COUNT, SCHEMA_GROUPS};
 mod roles;
 pub(crate) use roles::is_any_role_schema;
 pub use roles::{
-    any_role_schemas, registered_wrapper_schema_role, schema_role_rows, GOVERNANCE_RECEIPT_SCHEMA_ID,
+    any_role_schemas, registered_wrapper_schema_role, schema_role_rows,
+    GOVERNANCE_RECEIPT_SCHEMA_ID,
 };
 
 #[allow(

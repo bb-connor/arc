@@ -1630,22 +1630,31 @@ fn buyer_review_package_rejects_signed_receipt_with_unbound_fields(
 
 #[test]
 fn buyer_review_package_rejects_governance_body_drift() -> Result<(), Box<dyn std::error::Error>> {
-    // The DSSE predicate holds the body ref of the original receipt body.
-    buyer_review_rejects_governance_receipt_mutation(|body| {
-        body["expiresAtUnixMs"] = serde_json::json!(1_800_003_599_999_i64);
-    })
+    // The DSSE predicate holds the body ref of the original receipt body, so
+    // the strict DSSE review refuses the drifted package.
+    buyer_review_rejects_governance_receipt_mutation(
+        |body| {
+            body["expiresAtUnixMs"] = serde_json::json!(1_800_003_599_999_i64);
+        },
+        "chio_buyer_review_strict_dsse_binding_mismatch",
+    )
 }
 
 #[test]
 fn buyer_review_package_rejects_foreign_governance_schema() -> Result<(), Box<dyn std::error::Error>>
 {
-    buyer_review_rejects_governance_receipt_mutation(|body| {
-        body["schema"] = serde_json::json!("chio.capability-lease.v1");
-    })
+    // Refused while building the expected governance ref, before any DSSE check.
+    buyer_review_rejects_governance_receipt_mutation(
+        |body| {
+            body["schema"] = serde_json::json!("chio.capability-lease.v1");
+        },
+        "chio_buyer_review_proof_package_mismatch",
+    )
 }
 
 fn buyer_review_rejects_governance_receipt_mutation(
     mutate: impl FnOnce(&mut serde_json::Value),
+    expected_code: &str,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (mut packet, lineage, continuation, admission, bilateral) = buyer_fixture()?;
     let lineage_bundle = ReceiptLineageBundle {
@@ -1673,10 +1682,7 @@ fn buyer_review_rejects_governance_receipt_mutation(
 
     let report = verify_review_for_test(&package, &sources, &verifier_trust_bundle)?;
     assert!(!report.accepted);
-    assert_eq!(
-        report.failure_code.as_deref(),
-        Some("chio_buyer_review_proof_package_mismatch")
-    );
+    assert_eq!(report.failure_code.as_deref(), Some(expected_code));
     Ok(())
 }
 
