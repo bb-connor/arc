@@ -46,6 +46,42 @@ mod session_spawn_failure;
 #[path = "tests/terminal_reason.rs"]
 mod terminal_reason;
 
+/// A hosted kernel's Receipt signer, its Dispatch key, and the authority
+/// snapshot both belong to.
+pub(crate) struct TestKernelKeys {
+    pub(crate) receipt: KernelReceiptSigner,
+    pub(crate) dispatch: chio_core::crypto::Keypair,
+    pub(crate) kernel: Arc<chio_kernel::KernelAuthoritySnapshot>,
+}
+
+pub(crate) fn test_kernel_keys() -> Result<TestKernelKeys, Box<dyn std::error::Error>> {
+    use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
+    let slot = |role, key: &Keypair| RoleSigner::new(role, Arc::new(key.clone()));
+    let receipt = Keypair::generate();
+    let dispatch = Keypair::generate();
+    let authorities = chio_kernel::KernelAuthorities::new(
+        chio_kernel::KernelAuthoritiesSpec {
+            receipt: slot(AuthorityRole::Receipt, &receipt),
+            dispatch: slot(AuthorityRole::Dispatch, &dispatch),
+            capability: slot(AuthorityRole::Capability, &Keypair::generate()),
+            checkpoint: Some(slot(AuthorityRole::Checkpoint, &Keypair::generate())),
+            finding_pool: None,
+            exempt_dsse: None,
+        },
+        chio_kernel::AuthorityProfile::Checkpointing,
+    )?;
+    let config = chio_kernel::test_support::edge::test_kernel_config(Arc::new(authorities));
+    let kernel = chio_kernel::ChioKernel::new(config)?;
+    Ok(TestKernelKeys {
+        receipt: KernelReceiptSigner {
+            signer: slot(AuthorityRole::Receipt, &receipt),
+            key: receipt.public_key(),
+        },
+        dispatch,
+        kernel: kernel.authority_snapshot(),
+    })
+}
+
 /// The default clock moved forward by a test-controlled offset.
 #[derive(Debug)]
 pub(crate) struct OffsetClock {
@@ -205,25 +241,28 @@ fn mcp_session_id_header_classifies_missing_invalid_and_valid_values() {
     );
 }
 
-fn test_kernel_config() -> chio_kernel::KernelConfig {
-    chio_kernel::KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 5,
-        policy_hash: "test-policy-hash".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    }
+/// A kernel configuration whose Capability slot is `issuer`.
+fn test_kernel_config(
+    issuer: Keypair,
+) -> Result<chio_kernel::KernelConfig, Box<dyn std::error::Error>> {
+    use chio_kernel::test_support::edge;
+    let authorities = edge::issuer_authorities(issuer).map_err(|error| error.to_string())?;
+    let mut config = edge::test_kernel_config(authorities);
+    config.max_delegation_depth = 5;
+    config.policy_hash = "test-policy-hash".to_string();
+    Ok(config)
+}
+
+/// A fresh Manifest role signer and its registered `pk1.` key text.
+pub(crate) fn test_manifest_signer(
+) -> Result<(chio_core::crypto::RoleSigner, String), Box<dyn std::error::Error>> {
+    use chio_core::crypto::Signer as _;
+    let signer = chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Manifest,
+        Arc::new(Keypair::generate()),
+    );
+    let public_key = signer.public_key()?.to_text();
+    Ok((signer, public_key))
 }
 
 fn empty_header_map() -> HeaderMap {
@@ -266,6 +305,7 @@ fn test_remote_config() -> RemoteServeHttpConfig {
         auth_code_ttl_secs: 300,
         auth_access_token_ttl_secs: 600,
         receipt_db_path: None,
+        receipt_trust: None,
         revocation_db_path: None,
         kernel_receipt_seed_file: None,
         kernel_receipt_key: None,
@@ -353,8 +393,7 @@ fn configure_signed_manifest_with_flow(
     directory: &std::path::Path,
     flow: Option<chio_manifest::ToolFlowDeclaration>,
 ) -> PathBuf {
-    let signer = Keypair::generate();
-    let public_key = signer.public_key().to_hex();
+    let (signer, public_key) = test_manifest_signer().expect("remote MCP test manifest signer");
     let manifest = chio_manifest::ToolManifest {
         schema: chio_manifest::TOOL_MANIFEST_SCHEMA.to_string(),
         server_id: config.server_id.clone(),
@@ -384,7 +423,6 @@ fn configure_signed_manifest_with_flow(
             environment_variables: None,
             native_syscall_profile: chio_manifest::NativeSyscallProfile::NativeMinimalV1,
         }),
-        public_key: public_key.clone(),
     };
     let signed =
         chio_manifest::sign_manifest(&manifest, &signer).expect("sign remote MCP test manifest");
@@ -425,9 +463,16 @@ fn write_test_resume_hmac_keyring(directory: &FsPath) -> PathBuf {
 }
 
 fn test_local_authorization_server() -> LocalAuthorizationServer {
+    let key = Keypair::generate();
+    let signing_public_key = key.public_key();
+    let signing_key = Arc::new(chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::ExemptJws,
+        Arc::new(key),
+    ));
     LocalAuthorizationServer {
         clock: RemoteClock::default(),
-        signing_key: Keypair::generate(),
+        signing_key,
+        signing_public_key,
         issuer: "https://auth.example".to_string(),
         default_audience: "https://edge.example/mcp".to_string(),
         supported_scopes: vec!["mcp:invoke".to_string()],
@@ -811,13 +856,18 @@ fn runtime_contract_fingerprint_binds_upstream_argument_file_contents() {
 }
 
 #[test]
-fn stored_capability_issuer_revalidation_rejects_untrusted_restart_issuer() {
+fn stored_capability_issuer_revalidation_rejects_untrusted_restart_issuer(
+) -> Result<(), Box<dyn std::error::Error>> {
     let old_authority = Keypair::generate();
-    let subject = Keypair::generate().public_key();
+    let old_issuer = chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::Capability,
+        Arc::new(old_authority.clone()),
+    );
+    let subject = Keypair::generate().public_key().id();
     let stale_capability = CapabilityToken::sign(
         chio_core::capability::token::CapabilityTokenBody {
             id: "cap-stale-issuer".to_string(),
-            issuer: old_authority.public_key(),
+            issuer: old_authority.public_key().id(),
             subject,
             scope: chio_core::capability::scope::ChioScope::default(),
             issued_at: 1,
@@ -825,24 +875,21 @@ fn stored_capability_issuer_revalidation_rejects_untrusted_restart_issuer() {
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &old_authority,
-    )
-    .expect("sign stale capability");
+        &old_issuer,
+    )?;
 
-    let restarted_kernel = chio_kernel::ChioKernel::new(test_kernel_config());
+    let restarted_kernel = chio_kernel::ChioKernel::new(test_kernel_config(Keypair::generate())?)?;
     assert!(!stored_capability_issuers_are_trusted(
         &restarted_kernel,
         std::slice::from_ref(&stale_capability)
     ));
 
-    let mut trusted_kernel = chio_kernel::ChioKernel::new(test_kernel_config());
-    trusted_kernel.set_capability_authority(Box::new(chio_kernel::LocalCapabilityAuthority::new(
-        old_authority,
-    )));
+    let trusted_kernel = chio_kernel::ChioKernel::new(test_kernel_config(old_authority)?)?;
     assert!(stored_capability_issuers_are_trusted(
         &trusted_kernel,
         &[stale_capability]
     ));
+    Ok(())
 }
 
 #[test]
@@ -1505,7 +1552,7 @@ fn provider_profile_can_derive_standard_oidc_discovery_url_from_issuer() {
         clock: Default::default(),
         listen: "127.0.0.1:0".parse().unwrap(),
         auth_token: None,
-        auth_jwt_public_key: Some(Keypair::generate().public_key().to_hex()),
+        auth_jwt_public_key: Some(Keypair::generate().public_key().to_text()),
         auth_jwt_discovery_url: None,
         auth_introspection_url: None,
         auth_introspection_client_id: None,
@@ -1533,6 +1580,7 @@ fn provider_profile_can_derive_standard_oidc_discovery_url_from_issuer() {
         auth_code_ttl_secs: 300,
         auth_access_token_ttl_secs: 600,
         receipt_db_path: None,
+        receipt_trust: None,
         revocation_db_path: None,
         kernel_receipt_seed_file: None,
         kernel_receipt_key: None,
@@ -1711,7 +1759,7 @@ fn jwt_remote_auth_requires_separate_admin_token() {
         clock: Default::default(),
         listen: "127.0.0.1:0".parse().unwrap(),
         auth_token: None,
-        auth_jwt_public_key: Some(Keypair::generate().public_key().to_hex()),
+        auth_jwt_public_key: Some(Keypair::generate().public_key().to_text()),
         auth_jwt_discovery_url: None,
         auth_introspection_url: None,
         auth_introspection_client_id: None,
@@ -1739,6 +1787,7 @@ fn jwt_remote_auth_requires_separate_admin_token() {
         auth_code_ttl_secs: 300,
         auth_access_token_ttl_secs: 600,
         receipt_db_path: None,
+        receipt_trust: None,
         revocation_db_path: None,
         kernel_receipt_seed_file: None,
         kernel_receipt_key: None,

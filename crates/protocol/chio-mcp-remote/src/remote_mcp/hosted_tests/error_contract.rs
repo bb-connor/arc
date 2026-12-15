@@ -165,7 +165,7 @@ fn hosted_mcp_rejects_expired_or_mismatched_auth_during_session_reuse_without_pa
     let admin_token = "admin-secret";
     let signing_key = Keypair::generate();
     let server = start_jwt_http_server(
-        &signing_key.public_key().to_hex(),
+        &signing_key.public_key().to_text(),
         issuer,
         audience,
         admin_token,
