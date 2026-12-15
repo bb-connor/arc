@@ -776,7 +776,7 @@ pub(crate) async fn handle_register_finding_profile(
             return plain_http_error(StatusCode::BAD_REQUEST, "profile failed canonicalization")
         }
     };
-    match store.put_signed_artifact::<chio_finding::profile::FindingChallengeVerifierProfile>(
+    match store.put_signed_artifact::<chio_finding::FindingChallengeVerifierProfile>(
         &profile_ref,
         &envelope_bytes,
         now,
@@ -1692,7 +1692,7 @@ pub(crate) async fn handle_activate_finding(
     // re-run its body validation, governance signature, and liveness
     // checks before any profile field influences admission.
     let profile = match store
-        .get_signed_artifact::<chio_finding::profile::FindingChallengeVerifierProfile>(
+        .get_signed_artifact::<chio_finding::FindingChallengeVerifierProfile>(
             &admission.profile_ref,
         ) {
         Ok(Some(profile)) => profile,

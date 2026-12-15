@@ -145,6 +145,19 @@ async fn serve_async_inner(
     if authority_keyring.is_some() {
         config.authority_seed_path = None;
     }
+    // Build the one issuance policy once and bind it to the issuer, so every
+    // Capability the service signs passes the same gate as the kernel's.
+    if let Some(source) = config.capability_issuance.take() {
+        let policy = crate::issuance::capability_issuance_policy(
+            source.clock(),
+            config.issuance_policy.clone(),
+            config.runtime_assurance_policy.clone(),
+            config.receipt_db_path.as_deref(),
+            Some(&config.receipt_trust),
+            config.budget_db_path.as_deref(),
+        )?;
+        config.capability_issuance = Some(source.with_issuance_policy(policy));
+    }
     validate_finding_purchase_runtime_dependencies(
         finding_purchase_executor.is_some(),
         finding_rail.is_some(),

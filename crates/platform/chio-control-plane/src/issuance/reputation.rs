@@ -255,7 +255,7 @@ fn inspect_local_reputation_on_store(
     let effective_score = scorecard
         .composite_score
         .as_option()
-        .map_or(0.0, chio_reputation::Ppm::fraction);
+        .map_or(0.0, chio_core::Ppm::fraction);
     let effective_score = ceiling
         .filter(|_| probationary)
         .map_or(effective_score, |limit| effective_score.min(limit));

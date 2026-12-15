@@ -11,6 +11,10 @@ use super::report_validation::{
 };
 use super::*;
 use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, KeySet};
+use chio_credentials::{
+    verify_oid4vp_direct_post_response, verify_passport_presentation_response,
+    verify_signed_oid4vp_request_object,
+};
 
 #[path = "passport_handlers/public_authority_trust.rs"]
 mod public_authority_trust;
