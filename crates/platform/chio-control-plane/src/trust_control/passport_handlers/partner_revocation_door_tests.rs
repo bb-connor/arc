@@ -201,27 +201,47 @@ struct Door {
     kernel: Option<chio_kernel::ChioKernel>,
 }
 
-/// A real issuance source over a test kernel whose Capability lineage trusts
-/// `own` as a current issuer and retains `retired` for verification only.
-/// Its signer selection always refuses: these doors only verify.
-fn issuance_lineage(
-    own: &PublicKey,
+/// A test kernel whose Capability slot is `slot`, which trusts `external` as
+/// a configured external Capability issuer when given, and retains `retired`
+/// for verification only, as after a rotation.
+fn lineage_kernel(
+    slot: &Keypair,
+    external: Option<&PublicKey>,
     retired: &PublicKey,
     clock: Arc<dyn Clock>,
-) -> (chio_kernel::ChioKernel, Arc<crate::issuance::CapabilityIssuanceSource>) {
-    let mut material =
-        crate::kernel_builder::tests::inputs(Keypair::from_seed(&[41; 32])).test_unwrap();
-    material.capability_issuers = KeySet::from_untrusted_keys([own.clone()]).test_unwrap();
+) -> (chio_kernel::ChioKernel, Arc<chio_kernel::KernelAuthorities>) {
+    let mut material = crate::kernel_builder::tests::inputs_with_capability(
+        Keypair::from_seed(&[41; 32]),
+        slot.clone(),
+    )
+    .test_unwrap();
+    if let Some(external) = external {
+        material.capability_issuers =
+            KeySet::from_untrusted_keys([external.clone()]).test_unwrap();
+    }
     material.verify_only_keys = BTreeMap::from([(
         AuthorityRole::Capability,
         KeySet::from_untrusted_keys([retired.clone()]).test_unwrap(),
     )]);
+    let slots = Arc::clone(&material.authorities);
     let kernel = crate::build_kernel_with_clock(
         crate::kernel_builder::tests::policy_fixture(),
         material,
         clock,
     )
     .test_unwrap();
+    (kernel, slots)
+}
+
+/// A verify-only issuance source: the kernel slot is the fixed test key, the
+/// door authority `own` is a configured external issuer, and `retired` is
+/// retained. Its signer selection always refuses.
+fn issuance_lineage(
+    own: &PublicKey,
+    retired: &PublicKey,
+    clock: Arc<dyn Clock>,
+) -> (chio_kernel::ChioKernel, Arc<crate::issuance::CapabilityIssuanceSource>) {
+    let (kernel, _) = lineage_kernel(&Keypair::from_seed(&[43; 32]), Some(own), retired, clock);
     let source = Arc::new(crate::issuance::CapabilityIssuanceSource::new(
         &kernel,
         || Err(chio_kernel::KernelError::UntrustedIssuer),
@@ -362,8 +382,67 @@ impl Door {
         .test_unwrap();
     }
 
+    /// Replaces the verify-only issuance source with the real signing one:
+    /// the door authority enrolled as the one-key head of a SQLite authority
+    /// in the door's tempdir (no cluster), signing through the shared test
+    /// head, over a kernel whose Capability slot is that key and which still
+    /// retains the rotated key.
+    fn enable_signing(&mut self) {
+        use crate::issuance::test_authority_head::{single_key_enrollment, TestAuthorityHead};
+        use crate::issuance::{CapabilityIssuanceSource, SqliteAuthorityHost};
+        let (kernel, slots) = lineage_kernel(
+            &self.authority,
+            None,
+            &self.retired.public_key(),
+            self.clock.clone(),
+        );
+        let path = self.dir.path().join("authority.sqlite3");
+        self.config.authority_db_path = Some(path.clone());
+        let policy = self
+            .config
+            .authority_replication_clock_policy()
+            .test_unwrap();
+        let (enrollment, publication) = single_key_enrollment(
+            "door-authority",
+            &self.authority.public_key(),
+            BASE_UNIX_SECS,
+        )
+        .test_unwrap();
+        let owner = TestAuthorityHead::new(
+            publication,
+            Some(Arc::new(self.authority.clone())),
+            false,
+        );
+        let enrollment = Arc::new(enrollment.with_local_head(owner.clone()));
+        let issuance = Arc::new(
+            CapabilityIssuanceSource::new_sqlite(
+                &kernel,
+                |clock| SqliteAuthorityHost::issuer(path, clock, policy, enrollment, owner.clone()),
+                move || Ok(Arc::clone(&slots)),
+                None,
+            )
+            .test_unwrap(),
+        );
+        let host = issuance.sqlite_host().test_unwrap();
+        chio_store_sqlite::authority::SqliteCapabilityAuthority::provision(
+            host.path(),
+            host.clock(),
+            host.policy(),
+            host.enrollment(),
+            Some(owner),
+        )
+        .test_unwrap();
+        self.config.sqlite_authority = Some(Arc::clone(host));
+        self.config.capability_issuance = Some(issuance);
+        self.kernel = Some(kernel);
+    }
+
     fn state(&self) -> TrustServiceState {
         let mut state = state_with(self.config.clone(), self.clock.clone());
+        if self.config.sqlite_authority.is_some() {
+            // The signing host admits only its own clock view.
+            state.finding_challenge_clock = self.config.authority_clock();
+        }
         state.partner_revocation_door = Arc::new(PartnerRevocationDoor::with_sync(Arc::clone(
             &self.sync,
         )
@@ -999,6 +1078,7 @@ async fn a_locally_revoked_oid4vp_passport_during_the_partner_sync_is_refused() 
 /// `door` with a receipt store at its acceptance clock, for the federated
 /// lanes that read imported evidence or delegation lineage.
 fn with_receipts(door: &mut Door) -> Arc<chio_store_sqlite::SqliteReceiptStore> {
+    door.enable_signing();
     let path = door.dir.path().join("receipts.sqlite3");
     door.config.receipt_db_path = Some(path.clone());
     Arc::new(
@@ -1308,7 +1388,8 @@ async fn the_extracted_federated_issue_refuses_an_unenforceable_lifecycle_policy
 
 #[tokio::test]
 async fn the_extracted_federated_issue_issues_like_the_route_and_consumes_each_challenge_once() {
-    let door = Door::new(0);
+    let mut door = Door::new(0);
+    door.enable_signing();
     door.mirror(PARTNER, &door.feed.publish(NOW_MS), NOW_MS);
     let passport = door.passport(&[&door.authority]);
     let route_challenge = door.challenge(Some("route"), VALID_FROM, VALID_UNTIL);
