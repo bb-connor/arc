@@ -1,5 +1,7 @@
 use super::*;
 use crate::evaluator::DurableAdmissionStores;
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair};
+use chio_core_types::receipt::authoritative_spend::NotAuthoritativeReason;
 use chio_kernel::budget_store::{BudgetStore, InMemoryBudgetStore};
 use chio_kernel::CallerExecutionReport;
 use chio_test_support::prelude::*;
@@ -21,6 +23,24 @@ mod boundary_tests;
 mod reconcile_numbers;
 #[path = "../tests/subject_identity.rs"]
 mod subject_identity;
+
+/// Check a mediated spend receipt under the sidecar's pinned Receipt and
+/// Dispatch keys, the test custody seeds every mediated state signs with.
+fn authoritative_spend(
+    receipt: &ChioReceipt,
+    nonce: &SignedExecutionNonce,
+) -> Result<(), NotAuthoritativeReason> {
+    let dispatch = test_custody::pin(test_custody::DISPATCH);
+    let keys = DisjointRoleKeys::from_pins([
+        (
+            AuthorityRole::Receipt,
+            test_custody::pin(test_custody::RECEIPT),
+        ),
+        (AuthorityRole::Dispatch, dispatch.clone()),
+    ])
+    .test_unwrap();
+    is_authoritative_spend_receipt(receipt, &keys, &dispatch.id(), nonce)
+}
 
 /// Build an ephemeral kernel used only to mint capabilities in tests. It
 /// shares the budget store with the state's mediation kernel; cost is never
@@ -1529,7 +1549,6 @@ async fn reserved_hold_reaper_handle_is_retained_not_detached() {
 async fn reconcile_returns_authoritative_receipt_when_persistence_fails() {
     let signer = Keypair::generate();
     let agent = Keypair::generate();
-    let signer_pub = signer.public_key();
     let budget: Arc<dyn BudgetStore> = Arc::new(InMemoryBudgetStore::new());
     let kernel = issuing_kernel(&signer, Arc::clone(&budget), &[]);
     let cap =
@@ -1586,7 +1605,7 @@ async fn reconcile_returns_authoritative_receipt_when_persistence_fails() {
     let receipt: ChioReceipt = serde_json::from_value(reconciled["receipt"].clone()).unwrap();
     let nonce: SignedExecutionNonce = serde_json::from_value(nonce_json).unwrap();
     assert_eq!(
-        is_authoritative_spend_receipt(&receipt, &[signer_pub], &nonce),
+        authoritative_spend(&receipt, &nonce),
         Ok(()),
         "a persistence failure after settlement must still return the authoritative receipt"
     );

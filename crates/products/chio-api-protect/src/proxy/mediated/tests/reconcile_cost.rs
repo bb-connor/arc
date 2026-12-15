@@ -1,5 +1,4 @@
 use super::*;
-use chio_core_types::crypto::Keypair;
 
 const ARGUMENTS: &str = r#"{"invoice":"inv-cost"}"#;
 const CANONICAL_COST: &str = r#"{"units":30,"currency":"USD"}"#;
@@ -76,10 +75,7 @@ async fn reconcile_accepts_original_decimal_breakdown_and_settles_the_signed_hol
         assert_eq!(reconciled["status"], "reconciled", "{reconciled}");
         let receipt: ChioReceipt =
             serde_json::from_value(reconciled["receipt"].clone()).test_unwrap();
-        assert_eq!(
-            crate::proxy::test_custody::authoritative_spend(&receipt, &fixture.nonce),
-            Ok(())
-        );
+        assert_eq!(authoritative_spend(&receipt, &fixture.nonce), Ok(()));
         let financial = receipt.financial_metadata().test_unwrap();
         assert_eq!(financial.cost_charged, expected_spend);
         assert_eq!(financial.currency, "USD");
@@ -257,10 +253,7 @@ async fn reconcile_cost_document_validation_preserves_authority_and_budget() {
     let reconciled = response_json(response).await;
     assert_eq!(reconciled["status"], "reconciled", "{reconciled}");
     let receipt: ChioReceipt = serde_json::from_value(reconciled["receipt"].clone()).test_unwrap();
-    assert_eq!(
-        crate::proxy::test_custody::authoritative_spend(&receipt, &fixture.nonce),
-        Ok(())
-    );
+    assert_eq!(authoritative_spend(&receipt, &fixture.nonce), Ok(()));
     let hold_after = fixture
         .budget
         .get_budget_hold(hold_id)

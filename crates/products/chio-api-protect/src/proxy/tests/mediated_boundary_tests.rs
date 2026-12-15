@@ -1,5 +1,4 @@
 use super::*;
-use chio_core_types::crypto::Keypair;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mediated_authorization_rejects_unconfigured_supplemental_authorization() {

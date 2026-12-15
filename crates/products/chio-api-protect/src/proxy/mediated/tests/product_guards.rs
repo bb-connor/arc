@@ -1,6 +1,5 @@
 use super::*;
 use crate::proxy::test_custody::VerifiesUnderCustody as _;
-use chio_core_types::crypto::Keypair;
 
 #[test]
 fn product_default_guards_mediation_preserves_authority_policy_identity() {

@@ -1,7 +1,6 @@
 //! Actual approval routes over retained SQLite state and native replay custody.
 use super::*;
 use crate::proxy::test_custody::VerifiesUnderCustody as _;
-use chio_core_types::crypto::Keypair;
 use chio_kernel::admission_operation::governed_approval_claim::GovernedApprovalAuthorityBindingV1;
 use chio_kernel::admission_operation::{AdmissionIdentifier, StoreMutationFence};
 use chio_kernel::caller_delivery::{CallerExecutorIdentityV1, SignedCallerDispatchAuthorizationV1};

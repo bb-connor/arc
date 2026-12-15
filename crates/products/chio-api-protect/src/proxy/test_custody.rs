@@ -155,25 +155,6 @@ impl VerifiesUnderCustody for chio_core_types::capability::token::CapabilityToke
     }
 }
 
-/// Check a receipt is an authoritative spend for `nonce` under the sidecar's
-/// pinned Receipt and Dispatch keys, the way a verifier would.
-pub(crate) fn authoritative_spend(
-    receipt: &chio_core_types::receipt::body::ChioReceipt,
-    nonce: &chio_core_types::message::SignedExecutionNonce,
-) -> Result<(), chio_core_types::receipt::authoritative_spend::NotAuthoritativeReason> {
-    let keys = chio_core_types::crypto::DisjointRoleKeys::from_pins([
-        (AuthorityRole::Receipt, pin(RECEIPT)),
-        (AuthorityRole::Dispatch, pin(DISPATCH)),
-    ])
-    .test_unwrap();
-    chio_core_types::receipt::authoritative_spend::is_authoritative_spend_receipt(
-        receipt,
-        &keys,
-        &pin(DISPATCH).id(),
-        nonce,
-    )
-}
-
 /// Test custody of original admission authorities and tool recoveries.
 pub(crate) fn original_admission_custody() -> crate::evaluator::OriginalAdmissionCustody {
     let origins = chio_kernel::test_support::RetainedTestOrigins::new();

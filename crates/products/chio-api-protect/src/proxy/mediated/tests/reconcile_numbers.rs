@@ -1,6 +1,5 @@
 use super::*;
 use chio_core_types::canonical::UntrustedJsonError;
-use chio_core_types::crypto::Keypair;
 use chio_core_types::error::Error as CoreError;
 use chio_core_types::receipt::authoritative_spend::{
     BudgetAuthorityReceiptRef, PresentedNonceView,
@@ -106,10 +105,7 @@ async fn reconcile_original_decimal_arguments_settles_only_the_signed_hold() {
     let reconciled = response_json(response).await;
     assert_eq!(reconciled["status"], "reconciled", "{reconciled}");
     let receipt: ChioReceipt = serde_json::from_value(reconciled["receipt"].clone()).test_unwrap();
-    assert_eq!(
-        crate::proxy::test_custody::authoritative_spend(&receipt, &nonce),
-        Ok(())
-    );
+    assert_eq!(authoritative_spend(&receipt, &nonce), Ok(()));
     let lineage = BudgetAuthorityReceiptRef::from_receipt(&receipt).test_unwrap();
     assert_eq!(lineage.hold_id, hold_id);
     assert_eq!(lineage.capability_id, cap_id);
@@ -311,10 +307,7 @@ async fn reconcile_rejects_original_duplicates_and_signed_nonce_aliases_before_s
     let reconciled = response_json(response).await;
     assert_eq!(reconciled["status"], "reconciled", "{reconciled}");
     let receipt: ChioReceipt = serde_json::from_value(reconciled["receipt"].clone()).test_unwrap();
-    assert_eq!(
-        crate::proxy::test_custody::authoritative_spend(&receipt, &nonce),
-        Ok(())
-    );
+    assert_eq!(authoritative_spend(&receipt, &nonce), Ok(()));
     let hold_after = budget.get_budget_hold(hold_id).test_unwrap().test_unwrap();
     assert_eq!(
         hold_after.disposition,
