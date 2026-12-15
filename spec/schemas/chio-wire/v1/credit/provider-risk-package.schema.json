@@ -10,9 +10,7 @@
     "facilityReport",
     "filters",
     "generatedAt",
-    "latestFacility",
     "recentLossHistory",
-    "runtimeAssurance",
     "schema",
     "scorecard",
     "subjectKey",
@@ -37,7 +35,7 @@
       "required": [
         "body",
         "signature",
-        "signer"
+        "signerKey"
       ],
       "properties": {
         "body": {
@@ -243,7 +241,7 @@
         "signature": {
           "type": "string"
         },
-        "signer": {
+        "signerKey": {
           "type": "string"
         }
       }
@@ -258,8 +256,7 @@
         "prerequisites",
         "schema",
         "scorecard",
-        "supportBoundary",
-        "terms"
+        "supportBoundary"
       ],
       "properties": {
         "disposition": {
@@ -330,7 +327,7 @@
             "matchingDecisions",
             "matchingReceipts",
             "mixedCurrencyBook",
-            "overallScorePpm",
+            "overallScore",
             "probationary",
             "returnedDecisions",
             "returnedReceipts"
@@ -360,8 +357,8 @@
             "mixedCurrencyBook": {
               "type": "boolean"
             },
-            "overallScorePpm": {
-              "type": "integer"
+            "overallScore": {
+              "type": "number"
             },
             "probationary": {
               "type": "boolean"
@@ -478,7 +475,7 @@
         "facilityId",
         "issuedAt",
         "lifecycleState",
-        "signer"
+        "signerKey"
       ],
       "properties": {
         "creditLimit": {
@@ -512,7 +509,7 @@
         "lifecycleState": {
           "type": "string"
         },
-        "signer": {
+        "signerKey": {
           "type": "string"
         }
       }
@@ -617,7 +614,7 @@
       "required": [
         "body",
         "signature",
-        "signer"
+        "signerKey"
       ],
       "properties": {
         "body": {
@@ -748,7 +745,7 @@
               "additionalProperties": false,
               "required": [
                 "acceptedImportedSignalCount",
-                "effectiveScorePpm",
+                "effectiveScore",
                 "importedSignalCount",
                 "probationary"
               ],
@@ -756,8 +753,8 @@
                 "acceptedImportedSignalCount": {
                   "type": "integer"
                 },
-                "effectiveScorePpm": {
-                  "type": "integer"
+                "effectiveScore": {
+                  "type": "number"
                 },
                 "importedSignalCount": {
                   "type": "integer"
@@ -781,7 +778,7 @@
                 "matchingDecisions",
                 "matchingReceipts",
                 "mixedCurrencyBook",
-                "overallScorePpm",
+                "overallScore",
                 "probationary",
                 "returnedDecisions",
                 "returnedReceipts"
@@ -811,8 +808,8 @@
                 "mixedCurrencyBook": {
                   "type": "boolean"
                 },
-                "overallScorePpm": {
-                  "type": "integer"
+                "overallScore": {
+                  "type": "number"
                 },
                 "probationary": {
                   "type": "boolean"
@@ -854,7 +851,7 @@
         "signature": {
           "type": "string"
         },
-        "signer": {
+        "signerKey": {
           "type": "string"
         }
       }

@@ -1,36 +1,57 @@
 {
-  "agentId": "a553f5341058ec0e608b9a0b52d36c8c11474cd8c87d7276d96c150bfbd4b70d",
+  "agentId": "18640749db4dc7bba8099a27073a5a398fd46e3364345ca9d390163b6025e11a",
   "authContext": {
     "method": {
       "audience": "chio-mcp",
       "enterpriseIdentity": {
+        "attributeSources": {
+          "clientId": "client_id",
+          "groups": "groups",
+          "principal": "sub",
+          "tenantId": "tid"
+        },
+        "clientId": "client-a",
         "federationMethod": "jwt",
-        "principal": "oidc:https://issuer.example#sub:tenant-b",
-        "providerId": "review-tenant-provider",
+        "groups": [
+          "eng",
+          "ops"
+        ],
+        "principal": "oidc:https://issuer.example#sub:user-123",
+        "providerId": "https://issuer.example",
         "providerKind": "oidc_jwks",
-        "subjectKey": "tenant-b-subject",
-        "tenantId": "caller-tenant-b"
+        "sourceSubject": "user-123",
+        "subjectKey": "85a1eadf5a82d28b04592e60f3df2186dd855eb802c85f367dc6b96ebf19beef",
+        "tenantId": "tenant-a"
+      },
+      "federatedClaims": {
+        "clientId": "client-a",
+        "groups": [
+          "eng",
+          "ops"
+        ],
+        "tenantId": "tenant-a"
       },
       "issuer": "https://issuer.example",
       "kind": "o_auth_bearer",
-      "principal": "oidc:https://issuer.example#sub:tenant-b",
+      "principal": "oidc:https://issuer.example#sub:user-123",
       "scopes": [
-        "mcp:invoke"
+        "mcp:invoke",
+        "tools.read"
       ],
-      "subject": "tenant-b",
-      "token_fingerprint": "review-tenant-b"
+      "subject": "user-123",
+      "token_fingerprint": "6b673cbaf4998a822fc4630a9c311c3252ec75e0fbea16d58cc9ac1580786e6d"
     },
     "transport": "streamable_http"
   },
-  "authContextHash": "9f7d432d7f222fef84469ed6a034056a49e63ecb00636a23e3f03471d51b9610",
+  "authContextHash": "47f488788d640f006a98b912424d04e42c95da5145cc90ff3d01b79b31ac3aff",
   "authEpoch": 1,
-  "authMethodHash": "a76fed7aec60b40a0441af57cfbf161d20b0274b7d24d49f6d57690287dc3a2e",
-  "id": "sess-15Kyc5VTG95vuZx8c3Bzmw:anchor:1:9f7d432d7f22",
-  "issuedAt": 1797348230,
-  "kernelKey": "pk1.62NcQHTpz2KdKeL6HTWRGw4yB-n-ilDZqaaz3jg0DWoa1EOF_490yVL3rb6fWMODqNZtcNxwjJ8v7xl1Mg3U1w5aqEGD9Ew2SHuiEiGYFulJhKCIO_xCkJuUB1fEeECFtRjwfJYluKkuvomgI8cAKOhuyCrHmdjKAJHcvodCquqgRXcphgybZA6i92HTuRfItXXAOugJozpC_slXHEXVMU26HS_ZCWCTOBsMnJm2dsk0Aja_dkixLFCC_Jtbm8Dh2HEQYTtSmxEXF8Bu12HcWJCsNl9rt9hBdyxXe2Gr5wSPaXyAs6ylJ8QxreXGuZ2Eb-EXRhgDIuaRjjmGejiLsnNaaxPuHuBqOBOs0sKpevLJF7_v3sxXWaYsQ0WDpTDcc1Zcb3TZdvr4_txFHMHkr9APPzH56bItGziylAs-0jJnT5S8kccJc5nRLczoQvwwyzTZv26PcjmVw3WQZSg1cUCfj98rDgR9Km-G5wEciIG-lmBAMU2LmnAbAvvHinItQOWQloDhVnxT54yeOKDNmj2UcvN32MvdHMOt_mPaalIg-xeqqOVLxAceZYMsmW4XbUyhnQ2hTohQWjz9kQoiJLFkOYHg3anU8Tnq08hx1avvArVSTOqtmYvkXSV9ZnCpp3iGtbo440Zn-8YT2SiDX27DagttybubPBAea2zhRalcUqP6D4FPvKli196-lXYLfbTkiy1cURTup29Ofl-s06zKnCyIhBDbHJGwpDMhUHE5BBc8XDtNSeqNi1f2Sm4-JtcZh-JOylKeywoNujwJVwtEOKYMyODpdfmuCtHltnkyhLGpVfC2q5UErDYdMeQ8XVgyglSYBLQtDo-wOpTNKTFsT7rwuc3mrDF6QfmVw55kL__NX7SL_xerAo8tLhtSh-47CyE7LDe6U3-yofHZWgO36wjwPwUH_5MPTHV7P2mV3VbWbFwP7u27XgvW2jmsuZHii7avh7XP7rDM1uMhwyt_R2vY_EN0efwhXIoHTYChdNn4N5bu6BDNr33tyHzm-I9iG0Rm974aBNSWiIJDxm3NgBkhyR3D9PlShYhaqxuMX3OteuaSyxl4Cw5cPojN1lKq2SgqGXDXmkrmYZQx_GSeuOzpcqI1DkDRCtDs3IBb8mfufVUv12F7Q2jfPnqeqJ_mxXZhp3z6dcbfvPWdyY2S5FYdy4sYXG65fED929BBh8RktW1IQ1k83iNzQ7Uh2-8X9Ueb-aATKfCdytTXoGkxAalThau46jiuhiKSNC15-ji3SICxzltXCpBVSeYi-WuCDogy4b3gbRz6fRGovSoYmPBh9XB2VL9gAiG5pFlEkYeaKDJyTFzOC53qzeNIBgLbHntNSWIWl9uVjYc7Rc-5Fbs3J2dPFwFJV6i53U7ctrBGbR10HojB19Ev63cLS9Tnm4XdBkpdSO6UxJHesrUc1hOXsBhgx7drBI1Tj0qGlh96oDRrc_I5Q67gw6tEprbxzj0S_01PoZsjb7csYEluLmJsdewDm5NhomHRHbCEBEBE9N2hiu7t5SPVnGErRgkBWGdwZX5sucIsRUOEmfeRNzyC51QX90HStlGwdtbWCJqJI6cxIO5bexTaxhCxgcim8xATJntHcXDDbFkwHk5D2nUuT4hYB1OaDbGY5cDXNW8G0nEHI0h-8YLNnSjApa7zPDWqVYfMhQlJSK3xaEAp34-wcY372ijJ_0QZOysnY-Wb86mO5a-q7eHBh8Gu7FCOR_wH50Oir5jVMzrwtn1fwu1ftZGgENEja9a7hQzZN3_0r_A-IbS6KVy1Bw0FPN3g-C7uIaaV0Bdqh0Z0I-V2RWCxaLIQralIk7lEVkQVFylyS0tuxL-kOcLZ1VD_3MbUWnaTB9_B10_DUfkngydxrNYTmWERIa2s8TYH_ulEfYk23kdFi_yynquJFkAc6Dws2IZEs-iv4u7GOEbMouHMBentuEIPcTFsHcCTGlss4CPqc5oR9qy9_bbf63A2AveLzDxZAX7-_vqJb3yIFCTq6t5EINy1_R573Ao1iJFIV2Fc29P9xSnofJ_EpMtN7xdYFRxg9iiXQb1HV6X8Hjb2NRDWh5qgB2jPOX5M34Jf6NmCmmkloGrIjM9HqFYTxMSQ3ri-VleGIUIDqit11qsjQDt1ZZTYOrf8VmxtKlpaWhmBPkcVGsw2JGC882Gx_B7rDquxPt8KGKqZRNdJqS4B8m7MIhStTsQSoAqd5xLZjthL9rTXBfdgIE5FuHuE_wpZJsTMe1YF9z0PKcdMuDo-0A4QSVWS_VpqIaQ6ORMk8eh_Ut22uDjerLES9aLq8_7REKdYmonXoT0o5N84hCPZZbB-Pv7FuHshOEoXGw7sZiaCQ0_4Xtx8y0L2eHyAwOz8QekehZc9eaT5_5E1poa-zMX2bnQUHDWIzQNylFj6L6_HGBvsykYXwtjFCeqGe5udzBmX_MpD_Suy83Sq6jQRszYL55tEINDpz_pcBYKY6iurvSIZJ0eyFoJ6rGbSY_vM5mvw6bVELQMnUD4PEykntfyi5_cKACzAKratWsjKr5lZtEMVP1CMcY5yM88rSHanyZ9rtjhexWz9JQunc5AhH7ecrXxYJS31JPiD5HpP_KKMSp309Ol0T93KUHj95i9MsjyuRCs8Wxg13o9VbKeFdGqER26I4tBLBcdLpSbTRIPH__eh6WAhPSG4E3vpcbgBbdZxmlJYYjVQKU9P31DjaGZq8hgmtjwz1cGmI6RUEC2E6ln_7Pymh2GmK6BrB70RwBW3s1abqbpQo7utPJ3WiyTuCztRH8VmdmUXu9cfIZaK3zC7r78lci511t9gmYnBubZ7RYSlfNKn4G_376brv75z6IONUkE__dvp3lZ-C-pimtm-UzGEZUCAjKfE9yhBXjnLqajUnayPPjLIOXhXdWfjMgvCM5gRxexPB_w4M7Ub17vnUvM9-vbBSTEbcUhcu-sY76PUf-MDfBTrYab6LW3triSJesnbDp8kicYErJogRneYmSwDnDdukTbNTIlCEMZNEkdXZtgofGllemR5ZXFvYx_nnv7pvHZjMO2wc7WAQhJzrX4vy7ni9lZiAKivcQ1W3sxtjMZJQDPM80su3y6TDuXuXDJ9FkbV170LODNDGoySYQ98BnIJUEmd0ayISogLNIIL10DRzUIyUZX3uldqpCeelfo9YcqbJnu9odLNR_ije-ssFnDLBFp-OzPxpx1QVgWK2s6TJcmMckTuMo43XpZSGMU9NSxxMdHNV733Z9l4bWe9PtLdAgGj0ocD1YV-cYh9VnfBcF-i9zfl8jRWoalkSFwQ7tQfMDx602JL4HwCEJULsmFsFdUW3I4qvQv5j7tSHCQliBZwPTX25BnITUjFZaSvBTld4ZcOunfcht314_hj_o4koJkf-aE9QHadaS0HONDvcOz5jq7EqJ9RiN_7ijxguvpdW9_UojUQSRyhovMM0gASiYvr",
+  "authMethodHash": "97c2261172c5e51e220e759701732d3cdbeae449d92fcc303cdaaeb0f3a00146",
+  "id": "sess-restore-b21b8f94e99d2404:anchor:1:47f488788d64",
+  "issuedAt": 1793196141,
+  "kernelKey": "7962b0ddbb2d126fdb2768d0ed121574170758db27f6bab395a19f3768539929",
   "proofBinding": {
-    "tokenFingerprint": "review-tenant-b"
+    "tokenFingerprint": "6b673cbaf4998a822fc4630a9c311c3252ec75e0fbea16d58cc9ac1580786e6d"
   },
   "schema": "chio.session_anchor.v1",
-  "sessionId": "sess-15Kyc5VTG95vuZx8c3Bzmw"
+  "sessionId": "sess-restore-b21b8f94e99d2404"
 }

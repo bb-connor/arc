@@ -1,13 +1,13 @@
 {
   "body": {
-    "channelId": "407ba6b7de8f5b38067213b3e7f14c588a6369a4f9e3d5b9d88639ef278998ed",
-    "fundingAcknowledgementDigest": "c5e2dc04b6c8f936d984e2b4780b78ef64146d895c8aaf8e7bac36d6c35a03a5",
-    "initialStateDigest": "54fa5c1bcd404bbc285e8b052ed17a75c73aea8a6f99131ed57584f4ab2f9f5f",
-    "openIntentDigest": "f32a0a1df512edaa24363df11e5c88fcbe9aefe88cb1fd0e7c2df05d6a91175c",
-    "openedAtUnixMs": 1450,
+    "channelId": "f3067aaff6227cfe4232186abb3b5670cb012a1654f8ebb99b3d9d744e4d969c",
+    "fundingAcknowledgementDigest": "8019ad3ef2ab48269121effef6d3c13ed555d78d2a6c3972a43c0c7e689cf63b",
+    "initialStateDigest": "23910fd046f8f963ae8f5cbbe58a404f884e09ab9ce8136b4247608875256523",
+    "openIntentDigest": "3c41fefa046dfd61527e2e780302209cb9359b89e68a1dc1b6059eab14513896",
+    "openedAtUnixMs": 1,
     "schema": "chio.channel.open.v1"
   },
-  "keyEpoch": 3,
-  "signer": "15fd997bfceb271fbb8f0a6115a9792c4efbfe2daae6704cab045157b49829c0",
-  "signerId": "channel-payee"
+  "keyEpoch": 1,
+  "signerId": "payer",
+  "signerKey": "fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565"
 }

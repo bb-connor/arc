@@ -1,27 +1,81 @@
 {
   "anchorId": "anchor-1",
-  "batchId": "0b581186ea41a2abc6d43c24ff5b7a553fb632a2f57954e0c45ab50a47c1a35e",
-  "checkpointSequence": 11,
-  "effectSlots": [],
-  "expectedHeadsRoot": "231d91c37706424d1bf6baa15a825aaab1534a02125aa90f049973f27e501c72",
-  "issuedAt": 120005,
+  "batchId": "fae5a35abb9fb01784164838b99c79bc4d7f3ce73d1d44dea183e09ad68c902d",
+  "checkpointSequence": 3,
+  "effectSlots": [
+    {
+      "actionDigest": "385852988e56a6ca5f2f5c79a4815882770fad2b8677e533a8c55cf623be9936",
+      "admissionHandoff": {
+        "lifecycleFence": 9,
+        "operationVersion": 6,
+        "state": "dispatch_committed",
+        "storeFence": {
+          "lease_id": "lease-1",
+          "owner_epoch": 3,
+          "store_uuid": "store-1"
+        }
+      },
+      "anchorId": "anchor-1",
+      "effectKind": "settlement_dispatch",
+      "idempotencyKey": "3844ff528989dfc78386f4ec8853089ae31477fd00e4b3c9d9598b0219b0dd27",
+      "namespace": "economy-prod",
+      "operationId": "034cbde8fe48069feab11cd0fe21b22e5d0bb4d6939bbb61b22a55774495dd42",
+      "parametersDigest": "362eda84015a38d5685d0ab7b044a3b71acb5da22a13914fb141495b57e4b56f",
+      "request": {
+        "requestBindingDigest": "fb323baa255ed7b67a448601a4156fc8cbd2b567325b48c5099e00a8bbee5548",
+        "requestId": "request-first",
+        "requestNamespaceDigest": "15cbda58bffdc194ce9011ccffa0583ffd03b586fe124fcef9d936c68c6f3845"
+      },
+      "resourceHeadDigest": "918c74adde38ee4c082aa7d5a25404917046e9fc237472f84da31525cfe6e279",
+      "resourceKey": {
+        "resourceFamily": "clearing_round",
+        "resourceId": "round-1",
+        "scopeId": "clearing-governance"
+      },
+      "schema": "chio.economy.effect-slot.v1",
+      "slotId": "05b8d4ce32a7760f251d095add2cee0da6dcdd397007b7924a1a17f9b18cd699",
+      "state": "ready",
+      "target": {
+        "qualificationDigest": "ab04e03f6ec6ebc4286422612a8b857f99d4c8d90406f2ad486e36f3ae6c6872",
+        "targetId": "settlement-rail",
+        "targetKeyEpoch": 2
+      }
+    }
+  ],
+  "expectedHeadsRoot": "8877aa11922701d3da6f4e64144ff1d645cdb331d3e4f7ccc9194cc7affbc08c",
+  "issuedAt": 503,
   "namespace": "economy-prod",
-  "nextHeadsRoot": "dc1986fff33328b1459a0594fc4570766667219228b38a88aaadc176ece5b8b4",
-  "previousCheckpointDigest": "aeb3c7ef1526212a2719823bd344c48ac9c3a730b9d87733473dcfae5c074747",
-  "requestReplays": [],
+  "nextHeadsRoot": "370061334bc2f26778e8adb2ccd9e1c14ece04a782e2ec666e251bdf41543b48",
+  "operationId": "034cbde8fe48069feab11cd0fe21b22e5d0bb4d6939bbb61b22a55774495dd42",
+  "previousCheckpointDigest": "df5c9192279619dd0e6eff9bab454299756bc01c0267ef14820a7c012c8d9faa",
+  "requestReplays": [
+    {
+      "effectSlotIds": [
+        "05b8d4ce32a7760f251d095add2cee0da6dcdd397007b7924a1a17f9b18cd699"
+      ],
+      "operationId": "034cbde8fe48069feab11cd0fe21b22e5d0bb4d6939bbb61b22a55774495dd42",
+      "request": {
+        "requestBindingDigest": "fb323baa255ed7b67a448601a4156fc8cbd2b567325b48c5099e00a8bbee5548",
+        "requestId": "request-first",
+        "requestNamespaceDigest": "15cbda58bffdc194ce9011ccffa0583ffd03b586fe124fcef9d936c68c6f3845"
+      }
+    }
+  ],
   "schema": "chio.economy.state-batch.v1",
   "signerKeyEpoch": 1,
-  "signerKeyId": "762f35d901399b3c4a36c5de253a4b547d12a7932c2148f2f3eec5984013da53",
+  "signerKeyId": "anchor-key-1",
   "transitions": [
     {
-      "expectedHeadDigest": "e3547ee7ee6fa06754267cc39edef03b8b2e010900763cb3375f1168f2452c96",
+      "expectedHeadDigest": "918c74adde38ee4c082aa7d5a25404917046e9fc237472f84da31525cfe6e279",
       "nextHead": {
         "anchorId": "anchor-1",
+        "effectIdempotencyKey": "3844ff528989dfc78386f4ec8853089ae31477fd00e4b3c9d9598b0219b0dd27",
         "headVersion": 5,
         "lifecycleFence": 5,
-        "lifecycleState": "satisfied",
+        "lifecycleState": "dispatching",
         "namespace": "economy-prod",
-        "predecessorDigest": "e3547ee7ee6fa06754267cc39edef03b8b2e010900763cb3375f1168f2452c96",
+        "operationId": "034cbde8fe48069feab11cd0fe21b22e5d0bb4d6939bbb61b22a55774495dd42",
+        "predecessorDigest": "918c74adde38ee4c082aa7d5a25404917046e9fc237472f84da31525cfe6e279",
         "resourceKey": {
           "resourceFamily": "clearing_round",
           "resourceId": "round-1",
@@ -33,88 +87,129 @@
           "storage": "inline",
           "value": {
             "fence": 5,
-            "finalizationDigest": "75ad1f7dc880e6f9c65049822ead6c8a013a7ad4796060b564ce28a6d29fe9e5",
+            "finalizationDigest": "2147f8f749dc7df7b9264e86106f6974ddbffa26a210f48f6f6e63fdc2160a34",
+            "firstDispatchOperationId": "034cbde8fe48069feab11cd0fe21b22e5d0bb4d6939bbb61b22a55774495dd42",
             "governanceScopeId": "clearing-governance",
-            "inputManifestDigest": "2912dc6c98627d7a213dd3a5724202d95fc8517e0beee01b6d8be5f255a6f4ee",
-            "lastTransitionDigest": "82f955279a4a917b9a0d33a46dd3047b2a9fb356c5d8af585464ee44940041b0",
-            "outputManifestDigest": "13a2183161306dc0f484e1b341fb902613645068c7637b8f0d5117413d509e23",
-            "participantAcceptanceCount": 2,
-            "participantAcceptanceRoot": "398bf1bbacd75278d09a1829c64d65b5743e98e2eb94372f4c92dacf6af4678d",
-            "reservationCount": 2,
-            "reservationRoot": "5568169d269d465c3e802cb5a83b1e644a5d541578bb312d94c538b352aa2a80",
-            "roundCoreDigest": "c5fccbdb73549657b7efa6171a6a8b4eaded4018d1aa6c088d525a9bd5f289bb",
+            "inputManifestDigest": "05b3abf2579a5eb66403cd78be557fd860633a1fe2103c7642030defe32c657f",
+            "intentProgress": [
+              {
+                "activeEffectSlotId": "05b8d4ce32a7760f251d095add2cee0da6dcdd397007b7924a1a17f9b18cd699",
+                "ambiguityCount": 0,
+                "attemptCount": 1,
+                "intentDigest": "362eda84015a38d5685d0ab7b044a3b71acb5da22a13914fb141495b57e4b56f",
+                "intentId": "intent-first",
+                "noEffectCount": 0,
+                "reconciliationCount": 0
+              }
+            ],
+            "lastTransitionDigest": "96dea9c85767eb30de6f57199699bde80f81427435bbc77482c5d106955a7379",
+            "outputManifestDigest": "ca6a43f375a476724d44ba170b1fb45746e92f22c18ff77399bf70ea1f833d0f",
+            "participantAcceptanceCount": 1,
+            "participantAcceptanceRoot": "036a27ced5fa099a34c38ed088a111984afdbfb741ee8bf5a8937df084ea48a8",
+            "reservationCount": 1,
+            "reservationRoot": "2ad536b66465e271958b6a9d55bb0b29ea4c8c76316016683a366cead1da2bae",
+            "roundCoreDigest": "8966afcf174acf5d5cdadb8a07fe0d2be786c5d27dde1f9c10df34b0d767f538",
             "roundId": "round-1",
             "rowVersion": 5,
             "schema": "chio.clearing.round-lifecycle.v1",
-            "state": "satisfied"
+            "state": "dispatching"
           }
         },
-        "stateDigest": "1c6d04779d4657b1d669d2b8c477c6c9fb485321032dfc3fd1ea9a3b04d75a98",
-        "trustedClockHighWater": 120004
+        "stateDigest": "63f1e9281380ca45406a9cf12cd607e9889311105dfddd257f19e20c529695b0",
+        "trustedClockHighWater": 504
+      },
+      "preparedEffect": {
+        "actionDigest": "385852988e56a6ca5f2f5c79a4815882770fad2b8677e533a8c55cf623be9936",
+        "authorization": {
+          "mode": "direct"
+        },
+        "effectSlotDigest": "a857a8759d654910d6e721b814a4fa4034438abb32b98cf90e98863988d9ab1c",
+        "effectSlotId": "05b8d4ce32a7760f251d095add2cee0da6dcdd397007b7924a1a17f9b18cd699",
+        "operationId": "034cbde8fe48069feab11cd0fe21b22e5d0bb4d6939bbb61b22a55774495dd42"
       },
       "resourceKey": {
         "resourceFamily": "clearing_round",
         "resourceId": "round-1",
         "scopeId": "clearing-governance"
       },
-      "transitionProofDigest": "82f955279a4a917b9a0d33a46dd3047b2a9fb356c5d8af585464ee44940041b0"
+      "transitionProofDigest": "96dea9c85767eb30de6f57199699bde80f81427435bbc77482c5d106955a7379"
     },
     {
-      "expectedHeadDigest": "2562100a8c5a42d587b41ab2a2db88dd5435fea5212a6d29dd9018c988082fc3",
       "nextHead": {
         "anchorId": "anchor-1",
-        "headVersion": 5,
-        "lifecycleFence": 3,
-        "lifecycleState": "clearing_satisfied",
+        "effectIdempotencyKey": "3844ff528989dfc78386f4ec8853089ae31477fd00e4b3c9d9598b0219b0dd27",
+        "headVersion": 1,
+        "lifecycleFence": 1,
+        "lifecycleState": "ready",
         "namespace": "economy-prod",
-        "predecessorDigest": "2562100a8c5a42d587b41ab2a2db88dd5435fea5212a6d29dd9018c988082fc3",
+        "operationId": "034cbde8fe48069feab11cd0fe21b22e5d0bb4d6939bbb61b22a55774495dd42",
         "resourceKey": {
-          "resourceFamily": "obligation_disposition",
-          "resourceId": "10ce1174462cdf64208de1f53f7de491c437ec66d11000256385c618d188bb4b",
+          "resourceFamily": "effect_slot",
+          "resourceId": "05b8d4ce32a7760f251d095add2cee0da6dcdd397007b7924a1a17f9b18cd699",
           "scopeId": "clearing-governance"
         },
-        "resourceVersion": 6,
+        "resourceVersion": 1,
         "schema": "chio.economy.resource-head.v1",
         "state": {
           "storage": "inline",
           "value": {
-            "atomDigest": "964611b361b667aad0fc800063572468858a2ee937225a85204940bcebdc92de",
-            "disposition": {
-              "kind": "clearing_satisfied",
-              "round_id": "round-1",
-              "satisfaction_digest": "d34fd8097060e4b56b4c398a1534ac09c121e75e493fd88648d533614cbd80a1"
+            "actionDigest": "385852988e56a6ca5f2f5c79a4815882770fad2b8677e533a8c55cf623be9936",
+            "admissionHandoff": {
+              "lifecycleFence": 9,
+              "operationVersion": 6,
+              "state": "dispatch_committed",
+              "storeFence": {
+                "lease_id": "lease-1",
+                "owner_epoch": 3,
+                "store_uuid": "store-1"
+              }
             },
-            "lastTransition": {
-              "authority_digest": "061e5508c7cdef0e89ad7146f220bb3b3f263ef9a635857529df57cde4137840",
-              "kind": "satisfy_clearing",
-              "round_id": "round-1",
-              "satisfaction_digest": "d34fd8097060e4b56b4c398a1534ac09c121e75e493fd88648d533614cbd80a1"
+            "anchorId": "anchor-1",
+            "effectKind": "settlement_dispatch",
+            "idempotencyKey": "3844ff528989dfc78386f4ec8853089ae31477fd00e4b3c9d9598b0219b0dd27",
+            "namespace": "economy-prod",
+            "operationId": "034cbde8fe48069feab11cd0fe21b22e5d0bb4d6939bbb61b22a55774495dd42",
+            "parametersDigest": "362eda84015a38d5685d0ab7b044a3b71acb5da22a13914fb141495b57e4b56f",
+            "request": {
+              "requestBindingDigest": "fb323baa255ed7b67a448601a4156fc8cbd2b567325b48c5099e00a8bbee5548",
+              "requestId": "request-first",
+              "requestNamespaceDigest": "15cbda58bffdc194ce9011ccffa0583ffd03b586fe124fcef9d936c68c6f3845"
             },
-            "lifecycleFence": 3,
-            "obligationId": "10ce1174462cdf64208de1f53f7de491c437ec66d11000256385c618d188bb4b",
-            "schema": "chio.obligation.disposition.v1",
-            "version": 3
+            "resourceHeadDigest": "918c74adde38ee4c082aa7d5a25404917046e9fc237472f84da31525cfe6e279",
+            "resourceKey": {
+              "resourceFamily": "clearing_round",
+              "resourceId": "round-1",
+              "scopeId": "clearing-governance"
+            },
+            "schema": "chio.economy.effect-slot.v1",
+            "slotId": "05b8d4ce32a7760f251d095add2cee0da6dcdd397007b7924a1a17f9b18cd699",
+            "state": "ready",
+            "target": {
+              "qualificationDigest": "ab04e03f6ec6ebc4286422612a8b857f99d4c8d90406f2ad486e36f3ae6c6872",
+              "targetId": "settlement-rail",
+              "targetKeyEpoch": 2
+            }
           }
         },
-        "stateDigest": "ddf4623f06c3cc42adf1d2bd4e2d3ed2ead82a1196f140a712b165be14147684",
-        "trustedClockHighWater": 120004
+        "stateDigest": "e0f4382365c88ba3f628a3ce3ab23171977a46a5f8c22dd49b13c8792ae8d60c",
+        "trustedClockHighWater": 504
       },
       "resourceKey": {
-        "resourceFamily": "obligation_disposition",
-        "resourceId": "10ce1174462cdf64208de1f53f7de491c437ec66d11000256385c618d188bb4b",
+        "resourceFamily": "effect_slot",
+        "resourceId": "05b8d4ce32a7760f251d095add2cee0da6dcdd397007b7924a1a17f9b18cd699",
         "scopeId": "clearing-governance"
       },
-      "transitionProofDigest": "82f955279a4a917b9a0d33a46dd3047b2a9fb356c5d8af585464ee44940041b0"
+      "transitionProofDigest": "96dea9c85767eb30de6f57199699bde80f81427435bbc77482c5d106955a7379"
     },
     {
-      "expectedHeadDigest": "9460b8870c63ec819c070861f26ad6f8a86b571ff98a2cffb90a69d977205a6d",
+      "expectedHeadDigest": "7928c39c322391fde5caab87e9111bbb6e75f9f95388aab15d279c1a6cb14645",
       "nextHead": {
         "anchorId": "anchor-1",
         "headVersion": 5,
-        "lifecycleFence": 3,
-        "lifecycleState": "clearing_satisfied",
+        "lifecycleFence": 2,
+        "lifecycleState": "clearing_reserved",
         "namespace": "economy-prod",
-        "predecessorDigest": "9460b8870c63ec819c070861f26ad6f8a86b571ff98a2cffb90a69d977205a6d",
+        "predecessorDigest": "7928c39c322391fde5caab87e9111bbb6e75f9f95388aab15d279c1a6cb14645",
         "resourceKey": {
           "resourceFamily": "obligation_disposition",
           "resourceId": "93ea4aa60517497f9fcb3c7bbf517759e41e5f513e6d82677cadb8e9ee32df7b",
@@ -125,33 +220,31 @@
         "state": {
           "storage": "inline",
           "value": {
-            "atomDigest": "62615150fdc9d4de7c98ddb2fd75e78531e5873dc0d29d242f083844b446f222",
+            "atomDigest": "f10d6066cdbbb88b91231f352de73aaf381d3a0f978c58a858b29f8ec74c6916",
             "disposition": {
-              "kind": "clearing_satisfied",
-              "round_id": "round-1",
-              "satisfaction_digest": "d34fd8097060e4b56b4c398a1534ac09c121e75e493fd88648d533614cbd80a1"
+              "kind": "clearing_reserved",
+              "round_id": "round-1"
             },
             "lastTransition": {
-              "authority_digest": "061e5508c7cdef0e89ad7146f220bb3b3f263ef9a635857529df57cde4137840",
-              "kind": "satisfy_clearing",
-              "round_id": "round-1",
-              "satisfaction_digest": "d34fd8097060e4b56b4c398a1534ac09c121e75e493fd88648d533614cbd80a1"
+              "authority_digest": "e33a4aca07b961a073ea5e5ad1b4651378a468d40981abd4e2abe677378c18f9",
+              "kind": "reserve_clearing",
+              "round_id": "round-1"
             },
-            "lifecycleFence": 3,
+            "lifecycleFence": 2,
             "obligationId": "93ea4aa60517497f9fcb3c7bbf517759e41e5f513e6d82677cadb8e9ee32df7b",
             "schema": "chio.obligation.disposition.v1",
-            "version": 3
+            "version": 2
           }
         },
-        "stateDigest": "2dc936d0815b37bf2ce129b168c8d23b02434d8d9dd08c3382b609c2e88d513c",
-        "trustedClockHighWater": 120004
+        "stateDigest": "44d29a724585d57d76bb004f0ab52e18cf2a1fa6a53448f72846a994976ce39f",
+        "trustedClockHighWater": 504
       },
       "resourceKey": {
         "resourceFamily": "obligation_disposition",
         "resourceId": "93ea4aa60517497f9fcb3c7bbf517759e41e5f513e6d82677cadb8e9ee32df7b",
         "scopeId": "clearing-governance"
       },
-      "transitionProofDigest": "82f955279a4a917b9a0d33a46dd3047b2a9fb356c5d8af585464ee44940041b0"
+      "transitionProofDigest": "96dea9c85767eb30de6f57199699bde80f81427435bbc77482c5d106955a7379"
     }
   ]
 }

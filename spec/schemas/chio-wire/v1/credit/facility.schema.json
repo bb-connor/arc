@@ -35,8 +35,7 @@
         "prerequisites",
         "schema",
         "scorecard",
-        "supportBoundary",
-        "terms"
+        "supportBoundary"
       ],
       "properties": {
         "disposition": {
@@ -46,10 +45,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "agentSubject",
-            "capabilityId",
-            "toolName",
-            "toolServer"
+            "agentSubject"
           ],
           "properties": {
             "agentSubject": {
@@ -58,11 +54,60 @@
             "capabilityId": {
               "type": "string"
             },
+            "decisionLimit": {
+              "type": "integer"
+            },
+            "receiptLimit": {
+              "type": "integer"
+            },
             "toolName": {
               "type": "string"
             },
             "toolServer": {
               "type": "string"
+            }
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "description",
+              "evidenceRefs"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "evidenceRefs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "locator",
+                    "referenceId"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "locator": {
+                      "type": "string"
+                    },
+                    "referenceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
             }
           }
         },
@@ -111,7 +156,7 @@
             "matchingDecisions",
             "matchingReceipts",
             "mixedCurrencyBook",
-            "overallScorePpm",
+            "overallScore",
             "probationary",
             "returnedDecisions",
             "returnedReceipts"
@@ -141,8 +186,8 @@
             "mixedCurrencyBook": {
               "type": "boolean"
             },
-            "overallScorePpm": {
-              "type": "integer"
+            "overallScore": {
+              "type": "number"
             },
             "probationary": {
               "type": "boolean"
@@ -224,6 +269,9 @@
     },
     "schema": {
       "const": "chio.credit.facility.v1"
+    },
+    "supersedesFacilityId": {
+      "type": "string"
     }
   }
 }

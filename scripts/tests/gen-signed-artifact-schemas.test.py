@@ -52,12 +52,13 @@ def wrapper_ids(*ids: str) -> str:
     return f"KNOWN_SIGNED_ARTIFACT_SCHEMAS: frozenset[str] = frozenset(\n    {{\n{lines}    }}\n)\n"
 
 
-def tree(root: Path, entries, examples: dict[str, object], allow: dict | None = None) -> None:
+def tree(root: Path, entries, examples: dict[str, object], allow: dict | None = None, keep: list | None = None) -> None:
     files: dict[str, object] = {
         "spec/schemas/signed-artifact-schemas.json": {
             "schema": "chio.signed-artifact-schemas.v1",
             "artifacts": entries,
             "secretShapedMembers": allow or {},
+            "keepCutover": {"$comment": "self-test", "ids": keep or []},
         },
         "spec/schemas/registry.json": {"schema": "chio.signed_artifact_registry.v1", "artifacts": [HAND_ROW]},
         "spec/schemas/chio-wire/v1/hand.schema.json": {"type": "object"},
@@ -231,6 +232,18 @@ if schema["properties"]["offer_id"] != {"type": ["null", "string"]} or schema.ge
 again = run(root, "--import-captures", str(captures))
 if again.returncode != 0 or run(root, "--check").returncode != 0:
     failures.append("import: a second import is not a no-op")
+kept_dir = tempfile.TemporaryDirectory()
+kept_root = Path(kept_dir.name)
+tree(kept_root, [entry()], {"hand.json": {"schema": "chio.work-offer.v1", "offer_id": "h"}}, keep=["chio.work-offer.v1"])
+kept = run(kept_root, "--import-captures", str(captures))
+if kept.returncode != 0 or sorted(p.name for p in (kept_root / OFFER).glob("*.json")) != ["hand.json"]:
+    failures.append(f"import: a keepCutover id took recorded bodies\n{kept.stderr}")
+for bad_keep in (["chio.missing.v1"], ["chio.work-offer.v1", "chio.work-offer.v1"]):
+    tree(kept_root, [entry()], {"hand.json": {"schema": "chio.work-offer.v1", "offer_id": "h"}}, keep=bad_keep)
+    refused = run(kept_root)
+    if refused.returncode != 1 or "keepCutover" not in refused.stderr:
+        failures.append(f"keepCutover: accepted {bad_keep}\n{refused.stderr}")
+kept_dir.cleanup()
 tampered = captures / "chio.work-offer.v1" / ("0" * 64 + ".json")
 tampered.write_text("{}", encoding="utf-8")
 bad = run(root, "--import-captures", str(captures))

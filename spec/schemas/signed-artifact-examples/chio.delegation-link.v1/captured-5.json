@@ -10,9 +10,8 @@
       "type": "add_constraint"
     }
   ],
-  "capability_id": "cap-parent",
-  "delegatee": "4881e1a58983561e5122944d625cf241ea4baf23ac8172c4d7c50ffce68aa493",
-  "delegator": "5cce086fd1bd9c032f82a84a769f21702c72657998a237bc45c93b92826fa90f",
-  "scope_hash": "3bbf5d2928c8bbd9866b3ff305880e551f771b739f1780d3b56d4d04e08f1b1d",
-  "timestamp": 1710000000
+  "capability_id": "snapshot-parent",
+  "delegatee": "d1f36f7711e2db889230785f9a478f9ca06463cd8f872aa6b698d1ffbad0a85f",
+  "delegator": "b2a095c86eafd130ea49646c3db51e312d8acb6daee07c4b811c8c847f782887",
+  "timestamp": 100
 }

@@ -5,7 +5,7 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "accepted_bid_ref",
+    "accepted_bid_envelope_sha256",
     "accepted_price",
     "authoritative_payment_operation_id",
     "buyer",
@@ -21,11 +21,11 @@
     "realized_spend",
     "recorded_at",
     "schema",
-    "seller_backing_ref",
-    "venue_admission_ref"
+    "seller_backing_envelope_sha256",
+    "venue_admission_envelope_sha256"
   ],
   "properties": {
-    "accepted_bid_ref": {
+    "accepted_bid_envelope_sha256": {
       "type": "string"
     },
     "accepted_price": {
@@ -99,10 +99,10 @@
     "schema": {
       "const": "chio.finding.purchase-record.v1"
     },
-    "seller_backing_ref": {
+    "seller_backing_envelope_sha256": {
       "type": "string"
     },
-    "venue_admission_ref": {
+    "venue_admission_envelope_sha256": {
       "type": "string"
     }
   }

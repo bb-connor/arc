@@ -5,8 +5,10 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "effectiveScorePpm",
+    "acceptedImportedSignalCount",
+    "effectiveScore",
     "expiresAt",
+    "importedSignalCount",
     "issuedAt",
     "issuerOperatorId",
     "probationary",
@@ -20,8 +22,8 @@
     "acceptedImportedSignalCount": {
       "type": "integer"
     },
-    "effectiveScorePpm": {
-      "type": "integer"
+    "effectiveScore": {
+      "type": "number"
     },
     "expiresAt": {
       "type": "integer"
@@ -49,7 +51,7 @@
         "composite_score",
         "computed_at",
         "delegation_hygiene",
-        "effective_weight_sum_ppm",
+        "effective_weight_sum",
         "history_depth",
         "incident_correlation",
         "least_privilege",
@@ -73,14 +75,14 @@
               "additionalProperties": false,
               "required": [
                 "state",
-                "value_ppm"
+                "value"
               ],
               "properties": {
                 "state": {
                   "type": "string"
                 },
-                "value_ppm": {
-                  "type": "integer"
+                "value": {
+                  "type": "number"
                 }
               }
             },
@@ -97,14 +99,14 @@
           "additionalProperties": false,
           "required": [
             "state",
-            "value_ppm"
+            "value"
           ],
           "properties": {
             "state": {
               "type": "string"
             },
-            "value_ppm": {
-              "type": "integer"
+            "value": {
+              "type": "number"
             }
           }
         },
@@ -127,14 +129,14 @@
               "additionalProperties": false,
               "required": [
                 "state",
-                "value_ppm"
+                "value"
               ],
               "properties": {
                 "state": {
                   "type": "string"
                 },
-                "value_ppm": {
-                  "type": "integer"
+                "value": {
+                  "type": "number"
                 }
               }
             },
@@ -146,14 +148,14 @@
               "additionalProperties": false,
               "required": [
                 "state",
-                "value_ppm"
+                "value"
               ],
               "properties": {
                 "state": {
                   "type": "string"
                 },
-                "value_ppm": {
-                  "type": "integer"
+                "value": {
+                  "type": "number"
                 }
               }
             },
@@ -162,14 +164,14 @@
               "additionalProperties": false,
               "required": [
                 "state",
-                "value_ppm"
+                "value"
               ],
               "properties": {
                 "state": {
                   "type": "string"
                 },
-                "value_ppm": {
-                  "type": "integer"
+                "value": {
+                  "type": "number"
                 }
               }
             },
@@ -178,20 +180,20 @@
               "additionalProperties": false,
               "required": [
                 "state",
-                "value_ppm"
+                "value"
               ],
               "properties": {
                 "state": {
                   "type": "string"
                 },
-                "value_ppm": {
-                  "type": "integer"
+                "value": {
+                  "type": "number"
                 }
               }
             }
           }
         },
-        "effective_weight_sum_ppm": {
+        "effective_weight_sum": {
           "type": "integer"
         },
         "history_depth": {
@@ -215,14 +217,14 @@
               "additionalProperties": false,
               "required": [
                 "state",
-                "value_ppm"
+                "value"
               ],
               "properties": {
                 "state": {
                   "type": "string"
                 },
-                "value_ppm": {
-                  "type": "integer"
+                "value": {
+                  "type": "number"
                 }
               }
             },
@@ -240,14 +242,14 @@
               "additionalProperties": false,
               "required": [
                 "state",
-                "value_ppm"
+                "value"
               ],
               "properties": {
                 "state": {
                   "type": "string"
                 },
-                "value_ppm": {
-                  "type": "integer"
+                "value": {
+                  "type": "number"
                 }
               }
             },
@@ -272,14 +274,14 @@
               "additionalProperties": false,
               "required": [
                 "state",
-                "value_ppm"
+                "value"
               ],
               "properties": {
                 "state": {
                   "type": "string"
                 },
-                "value_ppm": {
-                  "type": "integer"
+                "value": {
+                  "type": "number"
                 }
               }
             }
@@ -301,14 +303,14 @@
               "additionalProperties": false,
               "required": [
                 "state",
-                "value_ppm"
+                "value"
               ],
               "properties": {
                 "state": {
                   "type": "string"
                 },
-                "value_ppm": {
-                  "type": "integer"
+                "value": {
+                  "type": "number"
                 }
               }
             }
@@ -330,14 +332,14 @@
               "additionalProperties": false,
               "required": [
                 "state",
-                "value_ppm"
+                "value"
               ],
               "properties": {
                 "state": {
                   "type": "string"
                 },
-                "value_ppm": {
-                  "type": "integer"
+                "value": {
+                  "type": "number"
                 }
               }
             },
@@ -346,14 +348,14 @@
               "additionalProperties": false,
               "required": [
                 "state",
-                "value_ppm"
+                "value"
               ],
               "properties": {
                 "state": {
                   "type": "string"
                 },
-                "value_ppm": {
-                  "type": "integer"
+                "value": {
+                  "type": "number"
                 }
               }
             },
@@ -362,14 +364,14 @@
               "additionalProperties": false,
               "required": [
                 "state",
-                "value_ppm"
+                "value"
               ],
               "properties": {
                 "state": {
                   "type": "string"
                 },
-                "value_ppm": {
-                  "type": "integer"
+                "value": {
+                  "type": "number"
                 }
               }
             },
@@ -381,14 +383,14 @@
               "additionalProperties": false,
               "required": [
                 "state",
-                "value_ppm"
+                "value"
               ],
               "properties": {
                 "state": {
                   "type": "string"
                 },
-                "value_ppm": {
-                  "type": "integer"
+                "value": {
+                  "type": "number"
                 }
               }
             }
@@ -408,14 +410,14 @@
               "additionalProperties": false,
               "required": [
                 "state",
-                "value_ppm"
+                "value"
               ],
               "properties": {
                 "state": {
                   "type": "string"
                 },
-                "value_ppm": {
-                  "type": "integer"
+                "value": {
+                  "type": "number"
                 }
               }
             },
@@ -427,14 +429,14 @@
               "additionalProperties": false,
               "required": [
                 "state",
-                "value_ppm"
+                "value"
               ],
               "properties": {
                 "state": {
                   "type": "string"
                 },
-                "value_ppm": {
-                  "type": "integer"
+                "value": {
+                  "type": "number"
                 }
               }
             }
@@ -456,14 +458,14 @@
               "additionalProperties": false,
               "required": [
                 "state",
-                "value_ppm"
+                "value"
               ],
               "properties": {
                 "state": {
                   "type": "string"
                 },
-                "value_ppm": {
-                  "type": "integer"
+                "value": {
+                  "type": "number"
                 }
               }
             }

@@ -1,38 +1,45 @@
 {
-  "agentId": "9051f6f4e22880b5068bf144611a030b717d6a24945020dc763c0d0884ab9573",
+  "agentId": "ae432c3e1c0789e5f1fe1cefec36263a26d25bbb65776bc671dd1022b3f8ca3f",
   "authContext": {
     "method": {
       "audience": "chio-mcp",
       "enterpriseIdentity": {
+        "attributeSources": {
+          "clientId": "client_id",
+          "principal": "sub"
+        },
         "clientId": "client-abc",
         "federationMethod": "jwt",
-        "principal": "oidc:https://issuer.example#sub:user-tenant-B",
-        "providerId": "provider-tenant-test",
+        "principal": "oidc:https://issuer.example#sub:user-123",
+        "providerId": "https://issuer.example",
         "providerKind": "oidc_jwks",
-        "subjectKey": "subject-key-tenant-B",
-        "tenantId": "tenant-B"
+        "sourceSubject": "user-123",
+        "subjectKey": "85a1eadf5a82d28b04592e60f3df2186dd855eb802c85f367dc6b96ebf19beef"
+      },
+      "federatedClaims": {
+        "clientId": "client-abc"
       },
       "issuer": "https://issuer.example",
       "kind": "o_auth_bearer",
-      "principal": "oidc:https://issuer.example#sub:user-tenant-B",
+      "principal": "oidc:https://issuer.example#sub:user-123",
       "scopes": [
-        "mcp:invoke"
+        "mcp:invoke",
+        "tools.read"
       ],
-      "subject": "user-tenant-B",
-      "token_fingerprint": "fp-tenant-B"
+      "subject": "user-123",
+      "token_fingerprint": "fc495c9db907f57cddb93c7d7558dff17252a10d4ce36bb99fae99ef98394ecb"
     },
-    "origin": "https://app.example",
     "transport": "streamable_http"
   },
-  "authContextHash": "1411b5900153390671806489ab8699190aef428c0e6f9541d0c72fb81ccf26fc",
-  "authEpoch": 2,
-  "authMethodHash": "824923493a2008ef8efe067f652cb9525b564989ae681b6fa30d45d5eb3f5242",
-  "id": "sess-KkunttTPnyGN_Byro_xNoQ:anchor:2:1411b5900153",
-  "issuedAt": 1797348201,
-  "kernelKey": "pk1.gpTCkfMCxLcAREkx7AApSbLzZsS6VXQWkjfR1ddftt_GfUh5YPsNBHxV5Q7isqsIbJIv-bIeb5w78axaab1Pk27A5ACyw-XGZcYvSrminlNctsR8h1C13wmL4Zc4zfkeIr61SJS9okpPxMbyTr9FOFGxcfqWn5bNSAa-ZpO3yd-HZeh0OddwSXEm5Q1dLgdTPin99_SAnTznKdcmg0ZWjg-amGs4vIJTktlek_sZfO_4c0pbKgw_tZxuEDH6rPz51UQejPdnLQTYI_jBltMuaHLvK4m2xPd3r8LoIJ6lIQchY7gs4n5bomoqWN7G6H4gLkErp29N5u36OED5k3HP8Q85swwGjB9XAxj4oKIPG--4hHPPXoEIBJwIfsy039NmI0hLK6NDZo-SUzXobfMFit9DENYH_50DPN7-ogLCYJ0Sm6IvlfTWn1EcUGSVM7101cPvIsLyFygEr5RHA4iaOPI3GO2jqK-9HvpR_qcCso1Vubn9fEc8G-tWSYn0xex6exQbAtrvDSl1ytQ-Ly-oGORt9xF7_zIwVDvxKTwA4QFzo-Nz-_-lMLFWKyjgwwXq6rHd_xtyqkQLG2LIaUjPmqdbgIit5UigiQSigeg5DcKX9WNKZdr__Vgp5w0xHZpo2MuEvoUu9CQLnkfhUrzIdo6m4bGSE13ADhZXJHk6EtYxFQG4n4zFqveIfjaICJEWftrPa92AFWn5wv8A3kh64ylw8RwWXCoXh4w9Sb8EIdvoq02kcxweJ38bHBPd5xSoWPnMACO0TUn9vh294TeCuCjlF-SxnMppwFizJPlrGO65oUTUrBS92e9tE7zE5aeGvFRe3ZcYJOArQ6tzRdHWtWMw0DD2I651NZv0PBDXBfoam7FBXR7zK8IqyWWGU2Psm3S6XRHf5eSiRrLC7HxhY9EFKoxlGKNTPsmRIEHquurJu79X6NDatyVr3fGxoYQORXD0yXlx3OkIjB4zBKjI0sfQDG33N606BmARzdfMzAM7NOdpC1Vv-6YeEQLo9J6vtNaZvu5DFawfFiits_zQr9VX5pEPvxbcKrL47Ub0zgPdejt3O9YhVwnzpciZGNWGDOg78Bs9hLkkrZMpzDsFrM7u04P4BNfFgw5m7BbwPTwAPbg9lUZJz-cBofinQnj6xR42u1Wd99my-L4964VwMZih1sEQIo43Emx1XJwolSXGODeOkMNdx389prWabFjhA-8rR9QDQNVaSjkbIoYNhRVRZ_jc_kyYMJsj3EjNluuLYg2dVEsDar8vTddEaxQVRQIEVymkNVAAEJRDvJ8uqxChAfj9f3IywZov6Qr9M5eG7HlQZkoaFLth8fjiaQ5_1c0qsO_Dkkd0PDWmxhVFC5IXOsWaaersBDDoKoMjTA_PjXp5uRyIZ7eOWG2phtAmtyxu1FuMyBrTq5w43ucwGHPdwdcHYInqk8baZhgjT2eSbCpC8qO7voVQZX3N_qjw6CfvR-9aRssPqJeE4FRdeH5g2sXkEK0CbL2Hk0V1icWwuqFmYVYAUmpeL48dQLVZ_pwuq-nsIj-nu_kEwiVaYGzcsKNqM4jYetCFgQMTB2JE80LK7PEajhyGEHod3a9ru3QPyAMt2BNvG9dOdzkvkFXW_xadDSAbZRtiYCSZZ2snUfIrR6tXjPVSNUv0z79OrmobqI_T_uJ_hGmP-YwFTC7IHNSZHAq6imS7o8eAOqLyG38igg4FSSebZp_L585eX1OhZpycN7P5owuphbClzOS1_6qhMQi16-y5XTi0yJk4xBxYwvAO0CrPYRMOJYfGWQfFblUVQTATlk3NPEsoLUPAL0wYU2d0IW33gHfhPC9Gj2hz_aS5xowr5D7UyeI4EDkxOaeMopNxG41GElxCGaNZFgmapnDix6ldhw1Hqfg3hb2DDi0hjvLhpcvJSrV7BMDNrLS4W35B9Dtl66VK4OL2D88QUa6Y65lHsvcmQwhit98lMZaagHP9DcBkC7KkAbQTiYw9SzFnWGINkWvyAN9iIgNL-6-rL5wOixU0-Sy99eMujcVJ6NkJHNB-teO-3FmAZDNWvNdzaq7OmcTpg4C_dkbubuyRsbI0SKo3lL1dxZqlKzkJX4bUNfgi5mCo6dagzZgEXqmRQqgXWggYDeEUuN-SLsUfU16AO6IYAHRlgihhnPmP9P6tnmNFTyxzL8y03JFLJyLcO5-EikutQZFLYO06d0STAUeCDZHMDePpQur_vKczNYRUsqESeW6XF7EZowbPgPcJwItLikni89jeQSgMOLusS6LyY9eDHfxM_9mX9IPIWhRukRI21S4FfHXfYtaVCwiHA2jjQQY8kIM6wwctyekV9FeXrRd6zW8JKLkrjIUfiNIVOIcopdtAGn6AYZQuTlRQT6JgfUfphdmT949_gtuF9hJ9XE1fxHwg3w9zpDz8ohcom5wSs8SAYEqfHr950h14tsRab32odD7FjwmgcpjhBPtjgPAoUsWTvxd3Wz49j90Q2NnN_EVsPvasAh7hkf3JCJoRjCHpDH7ldOmiN3akCJ0LLil3hvcdSEOS_30s8psOSNK4d72IpP8pH9z4KwMTWaBiuQWlKGqEbREP0MZZ1ZNUZt7xbGPTMB13LQTm3QUH2L3pCWAsE6Z4IBZsOlNPvjPC71f9NAuZQlYODFLDJV7RjyAgMa4TBkn3uBWgt1uMHY2SZFmkCePSDnlZqmiO_WzTaQTjTDRgF2vpzzRaqDMwY-rJvhcNdKUbCCbseSF6o2eKtt8Dk-kCbP80KLNyr5vsd8GPjHXnmTZBmGeGNAQJlylE3NrRFUHR5MLdOYsiUlTTXo5Ye_JK4LVMtO9yb6YcRwe2rUfvbUUUZS_sdh0t7WnI35AMVSeAiXVrCIb1AgKEZ4DFNZ0iLos2SMNkyVMldY7ZFmcmjZxhvJWEoGTjwCLvGAO5bY67LIiZ7xDzAmS4GVsnu7zr9G-qQ2lBIUAndEbwNF2xGoGqmVSdgtyiWCVf5ps72eh3h4-zb296nI3mrF3ciS0D-1e8iLrAV8xEEg8sGIok3w1cqVUm1HOHLQzgsuBoIgF-1ooKO0PDUnwQjakcVzdWRqhdsTWmpkt_0XRTbIwbsCKGY99tArhL5MRAFdsVOoM6ScOaS8s03zTN1AjvDKgDixrCiWU5LxKEvItW0sHARZXQ6L0E3cAc5CLd8yZN1pqA7o-eEknrwbMmNCO3iF28c4RiQL3JiYo1-KurpCw03DwKtJz-N4n-1VqtYdKCKBeB9PqYAfdICYdvGlU7DX_iOlBNjrDPDIMbpm7CN6iAbC9ZQ7nLQ8T5SnEQe-nEa0zMBqL_AqpONuuXxy1XkaeNVQhFcfaGe_j4-afVass03xg0oXZuA2ZrysPHmJQKDtpeo6BvOP97xzrrjiFZewdE2h2ipznMEvvezGK0zYfN8wtyM5NggDLU91-EJRGqMP1ydV56yQOtQ-cXsrG_",
+  "authContextHash": "68733fd5cf08ed9d042c5ca318aa66891c549a24e00783c8079cc398f2edc3d3",
+  "authEpoch": 1,
+  "authMethodHash": "337954a0d8aaa3409fa96832d83894dd41d12be84fb7b05d9012293a5908779d",
+  "id": "sess-restore-dbe0a109e45418c0:anchor:1:68733fd5cf08",
+  "issuedAt": 1793196111,
+  "kernelKey": "55c56d4216760aacb930d0ef6624a8a6aeb33db7196b8f7fb97acc111b83f559",
   "proofBinding": {
-    "tokenFingerprint": "fp-tenant-B"
+    "tokenFingerprint": "fc495c9db907f57cddb93c7d7558dff17252a10d4ce36bb99fae99ef98394ecb"
   },
   "schema": "chio.session_anchor.v1",
-  "sessionId": "sess-KkunttTPnyGN_Byro_xNoQ"
+  "sessionId": "sess-restore-dbe0a109e45418c0"
 }

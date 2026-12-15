@@ -1,23 +1,25 @@
 {
-  "allocation_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-  "block_hash": "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "allocation_id": "9de1fce0b7a07a080f8ccbf37514930142bf0897c4537ce94868aa01861e2be1",
+  "block_hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "block_number": 21000000,
-  "chain_id": "eip155:8453",
+  "chain_id": "chio-devnet",
   "currency": "USD",
   "finality_policy": "confirmations>=64",
-  "held_amount": 120000,
-  "locked_amount": 500000,
-  "observed_at": 1750090000,
+  "held_amount": 0,
+  "identity_registry_record": "registry/operators/venue-42",
+  "locked_amount": 5000,
+  "observed_at": 1750086401,
   "observed_finality": {
     "confirmations": {
       "depth": 96
     }
   },
-  "operator_key_id": "1c441f51b56027a20fba378326ed04e948af8f7c25aa97ff1e6153d88b4e8500",
+  "operator_key_epoch": 1,
+  "operator_key_hash": "0x0791868d8f29ea735f26a17a9aea038cd4255baac26eac5a74e58a07ed2f1975",
   "schema": "chio.finding.finalized-bond-snapshot.v1",
-  "seller": "f4851e0374d6256b39346f41c52638adcd64828e1dcaccf80368df38db3116f5",
+  "seller": "511c34a1a2cb521df16bb246b8de8e7997ce235c7e76b22a3d7503a24819dd8a",
   "slashed_amount": 0,
-  "snapshot_id": "ef728286d06d7c0d7e08c381805ac8655e1eae9ed9eba39a6a2e507470c24dce",
-  "vault_contract": "0x00000000000000000000000000000000000000bd",
-  "vault_id": "vault-42"
+  "snapshot_id": "cd921e26cc70669ea2cc7f24dd428944af9c7860af8ad185381208efe30c7a39",
+  "vault_contract": "vault:finding-collateral",
+  "vault_id": "vault-01"
 }

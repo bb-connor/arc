@@ -13,7 +13,7 @@
     "observedAt",
     "publishedAt",
     "schema",
-    "severityPpm",
+    "severity",
     "subjectKey"
   ],
   "properties": {
@@ -61,8 +61,8 @@
     "schema": {
       "const": "chio.portable-negative-event.v1"
     },
-    "severityPpm": {
-      "type": "integer"
+    "severity": {
+      "type": "number"
     },
     "subjectKey": {
       "type": "string"

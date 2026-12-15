@@ -1,10 +1,14 @@
 {
   "challenge": {
-    "expiresAt": "2024-03-09T16:05:50Z",
-    "issuedAt": "2024-03-09T16:00:50Z",
-    "nonce": "nonce-456",
+    "challengeId": "43c96581ee48f60266b06c0051dfbd69faeec7a45b6614aed7a4f974406687bd",
+    "expiresAt": "2026-10-28T13:02:33Z",
+    "issuedAt": "2026-10-28T12:52:33Z",
+    "nonce": "cf4e37b8358e13d2ac48de3dd17fb881db62a40d7bb38177f1ca8ac0a880c1b6",
+    "policyRef": {
+      "policyId": "admission"
+    },
     "schema": "chio.agent-passport-presentation-challenge.v1",
-    "verifier": "https://rp.example.com"
+    "verifier": "https://verifier.example.test"
   },
   "passport": {
     "credentials": [
@@ -14,55 +18,47 @@
           "https://chio.world/credentials/v1"
         ],
         "credentialSubject": {
-          "id": "did:chio:5cce086fd1bd9c032f82a84a769f21702c72657998a237bc45c93b92826fa90f",
+          "id": "did:chio:e28a8970753332bd72fef413e6b0b2ef1b4aadda7aa2c141f233712a6876b351",
           "metrics": {
             "boundary_pressure": {
               "deny_ratio": {
-                "state": "known",
-                "value_ppm": 100000
+                "state": "unknown"
               },
-              "policies_observed": 1,
-              "receipts_observed": 3
+              "policies_observed": 0,
+              "receipts_observed": 0
             },
             "composite_score": {
-              "state": "known",
-              "value_ppm": 820000
+              "state": "unknown"
             },
-            "computed_at": 1710000000,
+            "computed_at": 1793191953,
             "delegation_hygiene": {
               "budget_reduction_rate": {
-                "state": "known",
-                "value_ppm": 1000000
+                "state": "unknown"
               },
-              "delegations_observed": 1,
+              "delegations_observed": 0,
               "scope_reduction_rate": {
-                "state": "known",
-                "value_ppm": 1000000
+                "state": "unknown"
               },
               "score": {
-                "state": "known",
-                "value_ppm": 900000
+                "state": "unknown"
               },
               "ttl_reduction_rate": {
-                "state": "known",
-                "value_ppm": 1000000
+                "state": "unknown"
               }
             },
-            "effective_weight_sum_ppm": 900000,
+            "effective_weight_sum": 0,
             "history_depth": {
-              "active_days": 3,
+              "active_days": 0,
               "activity_ratio": {
-                "state": "known",
-                "value_ppm": 1000000
+                "state": "unknown"
               },
-              "first_seen": 1709900000,
-              "last_seen": 1710000000,
-              "receipt_count": 3,
+              "first_seen": null,
+              "last_seen": null,
+              "receipt_count": 0,
               "score": {
-                "state": "known",
-                "value_ppm": 700000
+                "state": "unknown"
               },
-              "span_days": 3
+              "span_days": 0
             },
             "incident_correlation": {
               "incidents_observed": null,
@@ -71,81 +67,63 @@
               }
             },
             "least_privilege": {
-              "capabilities_observed": 1,
+              "capabilities_observed": 0,
               "score": {
-                "state": "known",
-                "value_ppm": 800000
+                "state": "unknown"
               }
             },
             "reliability": {
               "cancellation_rate": {
-                "state": "known",
-                "value_ppm": 0
+                "state": "unknown"
               },
               "completion_rate": {
-                "state": "known",
-                "value_ppm": 1000000
+                "state": "unknown"
               },
               "incompletion_rate": {
-                "state": "known",
-                "value_ppm": 0
+                "state": "unknown"
               },
-              "receipts_observed": 3,
+              "receipts_observed": 0,
               "score": {
-                "state": "known",
-                "value_ppm": 950000
+                "state": "unknown"
               }
             },
             "resource_stewardship": {
               "average_utilization": {
-                "state": "known",
-                "value_ppm": 600000
+                "state": "unknown"
               },
-              "capped_grants_observed": 1,
+              "capped_grants_observed": 0,
               "fit_score": {
-                "state": "known",
-                "value_ppm": 900000
+                "state": "unknown"
               }
             },
             "specialization": {
-              "distinct_tools": 2,
+              "distinct_tools": 0,
               "score": {
-                "state": "known",
-                "value_ppm": 500000
+                "state": "unknown"
               }
             },
-            "subject_key": "5cce086fd1bd9c032f82a84a769f21702c72657998a237bc45c93b92826fa90f"
+            "subject_key": "e28a8970753332bd72fef413e6b0b2ef1b4aadda7aa2c141f233712a6876b351"
           }
         },
         "evidence": {
-          "checkpointRoots": [
-            "abc123"
-          ],
-          "lineageRecords": 1,
+          "checkpointRoots": [],
+          "lineageRecords": 0,
           "query": {
-            "since": 1709900000,
-            "until": 1710000000
+            "until": 1793191953
           },
-          "receiptCount": 3,
-          "receiptIds": [
-            "rcpt-1",
-            "rcpt-2",
-            "rcpt-3"
-          ],
-          "receiptLogUrls": [
-            "https://trust.example.com/v1/receipts"
-          ],
+          "receiptCount": 0,
+          "receiptIds": [],
           "uncheckpointedReceipts": 0
         },
-        "expirationDate": "2024-03-10T16:00:00Z",
-        "issuanceDate": "2024-03-09T16:00:00Z",
-        "issuer": "did:chio:36eb3afbe289b9b16a7f89d0a911085b44b3147dfed1e5976b5a46bd4555865f",
+        "expirationDate": "2026-10-28T14:52:33Z",
+        "issuanceDate": "2026-10-28T12:51:33Z",
+        "issuer": "did:chio:d4eec1869fb1b8a4e817516ad5a931557cb56805c3eb16e8f3a803d647df7869",
         "proof": {
-          "created": "2024-03-09T16:00:00Z",
+          "created": "2026-10-28T12:51:33Z",
           "proofPurpose": "assertionMethod",
-          "proofValue": "sig1.rgxdJCZJwT4S-in_VOozKH5-4p2vWG5dLd9WKMv_uxtpseEUYlnSSvWpdngES7MguO_mm6SFEc4pBSVoKl8ej-aVrzEqo77YKPgwfPasRBmcI1KVKt0yPt1ONgzl9obYB4nmukR_u-lBATvYVFb3mdHSzvMBnxhOm83hGJsGPSjeIUYwG7yXho8itHAzZTEVw2N07Ghwo1gQJE8Zj0X3dhAxF0X0Fa4oT-3wuJbv0b3UMslqX9yJY3dTHvFHkW0Wzh_JnIgTgptb9vzzErNeh_9HGWNIsJLbt1yX8J_mx9Bn1petXPSm7WDKM_q1Df8O2win5I3HS64GEr8f80TRSAuLgRrzIB9Af2sVaBwj9r-a3nEsSwk8ZFm9_nW70MHTHN7dEPU9nvDJDL8wxPXPquKAHaB4zLI5nu6xyS7-5BT0h5KSlS0t8UfcqMZoICpmPFolOlLmRDjkP_GHTkerTW2O0whLfw3MjEjhDkAVdAPrYcs1ULealb_tfyw-T5MNVlR5M0MTk3uVqvZcdXY35L6HH8gaI7_leXn_I2AKwIoMkFAezuTFhpCUzv9jF8PjE-hjsZL8XxFKzWUaXKpwIyGo9DiOj1wzgWenA3-2ZD1gRHZPsIsnW6tkE6Q6Lc7G4r0suMLy7F0m0qjoZ3kKCFp6rqCPv8k7EXm4E8n0GI3t9YDlOyIpER7J1w6tcj_gasrCmV_Cj905IEjmXx56fZar5JVna6UTnSPVn90mIemy0nKzE9WQdnlKIrFHuks_cE1gjTTIonkW4O-SUkJCLd4bp3By_RWyDC5g8xvGIFYHE9WhItwpnmQW55aPmjlRf_OFSF7Rw7XxeWD1jsFVUODOtX8tgRWowK-vBb-JRLEnxzqwG5euiirU3Tffd8YGXdMYtKbM7sop0v9GhNHZlAxehS5OjPhgFA4lsmOVQs1PZzqPAkzqrllgZGG_9pimJz08zyTPZclzMZSTVUkTasFxbhMrHKR09BxqsrJBBepm6xDK7O2VxUk2aASNVvRK_TX2tTrG5IMIXHrUfbdVqMROlap6ruyHgHvmg-P-gpJP5V-eXiyetN41MCTTw4zf_Xprmrm3utF6Acmq7RAjPX-FDFV5lPiMI1YQfKm2qY8moIEV8tXTGA2RiyGnOKjnxIcbgSinCR1fNX00Jp0UJT8-Z2k1aOCEtvNG6RTSv6k-ihPqIahD7j8aWIvUCN750et_pXXmS9EmqjdC0d29TzvM6bSkZTodxRHBaNilDW5CK-UV-ojhzZIuP6CdhRIxb2B57lexj4SPrt5ZrJdyKUsapCa5ivZxTMlYBb0vtN9iGCBJeZCQBex4znrvys5Ad3-PQ-YZep3yFHMDgSSVdotSd0S1UWraXB5bAhGpzHlVgoypV88BWovhUxxGnuUh4LLDjC3JU8V3vbYZSttL8S3-l6IwAwbIg7cnMOioX0_aKMSj4ZVcZOxJoUOun-BNv_jibkRellxvf5y1ZBiXygfQKv7q7YdttZSxlBopUCokLu2IlunLMW66Mc3HsFlbw0Q7rdugDypmCJEeMh678BAnlomSJh7uhw9tbnGu-fNv2lwLiN6_Jwe9E_6TKHWerIv0xCzoOczs49-KOqTPJmM7MlG2SYHVNOqXAm7cjHPMXSuFcIEdaq55MOeVlLRfFGjJZOX8qa6sqAkRr7ycgi3zbRDqWNAMr-CK3jWvrfKQq5PA8QTOJCd1orKkM9uJR7GZVUc-Hc_fcMOsS9Xt4BRGL9ZBUAeDOFyVifDbQQsA0h-ms5299i4_N-RPleM7X3Hz7C2mp2L9YNOrNuVEaH232X2mh7foernq2viXYRYdAkgCyPNAaDDwTzMD4z76BGlupalWMjKtHj_SvmVYs4y6ElZriJX9ay368TTBmIOycJ3sdZ2kSNBHw7yZ7QYj_nhE4TOtWrLKVquaiZ3BabMj1uV8juadPKkqOVAXxOCL8ru2mu5VyotSFC99hqYeNWslt2j3qRg0XgsHsIikT9Vj-ibqnjQ2RrpvERqKo8YHiPOsZH_Vck024l4pfp8eCaEEf7PmY7ESvQnTd81SGSFblaPLCSF4LV-Cg2jUBDM5hWhjorn2gHY-lit33JK_bofOq9xaWiwbOPZ8lnXSE31woIEQsiFe9XeMS72a06petoubpNBYpCq90vFZpLWd5ORUxdxj5yNATvjCzdIuuyQLkJNqZvU_W2eBoHUBCbpwW7eYgJ43rfH7yLjOqAv_ZWKRYM9mYQt22CyRzn1zsrqbxfEOAIUFhoRlrG8hPocN91uSS-vnonk7gYwgiVxeqzOq2jebK759TmwxiqrhBxHEle8dwHVYVxhzTwL6CGIKZOE0mjirLkzhXgHfYNJbKbqVmM5YX8bwACvW2ql7eg1TdaDDZGpLhYT_zYHedkRos9ZYEZsHvsW8hwJOQl_WLf9QPDBK5PFjyy2jjupK1W43qFJg-jLwiPDNv2katql-6SPz0hJPG81Zc8Ravhvz75udkntJHpsfQ4vsXUpQ9fAqwJ8vJR7_FfkONT0vZVIocoxWOcJWlYStK1HsRnAH5MMQg5CH_Dg354ScC5L7AncAVmbF_2XtBTC8jeaRZgFyURuuc12B96W33IPKe9_smTHNc4yK0QdYqQ6Mv3IBXfC5lz_50PLl6KNbt88qQN6xlnnfXBeoDTJ0VQ3Ts1wMwXckgAB2LU-ZkenSjHZnSVnfoMMJnY3uXRgMvc39yRaE00xE72b9aWbE68oioJK0-7wK_ZgyDOg0kBQ3pCAh7i5M83m1F7u6h8umG7UB2kycsbw6WyA93ZzRu871HQBlwxIiAP-b_dcMPJwPI0gba7pUAX1QLmv6wkAAmjFFqfvaQDxAFU1TFDNb9iDDdnU-81TrS07l1SPAJrSLORUE6NDih-TRZ6WH0CMO1G-wTPDFtWKsq3IGhmQw6BgOynfyAazoQbrGM-p97KL1BHTZ3AgDrPjFa4T1sxvcGSMiNTimav5a1XFi-wpSngw_dkXCHRfhADOK8dhD6SAJLDCIPGNev6uxAv5XXTGNcOW7atGcjuPHvx4gMd_9w5jwSVScWkLdIWBsdlj2yP1PYwld7y2r-g2j-wOblX7mLo9NRYIJYl6EdHaGwXyomdD57vfuH41ojrAafFqHpUYom3wh2aVBpFOpEAELRnvllwO-iyY35A1cqXq3i6iVj6OskL3L0i8U-j7D-BHjoZXKrgIvrmHjVp00M8lVa2sFTthq5RoSXQ3Bx0kPQZZBeI3pGlOhNEGuRhwgEng23pYiCJ_OyxcwYXGC_wgpprdysiNVu-wBRG3k0Bjt34V9awGxuOa7i7HN3TFwKoB8p6-5amKHK8-hIIaa55B49kTxZbtOs2N0QHMdWq1t_I594uAX4R-FRtpxjoSxZCxmo72DVKqFX7kLigLOTRZYkwVn61ZT5IzvdRRGgvyeB8dzMAzKFUK6cVuiyh_BPn7V_a2exywww92qr-bXMTcEd8Xq9YPQWjVGHDPlC4FHIqoiwTKJNuOjScS01kFyjdLhlWHlqEvmQXoiVVqgoIdwiAIysoweXHW0j2EtL1x6Rwv8OI4xlp3vvPcZeuy1bScR7MhF7nASiMvMkAowUjn2BQdcYXweYidt582sKOGqIG-DaSetL2Djo3doDirVamV47l_Lex0cmgjW-off9C2n0o8BlFmBEbWIBW-CxfBtxQLgqKyMc5PjsAvttTGLx3M_3pM04MkVd4-TLCli-XSkGPIdWu0ER2VYlMtNSb1VXvFjQeGv_3d-74HXSIOa9AkT-EzCAiqlqT9i1pAYUIMRBodysRcGBaR7eo_TG8oSmz9bR3XiRkAPKhcHxRNGvffpkWyzgSoeTbn3LC2I1tZqD7MVsCbQ2Wr4MtQ0Zm39g7wbwRrCrGUOZRoZ0W4NvkeAy4XDBmbYedTx1kgCCOBWF_4KPq3vekt3X7tVLUt8QSRgfgt3E6SmcAVX651oa_mlHSiQeoxf8rs3byd2I1HAxLkm9YyYYvG5729AlEHj9ge068Qk0Hd-ABE2kwMArfKBUh9pA3IZ3P1yVegO3k0Uxv7FfdeHAexD5N_NZyl3Oq65O3wFUHCbaopt5THGFXXQ_6FGKzT82XB1XPj6vJ-95naltzqQe_ZwvOBJRvEAXndPbLtSIgi73AbusY9fAv5F21QpEEcFCu1-pqdR2dJIvMCazGPIYMqMrHkdGUmu2KDhOeRrNf7_r5a-vuIOfNaBK7erNn0Yhy0PrvA1Y-H_M-ATPoHrG-c3ePSoWq_hUFAwNfyYnW-IvMsOyuxnBIfuoQ43xG5nnEtPuPSpLmrgvWEcdPH_1v62cJIwgEuKZRqrYd6PfBHXIQYZX3KtPaKMNjINseVm2pY-roz7d7FZSrB_vN6FmnJJNZUv3r7BynIZrBSZcdmsVfhVGBF5dpjQwNCjDs8JAoScTU-D0fgGdrN3R2qTjJGCnMon3O34Ec4T-0Z-6MmC5OtDgoDgw3YxQ5tf6vhIYQ_kKhCkdTwcJAJ8JUTE8YbqD-y0LaopUvgcoWQ52B9paBOUE1IsfqQw8p-91jJWeAnfuxSxnfUZFWX06LtX2g_suEDnCoMQbBuArro7mDaR23lGRkcER1K2GCbUKgsWMMmFbcUzCrhf6I8HVhwZsjEGKmVIIZo6B3BNseNEKR2qiSuOEXHoVlONRdwl7Nz_pSixt2yy2Qr8ptJTjiTqZZFq5dKC8mo4qX-ckQIsEBiIEgw6LJ_HbwWh1U1ZfsmjTMXcrEbO_Tlj-jfHakiT8Yj3SNUuftfk09wsKAG9XIk4Ouzo6hLHcoX01BG64A9wd8vWFoU2Z_0EWSZr5A9WBOhjQQQJFX8xlWRxt9oEuJfLNmZ9O47z9DlzXJZ0sayZq8gBLBjFg80lCJvqrLxohBlmVZ7HUW_ONdkRffqLV2WWMv2E1lbF4Tt5b7yCCRtsPLp93-TsysJeGhVPxBgUVlQwubTvuiKDIEA9DczaZ8ocTW2AJSF5x6TZAtuAs7l6gUVEE430ImOnk8iNeuwDXG5-bR8twjmFEnRYtewFmr-h87Rn8uPrS3Yf9ik02d7D9ZMwGUfoVRYlcKdCfuKHLkZAHWfSfY8mgDcyFfV43VgBX2BOnJGXEJj0hr1rBA8wpL3wtso47HoLFP2q_e40TN0HJ0Uau9PgnHKRoY5Ya1Uc2QHO_7wzLqp53uJytn2LM2AlgrClgVj1MgF9MbjWmstHvm5QyMjfdTcj35PWomTPmdUIodv68IDhrOCFevf2zFgEWsGI-TffsfxbzJDuzUdgUYZ7G87nVNtLBdsFBWboHWPhoM2o6YGXU5lAmI51oWR6PJjUfioqR0LTRNTD5gAIcxrzzX11l-QpQ4_6QXQcPAPhDeAe7kgOhIm9pKHii2TZdC_RtbPoVQl6YdCAyAOr6WSI4NHJJ3vCp78PZZRn3UmhbkEBsjtYBxNWL_c_struIJOaVwX5oOrhLhEBLNieeShy1vwmJgH0vAp9sHy9IXcUaciPXWDQTkFPjSd0ulS4GzSl7XKeN7A1leGAIp2S-NSArpBk7MihU-1kv2tiq50G3T3MCSgE3mVgdNB-fsEuEpDzRH3hM0onLsqHfPUzCOKAyCH6WRJlF0jt0Tv4hjFyc6atuKtx_ZwSoAh-RyxoLCP9CSIrdQ3rtys-GvrpizpjrXnphD9EyaBaNjkx5fgKxn-YotYocesYQb9vrQhRYgqE06Nen-YrtThFbXVRBekkyuSYA0GQyhwOb590Pn5vrm6UqJvbAyEisCVAQwL6_ZHFLgCP1N5DgrzQB6w9pwL5GzEnwdrHnl7LORVG1rC3F49U1UKP7d3Gwtr1q3-nAmp9RtGRqjJNL10M0KdFegWZ58truSAO1ReUsj1DrTokMwbZtu8JNY-xmP93GwmZ8ATquwXMX0oq33f4Z6yF1MXqlKGWw8rqb6aTt-ANVr-mHgfkvSLXZGstRFN7T_c75iDGKshZrqTJ6oeR_IDHQOiT7-OwLrK1rrGgM0iBS8mdzONKfiH5A8iHGLWvz1X-PyLwGPlBeg3ZK69tygQACS9CToKRoaerw-ovSE1zdnqtrvT2VVqLr9gLOUJEU23E19ziCTM2VVmesvcqam2PoLrG4UzSJC5LcZy10wAAAAAAAAAAAAAAAAAMFhslLTU3Pg",
-          "type": "ChioSignature",
-          "verificationMethod": "did:chio:36eb3afbe289b9b16a7f89d0a911085b44b3147dfed1e5976b5a46bd4555865f#key-1"
+          "proofValue": "39f87586bd511bd239aed6bcdd27e1dec4ea4bc1e4a20972ace64ee28ba4ef43d107d391564953a3145d2ee7b689b5684708640c6048bd350788d1a2f303ac08",
+          "type": "Ed25519Signature2020",
+          "verificationMethod": "did:chio:d4eec1869fb1b8a4e817516ad5a931557cb56805c3eb16e8f3a803d647df7869#key-1"
         },
         "type": [
           "VerifiableCredential",
@@ -153,13 +131,11 @@
         ]
       }
     ],
-    "issuedAt": "2024-03-09T16:00:00Z",
-    "merkleRoots": [
-      "abc123"
-    ],
+    "issuedAt": "2026-10-28T12:51:33Z",
+    "merkleRoots": [],
     "schema": "chio.agent-passport.v1",
-    "subject": "did:chio:5cce086fd1bd9c032f82a84a769f21702c72657998a237bc45c93b92826fa90f",
-    "validUntil": "2024-03-10T16:00:00Z"
+    "subject": "did:chio:e28a8970753332bd72fef413e6b0b2ef1b4aadda7aa2c141f233712a6876b351",
+    "validUntil": "2026-10-28T14:52:33Z"
   },
   "schema": "chio.agent-passport-presentation-response.v1"
 }

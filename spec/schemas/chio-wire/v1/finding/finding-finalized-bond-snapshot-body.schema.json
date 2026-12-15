@@ -12,10 +12,12 @@
     "currency",
     "finality_policy",
     "held_amount",
+    "identity_registry_record",
     "locked_amount",
     "observed_at",
     "observed_finality",
-    "operator_key_id",
+    "operator_key_epoch",
+    "operator_key_hash",
     "schema",
     "seller",
     "slashed_amount",
@@ -44,6 +46,9 @@
     },
     "held_amount": {
       "type": "integer"
+    },
+    "identity_registry_record": {
+      "type": "string"
     },
     "locked_amount": {
       "type": "integer"
@@ -79,7 +84,10 @@
         }
       ]
     },
-    "operator_key_id": {
+    "operator_key_epoch": {
+      "type": "integer"
+    },
+    "operator_key_hash": {
       "type": "string"
     },
     "schema": {

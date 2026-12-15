@@ -1,14 +1,15 @@
 {
-  "createdAt": 1710000000,
-  "expiresAt": 1710086400,
+  "createdAt": 1,
+  "expiresAt": 18446744073709551615,
   "policy": {
+    "minCompositeScore": 0.1,
     "requireActiveLifecycle": false,
     "requireCheckpointCoverage": false,
     "requireEnterpriseIdentityProvenance": false,
     "requireReceiptLogUrls": false
   },
-  "policyId": "rp-default",
+  "policyId": "ingress-policy",
   "schema": "chio.passport-verifier-policy.v1",
-  "signer": "f5bf09fcdc52f97a4c0dee64f1ec6a7101f8f793ef16d99ec7b6acfc50c0cfb3",
-  "verifier": "https://rp.example.com"
+  "signerPublicKey": "7ea0e3bd52e207c9d3b0eba65c0704e66fca2d8e165a175218b174fc4160e413",
+  "verifier": "https://verifier.example"
 }

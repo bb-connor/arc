@@ -39,12 +39,6 @@
         },
         "receiptLimit": {
           "type": "integer"
-        },
-        "since": {
-          "type": "integer"
-        },
-        "until": {
-          "type": "integer"
         }
       }
     },
@@ -135,7 +129,7 @@
       "additionalProperties": false,
       "required": [
         "acceptedImportedSignalCount",
-        "effectiveScorePpm",
+        "effectiveScore",
         "importedSignalCount",
         "probationary"
       ],
@@ -143,8 +137,8 @@
         "acceptedImportedSignalCount": {
           "type": "integer"
         },
-        "effectiveScorePpm": {
-          "type": "integer"
+        "effectiveScore": {
+          "type": "number"
         },
         "importedSignalCount": {
           "type": "integer"
@@ -168,7 +162,7 @@
         "matchingDecisions",
         "matchingReceipts",
         "mixedCurrencyBook",
-        "overallScorePpm",
+        "overallScore",
         "probationary",
         "returnedDecisions",
         "returnedReceipts"
@@ -198,8 +192,8 @@
         "mixedCurrencyBook": {
           "type": "boolean"
         },
-        "overallScorePpm": {
-          "type": "integer"
+        "overallScore": {
+          "type": "number"
         },
         "probationary": {
           "type": "boolean"

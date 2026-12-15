@@ -4,13 +4,6 @@
   "title": "Chio delegation link signed body",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "capability_id",
-    "delegatee",
-    "delegator",
-    "scope_hash",
-    "timestamp"
-  ],
   "properties": {
     "aggregate_budget": {
       "type": "object",
@@ -34,6 +27,8 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
+          "server_id",
+          "tool_name",
           "type"
         ],
         "properties": {
@@ -57,9 +52,6 @@
             }
           },
           "max_invocations": {
-            "type": "integer"
-          },
-          "new_expires_at": {
             "type": "integer"
           },
           "operation": {
@@ -121,6 +113,12 @@
     },
     "delegator": {
       "type": "string"
+    },
+    "fixture": {
+      "type": "string"
+    },
+    "n": {
+      "type": "integer"
     },
     "scope_hash": {
       "type": "string"

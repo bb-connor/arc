@@ -7,8 +7,8 @@
   "required": [
     "body",
     "keyEpoch",
-    "signer",
-    "signerId"
+    "signerId",
+    "signerKey"
   ],
   "properties": {
     "body": {
@@ -34,11 +34,11 @@
         "participantSnapshotDigest",
         "payeeBeneficiaryAddress",
         "payeeId",
+        "payeeKey",
         "payeeKeyEpoch",
-        "payeeKeyId",
         "payerId",
+        "payerKey",
         "payerKeyEpoch",
-        "payerKeyId",
         "payerRefundAddress",
         "requiredConfirmations",
         "schema",
@@ -169,20 +169,20 @@
         "payeeId": {
           "type": "string"
         },
+        "payeeKey": {
+          "type": "string"
+        },
         "payeeKeyEpoch": {
           "type": "integer"
-        },
-        "payeeKeyId": {
-          "type": "string"
         },
         "payerId": {
           "type": "string"
         },
+        "payerKey": {
+          "type": "string"
+        },
         "payerKeyEpoch": {
           "type": "integer"
-        },
-        "payerKeyId": {
-          "type": "string"
         },
         "payerRefundAddress": {
           "type": "string"
@@ -201,10 +201,10 @@
     "keyEpoch": {
       "type": "integer"
     },
-    "signer": {
+    "signerId": {
       "type": "string"
     },
-    "signerId": {
+    "signerKey": {
       "type": "string"
     }
   }

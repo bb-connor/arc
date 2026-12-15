@@ -32,7 +32,8 @@
     "reason",
     "resourceFence",
     "resultId",
-    "schema"
+    "schema",
+    "statusProofDigest"
   ],
   "properties": {
     "agreementBodyDigest": {
@@ -118,6 +119,9 @@
     },
     "schema": {
       "const": "chio.factor.assignment-not-applied.v1"
+    },
+    "statusProofDigest": {
+      "type": "string"
     }
   }
 }

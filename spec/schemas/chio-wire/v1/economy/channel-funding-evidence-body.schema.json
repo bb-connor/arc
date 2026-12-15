@@ -7,8 +7,8 @@
   "required": [
     "body",
     "keyEpoch",
-    "signer",
-    "signerId"
+    "signerId",
+    "signerKey"
   ],
   "properties": {
     "body": {
@@ -23,6 +23,7 @@
         "escrowStateRead",
         "escrowTerms",
         "evidenceExpiresAtUnixMs",
+        "identityObservation",
         "schema",
         "tokenObservation"
       ],
@@ -302,6 +303,38 @@
         "evidenceExpiresAtUnixMs": {
           "type": "integer"
         },
+        "identityObservation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "active",
+            "blockHash",
+            "blockNumber",
+            "operator",
+            "operatorKeyHash",
+            "registryContract"
+          ],
+          "properties": {
+            "active": {
+              "type": "boolean"
+            },
+            "blockHash": {
+              "type": "string"
+            },
+            "blockNumber": {
+              "type": "integer"
+            },
+            "operator": {
+              "type": "string"
+            },
+            "operatorKeyHash": {
+              "type": "string"
+            },
+            "registryContract": {
+              "type": "string"
+            }
+          }
+        },
         "schema": {
           "type": "string"
         },
@@ -346,10 +379,10 @@
     "keyEpoch": {
       "type": "integer"
     },
-    "signer": {
+    "signerId": {
       "type": "string"
     },
-    "signerId": {
+    "signerKey": {
       "type": "string"
     }
   }

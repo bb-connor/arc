@@ -18,7 +18,7 @@
     "ownerName": "Registry Operator",
     "registeredAt": 100,
     "registryUrl": "https://registry.chio.example",
-    "signer": "3d5a569b5c0c3df349592495bbcd1b7b61933ad87c97296e56b252cfceaf51c9"
+    "signerPublicKey": "8a9474a94aa6d386d20edbf8815540513fd7c44435c264db7263e24670c3e1f3"
   },
   "publishedAt": 110,
   "schema": "chio.registry.listing.v1",

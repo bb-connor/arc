@@ -22,8 +22,7 @@
         "evidence",
         "policy",
         "schema",
-        "verifier",
-        "workloadIdentity"
+        "verifier"
       ],
       "properties": {
         "claims": {
@@ -40,15 +39,19 @@
               "additionalProperties": false,
               "required": [
                 "attestationType",
-                "runtimeIdentity",
-                "workloadIdentityScheme",
-                "workloadIdentityUri"
+                "runtimeIdentity"
               ],
               "properties": {
                 "attestationType": {
                   "type": "string"
                 },
+                "hardwareModel": {
+                  "type": "string"
+                },
                 "runtimeIdentity": {
+                  "type": "string"
+                },
+                "secureBoot": {
                   "type": "string"
                 },
                 "workloadIdentityScheme": {
@@ -102,6 +105,18 @@
               ],
               "properties": {
                 "attestationType": {
+                  "type": "string"
+                },
+                "audiences": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "hardwareModel": {
+                  "type": "string"
+                },
+                "secureBoot": {
                   "type": "string"
                 }
               }
@@ -254,6 +269,9 @@
         "effectiveTier": {
           "type": "string"
         },
+        "reason": {
+          "type": "string"
+        },
         "trustPolicyConfigured": {
           "type": "boolean"
         }
@@ -272,8 +290,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "runtimeIdentity",
-        "workloadIdentity"
+        "runtimeIdentity"
       ],
       "properties": {
         "runtimeIdentity": {

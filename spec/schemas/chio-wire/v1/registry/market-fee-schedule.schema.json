@@ -7,7 +7,6 @@
   "required": [
     "bondRequirements",
     "disputeFee",
-    "expiresAt",
     "feeScheduleId",
     "governingOperatorId",
     "issuedAt",
@@ -84,6 +83,9 @@
     "governingOperatorId": {
       "type": "string"
     },
+    "governingOperatorName": {
+      "type": "string"
+    },
     "issuedAt": {
       "type": "integer"
     },
@@ -138,7 +140,28 @@
         "namespace"
       ],
       "properties": {
+        "allowedActorKinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allowedAdmissionClasses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allowedListingOperatorIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "namespace": {
+          "type": "string"
+        },
+        "policyReference": {
           "type": "string"
         }
       }

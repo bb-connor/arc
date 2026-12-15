@@ -46,15 +46,42 @@
                 "principal",
                 "providerId",
                 "providerKind",
-                "subjectKey",
-                "tenantId"
+                "subjectKey"
               ],
               "properties": {
+                "attributeSources": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "clientId",
+                    "principal"
+                  ],
+                  "properties": {
+                    "clientId": {
+                      "type": "string"
+                    },
+                    "groups": {
+                      "type": "string"
+                    },
+                    "principal": {
+                      "type": "string"
+                    },
+                    "tenantId": {
+                      "type": "string"
+                    }
+                  }
+                },
                 "clientId": {
                   "type": "string"
                 },
                 "federationMethod": {
                   "type": "string"
+                },
+                "groups": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 },
                 "principal": {
                   "type": "string"
@@ -63,6 +90,9 @@
                   "type": "string"
                 },
                 "providerKind": {
+                  "type": "string"
+                },
+                "sourceSubject": {
                   "type": "string"
                 },
                 "subjectKey": {
@@ -76,10 +106,16 @@
             "federatedClaims": {
               "type": "object",
               "additionalProperties": false,
-              "required": [
-                "tenantId"
-              ],
               "properties": {
+                "clientId": {
+                  "type": "string"
+                },
+                "groups": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
                 "tenantId": {
                   "type": "string"
                 }

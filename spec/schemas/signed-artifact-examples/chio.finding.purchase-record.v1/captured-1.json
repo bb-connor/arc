@@ -1,16 +1,16 @@
 {
-  "accepted_bid_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "accepted_bid_envelope_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "accepted_price": {
     "currency": "USD",
     "units": 450
   },
   "authoritative_payment_operation_id": "payment-operation-42",
-  "buyer": "cdd0b03ae92407c8e8100a473c7f778e749639ad0df11bf94db18781b3371bdb",
+  "buyer": "d54207da194977dcf46adbfec2bc2e75b52d5a8a42184fedfdc00024f0e3e8da",
   "delivery_receipt_id": "delivery-receipt-42",
   "encumbrance_id": "encumbrance-42",
   "finding_id": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "listing_id": "finding-listing-01",
-  "payer": "e5dda405934ee5d3116055f55cc7adf86d101db5c6cfc7565fbbdaa15f3af78f",
+  "payer": "511c34a1a2cb521df16bb246b8de8e7997ce235c7e76b22a3d7503a24819dd8a",
   "payment_reference": "rail:venue-ledger:payment-42",
   "payout_destination": "0x1111111111111111111111111111111111111111",
   "purchase_intent_id": "purchase-intent-42",
@@ -21,6 +21,6 @@
   },
   "recorded_at": 1750000000,
   "schema": "chio.finding.purchase-record.v1",
-  "seller_backing_ref": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-  "venue_admission_ref": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+  "seller_backing_envelope_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "venue_admission_envelope_sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
 }

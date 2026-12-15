@@ -218,9 +218,6 @@
       "overrides": {
         "/root_anchor": {
           "$ref": "../root_authority/root-anchor.schema.json"
-        },
-        "/scope/grants/*/constraints/*": {
-          "$ref": "token.schema.json#/$defs/constraint"
         }
       }
     },
@@ -495,7 +492,98 @@
       "artifactKind": "compliance_certificate",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/compliance/certificate.schema.json",
-      "title": "Chio compliance certificate signed body"
+      "title": "Chio compliance certificate signed body",
+      "overrides": {
+        "/coverage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "archived_through_entry_seq": {
+              "type": "integer"
+            },
+            "checkpoint": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "body",
+                "signature"
+              ],
+              "properties": {
+                "body": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "batch_end_seq",
+                    "batch_start_seq",
+                    "chain_root",
+                    "checkpoint_seq",
+                    "issued_at",
+                    "merkle_root",
+                    "schema",
+                    "signer",
+                    "tree_size"
+                  ],
+                  "properties": {
+                    "batch_end_seq": {
+                      "type": "integer"
+                    },
+                    "batch_start_seq": {
+                      "type": "integer"
+                    },
+                    "chain_root": {
+                      "type": "string"
+                    },
+                    "checkpoint_seq": {
+                      "type": "integer"
+                    },
+                    "issued_at": {
+                      "type": "integer"
+                    },
+                    "merkle_root": {
+                      "type": "string"
+                    },
+                    "previous_checkpoint_sha256": {
+                      "type": "string"
+                    },
+                    "schema": {
+                      "type": "string"
+                    },
+                    "signer": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "tree_size": {
+                      "type": "integer"
+                    }
+                  }
+                },
+                "signature": {
+                  "type": "string"
+                }
+              }
+            },
+            "kind": {
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "snapshot_end_entry_seq": {
+              "type": "integer"
+            },
+            "tenant_id": {
+              "type": "null"
+            }
+          }
+        },
+        "/receipt_signer": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
     },
     {
       "schema": "chio.credit.bond.v1",
@@ -722,7 +810,8 @@
       "title": "chio.economy.state-batch.v1 signed body",
       "envelopeSchemaFile": "spec/schemas/chio-economy/state-batch.v1.json",
       "overrides": {
-        "/transitions/*/nextHead/state/value/terminal/result/value": {}
+        "/transitions/*/nextHead/state/value/terminal/result/value": {},
+        "/transitions/*/nextHead/terminalResult/result/value": {}
       }
     },
     {
@@ -6210,6 +6299,87 @@
     ],
     "chio.signed-security-event.v1": [
       "/subject/lineage_seed"
+    ]
+  },
+  "keepCutover": {
+    "$comment": "Lead ruling (PQ cutover regen): no generated id ships with a narrower schema than the cutover (eac702e039). Each id listed here keeps the examples committed at the cutover, and --import-captures leaves it alone: the ids whose captured bodies would drop a member, and the ids whose only recorded body is an ad-hoc test value. Post-ship: merge the live captures with the cutover members still present in the Rust types, removing dead members deliberately, and shorten this list.",
+    "ids": [
+      "chio.agent-passport-presentation-response.v1",
+      "chio.authority-lifecycle.v1",
+      "chio.authority-snapshot.v1",
+      "chio.caller-delivery-report.v1",
+      "chio.caller-dispatch-authorization.v1",
+      "chio.capability.v1",
+      "chio.channel.funding-acknowledgement.v1",
+      "chio.channel.funding-evidence.v1",
+      "chio.channel.open-intent.v1",
+      "chio.channel.open.v1",
+      "chio.child-request-receipt.v1",
+      "chio.credit.bond.v1",
+      "chio.credit.capital-allocation.v1",
+      "chio.credit.capital-book.v1",
+      "chio.credit.capital-instruction.v1",
+      "chio.credit.facility.v1",
+      "chio.credit.iou-envelope.v1",
+      "chio.credit.loss-lifecycle.v1",
+      "chio.credit.provider-risk-package.v1",
+      "chio.credit.receivable-iou-envelope.v1",
+      "chio.credit.scorecard.v1",
+      "chio.delegation-link.v1",
+      "chio.dpop_proof.v1",
+      "chio.economy.anchor-view.v1",
+      "chio.economy.state-batch.v1",
+      "chio.factor.assignment-acknowledgement.v1",
+      "chio.factor.assignment-agreement.v1",
+      "chio.factor.assignment-not-applied.v1",
+      "chio.federation-kernel-handshake.v1",
+      "chio.fincred.premium-history.v1",
+      "chio.finding.admission.v1",
+      "chio.finding.audit-epoch.v1",
+      "chio.finding.audit-report.v1",
+      "chio.finding.bond-backing.v1",
+      "chio.finding.bond-store-snapshot.v1",
+      "chio.finding.challenge-enforcement.v1",
+      "chio.finding.challenge-outcome.v1",
+      "chio.finding.challenge.v1",
+      "chio.finding.failed-delivery.v1",
+      "chio.finding.finalized-bond-snapshot.v1",
+      "chio.finding.market-terms.v1",
+      "chio.finding.purchase-record.v1",
+      "chio.finding.seller-authorization.v1",
+      "chio.finding.v1",
+      "chio.finding.verifier-report.v1",
+      "chio.fiscal.activation.v1",
+      "chio.fiscal.approval.v1",
+      "chio.fiscal.charter.v1",
+      "chio.fiscal.continuity-checkpoint.v1",
+      "chio.fiscal.proposal-admission.v1",
+      "chio.fiscal.proposal.v1",
+      "chio.fiscal.schedule.v1",
+      "chio.http-receipt.v1",
+      "chio.key-binding-certificate.v1",
+      "chio.mcp.session-credential-call.v1",
+      "chio.passport-verifier-policy.v1",
+      "chio.portable-negative-event.v1",
+      "chio.portable-reputation-summary.v1",
+      "chio.proof-room.receipt-evidence.v1",
+      "chio.proof.first-run.trust-roots.v1",
+      "chio.public-issuer-discovery.v1",
+      "chio.registry.listing.v1",
+      "chio.registry.market-fee-schedule.v1",
+      "chio.registry.market-penalty.v1",
+      "chio.regulatory.receipt-export.v1",
+      "chio.reputation-credential.v1",
+      "chio.root-policy.v1",
+      "chio.runtime-attestation-evidence.v1",
+      "chio.runtime-attestation.appraisal-report.v1",
+      "chio.runtime-attestation.appraisal-result.v1",
+      "chio.session_anchor.v1",
+      "chio.settlement-closure.v1",
+      "chio.signed-admission-terminal-projection.v1",
+      "chio.trace-observation.v1",
+      "chio.underwriting.decision.v1",
+      "chio.workflow-receipt.v1"
     ]
   }
 }

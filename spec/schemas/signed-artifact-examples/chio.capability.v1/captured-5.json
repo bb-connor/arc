@@ -1,47 +1,54 @@
 {
-  "attenuation_proof": {
-    "childScopeHash": "733104b95a57917b81925336b2c155d6c797f95a8d3a000124c2fdeb2a368e72",
-    "normalizedSubsetProof": {
-      "normalizedChildScope": "{\"grants\":[{\"operations\":[\"invoke\"],\"server_id\":\"srv\",\"tool_name\":\"tool\"}]}",
-      "normalizedParentScope": "{\"grants\":[{\"operations\":[\"invoke\",\"delegate\"],\"server_id\":\"srv\",\"tool_name\":\"tool\"}]}",
-      "restrictedPredicates": [
-        "tool:srv:tool:removed_operation:Delegate"
-      ],
-      "subsetRelations": [
-        {
-          "childIndex": 0,
-          "grantKind": "tool",
-          "parentIndex": 0,
-          "subset": true
-        }
-      ]
-    },
-    "parentScopeHash": "4bd93ccc34ae229b34c8eb83fdc1c9482ea67b62348856bcc92f9ef5588fc4b6"
-  },
-  "budget_share_bps": 5000,
-  "expires_at": 20,
-  "id": "cap-attenuated",
-  "issued_at": 10,
-  "issuer": "372cc15dbef5a0594acb6adab695a175a014a9c176f419f88716d49dc57ca1ba",
+  "expires_at": 1793195561,
+  "id": "cap-01a182c4-3c48-7917-b2a2-72c222edf58a",
+  "issued_at": 1793195261,
+  "issuer": "ffb5e1a6169c432ea43f2ef6342fcc2ddf566c875d00443c1628a2568925128c",
   "schema": "chio.capability.v1",
   "scope": {
     "grants": [
       {
+        "constraints": [
+          {
+            "type": "governed_intent_required"
+          },
+          {
+            "type": "require_approval_above",
+            "value": {
+              "threshold_units": 4
+            }
+          },
+          {
+            "type": "require_finding_purchase",
+            "value": {
+              "finding_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "listing_id": "review-publication-listing",
+              "settlement": {
+                "mode": "local_reversible_hold"
+              }
+            }
+          },
+          {
+            "type": "output_digest_sha256",
+            "value": "ecf0e2fe4284f6680dc20a18f7d914065bc56904853a71c9d40c337d2375f7c7"
+          }
+        ],
+        "dpop_required": true,
+        "max_cost_per_invocation": {
+          "currency": "USD",
+          "units": 10
+        },
+        "max_invocations": 1,
+        "max_total_cost": {
+          "currency": "USD",
+          "units": 10
+        },
         "operations": [
           "invoke"
         ],
-        "server_id": "srv",
-        "tool_name": "tool"
+        "server_id": "durable-server",
+        "tool_name": "mutate"
       }
     ]
   },
-  "scope_attenuations": [
-    {
-      "operation": "read_result",
-      "server_id": "srv",
-      "tool_name": "tool",
-      "type": "remove_operation"
-    }
-  ],
-  "subject": "c5d9267194c95e6732dcd13b8495a01095da6ae9bfae2c90a8a3fe6147dcbd8b"
+  "subject": "54bfac067fc35b986c5cf3d11c6f165febda9a94298786a63d0b553d141ea8a0"
 }

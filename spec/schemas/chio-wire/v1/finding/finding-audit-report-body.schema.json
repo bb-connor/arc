@@ -5,24 +5,24 @@
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "attempt_refs",
-    "audit_epoch_ref",
+    "attempt_envelope_sha256s",
+    "audit_epoch_envelope_sha256",
     "audit_report_id",
     "missed_attempts",
-    "outcome_refs",
+    "outcome_envelope_digests",
     "reported_at",
     "revealed_seed",
     "schema",
     "selected_finding_ids"
   ],
   "properties": {
-    "attempt_refs": {
+    "attempt_envelope_sha256s": {
       "type": "array",
       "items": {
         "type": "string"
       }
     },
-    "audit_epoch_ref": {
+    "audit_epoch_envelope_sha256": {
       "type": "string"
     },
     "audit_report_id": {
@@ -47,7 +47,7 @@
         }
       }
     },
-    "outcome_refs": {
+    "outcome_envelope_digests": {
       "type": "array",
       "items": {
         "type": "string"

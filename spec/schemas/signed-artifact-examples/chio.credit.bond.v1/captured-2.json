@@ -1,7 +1,7 @@
 {
-  "bondId": "bond-cost-srv-compute-1797348170",
-  "expiresAt": 1797348470,
-  "issuedAt": 1797348165,
+  "bondId": "bond-1",
+  "expiresAt": 1800000000,
+  "issuedAt": 10,
   "lifecycleState": "active",
   "report": {
     "disposition": "hold",
@@ -23,18 +23,14 @@
       "truncatedReceipts": false
     },
     "filters": {
-      "agentSubject": "af91cd72c00e799f8ca07eb4d12f490b1121f33a8d766d50d8dfa2acf9dc92af",
-      "capabilityId": "cap-01a27a4c-9910-7b2b-b440-5fa402df3e28",
-      "decisionLimit": 5,
-      "receiptLimit": 10,
-      "toolName": "compute",
-      "toolServer": "cost-srv"
+      "agentSubject": "subject-1",
+      "decisionLimit": 50,
+      "receiptLimit": 100
     },
-    "generatedAt": 1797348169,
-    "latestFacilityId": "facility-1",
+    "generatedAt": 10,
     "prerequisites": {
       "activeFacilityMet": true,
-      "activeFacilityRequired": true,
+      "activeFacilityRequired": false,
       "certificationMet": true,
       "certificationRequired": false,
       "currencyCoherent": true,
@@ -51,13 +47,13 @@
       "matchingDecisions": 0,
       "matchingReceipts": 1,
       "mixedCurrencyBook": false,
-      "overallScorePpm": 950000,
+      "overallScore": 0.95,
       "probationary": false,
       "returnedDecisions": 0,
       "returnedReceipts": 1
     },
     "supportBoundary": {
-      "autonomyGatingSupported": true,
+      "autonomyGatingSupported": false,
       "externalEscrowExecutionSupported": false,
       "reserveAccountingAuthoritative": true
     }
