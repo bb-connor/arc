@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use chio_core::crypto::{DisjointRoleKeys, RoleSigner};
+use chio_core::crypto::{DisjointRoleKeys, RoleSigner, Signer};
 use chio_fiscal::{
     FiscalGenesisPolicy, FiscalRuntimeAdapter, FiscalRuntimeAdapterRegistry,
     FiscalRuntimeReadinessBuilder, VerifiedFiscalRuntimeReadiness,

@@ -1,5 +1,5 @@
 use super::*;
-use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner};
+use chio_core::crypto::{AuthorityRole, Keypair, RoleSigner, Signer};
 use chio_fiscal::{
     FiscalActivationHistory, FiscalActivationTarget, FiscalAdmissionAuthority,
     FiscalAdmissionTrustRegistry, FiscalAuthorityState, FiscalContinuityChange, FiscalDomain,
