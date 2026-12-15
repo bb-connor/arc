@@ -15,7 +15,7 @@ pub(super) fn clone_resolved(
 pub(super) struct SettledPurchase {
     pub(super) purchase_key: String,
     pub(super) record: SignedFindingPurchaseRecord,
-    pub(super) record_envelope_sha256: String,
+    pub(super) record_ref: SignedBodyRef,
     pub(super) bid_request: SignedBidRequest,
     pub(super) accepted_bid: SignedAcceptedBid,
     pub(super) reservation_receipt: SignedReservationReceipt,
@@ -48,8 +48,8 @@ pub(super) fn settled_delivery_evidence(
             media_type_check: FindingMediaTypeCheck::Matched,
             settlement_mode: FindingDeliverySettlementMode::LocalReversibleHold,
             status_proof: None,
-            accepted_bid_envelope_sha256: record.accepted_bid_envelope_sha256.clone(),
-            venue_admission_envelope_sha256: record.venue_admission_envelope_sha256.clone(),
+            accepted_bid_envelope_sha256: record.accepted_bid_ref.to_hex(),
+            venue_admission_envelope_sha256: record.venue_admission_ref.to_hex(),
             reservation_id: reservation_id.to_owned(),
             purchase_intent_id: record.purchase_intent_id.clone(),
             authoritative_payment_operation_id: record
@@ -98,7 +98,7 @@ pub(super) fn settled_delivery_evidence(
             revoked_from: None,
             observed_at: NOW,
         },
-        &keypair(37),
+        &schema_signer(37, FindingAuthorityStatus::SCHEMA_ID),
     )?;
     Ok(SettledDeliveryEvidence {
         receipt,

@@ -396,7 +396,7 @@ fn finding_challenge_snapshot_refresh_stops_once_exact_enforcement_is_anchored()
         observed_at,
     };
     snapshot.snapshot_id = compute_snapshot_id(&snapshot)?;
-    let snapshot = SignedExportEnvelope::sign(snapshot, &keypair(34))?;
+    let snapshot = SignedExportEnvelope::sign(snapshot, &schema_signer(34, FindingFinalizedBondSnapshot::SCHEMA_ID))?;
     let refreshed = case.coordinator.refresh_finalizing_enforcement(
         &authorized,
         &snapshot,
@@ -459,7 +459,7 @@ fn finding_challenge_failed_impairment_renews_snapshot_and_retains_root_lineage(
     snapshot_body.observed_at = refresh_at - 1;
     snapshot_body.snapshot_id.clear();
     snapshot_body.snapshot_id = compute_snapshot_id(&snapshot_body)?;
-    let snapshot = SignedExportEnvelope::sign(snapshot_body, &keypair(34))?;
+    let snapshot = SignedExportEnvelope::sign(snapshot_body, &schema_signer(34, FindingFinalizedBondSnapshot::SCHEMA_ID))?;
     let refreshed = case.coordinator.refresh_finalizing_enforcement(
         &case.authorized()?,
         &snapshot,
@@ -715,7 +715,7 @@ fn finding_challenge_a_rejected_outcome_never_authorizes_an_impairment() -> Test
     body.penalty_calculation = None;
     body.outcome_id = chio_finding::derive_outcome_id(&body)?;
     body.validate()?;
-    let rejected = SignedExportEnvelope::sign(body, &keypair(31))?;
+    let rejected = SignedExportEnvelope::sign(body, &schema_signer(31, FindingChallengeOutcome::SCHEMA_ID))?;
 
     let refused = resolve_final(&case, &identity, &rejected, APPEAL_FINAL_AT)
         .expect_err("only an upheld adjudication reaches the penalty lane");
@@ -737,7 +737,7 @@ fn finding_challenge_an_outcome_the_store_never_recorded_authorizes_no_impairmen
     body.evaluated_at = body.evaluated_at.saturating_add(1);
     body.outcome_id = chio_finding::derive_outcome_id(&body)?;
     body.validate()?;
-    let substituted = SignedExportEnvelope::sign(body, &keypair(31))?;
+    let substituted = SignedExportEnvelope::sign(body, &schema_signer(31, FindingChallengeOutcome::SCHEMA_ID))?;
 
     let refused = resolve_final(&case, &identity, &substituted, APPEAL_FINAL_AT)
         .expect_err("only the recorded adjudication may authorize the impairment");

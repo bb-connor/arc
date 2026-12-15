@@ -25,7 +25,6 @@ use std::fs;
 #[cfg(not(unix))]
 use std::fs::OpenOptions;
 use std::path::Path;
-use std::sync::Arc;
 mod anchor_egress;
 pub mod attestation;
 mod bounded_worker_pool;
@@ -276,6 +275,8 @@ pub fn load_or_create_authority_keypair(path: &Path) -> Result<Keypair, CliError
 }
 
 mod pinned_key_file;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_keys;
 pub(crate) use pinned_key_file::load_pinned_key_file;
 mod role_seed_source;
 pub mod server_transport;
@@ -320,11 +321,11 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
+    use chio_errors::ErrorCodeSpec;
     use chio_errors::_generated::error_codes::{
         CLI_IO, CLI_YAML, GUARD_DENIED, MANIFEST_SCHEMA_INVALID, MANIFEST_SIGNATURE_INVALID,
         PROVIDER_TOOL_SERVER_ERROR, REPLAY_DETERMINISTIC_MISMATCH,
     };
-    use chio_errors::ErrorCodeSpec;
     use chio_guards::PostInvocationPipeline;
     use chio_kernel::KernelConfig;
 
@@ -509,7 +510,7 @@ mod tests {
     fn web3_evidence_requires_local_receipt_store() {
         let mut kernel = make_kernel(true);
 
-        let error = configure_receipt_store(&mut kernel, None, None, None).unwrap_err();
+        let error = configure_receipt_store(&mut kernel, None, None, None, None).unwrap_err();
         assert!(matches!(
             error,
             CliError::Kernel(chio_kernel::KernelError::Web3EvidenceUnavailable(_))
@@ -529,8 +530,9 @@ mod tests {
             "file:receipts.db?cache=shared&mode=memory",
         ] {
             let mut kernel = make_kernel(false);
-            let error = configure_receipt_store(&mut kernel, Some(Path::new(path)), None, None)
-                .unwrap_err();
+            let error =
+                configure_receipt_store(&mut kernel, Some(Path::new(path)), None, None, None)
+                    .unwrap_err();
             assert!(
                 error.to_string().contains("in-memory receipt database"),
                 "{path} must be refused as a non-durable receipt store, got: {error}"
@@ -538,9 +540,16 @@ mod tests {
         }
 
         let durable = unique_receipt_db_path("chio-control-plane-durable-receipts");
-        let mut kernel = make_kernel(false);
-        configure_receipt_store(&mut kernel, Some(&durable), None, None)
-            .expect("durable filesystem receipt path must be accepted");
+        let mut kernel = make_kernel_with_key(false, crate::test_keys::keypair(71));
+        let receipt_trust = trust_control::TrustServiceConfig::test_receipt_trust();
+        configure_receipt_store(
+            &mut kernel,
+            Some(&durable),
+            Some(&receipt_trust),
+            None,
+            None,
+        )
+        .expect("durable filesystem receipt path must be accepted");
         let _ = std::fs::remove_file(durable);
     }
 
@@ -601,9 +610,11 @@ mod tests {
     #[test]
     fn web3_evidence_accepts_checkpoint_capable_sqlite_receipt_store() {
         let path = unique_receipt_db_path("chio-control-plane-web3-evidence");
-        let mut kernel = make_kernel(true);
+        let mut kernel = make_kernel_with_key(true, crate::test_keys::keypair(71));
+        let receipt_trust = trust_control::TrustServiceConfig::test_receipt_trust();
 
-        configure_receipt_store(&mut kernel, Some(&path), None, None).unwrap();
+        configure_receipt_store(&mut kernel, Some(&path), Some(&receipt_trust), None, None)
+            .unwrap();
         kernel.validate_web3_evidence_prerequisites().unwrap();
 
         let _ = std::fs::remove_file(path);
@@ -615,6 +626,7 @@ mod tests {
 
         let error = configure_receipt_store(
             &mut kernel,
+            None,
             None,
             Some("http://127.0.0.1:8080"),
             Some("test-token"),

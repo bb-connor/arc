@@ -34,7 +34,7 @@ impl WalletFixture {
         let issued_at = now
             .checked_sub(offer_age)
             .ok_or("test clock before offer age")?;
-        let subject = Keypair::from_seed(&[93; 32]);
+        let subject = crate::test_keys::keypair(93);
         let scorecard = chio_reputation::compute_local_scorecard(
             &subject.public_key().id().to_hex(),
             issued_at,
@@ -42,7 +42,7 @@ impl WalletFixture {
             &chio_reputation::ReputationConfig::default(),
         );
         let credential = issue_reputation_credential(
-            &crate::passport_verifier::test_fixtures::reputation_issuer(94),
+            &crate::test_keys::capability_signer(94),
             scorecard,
             ChioCredentialEvidence {
                 query: AttestationWindow {

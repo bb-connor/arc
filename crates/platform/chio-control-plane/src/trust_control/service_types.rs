@@ -55,16 +55,15 @@ pub(crate) use self::config::validate_control_secret;
 pub use self::config::{TrustFiscalRuntimeConfig, TrustServiceConfig};
 pub use self::finding_market_config::{
     kernel_receipt_verifies, FindingAnchorOperatorPin, FindingAuthorityPin, FindingMarketConfig,
-    FindingPoolPin,
-    FindingStatusOperatorPin, FindingStatusServiceBond, FINDING_STATUS_KEY_DOMAIN_NONCE,
-    FINDING_STATUS_OPERATOR_ROLE,
+    FindingPoolPin, FindingStatusOperatorPin, FindingStatusServiceBond,
+    FINDING_STATUS_KEY_DOMAIN_NONCE, FINDING_STATUS_OPERATOR_ROLE,
 };
 pub(crate) use self::finding_market_config::{
     require_status_feed_through, FINDING_STATUS_MAX_EPOCH_AGE_SECS,
 };
 pub use self::paths::FEDERATED_DELEGATION_POLICY_SCHEMA;
 pub(crate) use self::paths::{
-    AGENT_RECEIPTS_PATH, AUTHORITY_CACHE_TTL, AUTHORITY_KEY_LOG_SYNC_PATH, AUTHORITY_PATH,
+    AGENT_RECEIPTS_PATH, AUTHORITY_KEY_LOG_SYNC_PATH, AUTHORITY_PATH,
     AUTHORIZATION_CONTEXT_REPORT_PATH, AUTHORIZATION_PROFILE_METADATA_PATH,
     AUTHORIZATION_REVIEW_PACK_PATH, BEHAVIORAL_FEED_PATH, BUDGETS_PATH,
     BUDGET_AUTHORIZE_EXPOSURE_PATH, BUDGET_CAPTURE_INVOCATION_PATH, BUDGET_DELTA_MAX_RECORDS,
@@ -184,10 +183,9 @@ pub(crate) use self::retained_budget_hold::*;
 pub use self::state::TrustControlClient;
 pub(crate) use self::state::{
     AuthorityAgreementConfirmation, AuthorityHistoryWitness, AuthorityImportConfirmation,
-    BudgetCursor, BudgetRecoveryAuthority, BudgetUsageProvenance,
-    CachedBudgetUsage, ClusterConsensusView, ClusterPeerClientAuth, ClusterProgress,
-    ClusterRuntimeState, FederationAdmissionRateLimiter, PeerHealth, PeerSyncState,
-    RemoteBudgetStore, RemoteReceiptStore, RemoteRevocationStore,
-    RevocationCursor, TrustServiceState,
+    BudgetCursor, BudgetRecoveryAuthority, BudgetUsageProvenance, CachedBudgetUsage,
+    ClusterConsensusView, ClusterPeerClientAuth, ClusterProgress, ClusterRuntimeState,
+    FederationAdmissionRateLimiter, PeerHealth, PeerSyncState, RemoteBudgetStore,
+    RemoteReceiptStore, RemoteRevocationStore, RevocationCursor, TrustServiceState,
 };
 pub(crate) use self::structured_budget::*;

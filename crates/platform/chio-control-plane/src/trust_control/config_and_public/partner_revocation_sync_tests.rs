@@ -143,7 +143,7 @@ fn every_page_request_is_bounded_by_the_remaining_deadline() -> TestResult {
     let root = serde_json::to_string(&PassportRevocationRootDocument::new(signed(EpochRoot {
         epoch: LEAVES,
         root_hash: [1; 32],
-        leaf_count: usize::try_from(LEAVES)?,
+        leaf_count: LEAVES,
         issued_at_unix_ms: NOW_MS,
     })?))?;
     let stall = Duration::from_millis(300);

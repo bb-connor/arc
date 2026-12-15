@@ -195,9 +195,18 @@ fn signed_workload_binding_must_be_expected_present_and_exact(
 }
 
 /// Records every policy call and answers with a fixed decision.
+/// One recorded request: subject id, canonical scope bytes and TTL.
+/// `ChioScope` has no equality, so the canonical form is compared.
+type IssuanceCall = (chio_core::crypto::KeyId, Vec<u8>, u64);
+
+fn scope_bytes(scope: &ChioScope) -> Vec<u8> {
+    chio_core::canonical_json_bytes(scope)
+        .unwrap_or_else(|error| panic!("scope canonicalization failed: {error}"))
+}
+
 struct RecordingIssuancePolicy {
     allow: bool,
-    calls: Mutex<Vec<(chio_core::crypto::KeyId, ChioScope, u64)>>,
+    calls: Mutex<Vec<IssuanceCall>>,
 }
 
 impl RecordingIssuancePolicy {
@@ -208,7 +217,7 @@ impl RecordingIssuancePolicy {
         })
     }
 
-    fn calls(&self) -> Vec<(chio_core::crypto::KeyId, ChioScope, u64)> {
+    fn calls(&self) -> Vec<IssuanceCall> {
         self.calls
             .lock()
             .unwrap_or_else(|_| panic!("policy calls poisoned"))
@@ -223,14 +232,19 @@ impl crate::CapabilityIssuancePolicy for RecordingIssuancePolicy {
         scope: &ChioScope,
         ttl_seconds: u64,
     ) -> Result<(), KernelError> {
+        let scope = chio_core::canonical_json_bytes(scope).map_err(|error| {
+            KernelError::CapabilityIssuanceDenied(format!("scope canonicalization: {error}"))
+        })?;
         self.calls
             .lock()
             .map_err(|_| KernelError::CapabilityIssuanceDenied("policy poisoned".into()))?
-            .push((subject.id(), scope.clone(), ttl_seconds));
+            .push((subject.id(), scope, ttl_seconds));
         if self.allow {
             Ok(())
         } else {
-            Err(KernelError::CapabilityIssuanceDenied("issuance policy refused".into()))
+            Err(KernelError::CapabilityIssuanceDenied(
+                "issuance policy refused".into(),
+            ))
         }
     }
 }
@@ -300,7 +314,11 @@ fn issuance_policy_denial_refuses_both_paths_before_signing_or_recording(
         )
     };
 
-    assert!(denied(kernel.issue_capability(&subject, ChioScope::default(), 60)));
+    assert!(denied(kernel.issue_capability(
+        &subject,
+        ChioScope::default(),
+        60
+    )));
 
     let checks = Arc::new(FreezeChecks::default());
     kernel.set_capability_issuance_admission_authority(checks.clone())?;
@@ -315,8 +333,8 @@ fn issuance_policy_denial_refuses_both_paths_before_signing_or_recording(
     assert_eq!(
         policy.calls(),
         vec![
-            (subject.id(), ChioScope::default(), 60),
-            (subject.id(), ChioScope::default(), 90)
+            (subject.id(), scope_bytes(&ChioScope::default()), 60),
+            (subject.id(), scope_bytes(&ChioScope::default()), 90)
         ]
     );
     // The freeze check runs first; the denial stops before the second one.
@@ -338,7 +356,10 @@ fn allowing_issuance_policy_sees_the_exact_request_and_issuance_proceeds(
     let token = kernel.issue_capability(&subject, ChioScope::default(), 45)?;
 
     assert!(token.verify_signature(&issuer)?);
-    assert_eq!(policy.calls(), vec![(subject.id(), ChioScope::default(), 45)]);
+    assert_eq!(
+        policy.calls(),
+        vec![(subject.id(), scope_bytes(&ChioScope::default()), 45)]
+    );
     assert_eq!(signer.calls.load(Ordering::SeqCst), 1);
     Ok(())
 }

@@ -198,8 +198,11 @@ mod cluster_and_reports_tests {
         std::env::temp_dir().join(format!("{prefix}-{nonce}.{extension}"))
     }
 
+    /// The Receipt key that `TrustServiceConfig::test_receipt_trust` pins.
+    const TEST_RECEIPT_SEED: u8 = 71;
+
     fn sample_tool_receipt(id: &str, capability_id: &str) -> ChioReceipt {
-        let keypair = Keypair::generate();
+        let keypair = crate::test_keys::keypair(TEST_RECEIPT_SEED);
         let parameters = json!({"message": "cluster"});
         ChioReceipt::sign(
             ChioReceiptBody {
@@ -231,7 +234,7 @@ mod cluster_and_reports_tests {
     }
 
     fn sample_child_receipt(id: &str, suffix: &str) -> ChildRequestReceipt {
-        let keypair = Keypair::generate();
+        let keypair = crate::test_keys::keypair(TEST_RECEIPT_SEED);
         ChildRequestReceipt::sign(
             chio_core::receipt::lineage::ChildRequestReceiptBody {
                 id: id.to_string(),
@@ -252,13 +255,12 @@ mod cluster_and_reports_tests {
     }
 
     fn sample_capability(id: &str) -> CapabilityToken {
-        let issuer = Keypair::generate();
-        let subject = Keypair::generate();
+        let issuer = crate::test_keys::capability_signer(73);
         CapabilityToken::sign(
             chio_core::capability::token::CapabilityTokenBody {
                 id: id.to_string(),
-                issuer: issuer.public_key(),
-                subject: subject.public_key(),
+                issuer: crate::test_keys::key_id(73),
+                subject: crate::test_keys::key_id(74),
                 scope: ChioScope::default(),
                 issued_at: 1_000,
                 expires_at: 9_000,
@@ -1649,7 +1651,11 @@ mod cluster_and_reports_tests {
             }
         }
         {
-            let receipt_store = SqliteReceiptStore::open(&source_receipt_db).test_unwrap();
+            let receipt_store = SqliteReceiptStore::open(
+                &source_receipt_db,
+                source_state.config.receipt_trust.clone(),
+            )
+            .test_unwrap();
             receipt_store
                 .append_chio_receipt(&sample_tool_receipt("tool-1", "cap-1"))
                 .test_unwrap();
@@ -1733,7 +1739,11 @@ mod cluster_and_reports_tests {
         assert_eq!(revocations[0].capability_id, "cap-1");
         assert_eq!(revocations[0].revoked_at, 19);
 
-        let receipt_store = SqliteReceiptStore::open(&target_receipt_db).test_unwrap();
+        let receipt_store = SqliteReceiptStore::open(
+            &target_receipt_db,
+            target_state.config.receipt_trust.clone(),
+        )
+        .test_unwrap();
         assert_eq!(
             receipt_store
                 .list_tool_receipts_after_seq(0, MAX_LIST_LIMIT)

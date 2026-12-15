@@ -112,7 +112,7 @@ fn finalizing_liability_with_options(
     let deployment = deployment()?;
     let coordinator = deployment.coordinator(FindingDisputeLockDisposition::Forfeited)?;
     let (finding, raw) = finding_artifact()?;
-    let challenge = buyer_challenge(&keypair(41))?;
+    let challenge = buyer_challenge(41)?;
     coordinator.submit(&challenge, &raw, NOW)?;
     deployment
         .challenges
@@ -739,7 +739,7 @@ fn enforcement_pair_at_vault(
         observed_at: OBSERVED_AT,
     };
     snapshot.snapshot_id = compute_snapshot_id(&snapshot)?;
-    let signed_snapshot = SignedExportEnvelope::sign(snapshot, &keypair(34))?;
+    let signed_snapshot = SignedExportEnvelope::sign(snapshot, &schema_signer(34, FindingFinalizedBondSnapshot::SCHEMA_ID))?;
     let snapshot_digest = signed_envelope_sha256(&signed_snapshot)?;
     let mut enforcement = FindingChallengeEnforcement {
         schema: FINDING_CHALLENGE_ENFORCEMENT_SCHEMA_V1.to_string(),
@@ -800,7 +800,7 @@ fn enforcement_pair_at_vault(
     };
     enforcement.enforcement_id = compute_enforcement_id(&enforcement)?;
     Ok((
-        SignedExportEnvelope::sign(enforcement, &keypair(32))?,
+        SignedExportEnvelope::sign(enforcement, &schema_signer(32, FindingChallengeEnforcement::SCHEMA_ID))?,
         signed_snapshot,
     ))
 }

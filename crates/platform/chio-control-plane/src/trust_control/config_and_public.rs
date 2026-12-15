@@ -1006,7 +1006,6 @@ pub(crate) fn build_oid4vp_verifier_jwks(
 }
 
 pub(crate) fn build_oid4vp_verifier_jwks_from_status(
-    config: &TrustServiceConfig,
     status: &TrustAuthorityStatus,
 ) -> Result<PortableJwkSet, CliError> {
     Ok(build_portable_jwks(&trusted_public_keys_from_status(
@@ -1021,14 +1020,6 @@ pub(crate) fn now_unix_secs() -> Result<u64, chio_security_types::clock::ClockEr
 
 fn public_discovery_guardrails() -> PublicDiscoveryImportGuardrails {
     PublicDiscoveryImportGuardrails::default()
-}
-
-pub(crate) fn build_public_issuer_discovery(
-    config: &TrustServiceConfig,
-    clock: &Arc<dyn Clock>,
-    attestation: Option<&super::attestation_import_signers::TrustServiceAttestation>,
-) -> Result<SignedPublicIssuerDiscovery, CliError> {
-    build_public_issuer_discovery_with_status(config, clock, None, attestation)
 }
 
 pub(crate) fn build_public_issuer_discovery_with_status(
@@ -1093,14 +1084,6 @@ fn attestation_signer(
                 "trust-service attestation signing requires its role seed file".to_string(),
             )
         })
-}
-
-pub(crate) fn build_public_verifier_discovery(
-    config: &TrustServiceConfig,
-    clock: &Arc<dyn Clock>,
-    attestation: Option<&super::attestation_import_signers::TrustServiceAttestation>,
-) -> Result<SignedPublicVerifierDiscovery, CliError> {
-    build_public_verifier_discovery_with_status(config, clock, None, attestation)
 }
 
 pub(crate) fn build_public_verifier_discovery_with_status(
@@ -1324,6 +1307,8 @@ pub(crate) fn build_oid4vp_request_for_service(
     Ok(request)
 }
 
+/// The authority key tests expect the passport issuer metadata to name.
+#[cfg(test)]
 pub(crate) fn resolve_oid4vp_verifier_signing_key(
     config: &TrustServiceConfig,
 ) -> Result<Keypair, CliError> {
@@ -1885,13 +1870,18 @@ mod config_and_public_tests {
 
         let jwks = build_oid4vp_verifier_jwks(&config, &clock).test_expect("build verifier JWKS");
         assert_eq!(jwks.keys.len(), 1);
-        assert_eq!(jwks.keys[0].alg, "EdDSA");
+        assert_eq!(jwks.keys[0].jwk.alg, "ML-DSA-87");
         assert_eq!(jwks.keys[0].use_, "sig");
 
         let attestation =
             crate::trust_control::attestation_import_signers::test_fixture::attestation();
-        let discovery = build_public_issuer_discovery(&config, &clock, Some(attestation.as_ref()))
-            .test_expect("build issuer discovery with admitted seed");
+        let discovery = build_public_issuer_discovery_with_status(
+            &config,
+            &clock,
+            None,
+            Some(attestation.as_ref()),
+        )
+        .test_expect("build issuer discovery with admitted seed");
         assert_eq!(discovery.body.version, 1);
     }
 
@@ -1918,8 +1908,13 @@ mod config_and_public_tests {
             let _follower = observer.import(&config);
             let attestation =
                 crate::trust_control::attestation_import_signers::test_fixture::attestation();
-            build_public_issuer_discovery(&config, &clock, Some(attestation.as_ref()))
-                .test_expect_err("former local signer must not sign admitted replica discovery")
+            build_public_issuer_discovery_with_status(
+                &config,
+                &clock,
+                None,
+                Some(attestation.as_ref()),
+            )
+            .test_expect_err("former local signer must not sign admitted replica discovery")
         };
         #[cfg(not(target_os = "linux"))]
         let error = observer.discovery_refusal_without_linux_custody(&config);
