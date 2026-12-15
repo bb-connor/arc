@@ -18,8 +18,7 @@ pub(crate) struct RuntimeLoopbackAdmissionOutput {
 pub(crate) fn execute_runtime_admission_loop(
     steps: &[RuntimeLoopbackStep],
     keys: &[LoopbackStepKeys],
-    authority: &chio_store_sqlite::SqliteAuthorityStore,
-    receipt_store: &std::sync::Arc<chio_store_sqlite::SqliteReceiptStore>,
+    stores: &LoopbackStores<'_>,
     now_unix_ms: u64,
     out_dir: &Path,
 ) -> Result<RuntimeLoopbackAdmissionOutput, RuntimeLoopbackError> {
@@ -44,10 +43,7 @@ pub(crate) fn execute_runtime_admission_loop(
             step,
             step_keys,
             arguments,
-            &LoopbackStores {
-                authority,
-                receipt_store,
-            },
+            stores,
             now_unix_ms,
             out_dir,
         )?;
