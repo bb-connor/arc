@@ -38,13 +38,19 @@ pub fn issue_signed_portable_reputation_summary(
         issued_at,
         &inspection.scoring,
     )?;
+    let effective_score_ppm = chio_core_types::Ppm::from_fraction(inspection.effective_score)
+        .ok_or_else(|| {
+            CliError::cli_other_error(
+                "local effective reputation score is not a finite number".to_string(),
+            )
+        })?;
     let artifact = build_portable_reputation_summary_artifact(
         &local_operator.operator_id,
         request,
         &inspection.scorecard,
         chio_credentials::PortableReputationSummaryArtifactContext {
             issuer_operator_name: local_operator.operator_name.clone(),
-            effective_score: inspection.effective_score,
+            effective_score_ppm,
             probationary: inspection.probationary,
             imported_signal_count: Some(imported_trust.signal_count),
             accepted_imported_signal_count: Some(imported_trust.accepted_count),
