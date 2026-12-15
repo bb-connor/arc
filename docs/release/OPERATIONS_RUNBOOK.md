@@ -388,9 +388,9 @@ Minimum deploy-time smoke checks:
 ```bash
 ./scripts/check-release-inputs.sh
 ./scripts/check-dashboard-release.sh
-./scripts/check-chio-ts-release.sh
-./scripts/check-chio-py-release.sh
-./scripts/check-chio-go-release.sh
+./scripts/check-sdk-release.sh ts
+./scripts/check-sdk-release.sh py
+./scripts/check-sdk-release.sh go
 ```
 
 ### Receipt Store Operations
@@ -571,9 +571,9 @@ and session HMAC key versions used for the snapshot.
 9. If SDK artifacts are being published with the same release, run:
 
    ```bash
-   ./scripts/check-chio-ts-release.sh
-   ./scripts/check-chio-py-release.sh
-   ./scripts/check-chio-go-release.sh
+   ./scripts/check-sdk-release.sh ts
+   ./scripts/check-sdk-release.sh py
+   ./scripts/check-sdk-release.sh go
    ```
 
 ## 8. Rollback Procedure

@@ -2,7 +2,7 @@
 
 This package is prepared for a future partner. It contains no external results
 and authorizes no deployment or payment. The complete experiment remains
-[the September preregistration](../../../market/open-agent-work/06-independent-trial.md).
+[the September preregistration](../../../research/open-agent-work/06-independent-trial.md).
 The [analysis contract](ANALYSIS.md) preserves its thresholds and denominators.
 An [unsent invitation draft](INVITATION.md) is ready for the project owner to
 adapt after selecting a prospective partner.
@@ -27,7 +27,7 @@ documents in order, recording every clarification and supplied code:
    a separate profile with native operation and local-authority bindings.
    Its concrete agreements differ from the artifact-only profile. Neither the
    conceptual paper tuple nor a successful artifact parser is native conformance.
-6. [Ordinary alternative and ERC-8183 comparison](../evidence/erc8183/REPORT.md):
+6. Ordinary alternative and ERC-8183 comparison:
    full permission to match Chio using existing mechanisms.
 
 The W0 checker inventories OpenAPI declarations. It cannot qualify the useful
@@ -52,7 +52,7 @@ original two-jurisdiction phase; none is inferred from hosting regions.
 Qualify the chosen off-host authenticated endpoints, custody, observer/finality
 rules, rollback protection, capacity and sandbox before scored work. The
 paper's local integration logs do not pass that gate. Use the original
-[Q1-Q10 qualification matrix](../../../market/open-agent-work/05-qualification.md),
+[Q1-Q10 qualification matrix](../../../research/open-agent-work/05-qualification.md),
 including the adversary and recovery schedule, and record unsupported cases.
 Do not disable local authority or replace finality with a cached balance to
 make a pairing run.

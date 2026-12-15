@@ -141,7 +141,7 @@ The user explicitly requested plans followed by execution and now permits 6.1 So
 
 ## Incoming October 6 review and shared ownership
 
-The exact review source is `5696c4cf04a1a8368ef36dd51618ea1bd5f7fbfc`; its four documents are preserved in `docs/reviews/2026-10-06-pr1160/`. The authoritative ledger now retains all original1609 records and adds115 findings and10 architecture follow-ups (1734 total). Every newly confirmed boundary discovered during independent review belongs to its parent finding until separately recorded; source integration never establishes qualification.
+The exact review source is `5696c4cf04a1a8368ef36dd51618ea1bd5f7fbfc`; its four documents are preserved in `docs/history/reviews/2026-10-06-pr1160/`. The authoritative ledger now retains all original1609 records and adds115 findings and10 architecture follow-ups (1734 total). Every newly confirmed boundary discovered during independent review belongs to its parent finding until separately recorded; source integration never establishes qualification.
 
 Use `coord/pr1160` in `/home/connor/lanes/pr1160-coord` for current ownership. Codex alone writes and pushes the integration branch. Claude hands off source commits from its own branch. The board assigns72 findings to this landing and43 preserved later obligations; architecture remains a sequential follow-up. All P0/P1, landing blockers and now-scoped P2 must be repaired before the foundation can land. Preserve later valuable work and branch histories.
 

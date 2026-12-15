@@ -73,6 +73,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - All four registered hooks are plain `def` callables; Hermes's
   `PluginManager.invoke_hook` (`hermes_cli/plugins.py:1218-1232`)
   dispatches synchronously and would drop async-hook bodies. See
-  `docs/integrations/HERMES.md` "Known issues" for upstream gaps in
+  `docs/guides/integrations/HERMES.md` "Known issues" for upstream gaps in
   `hermes plugins list`, `hermes plugins enable`, and `hermes setup`
   for entry-point plugins.

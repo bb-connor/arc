@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts/check-review-slices.py"
 WORKFLOW_PATHS = ["docs/**", "scripts/**"]
-MANIFEST_PATH = "config/cognition-market-components.json"
+MANIFEST_PATH = ".github/cognition-market-components.json"
 WORKFLOW_PATH = ".github/workflows/cognition-market-hosted.yml"
 SPEC_DRIFT_PATH = ".github/workflows/spec-drift.yml"
 GENERATED_TREE = "sdks/python/chio-sdk-python/src/chio_sdk/_generated"

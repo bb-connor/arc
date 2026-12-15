@@ -74,7 +74,7 @@ remaining full-runtime qualification gates.
 
 ## Compliance and product-truth review (October 1, 2026)
 
-The [compliance and product-truth review](../reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. Open findings against cryptographic claims and verification:
+The [compliance and product-truth review](../history/reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. Open findings against cryptographic claims and verification:
 
 - **KG9, Medium.** `crates/core/chio-core-types/src/crypto.rs:1029,1095` and its README still call
   the `fips` feature "FIPS 140-3 validated"; it builds `aws-lc-sys`, and no Chio build uses a module

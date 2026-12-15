@@ -13,7 +13,7 @@ const TESTS_DIR = resolve(DEMO_DIR, 'tests');
  * `dist/` artifact. The build step is the gate-check responsibility:
  *
  *   bun run --filter docs-demo build
- *   bunx playwright test docs/demo/tests/banner.spec.ts
+ *   cd docs/demo && bunx playwright test tests/banner.spec.ts
  *
  * Tests must pass with the artifact already on disk; we do not rebuild
  * inside Playwright to keep the failure surface tight.

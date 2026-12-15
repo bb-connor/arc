@@ -34,7 +34,7 @@ Record any material deviation and its cost in the execution ledger.
 
 ## Execution review (October 1, 2026)
 
-Reviewed at `a2630c20a1` in the [protocol boundaries review](../../reviews/2026-10-01-execution-review-protocol-boundaries.md). The cross-cutting verdict is in the [pass 9 execution review](../../reviews/2026-10-01-execution-review.md).
+Reviewed at `a2630c20a1` in the [protocol boundaries review](../../history/reviews/2026-10-01-execution-review-protocol-boundaries.md). The cross-cutting verdict is in the [pass 9 execution review](../../history/reviews/2026-10-01-execution-review.md).
 
 **Verdict:** All four tasks are done, three of them with a defect. The A2A OAuth cache custody is verified clean, and the record's 889-test count matches its logs.
 
@@ -50,7 +50,7 @@ Open findings against this plan:
 
 ## Compliance and product-truth review (October 1, 2026)
 
-The [compliance and product-truth review](../../reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. Open findings at the protocol edges:
+The [compliance and product-truth review](../../history/reviews/2026-10-01-compliance-product-truth-review.md) re-verified at `122414b48e` the product defects behind the repository's compliance, security and supply-chain claims: 69 findings, 3 High. Open findings at the protocol edges:
 
 - **EV3, Medium.** `mcp serve` and `serve-http` reject uncovered calls, including constraint and
   model-metadata mismatches, before the kernel with no receipt; the `tool_denied` notification goes

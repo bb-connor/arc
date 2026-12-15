@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 PR_WORKFLOW="${REPO_ROOT}/.github/workflows/cflite_pr.yml"
 MUTANTS_WORKFLOW="${REPO_ROOT}/.github/workflows/mutants.yml"
-DOCS="${REPO_ROOT}/docs/fuzzing/continuous.md"
+DOCS="${REPO_ROOT}/docs/operations/testing/continuous.md"
 BUDGET_SCRIPT="${REPO_ROOT}/scripts/check-fuzz-budget.sh"
 
 python3 - <<'PY' "${PR_WORKFLOW}" "${MUTANTS_WORKFLOW}"
@@ -60,7 +60,7 @@ removed_names = (
     "GH_FUZZ_BUDGET_RATE_LIMIT_MODE",
 )
 callers = sorted(workflows.glob("*.yml")) + sorted((repo / "scripts").glob("*")) + sorted(
-    (repo / "docs/fuzzing").glob("*.md")
+    (repo / "docs/operations/testing").glob("*.md")
 )
 for caller in callers:
     if not caller.is_file():
@@ -138,16 +138,16 @@ if '--config "crates/${{ matrix.package }}/mutants.toml"' in mutants_text:
 PY
 
 if ! grep -q "Named exception \`cflite-pr-evidence\`" "${DOCS}"; then
-  echo "FAIL: docs/fuzzing/continuous.md must describe PR CFLite advisory behavior" >&2
+  echo "FAIL: docs/operations/testing/continuous.md must describe PR CFLite advisory behavior" >&2
   exit 1
 fi
 
 if ! grep -q "Mutation and proof-mutation lanes are reported, not capped" "${DOCS}"; then
-  echo "FAIL: docs/fuzzing/continuous.md must describe report-only mutation budgets" >&2
+  echo "FAIL: docs/operations/testing/continuous.md must describe report-only mutation budgets" >&2
   exit 1
 fi
 if ! grep -q 'proof-mutants.yml' "${DOCS}"; then
-  echo "FAIL: docs/fuzzing/continuous.md must include proof-mutants budget accounting" >&2
+  echo "FAIL: docs/operations/testing/continuous.md must include proof-mutants budget accounting" >&2
   exit 1
 fi
 
@@ -183,7 +183,7 @@ if ! grep -Eqx '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z' "${REPO_
   exit 1
 fi
 if ! grep -q 'fuzz/cflite-budget-epoch' "${DOCS}"; then
-  echo "FAIL: docs/fuzzing/continuous.md must describe the cflite budget epoch" >&2
+  echo "FAIL: docs/operations/testing/continuous.md must describe the cflite budget epoch" >&2
   exit 1
 fi
 

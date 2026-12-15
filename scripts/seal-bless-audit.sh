@@ -5,7 +5,7 @@
 # Background
 # ----------
 # At bless time the staged goldens, audit-log line, and (optionally)
-# docs/replay-compat.md are not yet committed, so `git rev-parse HEAD`
+# docs/operations/testing/replay-compat.md are not yet committed, so `git rev-parse HEAD`
 # does not yet reflect the SHA the audit line will be embedded in. The
 # bless flow (see tests/replay/src/bless.rs, PENDING_SHA_MARKER) records
 # the placeholder `<commit-sha-pending>` instead. Once the bless commit

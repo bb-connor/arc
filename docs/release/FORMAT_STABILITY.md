@@ -87,7 +87,7 @@ These questions are open. This note does not decide them.
 
 ## Related documents
 
-- [Install guide](../install/README.md)
-- [Verifying release artifacts](../install/VERIFY.md)
+- [Install guide](../start-here/install/README.md)
+- [Verifying release artifacts](../start-here/install/VERIFY.md)
 - [Unified roadmap](../operations/UNIFIED_ROADMAP.md), lane REL
 - [Changelog](../../CHANGELOG.md)

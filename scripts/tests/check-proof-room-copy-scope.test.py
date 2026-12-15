@@ -15,7 +15,7 @@ script = (ROOT / "scripts/check-chio-proof-room-release-truth.sh").read_text()
 source = script.split("python3 - <<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
 namespace = {}
 exec(compile(source.split("\ntruth_doc = read_truth", 1)[0], str(ROOT / "scripts/check-chio-proof-room-release-truth.sh"), "exec"), namespace)
-SNAPSHOT = Path("docs/reviews/artifacts/2026-09-29-native-clock-test-ownership/kernel-source-before.json")
+SNAPSHOT = Path("docs/history/reviews/artifacts/2026-09-29-native-clock-test-ownership/kernel-source-before.json")
 copy_check = compile(
     "for path, line_no, line in iter_doc_lines(configured_docs(DEFAULT_DOCS)):"
     + source.split("for path, line_no, line in iter_doc_lines(configured_docs(DEFAULT_DOCS)):", 1)[1].split("\nif failures:", 1)[0],
@@ -56,9 +56,9 @@ class ReleaseCopyScopeTests(unittest.TestCase):
 
     def test_review_plan_and_adjacent_json_claims_remain_enforced(self):
         for relative in [
-            "docs/reviews/2026-10-01-review.md",
+            "docs/history/reviews/2026-10-01-review.md",
             "docs/superpowers/plans/2026-10-01-plan.md",
-            "docs/reviews/artifacts/2026-09-29-native-clock-test-ownership/marketing.json",
+            "docs/history/reviews/artifacts/2026-09-29-native-clock-test-ownership/marketing.json",
             "docs/release/kernel-source-before.json",
         ]:
             with self.subTest(path=relative):

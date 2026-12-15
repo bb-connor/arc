@@ -10,7 +10,7 @@
 #   - cargo (Rust 1.94+, see rust-toolchain.toml) for build/test/ci targets.
 #   - protobuf-compiler for several workspace crates (CI installs via apt).
 #   - uv for python codegen; go for go codegen; npm (Node 20+) for ts codegen.
-#   - docker for kb-* and docker-demo targets.
+#   - docker for docker-demo targets.
 #   - cargo-vet, cargo-deny (optional) for supply-chain targets.
 #   - cmake, build-essential, libcurl for sdk-parity and heavy SDK checks.
 
@@ -19,7 +19,6 @@
 REPO_ROOT := $(shell git rev-parse --show-toplevel)
 CARGO ?= cargo
 CHIO_RELEASE := $(REPO_ROOT)/target/release/chio
-KB_DIR ?= tools/knowledge-base
 
 .PHONY: help build test test-all fmt fmt-check clippy clean gate chio chio-dev \
 	ci ci-workspace proptest-coverage crate-paths \
@@ -32,12 +31,10 @@ KB_DIR ?= tools/knowledge-base
 	qualify-release qualify-trust qualify-portable-browser qualify-mobile-kernel \
 	qualify-cognition-market qualify-cognition-market-m11 \
 	qualify-cognition-market-m11-kvm schema-registry-check \
-	qualify-cross-protocol qualify-bounded \
+	qualify-bounded \
 	coverage fuzz fuzz-budget kani kani-smoke loom mutants mutants-fuzz-cocoverage \
 	docker-demo-up docker-demo-down docker-demo-smoke \
-	setup-merge-drivers streaming-test streaming-integration \
-	kb-lock-check kb-up kb-down kb-reset kb-reseed kb-update kb-live kb-status \
-	kb-smoke kb-eval kb-seed-memory kb-dogfood
+	setup-merge-drivers streaming-test streaming-integration
 
 # ---------------------------------------------------------------------------
 # Tier 1: Daily development
@@ -66,14 +63,12 @@ help:
 	@echo ""
 	@echo "Tier 5 - heavy (slow):"
 	@echo "  qualify-release qualify-trust qualify-portable-browser qualify-mobile-kernel"
-	@echo "  qualify-cross-protocol qualify-bounded qualify-cognition-market qualify-cognition-market-m11"
+	@echo "  qualify-bounded qualify-cognition-market qualify-cognition-market-m11"
 	@echo "  coverage fuzz fuzz-budget kani kani-smoke loom mutants mutants-fuzz-cocoverage"
 	@echo ""
 	@echo "Tier 6 - local infra:"
 	@echo "  docker-demo-up docker-demo-down docker-demo-smoke"
 	@echo "  setup-merge-drivers streaming-test streaming-integration"
-	@echo "  kb-up kb-down kb-reset kb-reseed kb-update kb-live kb-status kb-smoke kb-eval"
-	@echo "  kb-seed-memory kb-dogfood kb-lock-check"
 
 build:
 	$(CARGO) build --workspace
@@ -247,9 +242,6 @@ qualify-portable-browser:
 qualify-mobile-kernel:
 	./scripts/qualify-mobile-kernel.sh
 
-qualify-cross-protocol:
-	./scripts/qualify-cross-protocol-runtime.sh
-
 qualify-bounded:
 	$(CARGO) xtask qualify bounded-chio
 
@@ -306,50 +298,3 @@ streaming-test:
 
 streaming-integration:
 	$(MAKE) -C sdks/python/chio-streaming test-integration
-
-# ---------------------------------------------------------------------------
-# Knowledge base (tools/knowledge-base)
-# ---------------------------------------------------------------------------
-
-kb-up:
-	cd $(KB_DIR) && docker compose up -d --build kb-postgres kb-neo4j graphiti-mcp chio-kb-mcp
-
-kb-lock-check:
-	cd $(KB_DIR) && uv lock --check
-
-kb-down:
-	cd $(KB_DIR) && docker compose down
-
-kb-reset:
-	@if [ "$$KB_RESET_VOLUMES" = "1" ]; then cd $(KB_DIR) && docker compose down -v; fi
-	cd $(KB_DIR) && docker compose up -d --build kb-postgres kb-neo4j chio-kb-mcp
-	cd $(KB_DIR) && docker compose exec -T chio-kb-mcp chio-kb-reset
-
-kb-reseed: kb-reset kb-update kb-seed-memory
-
-kb-update:
-	cd $(KB_DIR) && CHIO_KB_MAX_INFLIGHT_COMPONENTS=$${CHIO_KB_MAX_INFLIGHT_COMPONENTS:-8} COCOINDEX_SOURCE_MAX_INFLIGHT_ROWS=$${COCOINDEX_SOURCE_MAX_INFLIGHT_ROWS:-8} docker compose exec -T -e CHIO_KB_MAX_INFLIGHT_COMPONENTS -e COCOINDEX_SOURCE_MAX_INFLIGHT_ROWS chio-kb-mcp cocoindex -d /app update --force chio_kb.index
-	cd $(KB_DIR) && docker compose exec -T chio-kb-mcp chio-kb-seed-graph
-
-kb-live:
-	cd $(KB_DIR) && CHIO_KB_MAX_INFLIGHT_COMPONENTS=$${CHIO_KB_MAX_INFLIGHT_COMPONENTS:-8} COCOINDEX_SOURCE_MAX_INFLIGHT_ROWS=$${COCOINDEX_SOURCE_MAX_INFLIGHT_ROWS:-8} docker compose exec -e CHIO_KB_MAX_INFLIGHT_COMPONENTS -e COCOINDEX_SOURCE_MAX_INFLIGHT_ROWS chio-kb-mcp cocoindex -d /app update --force --live chio_kb.index
-
-kb-status:
-	cd $(KB_DIR) && docker compose ps
-	@curl -fsS http://localhost:8111/health
-	@printf "\n"
-	@curl -fsS http://localhost:8000/health
-	@printf "\n"
-
-kb-smoke:
-	cd $(KB_DIR) && docker compose exec -T chio-kb-mcp chio-kb-smoke
-
-kb-eval:
-	cd $(KB_DIR) && docker compose exec -T chio-kb-mcp chio-kb-eval --suite all --fail-below-a
-
-kb-seed-memory:
-	cd $(KB_DIR) && docker compose up -d kb-neo4j graphiti-mcp chio-kb-mcp
-	cd $(KB_DIR) && docker compose exec -T chio-kb-mcp chio-kb-seed-memory
-
-kb-dogfood:
-	cd $(KB_DIR) && docker compose exec -T chio-kb-mcp chio-kb-eval --suite all --format markdown --fail-below-a > DOGFOOD-REVIEW.md

@@ -204,8 +204,8 @@ all targets with warnings denied, Rust formatting, Ruff lint and formatting,
 and `git diff --check`. The paper passes log, bibliography, macro, page and word
 checks at 12 pages and 4,976 body words.
 
-The [result](evidence/26-checked-repair-exchange/repair-exchange-comparison.json)
-and [manifest](evidence/26-checked-repair-exchange/manifest.json) retain process
+The result
+and manifest retain process
 observations, offers, outcome requests, public key-release views, JSON store
 snapshots, validation logs and source hashes. Unreleased encryption keys,
 private artifact working copies and binary databases are excluded from export.

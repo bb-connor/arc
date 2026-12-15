@@ -81,7 +81,7 @@ local completion are established. Final bilateral receipt delivery is not.
 ## Reproduction and review
 
 Current source hashes, exact commands, terminal statuses and public artifacts
-live in [qualification.json](../dynamic-delegation/evidence/qualification.json).
+live in qualification.json.
 The [artifact instructions](../../papers/verifiable-work/ARTIFACT.md) describe
 the locked dependencies and the source-bound campaign. Its semantic validator
 requires the actual kill, unchanged original identities, physical resource
@@ -109,7 +109,7 @@ and 48 hashed outputs. The recorded Rust results are:
 The supplementary six-test run has the same canonical source-inventory digest,
 `865a331ba3a022f8ee11554a878c0f07727a754190dda36624bdc4e7cf3d24bd`,
 and records unchanged source before and after execution. Its independent
-[command record](evidence/chain-regressions.json) preserves the default suite's
+command record preserves the default suite's
 skips rather than relabeling that first run.
 
 The campaign also passes three Node wire/pin tests, thirteen artifact tests,

@@ -4,7 +4,7 @@ Status: accepted planning direction, amended 2026-10-08 UTC. See
 [STATUS-GLOSSARY](STATUS-GLOSSARY.md). This contract supplements the existing
 kernel and owner interfaces; it defines no new wire operation, signer, store or
 universal daemon. [ADR-0038](../../../adr/ADR-0038-native-host-program.md) owns
-the decision and [PROGRAM-MAP](../../../architecture/PROGRAM-MAP.md) owns source
+the decision and [PROGRAM-MAP](../../../internal/architecture/PROGRAM-MAP.md) owns source
 and dependency reconciliation.
 
 ## Product identity and boundary

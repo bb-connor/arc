@@ -729,7 +729,7 @@ non-required results remain distinct from passes:
   `38125082335` and `38125082345` pass; their source trees and job commands match.
   The cancelled jobs themselves remain cancelled.
 
-The additional P3 [fuzz selector transport follow-up](../fuzzing/continuous.md#observed-selector-limitation-october-11-2026) records a dropped variable at the nested builder boundary. It causes full-inventory builds for subset requests; this full-33-target candidate loses no selected targets. It stays in the existing security follow-up track, with no additional PR or sampling waiver.
+The additional P3 [fuzz selector transport follow-up](../operations/testing/continuous.md#observed-selector-limitation-october-11-2026) records a dropped variable at the nested builder boundary. It causes full-inventory builds for subset requests; this full-33-target candidate loses no selected targets. It stays in the existing security follow-up track, with no additional PR or sampling waiver.
 
 The mandatory weights SHA-256 determinism/shape proof timed out in both automatic
 jobs at its unchanged budget. It remains **unproved and not owner-accepted**;
@@ -871,7 +871,7 @@ checks, classified other failures and answered review threads remain outstanding
 
 ## Fourth repair-delta review (October 11 UTC)
 
-The [fourth review](../reviews/2026-10-11-pr1160-review4/findings.md) adds three
+The [fourth review](../history/reviews/2026-10-11-pr1160-review4/findings.md) adds three
 P2 obligations and one P3 oracle gap. The [intake audit](audits/review4-intake-20261011.json)
 records all four and preserves the 1,998 earlier requirements, for **2,002 total**.
 Claude is repairing the final trusted-time sample taken before a blocking registry
@@ -923,7 +923,7 @@ The [runtime JSON audit](audits/review2-runtime-json-qualified-20261011.json)
 records both overflow Originals, 309 library/integration tests, Criterion smoke
 and strict owning lint. The initial benchmark-wrapper failure remains recorded.
 
-The [repair-delta review](../reviews/2026-10-11-pr1160-repair-delta/findings.md)
+The [repair-delta review](../history/reviews/2026-10-11-pr1160-repair-delta/findings.md)
 found one new P2, R3-001: capacity refusal could be omitted from a relay capture
 that later reported complete. Its [intake](audits/review3-intake-20261011.json)
 preserves that finding. The [repair audit](audits/review3-relay-qualified-20261011.json)
@@ -1668,7 +1668,7 @@ not complete the deferred proof or qualify the candidate on hosted runners.
 ## Current final qualification obligations (October 9)
 
 The canonical ledger contains **1,839 requirements** and the same number of
-current-state entries. [The final qualification review](../reviews/2026-10-09-pr1160-final-qualification-review.md)
+current-state entries. [The final qualification review](../history/reviews/2026-10-09-pr1160-final-qualification-review.md)
 records four required obligations. Every earlier requirement and source is
 preserved; replaced current-state entries remain in dated observations:
 
@@ -1782,7 +1782,7 @@ focused results do not establish full-suite, hosted, release or merge readiness.
 ## Current landing repair wave (October 9)
 
 The independent whole-PR review of `fd8bfdc947` is preserved in
-[the October 9 review report](../reviews/2026-10-09-pr1160-landing-review.md).
+[the October 9 review report](../history/reviews/2026-10-09-pr1160-landing-review.md).
 It records two P1 and 20 confirmed P2 findings, six plausible P2 findings,
 and one separately tracked pre-existing issue. The original review selected
 ten landing findings. A reproduced JSON ingress bypass promoted V26 before
@@ -2131,7 +2131,7 @@ native/cold/trusted/hosted/protected landing still require completion.
 
 The authoritative JSON now contains **1,735 requirements**: all original 1,609
 rows remain unchanged, followed by 115 incoming findings, ten architecture
-follow-up records and the separately reproduced native-return blocker NDR001. The [authored review](../reviews/2026-10-06-pr1160/README.md)
+follow-up records and the separately reproduced native-return blocker NDR001. The [authored review](../history/reviews/2026-10-06-pr1160/README.md)
 is imported byte for byte from `5696c4cf04a1a8368ef36dd51618ea1bd5f7fbfc`. It
 reviews published `d0496c14d824a327f00b98576132834306ff6694` statically; author
 text and estimates remain historical and are not a current-source qualification.

@@ -114,10 +114,10 @@
         "docs/standards/CHIO_WEB3_DEPLOYMENT_PROMOTION_REPORT_EXAMPLE.json",
         "docs/standards/CHIO_WEB3_DEPLOYMENT_ROLLBACK_PLAN_EXAMPLE.json",
         "docs/standards/CHIO_WEB3_OPERATIONS_QUALIFICATION_MATRIX.json",
-        "docs/release/CHIO_WEB3_READINESS_AUDIT.md",
+        "docs/history/release/CHIO_WEB3_READINESS_AUDIT.md",
         "docs/release/CHIO_WEB3_OPERATIONS_RUNBOOK.md",
-        "docs/release/CHIO_WEB3_PARTNER_PROOF.md",
-        "docs/release/CHIO_WEB3_DEPLOYMENT_PROMOTION.md"
+        "docs/history/release/CHIO_WEB3_PARTNER_PROOF.md",
+        "docs/history/release/CHIO_WEB3_DEPLOYMENT_PROMOTION.md"
       ]
     }
   ],

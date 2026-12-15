@@ -116,7 +116,7 @@ Their earlier native test results are historical evidence, not newly rerun
 kernel qualification. The added Rustls PEM dependency is recorded in the example
 lock; the Python dependency lock remains unchanged.
 
-The [evidence manifest](evidence/32-public-enrollment-and-https/manifest.json)
+The evidence manifest
 records public enrollment and work artifacts, peer pins, local activation
 observations, source snapshots, dependency inventory, binary hash and test logs.
 Exports exclude application seeds, TLS private keys and legacy bearer credentials.

@@ -1,7 +1,7 @@
 # SP-2 Design: Storage hot path (RFC-0006)
 
 - Date: 2026-07-07
-- Source spec: `docs/architecture/reliability/RFC-0006-storage-hot-path.md` (the technical source of truth; this document records the implementation-cycle decisions only)
+- Source spec: `docs/internal/architecture/reliability/RFC-0006-storage-hot-path.md` (the technical source of truth; this document records the implementation-cycle decisions only)
 - Program: reliability criticals, track B stage 1 (blocks SP-3 / RFC-0007)
 - Closes: F22 (high), F28 (high), F29 (high), F07 (medium)
 - Branch: `chio/rfc-0006-storage` off `main`, one PR
