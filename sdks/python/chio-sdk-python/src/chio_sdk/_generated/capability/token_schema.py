@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: fb0611717f2ad2aeff942f9d1c86a3b150706318d21cab316babc3a8de369b56
+# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -113,7 +113,7 @@ class Caveat(BaseModel):
     )
     sig: (
         constr(
-            pattern=r"^([0-9a-f]{128}|p256:[0-9a-f]+|p384:[0-9a-f]+|hybrid:([0-9a-f]{128}|p256:[0-9a-f]+|p384:[0-9a-f]+):[0-9a-f]{6618}:(ed25519|p256|p384)\+mldsa65)$"
+            pattern=r"^sig1\.[A-Za-z0-9_-]*[AQgw]$", min_length=6175, max_length=6175
         )
         | None
     ) = None
@@ -135,16 +135,12 @@ class DelegationLink(BaseModel):
         extra="forbid",
     )
     capability_id: constr(min_length=1)
-    delegator: constr(
-        pattern=r"^([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}|hybrid:[a-z0-9_-]+:[a-z0-9_-]+:[a-z0-9_+.-]+:[0-9a-f]+)$"
-    )
-    delegatee: constr(
-        pattern=r"^([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}|hybrid:[a-z0-9_-]+:[a-z0-9_-]+:[a-z0-9_+.-]+:[0-9a-f]+)$"
-    )
+    delegator: constr(pattern=r"^[0-9a-f]{64}$")
+    delegatee: constr(pattern=r"^[0-9a-f]{64}$")
     attenuations: list[Attenuation] | None = None
     timestamp: conint(strict=True, ge=0)
     signature: constr(
-        pattern=r"^([0-9a-f]{128}|p256:[0-9a-f]+|p384:[0-9a-f]+|hybrid:[a-z0-9_-]+:[a-z0-9_-]+:[a-z0-9_+.-]+:[0-9a-f]+:[0-9a-f]+)$"
+        pattern=r"^sig1\.[A-Za-z0-9_-]*[AQgw]$", min_length=6175, max_length=6175
     )
     scope_hash: constr(pattern=r"^[0-9a-f]{64}$") = Field(
         ...,
@@ -300,12 +296,8 @@ class ChioCapabilitytoken(BaseModel):
     )
     schema_: Literal["chio.capability.v1"] = Field(..., alias="schema")
     id: constr(min_length=1)
-    issuer: constr(
-        pattern=r"^([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}|hybrid:([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}):[0-9a-f]{3904}:(ed25519|p256|p384)\+mldsa65)$"
-    )
-    subject: constr(
-        pattern=r"^([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}|hybrid:([0-9a-f]{64}|p256:[0-9a-f]{130}|p384:[0-9a-f]{194}):[0-9a-f]{3904}:(ed25519|p256|p384)\+mldsa65)$"
-    )
+    issuer: constr(pattern=r"^[0-9a-f]{64}$")
+    subject: constr(pattern=r"^[0-9a-f]{64}$")
     scope: ChioScope
     issued_at: conint(strict=True, ge=0)
     expires_at: conint(strict=True, ge=0)
@@ -329,5 +321,5 @@ class ChioCapabilitytoken(BaseModel):
         description="How the root of this token was anchored. A signed member, present only on anchored tokens; a delegated token carries its root's anchor byte for byte.",
     )
     signature: constr(
-        pattern=r"^([0-9a-f]{128}|p256:[0-9a-f]+|p384:[0-9a-f]+|hybrid:([0-9a-f]{128}|p256:[0-9a-f]+|p384:[0-9a-f]+):[0-9a-f]{6618}:(ed25519|p256|p384)\+mldsa65)$"
+        pattern=r"^sig1\.[A-Za-z0-9_-]*[AQgw]$", min_length=6175, max_length=6175
     )

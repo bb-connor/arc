@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: fb0611717f2ad2aeff942f9d1c86a3b150706318d21cab316babc3a8de369b56
+# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -13,7 +13,6 @@ from __future__ import annotations
 from .aggregate_budget_root_body_schema import ChioAggregateBudgetRootV1SignedBody
 from .aggregate_budget_root_schema import AggregateRootPublicKey, AggregateRootSignature, Body, ChioAggregateBudgetRootBinding
 from .aggregate_invocation_budget_schema import ChioAggregateInvocationBudget, ChioAggregateInvocationBudget1, ChioAggregateInvocationBudget2
-from .call_chain_continuation_schema import Audience, ChioCallChainContinuationSignedBody, ParentSessionAnchor
 from .capabilities_schema import ChioCapabilityNegotiationV1
 from .capability_body_schema import AggregateBudget, AggregateInvocationBudget, Attenuation, AttenuationProof, Binding, Body, Body21, ChioCapabilityV1SignedBody, Constraint, Constraint2, CumulativeApproval, CumulativeApproval1, CumulativeApprovalRootBinding, DelegationChainItem, Grant, MaxCostPerInvocation, MaxTotalCost, NormalizedSubsetProof, PromptGrant, ResourceGrant, RootBinding, Scope, ScopeAttenuation, Settlement, SubsetRelation, Threshold, Value
 from .cumulative_approval_root_body_schema import ChioCumulativeApprovalRootV1SignedBody, Threshold
@@ -21,7 +20,6 @@ from .cumulative_approval_root_schema import Body, ChioCumulativeApprovalRootBin
 from .delegation_link_schema import AggregateBudget, Attenuation, Binding, ChioDelegationLinkSignedBody, Constraint, CumulativeApproval
 from .governed_approval_token_body_schema import ChioGovernedApprovalTokenSignedBody
 from .governed_approval_token_schema import ChioGovernedApprovalToken, Decision, GovernedApprovalPublicKey, GovernedApprovalSignature
-from .governed_upstream_call_chain_proof_schema import ChioGovernedUpstreamCallChainProofSignedBody
 from .grant_schema import ChioCapabilityGrant, Constraint, MonetaryAmount, Operation, PromptGrant, ResourceGrant, ToolGrant
 from .presentation_schema import ChioCapabilityPresentation
 from .revocation_schema import ChioCapabilityRevocationEntry
@@ -40,7 +38,6 @@ __all__ = [
     "Attenuation",
     "AttenuationProof",
     "AttenuationWitness",
-    "Audience",
     "Binding",
     "Body",
     "Body21",
@@ -50,7 +47,6 @@ __all__ = [
     "ChioAggregateInvocationBudget",
     "ChioAggregateInvocationBudget1",
     "ChioAggregateInvocationBudget2",
-    "ChioCallChainContinuationSignedBody",
     "ChioCapabilityGrant",
     "ChioCapabilityNegotiationV1",
     "ChioCapabilityPresentation",
@@ -63,7 +59,6 @@ __all__ = [
     "ChioDelegationLinkSignedBody",
     "ChioGovernedApprovalToken",
     "ChioGovernedApprovalTokenSignedBody",
-    "ChioGovernedUpstreamCallChainProofSignedBody",
     "ChioOpaqueSupplementalAuthorization",
     "ChioScope",
     "ChioThresholdApprovalProposal",
@@ -94,7 +89,6 @@ __all__ = [
     "MonetaryAmount",
     "NormalizedSubsetProof",
     "Operation",
-    "ParentSessionAnchor",
     "PromptGrant",
     "RequireApprovalAboveConstraint",
     "ResourceGrant",

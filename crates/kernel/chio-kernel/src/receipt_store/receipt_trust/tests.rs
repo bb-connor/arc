@@ -3,7 +3,7 @@ use super::*;
 use std::sync::Arc;
 
 use chio_core::crypto::{sha256_hex, Keypair, RoleSigner};
-use chio_core::receipt::body::ChioReceiptBody;
+use chio_core::receipt::body::{ChioReceiptBody, CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA};
 use chio_core::receipt::decision::{Decision, ToolCallAction};
 use chio_core::receipt::lineage::ChildRequestReceiptBody;
 use chio_core::session::{OperationKind, OperationTerminalState, RequestId, SessionId};
@@ -297,5 +297,129 @@ fn child_requires_complete_row_identity_and_signature_even_for_two_enrolled_keys
             receipt_id: String::new()
         })
     );
+    Ok(())
+}
+
+fn pool_signer(seed: u8) -> RoleSigner {
+    RoleSigner::new(
+        AuthorityRole::FindingPool,
+        Arc::new(Keypair::from_seed(&[seed; 32])),
+    )
+}
+
+/// A finding-pool mutation receipt over the same body shape as [`tool`].
+fn pool_mutation(seed: u8) -> TestResult<ChioReceipt> {
+    let mut body = tool(seed, action()?)?.body();
+    body.id = String::new();
+    body.tool_server = chio_core::receipt::body::CHIO_KERNEL_TOOL_SERVER.to_owned();
+    body.tool_name = chio_core::receipt::body::FINDING_POOL_MUTATION_TOOL_NAME.to_owned();
+    let handle = chio_core_types::receipt::signing::ReceiptSigningHandle::from_content_preimage(
+        b"content".to_vec(),
+    );
+    Ok(ChioReceipt::sign_with_handle(
+        body,
+        &pool_signer(seed),
+        handle,
+    )?)
+}
+
+/// Receipt keys `receipt` and FindingPool keys `pool`, enrolled disjointly.
+fn role_enrollment(receipt: &[PublicKey], pool: &[PublicKey]) -> TestResult<TrustedKernelKeys> {
+    let policy = DisjointRoleKeys::from_pins(
+        receipt
+            .iter()
+            .cloned()
+            .map(|key| (AuthorityRole::Receipt, key))
+            .chain(
+                pool.iter()
+                    .cloned()
+                    .map(|key| (AuthorityRole::FindingPool, key)),
+            ),
+    )?;
+    Ok(
+        TrustedKernelKeys::new(receipt.iter().cloned(), &policy)?.with_role(
+            AuthorityRole::FindingPool,
+            pool.iter().cloned(),
+            &policy,
+        )?,
+    )
+}
+
+#[test]
+fn pool_receipt_verifies_only_under_a_finding_pool_pin() -> TestResult {
+    let receipt = pool_mutation(41)?;
+    let trusted = role_enrollment(&[pin(40)], &[pin(41)])?;
+    trusted.verify_receipt(CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA, &receipt)?;
+    trusted.verify_stored_receipt(
+        CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA,
+        &receipt,
+        &receipt.id,
+        &pin(41).id(),
+    )?;
+
+    // The same key pinned for the Receipt role verifies no pool receipt.
+    let receipt_only = enrollment(&[pin(41)])?;
+    assert_eq!(
+        receipt_only.verify_receipt(CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA, &receipt),
+        Err(ReceiptTrustError::WrongReceiptPurpose {
+            receipt_id: receipt.id.clone()
+        })
+    );
+    assert_eq!(
+        receipt_only.verify_tool_receipt(&receipt),
+        Err(ReceiptTrustError::InvalidSignature {
+            receipt_id: receipt.id.clone()
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn tool_receipt_verifies_only_under_a_receipt_pin() -> TestResult {
+    let receipt = tool(42, action()?)?;
+    role_enrollment(&[pin(42)], &[pin(43)])?.verify_tool_receipt(&receipt)?;
+
+    // The same key pinned for the FindingPool role verifies no tool receipt.
+    let pool_only = role_enrollment(&[pin(44)], &[pin(42)])?;
+    assert_eq!(
+        pool_only.verify_tool_receipt(&receipt),
+        Err(ReceiptTrustError::UnenrolledKernelKey {
+            receipt_id: receipt.id.clone()
+        })
+    );
+    assert_eq!(
+        pool_only.verify_receipt(CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA, &receipt),
+        Err(ReceiptTrustError::InvalidSignature {
+            receipt_id: receipt.id.clone()
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn a_role_is_selected_once_and_a_key_belongs_to_one_role() -> TestResult {
+    let policy = DisjointRoleKeys::from_pins([
+        (AuthorityRole::Receipt, pin(45)),
+        (AuthorityRole::FindingPool, pin(46)),
+    ])?;
+    let trusted = TrustedKernelKeys::new([pin(45)], &policy)?;
+    assert_eq!(
+        trusted
+            .clone()
+            .with_role(AuthorityRole::Receipt, [pin(45)], &policy),
+        Err(ReceiptTrustError::DuplicateKernelKey)
+    );
+    assert_eq!(
+        trusted
+            .clone()
+            .with_role(AuthorityRole::FindingPool, [pin(45)], &policy),
+        Err(ReceiptTrustError::InvalidKernelEnrollment)
+    );
+    let both = trusted.with_role(AuthorityRole::FindingPool, [pin(46)], &policy)?;
+    assert_eq!(
+        both.resolve(AuthorityRole::FindingPool, &pin(46).id()),
+        Some(pin(46))
+    );
+    assert_eq!(both.resolve(AuthorityRole::Receipt, &pin(46).id()), None);
     Ok(())
 }

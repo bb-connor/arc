@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": [
     "body",
-    "signerKey",
+    "signer",
     "signature"
   ],
   "properties": {
@@ -163,7 +163,7 @@
         }
       }
     },
-    "signerKey": {
+    "signer": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },

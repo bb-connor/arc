@@ -197,12 +197,11 @@ impl ChioKernel {
 
     pub(crate) fn claim_finding_pool_delivery(
         &self,
-        _binding: &crate::finding_purchase::FindingCallerBinding<'_>,
+        _buyer: crate::finding_purchase::FindingBuyer<'_>,
         _purchase: &VerifiedFindingPurchase,
         _tenant_id: Option<&str>,
         _trusted_now_unix_ms: u64,
         _durable_admission_operation_id: Option<&str>,
-        _caller: &chio_core::PublicKey,
         _require_fresh: impl FnMut() -> Result<(), crate::finding_pool::FindingPoolLedgerError>,
     ) -> Result<(), crate::finding_pool::FindingPoolLedgerError> {
         Err(crate::finding_pool::FindingPoolLedgerError::Storage(

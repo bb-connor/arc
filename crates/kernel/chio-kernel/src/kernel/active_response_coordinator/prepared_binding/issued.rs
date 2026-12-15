@@ -137,7 +137,7 @@ impl ChioKernel {
 /// point and `error` is an internal reconciliation failure.
 pub struct FreshActiveResponseFailure {
     pub error: KernelError,
-    pub retry: Option<FreshActiveResponsePreparation>,
+    pub retry: Option<Box<FreshActiveResponsePreparation>>,
 }
 
 impl std::fmt::Debug for FreshActiveResponseFailure {
@@ -190,7 +190,7 @@ impl FreshActiveResponsePreparation {
             _ => {
                 return FreshActiveResponseFailure {
                     error,
-                    retry: Some(self),
+                    retry: Some(Box::new(self)),
                 }
             }
         };
@@ -200,7 +200,7 @@ impl FreshActiveResponsePreparation {
         {
             return FreshActiveResponseFailure {
                 error,
-                retry: Some(self),
+                retry: Some(Box::new(self)),
             };
         }
         let compensated = matches!(

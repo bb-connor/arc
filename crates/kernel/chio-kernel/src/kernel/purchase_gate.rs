@@ -12,10 +12,10 @@ use super::delivery_contract::{
 };
 use crate::finding_denial::FindingDenial;
 use crate::finding_purchase::{
-    FindingCallerBinding, FindingCurrentStatusContextView, FindingPurchaseContextView,
-    FindingPurchaseReplaySnapshotV1, FindingPurchaseVerifier, FindingStatusProofContextView,
-    PurchaseSubjectUse, VerifiedFindingPurchase, VerifiedFindingStatusProof,
-    FINDING_ESCROW_WITNESS_CONTEXT_KEY, FINDING_PURCHASE_CONTEXT_KEY,
+    FindingBuyer, FindingCallerBinding, FindingCurrentStatusContextView,
+    FindingPurchaseContextView, FindingPurchaseReplaySnapshotV1, FindingPurchaseVerifier,
+    FindingStatusProofContextView, PurchaseSubjectUse, VerifiedFindingPurchase,
+    VerifiedFindingStatusProof, FINDING_ESCROW_WITNESS_CONTEXT_KEY, FINDING_PURCHASE_CONTEXT_KEY,
     FINDING_PURCHASE_REPLAY_SNAPSHOT_SCHEMA, FINDING_STATUS_PROOF_CONTEXT_KEY,
     MAX_FINDING_STATUS_PROOF_B64_BYTES,
 };
@@ -41,8 +41,10 @@ fn validate_verified_purchase_binding(
     request: &ToolCallRequest,
     verified: &VerifiedFindingPurchase,
     verifier: &dyn FindingPurchaseVerifier,
-    binding: &FindingCallerBinding<'_>,
-    caller: &PublicKey,
+    FindingBuyer {
+        binding,
+        key: caller,
+    }: FindingBuyer<'_>,
     usage: PurchaseSubjectUse,
 ) -> Result<(), FindingDenial> {
     if verified.finding_id != marked.marker.finding_id
@@ -455,8 +457,10 @@ impl ChioKernel {
             request,
             &verified,
             verifier.as_ref(),
-            &binding,
-            &caller,
+            FindingBuyer {
+                binding: &binding,
+                key: &caller,
+            },
             PurchaseSubjectUse::Fresh,
         )?;
         let status_proof_b64 = context
@@ -513,8 +517,10 @@ impl ChioKernel {
             request,
             &verified,
             verifier,
-            &binding,
-            &caller,
+            FindingBuyer {
+                binding: &binding,
+                key: &caller,
+            },
             PurchaseSubjectUse::Historical,
         )?;
         let status = verified.status_proof.as_ref().ok_or_else(|| {
