@@ -47,10 +47,8 @@ fn production_checkpoint_must_predate_the_finding() -> TestResult {
         chio_core_types::receipt::checkpoint::CHECKPOINT_SCHEMA,
         &chio_core_types::CanonicalBytes::from_serializable(&checkpoint.body)?,
     )?;
-    evidence.checkpoint_transparency = build_checkpoint_transparency(
-        std::slice::from_ref(checkpoint),
-        std::slice::from_ref(&checkpoint.body.kernel_key),
-    )?;
+    evidence.checkpoint_transparency =
+        build_checkpoint_transparency(std::slice::from_ref(checkpoint), &checkpoint_keys()?)?;
 
     let draft = verify_finding_evidence(&fx.raw_finding, &trust, &evidence)?;
     assert_eq!(
@@ -138,7 +136,7 @@ fn resolved_nonce_envelopes_change_the_bundle_commitment() -> TestResult {
         .first_mut()
         .ok_or("execution nonce evidence missing")?;
     changed.nonce.expires_at = changed.nonce.expires_at.saturating_add(1);
-    changed.signature = keypair(21).sign_wrapped(
+    changed.signature = keypair(DISPATCH_SEED).sign_wrapped(
         chio_core_types::message::CHIO_EXECUTION_NONCE_SCHEMA,
         &chio_core_types::CanonicalBytes::from_serializable(&changed.nonce)?,
     )?;

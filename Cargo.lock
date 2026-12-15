@@ -2432,30 +2432,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "chio-agent-web-interop"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "chio-commerce-order",
- "chio-core-types",
- "chio-test-support",
- "chio-transaction-passport",
- "hex",
- "hmac 0.12.1",
- "jsonschema",
- "serde",
- "serde_json",
- "sha2 0.10.9",
-]
-
-[[package]]
 name = "chio-anchor"
 version = "0.1.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
  "arbitrary",
- "async-trait",
  "base64 0.22.1",
  "chio-core",
  "chio-egress-contract",
@@ -2792,7 +2774,6 @@ dependencies = [
  "chio-attest-verify",
  "chio-bundle-verify",
  "chio-cage",
- "chio-commerce-order",
  "chio-conformance",
  "chio-control-plane",
  "chio-core",
@@ -2912,22 +2893,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chio-commerce-order"
-version = "0.1.0"
-dependencies = [
- "chio-core-types",
- "chio-credit",
- "chio-risk-comptroller",
- "chio-test-support",
- "chrono",
- "hex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "chio-config"
 version = "0.1.0"
 dependencies = [
@@ -2953,7 +2918,6 @@ dependencies = [
  "chio-a2a-edge",
  "chio-acp-edge",
  "chio-adversarial-suite",
- "chio-agent-web-interop",
  "chio-anchor",
  "chio-api-protect",
  "chio-control-plane",
@@ -3024,11 +2988,9 @@ dependencies = [
  "async-trait",
  "axum 0.8.8",
  "base64 0.22.1",
- "chio-agent-web-interop",
  "chio-anchor",
  "chio-appraisal",
  "chio-bundle-verify",
- "chio-commerce-order",
  "chio-conformance",
  "chio-core",
  "chio-core-types",
@@ -3037,7 +2999,6 @@ dependencies = [
  "chio-decoy",
  "chio-did",
  "chio-egress-contract",
- "chio-enterprise-export",
  "chio-errors",
  "chio-external-guards",
  "chio-federation",
@@ -3067,7 +3028,6 @@ dependencies = [
  "chio-reputation",
  "chio-response-model",
  "chio-revocation-oracle",
- "chio-risk-comptroller",
  "chio-runtime-core",
  "chio-secret-broker",
  "chio-secure-ipc",
@@ -3080,7 +3040,6 @@ dependencies = [
  "chio-store-sqlite",
  "chio-test-support",
  "chio-transaction-passport",
- "chio-trust-market-context",
  "chio-underwriting",
  "chrono",
  "ciborium",
@@ -3395,19 +3354,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chio-enterprise-export"
-version = "0.1.0"
-dependencies = [
- "chio-core-types",
- "chio-risk-comptroller",
- "chio-test-support",
- "chio-transaction-passport",
- "chrono",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "chio-envoy-ext-authz"
 version = "0.1.0"
 dependencies = [
@@ -3589,7 +3535,7 @@ dependencies = [
  "hmac 0.12.1",
  "libc",
  "rand_core 0.6.4",
- "rcgen 0.13.2",
+ "rcgen 0.14.12",
  "rustls",
  "rustls-webpki",
  "serde",
@@ -4521,18 +4467,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chio-pheromone"
-version = "0.1.0"
-dependencies = [
- "chio-core-types",
- "hex",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "chio-pki"
 version = "0.1.0"
 dependencies = [
@@ -4613,20 +4547,15 @@ name = "chio-proof-room"
 version = "0.1.0"
 dependencies = [
  "axum 0.8.8",
- "chio-agent-web-interop",
- "chio-commerce-order",
  "chio-core-types",
  "chio-disclosure-lineage",
  "chio-egress-contract",
- "chio-enterprise-export",
  "chio-http-serve",
- "chio-risk-comptroller",
  "chio-runtime-proof-parity",
  "chio-selective-disclosure",
  "chio-swarm-authority",
  "chio-tls",
  "chio-transaction-passport",
- "chio-trust-market-context",
  "chio-web3",
  "chio-workflow-preflight",
  "hex",
@@ -4806,19 +4735,6 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror 1.0.69",
-]
-
-[[package]]
-name = "chio-risk-comptroller"
-version = "0.1.0"
-dependencies = [
- "chio-core-types",
- "chio-test-support",
- "chio-transaction-passport",
- "chrono",
- "jsonschema",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -5020,16 +4936,12 @@ version = "0.1.0"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
- "chio-anchor",
  "chio-core",
  "chio-core-types",
  "chio-credit",
  "chio-egress-contract",
  "chio-federation",
  "chio-finding",
- "chio-kernel",
- "chio-kernel-core",
- "chio-link",
  "chio-lms",
  "chio-open-market",
  "chio-security-types",
@@ -5128,7 +5040,6 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "chacha20poly1305",
- "chio-agent-web-interop",
  "chio-core-types",
  "chio-credit",
  "chio-federation",
@@ -5343,19 +5254,6 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 1.0.69",
-]
-
-[[package]]
-name = "chio-trust-market-context"
-version = "0.1.0"
-dependencies = [
- "chio-core-types",
- "chio-risk-comptroller",
- "chio-test-support",
- "chio-transaction-passport",
- "chrono",
- "serde",
- "serde_json",
 ]
 
 [[package]]

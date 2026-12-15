@@ -81,7 +81,7 @@ rules:
     max_additions: 2000
     max_deletions: 1000
     require_balance: false
-    max_imbalance_ratio: 20.0
+    max_imbalance_ratio_millis: 20000
     forbidden_patterns:
       - "(?i)rm\\s+-rf\\s+/"
       - "(?i)chmod\\s+777"

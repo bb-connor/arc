@@ -10,7 +10,7 @@ const CATALOG_ROWS: usize = 448;
 /// has no registry entry.
 const CATALOG_SHA256: &str = "a2b93c0bad5433f26685768981506ccbdd9b104c548745eb6a7462137fbecbf8";
 
-const RETIRED: [&str; 37] = [
+const RETIRED: [&str; 46] = [
     // W3a retires two wrappers. The third id survives only on stored records.
     "chio.call_chain_continuation.v1",
     "chio.governed-upstream-call-chain-proof.v1",
@@ -57,6 +57,17 @@ const RETIRED: [&str; 37] = [
     // T10 retires the econsim signed matrix and the TEE bless audit (D1).
     "chio.econsim.qualification-matrix.v1",
     "chio.tee-bless-audit.v1",
+    // The chio-pheromone crate is deleted whole with its eight ids.
+    "chio.pheromone-deposit.v1",
+    "chio.pheromone-observation-cost-statement.v1",
+    "chio.pheromone-observation-cost-verifier-root.v1",
+    "chio.pheromone-transit-policy.v1",
+    "chio.pheromone.peer-directory-bundle.v1",
+    "chio.pheromone.relay-alert-assurance-archive-package-manifest.v1",
+    "chio.pheromone.relay-alert-assurance-export-manifest.v1",
+    "chio.pheromone.relay-http-request.v1",
+    // No signer or verifier survives the pheromone hint retirement.
+    "chio.finding.current-listing-assertion.v1",
 ];
 
 // Authenticate the entire original catalog before projecting the permitted

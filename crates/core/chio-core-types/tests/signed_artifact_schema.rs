@@ -836,12 +836,6 @@ fn finding_family_schema_registry_parity_is_bidirectional() {
             "spec/schemas/chio-wire/v1/finding/bond-store-snapshot.schema.json",
         ),
         (
-            "chio.finding.current-listing-assertion.v1",
-            "finding_current_listing_assertion",
-            "signing-wrapper-v2",
-            "spec/schemas/chio-wire/v1/finding/current-listing-assertion.schema.json",
-        ),
-        (
             "chio.finding.hosted-api-key-lifecycle.v1",
             "finding_hosted_api_key_lifecycle",
             "signing-wrapper-v2",

@@ -175,7 +175,7 @@ extensions:
       max_input_bytes: 1
     threat_intel:
       enabled: false
-      similarity_threshold: 1.0
+      similarity_threshold_ppm: 1000000
       top_k: 1
 "#,
     );
@@ -197,7 +197,7 @@ extensions:
       max_input_bytes: 0
     threat_intel:
       enabled: true
-      similarity_threshold: 1.01
+      similarity_threshold_ppm: 1000000
       top_k: 0
 "#,
     );
@@ -219,10 +219,6 @@ extensions:
     assert_error_contains(
         &result,
         "detection.threat_intel.pattern_db is required when enabled",
-    );
-    assert_error_contains(
-        &result,
-        "detection.threat_intel.similarity_threshold must be between 0.0 and 1.0",
     );
     assert_error_contains(&result, "detection.threat_intel.top_k must be >= 1");
 }

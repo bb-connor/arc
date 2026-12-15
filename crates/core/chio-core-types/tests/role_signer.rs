@@ -545,17 +545,9 @@ fn federation_identity_signs_the_handshake_and_not_the_deleted_transport_endorse
 #[test]
 fn federation_identity_refuses_the_deleted_relay_ids() {
     assert_unregistered("chio.federation.transport.peer-auth.v1");
-    for schema_id in [
-        "chio.pheromone.relay-alert-assurance-archive-package-manifest.v1",
-        "chio.pheromone.relay-alert-assurance-export-manifest.v1",
-        "chio.pheromone.relay-http-request.v1",
-    ] {
-        assert!(
-            refuses(AuthorityRole::FederationIdentity, schema_id),
-            "{schema_id}"
-        );
-        assert_no_role(schema_id);
-    }
+    assert_unregistered("chio.pheromone.relay-alert-assurance-archive-package-manifest.v1");
+    assert_unregistered("chio.pheromone.relay-alert-assurance-export-manifest.v1");
+    assert_unregistered("chio.pheromone.relay-http-request.v1");
 }
 
 #[test]
@@ -1382,12 +1374,7 @@ fn key_log_time_anchor_signs_only_its_schema() {
 #[test]
 fn federation_identity_refuses_the_deleted_peer_directory_bundles() {
     assert_unregistered("chio.federation.transport.iroh.peer-directory-bundle.v1");
-    let schema_id = "chio.pheromone.peer-directory-bundle.v1";
-    assert!(
-        refuses(AuthorityRole::FederationIdentity, schema_id),
-        "{schema_id}"
-    );
-    assert_no_role(schema_id);
+    assert_unregistered("chio.pheromone.peer-directory-bundle.v1");
 }
 
 #[test]
@@ -1431,7 +1418,7 @@ fn role_table_matches_the_card() {
         (ChannelFunding, 2),
         (ChannelReservation, 1),
         (ChannelReleasePublisher, 1),
-        (Subject, 131),
+        (Subject, 130),
         (QuorumMember, 2),
         (EpochAnchor, 1),
         (SlotAnchor, 1),
@@ -1459,7 +1446,7 @@ fn role_table_matches_the_card() {
         *actual.entry(*role).or_default() += 1;
     }
     assert_eq!(actual, expected);
-    assert_eq!(schema_role_rows().len(), 292);
+    assert_eq!(schema_role_rows().len(), 291);
 }
 
 #[test]
@@ -1740,9 +1727,9 @@ fn role_rows_and_lists_partition_the_registry() {
             unsigned.len(),
             sealed.len()
         ),
-        (292, 2, 0, 75, 49, 2)
+        (291, 2, 0, 67, 49, 2)
     );
-    assert_eq!(registry.len(), 420);
+    assert_eq!(registry.len(), 411);
 }
 
 #[test]

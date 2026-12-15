@@ -285,7 +285,6 @@ pub(crate) const SCHEMA_ROLES: &[(&str, AuthorityRole)] = &[
     ("chio.finding.anchor-checkpoint-publication.v1", Subject),
     ("chio.finding.audit-seed-witness.v1", Subject),
     ("chio.finding.bond-store-snapshot.v1", Subject),
-    ("chio.finding.current-listing-assertion.v1", Subject),
     ("chio.finding.hosted-api-key-lifecycle.v1", Subject),
     ("chio.finding.hosted-canary-observation.v1", Subject),
     ("chio.finding.operator-purchase-job.v1", Subject),

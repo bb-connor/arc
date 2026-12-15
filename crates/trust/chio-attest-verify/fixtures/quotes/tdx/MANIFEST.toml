@@ -15,7 +15,7 @@ role = "positive"
 role_tag = "intel-tdx-bound-ecdsa-p256"
 note = "Bound to KERNEL_SEED=[9;32], RECEIPT_ROOT=[8;32]; ECDSA P-256."
 size_bytes = 700
-sha256 = "d7e464c3c6dc7c866394f3c8863dfb9b1eaf022f3ae09258fb529d24aca7f74a"
+sha256 = "aacc09c0ae4564601484c9203e53c27e8f09db069261066b695b140c6d51bf6a"
 
 [[fixture]]
 path = "positive/kernel_seed_09_root_08_p384.bin"
@@ -23,7 +23,7 @@ role = "positive"
 role_tag = "intel-tdx-bound-ecdsa-p384"
 note = "Same binding as default positive; ECDSA P-384 attestation key."
 size_bytes = 732
-sha256 = "86b462e51094496d0c57b68587d51efd5e86f58ab2e475f648b1d8610d5c40d5"
+sha256 = "74b182a3b85ab749c60113fa67b33afa0809746ffad8bfd7fd5f88133665631b"
 
 [[fixture]]
 path = "positive/kernel_seed_09_root_08_alt_body.bin"
@@ -31,7 +31,7 @@ role = "positive"
 role_tag = "intel-tdx-bound-alt-body"
 note = "Bound report_data; alternate body marker exercises body bytes."
 size_bytes = 700
-sha256 = "87d49cd61994e15560b0f9c4989f852294c21de62a7c923559ed59daadc8d1e9"
+sha256 = "f5fb7335ebcc734021bfd72070eda15366b6c968dba6697959bbf45f1bfae22b"
 
 [[fixture]]
 path = "positive/kernel_seed_09_root_08_alt_sig.bin"
@@ -39,7 +39,7 @@ role = "positive"
 role_tag = "intel-tdx-bound-alt-sig-byte"
 note = "Bound; alternate body marker changes the signed bytes and signature."
 size_bytes = 700
-sha256 = "c33d924f1591cb2501800ab6cb8959570f326a5e5a239e8234c827b97842fc77"
+sha256 = "bb9d845dec196b34104af36b4f591452acca8750b73352613f5401339adb32ec"
 
 [[fixture]]
 path = "negative/report_data_unbound.bin"
@@ -47,7 +47,7 @@ role = "negative"
 role_tag = "intel-tdx-report-data-mismatch"
 note = "report_data bound to a different kernel key plus receipt root."
 size_bytes = 700
-sha256 = "0a9ec66a23bfd6b6c3f2d97ffeea43f341af060bf2a0ab1d502505f1bf63a219"
+sha256 = "ec8d534df13380b2e46fae810341f5866f2ff07113976a8b61e1db80ebd42dc9"
 
 [[fixture]]
 path = "negative/report_data_upper_half_tamper.bin"
@@ -55,7 +55,7 @@ role = "negative"
 role_tag = "intel-tdx-upper-half-tamper"
 note = "Lower 32 bytes match digest; upper 32 bytes have a 1-bit tamper."
 size_bytes = 700
-sha256 = "e027882faa5859bfe5abcd7037e7ae9a761c7e633201409c4eaf496186509b0e"
+sha256 = "aabe01b2db50aa3a909d5f1a80c3f761952079ab7797ad0c9fda3275f83575eb"
 
 [[fixture]]
 path = "negative/wrong_qe_vendor_id.bin"
@@ -63,7 +63,7 @@ role = "negative"
 role_tag = "intel-tdx-non-intel-vendor"
 note = "Bound report_data; qe_vendor_id is not the Intel SGX QE."
 size_bytes = 700
-sha256 = "838f8cb7be3e03ea43b7c4df2a500d35303249c858c6c18a0dde96f1c26ba10c"
+sha256 = "26f7f049bb36193e7d856ab1699ab0727751f0f6510ad6b412b5377cfad504d7"
 
 [[fixture]]
 path = "negative/unsupported_att_key_type.bin"
@@ -71,7 +71,7 @@ role = "negative"
 role_tag = "intel-tdx-att-key-type-epid"
 note = "Bound report_data; legacy EPID attestation key type rejected."
 size_bytes = 700
-sha256 = "f67ca326ff87a8c65ce9868f626c5ddfc4b136ff17df158ec7a1e47ed97eac13"
+sha256 = "96e6fd89ce42a05e941e1ff5cd6b40429fa8d2ba1b03d77817ff3c36d343afba"
 
 [[fixture]]
 path = "negative/signature_mismatch.bin"
@@ -79,5 +79,5 @@ role = "negative"
 role_tag = "intel-tdx-signature-mismatch"
 note = "Bound report_data; quote signature is tampered after signing."
 size_bytes = 700
-sha256 = "555cfbe24809d66395a6c9a5c4ce69d4342502423f6b5ede7c65d182db626ee2"
+sha256 = "6008c02fa7390895cf20fcfec747c7ea51c6840463c35b71ae23acb06a034a4c"
 

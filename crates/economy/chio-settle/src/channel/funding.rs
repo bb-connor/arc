@@ -196,31 +196,6 @@ impl ChannelTokenObservationV1 {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ChannelIdentityRegistryObservationV1 {
-    pub registry_contract: String,
-    pub operator: String,
-    pub active: bool,
-    pub operator_key_hash: String,
-    pub block_number: u64,
-    pub block_hash: String,
-}
-
-impl ChannelIdentityRegistryObservationV1 {
-    fn validate(&self) -> Result<(), ChannelError> {
-        validate_evm_address("identity_registry_contract", &self.registry_contract)?;
-        validate_evm_address("identity_operator", &self.operator)?;
-        validate_evm_hash("identity_operator_key_hash", &self.operator_key_hash)?;
-        validate_positive("identity_block_number", self.block_number)?;
-        validate_evm_hash("identity_block_hash", &self.block_hash)?;
-        if !self.active {
-            return Err(ChannelError::InvalidField("identity_operator_active"));
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChannelBlockPinV1 {
     pub block_number: u64,
     pub block_hash: String,
@@ -274,7 +249,6 @@ pub struct ChannelFundingEvidenceBodyV1 {
     pub escrow_state: ChannelEscrowStateV1,
     pub escrow_state_read: ChannelPinnedStateReadV1,
     pub creation_event: ChannelEscrowCreatedEventV1,
-    pub identity_observation: ChannelIdentityRegistryObservationV1,
     pub token_observation: ChannelTokenObservationV1,
     pub asset_binding: ChannelAssetBindingV1,
     pub block_pin: ChannelBlockPinV1,
@@ -297,7 +271,6 @@ impl ChannelFundingEvidenceBodyV1 {
         self.escrow_state.validate()?;
         self.escrow_state_read.validate()?;
         self.creation_event.validate()?;
-        self.identity_observation.validate()?;
         self.token_observation.validate()?;
         self.asset_binding.validate()?;
         self.block_pin.validate()?;
@@ -319,10 +292,6 @@ impl ChannelFundingEvidenceBodyV1 {
             || self.escrow_state_read.contract != self.escrow_reference.escrow_contract
             || self.escrow_state_read.block_number != self.block_pin.block_number
             || self.escrow_state_read.block_hash != self.block_pin.block_hash
-            || self.identity_observation.operator != self.escrow_terms.operator
-            || self.identity_observation.operator_key_hash != self.escrow_terms.operator_key_hash
-            || self.identity_observation.block_number != self.block_pin.block_number
-            || self.identity_observation.block_hash != self.block_pin.block_hash
             || self.token_observation.token_address != self.escrow_terms.token_address
             || self.token_observation.token_symbol != self.asset_binding.token_symbol
             || self.token_observation.token_decimals != self.asset_binding.token_decimals
@@ -365,7 +334,6 @@ pub struct ChannelFundingAuthorityV1 {
     pub trusted_time_unix_ms: u64,
     pub chain_id: String,
     pub escrow_contract: String,
-    pub identity_registry_contract: String,
     pub token_address: String,
     pub token_symbol: String,
     pub currency: String,
@@ -383,10 +351,6 @@ impl ChannelFundingAuthorityV1 {
         validate_positive("trusted_time_unix_ms", self.trusted_time_unix_ms)?;
         validate_chain_id(&self.chain_id)?;
         validate_evm_address("trusted_escrow_contract", &self.escrow_contract)?;
-        validate_evm_address(
-            "trusted_identity_registry_contract",
-            &self.identity_registry_contract,
-        )?;
         validate_evm_address("trusted_token_address", &self.token_address)?;
         validate_text("trusted_token_symbol", &self.token_symbol)?;
         super::validation::validate_currency(&self.currency)?;
@@ -407,7 +371,6 @@ impl ChannelFundingAuthorityV1 {
             && self.authority_key_id == other.authority_key_id
             && self.chain_id == other.chain_id
             && self.escrow_contract == other.escrow_contract
-            && self.identity_registry_contract == other.identity_registry_contract
             && self.token_address == other.token_address
             && self.token_symbol == other.token_symbol
             && self.currency == other.currency
@@ -438,7 +401,6 @@ pub fn verify_channel_funding_evidence(
         || body.evidence_expires_at_unix_ms <= authority.trusted_time_unix_ms
         || body.escrow_reference.chain_id != authority.chain_id
         || body.escrow_reference.escrow_contract != authority.escrow_contract
-        || body.identity_observation.registry_contract != authority.identity_registry_contract
         || body.asset_binding.token_address != authority.token_address
         || body.asset_binding.token_symbol != authority.token_symbol
         || body.asset_binding.currency != authority.currency
