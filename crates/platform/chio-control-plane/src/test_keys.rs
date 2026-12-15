@@ -99,3 +99,13 @@ pub fn security_receipt_authority(seed: u8) -> Arc<crate::security::SecurityRece
     .unwrap_or_else(|error| panic!("test Receipt enrollment: {error}"));
     Arc::new(authority)
 }
+
+/// Write the authority seed file a seed-file trust service reads, holding
+/// `seed`'s key, and return that keypair. The file is written private and
+/// atomically, as an operator provisions it; tests never generate a seed.
+pub fn write_authority_seed_file(path: &std::path::Path, seed: u8) -> Keypair {
+    let keypair = keypair(seed);
+    crate::write_private_file_atomically(path, format!("{}\n", keypair.seed_hex()).as_bytes())
+        .unwrap_or_else(|error| panic!("write test authority seed file: {error}"));
+    keypair
+}
