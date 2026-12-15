@@ -264,6 +264,7 @@ impl ReportAdmission {
                 subject: None,
             },
             content,
+            None,
         )?;
         let envelope = sign_chio_bilateral_dsse_envelope(
             &source_receipt,

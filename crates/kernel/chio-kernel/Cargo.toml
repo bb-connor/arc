@@ -134,10 +134,6 @@ toml = { workspace = true }
 proptest = { workspace = true }
 
 [[bench]]
-name = "cap_verify_ed25519"
-harness = false
-
-[[bench]]
 name = "scope_match"
 harness = false
 

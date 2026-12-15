@@ -14,6 +14,7 @@ trap 'rm -rf "$tmpdir"' EXIT
 
 cargo test -p chio-federation-authority
 cargo run -p chio-three-vendor-example --bin generate-chio-three-vendor-fixtures -- \
+  --role-seeds "$ROOT/crates/trust/chio-attest-loopback/fixtures/test-role-seeds.json" \
   --authority-input-package "$PACKAGE_FIXTURE" "$tmpdir/input"
 
 validate_schema() {
