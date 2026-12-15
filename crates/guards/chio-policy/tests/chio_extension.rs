@@ -47,14 +47,12 @@ hushspec: "0.1.0"
 extensions:
   chio:
     signing:
-      algo: "Ed25519"
       required: true
       key_ref: "chio://keys/trader"
 "#,
     );
     let chio = spec.extensions.and_then(|e| e.chio).expect("chio");
     let signing = chio.signing.expect("signing");
-    assert_eq!(signing.algo, "Ed25519");
     assert!(signing.required);
     assert_eq!(signing.key_ref.as_deref(), Some("chio://keys/trader"));
 }
@@ -154,7 +152,6 @@ extensions:
       close: "23:59"
       days: ["mon","tue","wed","thu","fri","sat","sun"]
     signing:
-      algo: "Ed25519"
       required: true
 "#,
     );
@@ -190,7 +187,6 @@ hushspec: "0.1.0"
 extensions:
   chio:
     signing:
-      algo: "Ed25519"
       required: true
       key_ref: "chio://keys/trader"
 "#,
@@ -218,7 +214,9 @@ extensions:
         Some("reverse-diff")
     );
     assert_eq!(
-        chio.signing.as_ref().map(|signing| signing.algo.as_str()),
-        Some("Ed25519")
+        chio.signing
+            .as_ref()
+            .and_then(|signing| signing.key_ref.as_deref()),
+        Some("chio://keys/trader")
     );
 }

@@ -46,12 +46,16 @@ pub fn reconcile_fiscal_startup(
 ) -> Result<FiscalStartupRecovery, FiscalStartupRecoveryError> {
     let anchored = read_verified_fiscal_checkpoint(anchor, policy, charters)?;
     let authority = store.load_authority_state()?;
-    let local = store.load_checkpoint(&authority.finalized_checkpoint_digest, policy, charters)?;
-    if local.digest() != authority.finalized_checkpoint_digest {
+    let local = store.load_checkpoint(
+        &authority.finalized_checkpoint_ref.to_hex(),
+        policy,
+        charters,
+    )?;
+    if local.body_ref() != authority.finalized_checkpoint_ref {
         return Err(FiscalStartupRecoveryError::Divergence);
     }
     let Some(stage) = store.load_open_transition()? else {
-        if anchored.digest() != local.digest() {
+        if anchored.body_ref() != local.body_ref() {
             return Err(FiscalStartupRecoveryError::Divergence);
         }
         return Ok(FiscalStartupRecovery {
@@ -74,7 +78,11 @@ fn reconcile_stage(
     charters: &FiscalCharterRegistry,
     fence: &StoreMutationFence,
 ) -> Result<FiscalStartupRecovery, FiscalStartupRecoveryError> {
-    match classify_staged_recovery(&stage, local.digest(), anchored.digest())? {
+    match classify_staged_recovery(
+        &stage,
+        &local.body_ref().to_hex(),
+        &anchored.body_ref().to_hex(),
+    )? {
         StagedRecoveryDecision::Discard => {
             store.discard_unanchored_stage(&stage.transition_id, fence)?;
             return Ok(FiscalStartupRecovery {
@@ -84,7 +92,7 @@ fn reconcile_stage(
         }
         StagedRecoveryDecision::Finalize => {}
     }
-    let staged = store.load_checkpoint(&stage.next_checkpoint_digest, policy, charters)?;
+    let staged = store.load_checkpoint(&stage.next_checkpoint_ref, policy, charters)?;
     if staged.signed() != anchored.signed() {
         return Err(FiscalStartupRecoveryError::Divergence);
     }
@@ -105,20 +113,20 @@ fn reconcile_stage(
 
 fn classify_staged_recovery(
     stage: &FiscalStagedTransitionRecord,
-    local_checkpoint_digest: &str,
-    anchored_checkpoint_digest: &str,
+    local_checkpoint_ref: &str,
+    anchored_checkpoint_ref: &str,
 ) -> Result<StagedRecoveryDecision, FiscalStartupRecoveryError> {
-    if stage.current_checkpoint_digest != local_checkpoint_digest {
+    if stage.current_checkpoint_ref != local_checkpoint_ref {
         return Err(FiscalStartupRecoveryError::Divergence);
     }
-    if anchored_checkpoint_digest == stage.current_checkpoint_digest {
+    if anchored_checkpoint_ref == stage.current_checkpoint_ref {
         return if stage.status == FiscalStageStatus::DbStaged {
             Ok(StagedRecoveryDecision::Discard)
         } else {
             Err(FiscalStartupRecoveryError::Divergence)
         };
     }
-    if anchored_checkpoint_digest == stage.next_checkpoint_digest
+    if anchored_checkpoint_ref == stage.next_checkpoint_ref
         && matches!(
             stage.status,
             FiscalStageStatus::DbStaged | FiscalStageStatus::FiscalAnchorAdvanced
@@ -137,8 +145,8 @@ mod tests {
     fn stage(status: FiscalStageStatus) -> FiscalStagedTransitionRecord {
         FiscalStagedTransitionRecord {
             transition_id: "transition".to_owned(),
-            current_checkpoint_digest: "current".to_owned(),
-            next_checkpoint_digest: "next".to_owned(),
+            current_checkpoint_ref: "current".to_owned(),
+            next_checkpoint_ref: "next".to_owned(),
             proof_json: Vec::new(),
             status,
             stage_version: 1,

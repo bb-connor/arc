@@ -1158,8 +1158,7 @@ pub fn build_credit_facility_report(
 pub struct CreditIssuanceArgs<'a> {
     pub receipt_store: &'a SqliteReceiptStore,
     pub budget_db_path: Option<&'a Path>,
-    pub authority_seed_path: Option<&'a Path>,
-    pub authority_db_path: Option<&'a Path>,
+    pub signers: &'a ExportSigners<'a>,
     pub certification_registry_file: Option<&'a Path>,
     pub issuance_policy: Option<&'a crate::policy::ReputationIssuancePolicy>,
     pub query: &'a ExposureLedgerQuery,
@@ -1233,19 +1232,12 @@ pub fn build_credit_loss_lifecycle_report(
 
 pub fn issue_signed_credit_loss_lifecycle(
     receipt_store: &SqliteReceiptStore,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     request: &CreditLossLifecycleIssueRequest,
     capital_authority: Option<&TrustedCapitalAuthority>,
 ) -> Result<SignedCreditLossLifecycle, CliError> {
-    issue_signed_credit_loss_lifecycle_detailed(
-        receipt_store,
-        authority_seed_path,
-        authority_db_path,
-        request,
-        capital_authority,
-    )
-    .map_err(CliError::from)
+    issue_signed_credit_loss_lifecycle_detailed(receipt_store, signers, request, capital_authority)
+        .map_err(CliError::from)
 }
 
 pub fn list_credit_loss_lifecycle(
@@ -1279,28 +1271,26 @@ pub fn build_credit_backtest_report(
 pub fn build_signed_credit_provider_risk_package(
     receipt_store: &SqliteReceiptStore,
     budget_db_path: Option<&Path>,
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
+    signers: &ExportSigners<'_>,
     certification_registry_file: Option<&Path>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
     query: &CreditProviderRiskPackageQuery,
     receipt_trust: &ReceiptTrustSource,
 ) -> Result<SignedCreditProviderRiskPackage, CliError> {
     let enrollment = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
-    let keypair = load_behavioral_feed_signing_keypair(authority_seed_path, authority_db_path)?;
+    let keypair = signers.signer::<CreditProviderRiskPackage>()?;
     let package = build_credit_provider_risk_package_from_store(
         receipt_store,
         budget_db_path,
         certification_registry_file,
         issuance_policy,
-        &keypair,
+        signers,
         query,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
         receipt_trust,
     )
     .map_err(CliError::from)?;
-    enrollment
-        .checked(|| SignedCreditProviderRiskPackage::sign(package, &keypair).map_err(Into::into))
+    enrollment.checked(|| keypair.sign(package).map_err(Into::into))
 }
 
 pub(crate) fn build_credit_backtest_report_from_store(
@@ -1570,7 +1560,7 @@ mod capital_and_liability_tests {
         let rail = CapitalExecutionRail {
             kind: chio_kernel::CapitalExecutionRailKind::Manual,
             rail_id: "reserve-manual-1".to_string(),
-            custody_provider_id: custodian.public_key().to_hex(),
+            custody_provider_id: custodian.public_key().id().to_hex(),
             source_account_ref: Some("reserve-book-main".to_string()),
             destination_account_ref: None,
             jurisdiction: None,

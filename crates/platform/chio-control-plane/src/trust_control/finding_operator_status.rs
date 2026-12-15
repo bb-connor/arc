@@ -1,7 +1,8 @@
 //! Local authority-status signer for the single-operator pilot.
 
 use chio_core::receipt::lineage::SignedExportEnvelope;
-use chio_core::{AnchorInclusionProof, Keypair};
+use chio_core::crypto::{AuthorityRole, RoleSigner, Signer};
+use chio_core::AnchorInclusionProof;
 use chio_finding::{
     FindingAuthorityStatus, SignedFindingAuthorityStatus, FINDING_AUTHORITY_STATUS_SCHEMA_V1,
 };
@@ -19,15 +20,19 @@ use super::FindingAuthorityPin;
 /// closed.
 pub struct FindingOperatorAuthorityStatusResolver {
     authority_status_pin: FindingAuthorityPin,
-    signer: Keypair,
+    signer: RoleSigner,
 }
 
 impl FindingOperatorAuthorityStatusResolver {
-    pub fn new(authority_status_pin: FindingAuthorityPin, signer: Keypair) -> Result<Self, String> {
-        if authority_status_pin
-            .key()
-            .map_err(|error| error.to_string())?
-            != signer.public_key()
+    pub fn new(
+        authority_status_pin: FindingAuthorityPin,
+        signer: RoleSigner,
+    ) -> Result<Self, String> {
+        if signer.role() != AuthorityRole::Subject
+            || authority_status_pin
+                .key()
+                .map_err(|error| error.to_string())?
+                != signer.public_key().map_err(|error| error.to_string())?
         {
             return Err("authority-status private key does not match its market pin".to_owned());
         }
@@ -60,7 +65,7 @@ impl FindingAuthorityStatusResolver for FindingOperatorAuthorityStatusResolver {
                 schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_owned(),
                 status_ref: pin.revocation_status_ref.clone(),
                 authority_id: pin.authority_id.clone(),
-                key: pin.key().map_err(|error| error.to_string())?,
+                key: pin.key().map_err(|error| error.to_string())?.id(),
                 key_epoch: pin.key_epoch,
                 revoked_from: None,
                 observed_at: now,

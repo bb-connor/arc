@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use chio_conformance::ResultStatus;
-use chio_core::{PublicKey, Signature};
+use chio_core::crypto::KeyId;
+use chio_core::Signature;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -110,7 +111,9 @@ pub struct CertificationCheckBody {
 #[serde(rename_all = "camelCase")]
 pub struct SignedCertificationCheck {
     pub body: CertificationCheckBody,
-    pub signer_public_key: PublicKey,
+    /// The certifier's key id. Verifiers resolve the key from their own
+    /// certifier pins, never from the check.
+    pub signer: KeyId,
     pub signature: Signature,
 }
 
@@ -184,7 +187,6 @@ pub struct CertificationDisputeRequest {
 #[serde(rename_all = "camelCase")]
 pub struct CertificationRegistryEntry {
     pub artifact_id: String,
-    pub artifact_sha256: String,
     pub tool_server_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_server_name: Option<String>,

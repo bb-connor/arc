@@ -13,7 +13,7 @@ use super::{
 #[cfg(test)]
 use super::{
     sign_failure_receipt, BrokerDispatchKnowledge, BrokerFailureOutcome, BrokerFailureReceiptBody,
-    BrokerFailureStage, Ed25519Backend, Keypair, BROKER_FAILURE_RECEIPT_SCHEMA,
+    BrokerFailureStage, Keypair, BROKER_FAILURE_RECEIPT_SCHEMA,
 };
 
 pub trait BrokerIpcHandler: Send + Sync {

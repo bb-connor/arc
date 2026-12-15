@@ -10,8 +10,7 @@ pub(crate) async fn handle_runtime_attestation_appraisal_report(
     }
 
     match build_signed_runtime_attestation_appraisal_report(
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         state.config.runtime_assurance_policy.as_ref(),
         &request.runtime_attestation,
     ) {
@@ -33,8 +32,7 @@ pub(crate) async fn handle_runtime_attestation_appraisal_result_export(
     }
 
     match build_signed_runtime_attestation_appraisal_result(
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         state.config.runtime_assurance_policy.as_ref(),
         &request,
     ) {
@@ -61,8 +59,14 @@ pub(crate) async fn handle_runtime_attestation_appraisal_import(
             return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
         }
     };
-    Json::<RuntimeAttestationAppraisalImportReport>(
-        build_runtime_attestation_appraisal_import_report(&request, now),
-    )
-    .into_response()
+    let Some(keys) = state.runtime_attestation_import_keys.as_deref() else {
+        return plain_http_error(
+            StatusCode::FORBIDDEN,
+            "runtime attestation appraisal import requires pinned result signers",
+        );
+    };
+    match build_runtime_attestation_appraisal_import_report(&request, now, keys) {
+        Ok(report) => Json::<RuntimeAttestationAppraisalImportReport>(report).into_response(),
+        Err(error) => plain_http_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    }
 }

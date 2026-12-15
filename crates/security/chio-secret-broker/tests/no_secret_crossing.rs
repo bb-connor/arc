@@ -3,7 +3,7 @@ use std::process::Command;
 #[cfg(target_os = "linux")]
 mod support;
 
-use chio_core_types::{Ed25519Backend, Keypair};
+use chio_core_types::Keypair;
 use chio_secret_broker::budget::ExecutionQuota;
 use chio_secret_broker::protocol::{
     BrokerDestination, BrokerExecuteResponse, BrokerExecutionEvidence, BROKER_EVIDENCE_SCHEMA,
@@ -35,7 +35,7 @@ fn public_response_and_daemon_diagnostics_do_not_contain_seeded_credential() {
             .test_expect("response header digest"),
     };
     let signer = Keypair::from_seed(&[77; 32]);
-    let signer_backend = Ed25519Backend::new(signer);
+    let signer_backend = signer;
     let receipt = sign_execution_receipt(
         BrokerReceiptBody {
             schema: BROKER_RECEIPT_SCHEMA.to_string(),
@@ -122,7 +122,7 @@ mod linux_process {
     use chio_core_types::capability::governance::{
         GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
     };
-    use chio_core_types::{canonical_json_bytes, Ed25519Backend, Keypair};
+    use chio_core_types::{canonical_json_bytes, Keypair};
     use chio_secret_broker::authority_ipc::{
         AuthorityOperation, AuthorityResult, AuthorityRpcServer, BrokerAuthorityHandler,
     };
@@ -232,7 +232,7 @@ mod linux_process {
             AuthorityRpcServer::bind(
                 &authority_socket,
                 signing_key.public_key(),
-                Arc::new(Ed25519Backend::new(authority_signer.clone())),
+                Arc::new(authority_signer.clone()),
                 Arc::new(Authority),
                 30,
             )
@@ -379,8 +379,8 @@ mod linux_process {
         let approval = GovernedApprovalToken::sign(
             GovernedApprovalTokenBody {
                 id: "process-approval-production".to_string(),
-                approver: approver.public_key(),
-                subject: admin_subject,
+                approver: approver.public_key().id(),
+                subject: admin_subject.id(),
                 governed_intent_hash: intent,
                 threshold_proposal_hash: Some("dd".repeat(32)),
                 request_id: "process-admin-request-production".to_string(),
@@ -388,7 +388,10 @@ mod linux_process {
                 expires_at: now + 30,
                 decision: GovernedApprovalDecision::Approved,
             },
-            &approver,
+            &chio_core_types::RoleSigner::new(
+                chio_core_types::AuthorityRole::Subject,
+                Arc::new(approver.clone()),
+            ),
         )
         .test_expect("approval");
         let authorization = GovernedAdminAuthorizationEnvelope::new(vec![approval])

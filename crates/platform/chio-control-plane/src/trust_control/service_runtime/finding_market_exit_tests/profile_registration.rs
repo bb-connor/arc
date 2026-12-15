@@ -4,7 +4,7 @@ fn profile_registration_raw(
     revoked_from: Option<u64>,
 ) -> Result<String, AnyError> {
     let pin = authority_pin(1, "governance");
-    let governance_key = pin.key()?;
+    let governance_key = pin.key()?.id();
     let status = SignedExportEnvelope::sign(
         FindingAuthorityStatus {
             schema: FINDING_AUTHORITY_STATUS_SCHEMA_V1.to_string(),
@@ -15,12 +15,17 @@ fn profile_registration_raw(
             revoked_from,
             observed_at,
         },
-        &keypair(37),
+        &schema_signer(37, FindingAuthorityStatus::SCHEMA_ID),
     )?;
     canonical_string(&serde_json::json!({
         "profile": serde_json::to_value(profile)?,
         "governanceAuthorityStatus": serde_json::to_value(status)?,
     }))
+}
+
+/// The governance root's profile signer.
+fn governance_profile_signer() -> RoleSigner {
+    schema_signer(GOVERNANCE_SEED, FindingChallengeVerifierProfile::SCHEMA_ID)
 }
 
 fn profile_registration_raw_from_profile_bytes(profile_raw: &str) -> Result<String, AnyError> {
@@ -31,10 +36,10 @@ fn profile_registration_raw_from_profile_bytes(profile_raw: &str) -> Result<Stri
 #[tokio::test]
 async fn profile_not_signed_by_governance_rejects() -> TestResult {
     let stack = provision_stack(LONG_EPOCH_SECS, ADMISSION_EXPIRES_AT)?;
-    let interloper = keypair(9);
+    let interloper = 9;
     let checkpoint_id = checkpoint_log_id(&stack.web.checkpoint);
     let forged_profile = build_profile(
-        &interloper,
+        interloper,
         checkpoint_id,
         &recipe_dependencies().runner_manifest_sha256,
     )?;
@@ -104,7 +109,7 @@ async fn profile_registration_requires_live_unrevoked_governance() -> TestResult
     newly_issued.issued_at = now;
     newly_issued.profile_id = String::new();
     newly_issued.profile_id = compute_profile_id(&newly_issued)?;
-    let newly_issued = SignedExportEnvelope::sign(newly_issued, &keypair(1))?;
+    let newly_issued = SignedExportEnvelope::sign(newly_issued, &governance_profile_signer())?;
     let (status, body) = send(
         &stack.state,
         authed_post(
@@ -120,7 +125,7 @@ async fn profile_registration_requires_live_unrevoked_governance() -> TestResult
     expired.expires_at = now;
     expired.profile_id = String::new();
     expired.profile_id = compute_profile_id(&expired)?;
-    let expired = SignedExportEnvelope::sign(expired, &keypair(1))?;
+    let expired = SignedExportEnvelope::sign(expired, &governance_profile_signer())?;
     let (status, body) = send(
         &stack.state,
         authed_post(
@@ -140,7 +145,7 @@ async fn profile_registration_requires_live_unrevoked_governance() -> TestResult
     future.issued_at = now.saturating_add(60);
     future.profile_id = String::new();
     future.profile_id = compute_profile_id(&future)?;
-    let future = SignedExportEnvelope::sign(future, &keypair(1))?;
+    let future = SignedExportEnvelope::sign(future, &governance_profile_signer())?;
     let (status, body) = send(
         &stack.state,
         authed_post(
@@ -172,7 +177,7 @@ async fn profile_registration_requires_live_unrevoked_governance() -> TestResult
     assert!(String::from_utf8_lossy(&body).contains("outside the governance key"));
     assert!(stack
         .store
-        .get_recipe_blob(&stack.web.profile_sha256)?
+        .get_signed_artifact::<FindingChallengeVerifierProfile>(&stack.web.profile_ref)?
         .is_none());
     Ok(())
 }
@@ -233,9 +238,8 @@ async fn unsupported_profile_rejects_before_registration_or_activation() -> Test
         .push(FindingFacetKind::KernelAndRevocationTrust);
     body.body.profile_id = String::new();
     body.body.profile_id = compute_profile_id(&body.body)?;
-    let unsupported = SignedExportEnvelope::sign(body.body, &keypair(1))?;
-    let unsupported_bytes = canonical_json_bytes(&unsupported)?;
-    let unsupported_digest = sha256_hex(&unsupported_bytes);
+    let unsupported = SignedExportEnvelope::sign(body.body, &governance_profile_signer())?;
+    let unsupported_ref = unsupported.body_ref()?;
 
     let (status, response) = send(
         &stack.state,
@@ -247,11 +251,14 @@ async fn unsupported_profile_rejects_before_registration_or_activation() -> Test
     .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(String::from_utf8_lossy(&response).contains("profile"));
-    assert!(stack.store.get_recipe_blob(&unsupported_digest)?.is_none());
+    assert!(stack
+        .store
+        .get_signed_artifact::<FindingChallengeVerifierProfile>(&unsupported_ref)?
+        .is_none());
 
     let error = match verify_profile_for_activation(
         &unsupported,
-        &unsupported_digest,
+        &unsupported_ref,
         &signed_governance_authority_status(unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")), None)?,
         &market_config(),
         unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}")),
@@ -266,15 +273,14 @@ async fn unsupported_profile_rejects_before_registration_or_activation() -> Test
 #[tokio::test]
 async fn profile_body_authority_must_match_governance() -> TestResult {
     let stack = provision_stack(LONG_EPOCH_SECS, ADMISSION_EXPIRES_AT)?;
-    let governance = keypair(1);
-    let interloper = keypair(9);
+    let interloper = 9;
     let checkpoint_id = checkpoint_log_id(&stack.web.checkpoint);
     let profile = build_profile(
-        &interloper,
+        interloper,
         checkpoint_id,
         &recipe_dependencies().runner_manifest_sha256,
     )?;
-    let mismatched_profile = SignedExportEnvelope::sign(profile.body, &governance)?;
+    let mismatched_profile = SignedExportEnvelope::sign(profile.body, &governance_profile_signer())?;
     let (status, body) = send(
         &stack.state,
         authed_post(

@@ -9,8 +9,8 @@ use crate::security::adapters::effect_port::{
 };
 use crate::security::event_consumer::{
     AttestedFindingAdmissionArtifacts, AttestedFindingDispatchCommittedResume,
-    AttestedFindingPreDispatchReconstruction, AttestedFindingResponseCompletionProof,
-    AttestedFindingResponseCoordinator, PreparedAttestedFindingResponse,
+    AttestedFindingResponseCompletionProof, AttestedFindingResponseCoordinator,
+    PreparedAttestedFindingResponse,
     ReservedAttestedFindingResponsePlan,
 };
 use crate::security::scheduler_worker::ManualProgressClock;
@@ -234,14 +234,6 @@ impl AttestedFindingResponseCoordinator for FailClosedResponseCoordinator {
         Err(PortError::integrity_failure())
     }
 
-    fn reconstruct_pre_dispatch(
-        &self,
-        _: &ReservedAttestedFindingResponsePlan,
-        _: AttestedFindingAdmissionArtifacts,
-        _: &PreparedActiveResponseDispatchBinding,
-    ) -> PortResult<AttestedFindingPreDispatchReconstruction> {
-        Err(PortError::integrity_failure())
-    }
 
     fn terminate_never_committed(
         &self,

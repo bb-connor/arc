@@ -169,8 +169,7 @@ fn behavioral_report_keeps_local_node_signer_after_replication_moves_head() -> T
     let feed = super::super::reports::build_signed_behavioral_feed(
         &receipts,
         None,
-        None,
-        Some(&follower_path),
+        &ExportSigners::new(None, None),
         &BehavioralFeedQuery {
             read_context: Some(chio_kernel::ReceiptReadContext::admin_service()),
             ..BehavioralFeedQuery::default()
