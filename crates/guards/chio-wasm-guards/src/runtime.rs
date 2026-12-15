@@ -122,15 +122,15 @@ mod tests {
         chio_core::capability::token::CapabilityToken::sign(
             chio_core::capability::token::CapabilityTokenBody {
                 id: "cap-1".to_string(),
-                issuer: keypair.public_key(),
-                subject: keypair.public_key(),
+                issuer: keypair.public_key().id(),
+                subject: keypair.public_key().id(),
                 scope: ChioScope::default(),
                 issued_at: 0,
                 expires_at: u64::MAX,
                 delegation_chain: vec![],
                 aggregate_invocation_budget: None,
             },
-            &keypair,
+            &chio_core::crypto::RoleSigner::new(chio_core::crypto::AuthorityRole::Capability, std::sync::Arc::new(keypair.clone())),
         )
         .unwrap()
     }

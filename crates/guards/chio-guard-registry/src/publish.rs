@@ -410,6 +410,17 @@ impl GuardRegistryClient {
     }
 }
 
+fn layer(data: Vec<u8>, media_type: &str, role: &str) -> ImageLayer {
+    ImageLayer::new(
+        data,
+        media_type.to_owned(),
+        Some(BTreeMap::from([(
+            GUARD_LAYER_ROLE_ANNOTATION.to_owned(),
+            role.to_owned(),
+        )])),
+    )
+}
+
 fn expect_status(url: &str, response: &ContractResponse, expected: StatusCode) -> Result<()> {
     if response.status() == expected {
         return Ok(());

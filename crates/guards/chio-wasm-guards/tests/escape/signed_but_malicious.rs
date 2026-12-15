@@ -21,7 +21,7 @@
 use chio_wasm_guards::abi::WasmGuardAbi;
 use chio_wasm_guards::error::WasmGuardError;
 use chio_wasm_guards::manifest::{
-    sign_module, verify_signed_module, SignedWasmModule, TrustedGuardModuleKeys, VerifiedModule,
+    verify_signed_module, SignedWasmModule, TrustedGuardModuleKeys, VerifiedModule,
 };
 
 use super::common::{fresh_wasmtime_backend, load_frozen_config};
