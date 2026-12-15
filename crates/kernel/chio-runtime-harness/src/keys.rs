@@ -5,8 +5,8 @@
 //! same holders as the proof package. Every other role holder is generated
 //! fresh for the run: the kernel's Capability, Dispatch and Checkpoint slots,
 //! the OperatorConfig authority that signs the runtime trust bundle and the
-//! treaty epoch, both kernels' FederationIdentity handshake keys, and the
-//! capability subject.
+//! treaty epoch, both kernels' FederationIdentity handshake keys, the
+//! capability subject and the governance authority.
 
 use std::sync::Arc;
 
@@ -33,6 +33,9 @@ pub(crate) struct LoopbackStepKeys {
     pub(crate) vendor_identity: Arc<RoleSigner>,
     /// The capability subject. Only its public key is used.
     pub(crate) agent: PublicKey,
+    /// The governance authority whose receipt a destructive step's treaty
+    /// DSSE references. Only its key id is used.
+    pub(crate) governance: PublicKey,
 }
 
 fn generated(role: AuthorityRole) -> Arc<RoleSigner> {
@@ -69,6 +72,7 @@ impl LoopbackStepKeys {
             buyer_identity: generated(AuthorityRole::FederationIdentity),
             vendor_identity: generated(AuthorityRole::FederationIdentity),
             agent: Keypair::generate().public_key(),
+            governance: Keypair::generate().public_key(),
         })
     }
 

@@ -280,18 +280,38 @@ pub(crate) fn insert_runtime_loopback_treaty_context(
         )
         .as_bytes(),
     );
-    let governance_receipt_ref = governance_receipt_id.clone().map(|governance_receipt_id| {
-        chio_federation::bilateral_dsse::GovernanceReceiptRef {
-            receipt_id: governance_receipt_id,
-            kernel_id: source_kernel_id.clone(),
-            digest: chio_federation::bilateral_dsse::HashRecord {
-                alg: "sha256".to_string(),
-                value: chio_core::sha256_hex(
-                    format!("runtime-loopback:{step_index}:governance").as_bytes(),
-                ),
-            },
-        }
-    });
+    // The DSSE names the step's governance receipt by its signed-body
+    // reference, which never covers signature bytes.
+    let governance_receipt_ref = governance_receipt_id
+        .clone()
+        .map(|governance_receipt_id| {
+            let body = serde_json::json!({
+                "schema": "chio.governance-receipt.v1",
+                "receiptId": governance_receipt_id,
+                "authorizingKernel": source_kernel_id,
+                "caseKind": "destructive_authorization",
+                "authorizedLeaseId": lease_id,
+                "workflowId": step.admission_bundle.workflow_id,
+                "issuedAtUnixMs": issued_at_unix_ms,
+                "expiresAtUnixMs": expires_at_unix_ms,
+            });
+            let body_ref = chio_core_types::receipt::lineage::SignedBodyRef::from_export_parts(
+                "chio.governance-receipt.v1",
+                &keys.governance.id(),
+                &body,
+            )
+            .map_err(|error| {
+                RuntimeLoopbackError::message(format!(
+                    "Chio runtime loopback governance receipt body ref: {error}"
+                ))
+            })?;
+            Ok::<_, RuntimeLoopbackError>(chio_federation::bilateral_dsse::GovernanceReceiptRef {
+                receipt_id: governance_receipt_id,
+                kernel_id: source_kernel_id.clone(),
+                body_ref,
+            })
+        })
+        .transpose()?;
     let dsse_consistency_model = chio_runtime_core::bilateral_dsse_consistency_model(
         &bilateral_invocation.consistency_model,
     )
@@ -653,6 +673,20 @@ mod tests {
                 .as_ref()
                 .map(|binding| binding.governance_refs.as_slice()),
             Some(&["gov-refund-stage-authorization".to_string()][..])
+        );
+        let governance_ref = statement
+            .predicate
+            .governance_receipt_ref
+            .as_ref()
+            .ok_or_else(|| {
+                crate::RuntimeLoopbackError::message(
+                    "runtime loopback bilateral DSSE missing governance ref".to_string(),
+                )
+            })?;
+        assert_eq!(governance_ref.receipt_id, "gov-refund-stage-authorization");
+        assert_eq!(
+            Some(governance_ref.kernel_id.as_str()),
+            step.request.origin_kernel_id.as_deref()
         );
         Ok(())
     }
