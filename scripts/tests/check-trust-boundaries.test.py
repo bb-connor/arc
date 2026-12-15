@@ -208,6 +208,32 @@ class BoundaryGateCalibration(unittest.TestCase):
         path = "crates/products/chio-api-protect/src/proxy/input.rs"
         self.assertEqual(self.errors(path, lambda text: text + '\n// let sample = "input.decode_signed()";\n'), [])
 
+    def test_cfg_test_module_files_leave_the_production_scan(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            src = root / "crates/demo/src"
+            (src / "parent").mkdir(parents=True)
+            (src / "lib.rs").write_text(
+                "#[cfg(test)]\nmod beside;\n"
+                "#[path = \"custom/fixture.rs\"]\n#[cfg(test)]\nmod fixture;\n"
+                "mod parent;\nmod live;\n"
+            )
+            (src / "parent.rs").write_text("#[cfg(test)]\nmod child;\n")
+            for name in ("beside.rs", "live.rs", "parent/child.rs"):
+                (src / name).write_text("fn f() {}\n")
+            (src / "custom").mkdir()
+            (src / "custom/fixture.rs").write_text("fn f() {}\n")
+            found = gate.cfg_test_path_modules(root, sorted((root / "crates").rglob("*")))
+            self.assertEqual(
+                {path.relative_to(root.resolve()).as_posix() for path in found},
+                {
+                    "crates/demo/src/beside.rs",
+                    "crates/demo/src/custom/fixture.rs",
+                    "crates/demo/src/parent/child.rs",
+                },
+            )
+
     def test_reviewed_authority_owner_cannot_be_unregistered(self):
         catalog = json.loads(json.dumps(self.catalog))
         path = next(iter(catalog["reviewed_authority_owners"]))
