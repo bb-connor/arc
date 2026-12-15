@@ -1,6 +1,11 @@
 use crate::CliError;
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
 use chio_kernel::receipt_store::{ReceiptTrustController, ReceiptTrustSource, TrustedKernelKeys};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// The flag that pins the Checkpoint keys local checkpoint verification
+/// resolves under.
+pub(crate) const TRUSTED_CHECKPOINT_KEYS_FILE_FLAG: &str = "--trusted-checkpoint-keys-file";
 
 /// Local reports pin an explicit Receipt set for a single command. Remote
 /// queries always use the service's independently enrolled set.
@@ -13,9 +18,32 @@ pub(crate) struct ReportReceiptKeys {
         global = true
     )]
     trusted_receipt_keys: Vec<String>,
+
+    /// Pin file (`signerPublicKeys`) of the Checkpoint keys local checkpoint
+    /// verification trusts. Required by commands that verify checkpoints.
+    #[arg(
+        long = "trusted-checkpoint-keys-file",
+        value_name = "PATH",
+        global = true
+    )]
+    trusted_checkpoint_keys_file: Option<PathBuf>,
 }
 
-pub(crate) struct ReportReceiptTrust(Option<ReceiptTrustSource>);
+/// The Receipt keys a local report reads under, and the Checkpoint keys its
+/// checkpoint verification resolves under. Remote queries carry neither.
+pub(crate) struct ReportReceiptTrust {
+    receipts: Option<ReceiptTrustSource>,
+    checkpoints: Option<DisjointRoleKeys>,
+}
+
+impl ReportReceiptTrust {
+    fn remote() -> Self {
+        Self {
+            receipts: None,
+            checkpoints: None,
+        }
+    }
+}
 
 impl ReportReceiptKeys {
     pub(crate) fn select_for_explanation(
@@ -26,12 +54,12 @@ impl ReportReceiptKeys {
         if input_file.is_none() {
             return self.select(control_url);
         }
-        if !self.trusted_receipt_keys.is_empty() {
+        if !self.trusted_receipt_keys.is_empty() || self.trusted_checkpoint_keys_file.is_some() {
             return Err(CliError::policy_error(
                 "--trusted-receipt-key selects a local receipt database, use --trusted-receipt-key for file explanations",
             ));
         }
-        Ok(ReportReceiptTrust(None))
+        Ok(ReportReceiptTrust::remote())
     }
 
     pub(crate) fn select(self, control_url: Option<&str>) -> Result<ReportReceiptTrust, CliError> {
@@ -41,7 +69,12 @@ impl ReportReceiptKeys {
                     "--trusted-receipt-key applies only to local reports",
                 ));
             }
-            return Ok(ReportReceiptTrust(None));
+            if self.trusted_checkpoint_keys_file.is_some() {
+                return Err(CliError::policy_error(format!(
+                    "{TRUSTED_CHECKPOINT_KEYS_FILE_FLAG} applies only to local reports"
+                )));
+            }
+            return Ok(ReportReceiptTrust::remote());
         }
         if self.trusted_receipt_keys.is_empty() {
             return Err(CliError::policy_error(
@@ -49,7 +82,22 @@ impl ReportReceiptKeys {
             ));
         }
         let initial = operator_receipt_keys(&self.trusted_receipt_keys, None)?;
-        Ok(ReportReceiptTrust(Some(ReceiptTrustSource::fixed(initial))))
+        let checkpoints = self
+            .trusted_checkpoint_keys_file
+            .as_deref()
+            .map(|path| {
+                crate::pinned_keys::pinned_role_keys_from_file(
+                    path,
+                    TRUSTED_CHECKPOINT_KEYS_FILE_FLAG,
+                    AuthorityRole::Checkpoint,
+                )
+                .map(|(_, roles)| roles)
+            })
+            .transpose()?;
+        Ok(ReportReceiptTrust {
+            receipts: Some(ReceiptTrustSource::fixed(initial)),
+            checkpoints,
+        })
     }
 }
 
@@ -60,7 +108,20 @@ impl ReportReceiptTrust {
     }
 
     pub(crate) fn source(&self) -> Option<&ReceiptTrustSource> {
-        self.0.as_ref()
+        self.receipts.as_ref()
+    }
+
+    /// The pinned Checkpoint keys. A local command that verifies checkpoints
+    /// refuses by name without them.
+    pub(crate) fn checkpoint_keys(
+        &self,
+        command_name: &str,
+    ) -> Result<&DisjointRoleKeys, CliError> {
+        self.checkpoints.as_ref().ok_or_else(|| {
+            CliError::policy_error(format!(
+                "{command_name} requires {TRUSTED_CHECKPOINT_KEYS_FILE_FLAG}"
+            ))
+        })
     }
 }
 
@@ -99,6 +160,7 @@ mod tests {
     fn report_keys(trusted_receipt_keys: Vec<String>) -> ReportReceiptKeys {
         ReportReceiptKeys {
             trusted_receipt_keys,
+            trusted_checkpoint_keys_file: None,
         }
     }
 

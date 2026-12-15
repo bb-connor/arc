@@ -470,12 +470,16 @@ impl AttestedFindingResponseCoordinator for KernelAttestedFindingResponseCoordin
             chio_security_types::ports::ResponseDispatchApproval::Automatic => kernel
                 .fence_never_committed_automatic_active_response(response_plan, binding)
                 .map_err(map_active_response_kernel_error),
-            // Governed termination needs the original authority of the kernel
-            // that prepared it, which this coordinator does not hold. Refuse
-            // until a durable retained request exists.
-            chio_security_types::ports::ResponseDispatchApproval::Governed { .. } => {
-                Err(PortError::integrity_failure())
-            }
+            // This coordinator holds no original preparation, so the kernel
+            // closes a governed preparation only after plan expiry, against
+            // its durable operation. Before expiry it refuses and recovery
+            // retries.
+            chio_security_types::ports::ResponseDispatchApproval::Governed { .. } => kernel
+                .terminate_expired_never_committed_governed_active_response(
+                    response_plan,
+                    binding,
+                )
+                .map_err(map_active_response_kernel_error),
         }
     }
 

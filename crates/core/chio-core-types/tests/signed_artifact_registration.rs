@@ -20,33 +20,22 @@ fn read_json(path: &Path) -> Value {
     .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-#[path = "support/pending_body_freeze.rs"]
-mod pending_body_freeze;
-
-use pending_body_freeze::{
-    known_ids_without_registry_metadata, pending_body_freeze_ids, PENDING_BODY_FREEZE_IDS,
-};
-
-/// The parity tests below skip only the ids this list names, and the list
-/// names exactly the known ids without registry metadata.
+/// Every known wrapper id carries registry metadata: the body freeze left no
+/// id without a registry row.
 #[test]
-fn pending_body_freeze_ids_are_exactly_the_ids_without_registry_metadata() {
-    let listed = pending_body_freeze_ids();
-    assert_eq!(
-        listed.len(),
-        PENDING_BODY_FREEZE_IDS.len(),
-        "an id is listed twice"
-    );
-    for (id, reason) in PENDING_BODY_FREEZE_IDS {
-        assert!(!reason.trim().is_empty(), "{id} has no reason");
-    }
-    let actual = known_ids_without_registry_metadata();
-    let unlisted: Vec<&&str> = actual.difference(&listed).collect();
-    let stale: Vec<&&str> = listed.difference(&actual).collect();
+fn every_known_id_has_registry_metadata() {
+    let described: BTreeSet<String> = chio_core_types::built_in_signed_artifact_registry()
+        .into_iter()
+        .map(|entry| entry.schema)
+        .collect();
+    let missing: Vec<&str> = chio_core_types::KNOWN_SIGNED_ARTIFACT_SCHEMAS
+        .iter()
+        .copied()
+        .filter(|id| !described.contains(*id))
+        .collect();
     assert!(
-        unlisted.is_empty() && stale.is_empty(),
-        "known ids without registry metadata missing from the list: {unlisted:?}; \
-         listed ids that have metadata or are not known: {stale:?}"
+        missing.is_empty(),
+        "known ids without registry metadata: {missing:?}"
     );
 }
 
@@ -173,11 +162,10 @@ fn known_ids_are_registered() {
         .iter()
         .map(|row| row["schema"].as_str().expect("row schema").to_string())
         .collect();
-    let pending = pending_body_freeze_ids();
     let missing: Vec<&str> = chio_core_types::KNOWN_SIGNED_ARTIFACT_SCHEMAS
         .iter()
         .copied()
-        .filter(|id| !registered.contains(*id) && !pending.contains(id))
+        .filter(|id| !registered.contains(*id))
         .collect();
     for id in &missing {
         println!("unregistered wrapper id: {id}");
@@ -308,11 +296,7 @@ fn registered_rows_validate_live_serialization() {
         .into_iter()
         .map(|row| (row["schema"].as_str().expect("row schema").to_string(), row))
         .collect();
-    let pending = pending_body_freeze_ids();
     for id in chio_core_types::KNOWN_SIGNED_ARTIFACT_SCHEMAS {
-        if pending.contains(id) {
-            continue;
-        }
         let Some(row) = rows.get(*id) else {
             failures.push(format!("{id}: no registry row"));
             continue;

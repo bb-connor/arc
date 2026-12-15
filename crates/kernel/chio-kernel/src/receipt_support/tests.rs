@@ -926,13 +926,29 @@ mod receipt_approvals {
         THRESHOLD_APPROVAL_PROPOSAL_SCHEMA,
     };
     use chio_core::capability::threshold_approval::{
-        ThresholdApprovalRequirement, ThresholdApproverIdentity,
+        ThresholdApprovalRefusal, ThresholdApprovalRequirement, ThresholdApproverIdentity,
     };
     use chio_core::crypto::{DisjointRoleKeys, KeyId, PublicKey, RoleKeyResolver, Signer};
     use serde_json::{json, Value};
     use std::cell::Cell;
 
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    /// The receipt-signing refusal for approval evidence that `inner` rejected.
+    fn approval_refusal(inner: chio_core::Error) -> String {
+        format!("failed to verify governed approval for receipt metadata: {inner}")
+    }
+
+    fn signing_refused<T: std::fmt::Debug>(result: Result<T, KernelError>, expected: &str) -> bool {
+        let refused = matches!(
+            &result,
+            Err(KernelError::ReceiptSigningFailed(detail)) if detail == expected
+        );
+        if !refused {
+            eprintln!("expected ReceiptSigningFailed({expected:?}), got {result:?}");
+        }
+        refused
+    }
 
     struct CountedPins {
         keys: DisjointRoleKeys,
@@ -1053,31 +1069,40 @@ mod receipt_approvals {
             .ok_or("missing vote")?
             .artifact_digest()?;
         let payee = f.payee(&digest)?;
-        assert!(request_receipt_metadata_with_payee_binding(
-            &f.request,
-            None,
-            150,
-            Some(&f.extra),
-            Some(&payee),
-            refusal,
-        )
-        .is_err());
+        // An unauthenticated refusal projects no approval to support a payee.
+        assert!(signing_refused(
+            request_receipt_metadata_with_payee_binding(
+                &f.request,
+                None,
+                150,
+                Some(&f.extra),
+                Some(&payee),
+                refusal,
+            ),
+            "verified governed payee binding has no approval artifact",
+        ));
         for forged in [
             json!({"governed_transaction":{"approval":{"approved":true}}}),
             json!({"governed_transaction":{"economic_authorization":{"pre_action_authority_digest": digest}}}),
         ] {
-            assert!(
-                request_receipt_metadata(&f.request, None, 150, Some(&forged), refusal).is_err()
-            );
+            assert!(signing_refused(
+                request_receipt_metadata(&f.request, None, 150, Some(&forged), refusal),
+                "extra metadata conflicts with the governed receipt projection",
+            ));
         }
-        assert!(request_receipt_metadata(
-            &f.request,
-            None,
-            150,
-            None,
-            ReceiptApprovalEvidence::Authenticated(None),
-        )
-        .is_err());
+        // A submitted vote with no verification evidence is refused.
+        assert!(signing_refused(
+            request_receipt_metadata(
+                &f.request,
+                None,
+                150,
+                None,
+                ReceiptApprovalEvidence::Authenticated(None),
+            ),
+            &approval_refusal(chio_core::Error::InvalidSignature(
+                "approval verification evidence is missing or mismatched".into(),
+            )),
+        ));
         Ok(())
     }
 
@@ -1132,20 +1157,31 @@ mod receipt_approvals {
             Err(KernelError::ReceiptSigningFailed(_))
         ));
         let wrong = f.payee(&"f".repeat(64))?;
-        assert!(request_receipt_metadata_with_payee_binding(
-            &f.request,
-            None,
-            150,
-            None,
-            Some(&wrong),
-            selection,
-        )
-        .is_err());
+        assert!(signing_refused(
+            request_receipt_metadata_with_payee_binding(
+                &f.request,
+                None,
+                150,
+                None,
+                Some(&wrong),
+                selection,
+            ),
+            "verified governed payee binding does not match the request",
+        ));
+        let unbound = approval_refusal(chio_core::Error::CanonicalJson(
+            "approval does not bind the tool request".into(),
+        ));
         let mut changed = f.request.clone();
         changed.arguments = json!({"invoice_id": "replacement"});
-        assert!(request_receipt_metadata(&changed, None, 150, None, selection).is_err());
+        assert!(signing_refused(
+            request_receipt_metadata(&changed, None, 150, None, selection),
+            &unbound,
+        ));
         changed.governed_intent = None;
-        assert!(request_receipt_metadata(&changed, None, 150, None, selection).is_err());
+        assert!(signing_refused(
+            request_receipt_metadata(&changed, None, 150, None, selection),
+            &unbound,
+        ));
         Ok(())
     }
 
@@ -1266,7 +1302,12 @@ mod receipt_approvals {
         assert_eq!(approval["token_id"], "proposal-1");
         assert_eq!(approval["approval_artifact_digest"], digest);
         request.approval_tokens[0].signature = singular.signature;
-        assert!(request_receipt_metadata(request, None, 150, None, selection).is_err());
+        assert!(signing_refused(
+            request_receipt_metadata(request, None, 150, None, selection),
+            &approval_refusal(chio_core::Error::ThresholdApprovalRefused(
+                ThresholdApprovalRefusal::SignatureInvalid,
+            )),
+        ));
         Ok(())
     }
 }

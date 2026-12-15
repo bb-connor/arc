@@ -2,7 +2,7 @@
 #
 # Source: spec/schemas/chio-wire/v1/**/*.schema.json
 # Tool:   datamodel-code-generator==0.34.0 (see xtask/codegen-tools.lock.toml)
-# Schema sha256: fb0611717f2ad2aeff942f9d1c86a3b150706318d21cab316babc3a8de369b56
+# Schema sha256: eb4e63f29f81a04b91a564af27228dd6205b93b62bdb5a0bc0891a5329b32603
 #
 # Manual edits will be overwritten by the next regeneration; the
 # spec-drift CI lane enforces this header on every file
@@ -178,7 +178,7 @@ class DelegationChainItem2(BaseModel):
     timestamp: int
 
 
-class Scope20(BaseModel):
+class Scope19(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -198,7 +198,7 @@ class Bob(BaseModel):
     issued_at: int
     issuer: str
     schema_: str = Field(..., alias="schema")
-    scope: Scope20
+    scope: Scope19
     signature: str
     subject: str
 
@@ -252,7 +252,7 @@ class DelegationChainItem3(BaseModel):
     timestamp: int
 
 
-class Scope21(BaseModel):
+class Scope20(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -272,7 +272,7 @@ class Carol(BaseModel):
     issued_at: int
     issuer: str
     schema_: str = Field(..., alias="schema")
-    scope: Scope21
+    scope: Scope20
     signature: str
     subject: str
 
@@ -326,7 +326,7 @@ class DelegationChainItem4(BaseModel):
     timestamp: int
 
 
-class Scope22(BaseModel):
+class Scope21(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -346,7 +346,7 @@ class Dave(BaseModel):
     issued_at: int
     issuer: str
     schema_: str = Field(..., alias="schema")
-    scope: Scope22
+    scope: Scope21
     signature: str
     subject: str
 
@@ -368,7 +368,7 @@ class AggregateInvocationBudget5(BaseModel):
     scope: str
 
 
-class Scope23(BaseModel):
+class Scope22(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
     )
@@ -385,7 +385,7 @@ class Root(BaseModel):
     issued_at: int
     issuer: str
     schema_: str = Field(..., alias="schema")
-    scope: Scope23
+    scope: Scope22
     signature: str
     subject: str
 
@@ -1284,36 +1284,6 @@ class OperationOwnedReplay(BaseModel):
     treaty_evidence_sha256: str
 
 
-class PheromoneAdvisory(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    accepted: bool
-    distinctOriginPairs: int
-    evaluatedAtUnixMs: int
-    observeOnly: bool
-    reputationEpoch: int
-    sourceReportSha256: str
-    subjectClass: str
-    subjectClassNamespace: str
-    totalStrength: float
-
-
-class PheromonePolicyDecision(BaseModel):
-    model_config = ConfigDict(
-        extra="forbid",
-    )
-    decision: str
-    enforced: bool
-    peerWeightsSha256: str
-    policyId: str
-    policySha256: str
-    queryReportSha256: str
-    reasonCode: str
-    reputationEpoch: int
-    schema_: str = Field(..., alias="schema")
-
-
 class VerifiedSwarmRequestBinding(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -1354,8 +1324,6 @@ class ChioRuntime(BaseModel):
     identity_disposition: str | None = None
     lease_id: str | None = None
     operation_owned_replay: OperationOwnedReplay | None = None
-    pheromone_advisory: PheromoneAdvisory | None = None
-    pheromone_policy_decision: PheromonePolicyDecision | None = None
     step_index: int | None = None
     trust_bundle_sha256: str | None = None
     verification_context_sha256: str | None = None

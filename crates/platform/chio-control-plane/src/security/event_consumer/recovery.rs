@@ -814,6 +814,10 @@ impl DurableAttestedFindingBatchPlanner {
         };
         let evidence = match self.coordinator.execute_prepared(&plan, prepared) {
             Ok(evidence) => evidence,
+            // The kernel already compensated the reservation it refused.
+            Err(error) if is_definitively_never_committed(&error) => {
+                return self.close_prepared_never_committed(&admitted, error, report);
+            }
             Err(error) if error.kind() == PortErrorKind::InvalidData => {
                 return self.terminate_prepared_never_committed(
                     &admitted,

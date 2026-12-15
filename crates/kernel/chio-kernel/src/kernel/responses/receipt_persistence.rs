@@ -104,8 +104,8 @@ impl ChioKernel {
                 request_id: None,
                 capability_id: &mutation.allocation_envelope_sha256,
                 subject: None,
-                tool_name: "finding_pool_mutation",
-                server_id: "chio-kernel",
+                tool_name: chio_core_types::receipt::body::FINDING_POOL_MUTATION_TOOL_NAME,
+                server_id: chio_core_types::receipt::body::CHIO_KERNEL_TOOL_SERVER,
                 decision: Decision::Allow,
                 action,
                 content_hash,
@@ -120,11 +120,13 @@ impl ChioKernel {
             key_id,
             None,
         )?;
-        // CR-6: only the FindingPool slot signs, under its own wrapper id.
+        // CR-6: only the FindingPool slot signs, under the wrapper schema the
+        // body names (ChioReceiptBody::wrapper_schema), which is the same
+        // selection the store verifier makes.
         let handle = chio_core_types::receipt::signing::ReceiptSigningHandle::from_content_preimage(
             canonical_content,
         );
-        ChioReceipt::sign_finding_pool_mutation_with_handle(body, signer, handle)
+        ChioReceipt::sign_with_handle(body, signer, handle)
             .map_err(|error| KernelError::ReceiptSigningFailed(error.to_string()))
     }
 

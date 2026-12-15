@@ -73,14 +73,14 @@ use chio_control_plane::trust_control::{
     self, ChildReceiptQuery, RevocationQuery, ToolReceiptQuery,
 };
 use chio_control_plane::{
-    authority_public_key_from_seed_file, configure_budget_store, configure_receipt_store,
-    configure_revocation_store, durable_admission_sidecar_path,
+    configure_budget_store, configure_receipt_store, configure_revocation_store,
+    durable_admission_sidecar_path,
     enterprise_federation::{
         EnterpriseProviderKind, EnterpriseProviderRecord, EnterpriseProviderRegistry,
     },
-    issue_default_capabilities, load_or_create_authority_keypair, open_durable_admission_runtime,
-    require_control_token, validate_distinct_database_paths,
-    validate_durable_admission_participant_paths, DurableAdmissionRuntime,
+    issue_default_capabilities, open_durable_admission_runtime, require_control_token,
+    validate_distinct_database_paths, validate_durable_admission_participant_paths,
+    DurableAdmissionRuntime,
 };
 
 const MCP_ENDPOINT_PATH: &str = "/mcp";
@@ -197,6 +197,8 @@ pub struct RemoteServeHttpConfig {
     pub auth_introspection_client_secret: Option<String>,
     pub auth_jwt_provider_profile: Option<JwtProviderProfile>,
     pub auth_server_seed_path: Option<PathBuf>,
+    /// Dedicated Subject role seed file for federated agent subjects. It only
+    /// derives public keys and is never loaded as a signer.
     pub identity_federation_seed_path: Option<PathBuf>,
     pub enterprise_providers_file: Option<PathBuf>,
     pub auth_jwt_issuer: Option<String>,
@@ -911,7 +913,10 @@ struct AuthorizationServerMetadata {
 #[derive(Clone)]
 struct LocalAuthorizationServer {
     clock: RemoteClock,
-    signing_key: Keypair,
+    /// The local authorization server's ExemptJws role signer.
+    signing_key: Arc<chio_core::crypto::RoleSigner>,
+    /// Its public key, which the JWKS and redemption checks publish.
+    signing_public_key: PublicKey,
     issuer: String,
     default_audience: String,
     supported_scopes: Vec<String>,
