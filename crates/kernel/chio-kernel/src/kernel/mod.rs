@@ -62,9 +62,7 @@ pub use active_response_artifact::{
     active_response_admission_artifact_payload_digest, active_response_submission_proof_digest,
     ActiveResponseArtifactDigestError, ACTIVE_RESPONSE_ADMISSION_ARTIFACT_PAYLOAD_SCHEMA,
 };
-pub use active_response_committed_recovery::{
-    DispatchCommittedActiveResponseResume, PreDispatchActiveResponseReconstruction,
-};
+pub use active_response_committed_recovery::DispatchCommittedActiveResponseResume;
 pub use active_response_coordinator::{
     ActiveResponseAdmissionRequest, AutomaticActiveResponsePermit, FreshActiveResponseCommit,
     FreshActiveResponsePreparation, FreshAutomaticResponsePreparation,
