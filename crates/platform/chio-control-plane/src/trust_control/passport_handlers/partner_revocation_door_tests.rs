@@ -1739,3 +1739,24 @@ async fn an_unavailable_capability_lineage_refuses_by_name() {
         serde_json::json!({ "error": CAPABILITY_AUTHORITY_UNAVAILABLE })
     );
 }
+
+/// A service with no Capability issuance source refuses the presentation
+/// doors with the same named 503 as an unavailable lineage.
+#[tokio::test]
+async fn a_service_without_capability_issuance_refuses_with_the_named_503() {
+    use super::trusted_partner_issuers::CAPABILITY_AUTHORITY_UNAVAILABLE;
+    let mut door = Door::new(0);
+    door.config.capability_issuance = None;
+    let passport = door.passport(&[&door.authority]);
+    let challenge = door.challenge(None, VALID_FROM, VALID_UNTIL);
+    let response = door
+        .service_door(door.service_request(&passport, &challenge))
+        .await;
+    let (status, body) = response_parts(response).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).test_unwrap(),
+        serde_json::json!({ "error": CAPABILITY_AUTHORITY_UNAVAILABLE })
+    );
+    assert_eq!(door.sync.calls(), 0);
+}

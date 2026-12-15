@@ -710,11 +710,6 @@ const PASSPORT_VERIFICATION_MISSING_POLICY: &str =
 const PASSPORT_FOREIGN_ISSUER: &str =
     "passport credential issuer is neither a trust-control authority key nor a pinned partner issuer key";
 
-/// Refusal for a presentation door on a service with no Capability issuance
-/// authority: it has no own Capability lineage to verify under.
-const PASSPORT_VERIFICATION_WITHOUT_ISSUANCE_AUTHORITY: &str =
-    "passport verification requires the trust service's Capability issuance authority";
-
 /// The one resolver a presentation verifies under: the partner issuer keys
 /// validated at startup, then the own Capability lineage (current head and
 /// retained keys). A credential whose issuer does not resolve under
@@ -723,12 +718,14 @@ fn presentation_issuer_keys(
     state: &TrustServiceState,
     presentation: &PassportPresentationResponse,
 ) -> Result<PresentationIssuerKeys, Response> {
+    // No issuance source is server misconfiguration, not client input: the
+    // same named 503 as an unavailable lineage.
     let own = match own_capability_lineage(&state.config) {
         Ok(Some(own)) => own,
         Ok(None) => {
             return Err(plain_http_error(
-                StatusCode::CONFLICT,
-                PASSPORT_VERIFICATION_WITHOUT_ISSUANCE_AUTHORITY,
+                StatusCode::SERVICE_UNAVAILABLE,
+                CAPABILITY_AUTHORITY_UNAVAILABLE,
             ));
         }
         Err(reason) => return Err(plain_http_error(StatusCode::SERVICE_UNAVAILABLE, reason)),
@@ -2044,7 +2041,9 @@ mod issuer_authority;
 #[path = "passport_handlers/trusted_partner_issuers.rs"]
 mod trusted_partner_issuers;
 pub(crate) use trusted_partner_issuers::load_trusted_partner_issuers;
-use trusted_partner_issuers::{own_capability_lineage, PresentationIssuerKeys};
+use trusted_partner_issuers::{
+    own_capability_lineage, PresentationIssuerKeys, CAPABILITY_AUTHORITY_UNAVAILABLE,
+};
 
 #[cfg(test)]
 pub(crate) use issuer_authority::provisional_test_observer::observe_provisional_issuer_once;
