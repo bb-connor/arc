@@ -315,7 +315,6 @@ mod startup {
     use std::sync::Arc;
     use std::thread;
 
-    use chio_core_types::Ed25519Backend;
     use chio_secret_broker::authority_ipc::{
         AuthorityOperation, AuthorityResult, AuthorityRpcServer, BrokerAuthorityHandler,
     };
@@ -433,7 +432,7 @@ mod startup {
         let authority = AuthorityRpcServer::bind(
             &daemon_config.authority_socket_path,
             Keypair::from_seed(&[93; 32]).public_key(),
-            Arc::new(Ed25519Backend::new(Keypair::from_seed(&[92; 32]))),
+            Arc::new(Keypair::from_seed(&[92; 32])),
             Arc::new(CapabilitiesOnlyAuthority),
             30,
         )

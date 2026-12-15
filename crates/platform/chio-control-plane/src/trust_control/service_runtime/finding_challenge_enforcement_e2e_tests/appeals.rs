@@ -16,7 +16,7 @@ fn finding_challenge_successful_appeal_reverses_before_impairment() -> TestResul
         },
         &case.upheld.sanction_case_id,
         &case.upheld.hold,
-        &hex64('7'),
+        &fixture_ref('7'),
         fixture_commit_time(NOW + 20),
     )?;
     let AppealResolution::ReversedBeforeImpairment { reversal } = resolution else {

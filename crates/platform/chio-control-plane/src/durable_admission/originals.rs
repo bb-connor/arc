@@ -62,7 +62,7 @@ fn load_bound_identity(identity_path: &Path) -> Result<Keypair, CliError> {
     let seed = durable_admission_kernel_seed_path(identity_path)?;
     let key = crate::load_existing_authority_keypair(&seed)?;
     let binding = durable_admission_kernel_identity_path(identity_path)?;
-    let expected = format!("{}\n", key.public_key().to_hex());
+    let expected = format!("{}\n", key.public_key().id().to_hex());
     let actual = crate::read_private_signing_custody(&binding, expected.len())?;
     if actual.as_slice() != expected.as_bytes() {
         return Err(CliError::cli_other_error(
@@ -211,12 +211,12 @@ mod tests {
         crate::write_authority_seed_file(&seed, &original)?;
         assert!(load_bound_identity(&path).is_err());
         assert!(!binding.try_exists()?);
-        let other = Keypair::generate().public_key().to_hex();
+        let other = Keypair::generate().public_key().id().to_hex();
         write_durable_admission_kernel_identity(&binding, &other)?;
         assert!(load_bound_identity(&path).is_err());
         assert_eq!(fs::read_to_string(&binding)?, format!("{other}\n"));
 
-        write_durable_admission_kernel_identity(&binding, &original.public_key().to_hex())?;
+        write_durable_admission_kernel_identity(&binding, &original.public_key().id().to_hex())?;
         let loaded = load_bound_identity(&path)?;
         assert_eq!(
             loaded.public_key().as_bytes(),

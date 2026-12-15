@@ -5,12 +5,42 @@ use super::*;
 use axum::body::Body;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::Request;
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::decision::{Decision, ToolCallAction};
 use tower::ServiceExt;
 
-pub(super) fn signed_receipt(keypair: &Keypair) -> Result<ChioReceipt, Box<dyn std::error::Error>> {
+/// The `Receipt` key `TrustServiceConfig::test_receipt_trust` enrolls.
+pub(super) const RECEIPT_SEED: u8 = 71;
+
+/// The enrolled `Receipt` signer every router-suite receipt is signed by.
+pub(super) fn receipt_signer() -> RoleSigner {
+    crate::test_keys::role_signer(RECEIPT_SEED, AuthorityRole::Receipt)
+}
+
+/// A receipt store at `path` under the enrolled `Receipt` key, with the
+/// `Checkpoint` key `checkpoint_seed` pinned for checkpoint verification and
+/// installed as its background checkpoint signer.
+pub(super) fn checkpointed_store(
+    path: &std::path::Path,
+    checkpoint_seed: u8,
+    max_batch: u64,
+) -> Result<SqliteReceiptStore, Box<dyn std::error::Error>> {
+    let store = SqliteReceiptStore::open(path, TrustServiceConfig::test_receipt_trust())?
+        .with_checkpoint_signer_keys(Arc::new(crate::test_keys::pins(&[(
+            AuthorityRole::Checkpoint,
+            checkpoint_seed,
+        )])));
+    store.enable_background_checkpoints(chio_store_sqlite::BackgroundCheckpointSigner {
+        signer: crate::test_keys::shared_role_signer(checkpoint_seed, AuthorityRole::Checkpoint),
+        max_batch,
+    })?;
+    Ok(store)
+}
+
+pub(super) fn signed_receipt(
+    signer: &RoleSigner,
+) -> Result<ChioReceipt, Box<dyn std::error::Error>> {
     Ok(ChioReceipt::sign(
         ChioReceiptBody {
             id: "shared-store-receipt".to_string(),
@@ -32,10 +62,10 @@ pub(super) fn signed_receipt(keypair: &Keypair) -> Result<ChioReceipt, Box<dyn s
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: None,
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: signer.public_key()?.id(),
+            subject: None,
         },
-        keypair,
+        signer,
     )?)
 }
 
@@ -50,11 +80,12 @@ async fn body_text(
 async fn receipt_routes_share_the_service_store_and_never_open_the_configured_path(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let directory = chio_test_support::private_tempdir()?;
+    let mut state = metrics_state("service-secret");
     let store = Arc::new(SqliteReceiptStore::open(
         directory.path().join("receipts.sqlite3"),
+        state.config.receipt_trust.clone(),
     )?);
     let unopenable = directory.path().join("absent").join("receipts.sqlite3");
-    let mut state = metrics_state("service-secret");
     state.config.receipt_db_path = Some(unopenable.clone());
     state.receipt_store = Some(Arc::clone(&store));
     let snapshots = Arc::new(
@@ -74,7 +105,7 @@ async fn receipt_routes_share_the_service_store_and_never_open_the_configured_pa
     state.receipt_query_snapshots = Some(snapshots);
     let router = super::super::build_router(state);
 
-    let receipt = signed_receipt(&Keypair::generate())?;
+    let receipt = signed_receipt(&receipt_signer())?;
     let append = Request::builder()
         .method("POST")
         .uri(TOOL_RECEIPTS_PATH)

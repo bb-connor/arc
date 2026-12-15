@@ -27,29 +27,35 @@ pub(super) fn materialize_reputation_issuance_policy(
 
     if let Some(config) = &reputation.scoring {
         if let Some(weights) = &config.weights {
+            // Signed weights are parts per million; the local scorer weighs
+            // with their fractions.
+            let weight = |ppm: Option<chio_core::ppm::Ppm>, default: f64| {
+                ppm.map_or(default, chio_core::ppm::Ppm::fraction)
+            };
             scoring.weights = LocalReputationWeights {
-                boundary_pressure: weights
-                    .boundary_pressure
-                    .unwrap_or(scoring.weights.boundary_pressure),
-                resource_stewardship: weights
-                    .resource_stewardship
-                    .unwrap_or(scoring.weights.resource_stewardship),
-                least_privilege: weights
-                    .least_privilege
-                    .unwrap_or(scoring.weights.least_privilege),
-                history_depth: weights
-                    .history_depth
-                    .unwrap_or(scoring.weights.history_depth),
-                tool_diversity: weights
-                    .tool_diversity
-                    .unwrap_or(scoring.weights.tool_diversity),
-                delegation_hygiene: weights
-                    .delegation_hygiene
-                    .unwrap_or(scoring.weights.delegation_hygiene),
-                reliability: weights.reliability.unwrap_or(scoring.weights.reliability),
-                incident_correlation: weights
-                    .incident_correlation
-                    .unwrap_or(scoring.weights.incident_correlation),
+                boundary_pressure: weight(
+                    weights.boundary_pressure_ppm,
+                    scoring.weights.boundary_pressure,
+                ),
+                resource_stewardship: weight(
+                    weights.resource_stewardship_ppm,
+                    scoring.weights.resource_stewardship,
+                ),
+                least_privilege: weight(
+                    weights.least_privilege_ppm,
+                    scoring.weights.least_privilege,
+                ),
+                history_depth: weight(weights.history_depth_ppm, scoring.weights.history_depth),
+                tool_diversity: weight(weights.tool_diversity_ppm, scoring.weights.tool_diversity),
+                delegation_hygiene: weight(
+                    weights.delegation_hygiene_ppm,
+                    scoring.weights.delegation_hygiene,
+                ),
+                reliability: weight(weights.reliability_ppm, scoring.weights.reliability),
+                incident_correlation: weight(
+                    weights.incident_correlation_ppm,
+                    scoring.weights.incident_correlation,
+                ),
             };
         }
         scoring.temporal_decay_half_life_days = config
@@ -62,8 +68,8 @@ pub(super) fn materialize_reputation_issuance_policy(
             .probationary_min_days
             .unwrap_or(probationary_min_days);
         probationary_score_ceiling = config
-            .probationary_score_ceiling
-            .unwrap_or(probationary_score_ceiling);
+            .probationary_score_ceiling_ppm
+            .map_or(probationary_score_ceiling, chio_core::ppm::Ppm::fraction);
         scoring.history_receipt_target = probationary_receipt_count;
         scoring.history_day_target = probationary_min_days;
     }
@@ -74,7 +80,7 @@ pub(super) fn materialize_reputation_issuance_policy(
         .map(|(name, tier)| {
             Ok(ReputationTierPolicy {
                 name: name.clone(),
-                score_range: tier.score_range,
+                score_range: tier.score_range_ppm.map(chio_core::ppm::Ppm::fraction),
                 max_scope: TierScopeCeiling {
                     operations: parse_operations(&tier.max_scope.operations)?,
                     max_invocations: tier.max_scope.max_invocations,

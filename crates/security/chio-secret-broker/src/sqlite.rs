@@ -153,7 +153,7 @@ CREATE TABLE broker_attempts (
     request_digest TEXT NOT NULL,
     request_canonical_digest TEXT NOT NULL,
     proof_digest TEXT NOT NULL,
-    proof_key_id TEXT NOT NULL,
+    proof_key_id BLOB NOT NULL CHECK(typeof(proof_key_id) = 'blob' AND length(proof_key_id) = 32),
     proof_nonce TEXT NOT NULL,
     nonce_expires_at INTEGER NOT NULL CHECK(nonce_expires_at >= 0),
     hold_id TEXT NOT NULL UNIQUE,
@@ -178,7 +178,7 @@ CREATE TABLE broker_attempts (
 ) STRICT;
 
 CREATE TABLE broker_nonces (
-    proof_key_id TEXT NOT NULL,
+    proof_key_id BLOB NOT NULL CHECK(typeof(proof_key_id) = 'blob' AND length(proof_key_id) = 32),
     proof_nonce TEXT NOT NULL,
     attempt_id TEXT NOT NULL UNIQUE,
     expires_at INTEGER NOT NULL CHECK(expires_at >= 0),
@@ -293,7 +293,7 @@ impl DurableBrokerDatabaseFile {
         self.validate_path_binding(&self.path)
     }
 
-    fn validate_path_binding(&self, path: &Path) -> Result<()> {
+    pub(crate) fn validate_path_binding(&self, path: &Path) -> Result<()> {
         #[cfg(unix)]
         {
             let current_parent = open_trusted_attempt_parent(path)?;
@@ -565,7 +565,10 @@ fn register_with_initial_state(
     let claimed_attempt: Option<String> = transaction
         .query_row(
             "SELECT attempt_id FROM broker_nonces WHERE proof_key_id = ?1 AND proof_nonce = ?2",
-            params![registration.proof_key_id, registration.proof_nonce],
+            params![
+                registration.proof_key_id.as_bytes().as_slice(),
+                registration.proof_nonce
+            ],
             |row| row.get(0),
         )
         .optional()
@@ -603,7 +606,7 @@ fn register_with_initial_state(
                 registration.request_digest,
                 registration.request_canonical_digest,
                 registration.proof_digest,
-                registration.proof_key_id,
+                registration.proof_key_id.as_bytes().as_slice(),
                 registration.proof_nonce,
                 sqlite_u64(registration.nonce_expires_at_unix_seconds, "nonce expiry")?,
                 registration.ids.hold_id,
@@ -625,7 +628,7 @@ fn register_with_initial_state(
             VALUES (?1, ?2, ?3, ?4)
             "#,
             params![
-                registration.proof_key_id,
+                registration.proof_key_id.as_bytes().as_slice(),
                 registration.proof_nonce,
                 registration.ids.attempt_id,
                 sqlite_u64(registration.nonce_expires_at_unix_seconds, "nonce expiry")?,
@@ -1019,7 +1022,7 @@ fn load_attempt_row(connection: &Connection, attempt_id: &str) -> Result<Option<
                     row.get::<_, String>(5)?,
                     row.get::<_, String>(6)?,
                     row.get::<_, String>(7)?,
-                    row.get::<_, String>(8)?,
+                    row.get::<_, Vec<u8>>(8)?,
                     row.get::<_, String>(9)?,
                     row.get::<_, i64>(10)?,
                     row.get::<_, String>(11)?,
@@ -1066,7 +1069,7 @@ fn load_attempt_row(connection: &Connection, attempt_id: &str) -> Result<Option<
             request_digest: row.5,
             request_canonical_digest: row.6,
             proof_digest: row.7,
-            proof_key_id: row.8,
+            proof_key_id: proof_key_id(row.8)?,
             proof_nonce: row.9,
             nonce_expires_at_unix_seconds: nonnegative_u64(row.10, "nonce expiry")?,
             quotas,
@@ -1212,6 +1215,13 @@ fn validate_record_evidence(record: &AttemptRecord) -> Result<()> {
         response_digest: record.response_digest.clone(),
     };
     validate_transition_evidence(record.state, &evidence)
+}
+
+fn proof_key_id(bytes: Vec<u8>) -> Result<chio_core_types::KeyId> {
+    let bytes: [u8; 32] = bytes
+        .try_into()
+        .map_err(|_| BrokerError::Storage("stored proof key id is not 32 bytes".to_string()))?;
+    Ok(chio_core_types::KeyId::from_bytes(bytes))
 }
 
 fn storage(error: rusqlite::Error) -> BrokerError {
@@ -1385,7 +1395,7 @@ mod tests {
             request_digest,
             request_canonical_digest: "d".repeat(64),
             proof_digest: "b".repeat(64),
-            proof_key_id: "proof-key".to_string(),
+            proof_key_id: chio_core_types::KeyId::from_bytes([0x5a; 32]),
             proof_nonce: nonce.to_string(),
             nonce_expires_at_unix_seconds: 100,
             quotas: vec![ExecutionQuota {
@@ -1477,6 +1487,69 @@ mod tests {
             }
         }
         assert_eq!(inserted, 1);
+    }
+
+    #[test]
+    fn proof_id_binary_round_trip_and_nonce_uniqueness() {
+        let directory = crate::private_tempdir().test_expect("temporary directory");
+        let trusted_directory =
+            std::fs::canonicalize(directory.path()).test_expect("canonicalize database directory");
+        let path = trusted_directory.join("attempts.sqlite3");
+        let first = registration("nonce-binary-proof-id");
+        {
+            let store = SqliteAttemptStore::open(&path).test_expect("store");
+            assert!(matches!(
+                store.register_attempt(&first, 10).test_expect("insert"),
+                RegisterAttemptOutcome::Inserted(record)
+                    if record.registration.proof_key_id == first.proof_key_id
+            ));
+            let connection = store.connection().test_expect("connection");
+            for table in ["broker_attempts", "broker_nonces"] {
+                let (kind, length): (String, i64) = connection
+                    .query_row(
+                        &format!("SELECT typeof(proof_key_id), length(proof_key_id) FROM {table}"),
+                        [],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .test_expect("stored proof key id");
+                assert_eq!((kind.as_str(), length), ("blob", 32), "{table}");
+                let text = first.proof_key_id.to_hex();
+                for value in [
+                    rusqlite::types::Value::Text(text),
+                    rusqlite::types::Value::Blob(vec![0x5a; 31]),
+                    rusqlite::types::Value::Blob(vec![0x5a; 33]),
+                ] {
+                    assert!(
+                        connection
+                            .execute(&format!("UPDATE {table} SET proof_key_id = ?1"), [value])
+                            .is_err(),
+                        "{table} accepted a malformed proof key id"
+                    );
+                }
+            }
+        }
+        // A re-signed proof keeps its signer and nonce. After reopen it
+        // cannot register a second attempt under the consumed nonce.
+        let store = SqliteAttemptStore::open(&path).test_expect("reopen");
+        let mut resigned = registration("nonce-binary-proof-id");
+        resigned.invocation_id = "invocation-resigned".to_string();
+        resigned.proof_digest = "e".repeat(64);
+        resigned.ids = derive_attempt_ids(
+            "broker-cap",
+            "invocation-resigned",
+            "nonce-binary-proof-id",
+            &resigned.request_digest,
+        )
+        .test_expect("ids");
+        assert!(matches!(
+            store.register_attempt(&resigned, 11),
+            Err(BrokerError::AuthorizationDenied(_))
+        ));
+        assert!(matches!(
+            store.register_attempt(&first, 12).test_expect("exact retry"),
+            RegisterAttemptOutcome::ExactRetry(record)
+                if record.registration.proof_key_id == first.proof_key_id
+        ));
     }
 
     #[test]

@@ -7,7 +7,6 @@
 //! remain the owning handler's responsibility. Binary and Form routes stay with their
 //! existing format-specific readers.
 use super::config_and_public::load_passport_issuance_registry_for_admin;
-use super::frost::*;
 use super::ingress_lanes::IngressLane;
 use super::report_validation::bearer_token_from_headers;
 use super::*;
@@ -74,14 +73,6 @@ fn contract(method: &str, path: &str) -> Option<(Mode, usize)> {
         ("POST", CERTIFICATION_DISCOVERY_CONSUME_PATH) => Some((Mode::Document, 1024 * 1024)),
         ("POST", CERTIFICATION_REVOKE_PATH) => Some((Mode::Signed, 1024 * 1024)),
         ("POST", CERTIFICATION_DISPUTE_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", GENERIC_TRUST_ACTIVATION_ISSUE_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", GENERIC_TRUST_ACTIVATION_EVALUATE_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", GENERIC_GOVERNANCE_CHARTER_ISSUE_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", GENERIC_GOVERNANCE_CASE_ISSUE_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", GENERIC_GOVERNANCE_CASE_EVALUATE_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", OPEN_MARKET_FEE_SCHEDULE_ISSUE_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", OPEN_MARKET_PENALTY_ISSUE_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", OPEN_MARKET_PENALTY_EVALUATE_PATH) => Some((Mode::Signed, 1024 * 1024)),
         ("POST", FISCAL_PROPOSALS_PATH) => Some((Mode::Signed, 1024 * 1024)),
         ("POST", FISCAL_PROPOSAL_ADMIT_PATH) => Some((Mode::Signed, 1024 * 1024)),
         ("POST", FISCAL_APPROVALS_PATH) => Some((Mode::Signed, 1024 * 1024)),
@@ -168,13 +159,6 @@ fn contract(method: &str, path: &str) -> Option<(Mode, usize)> {
         ("POST", FINDINGS_COLLATERAL_PATH) => Some((Mode::Signed, 1024 * 1024)),
         ("POST", FINDING_ACTIVATE_PATH) => Some((Mode::Signed, 1024 * 1024)),
         ("POST", FINDING_PARTICIPATION_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", FROST_COORDINATOR_CLAIM_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", FROST_COORDINATOR_RENEW_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", FROST_COORDINATOR_COMMITMENT_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", FROST_COORDINATOR_PACKAGE_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", FROST_COORDINATOR_SHARE_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", FROST_COORDINATOR_COMPLETE_PATH) => Some((Mode::Signed, 1024 * 1024)),
-        ("POST", FROST_COORDINATOR_CANCEL_PATH) => Some((Mode::Signed, 1024 * 1024)),
         _ => None,
     }
 }

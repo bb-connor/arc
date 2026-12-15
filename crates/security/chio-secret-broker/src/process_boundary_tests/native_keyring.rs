@@ -64,11 +64,7 @@ impl KeyringDelivery {
             event_id: chio_keyring::EventId::new("event.native.genesis")?,
             previous_event_hash: None,
             authority_id: chio_keyring::AuthorityId::new(&document.authority_id)?,
-            key_id: chio_keyring::derive_key_id(
-                active.public_key().algorithm(),
-                &active.public_key(),
-            )?,
-            algorithm: active.public_key().algorithm(),
+            key_id: active.public_key().id(),
             public_key: active.public_key(),
             operation: KeyLogOperation::Genesis,
             effective_at: now,

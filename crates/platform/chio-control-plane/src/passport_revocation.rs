@@ -158,11 +158,12 @@ pub fn portable_passport_status_reference(
     registry: &PassportStatusRegistry,
     passport: &AgentPassport,
     at: u64,
+    keys: &dyn chio_core::crypto::RoleKeyResolver,
 ) -> Result<Oid4vciChioPassportStatusReference, CliError> {
-    let reference = registry.portable_status_reference_for_passport(passport, at)?;
+    let reference = registry.portable_status_reference_for_passport(passport, at, keys)?;
     check_presented_passport_revocation(
         path,
-        &registry.resolve_for_passport(passport, at)?,
+        &registry.resolve_for_passport(passport, at, keys)?,
         passport,
     )?;
     Ok(reference)

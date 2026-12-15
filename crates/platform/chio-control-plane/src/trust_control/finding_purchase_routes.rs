@@ -23,7 +23,7 @@ use axum::http::{
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use chio_core::capability::scope::MonetaryAmount;
-use chio_core::crypto::{sha256_hex, PublicKey};
+use chio_core::crypto::{sha256_hex, PublicKey, RoleKeyResolver};
 use chio_core::receipt::body::ChioReceipt;
 use chio_core::receipt::decision::Decision;
 use chio_finding::{
@@ -42,7 +42,8 @@ use serde::{Deserialize, Serialize};
 
 use super::caller_credentials::Scope;
 use super::report_validation::validate_caller;
-use super::{plain_http_error, TrustServiceState};
+use super::service_types::kernel_receipt_verifies;
+use super::{plain_http_error, FindingMarketConfig, TrustServiceState};
 
 #[path = "finding_purchase_routes/bounded_serving.rs"]
 mod bounded_serving;
@@ -55,6 +56,8 @@ pub const FINDING_PURCHASE_RESULT_SCHEMA: &str = "chio.finding.purchase-result.v
 pub const FINDING_PURCHASE_ERROR_SCHEMA: &str = "chio.finding.purchase-error.v1";
 
 /// Maximum canonical request size accepted at the public route.
+/// Refusal code when the operator has no independent tool custody.
+pub const FINDING_PURCHASE_CUSTODY_UNAVAILABLE: &str = "FINDING_PURCHASE_CUSTODY_UNAVAILABLE";
 pub const FINDING_PURCHASE_MAX_BODY_BYTES: usize = 16 * 1024;
 /// Maximum decoded purchased payload returned through this route. This is
 /// intentionally no smaller than the kernel's pre-settlement raw-outcome
@@ -241,15 +244,15 @@ pub struct FindingPurchaseResult {
 
 impl FindingPurchaseResult {
     fn validate_payer_binding(payer: &str, payer_key: &PublicKey) -> Result<(), String> {
-        if payer != payer_key.to_hex() {
+        if payer != payer_key.id().to_hex() {
             return Err("purchase payer does not bind its signed payer key".to_owned());
         }
         Ok(())
     }
 
     /// Validate the response shape and all caller-visible conservation rules.
-    /// This verifies embedded signatures, but only the route's stronger
-    /// `validate_authorized` check pins the purchase authorities.
+    /// Signatures are not checked here: only the route's stronger
+    /// `validate_authorized` check resolves the kernel and purchase keys.
     pub fn validate_shape(&self, request: &FindingPurchaseRequest) -> Result<(), String> {
         if self.schema != FINDING_PURCHASE_RESULT_SCHEMA {
             return Err("unsupported purchase result schema".to_owned());
@@ -288,12 +291,8 @@ impl FindingPurchaseResult {
         {
             return Err("purchase result violates the price ceiling".to_owned());
         }
-        if !matches!(
-            self.delivery_receipt.verify_integrity_embedded_key(),
-            Ok(true)
-        ) || !matches!(self.delivery_receipt.action.verify_hash(), Ok(true))
-        {
-            return Err("delivery receipt signature or action hash is invalid".to_owned());
+        if !matches!(self.delivery_receipt.action.verify_hash(), Ok(true)) {
+            return Err("delivery receipt action hash is invalid".to_owned());
         }
         let Some(parameters) = self.delivery_receipt.action.parameters.as_object() else {
             return Err("delivery receipt action parameters are not an object".to_owned());
@@ -332,17 +331,15 @@ impl FindingPurchaseResult {
         }
 
         if let Some(record) = self.purchase_record.as_ref() {
-            if record.body.validate().is_err()
-                || !matches!(record.verify_signature(&record.signer_key), Ok(true))
-            {
-                return Err("purchase record body or embedded signature is invalid".to_owned());
+            // The signature verifies only in `validate_authorized`, under
+            // the admitted authority and the market resolver.
+            if record.body.validate().is_err() {
+                return Err("purchase record body is invalid".to_owned());
             }
         }
         if let Some(failed) = self.failed_delivery.as_ref() {
-            if failed.body.validate().is_err()
-                || !matches!(failed.verify_signature(&failed.signer_key), Ok(true))
-            {
-                return Err("failed-delivery body or embedded signature is invalid".to_owned());
+            if failed.body.validate().is_err() {
+                return Err("failed-delivery body is invalid".to_owned());
             }
         }
 
@@ -376,8 +373,14 @@ impl FindingPurchaseResult {
         request: &FindingPurchaseRequest,
         finding: &Finding,
         admission: &SignedFindingAdmission,
+        keys: &dyn RoleKeyResolver,
     ) -> Result<(), String> {
         self.validate_shape(request)?;
+        // The delivery receipt verifies only under the market's `Receipt`
+        // pins, never under a key the receipt carries.
+        if !kernel_receipt_verifies(keys, &self.delivery_receipt) {
+            return Err("delivery receipt signature is invalid".to_owned());
+        }
         if finding.finding_id != self.finding_id || admission.body.finding_id != self.finding_id {
             return Err("purchase result names a different finding artifact".to_owned());
         }
@@ -404,9 +407,9 @@ impl FindingPurchaseResult {
                     .purchase_record
                     .as_ref()
                     .ok_or_else(|| "captured purchase omitted its purchase record".to_owned())?;
-                if record.body.venue_admission_envelope_sha256
-                    != chio_core::canonical_json_bytes(admission)
-                        .map(|bytes| sha256_hex(&bytes))
+                if record.body.venue_admission_ref
+                    != admission
+                        .body_ref()
                         .map_err(|_| "retained admission canonicalization failed".to_owned())?
                     || record.body.recorded_at < admission.body.purchase_authority.valid_from
                     || record.body.recorded_at >= admission.body.purchase_authority.valid_until
@@ -415,14 +418,14 @@ impl FindingPurchaseResult {
                         "purchase record is outside its retained admission policy".to_owned()
                     );
                 }
-                verify_signed_purchase_record(record, &admission.body.purchase_authority.key)
+                verify_signed_purchase_record(record, &admission.body.purchase_authority.key, keys)
                     .map_err(|_| "purchase record authority verification failed".to_owned())?;
                 if record.body.finding_id != self.finding_id
                     || record.body.purchase_intent_id != self.purchase_intent_id
                     || record.body.authoritative_payment_operation_id
                         != self.authoritative_payment_operation_id
-                    || record.body.payer != self.payer_key
-                    || record.body.buyer != self.payer_key
+                    || record.body.payer != self.payer_key.id()
+                    || record.body.buyer != self.payer_key.id()
                     || record.body.accepted_price != self.accepted_price
                     || record.body.realized_spend != self.realized_spend
                     || record.body.delivery_receipt_id != self.delivery_receipt.id
@@ -434,9 +437,9 @@ impl FindingPurchaseResult {
                 let failed = self.failed_delivery.as_ref().ok_or_else(|| {
                     "released purchase omitted failed-delivery evidence".to_owned()
                 })?;
-                if failed.body.venue_admission_envelope_sha256
-                    != chio_core::canonical_json_bytes(admission)
-                        .map(|bytes| sha256_hex(&bytes))
+                if failed.body.venue_admission_ref
+                    != admission
+                        .body_ref()
                         .map_err(|_| "retained admission canonicalization failed".to_owned())?
                     || failed.body.recorded_at < admission.body.failed_delivery_authority.valid_from
                     || failed.body.recorded_at
@@ -450,6 +453,7 @@ impl FindingPurchaseResult {
                 verify_signed_failed_delivery(
                     failed,
                     &admission.body.failed_delivery_authority.key,
+                    keys,
                 )
                 .map_err(|_| "failed-delivery authority verification failed".to_owned())?;
                 let receipt_sha256 = chio_core::canonical_json_bytes(&self.delivery_receipt)
@@ -461,7 +465,7 @@ impl FindingPurchaseResult {
                     || failed.body.authoritative_payment_operation_id
                         != self.authoritative_payment_operation_id
                     || failed.body.hold_attempt_reference != self.authoritative_payment_operation_id
-                    || failed.body.buyer != self.payer_key
+                    || failed.body.buyer != self.payer_key.id()
                     || failed.body.release_terminal != FindingHoldReleaseTerminal::Released
                     || failed.body.deny_receipt_id != self.delivery_receipt.id
                     || failed.body.deny_receipt_sha256 != receipt_sha256
@@ -492,6 +496,10 @@ pub enum FindingPurchaseExecutionError {
     Pending(String),
     #[error("purchase executor is temporarily unavailable: {0}")]
     Unavailable(String),
+    /// No independent tool custody is provisioned, so no purchase kernel can
+    /// be built with complete durable admission.
+    #[error("finding purchase tool custody is not provisioned")]
+    CustodyUnavailable,
     #[error("purchase executor failed: {0}")]
     Internal(String),
 }
@@ -805,7 +813,7 @@ fn parse_request(raw: &str) -> Result<FindingPurchaseRequest, Response> {
     Ok(request)
 }
 
-fn parse_stored_finding(raw: &str) -> Result<Finding, Response> {
+fn parse_stored_finding(raw: &str, market: &FindingMarketConfig) -> Result<Finding, Response> {
     let strict = chio_core::canonical::canonical_json_bytes_from_str(raw).map_err(|_| {
         purchase_error(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -837,7 +845,9 @@ fn parse_stored_finding(raw: &str) -> Result<Finding, Response> {
             "stored finding failed canonicalization",
         )
     })?;
-    if typed != strict || chio_finding::verify_finding(&finding).is_err() {
+    // The seller is a market party: its key resolves only through the
+    // market resolver (the listing pin or `partyKeys`).
+    if typed != strict || chio_finding::verify_finding(&finding, &finding.issuer, market).is_err() {
         return Err(purchase_error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "stored_finding_invalid",
@@ -970,13 +980,13 @@ pub(crate) async fn handle_purchase_finding(
             "purchase path and body name different findings",
         );
     }
-    if state.config.finding_market.is_none() {
+    let Some(market) = state.config.finding_market.clone() else {
         return purchase_error(
             StatusCode::CONFLICT,
             "finding_market_unconfigured",
             "finding market is not configured",
         );
-    }
+    };
     let Some(authority) = state.joint_authority_store.as_ref() else {
         return purchase_error(
             StatusCode::CONFLICT,
@@ -1021,7 +1031,7 @@ pub(crate) async fn handle_purchase_finding(
             )
         }
     };
-    let finding = match parse_stored_finding(&raw_finding) {
+    let finding = match parse_stored_finding(&raw_finding, &market) {
         Ok(finding) => finding,
         Err(response) => return response,
     };
@@ -1063,6 +1073,13 @@ pub(crate) async fn handle_purchase_finding(
                 "finding purchase executor is temporarily unavailable",
             );
         }
+        Err(FindingPurchaseExecutionError::CustodyUnavailable) => {
+            return purchase_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                FINDING_PURCHASE_CUSTODY_UNAVAILABLE,
+                "finding purchase tool custody is not provisioned",
+            );
+        }
         Err(FindingPurchaseExecutionError::Internal(error)) => {
             tracing::error!(error = %error, finding_id = %finding_id, "finding purchase executor failed");
             return purchase_error(
@@ -1076,21 +1093,23 @@ pub(crate) async fn handle_purchase_finding(
         FindingPurchaseVerdict::Allow => result
             .purchase_record
             .as_ref()
-            .map(|record| record.body.venue_admission_envelope_sha256.as_str()),
+            .map(|record| record.body.venue_admission_ref),
         FindingPurchaseVerdict::Deny => result
             .failed_delivery
             .as_ref()
-            .map(|failed| failed.body.venue_admission_envelope_sha256.as_str()),
+            .map(|failed| failed.body.venue_admission_ref),
     };
-    let Some(admission_digest) = admission_digest else {
+    let Some(admission_ref) = admission_digest else {
         return purchase_error(
             StatusCode::BAD_GATEWAY,
             "purchase_terminal_invalid",
             "purchase executor returned an invalid terminal",
         );
     };
-    let admission_json = match store.get_admission_by_envelope_sha256(admission_digest) {
-        Ok(Some(json)) => json,
+    // The store indexes admissions by envelope digest, not by signed body
+    // reference, so the terminal must name the current admission exactly.
+    let admission_json = match store.get_current_admission(&finding_id) {
+        Ok(Some(current)) => current.envelope_json,
         Ok(None) | Err(_) => {
             return purchase_error(
                 StatusCode::BAD_GATEWAY,
@@ -1109,15 +1128,21 @@ pub(crate) async fn handle_purchase_finding(
             )
         }
     };
-    if verify_signed_admission(&admission, &admission.body.venue, &admission.body.venue_id).is_err()
-    {
+    // The admission verifies under the configured venue, never the venue
+    // it names for itself.
+    let venue_ok = market.venue.key().is_ok_and(|venue| {
+        verify_signed_admission(&admission, &venue.id(), &market.venue_id, &market).is_ok()
+    }) && admission
+        .body_ref()
+        .is_ok_and(|reference| reference == admission_ref);
+    if !venue_ok {
         return purchase_error(
             StatusCode::BAD_GATEWAY,
             "purchase_terminal_invalid",
             "purchase executor returned an invalid terminal",
         );
     }
-    let payer_hex = result.payer_key.to_hex();
+    let payer_hex = result.payer_key.id().to_hex();
     let public_request = FindingPublicPurchaseRequestBinding {
         request_id: &request.request_id,
         finding_id: &request.finding_id,
@@ -1158,7 +1183,7 @@ pub(crate) async fn handle_purchase_finding(
         );
     };
     if result
-        .validate_authorized(&request, &finding, &admission)
+        .validate_authorized(&request, &finding, &admission, &market)
         .is_err()
         || require_exact_durable_terminal(&purchase_store, &result).is_err()
         || purchase_store
@@ -1252,15 +1277,15 @@ mod tests {
     fn purchase_payer_text_must_name_the_signed_payer_key() {
         let payer_key = Keypair::from_seed(&[1; 32]).public_key();
         let other_key = Keypair::from_seed(&[2; 32]).public_key();
-        assert_eq!(payer_key.to_hex().len(), 64);
+        assert_eq!(payer_key.id().to_hex().len(), 64);
         assert_ne!(payer_key, other_key);
         assert_eq!(
-            FindingPurchaseResult::validate_payer_binding(&payer_key.to_hex(), &payer_key),
+            FindingPurchaseResult::validate_payer_binding(&payer_key.id().to_hex(), &payer_key),
             Ok(())
         );
 
-        let payer = other_key.to_hex();
-        assert_ne!(payer, payer_key.to_hex());
+        let payer = other_key.id().to_hex();
+        assert_ne!(payer, payer_key.id().to_hex());
         assert_eq!(
             FindingPurchaseResult::validate_payer_binding(&payer, &payer_key),
             Err("purchase payer does not bind its signed payer key".to_owned())

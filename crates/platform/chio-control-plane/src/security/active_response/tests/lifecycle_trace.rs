@@ -161,8 +161,7 @@ impl Owners {
             backend: SessionThrottleBackend::new(store.clone()),
             lose_ack: AtomicBool::new(scenario == "effect_ack_loss"),
         });
-        let signer: Arc<dyn SigningBackend> =
-            Arc::new(Ed25519Backend::new(Keypair::from_seed(&[7; 32])));
+        let signer: Arc<dyn Signer> = Arc::new(Keypair::from_seed(&[7; 32]));
         let receipts = Arc::new(Receipts {
             inner: NativeSecurityReceiptSink::new(evidence.clone(), signer),
             lose_ack: AtomicBool::new(scenario == "receipt_ack_loss"),
@@ -496,7 +495,7 @@ fn durable_lifecycle_trace_links_commits_effects_and_signed_receipts() {
                 "verify receipt"
             ));
             let signing = ChioReceiptSigningBody::from(&receipt.body());
-            receipts.insert(id.to_owned(), json!({"signing_bytes": hex::encode(require_success(canonical_json_bytes(&signing), "signing bytes")), "signature": receipt.signature.to_hex()}));
+            receipts.insert(id.to_owned(), json!({"signing_bytes": hex::encode(require_success(canonical_json_bytes(&signing), "signing bytes")), "signature": receipt.signature.to_text()}));
         }
         assert_eq!(
             events

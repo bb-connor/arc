@@ -90,3 +90,26 @@ pub fn fresh_wasmtime_backend() -> (Arc<Engine>, WasmtimeBackend) {
     let backend = WasmtimeBackend::with_engine(Arc::clone(&engine));
     (engine, backend)
 }
+
+/// Sign `bytes` as module `name` version `1.0.0` with a fresh
+/// `GuardModule` publisher. Returns the sidecar and a host trust that holds
+/// only that publisher.
+pub fn sign_with_fresh_publisher(
+    bytes: &[u8],
+    name: &str,
+) -> (
+    chio_wasm_guards::manifest::SignedWasmModule,
+    chio_wasm_guards::manifest::TrustedGuardModuleKeys,
+) {
+    let keypair = chio_core::crypto::Keypair::generate();
+    let key = keypair.public_key();
+    let signer = chio_core::crypto::RoleSigner::new(
+        chio_core::crypto::AuthorityRole::GuardModule,
+        Arc::new(keypair),
+    );
+    let signed = chio_wasm_guards::manifest::sign_module(&signer, bytes, name, "1.0.0")
+        .expect("sign module");
+    let trusted =
+        chio_wasm_guards::manifest::TrustedGuardModuleKeys::new([key]).expect("trusted keys");
+    (signed, trusted)
+}

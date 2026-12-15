@@ -4,7 +4,6 @@ use super::super::client::{build_client, should_retry_status};
 use super::super::errors::{
     into_budget_store_error, into_receipt_store_error, into_revocation_store_error,
 };
-use super::super::issuance::ensure_signed_by_trusted_authority;
 use super::support::{assert_json_post, StaticResponseServer};
 use chio_kernel::budget_store::ReservedHoldEnvelope;
 use chio_test_support::prelude::*;
@@ -1236,88 +1235,6 @@ fn remote_budget_store_preserves_authority_term_and_commit_metadata() {
     assert_eq!(usage.total_cost_exposed, 120);
     assert_eq!(usage.total_cost_realized_spend, 75);
     assert_eq!(usage.updated_at, 41);
-}
-
-#[test]
-fn authority_key_cache_from_status_validates_and_deduplicates_current_key() {
-    let current = Keypair::generate().public_key().to_hex();
-    let trusted_only = Keypair::generate().public_key().to_hex();
-
-    let cache = AuthorityKeyCache::from_status(&TrustAuthorityStatus {
-        configured: true,
-        backend: Some("sqlite".to_string()),
-        public_key: Some(current.clone()),
-        generation: Some(7),
-        rotated_at: Some(11),
-        issuer_state: None,
-        applies_to_future_sessions_only: false,
-        trusted_public_keys: vec![current.clone(), trusted_only.clone(), current.clone()],
-    })
-    .test_expect("cache from valid status");
-
-    assert_eq!(
-        cache.current.as_ref().test_expect("current key").to_hex(),
-        current
-    );
-    assert_eq!(cache.trusted.len(), 2);
-    assert!(cache
-        .trusted
-        .iter()
-        .any(|public_key| public_key.to_hex() == current));
-    assert!(cache
-        .trusted
-        .iter()
-        .any(|public_key| public_key.to_hex() == trusted_only));
-
-    let missing_current = match AuthorityKeyCache::from_status(&TrustAuthorityStatus {
-        configured: true,
-        backend: None,
-        public_key: None,
-        generation: None,
-        rotated_at: None,
-        issuer_state: None,
-        applies_to_future_sessions_only: false,
-        trusted_public_keys: Vec::new(),
-    }) {
-        Ok(_) => panic!("missing current key should fail"),
-        Err(error) => error,
-    };
-    assert!(missing_current
-        .to_string()
-        .contains("no current authority public key"));
-
-    let unconfigured = match AuthorityKeyCache::from_status(&TrustAuthorityStatus {
-        configured: false,
-        backend: None,
-        public_key: Some(current),
-        generation: None,
-        rotated_at: None,
-        issuer_state: None,
-        applies_to_future_sessions_only: false,
-        trusted_public_keys: Vec::new(),
-    }) {
-        Ok(_) => panic!("unconfigured authority should fail"),
-        Err(error) => error,
-    };
-    assert!(unconfigured
-        .to_string()
-        .contains("does not have an authority configured"));
-}
-
-#[test]
-fn trusted_authority_signer_check_accepts_rotated_keys() {
-    let current = Keypair::generate().public_key();
-    let previous = Keypair::generate().public_key();
-    let outsider = Keypair::generate().public_key();
-    let trusted = vec![previous.clone(), current];
-
-    ensure_signed_by_trusted_authority("trust activation", &previous, &trusted)
-        .test_expect("previous authority key should remain trusted");
-    let error = ensure_signed_by_trusted_authority("trust activation", &outsider, &trusted)
-        .test_expect_err("outsider signer should fail closed");
-    assert!(error
-        .to_string()
-        .contains("does not match a trusted trust-control authority signer"));
 }
 
 #[test]
