@@ -26,6 +26,10 @@ import (
 	chioapi "github.com/backbay-labs/chio-k8s-controller/internal/chio"
 )
 
+// testSubjectKey is shape-valid pk1. text: the label and a 2,592-byte key in
+// unpadded base64url. Key validation beyond the encoding is the sidecar's job.
+var testSubjectKey = "pk1." + strings.Repeat("A", 3456)
+
 func newScheme(t *testing.T) *runtime.Scheme {
 	t.Helper()
 	s := runtime.NewScheme()
@@ -121,7 +125,7 @@ func governedJob() *batchv1.Job {
 			},
 			Annotations: map[string]string{
 				AnnotationScopes:           "tools:search, tools:fetch",
-				AnnotationSubjectPublicKey: "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+				AnnotationSubjectPublicKey: testSubjectKey,
 			},
 		},
 	}
@@ -556,7 +560,7 @@ func TestChioClient_EndToEndViaHTTPStub(t *testing.T) {
 	client := chioapi.NewClient(srv.URL, "", srv.Client())
 
 	ctx := context.Background()
-	cap, err := client.Mint(ctx, chioapi.MintRequest{Subject: "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", Scopes: []string{"tools:search"}, JobUID: "u"})
+	cap, err := client.Mint(ctx, chioapi.MintRequest{Subject: testSubjectKey, Scopes: []string{"tools:search"}, JobUID: "u"})
 	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
@@ -586,7 +590,7 @@ func TestChioClient_ServerError_IsUnreachable(t *testing.T) {
 	}))
 	defer srv.Close()
 	client := chioapi.NewClient(srv.URL, "", srv.Client())
-	_, err := client.Mint(context.Background(), chioapi.MintRequest{Subject: "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", JobUID: "u"})
+	_, err := client.Mint(context.Background(), chioapi.MintRequest{Subject: testSubjectKey, JobUID: "u"})
 	if err == nil {
 		t.Fatalf("expected error")
 	}
@@ -603,7 +607,7 @@ func TestChioClient_SendsControlBearerToken(t *testing.T) {
 		resp := chioapi.MintResponse{Capability: chioapi.CapabilityToken{
 			ID:        "server-cap",
 			Issuer:    "issuer-server",
-			Subject:   "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+			Subject:   testSubjectKey,
 			IssuedAt:  time.Now().UTC(),
 			ExpiresAt: time.Now().Add(time.Hour).UTC(),
 			Signature: "signature-server",
@@ -616,7 +620,7 @@ func TestChioClient_SendsControlBearerToken(t *testing.T) {
 	client := chioapi.NewClient(srv.URL, "cluster-control-token", srv.Client())
 	if _, err := client.Mint(
 		context.Background(),
-		chioapi.MintRequest{Subject: "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", JobUID: "u"},
+		chioapi.MintRequest{Subject: testSubjectKey, JobUID: "u"},
 	); err != nil {
 		t.Fatalf("mint: %v", err)
 	}
@@ -931,7 +935,7 @@ func errorsIs(err, target error) bool {
 // invalid one is a permanent input error: it is reported as a Warning event
 // and not requeued, since editing the annotation triggers a new reconcile.
 func TestReconcile_RejectsInvalidSubjectBeforeMintAndJobMutation(t *testing.T) {
-	for _, subject := range []string{"", "job/default/demo", "bb", "not-a-public-key", " d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"} {
+	for _, subject := range []string{"", "job/default/demo", "bb", "not-a-public-key", " " + testSubjectKey, strings.Repeat("ab", 32), strings.Replace(testSubjectKey, "pk1.", "PK1.", 1), testSubjectKey + "=", testSubjectKey[:len(testSubjectKey)-1]} {
 		t.Run(subject, func(t *testing.T) {
 			chio := &stubChioClient{}
 			job := governedJob()
@@ -970,7 +974,7 @@ func TestReconcile_RejectsInvalidSubjectBeforeMintAndJobMutation(t *testing.T) {
 }
 
 func TestReconcile_PreservesCallerOwnedSubjectKey(t *testing.T) {
-	const publicKey = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+	publicKey := testSubjectKey
 	chio := &stubChioClient{}
 	job := governedJob()
 	job.Annotations["chio.world/subject-public-key"] = publicKey
