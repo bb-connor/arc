@@ -19,11 +19,10 @@ impl Evidence {
     pub fn verify(
         &self,
         receipt: &ChioReceipt,
-        key: &PublicKey,
+        keys: &dyn chio_core::crypto::RoleKeyResolver,
         observed_at: u64,
     ) -> Result<(), CliError> {
-        let checkpoint =
-            validate_checkpoint(&self.checkpoint, std::slice::from_ref(key)).map_err(error)?;
+        let checkpoint = validate_checkpoint(&self.checkpoint, keys).map_err(error)?;
         let body = &checkpoint.body;
         let proof = &self.inclusion;
         if body.issued_at < receipt.timestamp
@@ -90,6 +89,6 @@ pub(super) fn export(
         checkpoint,
         inclusion,
     };
-    evidence.verify(receipt, &host.kernel.public_key(), observed_at)?;
+    evidence.verify(receipt, &host.evidence_keys()?, observed_at)?;
     Ok(evidence)
 }

@@ -43,6 +43,10 @@ pub(super) struct Config {
     pub servers: Vec<Server>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mailboxes: Vec<MailboxConfig>,
+    /// The existing `manifest` role seed file that signs the native mailbox
+    /// manifest. Required exactly when mailboxes are configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest_seed_file: Option<PathBuf>,
     pub limits: ProcessLimits,
     #[serde(default)]
     pub children: Vec<Child>,
@@ -281,6 +285,11 @@ impl Config {
         }
         if !self.mailboxes.is_empty() {
             servers.insert(MAILBOX_SERVER_ID);
+        }
+        if self.mailboxes.is_empty() != self.manifest_seed_file.is_none() {
+            return Err(error(
+                "manifest_seed_file is required exactly when mailboxes are configured",
+            ));
         }
         let mut channels = BTreeSet::new();
         for channel in &self.mailboxes {
@@ -581,7 +590,7 @@ pub(super) fn kernel_with_clock(
         clock.clone(),
     )?;
     let key = kernel_roles.capability_signer(purpose)?;
-    let capability_key = key.public_key()?;
+    let capability_key = chio_core_types::crypto::Signer::public_key(&key)?;
     let mut kernel = chio_control_plane::build_kernel_with_clock(
         loaded,
         kernel_roles.kernel_inputs(purpose)?,
@@ -656,8 +665,8 @@ pub(super) struct Host {
     #[cfg(target_os = "linux")]
     pub lifecycle: Option<Arc<super::lifecycle::Service>>,
     /// The operator's kernel role files: checkpointing and swarm signing
-    /// load their roles from here when they run.
-    #[cfg(target_os = "linux")]
+    /// load their roles from here when they run, and evidence verifies
+    /// under their enrolled keys.
     kernel_roles: crate::KernelRoleSeedFiles,
     // Fields drop in declaration order. A replacement host cannot acquire the
     // lease while this host still owns a key selector or receipt writer.
@@ -670,6 +679,40 @@ impl Host {
         self.receipt_enrollment
             .require_key(self.kernel.key_id(chio_core_types::AuthorityRole::Receipt))?;
         Ok(self.receipt_enrollment.key_id())
+    }
+
+    /// The kernel's enrolled Receipt key, checked against the installed
+    /// Receipt slot.
+    pub(super) fn receipt_public_key(&self) -> Result<chio_core_types::PublicKey, CliError> {
+        let key = self.kernel_roles.receipt_key("chio process host")?.clone();
+        if Some(key.id()) != self.kernel.key_id(chio_core_types::AuthorityRole::Receipt) {
+            return Err(error(
+                "the enrolled Receipt key is not the kernel's Receipt slot",
+            ));
+        }
+        Ok(key)
+    }
+
+    /// Every key the host's own evidence verifies under: the Receipt key,
+    /// and the Checkpoint and Swarm keys when their pairs are configured.
+    pub(super) fn evidence_keys(
+        &self,
+    ) -> Result<chio_core_types::crypto::DisjointRoleKeys, CliError> {
+        use chio_core_types::crypto::AuthorityRole;
+        let pins = std::iter::once((AuthorityRole::Receipt, self.receipt_public_key()?))
+            .chain(
+                self.kernel_roles
+                    .checkpoint_key
+                    .clone()
+                    .map(|key| (AuthorityRole::Checkpoint, key)),
+            )
+            .chain(
+                self.kernel_roles
+                    .swarm_key
+                    .clone()
+                    .map(|key| (AuthorityRole::Swarm, key)),
+            );
+        chio_core_types::crypto::DisjointRoleKeys::from_pins(pins).map_err(error)
     }
 
     pub(super) fn hold_receipt_publication(&self) -> Result<impl Drop + '_, CliError> {
@@ -822,7 +865,6 @@ impl Host {
             authority,
             #[cfg(target_os = "linux")]
             lifecycle,
-            #[cfg(target_os = "linux")]
             kernel_roles: kernel_roles.clone(),
         })
     }

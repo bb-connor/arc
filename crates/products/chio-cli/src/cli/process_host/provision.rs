@@ -123,8 +123,19 @@ pub(super) fn child_capability(
 ) -> Result<CapabilityToken, CliError> {
     let scope = select_scope(&parent.scope, child.tools, manifests)?;
     let subject_key = subject.clone();
+    let issuer_key = issuer.public_key()?;
+    // A plain root anchors at its own scope; a delegated parent keeps the
+    // anchor its first hop recorded.
+    let trusted_scope_hash = match parent.delegation_chain.first() {
+        Some(first) => first.scope_hash.clone(),
+        None => scope_hash(&parent.scope).map_err(error)?,
+    };
     let delegation = delegate(
-        parent,
+        chio_core_types::capability::attenuation::DelegationParent {
+            token: parent,
+            issuer_key: &issuer_key,
+            trusted_scope_hash: &trusted_scope_hash,
+        },
         &scope,
         parent_key,
         &subject_key,
@@ -141,7 +152,7 @@ pub(super) fn child_capability(
             body: CapabilityTokenBody {
                 id: uuid::Uuid::new_v4().to_string(),
                 issuer: parent.issuer.clone(),
-                subject: subject_key.clone(),
+                subject: subject_key.id(),
                 issued_at: parent.issued_at,
                 expires_at: parent.expires_at,
                 delegation_chain: delegation.complete_chain(),
@@ -202,7 +213,6 @@ pub(super) fn init(
         key: issuer,
         authority,
         receipts: _receipts,
-        keyring,
     } = kernel(
         &lease,
         policy,
@@ -238,9 +248,6 @@ pub(super) fn init(
         }
     }
     .map_err(error)?;
-    if let Some(keyring) = &keyring {
-        keyring.evidence(&root)?;
-    }
     for template in &config.spawn_templates {
         select_scope(&root.scope, &template.tools, &manifests)?;
     }

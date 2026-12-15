@@ -227,11 +227,7 @@ fn validate_wait(
     acyclic(graph)
 }
 
-pub(super) fn manifest(
-    templates: &[SpawnTemplate],
-    supervised_children: bool,
-    public_key: &str,
-) -> ToolManifest {
+pub(super) fn manifest(templates: &[SpawnTemplate], supervised_children: bool) -> ToolManifest {
     let mut tools: Vec<_> = templates.iter().map(|template| ToolDefinition {
         name: format!("spawn_{}", template.id),
         description: "Start child work with this configured template and narrower authority. Keep a stable operation key when recovering.".to_owned(),
@@ -271,7 +267,6 @@ pub(super) fn manifest(
         tools,
         server_tools: Vec::new(),
         required_permissions: None,
-        public_key: public_key.to_owned(),
     }
 }
 

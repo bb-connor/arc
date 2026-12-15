@@ -123,9 +123,19 @@ pub(super) fn connect(
         servers.push(Box::new(adapter));
     }
     if !config.mailboxes.is_empty() {
+        let manifest_seed_file = config
+            .manifest_seed_file
+            .as_deref()
+            .ok_or_else(|| error("mailboxes require manifest_seed_file"))?;
+        let manifest_signer = chio_control_plane::load_role_seed(
+            manifest_seed_file,
+            chio_control_plane::SeedBinding::Role(chio_core_types::crypto::AuthorityRole::Manifest),
+        )?
+        .role_signer(chio_core_types::crypto::AuthorityRole::Manifest)?;
         let server = MailboxServer::open(
             directory.join("mailboxes.db"),
             kernel,
+            &manifest_signer,
             config.mailboxes.clone(),
         )
         .map_err(error)?
@@ -139,11 +149,8 @@ pub(super) fn connect(
         servers.push(Box::new(server));
     }
     if !config.spawn_templates.is_empty() {
-        let manifest = super::lifecycle::manifest(
-            &config.spawn_templates,
-            config.supervised_children,
-            &kernel.public_key().to_hex(),
-        );
+        let manifest =
+            super::lifecycle::manifest(&config.spawn_templates, config.supervised_children);
         chio_manifest::validate_manifest(&manifest).map_err(error)?;
         manifests.push(manifest);
     }
@@ -169,7 +176,7 @@ pub(super) fn serve(
         host.lease.directory.validate_path_identity()?;
         println!("{}", serde_json::json!({"ready": true, "protocol": chio_process::worker::PROTOCOL,
             "socket_path": std::fs::canonicalize(socket)?, "control_socket_path": control.path(),
-            "stop": host.kernel.stop_control().status(), "kernel_key": host.kernel.public_key().to_hex()}));
+            "stop": host.kernel.stop_control().status(), "kernel_receipt_key_id": host.kernel.key_id(chio_core_types::crypto::AuthorityRole::Receipt).map(|id| id.to_hex())}));
         std::io::stdout().flush()?;
         let control = tokio::spawn(control.serve(host.kernel.stop_control().clone()));
         let served = listener.serve(async {
