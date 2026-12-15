@@ -23,14 +23,10 @@ pub(crate) async fn handle_underwriting_policy_input(
         Ok(enrollment) => enrollment,
         Err(error) => return error.into_response(),
     };
-    let keypair = match load_report_signer::<UnderwritingPolicyInput>(
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
-    ) {
-        Ok(keypair) => keypair,
-        Err(error) => {
-            return plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
-        }
+    let signers = ExportSigners::from_state(&state);
+    let keypair = match signers.signer::<UnderwritingPolicyInput>() {
+        Ok(signer) => signer,
+        Err(error) => return error.into_response(),
     };
 
     match build_underwriting_policy_input(
@@ -181,8 +177,7 @@ pub(crate) async fn handle_issue_underwriting_decision(
     match issue_signed_underwriting_decision_detailed(
         receipt_store,
         state.config.budget_db_path.as_deref(),
-        state.config.authority_seed_path.as_deref(),
-        state.config.authority_db_path.as_deref(),
+        &ExportSigners::from_state(&state),
         state.config.certification_registry_file.as_deref(),
         &request.query,
         request.supersedes_decision_id.as_deref(),

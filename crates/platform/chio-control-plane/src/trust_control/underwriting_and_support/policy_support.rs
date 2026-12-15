@@ -662,38 +662,162 @@ fn underwriting_receipt_call_chain(
         })
 }
 
-/// Load the owner-provisioned role seed that signs node-local `T` exports.
-/// The role comes from the schema table for `T`, and the seed file must be
-/// bound to it. A follower's local signer does not assert ownership of the
-/// replicated head. The authority database holds no signing seed.
-pub(crate) fn load_report_signer<T: chio_core::receipt::lineage::SignedExportPayload>(
-    authority_seed_path: Option<&Path>,
-    authority_db_path: Option<&Path>,
-) -> Result<chio_core::crypto::RoleSigner, CliError> {
-    let role = chio_core::crypto::registered_wrapper_schema_role(T::SCHEMA_ID).ok_or_else(|| {
-        CliError::cli_other_error(format!("{} has no registered signing role", T::SCHEMA_ID))
-    })?;
-    match (authority_seed_path, authority_db_path) {
-        (Some(path), None) => chio_keyring::load_role_seed_signer(path, role)
-            .map_err(|error| CliError::cli_other_error(error.to_string())),
-        (Some(_), Some(_)) => Err(CliError::cli_other_error(
-            "signed export requires --authority-seed-file alone, not with --authority-db",
-        )),
-        (None, _) => Err(CliError::cli_other_error(format!(
-            "signed export requires --authority-seed-file bound to the {} role",
-            role.as_str()
-        ))),
-    }
-}
+/// Refusal code for a signed export whose schema role is
+/// TrustServiceAttestation when no attestation signer is provisioned.
+pub(crate) const TRUST_SERVICE_ATTESTATION_UNAVAILABLE: &str =
+    "TRUST_SERVICE_ATTESTATION_UNAVAILABLE";
+
+/// Refusal code for a signed export whose schema role this service does
+/// not sign with: only TrustServiceAttestation and Capability.
+pub(crate) const EXPORT_ROLE_NOT_SERVICE_SIGNED: &str = "EXPORT_ROLE_NOT_SERVICE_SIGNED";
 
 /// Refusal code for a capital-authority step whose principal is not pinned
 /// by the operator capital authority.
 pub(crate) const CAPITAL_PRINCIPAL_NOT_PINNED: &str = "CAPITAL_PRINCIPAL_NOT_PINNED";
 
-/// Refusal code for liability verification on a service with no
-/// provisioned TrustServiceAttestation signer.
-pub(crate) const TRUST_SERVICE_ATTESTATION_UNAVAILABLE: &str =
-    "TRUST_SERVICE_ATTESTATION_UNAVAILABLE";
+/// The one signer selection for every export this service signs. The role
+/// always comes from `registered_wrapper_schema_role(T::SCHEMA_ID)`:
+///
+/// - TrustServiceAttestation signs with the attestation signer loaded once
+///   into service state. Absent, the export refuses with
+///   `TRUST_SERVICE_ATTESTATION_UNAVAILABLE`.
+/// - Capability signs with the authority seed bound to the Capability role.
+///   The authority database holds no signing seed.
+/// - Every other role refuses with `EXPORT_ROLE_NOT_SERVICE_SIGNED`.
+///
+/// So the service holds exactly one attestation key and one Capability key.
+#[derive(Clone, Copy)]
+pub struct ExportSigners<'a> {
+    attestation: Option<&'a chio_core::crypto::RoleSigner>,
+    authority_seed_path: Option<&'a Path>,
+    authority_db_path: Option<&'a Path>,
+}
+
+impl<'a> ExportSigners<'a> {
+    /// The signers of the running trust service.
+    pub(crate) fn from_state(state: &'a TrustServiceState) -> Self {
+        Self::new(
+            state
+                .trust_service_attestation()
+                .map(|attestation| attestation.signer()),
+            state.config.authority_seed_path.as_deref(),
+            state.config.authority_db_path.as_deref(),
+        )
+    }
+
+    /// Signers outside a running trust service. There is no attestation
+    /// signer, so TrustServiceAttestation exports refuse.
+    pub fn local(
+        authority_seed_path: Option<&'a Path>,
+        authority_db_path: Option<&'a Path>,
+    ) -> Self {
+        Self::new(None, authority_seed_path, authority_db_path)
+    }
+
+    pub(crate) fn new(
+        attestation: Option<&'a chio_core::crypto::RoleSigner>,
+        authority_seed_path: Option<&'a Path>,
+        authority_db_path: Option<&'a Path>,
+    ) -> Self {
+        Self {
+            attestation,
+            authority_seed_path,
+            authority_db_path,
+        }
+    }
+
+    /// The signer for export `T`, chosen by its registered schema role.
+    ///
+    /// # Errors
+    /// Refuse an unregistered or non-service role, a missing attestation
+    /// signer, or an unloadable Capability seed.
+    pub(crate) fn signer<T: chio_core::receipt::lineage::SignedExportPayload>(
+        &self,
+    ) -> Result<ExportSigner<'a>, ExportSignerError> {
+        let role = chio_core::crypto::registered_wrapper_schema_role(T::SCHEMA_ID);
+        match role {
+            Some(chio_core::crypto::AuthorityRole::TrustServiceAttestation) => self
+                .attestation
+                .map(ExportSigner::Attestation)
+                .ok_or(ExportSignerError::AttestationUnavailable {
+                    schema: T::SCHEMA_ID,
+                }),
+            Some(chio_core::crypto::AuthorityRole::Capability) => {
+                match (self.authority_seed_path, self.authority_db_path) {
+                    (Some(path), None) => chio_keyring::load_role_seed_signer(
+                        path,
+                        chio_core::crypto::AuthorityRole::Capability,
+                    )
+                    .map(ExportSigner::Capability)
+                    .map_err(|error| ExportSignerError::AuthoritySeed(error.to_string())),
+                    (Some(_), Some(_)) => Err(ExportSignerError::AuthoritySeed(
+                        "signed export requires --authority-seed-file alone, not with --authority-db"
+                            .to_owned(),
+                    )),
+                    (None, _) => Err(ExportSignerError::AuthoritySeed(
+                        "signed export requires --authority-seed-file bound to the capability role"
+                            .to_owned(),
+                    )),
+                }
+            }
+            _ => Err(ExportSignerError::RoleNotServiceSigned {
+                schema: T::SCHEMA_ID,
+            }),
+        }
+    }
+}
+
+/// An export signer: the attestation signer held in service state, or the
+/// Capability signer loaded for one export.
+pub(crate) enum ExportSigner<'a> {
+    Attestation(&'a chio_core::crypto::RoleSigner),
+    Capability(chio_core::crypto::RoleSigner),
+}
+
+impl std::ops::Deref for ExportSigner<'_> {
+    type Target = chio_core::crypto::RoleSigner;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Attestation(signer) => signer,
+            Self::Capability(signer) => signer,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ExportSignerError {
+    #[error("{TRUST_SERVICE_ATTESTATION_UNAVAILABLE}: {schema} is signed by the TrustServiceAttestation key and this service has none provisioned")]
+    AttestationUnavailable { schema: &'static str },
+    #[error("{EXPORT_ROLE_NOT_SERVICE_SIGNED}: this service does not sign {schema}")]
+    RoleNotServiceSigned { schema: &'static str },
+    #[error("{0}")]
+    AuthoritySeed(String),
+}
+
+impl From<ExportSignerError> for CliError {
+    fn from(error: ExportSignerError) -> Self {
+        CliError::cli_other_error(error.to_string())
+    }
+}
+
+impl From<ExportSignerError> for TrustHttpError {
+    fn from(error: ExportSignerError) -> Self {
+        match error {
+            ExportSignerError::AttestationUnavailable { .. } => {
+                TrustHttpError::new(StatusCode::SERVICE_UNAVAILABLE, error.to_string())
+            }
+            ExportSignerError::RoleNotServiceSigned { .. }
+            | ExportSignerError::AuthoritySeed(_) => TrustHttpError::internal(error.to_string()),
+        }
+    }
+}
+
+impl IntoResponse for ExportSignerError {
+    fn into_response(self) -> Response {
+        TrustHttpError::from(self).into_response()
+    }
+}
 
 /// The one key resolver for nested liability artifacts, built from the
 /// trust-control runtime authority and never from a seed path.
@@ -711,7 +835,6 @@ pub(crate) const TRUST_SERVICE_ATTESTATION_UNAVAILABLE: &str =
 /// capital principal so the caller can name the refusal.
 pub(crate) struct LiabilityVerificationKeys<'a> {
     capability: Box<dyn chio_core::crypto::RoleKeyResolver + 'a>,
-    attestation_signer: &'a chio_core::crypto::RoleSigner,
     attestation: &'a chio_core::crypto::PublicKey,
     capital_principals: &'a [chio_core::crypto::PublicKey],
     refused_principal: std::cell::Cell<Option<chio_core::crypto::KeyId>>,
@@ -721,29 +844,30 @@ impl<'a> LiabilityVerificationKeys<'a> {
     /// Build the resolver from the running service authority.
     ///
     /// # Errors
-    /// Refuse when the service has no Capability issuance source, its
-    /// verification lease is unavailable, or no attestation signer is
-    /// provisioned.
-    pub(crate) fn from_service(state: &'a TrustServiceState) -> Result<Self, CliError> {
+    /// Refuse with a 503 when the service has no attestation signer, no
+    /// Capability issuance source, or no current verification lease.
+    pub(crate) fn from_service(state: &'a TrustServiceState) -> Result<Self, TrustHttpError> {
+        let unavailable =
+            |message: String| TrustHttpError::new(StatusCode::SERVICE_UNAVAILABLE, message);
         let config = &state.config;
         let attestation = state.trust_service_attestation().ok_or_else(|| {
-            CliError::cli_other_error(format!(
+            unavailable(format!(
                 "{TRUST_SERVICE_ATTESTATION_UNAVAILABLE}: liability verification requires a provisioned TrustServiceAttestation signer"
             ))
         })?;
         let source = config.capability_issuance.as_ref().ok_or_else(|| {
-            CliError::cli_other_error(
-                "liability verification requires the trust-control Capability issuance authority",
+            unavailable(
+                "liability verification requires the trust-control Capability issuance authority"
+                    .to_owned(),
             )
         })?;
         let lease = source.verification_keys().map_err(|error| {
-            CliError::cli_other_error(format!(
+            unavailable(format!(
                 "liability verification could not pin Capability keys: {error}"
             ))
         })?;
         Ok(Self::new(
             Box::new(lease),
-            attestation.signer(),
             attestation.public_key(),
             config
                 .capital_authority
@@ -754,37 +878,14 @@ impl<'a> LiabilityVerificationKeys<'a> {
 
     pub(crate) fn new(
         capability: Box<dyn chio_core::crypto::RoleKeyResolver + 'a>,
-        attestation_signer: &'a chio_core::crypto::RoleSigner,
         attestation: &'a chio_core::crypto::PublicKey,
         capital_principals: &'a [chio_core::crypto::PublicKey],
     ) -> Self {
         Self {
             capability,
-            attestation_signer,
             attestation,
             capital_principals,
             refused_principal: std::cell::Cell::new(None),
-        }
-    }
-
-    /// The signer for export `T`, chosen by the role the schema table
-    /// registers for `T`. TrustServiceAttestation exports sign with the
-    /// provisioned attestation signer, the key this resolver pins; every
-    /// other role signs with its role-bound report seed.
-    ///
-    /// # Errors
-    /// Refuse a schema with no registered role or an unloadable seed.
-    pub(crate) fn signer<T: chio_core::receipt::lineage::SignedExportPayload>(
-        &self,
-        authority_seed_path: Option<&Path>,
-        authority_db_path: Option<&Path>,
-    ) -> Result<LiabilitySigner<'a>, CliError> {
-        match chio_core::crypto::registered_wrapper_schema_role(T::SCHEMA_ID) {
-            Some(chio_core::crypto::AuthorityRole::TrustServiceAttestation) => {
-                Ok(LiabilitySigner::Attestation(self.attestation_signer))
-            }
-            _ => load_report_signer::<T>(authority_seed_path, authority_db_path)
-                .map(LiabilitySigner::Report),
         }
     }
 
@@ -826,24 +927,6 @@ impl<'a> LiabilityVerificationKeys<'a> {
                 }
                 None
             }
-        }
-    }
-}
-
-/// A liability export signer: the service attestation signer held in
-/// state, or a role-bound report seed loaded for one export.
-pub(crate) enum LiabilitySigner<'a> {
-    Attestation(&'a chio_core::crypto::RoleSigner),
-    Report(chio_core::crypto::RoleSigner),
-}
-
-impl std::ops::Deref for LiabilitySigner<'_> {
-    type Target = chio_core::crypto::RoleSigner;
-
-    fn deref(&self) -> &Self::Target {
-        match self {
-            Self::Attestation(signer) => signer,
-            Self::Report(signer) => signer,
         }
     }
 }

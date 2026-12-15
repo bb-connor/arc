@@ -579,8 +579,7 @@ pub(crate) fn issue_signed_credit_bond_detailed(
     let CreditIssuanceArgs {
         receipt_store,
         budget_db_path,
-        authority_seed_path,
-        authority_db_path,
+        signers,
         certification_registry_file,
         issuance_policy,
         query,
@@ -588,8 +587,7 @@ pub(crate) fn issue_signed_credit_bond_detailed(
         receipt_trust,
     } = args;
     let selection = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
-    let keypair = load_report_signer::<CreditBondArtifact>(authority_seed_path, authority_db_path)
-        .map_err(|error| TrustHttpError::internal(error.to_string()))?;
+    let keypair = signers.signer::<CreditBondArtifact>()?;
     let report = build_credit_bond_report_from_store(
         receipt_store,
         budget_db_path,
@@ -1117,8 +1115,7 @@ pub(crate) fn issue_signed_credit_facility_detailed(
     let CreditIssuanceArgs {
         receipt_store,
         budget_db_path,
-        authority_seed_path,
-        authority_db_path,
+        signers,
         certification_registry_file,
         issuance_policy,
         query,
@@ -1126,8 +1123,7 @@ pub(crate) fn issue_signed_credit_facility_detailed(
         receipt_trust,
     } = args;
     let selection = ReportReceiptTrust::select(receipt_store, receipt_trust)?;
-    let keypair = load_report_signer::<CreditFacilityArtifact>(authority_seed_path, authority_db_path)
-        .map_err(|error| TrustHttpError::internal(error.to_string()))?;
+    let keypair = signers.signer::<CreditFacilityArtifact>()?;
     let report = build_credit_facility_report_from_store(
         receipt_store,
         budget_db_path,
