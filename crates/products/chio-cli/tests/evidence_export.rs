@@ -1,10 +1,6 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-#[path = "support/trust_access.rs"]
-mod trust_access;
-
-#[path = "support/trust_health.rs"]
-mod trust_health;
+mod support;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,7 +11,7 @@ use chio_core::capability::{
     scope::{ChioScope, Operation, ToolGrant},
     token::{CapabilityToken, CapabilityTokenBody},
 };
-use chio_core::crypto::Keypair;
+use chio_core::crypto::{AuthorityRole, Keypair};
 use chio_core::receipt::{
     body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
     lineage::ChildRequestReceipt, lineage::ChildRequestReceiptBody,
@@ -23,20 +19,21 @@ use chio_core::receipt::{
 use chio_core::session::{OperationKind, OperationTerminalState, RequestId, SessionId};
 use chio_core::sha256_hex;
 use chio_kernel::{build_checkpoint, ReceiptStore};
-use chio_store_sqlite::SqliteReceiptStore;
+use chio_kernel_core::evidence_verify::CheckpointSigner;
 use chio_test_support::loopback::{reserve_listen_addr, skip_when_loopback_bind_denied};
 use chio_test_support::prelude::*;
 use reqwest::blocking::Client;
+use support::receipt_query::{
+    open_test_receipt_store, role_signer, test_capability_authority_keypair,
+    test_checkpoint_keypair, test_kernel_keypair,
+};
+use support::{trust_access, trust_health};
 
 #[path = "evidence_export/package_trust.rs"]
 mod package_trust;
 
 #[path = "evidence_export/required_columns.rs"]
 mod required_columns;
-
-fn fixture_keypair() -> Keypair {
-    Keypair::from_seed(&[87; 32])
-}
 
 fn write_fixture_seed(path: &Path) {
     use std::io::Write;
@@ -50,7 +47,7 @@ fn write_fixture_seed(path: &Path) {
     options
         .open(path)
         .test_unwrap()
-        .write_all(fixture_keypair().seed_hex().as_bytes())
+        .write_all(test_kernel_keypair().seed_hex().as_bytes())
         .test_unwrap();
 }
 
@@ -68,16 +65,17 @@ fn unique_path(prefix: &str, suffix: &str) -> PathBuf {
     std::env::temp_dir().join(format!("{prefix}-{nonce}{suffix}"))
 }
 
-/// A `chio.verifier-trust.v1` file pinning one kernel per key in `kernel_keys`
-/// and, when given, a
-/// checkpoint trust anchor.
+/// A `chio.verifier-trust.v1` file pinning one kernel per Receipt key in
+/// `kernel_keys`, each paired with the test Checkpoint key, and, when given,
+/// a checkpoint trust anchor.
 fn trust_file(kernel_keys: &[String], anchor: Option<serde_json::Value>) -> PathBuf {
+    let checkpoint = test_checkpoint_keypair().public_key().to_text();
     let path = unique_path("verifier-trust", ".json");
     let mut trust = serde_json::json!({
         "schema": "chio.verifier-trust.v1",
         "kernels": kernel_keys
             .iter()
-            .map(|key| serde_json::json!({"receipt": key}))
+            .map(|key| serde_json::json!({"receipt": key, "checkpoint": checkpoint}))
             .collect::<Vec<_>>(),
         "exchange_keys": [],
         "root_policy_keys": [],
@@ -94,7 +92,7 @@ fn trust_file(kernel_keys: &[String], anchor: Option<serde_json::Value>) -> Path
 }
 
 fn fixture_trust_file() -> PathBuf {
-    trust_file(&[fixture_keypair().public_key().to_hex()], None)
+    trust_file(&[test_kernel_keypair().public_key().to_text()], None)
 }
 
 fn workspace_root() -> PathBuf {
@@ -164,8 +162,8 @@ fn capability_with_id(id: &str, subject: &Keypair, issuer: &Keypair) -> Capabili
     CapabilityToken::sign(
         CapabilityTokenBody {
             id: id.to_string(),
-            issuer: issuer.public_key(),
-            subject: subject.public_key(),
+            issuer: issuer.public_key().id(),
+            subject: subject.public_key().id(),
             scope: ChioScope {
                 grants: vec![ToolGrant {
                     server_id: "shell".to_string(),
@@ -184,7 +182,7 @@ fn capability_with_id(id: &str, subject: &Keypair, issuer: &Keypair) -> Capabili
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        issuer,
+        &role_signer(AuthorityRole::Capability, issuer),
     )
     .expect("sign capability")
 }
@@ -199,8 +197,13 @@ fn receipt_with_tenant(
     timestamp: u64,
     tenant_id: Option<&str>,
 ) -> ChioReceipt {
-    let keypair = fixture_keypair();
-    receipt_with_keypair(id, capability_id, timestamp, tenant_id, &keypair)
+    receipt_with_keypair(
+        id,
+        capability_id,
+        timestamp,
+        tenant_id,
+        &test_kernel_keypair(),
+    )
 }
 
 fn receipt_with_keypair(
@@ -232,16 +235,16 @@ fn receipt_with_keypair(
             metadata: None,
             trust_level: chio_core::receipt::kinds::TrustLevel::default(),
             tenant_id: tenant_id.map(ToOwned::to_owned),
-            kernel_key: keypair.public_key(),
-            bbs_projection_version: None,
+            signer: keypair.public_key().id(),
+            subject: None,
         },
-        keypair,
+        &role_signer(AuthorityRole::Receipt, keypair),
     )
     .expect("sign receipt")
 }
 
 fn child_receipt_with_ts(id: &str, timestamp: u64) -> ChildRequestReceipt {
-    let keypair = fixture_keypair();
+    let keypair = test_kernel_keypair();
     ChildRequestReceipt::sign(
         ChildRequestReceiptBody {
             id: id.to_string(),
@@ -350,8 +353,9 @@ capabilities:
     .expect("write policy");
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
-        let issuer = fixture_keypair();
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
+        let issuer = test_capability_authority_keypair();
+        let kernel = test_kernel_keypair();
         let subject = Keypair::generate();
         let capability = capability_with_id("cap-evidence", &subject, &issuer);
         store
@@ -363,7 +367,7 @@ capabilities:
                 "cap-evidence",
                 100,
                 None,
-                &issuer,
+                &kernel,
             ))
             .expect("append receipt");
         let seq2 = store
@@ -372,7 +376,7 @@ capabilities:
                 "cap-evidence",
                 101,
                 None,
-                &issuer,
+                &kernel,
             ))
             .expect("append receipt");
         store
@@ -381,6 +385,7 @@ capabilities:
         let canonical = store
             .receipts_canonical_bytes_range(seq1, seq2)
             .expect("canonical bytes");
+        let checkpoint_role = role_signer(AuthorityRole::Checkpoint, &test_checkpoint_keypair());
         let checkpoint = build_checkpoint(
             1,
             seq1,
@@ -389,7 +394,7 @@ capabilities:
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            &issuer,
+            CheckpointSigner::new(&checkpoint_role).expect("checkpoint signer"),
         )
         .expect("build checkpoint");
         store
@@ -480,8 +485,8 @@ fn evidence_export_require_proofs_fails_when_receipts_are_uncheckpointed() {
     let output_dir = unique_path("evidence-export-require-proofs-output", "");
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
-        let issuer = fixture_keypair();
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
+        let issuer = test_capability_authority_keypair();
         let subject = Keypair::generate();
         let capability = capability_with_id("cap-require-proofs", &subject, &issuer);
         store
@@ -530,8 +535,9 @@ fn evidence_export_with_signed_federation_policy_roundtrips() {
     let signing_seed_path = unique_path("federation-policy-seed", ".txt");
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
-        let issuer = fixture_keypair();
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
+        let issuer = test_capability_authority_keypair();
+        let kernel = test_kernel_keypair();
         let subject = Keypair::generate();
         let capability = capability_with_id("cap-federated", &subject, &issuer);
         store
@@ -543,7 +549,7 @@ fn evidence_export_with_signed_federation_policy_roundtrips() {
                 "cap-federated",
                 100,
                 None,
-                &issuer,
+                &kernel,
             ))
             .expect("append receipt");
         let seq2 = store
@@ -552,12 +558,13 @@ fn evidence_export_with_signed_federation_policy_roundtrips() {
                 "cap-federated",
                 101,
                 None,
-                &issuer,
+                &kernel,
             ))
             .expect("append receipt");
         let canonical = store
             .receipts_canonical_bytes_range(seq1, seq2)
             .expect("canonical bytes");
+        let checkpoint_role = role_signer(AuthorityRole::Checkpoint, &test_checkpoint_keypair());
         let checkpoint = build_checkpoint(
             1,
             seq1,
@@ -566,7 +573,7 @@ fn evidence_export_with_signed_federation_policy_roundtrips() {
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            &issuer,
+            CheckpointSigner::new(&checkpoint_role).expect("checkpoint signer"),
         )
         .expect("build checkpoint");
         store
@@ -643,21 +650,21 @@ fn evidence_import_roundtrip_surfaces_imported_trust_without_rewriting_local_his
     let signing_seed_path = unique_path("federation-policy-imported-trust-seed", ".txt");
     let authority_seed_path = unique_path("evidence-import-authority-seed", ".txt");
 
-    let issuer = fixture_keypair();
+    let issuer = test_capability_authority_keypair();
+    let kernel = test_kernel_keypair();
     let subject = Keypair::generate();
-    let subject_hex = subject.public_key().to_hex();
+    let subject_hex = subject.public_key().id().to_hex();
 
-    // The source receipts are signed with `issuer`; model the importer choosing
-    // to trust that partner's kernel key by seeding the same key as the local
-    // authority seed. This lets the imported share's scorecard surface its 2
+    // The source receipts are signed with the test kernel's Receipt key; model
+    // the importer choosing to trust that partner's kernel key by seeding the
+    // same key as the local authority seed. This lets the imported share's scorecard surface its 2
     // receipts without rewriting the importer's (empty) local history. The
     // share's federation-policy signer is a different key and is deliberately
     // NOT auto-trusted (that would be fail-open).
     write_fixture_seed(&authority_seed_path);
 
     {
-        let store =
-            SqliteReceiptStore::open(&source_receipt_db_path).expect("open source receipt store");
+        let store = open_test_receipt_store(&source_receipt_db_path, &[]);
         let capability = capability_with_id("cap-federated-reputation", &subject, &issuer);
         store
             .record_capability_snapshot(&capability, None)
@@ -668,7 +675,7 @@ fn evidence_import_roundtrip_surfaces_imported_trust_without_rewriting_local_his
                 "cap-federated-reputation",
                 100,
                 None,
-                &issuer,
+                &kernel,
             ))
             .expect("append first receipt");
         let seq2 = store
@@ -677,12 +684,13 @@ fn evidence_import_roundtrip_surfaces_imported_trust_without_rewriting_local_his
                 "cap-federated-reputation",
                 101,
                 None,
-                &issuer,
+                &kernel,
             ))
             .expect("append second receipt");
         let canonical = store
             .receipts_canonical_bytes_range(seq1, seq2)
             .expect("canonical bytes");
+        let checkpoint_role = role_signer(AuthorityRole::Checkpoint, &test_checkpoint_keypair());
         let checkpoint = build_checkpoint(
             1,
             seq1,
@@ -691,7 +699,7 @@ fn evidence_import_roundtrip_surfaces_imported_trust_without_rewriting_local_his
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            &issuer,
+            CheckpointSigner::new(&checkpoint_role).expect("checkpoint signer"),
         )
         .expect("build checkpoint");
         store
@@ -758,7 +766,7 @@ fn evidence_import_roundtrip_surfaces_imported_trust_without_rewriting_local_his
     let receipt_pins_path = unique_path("evidence-import-receipt-pins", ".json");
     fs::write(
         &receipt_pins_path,
-        serde_json::json!({ "signerPublicKeys": [fixture_keypair().public_key().to_text()] })
+        serde_json::json!({ "signerPublicKeys": [test_kernel_keypair().public_key().to_text()] })
             .to_string(),
     )
     .expect("write receipt pin file");
@@ -850,8 +858,8 @@ fn evidence_export_rejects_scope_outside_federation_policy() {
     let signing_seed_path = unique_path("federation-policy-scope-seed", ".txt");
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
-        let issuer = fixture_keypair();
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
+        let issuer = test_capability_authority_keypair();
         let subject = Keypair::generate();
         let capability = capability_with_id("cap-one", &subject, &issuer);
         store
@@ -916,8 +924,9 @@ fn evidence_export_supports_remote_trust_control_with_federation_policy() {
     let signing_seed_path = dir.join("federation-policy-seed.txt");
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
-        let issuer = fixture_keypair();
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
+        let issuer = test_capability_authority_keypair();
+        let kernel = test_kernel_keypair();
         let subject = Keypair::generate();
         let capability = capability_with_id("cap-remote-federated", &subject, &issuer);
         store
@@ -929,7 +938,7 @@ fn evidence_export_supports_remote_trust_control_with_federation_policy() {
                 "cap-remote-federated",
                 100,
                 None,
-                &issuer,
+                &kernel,
             ))
             .expect("append receipt");
         let seq2 = store
@@ -938,12 +947,13 @@ fn evidence_export_supports_remote_trust_control_with_federation_policy() {
                 "cap-remote-federated",
                 101,
                 None,
-                &issuer,
+                &kernel,
             ))
             .expect("append receipt");
         let canonical = store
             .receipts_canonical_bytes_range(seq1, seq2)
             .expect("canonical bytes");
+        let checkpoint_role = role_signer(AuthorityRole::Checkpoint, &test_checkpoint_keypair());
         let checkpoint = build_checkpoint(
             1,
             seq1,
@@ -952,7 +962,7 @@ fn evidence_export_supports_remote_trust_control_with_federation_policy() {
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            &issuer,
+            CheckpointSigner::new(&checkpoint_role).expect("checkpoint signer"),
         )
         .expect("build checkpoint");
         store
@@ -1056,8 +1066,9 @@ fn evidence_verify_detects_tampered_receipt_even_if_manifest_hash_is_updated() {
     let output_dir = unique_path("evidence-verify-tamper-output", "");
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
-        let issuer = fixture_keypair();
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
+        let issuer = test_capability_authority_keypair();
+        let kernel = test_kernel_keypair();
         let subject = Keypair::generate();
         let capability = capability_with_id("cap-evidence-verify", &subject, &issuer);
         store
@@ -1069,7 +1080,7 @@ fn evidence_verify_detects_tampered_receipt_even_if_manifest_hash_is_updated() {
                 "cap-evidence-verify",
                 100,
                 None,
-                &issuer,
+                &kernel,
             ))
             .expect("append receipt");
         let seq2 = store
@@ -1078,12 +1089,13 @@ fn evidence_verify_detects_tampered_receipt_even_if_manifest_hash_is_updated() {
                 "cap-evidence-verify",
                 101,
                 None,
-                &issuer,
+                &kernel,
             ))
             .expect("append receipt");
         let canonical = store
             .receipts_canonical_bytes_range(seq1, seq2)
             .expect("canonical bytes");
+        let checkpoint_role = role_signer(AuthorityRole::Checkpoint, &test_checkpoint_keypair());
         let checkpoint = build_checkpoint(
             1,
             seq1,
@@ -1092,7 +1104,7 @@ fn evidence_verify_detects_tampered_receipt_even_if_manifest_hash_is_updated() {
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            &issuer,
+            CheckpointSigner::new(&checkpoint_role).expect("checkpoint signer"),
         )
         .expect("build checkpoint");
         store
@@ -1155,8 +1167,9 @@ fn evidence_verify_detects_tampered_receipt_even_if_manifest_hash_is_updated() {
 }
 
 fn build_tenant_scoped_export_fixture(receipt_db_path: &Path, output_dir: &Path, tenant: &str) {
-    let store = SqliteReceiptStore::open(receipt_db_path).expect("open receipt store");
-    let issuer = fixture_keypair();
+    let store = open_test_receipt_store(receipt_db_path, &[]);
+    let issuer = test_capability_authority_keypair();
+    let kernel = test_kernel_keypair();
     let subject = Keypair::generate();
     let capability = capability_with_id("cap-tenant-disclosure", &subject, &issuer);
     store
@@ -1175,7 +1188,7 @@ fn build_tenant_scoped_export_fixture(receipt_db_path: &Path, output_dir: &Path,
             "cap-tenant-disclosure",
             100,
             Some(tenant),
-            &issuer,
+            &kernel,
         ))
         .expect("append receipt");
     let _seq_b1 = store
@@ -1184,7 +1197,7 @@ fn build_tenant_scoped_export_fixture(receipt_db_path: &Path, output_dir: &Path,
             "cap-tenant-disclosure",
             101,
             Some("tenant-b"),
-            &issuer,
+            &kernel,
         ))
         .expect("append receipt");
     let _seq_a2 = store
@@ -1193,7 +1206,7 @@ fn build_tenant_scoped_export_fixture(receipt_db_path: &Path, output_dir: &Path,
             "cap-tenant-disclosure",
             102,
             Some(tenant),
-            &issuer,
+            &kernel,
         ))
         .expect("append receipt");
     let seq_b2 = store
@@ -1202,12 +1215,13 @@ fn build_tenant_scoped_export_fixture(receipt_db_path: &Path, output_dir: &Path,
             "cap-tenant-disclosure",
             103,
             Some("tenant-b"),
-            &issuer,
+            &kernel,
         ))
         .expect("append receipt");
     let canonical = store
         .receipts_canonical_bytes_range(seq_a1, seq_b2)
         .expect("canonical bytes");
+    let checkpoint_role = role_signer(AuthorityRole::Checkpoint, &test_checkpoint_keypair());
     let checkpoint = build_checkpoint(
         1,
         seq_a1,
@@ -1216,7 +1230,7 @@ fn build_tenant_scoped_export_fixture(receipt_db_path: &Path, output_dir: &Path,
             .into_iter()
             .map(|(_, bytes)| bytes)
             .collect::<Vec<_>>(),
-        &issuer,
+        CheckpointSigner::new(&checkpoint_role).expect("checkpoint signer"),
     )
     .expect("build checkpoint");
     store
@@ -1401,8 +1415,9 @@ fn admin_all_evidence_export_omits_tenant_disclosure_notice() {
     let output_dir = unique_path("admin-disclosure-absent-output", "");
 
     {
-        let store = SqliteReceiptStore::open(&receipt_db_path).expect("open receipt store");
-        let issuer = fixture_keypair();
+        let store = open_test_receipt_store(&receipt_db_path, &[]);
+        let issuer = test_capability_authority_keypair();
+        let kernel = test_kernel_keypair();
         let subject = Keypair::generate();
         let capability = capability_with_id("cap-admin-disclosure", &subject, &issuer);
         store
@@ -1414,7 +1429,7 @@ fn admin_all_evidence_export_omits_tenant_disclosure_notice() {
                 "cap-admin-disclosure",
                 100,
                 Some("tenant-a"),
-                &issuer,
+                &kernel,
             ))
             .expect("append receipt");
         let seq2 = store
@@ -1423,12 +1438,13 @@ fn admin_all_evidence_export_omits_tenant_disclosure_notice() {
                 "cap-admin-disclosure",
                 101,
                 Some("tenant-b"),
-                &issuer,
+                &kernel,
             ))
             .expect("append receipt");
         let canonical = store
             .receipts_canonical_bytes_range(seq1, seq2)
             .expect("canonical bytes");
+        let checkpoint_role = role_signer(AuthorityRole::Checkpoint, &test_checkpoint_keypair());
         let checkpoint = build_checkpoint(
             1,
             seq1,
@@ -1437,7 +1453,7 @@ fn admin_all_evidence_export_omits_tenant_disclosure_notice() {
                 .into_iter()
                 .map(|(_, bytes)| bytes)
                 .collect::<Vec<_>>(),
-            &issuer,
+            CheckpointSigner::new(&checkpoint_role).expect("checkpoint signer"),
         )
         .expect("build checkpoint");
         store

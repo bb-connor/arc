@@ -5,7 +5,7 @@ const FEATURE_UNSUPPORTED: &str = "urn:chio:error:attest:bundle-feature-unsuppor
 const CAPABILITY: &str = "cap-required-columns";
 
 fn trust_requiring(columns: &[&str]) -> PathBuf {
-    let path = trust_file(&[fixture_keypair().public_key().to_hex()], None);
+    let path = trust_file(&[test_kernel_keypair().public_key().to_text()], None);
     let mut trust = read_json(&path);
     trust["required_columns"] = serde_json::json!(columns);
     fs::write(&path, serde_json::to_vec(&trust).test_unwrap()).test_unwrap();
@@ -28,8 +28,9 @@ fn federated_package(directory: &Path) -> PathBuf {
     let output = directory.join("package");
     let policy = directory.join("federation-policy.json");
     let policy_seed = directory.join("federation-policy.seed");
-    let issuer = fixture_keypair();
-    let store = SqliteReceiptStore::open(&db).test_unwrap();
+    let issuer = test_capability_authority_keypair();
+    let kernel = test_kernel_keypair();
+    let store = open_test_receipt_store(&db, &[]);
     let capability = capability_with_id(CAPABILITY, &Keypair::generate(), &issuer);
     store
         .record_capability_snapshot(&capability, None)
@@ -41,7 +42,7 @@ fn federated_package(directory: &Path) -> PathBuf {
                 CAPABILITY,
                 timestamp,
                 None,
-                &issuer,
+                &kernel,
             ))
             .test_unwrap();
     }
@@ -50,7 +51,15 @@ fn federated_package(directory: &Path) -> PathBuf {
         .into_iter()
         .map(|(_, bytes)| bytes)
         .collect::<Vec<_>>();
-    let checkpoint = build_checkpoint(1, 1, 2, &canonical, &issuer).test_unwrap();
+    let checkpoint_role = role_signer(AuthorityRole::Checkpoint, &test_checkpoint_keypair());
+    let checkpoint = build_checkpoint(
+        1,
+        1,
+        2,
+        &canonical,
+        CheckpointSigner::new(&checkpoint_role).test_unwrap(),
+    )
+    .test_unwrap();
     store.store_checkpoint(&checkpoint).test_unwrap();
     create_federation_policy(
         &policy,
@@ -108,8 +117,7 @@ fn package_cli_import_refuses_unverified_required_columns() {
     };
     let share = || {
         imported.exists().then(|| {
-            SqliteReceiptStore::open(&imported)
-                .test_unwrap()
+            open_test_receipt_store(&imported, &[])
                 .get_federated_share_for_capability(CAPABILITY)
                 .test_unwrap()
         })
@@ -154,7 +162,7 @@ fn package_cli_verify_refuses_a_settlement_requirement_for_an_empty_package() {
     let directory = tempfile::tempdir().test_unwrap();
     let settlement = trust_requiring(&["settlement"]);
     let empty_db = directory.path().join("empty.sqlite3");
-    SqliteReceiptStore::open(&empty_db).test_unwrap();
+    open_test_receipt_store(&empty_db, &[]);
     let empty = directory.path().join("empty-package");
     export_fixture_package(&empty_db, &empty);
     let accepted = verify(&empty, &fixture_trust_file());
@@ -205,7 +213,10 @@ fn remote_import_request(output: &Path) -> serde_json::Value {
         },
         "trust": {
             "schema": "chio.verifier-trust.v1",
-            "kernels": [{"receipt": fixture_keypair().public_key().to_hex()}],
+            "kernels": [{
+                "receipt": test_kernel_keypair().public_key().to_text(),
+                "checkpoint": test_checkpoint_keypair().public_key().to_text(),
+            }],
             "exchange_keys": [],
             "root_policy_keys": [],
         }
@@ -223,7 +234,7 @@ pub(super) fn verify_remote_required_columns(
 ) {
     let endpoint = format!("{base_url}/v1/evidence/import");
     let request = remote_import_request(output);
-    let store = SqliteReceiptStore::open(db).test_unwrap();
+    let store = open_test_receipt_store(db, &[]);
     let refused = |columns: &[&str], error: &str| {
         let mut request = request.clone();
         request["trust"]["required_columns"] = serde_json::json!(columns);
