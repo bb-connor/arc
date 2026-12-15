@@ -1,5 +1,3 @@
-/Users/connor/backbay/worktrees/arc/l7-t1e/crates/kernel/chio-kernel/src/test_support/active_response.rs:
-
 //! Real signed active-response admission fixture.
 //!
 //! The artifacts are genuine: a signed correlated finding, an operator
