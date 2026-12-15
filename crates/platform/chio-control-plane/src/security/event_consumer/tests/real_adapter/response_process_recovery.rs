@@ -4,6 +4,7 @@ use super::response_dry_run::{
 };
 use super::*;
 use crate::security::event_consumer::build_attested_finding_response_plan_publication;
+use chio_core::crypto::PublicKey;
 use chio_kernel::IndexedSecurityEvidenceStore;
 use chio_security_types::ResponsePlan;
 use std::os::unix::net::UnixDatagram;
