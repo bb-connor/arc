@@ -10,8 +10,6 @@
 //! The checked-in file is the source of truth. Regenerate it with
 //! `regenerate_sdk_parity_vectors` (ignored) after a deliberate change.
 
-#![allow(clippy::expect_used, clippy::unwrap_used)]
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,6 +23,7 @@ use chio_core::crypto::{
     kat::KatSigner, registered_wrapper_schema_role, verify_wrapped_bytes, PublicKey, RoleSigner,
     Signature, SIGNING_WRAPPER_PREFIX,
 };
+use chio_test_support::ctx::TestUnwrap;
 use chio_test_support::stack::on_big_stack;
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
@@ -51,14 +50,14 @@ fn repo_root() -> PathBuf {
         .parent()
         .and_then(Path::parent)
         .and_then(Path::parent)
-        .expect("crate is nested under the repo root")
+        .test_unwrap("crate is nested under the repo root")
         .to_path_buf()
 }
 
 fn sequence_seed() -> [u8; 32] {
     let mut seed = [0u8; 32];
     for (index, byte) in seed.iter_mut().enumerate() {
-        *byte = u8::try_from(index).unwrap();
+        *byte = u8::try_from(index).test_unwrap("sdk parity vector");
     }
     seed
 }
@@ -76,8 +75,8 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn canonical(json: &str) -> CanonicalBytes {
-    let value: Value = serde_json::from_str(json).unwrap();
-    CanonicalBytes::from_value(&value).unwrap()
+    let value: Value = serde_json::from_str(json).test_unwrap("sdk parity vector");
+    CanonicalBytes::from_value(&value).test_unwrap("sdk parity vector")
 }
 
 fn verifies(key: &PublicKey, schema_id: &str, canonical_json: &str, signature: &str) -> bool {
@@ -90,11 +89,13 @@ fn verifies(key: &PublicKey, schema_id: &str, canonical_json: &str, signature: &
 /// Flip one bit in the middle of the signature bytes and re-encode, so the
 /// text stays well formed and only the signature check can refuse it.
 fn flipped(signature: &str) -> String {
-    let parsed = Signature::from_text(signature).unwrap();
+    let parsed = Signature::from_text(signature).test_unwrap("sdk parity vector");
     let mut bytes = parsed.as_bytes().to_vec();
     let middle = bytes.len() / 2;
     bytes[middle] ^= 0x01;
-    Signature::from_bytes(&bytes).unwrap().to_text()
+    Signature::from_bytes(&bytes)
+        .test_unwrap("sdk parity vector")
+        .to_text()
 }
 
 fn parity_vectors() -> Value {
@@ -106,7 +107,7 @@ fn parity_vectors() -> Value {
                 "id": id,
                 "seed_hex": hex(&seed),
                 "public_key": text,
-                "key_id": key_id(&text).unwrap(),
+                "key_id": key_id(&text).test_unwrap("sdk parity vector"),
             })
         })
         .collect();
@@ -114,28 +115,28 @@ fn parity_vectors() -> Value {
     let wrappers: Vec<Value> = BODIES
         .iter()
         .map(|(id, schema_id, input)| {
-            let wrapper = signing_input(schema_id, input).unwrap();
+            let wrapper = signing_input(schema_id, input).test_unwrap("sdk parity vector");
             json!({
                 "id": id,
                 "schema_id": schema_id,
                 "input_json": input,
-                "canonical_json": String::from_utf8(canonical(input).into_vec()).unwrap(),
+                "canonical_json": String::from_utf8(canonical(input).into_vec()).test_unwrap("sdk parity vector"),
                 "wrapper_hex": hex(&wrapper),
             })
         })
         .collect();
 
     let signer_seed = [0x09; 32];
-    let other_key =
-        PublicKey::from_text(&public_key_from_seed(&Zeroizing::new([0x07; 32]))).unwrap();
+    let other_key = PublicKey::from_text(&public_key_from_seed(&Zeroizing::new([0x07; 32])))
+        .test_unwrap("sdk parity vector");
     let mut signatures = Vec::new();
     let mut verify_cases = Vec::new();
     for (id, schema_id, input) in BODIES {
-        let role = registered_wrapper_schema_role(schema_id).expect("schema has one role");
+        let role = registered_wrapper_schema_role(schema_id).test_unwrap("schema has one role");
         let signer = RoleSigner::new(role, Arc::new(KatSigner::from_seed(&signer_seed)));
-        let signed = sign_json(schema_id, input, &signer).unwrap();
-        let key =
-            PublicKey::from_text(&public_key_from_seed(&Zeroizing::new(signer_seed))).unwrap();
+        let signed = sign_json(schema_id, input, &signer).test_unwrap("sdk parity vector");
+        let key = PublicKey::from_text(&public_key_from_seed(&Zeroizing::new(signer_seed)))
+            .test_unwrap("sdk parity vector");
         signatures.push(json!({
             "id": format!("{id}_deterministic"),
             "seed_hex": hex(&signer_seed),
@@ -149,7 +150,7 @@ fn parity_vectors() -> Value {
             .iter()
             .map(|(_, other, _)| *other)
             .find(|other| other != schema_id)
-            .unwrap();
+            .test_unwrap("sdk parity vector");
         let cases = [
             (
                 "valid",
@@ -200,8 +201,11 @@ fn parity_vectors() -> Value {
     }
 
     let key_text = public_key_from_seed(&Zeroizing::new([0x09; 32]));
-    let signature_text = signatures[0]["signature"].as_str().unwrap().to_string();
-    let id_text = key_id(&key_text).unwrap();
+    let signature_text = signatures[0]["signature"]
+        .as_str()
+        .test_unwrap("sdk parity vector")
+        .to_string();
+    let id_text = key_id(&key_text).test_unwrap("sdk parity vector");
     let last_changed = |text: &str| {
         let mut chars: Vec<char> = text.chars().collect();
         let last = chars.len() - 1;
@@ -277,7 +281,10 @@ fn parity_vectors() -> Value {
 
 fn rendered() -> String {
     let value = on_big_stack(parity_vectors);
-    format!("{}\n", serde_json::to_string_pretty(&value).unwrap())
+    format!(
+        "{}\n",
+        serde_json::to_string_pretty(&value).test_unwrap("sdk parity vector")
+    )
 }
 
 #[test]
@@ -292,6 +299,7 @@ fn sdk_parity_vectors_match_checked_in_json() {
 #[ignore = "regenerator: rewrite spec/vectors/signing/mldsa87-sdk.v1.json; run with --ignored"]
 fn regenerate_sdk_parity_vectors() {
     let path = repo_root().join(CORPUS);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(&path, rendered()).unwrap();
+    fs::create_dir_all(path.parent().test_unwrap("sdk parity vector"))
+        .test_unwrap("sdk parity vector");
+    fs::write(&path, rendered()).test_unwrap("sdk parity vector");
 }
