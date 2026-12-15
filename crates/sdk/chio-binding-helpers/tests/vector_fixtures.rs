@@ -788,36 +788,6 @@ fn indented_pretty_json(value: &Value, indent: &str) -> String {
         .replace('\n', &format!("\n{indent}"))
 }
 
-fn null_observation_outcome_case(signer: &RoleSigner, trust: &Trust) -> Value {
-    let action = ToolCallAction::from_parameters(json!({
-        "path": "/workspace/docs/roadmap.md",
-        "mode": "read"
-    }))
-    .test_unwrap("null observation action");
-    let receipt = ChioReceipt::sign(
-        base_receipt_body(
-            "rcpt-bindings-null-observation",
-            action,
-            Decision::Allow,
-            public(signer).id(),
-        ),
-        signer,
-    )
-    .test_unwrap("sign null observation receipt");
-    let mut receipt_json =
-        serde_json::to_value(&receipt).test_unwrap("serialize null observation receipt");
-    receipt_json["observation_outcome"] = Value::Null;
-    let decoded: ChioReceipt =
-        serde_json::from_value(receipt_json.clone()).test_unwrap("decode null observation receipt");
-    json!({
-        "id": "mediated_decision_with_null_observation_outcome",
-        "description": "An explicit null observation outcome is absent, so a signed mediated allow keeps its authorization label.",
-        "receipt": receipt_json,
-        "receipt_body_canonical_json": receipt_body_canonical_json(&decoded).test_unwrap("canonical null observation body"),
-        "expected": receipt_expectation(&decoded, trust),
-    })
-}
-
 fn mediated_allow_with_trust_level_case(
     signer: &RoleSigner,
     trust: &Trust,
@@ -930,7 +900,6 @@ fn refresh_receipt_vector_fixture() {
     }
 
     let appended = [
-        null_observation_outcome_case(&signer, &trust),
         mediated_allow_with_trust_level_case(&signer, &trust, TrustLevel::Verified),
         mediated_allow_with_trust_level_case(&signer, &trust, TrustLevel::Advisory),
     ];
@@ -970,9 +939,6 @@ fn migrate_receipt_case(case: &Value, signer: &RoleSigner, trust: &Trust) -> Val
         .as_object_mut()
         .test_unwrap("receipt case object");
     object.remove("kernel_key");
-    if object.get("observation_outcome") == Some(&Value::Null) {
-        object.remove("observation_outcome");
-    }
     object.insert("signer".into(), json!(public(signer).id().to_hex()));
     object.insert("signature".into(), json!(placeholder.to_text()));
     let decoded: ChioReceipt =
@@ -1003,9 +969,6 @@ fn migrate_receipt_case(case: &Value, signer: &RoleSigner, trust: &Trust) -> Val
     }
     let mut migrated = serde_json::to_value(&body).test_unwrap("serialize migrated body");
     migrated["signature"] = json!(signature.to_text());
-    if case["receipt"].get("observation_outcome") == Some(&Value::Null) {
-        migrated["observation_outcome"] = Value::Null;
-    }
     let receipt: ChioReceipt =
         serde_json::from_value(migrated.clone()).test_unwrap("decode signed migrated receipt");
     let mut out = case.clone();
@@ -1027,6 +990,9 @@ fn migrate_receipt_vector_fixture_to_pq() {
         .as_array()
         .test_unwrap("receipt cases array")
         .iter()
+        // The signed-wire decoder refuses an explicit null observation
+        // outcome, so the case that treated null as absent no longer applies.
+        .filter(|case| case["id"] != "mediated_decision_with_null_observation_outcome")
         .map(|case| migrate_receipt_case(case, &signer, &trust))
         .collect();
     let migrated = json!({
