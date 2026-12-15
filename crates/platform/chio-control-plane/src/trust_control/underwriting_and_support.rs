@@ -1010,7 +1010,7 @@ pub fn build_signed_underwriting_policy_input(
         receipt_trust,
     )
     .map_err(CliError::from)?;
-    enrollment.checked(|| SignedUnderwritingPolicyInput::sign(report, &keypair).map_err(Into::into))
+    enrollment.checked(|| keypair.sign(report).map_err(Into::into))
 }
 
 pub fn build_underwriting_decision_report(
@@ -1182,7 +1182,8 @@ pub(crate) fn issue_signed_underwriting_decision_detailed(
     };
     quoted_exposure.apply_to_artifact(&mut artifact);
     let signed = enrollment.checked(|| {
-        SignedUnderwritingDecision::sign(artifact, &keypair)
+        keypair
+            .sign(artifact)
             .map_err(|error| TrustHttpError::internal(error.to_string()))
     })?;
     receipt_store
@@ -1671,11 +1672,7 @@ mod underwriting_and_support_tests {
         let error = build_signed_underwriting_policy_input(
             &store,
             None,
-            &ExportSigners::new(
-                None,
-                config.authority_seed_path.as_deref(),
-                config.authority_db_path.as_deref(),
-            ),
+            &ExportSigners::new(None, None),
             None,
             &query,
             &config.receipt_trust,
@@ -1711,7 +1708,7 @@ mod underwriting_and_support_tests {
         let error = build_signed_underwriting_policy_input(
             &store,
             None,
-            &ExportSigners::new(None, None, config.authority_db_path.as_deref()),
+            &ExportSigners::new(None, None),
             None,
             &UnderwritingPolicyInputQuery {
                 capability_id: Some("cap-underwriting-read".into()),
@@ -1739,7 +1736,7 @@ mod underwriting_and_support_tests {
         let report_error = build_signed_underwriting_policy_input(
             &store,
             None,
-            &ExportSigners::new(None, config.authority_seed_path.as_deref(), None),
+            &ExportSigners::new(None, None),
             None,
             &UnderwritingPolicyInputQuery {
                 capability_id: Some("cap-underwriting-read".into()),
@@ -1763,11 +1760,7 @@ mod underwriting_and_support_tests {
         let error = build_signed_underwriting_policy_input(
             &store,
             None,
-            &ExportSigners::new(
-                None,
-                config.authority_seed_path.as_deref(),
-                config.authority_db_path.as_deref(),
-            ),
+            &ExportSigners::new(None, None),
             None,
             &UnderwritingPolicyInputQuery {
                 capability_id: Some("cap-underwriting-read".into()),

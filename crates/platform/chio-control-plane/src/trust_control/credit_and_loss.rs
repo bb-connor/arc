@@ -7,7 +7,7 @@ pub(crate) fn build_credit_provider_risk_package_from_store(
     budget_db_path: Option<&Path>,
     certification_registry_file: Option<&Path>,
     issuance_policy: Option<&crate::policy::ReputationIssuancePolicy>,
-    signer: &chio_core::crypto::RoleSigner,
+    signers: &ExportSigners<'_>,
     query: &CreditProviderRiskPackageQuery,
     read_context: chio_kernel::ReceiptReadContext,
     receipt_trust: &ReceiptTrustSource,
@@ -45,8 +45,10 @@ pub(crate) fn build_credit_provider_risk_package_from_store(
         read_context.clone(),
     )?;
     let signed_exposure = selection.checked(|| {
-        SignedExposureLedgerReport::sign(exposure_report.clone(), signer)
-            .map_err(|error| TrustHttpError::internal(error.to_string()))
+        signers
+            .signer::<ExposureLedgerReport>()?
+            .sign(exposure_report.clone())
+            .map_err(TrustHttpError::from)
     })?;
     let scorecard_report = build_credit_scorecard_report_with_context(
         receipt_store,
@@ -57,8 +59,10 @@ pub(crate) fn build_credit_provider_risk_package_from_store(
         receipt_trust,
     )?;
     let signed_scorecard = selection.checked(|| {
-        SignedCreditScorecardReport::sign(scorecard_report.clone(), signer)
-            .map_err(|error| TrustHttpError::internal(error.to_string()))
+        signers
+            .signer::<CreditScorecardReport>()?
+            .sign(scorecard_report.clone())
+            .map_err(TrustHttpError::from)
     })?;
     let facility_report = build_credit_facility_report_from_store_with_context(
         receipt_store,
@@ -612,7 +616,8 @@ pub(crate) fn issue_signed_credit_bond_detailed(
         latest_facility_expires_at,
     )?;
     let signed = selection.checked(|| {
-        SignedCreditBond::sign(artifact, &keypair)
+        keypair
+            .sign(artifact)
             .map_err(|error| TrustHttpError::internal(error.to_string()))
     })?;
     receipt_store
@@ -1139,7 +1144,8 @@ pub(crate) fn issue_signed_credit_facility_detailed(
         supersedes_artifact_id.map(ToOwned::to_owned),
     )?;
     let signed = selection.checked(|| {
-        SignedCreditFacility::sign(artifact, &keypair)
+        keypair
+            .sign(artifact)
             .map_err(|error| TrustHttpError::internal(error.to_string()))
     })?;
     receipt_store

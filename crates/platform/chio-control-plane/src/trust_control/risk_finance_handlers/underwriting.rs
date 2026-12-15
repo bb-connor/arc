@@ -38,7 +38,8 @@ pub(crate) async fn handle_underwriting_policy_input(
         &state.config.receipt_trust,
     ) {
         Ok(report) => match enrollment.checked(|| {
-            SignedUnderwritingPolicyInput::sign(report, &keypair)
+            keypair
+                .sign(report)
                 .map_err(|error| TrustHttpError::internal(error.to_string()))
         }) {
             Ok(signed) => Json::<SignedUnderwritingPolicyInput>(signed).into_response(),

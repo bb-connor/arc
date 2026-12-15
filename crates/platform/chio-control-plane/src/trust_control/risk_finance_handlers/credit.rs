@@ -40,7 +40,8 @@ pub(crate) async fn handle_credit_scorecard_report(
         &state.config.receipt_trust,
     ) {
         Ok(report) => match enrollment.checked(|| {
-            SignedCreditScorecardReport::sign(report, &keypair)
+            keypair
+                .sign(report)
                 .map_err(|error| TrustHttpError::internal(error.to_string()))
         }) {
             Ok(signed) => Json::<SignedCreditScorecardReport>(signed).into_response(),
@@ -400,13 +401,14 @@ pub(crate) async fn handle_credit_provider_risk_package_report(
         state.config.budget_db_path.as_deref(),
         state.config.certification_registry_file.as_deref(),
         state.config.issuance_policy.as_ref(),
-        &keypair,
+        &signers,
         &query,
         read_context,
         &state.config.receipt_trust,
     ) {
         Ok(report) => match enrollment.checked(|| {
-            SignedCreditProviderRiskPackage::sign(report, &keypair)
+            keypair
+                .sign(report)
                 .map_err(|error| TrustHttpError::internal(error.to_string()))
         }) {
             Ok(signed) => Json::<SignedCreditProviderRiskPackage>(signed).into_response(),

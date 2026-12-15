@@ -22,7 +22,7 @@ pub(crate) async fn handle_capital_book_report(
     };
 
     match build_capital_book_report_from_store(&receipt_store, &query) {
-        Ok(report) => match SignedCapitalBookReport::sign(report, &keypair) {
+        Ok(report) => match keypair.sign(report) {
             Ok(signed) => Json::<SignedCapitalBookReport>(signed).into_response(),
             Err(error) => plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
         },

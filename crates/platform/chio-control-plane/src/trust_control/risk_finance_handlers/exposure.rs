@@ -25,7 +25,7 @@ pub(crate) async fn handle_exposure_ledger_report(
     };
 
     match build_exposure_ledger_report_with_context(&receipt_store, &query, read_context) {
-        Ok(report) => match SignedExposureLedgerReport::sign(report, &keypair) {
+        Ok(report) => match keypair.sign(report) {
             Ok(signed) => Json::<SignedExposureLedgerReport>(signed).into_response(),
             Err(error) => plain_http_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
         },

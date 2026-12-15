@@ -15,7 +15,7 @@ pub fn issue_signed_liability_provider(
         issued_at,
         supersedes_provider_record_id.map(ToOwned::to_owned),
     )?;
-    let signed = SignedLiabilityProvider::sign(artifact, &keypair).map_err(|error| {
+    let signed = keypair.sign(artifact).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to sign liability provider artifact: {error}"
         ))

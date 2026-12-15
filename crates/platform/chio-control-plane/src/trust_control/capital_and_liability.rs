@@ -1284,14 +1284,13 @@ pub fn build_signed_credit_provider_risk_package(
         budget_db_path,
         certification_registry_file,
         issuance_policy,
-        &keypair,
+        signers,
         query,
         chio_kernel::ReceiptReadContext::local_operator_admin_all(),
         receipt_trust,
     )
     .map_err(CliError::from)?;
-    enrollment
-        .checked(|| SignedCreditProviderRiskPackage::sign(package, &keypair).map_err(Into::into))
+    enrollment.checked(|| keypair.sign(package).map_err(Into::into))
 }
 
 pub(crate) fn build_credit_backtest_report_from_store(

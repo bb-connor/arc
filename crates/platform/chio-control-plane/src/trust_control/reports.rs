@@ -109,7 +109,7 @@ pub fn build_signed_behavioral_feed(
     let keypair = signers.signer::<BehavioralFeedReport>()?;
     let report = build_behavioral_feed_report(receipt_store, budget_db_path, query, receipt_trust)
         .map_err(|response| CliError::cli_other_error(response_status_text(&response)))?;
-    enrollment.checked(|| SignedBehavioralFeed::sign(report, &keypair).map_err(Into::into))
+    enrollment.checked(|| keypair.sign(report).map_err(Into::into))
 }
 
 pub fn build_signed_runtime_attestation_appraisal_report(
@@ -120,7 +120,7 @@ pub fn build_signed_runtime_attestation_appraisal_report(
     let report = build_runtime_attestation_appraisal_report(runtime_assurance_policy, evidence)
         .map_err(|response| CliError::cli_other_error(response_status_text(&response)))?;
     let keypair = signers.signer::<RuntimeAttestationAppraisalReport>()?;
-    SignedRuntimeAttestationAppraisalReport::sign(report, &keypair).map_err(Into::into)
+    keypair.sign(report).map_err(Into::into)
 }
 
 pub fn build_signed_runtime_attestation_appraisal_result(
@@ -131,7 +131,7 @@ pub fn build_signed_runtime_attestation_appraisal_result(
     let result = build_runtime_attestation_appraisal_result(runtime_assurance_policy, request)
         .map_err(|response| CliError::cli_other_error(response_status_text(&response)))?;
     let keypair = signers.signer::<RuntimeAttestationAppraisalResult>()?;
-    SignedRuntimeAttestationAppraisalResult::sign(result, &keypair).map_err(Into::into)
+    keypair.sign(result).map_err(Into::into)
 }
 
 fn build_runtime_attestation_appraisal_report(
@@ -283,7 +283,7 @@ pub fn build_signed_exposure_ledger_report(
 ) -> Result<SignedExposureLedgerReport, CliError> {
     let report = build_exposure_ledger_report(receipt_store, query).map_err(CliError::from)?;
     let keypair = signers.signer::<ExposureLedgerReport>()?;
-    SignedExposureLedgerReport::sign(report, &keypair).map_err(Into::into)
+    keypair.sign(report).map_err(Into::into)
 }
 
 pub(crate) fn build_economic_completion_flow_report(
@@ -477,7 +477,7 @@ pub fn build_signed_credit_scorecard_report(
     let report =
         build_credit_scorecard_report(receipt_store, budget_db_path, None, query, receipt_trust)
             .map_err(CliError::from)?;
-    enrollment.checked(|| SignedCreditScorecardReport::sign(report, &keypair).map_err(Into::into))
+    enrollment.checked(|| keypair.sign(report).map_err(Into::into))
 }
 
 pub fn build_signed_capital_book_report(
@@ -488,7 +488,7 @@ pub fn build_signed_capital_book_report(
     let report =
         build_capital_book_report_from_store(receipt_store, query).map_err(CliError::from)?;
     let keypair = signers.signer::<CapitalBookReport>()?;
-    SignedCapitalBookReport::sign(report, &keypair).map_err(Into::into)
+    keypair.sign(report).map_err(Into::into)
 }
 
 pub fn issue_signed_capital_execution_instruction(
@@ -518,7 +518,8 @@ pub(crate) fn issue_signed_capital_execution_instruction_detailed(
         capital_authority,
     )?;
     let keypair = signers.signer::<CapitalExecutionInstructionArtifact>()?;
-    SignedCapitalExecutionInstruction::sign(artifact, &keypair)
+    keypair
+        .sign(artifact)
         .map_err(|error| TrustHttpError::internal(error.to_string()))
 }
 
@@ -563,7 +564,8 @@ pub(crate) fn issue_signed_capital_allocation_decision_detailed(
         capital_authority,
     )?;
     enrollment.checked(|| {
-        SignedCapitalAllocationDecision::sign(artifact, &keypair)
+        keypair
+            .sign(artifact)
             .map_err(|error| TrustHttpError::internal(error.to_string()))
     })
 }

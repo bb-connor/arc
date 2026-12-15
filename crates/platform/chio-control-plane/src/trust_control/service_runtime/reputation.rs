@@ -59,7 +59,7 @@ pub fn issue_signed_portable_reputation_summary(
         },
     )?;
     selection.checked(|| {
-        SignedPortableReputationSummary::sign(artifact, &signer_keypair).map_err(|error| {
+        signer_keypair.sign(artifact).map_err(|error| {
             CliError::cli_other_error(format!(
                 "failed to sign portable reputation summary artifact: {error}"
             ))
@@ -81,7 +81,7 @@ pub fn issue_signed_portable_negative_event(
         request,
         issued_at,
     )?;
-    SignedPortableNegativeEvent::sign(artifact, &signer_keypair).map_err(|error| {
+    signer_keypair.sign(artifact).map_err(|error| {
         CliError::cli_other_error(format!(
             "failed to sign portable negative event artifact: {error}"
         ))
