@@ -14,8 +14,9 @@ use chio_guards::{
     EgressAllowlistGuard, ForbiddenPathGuard, GuardPipeline, InternalNetworkGuard,
     PathAllowlistGuard, ShellCommandGuard,
 };
+use chio_kernel::test_support::edge::{make_pinned_capability, test_kernel};
 use chio_kernel::{
-    ChioKernel, Guard, KernelConfig, KernelError, SessionOperationResponse, ToolCallRequest,
+    ChioKernel, Guard, KernelError, SessionOperationResponse, ToolCallRequest,
     ToolServerConnection, Verdict,
 };
 
@@ -24,29 +25,10 @@ fn make_keypair() -> Keypair {
     Keypair::generate()
 }
 
-fn make_kernel() -> (ChioKernel, Keypair) {
-    let kp = make_keypair();
-    let config = KernelConfig {
-        keypair: kp.clone(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 5,
-        policy_hash: "test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    };
-    let mut kernel = ChioKernel::new(config);
+fn make_kernel() -> ChioKernel {
+    let mut kernel = test_kernel().expect("test kernel builds");
     kernel.register_tool_server(Box::new(EchoServer));
-    (kernel, kp)
+    kernel
 }
 
 fn make_request(
@@ -68,16 +50,15 @@ fn make_request(
         }],
         ..ChioScope::default()
     };
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), scope, 300)
-        .expect("issue cap");
+    let cap = make_pinned_capability(kernel, &agent_kp.public_key(), scope, 300)
+        .expect("issue a capability for a pinned scope");
 
     ToolCallRequest {
         request_id: "req-1".to_string(),
         capability: cap,
         tool_name: tool.to_string(),
         server_id: "srv".to_string(),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         arguments: args,
         dpop_proof: None,
         execution_nonce: None,
@@ -122,7 +103,7 @@ fn guard_names_are_stable_for_kernel_evidence() {
 
 #[tokio::test]
 async fn forbidden_path_blocks_etc_shadow() {
-    let (mut kernel, _kp) = make_kernel();
+    let mut kernel = make_kernel();
     kernel.add_guard(Box::new(ForbiddenPathGuard::new()));
 
     let agent_kp = make_keypair();
@@ -139,7 +120,7 @@ async fn forbidden_path_blocks_etc_shadow() {
 
 #[tokio::test]
 async fn acp_fs_read_text_file_blocks_etc_shadow() {
-    let (mut kernel, _kp) = make_kernel();
+    let mut kernel = make_kernel();
     kernel.add_guard(Box::new(ForbiddenPathGuard::new()));
 
     let agent_kp = make_keypair();
@@ -156,7 +137,7 @@ async fn acp_fs_read_text_file_blocks_etc_shadow() {
 
 #[tokio::test]
 async fn forbidden_path_allows_normal_file() {
-    let (mut kernel, _kp) = make_kernel();
+    let mut kernel = make_kernel();
     kernel.add_guard(Box::new(ForbiddenPathGuard::new()));
 
     let agent_kp = make_keypair();
@@ -173,7 +154,7 @@ async fn forbidden_path_allows_normal_file() {
 
 #[tokio::test]
 async fn forbidden_path_denies_malformed_primary_path_alias() {
-    let (mut kernel, _kp) = make_kernel();
+    let mut kernel = make_kernel();
     kernel.add_guard(Box::new(ForbiddenPathGuard::new()));
 
     let agent_kp = make_keypair();
@@ -193,7 +174,7 @@ async fn forbidden_path_denies_malformed_primary_path_alias() {
 
 #[tokio::test]
 async fn shell_command_blocks_rm_rf() {
-    let (mut kernel, _kp) = make_kernel();
+    let mut kernel = make_kernel();
     kernel.add_guard(Box::new(ShellCommandGuard::new()));
 
     let agent_kp = make_keypair();
@@ -210,7 +191,7 @@ async fn shell_command_blocks_rm_rf() {
 
 #[tokio::test]
 async fn shell_command_denies_malformed_primary_command_alias() {
-    let (mut kernel, _kp) = make_kernel();
+    let mut kernel = make_kernel();
     kernel.add_guard(Box::new(ShellCommandGuard::new()));
 
     let agent_kp = make_keypair();
@@ -230,7 +211,7 @@ async fn shell_command_denies_malformed_primary_command_alias() {
 
 #[tokio::test]
 async fn shell_command_allows_git_status() {
-    let (mut kernel, _kp) = make_kernel();
+    let mut kernel = make_kernel();
     kernel.add_guard(Box::new(ShellCommandGuard::new()));
 
     let agent_kp = make_keypair();
@@ -247,7 +228,7 @@ async fn shell_command_allows_git_status() {
 
 #[tokio::test]
 async fn egress_allowlist_blocks_evil_com() {
-    let (mut kernel, _kp) = make_kernel();
+    let mut kernel = make_kernel();
     kernel.add_guard(Box::new(EgressAllowlistGuard::new()));
 
     let agent_kp = make_keypair();
@@ -264,7 +245,7 @@ async fn egress_allowlist_blocks_evil_com() {
 
 #[tokio::test]
 async fn egress_allowlist_denies_malformed_primary_url_alias() {
-    let (mut kernel, _kp) = make_kernel();
+    let mut kernel = make_kernel();
     kernel.add_guard(Box::new(EgressAllowlistGuard::new()));
 
     let agent_kp = make_keypair();
@@ -284,7 +265,7 @@ async fn egress_allowlist_denies_malformed_primary_url_alias() {
 
 #[tokio::test]
 async fn egress_allowlist_allows_github_api() {
-    let (mut kernel, _kp) = make_kernel();
+    let mut kernel = make_kernel();
     kernel.add_guard(Box::new(EgressAllowlistGuard::new()));
 
     let agent_kp = make_keypair();
@@ -301,7 +282,7 @@ async fn egress_allowlist_allows_github_api() {
 
 #[tokio::test]
 async fn internal_network_denies_invalid_explicit_port() {
-    let (mut kernel, _kp) = make_kernel();
+    let mut kernel = make_kernel();
     kernel.add_guard(Box::new(InternalNetworkGuard::new()));
 
     let agent_kp = make_keypair();
@@ -318,7 +299,7 @@ async fn internal_network_denies_invalid_explicit_port() {
 
 #[tokio::test]
 async fn pipeline_one_deny_means_overall_deny() {
-    let (mut kernel, _kp) = make_kernel();
+    let mut kernel = make_kernel();
 
     let mut pipeline = GuardPipeline::new();
     pipeline.add(Box::new(ForbiddenPathGuard::new()));
@@ -341,7 +322,7 @@ async fn pipeline_one_deny_means_overall_deny() {
 
 #[tokio::test]
 async fn pipeline_all_allow_means_overall_allow() {
-    let (mut kernel, _kp) = make_kernel();
+    let mut kernel = make_kernel();
 
     let mut pipeline = GuardPipeline::new();
     pipeline.add(Box::new(ForbiddenPathGuard::new()));
@@ -367,7 +348,7 @@ async fn pipeline_all_allow_means_overall_allow() {
 // `/etc/shadow` is allowed.
 #[tokio::test]
 async fn filesystem_tool_blocks_etc_shadow() {
-    let (mut kernel, _kp) = make_kernel();
+    let mut kernel = make_kernel();
     kernel.add_guard(Box::new(ForbiddenPathGuard::new()));
 
     let agent_kp = make_keypair();
@@ -384,7 +365,7 @@ async fn filesystem_tool_blocks_etc_shadow() {
 
 #[tokio::test]
 async fn filesystem_tool_allows_normal_path() {
-    let (mut kernel, _kp) = make_kernel();
+    let mut kernel = make_kernel();
     kernel.add_guard(Box::new(ForbiddenPathGuard::new()));
 
     let agent_kp = make_keypair();
@@ -401,7 +382,7 @@ async fn filesystem_tool_allows_normal_path() {
 
 #[tokio::test]
 async fn filesystem_tool_with_action_read_blocks_forbidden() {
-    let (mut kernel, _kp) = make_kernel();
+    let mut kernel = make_kernel();
     kernel.add_guard(Box::new(ForbiddenPathGuard::new()));
 
     let agent_kp = make_keypair();
@@ -421,12 +402,12 @@ async fn filesystem_tool_with_action_read_blocks_forbidden() {
 // default current-thread test runtime cannot drive the async tool server.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn filesystem_tool_session_roots_allow_in_root_path() {
-    let (mut kernel, _kp) = make_kernel();
+    let mut kernel = make_kernel();
     kernel.add_guard(Box::new(PathAllowlistGuard::new()));
 
     let agent_kp = make_keypair();
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     kernel
@@ -452,13 +433,12 @@ async fn filesystem_tool_session_roots_allow_in_root_path() {
         }],
         ..ChioScope::default()
     };
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), scope, 300)
-        .expect("issue cap");
+    let cap = make_pinned_capability(&kernel, &agent_kp.public_key(), scope, 300)
+        .expect("issue a capability for a pinned scope");
     let context = OperationContext {
         session_id: session_id.clone(),
         request_id: RequestId::new("sess-tool-allow"),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         parent_request_id: None,
         progress_token: None,
     };
@@ -489,12 +469,12 @@ async fn filesystem_tool_session_roots_allow_in_root_path() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn filesystem_tool_session_roots_deny_out_of_root_path() {
-    let (mut kernel, _kp) = make_kernel();
+    let mut kernel = make_kernel();
     kernel.add_guard(Box::new(PathAllowlistGuard::new()));
 
     let agent_kp = make_keypair();
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
     kernel
@@ -520,13 +500,12 @@ async fn filesystem_tool_session_roots_deny_out_of_root_path() {
         }],
         ..ChioScope::default()
     };
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), scope, 300)
-        .expect("issue cap");
+    let cap = make_pinned_capability(&kernel, &agent_kp.public_key(), scope, 300)
+        .expect("issue a capability for a pinned scope");
     let context = OperationContext {
         session_id: session_id.clone(),
         request_id: RequestId::new("sess-tool-deny"),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         parent_request_id: None,
         progress_token: None,
     };
@@ -557,12 +536,12 @@ async fn filesystem_tool_session_roots_deny_out_of_root_path() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn filesystem_tool_session_roots_fail_closed_when_missing() {
-    let (mut kernel, _kp) = make_kernel();
+    let mut kernel = make_kernel();
     kernel.add_guard(Box::new(PathAllowlistGuard::new()));
 
     let agent_kp = make_keypair();
     let session_id = kernel
-        .open_session(agent_kp.public_key().to_hex(), vec![])
+        .open_session(agent_kp.public_key().id().to_hex(), vec![])
         .unwrap();
     kernel.activate_session(&session_id).unwrap();
 
@@ -579,13 +558,12 @@ async fn filesystem_tool_session_roots_fail_closed_when_missing() {
         }],
         ..ChioScope::default()
     };
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), scope, 300)
-        .expect("issue cap");
+    let cap = make_pinned_capability(&kernel, &agent_kp.public_key(), scope, 300)
+        .expect("issue a capability for a pinned scope");
     let context = OperationContext {
         session_id: session_id.clone(),
         request_id: RequestId::new("sess-tool-missing-roots"),
-        agent_id: agent_kp.public_key().to_hex(),
+        agent_id: agent_kp.public_key().id().to_hex(),
         parent_request_id: None,
         progress_token: None,
     };

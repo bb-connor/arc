@@ -40,6 +40,7 @@ regex = "1"
 base64 = { workspace = true }
 
 [dev-dependencies]
+chio-kernel = { workspace = true, features = ["test-support"] }
 chio-store-sqlite = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }

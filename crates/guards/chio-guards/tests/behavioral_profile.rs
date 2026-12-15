@@ -36,8 +36,14 @@ fn unique_db_path(prefix: &str) -> PathBuf {
     std::env::temp_dir().join(format!("{prefix}-{nonce}.sqlite3"))
 }
 
+/// One fixed Receipt key, so a SQLite store can pin the signer of every
+/// receipt these tests append.
+fn receipt_key() -> Keypair {
+    Keypair::from_seed(&[0x42; 32])
+}
+
 fn make_receipt(id: &str, capability_id: &str, timestamp: u64, decision: Decision) -> ChioReceipt {
-    let keypair = Keypair::generate();
+    let keypair = receipt_key();
     let action =
         ToolCallAction::from_parameters(serde_json::json!({})).expect("hash receipt parameters");
     ChioReceipt::sign(
@@ -219,7 +225,9 @@ fn fifty_x_spike_triggers_advisory_signal() {
 #[test]
 fn guard_reads_from_sqlite_receipt_store() {
     let db = unique_db_path("behavioral-profile-sqlite");
-    let store = SqliteReceiptStore::open(&db).expect("open sqlite");
+    let trust = chio_kernel::test_support::edge::receipt_trust(receipt_key().public_key())
+        .expect("pin the fixed Receipt key");
+    let store = SqliteReceiptStore::open(&db, trust).expect("open sqlite");
 
     // Insert 10 receipts in the first window, 500 in the second.
     let base_ts = 1_700_000_000u64;
