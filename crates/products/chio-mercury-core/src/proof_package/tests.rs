@@ -363,7 +363,7 @@ fn bundle_checkpoint_signer_ids(bundle: &EvidenceExportBundle) -> Vec<KeyId> {
     bundle
         .checkpoints
         .iter()
-        .map(|checkpoint| checkpoint.body.kernel_key.id())
+        .map(|checkpoint| checkpoint.body.signer)
         .collect()
 }
 
@@ -1476,7 +1476,7 @@ fn trusted_proof_verification_rejects_untrusted_child_signer() {
 #[test]
 fn trusted_proof_verification_rejects_untrusted_checkpoint_signer() {
     let package = full_trusted_sample_package();
-    let checkpoint_key = package.chio_bundle.checkpoints[0].body.kernel_key.id();
+    let checkpoint_key = package.chio_bundle.checkpoints[0].body.signer;
     let trusted_keys = FixtureTrust::from_ids(
         bundle_receipt_signer_ids(&package.chio_bundle),
         bundle_checkpoint_signer_ids(&package.chio_bundle)
@@ -1504,7 +1504,7 @@ fn trusted_proof_verification_rejects_untrusted_checkpoint_signer() {
 fn trusted_proof_verification_rejects_invalid_checkpoint_signature() {
     let mut package = full_trusted_sample_package();
     package.chio_bundle.checkpoints[0].signature = fixture_key()
-        .sign_exempt(chio_core::crypto::ExemptFormat::JwsSigningInput, b"invalid")
+        .sign_exempt(chio_core::crypto::ExemptFormat::JwsSigningInput, b"e30.e30")
         .expect("exempt signature");
     let trusted_keys = trusted_authority_keys(&package.chio_bundle);
 
@@ -1524,12 +1524,16 @@ fn trusted_proof_verification_rejects_invalid_checkpoint_signature() {
     );
 }
 
+/// Flip one checkpoint signature byte and rebind the package identity, so
+/// only the signature is wrong.
 fn flip_checkpoint_signature_byte(package: &mut MercuryProofPackage) -> u64 {
     let checkpoint = &mut package.chio_bundle.checkpoints[0];
     let mut bytes = *checkpoint.signature.as_bytes();
     bytes[0] ^= 0x01;
     checkpoint.signature = Signature::from_bytes(&bytes).expect("signature length");
-    checkpoint.body.checkpoint_seq
+    let checkpoint_seq = checkpoint.body.checkpoint_seq;
+    package.package_id = derive_proof_package_id(package).expect("package id");
+    checkpoint_seq
 }
 
 #[test]

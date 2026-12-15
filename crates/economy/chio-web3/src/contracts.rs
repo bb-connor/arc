@@ -10,10 +10,9 @@ pub const CHIO_WEB3_CONTRACT_PACKAGE_SCHEMA: &str = "chio.web3-contract-package.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Web3ContractKind {
-    RootRegistry,
+    AnchorRegistry,
     Escrow,
     BondVault,
-    IdentityRegistry,
     PriceResolver,
 }
 
@@ -120,10 +119,9 @@ pub fn validate_web3_contract_package(
         }
     }
     for required in [
-        Web3ContractKind::RootRegistry,
+        Web3ContractKind::AnchorRegistry,
         Web3ContractKind::Escrow,
         Web3ContractKind::BondVault,
-        Web3ContractKind::IdentityRegistry,
         Web3ContractKind::PriceResolver,
     ] {
         if !contract_kinds.contains(&required) {

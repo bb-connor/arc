@@ -65,7 +65,7 @@ fn add_approval(route: &mut Route, request: &mut ToolCallRequest) -> AnchoredTes
         GovernedApprovalTokenBody {
             id: format!("approval-{}", request.request_id),
             approver: approver_id,
-            subject: request.capability.subject.clone(),
+            subject: request.capability.subject,
             governed_intent_hash: intent.binding_hash()?,
             request_id: request.request_id.clone(),
             threshold_proposal_hash: None,
