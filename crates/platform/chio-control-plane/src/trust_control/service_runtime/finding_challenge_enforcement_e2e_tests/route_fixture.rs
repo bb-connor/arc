@@ -35,6 +35,7 @@ pub(super) fn challenge_route_state(
         passport_statuses_file: None,
         revocation_partners_file: None,
         trusted_partner_issuers_file: None,
+        trusted_passport_verifier_policy_keys: None,
         passport_issuance_offers_file: None,
         certification_registry_file: None,
         certification_discovery_file: None,

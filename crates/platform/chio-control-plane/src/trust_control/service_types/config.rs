@@ -115,6 +115,9 @@ pub struct TrustServiceConfig {
     pub runtime_attestation_import_signers: Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
     pub scim_lifecycle_file: Option<PathBuf>,
     pub verifier_policies_file: Option<PathBuf>,
+    /// Pinned Subject keys (pk1) of registry verifier policy signers. `None`
+    /// refuses every registry verifier policy that is stored or applied.
+    pub trusted_passport_verifier_policy_keys: Option<Arc<chio_core::crypto::DisjointRoleKeys>>,
     pub verifier_challenge_db_path: Option<PathBuf>,
     pub passport_statuses_file: Option<PathBuf>,
     /// Revocation partner registry. Every passport door re-reads it, and the
@@ -162,6 +165,18 @@ impl TrustServiceConfig {
         self.federation_identity.as_deref().ok_or_else(|| {
             CliError::cli_other_error(
                 "federation admission policies require enrolled federation identity keys"
+                    .to_string(),
+            )
+        })
+    }
+
+    /// The one resolver for registry passport verifier policy signers.
+    pub(crate) fn passport_verifier_policy_keys(
+        &self,
+    ) -> Result<&chio_core::crypto::DisjointRoleKeys, CliError> {
+        self.trusted_passport_verifier_policy_keys.as_deref().ok_or_else(|| {
+            CliError::cli_other_error(
+                crate::passport_verifier::PASSPORT_VERIFIER_POLICY_SIGNERS_UNCONFIGURED
                     .to_string(),
             )
         })
@@ -561,6 +576,7 @@ mod service_config_tests {
             passport_statuses_file: None,
             revocation_partners_file: None,
             trusted_partner_issuers_file: None,
+            trusted_passport_verifier_policy_keys: None,
             passport_issuance_offers_file: None,
             certification_registry_file: None,
             certification_discovery_file: None,

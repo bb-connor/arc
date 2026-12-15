@@ -50,6 +50,8 @@ mod registry_writer_lock_tests;
 #[path = "passport_verifier/tests/adjacent_registry_transactions.rs"]
 mod adjacent_registry_transactions;
 
+/// No verifier policy signer is pinned: every registry policy is refused.
+pub const PASSPORT_VERIFIER_POLICY_SIGNERS_UNCONFIGURED: &str = "passport_verifier_policy_trusted_signers_unconfigured: no --trusted-passport-verifier-policy-key is configured; every registry verifier policy is refused";
 const VERIFIER_POLICY_REGISTRY_VERSION: &str = "chio.passport-verifier-policies.v1";
 const PASSPORT_STATUS_REGISTRY_VERSION: &str = "chio.passport-status-registry.v1";
 const PASSPORT_ISSUANCE_REGISTRY_VERSION: &str = "chio.passport-issuance-offers.v1";
