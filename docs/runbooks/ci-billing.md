@@ -48,8 +48,7 @@ gh workflow run audit-log-schema-lint.yml --ref main
 gh workflow run ci.yml --ref main
 ```
 
-6. Record the run URLs in the incident log under `compliance/hitrust/`
-   (see `compliance/hitrust/control-mapping.csv` for the relevant control entries).
+6. Record the run URLs in the incident log.
 
 ## Verification
 

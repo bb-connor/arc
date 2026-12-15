@@ -261,7 +261,6 @@ SLICES: tuple[ReviewSlice, ...] = (
         "release manifests, audit evidence, and operational knowledge-base files",
         (
             "audits/**",
-            "compliance/**",
             "supply-chain/**",
             "crates/tooling/chio-bundle-verify/**",
             "crates/tooling/chio-release-evidence/**",

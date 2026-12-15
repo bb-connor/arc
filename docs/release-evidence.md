@@ -1,7 +1,7 @@
 # Release Evidence
 
 This document is the external-reviewer entry point for Chio release evidence.
-It is written for the crypto and protocol reviewer and the HITRUST i1 assessor.
+It is written for the crypto and protocol reviewer.
 
 ## Checksum Index
 

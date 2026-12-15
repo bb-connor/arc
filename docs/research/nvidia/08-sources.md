@@ -1119,7 +1119,7 @@ Paths are relative to the repository root. Links use `../../../` from this direc
 |---|---|---|---|
 | [`AGENTS.md`](../../../AGENTS.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 05, 06, 07 |
 | [`README.md`](../../../README.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 04, 05, 06, 07 |
-| [`compliance/hitrust/operational-samples.md`](../../../compliance/hitrust/operational-samples.md) | f5566d9a76, 2026-09-03 | Read at main | 05, 06, 07 |
+| `compliance/hitrust/operational-samples.md` | f5566d9a76, 2026-09-03 | Read at main | 05, 06, 07 |
 | [`deploy`](../../../deploy) | f5566d9a76, 2026-09-03 | Read at main | 02, 07 |
 | [`deploy/README.md`](../../../deploy/README.md) | f5566d9a76, 2026-09-03 | Read at main | 02, 04 |
 | [`deploy/cognition-market/kubernetes.yaml.template`](../../../deploy/cognition-market/kubernetes.yaml.template) | f5566d9a76, 2026-09-03 | Read at main | 06 |
