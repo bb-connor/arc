@@ -113,6 +113,6 @@ The neutral port crate keeps the HTTP edge independent of this SQL adapter.
 TLS mode, limits, canonical input, and artifact validation without a database.
 The `postgres-integration` feature enables the sequenced `postgres_store` test,
 which resets a dedicated database's public schema and exercises tenant isolation,
-role drift, duplicate writes, leases, accounting, and atomic recovery. It needs six `CHIO_TEST_POSTGRES_*URL` credentials.
+role drift, duplicate writes, leases, accounting, and atomic recovery. It needs four `CHIO_TEST_POSTGRES_*URL` credentials.
 The ignored `worker_lease_api` test uses separately migrated TLS runtime/worker
 fixtures and explicitly exercises public role and fence checks.

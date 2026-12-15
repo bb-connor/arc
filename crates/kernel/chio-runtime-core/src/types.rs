@@ -6,9 +6,7 @@ use chio_core_types::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::schema::{
-    CHIO_RUNTIME_ADMISSION_REPORT_SCHEMA, CHIO_RUNTIME_VERIFIER_TRUST_BUNDLE_SCHEMA,
-};
+use crate::schema::CHIO_RUNTIME_VERIFIER_TRUST_BUNDLE_SCHEMA;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

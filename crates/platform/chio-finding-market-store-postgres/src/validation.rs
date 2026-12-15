@@ -58,16 +58,6 @@ pub(crate) fn decode_durable<T: DeserializeOwned>(
         .map_err(|error| HostedMarketStoreError::CorruptInput(error.into()))
 }
 
-/// Checkpoint and principal writers serialize native typed integers. Requiring
-/// the external I-JSON range here would reject their own valid signed records.
-pub(crate) fn decode_native_durable<T: DeserializeOwned + Serialize>(
-    bytes: &[u8],
-) -> Result<T, HostedMarketStoreError> {
-    UntrustedJsonText::from_wire(bytes, MAX_JOB_JSON_BYTES)
-        .and_then(|input| input.decode_canonical())
-        .map_err(|error| HostedMarketStoreError::CorruptInput(error.into()))
-}
-
 pub(crate) fn decode_artifact<T: DeserializeOwned + Serialize>(
     bytes: &[u8],
 ) -> Result<T, HostedMarketStoreError> {

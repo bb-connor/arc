@@ -222,6 +222,7 @@ struct OperatorHistory {
     checkpoints: Vec<StoredCheckpoint>,
     activation_commits: Vec<SignedKeyActivationCommit>,
     persisted_head: Option<KeyLogHead>,
+    seals: Vec<SealEvidence>,
 }
 
 impl OperatorHistory {
@@ -231,6 +232,7 @@ impl OperatorHistory {
             checkpoints: load_checkpoints_from(connection)?,
             activation_commits: load_activation_commits_from(connection)?,
             persisted_head: load_head_from(connection)?,
+            seals: SealTable::Store.load(connection)?,
         })
     }
 
@@ -394,6 +396,7 @@ impl SqliteKeyLogStore {
             events,
             checkpoints: stored_checkpoints,
             activation_commits,
+            seals,
             ..
         } = &mut snapshot;
         events.push(event.clone());
@@ -457,7 +460,7 @@ impl SqliteKeyLogStore {
             activation_commits,
             &self.policy,
         )?;
-        let state = KeyLogState::replay(events.iter(), &history, &self.policy)?;
+        let state = self.replay_sealed(events, &checkpoints, seals, &history)?;
         let source_receipt_ids = receipts
             .last()
             .map(|prior| prior.body.receipt_id.clone())
@@ -595,6 +598,7 @@ impl SqliteKeyLogStore {
             events,
             checkpoints,
             activation_commits,
+            seals,
             ..
         } = &mut snapshot;
         let checkpoint_envelopes = checkpoints
@@ -699,7 +703,7 @@ impl SqliteKeyLogStore {
             activation_commits,
             &self.policy,
         )?;
-        let state = KeyLogState::replay(events.iter(), &history, &self.policy)?;
+        let state = self.replay_sealed(events, &checkpoint_envelopes, seals, &history)?;
         let receipt = SignedKeyEnterpriseReceipt::active(
             event,
             &stored.checkpoint,
@@ -872,14 +876,13 @@ impl SqliteKeyLogStore {
             &activation_commits,
             &self.policy,
         )?;
-        let mut state = KeyLogState::replay(events.iter(), &history, &self.policy)?;
         let seals = SealTable::Store.load(&connection)?;
-        state.set_sealed_through(SealEvidence::sealed_through(
-            &self.policy,
+        Ok(Some(self.replay_sealed(
+            &events,
             &checkpoint_envelopes,
             &seals,
-        )?)?;
-        Ok(Some(state))
+            &history,
+        )?))
     }
 
     /// The unsigned body of the next event of this log (card w8k): the
@@ -926,7 +929,8 @@ impl SqliteKeyLogStore {
             &activation_commits,
             &self.policy,
         )?;
-        KeyLogState::replay(events.iter(), &history, &self.policy)?;
+        let seals = SealTable::Store.load(&connection)?;
+        self.replay_sealed(&events, &checkpoints, &seals, &history)?;
         let signatures = load_artifact_signatures_from(&connection)?;
         verify_artifact_signatures(&events, &activation_commits, &signatures)?;
         Ok(signatures)
@@ -1012,7 +1016,8 @@ impl SqliteKeyLogStore {
             &activation_commits,
             &self.policy,
         )?;
-        let state = KeyLogState::replay(events.iter(), &history, &self.policy)?;
+        let seals = SealTable::Store.load(&connection)?;
+        let state = self.replay_sealed(&events, &checkpoints, &seals, &history)?;
         let artifact_hash = crate::router::artifact_hash(artifact)?;
         let canonical = connection
             .query_row(
@@ -1120,7 +1125,8 @@ impl SqliteKeyLogStore {
             &activation_commits,
             &self.policy,
         )?;
-        let state = KeyLogState::replay(events.iter(), &history, &self.policy)?;
+        let seals = SealTable::Store.load(&transaction)?;
+        let state = self.replay_sealed(&events, &checkpoint_envelopes, &seals, &history)?;
         let active = state.active_signing_key()?;
         if signature.key_id != active.key_id || signature.signing_epoch != state.signing_epoch() {
             return Err(KeyringError::StateInvariant("stale signing epoch"));
@@ -1195,7 +1201,8 @@ impl SqliteKeyLogStore {
             &activation_commits,
             &self.policy,
         )?;
-        let state = KeyLogState::replay(events.iter(), &history, &self.policy)?;
+        let seals = SealTable::Store.load(&transaction)?;
+        let state = self.replay_sealed(&events, &checkpoint_envelopes, &seals, &history)?;
         let active = state.active_signing_key()?;
         if evidence.key_id != active.key_id || evidence.signing_epoch != state.signing_epoch() {
             return Err(KeyringError::StateInvariant("stale signing epoch"));
@@ -1276,6 +1283,19 @@ impl SqliteKeyLogStore {
         Ok(anchor)
     }
 
+    /// Replay a complete history verified as `history` under the seals
+    /// this store retains for it: a `Recover` they cover takes effect.
+    fn replay_sealed(
+        &self,
+        events: &[SignedKeyLogEvent],
+        checkpoints: &[SignedKeyLogCheckpoint],
+        seals: &[SealEvidence],
+        history: &WitnessedActivationSet,
+    ) -> Result<KeyLogState> {
+        let sealed_through = SealEvidence::sealed_through(&self.policy, checkpoints, seals)?;
+        KeyLogState::replay_sealed(events.iter(), history, &self.policy, sealed_through)
+    }
+
     fn connection(&self) -> Result<MutexGuard<'_, Connection>> {
         let connection = self
             .connection
@@ -1310,6 +1330,7 @@ impl SqliteKeyLogStore {
             checkpoints,
             activation_commits,
             persisted_head,
+            seals,
         } = snapshot;
         if events.is_empty() {
             if persisted_head.is_some() || !checkpoints.is_empty() || !activation_commits.is_empty()
@@ -1343,7 +1364,7 @@ impl SqliteKeyLogStore {
             activation_commits,
             &self.policy,
         )?;
-        let state = KeyLogState::replay(events.iter(), &history, &self.policy)?;
+        let state = self.replay_sealed(events, &checkpoint_envelopes, seals, &history)?;
         // verify_complete checked every prefix root against the event leaves.
         let expected_root = checkpoints
             .last()

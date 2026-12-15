@@ -184,10 +184,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         )),
     ),
     signing_wrapper(
-        "chio.signed-watermark-envelope.v1",
-        "signed_watermark_envelope",
-    ),
-    signing_wrapper(
         "chio.active-response-policy-authority-request.v1",
         "active_response_policy_authority_request",
     ),
@@ -195,7 +191,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         "chio.active-response-policy-authority-response.v1",
         "active_response_policy_authority_response",
     ),
-    signing_wrapper("chio.ag-ui-receipt.v1", "ag_ui_receipt"),
     signing_wrapper(
         "chio.agent-passport-presentation-response.v1",
         "agent_passport_presentation_response",
@@ -480,7 +475,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         "portable_reputation_summary",
     ),
     signing_wrapper("chio.process.swarm-profile.v1", "process_swarm_profile"),
-    signing_wrapper("chio.provenance-stamp.v1", "provenance_stamp"),
     signing_wrapper(
         "chio.public-discovery-transparency.v1",
         "public_discovery_transparency",

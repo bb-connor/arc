@@ -2314,6 +2314,12 @@
       "schemaFile": "spec/schemas/chio-runtime/v1/treaty-epoch.schema.json"
     },
     {
+      "schema": "chio.web3-settlement-proof-bundle.v1",
+      "artifactKind": "web3_settlement_proof_bundle",
+      "introducedBy": "public-settlement-v1",
+      "schemaFile": "spec/schemas/chio-web3/v1/settlement-proof-bundle.schema.json"
+    },
+    {
       "schema": "chio.active-response-artifact-authority-attestation.v1",
       "artifactKind": "active_response_artifact_authority_attestation",
       "introducedBy": "signing-wrapper-v1",
@@ -2336,12 +2342,6 @@
       "artifactKind": "active_response_submission",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/kernel/active-response-submission.schema.json"
-    },
-    {
-      "schema": "chio.ag-ui-receipt.v1",
-      "artifactKind": "ag_ui_receipt",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/receipt/ag-ui-receipt.schema.json"
     },
     {
       "schema": "chio.agent-passport-presentation-response.v1",
@@ -3882,12 +3882,6 @@
       "payloadSchemaFile": "spec/schemas/chio-wire/v1/proof-room/proof-first-run-trust-roots-body.schema.json"
     },
     {
-      "schema": "chio.provenance-stamp.v1",
-      "artifactKind": "provenance_stamp",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/provenance/provenance-stamp.schema.json"
-    },
-    {
       "schema": "chio.public-discovery-transparency.v1",
       "artifactKind": "public_discovery_transparency",
       "introducedBy": "signing-wrapper-v1",
@@ -4160,12 +4154,6 @@
       "schemaFile": "spec/schemas/chio-wire/v1/kernel/signed-admission-terminal-projection.schema.json"
     },
     {
-      "schema": "chio.signed-watermark-envelope.v1",
-      "artifactKind": "signed_watermark_envelope",
-      "introducedBy": "signing-wrapper-v1",
-      "schemaFile": "spec/schemas/chio-wire/v1/security/signed-watermark-envelope.schema.json"
-    },
-    {
       "schema": "chio.signer-readiness-probe.v1",
       "artifactKind": "signer_readiness_probe",
       "introducedBy": "signing-wrapper-v1",
@@ -4314,13 +4302,6 @@
       "artifactKind": "wasm_module",
       "introducedBy": "signing-wrapper-v1",
       "schemaFile": "spec/schemas/chio-wire/v1/runtime/wasm-module.schema.json"
-    },
-    {
-      "schema": "chio.web3-settlement-proof-bundle.v1",
-      "artifactKind": "web3_settlement_proof_bundle",
-      "introducedBy": "public-settlement-v1",
-      "schemaFile": "spec/schemas/chio-web3/v1/settlement-proof-bundle.schema.json",
-      "payloadSchemaFile": "spec/schemas/chio-wire/v1/web3/web3-settlement-proof-bundle-body.schema.json"
     },
     {
       "schema": "chio.work-dispatch-permit.v1",

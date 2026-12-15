@@ -33,14 +33,15 @@ impl SqliteKeyLogStore {
         }
 
         // Other writers can operate through independent SQLite connections.
-        let (events, rows, commits) = {
+        let (events, rows, commits, seals) = {
             let mut connection = self.connection()?;
             let tx = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
             let events = load_events_from(&tx)?;
             let rows = load_checkpoints_from(&tx)?;
             let commits = load_activation_commits_from(&tx)?;
+            let seals = SealTable::Store.load(&tx)?;
             tx.commit()?;
-            (events, rows, commits)
+            (events, rows, commits, seals)
         };
 
         let old_size =
@@ -88,7 +89,7 @@ impl SqliteKeyLogStore {
             .collect::<Vec<_>>();
         let history =
             WitnessedActivationSet::verify_complete(&events, &checkpoints, &commits, &self.policy)?;
-        KeyLogState::replay(events.iter(), &history, &self.policy)?;
+        self.replay_sealed(&events, &checkpoints, &seals, &history)?;
         Ok(())
     }
 }

@@ -62,7 +62,7 @@ impl Fixture {
     }
 
     fn policy(&self) -> KeyLogPolicy {
-        KeyLogPolicy::new(KeyLogPolicyConfig {
+        chio_keyring::test_support::enrolled_genesis_policy(KeyLogPolicyConfig {
             role: support::LOG_ROLE,
             cold_root: support::cold_root(),
             log_id: LogId::new("log.enterprise.receipt").test_unwrap(),
@@ -89,12 +89,13 @@ impl Fixture {
             recovery_keys: BTreeMap::new(),
             recovery_threshold: 0,
             max_checkpoint_future_skew: 100,
-        })
+        }, &mut self.genesis_body())
         .test_unwrap()
     }
 
-    fn genesis(&self) -> SignedKeyLogEvent {
-        let body = KeyLogEventBody {
+    /// The unsigned Genesis, before its log id is derived.
+    fn genesis_body(&self) -> KeyLogEventBody {
+        KeyLogEventBody {
             schema: KEY_LOG_EVENT_SCHEMA.to_string(),
             log_id: LogId::new("log.enterprise.receipt").test_unwrap(),
             sequence: 0,
@@ -103,12 +104,17 @@ impl Fixture {
             authority_id: AuthorityId::new("authority.enterprise.receipt").test_unwrap(),
             key_id: self.old.public_key().id(),
             public_key: self.old.public_key(),
-            operation: KeyLogOperation::Genesis,
+            operation: KeyLogOperation::Genesis { role: support::LOG_ROLE },
             effective_at: 1_000,
             verify_until: None,
             reason: Some(EventReason::new("receipt-secret-canary-7a9e").test_unwrap()),
             issued_at: 1_000,
-        };
+        }
+    }
+
+    fn genesis(&self) -> SignedKeyLogEvent {
+        let mut body = self.genesis_body();
+        body.log_id = chio_keyring::genesis_derived_log_id(&body).test_unwrap();
         SignedKeyLogEvent {
             authorizations: KeyLogAuthorizations::bootstrap(
                 BootstrapAuthorization::sign(&body, self.bootstrap.as_ref()).test_unwrap(),

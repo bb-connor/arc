@@ -416,8 +416,10 @@ fn shared_db_background_build_adopts_external_checkpoint() -> Result<(), Box<dyn
         None,
         None,
         &crate::store_clock::StoreClock::new(chio_test_support::clock::clock()),
-        &store.receipt_trust,
-        &store.checkpoint_signer_keys,
+        WriterCheckpointTrust {
+            trust: &store.receipt_trust,
+            keys: &store.checkpoint_signer_keys,
+        },
     );
     assert!(
         result.is_ok(),
@@ -484,8 +486,10 @@ fn successful_checkpoint_build_clears_stale_error() -> Result<(), Box<dyn std::e
         &health,
         None,
         None,
-        &store.receipt_trust,
-        &store.checkpoint_signer_keys,
+        WriterCheckpointTrust {
+            trust: &store.receipt_trust,
+            keys: &store.checkpoint_signer_keys,
+        },
     );
     assert!(
         store.load_checkpoint_by_seq(1)?.is_some(),
@@ -1026,8 +1030,10 @@ fn frontier_rebuild_adopts_concurrent_checkpoint_winner() -> Result<(), Box<dyn 
         None,
         &crate::store_clock::StoreClock::new(chio_test_support::clock::clock()),
         &receipt_trust(),
-        test_trusted(),
-        &test_checkpoints(),
+        crate::receipt_store::support::ReceiptVerifyKeys {
+            trusted: test_trusted(),
+            checkpoints: &test_checkpoints(),
+        },
     )?;
     assert!(
         advanced,
@@ -1120,8 +1126,10 @@ fn frontier_cache_miss_rejects_disconnected_prefix_after_failed_build(
         None,
         &crate::store_clock::StoreClock::new(chio_test_support::clock::clock()),
         &receipt_trust(),
-        test_trusted(),
-        &test_checkpoints(),
+        crate::receipt_store::support::ReceiptVerifyKeys {
+            trusted: test_trusted(),
+            checkpoints: &test_checkpoints(),
+        },
     )
     .err()
     .ok_or("the mismatched signer must fail after consuming the cached frontier")?;
@@ -1225,8 +1233,10 @@ fn frontier_cache_miss_rejects_disconnected_prefix_after_failed_build(
         None,
         &crate::store_clock::StoreClock::new(chio_test_support::clock::clock()),
         &receipt_trust(),
-        test_trusted(),
-        &test_checkpoints(),
+        crate::receipt_store::support::ReceiptVerifyKeys {
+            trusted: test_trusted(),
+            checkpoints: &test_checkpoints(),
+        },
     )
     .err()
     .ok_or("a cache-miss retry must reject the disconnected prefix")?;
@@ -1330,8 +1340,10 @@ fn frontier_cache_miss_rejects_disconnected_prefix_after_failed_build(
         None,
         &crate::store_clock::StoreClock::new(chio_test_support::clock::clock()),
         &receipt_trust(),
-        test_trusted(),
-        &test_checkpoints(),
+        crate::receipt_store::support::ReceiptVerifyKeys {
+            trusted: test_trusted(),
+            checkpoints: &test_checkpoints(),
+        },
     )
     .err()
     .ok_or("a cache-miss retry must reject a coherent same-length fork")?;

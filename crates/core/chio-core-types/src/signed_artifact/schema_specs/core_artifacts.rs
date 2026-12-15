@@ -780,10 +780,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         Some(("web3_settlement_execution_receipt", "public-settlement-v1")),
     ),
     (
-        CHIO_WEB3_SETTLEMENT_PROOF_BUNDLE_V1_SCHEMA,
-        Some(("web3_settlement_proof_bundle", "public-settlement-v1")),
-    ),
-    (
         CHIO_PUBLIC_SETTLEMENT_VERIFIER_REPORT_V1_SCHEMA,
         Some(("public_settlement_verifier_report", "public-settlement-v1")),
     ),

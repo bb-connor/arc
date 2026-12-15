@@ -286,33 +286,33 @@ pub const BUNDLED_CASES: &[BundledCase] = &[
         contents: include_str!("../cases/anchor_grafted/anchor-grafted-005.json"),
     },
     BundledCase {
-        path: "cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-001.json",
+        path: "cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-001.json",
         contents: include_str!(
-            "../cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-001.json"
+            "../cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-001.json"
         ),
     },
     BundledCase {
-        path: "cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-002.json",
+        path: "cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-002.json",
         contents: include_str!(
-            "../cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-002.json"
+            "../cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-002.json"
         ),
     },
     BundledCase {
-        path: "cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-003.json",
+        path: "cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-003.json",
         contents: include_str!(
-            "../cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-003.json"
+            "../cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-003.json"
         ),
     },
     BundledCase {
-        path: "cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-004.json",
+        path: "cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-004.json",
         contents: include_str!(
-            "../cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-004.json"
+            "../cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-004.json"
         ),
     },
     BundledCase {
-        path: "cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-005.json",
+        path: "cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-005.json",
         contents: include_str!(
-            "../cases/sigstore_bundle_payload_mismatch/sigstore-bundle-payload-mismatch-005.json"
+            "../cases/signed_artifact_payload_mismatch/signed-artifact-payload-mismatch-005.json"
         ),
     },
     BundledCase {

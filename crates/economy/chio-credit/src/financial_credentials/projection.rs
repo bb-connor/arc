@@ -4,9 +4,7 @@ pub(super) fn project_credit_scorecard_subject(
     report: &SignedCreditScorecardReport,
 ) -> Result<CreditScorecardCredentialSubjectV1, FinancialCredentialProjectionError> {
     let subject = source_subject_did(report.body.filters.agent_subject.as_deref())?;
-    if !report.body.summary.overall_score.is_finite()
-        || !(0.0..=1.0).contains(&report.body.summary.overall_score)
-        || report.body.reputation.accepted_imported_signal_count
+    if report.body.reputation.accepted_imported_signal_count
             > report.body.reputation.imported_signal_count
     {
         return Err(FinancialCredentialProjectionError::InvalidSource(
@@ -30,7 +28,7 @@ pub(super) fn project_credit_scorecard_subject(
             CreditScorecardConfidence::Medium => CreditScorecardConfidenceV1::Medium,
             CreditScorecardConfidence::High => CreditScorecardConfidenceV1::High,
         },
-        overall_score: report.body.summary.overall_score,
+        overall_score_ppm: report.body.summary.overall_score_ppm,
         probationary: report.body.summary.probationary,
         imported_signals: CreditScorecardImportedSignalContextV1 {
             imported_signal_count,

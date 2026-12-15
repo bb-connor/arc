@@ -438,7 +438,6 @@ var knownSignedArtifactSchemas = map[string]struct{}{
 	"chio.wasm-module.v1":                                              {},
 	"chio.web3-settlement-dispatch.v1":                                 {},
 	"chio.web3-settlement-execution-receipt.v1":                        {},
-	"chio.web3-settlement-proof-bundle.v1":                             {},
 	"chio.work-dispatch-permit.v1":                                     {},
 	"chio.work-offer.v1":                                               {},
 	"chio.work-selection.v1":                                           {},
