@@ -100,11 +100,15 @@ pub(crate) const TEST_REPUTATION_RECEIPT_TARGET: u64 = 100;
 pub(crate) const LARGE_RECEIPT_HISTORY_LEN: u64 = 128;
 pub(crate) const CAPITAL_ALLOCATION_QUEUE_HISTORY_LEN: u64 = 240;
 
+/// Seed of the test kernel: it signs receipts under the Receipt role.
+pub(crate) const TEST_KERNEL_SEED: [u8; 32] = [0x11; 32];
+
+/// [`TEST_KERNEL_SEED`] as hex, for flags that take a hex seed file.
 pub(crate) const TEST_KERNEL_SEED_HEX: &str =
     "1111111111111111111111111111111111111111111111111111111111111111";
 
 pub(crate) fn test_kernel_keypair() -> Keypair {
-    Keypair::from_seed_hex(TEST_KERNEL_SEED_HEX).expect("test kernel keypair")
+    Keypair::from_seed(&TEST_KERNEL_SEED)
 }
 
 /// Seed of the test capability authority: it issues test capabilities and
