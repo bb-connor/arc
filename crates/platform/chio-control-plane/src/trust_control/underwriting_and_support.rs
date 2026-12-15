@@ -1652,6 +1652,7 @@ mod underwriting_and_support_tests {
             trusted_partner_issuers_file: None,
             trusted_passport_verifier_policy_keys_file: None,
             trusted_certifier_keys_file: None,
+            trusted_checkpoint_keys_file: None,
             passport_issuance_offers_file: None,
             certification_registry_file: None,
             certification_discovery_file: None,
