@@ -68,6 +68,9 @@ impl Store {
         ) -> Result<CapabilityToken, ProcessError>,
     ) -> Result<ChildWork, ProcessError> {
         crate::validate_id(submission.template)?;
+        let capability_keys = submission.capability_keys.ok_or(ProcessError::Invalid(
+            "dynamic child verification requires Capability keys",
+        ))?;
         if canonical_json_bytes(submission.input)?.len() > 65_536
             || submission.budget_share_bps == 0
             || submission.budget_share_bps > 10_000
@@ -124,7 +127,10 @@ impl Store {
         }
         let subject = Keypair::generate();
         let capability = issue(&parent.capability, &signer, &subject)?;
-        crate::verify_capability_links(&capability)?;
+        // The issuer signature resolves under Capability and every delegation
+        // link verifies, before any row is written.
+        chio_kernel_core::verify_capability(&capability, capability_keys, self.clock.as_ref())
+            .map_err(|_| ProcessError::Invalid("dynamic child capability failed verification"))?;
         if capability.subject != subject.public_key().id()
             || capability.budget_share_bps != Some(submission.budget_share_bps)
         {

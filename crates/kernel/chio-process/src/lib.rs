@@ -685,15 +685,6 @@ fn verify_capability(
     Ok(())
 }
 
-/// Verify the shape and every signed delegation hop of a host-issued child
-/// under the key each hop's delegator id names. The issuer signature is
-/// verified by the kernel when the child is presented.
-fn verify_capability_links(capability: &CapabilityToken) -> Result<(), ProcessError> {
-    capability.validate_schema()?;
-    capability.validate_ordinary_delegation()?;
-    Ok(())
-}
-
 /// Verify the final hop under the trusted parent Subject.
 fn verify_parent_link(
     parent: &CapabilityToken,

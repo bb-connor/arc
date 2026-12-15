@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use chio_core_types::capability::token::CapabilityToken;
-use chio_core_types::crypto::{AuthorityRole, Keypair};
+use chio_core_types::crypto::{AuthorityRole, Keypair, RoleKeyResolver};
 use chio_kernel::admission_operation::DurableAdmissionMode;
 use chio_kernel::{ChioKernel, ToolInvocationContext};
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,9 @@ pub struct ChildSubmission<'a> {
     pub budget_share_bps: u16,
     /// Host-selected ceiling for dynamic workers in this pinned run profile.
     pub max_submissions: u32,
+    /// Keys the issued child's issuer signature resolves under the
+    /// Capability role. `None` refuses the submission.
+    pub capability_keys: Option<&'a dyn RoleKeyResolver>,
 }
 
 impl ProcessRegistry {

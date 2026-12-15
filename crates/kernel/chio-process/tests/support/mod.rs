@@ -7,7 +7,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use chio_core_types::capability::attenuation::{
-    compute_attenuation_witness, delegate, scope_hash, AttenuationProof,
+    compute_attenuation_witness, delegate, scope_hash, AttenuationProof, DelegationLink,
+    DelegationParent,
 };
 use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core_types::capability::token::{
@@ -353,10 +354,27 @@ pub fn child(
     child_key: &Keypair,
     scope: ChioScope,
 ) -> Result<CapabilityToken> {
+    let chain = delegation_chain(parent, parent_key, child_key, &scope)?;
+    signed_child(parent, id, child_key, scope, chain)
+}
+
+/// The parent's chain plus one Subject-signed hop from `parent_key` to
+/// `child_key`, anchored at the kernel's pinned root scope.
+pub fn delegation_chain(
+    parent: &CapabilityToken,
+    parent_key: &Keypair,
+    child_key: &Keypair,
+    scope: &ChioScope,
+) -> Result<Vec<DelegationLink>> {
+    let trusted_scope_hash = scope_hash(&self::scope(&["append", "read"]))?;
     let receipt = delegate(
-        parent,
-        &scope,
-        parent_key,
+        DelegationParent {
+            token: parent,
+            issuer_key: &issuer().public_key(),
+            trusted_scope_hash: &trusted_scope_hash,
+        },
+        scope,
+        &RoleSigner::new(AuthorityRole::Subject, Arc::new(parent_key.clone())),
         &child_key.public_key(),
         ScopeAttenuation {
             budget_share_bps: Some(parent.budget_share_bps.unwrap_or(10_000).min(1_000)),
@@ -365,6 +383,17 @@ pub fn child(
         parent.issued_at,
         [11; 16],
     )?;
+    Ok(receipt.complete_chain())
+}
+
+/// Issue a child over `chain` under the kernel's Capability key.
+pub fn signed_child(
+    parent: &CapabilityToken,
+    id: &str,
+    child_key: &Keypair,
+    scope: ChioScope,
+    chain: Vec<DelegationLink>,
+) -> Result<CapabilityToken> {
     Ok(CapabilityToken::sign_attenuated(
         CapabilityTokenAttenuationBody {
             body: CapabilityTokenBody {
@@ -373,7 +402,7 @@ pub fn child(
                 subject: child_key.public_key(),
                 issued_at: parent.issued_at,
                 expires_at: parent.expires_at,
-                delegation_chain: receipt.complete_chain(),
+                delegation_chain: chain,
                 aggregate_invocation_budget: parent.aggregate_invocation_budget.clone(),
                 scope: scope.clone(),
             },
@@ -386,6 +415,14 @@ pub fn child(
             },
             budget_share_bps: Some(parent.budget_share_bps.unwrap_or(10_000).min(1_000)),
         },
-        &issuer(),
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer())),
     )?)
+}
+
+/// Capability-role keys a host passes to verify dynamic children.
+pub fn capability_keys() -> Result<DisjointRoleKeys> {
+    Ok(DisjointRoleKeys::from_pins([(
+        AuthorityRole::Capability,
+        issuer().public_key(),
+    )])?)
 }

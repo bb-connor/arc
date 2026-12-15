@@ -2,7 +2,8 @@ mod support;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
-use chio_core_types::crypto::Keypair;
+use chio_core_types::capability::token::CapabilityToken;
+use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, Keypair, RoleKeyResolver};
 use chio_kernel::{
     KernelError, NestedFlowBridge, ToolInvocationContext, ToolServerConnection, Verdict,
 };
@@ -50,6 +51,8 @@ fn submit(
     context: &ToolInvocationContext,
     input: &Value,
 ) -> std::result::Result<chio_process::ChildWork, ProcessError> {
+    let keys = support::capability_keys()
+        .map_err(|_| ProcessError::Invalid("test Capability keys failed"))?;
     registry.submit_child(
         ChildSubmission {
             context,
@@ -57,6 +60,7 @@ fn submit(
             input,
             budget_share_bps: 1000,
             max_submissions: 128,
+            capability_keys: Some(&keys),
         },
         |parent, signer, subject| {
             support::child(
@@ -108,6 +112,7 @@ async fn child_key_work_and_call_binding_commit_together_and_cannot_be_rebound()
         submit(&registry, &contexts[0], &json!({"task": 2})),
         Err(ProcessError::Conflict)
     ));
+    let keys = support::capability_keys()?;
     let failed = registry.submit_child(
         ChildSubmission {
             context: &contexts[1],
@@ -115,6 +120,7 @@ async fn child_key_work_and_call_binding_commit_together_and_cannot_be_rebound()
             input: &Value::Null,
             budget_share_bps: 1000,
             max_submissions: 128,
+            capability_keys: Some(&keys),
         },
         |_, _, _| Err(ProcessError::Invalid("issuance fault")),
     );
@@ -163,6 +169,113 @@ async fn child_key_work_and_call_binding_commit_together_and_cannot_be_rebound()
         Err(ProcessError::Cancelled(_))
     ));
     assert_eq!(registry.child_work()?.len(), 2);
+    Ok(())
+}
+
+/// Submit one dynamic child with the given Capability keys and issuance.
+fn submit_with(
+    registry: &ProcessRegistry,
+    context: &ToolInvocationContext,
+    keys: Option<&dyn RoleKeyResolver>,
+    issue: impl FnOnce(
+        &CapabilityToken,
+        &Keypair,
+        &Keypair,
+    ) -> std::result::Result<CapabilityToken, ProcessError>,
+) -> std::result::Result<chio_process::ChildWork, ProcessError> {
+    registry.submit_child(
+        ChildSubmission {
+            context,
+            template: "read",
+            input: &Value::Null,
+            budget_share_bps: 1000,
+            max_submissions: 128,
+            capability_keys: keys,
+        },
+        issue,
+    )
+}
+
+#[tokio::test]
+async fn dynamic_children_verify_issuer_and_links_under_host_capability_keys() -> Result {
+    let directory = tempfile::tempdir()?;
+    let contexts = Arc::new(Mutex::new(Vec::new()));
+    let kernel = support::kernel(directory.path(), Box::new(Probe(contexts.clone())))?;
+    let runtime = ProcessRuntime::open(directory.path().join("process.db"), kernel.clone())?;
+    support::root(&runtime, &kernel, 20)?;
+    let registry = runtime.registry();
+    registry.provision_signers(&[("root".to_owned(), &support::parent_key())])?;
+    let request = runtime.tool_request("root", "only", "tools", "append", Value::Null)?;
+    assert_eq!(
+        runtime.invoke("root", "only", &request).await?.verdict,
+        Verdict::Allow
+    );
+    let context = contexts
+        .lock()
+        .map_err(|_| "poisoned")?
+        .first()
+        .cloned()
+        .ok_or("missing context")?;
+    let valid = |parent: &CapabilityToken, signer: &Keypair, subject: &Keypair| {
+        support::child(parent, signer, "valid", subject, support::scope(&["read"]))
+            .map_err(|_| ProcessError::Invalid("test issuance failed"))
+    };
+
+    // A missing resolver is refused before issuance runs.
+    let attempted = std::sync::atomic::AtomicBool::new(false);
+    let missing = submit_with(&registry, &context, None, |parent, signer, subject| {
+        attempted.store(true, std::sync::atomic::Ordering::SeqCst);
+        valid(parent, signer, subject)
+    });
+    assert!(matches!(
+        missing,
+        Err(ProcessError::Invalid(
+            "dynamic child verification requires Capability keys"
+        ))
+    ));
+    assert!(!attempted.load(std::sync::atomic::Ordering::SeqCst));
+
+    // The issuer key enrolled under another role does not verify the child.
+    let wrong_role =
+        DisjointRoleKeys::from_pins([(AuthorityRole::Subject, support::issuer().public_key())])?;
+    assert!(matches!(
+        submit_with(&registry, &context, Some(&wrong_role), valid),
+        Err(ProcessError::Invalid(
+            "dynamic child capability failed verification"
+        ))
+    ));
+
+    // A validly issued child whose delegation hop carries another body's
+    // signature is refused.
+    let keys = support::capability_keys()?;
+    let broken = submit_with(
+        &registry,
+        &context,
+        Some(&keys),
+        |parent, signer, subject| {
+            let scope = support::scope(&["read"]);
+            let fault = |_| ProcessError::Invalid("test issuance failed");
+            let mut chain =
+                support::delegation_chain(parent, signer, subject, &scope).map_err(fault)?;
+            let other = support::delegation_chain(parent, signer, &Keypair::generate(), &scope)
+                .map_err(fault)?;
+            let (Some(link), Some(foreign)) = (chain.last_mut(), other.last()) else {
+                return Err(ProcessError::Invalid("test chain is empty"));
+            };
+            link.signature = foreign.signature.clone();
+            support::signed_child(parent, "broken", subject, scope, chain).map_err(fault)
+        },
+    );
+    assert!(matches!(
+        broken,
+        Err(ProcessError::Invalid(
+            "dynamic child capability failed verification"
+        ))
+    ));
+    assert!(registry.child_work()?.is_empty());
+
+    let admitted = submit_with(&registry, &context, Some(&keys), valid)?;
+    assert_eq!(admitted.process, "dyn_1");
     Ok(())
 }
 
