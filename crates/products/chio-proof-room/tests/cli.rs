@@ -7,8 +7,6 @@ use std::{
 };
 
 const PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &[u8] = &[23, 29, 53];
-const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &[u8] = &[7, 11];
-const TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS: &[u8] = &[7, 11, 54];
 
 /// `pk1.` public keys of fixture seeds (each seed is 32 copies of one
 /// byte), comma separated.
@@ -61,11 +59,11 @@ fn proof_room_verify_only_writes_doctor_report() -> Result<(), Box<dyn Error>> {
         )
         .env(
             "CHIO_PROOF_ROOM_TRUSTED_BUNDLE_SIGNER_KEYS",
-            &fixture_keys(PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS),
+            &fixture_keys(&[chio_proof_room::fixture_seeds::BUNDLE_DSSE]),
         )
         .env(
             "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS",
-            &fixture_keys(TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS),
+            &fixture_keys(chio_proof_room::fixture_seeds::TRANSACTION_TRUSTED_ROOTS),
         )
         .args([
             "--bundle",

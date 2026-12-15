@@ -56,11 +56,12 @@ const PUBLIC_SETTLEMENT_OPERATOR_RECEIPT_SEED: [u8; 32] = [17; 32];
 /// Fixture web3 operator `Checkpoint` seed that signs the anchor checkpoint.
 const PUBLIC_SETTLEMENT_OPERATOR_CHECKPOINT_SEED: [u8; 32] = [19; 32];
 /// Fixture `ProofBundleIssuer` seed of collected bundles and their passports.
-const FIXTURE_BUNDLE_ISSUER_SEED: [u8; 32] = [0x0b; 32];
+const FIXTURE_BUNDLE_ISSUER_SEED: [u8; 32] = [chio_proof_room::fixture_seeds::BUNDLE_ISSUER; 32];
 /// Fixture `ExemptDsse` seed of collected bundle manifests.
-const FIXTURE_BUNDLE_DSSE_SEED: [u8; 32] = [0x0c; 32];
+const FIXTURE_BUNDLE_DSSE_SEED: [u8; 32] = [chio_proof_room::fixture_seeds::BUNDLE_DSSE; 32];
 /// Fixture `ProofBundleIssuer` seed of uncollected source passports.
-const FIXTURE_SOURCE_PASSPORT_ISSUER_SEED: [u8; 32] = [7; 32];
+const FIXTURE_SOURCE_PASSPORT_ISSUER_SEED: [u8; 32] =
+    [chio_proof_room::fixture_seeds::SOURCE_PASSPORT_ISSUER; 32];
 
 fn fixture_role_signer(
     role: chio_core::crypto::AuthorityRole,

@@ -14,13 +14,11 @@ use std::path::{Path, PathBuf};
 mod support_public_settlement_env;
 use support_public_settlement_env::set_public_settlement_fixture_env;
 
-const TEST_SIGNATURE_SEED: [u8; 32] = [7; 32];
-const COLLECT_SIGNATURE_SEED: [u8; 32] = [11; 32];
+const TEST_SIGNATURE_SEED: [u8; 32] = [chio_proof_room::fixture_seeds::SOURCE_PASSPORT_ISSUER; 32];
+const COLLECT_SIGNATURE_SEED: [u8; 32] = [chio_proof_room::fixture_seeds::BUNDLE_ISSUER; 32];
 const PROOF_ROOM_DSSE_PAYLOAD_TYPE: &str = "application/vnd.chio.proof-room.bundle.v1+json";
-const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &[u8] = &[12];
+const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &[u8] = &[chio_proof_room::fixture_seeds::BUNDLE_DSSE];
 const SWARM_FIXTURE_TRUSTED_WITNESS_KEYS: &[u8] = &[31];
-const TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS: &[u8] = &[7, 11, 54];
-const RUNTIME_FIXTURE_TRUSTED_ROOT_KEYS: &[u8] = &[46];
 const PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &[u8] = &[23, 29, 53];
 const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CONTRACT_PACKAGE_ID: &str = "chio.official-web3-contracts";
 const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_REVIEWED_MANIFEST_HASH: &str =
@@ -40,11 +38,7 @@ pub(crate) fn chio_with_transaction_fixture_roots() -> std::process::Command {
     );
     command.env(
         "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS",
-        seed_keys(TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS),
-    );
-    command.env(
-        "CHIO_RUNTIME_TRUSTED_ROOT_KEYS",
-        seed_keys(RUNTIME_FIXTURE_TRUSTED_ROOT_KEYS),
+        seed_keys(chio_proof_room::fixture_seeds::TRANSACTION_TRUSTED_ROOTS),
     );
     command.env(
         "CHIO_PROOF_ROOM_TRUSTED_RECEIPT_KERNEL_KEYS",

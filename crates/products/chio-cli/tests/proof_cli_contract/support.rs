@@ -33,9 +33,12 @@ pub(crate) use receipt_evidence::{sign_terminal_receipt, signed_terminal_receipt
 
 pub(crate) const PROOF_ROOM_DSSE_PAYLOAD_TYPE: &str =
     "application/vnd.chio.proof-room.bundle.v1+json";
-pub(crate) const TEST_SIGNATURE_SEED: [u8; 32] = [7; 32];
-pub(crate) const COLLECT_SIGNATURE_SEED: [u8; 32] = [11; 32];
-pub(crate) const PUBLIC_EXPORT_SIGNATURE_SEED: [u8; 32] = [13; 32];
+pub(crate) const TEST_SIGNATURE_SEED: [u8; 32] =
+    [chio_proof_room::fixture_seeds::SOURCE_PASSPORT_ISSUER; 32];
+pub(crate) const COLLECT_SIGNATURE_SEED: [u8; 32] =
+    [chio_proof_room::fixture_seeds::BUNDLE_ISSUER; 32];
+pub(crate) const PUBLIC_EXPORT_SIGNATURE_SEED: [u8; 32] =
+    [chio_proof_room::fixture_seeds::PUBLIC_EXPORT_ISSUER; 32];
 /// `ExemptDsse` seeds of the bundle manifests `proof collect` and
 /// `proof export` sign. The issuer seeds above sign passports and trust roots.
 pub(crate) const COLLECT_DSSE_SEED: [u8; 32] = [12; 32];
@@ -43,9 +46,8 @@ pub(crate) const PUBLIC_EXPORT_DSSE_SEED: [u8; 32] = [14; 32];
 const PUBLIC_SETTLEMENT_BUNDLE_SIGNATURE_SEED: [u8; 32] = [9; 32];
 const SWARM_FIXTURE_TRUSTED_WITNESS_KEYS: &[u8] = &[31];
 pub(crate) const PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &[u8] = &[23, 29, 53];
-pub(crate) const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &[u8] = &[12];
-const TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS: &[u8] = &[7, 54];
-const RUNTIME_FIXTURE_TRUSTED_ROOT_KEYS: &[u8] = &[46];
+pub(crate) const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &[u8] =
+    &[chio_proof_room::fixture_seeds::BUNDLE_DSSE];
 const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CONTRACT_PACKAGE_ID: &str = "chio.official-web3-contracts";
 const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_REVIEWED_MANIFEST_HASH: &str =
     "0x454a9a92b54a835a2776750196b171501bff6e5c02df1a192616194fc0a095cc";
@@ -121,10 +123,6 @@ pub(crate) fn chio_command() -> std::process::Command {
     command.env(
         "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS",
         transaction_fixture_trusted_root_keys(),
-    );
-    command.env(
-        "CHIO_RUNTIME_TRUSTED_ROOT_KEYS",
-        seed_keys(RUNTIME_FIXTURE_TRUSTED_ROOT_KEYS),
     );
     command.env(
         "CHIO_SWARM_TRUSTED_WITNESS_KEYS",
@@ -256,16 +254,7 @@ pub(crate) fn proof_room_fixture_trusted_bundle_signer_keys() -> String {
 }
 
 fn transaction_fixture_trusted_root_keys() -> String {
-    let collect_bundle_signer = Keypair::from_seed(&COLLECT_SIGNATURE_SEED)
-        .public_key()
-        .to_text();
-    let public_export_bundle_signer = Keypair::from_seed(&PUBLIC_EXPORT_SIGNATURE_SEED)
-        .public_key()
-        .to_text();
-    format!(
-        "{},{collect_bundle_signer},{public_export_bundle_signer}",
-        seed_keys(TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS)
-    )
+    seed_keys(chio_proof_room::fixture_seeds::TRANSACTION_TRUSTED_ROOTS)
 }
 
 pub(crate) fn stdout(output: std::process::Output) -> String {
@@ -906,7 +895,8 @@ fn authorize_transaction_trust_root_subject(bundle: &Path, subject: &str) {
             .and_then(serde_json::Value::as_str)
             .test_expect("trust root schema")
             .to_string();
-        let keypair = Keypair::from_seed(&[54u8; 32]);
+        let keypair =
+            Keypair::from_seed(&[chio_proof_room::fixture_seeds::MINIMAL_PASSPORT_TRUST_ROOT; 32]);
         let signature = keypair
             .sign_wrapped(
                 &schema,
@@ -1065,10 +1055,6 @@ fn source_verifier_fixture_env() -> Vec<(&'static str, String)> {
         (
             "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS",
             transaction_fixture_trusted_root_keys(),
-        ),
-        (
-            "CHIO_RUNTIME_TRUSTED_ROOT_KEYS",
-            seed_keys(RUNTIME_FIXTURE_TRUSTED_ROOT_KEYS),
         ),
         (
             "CHIO_SWARM_TRUSTED_WITNESS_KEYS",

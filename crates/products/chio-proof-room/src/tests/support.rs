@@ -8,17 +8,17 @@ use crate::{
     SourceVerifierContext, PROOF_ROOM_DSSE_PAYLOAD_TYPE,
 };
 
-pub(crate) const TEST_SIGNATURE_SEED: [u8; 32] = [7; 32];
+pub(crate) const TEST_SIGNATURE_SEED: [u8; 32] = [crate::fixture_seeds::SOURCE_PASSPORT_ISSUER; 32];
 /// The fixture `ProofBundleIssuer` seed that signs first-run trust roots;
-/// `TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS` pins its key.
-pub(crate) const TEST_TRUST_ROOTS_ISSUER_SEED: [u8; 32] = [11; 32];
+/// `fixture_seeds::TRANSACTION_TRUSTED_ROOTS` pins its key.
+pub(crate) const TEST_TRUST_ROOTS_ISSUER_SEED: [u8; 32] = [crate::fixture_seeds::BUNDLE_ISSUER; 32];
 pub(crate) const TEST_RECEIPT_SEED: [u8; 32] = [23; 32];
 pub(crate) const SWARM_FIXTURE_TRUSTED_WITNESS_KEYS: &[u8] = &[31];
 pub(crate) const PROOF_ROOM_FIXTURE_TRUSTED_RECEIPT_KERNEL_KEYS: &[u8] = &[23, 29, 53];
 /// The `ExemptDsse` seed shipped fixture bundles are signed with (chio-cli
 /// `FIXTURE_BUNDLE_DSSE_SEED`).
-pub(crate) const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &[u8] = &[12];
-pub(crate) const TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS: &[u8] = &[7, 11, 54];
+pub(crate) const PROOF_ROOM_SHIPPED_BUNDLE_SIGNER_KEYS: &[u8] =
+    &[crate::fixture_seeds::BUNDLE_DSSE];
 pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CAPITAL_SIGNER_KEYS: &[u8] = &[9];
 /// Capital instruction authority chain principals: treasury and custodian.
 pub(crate) const PUBLIC_SETTLEMENT_FIXTURE_TRUSTED_CAPITAL_AUTHORITY_KEYS: &[u8] = &[9, 11];
@@ -59,7 +59,7 @@ pub(crate) fn configure_proof_room_fixture_trust() {
     );
     std::env::set_var(
         "CHIO_TRANSACTION_TRUSTED_ROOT_KEYS",
-        &fixture_keys(TRANSACTION_FIXTURE_TRUSTED_ROOT_KEYS),
+        &fixture_keys(crate::fixture_seeds::TRANSACTION_TRUSTED_ROOTS),
     );
     std::env::set_var(
         "CHIO_SWARM_TRUSTED_WITNESS_KEYS",

@@ -15,6 +15,32 @@ use chio_core_types::{PublicKey, Signature};
 use chio_egress_contract::HttpEgressContract;
 use sha2::{Digest, Sha256};
 
+/// Seeds of the committed proof fixtures and the tests that check them.
+/// Each seed is 32 copies of one byte. One key holds one role: the
+/// `ProofBundleIssuer` seeds are used under no other role, so none of them
+/// is also a settlement operator, capital authority or beneficiary key.
+pub mod fixture_seeds {
+    /// `ProofBundleIssuer` of collected bundles, their passports and first-run
+    /// trust roots.
+    pub const BUNDLE_ISSUER: u8 = 0xB1;
+    /// `ProofBundleIssuer` of uncollected source passports.
+    pub const SOURCE_PASSPORT_ISSUER: u8 = 0xB2;
+    /// `ProofBundleIssuer` of public export bundles.
+    pub const PUBLIC_EXPORT_ISSUER: u8 = 0xB3;
+    /// `ProofBundleIssuer` of the minimal-passport trust root.
+    pub const MINIMAL_PASSPORT_TRUST_ROOT: u8 = 54;
+    /// `ExemptDsse` signer of shipped bundle manifests.
+    pub const BUNDLE_DSSE: u8 = 12;
+    /// `CHIO_TRANSACTION_TRUSTED_ROOT_KEYS`: every fixture `ProofBundleIssuer`
+    /// seed and nothing else.
+    pub const TRANSACTION_TRUSTED_ROOTS: &[u8] = &[
+        BUNDLE_ISSUER,
+        SOURCE_PASSPORT_ISSUER,
+        PUBLIC_EXPORT_ISSUER,
+        MINIMAL_PASSPORT_TRUST_ROOT,
+    ];
+}
+
 mod bundle_a;
 mod bundle_b;
 mod fixture_a;
