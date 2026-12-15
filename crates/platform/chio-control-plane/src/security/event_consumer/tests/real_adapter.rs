@@ -1,4 +1,5 @@
 use super::*;
+use chio_core::crypto::PublicKey;
 use chio_test_support::prelude::TestResultOk;
 
 #[path = "real_adapter/kernel_review.rs"]
