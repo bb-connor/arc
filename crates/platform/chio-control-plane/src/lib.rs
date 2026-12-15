@@ -578,7 +578,13 @@ mod tests {
             .attach(&mut second, None)
             .expect("attach second durable kernel");
 
-        assert!(DurableAdmissionRuntime::open(&admission_database, &kernel_public_key).is_err());
+        // A second owner is refused while the first one serves.
+        assert!(matches!(
+            DurableAdmissionRuntime::open(&admission_database, &kernel_public_key),
+            Err(CliError::SqliteServingOwner(
+                chio_store_sqlite::SqliteServingOwnerError::AlreadyServing(_)
+            ))
+        ));
 
         drop(first);
         drop(second);
