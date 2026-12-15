@@ -162,8 +162,8 @@ fn live_buy_fixture() -> LiveBuyFixture {
             metadata: None,
             trust_level: TrustLevel::Mediated,
             tenant_id: None,
-            kernel_key: kernel.public_key(),
-            bbs_projection_version: None,
+            signer: kernel.public_key().id(),
+            subject: None,
         },
         &kernel,
     )
@@ -733,8 +733,8 @@ fn cli_nonce_evidence() -> (ChioReceipt, SignedExecutionNonce) {
             })),
             trust_level: TrustLevel::Mediated,
             tenant_id: None,
-            kernel_key: kernel.public_key(),
-            bbs_projection_version: None,
+            signer: kernel.public_key().id(),
+            subject: None,
         },
         &kernel,
     )

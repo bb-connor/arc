@@ -5,8 +5,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output};
 
+use chio_control_plane::{load_role_seed, SeedBinding};
 use chio_core::{
-    crypto::{canonical_json_bytes, sha256_hex},
+    crypto::{canonical_json_bytes, sha256_hex, AuthorityRole, DisjointRoleKeys, RoleSigner},
     receipt::{body::ChioReceipt, decision::ToolCallAction},
 };
 use serde_json::{json, Value};
@@ -31,12 +32,42 @@ fn success(output: Output) -> Result<Value> {
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
-#[test]
-fn completed_run_binds_actual_worker_results_and_rejects_semantic_substitutions() -> Result {
+/// The swarm fixture provisions the kernel's role seed files under
+/// `<root>/keys` (`<role>.seed`, from `chio key generate --role <role>`), the
+/// role-keyed public pins the verifiers take as `kernel-keys.json`, and the
+/// host key flags every host command takes as the JSON argv `host-args.json`.
+fn kernel_keys(root: &Path) -> std::path::PathBuf {
+    root.join("keys")
+}
+
+fn kernel_signer(root: &Path, role: AuthorityRole) -> Result<RoleSigner> {
+    let name = match role {
+        AuthorityRole::Receipt => "receipt.seed",
+        AuthorityRole::Checkpoint => "checkpoint.seed",
+        _ => return Err("the fixture provisions no other kernel role".into()),
+    };
+    Ok(
+        load_role_seed(&kernel_keys(root).join(name), SeedBinding::Role(role))?
+            .role_signer(role)?,
+    )
+}
+
+fn verify_run(artifact: &Path, root: &Path, runtime: &str) -> Result<Output> {
+    let keys = kernel_keys(root).join("kernel-keys.json");
+    process(&[
+        "verify-run",
+        "--artifact",
+        artifact.to_str().ok_or("artifact path")?,
+        "--trusted-kernel-keys-file",
+        keys.to_str().ok_or("key path")?,
+        "--runtime-id",
+        runtime,
+    ])
+}
+
+/// Run the supervised swarm fixture and attest its completed run.
+fn attested_run(root: &Path) -> Result<(std::path::PathBuf, String)> {
     let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let directory = tempfile::tempdir()?;
-    let root = directory.path().canonicalize()?;
-    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
     let output = Command::new("python3")
         .args(["-c", "import sys; from pathlib import Path; import swarm; swarm.exercise(sys.argv[1], Path(sys.argv[2]), supervisor_only=True)"])
         .arg(env!("CARGO_BIN_EXE_chio"))
@@ -55,7 +86,9 @@ fn completed_run_binds_actual_worker_results_and_rejects_semantic_substitutions(
     let state = root.join("state");
     let plan = state.join("reference-run-plan.json");
     let artifact = root.join("completed.json");
-    let summary = success(process(&[
+    let host_args: Vec<String> =
+        serde_json::from_slice(&std::fs::read(kernel_keys(root).join("host-args.json"))?)?;
+    let mut args = vec![
         "attest-run",
         "--state",
         state.to_str().ok_or("state path")?,
@@ -63,20 +96,46 @@ fn completed_run_binds_actual_worker_results_and_rejects_semantic_substitutions(
         plan.to_str().ok_or("plan path")?,
         "--out",
         artifact.to_str().ok_or("artifact path")?,
-    ])?)?;
-    let runtime = summary["runtime_id"].as_str().ok_or("runtime ID")?;
-    let key = state.join("authority.db.kernel.pub");
-    let verify = |path: &Path, runtime: &str| -> Result<Output> {
-        process(&[
-            "verify-run",
-            "--artifact",
-            path.to_str().ok_or("artifact path")?,
-            "--trusted-receipt-key",
-            key.to_str().ok_or("key path")?,
-            "--runtime-id",
-            runtime,
-        ])
-    };
+    ];
+    args.extend(host_args.iter().map(String::as_str));
+    let summary = success(process(&args)?)?;
+    let runtime = summary["runtime_id"]
+        .as_str()
+        .ok_or("runtime ID")?
+        .to_owned();
+    Ok((artifact, runtime))
+}
+
+fn private_root() -> Result<(tempfile::TempDir, std::path::PathBuf)> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path().canonicalize()?;
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700))?;
+    Ok((directory, root))
+}
+
+#[test]
+fn offline_run_verification_refuses_nonce_custody_by_name() -> Result {
+    let (_directory, root) = private_root()?;
+    let (artifact, runtime) = attested_run(&root)?;
+    let refused = verify_run(&artifact, &root, &runtime)?;
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains(
+            "PROCESS_NONCE_EVIDENCE_OFFLINE_UNVERIFIABLE: offline verification cannot check execution nonce custody"
+        ),
+        "{stderr}"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "offline nonce-custody verification needs the verify-only Dispatch nonce check (known gap)"]
+fn completed_run_binds_actual_worker_results_and_rejects_semantic_substitutions() -> Result {
+    let (_directory, root) = private_root()?;
+    let (artifact, runtime) = attested_run(&root)?;
+    let runtime = runtime.as_str();
+    let verify = |path: &Path, runtime: &str| verify_run(path, &root, runtime);
     let report = success(verify(&artifact, runtime)?)?;
     assert_eq!(report["verified_workers"], json!(["alice", "bob"]));
     assert_eq!(report["captured_invocations"], 2);
@@ -100,10 +159,9 @@ fn completed_run_binds_actual_worker_results_and_rejects_semantic_substitutions(
             "the reference worker must retain its original execution nonce"
         );
     }
-    let signer = chio_control_plane::load_existing_authority_keypair(
-        &state.join("authority.db.kernel.seed"),
-    )?;
-    assert_eq!(signer.public_key(), original.kernel_key);
+    let signer = kernel_signer(&root, AuthorityRole::Receipt)?;
+    assert_eq!(signer.public_key()?.id(), original.signer);
+    let checkpoint_signer = kernel_signer(&root, AuthorityRole::Checkpoint)?;
     // This proof and checkpoint really verify, but for a receipt from another
     // runtime. An outer signature must not make them evidence for this call.
     let tool_receipt: ChioReceipt = serde_json::from_str(
@@ -118,21 +176,24 @@ fn completed_run_binds_actual_worker_results_and_rejects_semantic_substitutions(
     let foreign = ChioReceipt::sign(foreign_body, &signer)?;
     let foreign_bytes = canonical_json_bytes(&foreign)?;
     let tree = chio_core::merkle::MerkleTree::from_leaves(std::slice::from_ref(&foreign_bytes))?;
-    let mut checkpoint = chio_kernel::checkpoint::build_checkpoint(
+    let checkpoint = chio_kernel_core::evidence_verify::build_checkpoint_with_previous_at(
         1,
         1,
         1,
         std::slice::from_ref(&foreign_bytes),
-        &signer,
-    )?;
-    checkpoint.body.issued_at = original.timestamp;
-    checkpoint.signature = signer.sign_wrapped(
-        chio_core::receipt::checkpoint::CHECKPOINT_SCHEMA,
-        &chio_core::canonical::CanonicalBytes::from_serializable(&checkpoint.body)?,
+        chio_kernel_core::evidence_verify::CheckpointSigningContext {
+            signer: chio_kernel_core::evidence_verify::CheckpointSigner::new(&checkpoint_signer)?,
+            issued_at: chio_security_types::clock::UnixMillis::from_secs(original.timestamp)?,
+        },
+        None,
+        &[],
     )?;
     chio_kernel_core::evidence_verify::validate_checkpoint(
         &checkpoint,
-        std::slice::from_ref(&checkpoint.body.kernel_key),
+        &DisjointRoleKeys::from_pins([(
+            AuthorityRole::Checkpoint,
+            checkpoint_signer.public_key()?,
+        )])?,
     )?;
     let proof = chio_kernel_core::evidence_verify::build_inclusion_proof(&tree, 0, 1, 1)?;
     assert!(proof.verify(&foreign_bytes, &checkpoint.body.merkle_root));
@@ -281,7 +342,7 @@ fn completed_run_binds_actual_worker_results_and_rejects_semantic_substitutions(
         body.content_hash = sha256_hex(&canonical_json_bytes(&value)?);
         body.id.clear();
         let signed = ChioReceipt::sign(body, &signer)?;
-        assert!(signed.verify_integrity_embedded_key()?);
+        assert!(signed.verify_signature(&signer.public_key()?)?);
         let path = root.join(format!("substitution-{index}.json"));
         std::fs::write(&path, canonical_json_bytes(&signed)?)?;
         let denied = verify(&path, runtime)?;

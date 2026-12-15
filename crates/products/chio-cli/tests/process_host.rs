@@ -1,6 +1,7 @@
 #![cfg(unix)]
 
 use chio_core::receipt::body::ChioReceipt;
+use chio_core::PublicKey;
 use std::path::Path;
 use std::process::Command;
 
@@ -156,14 +157,7 @@ fn process_swarm_binds_issued_workers_and_recovers_sealed_authority(
         String::from_utf8_lossy(&output.stderr)
     );
     let evidence: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-    let bootstrap: ChioReceipt = serde_json::from_value(evidence["bootstrap"].clone())?;
-    assert!(bootstrap.verify_integrity_embedded_key()?);
-    assert_eq!(bootstrap.kernel_key.to_hex(), evidence["kernel_key"]);
-    for raw in evidence["receipts"].as_array().ok_or("missing receipts")? {
-        let receipt: ChioReceipt = serde_json::from_str(raw.as_str().ok_or("invalid receipt")?)?;
-        assert!(receipt.verify_integrity_embedded_key()?);
-        assert_eq!(receipt.kernel_key.to_hex(), evidence["kernel_key"]);
-    }
+    assert_receipts_signed_by_kernel(&evidence)?;
     assert_eq!(evidence["effects"], 2);
     Ok(())
 }
@@ -187,14 +181,7 @@ fn independent_swarm_graphs_share_the_original_family_quota(
         String::from_utf8_lossy(&output.stderr)
     );
     let evidence: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-    let bootstrap: ChioReceipt = serde_json::from_value(evidence["bootstrap"].clone())?;
-    assert!(bootstrap.verify_integrity_embedded_key()?);
-    assert_eq!(bootstrap.kernel_key.to_hex(), evidence["kernel_key"]);
-    for raw in evidence["receipts"].as_array().ok_or("missing receipts")? {
-        let receipt: ChioReceipt = serde_json::from_str(raw.as_str().ok_or("invalid receipt")?)?;
-        assert!(receipt.verify_integrity_embedded_key()?);
-        assert_eq!(receipt.kernel_key.to_hex(), evidence["kernel_key"]);
-    }
+    assert_receipts_signed_by_kernel(&evidence)?;
     assert_eq!(evidence["effects"], 2);
     assert_eq!(evidence["graphs"], 2);
     Ok(())
@@ -239,5 +226,33 @@ fn process_runner_scopes_subtree_cancellation() -> Result<(), Box<dyn std::error
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    Ok(())
+}
+
+/// The bootstrap and every swarm receipt verify under the host's pinned
+/// kernel Receipt key, which the fixture reports as `kernel_receipt_key`.
+fn assert_receipts_signed_by_kernel(
+    evidence: &serde_json::Value,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let kernel = PublicKey::from_text(
+        evidence["kernel_receipt_key"]
+            .as_str()
+            .ok_or("missing kernel_receipt_key")?,
+    )?;
+    let bootstrap: ChioReceipt = serde_json::from_value(evidence["bootstrap"].clone())?;
+    let receipts = evidence["receipts"]
+        .as_array()
+        .ok_or("missing receipts")?
+        .iter()
+        .map(|raw| {
+            Ok(serde_json::from_str(
+                raw.as_str().ok_or("invalid receipt")?,
+            )?)
+        })
+        .collect::<Result<Vec<ChioReceipt>, Box<dyn std::error::Error>>>()?;
+    for receipt in std::iter::once(&bootstrap).chain(&receipts) {
+        assert!(receipt.verify_signature(&kernel)?);
+        assert_eq!(receipt.signer, kernel.id());
+    }
     Ok(())
 }
