@@ -1205,4 +1205,20 @@ mod finding_role_key_tests {
         ))
         .is_err());
     }
+
+    #[test]
+    fn a_key_repeated_under_one_role_is_refused_at_load() -> Result<(), CliError> {
+        let issuer = key(9).to_text();
+        let schema = chio_finding::FINDING_SCHEMA_V1;
+        let enrollment = document(&format!(
+            r#"{{"schemaKeys":{{"{schema}":["{issuer}","{issuer}"]}}}}"#
+        ))?;
+        let Err(error) = finding_role_keys(&enrollment, &[]) else {
+            panic!("a key repeated under one role must be refused");
+        };
+        assert!(error.to_string().contains(&format!(
+            "{FINDING_ROLE_KEYS_PATH_ENV} repeats one key under one role"
+        )));
+        Ok(())
+    }
 }
