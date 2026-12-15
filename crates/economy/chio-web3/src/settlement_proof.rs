@@ -141,7 +141,6 @@ pub fn verify_public_settlement_proof(
             settlement_path: bundle.settlement_receipt.dispatch.settlement_path,
             settlement_reference: bundle.settlement_receipt.settlement_reference.clone(),
             observed_block_number: bundle.chain_snapshot.observed_block_number,
-            registry_root: bundle.chain_snapshot.registry_root.clone(),
             escrow_id: bundle.chain_snapshot.escrow.escrow_id.clone(),
             bond_vault_contract: bond.bond_vault_contract.clone(),
             posted_bond_amount: bond.posted_amount.clone(),
@@ -238,22 +237,6 @@ fn validate_deployment_provenance(
             &provenance.salt_namespace,
         ),
         (
-            "public_settlement.deployment_provenance.root_registry_address",
-            &provenance.root_registry_address,
-        ),
-        (
-            "public_settlement.deployment_provenance.root_registry_runtime_codehash",
-            &provenance.root_registry_runtime_codehash,
-        ),
-        (
-            "public_settlement.deployment_provenance.identity_registry_address",
-            &provenance.identity_registry_address,
-        ),
-        (
-            "public_settlement.deployment_provenance.identity_registry_runtime_codehash",
-            &provenance.identity_registry_runtime_codehash,
-        ),
-        (
             "public_settlement.deployment_provenance.escrow_contract",
             &provenance.escrow_contract,
         ),
@@ -280,10 +263,6 @@ fn validate_deployment_provenance(
     Hash::from_hex(&provenance.reviewed_manifest_hash)
         .map_err(|error| Web3ContractError::InvalidProof(error.to_string()))?;
     Hash::from_hex(&provenance.approval_hash)
-        .map_err(|error| Web3ContractError::InvalidProof(error.to_string()))?;
-    Hash::from_hex(&provenance.root_registry_runtime_codehash)
-        .map_err(|error| Web3ContractError::InvalidProof(error.to_string()))?;
-    Hash::from_hex(&provenance.identity_registry_runtime_codehash)
         .map_err(|error| Web3ContractError::InvalidProof(error.to_string()))?;
     Hash::from_hex(&provenance.escrow_runtime_codehash)
         .map_err(|error| Web3ContractError::InvalidProof(error.to_string()))?;
@@ -319,22 +298,6 @@ fn validate_deployment_provenance(
         ));
     }
     if !hashes_match(
-        &provenance.root_registry_runtime_codehash,
-        &trusted_runtime.root_registry_runtime_codehash,
-    )? {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement root registry runtime codehash is not trusted".to_string(),
-        ));
-    }
-    if !hashes_match(
-        &provenance.identity_registry_runtime_codehash,
-        &trusted_runtime.identity_registry_runtime_codehash,
-    )? {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement identity registry runtime codehash is not trusted".to_string(),
-        ));
-    }
-    if !hashes_match(
         &provenance.escrow_runtime_codehash,
         &trusted_runtime.escrow_runtime_codehash,
     )? {
@@ -348,38 +311,6 @@ fn validate_deployment_provenance(
     )? {
         return Err(Web3ContractError::InvalidSettlement(
             "public settlement bond vault runtime codehash is not trusted".to_string(),
-        ));
-    }
-    if !evm_addresses_match(
-        &provenance.root_registry_address,
-        &bundle.chain_snapshot.root_registry_address,
-    )? {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement deployment root registry mismatch".to_string(),
-        ));
-    }
-    if !hashes_match(
-        &provenance.root_registry_runtime_codehash,
-        &bundle.chain_snapshot.root_registry_runtime_codehash,
-    )? {
-        return Err(Web3ContractError::SettlementDigestMismatch(
-            "public settlement deployment root registry runtime codehash mismatch".to_string(),
-        ));
-    }
-    if !evm_addresses_match(
-        &provenance.identity_registry_address,
-        &bundle.chain_snapshot.identity_registry_address,
-    )? {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement deployment identity registry mismatch".to_string(),
-        ));
-    }
-    if !hashes_match(
-        &provenance.identity_registry_runtime_codehash,
-        &bundle.chain_snapshot.identity_registry_runtime_codehash,
-    )? {
-        return Err(Web3ContractError::SettlementDigestMismatch(
-            "public settlement deployment identity registry runtime codehash mismatch".to_string(),
         ));
     }
     if !evm_addresses_match(&provenance.escrow_contract, &dispatch.escrow_contract)? {
@@ -465,26 +396,6 @@ fn validate_public_witness(
             &witness.chain_id,
         ),
         (
-            "public_settlement.public_witness.registry_root",
-            &witness.registry_root,
-        ),
-        (
-            "public_settlement.public_witness.root_registry_address",
-            &witness.root_registry_address,
-        ),
-        (
-            "public_settlement.public_witness.root_registry_runtime_codehash",
-            &witness.root_registry_runtime_codehash,
-        ),
-        (
-            "public_settlement.public_witness.identity_registry_address",
-            &witness.identity_registry_address,
-        ),
-        (
-            "public_settlement.public_witness.identity_registry_runtime_codehash",
-            &witness.identity_registry_runtime_codehash,
-        ),
-        (
             "public_settlement.public_witness.escrow_contract",
             &witness.escrow_contract,
         ),
@@ -522,16 +433,8 @@ fn validate_public_witness(
         ));
     }
     ensure_evm_address(
-        &witness.root_registry_address,
-        "public_settlement.public_witness.root_registry_address",
-    )?;
-    ensure_evm_address(
         &witness.escrow_contract,
         "public_settlement.public_witness.escrow_contract",
-    )?;
-    ensure_evm_address(
-        &witness.identity_registry_address,
-        "public_settlement.public_witness.identity_registry_address",
     )?;
     ensure_evm_address(
         &witness.settlement_token_address,
@@ -541,28 +444,12 @@ fn validate_public_witness(
         &witness.bond_vault_contract,
         "public_settlement.public_witness.bond_vault_contract",
     )?;
-    Hash::from_hex(&witness.root_registry_runtime_codehash)
-        .map_err(|error| Web3ContractError::InvalidProof(error.to_string()))?;
-    Hash::from_hex(&witness.identity_registry_runtime_codehash)
-        .map_err(|error| Web3ContractError::InvalidProof(error.to_string()))?;
     Hash::from_hex(&witness.escrow_runtime_codehash)
         .map_err(|error| Web3ContractError::InvalidProof(error.to_string()))?;
     Hash::from_hex(&witness.bond_vault_runtime_codehash)
         .map_err(|error| Web3ContractError::InvalidProof(error.to_string()))?;
     let bond = required_bond_snapshot(bundle)?;
     if !evm_addresses_match(
-        &witness.root_registry_address,
-        &bundle.chain_snapshot.root_registry_address,
-    )? || !hashes_match(
-        &witness.root_registry_runtime_codehash,
-        &bundle.chain_snapshot.root_registry_runtime_codehash,
-    )? || !evm_addresses_match(
-        &witness.identity_registry_address,
-        &bundle.chain_snapshot.identity_registry_address,
-    )? || !hashes_match(
-        &witness.identity_registry_runtime_codehash,
-        &bundle.chain_snapshot.identity_registry_runtime_codehash,
-    )? || !evm_addresses_match(
         &witness.escrow_contract,
         &bundle.chain_snapshot.escrow.escrow_contract,
     )? || !hashes_match(
@@ -609,8 +496,6 @@ fn validate_public_witness(
 
     Hash::from_hex(&witness.body_hash)
         .map_err(|error| Web3ContractError::InvalidProof(error.to_string()))?;
-    Hash::from_hex(&witness.registry_root)
-        .map_err(|error| Web3ContractError::InvalidProof(error.to_string()))?;
     Hash::from_hex(&witness.anchor_tx_hash)
         .map_err(|error| Web3ContractError::InvalidProof(error.to_string()))?;
     Hash::from_hex(&witness.anchored_merkle_root)
@@ -619,11 +504,6 @@ fn validate_public_witness(
     if witness.chain_id != bundle.chain_id {
         return Err(Web3ContractError::InvalidSettlement(
             "public settlement witness chain mismatch".to_string(),
-        ));
-    }
-    if witness.registry_root != bundle.chain_snapshot.registry_root {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement witness registry root mismatch".to_string(),
         ));
     }
     if witness.anchor_tx_hash != chain_anchor.tx_hash {
@@ -662,11 +542,6 @@ struct PublicSettlementWitnessBody<'a> {
     witness_id: &'a str,
     mode: PublicSettlementWitnessMode,
     chain_id: &'a str,
-    registry_root: &'a str,
-    root_registry_address: &'a str,
-    root_registry_runtime_codehash: &'a str,
-    identity_registry_address: &'a str,
-    identity_registry_runtime_codehash: &'a str,
     escrow_contract: &'a str,
     escrow_runtime_codehash: &'a str,
     settlement_token_address: &'a str,
@@ -685,11 +560,6 @@ pub(crate) fn public_settlement_witness_body_hash(
         witness_id: &witness.witness_id,
         mode: witness.mode,
         chain_id: &witness.chain_id,
-        registry_root: &witness.registry_root,
-        root_registry_address: &witness.root_registry_address,
-        root_registry_runtime_codehash: &witness.root_registry_runtime_codehash,
-        identity_registry_address: &witness.identity_registry_address,
-        identity_registry_runtime_codehash: &witness.identity_registry_runtime_codehash,
         escrow_contract: &witness.escrow_contract,
         escrow_runtime_codehash: &witness.escrow_runtime_codehash,
         settlement_token_address: &witness.settlement_token_address,
@@ -954,26 +824,6 @@ fn validate_chain_snapshot(
         &snapshot.chain_id,
         "public_settlement.chain_snapshot.chain_id",
     )?;
-    ensure_non_empty(
-        &snapshot.root_registry_address,
-        "public_settlement.chain_snapshot.root_registry_address",
-    )?;
-    ensure_non_empty(
-        &snapshot.root_registry_runtime_codehash,
-        "public_settlement.chain_snapshot.root_registry_runtime_codehash",
-    )?;
-    ensure_non_empty(
-        &snapshot.identity_registry_address,
-        "public_settlement.chain_snapshot.identity_registry_address",
-    )?;
-    ensure_non_empty(
-        &snapshot.identity_registry_runtime_codehash,
-        "public_settlement.chain_snapshot.identity_registry_runtime_codehash",
-    )?;
-    ensure_non_empty(
-        &snapshot.registry_root,
-        "public_settlement.chain_snapshot.registry_root",
-    )?;
     if snapshot.chain_id != bundle.chain_id {
         return Err(Web3ContractError::InvalidSettlement(
             "public settlement chain snapshot chain id mismatch".to_string(),
@@ -999,29 +849,6 @@ fn validate_chain_snapshot(
     if snapshot.observed_block_number < chain_anchor.block_number {
         return Err(Web3ContractError::InvalidProof(
             "public settlement chain snapshot predates anchored settlement block".to_string(),
-        ));
-    }
-    if !evm_addresses_match(
-        &snapshot.root_registry_address,
-        &chain_anchor.contract_address,
-    )? {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement root registry address mismatch".to_string(),
-        ));
-    }
-    ensure_evm_address(
-        &snapshot.identity_registry_address,
-        "public_settlement.chain_snapshot.identity_registry_address",
-    )?;
-    let registry_root = Hash::from_hex(&snapshot.registry_root)
-        .map_err(|error| Web3ContractError::InvalidProof(error.to_string()))?;
-    Hash::from_hex(&snapshot.root_registry_runtime_codehash)
-        .map_err(|error| Web3ContractError::InvalidProof(error.to_string()))?;
-    Hash::from_hex(&snapshot.identity_registry_runtime_codehash)
-        .map_err(|error| Web3ContractError::InvalidProof(error.to_string()))?;
-    if registry_root != chain_anchor.anchored_merkle_root {
-        return Err(Web3ContractError::InvalidSettlement(
-            "public settlement registry root mismatch".to_string(),
         ));
     }
 
