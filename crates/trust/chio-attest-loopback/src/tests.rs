@@ -37,6 +37,41 @@ fn committed_test_role_seeds_match_test_seeds() {
 }
 
 #[test]
+fn committed_test_role_seeds_load_through_the_bounded_decoder() {
+    let fixture = include_str!("../fixtures/test-role-seeds.json");
+    assert!(fixture.len() <= crate::role_seeds::ROLE_SEEDS_MAX_BYTES);
+    assert!(LoopbackRoleSeeds::from_json(fixture).is_ok());
+}
+
+#[test]
+fn role_seeds_reject_a_duplicate_seed_member() {
+    let fixture = include_str!("../fixtures/test-role-seeds.json");
+    let attacker = format!("\"leaseAuthoritySeedHex\": \"{}\",", "7e".repeat(32));
+    let duplicated = fixture.replacen(
+        "\"leaseAuthoritySeedHex\"",
+        &format!("{attacker}\n  \"leaseAuthoritySeedHex\""),
+        1,
+    );
+    assert_ne!(duplicated, fixture);
+    let Err(error) = LoopbackRoleSeeds::from_json(&duplicated) else {
+        panic!("a duplicate leaseAuthoritySeedHex member was accepted");
+    };
+    let message = error.to_string();
+    assert!(message.contains("signed-json-invalid-input"), "{message}");
+    assert!(!message.contains(&"7e".repeat(32)), "error leaked seed material");
+}
+
+#[test]
+fn role_seeds_reject_an_oversized_document() {
+    let mut json = test_seeds_json();
+    json["schema"] = "x".repeat(crate::role_seeds::ROLE_SEEDS_MAX_BYTES).into();
+    let Err(error) = LoopbackRoleSeeds::from_json(&json.to_string()) else {
+        panic!("an oversized role seeds document was accepted");
+    };
+    assert!(error.to_string().contains("signed-json-too-large"));
+}
+
+#[test]
 fn role_seeds_reject_shared_seed_across_roles() {
     let mut json = test_seeds_json();
     json["buyerReceiptSeedHex"] = json["vendors"][0]["receiptSeedHex"].clone();

@@ -1554,6 +1554,7 @@
     "crates/tooling/chio-trace-validate/src/decode.rs::decode_observations::from_wire",
     "crates/trust/chio-attest-buyer-core/src/input.rs::decode::from_wire",
     "crates/trust/chio-attest-buyer/src/input.rs::decode::from_wire",
+    "crates/trust/chio-attest-loopback/src/role_seeds.rs::from_json::from_wire",
     "crates/trust/chio-credentials/src/financial.rs::decode_financial_credential::from_wire",
     "crates/trust/chio-credentials/src/jwt_decode.rs::decode_compact_jwt_without_signature::from_wire",
     "crates/trust/chio-credentials/src/jwt_decode.rs::decode_compact_jwt_without_signature::from_wire",
@@ -6628,9 +6629,6 @@
       "deserialize::custom_deserialize",
       "deserialize::custom_deserialize",
       "predecessor::custom_deserialize"
-    ],
-    "crates/trust/chio-attest-loopback/src/role_seeds.rs": [
-      "from_json::from_str"
     ],
     "crates/trust/chio-did/src/document.rs": [
       "serialize::custom_deserialize",
@@ -17631,6 +17629,7 @@
     "crates/tooling/chio-trace-validate/src/decode.rs::decode_observations::from_wire#1::decode_signed",
     "crates/trust/chio-attest-buyer-core/src/input.rs::decode::from_wire#1::decode_signed",
     "crates/trust/chio-attest-buyer/src/input.rs::decode::from_wire#1::decode_signed",
+    "crates/trust/chio-attest-loopback/src/role_seeds.rs::from_json::from_wire#1::decode_document",
     "crates/trust/chio-credentials/src/financial.rs::decode_financial_credential::from_wire#1::decode_signed",
     "crates/trust/chio-credentials/src/jwt_decode.rs::decode_compact_jwt_without_signature::from_wire#1::decode_signed",
     "crates/trust/chio-credentials/src/jwt_decode.rs::decode_compact_jwt_without_signature::from_wire#2::decode_signed",
@@ -22797,6 +22796,9 @@
     "crates/trust/chio-attest-loopback/src/lib.rs": [
       "fixture_proof_package::shared-reader::crates/trust/chio-attest-buyer-core/src/proof_package.rs::proof_package_from_json",
       "fixture_verifier_report::shared-reader::crates/trust/chio-attest-buyer-core/src/report.rs::verifier_report_from_json"
+    ],
+    "crates/trust/chio-attest-loopback/src/role_seeds.rs": [
+      "from_json::original-json-reader::UntrustedJsonText"
     ],
     "crates/trust/chio-credentials/src/financial.rs": [
       "decode_financial_credential::original-json-reader::UntrustedJsonText"
