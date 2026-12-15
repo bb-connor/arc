@@ -105,6 +105,12 @@ impl RemoteSessionFactory {
             .map(RemoteSessionStoreLifecycleLease::acquire)
             .transpose()?
             .map(Arc::new);
+        let kernel_roles = config
+            .kernel_roles
+            .as_ref()
+            .map(HostedKernelRoles::load)
+            .transpose()?
+            .map(Arc::new);
         let durable_admission = match (
             loaded_policy.kernel.durable_admission_mode,
             config.control_url.as_deref(),
@@ -126,13 +132,18 @@ impl RemoteSessionFactory {
                     })?;
                 Some(DurableAdmissionRuntime::open_remote(
                     identity_path,
+                    &enrolled_receipt_key(&config)?,
                     control_url,
                     control_internal_url,
                     control_token,
                 )?)
             }
             (mode, None) => {
-                open_durable_admission_runtime(mode, local_admission_database.as_deref())?
+                open_durable_admission_runtime(
+                    mode,
+                    local_admission_database.as_deref(),
+                    &enrolled_receipt_key(&config)?,
+                )?
             }
         };
         let lifecycle_policy = config.lifecycle_policy()?;
@@ -149,6 +160,7 @@ impl RemoteSessionFactory {
             manifest_registry,
             runtime_contract_fingerprint,
             durable_admission,
+            kernel_roles,
             session_store_lease,
             resume_hmac_keyring,
             enterprise_provider_registry,
@@ -157,12 +169,7 @@ impl RemoteSessionFactory {
             stop,
         };
         if let Some(approval) = &factory.config.approval {
-            let keypair = factory.kernel_keypair(loaded_policy.kernel.durable_admission_mode)?;
-            let mut kernel = chio_control_plane::build_kernel_with_clock(
-                loaded_policy,
-                &keypair,
-                Arc::new(factory.config.clock.clone()),
-            );
+            let mut kernel = factory.build_session_kernel(loaded_policy)?;
             factory.attach_durable_admission(&mut kernel, dpop_authority.as_ref())?;
             remote_mcp_approval_policy::configure(&mut kernel, approval)?;
         }
@@ -190,33 +197,35 @@ impl RemoteSessionFactory {
         }
         let issuance = loaded_policy.issuance_policy.clone();
         let assurance = loaded_policy.runtime_assurance_policy.clone();
-        let keypair = self.kernel_keypair(loaded_policy.kernel.durable_admission_mode)?;
-        let mut kernel = chio_control_plane::build_kernel_with_clock(
-            loaded_policy,
-            &keypair,
-            Arc::new(self.config.clock.clone()),
-        );
+        let mut kernel = self.build_session_kernel(loaded_policy)?;
         self.attach_durable_admission(&mut kernel, dpop_authority.as_ref())?;
-        self.configure_session_capability_authority(&mut kernel, &keypair, issuance, assurance)?;
+        self.configure_session_capability_authority(&mut kernel, issuance, assurance)?;
         remote_mcp_approval_policy::configure(&mut kernel, approval)?;
         kernel
             .bind_tool_approval_intent(request)
             .map_err(Into::into)
     }
 
-    fn kernel_keypair(
+    /// One session kernel over the operator's kernel role files. With no role
+    /// files the edge refuses; it never mints a kernel key.
+    fn build_session_kernel(
         &self,
-        mode: chio_kernel::admission_operation::DurableAdmissionMode,
-    ) -> Result<Keypair, CliError> {
-        match self.durable_admission.as_ref() {
-            Some(runtime) => Ok(runtime.kernel_keypair()),
-            None if mode == chio_kernel::admission_operation::DurableAdmissionMode::Off => {
-                Ok(Keypair::generate())
-            }
-            None => Err(CliError::cli_other_error(
-                "hosted MCP durable admission runtime is unavailable".to_string(),
-            )),
-        }
+        loaded_policy: chio_control_plane::policy::LoadedPolicy,
+    ) -> Result<ChioKernel, CliError> {
+        let roles = self.kernel_roles.as_ref().ok_or_else(missing_kernel_roles)?;
+        chio_control_plane::build_kernel_with_clock(
+            loaded_policy,
+            roles.kernel_inputs(),
+            Arc::new(self.config.clock.clone()),
+        )
+        .map_err(|error| CliError::cli_other_error(format!("kernel startup refused: {error}")))
+    }
+
+    /// The kernel's Receipt signer for the edge's durable records.
+    pub(super) fn kernel_receipt_signer(&self) -> Option<&KernelReceiptSigner> {
+        self.kernel_roles
+            .as_ref()
+            .map(|roles| roles.receipt_signer())
     }
 
     fn attach_durable_admission(
@@ -243,24 +252,18 @@ impl RemoteSessionFactory {
     fn configure_session_capability_authority(
         &self,
         kernel: &mut ChioKernel,
-        kernel_keypair: &Keypair,
         issuance_policy: Option<chio_control_plane::policy::ReputationIssuancePolicy>,
         runtime_assurance_policy: Option<
             chio_control_plane::policy::RuntimeAssuranceIssuancePolicy,
         >,
     ) -> Result<(), CliError> {
-        configure_capability_authority(
+        configure_capability_issuance_policy(
             kernel,
-            kernel_keypair,
-            self.config.authority_seed_path.as_deref(),
-            self.config.authority_db_path.as_deref(),
+            issuance_policy,
+            runtime_assurance_policy,
             self.config.receipt_db_path.as_deref(),
             self.config.receipt_trust.as_ref(),
             self.config.budget_db_path.as_deref(),
-            None,
-            None,
-            issuance_policy,
-            runtime_assurance_policy,
         )
     }
 
@@ -391,12 +394,7 @@ impl RemoteSessionFactory {
         };
         let upstream_capabilities = upstream_server.upstream_capabilities();
 
-        let kernel_kp = self.kernel_keypair(loaded_policy.kernel.durable_admission_mode)?;
-        let mut kernel = chio_control_plane::build_kernel_with_clock(
-            loaded_policy,
-            &kernel_kp,
-            Arc::new(self.config.clock.clone()),
-        );
+        let mut kernel = self.build_session_kernel(loaded_policy)?;
         configure_receipt_store(
             &mut kernel,
             self.config.receipt_db_path.as_deref(),
@@ -418,7 +416,6 @@ impl RemoteSessionFactory {
         }
         self.configure_session_capability_authority(
             &mut kernel,
-            &kernel_kp,
             issuance_policy,
             runtime_assurance_policy,
         )?;
@@ -475,7 +472,7 @@ impl RemoteSessionFactory {
         edge.attach_upstream_transport(upstream_notification_source.clone());
 
         let approval_redemption =
-            remote_mcp_approvals::ApprovalRedemption::new(&self.config, kernel_kp.public_key())?;
+            remote_mcp_approvals::ApprovalRedemption::new(&self.config, enrolled_receipt_key(&self.config)?)?;
         let (input_tx, input_rx) = mcp_inbox();
         let (event_tx, _) = broadcast::channel::<RemoteSessionEvent>(256);
         let retained_notification_events =
@@ -599,12 +596,7 @@ impl RemoteSessionFactory {
         };
         let upstream_capabilities = upstream_server.upstream_capabilities();
 
-        let kernel_kp = self.kernel_keypair(loaded_policy.kernel.durable_admission_mode)?;
-        let mut kernel = chio_control_plane::build_kernel_with_clock(
-            loaded_policy,
-            &kernel_kp,
-            Arc::new(self.config.clock.clone()),
-        );
+        let mut kernel = self.build_session_kernel(loaded_policy)?;
         configure_receipt_store(
             &mut kernel,
             self.config.receipt_db_path.as_deref(),
@@ -626,7 +618,6 @@ impl RemoteSessionFactory {
         }
         self.configure_session_capability_authority(
             &mut kernel,
-            &kernel_kp,
             issuance_policy,
             runtime_assurance_policy,
         )?;
@@ -715,7 +706,7 @@ impl RemoteSessionFactory {
         });
 
         let approval_redemption =
-            remote_mcp_approvals::ApprovalRedemption::new(&self.config, kernel_kp.public_key())?;
+            remote_mcp_approvals::ApprovalRedemption::new(&self.config, enrolled_receipt_key(&self.config)?)?;
         let (input_tx, input_rx) = mcp_inbox();
         let (event_tx, _) = broadcast::channel::<RemoteSessionEvent>(256);
         let retained_notification_events =
@@ -809,4 +800,13 @@ fn require_authorized_wrapped_command(
                 "the native launch policy does not authorize the wrapped MCP command: {error}"
             ))
         })
+}
+
+/// The kernel's enrolled Receipt key: what a durable admission store binds to.
+fn enrolled_receipt_key(config: &RemoteServeHttpConfig) -> Result<PublicKey, CliError> {
+    config
+        .kernel_roles
+        .as_ref()
+        .map(|roles| roles.receipt.clone())
+        .ok_or_else(missing_kernel_roles)
 }

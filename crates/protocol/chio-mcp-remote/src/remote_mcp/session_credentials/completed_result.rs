@@ -14,7 +14,7 @@ pub(super) struct CompletedResult {
 }
 
 pub(super) fn verify(
-    keypair: &Keypair,
+    keypair: &KernelReceiptSigner,
     call: &CredentialCall,
     message: &Value,
 ) -> Option<CompletedResult> {
@@ -119,7 +119,7 @@ fn verified_nonce(
 }
 
 pub(super) fn verified_receipt(
-    keypair: &Keypair,
+    keypair: &KernelReceiptSigner,
     call: &CredentialCall,
     message: &Value,
 ) -> Option<ChioReceipt> {

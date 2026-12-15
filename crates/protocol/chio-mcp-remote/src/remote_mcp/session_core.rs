@@ -70,8 +70,8 @@ use chio_control_plane::trust_control::{
     self, ChildReceiptQuery, RevocationQuery, ToolReceiptQuery,
 };
 use chio_control_plane::{
-    authority_public_key_from_seed_file, configure_budget_store, configure_capability_authority,
-    configure_receipt_store, configure_revocation_store, durable_admission_sidecar_path,
+    authority_public_key_from_seed_file, configure_budget_store,
+    configure_capability_issuance_policy, configure_receipt_store, configure_revocation_store, durable_admission_sidecar_path,
     enterprise_federation::{
         EnterpriseProviderKind, EnterpriseProviderRecord, EnterpriseProviderRegistry,
     },
@@ -225,6 +225,9 @@ pub struct RemoteServeHttpConfig {
     pub revocation_db_path: Option<PathBuf>,
     pub authority_seed_path: Option<PathBuf>,
     pub authority_db_path: Option<PathBuf>,
+    /// The kernel's role seed files and enrolled keys. Every session kernel
+    /// and the edge's durable records sign with these; none is minted.
+    pub kernel_roles: Option<HostedKernelRoleFiles>,
     pub budget_db_path: Option<PathBuf>,
     pub session_db_path: Option<PathBuf>,
     /// Dedicated, operator-managed HMAC keyring for durable session records.
@@ -276,6 +279,8 @@ struct RemoteSessionFactory {
     manifest_registry: Arc<chio_manifest::VerifiedManifestRegistry>,
     runtime_contract_fingerprint: String,
     durable_admission: Option<DurableAdmissionRuntime>,
+    /// The loaded kernel installation, absent only when no role files were given.
+    kernel_roles: Option<Arc<HostedKernelRoles>>,
     session_store_lease: Option<Arc<RemoteSessionStoreLifecycleLease>>,
     resume_hmac_keyring: Option<Arc<RemoteSessionHmacKeyring>>,
     /// The configured provider registry, bound into every auth contract.
