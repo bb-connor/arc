@@ -39,6 +39,8 @@ use chio_kernel_browser::{
 use chio_kernel_core::Clock;
 
 // The browser crate's test-only subject proof signer, shared rather than copied.
+// It names chio-core-types by its package name, which this crate calls chio_core.
+extern crate chio_core as chio_core_types;
 #[path = "../../../../kernel/chio-kernel-browser/tests/support/proof.rs"]
 mod proof;
 
