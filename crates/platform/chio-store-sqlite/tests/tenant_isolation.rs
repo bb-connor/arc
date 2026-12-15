@@ -124,11 +124,21 @@ fn kernel_keypair() -> Keypair {
     Keypair::from_seed(&[0x51; 32])
 }
 
+fn issuer_keypair() -> Keypair {
+    Keypair::from_seed(&[0x61; 32])
+}
+
+/// Receipt trust pins the kernel key; capability lineage resolves an
+/// independently pinned Capability issuer.
 fn open_store(path: &std::path::Path) -> Result<SqliteReceiptStore, Box<dyn std::error::Error>> {
-    Ok(SqliteReceiptStore::open(
-        path,
-        receipt_trust::receipt_trust(&kernel_keypair())?,
-    )?)
+    let issuers = chio_core::crypto::DisjointRoleKeys::from_pins([(
+        AuthorityRole::Capability,
+        issuer_keypair().public_key(),
+    )])?;
+    Ok(
+        SqliteReceiptStore::open(path, receipt_trust::receipt_trust(&kernel_keypair())?)?
+            .with_export_signer_keys(Arc::new(issuers)),
+    )
 }
 
 fn signed_receipt(id: &str, capability_id: &str, tenant: Option<&str>) -> ChioReceipt {

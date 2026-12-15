@@ -92,6 +92,12 @@ pub fn scope(tools: &[&str]) -> ChioScope {
 pub fn loaded_policy(policy_id: &str) -> TestResult<LoadedRootPolicy> {
     let identity_digest = identity()?.digest()?;
     let ceiling = scope(&["search", "get", "update"]);
+    // A real ML-DSA signature over other bytes stands in until the signing
+    // body exists; the policy key re-signs the body below.
+    let placeholder = policy_keypair().sign_wrapped(
+        chio_core::root_authority::CHIO_ROOT_POLICY_SCHEMA,
+        &chio_core::canonical::CanonicalBytes::from_serializable(&"unsigned root policy")?,
+    )?;
     let value = json!({
         "schema": "chio.root-policy.v1",
         "policy_id": policy_id,
@@ -146,7 +152,7 @@ pub fn loaded_policy(policy_id: &str) -> TestResult<LoadedRootPolicy> {
         "disclosure": { "default": "committed" },
         "valid_from": NOW - 1_000,
         "valid_until": NOW + 100_000,
-        "signature": "00".repeat(64)
+        "signature": placeholder
     });
     let unsigned: RootPolicy = serde_json::from_value(value)?;
     let signature = policy_keypair().sign_wrapped(

@@ -3,6 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use chio_core::{
     capability::{
+        attenuation::{scope_hash, ScopeHash},
         governance::{
             GovernedApprovalDecision, GovernedApprovalToken, GovernedApprovalTokenBody,
             GovernedTransactionIntent,
@@ -61,12 +62,18 @@ impl ToolServerConnection for CostServer {
     }
 }
 
-fn kernel_config(authorities: Arc<KernelAuthorities>) -> KernelConfig {
+/// The kernel pins its own Capability issuer's scope root, so chain binding
+/// resolves the issued grant against an operator-installed root.
+fn kernel_config(
+    authorities: Arc<KernelAuthorities>,
+    issuer: chio_core::KeyId,
+    root: ScopeHash,
+) -> KernelConfig {
     KernelConfig {
         authorities,
         verify_only_keys: Default::default(),
         capability_issuers: Default::default(),
-        capability_trust_roots: Default::default(),
+        capability_trust_roots: [(issuer, root)].into(),
         max_delegation_depth: 5,
         policy_hash: "governed-approval-replay-test".to_string(),
         allow_sampling: false,
@@ -121,8 +128,33 @@ fn governed_dispatch_replay_is_denied_after_store_reopen() {
     let agent = Keypair::generate();
     let subject = agent.public_key();
 
+    let amount = MonetaryAmount {
+        units: 10,
+        currency: "USD".to_string(),
+    };
+    let scope = ChioScope {
+        grants: vec![ToolGrant {
+            server_id: server.to_string(),
+            tool_name: tool.to_string(),
+            operations: vec![Operation::Invoke],
+            constraints: vec![
+                Constraint::GovernedIntentRequired,
+                Constraint::RequireApprovalAbove { threshold_units: 1 },
+            ],
+            max_invocations: None,
+            max_cost_per_invocation: Some(amount.clone()),
+            max_total_cost: Some(MonetaryAmount {
+                units: 100,
+                currency: "USD".to_string(),
+            }),
+            dpop_required: None,
+        }],
+        ..ChioScope::default()
+    };
+    let root = scope_hash(&scope).test_expect("issuer scope root hashes");
+
     let mut first_kernel = ChioKernel::new_with_clock(
-        kernel_config(authorities.clone()),
+        kernel_config(authorities.clone(), issuer.id(), root.clone()),
         chio_test_support::clock::clock(),
     )
     .test_expect("first kernel installs the configured authorities");
@@ -134,34 +166,8 @@ fn governed_dispatch_replay_is_denied_after_store_reopen() {
         SqliteGovernedApprovalReplayStore::open(&path).test_expect("replay store opens"),
     ));
 
-    let amount = MonetaryAmount {
-        units: 10,
-        currency: "USD".to_string(),
-    };
     let capability = first_kernel
-        .issue_capability(
-            &subject,
-            ChioScope {
-                grants: vec![ToolGrant {
-                    server_id: server.to_string(),
-                    tool_name: tool.to_string(),
-                    operations: vec![Operation::Invoke],
-                    constraints: vec![
-                        Constraint::GovernedIntentRequired,
-                        Constraint::RequireApprovalAbove { threshold_units: 1 },
-                    ],
-                    max_invocations: None,
-                    max_cost_per_invocation: Some(amount.clone()),
-                    max_total_cost: Some(MonetaryAmount {
-                        units: 100,
-                        currency: "USD".to_string(),
-                    }),
-                    dpop_required: None,
-                }],
-                ..ChioScope::default()
-            },
-            300,
-        )
+        .issue_capability(&subject, scope, 300)
         .test_expect("capability issues");
     assert_eq!(capability.subject, subject.id());
     assert_eq!(capability.issuer, issuer.id());
@@ -256,7 +262,7 @@ fn governed_dispatch_replay_is_denied_after_store_reopen() {
     drop(first_kernel);
 
     let mut reopened_kernel = ChioKernel::new_with_clock(
-        kernel_config(authorities),
+        kernel_config(authorities, issuer.id(), root),
         chio_test_support::clock::clock(),
     )
     .test_expect("reopened kernel reinstalls the same authorities");

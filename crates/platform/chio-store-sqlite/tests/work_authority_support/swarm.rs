@@ -8,11 +8,12 @@ use chio_core::crypto::{
 use chio_swarm_authority::{
     sign_swarm_continuation_token, sign_swarm_delegation_witness_hop, sign_swarm_join_receipt,
     sign_swarm_revocation_epoch, sign_swarm_route_plan_receipt, sign_swarm_task_graph,
-    sign_swarm_terminal_graph_receipt, SwarmAuthorityBundle, SwarmBudgetAllocation,
-    SwarmBudgetAllocationState, SwarmBudgetPool, SwarmContinuationMode, SwarmContinuationToken,
-    SwarmDelegationWitnessChain, SwarmDelegationWitnessHop, SwarmGraphEdge, SwarmGraphJoin,
-    SwarmGraphNode, SwarmJoinParentReceipt, SwarmJoinReceipt, SwarmRevocationEpoch,
-    SwarmRoutePlanReceipt, SwarmTaskGraph, SwarmTerminalBudgetRollup, SwarmTerminalGraphReceipt,
+    sign_swarm_terminal_graph_receipt, swarm_task_graph_ref, swarm_witness_chain_ref,
+    SwarmAuthorityBundle, SwarmBudgetAllocation, SwarmBudgetAllocationState, SwarmBudgetPool,
+    SwarmContinuationMode, SwarmContinuationToken, SwarmDelegationWitnessChain,
+    SwarmDelegationWitnessHop, SwarmGraphEdge, SwarmGraphJoin, SwarmGraphNode,
+    SwarmJoinParentReceipt, SwarmJoinReceipt, SwarmRevocationEpoch, SwarmRoutePlanReceipt,
+    SwarmTaskGraph, SwarmTerminalBudgetRollup, SwarmTerminalGraphReceipt,
     CHIO_SWARM_BUDGET_POOL_SCHEMA, CHIO_SWARM_CONTINUATION_TOKEN_SCHEMA,
     CHIO_SWARM_DELEGATION_WITNESS_CHAIN_SCHEMA, CHIO_SWARM_JOIN_RECEIPT_SCHEMA,
     CHIO_SWARM_REVOCATION_EPOCH_SCHEMA, CHIO_SWARM_ROUTE_PLAN_RECEIPT_SCHEMA,
@@ -129,7 +130,7 @@ pub fn sample_swarm_bundle() -> Result<SwarmAuthorityBundle, Box<dyn Error>> {
         route_plan_refs: vec!["route-child-a".to_string(), "route-child-b".to_string()],
     };
     sign_task_graph(&mut task_graph)?;
-    let graph_sha256 = canonical_hash(&task_graph)?;
+    let graph_sha256 = swarm_task_graph_ref(&task_graph)?;
     let empty_revoked_subjects = Vec::<String>::new();
     let empty_revoked_task_ids = Vec::<String>::new();
     let revocation_epoch_root_hash =
@@ -346,7 +347,7 @@ pub fn continuation_token(
     witness_chain: Option<&SwarmDelegationWitnessChain>,
 ) -> Result<SwarmContinuationToken, Box<dyn Error>> {
     let witness_chain_ref = witness_chain.map(|chain| chain.chain_id.clone());
-    let witness_chain_sha256 = witness_chain.map(canonical_hash).transpose()?;
+    let witness_chain_sha256 = witness_chain.map(swarm_witness_chain_ref).transpose()?;
     let mut token = SwarmContinuationToken {
         schema: CHIO_SWARM_CONTINUATION_TOKEN_SCHEMA.to_string(),
         token_id: token_id.to_string(),
@@ -660,12 +661,12 @@ pub fn refresh_continuation_graph_digests(
     bundle: &mut SwarmAuthorityBundle,
 ) -> Result<(), Box<dyn Error>> {
     sign_task_graph(&mut bundle.task_graph)?;
-    let graph_sha256 = canonical_hash(&bundle.task_graph)?;
+    let graph_sha256 = swarm_task_graph_ref(&bundle.task_graph)?;
     let mut witness_bindings = BTreeMap::new();
     for chain in &bundle.witness_chains {
         witness_bindings.insert(
             (chain.parent_task_id.as_str(), chain.child_task_id.as_str()),
-            (chain.chain_id.clone(), canonical_hash(chain)?),
+            (chain.chain_id.clone(), swarm_witness_chain_ref(chain)?),
         );
     }
     for token in &mut bundle.continuation_tokens {

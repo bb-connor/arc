@@ -103,8 +103,13 @@ impl Fixture {
     }
 
     /// Open the receipt store under this fixture's pinned Receipt and
-    /// Checkpoint keys.
+    /// Checkpoint keys. Capability lineage resolves the fixture's pinned
+    /// Capability issuer.
     fn open_receipts(&self) -> TestResult<SqliteReceiptStore> {
+        let issuers = chio_core::crypto::DisjointRoleKeys::from_pins([(
+            AuthorityRole::Capability,
+            self.signer.public_key(),
+        )])?;
         let pins = || {
             chio_core::crypto::DisjointRoleKeys::from_pins([
                 (AuthorityRole::Receipt, self.receipt.public_key()),
@@ -119,7 +124,8 @@ impl Fixture {
             self.directory.path().join("receipts.db"),
             chio_kernel::receipt_store::ReceiptTrustSource::fixed(trusted),
         )?
-        .with_checkpoint_signer_keys(Arc::new(pins()?)))
+        .with_checkpoint_signer_keys(Arc::new(pins()?))
+        .with_export_signer_keys(Arc::new(issuers)))
     }
 
     pub fn database(&self) -> PathBuf {
