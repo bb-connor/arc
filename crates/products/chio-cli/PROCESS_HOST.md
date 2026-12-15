@@ -88,24 +88,27 @@ information-flow runtime are refused by this process-host profile.
         {"server_id": "reports", "tool_name": "publish"}
       ],
       "budget_share_bps": 3000
-    },
-    {
-      "id": "publisher",
-      "parent": "editor",
-      "subject_seed_file": "/private/operator/publisher.subject.seed",
-      "tools": [{"server_id": "reports", "tool_name": "publish"}],
-      "budget_share_bps": 1000
     }
   ]
 }
 ```
 
 Parents precede children. The automatically created `root` has the policy's
-default scope. Child and grandchild capabilities carry the original signed
-ancestor evidence and are checked by the process runtime and kernel. Budget
-shares are basis points of the root allocation; a child's share cannot exceed
-its parent's, and sibling shares cannot overallocate their parent. Cancelled
-processes retain their shares and consume their process slots.
+default scope. Child capabilities carry the original signed ancestor evidence
+and are checked by the process runtime and kernel. Budget shares are basis
+points of the root allocation; a child's share cannot exceed its parent's, and
+sibling shares cannot overallocate their parent. A child that omits
+`budget_share_bps` takes its parent's whole budget. Cancelled processes retain
+their shares and consume their process slots.
+
+Only a child of `root` may narrow its parent's tools or set a budget share.
+Below that depth a child must be a plain delegation: its tools equal its
+parent's scope, it sets no budget share, and its parent is itself plain and
+outside an aggregate invocation family. Anything else is refused at
+initialization or spawn with `PROCESS_ATTENUATED_CHILD_TOO_DEEP`, which names
+the reason. Spawned children always carry a share, so only children of `root`
+can spawn. A narrowing hop below `root` needs per-hop scope witnesses that the
+capability format does not carry yet.
 
 Each process identity is an operator-provisioned `subject` role seed file
 named in the host config. The kernel signs with three role seed files:

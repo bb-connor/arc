@@ -136,7 +136,10 @@ pub(super) struct Child {
     /// This child's existing Subject role seed file. The host never creates it.
     pub subject_seed_file: PathBuf,
     pub tools: Vec<Route>,
-    pub budget_share_bps: u16,
+    /// Omitted, the child takes its parent's whole budget (a plain
+    /// delegation when its tools equal its parent's scope).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_share_bps: Option<u16>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -381,8 +384,9 @@ impl Config {
                 || !processes.insert(&child.id)
                 || child.tools.is_empty()
                 || child.tools.len() > 1024
-                || child.budget_share_bps == 0
-                || child.budget_share_bps > 10_000
+                || child
+                    .budget_share_bps
+                    .is_some_and(|share| share == 0 || share > 10_000)
             {
                 return Err(error(
                     "children need unique ids, an earlier parent, tools and a valid budget share",

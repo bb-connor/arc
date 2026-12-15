@@ -162,14 +162,22 @@ impl Service {
                     signer,
                     super::provision::ChildGrant {
                         tools: &template.tools,
-                        budget_share_bps: input.budget_share_bps,
+                        budget_share_bps: Some(input.budget_share_bps),
                     },
                     subject,
                     &self.issuer,
                     &self.manifests,
                 )
-                .map_err(|_| {
-                    ProcessError::Invalid("template cannot attenuate this caller's authority")
+                .map_err(|refusal| match refusal {
+                    // KNOWN GAP: a spawn always carries a budget share, so a
+                    // caller below depth 1 cannot spawn until core has
+                    // per-hop scope witnesses.
+                    super::provision::ChildRefusal::TooDeep(_) => ProcessError::Invalid(
+                        "PROCESS_ATTENUATED_CHILD_TOO_DEEP: a spawned child below delegation depth 1 needs per-hop scope witnesses",
+                    ),
+                    super::provision::ChildRefusal::Failed(_) => {
+                        ProcessError::Invalid("template cannot attenuate this caller's authority")
+                    }
                 })
             },
         )?;
