@@ -1933,12 +1933,8 @@ mod roster_enforcement {
             note: None,
         };
         let authority = TestAuthority::new(Vec::new());
-        build_liability_claim_payout_instruction_artifact(
-            &request,
-            1_700_010_900,
-            policy,
-            &authority.keys(),
-        )
+        let keys = authority.keys();
+        build_liability_claim_payout_instruction_artifact(&request, 1_700_010_900, policy, &keys)
     }
 
     fn stub_payout_receipt_wrapping(
@@ -2048,12 +2044,13 @@ mod roster_enforcement {
         let capital_authority =
             TrustedCapitalAuthority::new(vec![kp.public_key()]).test_unwrap("capital authority");
         let authority = TestAuthority::new(capital_authority.keys().to_vec());
+        let keys = authority.keys();
         build_liability_claim_settlement_instruction_artifact(
             &request,
             1_700_011_100,
             policy,
             &capital_authority,
-            &authority.keys(),
+            &keys,
         )
     }
 
