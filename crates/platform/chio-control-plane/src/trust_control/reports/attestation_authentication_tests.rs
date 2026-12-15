@@ -9,11 +9,13 @@ use chio_appraisal::{
 use chio_core::capability::trust_policy::{AttestationTrustPolicy, AttestationTrustRule};
 use chio_test_support::prelude::*;
 
-fn attestation_signer(authority: &chio_core::crypto::Keypair) -> chio_core::crypto::RoleSigner {
-    chio_core::crypto::RoleSigner::new(
+/// The pins the exported observation verifies under: the fixture
+/// TrustServiceAttestation key only.
+fn attestation_pins() -> chio_core::crypto::DisjointRoleKeys {
+    crate::test_keys::pins(&[(
         chio_core::crypto::AuthorityRole::TrustServiceAttestation,
-        std::sync::Arc::new(authority.clone()),
-    )
+        crate::test_keys::TSA_SEED,
+    )])
 }
 
 fn unsigned_evidence() -> RuntimeAttestationEvidence {
@@ -105,30 +107,27 @@ fn assert_report_is_observation(report: &RuntimeAttestationAppraisalReport) {
 
 #[test]
 fn raw_attestation_export_without_policy_is_only_observation() {
-    let directory = chio_test_support::private_tempdir().test_expect("private export fixture");
-    let seed = directory.path().join("authority.seed");
-    let authority = crate::load_or_create_authority_keypair(&seed)
-        .test_expect("owner provisions local authority");
+    let signer = crate::test_keys::tsa_signer();
+    let attestation = crate::test_keys::public_key(crate::test_keys::TSA_SEED);
     let report = build_signed_runtime_attestation_appraisal_report(
-        &ExportSigners::new(Some(&attestation_signer(&authority)), None),
+        &ExportSigners::new(Some(&signer), None),
         None,
         &unsigned_evidence(),
     )
     .test_expect("signed observation");
-    assert_eq!(report.signer_key, authority.public_key());
-    assert!(report
-        .verify_signature(&authority.public_key())
-        .test_expect("export signature"));
+    assert_eq!(report.signer, attestation.id());
+    report
+        .clone()
+        .verify(&attestation_pins())
+        .test_expect("export signature");
     assert!(!report.body.policy_outcome.trust_policy_configured);
     assert_report_is_observation(&report.body);
 }
 
 #[test]
 fn raw_attestation_export_matching_policy_is_only_observation() {
-    let directory = chio_test_support::private_tempdir().test_expect("private export fixture");
-    let seed = directory.path().join("authority.seed");
-    let authority = crate::load_or_create_authority_keypair(&seed)
-        .test_expect("owner provisions local authority");
+    let signer = crate::test_keys::tsa_signer();
+    let attestation = crate::test_keys::public_key(crate::test_keys::TSA_SEED);
     let evidence = unsigned_evidence();
     let policy = matching_policy();
     let resolved = evidence
@@ -139,14 +138,16 @@ fn raw_attestation_export_matching_policy_is_only_observation() {
         .test_expect("unsigned selectors match the rule");
     assert_eq!(resolved.effective_tier, RuntimeAssuranceTier::Verified);
     let report = build_signed_runtime_attestation_appraisal_report(
-        &ExportSigners::new(Some(&attestation_signer(&authority)), None),
+        &ExportSigners::new(Some(&signer), None),
         Some(&policy),
         &evidence,
     )
     .test_expect("signed observation");
-    assert!(report
-        .verify_signature(&authority.public_key())
-        .test_expect("export signature"));
+    assert_eq!(report.signer, attestation.id());
+    report
+        .clone()
+        .verify(&attestation_pins())
+        .test_expect("export signature");
     assert!(report.body.policy_outcome.trust_policy_configured);
     assert_report_is_observation(&report.body);
 }
@@ -154,13 +155,11 @@ fn raw_attestation_export_matching_policy_is_only_observation() {
 #[test]
 fn raw_attestation_export_import_cannot_restore_authority() {
     for configured in [false, true] {
-        let directory = chio_test_support::private_tempdir().test_expect("private result fixture");
-        let seed = directory.path().join("authority.seed");
-        let authority = crate::load_or_create_authority_keypair(&seed)
-            .test_expect("owner provisions local authority");
+        let signer = crate::test_keys::tsa_signer();
+        let attestation = crate::test_keys::public_key(crate::test_keys::TSA_SEED);
         let policy = matching_policy();
         let signed_result = build_signed_runtime_attestation_appraisal_result(
-            &ExportSigners::new(Some(&attestation_signer(&authority)), None),
+            &ExportSigners::new(Some(&signer), None),
             configured.then_some(&policy),
             &RuntimeAttestationAppraisalResultExportRequest {
                 issuer: "trusted-exporter".to_owned(),
@@ -168,16 +167,17 @@ fn raw_attestation_export_import_cannot_restore_authority() {
             },
         )
         .test_expect("signed observation result");
-        assert_eq!(signed_result.signer_key, authority.public_key());
-        assert!(signed_result
-            .verify_signature(&authority.public_key())
-            .test_expect("result signature"));
+        assert_eq!(signed_result.signer, attestation.id());
+        signed_result
+            .clone()
+            .verify(&attestation_pins())
+            .test_expect("result signature");
         let imported = build_runtime_attestation_appraisal_import_report(
             &RuntimeAttestationAppraisalImportRequest {
                 signed_result,
                 local_policy: RuntimeAttestationImportedAppraisalPolicy {
                     trusted_issuers: vec!["trusted-exporter".to_owned()],
-                    trusted_signer_keys: vec![authority.public_key().to_text()],
+                    trusted_signer_ids: std::collections::BTreeSet::from([attestation.id()]),
                     allowed_verifier_families: vec![AttestationVerifierFamily::AzureMaa],
                     max_result_age_seconds: Some(120),
                     max_evidence_age_seconds: Some(120),
@@ -186,7 +186,9 @@ fn raw_attestation_export_import_cannot_restore_authority() {
                 },
             },
             unix_timestamp_now().test_expect("import time"),
-        );
+            &attestation_pins(),
+        )
+        .test_expect("import report");
         assert_eq!(
             imported.local_policy_outcome.disposition,
             RuntimeAttestationImportDisposition::Reject

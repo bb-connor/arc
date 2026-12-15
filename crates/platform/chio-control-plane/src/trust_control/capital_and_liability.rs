@@ -1485,6 +1485,7 @@ pub(crate) fn build_credit_backtest_report_from_store(
 mod capital_and_liability_tests {
     use super::*;
 
+    use chio_core::crypto::AuthorityRole;
     use chio_test_support::prelude::*;
 
     fn monetary_receipt(receipt_id: &str, subject_key: Option<&str>) -> ExposureLedgerReceiptEntry {
@@ -1537,12 +1538,15 @@ mod capital_and_liability_tests {
         CapitalExecutionRail,
         TrustedCapitalAuthority,
     ) {
-        let treasury = chio_core::crypto::Keypair::generate();
-        let custodian = chio_core::crypto::Keypair::generate();
+        const TREASURY_SEED: u8 = 51;
+        const CUSTODIAN_SEED: u8 = 52;
+        let treasury = crate::test_keys::keypair(TREASURY_SEED);
+        let custodian = crate::test_keys::keypair(CUSTODIAN_SEED);
         let authority_chain = vec![
             CapitalExecutionAuthorityStep::signed(
                 CapitalExecutionRole::OperatorTreasury,
-                &treasury,
+                &treasury.public_key().id(),
+                &crate::test_keys::role_signer(TREASURY_SEED, AuthorityRole::Subject),
                 9,
                 30,
                 None,
@@ -1550,7 +1554,8 @@ mod capital_and_liability_tests {
             .test_unwrap(),
             CapitalExecutionAuthorityStep::signed(
                 CapitalExecutionRole::Custodian,
-                &custodian,
+                &custodian.public_key().id(),
+                &crate::test_keys::role_signer(CUSTODIAN_SEED, AuthorityRole::Subject),
                 9,
                 30,
                 None,
@@ -1594,8 +1599,7 @@ mod capital_and_liability_tests {
     fn capital_envelope_refuses_chain_signed_outside_trusted_capital_authority() {
         let (authority_chain, window, rail, _) = capital_authority_fixture();
         let foreign =
-            TrustedCapitalAuthority::new(vec![chio_core::crypto::Keypair::generate().public_key()])
-                .test_unwrap();
+            TrustedCapitalAuthority::new(vec![crate::test_keys::public_key(53)]).test_unwrap();
 
         let error =
             validate_capital_execution_envelope(&authority_chain, &window, &rail, 10, &foreign)

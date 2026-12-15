@@ -1502,44 +1502,8 @@ mod behavioral_signing_custody_tests;
 #[cfg(test)]
 mod underwriting_and_support_tests {
     use super::*;
-    use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     use chio_test_support::prelude::*;
-
-    fn unique_temp_path(prefix: &str, extension: &str) -> std::path::PathBuf {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .test_unwrap()
-            .as_nanos();
-        std::env::temp_dir().join(format!("{prefix}-{nonce}.{extension}"))
-    }
-
-    #[test]
-    fn behavioral_feed_signer_uses_local_db_seed_after_replica_snapshot() {
-        let directory = chio_test_support::private_tempdir().test_unwrap();
-        let source_path = directory.path().join("source.sqlite3");
-        let follower_path = directory.path().join("follower.sqlite3");
-        let source = SqliteCapabilityAuthority::open(&source_path).test_unwrap();
-        let follower = SqliteCapabilityAuthority::open(&follower_path).test_unwrap();
-        let follower_local_key = follower.local_keypair().test_unwrap();
-
-        let anchor = source
-            .initialize_replication("local-custody-test")
-            .test_unwrap();
-        follower.pin_replication_anchor(&anchor).test_unwrap();
-        source.rotate().test_unwrap();
-        let snapshot = source.signed_snapshot().test_unwrap();
-        assert!(follower.apply_signed_snapshot(&snapshot).test_unwrap());
-        assert!(follower.current_keypair().is_err());
-
-        let signing_key =
-            load_behavioral_feed_signing_keypair(None, Some(&follower_path)).test_unwrap();
-        assert_eq!(signing_key.public_key(), follower_local_key.public_key());
-
-        let _ = fs::remove_file(source_path);
-        let _ = fs::remove_file(follower_path);
-    }
 
     #[test]
     fn underwriting_compliance_evidence_rejects_subject_mismatch() {
@@ -1593,12 +1557,11 @@ mod underwriting_and_support_tests {
         chio_kernel::receipt_store::ReceiptTrustController,
         SqliteReceiptStore,
     ) {
-        use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
+        use chio_core::crypto::AuthorityRole;
         use chio_kernel::receipt_store::{ReceiptTrustController, TrustedKernelKeys};
 
-        let key = Keypair::from_seed(&[71; 32]).public_key();
-        let pins =
-            DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, key.clone())]).test_unwrap();
+        let key = crate::test_keys::public_key(71);
+        let pins = crate::test_keys::pins(&[(AuthorityRole::Receipt, 71)]);
         let (controller, receipt_trust) =
             ReceiptTrustController::new(TrustedKernelKeys::new([key], &pins).test_unwrap());
         let path = directory.join("receipts.sqlite3");
@@ -1682,23 +1645,37 @@ mod underwriting_and_support_tests {
         .test_unwrap();
         assert!(error
             .to_string()
-            .contains("requires --authority-seed-file or --authority-db"));
+            .contains(TRUST_SERVICE_ATTESTATION_UNAVAILABLE));
+    }
+
+    #[test]
+    fn a_missing_attestation_signer_leaves_the_receipt_selection_current() {
+        let directory = chio_test_support::private_tempdir().test_unwrap();
+        let (config, _, store) = minimal_trust_service_config(directory.path());
+        let selection = ReportReceiptTrust::select(&store, &config.receipt_trust).test_unwrap();
+        let feed_error = super::super::reports::build_signed_behavioral_feed(
+            &store,
+            None,
+            &ExportSigners::new(None, None),
+            &BehavioralFeedQuery {
+                read_context: Some(chio_kernel::ReceiptReadContext::admin_service()),
+                ..BehavioralFeedQuery::default()
+            },
+            &config.receipt_trust,
+        )
+        .err()
+        .test_unwrap();
+        assert!(feed_error
+            .to_string()
+            .contains(TRUST_SERVICE_ATTESTATION_UNAVAILABLE));
+        selection.current().test_unwrap();
     }
 
     #[test]
     fn signing_authority_cannot_replace_withdrawn_receipt_enrollment() {
         let directory = chio_test_support::private_tempdir().test_unwrap();
-        let (mut config, controller, store) = minimal_trust_service_config(directory.path());
-        let path = directory.path().join("authority.sqlite3");
-        let local = SqliteCapabilityAuthority::open(&path)
-            .test_unwrap()
-            .local_keypair()
-            .test_unwrap();
-        config.authority_db_path = Some(path);
-        let signer =
-            load_behavioral_feed_signing_keypair(None, config.authority_db_path.as_deref())
-                .test_unwrap();
-        assert_eq!(signer.public_key(), local.public_key());
+        let (config, controller, store) = minimal_trust_service_config(directory.path());
+        let attestation = crate::test_keys::tsa_signer();
 
         let selected = ReportReceiptTrust::select(&store, &config.receipt_trust).test_unwrap();
         controller.withdraw().test_unwrap();
@@ -1709,7 +1686,7 @@ mod underwriting_and_support_tests {
         let error = build_signed_underwriting_policy_input(
             &store,
             None,
-            &ExportSigners::new(None, None),
+            &ExportSigners::new(Some(&attestation), None),
             None,
             &UnderwritingPolicyInputQuery {
                 capability_id: Some("cap-underwriting-read".into()),
@@ -1720,57 +1697,5 @@ mod underwriting_and_support_tests {
         .err()
         .test_unwrap();
         assert!(error.to_string().contains("TrustedKernelSetEmpty"));
-    }
-
-    #[test]
-    fn enrolled_receipt_keys_do_not_mask_malformed_signing_custody() {
-        let directory = chio_test_support::private_tempdir().test_unwrap();
-        let (mut config, _, store) = minimal_trust_service_config(directory.path());
-        let path = directory.path().join("bad.seed");
-        crate::write_private_file_atomically(&path, b"invalid-seed").test_unwrap();
-        config.authority_seed_path = Some(path);
-        let selection = ReportReceiptTrust::select(&store, &config.receipt_trust).test_unwrap();
-        let error =
-            load_behavioral_feed_signing_keypair(config.authority_seed_path.as_deref(), None)
-                .err()
-                .test_unwrap();
-        let report_error = build_signed_underwriting_policy_input(
-            &store,
-            None,
-            &ExportSigners::new(None, None),
-            None,
-            &UnderwritingPolicyInputQuery {
-                capability_id: Some("cap-underwriting-read".into()),
-                ..Default::default()
-            },
-            &config.receipt_trust,
-        )
-        .err()
-        .test_unwrap();
-        assert!(!error.to_string().is_empty());
-        assert_eq!(report_error.to_string(), error.to_string());
-        selection.current().test_unwrap();
-    }
-
-    #[test]
-    fn enrolled_receipt_keys_do_not_override_dual_signing_sources() {
-        let directory = chio_test_support::private_tempdir().test_unwrap();
-        let (mut config, _, store) = minimal_trust_service_config(directory.path());
-        config.authority_seed_path = Some(unique_temp_path("chio-trusted-kernel-seed", "yaml"));
-        config.authority_db_path = Some(unique_temp_path("chio-trusted-kernel-db", "sqlite"));
-        let error = build_signed_underwriting_policy_input(
-            &store,
-            None,
-            &ExportSigners::new(None, None),
-            None,
-            &UnderwritingPolicyInputQuery {
-                capability_id: Some("cap-underwriting-read".into()),
-                ..Default::default()
-            },
-            &config.receipt_trust,
-        )
-        .err()
-        .test_unwrap();
-        assert!(error.to_string().contains("not both"));
     }
 }

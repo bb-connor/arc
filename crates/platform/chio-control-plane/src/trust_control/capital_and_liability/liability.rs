@@ -1430,9 +1430,9 @@ fn build_liability_claim_settlement_receipt_artifact(
 #[cfg(test)]
 mod roster_enforcement {
     use super::*;
-    use std::sync::Arc;
+    use crate::test_keys;
 
-    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey, RoleSigner, Signer};
+    use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey, RoleSigner};
     use chio_core::receipt::lineage::{SignedExportEnvelope, SignedExportPayload};
     use chio_kernel::{
         CapitalExecutionRailKind, CreditLossLifecycleSummary, LiabilityClaimSettlementRoleBinding,
@@ -1447,24 +1447,21 @@ mod roster_enforcement {
         "lca-96d5df5192950bcfbd3d140286c79347d800dce8d945dffd4da9752530e9a038";
 
     const CAPABILITY_SEED: u8 = 41;
-    const ATTESTATION_SEED: u8 = 42;
     const FACILITY_PROVIDER_SEED: u8 = 43;
 
-    /// The fixture signer for `schema_id`, in the role the schema table
-    /// registers for it. One key per role, pinned by `TestAuthority`.
-    fn role_signer(schema_id: &str) -> RoleSigner {
-        let role = chio_core::crypto::registered_wrapper_schema_role(schema_id)
+    /// Sign `body` in the role the schema table registers for it: the
+    /// fixture attestation key for TrustServiceAttestation, otherwise the
+    /// fixture Capability key. `TestAuthority` pins both.
+    fn sign_export<T: SignedExportPayload + Clone>(body: T) -> SignedExportEnvelope<T> {
+        let role = chio_core::crypto::registered_wrapper_schema_role(T::SCHEMA_ID)
             .test_unwrap("fixture schema has a registered role");
         let seed = if role == AuthorityRole::TrustServiceAttestation {
-            ATTESTATION_SEED
+            test_keys::TSA_SEED
         } else {
             CAPABILITY_SEED
         };
-        RoleSigner::new(role, Arc::new(Keypair::from_seed(&[seed; 32])))
-    }
-
-    fn sign_export<T: SignedExportPayload + Clone>(body: T) -> SignedExportEnvelope<T> {
-        SignedExportEnvelope::sign(body, &role_signer(T::SCHEMA_ID)).test_unwrap("sign export")
+        SignedExportEnvelope::sign(body, &test_keys::schema_signer(seed, T::SCHEMA_ID))
+            .test_unwrap("sign export")
     }
 
     /// The runtime authority the fixtures are signed under.
@@ -1476,13 +1473,8 @@ mod roster_enforcement {
 
     impl TestAuthority {
         fn new(capital_principals: Vec<PublicKey>) -> Self {
-            let attestation_signer = RoleSigner::new(
-                AuthorityRole::TrustServiceAttestation,
-                Arc::new(Keypair::from_seed(&[ATTESTATION_SEED; 32])),
-            );
-            let attestation = attestation_signer
-                .public_key()
-                .test_unwrap("attestation public key");
+            let attestation_signer = test_keys::tsa_signer();
+            let attestation = test_keys::public_key(test_keys::TSA_SEED);
             Self {
                 attestation_signer,
                 attestation,
@@ -1491,11 +1483,7 @@ mod roster_enforcement {
         }
 
         fn keys(&self) -> LiabilityVerificationKeys<'_> {
-            let capability = DisjointRoleKeys::from_pins([(
-                AuthorityRole::Capability,
-                Keypair::from_seed(&[CAPABILITY_SEED; 32]).public_key(),
-            )])
-            .test_unwrap("capability pins");
+            let capability = test_keys::pins(&[(AuthorityRole::Capability, CAPABILITY_SEED)]);
             LiabilityVerificationKeys::new(
                 Box::new(capability),
                 &self.attestation,
@@ -1578,7 +1566,7 @@ mod roster_enforcement {
                     mixed_currency_book: false,
                     confidence: CreditScorecardConfidence::High,
                     band: CreditScorecardBand::Prime,
-                    overall_score: 0.95,
+                    overall_score_ppm: chio_core::ppm::Ppm::from_const(950_000),
                     anomaly_count: 0,
                     probationary: false,
                 },
@@ -1672,12 +1660,12 @@ mod roster_enforcement {
                 mixed_currency_book: false,
                 confidence: CreditScorecardConfidence::High,
                 band: CreditScorecardBand::Prime,
-                overall_score: 0.95,
+                overall_score_ppm: chio_core::ppm::Ppm::from_const(950_000),
                 anomaly_count: 0,
                 probationary: false,
             },
             reputation: CreditScorecardReputationContext {
-                effective_score: 0.95,
+                effective_score_ppm: chio_core::ppm::Ppm::from_const(950_000),
                 probationary: false,
                 resolved_tier: None,
                 imported_signal_count: 0,
@@ -1722,7 +1710,7 @@ mod roster_enforcement {
                     mixed_currency_book: false,
                     confidence: CreditScorecardConfidence::High,
                     band: CreditScorecardBand::Prime,
-                    overall_score: 0.95,
+                    overall_score_ppm: chio_core::ppm::Ppm::from_const(950_000),
                     anomaly_count: 0,
                     probationary: false,
                 },
@@ -2019,7 +2007,7 @@ mod roster_enforcement {
         policy: &RosterPolicy,
     ) -> Result<LiabilityClaimSettlementInstructionArtifact, CliError> {
         let payout_receipt = stub_payout_receipt_wrapping(adjudication);
-        let kp = Keypair::from_seed(&[FACILITY_PROVIDER_SEED; 32]);
+        let kp = test_keys::keypair(FACILITY_PROVIDER_SEED);
         let facility_provider_id = kp.public_key().id().to_hex();
         let request = LiabilityClaimSettlementInstructionIssueRequest {
             payout_receipt,
@@ -2185,11 +2173,7 @@ mod roster_enforcement {
     }
 
     fn capability_only() -> DisjointRoleKeys {
-        DisjointRoleKeys::from_pins([(
-            AuthorityRole::Capability,
-            Keypair::from_seed(&[CAPABILITY_SEED; 32]).public_key(),
-        )])
-        .test_unwrap("capability pins")
+        test_keys::pins(&[(AuthorityRole::Capability, CAPABILITY_SEED)])
     }
 
     #[test]
