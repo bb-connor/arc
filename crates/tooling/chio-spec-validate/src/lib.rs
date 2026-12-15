@@ -585,12 +585,32 @@ mod tests {
     }
 
     #[test]
-    fn receipt_inclusion_proof_schema_accepts_supported_checkpoint_algorithms() {
+    fn receipt_inclusion_proof_schema_accepts_an_ml_dsa_checkpoint_statement() {
         let schema_path =
             workspace_schema_path("chio-transparency/v1/receipt-inclusion-proof.schema.json");
         let schema = load_json(&schema_path)
             .unwrap_or_else(|error| panic!("load transparency schema: {error}"));
-        let algorithm_values = [
+        let document = transparency_document(
+            "chio.checkpoint_statement.v1",
+            1,
+            Some(json!(format!("0x{}", "3".repeat(64)))),
+        );
+        validate_value(
+            &schema_path,
+            &schema,
+            Path::new("<ml-dsa-checkpoint>"),
+            &document,
+        )
+        .unwrap_or_else(|error| panic!("ML-DSA checkpoint statement must validate: {error}"));
+    }
+
+    #[test]
+    fn receipt_inclusion_proof_schema_refuses_classical_checkpoint_keys_and_signatures() {
+        let schema_path =
+            workspace_schema_path("chio-transparency/v1/receipt-inclusion-proof.schema.json");
+        let schema = load_json(&schema_path)
+            .unwrap_or_else(|error| panic!("load transparency schema: {error}"));
+        let classical_pairs = [
             ("a".repeat(64), "b".repeat(128)),
             (
                 format!("p256:04{}", "a".repeat(128)),
@@ -612,120 +632,23 @@ mod tests {
                     "d".repeat(6618)
                 ),
             ),
-            (
-                format!(
-                    "hybrid:p256:04{}:{}:p256+mldsa65",
-                    "a".repeat(128),
-                    "c".repeat(3904)
-                ),
-                format!(
-                    "hybrid:p256:{}:{}:p256+mldsa65",
-                    "b".repeat(142),
-                    "d".repeat(6618)
-                ),
-            ),
+            ("a".repeat(64), ml_dsa_signature_text()),
+            (ml_dsa_public_key_text(), "b".repeat(128)),
         ];
 
-        for (kernel_key, signature) in algorithm_values {
-            let log_id = format!("local-log-{}", "a".repeat(64));
-            let document = json!({
-                "schema": "chio.transparency.receipt-inclusion-proof.v1",
-                "proof_id": "proof-1",
-                "log_id": log_id,
-                "artifact_ref": "1".repeat(64),
-                "root_hash": "2".repeat(64),
-                "leaf_hash": "2".repeat(64),
-                "tree_size": 1,
-                "leaf_index": 0,
-                "checkpoint": format!("{log_id}:1"),
-                "inclusion_path": [],
-                "verified_at": 1,
-                "checkpoint_statement": {
-                    "body": {
-                        "schema": "chio.checkpoint_statement.v1",
-                        "checkpoint_seq": 1,
-                        "batch_start_seq": 1,
-                        "batch_end_seq": 1,
-                        "tree_size": 1,
-                        "merkle_root": format!("0x{}", "2".repeat(64)),
-                        "issued_at": 1,
-                        "kernel_key": kernel_key,
-                        "chain_root": format!("0x{}", "3".repeat(64))
-                    },
-                    "signature": signature
-                }
-            });
-            validate_value(
-                &schema_path,
-                &schema,
-                Path::new("<supported-checkpoint-algorithm>"),
-                &document,
-            )
-            .unwrap_or_else(|error| {
-                panic!("supported checkpoint algorithm must validate: {error}")
-            });
-        }
-    }
-
-    #[test]
-    fn receipt_inclusion_proof_schema_rejects_mismatched_or_malformed_algorithm_envelopes() {
-        let schema_path =
-            workspace_schema_path("chio-transparency/v1/receipt-inclusion-proof.schema.json");
-        let schema = load_json(&schema_path)
-            .unwrap_or_else(|error| panic!("load transparency schema: {error}"));
-        let invalid_pairs = [
-            (
-                format!("p256:{}", "a".repeat(130)),
-                format!("p256:{}", "b".repeat(141)),
-            ),
-            (
-                format!(
-                    "hybrid:{}:{}:p256+mldsa65",
-                    "a".repeat(64),
-                    "c".repeat(3904)
-                ),
-                format!(
-                    "hybrid:{}:{}:p256+mldsa65",
-                    "b".repeat(128),
-                    "d".repeat(6618)
-                ),
-            ),
-        ];
-
-        for (kernel_key, signature) in invalid_pairs {
-            let log_id = format!("local-log-{}", "a".repeat(64));
-            let document = json!({
-                "schema": "chio.transparency.receipt-inclusion-proof.v1",
-                "proof_id": "proof-1",
-                "log_id": log_id,
-                "artifact_ref": "1".repeat(64),
-                "root_hash": "2".repeat(64),
-                "leaf_hash": "2".repeat(64),
-                "tree_size": 1,
-                "leaf_index": 0,
-                "checkpoint": format!("{log_id}:1"),
-                "inclusion_path": [],
-                "verified_at": 1,
-                "checkpoint_statement": {
-                    "body": {
-                        "schema": "chio.checkpoint_statement.v1",
-                        "checkpoint_seq": 1,
-                        "batch_start_seq": 1,
-                        "batch_end_seq": 1,
-                        "tree_size": 1,
-                        "merkle_root": format!("0x{}", "2".repeat(64)),
-                        "issued_at": 1,
-                        "kernel_key": kernel_key,
-                        "chain_root": format!("0x{}", "3".repeat(64))
-                    },
-                    "signature": signature
-                }
-            });
+        for (kernel_key, signature) in classical_pairs {
+            let mut document = transparency_document(
+                "chio.checkpoint_statement.v1",
+                1,
+                Some(json!(format!("0x{}", "3".repeat(64)))),
+            );
+            document["checkpoint_statement"]["body"]["kernel_key"] = json!(kernel_key);
+            document["checkpoint_statement"]["signature"] = json!(signature);
             assert!(matches!(
                 validate_value(
                     &schema_path,
                     &schema,
-                    Path::new("<invalid-checkpoint-algorithm>"),
+                    Path::new("<classical-checkpoint>"),
                     &document
                 ),
                 Err(ValidateError::SchemaViolation(_, _, _))
@@ -869,7 +792,7 @@ mod tests {
             "tree_size": 1,
             "merkle_root": format!("0x{}", "2".repeat(64)),
             "issued_at": 1,
-            "kernel_key": "a".repeat(64)
+            "kernel_key": ml_dsa_public_key_text()
         });
         if let Some(chain_root) = chain_root {
             body["chain_root"] = chain_root;
@@ -889,9 +812,19 @@ mod tests {
             "verified_at": 1,
             "checkpoint_statement": {
                 "body": body,
-                "signature": "b".repeat(128)
+                "signature": ml_dsa_signature_text()
             }
         })
+    }
+
+    /// `pk1.` text with the fixed ML-DSA-87 public key length.
+    fn ml_dsa_public_key_text() -> String {
+        format!("pk1.{}", "A".repeat(3456))
+    }
+
+    /// `sig1.` text with the fixed ML-DSA-87 signature length.
+    fn ml_dsa_signature_text() -> String {
+        format!("sig1.{}", "A".repeat(6170))
     }
 
     fn file_uri(path: &Path) -> String {
