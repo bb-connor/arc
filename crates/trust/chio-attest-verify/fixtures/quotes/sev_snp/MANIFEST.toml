@@ -16,7 +16,7 @@ role = "positive"
 role_tag = "amd-sev-snp-bound-vcek"
 note = "Bound to KERNEL_SEED=[9;32], RECEIPT_ROOT=[8;32]; VCEK chain."
 size_bytes = 864
-sha256 = "af17e0635c244ade9930b87050d56bc756f3cd174f28b0678938e7febf0f81ae"
+sha256 = "2f621d25e75bbe5ddb13369a79a0d562f887c2570ef11c7a0e434f898ba75150"
 
 [[fixture]]
 path = "positive/sev_snp_kernel_seed_09_root_08_vlek.bin"
@@ -24,7 +24,7 @@ role = "positive"
 role_tag = "amd-sev-snp-bound-vlek"
 note = "Same binding as default positive; VLEK chain."
 size_bytes = 864
-sha256 = "dc554ded778caee6e4c62c6913472a4201ae3ce9f05974f3856ea7f4b30efd3f"
+sha256 = "7967fb7d294239a428d8662cfadaf0269b3d33431d2c4e31f0616b955c46cc6d"
 
 [[fixture]]
 path = "positive/sev_snp_kernel_seed_09_root_08_vmpl1.bin"
@@ -32,7 +32,7 @@ role = "positive"
 role_tag = "amd-sev-snp-bound-vmpl1"
 note = "Bound; VMPL=1 to exercise the VMPL range guard."
 size_bytes = 864
-sha256 = "96fbaf30ef09191cd4c3227e708143ab2574e97e31539f2e7dd0fd4d8fe828ec"
+sha256 = "0862a427a8848a0d601a9fdd0de2c39b4a9820659c8f9a6894260728f4adac21"
 
 [[fixture]]
 path = "positive/sev_snp_kernel_seed_09_root_08_alt_sig.bin"
@@ -40,7 +40,7 @@ role = "positive"
 role_tag = "amd-sev-snp-bound-alt-sig-byte"
 note = "Bound; alternate signature trailing byte exercises envelope tail."
 size_bytes = 864
-sha256 = "ae36538f818d7c8528712db5d0e05a31edf0a79e788b8d8d6bff09dcce3378e7"
+sha256 = "35cdd781ada71ddd370d1a359b1ffbfcf1e1b99363a2844f78dcbe76e192acc8"
 
 [[fixture]]
 path = "negative/sev_snp_report_data_unbound.bin"
@@ -48,7 +48,7 @@ role = "negative"
 role_tag = "amd-sev-snp-report-data-mismatch"
 note = "report_data bound to a different kernel key plus receipt root."
 size_bytes = 864
-sha256 = "9f3be33e65d2bd0fbdccb9fe79d205b8b9049944549e34ba8bca4a9bac565680"
+sha256 = "e71b1c44acc1c86f269c3e55d174282241de94d3afb3378dc0349d2cd2ddfee1"
 
 [[fixture]]
 path = "negative/sev_snp_mismatched_launch_digest.bin"
@@ -56,7 +56,7 @@ role = "negative"
 role_tag = "amd-sev-snp-launch-digest-mismatch"
 note = "Bound report_data; envelope measurement is not the pinned launch digest."
 size_bytes = 864
-sha256 = "400d069a488e314363c89d8793897800947c583e44569459f2a6bae3f84a72be"
+sha256 = "b0a0762b9cc820759b9a7b0fb08c1fbc733f8508a48144ab3a83d5c329bee4ac"
 
 [[fixture]]
 path = "negative/sev_snp_stale_tcb_marker.bin"
@@ -64,7 +64,7 @@ role = "negative"
 role_tag = "amd-sev-snp-stale-tcb-marker"
 note = "Bound; reported_tcb is the documented stale-marker (0)."
 size_bytes = 864
-sha256 = "edd82b112ef330c3f77355a6d3fa235c685a6854fdfaab934be3c6f47802f8ee"
+sha256 = "42cacb17cf0606ef16e71bcf3425adcfd7073470852560db26321850998b5869"
 
 [[fixture]]
 path = "negative/sev_snp_sig_algo_key_select_mismatch.bin"
@@ -72,5 +72,5 @@ role = "negative"
 role_tag = "amd-sev-snp-sig-algo-key-select-mismatch"
 note = "Bound; sig_algo says VCEK but key_select says VLEK."
 size_bytes = 864
-sha256 = "3e8aacaf6a89f77aac14721aa2e3032365b3211266211ce09a0fb1e0f08cf630"
+sha256 = "c4621643ca30b25ca2285dfbafc359b4b50e7131e9b2cfb1aaae78819be4d770"
 

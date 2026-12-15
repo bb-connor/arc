@@ -39,10 +39,9 @@ pub struct Web3ChainExternalAddresses {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Web3ChainContractAddresses {
-    pub root_registry_address: String,
+    pub anchor_registry_address: String,
     pub escrow_address: String,
     pub bond_vault_address: String,
-    pub identity_registry_address: String,
     pub price_resolver_address: String,
 }
 
@@ -258,8 +257,8 @@ fn ensure_planned_contract_addresses(
     addresses: &Web3ChainContractAddresses,
 ) -> Result<(), Web3ContractError> {
     ensure_evm_address(
-        &addresses.root_registry_address,
-        "web3_chain_configuration.deployments.planned_contract_addresses.root_registry_address",
+        &addresses.anchor_registry_address,
+        "web3_chain_configuration.deployments.planned_contract_addresses.anchor_registry_address",
     )?;
     ensure_evm_address(
         &addresses.escrow_address,
@@ -268,10 +267,6 @@ fn ensure_planned_contract_addresses(
     ensure_evm_address(
         &addresses.bond_vault_address,
         "web3_chain_configuration.deployments.planned_contract_addresses.bond_vault_address",
-    )?;
-    ensure_evm_address(
-        &addresses.identity_registry_address,
-        "web3_chain_configuration.deployments.planned_contract_addresses.identity_registry_address",
     )?;
     ensure_evm_address(
         &addresses.price_resolver_address,
@@ -283,8 +278,8 @@ fn ensure_deployed_contract_addresses(
     addresses: &Web3ChainContractAddresses,
 ) -> Result<(), Web3ContractError> {
     ensure_evm_address(
-        &addresses.root_registry_address,
-        "web3_chain_configuration.deployments.deployed_contract_addresses.root_registry_address",
+        &addresses.anchor_registry_address,
+        "web3_chain_configuration.deployments.deployed_contract_addresses.anchor_registry_address",
     )?;
     ensure_evm_address(
         &addresses.escrow_address,
@@ -293,10 +288,6 @@ fn ensure_deployed_contract_addresses(
     ensure_evm_address(
         &addresses.bond_vault_address,
         "web3_chain_configuration.deployments.deployed_contract_addresses.bond_vault_address",
-    )?;
-    ensure_evm_address(
-        &addresses.identity_registry_address,
-        "web3_chain_configuration.deployments.deployed_contract_addresses.identity_registry_address",
     )?;
     ensure_evm_address(
         &addresses.price_resolver_address,

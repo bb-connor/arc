@@ -19,16 +19,17 @@ fn usd(units: u64) -> MonetaryAmount {
 pub(super) fn fixture_terms(
     seller: &Keypair,
     finding: &Finding,
-    raw_finding: &str,
-    profile_envelope_sha256: &str,
+    profile_ref: SignedBodyRef,
 ) -> Result<SignedFindingMarketTerms, Box<dyn Error>> {
+    let finding_artifact_ref =
+        chio_finding::verify_finding(finding, &finding.issuer, &role_keys()?)?;
     let mut terms = FindingMarketTerms {
         schema: FINDING_MARKET_TERMS_SCHEMA_V1.to_string(),
         terms_id: String::new(),
         finding_id: finding.finding_id.clone(),
-        finding_artifact_sha256: sha256_hex(raw_finding.as_bytes()),
+        finding_artifact_ref,
         listing_id: "finding-listing-01".to_string(),
-        seller: seller.public_key(),
+        seller: seller.public_key().id(),
         backing_requirement: FindingBackingRequirement {
             base_finding_stake: usd(50),
             maximum_sale_exposure: usd(450),
@@ -40,7 +41,7 @@ pub(super) fn fixture_terms(
         audit_epoch_length_secs: 604_800,
         audit_eligible: true,
         decision_rule_refs: vec!["decision/replay-v1".to_string()],
-        verifier_profile_envelope_sha256: profile_envelope_sha256.to_string(),
+        verifier_profile_ref: profile_ref,
         challenge_bond_limits: vec![FindingChallengeBondLimit {
             guarantee_class: FindingGuaranteeClass::DeterministicReplay,
             min_bond: usd(10),
@@ -51,7 +52,7 @@ pub(super) fn fixture_terms(
         expires_at: 1_900_000_000,
     };
     terms.terms_id = compute_terms_id(&terms)?;
-    Ok(SignedExportEnvelope::sign(terms, seller)?)
+    sign_as(terms, seller)
 }
 
 pub(super) fn fixture_fee_schedule(
@@ -67,7 +68,7 @@ pub(super) fn fixture_fee_schedule(
         slashable: true,
     };
     let requirement_sha256 = sha256_hex(&canonical_json_bytes(&listing_requirement)?);
-    let schedule = SignedExportEnvelope::sign(
+    let schedule = sign_as(
         OpenMarketFeeScheduleArtifact {
             schema: OPEN_MARKET_FEE_SCHEDULE_ARTIFACT_SCHEMA.to_owned(),
             fee_schedule_id: "finding-verifier-schedule".to_owned(),
@@ -122,20 +123,18 @@ fn rebind_mutated_requirement(
         .ok_or("listing requirement missing")?;
     mutate(requirement);
     let requirement_sha256 = sha256_hex(&canonical_json_bytes(&*requirement)?);
-    snapshot.fee_schedule = SignedExportEnvelope::sign(
+    snapshot.fee_schedule = sign_as(
         snapshot.fee_schedule.body.clone(),
         &fx.fee_schedule_authority,
     )?;
     let mut backing = snapshot.backing.body.clone();
     backing.fee_requirement_sha256 = requirement_sha256;
-    backing.fee_schedule_envelope_sha256 = signed_envelope_sha256(&snapshot.fee_schedule)?;
+    backing.fee_schedule_ref = snapshot.fee_schedule.body_ref()?;
     backing.allocation_id = compute_allocation_id(&backing)?;
-    snapshot.backing = SignedExportEnvelope::sign(backing, &keypair(4))?;
+    snapshot.backing = sign_as(backing, &keypair(4))?;
     snapshot.store_snapshot.body.allocation_id = snapshot.backing.body.allocation_id.clone();
-    snapshot.store_snapshot.body.backing_envelope_sha256 =
-        signed_envelope_sha256(&snapshot.backing)?;
-    snapshot.store_snapshot =
-        SignedExportEnvelope::sign(snapshot.store_snapshot.body.clone(), &keypair(4))?;
+    snapshot.store_snapshot.body.backing_ref = snapshot.backing.body_ref()?;
+    snapshot.store_snapshot = sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
     Ok(())
 }
 
@@ -162,8 +161,7 @@ fn bond_ref_must_resolve_through_the_signed_store_snapshot() -> TestResult {
         .as_mut()
         .ok_or("bond snapshot missing")?;
     snapshot.store_snapshot.body.bond_ref = "bond:different-requirement".to_string();
-    snapshot.store_snapshot =
-        SignedExportEnvelope::sign(snapshot.store_snapshot.body.clone(), &keypair(4))?;
+    snapshot.store_snapshot = sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
 
     let draft = verify_finding_evidence(&fx.raw_finding, &trust, &evidence)?;
     let facet = bond_facet(&draft)?;
@@ -211,12 +209,10 @@ fn locked_allocation_must_include_the_base_finding_stake() -> TestResult {
     let mut backing = snapshot.backing.body.clone();
     backing.locked_amount.units = 450;
     backing.allocation_id = compute_allocation_id(&backing)?;
-    snapshot.backing = SignedExportEnvelope::sign(backing, &keypair(4))?;
+    snapshot.backing = sign_as(backing, &keypair(4))?;
     snapshot.store_snapshot.body.allocation_id = snapshot.backing.body.allocation_id.clone();
-    snapshot.store_snapshot.body.backing_envelope_sha256 =
-        signed_envelope_sha256(&snapshot.backing)?;
-    snapshot.store_snapshot =
-        SignedExportEnvelope::sign(snapshot.store_snapshot.body.clone(), &keypair(4))?;
+    snapshot.store_snapshot.body.backing_ref = snapshot.backing.body_ref()?;
+    snapshot.store_snapshot = sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
     assert_bond_failure(
         &fx,
         &evidence,
@@ -249,7 +245,7 @@ fn backing_must_name_the_exact_signed_fee_schedule() -> TestResult {
         .as_mut()
         .ok_or("bond snapshot missing")?;
     snapshot.fee_schedule.body.note = Some("different signed schedule".to_owned());
-    snapshot.fee_schedule = SignedExportEnvelope::sign(
+    snapshot.fee_schedule = sign_as(
         snapshot.fee_schedule.body.clone(),
         &fx.fee_schedule_authority,
     )?;
@@ -267,17 +263,15 @@ fn unsupported_collateral_policy_cannot_qualify_bond_backing() -> TestResult {
     let mut terms = snapshot.terms.body.clone();
     terms.backing_requirement.collateral_policy = "external-custodian-v1".to_string();
     terms.terms_id = compute_terms_id(&terms)?;
-    snapshot.terms = SignedExportEnvelope::sign(terms, &keypair(2))?;
+    snapshot.terms = sign_as(terms, &keypair(2))?;
 
     let mut backing = snapshot.backing.body.clone();
-    backing.terms_envelope_sha256 = signed_envelope_sha256(&snapshot.terms)?;
+    backing.terms_ref = snapshot.terms.body_ref()?;
     backing.allocation_id = compute_allocation_id(&backing)?;
-    snapshot.backing = SignedExportEnvelope::sign(backing, &keypair(4))?;
+    snapshot.backing = sign_as(backing, &keypair(4))?;
     snapshot.store_snapshot.body.allocation_id = snapshot.backing.body.allocation_id.clone();
-    snapshot.store_snapshot.body.backing_envelope_sha256 =
-        signed_envelope_sha256(&snapshot.backing)?;
-    snapshot.store_snapshot =
-        SignedExportEnvelope::sign(snapshot.store_snapshot.body.clone(), &keypair(4))?;
+    snapshot.store_snapshot.body.backing_ref = snapshot.backing.body_ref()?;
+    snapshot.store_snapshot = sign_as(snapshot.store_snapshot.body.clone(), &keypair(4))?;
 
     assert_bond_failure(&fx, &evidence, "backing_requirement.collateral_policy")
 }
