@@ -55,6 +55,17 @@ the enabled tenant with `FOR SHARE`. Snapshot reads use repeatable-read
 transactions. Worker transitions use a preliminary enabled-tenant read, then
 the security-definer function locks and rechecks that tenant during the effect.
 
+## Database link
+
+The PostgreSQL link uses sqlx's own TLS configuration on rustls's aws-lc
+provider. Chio verifies the server certificate and host name (`verify-full`).
+The client prefers the `X25519MLKEM768` hybrid group and can still negotiate a
+classical group if the server offers nothing else; sqlx gives no way to read
+the negotiated group, so the store cannot refuse a classical key exchange. Run
+PostgreSQL on a private network or a local socket, and build it against
+OpenSSL 3.5 or later so it offers `X25519MLKEM768`. See
+`docs/security/database-transport.md`.
+
 ## Journal and domain invariants
 
 Aggregate append serializes event identity and aggregate identity. An exact
