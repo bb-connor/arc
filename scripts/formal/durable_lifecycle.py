@@ -1,15 +1,31 @@
-"""Validate the bounded real-port lifecycle fixture, including its signed evidence.
+"""Validate the bounded real-port lifecycle fixture and the form of its signed evidence.
+
+This checker does NOT verify the ML-DSA-87 receipt signatures. The Rust emitter
+(durable_lifecycle_trace_links_commits_effects_and_signed_receipts in
+crates/platform/chio-control-plane/src/security/active_response/tests/lifecycle_trace.rs)
+verifies every receipt under the pinned key before it writes the trace. Here each
+signature is checked only for its sig1 text form. The trace's receipt_signer key id
+must match its pk1 key, computed exactly as chio_core_types::crypto::key_id::of_public_key
+does, and every receipt's signer and canonical signing bytes must match.
 
 This test key is public. Passing this checker is regression evidence, not a
 production attestation or proof that an untrusted artifact actually ran Rust.
 """
+import base64
 import hashlib
 import json
-from cryptography.exceptions import InvalidSignature
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+import re
 
-FIXTURE_SIGNER = "ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c"
 SCENARIOS = {"happy", "effect_ack_loss", "receipt_ack_loss"}
+PUBLIC_KEY_PREFIX = "pk1."
+PUBLIC_KEY_LEN = 2592
+SIGNATURE_PREFIX = "sig1."
+SIGNATURE_LEN = 4627
+KEY_ID_DOMAIN = b"chio.key-id.v1\0"
+PUBLIC_KEY_KIND = b"pk1\0"
+BASE64URL = re.compile(r"[A-Za-z0-9_-]+")
+SIGNATURE_CHECK = ("sig1 text form, signer key id and canonical signing bytes only; "
+                   "the Rust emitter verifies each ML-DSA-87 signature, this checker does not")
 
 
 def require(condition, message):
@@ -35,18 +51,37 @@ def canonical_fixture(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
-def signed_receipt(entry, evidence_id):
+def decode_text(text, prefix, length, what):
+    """Decode canonical prefix-tagged unpadded base64url text of an exact byte length."""
+    require(isinstance(text, str) and text.startswith(prefix), f"{what} is not {prefix} text")
+    encoded = text[len(prefix):]
+    require(BASE64URL.fullmatch(encoded) is not None, f"{what} is not unpadded base64url")
+    raw = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+    require(len(raw) == length, f"{what} is not {length} bytes")
+    require(base64.urlsafe_b64encode(raw).rstrip(b"=").decode() == encoded, f"{what} text is not canonical")
+    return raw
+
+
+def key_id(public_key):
+    """chio_core_types::crypto::key_id::of_public_key: SHA-256(domain || pk1 kind || key)."""
+    return hashlib.sha256(KEY_ID_DOMAIN + PUBLIC_KEY_KIND + public_key).hexdigest()
+
+
+def receipt_signer(signer):
+    require(isinstance(signer, dict) and set(signer) == {"key_id", "public_key"}, "unexpected receipt signer fields")
+    public_key = decode_text(signer["public_key"], PUBLIC_KEY_PREFIX, PUBLIC_KEY_LEN, "receipt signer key")
+    require(signer["key_id"] == key_id(public_key), "receipt signer key id does not name its key")
+    return signer["key_id"]
+
+
+def signed_receipt(entry, evidence_id, signer):
     require(set(entry) == {"signing_bytes", "signature"}, "unexpected receipt fields")
+    decode_text(entry["signature"], SIGNATURE_PREFIX, SIGNATURE_LEN, "receipt signature")
     raw = bytes.fromhex(entry["signing_bytes"])
-    try:
-        Ed25519PublicKey.from_public_bytes(bytes.fromhex(FIXTURE_SIGNER)).verify(
-            bytes.fromhex(entry["signature"]), raw)
-    except InvalidSignature as error:
-        raise ValueError("invalid receipt signature") from error
     signed = json.loads(raw)
     require(canonical_fixture(signed) == raw, "noncanonical receipt signing bytes")
     outer = signed["body"]
-    require(outer["kernel_key"] == FIXTURE_SIGNER, "receipt signer mismatch")
+    require(outer["signer"] == signer, "receipt signer mismatch")
     metadata = outer["metadata"]
     body = metadata["active_defense_body"]
     require(metadata["active_defense_evidence_id"] == evidence_id, "signed evidence id mismatch")
@@ -63,7 +98,7 @@ def receipt_transition(record):
     return record.get("effect_transition_id") or record["transition_id"]
 
 
-def validate_scenario(name, trace, validate_runtime_trace):
+def validate_scenario(name, trace, validate_runtime_trace, signer):
     require(set(trace) == {"snapshot", "snapshot_canonical", "committed_snapshots", "events", "commands", "receipts"}, "unexpected scenario fields")
     snapshot, events = trace["snapshot"], trace["events"]
     raw = bytes.fromhex(trace["snapshot_canonical"])
@@ -112,7 +147,7 @@ def validate_scenario(name, trace, validate_runtime_trace):
     require(set(commands) == {(planned["effect_id"], "apply"), (planned["effect_id"], "remove")}, "missing native command")
     require(commands[planned["effect_id"], "apply"]["request"]["expected_version_hash"] == planned["observed_base_version_hash"]
             and commands[planned["effect_id"], "remove"]["request"]["expected_version_hash"] == commands[planned["effect_id"], "apply"]["result"]["resulting_version_hash"], "native command version chain mismatch")
-    receipts = {key: signed_receipt(value, key) for key, value in trace["receipts"].items()}
+    receipts = {key: signed_receipt(value, key, signer) for key, value in trace["receipts"].items()}
     transitions = {receipt_transition(m["record"]): m for m in mutations}
     require(len(transitions) == len(mutations), "duplicate mutation transition")
     committed, persisted, external, restarts = {}, {}, {}, []
@@ -234,15 +269,17 @@ def validate_scenario(name, trace, validate_runtime_trace):
         require(persisted[mutations[0]["record"]["transition_id"]][0] < restarts[0] < first_effect, "receipt lost acknowledgement was not recovered across restart")
     else:
         require(committed[applied["generation"]][0] < restarts[0], "happy restart precedes activation")
-    return dict(generations=len(committed), signed_receipts=len(receipts), native_commands=len(commands), restarts=len(restarts))
+    return dict(generations=len(committed), signed_receipts=len(receipts), receipt_signature_check=SIGNATURE_CHECK,
+                native_commands=len(commands), restarts=len(restarts))
 
 
 def validate_durable_trace(document, validate_runtime_trace):
-    require(set(document) == {"schema", "scope", "scenarios"}, "unexpected durable trace fields")
+    require(set(document) == {"schema", "scope", "scenarios", "receipt_signer"}, "unexpected durable trace fields")
     require(document.get("schema") == "chio.response-durable-trace.v1", "unsupported durable trace schema")
     require(set(document["scenarios"]) == SCENARIOS, "incomplete durable scenario inventory")
     try:
-        return {name: validate_scenario(name, trace, validate_runtime_trace)
+        signer = receipt_signer(document["receipt_signer"])
+        return {name: validate_scenario(name, trace, validate_runtime_trace, signer)
                 for name, trace in document["scenarios"].items()}
     except (KeyError, TypeError, IndexError) as error:
         raise ValueError(f"malformed durable trace: {error}") from error
