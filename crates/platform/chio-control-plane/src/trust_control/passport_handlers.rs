@@ -699,6 +699,41 @@ pub(crate) async fn handle_create_passport_challenge(
     .into_response()
 }
 
+/// Refusal reason for a passport verification with no verifier policy.
+const PASSPORT_VERIFICATION_MISSING_POLICY: &str =
+    "passport verification requires a verifier policy";
+/// Refusal reason for a passport credential issued outside this service.
+const PASSPORT_FOREIGN_ISSUER: &str =
+    "passport credential issuer is not a trust-control Capability authority key";
+
+/// The resolver a presentation verifies under: this service's own authority
+/// keys, each pinned for `Capability`. A credential whose issuer is any other
+/// key is refused with a named 400 before verification; a pinned federated
+/// issuer set is not supported.
+fn own_capability_issuer_keys(
+    state: &TrustServiceState,
+    presentation: &PassportPresentationResponse,
+) -> Result<DisjointRoleKeys, Response> {
+    let authority_keys = resolve_public_oid4vp_verifier_trusted_public_keys(
+        &state.config,
+        &state.config.authority_clock(),
+    )
+    .map_err(|error| plain_http_error(StatusCode::CONFLICT, &error.to_string()))?;
+    for credential in &presentation.passport.credentials {
+        let issuer = DidChio::from_str(&credential.unsigned.issuer)
+            .map_err(|_| plain_http_error(StatusCode::BAD_REQUEST, PASSPORT_FOREIGN_ISSUER))?;
+        if !authority_keys.iter().any(|key| &key.id() == issuer.key_id()) {
+            return Err(plain_http_error(StatusCode::BAD_REQUEST, PASSPORT_FOREIGN_ISSUER));
+        }
+    }
+    DisjointRoleKeys::from_pins(
+        authority_keys
+            .into_iter()
+            .map(|key| (AuthorityRole::Capability, key)),
+    )
+    .map_err(|error| plain_http_error(StatusCode::CONFLICT, &error.to_string()))
+}
+
 /// Verifies a challenge presentation at `now`. With an `admission`, the
 /// prepared partner door admits at the same instant and the challenge is then
 /// consumed; without one nothing is consumed.
@@ -726,26 +761,30 @@ fn verify_passport_challenge_payload(
             ));
         }
     };
-    if resolved_policy
-        .as_ref()
-        .is_some_and(|policy| policy.require_active_lifecycle)
-        && state.config.passport_statuses_file.is_none()
-    {
+    let Some(resolved_policy) = resolved_policy else {
+        return Err(plain_http_error(
+            StatusCode::BAD_REQUEST,
+            PASSPORT_VERIFICATION_MISSING_POLICY,
+        ));
+    };
+    if resolved_policy.require_active_lifecycle && state.config.passport_statuses_file.is_none() {
         return Err(plain_http_error(
             StatusCode::CONFLICT,
             "passport verifier policy requires active lifecycle enforcement, but the trust-control service is missing --passport-statuses-file",
         ));
     }
-    let mut verification = match verify_passport_presentation_response_with_policy(
+    let issuer_keys = own_capability_issuer_keys(state, &payload.presentation)?;
+    let mut verification = match verify_passport_presentation_response(
         &payload.presentation,
-        expected_challenge,
+        challenge,
+        &resolved_policy,
+        &issuer_keys,
         now,
-        resolved_policy.as_ref(),
-        policy_source,
     ) {
         Ok(verification) => verification,
         Err(error) => return Err(plain_http_error(StatusCode::FORBIDDEN, &error.to_string())),
     };
+    verification.policy_source = policy_source;
     match resolve_passport_lifecycle_for_service(&state.config, &payload.presentation.passport, now)
     {
         Ok(lifecycle) => {
@@ -1586,33 +1625,31 @@ pub(crate) async fn execute_federated_issue(
             ))
         }
     };
-    if resolved_policy.is_none() {
+    let Some(resolved_policy) = resolved_policy else {
         return Err(plain_http_error(
             StatusCode::BAD_REQUEST,
             "federated issuance requires an embedded or stored verifier policy",
         ));
-    }
-    if resolved_policy
-        .as_ref()
-        .is_some_and(|policy| policy.require_active_lifecycle)
-        && state.config.passport_statuses_file.is_none()
-    {
+    };
+    if resolved_policy.require_active_lifecycle && state.config.passport_statuses_file.is_none() {
         return Err(plain_http_error(
             StatusCode::CONFLICT,
             "passport verifier policy requires active lifecycle enforcement, but the trust-control service is missing --passport-statuses-file",
         ));
     }
 
-    let mut verification = match verify_passport_presentation_response_with_policy(
+    let issuer_keys = own_capability_issuer_keys(state, &payload.presentation)?;
+    let mut verification = match verify_passport_presentation_response(
         &payload.presentation,
-        Some(&payload.expected_challenge),
+        &payload.expected_challenge,
+        &resolved_policy,
+        &issuer_keys,
         now,
-        resolved_policy.as_ref(),
-        policy_source,
     ) {
         Ok(verification) => verification,
         Err(error) => return Err(plain_http_error(StatusCode::FORBIDDEN, &error.to_string())),
     };
+    verification.policy_source = policy_source;
     match resolve_passport_lifecycle_for_service(&state.config, &payload.presentation.passport, now)
     {
         Ok(lifecycle) => {
