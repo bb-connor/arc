@@ -152,7 +152,6 @@
     "crates/platform/chio-control-plane/src/security/response_simulation.rs",
     "crates/platform/chio-control-plane/src/signed_input.rs",
     "crates/platform/chio-control-plane/src/signing_custody.rs",
-    "crates/platform/chio-control-plane/src/trust_control/cluster_and_reports.rs",
     "crates/platform/chio-control-plane/src/trust_control/config_and_public.rs",
     "crates/platform/chio-control-plane/src/trust_control/finding_admission_view.rs",
     "crates/platform/chio-control-plane/src/trust_control/finding_challenge_coordinator.rs",
@@ -5763,6 +5762,7 @@
     ],
     "crates/kernel/chio-runtime-core/src/buyer/proof_package.rs": [
       "proof_package_contains_signed_receipt::from_value",
+      "proof_package_governance_receipt_ref::from_value",
       "proof_package_receipt_subject::from_value"
     ],
     "crates/kernel/chio-runtime-core/src/computer/branches/records.rs": [
@@ -8103,6 +8103,16 @@
       "readers": [
         {
           "reader": "proof_package_contains_signed_receipt",
+          "decoders": [
+            "from_value"
+          ],
+          "apis": [
+            "serde_json::from_value"
+          ],
+          "checked": true
+        },
+        {
+          "reader": "proof_package_governance_receipt_ref",
           "decoders": [
             "from_value"
           ],
@@ -15026,11 +15036,6 @@
           "64 * 1024 * 1024"
         ]
       ],
-      "retained_typed_conversions": []
-    },
-    "crates/platform/chio-control-plane/src/trust_control/cluster_and_reports.rs": {
-      "contract": "Explicit test include fragment or inline test module. Readers consume fixture output, not production ingress; module inclusion was reviewed. The decoder cases now live in the child visibility_and_quorum test module.",
-      "migrations": [],
       "retained_typed_conversions": []
     },
     "crates/platform/chio-control-plane/src/trust_control/config_and_public.rs": {
@@ -22011,12 +22016,15 @@
       "attach_signature::shared-reader::crates/sdk/chio-binding-helpers/src/signing.rs::verified",
       "body::original-json-reader::UntrustedJsonText",
       "sign_json::shared-reader::crates/sdk/chio-binding-helpers/src/signing.rs::body",
+      "sign_json_with_seed::shared-reader::crates/sdk/chio-binding-helpers/src/signing.rs::sign_json",
       "signing_input::shared-reader::crates/sdk/chio-binding-helpers/src/signing.rs::body",
       "verified::shared-reader::crates/sdk/chio-binding-helpers/src/signing.rs::body",
       "verify_json::shared-reader::crates/sdk/chio-binding-helpers/src/signing.rs::verified"
     ],
     "crates/sdk/chio-bindings-ffi/src/lib.rs": [
       "chio_canonicalize_json::shared-reader::crates/sdk/chio-binding-helpers/src/canonical.rs::canonicalize_json_str",
+      "chio_sign_json::shared-reader::crates/sdk/chio-binding-helpers/src/signing.rs::sign_json_with_seed",
+      "chio_signing_input::shared-reader::crates/sdk/chio-binding-helpers/src/signing.rs::signing_input",
       "chio_verify_capability_json::shared-reader::crates/sdk/chio-binding-helpers/src/capability.rs::verify_capability_json",
       "chio_verify_json::shared-reader::crates/sdk/chio-binding-helpers/src/signing.rs::verify_json",
       "chio_verify_receipt_json::shared-reader::crates/sdk/chio-binding-helpers/src/receipt.rs::verify_receipt_json",
@@ -22909,12 +22917,13 @@
     "crates/sdk/chio-binding-helpers/src/signing.rs": {
       "baseline_kind": "raw-input-baseline",
       "baseline_contract_sha256": "16e47be434c6365e1aa520e63ca8c243ea21059266292d8b4beae272d039e48e",
-      "source_sha256": "b466662ce8f4f868d185144d2f921479968f31066cf27c27086999d91490ef59",
+      "source_sha256": "13e883236a20152da3fcf6f7a47acbaeb454cf72c1b728f0bef82cc66bf67112",
       "bound_source_sha256": "d8fb28de38318787470167710626a62ad1241ab3e89b0846fa47483d8c8aab11",
       "ingress": [
         "attach_signature::shared-reader::crates/sdk/chio-binding-helpers/src/signing.rs::verified",
         "body::original-json-reader::UntrustedJsonText",
         "sign_json::shared-reader::crates/sdk/chio-binding-helpers/src/signing.rs::body",
+        "sign_json_with_seed::shared-reader::crates/sdk/chio-binding-helpers/src/signing.rs::sign_json",
         "signing_input::shared-reader::crates/sdk/chio-binding-helpers/src/signing.rs::body",
         "verified::shared-reader::crates/sdk/chio-binding-helpers/src/signing.rs::body",
         "verify_json::shared-reader::crates/sdk/chio-binding-helpers/src/signing.rs::verified"

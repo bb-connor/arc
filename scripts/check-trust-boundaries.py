@@ -257,22 +257,37 @@ def production(path):
     )
 
 
-# `#[cfg(test)] #[path = "..."] mod name;` compiles the named file only in
-# test builds, whatever the file is called.
-CFG_TEST_PATH_MODULE = re.compile(
-    r'#\[cfg\(test\)\]\s*(?:#\[[^\]]*\]\s*)*?#\[path\s*=\s*"([^"]+)"\]\s*'
-    r'(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*;'
+# A module declaration with its attribute block: `#[cfg(test)]`, an optional
+# `#[path = "..."]` and any other attributes, in any order, then `mod name;`.
+MODULE_DECLARATION = re.compile(
+    r'(?P<attributes>(?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?mod\s+(?P<name>\w+)\s*;'
 )
+PATH_ATTRIBUTE = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
 
 
 def cfg_test_path_modules(root, paths):
-    """Files that only a cfg(test) #[path] module declaration includes."""
+    """Files that only a `#[cfg(test)]` module declaration includes.
+
+    A `#[path]` attribute names the file directly. Without one, a lib.rs,
+    main.rs or mod.rs declares children beside itself and any other file
+    declares them in the directory named after it.
+    """
     test_only = set()
     for path in paths:
         if path.suffix != ".rs":
             continue
-        for match in CFG_TEST_PATH_MODULE.finditer(path.read_text()):
-            test_only.add((path.parent / match.group(1)).resolve())
+        base = path.parent if path.name in {"lib.rs", "main.rs", "mod.rs"} else path.parent / path.stem
+        for match in MODULE_DECLARATION.finditer(path.read_text()):
+            attributes = match.group("attributes")
+            if "#[cfg(test)]" not in attributes:
+                continue
+            named = PATH_ATTRIBUTE.search(attributes)
+            if named:
+                candidates = (path.parent / named.group(1),)
+            else:
+                name = match.group("name")
+                candidates = (base / f"{name}.rs", base / name / "mod.rs")
+            test_only.update(candidate.resolve() for candidate in candidates if candidate.is_file())
     return test_only
 
 
