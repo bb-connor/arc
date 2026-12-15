@@ -218,7 +218,8 @@ fn checked_claim(
                         &receipt,
                         snapshot.live,
                         snapshot.capability_keys,
-                    )?.source_matches(
+                    )?
+                    .source_matches(
                         &mut connection.prepare(TOOL_SOURCE_PROJECTION_SQL)?,
                         source,
                         &raw,

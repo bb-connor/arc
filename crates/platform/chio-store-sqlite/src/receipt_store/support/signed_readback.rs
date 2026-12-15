@@ -1,7 +1,7 @@
+use chio_core::crypto::RoleKeyResolver;
 use chio_core::receipt::lineage::{
     ReceiptLineageStatement, SignedExportEnvelope, SignedExportPayload,
 };
-use chio_core::crypto::RoleKeyResolver;
 use chio_kernel::receipt_store::{ReceiptTrustError, TrustedKernelKeys};
 use serde::de::DeserializeOwned;
 
@@ -24,13 +24,9 @@ pub(crate) fn verify_signed_export<T>(
 where
     T: SignedExportPayload + Clone,
 {
-    envelope
-        .clone()
-        .verify(keys)
-        .map(|_| ())
-        .map_err(|error| {
-            ReceiptStoreError::Conflict(format!("signed export verification failed: {error}"))
-        })
+    envelope.clone().verify(keys).map(|_| ()).map_err(|error| {
+        ReceiptStoreError::Conflict(format!("signed export verification failed: {error}"))
+    })
 }
 
 /// Recheck persisted economy artifacts before reports or workflow comparisons
@@ -62,10 +58,7 @@ impl SqliteReceiptStore {
     /// no snapshot's signed token is accepted on the strength of the issuer
     /// key it names.
     #[must_use]
-    pub fn with_export_signer_keys(
-        mut self,
-        keys: Arc<dyn RoleKeyResolver + Send + Sync>,
-    ) -> Self {
+    pub fn with_export_signer_keys(mut self, keys: Arc<dyn RoleKeyResolver + Send + Sync>) -> Self {
         self.export_signer_keys = Some(keys);
         self
     }

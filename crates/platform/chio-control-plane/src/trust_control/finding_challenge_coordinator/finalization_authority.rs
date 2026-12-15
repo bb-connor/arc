@@ -20,11 +20,7 @@ impl FindingChallengeCoordinator {
             .map_err(|error| ChallengeCoordinatorError::ChallengeStore(error.to_string()))?
             .ok_or(ChallengeCoordinatorError::EffectIntentUnfenced)?;
         let expected = sha256_hex(
-            root_intent_commitment(
-                liability_key,
-                &verified.enforcement().penalty_ref,
-            )
-            .as_bytes(),
+            root_intent_commitment(liability_key, &verified.enforcement().penalty_ref).as_bytes(),
         );
         if root.kind != FindingEffectIntentKind::RootIntent
             || root.liability_key.as_deref() != Some(liability_key)

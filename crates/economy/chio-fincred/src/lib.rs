@@ -9,13 +9,13 @@ pub use domains::{
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use chio_core_types::Ppm;
 use chio_core_types::{
     capability::{governance::ProvenanceEvidenceClass, scope::MonetaryAmount},
     crypto::KeyId,
     receipt::lineage::{SignedBodyRef, SignedExportEnvelope},
 };
 use serde::{Deserialize, Serialize};
-use chio_core_types::Ppm;
 
 pub const MAX_I_JSON_SAFE_INTEGER: u64 = (1 << 53) - 1;
 pub const FINANCIAL_CREDENTIAL_SCHEMA_CREDIT_SCORECARD_V1: &str =

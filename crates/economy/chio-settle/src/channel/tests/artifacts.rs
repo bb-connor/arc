@@ -63,12 +63,7 @@ fn funding_evidence_binds_terms_event_operator_asset_and_finality() -> Result<()
     let authority_key = Keypair::from_seed(&[11; 32]);
     let body = funding_body();
     let evidence = SignedChannelFundingEvidenceV1 {
-        authority_signature: sign_as(
-            &body,
-            "funding-authority".to_owned(),
-            4,
-            &authority_key,
-        )?,
+        authority_signature: sign_as(&body, "funding-authority".to_owned(), 4, &authority_key)?,
         body,
     };
     let trust = funding_authority(&authority_key, 1_500, &evidence.body);
@@ -259,8 +254,14 @@ fn open_digest_graph_binds_funding_and_immutable_bound_timing() -> Result<(), Ch
         )?,
         body: intent_body,
     };
-    let verified_intent =
-        verify_channel_open_intent(&intent, &funding, &authority, &policy, &trust, &channel_keys())?;
+    let verified_intent = verify_channel_open_intent(
+        &intent,
+        &funding,
+        &authority,
+        &policy,
+        &trust,
+        &channel_keys(),
+    )?;
 
     let acknowledgement_body = ChannelFundingAcknowledgementBodyV1 {
         schema: CHANNEL_FUNDING_ACKNOWLEDGEMENT_SCHEMA.to_owned(),
@@ -394,7 +395,15 @@ fn open_digest_graph_binds_funding_and_immutable_bound_timing() -> Result<(), Ch
         &payee_key,
     )?;
     assert_eq!(
-        verify_channel_open_intent(&mutable_tier, &funding, &authority, &policy, &trust, &channel_keys()).err(),
+        verify_channel_open_intent(
+            &mutable_tier,
+            &funding,
+            &authority,
+            &policy,
+            &trust,
+            &channel_keys()
+        )
+        .err(),
         Some(ChannelError::AuthorityVerification)
     );
     Ok(())

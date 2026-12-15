@@ -25,8 +25,8 @@ use chio_kernel::admission_operation::{
 use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_kernel::{
     AuthorityProfile, ChioKernel, KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
-    KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection,
-    Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
+    KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection, Verdict,
+    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
 use chio_runtime_core::{
@@ -280,7 +280,10 @@ fn kernel_receipt_key() -> Keypair {
 fn kernel_receipt_trust() -> Result<ReceiptTrustSource, Box<dyn std::error::Error>> {
     let receipt = kernel_receipt_key().public_key();
     let enrolled = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, receipt.clone())])?;
-    Ok(ReceiptTrustSource::fixed(TrustedKernelKeys::new([receipt], &enrolled)?))
+    Ok(ReceiptTrustSource::fixed(TrustedKernelKeys::new(
+        [receipt],
+        &enrolled,
+    )?))
 }
 
 fn kernel_config() -> Result<KernelConfig, Box<dyn std::error::Error>> {

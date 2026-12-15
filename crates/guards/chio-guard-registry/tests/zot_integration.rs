@@ -7,11 +7,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use chio_guard_registry::{
-    load_guard_with_policy, GuardArtifactConfig, GuardCache, GuardLoadEventResult,
-    GuardLoadSource, GuardModuleExpectation, GuardNetworkState, GuardOciRef,
-    GuardOfflineLoadError, GuardOfflineLoadRequest, GuardPublishArtifact,
-    GuardPublishArtifactInput, GuardPublishRef, GuardPullRequest, GuardRegistryClient,
-    GuardRegistryConfig, GuardRegistryError, RegistryCredentials, Sha256Digest,
+    load_guard_with_policy, GuardArtifactConfig, GuardCache, GuardLoadEventResult, GuardLoadSource,
+    GuardModuleExpectation, GuardNetworkState, GuardOciRef, GuardOfflineLoadError,
+    GuardOfflineLoadRequest, GuardPublishArtifact, GuardPublishArtifactInput, GuardPublishRef,
+    GuardPullRequest, GuardRegistryClient, GuardRegistryConfig, GuardRegistryError,
+    RegistryCredentials, Sha256Digest,
 };
 use common::{Publisher, NAME, PUBLISHER_SEED, VERSION};
 use testcontainers::core::{IntoContainerPort, WaitFor};

@@ -87,7 +87,9 @@ fn repair_is_idempotent_when_watermark_already_covers_boundary(
         })?;
     }
 
-    let store = std::sync::Arc::new(SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys)?);
+    let store = std::sync::Arc::new(
+        SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys)?,
+    );
     let blocker = rusqlite::Connection::open(&path)?;
     blocker.execute_batch("BEGIN IMMEDIATE")?;
     let repairing = std::sync::Arc::clone(&store);

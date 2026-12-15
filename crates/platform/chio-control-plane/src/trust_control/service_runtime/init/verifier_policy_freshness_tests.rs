@@ -185,10 +185,8 @@ struct Holder {
 impl Holder {
     fn new() -> Result<Self, Box<dyn std::error::Error>> {
         let now = unix_timestamp_now()?;
-        let signer = crate::test_keys::role_signer(
-            HOLDER_SEED,
-            chio_core::crypto::AuthorityRole::Subject,
-        );
+        let signer =
+            crate::test_keys::role_signer(HOLDER_SEED, chio_core::crypto::AuthorityRole::Subject);
         let scorecard = chio_reputation::compute_local_scorecard(
             &crate::test_keys::key_id(HOLDER_SEED).to_hex(),
             now,

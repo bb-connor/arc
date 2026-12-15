@@ -135,11 +135,11 @@ impl SealDelegationBody {
             None if revoke => return Err(refused("a revoke names its delegation")),
             _ => {}
         }
-        if !self.scopes.iter().map(String::as_str).eq(self
-            .key_class
-            .scopes()
+        if !self
+            .scopes
             .iter()
-            .copied())
+            .map(String::as_str)
+            .eq(self.key_class.scopes().iter().copied())
         {
             return Err(refused("scope set is not exactly the key class's set"));
         }

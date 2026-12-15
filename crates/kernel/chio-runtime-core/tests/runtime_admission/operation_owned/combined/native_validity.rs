@@ -189,11 +189,8 @@ fn native_runtime_deadline_includes_the_verified_bilateral_capability_lease() ->
                 Ok(DsseSignature {
                     keyid: key.public_key().id(),
                     sig: encoding.encode(
-                        key.sign_exempt(
-                            chio_core_types::crypto::ExemptFormat::DssePae,
-                            &preimage,
-                        )?
-                        .as_bytes(),
+                        key.sign_exempt(chio_core_types::crypto::ExemptFormat::DssePae, &preimage)?
+                            .as_bytes(),
                     ),
                 })
             })
@@ -297,7 +294,10 @@ fn native_runtime_deadline_includes_every_selected_signed_time_bound() -> TestRe
                 )?,
                 fixture.binding.clone(),
             )
-            .with_runtime_trust_input(SignedExportEnvelope::sign(trust, &operator_signer(&verifier))?, keys),
+            .with_runtime_trust_input(
+                SignedExportEnvelope::sign(trust, &operator_signer(&verifier))?,
+                keys,
+            ),
         );
         let kernel = fixture.kernel(SharedHook(hook.clone()), true, false)?;
         let response = kernel.evaluate_tool_call_blocking(&fixture.request)?;

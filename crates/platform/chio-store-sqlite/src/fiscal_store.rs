@@ -8,8 +8,7 @@ use chio_core::{sha256_hex, StoreMutationFence};
 use chio_fiscal::{
     fee_schedule::SignedOpenMarketFeeSchedule, FiscalActivationTarget, FiscalAdmissionAuthority,
     FiscalAdmissionTrustRegistry, FiscalAuthorityState, FiscalCharterRegistry, FiscalDomain,
-    FiscalEnrollment,
-    FiscalGenesisPolicy, FiscalParams, FiscalProposalAdmissionBuilder,
+    FiscalEnrollment, FiscalGenesisPolicy, FiscalParams, FiscalProposalAdmissionBuilder,
     FiscalProposalAdmissionState, FiscalProposalAdmissionStatus, FiscalRuntimeAdapterRegistry,
     FiscalScheduleHead, FiscalStagedTransition, SignedFiscalActivation, SignedFiscalProposal,
     SignedFiscalSchedule, VerifiedFiscalActivation, VerifiedFiscalApproval, VerifiedFiscalCharter,
@@ -719,13 +718,12 @@ impl SqliteFiscalStore {
             .map_err(sqlite_error)?
             .ok_or(FiscalStoreError::NotFound)?;
         let registry = FiscalRuntimeAdapterRegistry::from_canonical_bytes(&registry_json)?;
-        let readiness =
-            VerifiedFiscalRuntimeReadiness::from_canonical_bytes(
-                &signed_json,
-                policy,
-                registry,
-                keys,
-            )?;
+        let readiness = VerifiedFiscalRuntimeReadiness::from_canonical_bytes(
+            &signed_json,
+            policy,
+            registry,
+            keys,
+        )?;
         if readiness.body_ref().to_hex() != readiness_ref {
             return Err(invariant(
                 "stored fiscal runtime readiness digest is invalid",
@@ -779,9 +777,7 @@ impl SqliteFiscalStore {
         for signed in lineage {
             let charter = charters.resolve(&signed.body.charter_id, &signed.body.charter_ref)?;
             let next = match verified.as_ref() {
-                Some(predecessor)
-                    if predecessor.body().charter_ref != signed.body.charter_ref =>
-                {
+                Some(predecessor) if predecessor.body().charter_ref != signed.body.charter_ref => {
                     VerifiedFiscalSchedule::verify_rotation_replacement(
                         signed,
                         &charter,

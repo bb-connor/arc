@@ -39,9 +39,8 @@ impl Enrollment {
                     .map(|key| (AuthorityRole::Checkpoint, key.public_key())),
             );
         let roles = Arc::new(DisjointRoleKeys::from_pins(pins).test_unwrap());
-        let trusted =
-            TrustedKernelKeys::new(receipts.iter().map(|key| key.public_key()), &roles)
-                .test_unwrap();
+        let trusted = TrustedKernelKeys::new(receipts.iter().map(|key| key.public_key()), &roles)
+            .test_unwrap();
         Self {
             trust: ReceiptTrustSource::fixed(trusted),
             roles,
@@ -78,9 +77,7 @@ impl Enrollment {
 /// The reader's enrollment: the seed-42 Receipt key and the 0xc4 Checkpoint key.
 fn local() -> &'static Enrollment {
     static LOCAL: OnceLock<Enrollment> = OnceLock::new();
-    LOCAL.get_or_init(|| {
-        Enrollment::new(&[&Keypair::from_seed(&[42; 32])], &[&checkpoint_key()])
-    })
+    LOCAL.get_or_init(|| Enrollment::new(&[&Keypair::from_seed(&[42; 32])], &[&checkpoint_key()]))
 }
 
 fn checkpoint_role_signer(key: &Keypair) -> RoleSigner {
@@ -137,13 +134,16 @@ fn checkpoint(store: &SqliteReceiptStore, end: u64) {
         .map(|(_, bytes)| bytes)
         .collect::<Vec<_>>();
     store
-        .store_checkpoint(&build_checkpoint(
-            1,
-            1,
-            end,
-            &bytes,
-            CheckpointSigner::new(&checkpoint_role_signer(&checkpoint_key())).test_unwrap(),
-        ).test_unwrap())
+        .store_checkpoint(
+            &build_checkpoint(
+                1,
+                1,
+                end,
+                &bytes,
+                CheckpointSigner::new(&checkpoint_role_signer(&checkpoint_key())).test_unwrap(),
+            )
+            .test_unwrap(),
+        )
         .test_unwrap();
 }
 
@@ -169,10 +169,12 @@ fn session_certificate_reads_authenticated_interleaved_archive_and_live_history(
     store
         .append_chio_receipt_returning_seq(&receipt(&key, 5, "target_%", 200))
         .test_unwrap();
-    store.create_next_receipt_checkpoint(
+    store
+        .create_next_receipt_checkpoint(
             1,
             CheckpointSigner::new(&checkpoint_role_signer(&checkpoint_key())).test_unwrap(),
-        ).test_unwrap();
+        )
+        .test_unwrap();
     let next = store.load_checkpoint_by_seq(2).test_unwrap().test_unwrap();
 
     let collected = collect(
@@ -616,10 +618,12 @@ fn session_certificate_actual_store_accepts_128_mib_and_refuses_one_more_selecte
     store
         .append_chio_receipt_returning_seq(&receipt(&key, 130, "target", 100))
         .test_unwrap();
-    store.create_next_receipt_checkpoint(
+    store
+        .create_next_receipt_checkpoint(
             1,
             CheckpointSigner::new(&checkpoint_role_signer(&checkpoint_key())).test_unwrap(),
-        ).test_unwrap();
+        )
+        .test_unwrap();
     let error = collect(
         &path,
         "target",

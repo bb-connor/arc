@@ -60,8 +60,8 @@ pub use risk_reports::{
 };
 pub use store_binding::{IouEnvelopeStore, IouEnvelopeStoreError};
 
-use serde::{Deserialize, Serialize};
 use chio_core_types::Ppm;
+use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 use crate::appraisal::AttestationVerifierFamily;

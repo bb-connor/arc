@@ -12,14 +12,14 @@ pub use self::authority::configure_capability_issuance_policy;
 pub(crate) use self::host_issuer::{
     host_capability_issuer, host_capability_issuer_with_receipt_store,
 };
+pub use self::reputation::{
+    build_local_reputation_corpus, build_local_reputation_corpus_with_read_context,
+};
 pub use self::selection::{
     CapabilityIssuanceSource, CapabilityRotationGuard, PreparedSqliteRotation,
     SelectedCapabilityAuthority, SqliteAuthorityRotation,
 };
 pub use self::sqlite_host::{BudgetAnchorSource, SelectedBudgetAnchor, SqliteAuthorityHost};
-pub use self::reputation::{
-    build_local_reputation_corpus, build_local_reputation_corpus_with_read_context,
-};
 pub use self::types::{
     ImportedTrustReport, LocalReputationInspection, LocalReputationTierView, ProbationaryStatus,
     ReputationScoringSource,

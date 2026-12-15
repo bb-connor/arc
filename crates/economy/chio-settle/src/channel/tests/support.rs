@@ -747,8 +747,14 @@ fn verified_channel_fixture_with_intent(
         )?,
         body: intent_body,
     };
-    let verified_intent =
-        verify_channel_open_intent(&intent, &funding, &funding_authority, &policy, &trust, &channel_keys())?;
+    let verified_intent = verify_channel_open_intent(
+        &intent,
+        &funding,
+        &funding_authority,
+        &policy,
+        &trust,
+        &channel_keys(),
+    )?;
     let acknowledgement_body = ChannelFundingAcknowledgementBodyV1 {
         schema: CHANNEL_FUNDING_ACKNOWLEDGEMENT_SCHEMA.to_owned(),
         open_intent_digest: intent.digest()?,
@@ -1882,7 +1888,14 @@ fn verified_zero_effective_close() -> Result<VerifiedEffectiveChannelCloseV1, Ch
         &fixture.trust.settlement_authority_scope_id,
         &pending_lifecycle.channel_id,
     )?;
-    let close = verify_channel_close(&close, &open, final_state, &pending, &fixture.trust, &channel_keys())?;
+    let close = verify_channel_close(
+        &close,
+        &open,
+        final_state,
+        &pending,
+        &fixture.trust,
+        &channel_keys(),
+    )?;
     verify_effective_channel_close(&close)
 }
 
@@ -1970,7 +1983,14 @@ fn verified_effective_close_with_charge(
         &close_trust.settlement_authority_scope_id,
         &pending_lifecycle.channel_id,
     )?;
-    let close = verify_channel_close(&close, &open, &final_state, &pending, &close_trust, &channel_keys())?;
+    let close = verify_channel_close(
+        &close,
+        &open,
+        &final_state,
+        &pending,
+        &close_trust,
+        &channel_keys(),
+    )?;
     verify_effective_channel_close(&close)
 }
 
@@ -2071,7 +2091,12 @@ fn sign_as<T: ChannelSignedBody>(
     key_epoch: u64,
     key: &Keypair,
 ) -> Result<ChannelSignatureV1, ChannelError> {
-    ChannelSignatureV1::sign(body, signer_id, key_epoch, &role_signer(T::SIGNER_ROLE, key))
+    ChannelSignatureV1::sign(
+        body,
+        signer_id,
+        key_epoch,
+        &role_signer(T::SIGNER_ROLE, key),
+    )
 }
 
 pub(super) fn sign_reservation(

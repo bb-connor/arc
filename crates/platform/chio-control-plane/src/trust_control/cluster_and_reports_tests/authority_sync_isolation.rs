@@ -2,9 +2,9 @@
 //! recorded on the peer, but it never withholds revocations, snapshot recovery
 //! or round finalization from that peer.
 use super::*;
+use crate::issuance::test_authority_head::TestKernelInstallation;
 use chio_kernel::AuthorityStoreError;
 use chio_security_types::clock::{Clock, FixedClock};
-use crate::issuance::test_authority_head::TestKernelInstallation;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 // Sort after every loopback exporter so the importing follower consistently
@@ -313,11 +313,8 @@ fn gated_replication_pair(
         }
         AuthorityFault::RelayedEnvelopeRegresses => {
             let issued_at = provisioned_at;
-            let enrolled = ClusterAuthority::new(
-                "relayed-envelope-regresses",
-                issued_at,
-                Some(&exporter_url),
-            );
+            let enrolled =
+                ClusterAuthority::new("relayed-envelope-regresses", issued_at, Some(&exporter_url));
             kernel = Some(enrolled.install_custodian(
                 &mut exporter,
                 &exporter_authority,

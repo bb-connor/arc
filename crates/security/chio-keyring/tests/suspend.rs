@@ -521,7 +521,10 @@ fn a_witness_takes_an_event_past_a_sealed_recover_and_keeps_its_seal() {
     let candidate = store.append_event(&next, &fixture.operator).test_unwrap();
     let response = store.synchronization_response(None).test_unwrap();
     assert_eq!(
-        response.seal.as_ref().map(|seal| seal.head.checkpoint_sequence),
+        response
+            .seal
+            .as_ref()
+            .map(|seal| seal.head.checkpoint_sequence),
         Some(2)
     );
 

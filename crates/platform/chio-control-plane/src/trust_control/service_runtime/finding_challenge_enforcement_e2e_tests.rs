@@ -48,26 +48,25 @@ use chio_finding::{
     compute_audit_epoch_id, compute_challenge_id, compute_enforcement_id,
     compute_failed_delivery_id, compute_finding_id, compute_profile_id, compute_snapshot_id,
     compute_terms_id, derive_audit_seed_commitment, derive_purchase_key, sign_audit_seed_witness,
-    sign_finding, Finding, FindingAdmission, FindingAffectedDelivery,
-    FindingAuditEpoch, FindingAuditRoundAuthorization, FindingAuthorityKeyPolicy,
-    FindingBackingRequirement, FindingBondBacking, FindingBondClass,
-    FindingBuyerSubmission, FindingChallenge, FindingChallengeAuthorization,
-    FindingChallengeBondLimit, FindingChallengeEnforcement, FindingChallengeOutcome, FindingChallengeEvidence,
-    FindingChallengeFacet, FindingChallengeStanding, FindingChallengeVerifierProfile,
-    FindingCheckpointLogPolicy, FindingCheckpointRef, FindingClaimedVerdict,
-    FindingCollateralVault, FindingDescriptor, FindingDisputeBondClass, FindingDisputeFeeEvent,
-    FindingDisputeFeeTerminal, FindingDisputeLockRef, FindingEffectIntentBinding,
-    FindingEnforcementDestination, FindingEvidenceClass, FindingEvidenceInvalidity,
-    FindingFacetKind, FindingFailedDelivery, FindingFeeEvent, FindingFeeTerminalBinding,
-    FindingFinalizedBondSnapshot, FindingGuaranteeClass, FindingHoldReleaseTerminal,
-    FindingMarketTerms, FindingObservedFinality, FindingOutcomeClass, FindingPoolBinding,
-    FindingPredicate, FindingPurchaseRecord, FindingReceiptRef, FindingReceiptRole,
-    FindingReceiptSignerRole, FindingRecipeEnvironment, FindingRecipePhase, FindingRecipePhaseKind,
-    FindingReplayObservation, FindingReplayPredicateResult, FindingReplayRecipeInput,
-    FindingReplayReproduction, FindingResourceCaps, FindingVaultReference,
-    FindingVenueAuditAuthorization, SignedFindingAdmission, SignedFindingAuthorityStatus,
-    SignedFindingAuditEpoch, SignedFindingChallenge, SignedFindingChallengeEnforcement,
-    SignedFindingChallengeOutcome,
+    sign_finding, Finding, FindingAdmission, FindingAffectedDelivery, FindingAuditEpoch,
+    FindingAuditRoundAuthorization, FindingAuthorityKeyPolicy, FindingBackingRequirement,
+    FindingBondBacking, FindingBondClass, FindingBuyerSubmission, FindingChallenge,
+    FindingChallengeAuthorization, FindingChallengeBondLimit, FindingChallengeEnforcement,
+    FindingChallengeEvidence, FindingChallengeFacet, FindingChallengeOutcome,
+    FindingChallengeStanding, FindingChallengeVerifierProfile, FindingCheckpointLogPolicy,
+    FindingCheckpointRef, FindingClaimedVerdict, FindingCollateralVault, FindingDescriptor,
+    FindingDisputeBondClass, FindingDisputeFeeEvent, FindingDisputeFeeTerminal,
+    FindingDisputeLockRef, FindingEffectIntentBinding, FindingEnforcementDestination,
+    FindingEvidenceClass, FindingEvidenceInvalidity, FindingFacetKind, FindingFailedDelivery,
+    FindingFeeEvent, FindingFeeTerminalBinding, FindingFinalizedBondSnapshot,
+    FindingGuaranteeClass, FindingHoldReleaseTerminal, FindingMarketTerms, FindingObservedFinality,
+    FindingOutcomeClass, FindingPoolBinding, FindingPredicate, FindingPurchaseRecord,
+    FindingReceiptRef, FindingReceiptRole, FindingReceiptSignerRole, FindingRecipeEnvironment,
+    FindingRecipePhase, FindingRecipePhaseKind, FindingReplayObservation,
+    FindingReplayPredicateResult, FindingReplayRecipeInput, FindingReplayReproduction,
+    FindingResourceCaps, FindingVaultReference, FindingVenueAuditAuthorization,
+    SignedFindingAdmission, SignedFindingAuditEpoch, SignedFindingAuthorityStatus,
+    SignedFindingChallenge, SignedFindingChallengeEnforcement, SignedFindingChallengeOutcome,
     SignedFindingChallengeVerifierProfile, SignedFindingFailedDelivery,
     SignedFindingFinalizedBondSnapshot, SignedFindingMarketTerms, SignedFindingPurchaseRecord,
     FINDING_ADMISSION_SCHEMA_V1, FINDING_AUDIT_EPOCH_SCHEMA_V1,
@@ -144,32 +143,30 @@ use chio_store_sqlite::{
     FindingDisputeLockDisposition, FindingDisputeLockInput, FindingDisputeLockState,
     FindingEffectIntentKind, FindingEffectIntentState, FindingLiabilityState,
     FindingPurchaseDeliveryInput, FindingPurchaseDenyInput, FindingPurchaseReservationInput,
-    SqliteAuthorityStore, SqliteFindingChallengeStore,
-    SqliteFindingPurchaseStore,
+    SqliteAuthorityStore, SqliteFindingChallengeStore, SqliteFindingPurchaseStore,
 };
 use futures_util::stream;
 
-use crate::trust_control::finding_challenge_coordinator::{
-    derive_defect_key,
-    derive_liability_key, require_admitted_replay_decision_rule, root_intent_commitment,
-    AppealDisposition, AppealResolution, AuthorizedImpairment, ChallengeCoordinatorError,
-    ChallengeEvaluationRequest, ChallengeSubmissionOutcome, EvaluationAdmission, FindingAuditRound,
-    FindingAuthorityStatus, FindingAuthorityStatusResolver, FindingChallengeCoordinator,
-    FindingCollateralFacts, FindingFilingResolver, FindingFinalization, FindingLiabilityIdentity,
-    FindingPenaltyGovernance, FindingPenaltyOutcome, UpheldLiability,
-    FINDING_AUTHORITY_STATUS_SCHEMA_V1,
-};
-use crate::trust_control::{
-    FederationAdmissionRateLimiter, FindingAnchorOperatorPin, FindingAuthorityPin, FindingChallengeSubmissionExecutor,
-    FindingChallengeSubmissionRequest, FindingChallengeSubmissionResponse,
-    FindingChallengeSubmissionRuntime, FindingChallengeSubmissionWrite, FindingMarketConfig,
-    FindingPoolPin, FindingStatusOperatorPin, FindingStatusServiceBond, TrustServiceConfig,
-    TrustServiceState, FINDING_STATUS_OPERATOR_ROLE,
-};
-use crate::trust_control::{FindingRailInstruction, FindingRailObservation, FindingRailObserver};
 use crate::test_keys::{
     capability_signer, key_id, keypair, pins, public_key, role_signer, schema_signer,
 };
+use crate::trust_control::finding_challenge_coordinator::{
+    derive_defect_key, derive_liability_key, require_admitted_replay_decision_rule,
+    root_intent_commitment, AppealDisposition, AppealResolution, AuthorizedImpairment,
+    ChallengeCoordinatorError, ChallengeEvaluationRequest, ChallengeSubmissionOutcome,
+    EvaluationAdmission, FindingAuditRound, FindingAuthorityStatus, FindingAuthorityStatusResolver,
+    FindingChallengeCoordinator, FindingCollateralFacts, FindingFilingResolver,
+    FindingFinalization, FindingLiabilityIdentity, FindingPenaltyGovernance, FindingPenaltyOutcome,
+    UpheldLiability, FINDING_AUTHORITY_STATUS_SCHEMA_V1,
+};
+use crate::trust_control::{
+    FederationAdmissionRateLimiter, FindingAnchorOperatorPin, FindingAuthorityPin,
+    FindingChallengeSubmissionExecutor, FindingChallengeSubmissionRequest,
+    FindingChallengeSubmissionResponse, FindingChallengeSubmissionRuntime,
+    FindingChallengeSubmissionWrite, FindingMarketConfig, FindingPoolPin, FindingStatusOperatorPin,
+    FindingStatusServiceBond, TrustServiceConfig, TrustServiceState, FINDING_STATUS_OPERATOR_ROLE,
+};
+use crate::trust_control::{FindingRailInstruction, FindingRailObservation, FindingRailObserver};
 use chio_core::crypto::AuthorityRole;
 use chio_test_support::plain::TestResultOk;
 use tower::ServiceExt;
@@ -681,8 +678,7 @@ impl PublishedArtifacts {
     }
 
     fn publish_terms(mut self, terms: &SignedFindingMarketTerms) -> Result<Self, AnyError> {
-        self.market_terms
-            .insert(terms.body_ref()?, terms.clone());
+        self.market_terms.insert(terms.body_ref()?, terms.clone());
         Ok(self)
     }
 
@@ -729,10 +725,7 @@ impl FindingFilingResolver for PublishedArtifacts {
         Ok(self.fee_schedules.get(reference).cloned())
     }
 
-    fn audit_round(
-        &self,
-        epoch_ref: &SignedBodyRef,
-    ) -> Result<Option<FindingAuditRound>, String> {
+    fn audit_round(&self, epoch_ref: &SignedBodyRef) -> Result<Option<FindingAuditRound>, String> {
         Ok(self.audit_rounds.get(epoch_ref).cloned())
     }
 
@@ -744,11 +737,7 @@ impl FindingFilingResolver for PublishedArtifacts {
     ) -> Result<Option<SignedFindingAdmission>, String> {
         Ok(self
             .admissions
-            .get(&(
-                finding_id.to_owned(),
-                listing_id.to_owned(),
-                *backing_ref,
-            ))
+            .get(&(finding_id.to_owned(), listing_id.to_owned(), *backing_ref))
             .cloned())
     }
 
@@ -770,10 +759,7 @@ impl FindingFilingResolver for PublishedArtifacts {
         &self,
         reference: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String> {
-        Ok(self
-            .profile_governance_policies
-            .get(reference)
-            .cloned())
+        Ok(self.profile_governance_policies.get(reference).cloned())
     }
 
     fn governance_policy_for_case(
@@ -877,10 +863,7 @@ impl FindingFilingResolver for PublishedArtifacts {
         &self,
         epoch_ref: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String> {
-        Ok(self
-            .audit_witness_policies
-            .get(epoch_ref)
-            .cloned())
+        Ok(self.audit_witness_policies.get(epoch_ref).cloned())
     }
 
     fn governance_policy_for_audit_authorization(
@@ -1296,9 +1279,7 @@ fn admitted_admission_digest() -> Result<SignedBodyRef, AnyError> {
     admission_digest_for_terms(&market_terms(CLAIM_WINDOW_SECS)?)
 }
 
-fn admission_digest_for_terms(
-    terms: &SignedFindingMarketTerms,
-) -> Result<SignedBodyRef, AnyError> {
+fn admission_digest_for_terms(terms: &SignedFindingMarketTerms) -> Result<SignedBodyRef, AnyError> {
     let allocation = allocation_body(LISTING_ID, &fixture_ref('1'))?;
     let admission = signed_admission(&allocation.allocation_id, terms)?;
     Ok(admission.body_ref()?)
@@ -2056,7 +2037,10 @@ fn digest_mismatch_case(
         recorded_at: DENY_AT + 500,
     };
     terminal.failed_delivery_id = compute_failed_delivery_id(&terminal)?;
-    let failed_delivery = SignedExportEnvelope::sign(terminal, &schema_signer(17, FindingFailedDelivery::SCHEMA_ID))?;
+    let failed_delivery = SignedExportEnvelope::sign(
+        terminal,
+        &schema_signer(17, FindingFailedDelivery::SCHEMA_ID),
+    )?;
     let failed_delivery_ref = failed_delivery.body_ref()?;
     let failed_delivery_policy = &challenged.profile.body.failed_delivery_authority;
     let failed_delivery_authority_status = SignedExportEnvelope::sign(
@@ -2335,11 +2319,10 @@ fn evidence_invalid_case(
         },
         &schema_signer(37, FindingAuthorityStatus::SCHEMA_ID),
     )?;
-    let unestablished_production_authority_status =
-        SignedExportEnvelope::sign(
-            production_authority_status.body.clone(),
-            &schema_signer(36, FindingAuthorityStatus::SCHEMA_ID),
-        )?;
+    let unestablished_production_authority_status = SignedExportEnvelope::sign(
+        production_authority_status.body.clone(),
+        &schema_signer(36, FindingAuthorityStatus::SCHEMA_ID),
+    )?;
     Ok(EvidenceInvalidCase {
         challenge: challenged.sign_challenge(authorization, branch, affected)?,
         purchase_record: standing.record.clone(),
@@ -3079,10 +3062,15 @@ fn fee_schedule_keypair() -> Keypair {
 /// The keys a governance builder checks the nested listing, charter, and
 /// activation under: the listing key as `Subject`, and the pinned and the
 /// caller-chosen governance signers as `GovernanceAuthority`.
-fn governance_bundle_keys(signer_seed: u8) -> Result<chio_core::crypto::DisjointRoleKeys, AnyError> {
+fn governance_bundle_keys(
+    signer_seed: u8,
+) -> Result<chio_core::crypto::DisjointRoleKeys, AnyError> {
     let mut entries = vec![
         (AuthorityRole::Subject, public_key(LISTING_SEED)),
-        (AuthorityRole::GovernanceAuthority, public_key(GOVERNING_SEED)),
+        (
+            AuthorityRole::GovernanceAuthority,
+            public_key(GOVERNING_SEED),
+        ),
     ];
     if signer_seed != GOVERNING_SEED {
         entries.push((AuthorityRole::GovernanceAuthority, public_key(signer_seed)));
@@ -3644,8 +3632,11 @@ fn collateral_facts_at<'a>(
         compute_snapshot_id(&snapshot).test_expect("fixture collateral snapshot id computes");
     FindingCollateralFacts {
         base_finding_stake: stake,
-        bond_snapshot: SignedExportEnvelope::sign(snapshot, &schema_signer(34, FindingFinalizedBondSnapshot::SCHEMA_ID))
-            .test_expect("fixture collateral snapshot signs"),
+        bond_snapshot: SignedExportEnvelope::sign(
+            snapshot,
+            &schema_signer(34, FindingFinalizedBondSnapshot::SCHEMA_ID),
+        )
+        .test_expect("fixture collateral snapshot signs"),
     }
 }
 
@@ -4144,7 +4135,10 @@ fn finding_challenge_reused_lock_id_is_refused_before_any_second_charge() -> Tes
     let mut second_body = first.body.clone();
     second_body.filed_at = NOW + 1;
     second_body.challenge_id = compute_challenge_id(&second_body)?;
-    let second = SignedExportEnvelope::sign(second_body, &schema_signer(buyer, FindingChallenge::SCHEMA_ID))?;
+    let second = SignedExportEnvelope::sign(
+        second_body,
+        &schema_signer(buyer, FindingChallenge::SCHEMA_ID),
+    )?;
     assert!(matches!(
         coordinator
             .submit(&second, &raw, NOW + 1)
@@ -4216,7 +4210,10 @@ fn finding_challenge_unknown_admission_moves_no_filing_funds() -> TestResult {
     let mut challenge = buyer_challenge(buyer)?;
     challenge.body.venue_admission_ref = fixture_ref('9');
     challenge.body.challenge_id = compute_challenge_id(&challenge.body)?;
-    let challenge = SignedExportEnvelope::sign(challenge.body, &schema_signer(buyer, FindingChallenge::SCHEMA_ID))?;
+    let challenge = SignedExportEnvelope::sign(
+        challenge.body,
+        &schema_signer(buyer, FindingChallenge::SCHEMA_ID),
+    )?;
     let (_, raw) = finding_artifact()?;
 
     let refused = coordinator
@@ -4607,7 +4604,10 @@ fn finding_challenge_submission_refuses_a_fee_aimed_at_the_audit_pool() -> TestR
         submission.dispute_fee_terminal.rail_destination = AUDIT_POOL_DESTINATION.to_string();
     }
     challenge.body.challenge_id = chio_finding::compute_challenge_id(&challenge.body)?;
-    let challenge = SignedExportEnvelope::sign(challenge.body, &schema_signer(buyer, FindingChallenge::SCHEMA_ID))?;
+    let challenge = SignedExportEnvelope::sign(
+        challenge.body,
+        &schema_signer(buyer, FindingChallenge::SCHEMA_ID),
+    )?;
     let (_, raw) = finding_artifact()?;
 
     let error = coordinator
@@ -4632,7 +4632,10 @@ fn finding_challenge_a_filing_refused_on_its_fee_leaves_no_evaluable_challenge_r
         submission.dispute_lock_ref.expiry = NOW - 1;
     }
     challenge.body.challenge_id = chio_finding::compute_challenge_id(&challenge.body)?;
-    let challenge = SignedExportEnvelope::sign(challenge.body, &schema_signer(buyer, FindingChallenge::SCHEMA_ID))?;
+    let challenge = SignedExportEnvelope::sign(
+        challenge.body,
+        &schema_signer(buyer, FindingChallenge::SCHEMA_ID),
+    )?;
     let (_, raw) = finding_artifact()?;
 
     let error = coordinator
@@ -4758,7 +4761,8 @@ fn finding_challenge_evaluation_refuses_collateral_from_an_unadmitted_allocation
     )?;
     coordinator.submit(&case.challenge, &challenged.raw_finding, NOW)?;
 
-    let unadmitted_allocation = consume_allocation(&deployment.market, LISTING_ID, &fixture_ref('2'))?;
+    let unadmitted_allocation =
+        consume_allocation(&deployment.market, LISTING_ID, &fixture_ref('2'))?;
     assert_ne!(unadmitted_allocation, deployment.allocation_id);
     let stake = usd(300);
     let required = usd(5_000);
@@ -4886,11 +4890,8 @@ fn finding_challenge_failed_delivery_cannot_move_to_a_rebacked_admission() -> Te
     )?;
     let rebacked = consume_allocation(&deployment.market, LISTING_ID, &fixture_ref('e'))?;
     let backing_ref = fixture_ref('f');
-    let admission = signed_admission_with_backing(
-        &rebacked,
-        &market_terms(CLAIM_WINDOW_SECS)?,
-        &backing_ref,
-    )?;
+    let admission =
+        signed_admission_with_backing(&rebacked, &market_terms(CLAIM_WINDOW_SECS)?, &backing_ref)?;
     let admission_ref = admission.body_ref()?;
     let filings = Arc::get_mut(&mut deployment.filings)
         .ok_or("the test has not shared its filing resolver yet")?;
@@ -4911,7 +4912,10 @@ fn finding_challenge_failed_delivery_cannot_move_to_a_rebacked_admission() -> Te
     case.challenge.body.backing_ref = backing_ref;
     case.challenge.body.venue_admission_ref = admission_ref;
     case.challenge.body.challenge_id = compute_challenge_id(&case.challenge.body)?;
-    case.challenge = SignedExportEnvelope::sign(case.challenge.body, &schema_signer(41, FindingChallenge::SCHEMA_ID))?;
+    case.challenge = SignedExportEnvelope::sign(
+        case.challenge.body,
+        &schema_signer(41, FindingChallenge::SCHEMA_ID),
+    )?;
 
     let coordinator = deployment.coordinator(FindingDisputeLockDisposition::Forfeited)?;
     coordinator.submit(&case.challenge, &challenged.raw_finding, NOW)?;
@@ -4954,7 +4958,10 @@ fn venue_audit_challenge_with(
         rewrite(audit);
     }
     challenge.body.challenge_id = compute_challenge_id(&challenge.body)?;
-    Ok(SignedExportEnvelope::sign(challenge.body, &schema_signer(35, FindingChallenge::SCHEMA_ID))?)
+    Ok(SignedExportEnvelope::sign(
+        challenge.body,
+        &schema_signer(35, FindingChallenge::SCHEMA_ID),
+    )?)
 }
 
 #[test]
@@ -5087,18 +5094,21 @@ fn buyer_challenge_with(
         rewrite(submission);
     }
     challenge.body.challenge_id = compute_challenge_id(&challenge.body)?;
-    Ok(SignedExportEnvelope::sign(challenge.body, &schema_signer(buyer, FindingChallenge::SCHEMA_ID))?)
+    Ok(SignedExportEnvelope::sign(
+        challenge.body,
+        &schema_signer(buyer, FindingChallenge::SCHEMA_ID),
+    )?)
 }
 
 /// The reference buyer filing, filed at a caller-chosen venue instant.
-fn buyer_challenge_filed_at(
-    buyer: u8,
-    filed_at: u64,
-) -> Result<SignedFindingChallenge, AnyError> {
+fn buyer_challenge_filed_at(buyer: u8, filed_at: u64) -> Result<SignedFindingChallenge, AnyError> {
     let mut challenge = buyer_challenge(buyer)?;
     challenge.body.filed_at = filed_at;
     challenge.body.challenge_id = compute_challenge_id(&challenge.body)?;
-    Ok(SignedExportEnvelope::sign(challenge.body, &schema_signer(buyer, FindingChallenge::SCHEMA_ID))?)
+    Ok(SignedExportEnvelope::sign(
+        challenge.body,
+        &schema_signer(buyer, FindingChallenge::SCHEMA_ID),
+    )?)
 }
 
 /// The reference buyer filing, bound to a caller-chosen terms envelope.
@@ -5109,7 +5119,10 @@ fn buyer_challenge_bound_to_terms(
     let mut challenge = buyer_challenge(buyer)?;
     challenge.body.terms_ref = *terms_ref;
     challenge.body.challenge_id = compute_challenge_id(&challenge.body)?;
-    Ok(SignedExportEnvelope::sign(challenge.body, &schema_signer(buyer, FindingChallenge::SCHEMA_ID))?)
+    Ok(SignedExportEnvelope::sign(
+        challenge.body,
+        &schema_signer(buyer, FindingChallenge::SCHEMA_ID),
+    )?)
 }
 
 fn buyer_challenge_bound_to_admission_terms(
@@ -5120,7 +5133,10 @@ fn buyer_challenge_bound_to_admission_terms(
     challenge.body.terms_ref = terms.body_ref()?;
     challenge.body.venue_admission_ref = admission_digest_for_terms(terms)?;
     challenge.body.challenge_id = compute_challenge_id(&challenge.body)?;
-    Ok(SignedExportEnvelope::sign(challenge.body, &schema_signer(buyer, FindingChallenge::SCHEMA_ID))?)
+    Ok(SignedExportEnvelope::sign(
+        challenge.body,
+        &schema_signer(buyer, FindingChallenge::SCHEMA_ID),
+    )?)
 }
 
 /// The reference venue audit, bound to a caller-chosen terms envelope.
@@ -5130,7 +5146,10 @@ fn venue_audit_challenge_bound_to_terms(
     let mut challenge = venue_audit_challenge()?;
     challenge.body.terms_ref = *terms_ref;
     challenge.body.challenge_id = compute_challenge_id(&challenge.body)?;
-    Ok(SignedExportEnvelope::sign(challenge.body, &schema_signer(35, FindingChallenge::SCHEMA_ID))?)
+    Ok(SignedExportEnvelope::sign(
+        challenge.body,
+        &schema_signer(35, FindingChallenge::SCHEMA_ID),
+    )?)
 }
 
 #[test]
@@ -5290,7 +5309,10 @@ fn finding_challenge_a_backdated_filing_cannot_reopen_a_lapsed_window() -> TestR
     let mut challenge = buyer_challenge_bound_to_terms(41, &terms_digest)?;
     challenge.body.filed_at = terms.body.issued_at + terms.body.filing_window_secs;
     challenge.body.challenge_id = compute_challenge_id(&challenge.body)?;
-    let challenge = SignedExportEnvelope::sign(challenge.body, &schema_signer(41, FindingChallenge::SCHEMA_ID))?;
+    let challenge = SignedExportEnvelope::sign(
+        challenge.body,
+        &schema_signer(41, FindingChallenge::SCHEMA_ID),
+    )?;
 
     let error = coordinator
         .submit(&challenge, &raw, NOW)
@@ -5980,7 +6002,10 @@ fn finding_challenge_uphold_rejects_a_different_authoritative_penalty_calculatio
         penalty_amount: usd(301),
     });
     body.outcome_id = chio_finding::derive_outcome_id(&body)?;
-    let outcome = SignedFindingChallengeOutcome::sign(body, &schema_signer(31, FindingChallengeOutcome::SCHEMA_ID))?;
+    let outcome = SignedFindingChallengeOutcome::sign(
+        body,
+        &schema_signer(31, FindingChallengeOutcome::SCHEMA_ID),
+    )?;
     let outcome_json = canonical_json_bytes(&outcome)?;
     close_challenge(
         &deployment,
@@ -6294,7 +6319,8 @@ fn finding_challenge_upheld_evaluation_refuses_a_penalty_while_the_allocation_ho
 }
 
 #[test]
-fn finding_challenge_claim_sealing_refuses_while_the_allocation_hold_is_unavailable() -> TestResult {
+fn finding_challenge_claim_sealing_refuses_while_the_allocation_hold_is_unavailable() -> TestResult
+{
     let deployment = deployment()?;
     let coordinator = deployment.coordinator(FindingDisputeLockDisposition::Forfeited)?;
     let governance = governance()?;
@@ -7094,9 +7120,7 @@ fn settlement_config() -> Result<SettlementChainConfig, AnyError> {
         // Capability signs capital instructions; TrustServiceAttestation
         // signs credit bonds, under the fixture TSA seed.
         trusted_capital_issuers: [key_id(93)].into_iter().collect(),
-        trusted_bond_issuers: [key_id(crate::test_keys::TSA_SEED)]
-            .into_iter()
-            .collect(),
+        trusted_bond_issuers: [key_id(crate::test_keys::TSA_SEED)].into_iter().collect(),
     })
 }
 

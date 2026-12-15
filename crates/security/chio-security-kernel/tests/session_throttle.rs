@@ -1,18 +1,17 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use chio_core::capability::attenuation::scope_hash;
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core::capability::attenuation::scope_hash;
 use chio_core::crypto::{AuthorityRole, KeySet, RoleSigner};
 use chio_core::Keypair;
 use chio_kernel::{
     AuthorityProfile, ChioKernel, Guard, GuardContext, GuardDecision, GuardEvidenceDeclaration,
-    KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
-    KernelError, MemoryBudgetConfig, NestedFlowBridge, SecurityInvocationContext,
-    SecurityInvocationContextV1, ToolCallRequest, ToolCallResponse, ToolServerConnection, Verdict,
-    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-    DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    KernelAuthorities, KernelAuthoritiesSpec, KernelConfig, KernelError, MemoryBudgetConfig,
+    NestedFlowBridge, SecurityInvocationContext, SecurityInvocationContextV1, ToolCallRequest,
+    ToolCallResponse, ToolServerConnection, Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE,
+    DEFAULT_MAX_STREAM_DURATION_SECS, DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
 use chio_security_kernel::{Clock, MissingContextPolicy, SessionThrottleGuard};
 use chio_security_types::ports::{

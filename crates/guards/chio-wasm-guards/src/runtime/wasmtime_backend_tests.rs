@@ -831,7 +831,10 @@ fn wasmtime_fuel_consumed_tracked_on_wasm_guard() {
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &chio_core::crypto::RoleSigner::new(chio_core::crypto::AuthorityRole::Capability, std::sync::Arc::new(issuer.clone())),
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Capability,
+            std::sync::Arc::new(issuer.clone()),
+        ),
     )
     .unwrap();
     let scope = chio_core::capability::scope::ChioScope::default();

@@ -191,12 +191,7 @@ impl ChioKernel {
         credentials: CallerStartCredentials,
         security_context: &SecurityInvocationContext,
     ) -> Result<CallerStartResponse, KernelError> {
-        self.start_caller_execution_inner(
-            nonce,
-            arguments,
-            credentials,
-            Some(security_context),
-        )
+        self.start_caller_execution_inner(nonce, arguments, credentials, Some(security_context))
     }
 
     fn start_caller_execution_inner(

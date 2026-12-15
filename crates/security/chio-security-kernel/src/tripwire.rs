@@ -17,9 +17,9 @@ use chio_kernel::{
     SecurityInvocationContextV1, ToolCallRequest,
 };
 use chio_security_types::ports::{
-    CanonicalBody, Digest32, EventAppend, EventId, OpaqueReceiptRef, PortError,
-    PortResult, ProducerId, ProducerTrustClass, ReceiptAppendRequest, RecordId, RequestId,
-    SecurityReceiptSink, TripwireDecision, TripwireInput, TripwireKind, UnverifiedSecurityEvent,
+    CanonicalBody, Digest32, EventAppend, EventId, OpaqueReceiptRef, PortError, PortResult,
+    ProducerId, ProducerTrustClass, ReceiptAppendRequest, RecordId, RequestId, SecurityReceiptSink,
+    TripwireDecision, TripwireInput, TripwireKind, UnverifiedSecurityEvent,
 };
 use chio_security_types::{
     DecoySurface, SecurityEventBody, SecurityEventBodyInput, SecurityEventKind, SecuritySeverity,

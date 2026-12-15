@@ -163,7 +163,8 @@ impl chio_core::crypto::RoleKeyResolver for CheckpointKeys<'_> {
         id: &chio_core::crypto::KeyId,
     ) -> Option<chio_core::crypto::PublicKey> {
         let (checkpoints, _) = self.pinned?;
-        if !matches!(role, chio_core::crypto::AuthorityRole::Checkpoint) || self.is_receipt_key(id) {
+        if !matches!(role, chio_core::crypto::AuthorityRole::Checkpoint) || self.is_receipt_key(id)
+        {
             return None;
         }
         checkpoints.resolve(chio_core::crypto::AuthorityRole::Checkpoint, id)
@@ -192,8 +193,7 @@ fn ensure_checkpoint_signer_not_receipt_key(
 pub(crate) fn verify_trusted_checkpoint<'c>(
     checkpoint: &'c KernelCheckpoint,
     checkpoints: &CheckpointKeys<'_>,
-) -> Result<chio_kernel_core::evidence_verify::SignatureVerifiedCheckpoint<'c>, ReceiptStoreError>
-{
+) -> Result<chio_kernel_core::evidence_verify::SignatureVerifiedCheckpoint<'c>, ReceiptStoreError> {
     ensure_checkpoint_signer_not_receipt_key(checkpoint, checkpoints)?;
     chio_kernel_core::evidence_verify::validate_checkpoint(checkpoint, checkpoints)
         .map_err(checkpoint_error_to_receipt_store)
@@ -642,7 +642,8 @@ pub(crate) fn trusted_retention_watermark(
     let Ok(mut archive) = rusqlite::Connection::open_with_flags(archive_path, flags) else {
         return Ok(0);
     };
-    if retention_archive_connection_is_trusted(connection, &mut archive, raw, trusted, checkpoints)? {
+    if retention_archive_connection_is_trusted(connection, &mut archive, raw, trusted, checkpoints)?
+    {
         Ok(raw)
     } else {
         Ok(0)
@@ -833,14 +834,14 @@ fn verify_checkpoint_chain_integrity_with_frontier_at_watermark(
 
     for row in rows {
         let checkpoint = parse_persisted_checkpoint_row(row.clone(), checkpoints)?; // signature + column consistency
-                                                                       // Checkpoints fully covered by a persisted archival watermark have
-                                                                       // had their claim-log rows co-archived and deleted; their deep Merkle
-                                                                       // re-verification is served from the archive. Skip only the live
-                                                                       // Merkle rebuild for them; everything else (signature above, projection
-                                                                       // rows, predecessor linkage below) still runs. Because W is always
-                                                                       // some checkpoint's batch_end_seq and batches tile the prefix
-                                                                       // contiguously (ADR-0008), no checkpoint range straddles the
-                                                                       // watermark, so the exemption is all-or-nothing per checkpoint.
+                                                                                    // Checkpoints fully covered by a persisted archival watermark have
+                                                                                    // had their claim-log rows co-archived and deleted; their deep Merkle
+                                                                                    // re-verification is served from the archive. Skip only the live
+                                                                                    // Merkle rebuild for them; everything else (signature above, projection
+                                                                                    // rows, predecessor linkage below) still runs. Because W is always
+                                                                                    // some checkpoint's batch_end_seq and batches tile the prefix
+                                                                                    // contiguously (ADR-0008), no checkpoint range straddles the
+                                                                                    // watermark, so the exemption is all-or-nothing per checkpoint.
         if checkpoint.body.batch_end_seq > watermark {
             validate_checkpoint_against_claim_log(connection, &checkpoint, trusted)?;
         }
@@ -1418,14 +1419,16 @@ pub(crate) fn sign_next_receipt_checkpoint(
         let latest_checkpointed_entry_seq = previous_checkpoint
             .as_ref()
             .map_or(0, |checkpoint| checkpoint.body.batch_end_seq);
-        return Ok(NextReceiptCheckpoint::NotDue(ReceiptCheckpointCreateReport {
-            created: false,
-            checkpoint_seq: None,
-            batch_start_seq: None,
-            batch_end_seq: None,
-            latest_committed_entry_seq,
-            latest_checkpointed_entry_seq,
-        }));
+        return Ok(NextReceiptCheckpoint::NotDue(
+            ReceiptCheckpointCreateReport {
+                created: false,
+                checkpoint_seq: None,
+                batch_start_seq: None,
+                batch_end_seq: None,
+                latest_committed_entry_seq,
+                latest_checkpointed_entry_seq,
+            },
+        ));
     };
 
     let receipt_bytes =
@@ -1673,12 +1676,7 @@ fn store_kernel_checkpoint_tx(
         // Both signatures verified. ML-DSA signing is randomized, so an
         // idempotent re-import compares the signed body, not the signature.
         if existing_checkpoint.body == checkpoint.body {
-            validate_checkpoint_projection_rows(
-                tx,
-                &existing,
-                &existing_checkpoint,
-                checkpoints,
-            )?;
+            validate_checkpoint_projection_rows(tx, &existing, &existing_checkpoint, checkpoints)?;
             return Ok(());
         }
         return Err(ReceiptStoreError::Conflict(format!(

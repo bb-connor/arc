@@ -173,7 +173,10 @@ adapters:
     fn load_minimal_yaml() {
         let config =
             load_from_str(minimal_yaml()).unwrap_or_else(|e| panic!("load should work: {e}"));
-        assert_eq!(config.kernel.authorities.receipt.seed_path, "/etc/chio/receipt.seed");
+        assert_eq!(
+            config.kernel.authorities.receipt.seed_path,
+            "/etc/chio/receipt.seed"
+        );
         assert_eq!(config.adapters.len(), 1);
         assert_eq!(config.adapters[0].id, "petstore");
         // Defaults applied
@@ -227,7 +230,10 @@ logging:
   format: "text"
 "#;
         let config = load_from_str(yaml).unwrap_or_else(|e| panic!("load should work: {e}"));
-        assert_eq!(config.kernel.authorities.receipt.seed_path, "/etc/chio/receipt.seed");
+        assert_eq!(
+            config.kernel.authorities.receipt.seed_path,
+            "/etc/chio/receipt.seed"
+        );
         assert_eq!(config.kernel.log_level, "debug");
         assert_eq!(config.adapters[0].id, "petstore");
         assert_eq!(config.edges.len(), 1);
@@ -391,7 +397,10 @@ adapters:
         }
         let config =
             load_from_file(&path).unwrap_or_else(|e| panic!("load from file should work: {e}"));
-        assert_eq!(config.kernel.authorities.receipt.seed_path, "/etc/chio/receipt.seed");
+        assert_eq!(
+            config.kernel.authorities.receipt.seed_path,
+            "/etc/chio/receipt.seed"
+        );
         let _ = fs::remove_file(&path);
     }
 

@@ -62,7 +62,6 @@ impl ChannelTerminalOutcomeCommitmentBodyV1 {
         }
         Ok(())
     }
-
 }
 
 /// The signed bytes: the kernel's `KeyId` bound to the body.

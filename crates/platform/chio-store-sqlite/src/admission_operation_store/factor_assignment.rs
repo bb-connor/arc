@@ -13,11 +13,10 @@ use chio_credit::factor::{
     AssignmentNotAppliedReasonV1, AssignmentNotAppliedVerificationV1, AssignmentObservationsV1,
     AssignmentOfferV1, AssignmentResultAuthorityTrustV1, FactorError,
     NormalizedAssignmentRequestV1, ReceivableClaimTrustV1, ReceivableClaimV1,
-    ReceivableClaimVerificationV1, SignedAssignmentAcknowledgementV1,
-    SignedAssignmentAgreementV1, SignedAssignmentBindAuthorizationV1,
-    SignedAssignmentNotAppliedV1, VerifiedAssignmentAcknowledgementEvidenceV1,
-    VerifiedAssignmentAuthorizationSetV1, VerifiedAssignmentNotAppliedEvidenceV1,
-    VerifiedReceivableClaimEvidenceV1,
+    ReceivableClaimVerificationV1, SignedAssignmentAcknowledgementV1, SignedAssignmentAgreementV1,
+    SignedAssignmentBindAuthorizationV1, SignedAssignmentNotAppliedV1,
+    VerifiedAssignmentAcknowledgementEvidenceV1, VerifiedAssignmentAuthorizationSetV1,
+    VerifiedAssignmentNotAppliedEvidenceV1, VerifiedReceivableClaimEvidenceV1,
 };
 use chio_credit::obligation::{
     CreditAdmissionError, CreditAdmissionStore, CreditAdmissionStoreAdapter,
@@ -166,7 +165,11 @@ impl FactorAssignmentSigningAuthorityV1 {
         let public_key = signer
             .public_key()
             .map_err(|_| FactorError::AuthorityVerification)?;
-        AssignmentResultAuthorityTrustV1::new(authority_id.clone(), public_key, authority_key_epoch)?;
+        AssignmentResultAuthorityTrustV1::new(
+            authority_id.clone(),
+            public_key,
+            authority_key_epoch,
+        )?;
         Ok(Self {
             authority_id,
             authority_key_epoch,
@@ -211,7 +214,11 @@ impl FactorAssignmentAuthorityRegistryV1 {
                 (
                     authority.bind_authorization_trust.authority_id(),
                     authority.bind_authorization_trust.authority_key_epoch(),
-                    authority.bind_authorization_trust.authority_key().id().to_hex(),
+                    authority
+                        .bind_authorization_trust
+                        .authority_key()
+                        .id()
+                        .to_hex(),
                 ),
                 (
                     authority.agreement_trust.seller_id(),

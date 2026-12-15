@@ -40,7 +40,14 @@ fn make_request(
         delegation_chain: vec![],
         aggregate_invocation_budget: None,
     };
-    let cap = CapabilityToken::sign(cap_body, &chio_core::crypto::RoleSigner::new(chio_core::crypto::AuthorityRole::Capability, std::sync::Arc::new(kp.clone()))).expect("sign cap");
+    let cap = CapabilityToken::sign(
+        cap_body,
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Capability,
+            std::sync::Arc::new(kp.clone()),
+        ),
+    )
+    .expect("sign cap");
 
     let request = ToolCallRequest {
         request_id: "req-test".to_string(),

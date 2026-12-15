@@ -85,9 +85,7 @@ impl FindingStatusEpochPublisher {
     }
 
     fn operator_keys(&self) -> Result<chio_core::crypto::DisjointRoleKeys, String> {
-        self.operator
-            .role_keys()
-            .map_err(|error| error.to_string())
+        self.operator.role_keys().map_err(|error| error.to_string())
     }
 
     fn require_live(&self, now: u64) -> Result<u64, String> {

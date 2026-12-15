@@ -4,11 +4,11 @@ use crate::oci::{
     RegistryNotFoundBehavior, RegistryRead, Result, Sha256Digest, GUARD_CONFIG_MEDIA_TYPE,
     GUARD_MANIFEST_LAYER_MEDIA_TYPE, GUARD_MODULE_LAYER_MEDIA_TYPE, GUARD_WIT_LAYER_MEDIA_TYPE,
 };
+use crate::wire::{Config, ImageData, ImageLayer, OciDescriptor, OciImageManifest};
 use crate::{
     cache::{descriptor_for_layer, validate_descriptor, validate_top_level_manifest_shape},
     input::{MAX_ARTIFACT_BYTES, MAX_JSON_BYTES},
 };
-use crate::wire::{Config, ImageData, ImageLayer, OciDescriptor, OciImageManifest};
 use sha2::{Digest, Sha256};
 
 impl GuardRegistryClient {

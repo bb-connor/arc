@@ -40,7 +40,12 @@ fn sign_as<T: ChannelSignedBody>(
     key_epoch: u64,
     key: &Keypair,
 ) -> Result<ChannelSignatureV1, ChannelError> {
-    ChannelSignatureV1::sign(body, signer_id, key_epoch, &role_signer(T::SIGNER_ROLE, key))
+    ChannelSignatureV1::sign(
+        body,
+        signer_id,
+        key_epoch,
+        &role_signer(T::SIGNER_ROLE, key),
+    )
 }
 
 fn digest(label: &str) -> String {
@@ -336,12 +341,7 @@ fn artifacts() -> Result<Vec<(&'static str, Value)>, Box<dyn Error>> {
     };
     let close = SignedChannelCloseV1 {
         payee_signature: sign_as(&close_body, "payee".to_owned(), 3, &payee_key)?,
-        payer_signature: Some(sign_as(
-            &close_body,
-            "payer".to_owned(),
-            2,
-            &payer_key,
-        )?),
+        payer_signature: Some(sign_as(&close_body, "payer".to_owned(), 2, &payer_key)?),
         body: close_body,
     };
     let dispute_body = ChannelDisputeBodyV1 {
@@ -358,12 +358,7 @@ fn artifacts() -> Result<Vec<(&'static str, Value)>, Box<dyn Error>> {
         submitted_at_unix_ms: 1_750,
     };
     let dispute = SignedChannelDisputeV1 {
-        submitter_signature: sign_as(
-            &dispute_body,
-            "payer".to_owned(),
-            2,
-            &payer_key,
-        )?,
+        submitter_signature: sign_as(&dispute_body, "payer".to_owned(), 2, &payer_key)?,
         body: dispute_body,
     };
     let terminal_result_content = EconomicContentV1::Inline {

@@ -1437,7 +1437,8 @@ fn refused_open_leaves_store_unchanged(
     drop(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?);
     Connection::open(&path)?.execute_batch(damage)?;
     let before = raw_dump(&path)?;
-    let error = SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys)
+    let error = SqliteReceiptStore::open_existing(&path, store_trust())
+        .map(with_test_keys)
         .err()
         .ok_or("damaged store opened")?;
     assert!(expected(&error), "{error:?}");

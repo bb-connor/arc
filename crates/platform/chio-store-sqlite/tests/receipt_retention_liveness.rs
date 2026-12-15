@@ -29,8 +29,7 @@ use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
 use sync_shim::{FileKind, GateSpec, SyncShim};
 use workload::{
     describe_threads, keypair, op_strategy, open_store, receipt_ids, signer, thread_name,
-    tool_receipt,
-    CaseFiles, CaseReport, Op, Watchdog, ROTATION_CUTOFF_UNIX_SECS,
+    tool_receipt, CaseFiles, CaseReport, Op, Watchdog, ROTATION_CUTOFF_UNIX_SECS,
 };
 
 /// The receipt writer's supervised thread name.

@@ -2,19 +2,19 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
+use chio_core::capability::attenuation::scope_hash;
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
+use chio_core::crypto::{AuthorityRole, KeySet, RoleSigner, Signer};
 use chio_core::session::{
     CreateElicitationOperation, CreateElicitationResult, CreateMessageOperation,
     CreateMessageResult, OperationContext, RequestId, RootDefinition, ToolCallOperation,
 };
-use chio_core::capability::attenuation::scope_hash;
-use chio_core::crypto::{AuthorityRole, KeySet, RoleSigner, Signer};
 use chio_core::Keypair;
-use std::collections::BTreeMap;
 use chio_kernel::*;
 use chio_security_types::ports::*;
 use chio_security_types::PrincipalId;
 use chio_test_support::prelude::*;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum State {

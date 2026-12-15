@@ -26,8 +26,14 @@ pub(super) fn kernel_with_signer(
             receipt: RoleSigner::new(AuthorityRole::Receipt, Arc::new(signer)),
             dispatch: RoleSigner::new(AuthorityRole::Dispatch, Arc::new(Keypair::generate())),
             // A fixed issuer, so a reopened kernel verifies the same capabilities.
-            capability: RoleSigner::new(AuthorityRole::Capability, Arc::new(Keypair::from_seed(&[0x67; 32]))),
-            checkpoint: Some(RoleSigner::new(AuthorityRole::Checkpoint, Arc::new(Keypair::generate()))),
+            capability: RoleSigner::new(
+                AuthorityRole::Capability,
+                Arc::new(Keypair::from_seed(&[0x67; 32])),
+            ),
+            checkpoint: Some(RoleSigner::new(
+                AuthorityRole::Checkpoint,
+                Arc::new(Keypair::generate()),
+            )),
             finding_pool: None,
             exempt_dsse: None,
         },

@@ -148,7 +148,8 @@ fn timeout_counter_exhaustion_never_wraps_or_releases_unowned_slots() {
 #[test]
 fn receipt_count_overflow_rolls_back_the_actual_append_transaction() -> TestResult {
     let directory = tempfile::tempdir()?;
-    let store = SqliteReceiptStore::open(directory.path().join("receipt.db"), store_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(directory.path().join("receipt.db"), store_trust())
+        .map(with_test_keys)?;
     let mut head = VerifiedHead {
         verified_under: Arc::downgrade(test_trusted()),
         latest_checkpoint: None,

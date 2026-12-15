@@ -278,7 +278,10 @@ fn decodes_local_sqlite_uri_once_and_keeps_backing_store_private() -> TestResult
     assert_eq!(mode(path.parent().ok_or("missing parent")?)?, 0o700);
     assert_eq!(mode(&path)?, 0o600);
     let reopened = reopen(&host, &path)?;
-    assert_eq!(reopened.status()?.public_key, authority.status()?.public_key);
+    assert_eq!(
+        reopened.status()?.public_key,
+        authority.status()?.public_key
+    );
     Ok(())
 }
 
@@ -300,10 +303,7 @@ fn rejects_ambiguous_or_unsafe_sqlite_uri_options_without_files() -> TestResult 
         let root = private_directory()?;
         let path = root.path().join("authority.db");
         let uri = format!("file:{}{suffix}", path.display());
-        assert!(
-            provision(&host()?, &uri).is_err(),
-            "accepted {suffix}"
-        );
+        assert!(provision(&host()?, &uri).is_err(), "accepted {suffix}");
         assert!(!path.exists(), "rejected URI created a database: {suffix}");
     }
     for uri in [

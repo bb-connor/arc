@@ -14,7 +14,10 @@ fn p0p1_delete_rechecks_exact_prefix_eligibility() -> Result<(), Box<dyn std::er
         let archive_path = archive.to_str().ok_or("archive path invalid")?.to_string();
         let keypair = super::super::support::receipt_test_keypair();
         let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
-        store.enable_background_checkpoints(super::super::support::signer(&checkpoint_test_keypair(), 2))?;
+        store.enable_background_checkpoints(super::super::support::signer(
+            &checkpoint_test_keypair(),
+            2,
+        ))?;
         for i in 0..4 {
             store.append_chio_receipt_returning_seq(
                 &super::super::support::sample_receipt_with_keypair_and_timestamp(
@@ -106,9 +109,13 @@ fn p0p1_rotation_validates_dependencies_within_verified_ceiling(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
     let archive = directory.path().join("archive.db");
-    let store = SqliteReceiptStore::open(directory.path().join("live.db"), store_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(directory.path().join("live.db"), store_trust())
+        .map(with_test_keys)?;
     let keypair = super::super::support::receipt_test_keypair();
-    store.enable_background_checkpoints(super::super::support::signer(&checkpoint_test_keypair(), 2))?;
+    store.enable_background_checkpoints(super::super::support::signer(
+        &checkpoint_test_keypair(),
+        2,
+    ))?;
     for i in 0..4 {
         store.append_chio_receipt_returning_seq(
             &super::super::support::sample_receipt_with_keypair_and_timestamp(
@@ -168,7 +175,10 @@ fn delete_fails_closed_when_a_dependent_row_escapes_the_copy(
     let keypair = super::super::support::receipt_test_keypair();
 
     let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
-    store.enable_background_checkpoints(super::super::support::signer(&checkpoint_test_keypair(), 2))?;
+    store.enable_background_checkpoints(super::super::support::signer(
+        &checkpoint_test_keypair(),
+        2,
+    ))?;
     for i in 0..2u64 {
         let receipt = super::super::support::sample_receipt_with_keypair_and_timestamp(
             &format!("toctou-{i}"),
@@ -256,7 +266,10 @@ fn delete_rechecks_archive_path_under_the_write_lock() -> Result<(), Box<dyn std
     let keypair = super::super::support::receipt_test_keypair();
 
     let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
-    store.enable_background_checkpoints(super::super::support::signer(&checkpoint_test_keypair(), 2))?;
+    store.enable_background_checkpoints(super::super::support::signer(
+        &checkpoint_test_keypair(),
+        2,
+    ))?;
     // Two aged batches: [1,2] at timestamp 100, [3,4] at timestamp 200.
     for i in 0..2u64 {
         let r = super::super::support::sample_receipt_with_keypair_and_timestamp(

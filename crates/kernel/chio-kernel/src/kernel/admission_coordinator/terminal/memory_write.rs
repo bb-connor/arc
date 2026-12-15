@@ -32,7 +32,8 @@ impl ChioKernel {
         let runtime = self.durable_runtime()?;
         let binding = admission.operation.binding();
         let fresh = runtime.fresh_terminal_authority(admission, original)?;
-        let enrollment = runtime.fresh_terminal_enrollment(admission.operation.binding(), &fresh)?;
+        let enrollment =
+            runtime.fresh_terminal_enrollment(admission.operation.binding(), &fresh)?;
         let (snapshot, admitted) = enrollment.require_original_fresh(binding, request, &fresh)?;
         if !verified.same_verified_body(admitted) {
             return Err(DurableAdmissionRuntime::authority_mismatch());

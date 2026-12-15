@@ -234,7 +234,10 @@ impl WitnessedRotationRuntime {
             if !witness_ids.insert(witness.witness_id().clone()) {
                 return Err(KeyringError::DuplicateIdentifier);
             }
-            match self.store.synchronize_witness_to_candidate(witness, &pending.checkpoint) {
+            match self
+                .store
+                .synchronize_witness_to_candidate(witness, &pending.checkpoint)
+            {
                 Ok(signature) => {
                     if &signature.witness_id != witness.witness_id() {
                         return Err(KeyringError::InvalidSignature);
@@ -332,7 +335,10 @@ impl WitnessedRotationRuntime {
             ));
         }
         for witness in services.witnesses() {
-            match self.store.synchronize_witness_to_candidate(witness, checkpoint) {
+            match self
+                .store
+                .synchronize_witness_to_candidate(witness, checkpoint)
+            {
                 Ok(signature) => {
                     self.store
                         .store_witness_signature(&checkpoint_hash, &signature)?;

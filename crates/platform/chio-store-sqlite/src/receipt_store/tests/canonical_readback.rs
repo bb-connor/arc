@@ -90,7 +90,8 @@ fn stored_financial_receipt_preserves_full_unsigned_domain(
         let raw = canonical_json_bytes(&receipt)?;
         let text = std::str::from_utf8(&raw)
             .map_err(|error| ReceiptStoreError::Conflict(error.to_string()))?;
-        let restored = decode_verified_chio_receipt(text, "test financial", Some(3), test_trusted())?;
+        let restored =
+            decode_verified_chio_receipt(text, "test financial", Some(3), test_trusted())?;
         assert_eq!(canonical_json_bytes(&restored)?, raw);
         assert_eq!(restored.signature, receipt.signature);
     }
@@ -111,7 +112,8 @@ fn stored_receipts_accept_both_historical_writer_encodings(
         serde_json::to_string(&receipt)?,
         serde_json::to_string_pretty(&receipt)?,
     ] {
-        let restored = decode_verified_chio_receipt(&raw, "historical tool", Some(4), test_trusted())?;
+        let restored =
+            decode_verified_chio_receipt(&raw, "historical tool", Some(4), test_trusted())?;
         assert_eq!(restored.signature, receipt.signature);
         assert_eq!(
             canonical_json_bytes(&restored)?,

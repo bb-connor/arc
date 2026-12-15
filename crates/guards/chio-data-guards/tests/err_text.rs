@@ -91,7 +91,10 @@ fn marker_request(tool: &str, arguments: Value) -> (ToolCallRequest, ChioScope) 
             delegation_chain: vec![],
             aggregate_invocation_budget: None,
         },
-        &chio_core::crypto::RoleSigner::new(chio_core::crypto::AuthorityRole::Capability, std::sync::Arc::new(keypair.clone())),
+        &chio_core::crypto::RoleSigner::new(
+            chio_core::crypto::AuthorityRole::Capability,
+            std::sync::Arc::new(keypair.clone()),
+        ),
     )
     .unwrap();
     let request = ToolCallRequest {

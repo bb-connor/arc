@@ -1673,7 +1673,10 @@ fn producers_deleted_pending_removal_keep_their_schema_home() {
 fn cold_root_seal_ids_have_no_role() {
     assert_eq!(
         COLD_ROOT_SEAL_SCHEMAS,
-        ["chio.seal.key-delegation.v1", "chio.seal.operator-enrolment.v1"]
+        [
+            "chio.seal.key-delegation.v1",
+            "chio.seal.operator-enrolment.v1"
+        ]
     );
     for schema_id in COLD_ROOT_SEAL_SCHEMAS {
         assert!(registered_wrapper_schema(schema_id), "{schema_id}");

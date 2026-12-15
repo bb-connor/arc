@@ -2,9 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Barrier};
 
 use chio_core::hashing::sha256;
-use chio_security_types::ports::{
-    Digest32, PortErrorKind, SealedDecoyRegistryStore, TenantId,
-};
+use chio_security_types::ports::{Digest32, PortErrorKind, SealedDecoyRegistryStore, TenantId};
 use chio_security_types::{
     DecoyAeadNonce, DecoyArtifactLookup, DecoyScan, DecoySurface, EncryptedDecoyEnvelope,
     SealedDecoyCasRequest, SealedDecoyRecord, SealedMarkerLookup,

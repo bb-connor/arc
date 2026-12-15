@@ -4,10 +4,10 @@
 
 use super::underwriting_and_support_tests::minimal_trust_service_config;
 use super::*;
-use chio_core::crypto::AuthorityRole;
 use crate::issuance::test_authority_head::{
     install_chain_authority, install_single_key_authority, TestAuthorityChain,
 };
+use chio_core::crypto::AuthorityRole;
 use rusqlite::{Connection, OpenFlags};
 use std::os::unix::fs::PermissionsExt;
 
@@ -149,7 +149,11 @@ fn behavioral_signer_refuses_an_empty_database_without_creating_a_schema() -> Te
         "report signing bootstrapped an empty authority database"
     );
     let attestation = crate::test_keys::tsa_signer();
-    let feed = signed_feed(&config, &store, &ExportSigners::new(Some(&attestation), None))?;
+    let feed = signed_feed(
+        &config,
+        &store,
+        &ExportSigners::new(Some(&attestation), None),
+    )?;
     feed.verify(&attestation_pins())?;
     assert_eq!(
         std::fs::metadata(&path)?.len(),
@@ -288,7 +292,10 @@ fn behavioral_report_keeps_attestation_signer_after_capability_rotation() -> Tes
     writer.initialize_replication("behavioral-local-observation")?;
     let rotated = kernel.rotate(&chain, &writer, SUCCESSOR_SEED, None)?;
     assert_ne!(rotated.public_key, original.public_key);
-    assert_eq!(rotated.public_key, crate::test_keys::public_key(SUCCESSOR_SEED));
+    assert_eq!(
+        rotated.public_key,
+        crate::test_keys::public_key(SUCCESSOR_SEED)
+    );
 
     let attestation = crate::test_keys::tsa_signer();
     let feed = signed_feed(

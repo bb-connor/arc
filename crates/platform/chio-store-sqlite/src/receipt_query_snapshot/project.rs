@@ -121,17 +121,12 @@ impl SignedToolProjection {
                 &receipt.capability_id,
                 capability_keys,
             )
-            .map_err(
-                |error| match error {
-                    chio_kernel::CapabilityLineageError::Sqlite(error) => {
-                        crate::capability_lineage::lineage_reader_error(
-                            error,
-                            &receipt.capability_id,
-                        )
-                    }
-                    other => capability_lineage_store_error(other),
-                },
-            )?
+            .map_err(|error| match error {
+                chio_kernel::CapabilityLineageError::Sqlite(error) => {
+                    crate::capability_lineage::lineage_reader_error(error, &receipt.capability_id)
+                }
+                other => capability_lineage_store_error(other),
+            })?
         } else {
             None
         };

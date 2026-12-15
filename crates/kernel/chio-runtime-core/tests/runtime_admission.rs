@@ -18,7 +18,10 @@ fn kernel_receipt_trust(
         .resolve(AuthorityRole::Receipt, &id)
         .ok_or_else(missing)?;
     let enrolled = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, receipt.clone())])?;
-    Ok(ReceiptTrustSource::fixed(TrustedKernelKeys::new([receipt], &enrolled)?))
+    Ok(ReceiptTrustSource::fixed(TrustedKernelKeys::new(
+        [receipt],
+        &enrolled,
+    )?))
 }
 
 /// Verify a kernel receipt under the kernel's own Receipt key.

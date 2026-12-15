@@ -45,7 +45,10 @@ impl Ppm {
     /// the build rather than a run. Use [`Ppm::new`] for any runtime value.
     #[must_use]
     pub const fn from_const(value: u32) -> Self {
-        assert!(value <= Self::MAX, "parts-per-million literal exceeds 1000000");
+        assert!(
+            value <= Self::MAX,
+            "parts-per-million literal exceeds 1000000"
+        );
         Self(value)
     }
 
@@ -66,7 +69,11 @@ impl Ppm {
         }
         let scaled = (value.clamp(0.0, 1.0) * f64::from(Self::MAX)).round();
         // `scaled` is finite and within `0..=MAX` after the clamp.
-        #[allow(clippy::as_conversions, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[allow(
+            clippy::as_conversions,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss
+        )]
         let value = scaled as u32;
         Some(Self(value.min(Self::MAX)))
     }

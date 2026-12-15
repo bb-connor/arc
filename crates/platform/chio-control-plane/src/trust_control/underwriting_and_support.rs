@@ -1549,10 +1549,8 @@ mod underwriting_and_support_tests {
         );
         // The Capability head, pinned for the feed role, does not resolve
         // the feed signer.
-        let capability_pins = crate::test_keys::pins(&[(
-            AuthorityRole::TrustServiceAttestation,
-            CAPABILITY_SEED,
-        )]);
+        let capability_pins =
+            crate::test_keys::pins(&[(AuthorityRole::TrustServiceAttestation, CAPABILITY_SEED)]);
         assert!(feed.clone().verify(&capability_pins).is_err());
         let attestation_pins = crate::test_keys::pins(&[(
             AuthorityRole::TrustServiceAttestation,
@@ -1758,7 +1756,8 @@ mod underwriting_and_support_tests {
         let directory = chio_test_support::private_tempdir().test_unwrap();
         let (mut config, _, store) = minimal_trust_service_config(directory.path());
         let path = directory.path().join("bad.seed");
-        crate::durable_admission::write_private_file_atomically(&path, b"invalid-seed").test_unwrap();
+        crate::durable_admission::write_private_file_atomically(&path, b"invalid-seed")
+            .test_unwrap();
         config.trust_service_attestation_seed_path = Some(path);
         let selection = ReportReceiptTrust::select(&store, &config.receipt_trust).test_unwrap();
         let error = super::super::attestation_import_signers::load_attestation_signer(&config)

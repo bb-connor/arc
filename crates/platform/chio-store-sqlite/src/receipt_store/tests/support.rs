@@ -326,12 +326,12 @@ pub(in crate::receipt_store) fn test_role_keys() -> Arc<chio_core::crypto::Disjo
 
 /// The trusted kernel `Receipt` keys, enrolled under [`test_role_keys`].
 pub(in crate::receipt_store) fn trusted_kernel_keys() -> TrustedKernelKeys {
-    TrustedKernelKeys::new([receipt_test_keypair().public_key()], &test_role_keys())
-        .test_unwrap()
+    TrustedKernelKeys::new([receipt_test_keypair().public_key()], &test_role_keys()).test_unwrap()
 }
 
 /// Process-wide fixture pins, for internal checks that borrow them.
-pub(in crate::receipt_store) fn static_role_keys() -> &'static Arc<chio_core::crypto::DisjointRoleKeys> {
+pub(in crate::receipt_store) fn static_role_keys(
+) -> &'static Arc<chio_core::crypto::DisjointRoleKeys> {
     static KEYS: std::sync::OnceLock<Arc<chio_core::crypto::DisjointRoleKeys>> =
         std::sync::OnceLock::new();
     KEYS.get_or_init(test_role_keys)
@@ -469,7 +469,9 @@ pub(super) fn sample_child_receipt_with_keypair_seq_and_timestamp(
 
 /// The fixture key enrolled for each role that signs economy exports.
 /// Distinct roles never share a key.
-pub(in crate::receipt_store) fn export_role_keypair(role: chio_core::crypto::AuthorityRole) -> Keypair {
+pub(in crate::receipt_store) fn export_role_keypair(
+    role: chio_core::crypto::AuthorityRole,
+) -> Keypair {
     use chio_core::crypto::AuthorityRole;
     let seed = match role {
         AuthorityRole::Capability => 0x61,
@@ -767,8 +769,8 @@ pub(super) fn sample_risk_package(
                 signer: chio_core::crypto::Signer::public_key(&export_signer::<
                     chio_kernel::CreditProviderRiskPackage,
                 >())
-                    .test_unwrap()
-                    .id(),
+                .test_unwrap()
+                .id(),
             }),
             runtime_assurance: Some(chio_kernel::CreditRuntimeAssuranceState {
                 governed_receipts: 1,
@@ -1211,12 +1213,14 @@ pub(super) fn signed_underwriting_decision_fixture(
 ) -> chio_kernel::SignedUnderwritingDecision {
     let (budget_action, ceiling_factor) = match outcome {
         chio_kernel::UnderwritingDecisionOutcome::Approve
-        | chio_kernel::UnderwritingDecisionOutcome::StepUp => {
-            (chio_kernel::UnderwritingBudgetAction::Preserve, Some(chio_core::Ppm::ONE))
-        }
-        chio_kernel::UnderwritingDecisionOutcome::ReduceCeiling => {
-            (chio_kernel::UnderwritingBudgetAction::Reduce, Some(chio_core::Ppm::from_const(800_000)))
-        }
+        | chio_kernel::UnderwritingDecisionOutcome::StepUp => (
+            chio_kernel::UnderwritingBudgetAction::Preserve,
+            Some(chio_core::Ppm::ONE),
+        ),
+        chio_kernel::UnderwritingDecisionOutcome::ReduceCeiling => (
+            chio_kernel::UnderwritingBudgetAction::Reduce,
+            Some(chio_core::Ppm::from_const(800_000)),
+        ),
         chio_kernel::UnderwritingDecisionOutcome::Deny => {
             (chio_kernel::UnderwritingBudgetAction::Deny, None)
         }

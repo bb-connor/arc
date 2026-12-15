@@ -147,7 +147,11 @@ fn stored_seal_is_verified_again_after_reopen() {
     drop(verifier);
     let reopened = SqliteKeyLogStore::open(&path, fixture.policy()).test_unwrap();
     assert_eq!(
-        reopened.load_state().test_unwrap().test_unwrap().sealed_through(),
+        reopened
+            .load_state()
+            .test_unwrap()
+            .test_unwrap()
+            .sealed_through(),
         Some(LogPosition::from_tree_size(1))
     );
     drop(reopened);
@@ -320,7 +324,8 @@ fn seal_under_a_key_delegated_for_another_log_is_refused() {
     let grant = delegate_seal_key(
         cold_root_key(),
         seal_key().public_key(),
-        &LogId::new("0x00000000000000000000000000000000000000000000000000000000000000aa").test_unwrap(),
+        &LogId::new("0x00000000000000000000000000000000000000000000000000000000000000aa")
+            .test_unwrap(),
         LogPosition::from_tree_size(1),
     )
     .test_unwrap();
@@ -350,10 +355,12 @@ fn seal_by_a_key_delegated_after_the_subjects_position_is_refused() {
 fn seal_by_a_key_revoked_at_or_before_the_subjects_position_is_refused() {
     let log = sealed_log();
     let revoked = SealEvidence {
-        revocations: vec![
-            revoke_seal_key(cold_root_key(), seal_grant(), LogPosition::from_tree_size(1))
-                .test_unwrap(),
-        ],
+        revocations: vec![revoke_seal_key(
+            cold_root_key(),
+            seal_grant(),
+            LogPosition::from_tree_size(1),
+        )
+        .test_unwrap()],
         ..seal_evidence(&log.genesis_head)
     };
     assert!(matches!(
@@ -368,10 +375,12 @@ fn seal_by_a_key_revoked_at_or_before_the_subjects_position_is_refused() {
 
     // A revocation after the head leaves the seal valid at the head.
     let later = SealEvidence {
-        revocations: vec![
-            revoke_seal_key(cold_root_key(), seal_grant(), LogPosition::from_tree_size(2))
-                .test_unwrap(),
-        ],
+        revocations: vec![revoke_seal_key(
+            cold_root_key(),
+            seal_grant(),
+            LogPosition::from_tree_size(2),
+        )
+        .test_unwrap()],
         ..seal_evidence(&log.genesis_head)
     };
     log.store.attach_seal(later.clone()).test_unwrap();
@@ -389,10 +398,12 @@ fn other_evidence_for_a_sealed_checkpoint_is_refused() {
     log.store.attach_seal(first.clone()).test_unwrap();
     log.verifier.import_seal(&first).test_unwrap();
     let second = SealEvidence {
-        revocations: vec![
-            revoke_seal_key(cold_root_key(), seal_grant(), LogPosition::from_tree_size(5))
-                .test_unwrap(),
-        ],
+        revocations: vec![revoke_seal_key(
+            cold_root_key(),
+            seal_grant(),
+            LogPosition::from_tree_size(5),
+        )
+        .test_unwrap()],
         ..first
     };
     for result in [

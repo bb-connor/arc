@@ -3,8 +3,8 @@
 //! transition goes through the `chio_federation::quorum_cert` checks.
 use std::collections::BTreeMap;
 
-use chio_core::{sha256_hex, StoreMutationFence};
 use chio_core::crypto::Signature;
+use chio_core::{sha256_hex, StoreMutationFence};
 use chio_federation::quorum_cert::{
     assemble_certificate, quorum_authorization_session_id, quorum_authorization_slot_id,
     quorum_registration, signing_message_digest, verify_bound_quorum_authorization_slot,
@@ -12,8 +12,7 @@ use chio_federation::quorum_cert::{
     verify_quorum_authorization_slot_bind, verify_quorum_authorization_slot_burn,
     verify_quorum_authorization_slot_completion, verify_roster_chain, MemberId,
     QuorumAuthorizationBodyV1, QuorumAuthorizationV1, QuorumExecutionContext,
-    QuorumMemberSignatureV1, QuorumSlotAnchorWriter, QuorumSlotCheckpointV1,
-    QuorumSlotState,
+    QuorumMemberSignatureV1, QuorumSlotAnchorWriter, QuorumSlotCheckpointV1, QuorumSlotState,
     VerifiedQuorumRoster, VerifiedRosterCache,
 };
 use serde::Serialize;
@@ -223,7 +222,8 @@ impl SqliteQuorumStore {
         stored.record_digest = collection_record_digest(&stored)?;
         let mut connection = self.connection()?;
         let transaction = self.begin_write(&mut connection, fence)?;
-        if let Some(existing) = load_collection_by_slot(&transaction, &stored.authorization_slot_id)?
+        if let Some(existing) =
+            load_collection_by_slot(&transaction, &stored.authorization_slot_id)?
         {
             transaction.commit().map_err(sqlite_error)?;
             drop(connection);
@@ -248,7 +248,13 @@ impl SqliteQuorumStore {
             ));
         }
         insert_collection(&transaction, &stored)?;
-        append_collection_commit(&transaction, self, &stored, "quorum.collection.claim", fence)?;
+        append_collection_commit(
+            &transaction,
+            self,
+            &stored,
+            "quorum.collection.claim",
+            fence,
+        )?;
         self.commit_write(transaction)?;
         self.sync_after_write(&connection)?;
         Ok(public_lease(&stored))
@@ -760,7 +766,8 @@ impl SqliteQuorumStore {
             ));
         }
         // The stored body, not the conflicting request, names the bound slot.
-        let body: QuorumAuthorizationBodyV1 = super::decode_record(&stored.authorization_body_json)?;
+        let body: QuorumAuthorizationBodyV1 =
+            super::decode_record(&stored.authorization_body_json)?;
         let original = QuorumCollectionRequest {
             body: &body,
             context: request.context,
@@ -917,7 +924,9 @@ fn validate_burn_reason(reason: &str) -> Result<(), QuorumStoreError> {
         || reason.trim() != reason
         || reason.bytes().any(|byte| byte.is_ascii_control())
     {
-        Err(QuorumStoreError::Conflict("collection burn reason is invalid"))
+        Err(QuorumStoreError::Conflict(
+            "collection burn reason is invalid",
+        ))
     } else {
         Ok(())
     }
@@ -961,7 +970,9 @@ fn stored_bound_checkpoint(
     super::decode_record(&stored.bound_checkpoint_json)
 }
 
-fn stored_authorization(stored: &StoredCollection) -> Result<QuorumAuthorizationV1, QuorumStoreError> {
+fn stored_authorization(
+    stored: &StoredCollection,
+) -> Result<QuorumAuthorizationV1, QuorumStoreError> {
     let blob = stored
         .authorization_blob
         .as_deref()

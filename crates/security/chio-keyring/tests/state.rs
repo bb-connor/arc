@@ -126,8 +126,8 @@ impl Fixture {
             &mut self.genesis_body(),
         )
         .test_unwrap()
-            .with_artifact_time_roots(time_roots())
-            .test_unwrap()
+        .with_artifact_time_roots(time_roots())
+        .test_unwrap()
     }
 
     fn auditor_public_keys(&self) -> BTreeMap<String, PublicKey> {

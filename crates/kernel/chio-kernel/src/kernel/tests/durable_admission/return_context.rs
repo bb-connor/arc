@@ -116,7 +116,9 @@ fn oversized_request_is_refused_before_admission(nested: bool) -> TestResult {
     assert!(state.retained_request.is_none());
     assert!(state.raw_outcome.is_none());
     assert!(state.budget_authorization.is_none());
-    assert!(response.receipt.verify_signature(&kernel_receipt_key(&kernel))?);
+    assert!(response
+        .receipt
+        .verify_signature(&kernel_receipt_key(&kernel))?);
     assert_eq!(
         response
             .receipt

@@ -51,8 +51,7 @@ pub struct ChannelCloseBodyV1 {
 
 impl super::signed::ChannelSignedBody for ChannelCloseBodyV1 {
     const SIGNATURE_SCHEMA: &'static str = CHANNEL_CLOSE_SCHEMA;
-    const SIGNER_ROLE: chio_core::crypto::AuthorityRole =
-        chio_core::crypto::AuthorityRole::Subject;
+    const SIGNER_ROLE: chio_core::crypto::AuthorityRole = chio_core::crypto::AuthorityRole::Subject;
 }
 
 impl ChannelCloseBodyV1 {

@@ -225,7 +225,9 @@ fn payment_dispatch_failure(
     } else {
         let response = outcome?;
         assert_eq!(response.verdict, Verdict::Deny, "{response:?}");
-        assert!(response.receipt.verify_signature(&kernel_receipt_key(&kernel))?);
+        assert!(response
+            .receipt
+            .verify_signature(&kernel_receipt_key(&kernel))?);
         Some(response)
     };
     assert_eq!(

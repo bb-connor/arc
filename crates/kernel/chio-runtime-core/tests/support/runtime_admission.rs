@@ -194,7 +194,8 @@ pub(crate) fn operator_signer(key: &Keypair) -> chio_core_types::crypto::RoleSig
 
 pub(super) fn signed_trust_inputs() -> Result<SignedTrustInputs, Box<dyn std::error::Error>> {
     let verifier = Keypair::generate();
-    let signed_trust = SignedExportEnvelope::sign(trust_body(1, None), &operator_signer(&verifier))?;
+    let signed_trust =
+        SignedExportEnvelope::sign(trust_body(1, None), &operator_signer(&verifier))?;
     Ok((signed_trust, trusted_keys(&verifier)))
 }
 

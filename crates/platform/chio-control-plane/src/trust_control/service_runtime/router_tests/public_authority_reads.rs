@@ -4,13 +4,13 @@
 
 use super::*;
 use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
+use chio_core::crypto::RoleSigner;
 use chio_credentials::{
     build_oid4vp_request_transport, Oid4vpVerifierMetadata, PortableJwkSet,
     SignedPublicDiscoveryTransparency, SignedPublicIssuerDiscovery,
 };
 use chio_kernel::AuthorityStoreError;
 use chio_security_types::clock::ClockError;
-use chio_core::crypto::RoleSigner;
 use rusqlite::{Connection, OpenFlags};
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;

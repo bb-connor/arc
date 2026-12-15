@@ -292,22 +292,20 @@ pub(super) fn read(connection: &Connection, id: &str) -> Result<Option<SlotState
         )
         .optional()
         .map_err(sqlite_error)?;
-    raw.map(
-        |(slot, parent, root, allocated)| {
-            let slot: WorkSlot = decode(&slot)?;
-            if slot.id != id {
-                return Err(invalid("stored slot identity"));
-            }
-            let state = SlotState {
-                slot,
-                parent,
-                root,
-                allocated: u64::try_from(allocated).map_err(|_| invalid("stored allocation"))?,
-            };
-            state.validate()?;
-            Ok(state)
-        },
-    )
+    raw.map(|(slot, parent, root, allocated)| {
+        let slot: WorkSlot = decode(&slot)?;
+        if slot.id != id {
+            return Err(invalid("stored slot identity"));
+        }
+        let state = SlotState {
+            slot,
+            parent,
+            root,
+            allocated: u64::try_from(allocated).map_err(|_| invalid("stored allocation"))?,
+        };
+        state.validate()?;
+        Ok(state)
+    })
     .transpose()
 }
 

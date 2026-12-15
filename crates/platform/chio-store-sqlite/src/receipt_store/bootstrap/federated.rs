@@ -201,10 +201,9 @@ impl SqliteReceiptStore {
                         WHERE capability_id = ?1
                         "#,
                     )?;
-                    let existing = statement.query_map(
-                        params![snapshot.capability_id],
-                        |row| crate::capability_lineage::snapshot_from_row(row, &*capability_keys),
-                    )?;
+                    let existing = statement.query_map(params![snapshot.capability_id], |row| {
+                        crate::capability_lineage::snapshot_from_row(row, &*capability_keys)
+                    })?;
                     for existing in existing {
                         crate::capability_lineage::ensure_snapshots_compatible(
                             &existing?, snapshot,
@@ -759,20 +758,24 @@ impl SqliteReceiptStore {
         capability_id: &str,
         keys: &dyn chio_core::crypto::RoleKeyResolver,
     ) -> Result<Option<chio_core::receipt::evidence::CapabilitySnapshot>, ReceiptStoreError> {
-        if let Some(snapshot) = Self::get_lineage_on_connection(connection, capability_id, keys).map_err(
-            |error| match error {
+        if let Some(snapshot) = Self::get_lineage_on_connection(connection, capability_id, keys)
+            .map_err(|error| match error {
                 chio_kernel::CapabilityLineageError::ReceiptStore(error) => error,
                 chio_kernel::CapabilityLineageError::Sqlite(error) => {
                     ReceiptStoreError::Sqlite(error)
                 }
                 chio_kernel::CapabilityLineageError::Json(error) => ReceiptStoreError::Json(error),
-            },
-        )? {
+            })?
+        {
             return Ok(Some(snapshot));
         }
         Ok(
-            Self::get_federated_share_for_capability_on_connection(connection, capability_id, keys)?
-                .map(|(_, snapshot)| snapshot),
+            Self::get_federated_share_for_capability_on_connection(
+                connection,
+                capability_id,
+                keys,
+            )?
+            .map(|(_, snapshot)| snapshot),
         )
     }
 

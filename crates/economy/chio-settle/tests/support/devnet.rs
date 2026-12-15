@@ -41,8 +41,8 @@ use chio_settle::{
 };
 use chio_test_support::prelude::*;
 use chio_web3_release::{
-    issue_bond_offer, issue_escrow_offer, verify_bond_offer, verify_escrow_offer,
-    BondOfferRequest, EscrowOfferRequest, VerifiedBondOffer, VerifiedEscrowOffer,
+    issue_bond_offer, issue_escrow_offer, verify_bond_offer, verify_escrow_offer, BondOfferRequest,
+    EscrowOfferRequest, VerifiedBondOffer, VerifiedEscrowOffer,
 };
 use reqwest::Client;
 use serde_json::{json, Value};
@@ -412,7 +412,11 @@ impl Devnet {
         label: &str,
         amount_units: u64,
         lifetime_secs: u64,
-    ) -> TestResult<(PreparedEscrowCreate, VerifiedEscrowOffer, EvmTransactionReceipt)> {
+    ) -> TestResult<(
+        PreparedEscrowCreate,
+        VerifiedEscrowOffer,
+        EvmTransactionReceipt,
+    )> {
         let now = self.now().await?;
         let request = self.escrow_request(label, amount_units, now, lifetime_secs)?;
         let offer = self.escrow_offer(&request, now)?;

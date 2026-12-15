@@ -588,7 +588,8 @@ fn finding_challenge_a_rejected_outcome_never_authorizes_an_impairment() -> Test
     body.penalty_calculation = None;
     body.outcome_id = chio_finding::derive_outcome_id(&body)?;
     body.validate()?;
-    let rejected = SignedExportEnvelope::sign(body, &schema_signer(31, FindingChallengeOutcome::SCHEMA_ID))?;
+    let rejected =
+        SignedExportEnvelope::sign(body, &schema_signer(31, FindingChallengeOutcome::SCHEMA_ID))?;
 
     let refused = resolve_final(&case, &identity, &rejected, APPEAL_FINAL_AT)
         .expect_err("only an upheld adjudication reaches the penalty lane");
@@ -611,7 +612,8 @@ fn finding_challenge_an_outcome_the_store_never_recorded_authorizes_no_impairmen
     body.evaluated_at = body.evaluated_at.saturating_add(1);
     body.outcome_id = chio_finding::derive_outcome_id(&body)?;
     body.validate()?;
-    let substituted = SignedExportEnvelope::sign(body, &schema_signer(31, FindingChallengeOutcome::SCHEMA_ID))?;
+    let substituted =
+        SignedExportEnvelope::sign(body, &schema_signer(31, FindingChallengeOutcome::SCHEMA_ID))?;
 
     let refused = resolve_final(&case, &identity, &substituted, APPEAL_FINAL_AT)
         .expect_err("only the recorded adjudication may authorize the impairment");

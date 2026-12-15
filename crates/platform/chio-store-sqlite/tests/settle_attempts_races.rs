@@ -51,12 +51,16 @@ fn concurrent_identical_dead_letters_land_one_row() {
     // shared WriterHandle would serialize both inserts before they reached the
     // database and make this contention test true by construction.
     let kernel = chio_core::crypto::Keypair::from_seed(&[7; 32]);
-    let receipts_a =
-        SqliteReceiptStore::open(&db_path, receipt_trust::receipt_trust(&kernel).test_unwrap())
-            .test_unwrap();
-    let receipts_b =
-        SqliteReceiptStore::open(&db_path, receipt_trust::receipt_trust(&kernel).test_unwrap())
-            .test_unwrap();
+    let receipts_a = SqliteReceiptStore::open(
+        &db_path,
+        receipt_trust::receipt_trust(&kernel).test_unwrap(),
+    )
+    .test_unwrap();
+    let receipts_b = SqliteReceiptStore::open(
+        &db_path,
+        receipt_trust::receipt_trust(&kernel).test_unwrap(),
+    )
+    .test_unwrap();
     let store_a = Arc::new(SqliteDeadLetterStore::open_alongside(&receipts_a).test_unwrap());
     let store_b = Arc::new(SqliteDeadLetterStore::open_alongside(&receipts_b).test_unwrap());
 

@@ -270,10 +270,7 @@ fn signed_receipt(
             signer: crate::test_keys::key_id(RECEIPT_SEED),
             subject: None,
         },
-        &crate::test_keys::role_signer(
-            RECEIPT_SEED,
-            chio_core::crypto::AuthorityRole::Receipt,
-        ),
+        &crate::test_keys::role_signer(RECEIPT_SEED, chio_core::crypto::AuthorityRole::Receipt),
     )?)
 }
 
@@ -603,7 +600,9 @@ mod snapshot_recovery {
     fn write_capability_seed(path: &Path, seed: u8) -> TestResult {
         use std::io::Write;
         let encoded = chio_keyring::seed_file::RoleSeed::encode(
-            chio_keyring::seed_file::SeedBinding::Role(chio_core::crypto::AuthorityRole::Capability),
+            chio_keyring::seed_file::SeedBinding::Role(
+                chio_core::crypto::AuthorityRole::Capability,
+            ),
             &[seed; 32],
         );
         let mut file = fs::OpenOptions::new()

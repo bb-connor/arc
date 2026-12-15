@@ -712,14 +712,13 @@ fn settlement_drain_reruns_a_retryable_attempt_once_it_is_due() -> Result<(), Bo
     });
     let hook_handle: Arc<dyn SettlementHook> = hook.clone();
     let outcomes: Arc<dyn SettlementOutcomeStore> = fixture.outcomes.clone();
-    let (kernel, capability) =
-        kernel(
-            &fixture.receipts,
-            outcomes,
-            hook_handle,
-            &fixture.authority,
-            &fixture.origins,
-        )?;
+    let (kernel, capability) = kernel(
+        &fixture.receipts,
+        outcomes,
+        hook_handle,
+        &fixture.authority,
+        &fixture.origins,
+    )?;
 
     execute(&kernel, &capability, "drain-retry")?;
     assert_eq!(hook.calls.load(Ordering::SeqCst), 0);

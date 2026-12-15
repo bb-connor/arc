@@ -82,9 +82,7 @@ fn call(guards: Vec<WitnessGuard>, request_id: &str) -> ToolCallResponse {
     assert_eq!(request.capability.issuer, issuer_id);
     assert_eq!(request.capability.subject, subject_id);
     assert_eq!(request.agent_id, subject_id.to_hex());
-    kernel
-        .evaluate_tool_call_blocking(&request)
-        .unwrap()
+    kernel.evaluate_tool_call_blocking(&request).unwrap()
 }
 
 fn receipt_witness(response: &ToolCallResponse) -> Option<serde_json::Value> {

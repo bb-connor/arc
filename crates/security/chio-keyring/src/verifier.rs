@@ -355,13 +355,17 @@ impl SqlitePinnedKeyLogVerifier {
                 };
                 if sealed.body.previous_checkpoint_hash != kept_head {
                     Archive::Verifier.persist_conflict(transaction, &self.policy, &conflict)?;
-                    return Ok(SealImport::Halted(KeyringError::SealedBranchDivergesEarlier));
+                    return Ok(SealImport::Halted(
+                        KeyringError::SealedBranchDivergesEarlier,
+                    ));
                 }
                 Archive::Verifier.persist_dropped_branch(transaction, &self.policy, &conflict)?;
                 let last_sequence = checkpoints
                     .last()
                     .map(|head| head.body.checkpoint_sequence)
-                    .ok_or(KeyringError::StateInvariant("no retained checkpoint to drop"))?;
+                    .ok_or(KeyringError::StateInvariant(
+                        "no retained checkpoint to drop",
+                    ))?;
                 history.drop_from(transaction, sequence)?;
                 transaction.execute(
                     "DELETE FROM verifier_gossip WHERE checkpoint_sequence >= ?1",
@@ -558,7 +562,11 @@ impl SqlitePinnedKeyLogVerifier {
             history.checkpoints(),
             &SealTable::Verifier.load(transaction)?,
         )?;
-        history.replay(&self.policy, self.clock.unix_millis()?.get(), sealed_through)
+        history.replay(
+            &self.policy,
+            self.clock.unix_millis()?.get(),
+            sealed_through,
+        )
     }
 
     fn connection(&self) -> Result<MutexGuard<'_, Connection>> {

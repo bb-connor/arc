@@ -127,7 +127,10 @@ fn retention_connection() -> TestResult<rusqlite::Connection> {
     Ok(connection)
 }
 
-fn stored_policy_bytes(connection: &rusqlite::Connection, policy: &RootPolicy) -> TestResult<Vec<u8>> {
+fn stored_policy_bytes(
+    connection: &rusqlite::Connection,
+    policy: &RootPolicy,
+) -> TestResult<Vec<u8>> {
     Ok(connection.query_row(
         "SELECT policy FROM root_exchange_policies WHERE root_policy_digest = ?1",
         [super::digest_column(&policy.digest()?)],
@@ -158,7 +161,10 @@ fn retaining_a_resigned_policy_is_idempotent_and_keeps_the_first_bytes() -> Test
     retain_policy(&tx, &first)?;
     retain_policy(&tx, &again)?;
     tx.commit()?;
-    assert_eq!(stored_policy_bytes(&connection, &first)?, canonical_blob(&first)?);
+    assert_eq!(
+        stored_policy_bytes(&connection, &first)?,
+        canonical_blob(&first)?
+    );
     Ok(())
 }
 
@@ -176,7 +182,10 @@ fn retaining_a_policy_resigned_by_an_unpinned_key_refuses() -> TestResult {
         })
     );
     tx.commit()?;
-    assert_eq!(stored_policy_bytes(&connection, &first)?, canonical_blob(&first)?);
+    assert_eq!(
+        stored_policy_bytes(&connection, &first)?,
+        canonical_blob(&first)?
+    );
     Ok(())
 }
 
@@ -189,7 +198,10 @@ fn retaining_a_policy_over_a_different_stored_body_refuses() -> TestResult {
     // Plant another body's bytes under this policy's digest.
     connection.execute(
         "INSERT INTO root_exchange_policies (root_policy_digest, policy) VALUES (?1, ?2)",
-        rusqlite::params![super::digest_column(&policy.digest()?), canonical_blob(&other)?],
+        rusqlite::params![
+            super::digest_column(&policy.digest()?),
+            canonical_blob(&other)?
+        ],
     )?;
     let tx = connection.transaction()?;
     assert_eq!(

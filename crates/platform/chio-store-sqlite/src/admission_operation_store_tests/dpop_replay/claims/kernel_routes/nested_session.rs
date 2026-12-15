@@ -2,8 +2,8 @@
 use super::*;
 use chio_core::session::{
     CreateElicitationOperation, CreateElicitationResult, CreateMessageOperation,
-    CreateMessageResult, OAuthBearerFederatedClaims, OAuthBearerSessionAuthInput,
-    OperationContext, RequestId, RootDefinition, SessionAuthContext, ToolCallOperation,
+    CreateMessageResult, OAuthBearerFederatedClaims, OAuthBearerSessionAuthInput, OperationContext,
+    RequestId, RootDefinition, SessionAuthContext, ToolCallOperation,
 };
 use chio_kernel::{NestedFlowClient, NestedToolCallProofs, ToolCallResponse};
 
@@ -128,7 +128,10 @@ fn session_call(
     route.kernel.set_session_auth_context(
         &session,
         SessionAuthContext::streamable_http_oauth_bearer_with_claims(OAuthBearerSessionAuthInput {
-            principal: Some(format!("oidc:https://issuer.example#sub:{}", request.agent_id)),
+            principal: Some(format!(
+                "oidc:https://issuer.example#sub:{}",
+                request.agent_id
+            )),
             issuer: Some("https://issuer.example".to_owned()),
             subject: Some(request.agent_id.clone()),
             audience: Some("chio-mcp".to_owned()),

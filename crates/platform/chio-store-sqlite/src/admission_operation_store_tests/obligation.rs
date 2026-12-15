@@ -1,5 +1,6 @@
 use chio_core::canonical::canonical_json_bytes;
 use chio_core::capability::scope::MonetaryAmount;
+use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_core::receipt::body::{ChioReceipt, ChioReceiptBody};
 use chio_core::receipt::decision::{Decision, ToolCallAction};
 use chio_credit::obligation::{
@@ -16,7 +17,6 @@ use chio_kernel::tool_outcome::test_support::{
     prepared_evaluation, record_external_step, record_pure_step, resolve, returned_value,
 };
 use chio_kernel::tool_outcome::{SettlementDispositionV1, ToolOutcomeTerminalEvidenceV1};
-use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_settle::channel::{
     sign_channel_reservation_authority, sign_channel_reservation_payer, ChannelReservationBodyV1,
     ChannelReservationPartiesV1, ChannelReservationSignerV1, SignedChannelReservationV1,
@@ -765,7 +765,8 @@ fn exact_replay_accepts_a_later_legal_disposition_successor() -> AnchoredTestRes
 fn obligation_lifecycle_and_head_survive_serving_owner_restart() -> AnchoredTestResult {
     let (fixture, originals) = anchored_fixture()?;
     let at = now_ms();
-    let (atom, disposition) = commit_valid_per_call_projection(&fixture, &originals, "restart", at)?;
+    let (atom, disposition) =
+        commit_valid_per_call_projection(&fixture, &originals, "restart", at)?;
     let Fixture {
         _temp,
         database,
@@ -888,8 +889,12 @@ fn obligation_head_accepts_same_millisecond_serving_owner_rotation() -> Anchored
     let _clock = chio_test_support::clock::scope_unix_secs(now_ms().div_ceil(1_000));
     let (fixture, originals) = anchored_fixture()?;
     let committed_at = now_ms();
-    let (atom, disposition) =
-        commit_valid_per_call_projection(&fixture, &originals, "head-owner-rotation", committed_at)?;
+    let (atom, disposition) = commit_valid_per_call_projection(
+        &fixture,
+        &originals,
+        "head-owner-rotation",
+        committed_at,
+    )?;
     let Fixture {
         _temp,
         database,

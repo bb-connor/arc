@@ -228,7 +228,10 @@ fn delegation_decoding_refuses_null_unknown_and_role_members() {
         ("algorithm", serde_json::json!("slh-dsa")),
         ("key_class", serde_json::json!("cold_root")),
         ("action", serde_json::json!("suspend")),
-        ("seal_key", serde_json::json!(format!("pk1.{}", "A".repeat(3456)))),
+        (
+            "seal_key",
+            serde_json::json!(format!("pk1.{}", "A".repeat(3456))),
+        ),
     ] {
         let mut changed = grant.clone();
         changed[member] = value;

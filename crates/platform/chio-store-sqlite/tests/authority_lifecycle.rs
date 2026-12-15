@@ -294,7 +294,11 @@ fn kg2_competing_lifecycle_imports_commit_one_complete_history() -> TestResult {
     let clock = clock();
     let host = TestAuthorityHost::new(46, 100)?;
     let source = issuer(&host, &root.path().join("source.db"), clock.clone())?;
-    let follower = Arc::new(replica(&host, &root.path().join("follower.db"), clock.clone())?);
+    let follower = Arc::new(replica(
+        &host,
+        &root.path().join("follower.db"),
+        clock.clone(),
+    )?);
     let anchor = source.initialize_replication(&host.enrollment().anchor().stream_id)?;
     follower.pin_replication_anchor(&anchor)?;
     let old = source.status()?.public_key;
@@ -387,10 +391,8 @@ fn kg2_authority_wire_without_explicit_lifecycle_is_refused() -> TestResult {
         }],
         host.enrollment().keys(),
     );
-    assert!(
-        matches!(result, Err(AuthorityStoreError::Fence(message))
-        if message == "authority transition predecessor or domain mismatch")
-    );
+    assert!(matches!(result, Err(AuthorityStoreError::Fence(message))
+        if message == "authority transition predecessor or domain mismatch"));
     let mut wire = serde_json::to_value(&body)?;
     wire.as_object_mut()
         .ok_or("transition body is not an object")?
@@ -537,10 +539,8 @@ fn kg2_signed_history_cannot_promote_recovery_root_to_issuer() -> TestResult {
         &[SignedAuthorityTransition { body, signature }],
         &plan.keys,
     );
-    assert!(
-        matches!(result, Err(AuthorityStoreError::Fence(message))
-        if message == "recovery root cannot be a capability issuer")
-    );
+    assert!(matches!(result, Err(AuthorityStoreError::Fence(message))
+        if message == "recovery root cannot be a capability issuer"));
     Ok(())
 }
 

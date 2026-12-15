@@ -17,8 +17,8 @@ use chio_settle::{
 use chio_test_support::prelude::*;
 use chio_web3_release::{authorize_bond_settlement, authorize_escrow_release, ReleaseError};
 use devnet::{
-    advance_time, receipt_hash, runtime_devnet_prereqs_available, send_from_account,
-    token_balance, Devnet, TestResult,
+    advance_time, receipt_hash, runtime_devnet_prereqs_available, send_from_account, token_balance,
+    Devnet, TestResult,
 };
 
 fn skip(test: &str) -> bool {
@@ -51,8 +51,7 @@ async fn escrow_releases_once_by_authorization_and_refunds_the_remainder() -> Te
         receipt_hash("release"),
         released,
     )?;
-    let release =
-        prepare_escrow_release(config, &escrow.dispatch, &offer, &authorization).await?;
+    let release = prepare_escrow_release(config, &escrow.dispatch, &offer, &authorization).await?;
     assert_eq!(release.call().from_address, accounts.outsider);
     assert_ne!(release.call().from_address, accounts.depositor);
     assert_ne!(release.call().from_address, accounts.beneficiary);
@@ -68,11 +67,18 @@ async fn escrow_releases_once_by_authorization_and_refunds_the_remainder() -> Te
     let second = prepare_escrow_release(config, &escrow.dispatch, &offer, &authorization)
         .await
         .test_expect_err("a settled escrow cannot release again");
-    assert!(matches!(second, SettlementError::InvalidInput(_)), "{second}");
+    assert!(
+        matches!(second, SettlementError::InvalidInput(_)),
+        "{second}"
+    );
 
     let claim = prepare_escrow_claim(config, &escrow.dispatch, &accounts.outsider)?;
     let claim_tx = submit_call(config, &claim).await?;
-    assert!(chio_settle::confirm_transaction(config, &claim_tx).await?.status);
+    assert!(
+        chio_settle::confirm_transaction(config, &claim_tx)
+            .await?
+            .status
+    );
     let refund = prepare_escrow_refund(config, &escrow.dispatch, &accounts.depositor)?;
     send_from_account(config, refund.call()).await?;
 
@@ -124,7 +130,11 @@ async fn bond_settles_once_with_a_distribution_and_the_principal_withdraws() -> 
     for payee in [&accounts.beneficiary, &accounts.outsider] {
         let claim = prepare_bond_claim(config, &lock.vault_id, payee, &accounts.outsider)?;
         let claim_tx = submit_call(config, &claim).await?;
-        assert!(chio_settle::confirm_transaction(config, &claim_tx).await?.status);
+        assert!(
+            chio_settle::confirm_transaction(config, &claim_tx)
+                .await?
+                .status
+        );
     }
     let withdraw = prepare_bond_withdraw(config, &lock.vault_id, &accounts.principal)?;
     send_from_account(config, withdraw.call()).await?;
@@ -146,8 +156,7 @@ async fn bond_settles_once_with_a_distribution_and_the_principal_withdraws() -> 
 }
 
 #[tokio::test]
-async fn expired_escrow_refunds_and_expired_bond_withdraws_without_authorization() -> TestResult
-{
+async fn expired_escrow_refunds_and_expired_bond_withdraws_without_authorization() -> TestResult {
     if skip("expiry devnet test") {
         return Ok(());
     }
@@ -161,9 +170,13 @@ async fn expired_escrow_refunds_and_expired_bond_withdraws_without_authorization
 
     // Before the deadline neither exit is open without an authorization.
     let early_refund = prepare_escrow_refund(config, &escrow.dispatch, &accounts.depositor)?;
-    assert!(send_from_account(config, early_refund.call()).await.is_err());
+    assert!(send_from_account(config, early_refund.call())
+        .await
+        .is_err());
     let early_withdraw = prepare_bond_withdraw(config, &lock.vault_id, &accounts.principal)?;
-    assert!(send_from_account(config, early_withdraw.call()).await.is_err());
+    assert!(send_from_account(config, early_withdraw.call())
+        .await
+        .is_err());
 
     advance_time(&config.rpc_url, 900).await?;
 
@@ -186,17 +199,25 @@ async fn expired_escrow_refunds_and_expired_bond_withdraws_without_authorization
         &[accounts.beneficiary.parse::<Address>()?],
         &[U256::from(100_000_u64)],
     )?;
-    assert!(prepare_bond_settlement(config, &bond_offer, &late_settlement)
-        .await
-        .is_err());
+    assert!(
+        prepare_bond_settlement(config, &bond_offer, &late_settlement)
+            .await
+            .is_err()
+    );
 
     let refund = prepare_escrow_refund(config, &escrow.dispatch, &accounts.depositor)?;
     send_from_account(config, refund.call()).await?;
     let withdraw = prepare_bond_withdraw(config, &lock.vault_id, &accounts.principal)?;
     send_from_account(config, withdraw.call()).await?;
 
-    assert_eq!(token_balance(config, &accounts.depositor).await?, depositor_before);
-    assert_eq!(token_balance(config, &accounts.principal).await?, principal_before);
+    assert_eq!(
+        token_balance(config, &accounts.depositor).await?,
+        depositor_before
+    );
+    assert_eq!(
+        token_balance(config, &accounts.principal).await?,
+        principal_before
+    );
     let escrow_state = read_escrow_snapshot(config, &escrow.dispatch.escrow_id).await?;
     assert!(escrow_state.refunded && !escrow_state.settled);
     let bond_state = read_bond_snapshot(config, &lock.vault_id).await?;
@@ -205,8 +226,7 @@ async fn expired_escrow_refunds_and_expired_bond_withdraws_without_authorization
 }
 
 #[tokio::test]
-async fn escrow_identity_is_stable_under_interleaving_and_a_duplicate_create_fails() -> TestResult
-{
+async fn escrow_identity_is_stable_under_interleaving_and_a_duplicate_create_fails() -> TestResult {
     if skip("escrow identity devnet test") {
         return Ok(());
     }

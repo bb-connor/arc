@@ -81,8 +81,7 @@ pub struct ChannelStateBodyV1 {
 
 impl super::signed::ChannelSignedBody for ChannelStateBodyV1 {
     const SIGNATURE_SCHEMA: &'static str = CHANNEL_STATE_SCHEMA;
-    const SIGNER_ROLE: chio_core::crypto::AuthorityRole =
-        chio_core::crypto::AuthorityRole::Subject;
+    const SIGNER_ROLE: chio_core::crypto::AuthorityRole = chio_core::crypto::AuthorityRole::Subject;
 }
 
 impl ChannelStateBodyV1 {

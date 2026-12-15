@@ -99,7 +99,11 @@ impl GuardLoadEvent {
     }
 
     /// Build a deny event for a fail-closed load path.
-    pub fn deny(source: GuardLoadSource, digest: impl Into<String>, reason: impl Into<String>) -> Self {
+    pub fn deny(
+        source: GuardLoadSource,
+        digest: impl Into<String>,
+        reason: impl Into<String>,
+    ) -> Self {
         Self {
             event: CHIO_GUARD_VERIFY_EVENT,
             result: GuardLoadEventResult::Deny,

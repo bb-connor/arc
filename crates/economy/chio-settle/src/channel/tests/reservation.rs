@@ -1460,9 +1460,11 @@ fn channel_terminal_outcome_commitment_requires_a_receipt_role_kernel_key(
 
     // A kernel key the resolver does not hold is refused before any
     // signature work.
-    let without_kernel =
-        DisjointRoleKeys::from_pins([(AuthorityRole::Subject, Keypair::from_seed(&[21; 32]).public_key())])
-            .map_err(|_| ChannelError::AuthorityVerification)?;
+    let without_kernel = DisjointRoleKeys::from_pins([(
+        AuthorityRole::Subject,
+        Keypair::from_seed(&[21; 32]).public_key(),
+    )])
+    .map_err(|_| ChannelError::AuthorityVerification)?;
     assert_eq!(
         verify(&without_kernel),
         Err(ChannelError::UnresolvedSigner {

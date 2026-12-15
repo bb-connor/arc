@@ -147,21 +147,14 @@ mod tests {
 
     #[test]
     fn distinct_usable_roles_pass() {
-        let roles = values(&[
-            ("session", "s"),
-            ("admin", "a"),
-            ("control", "c"),
-        ]);
+        let roles = values(&[("session", "s"), ("admin", "a"), ("control", "c")]);
         assert!(role_defects(&roles).is_empty());
         let report = BearerRoleProbe::with_values(roles).run(&ProbeConfig::default());
         assert_eq!(report.severity, ProbeSeverity::Ok);
-        assert!(
-            report
-                .context
-                .iter()
-                .any(|entry| entry.key == "present"
-                    && entry.value == "session,admin,control")
-        );
+        assert!(report
+            .context
+            .iter()
+            .any(|entry| entry.key == "present" && entry.value == "session,admin,control"));
     }
 
     #[test]

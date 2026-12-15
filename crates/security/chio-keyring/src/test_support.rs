@@ -25,9 +25,9 @@ use slh_dsa::{Sha2_256s, SigningKey, VerifyingKey};
 use crate::{
     AuthorityId, BootstrapAuthorization, EventId, KeyLogAuthorizations, KeyLogCheckpointBody,
     KeyLogEventBody, KeyLogHistoryLeaf, KeyLogLeafKind, KeyLogOperation, KeyLogPolicy,
-    KeyLogPolicyConfig, KeyringError, LogId, LogPosition, RecoveryPolicyId, Result,
-    SealedKeyLog, SealedKeyLogHead, SignedKeyLogCheckpoint, SignedKeyLogEvent, WitnessId,
-    WitnessRosterId, WitnessSignature, KEY_LOG_CHECKPOINT_SCHEMA, KEY_LOG_EVENT_SCHEMA,
+    KeyLogPolicyConfig, KeyringError, LogId, LogPosition, RecoveryPolicyId, Result, SealedKeyLog,
+    SealedKeyLogHead, SignedKeyLogCheckpoint, SignedKeyLogEvent, WitnessId, WitnessRosterId,
+    WitnessSignature, KEY_LOG_CHECKPOINT_SCHEMA, KEY_LOG_EVENT_SCHEMA,
 };
 
 /// A deterministic SLH-DSA-SHA2-256s test key: a cold root or a delegated
@@ -40,7 +40,8 @@ pub struct TestSealKey {
 impl TestSealKey {
     /// The key whose FIPS 205 seeds are 32 copies of `seed`.
     pub fn from_seed(seed: u8) -> Result<Self> {
-        let key = SigningKey::<Sha2_256s>::slh_keygen_internal(&[seed; 32], &[seed; 32], &[seed; 32]);
+        let key =
+            SigningKey::<Sha2_256s>::slh_keygen_internal(&[seed; 32], &[seed; 32], &[seed; 32]);
         let verifying: &VerifyingKey<Sha2_256s> = key.as_ref();
         let public = SealPublicKey::from_bytes(&verifying.to_bytes()[..])?;
         Ok(Self { key, public })
@@ -156,8 +157,12 @@ pub fn enrol_bootstrap_key(
     {
         return Ok(enrolment.clone());
     }
-    let enrolment =
-        seal_operator_enrolment(cold_root, OperatorEnrolmentAction::Enrol, log_id, bootstrap_key)?;
+    let enrolment = seal_operator_enrolment(
+        cold_root,
+        OperatorEnrolmentAction::Enrol,
+        log_id,
+        bootstrap_key,
+    )?;
     cache
         .lock()
         .map_err(|_| KeyringError::Synchronization)?
@@ -209,7 +214,11 @@ const SEAL_KEY_SEED: u8 = 0xc1;
 const BOOTSTRAP_SEED: u8 = 0xb0;
 const LEAF_SEED: u8 = 0xb1;
 const OPERATOR_SEED: u8 = 0xb2;
-const WITNESS_SEEDS: [(&str, u8); 3] = [("witness.a", 0xb3), ("witness.b", 0xb4), ("witness.c", 0xb5)];
+const WITNESS_SEEDS: [(&str, u8); 3] = [
+    ("witness.a", 0xb3),
+    ("witness.b", 0xb4),
+    ("witness.c", 0xb5),
+];
 const GENESIS_AT: u64 = 1_000;
 /// Stands in for a log id until [`enrolled_genesis_policy`] derives it.
 pub const UNDERIVED_LOG_ID: &str =

@@ -15,6 +15,7 @@ use chio_core::receipt::{
     metadata::GuardEvidence,
 };
 use chio_core::session::{OperationContext, RequestId, SessionId};
+use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_kernel::{
     capability_matches_request, AuthorityProfile, BudgetStore, ChioKernel, Guard, GuardContext,
     GuardDecision, GuardEvidenceDeclaration, InMemoryBudgetStore, InMemoryRevocationStore,
@@ -23,7 +24,6 @@ use chio_kernel::{
     DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
-use chio_kernel::receipt_store::{ReceiptTrustSource, TrustedKernelKeys};
 use chio_test_support::prelude::*;
 use tokio::runtime::{Builder, Runtime};
 

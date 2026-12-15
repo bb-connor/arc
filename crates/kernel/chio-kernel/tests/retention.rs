@@ -732,7 +732,8 @@ mod retention {
 
         let issuer = Keypair::generate();
         let issuers =
-            DisjointRoleKeys::from_pins([(AuthorityRole::Capability, issuer.public_key())]).unwrap();
+            DisjointRoleKeys::from_pins([(AuthorityRole::Capability, issuer.public_key())])
+                .unwrap();
         let store = open_store(&live_path).with_export_signer_keys(Arc::new(issuers));
         let subject = Keypair::generate();
         let kp = receipt_keypair();

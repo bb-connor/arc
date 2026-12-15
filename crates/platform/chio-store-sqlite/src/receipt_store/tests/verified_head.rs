@@ -24,7 +24,9 @@ fn qualified_receipt_sink_rejects_locking_disabled_sqlite_uris(
             std::path::PathBuf::from(uri),
             anchor_directory.path(),
             store_trust(),
-        ).map(with_test_keys) {
+        )
+        .map(with_test_keys)
+        {
             Ok(_) => return Err("locking-disabled URI was accepted".into()),
             Err(error) => error,
         };
@@ -48,7 +50,12 @@ fn qualified_reader_and_reopen_reject_live_rollback_after_writer_routed_receipt(
     }
     let database = directory.path().join("qualified-writer-routed.sqlite3");
     let snapshot = directory.path().join("before-child.sqlite3");
-    let store = SqliteReceiptStore::open_for_finding_pool(&database, anchor_directory.path(), store_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open_for_finding_pool(
+        &database,
+        anchor_directory.path(),
+        store_trust(),
+    )
+    .map(with_test_keys)?;
     store.flush_receipt_writes()?;
     let checkpoint = rusqlite::Connection::open(&database)?;
     checkpoint.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
@@ -128,12 +135,22 @@ fn verify_head_accepts_matching_head_and_catches_up_forward(
     let mut head = seed_verified_head(&connection, test_trusted(), &test_checkpoints())?;
 
     // Matching head: one row read + digest compare, Ok.
-    verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints())?;
+    verify_head_against_latest_checkpoint(
+        &connection,
+        &mut head,
+        test_trusted(),
+        &test_checkpoints(),
+    )?;
 
     // A checkpoint created out of band (manual operator path) validly
     // extends the chain: the head catches up instead of false-Conflicting.
     store.create_next_receipt_checkpoint(4, checkpoint_signer(&checkpoint_role_signer()))?;
-    verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints())?;
+    verify_head_against_latest_checkpoint(
+        &connection,
+        &mut head,
+        test_trusted(),
+        &test_checkpoints(),
+    )?;
     assert_eq!(head.checkpoint_seq(), 1);
     assert_eq!(head.checkpointed_entry_seq(), 4);
 
@@ -157,9 +174,14 @@ fn verify_head_rejects_tampered_latest_checkpoint_with_conflict(
         [],
     )?;
 
-    let error = verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints())
-        .err()
-        .ok_or("tampered checkpoint must be rejected")?;
+    let error = verify_head_against_latest_checkpoint(
+        &connection,
+        &mut head,
+        test_trusted(),
+        &test_checkpoints(),
+    )
+    .err()
+    .ok_or("tampered checkpoint must be rejected")?;
     match &error {
         ReceiptStoreError::Conflict(message) => {
             assert!(
@@ -322,7 +344,8 @@ fn full_verification_fallback_still_catches_projection_drift(
             incremental_verification: false,
         },
         store_trust(),
-    ).map(with_test_keys)?;
+    )
+    .map(with_test_keys)?;
     assert!(!store.incremental_verification_enabled());
 
     // Same tamper the legacy full path catches today.
@@ -842,14 +865,22 @@ fn catch_up_validates_checkpoint_projections() -> Result<(), Box<dyn std::error:
         6,
         &range_bytes,
         checkpoint_signer(&checkpoint_role_signer()),
-        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(&checkpoint_one, &**static_role_keys())?),
+        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(
+            &checkpoint_one,
+            &**static_role_keys(),
+        )?),
         &[chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash(&checkpoint_one.body)?],
     )?;
     insert_checkpoint_row(&store, &checkpoint_two, checkpoint_two.body.batch_end_seq);
 
-    let error = verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints())
-        .err()
-        .ok_or("catch-up must reject a checkpoint with missing projection rows")?;
+    let error = verify_head_against_latest_checkpoint(
+        &connection,
+        &mut head,
+        test_trusted(),
+        &test_checkpoints(),
+    )
+    .err()
+    .ok_or("catch-up must reject a checkpoint with missing projection rows")?;
     assert!(
         matches!(error, ReceiptStoreError::Conflict(_)),
         "expected a fail-closed Conflict, got {error:?}"
@@ -877,7 +908,12 @@ fn catch_up_validates_checkpoint_projections() -> Result<(), Box<dyn std::error:
     let mut good_head = seed_verified_head(&good_connection, test_trusted(), &test_checkpoints())?;
     assert_eq!(good_head.checkpoint_seq(), 1);
     good_store.create_next_receipt_checkpoint(3, checkpoint_signer(&checkpoint_role_signer()))?; // cp2 (4..=6), valid projections
-    verify_head_against_latest_checkpoint(&good_connection, &mut good_head, test_trusted(), &test_checkpoints())?;
+    verify_head_against_latest_checkpoint(
+        &good_connection,
+        &mut good_head,
+        test_trusted(),
+        &test_checkpoints(),
+    )?;
     assert_eq!(
         good_head.checkpoint_seq(),
         2,
@@ -929,7 +965,10 @@ fn catch_up_rejects_divergent_chain_root_before_advancing_head(
         6,
         &range_bytes,
         checkpoint_signer(&checkpoint_role_signer()),
-        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(&checkpoint_one, &**static_role_keys())?),
+        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(
+            &checkpoint_one,
+            &**static_role_keys(),
+        )?),
         &[chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash(&checkpoint_one.body)?],
     )?;
     assert_ne!(
@@ -943,9 +982,14 @@ fn catch_up_rejects_divergent_chain_root_before_advancing_head(
     )?;
     insert_checkpoint_row(&store, &forged, forged.body.batch_end_seq);
 
-    let error = verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints())
-        .err()
-        .ok_or("a divergent peer chain_root must fail closed")?;
+    let error = verify_head_against_latest_checkpoint(
+        &connection,
+        &mut head,
+        test_trusted(),
+        &test_checkpoints(),
+    )
+    .err()
+    .ok_or("a divergent peer chain_root must fail closed")?;
     assert!(
         error
             .to_string()
@@ -968,7 +1012,13 @@ fn catch_up_rejects_divergent_chain_root_before_advancing_head(
     // advancing the cached head.
     head.chain_frontier = None;
     assert!(
-        verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints()).is_err(),
+        verify_head_against_latest_checkpoint(
+            &connection,
+            &mut head,
+            test_trusted(),
+            &test_checkpoints()
+        )
+        .is_err(),
         "cache-miss catch-up must also reject the divergent signed root"
     );
     assert_eq!(head.latest_checkpoint.as_ref(), Some(&checkpoint_one));
@@ -1010,7 +1060,8 @@ fn writer_routed_fallback_append_catches_uncheckpointed_drift(
             incremental_verification: false,
         },
         store_trust(),
-    ).map(with_test_keys)?;
+    )
+    .map(with_test_keys)?;
     assert!(!store.incremental_verification_enabled());
 
     // Tamper an UNCHECKPOINTED claim-log row (no checkpoint has been built).
@@ -1312,7 +1363,8 @@ fn reseed_runs_full_verification_in_non_incremental_mode() -> Result<(), Box<dyn
             incremental_verification: false,
         },
         store_trust(),
-    ).map(with_test_keys)?;
+    )
+    .map(with_test_keys)?;
     assert!(!store.incremental_verification_enabled());
 
     // Corrupt a claim-log projection row. The cheap snapshot never inspects
@@ -1456,7 +1508,12 @@ fn seq_unchanged_recheck_catches_projection_tamper() -> Result<(), Box<dyn std::
     assert_eq!(head.checkpoint_seq(), 1);
 
     // A clean recheck (seq unchanged, projections intact) still passes.
-    verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints())?;
+    verify_head_against_latest_checkpoint(
+        &connection,
+        &mut head,
+        test_trusted(),
+        &test_checkpoints(),
+    )?;
     assert_eq!(head.checkpoint_seq(), 1);
 
     // Tamper the latest checkpoint's tree-head projection row WITHOUT changing
@@ -1469,9 +1526,14 @@ fn seq_unchanged_recheck_catches_projection_tamper() -> Result<(), Box<dyn std::
     )?;
 
     // The seq-unchanged hot path must now reject the tampered projection.
-    let error = verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints())
-        .err()
-        .ok_or("the seq-unchanged recheck must reject a tampered projection row")?;
+    let error = verify_head_against_latest_checkpoint(
+        &connection,
+        &mut head,
+        test_trusted(),
+        &test_checkpoints(),
+    )
+    .err()
+    .ok_or("the seq-unchanged recheck must reject a tampered projection row")?;
     assert!(
         matches!(error, ReceiptStoreError::Conflict(_)),
         "expected a fail-closed Conflict, got {error:?}"
@@ -1540,22 +1602,21 @@ fn store_wide_append_failure_poisons_the_head() -> Result<(), Box<dyn std::error
         response,
     }];
 
-    let flush_error =
-        commit_receipt_batch_with_completions(
-            &store.pool,
-            &mut head_state,
-            ReceiptWriterQualification {
-                trust: &store.receipt_trust,
-                incremental_verification: true,
-                rollback_anchor: None,
-                sink_qualification: None,
-                checkpoint_keys: &store.checkpoint_signer_keys,
-            },
-            requests,
-            &health,
-            Vec::new(),
-            Vec::new(),
-        );
+    let flush_error = commit_receipt_batch_with_completions(
+        &store.pool,
+        &mut head_state,
+        ReceiptWriterQualification {
+            trust: &store.receipt_trust,
+            incremental_verification: true,
+            rollback_anchor: None,
+            sink_qualification: None,
+            checkpoint_keys: &store.checkpoint_signer_keys,
+        },
+        requests,
+        &health,
+        Vec::new(),
+        Vec::new(),
+    );
 
     assert!(
         flush_error.is_some(),

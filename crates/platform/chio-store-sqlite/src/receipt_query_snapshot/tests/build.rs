@@ -213,7 +213,10 @@ fn a_receipt_signed_by_another_key_inside_a_checkpointed_batch_is_refused() {
     // index refuses the substituted body before any range check.
     assert_eq!(
         message,
-        format!("receipt {} does not match the indexed signer", replacement.id)
+        format!(
+            "receipt {} does not match the indexed signer",
+            replacement.id
+        )
     );
 }
 

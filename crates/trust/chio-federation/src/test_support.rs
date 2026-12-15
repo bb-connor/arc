@@ -180,7 +180,10 @@ impl QuorumFixture {
 
         let mut log = TestKeyLog::new(AuthorityRole::EpochAnchor)?;
         let roster_index = log.push(KeyLogLeafKind::QuorumRosterLink, canonical(&link.roster)?)?;
-        let epoch_index = log.push(KeyLogLeafKind::QuorumEpochCheckpoint, canonical(&epoch.body)?)?;
+        let epoch_index = log.push(
+            KeyLogLeafKind::QuorumEpochCheckpoint,
+            canonical(&epoch.body)?,
+        )?;
         let slot_index = log.push(
             KeyLogLeafKind::QuorumCompletedSlot,
             canonical(&completed_slot.body)?,
@@ -347,7 +350,9 @@ impl QuorumFixture {
     ) -> Result<QuorumAuthorizationV1> {
         let body = self.authorization_body(action, roster)?;
         let mut signatures = self.member_signatures(&body)?;
-        signatures.truncate(usize::from(quorum_registration(self.domain).size.threshold()));
+        signatures.truncate(usize::from(
+            quorum_registration(self.domain).size.threshold(),
+        ));
         let authorization = QuorumAuthorizationV1 {
             schema: CHIO_QUORUM_AUTHORIZATION_SCHEMA.into(),
             signatures: QuorumSignatures::try_from(signatures)?,
@@ -373,7 +378,11 @@ impl QuorumFixture {
             rotation_signer_set_digest: None,
         };
         Ok(QuorumEpochCheckpointV1 {
-            signature: sign(&self.epoch_anchor, CHIO_QUORUM_EPOCH_CHECKPOINT_SCHEMA, &body)?,
+            signature: sign(
+                &self.epoch_anchor,
+                CHIO_QUORUM_EPOCH_CHECKPOINT_SCHEMA,
+                &body,
+            )?,
             body,
         })
     }
@@ -407,7 +416,11 @@ impl QuorumFixture {
             state: QuorumSlotState::Bound,
         };
         Ok(QuorumSlotCheckpointV1 {
-            signature: sign(&self.slot_anchor, CHIO_QUORUM_SLOT_CHECKPOINT_SCHEMA, &bound)?,
+            signature: sign(
+                &self.slot_anchor,
+                CHIO_QUORUM_SLOT_CHECKPOINT_SCHEMA,
+                &bound,
+            )?,
             body: bound,
         })
     }
@@ -620,7 +633,10 @@ impl QuorumSlotFixture {
         let epoch = quorum.epoch_checkpoint(&link.roster)?;
         let mut log = TestKeyLog::new(AuthorityRole::EpochAnchor)?;
         let roster_index = log.push(KeyLogLeafKind::QuorumRosterLink, canonical(&link.roster)?)?;
-        let epoch_index = log.push(KeyLogLeafKind::QuorumEpochCheckpoint, canonical(&epoch.body)?)?;
+        let epoch_index = log.push(
+            KeyLogLeafKind::QuorumEpochCheckpoint,
+            canonical(&epoch.body)?,
+        )?;
         let epoch = QuorumAnchoredEpoch {
             inclusion: QuorumLogInclusion {
                 proof: log.inclusion_proof(epoch_index)?,
@@ -738,7 +754,9 @@ impl QuorumSlotFixture {
         self.trust.clone()
     }
 
-    fn open(&self) -> std::result::Result<std::sync::MutexGuard<'_, OpenSlots>, QuorumVerificationError> {
+    fn open(
+        &self,
+    ) -> std::result::Result<std::sync::MutexGuard<'_, OpenSlots>, QuorumVerificationError> {
         self.open.lock().map_err(|_| QuorumVerificationError::Slot)
     }
 
@@ -890,7 +908,11 @@ impl QuorumSlotAnchorWriter for QuorumSlotFixture {
         }
         let burned = self
             .quorum
-            .successor(&slot.checkpoint, burn.clock_high_water(), QuorumSlotState::Burned)
+            .successor(
+                &slot.checkpoint,
+                burn.clock_high_water(),
+                QuorumSlotState::Burned,
+            )
             .map_err(writer_error)?;
         let terminal = QuorumAnchoredSlot {
             checkpoint: burned,

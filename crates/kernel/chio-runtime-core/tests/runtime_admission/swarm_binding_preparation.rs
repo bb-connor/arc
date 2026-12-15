@@ -40,10 +40,7 @@ impl BindingFixture {
         swarm: SwarmAuthorityBundle,
         capability: CapabilityToken,
     ) -> TestResult<Self> {
-        chio_swarm_authority::verify_swarm_authority_for_admission(
-            &swarm,
-            &swarm_witness_pins()?,
-        )?;
+        chio_swarm_authority::verify_swarm_authority_for_admission(&swarm, &swarm_witness_pins()?)?;
         let store = InMemoryRuntimeAdmissionStore::new();
         let mut admission = bundle();
         admission.destructive = false;

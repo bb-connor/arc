@@ -1,10 +1,10 @@
 //! Adversarial coordinator callbacks, not SQLite source or commit qualification.
 use super::*;
-use crate::kernel::evaluation::EvaluationAuthority;
 use crate::admission_operation::dpop_claim::*;
 use crate::admission_operation::{AdmissionDigest, AdmissionRecoveryLease};
 use crate::dpop::authority::DpopReplayAuthority;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::kernel::evaluation::EvaluationAuthority;
 use std::sync::{Arc, Mutex};
 
 #[path = "dpop_acquisition/callbacks.rs"]

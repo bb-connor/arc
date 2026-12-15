@@ -147,7 +147,10 @@ async fn read_request(stream: &mut TcpStream) -> Option<Request> {
 }
 
 fn reply(status: &str, headers: &[(&str, String)], body: &[u8]) -> Vec<u8> {
-    let mut out = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
+    let mut out = format!(
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        body.len()
+    );
     for (key, value) in headers {
         out.push_str(&format!("{key}: {value}\r\n"));
     }
@@ -161,7 +164,13 @@ fn query_value(target: &str, key: &str) -> Option<String> {
     let (_, query) = target.split_once('?')?;
     query.split('&').find_map(|pair| {
         let (name, value) = pair.split_once('=')?;
-        (name == key).then(|| value.replace("%3A", ":").replace("%3a", ":").replace("%2C", ",").replace("%2c", ","))
+        (name == key).then(|| {
+            value
+                .replace("%3A", ":")
+                .replace("%3a", ":")
+                .replace("%2C", ",")
+                .replace("%2c", ",")
+        })
     })
 }
 
@@ -174,7 +183,11 @@ fn route(request: &Request, state: &mut State, realm: &str) -> Vec<u8> {
         if let Some(scope) = query_value(&request.target, "scope") {
             state.token_scopes.push(scope);
         }
-        return reply("200 OK", &[], format!("{{\"token\":\"{TOKEN}\"}}").as_bytes());
+        return reply(
+            "200 OK",
+            &[],
+            format!("{{\"token\":\"{TOKEN}\"}}").as_bytes(),
+        );
     }
     if state.require_bearer
         && request.headers.get("authorization").map(String::as_str)
@@ -270,14 +283,20 @@ async fn publish_then_pull_round_trips_through_egress_client() -> TestResult {
 
     let publish = registry
         .client()
-        .publish_guard_artifact(&registry.publish_ref(), artifact, &RegistryCredentials::Anonymous)
+        .publish_guard_artifact(
+            &registry.publish_ref(),
+            artifact,
+            &RegistryCredentials::Anonymous,
+        )
         .await?;
     assert_eq!(
         publish.manifest_digest,
         format!("sha256:{:x}", Sha256::digest(&sent_manifest))
     );
     assert!(publish.config_url.ends_with(&publish.config_digest));
-    assert!(publish.manifest_url.ends_with("/v2/guards/test/manifests/v1"));
+    assert!(publish
+        .manifest_url
+        .ends_with("/v2/guards/test/manifests/v1"));
     assert_eq!(registry.state().blobs.len(), 4);
     assert_eq!(registry.state().manifests.get("v1"), Some(&sent_manifest));
 
@@ -314,7 +333,11 @@ async fn publish_answers_bearer_challenge_with_pull_push_scope() -> TestResult {
 
     registry
         .client()
-        .publish_guard_artifact(&registry.publish_ref(), artifact(), &RegistryCredentials::Anonymous)
+        .publish_guard_artifact(
+            &registry.publish_ref(),
+            artifact(),
+            &RegistryCredentials::Anonymous,
+        )
         .await?;
 
     let state = registry.state();
@@ -334,7 +357,11 @@ async fn publish_fails_closed_on_unexpected_manifest_status() -> TestResult {
 
     let result = registry
         .client()
-        .publish_guard_artifact(&registry.publish_ref(), artifact(), &RegistryCredentials::Anonymous)
+        .publish_guard_artifact(
+            &registry.publish_ref(),
+            artifact(),
+            &RegistryCredentials::Anonymous,
+        )
         .await;
 
     assert!(
@@ -383,7 +410,11 @@ async fn publish_refuses_descriptors_that_do_not_name_the_blobs() -> TestResult 
 
     let result = registry
         .client()
-        .publish_guard_artifact(&registry.publish_ref(), artifact, &RegistryCredentials::Anonymous)
+        .publish_guard_artifact(
+            &registry.publish_ref(),
+            artifact,
+            &RegistryCredentials::Anonymous,
+        )
         .await;
 
     assert!(

@@ -668,7 +668,8 @@ pub(crate) mod tests {
     /// A receipt store under the fixture receipt, checkpoint and issuer pins.
     pub(crate) fn open_evidence_store(path: impl AsRef<Path>) -> SqliteReceiptStore {
         with_evidence_keys(
-            SqliteReceiptStore::open(path, evidence_store_trust()).test_unwrap("open receipt store"),
+            SqliteReceiptStore::open(path, evidence_store_trust())
+                .test_unwrap("open receipt store"),
         )
     }
 
@@ -860,9 +861,11 @@ pub(crate) mod tests {
             .live_db_size_bytes
             .is_some_and(|size| size > 0));
 
-        let transparency =
-            validate_checkpoint_transparency(&bundle.checkpoints, evidence_checkpoint_keys().as_ref())
-                .unwrap();
+        let transparency = validate_checkpoint_transparency(
+            &bundle.checkpoints,
+            evidence_checkpoint_keys().as_ref(),
+        )
+        .unwrap();
         assert_eq!(transparency.publications.len(), 1);
         assert!(transparency.witnesses.is_empty());
         assert!(transparency.equivocations.is_empty());

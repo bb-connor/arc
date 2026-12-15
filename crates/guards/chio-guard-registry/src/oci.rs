@@ -516,11 +516,7 @@ impl GuardRegistryClient {
         auth: &RegistryAuthState<'_>,
         challenge: &BearerChallenge,
     ) -> Result<String> {
-        let scope = format!(
-            "repository:{}:{}",
-            auth.repository,
-            auth.scope.actions()
-        );
+        let scope = format!("repository:{}:{}", auth.repository, auth.scope.actions());
         let contract = self.registry_egress_contract_for_url(&challenge.realm)?;
         let client = self.registry_http_client(&challenge.realm, &contract)?;
         let mut request = client

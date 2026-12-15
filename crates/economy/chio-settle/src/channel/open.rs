@@ -141,8 +141,7 @@ pub struct ChannelOpenIntentBodyV1 {
 
 impl super::signed::ChannelSignedBody for ChannelOpenIntentBodyV1 {
     const SIGNATURE_SCHEMA: &'static str = CHANNEL_OPEN_INTENT_SCHEMA;
-    const SIGNER_ROLE: chio_core::crypto::AuthorityRole =
-        chio_core::crypto::AuthorityRole::Subject;
+    const SIGNER_ROLE: chio_core::crypto::AuthorityRole = chio_core::crypto::AuthorityRole::Subject;
 }
 
 impl ChannelOpenIntentBodyV1 {
@@ -518,8 +517,7 @@ pub struct ChannelOpenBodyV1 {
 
 impl super::signed::ChannelSignedBody for ChannelOpenBodyV1 {
     const SIGNATURE_SCHEMA: &'static str = CHANNEL_OPEN_SCHEMA;
-    const SIGNER_ROLE: chio_core::crypto::AuthorityRole =
-        chio_core::crypto::AuthorityRole::Subject;
+    const SIGNER_ROLE: chio_core::crypto::AuthorityRole = chio_core::crypto::AuthorityRole::Subject;
 }
 
 impl ChannelOpenBodyV1 {

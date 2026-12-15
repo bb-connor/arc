@@ -270,8 +270,11 @@ impl SqliteFindingPoolLedger {
         }
         // CR-6 must be registered for FindingPool before invoking an attestor
         // or consuming a retained receipt. Ordinary receipt authority is disjoint.
-        ensure_schema_role(CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA, AuthorityRole::FindingPool)
-            .map_err(|error| FindingPoolLedgerError::Receipt(error.to_string()))?;
+        ensure_schema_role(
+            CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA,
+            AuthorityRole::FindingPool,
+        )
+        .map_err(|error| FindingPoolLedgerError::Receipt(error.to_string()))?;
         if !chio_core::registered_wrapper_schema(CHIO_FINDING_POOL_MUTATION_RECEIPT_SCHEMA) {
             return Err(FindingPoolLedgerError::Receipt(
                 "finding pool mutation receipt schema is unavailable".to_owned(),

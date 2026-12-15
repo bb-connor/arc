@@ -248,11 +248,14 @@ fn stepped_store() -> (tempfile::TempDir, Arc<SteppedClock>, SqliteReceiptStore)
         .tempdir()
         .unwrap();
     let clock = Arc::new(SteppedClock(AtomicU64::new(1_760_000_000_000)));
-    let store =
-        with_keys(
-            SqliteReceiptStore::open_with_clock(directory.path().join("live.db"), clock.clone(), store_trust())
-            .unwrap(),
-            );
+    let store = with_keys(
+        SqliteReceiptStore::open_with_clock(
+            directory.path().join("live.db"),
+            clock.clone(),
+            store_trust(),
+        )
+        .unwrap(),
+    );
     private_directory(&snapshot_parent_of(&directory.path().join("live.db")));
     (directory, clock, store)
 }
@@ -329,11 +332,14 @@ fn build_released_by_the_clock(script: [(u64, u64); 3]) -> Result<usize, WalkErr
         script,
         holder: std::sync::Mutex::new(None),
     });
-    let store =
-        with_keys(
-            SqliteReceiptStore::open_with_clock(directory.path().join("live.db"), clock.clone(), store_trust())
-            .unwrap(),
-            );
+    let store = with_keys(
+        SqliteReceiptStore::open_with_clock(
+            directory.path().join("live.db"),
+            clock.clone(),
+            store_trust(),
+        )
+        .unwrap(),
+    );
     let parent = snapshot_parent_of(&directory.path().join("live.db"));
     private_directory(&parent);
     *clock.holder.lock().unwrap() = Some(hold_lock(&parent));

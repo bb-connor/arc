@@ -75,7 +75,9 @@ impl KeyringRuntimeComposition {
             .load_state()
             .map_err(|error| CliError::cli_other_error(error.to_string()))?
             .ok_or_else(|| {
-                CliError::cli_other_error("capability signing evidence requires a witnessed key log")
+                CliError::cli_other_error(
+                    "capability signing evidence requires a witnessed key log",
+                )
             })?;
         let issuer = state
             .key(&capability.issuer)

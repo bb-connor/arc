@@ -87,29 +87,32 @@ fn synchronization_page_and_head_share_a_snapshot_during_concurrent_append() {
         reason: None,
         issued_at: 1_000,
     };
-    let policy = enrolled_genesis_policy(KeyLogPolicyConfig {
-        role: support::LOG_ROLE,
-        cold_root: support::cold_root(),
-        log_id: LogId::new(UNDERIVED_LOG_ID).test_unwrap(),
-        authority_id: AuthorityId::new("authority.snapshot").test_unwrap(),
-        bootstrap_key: bootstrap.public_key(),
-        operator_key: operator.public_key().test_unwrap(),
-        witness_roster_id: WitnessRosterId::new("roster.snapshot").test_unwrap(),
-        witness_keys: witnesses
-            .iter()
-            .enumerate()
-            .map(|(index, witness)| {
-                (
-                    WitnessId::new(format!("witness.{index}")).test_unwrap(),
-                    witness.public_key().test_unwrap(),
-                )
-            })
-            .collect(),
-        recovery_policy_id: RecoveryPolicyId::new("recovery.snapshot").test_unwrap(),
-        recovery_keys: BTreeMap::new(),
-        recovery_threshold: 0,
-        max_checkpoint_future_skew: 100,
-    }, &mut genesis_body)
+    let policy = enrolled_genesis_policy(
+        KeyLogPolicyConfig {
+            role: support::LOG_ROLE,
+            cold_root: support::cold_root(),
+            log_id: LogId::new(UNDERIVED_LOG_ID).test_unwrap(),
+            authority_id: AuthorityId::new("authority.snapshot").test_unwrap(),
+            bootstrap_key: bootstrap.public_key(),
+            operator_key: operator.public_key().test_unwrap(),
+            witness_roster_id: WitnessRosterId::new("roster.snapshot").test_unwrap(),
+            witness_keys: witnesses
+                .iter()
+                .enumerate()
+                .map(|(index, witness)| {
+                    (
+                        WitnessId::new(format!("witness.{index}")).test_unwrap(),
+                        witness.public_key().test_unwrap(),
+                    )
+                })
+                .collect(),
+            recovery_policy_id: RecoveryPolicyId::new("recovery.snapshot").test_unwrap(),
+            recovery_keys: BTreeMap::new(),
+            recovery_threshold: 0,
+            max_checkpoint_future_skew: 100,
+        },
+        &mut genesis_body,
+    )
     .test_unwrap();
     let writer = Arc::new(
         SqliteKeyLogStore::open_with_clock(

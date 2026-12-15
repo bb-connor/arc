@@ -206,9 +206,12 @@ async fn final_f11_majority_known_signed_fork_survives_minority_transport_loss()
     // from that base, signed off-host by the same head, rotates to a key the
     // leader never selects.
     let base = signed_envelope(&cluster.leader.state);
-    let local = cluster
-        .authority
-        .rotate(&cluster.leader.state, &cluster._kernel, SUCCESSOR_SEED, None);
+    let local = cluster.authority.rotate(
+        &cluster.leader.state,
+        &cluster._kernel,
+        SUCCESSOR_SEED,
+        None,
+    );
     let minority = cluster.minority.as_ref().test_unwrap();
     let enrollment = cluster.authority.chain.enrollment();
     let anchor = enrollment.anchor();
@@ -268,9 +271,10 @@ async fn final_f11_majority_known_signed_fork_survives_minority_transport_loss()
     // The custodian extends its own canonical history by retiring the old
     // issuer and keeps signing custody, but that history cannot supersede
     // the known fork.
-    cluster
-        .authority
-        .retire(&cluster.leader.state, &crate::test_keys::key_id(CUSTODY_SEED));
+    cluster.authority.retire(
+        &cluster.leader.state,
+        &crate::test_keys::key_id(CUSTODY_SEED),
+    );
     let extension = signed_envelope(&cluster.leader.state);
     *minority.authority_snapshot_override.lock().test_unwrap() = Some(extension.clone());
     sync_peer(&cluster.leader.state, &cluster.minority_url).test_unwrap();
@@ -333,7 +337,9 @@ async fn final_f11_majority_known_newer_survives_replay_refusal_and_transport_lo
         .authority_db_path
         .clone()
         .test_unwrap();
-    let old = authority_store(&cluster.leader.state).status().test_unwrap();
+    let old = authority_store(&cluster.leader.state)
+        .status()
+        .test_unwrap();
     // A genuine enrolled successor extends the leader's history off-host. The
     // minority authenticates and serves it; the leader never signed it.
     let enrollment = cluster.authority.chain.enrollment();
@@ -480,9 +486,12 @@ async fn final_f11_delayed_peer_history_keeps_maximal_witness_and_recovers_after
     // peer mutex records C2. A local containment check would incorrectly keep
     // only resolved C1. The custodian commits the same C1 rotation itself:
     // an issuer never imports a peer envelope.
-    cluster
-        .authority
-        .rotate(&cluster.leader.state, &cluster._kernel, SUCCESSOR_SEED, None);
+    cluster.authority.rotate(
+        &cluster.leader.state,
+        &cluster._kernel,
+        SUCCESSOR_SEED,
+        None,
+    );
     update_peer_state(&cluster.leader.state, &cluster.minority_url, |peer| {
         peer.authority_refused_history
             .as_mut()

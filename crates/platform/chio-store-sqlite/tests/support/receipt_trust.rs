@@ -10,6 +10,7 @@ pub(crate) fn receipt_trust(
     let key = keypair.public_key();
     let pins = DisjointRoleKeys::from_pins([(AuthorityRole::Receipt, key.clone())])?;
     Ok(ReceiptTrustSource::fixed(TrustedKernelKeys::new(
-        [key], &pins,
+        [key],
+        &pins,
     )?))
 }

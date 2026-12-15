@@ -68,7 +68,9 @@ fn stopped_live_return_and_retry_retain_output_until_resume() -> TestResult {
     )?;
     assert_eq!(released.verdict, Verdict::Allow);
     assert!(released.output.is_some());
-    assert!(released.receipt.verify_signature(&kernel_receipt_key(&kernel))?);
+    assert!(released
+        .receipt
+        .verify_signature(&kernel_receipt_key(&kernel))?);
     assert_eq!(
         released
             .receipt

@@ -899,11 +899,11 @@ fn admission_schema_other_than_current_is_refused() -> AnchoredTestResult {
             &mut connection,
             crate::serving_owner::SERVING_NAMESPACES,
             |schema| {
-            initialize_admission_operation_schema(
-                schema,
-                &chio_kernel::admission_operation::UnavailableOriginalAdmissionAuthorities,
-            )
-        },
+                initialize_admission_operation_schema(
+                    schema,
+                    &chio_kernel::admission_operation::UnavailableOriginalAdmissionAuthorities,
+                )
+            },
             |error| invariant(error.to_string()),
         )
         .err()

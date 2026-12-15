@@ -159,13 +159,12 @@ async fn tenant_credential_reads_only_its_tenant_on_receipt_query_and_tool_list(
 #[tokio::test]
 async fn tenant_credential_reads_only_its_tenant_on_agent_receipts() -> TestResult {
     let fixture = fixture().await?;
-    let subject =
-        super::receipt_store_ownership_tests::signed_receipt(
-            &super::receipt_store_ownership_tests::receipt_signer(),
-        )?
-            .body()
-            .signer
-            .to_hex();
+    let subject = super::receipt_store_ownership_tests::signed_receipt(
+        &super::receipt_store_ownership_tests::receipt_signer(),
+    )?
+    .body()
+    .signer
+    .to_hex();
     let uri = AGENT_RECEIPTS_PATH.replace("{subject_key}", &subject);
     let (status, admin) = send(&fixture.state, "GET", &uri, ADMIN, None).await?;
     assert_eq!(status, StatusCode::OK, "{admin}");

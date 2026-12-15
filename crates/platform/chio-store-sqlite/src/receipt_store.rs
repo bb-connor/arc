@@ -2201,10 +2201,8 @@ fn handle_non_append_command(
                             // cheap snapshot defers integrity checks to an append.
                             support::audit_receipt_cost_projection(&connection, &trusted)?;
                             let checkpoint_resolver = checkpoint_keys.get();
-                            let checkpoints = CheckpointKeys::from_slot(
-                                checkpoint_resolver.as_deref(),
-                                &trusted,
-                            );
+                            let checkpoints =
+                                CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), &trusted);
                             let head = seed_verified_head(&connection, &trusted, &checkpoints)?;
                             trust.require_current(&trusted)?;
                             Ok::<_, ReceiptStoreError>(head)

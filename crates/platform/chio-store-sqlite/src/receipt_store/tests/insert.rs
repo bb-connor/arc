@@ -4,7 +4,9 @@ use super::support::*;
 #[test]
 fn append_chio_receipt_returning_seq_returns_seq() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-seq");
-    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     let receipt = sample_receipt_with_id("rcpt-seq-001");
     let seq = store
         .append_chio_receipt_returning_seq(&receipt)
@@ -24,7 +26,9 @@ fn append_chio_receipt_consuming_authorization_rejects_reuse_after_reopen() {
         sample_receipt_with_keypair_and_tenant("consumer-consume", 102, tenant_id, &keypair);
     let replay_consumer =
         sample_receipt_with_keypair_and_tenant("consumer-replay", 103, tenant_id, &keypair);
-    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     store.append_chio_receipt(&authorization).test_unwrap();
     store.flush_receipt_writes().test_unwrap();
     let consumption = AuthorizationReceiptConsumption {
@@ -56,7 +60,9 @@ fn append_chio_receipt_consuming_authorization_rejects_reuse_after_reopen() {
         .test_unwrap();
     drop(store);
 
-    let reopened = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_unwrap();
+    let reopened = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     assert_foreign_rejected(&reopened);
     let replay = AuthorizationReceiptConsumption {
         consumer_receipt_id: replay_consumer.id.clone(),
@@ -81,7 +87,9 @@ fn append_returned_claim_log_seqs_survive_reopen() {
     let tool_seq;
     let child_seq;
     {
-        let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_unwrap();
+        let store = SqliteReceiptStore::open(&path, store_trust())
+            .map(with_test_keys)
+            .test_unwrap();
         tool_seq = store
             .append_chio_receipt_returning_seq(&sample_receipt_with_id("rcpt-seq-reopen-tool"))
             .test_unwrap();
@@ -94,7 +102,9 @@ fn append_returned_claim_log_seqs_survive_reopen() {
         assert_eq!(store.latest_committed_entry_seq().test_unwrap(), child_seq);
     }
 
-    let reopened = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_unwrap();
+    let reopened = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     let rows = load_claim_log_rows(&reopened);
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].0, tool_seq);
@@ -112,7 +122,9 @@ fn append_returned_claim_log_seqs_survive_reopen() {
 #[test]
 fn append_100_receipts_seqs_span_1_to_100() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-100");
-    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     let mut seqs = Vec::new();
     for i in 0..100usize {
         let receipt = sample_receipt_with_id(&format!("rcpt-{i:04}"));
@@ -130,7 +142,9 @@ fn append_100_receipts_seqs_span_1_to_100() {
 fn receipt_writer_pool_accepts_writes_when_reader_pool_is_saturated(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-pool-split");
-    let store = Arc::new(SqliteReceiptStore::open_with_pool_sizes(&path, 1, 1, store_trust()).map(with_test_keys)?);
+    let store = Arc::new(
+        SqliteReceiptStore::open_with_pool_sizes(&path, 1, 1, store_trust()).map(with_test_keys)?,
+    );
     let reader_connection = store.connection()?;
     let (result_sender, result_receiver) = std::sync::mpsc::sync_channel(1);
     let writer_store = Arc::clone(&store);
@@ -192,7 +206,9 @@ fn append_receipt_batch_commits_multiple_receipts_together(
 #[test]
 fn duplicate_tool_receipt_bytes_return_existing_claim_log_seq() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-duplicate-tool");
-    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     let receipt = sample_receipt_with_id("rcpt-duplicate-tool");
 
     let first = store
@@ -213,7 +229,9 @@ fn duplicate_tool_receipt_bytes_return_existing_claim_log_seq() {
 #[test]
 fn duplicate_tool_receipt_id_with_different_bytes_conflicts() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-duplicate-tool-conflict");
-    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     let receipt = sample_receipt_with_id("rcpt-duplicate-tool-conflict");
     let raw_json = serde_json::to_string(&receipt).test_unwrap();
     let mut connection = store.connection().test_unwrap();
@@ -235,8 +253,8 @@ fn duplicate_tool_receipt_id_with_different_bytes_conflicts() {
     assert_eq!(conflicting.id, receipt.id);
     let conflicting_json = serde_json::to_string(&conflicting).test_unwrap();
     assert_ne!(conflicting_json, raw_json);
-    let error =
-        append_chio_receipt_tx(&tx, &conflicting, &conflicting_json, test_trusted()).test_unwrap_err();
+    let error = append_chio_receipt_tx(&tx, &conflicting, &conflicting_json, test_trusted())
+        .test_unwrap_err();
 
     assert_eq!(
         error.to_string(),
@@ -294,7 +312,9 @@ fn duplicate_tool_receipt_rejects_divergent_cost_projection(
 #[test]
 fn duplicate_child_receipt_bytes_return_existing_claim_log_seq() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-duplicate-child");
-    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     let receipt = sample_child_receipt_with_id_and_timestamp("child-duplicate", 2);
 
     let first = ReceiptStore::append_child_receipt_returning_seq(&store, &receipt)
@@ -315,7 +335,9 @@ fn duplicate_child_receipt_bytes_return_existing_claim_log_seq() {
 #[test]
 fn duplicate_child_receipt_id_with_different_bytes_conflicts() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-duplicate-child-conflict");
-    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     let receipt = sample_child_receipt_with_id_and_timestamp("child-duplicate-conflict", 2);
     let conflicting = sample_child_receipt_with_id_and_timestamp("child-duplicate-conflict", 3);
 
@@ -535,7 +557,11 @@ fn append_receipt_batch_isolates_trailing_invalid_in_full_batch(
 #[test]
 fn append_chio_receipt_returning_seq_supports_concurrent_writers() {
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-concurrent");
-    let store = Arc::new(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_unwrap());
+    let store = Arc::new(
+        SqliteReceiptStore::open(&path, store_trust())
+            .map(with_test_keys)
+            .test_unwrap(),
+    );
     let thread_count = 8usize;
     let receipts_per_thread = 24usize;
     let barrier = Arc::new(Barrier::new(thread_count));
@@ -583,7 +609,11 @@ fn append_inflight_counter_does_not_underflow_on_concurrent_drain() {
     use std::time::Instant;
 
     let (_path_dir, path) = temp_sqlite_path("chio-receipts-inflight-race");
-    let store = Arc::new(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_unwrap());
+    let store = Arc::new(
+        SqliteReceiptStore::open(&path, store_trust())
+            .map(with_test_keys)
+            .test_unwrap(),
+    );
 
     let thread_count = 12usize;
     let max_appends_per_thread = 1024usize;

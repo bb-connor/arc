@@ -332,10 +332,7 @@ mod replay_report_tests {
         assert!(div.get("byte_offset").is_none());
         assert!(div.get("expected").is_none());
         assert!(div.get("observed").is_none());
-        assert_eq!(
-            div["detail"],
-            "signer=pk1.deadbeef... signature mismatch",
-        );
+        assert_eq!(div["detail"], "signer=pk1.deadbeef... signature mismatch",);
     }
 
     #[test]

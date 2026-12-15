@@ -165,23 +165,28 @@ pub fn compute_policy_hash(spec: &HushSpec) -> Result<String, PolicyHashError> {
     let value =
         serde_json::to_value(spec).map_err(|e| PolicyHashError::Canonical(e.to_string()))?;
     refuse_non_integer_numbers(&value, "$")?;
-    let bytes = canonical_json_bytes(&value).map_err(|e| PolicyHashError::Canonical(e.to_string()))?;
+    let bytes =
+        canonical_json_bytes(&value).map_err(|e| PolicyHashError::Canonical(e.to_string()))?;
     let mut hasher = Sha256::new();
     hasher.update(&bytes);
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-fn refuse_non_integer_numbers(value: &serde_json::Value, path: &str) -> Result<(), PolicyHashError> {
+fn refuse_non_integer_numbers(
+    value: &serde_json::Value,
+    path: &str,
+) -> Result<(), PolicyHashError> {
     match value {
         serde_json::Value::Number(number) if !(number.is_i64() || number.is_u64()) => {
             Err(PolicyHashError::NonIntegerNumber {
                 path: path.to_string(),
             })
         }
-        serde_json::Value::Array(items) => items
-            .iter()
-            .enumerate()
-            .try_for_each(|(index, item)| refuse_non_integer_numbers(item, &format!("{path}[{index}]"))),
+        serde_json::Value::Array(items) => {
+            items.iter().enumerate().try_for_each(|(index, item)| {
+                refuse_non_integer_numbers(item, &format!("{path}[{index}]"))
+            })
+        }
         serde_json::Value::Object(fields) => fields
             .iter()
             .try_for_each(|(key, item)| refuse_non_integer_numbers(item, &format!("{path}.{key}"))),

@@ -6,11 +6,11 @@
 
 use super::test_fixtures::passport_issued_at;
 use super::*;
+use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 use crate::signed_input::{
     RevocationReserve, MAX_SIGNED_FILE_BYTES, REVOCATION_REASON_LIMIT_BYTES as REASON_LIMIT,
 };
 use std::sync::OnceLock;
-use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 type Fallible<T> = Result<T, Box<dyn std::error::Error>>;
@@ -82,19 +82,23 @@ impl Boundary {
                 .passports
                 .insert(record.passport_id.clone(), record);
         }
-        registry.publish(&self.top_off, PUBLISHED_AT, distribution(pad), &fixture_issuer_keys())?;
+        registry.publish(
+            &self.top_off,
+            PUBLISHED_AT,
+            distribution(pad),
+            &fixture_issuer_keys(),
+        )?;
         Ok(registry)
     }
 
     fn search() -> Fallible<Self> {
         let mut seed = PassportStatusRegistry::default();
-        let template =
-            seed.publish(
-                &passport(BULK_SUBJECT_SEED)?,
-                PUBLISHED_AT,
-                distribution(0),
-                &fixture_issuer_keys(),
-            )?;
+        let template = seed.publish(
+            &passport(BULK_SUBJECT_SEED)?,
+            PUBLISHED_AT,
+            distribution(0),
+            &fixture_issuer_keys(),
+        )?;
         let mut boundary = Self {
             template,
             top_off: passport(TOP_OFF_SUBJECT_SEED)?,
@@ -325,7 +329,12 @@ fn publish_that_load_would_refuse_is_refused_and_the_registry_stays_loadable() -
         cache_ttl_secs: None,
     };
     let error = registry
-        .publish(&passport(TOP_OFF_SUBJECT_SEED)?, PUBLISHED_AT, unloadable, &fixture_issuer_keys())
+        .publish(
+            &passport(TOP_OFF_SUBJECT_SEED)?,
+            PUBLISHED_AT,
+            unloadable,
+            &fixture_issuer_keys(),
+        )
         .err()
         .ok_or("a lifecycle record load would refuse must not be published")?;
     assert!(matches!(error, CliError::Chio(_)));

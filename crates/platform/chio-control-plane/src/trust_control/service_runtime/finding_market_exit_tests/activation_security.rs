@@ -16,7 +16,8 @@ fn activation_rejects_reports_predating_signed_inputs() -> TestResult {
     let mut postdated_profile_body = profile.body.clone();
     postdated_profile_body.issued_at = evaluation_time.saturating_add(1);
     postdated_profile_body.profile_id = compute_profile_id(&postdated_profile_body)?;
-    let postdated_profile = SignedExportEnvelope::sign(postdated_profile_body, &governance_profile_signer())?;
+    let postdated_profile =
+        SignedExportEnvelope::sign(postdated_profile_body, &governance_profile_signer())?;
     assert!(verify_report_authority_lifecycle(
         &stack.web.report,
         &live_status,

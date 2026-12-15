@@ -43,10 +43,9 @@ pub use ccip::{
 };
 pub use config::{
     settlement_devnet_rpc_egress_contract, DevnetAccounts, DevnetContracts, DevnetMocks,
-    EvidenceSubstrateMode,
-    LocalDevnetDeployment, SettlementAmountTier, SettlementChainConfig, SettlementEvidenceConfig,
-    SettlementKernelAuthority, SettlementOracleAuthority, SettlementOracleConfig,
-    SettlementPolicyConfig, SettlementReleaseKeyStoreConfig,
+    EvidenceSubstrateMode, LocalDevnetDeployment, SettlementAmountTier, SettlementChainConfig,
+    SettlementEvidenceConfig, SettlementKernelAuthority, SettlementOracleAuthority,
+    SettlementOracleConfig, SettlementPolicyConfig, SettlementReleaseKeyStoreConfig,
 };
 pub use evm::{
     build_failure_receipt, build_reversal_receipt, confirm_bond_lock, confirm_escrow_funding,

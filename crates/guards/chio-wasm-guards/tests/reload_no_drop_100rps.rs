@@ -91,7 +91,10 @@ fn make_context_request(index: usize) -> TestResult<ToolCallRequest> {
                 delegation_chain: vec![],
                 aggregate_invocation_budget: None,
             },
-            &chio_core::crypto::RoleSigner::new(chio_core::crypto::AuthorityRole::Capability, std::sync::Arc::new(issuer.clone())),
+            &chio_core::crypto::RoleSigner::new(
+                chio_core::crypto::AuthorityRole::Capability,
+                std::sync::Arc::new(issuer.clone()),
+            ),
         )?,
         tool_name: "test_tool".to_string(),
         server_id: "test_server".to_string(),

@@ -475,10 +475,7 @@ impl AttestedFindingResponseCoordinator for KernelAttestedFindingResponseCoordin
             // its durable operation. Before expiry it refuses and recovery
             // retries.
             chio_security_types::ports::ResponseDispatchApproval::Governed { .. } => kernel
-                .terminate_expired_never_committed_governed_active_response(
-                    response_plan,
-                    binding,
-                )
+                .terminate_expired_never_committed_governed_active_response(response_plan, binding)
                 .map_err(map_active_response_kernel_error),
         }
     }
@@ -555,7 +552,12 @@ impl AttestedFindingResponseCoordinator for KernelAttestedFindingResponseCoordin
             }
         };
         let evidence = if matches!(&response.origin, PreparationOrigin::Fresh(_)) {
-            fresh::execute(&kernel, plan.response_plan(), *response, self.clock.as_ref())?
+            fresh::execute(
+                &kernel,
+                plan.response_plan(),
+                *response,
+                self.clock.as_ref(),
+            )?
         } else {
             automatic::execute(&kernel, plan, *response)?
         };

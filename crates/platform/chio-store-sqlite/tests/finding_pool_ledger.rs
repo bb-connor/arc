@@ -408,7 +408,10 @@ fn pool_receipt_trust() -> ReceiptTrustSource {
         receipt
             .iter()
             .map(|key| (AuthorityRole::Receipt, key.clone()))
-            .chain(pool.iter().map(|key| (AuthorityRole::FindingPool, key.clone()))),
+            .chain(
+                pool.iter()
+                    .map(|key| (AuthorityRole::FindingPool, key.clone())),
+            ),
     )
     .test_expect("pin kernel receipt and finding pool keys");
     ReceiptTrustSource::fixed(
@@ -423,8 +426,14 @@ fn pool_receipt_trust() -> ReceiptTrustSource {
 fn pool_role_keys() -> Arc<DisjointRoleKeys> {
     Arc::new(
         DisjointRoleKeys::from_pins([
-            (AuthorityRole::Checkpoint, Keypair::from_seed(&[80; 32]).public_key()),
-            (AuthorityRole::Capability, Keypair::from_seed(&[78; 32]).public_key()),
+            (
+                AuthorityRole::Checkpoint,
+                Keypair::from_seed(&[80; 32]).public_key(),
+            ),
+            (
+                AuthorityRole::Capability,
+                Keypair::from_seed(&[78; 32]).public_key(),
+            ),
         ])
         .test_expect("pin checkpoint and capability keys"),
     )

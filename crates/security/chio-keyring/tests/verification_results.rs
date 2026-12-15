@@ -136,6 +136,9 @@ fn backdated_anchor_to_a_sealed_position_is_not_artifact_archive_verified() {
         .test_unwrap();
     assert_eq!(key.anchor_position(), LogPosition::from_tree_size(1));
     assert_eq!(key.provisional_after(), None);
-    assert_eq!(sealed_head.checkpoint_hash, head.checkpoint_hash().test_unwrap());
+    assert_eq!(
+        sealed_head.checkpoint_hash,
+        head.checkpoint_hash().test_unwrap()
+    );
     assert_eq!(sealed_head.tree_size, 1);
 }

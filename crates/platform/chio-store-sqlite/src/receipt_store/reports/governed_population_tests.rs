@@ -1,12 +1,12 @@
 //! Signed historical rows exercise read-time validation independently of the
 //! current append guard. Both rows share every filter except timestamp.
 use super::*;
-use chio_core::crypto::Keypair;
 use crate::receipt_store::tests::support::{
     capability_issuer_keypair, receipt_test_keypair, receipt_trust, store_trust, test_trusted,
     with_test_keys,
 };
 use chio_core::capability::token::CapabilityTokenBody;
+use chio_core::crypto::Keypair;
 use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_core::receipt::{body::ChioReceiptBody, decision::ToolCallAction};
 use serde_json::{json, Value};
@@ -374,8 +374,11 @@ fn metered_totals_and_evidence_follow_the_pinned_read_snapshot() -> TestResult {
         )?,
         1
     );
-    let before =
-        SqliteReceiptStore::query_metered_billing_summary_on_connection(&snapshot, &operator, test_trusted())?;
+    let before = SqliteReceiptStore::query_metered_billing_summary_on_connection(
+        &snapshot,
+        &operator,
+        test_trusted(),
+    )?;
     assert_eq!(before.missing_evidence_receipts, 2);
     assert_eq!(before.evidence_attached_receipts, 0);
     assert_eq!(before.reconciled_receipts, 0);

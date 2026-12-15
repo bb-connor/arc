@@ -19,8 +19,8 @@ use rusqlite::Connection;
 use super::super::pass::Target;
 use super::super::walk::{observe, WalkContext, WalkLimits};
 use crate::evidence_export::tests::{
-    evidence_capability_signer, evidence_checkpoint_keypair, evidence_issuer_keys,
-    evidence_issuer_keypair, evidence_receipt_keypair,
+    evidence_capability_signer, evidence_checkpoint_keypair, evidence_issuer_keypair,
+    evidence_issuer_keys, evidence_receipt_keypair,
 };
 use crate::receipt_store::{BackgroundCheckpointSigner, SqliteReceiptStore};
 
@@ -76,7 +76,8 @@ pub(super) fn store_trust() -> crate::ReceiptStoreTrust {
             .map(|key| (AuthorityRole::Checkpoint, key.public_key())),
     )
     .test_unwrap("checkpoint pins");
-    crate::ReceiptStoreTrust::new(receipt_trust()).with_checkpoint_signer_keys(Arc::new(checkpoints))
+    crate::ReceiptStoreTrust::new(receipt_trust())
+        .with_checkpoint_signer_keys(Arc::new(checkpoints))
 }
 
 /// Pin the issuer on a store opened under [`store_trust`].
@@ -336,7 +337,9 @@ pub(super) fn context<'a>(
 ) -> WalkContext<'a> {
     WalkContext {
         store,
-        trusted: store.trusted_kernel_keys().test_unwrap("trusted kernel keys"),
+        trusted: store
+            .trusted_kernel_keys()
+            .test_unwrap("trusted kernel keys"),
         limits,
         cancel,
         fresh_reads: true,

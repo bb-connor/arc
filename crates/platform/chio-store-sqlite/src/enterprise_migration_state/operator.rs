@@ -127,9 +127,7 @@ pub fn sign_enterprise_migration_transition(
     policy: &SqliteEnterpriseMigrationOpenPolicy,
 ) -> Result<EnterpriseMigrationTransition, StoreError> {
     let (pin, canonical) = policy.authorized_body(&body)?;
-    if signer.role() != ROLE
-        || *pin != signer.public_key().map_err(|_| StoreError::Cryptography)?
-    {
+    if signer.role() != ROLE || *pin != signer.public_key().map_err(|_| StoreError::Cryptography)? {
         return Err(StoreError::Cryptography);
     }
     let outcome = sign_wrapped_bytes(signer, ENTERPRISE_MIGRATION_TRANSITION_SCHEMA, &canonical)

@@ -79,11 +79,12 @@ impl MailboxServer {
             }
             previous = Some(&channel.id);
         }
-        let kernel_key = kernel
-            .key_id(AuthorityRole::Receipt)
-            .ok_or(ProcessError::Configuration(
-                "mailboxes require a kernel Receipt signing identity",
-            ))?;
+        let kernel_key =
+            kernel
+                .key_id(AuthorityRole::Receipt)
+                .ok_or(ProcessError::Configuration(
+                    "mailboxes require a kernel Receipt signing identity",
+                ))?;
         let store =
             store::MailboxStore::open(path.as_ref(), authority, &kernel_key.to_hex(), &config)?;
         Ok(Self {

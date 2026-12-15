@@ -2345,7 +2345,9 @@ where
         .body_ref()
         .map_err(|error| invariant(format!("signed artifact ref: {error}")))?;
     if derived != *expected {
-        return Err(invariant("retained signed artifact does not carry its body ref"));
+        return Err(invariant(
+            "retained signed artifact does not carry its body ref",
+        ));
     }
     Ok(envelope)
 }

@@ -9,9 +9,13 @@ use std::sync::Arc;
 use chio_core_types::canonical::canonical_json_bytes_zeroizing;
 use chio_core_types::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey};
 use chio_core_types::receipt::lineage::SignedBodyRef;
-use chio_finding::{verify_signed_purchase_record, FindingPurchaseRecord, SignedFindingPurchaseRecord};
+use chio_finding::{
+    verify_signed_purchase_record, FindingPurchaseRecord, SignedFindingPurchaseRecord,
+};
 use chio_kernel::finding_denial::FindingDenial;
-use chio_kernel::finding_purchase::{FindingPoolFunding, PurchaseSubjectUse, VerifiedFindingPurchase};
+use chio_kernel::finding_purchase::{
+    FindingPoolFunding, PurchaseSubjectUse, VerifiedFindingPurchase,
+};
 use chio_kernel::ToolCallRequest;
 use chio_open_market::bidding::{ReservationReceipt, VerifiedReservationReceipt};
 use chio_security_types::clock::Clock;
@@ -31,11 +35,12 @@ pub(in crate::trust_control) enum PurchaseAuthority {
 }
 
 /// Current-status source for the two purchase authorities.
-pub(in crate::trust_control) trait PurchaseAuthorityStatus: Send + Sync {
+pub(in crate::trust_control) trait PurchaseAuthorityStatus:
+    Send + Sync
+{
     /// Refuse unless `authority` holds a fresh current status at `now`. An
     /// unavailable reading refuses.
-    fn require_current(&self, authority: PurchaseAuthority, now: u64)
-        -> Result<(), FindingDenial>;
+    fn require_current(&self, authority: PurchaseAuthority, now: u64) -> Result<(), FindingDenial>;
 }
 
 /// Grant a capture only when both authorities are current, each on its own
@@ -44,7 +49,10 @@ pub(in crate::trust_control) fn authorize_purchase_capture(
     status: &dyn PurchaseAuthorityStatus,
     now: u64,
 ) -> Result<(), FindingDenial> {
-    for authority in [PurchaseAuthority::PurchaseRecord, PurchaseAuthority::Reservation] {
+    for authority in [
+        PurchaseAuthority::PurchaseRecord,
+        PurchaseAuthority::Reservation,
+    ] {
         status.require_current(authority, now)?;
     }
     Ok(())
@@ -98,7 +106,9 @@ impl PurchaseAuthorityPins {
     ) -> Result<VerifiedReservationReceipt, FindingDenial> {
         let keys = Self::single(AuthorityRole::FindingPool, &self.reservation)?;
         VerifiedReservationReceipt::from_signed(receipt, &self.reservation.id(), &keys).map_err(
-            |_| FindingDenial::authority_invalid("reservation is not signed by the reservation pin"),
+            |_| {
+                FindingDenial::authority_invalid("reservation is not signed by the reservation pin")
+            },
         )
     }
 
@@ -383,11 +393,9 @@ mod tests {
         )?;
         assert!(matches!(keys.pins.verify_reservation(&forged),
             Err(denial) if denial.code() == FindingDenialCode::AuthorityInvalid));
-        assert!(PurchaseAuthorityPins::new(
-            keys.record.public_key(),
-            keys.record.public_key()
-        )
-        .is_err());
+        assert!(
+            PurchaseAuthorityPins::new(keys.record.public_key(), keys.record.public_key()).is_err()
+        );
         Ok(())
     }
 
@@ -435,7 +443,10 @@ mod tests {
 
     #[test]
     fn each_purchase_authority_must_be_current() {
-        for revoked in [PurchaseAuthority::PurchaseRecord, PurchaseAuthority::Reservation] {
+        for revoked in [
+            PurchaseAuthority::PurchaseRecord,
+            PurchaseAuthority::Reservation,
+        ] {
             let source = status(&[revoked], false);
             assert!(authorize_purchase_capture(&source, 60).is_err());
         }
@@ -454,7 +465,10 @@ mod tests {
             .map_err(|_| "status reading log is poisoned")?;
         assert_eq!(
             read.as_slice(),
-            &[PurchaseAuthority::PurchaseRecord, PurchaseAuthority::Reservation]
+            &[
+                PurchaseAuthority::PurchaseRecord,
+                PurchaseAuthority::Reservation
+            ]
         );
         Ok(())
     }

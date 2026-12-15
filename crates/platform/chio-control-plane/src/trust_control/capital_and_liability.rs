@@ -1599,8 +1599,7 @@ mod capital_and_liability_tests {
     fn capital_envelope_refuses_chain_signed_outside_trusted_capital_authority() {
         let (authority_chain, window, rail, _) = capital_authority_fixture();
         let foreign =
-            TrustedCapitalAuthority::new(vec![crate::test_keys::public_key(83)])
-                .test_unwrap();
+            TrustedCapitalAuthority::new(vec![crate::test_keys::public_key(83)]).test_unwrap();
 
         let error =
             validate_capital_execution_envelope(&authority_chain, &window, &rail, 10, &foreign)

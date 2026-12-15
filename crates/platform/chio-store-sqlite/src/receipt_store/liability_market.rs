@@ -55,7 +55,8 @@ impl SqliteReceiptStore {
                         "superseded liability provider `{supersedes_provider_record_id}` not found"
                     ))
                     })?;
-                let persisted: SignedLiabilityProvider = decode_verified_signed_export(&state.0, export_keys.as_ref())?;
+                let persisted: SignedLiabilityProvider =
+                    decode_verified_signed_export(&state.0, export_keys.as_ref())?;
                 if persisted.body.report.provider_id != artifact.report.provider_id {
                     return Err(ReceiptStoreError::Conflict(format!(
                         "liability provider `{}` cannot supersede `{}` because provider_id differs",
@@ -143,7 +144,8 @@ impl SqliteReceiptStore {
 
         for row in rows {
             let (raw_json, lifecycle_state_raw, superseded_by_provider_record_id) = row?;
-            let provider: SignedLiabilityProvider = decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
+            let provider: SignedLiabilityProvider =
+                decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
             let lifecycle_state =
                 parse_liability_provider_lifecycle_state(&lifecycle_state_raw).map_err(|error| {
                     ReceiptStoreError::Conflict(format!(
@@ -212,7 +214,8 @@ impl SqliteReceiptStore {
         for row in rows {
             let (raw_json, lifecycle_state_raw) = row?;
             saw_provider = true;
-            let provider: SignedLiabilityProvider = decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
+            let provider: SignedLiabilityProvider =
+                decode_verified_signed_export(&raw_json, export_keys.as_ref())?;
             let lifecycle_state =
                 parse_liability_provider_lifecycle_state(&lifecycle_state_raw).map_err(|error| {
                     ReceiptStoreError::Conflict(format!(

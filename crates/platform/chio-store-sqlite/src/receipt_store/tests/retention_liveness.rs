@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use chio_kernel::ReceiptWriterLiveness;
 
-use crate::SqliteReceiptStore;
 use super::support::*;
+use crate::SqliteReceiptStore;
 
 #[test]
 fn retention_repair_revalidates_integrity_before_reopening_either_mode(
@@ -18,7 +18,8 @@ fn retention_repair_revalidates_integrity_before_reopening_either_mode(
             let receipt = super::support::sample_receipt_with_keypair("repair-health", 1, &keypair);
             store.append_chio_receipt_returning_seq(&receipt)?;
             store.flush_receipt_writes()?;
-            store.create_next_receipt_checkpoint(1, checkpoint_signer(&checkpoint_role_signer()))?;
+            store
+                .create_next_receipt_checkpoint(1, checkpoint_signer(&checkpoint_role_signer()))?;
         }
         let store = SqliteReceiptStore::open_existing_with_options(
             &path,
@@ -27,7 +28,8 @@ fn retention_repair_revalidates_integrity_before_reopening_either_mode(
                 incremental_verification,
             },
             store_trust(),
-        ).map(with_test_keys)?;
+        )
+        .map(with_test_keys)?;
         store.flush_receipt_writes()?;
         let connection = rusqlite::Connection::open(&path)?;
         let original: String = connection.query_row(
@@ -114,7 +116,8 @@ fn timed_out_rotation_keeps_ownership_and_commits_once_after_release(
     use chio_kernel::{ReceiptStoreError, RetentionConfig};
 
     let directory = tempfile::tempdir()?;
-    let store = SqliteReceiptStore::open(directory.path().join("live.db"), store_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(directory.path().join("live.db"), store_trust())
+        .map(with_test_keys)?;
     let keypair = super::support::receipt_test_keypair();
     store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
     for seq in 1..=2 {
@@ -195,7 +198,8 @@ fn invalid_rotation_deadline_rejects_before_admission() -> Result<(), Box<dyn st
     use chio_kernel::{ReceiptStoreError, RetentionConfig};
 
     let directory = tempfile::tempdir()?;
-    let store = SqliteReceiptStore::open(directory.path().join("live.db"), store_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(directory.path().join("live.db"), store_trust())
+        .map(with_test_keys)?;
     store.flush_receipt_writes()?;
     let baseline = store.receipt_commit_actor.writer_counters();
     let archive = directory.path().join("archive.db");

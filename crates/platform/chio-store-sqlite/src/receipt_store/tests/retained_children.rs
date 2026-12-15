@@ -5,11 +5,11 @@ use std::path::PathBuf;
 use chio_core::receipt::lineage::ChildRequestReceipt;
 use chio_kernel::{ReceiptStore, ReceiptStoreError};
 
+use super::support::*;
 use super::support::{
     receipt_test_keypair, sample_child_receipt_with_keypair_and_timestamp, signer,
 };
 use crate::SqliteReceiptStore;
-use super::support::*;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -86,7 +86,8 @@ fn live_child_lookup_misses_archived_children_and_keeps_live_children() -> TestR
 #[test]
 fn retained_child_lookup_reads_an_uncheckpointed_live_append() -> TestResult {
     let directory = tempfile::tempdir()?;
-    let store = SqliteReceiptStore::open(directory.path().join("live.sqlite3"), store_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(directory.path().join("live.sqlite3"), store_trust())
+        .map(with_test_keys)?;
     let child = sample_child_receipt_with_keypair_and_timestamp(
         "retained-child-live-tail",
         100,
@@ -177,7 +178,8 @@ fn retained_child_lookup_rejects_a_rebound_archive_id() -> TestResult {
 #[test]
 fn retained_child_lookup_rejects_a_rebound_live_id() -> TestResult {
     let directory = tempfile::tempdir()?;
-    let store = SqliteReceiptStore::open(directory.path().join("live.sqlite3"), store_trust()).map(with_test_keys)?;
+    let store = SqliteReceiptStore::open(directory.path().join("live.sqlite3"), store_trust())
+        .map(with_test_keys)?;
     let child = sample_child_receipt_with_keypair_and_timestamp(
         "retained-child-live-identity",
         100,

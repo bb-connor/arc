@@ -585,15 +585,13 @@ fn ensure_committed_prefix_still_backed(
         return Ok(());
     }
     let backed = match super::support::latest_watermark_archive_path(connection)? {
-        Some(ledger_path) => {
-            super::support::archive_path_backs_prefix(
-                connection,
-                &ledger_path,
-                current,
-                trusted,
-                checkpoints,
-            )?
-        }
+        Some(ledger_path) => super::support::archive_path_backs_prefix(
+            connection,
+            &ledger_path,
+            current,
+            trusted,
+            checkpoints,
+        )?,
         None => false,
     };
     if !backed {

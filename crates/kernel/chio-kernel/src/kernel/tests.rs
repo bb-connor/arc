@@ -114,15 +114,15 @@ use crate::budget_store::{
 #[path = "tests/support.rs"]
 pub(in crate::kernel) mod support;
 use support::{
-    assert_content_addressed_receipt_id, kernel_receipt_key, make_capability, make_pinned_capability,
+    assert_content_addressed_receipt_id, kernel_receipt_key, make_capability,
     make_chain_bound_capability, make_chain_bound_delegation_link, make_config,
     make_direct_attenuated_capability, make_elicited_content, make_grant, make_kernel,
-    make_keypair, make_operation_context, make_request, make_request_with_arguments, make_scope,
-    make_signed_receipt, make_v2_delegated_child, session_capability_list,
-    session_completion, session_prompt_get, session_prompt_list, session_resource_list,
-    session_resource_read, session_root_list,
-    session_tool_call, set_capability_trust_root_for_scope, tool_call_stream_output,
-    tool_call_value_output, unique_receipt_db_path, AppendOnlyReceiptStore, DeadWriterReceiptStore,
+    make_keypair, make_operation_context, make_pinned_capability, make_request,
+    make_request_with_arguments, make_scope, make_signed_receipt, make_v2_delegated_child,
+    session_capability_list, session_completion, session_prompt_get, session_prompt_list,
+    session_resource_list, session_resource_read, session_root_list, session_tool_call,
+    set_capability_trust_root_for_scope, tool_call_stream_output, tool_call_value_output,
+    unique_receipt_db_path, AppendOnlyReceiptStore, DeadWriterReceiptStore,
     DecliningPaymentAdapter, DocsResourceProvider, EchoServer, ErroringReceiptStore,
     EventDrainServer, FailingCheckpointHydrationReceiptStore, FailingEventDrainServer,
     FailingRequestLineageReceiptStore, FailingSessionAnchorReceiptStore, IncompleteServer,
@@ -202,6 +202,8 @@ mod constraint_variants;
 mod continuation_session_anchor;
 #[path = "tests/emergency.rs"]
 mod emergency;
+#[path = "tests/evaluation_entry.rs"]
+mod evaluation_entry;
 #[path = "tests/inbound_authority.rs"]
 mod inbound_authority;
 #[path = "tests/plan_evaluation.rs"]
@@ -218,8 +220,6 @@ mod session;
 mod session_sampling_elicitation;
 #[path = "tests/session_security_context.rs"]
 mod session_security_context;
-#[path = "tests/evaluation_entry.rs"]
-mod evaluation_entry;
 use approval_flow::{
     hitl_request_for, hitl_sign_token, voter, CoreKeypair, FixedThresholdRequirement,
 };

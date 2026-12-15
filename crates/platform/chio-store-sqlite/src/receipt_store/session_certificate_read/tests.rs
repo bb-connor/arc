@@ -1,9 +1,9 @@
 use super::*;
-use chio_core::crypto::Keypair;
 use crate::receipt_store::tests::support::{
-    checkpoint_role_signer, checkpoint_signer, receipt_test_keypair, receipt_trust, store_trust,
-    static_role_keys, with_test_keys,
+    checkpoint_role_signer, checkpoint_signer, receipt_test_keypair, receipt_trust,
+    static_role_keys, store_trust, with_test_keys,
 };
+use chio_core::crypto::Keypair;
 use chio_core::receipt::{body::ChioReceiptBody, decision::ToolCallAction};
 use chio_test_support::prelude::*;
 use serde_json::json;
@@ -49,7 +49,9 @@ fn fixture(
     let directory = tempfile::tempdir().test_unwrap();
     let path = directory.path().join("live.db");
     let key = receipt_test_keypair();
-    let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).test_unwrap();
+    let store = SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .test_unwrap();
     for index in 1..=count {
         store
             .append_chio_receipt_returning_seq(&receipt(&key, index))
@@ -237,7 +239,8 @@ fn session_certificate_later_checkpointed_append_cannot_change_the_pinned_snapsh
         SessionReadLimits::default(),
         |_| {
             store.append_chio_receipt_returning_seq(&receipt(&key, 2))?;
-            store.create_next_receipt_checkpoint(1, checkpoint_signer(&checkpoint_role_signer()))?;
+            store
+                .create_next_receipt_checkpoint(1, checkpoint_signer(&checkpoint_role_signer()))?;
             Ok(())
         },
     )
@@ -312,7 +315,9 @@ fn session_certificate_preserves_source_and_claim_sequences_across_child_interle
     store
         .append_chio_receipt_returning_seq(&receipt(&key, 2))
         .test_unwrap();
-    store.create_next_receipt_checkpoint(2, checkpoint_signer(&checkpoint_role_signer())).test_unwrap();
+    store
+        .create_next_receipt_checkpoint(2, checkpoint_signer(&checkpoint_role_signer()))
+        .test_unwrap();
     let collected = collect(&path, SessionReadLimits::default()).test_unwrap();
     assert_eq!(
         collected
@@ -344,7 +349,9 @@ fn session_certificate_commits_nonauthorizing_protocol_refusal_rows() {
     store
         .append_chio_receipt_returning_seq(&ChioReceipt::sign(body, &key).test_unwrap())
         .test_unwrap();
-    store.create_next_receipt_checkpoint(1, checkpoint_signer(&checkpoint_role_signer())).test_unwrap();
+    store
+        .create_next_receipt_checkpoint(1, checkpoint_signer(&checkpoint_role_signer()))
+        .test_unwrap();
     let collected = collect(&path, SessionReadLimits::default()).test_unwrap();
     assert_eq!(collected.receipts.len(), 2);
     assert_eq!(collected.receipts[1].receipt.decision, None);

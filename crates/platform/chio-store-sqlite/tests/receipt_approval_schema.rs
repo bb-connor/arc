@@ -11,10 +11,16 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 fn receipt_reopen_refuses_missing_stamp_without_repair() -> TestResult {
     let root = tempfile::tempdir()?;
     let path = root.path().join("receipts.db");
-    drop(SqliteReceiptStore::open(&path, receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?)?);
+    drop(SqliteReceiptStore::open(
+        &path,
+        receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?,
+    )?);
     let connection = rusqlite::Connection::open(&path)?;
     connection.execute("DELETE FROM chio_store_schema_versions", [])?;
-    let result = SqliteReceiptStore::open(&path, receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?);
+    let result = SqliteReceiptStore::open(
+        &path,
+        receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?,
+    );
     let count: i64 = connection.query_row(
         "SELECT COUNT(*) FROM chio_store_schema_versions",
         [],
@@ -31,10 +37,16 @@ fn receipt_reopen_refuses_missing_stamp_without_repair() -> TestResult {
 fn receipt_reopen_refuses_missing_index_without_repair() -> TestResult {
     let root = tempfile::tempdir()?;
     let path = root.path().join("receipts.db");
-    drop(SqliteReceiptStore::open(&path, receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?)?);
+    drop(SqliteReceiptStore::open(
+        &path,
+        receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?,
+    )?);
     let connection = rusqlite::Connection::open(&path)?;
     connection.execute_batch("DROP INDEX idx_chio_tool_receipts_timestamp;")?;
-    let result = SqliteReceiptStore::open(&path, receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?);
+    let result = SqliteReceiptStore::open(
+        &path,
+        receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?,
+    );
     let present: bool = connection.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'idx_chio_tool_receipts_timestamp')", [], |row| row.get(0))?;
     assert!(!present);
     assert!(matches!(
@@ -71,7 +83,10 @@ fn explicit_pair_creation_reopens_both_stores() -> TestResult {
     let root = tempfile::tempdir()?;
     let path = root.path().join("pair.db");
     chio_store_sqlite::initialize_receipt_approval_database(&path)?;
-    drop(SqliteReceiptStore::open(&path, receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?)?);
+    drop(SqliteReceiptStore::open(
+        &path,
+        receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?,
+    )?);
     drop(SqliteApprovalStore::open_colocated_with_receipt_store(
         &path,
     )?);
@@ -109,7 +124,11 @@ fn partial_pair_is_refused_without_restamping() -> TestResult {
                 store_key: "receipt".into(),
             }
         };
-        let receipt_result = SqliteReceiptStore::open(&path, receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?).map(drop);
+        let receipt_result = SqliteReceiptStore::open(
+            &path,
+            receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?,
+        )
+        .map(drop);
         assert!(
             matches!(&receipt_result, Err(ReceiptStoreError::Schema(error))
                 if error == &receipt_error),
@@ -132,7 +151,10 @@ fn partial_pair_is_refused_without_restamping() -> TestResult {
 fn receipt_only_database_is_not_adopted_as_an_approval_pair() -> TestResult {
     let root = tempfile::tempdir()?;
     let path = root.path().join("receipts.db");
-    drop(SqliteReceiptStore::open(&path, receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?)?);
+    drop(SqliteReceiptStore::open(
+        &path,
+        receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?,
+    )?);
     assert!(
         matches!(SqliteApprovalStore::open_colocated_with_receipt_store(&path), Err(ApprovalStoreError::Schema(SchemaRefusal::MissingSchema { store_key })) if store_key == "approval")
     );
@@ -153,11 +175,17 @@ fn receipt_only_database_is_not_adopted_as_an_approval_pair() -> TestResult {
 fn receipt_reopen_refuses_missing_generation_without_repair() -> TestResult {
     let root = tempfile::tempdir()?;
     let path = root.path().join("receipts.db");
-    drop(SqliteReceiptStore::open(&path, receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?)?);
+    drop(SqliteReceiptStore::open(
+        &path,
+        receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?,
+    )?);
     let connection = rusqlite::Connection::open(&path)?;
     connection.execute("DELETE FROM chio_receipt_sink_generation", [])?;
     assert!(matches!(
-        SqliteReceiptStore::open(&path, receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?),
+        SqliteReceiptStore::open(
+            &path,
+            receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?
+        ),
         Err(ReceiptStoreError::Sqlite(
             rusqlite::Error::QueryReturnedNoRows
         ))

@@ -158,7 +158,6 @@ pub fn kernel_inputs_with_capability(
     })
 }
 
-
 /// Write the authority seed file a seed-file trust service reads, holding
 /// `seed`'s key, and return that keypair. The file is written private and
 /// atomically, as an operator provisions it; tests never generate a seed.

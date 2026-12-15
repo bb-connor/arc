@@ -1,11 +1,11 @@
 //! Closed public-artifact bundle for the single-operator purchase runtime.
 
 use chio_finding::{
-    compute_finding_id, verify_finding, verify_signed_admission,
-    verify_signed_bond_backing, verify_signed_market_terms, verify_signed_profile,
-    verify_signed_seller_authorization, verify_signed_verifier_report, Finding,
-    SignedFindingAdmission, SignedFindingBondBacking, SignedFindingChallengeVerifierProfile,
-    SignedFindingMarketTerms, SignedFindingSellerAuthorization, SignedFindingVerifierReport,
+    compute_finding_id, verify_finding, verify_signed_admission, verify_signed_bond_backing,
+    verify_signed_market_terms, verify_signed_profile, verify_signed_seller_authorization,
+    verify_signed_verifier_report, Finding, SignedFindingAdmission, SignedFindingBondBacking,
+    SignedFindingChallengeVerifierProfile, SignedFindingMarketTerms,
+    SignedFindingSellerAuthorization, SignedFindingVerifierReport,
 };
 use chio_open_market::fee_schedule::SignedOpenMarketFeeSchedule;
 use chio_open_market::listing::{Listing, SignedGenericNamespace};
@@ -172,49 +172,59 @@ impl FindingOperatorBundle {
         let checks = [
             (
                 admission.listing_ref,
-                self.listing.listing.body_ref()
+                self.listing
+                    .listing
+                    .body_ref()
                     .map_err(|_| FindingOperatorBundleError::Canonicalization)?,
                 "listing envelope",
             ),
             (
                 admission.pricing_hint_ref,
-                self.listing.pricing.body_ref()
+                self.listing
+                    .pricing
+                    .body_ref()
                     .map_err(|_| FindingOperatorBundleError::Canonicalization)?,
                 "pricing envelope",
             ),
             (
                 admission.seller_authorization_ref,
-                self.seller_authorization.body_ref()
+                self.seller_authorization
+                    .body_ref()
                     .map_err(|_| FindingOperatorBundleError::Canonicalization)?,
                 "seller authorization envelope",
             ),
             (
                 admission.terms_ref,
-                self.market_terms.body_ref()
+                self.market_terms
+                    .body_ref()
                     .map_err(|_| FindingOperatorBundleError::Canonicalization)?,
                 "terms envelope",
             ),
             (
                 admission.profile_ref,
-                self.verifier_profile.body_ref()
+                self.verifier_profile
+                    .body_ref()
                     .map_err(|_| FindingOperatorBundleError::Canonicalization)?,
                 "profile envelope",
             ),
             (
                 admission.backing_ref,
-                self.bond_backing.body_ref()
+                self.bond_backing
+                    .body_ref()
                     .map_err(|_| FindingOperatorBundleError::Canonicalization)?,
                 "backing envelope",
             ),
             (
                 admission.verifier_report_ref,
-                self.verifier_report.body_ref()
+                self.verifier_report
+                    .body_ref()
                     .map_err(|_| FindingOperatorBundleError::Canonicalization)?,
                 "verifier report envelope",
             ),
             (
                 admission.fee_schedule_ref,
-                self.fee_schedule.body_ref()
+                self.fee_schedule
+                    .body_ref()
                     .map_err(|_| FindingOperatorBundleError::Canonicalization)?,
                 "fee schedule envelope",
             ),

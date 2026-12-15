@@ -10,8 +10,8 @@ use chio_core_types::PublicKey;
 
 use super::{KeyLogPolicy, KeyLogState};
 use crate::{
-    genesis_derived_log_id, EventId, EventReason, KeyAuthorizationSlot, KeyLogEventBody, KeyLogOperation, KeyStatus,
-    KeyringError, RecoveryAuthorizerId, Result, KEY_LOG_EVENT_SCHEMA,
+    genesis_derived_log_id, EventId, EventReason, KeyAuthorizationSlot, KeyLogEventBody,
+    KeyLogOperation, KeyStatus, KeyringError, RecoveryAuthorizerId, Result, KEY_LOG_EVENT_SCHEMA,
 };
 
 /// The log's own id for the event at `sequence`: the operation name and
@@ -116,7 +116,11 @@ impl KeyLogPolicy {
                     ..
                 },
                 NewKey,
-            ) => Ok(state.pending_rotation_key().ok_or(KeyringError::StateInvariant("no pending rotation to abort"))?.public_key.clone()),
+            ) => Ok(state
+                .pending_rotation_key()
+                .ok_or(KeyringError::StateInvariant("no pending rotation to abort"))?
+                .public_key
+                .clone()),
             (KeyLogOperation::Retire | KeyLogOperation::Revoke, ActiveKey) => active(),
             _ => Err(KeyringError::InvalidAuthorizationSet),
         }
@@ -319,7 +323,9 @@ impl KeyLogState {
                 recovery_policy_id,
                 recovery_policy_binding,
             } => {
-                let pending = self.pending_rotation_key().ok_or(KeyringError::StateInvariant("no pending rotation to abort"))?;
+                let pending = self
+                    .pending_rotation_key()
+                    .ok_or(KeyringError::StateInvariant("no pending rotation to abort"))?;
                 if *previous_key_id != self.active_signing_key()?.key_id
                     || body.key_id != pending.key_id
                     || body.public_key != pending.public_key

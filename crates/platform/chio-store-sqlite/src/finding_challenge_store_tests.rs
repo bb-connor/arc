@@ -131,7 +131,8 @@ fn envelope_string<T: chio_core::receipt::lineage::SignedExportPayload + Clone>(
 ) -> String {
     let role = registered_wrapper_schema_role(T::SCHEMA_ID).test_unwrap("export schema role");
     let role_signer = RoleSigner::new(role, Arc::new(signer.clone()));
-    let signed = SignedExportEnvelope::sign(body.clone(), &role_signer).test_unwrap("sign envelope");
+    let signed =
+        SignedExportEnvelope::sign(body.clone(), &role_signer).test_unwrap("sign envelope");
     String::from_utf8(canonical_json_bytes(&signed).expect("canonical envelope"))
         .expect("utf8 envelope")
 }
@@ -280,13 +281,12 @@ impl Challenge {
         };
         let role = registered_wrapper_schema_role(chio_finding::FINDING_CHALLENGE_SCHEMA_V1)
             .test_unwrap("challenge schema role");
-        let signed = SignedExportEnvelope::sign(
-            filing,
-            &RoleSigner::new(role, Arc::new(keypair(92))),
-        )
-        .test_unwrap("sign challenge filing");
+        let signed =
+            SignedExportEnvelope::sign(filing, &RoleSigner::new(role, Arc::new(keypair(92))))
+                .test_unwrap("sign challenge filing");
         let challenge_ref = signed.body_ref().test_unwrap("challenge ref");
-        self.envelope_json = canonical_json_bytes(&signed).test_unwrap("canonical challenge filing");
+        self.envelope_json =
+            canonical_json_bytes(&signed).test_unwrap("canonical challenge filing");
         self.envelope_sha256 = sha256_hex(&self.envelope_json);
         (self, challenge_ref)
     }
@@ -945,12 +945,11 @@ fn terminal_verdict_requires_the_pinned_evaluator_signature() {
         evaluated_at: NOW + 1,
     };
     outcome.outcome_id = chio_finding::derive_outcome_id(&outcome).expect("derive outcome id");
-    let forged =
-        chio_finding::SignedFindingChallengeOutcome::sign(
-            outcome.clone(),
-            &RoleSigner::new(outcome_role, Arc::new(forged_evaluator)),
-        )
-        .test_unwrap("sign forged outcome");
+    let forged = chio_finding::SignedFindingChallengeOutcome::sign(
+        outcome.clone(),
+        &RoleSigner::new(outcome_role, Arc::new(forged_evaluator)),
+    )
+    .test_unwrap("sign forged outcome");
     assert!(matches!(
         fixture.store.record_authenticated_verdict(
             &challenge.challenge_id,
@@ -971,12 +970,11 @@ fn terminal_verdict_requires_the_pinned_evaluator_signature() {
 
     outcome.evaluator_key = pinned_evaluator.public_key().id();
     outcome.outcome_id = chio_finding::derive_outcome_id(&outcome).expect("rederive outcome id");
-    let authenticated =
-        chio_finding::SignedFindingChallengeOutcome::sign(
-            outcome,
-            &RoleSigner::new(outcome_role, Arc::new(pinned_evaluator.clone())),
-        )
-        .test_unwrap("sign authenticated outcome");
+    let authenticated = chio_finding::SignedFindingChallengeOutcome::sign(
+        outcome,
+        &RoleSigner::new(outcome_role, Arc::new(pinned_evaluator.clone())),
+    )
+    .test_unwrap("sign authenticated outcome");
     assert_eq!(
         fixture
             .store
@@ -2862,12 +2860,7 @@ fn finalizing_wins_the_race_against_appeal_supersession() {
     let evidence_hash = format!("0x{}", digest("root-finality-race-evidence"));
     fixture
         .store
-        .bind_effect_root(
-            &root_intent,
-            &head.liability_key,
-            &evidence_hash,
-            NOW + 7,
-        )
+        .bind_effect_root(&root_intent, &head.liability_key, &evidence_hash, NOW + 7)
         .expect("bind the first root proof");
     fixture
         .store
@@ -3339,11 +3332,7 @@ fn settlement_waits_for_every_required_effect_confirmation() {
         } else {
             fixture
                 .store
-                .confirm_effect_root(
-                    intent_key,
-                    &chain_hash("settlement-gate-evidence"),
-                    NOW + 7,
-                )
+                .confirm_effect_root(intent_key, &chain_hash("settlement-gate-evidence"), NOW + 7)
                 .expect("confirm required root effect");
         }
     }
@@ -3774,12 +3763,7 @@ fn root_effect_intents_bind_exact_anchor_before_dispatch() {
     assert_eq!(
         fixture
             .store
-            .bind_effect_root(
-                &intent_key,
-                &head.liability_key,
-                &evidence_hash,
-                NOW + 2,
-            )
+            .bind_effect_root(&intent_key, &head.liability_key, &evidence_hash, NOW + 2,)
             .expect("bind exact anchor proof"),
         FindingChallengeWriteOutcome::Inserted
     );
@@ -3799,12 +3783,7 @@ fn root_effect_intents_bind_exact_anchor_before_dispatch() {
     assert_eq!(
         fixture
             .store
-            .bind_effect_root(
-                &intent_key,
-                &head.liability_key,
-                &evidence_hash,
-                NOW + 3,
-            )
+            .bind_effect_root(&intent_key, &head.liability_key, &evidence_hash, NOW + 3,)
             .expect("replay exact anchor proof"),
         FindingChallengeWriteOutcome::ExistingSame
     );
@@ -3833,11 +3812,9 @@ fn root_effect_intents_bind_exact_anchor_before_dispatch() {
         Err(FindingChallengeStoreError::Conflict(_))
     ));
     assert!(matches!(
-        fixture.store.confirm_effect_root(
-            &intent_key,
-            &chain_hash("different-evidence"),
-            NOW + 5,
-        ),
+        fixture
+            .store
+            .confirm_effect_root(&intent_key, &chain_hash("different-evidence"), NOW + 5,),
         Err(FindingChallengeStoreError::Conflict(_))
     ));
     fixture

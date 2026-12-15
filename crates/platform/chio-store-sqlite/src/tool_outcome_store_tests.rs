@@ -1414,7 +1414,10 @@ fn compaction_respects_the_retention_cutoff() {
             ToolOutcomeCompactionLimits::default(),
         )
         .expect("compaction at the cutoff");
-    assert_eq!(due.compacted, 1, "a payload past the cutoff is compacted: {due:?}");
+    assert_eq!(
+        due.compacted, 1,
+        "a payload past the cutoff is compacted: {due:?}"
+    );
     assert!(
         !blob_state(&fixture, &digest).1,
         "payload cleared past cutoff"

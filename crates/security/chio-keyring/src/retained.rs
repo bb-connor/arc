@@ -344,7 +344,10 @@ impl StoredHistory {
             &format!("DELETE FROM {table}_activation_commits WHERE signing_epoch > ?1"),
             [sql_index(kept_epoch)?],
         )?;
-        match kept.checked_sub(1).and_then(|index| self.checkpoints.get(index)) {
+        match kept
+            .checked_sub(1)
+            .and_then(|index| self.checkpoints.get(index))
+        {
             None => {
                 tx.execute(&format!("DELETE FROM {table}_pin"), [])?;
             }

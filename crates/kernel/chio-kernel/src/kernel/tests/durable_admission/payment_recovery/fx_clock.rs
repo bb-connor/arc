@@ -442,9 +442,7 @@ fn evaluate_nested(kernel: &ChioKernel, request: &ToolCallRequest) -> Fallible<T
 fn durable_live_return_prices_a_quote_stamped_during_oracle_io() -> TestResult {
     let fx = durable_fx("fx-clock-durable-live", QuoteStamp::ReadEnd)?;
     let _verified = fx.origin.enroll_paid(&fx.kernel, &fx.request)?;
-    let response = fx
-        .kernel
-        .evaluate_tool_call_blocking(&fx.request)?;
+    let response = fx.kernel.evaluate_tool_call_blocking(&fx.request)?;
     assert_durable_read_priced(&fx, &response, fx.timeline.start)
 }
 
@@ -500,9 +498,7 @@ fn ordinary_nested_return_prices_a_quote_stamped_during_oracle_io() -> TestResul
 fn durable_return_refuses_a_quote_stamped_after_oracle_io() -> TestResult {
     let fx = durable_fx("fx-clock-durable-future", QuoteStamp::AfterReadEnd(1))?;
     let _verified = fx.origin.enroll_paid(&fx.kernel, &fx.request)?;
-    let response = fx
-        .kernel
-        .evaluate_tool_call_blocking(&fx.request)?;
+    let response = fx.kernel.evaluate_tool_call_blocking(&fx.request)?;
     let started_at = fx.timeline.start;
     let completed_at = started_at + ORACLE_IO_SECS;
     assert_eq!(response.verdict, Verdict::Allow);

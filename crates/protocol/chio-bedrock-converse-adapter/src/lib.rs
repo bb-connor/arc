@@ -183,8 +183,10 @@ impl BedrockAdapter {
             });
         }
 
-        let iam_config =
-            iam_principals::load_signed_from_path(iam_principals_path, trusted_iam_principals_keys)?;
+        let iam_config = iam_principals::load_signed_from_path(
+            iam_principals_path,
+            trusted_iam_principals_keys,
+        )?;
         let resolved = iam_principals::resolve(&iam_config, &caller_identity)?;
 
         config.caller_arn = resolved.caller_arn.clone();

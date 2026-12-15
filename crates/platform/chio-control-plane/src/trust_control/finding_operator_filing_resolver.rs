@@ -1,11 +1,11 @@
 //! Digest-addressed filing artifacts retained by the single-operator runtime.
 
-use chio_finding::{
-    audit_epoch_precommitment_sha256, verify_signed_admission,
-    verify_signed_audit_epoch, verify_signed_audit_round_authorization, verify_signed_profile,
-    SignedFindingAdmission, SignedFindingMarketTerms,
-};
 use chio_core::receipt::lineage::SignedBodyRef;
+use chio_finding::{
+    audit_epoch_precommitment_sha256, verify_signed_admission, verify_signed_audit_epoch,
+    verify_signed_audit_round_authorization, verify_signed_profile, SignedFindingAdmission,
+    SignedFindingMarketTerms,
+};
 use chio_open_market::fee_schedule::SignedOpenMarketFeeSchedule;
 use chio_open_market::finding_audit::select_audit_targets;
 use chio_store_sqlite::{
@@ -276,10 +276,7 @@ impl FindingOperatorFilingResolver {
             &self.market.audit_authority,
             &self.market.audit_randomness_witness,
         )?;
-        self.retain_audit_authorization_policy(
-            &authorization_ref,
-            &self.market.governance_root,
-        )?;
+        self.retain_audit_authorization_policy(&authorization_ref, &self.market.governance_root)?;
         self.bundles
             .put_audit_round(&epoch_ref.to_hex(), &round_json)
             .map_err(|error| error.to_string())?;
@@ -359,17 +356,11 @@ impl FindingFilingResolver for FindingOperatorFilingResolver {
         reference: &SignedBodyRef,
     ) -> Result<Option<SignedOpenMarketFeeSchedule>, String> {
         Ok(self
-            .indexed_bundle(
-                FindingOperatorBundleArtifactKind::FeeSchedule,
-                reference,
-            )?
+            .indexed_bundle(FindingOperatorBundleArtifactKind::FeeSchedule, reference)?
             .map(|indexed| indexed.bundle.fee_schedule))
     }
 
-    fn audit_round(
-        &self,
-        reference: &SignedBodyRef,
-    ) -> Result<Option<FindingAuditRound>, String> {
+    fn audit_round(&self, reference: &SignedBodyRef) -> Result<Option<FindingAuditRound>, String> {
         let record = match self.bundles.get_audit_round(&reference.to_hex()) {
             Ok(record) => record,
             Err(FindingOperatorBundleStoreError::NotFound) => return Ok(None),
@@ -422,10 +413,7 @@ impl FindingFilingResolver for FindingOperatorFilingResolver {
         reference: &SignedBodyRef,
     ) -> Result<Option<SignedFindingAdmission>, String> {
         Ok(self
-            .indexed_bundle(
-                FindingOperatorBundleArtifactKind::Admission,
-                reference,
-            )?
+            .indexed_bundle(FindingOperatorBundleArtifactKind::Admission, reference)?
             .map(|indexed| indexed.bundle.admission))
     }
 
@@ -433,10 +421,8 @@ impl FindingFilingResolver for FindingOperatorFilingResolver {
         &self,
         reference: &SignedBodyRef,
     ) -> Result<Option<FindingAuthorityPin>, String> {
-        let Some(indexed) = self.indexed_bundle(
-            FindingOperatorBundleArtifactKind::Admission,
-            reference,
-        )?
+        let Some(indexed) =
+            self.indexed_bundle(FindingOperatorBundleArtifactKind::Admission, reference)?
         else {
             return Ok(None);
         };
@@ -606,10 +592,7 @@ impl FindingFilingResolver for FindingOperatorFilingResolver {
         reference: &SignedBodyRef,
     ) -> Result<Option<SignedFindingMarketTerms>, String> {
         Ok(self
-            .indexed_bundle(
-                FindingOperatorBundleArtifactKind::MarketTerms,
-                reference,
-            )?
+            .indexed_bundle(FindingOperatorBundleArtifactKind::MarketTerms, reference)?
             .map(|indexed| indexed.bundle.market_terms))
     }
 }

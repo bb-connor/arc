@@ -453,7 +453,8 @@ fn accepted_flush_samples_supervisor_failure_after_response_loss(
 fn writer_commands_serialize_and_never_lose_inflight_accounting(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (temp_dir, path) = temp_db("chio-single-writer-stress")?;
-    let store = std::sync::Arc::new(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?);
+    let store =
+        std::sync::Arc::new(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?);
 
     // `std::thread::ThreadId` implements `Hash + Eq` but not `Ord`, so a
     // `HashSet` (not `BTreeSet`) tracks the distinct writer thread here.

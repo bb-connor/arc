@@ -486,8 +486,12 @@ pub(super) fn retained_purchase_terms(
             "retained purchase payer differs from the authenticated payer",
         ));
     }
-    let purchase =
-        project_verified_purchase(inputs.marker_listing_id, inputs.context_b64, payer, &outcome)?;
+    let purchase = project_verified_purchase(
+        inputs.marker_listing_id,
+        inputs.context_b64,
+        payer,
+        &outcome,
+    )?;
     Ok(RetainedPurchaseTerms {
         purchase,
         bid_request_ref: outcome.bid_request_ref,
@@ -813,8 +817,7 @@ mod economy_input_tests {
     }
 
     #[test]
-    fn authenticated_finding_caller_checks_signature_enrollment_and_full_admission(
-    ) -> TestResult {
+    fn authenticated_finding_caller_checks_signature_enrollment_and_full_admission() -> TestResult {
         let call = Call::signed()?;
         let other = Call::signed()?;
         let original = call.original();
@@ -826,10 +829,8 @@ mod economy_input_tests {
             },
             ..call.original()
         };
-        assert!(
-            matches!(mismatched.verify(&call.keys, &call.issuer.id()),
-            Err(denial) if denial.code() == FindingDenialCode::BindingMismatch)
-        );
+        assert!(matches!(mismatched.verify(&call.keys, &call.issuer.id()),
+            Err(denial) if denial.code() == FindingDenialCode::BindingMismatch));
         let unbound = OriginalCaller {
             binding: FindingCallerBinding {
                 durable_operation_id: " ",
@@ -837,10 +838,8 @@ mod economy_input_tests {
             },
             ..call.original()
         };
-        assert!(
-            matches!(unbound.verify(&call.keys, &call.issuer.id()),
-            Err(denial) if denial.code() == FindingDenialCode::BindingMismatch)
-        );
+        assert!(matches!(unbound.verify(&call.keys, &call.issuer.id()),
+            Err(denial) if denial.code() == FindingDenialCode::BindingMismatch));
         assert!(original.verify(&other.keys, &call.issuer.id()).is_err());
         let wrong_role = DisjointRoleKeys::from_pins([
             (AuthorityRole::Receipt, call.buyer.clone()),

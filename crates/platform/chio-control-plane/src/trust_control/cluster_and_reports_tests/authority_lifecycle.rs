@@ -2,10 +2,10 @@
 //! admission consults, through both peer import paths. A kernel pinned to the
 //! enrolled head never gains trust from replication, and its signed receipt
 //! evidence stays verifiable under its pinned Receipt key.
-use super::*;
 use super::authority_replication::{
     assert_kernel_denies_untrusted_issuer, kernel_request, pinned_head_kernel,
 };
+use super::*;
 use chio_kernel::CapabilityAuthority;
 use chio_security_types::clock::{Clock, ClockError, ClockReading};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -55,10 +55,8 @@ fn full_import(
 #[test]
 fn kg2_build_kernel_follows_both_import_paths_and_retains_receipt_evidence() -> TestResult {
     let root = chio_test_support::private_tempdir()?;
-    let pair = super::authority_replication::AdmittedReplicationPair::new(
-        root.path(),
-        "live-admission",
-    );
+    let pair =
+        super::authority_replication::AdmittedReplicationPair::new(root.path(), "live-admission");
     // The kernel's Capability slot is the enrolled head; its Receipt key is 41.
     let kernel = pinned_head_kernel(root.path());
     let receipt_key = crate::test_keys::public_key(41);
@@ -86,7 +84,8 @@ fn kg2_build_kernel_follows_both_import_paths_and_retains_receipt_evidence() -> 
     let a = authority_store(custodian).issue_capability(&subject, scope.clone(), 300)?;
     assert_eq!(a.issuer, old_issuer.id());
     assert!(kernel.capability_issuer_is_trusted(&old_issuer.id()));
-    let evidence = kernel.evaluate_tool_call_blocking(&kernel_request(a.clone(), "enrolled-head"))?;
+    let evidence =
+        kernel.evaluate_tool_call_blocking(&kernel_request(a.clone(), "enrolled-head"))?;
     assert!(
         evidence.reason.as_deref().is_none_or(|reason| {
             !reason.contains("not found among trusted") && !reason.contains("not a trusted CA")

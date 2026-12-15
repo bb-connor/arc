@@ -329,7 +329,6 @@ impl DeadlineRequest {
         assert_eq!(request.agent_id, subject.id().to_hex());
         Ok(Self { request })
     }
-
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -346,9 +345,7 @@ async fn guard_pipeline_budget_denies_hung_guard_and_frees_worker(
     let fixture = DeadlineRequest::issue(&kernel, "req-hpd-guard", "srv-hpd")?;
 
     let start = std::time::Instant::now();
-    let response = kernel
-        .evaluate_tool_call(&fixture.request)
-        .await?;
+    let response = kernel.evaluate_tool_call(&fixture.request).await?;
     let elapsed = start.elapsed();
 
     assert_eq!(response.verdict, Verdict::Deny);
@@ -382,9 +379,7 @@ async fn per_guard_budget_bounds_single_guard_not_pipeline(
     let fixture = DeadlineRequest::issue(&kernel, "req-pg", "srv-pg")?;
 
     let start = std::time::Instant::now();
-    let response = kernel
-        .evaluate_tool_call(&fixture.request)
-        .await?;
+    let response = kernel.evaluate_tool_call(&fixture.request).await?;
     assert_eq!(response.verdict, Verdict::Deny);
     assert!(start.elapsed() < Duration::from_secs(1));
     // The fast guard ran before the slow guard tripped its override.
@@ -415,9 +410,7 @@ async fn pipeline_budget_bounds_the_per_guard_loop() -> Result<(), Box<dyn std::
     let fixture = DeadlineRequest::issue(&kernel, "req-pipeline", "srv-pipeline")?;
 
     let start = std::time::Instant::now();
-    let response = kernel
-        .evaluate_tool_call(&fixture.request)
-        .await?;
+    let response = kernel.evaluate_tool_call(&fixture.request).await?;
     let elapsed = start.elapsed();
 
     assert_eq!(response.verdict, Verdict::Deny);
@@ -444,9 +437,7 @@ async fn dispatch_budget_expiry_runs_full_unwind_and_emits_cancelled_receipt(
     let fixture = DeadlineRequest::issue(&kernel, "req-dispatch-deadline", "srv-hang")?;
 
     let start = std::time::Instant::now();
-    let response = kernel
-        .evaluate_tool_call(&fixture.request)
-        .await?;
+    let response = kernel.evaluate_tool_call(&fixture.request).await?;
     assert!(
         start.elapsed() < Duration::from_secs(1),
         "deadline must fire near 200ms"
@@ -479,9 +470,7 @@ async fn wedged_writer_watchdog_denies_before_side_effect() -> Result<(), Box<dy
     let kernel = Arc::new(kernel);
     let fixture = DeadlineRequest::issue(&kernel, "req-wedged", "srv-wedged")?;
 
-    let response = kernel
-        .evaluate_tool_call(&fixture.request)
-        .await?;
+    let response = kernel.evaluate_tool_call(&fixture.request).await?;
 
     assert_eq!(response.verdict, Verdict::Deny);
     assert_eq!(
@@ -511,9 +500,7 @@ async fn wedged_writer_denies_before_dispatch_without_a_running_watchdog(
     let kernel = Arc::new(kernel);
     let fixture = DeadlineRequest::issue(&kernel, "req-no-watchdog", "srv-no-watchdog")?;
 
-    let response = kernel
-        .evaluate_tool_call(&fixture.request)
-        .await?;
+    let response = kernel.evaluate_tool_call(&fixture.request).await?;
 
     assert_eq!(response.verdict, Verdict::Deny);
     assert_eq!(
@@ -599,9 +586,7 @@ async fn wedged_writer_denies_before_evaluation_capability_snapshot(
     kernel.refresh_receipt_writer_liveness_for_test();
     let snapshots_before_dispatch = snapshot_writes.load(Ordering::SeqCst);
 
-    let response = kernel
-        .evaluate_tool_call(&fixture.request)
-        .await?;
+    let response = kernel.evaluate_tool_call(&fixture.request).await?;
 
     assert_eq!(response.verdict, Verdict::Deny);
     assert_eq!(
@@ -704,9 +689,7 @@ async fn healthy_writer_records_capability_snapshot_through_the_bounded_path(
     bounded_budget_ms.store(0, Ordering::SeqCst);
     unbounded_calls.store(0, Ordering::SeqCst);
 
-    let response = kernel
-        .evaluate_tool_call(&fixture.request)
-        .await?;
+    let response = kernel.evaluate_tool_call(&fixture.request).await?;
 
     assert_eq!(response.verdict, Verdict::Allow);
     assert_eq!(
@@ -743,9 +726,7 @@ async fn dispatch_budget_bounds_a_connection_that_blocks_before_awaiting(
     let fixture = DeadlineRequest::issue(&kernel, "req-blocking-dispatch", "srv-blocking")?;
 
     let start = std::time::Instant::now();
-    let response = kernel
-        .evaluate_tool_call(&fixture.request)
-        .await?;
+    let response = kernel.evaluate_tool_call(&fixture.request).await?;
     let elapsed = start.elapsed();
 
     assert!(

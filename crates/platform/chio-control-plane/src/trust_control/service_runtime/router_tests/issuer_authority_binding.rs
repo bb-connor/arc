@@ -45,7 +45,8 @@ impl IssuerFixture {
         state.config.passport_issuance_offers_file = Some(offers.clone());
         let issuers = pin_passport_fixture_issuers(&mut state)?;
         let at = chio_test_support::clock::unix_seconds();
-        let chain = TestAuthorityChain::new("issuer-binding", &[HEAD_SEED, SUCCESSOR_SEED], at, None)?;
+        let chain =
+            TestAuthorityChain::new("issuer-binding", &[HEAD_SEED, SUCCESSOR_SEED], at, None)?;
         let kernel = install_chain_authority(
             &mut state.config,
             &authority_path,
@@ -102,7 +103,9 @@ impl IssuerFixture {
             )
             .map(|_| ()),
         ] {
-            let error = refused.err().ok_or("SQLite custody exported a raw signing key")?;
+            let error = refused
+                .err()
+                .ok_or("SQLite custody exported a raw signing key")?;
             assert!(
                 error.to_string().contains(SQLITE_RAW_KEY_UNAVAILABLE),
                 "{error}"
@@ -227,8 +230,11 @@ async fn an_unenrolled_signer_cannot_issue() -> TestResult {
     // A signer source whose backend is a key the enrollment does not pin is
     // refused before any signing lease exists.
     let enrollment = fixture.chain.enrollment();
-    let publication =
-        AuthorityPublication::new(&enrollment, fixture.admitted.id(), std::num::NonZeroU64::MIN)?;
+    let publication = AuthorityPublication::new(
+        &enrollment,
+        fixture.admitted.id(),
+        std::num::NonZeroU64::MIN,
+    )?;
     let unenrolled = crate::issuance::test_authority_head::TestAuthorityHead::new(
         publication,
         Some(Arc::new(crate::test_keys::keypair(UNENROLLED_SEED))),
@@ -263,10 +269,7 @@ async fn an_unenrolled_signer_cannot_issue() -> TestResult {
     let status =
         crate::trust_control::report_validation::load_authority_status_for_state(&fixture.state)
             .map_err(|response| format!("admitted read refused: {}", response.status()))?;
-    assert_eq!(
-        status.trusted_public_keys,
-        vec![fixture.admitted.to_text()]
-    );
+    assert_eq!(status.trusted_public_keys, vec![fixture.admitted.to_text()]);
     Ok(())
 }
 
@@ -276,8 +279,12 @@ async fn current_custodian_portable_credential_is_refused_until_cr1() -> TestRes
     let before = std::fs::read(&fixture.offers)?;
     // SQLite custody exports no raw signer, so offer creation, code
     // redemption and credential issuance all refuse without persisting.
-    fixture.assert_refused(fixture.create().await, &before).await?;
-    fixture.assert_refused(fixture.token().await, &before).await?;
+    fixture
+        .assert_refused(fixture.create().await, &before)
+        .await?;
+    fixture
+        .assert_refused(fixture.token().await, &before)
+        .await?;
     fixture
         .assert_refused(fixture.credential().await, &before)
         .await

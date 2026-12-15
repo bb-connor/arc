@@ -67,7 +67,8 @@ fn missing_claim_log_projection_is_refused() -> Result<(), Box<dyn std::error::E
     {
         let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
         let keypair = super::support::receipt_test_keypair();
-        store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
+        store
+            .enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
         for i in 0..2u64 {
             let receipt =
                 super::support::sample_receipt_with_keypair(&format!("bf-{i}"), i + 1, &keypair);
@@ -101,7 +102,9 @@ fn missing_claim_log_projection_is_refused() -> Result<(), Box<dyn std::error::E
     );
     drop(connection);
     drop(store);
-    assert!(SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).is_err());
+    assert!(SqliteReceiptStore::open(&path, store_trust())
+        .map(with_test_keys)
+        .is_err());
 
     let _ = std::fs::remove_file(&path);
     Ok(())
@@ -269,7 +272,8 @@ fn checkpoint_chain_watermark_exemption() -> Result<(), Box<dyn std::error::Erro
     })?;
     let connection = store.reader_connection_for_test()?;
     assert!(
-        verify_checkpoint_chain_integrity(&connection, test_trusted(), &test_checkpoints()).is_err(),
+        verify_checkpoint_chain_integrity(&connection, test_trusted(), &test_checkpoints())
+            .is_err(),
         "tamper above the watermark must still fail the chain"
     );
 
@@ -296,7 +300,10 @@ fn watermark_trust_requires_backing_archive() -> Result<(), Box<dyn std::error::
 
     // Archive present and covering [1,2]: the watermark is trusted.
     let connection = store.reader_connection_for_test()?;
-    assert_eq!(trusted_retention_watermark(&connection, test_trusted(), &test_checkpoints())?, 2);
+    assert_eq!(
+        trusted_retention_watermark(&connection, test_trusted(), &test_checkpoints())?,
+        2
+    );
     drop(connection);
 
     // Remove the archive that backs the deleted prefix. The ledger row, the
@@ -327,7 +334,8 @@ fn retention_then_append_and_reopen_succeeds() -> Result<(), Box<dyn std::error:
 
     {
         let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
-        store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
+        store
+            .enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
         // 4 aged receipts (old timestamps) get two checkpoints [1,2],[3,4];
         // 2 fresh receipts stay uncheckpointed and unaged.
         for i in 0..4u64 {
@@ -966,7 +974,8 @@ fn non_incremental_rotation_validates_chain_before_deleting(
     // Build a checkpointed prefix at timestamp 100 (older than the cutoff below).
     let receipt_id = {
         let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
-        store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
+        store
+            .enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
         let mut first_id = String::new();
         for i in 0..2u64 {
             let receipt = super::support::sample_receipt_with_keypair_and_timestamp(
@@ -997,7 +1006,8 @@ fn non_incremental_rotation_validates_chain_before_deleting(
             incremental_verification: false,
         },
         store_trust(),
-    ).map(with_test_keys)?;
+    )
+    .map(with_test_keys)?;
     assert!(!store.incremental_verification_enabled());
 
     // Corrupt a claim-log projection row. The snapshot seed never inspects it, so
@@ -1250,7 +1260,8 @@ fn first_rotation_creates_archive_on_open_existing_store() -> Result<(), Box<dyn
     // cutoff, then close it so the reopen exercises the open_existing flags.
     {
         let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
-        store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
+        store
+            .enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
         for i in 0..4u64 {
             let receipt = super::support::sample_receipt_with_keypair_and_timestamp(
                 &format!("first-rotation-{i}"),
@@ -1474,7 +1485,8 @@ fn bogus_watermark_does_not_skip_verification() -> Result<(), Box<dyn std::error
     // checkpoints and wrongly pass.
     let connection = store.reader_connection_for_test()?;
     assert!(
-        verify_checkpoint_chain_integrity(&connection, test_trusted(), &test_checkpoints()).is_err(),
+        verify_checkpoint_chain_integrity(&connection, test_trusted(), &test_checkpoints())
+            .is_err(),
         "a bogus watermark must not disable Merkle verification for un-archived ranges"
     );
 
@@ -1663,7 +1675,8 @@ fn bricked_store_repair_restores_append() -> Result<(), Box<dyn std::error::Erro
     // and copy the claim-log rows into the archive so repair can validate them.
     {
         let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
-        store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
+        store
+            .enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
         for i in 0..4u64 {
             let r = super::support::sample_receipt_with_keypair_and_timestamp(
                 &format!("br-{i}"),
@@ -1710,7 +1723,9 @@ fn bricked_store_repair_restores_append() -> Result<(), Box<dyn std::error::Erro
 
     // The store is bricked: open() fails with set drift.
     assert!(
-        SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys).is_err(),
+        SqliteReceiptStore::open(&path, store_trust())
+            .map(with_test_keys)
+            .is_err(),
         "store should be bricked pre-repair"
     );
 
@@ -1925,7 +1940,8 @@ fn repair_rejects_divergent_archive_identity() -> Result<(), Box<dyn std::error:
 
     {
         let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
-        store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
+        store
+            .enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
         for i in 0..4u64 {
             let r = super::support::sample_receipt_with_keypair_and_timestamp(
                 &format!("dv-{i}"),
@@ -2019,7 +2035,8 @@ fn repair_refuses_partial_checkpoint_batch() -> Result<(), Box<dyn std::error::E
     {
         // One checkpoint covers the whole batch [1,4] (max_batch 4).
         let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
-        store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 4))?;
+        store
+            .enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 4))?;
         for i in 0..4u64 {
             let r = super::support::sample_receipt_with_keypair_and_timestamp(
                 &format!("pb-{i}"),
@@ -2117,7 +2134,8 @@ fn repair_refuses_incomplete_prefix_archive() -> Result<(), Box<dyn std::error::
         // One checkpoint covers the whole batch [1,4] (max_batch 4), so the
         // repair rounds up to boundary 4.
         let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
-        store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 4))?;
+        store
+            .enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 4))?;
         for i in 0..4u64 {
             let r = super::support::sample_receipt_with_keypair_and_timestamp(
                 &format!("ip-{i}"),
@@ -2227,7 +2245,8 @@ fn fully_archived_store_reopens_writable() -> Result<(), Box<dyn std::error::Err
 
     {
         let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
-        store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
+        store
+            .enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
         for i in 0..4u64 {
             let r = super::support::sample_receipt_with_keypair_and_timestamp(
                 &format!("fr-{i}"),
@@ -2925,8 +2944,10 @@ fn flush_reports_watermark_covered_checkpoint_from_stale_head(
     // deleted and the watermark is set to 4. Instance A stays idle, so its cached
     // head never advances past boundary 2.
     {
-        let store_b = SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys)?;
-        store_b.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
+        let store_b =
+            SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys)?;
+        store_b
+            .enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
         for i in 2..4u64 {
             let r = super::support::sample_receipt_with_keypair_and_timestamp(
                 &format!("fs-b-{i}"),
@@ -3003,7 +3024,8 @@ fn boundary_matching_watermark_over_live_prefix_does_not_skip_verification(
 
     let connection = store.reader_connection_for_test()?;
     assert!(
-        verify_checkpoint_chain_integrity(&connection, test_trusted(), &test_checkpoints()).is_err(),
+        verify_checkpoint_chain_integrity(&connection, test_trusted(), &test_checkpoints())
+            .is_err(),
         "a boundary-matching watermark over a live prefix must not skip verification"
     );
 
@@ -3031,7 +3053,13 @@ fn catch_up_honors_archival_watermark_exemption() -> Result<(), Box<dyn std::err
     // the head advances cleanly.
     let connection = store.reader_connection_for_test()?;
     let mut head = crate::receipt_store::VerifiedHead::default();
-    crate::receipt_store::catch_up_verified_head_to(&connection, &mut head, 2, test_trusted(), &test_checkpoints())?;
+    crate::receipt_store::catch_up_verified_head_to(
+        &connection,
+        &mut head,
+        2,
+        test_trusted(),
+        &test_checkpoints(),
+    )?;
     assert_eq!(
         head.checkpoint_seq(),
         2,
@@ -3056,7 +3084,8 @@ fn read_only_health_floors_committed_at_watermark() -> Result<(), Box<dyn std::e
 
     {
         let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
-        store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
+        store
+            .enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
         for i in 0..4u64 {
             let r = super::support::sample_receipt_with_keypair_and_timestamp(
                 &format!("fa-{i}"),
@@ -3073,7 +3102,11 @@ fn read_only_health_floors_committed_at_watermark() -> Result<(), Box<dyn std::e
         store.flush_receipt_writes()?;
     }
 
-    let report = SqliteReceiptStore::receipt_store_health_read_only(&path, &receipt_trust(), &**static_role_keys())?;
+    let report = SqliteReceiptStore::receipt_store_health_read_only(
+        &path,
+        &receipt_trust(),
+        &**static_role_keys(),
+    )?;
     assert!(
         report.healthy,
         "a fully-archived store must read healthy from the read-only watchdog"
@@ -3234,7 +3267,10 @@ fn watermark_trust_rejects_tampered_archive_contents() -> Result<(), Box<dyn std
 
     // A faithful archive backs the watermark.
     let connection = store.reader_connection_for_test()?;
-    assert_eq!(trusted_retention_watermark(&connection, test_trusted(), &test_checkpoints())?, 2);
+    assert_eq!(
+        trusted_retention_watermark(&connection, test_trusted(), &test_checkpoints())?,
+        2
+    );
     drop(connection);
 
     // Tamper the archived claim-log contents WITHOUT changing the row count: the
@@ -3295,7 +3331,8 @@ fn repair_tombstones_archived_ids_to_block_reuse() -> Result<(), Box<dyn std::er
     // ONLY the source receipt rows (leaving the claim-log rows -> set drift).
     {
         let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
-        store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
+        store
+            .enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
         for i in 0..4u64 {
             let r = super::support::sample_receipt_with_keypair_and_timestamp(
                 &format!("dup-{i}"),
@@ -3380,7 +3417,8 @@ fn repair_tombstones_already_deleted_prefix_ids() -> Result<(), Box<dyn std::err
     // the live projection entirely, so it is not an extra repair would iterate.
     {
         let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
-        store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
+        store
+            .enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
         for i in 0..4u64 {
             let r = super::support::sample_receipt_with_keypair_and_timestamp(
                 &format!("pre-{i}"),
@@ -3484,7 +3522,8 @@ fn repair_rejects_archive_that_does_not_back_the_watermark(
     // Record a watermark at boundary 2 naming the ledger archive.
     {
         let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
-        store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
+        store
+            .enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
         for i in 0..4u64 {
             let r = super::support::sample_receipt_with_keypair_and_timestamp(
                 &format!("wb-{i}"),
@@ -3639,8 +3678,10 @@ fn rotation_archives_to_freshest_verified_checkpoint_despite_stale_head(
     // 4. Instance A stays idle, so its cached verified head never advances past
     // boundary 2 even though the DB now holds an aged, checkpointed [1,4].
     {
-        let store_b = SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys)?;
-        store_b.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
+        let store_b =
+            SqliteReceiptStore::open_existing(&path, store_trust()).map(with_test_keys)?;
+        store_b
+            .enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
         for i in 2..4u64 {
             let r = super::support::sample_receipt_with_keypair_and_timestamp(
                 &format!("ceil-b-{i}"),
@@ -3810,7 +3851,8 @@ fn repair_rejects_corrupted_archive_prefix() -> Result<(), Box<dyn std::error::E
     {
         // One checkpoint covers [1,4] (max_batch 4), so repair rounds to 4.
         let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
-        store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 4))?;
+        store
+            .enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 4))?;
         for i in 0..4u64 {
             let r = super::support::sample_receipt_with_keypair_and_timestamp(
                 &format!("cp-{i}"),
@@ -3929,7 +3971,8 @@ fn repair_refuses_when_ledger_names_missing_archive() -> Result<(), Box<dyn std:
 
     {
         let store = SqliteReceiptStore::open(&path, store_trust()).map(with_test_keys)?;
-        store.enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
+        store
+            .enable_background_checkpoints(super::support::signer(&checkpoint_test_keypair(), 2))?;
         for i in 0..4u64 {
             let r = super::support::sample_receipt_with_keypair_and_timestamp(
                 &format!("lm-{i}"),

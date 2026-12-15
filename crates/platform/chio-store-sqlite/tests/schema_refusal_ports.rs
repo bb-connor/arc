@@ -47,15 +47,20 @@ fn empty_companion_opens_preserve_typed_creation_refusal() -> TestResult {
 fn receipt_open_preserves_missing_namespace_refusal() -> TestResult {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("receipts.sqlite");
-    drop(SqliteReceiptStore::open(&path, receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?)?);
+    drop(SqliteReceiptStore::open(
+        &path,
+        receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?,
+    )?);
     let connection = rusqlite::Connection::open(&path)?;
     connection.execute(
         "DELETE FROM chio_store_schema_versions WHERE store_key = 'receipt'",
         [],
     )?;
     drop(connection);
-    assert!(matches!(SqliteReceiptStore::open(&path, receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?),
-        Err(ReceiptStoreError::Schema(SchemaRefusal::MissingSchema { store_key })) if store_key == "receipt"));
+    assert!(
+        matches!(SqliteReceiptStore::open(&path, receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?),
+        Err(ReceiptStoreError::Schema(SchemaRefusal::MissingSchema { store_key })) if store_key == "receipt")
+    );
     Ok(())
 }
 

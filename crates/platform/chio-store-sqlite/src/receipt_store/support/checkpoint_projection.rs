@@ -929,9 +929,11 @@ pub(crate) fn validate_checkpoint_transparency_projections(
         if let Some(predecessor) = parsed_checkpoints.last() {
             verify_trusted_checkpoint_predecessor(predecessor, &checkpoint, checkpoints)?;
         }
-        let publication =
-            chio_kernel_core::evidence_verify::build_checkpoint_publication(&checkpoint, checkpoints)
-                .map_err(checkpoint_error_to_receipt_store)?;
+        let publication = chio_kernel_core::evidence_verify::build_checkpoint_publication(
+            &checkpoint,
+            checkpoints,
+        )
+        .map_err(checkpoint_error_to_receipt_store)?;
 
         expected_heads.push(CheckpointTreeHeadProjectionRow {
             checkpoint_seq: row.checkpoint_seq,

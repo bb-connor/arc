@@ -84,33 +84,36 @@ impl Fixture {
         let new = keypair(3);
         let witnesses = [0, 1, 2].map(Self::witness_signer);
         let genesis_event_id = EventId::new(format!("event.genesis.{log_id}")).test_unwrap();
-        let policy = chio_keyring::test_support::enrolled_genesis_policy(KeyLogPolicyConfig {
-            role: LOG_ROLE,
-            cold_root: cold_root(),
-            log_id: LogId::new(log_id).test_unwrap(),
-            authority_id: AuthorityId::new("authority.witness.test").test_unwrap(),
-            bootstrap_key: bootstrap.public_key(),
-            operator_key: operator.public_key().test_unwrap(),
-            witness_roster_id: WitnessRosterId::new("roster.witness.v1").test_unwrap(),
-            witness_keys: BTreeMap::from([
-                (
-                    WitnessId::new("witness.a").test_unwrap(),
-                    witnesses[0].public_key().test_unwrap(),
-                ),
-                (
-                    WitnessId::new("witness.b").test_unwrap(),
-                    witnesses[1].public_key().test_unwrap(),
-                ),
-                (
-                    WitnessId::new("witness.c").test_unwrap(),
-                    witnesses[2].public_key().test_unwrap(),
-                ),
-            ]),
-            recovery_policy_id: RecoveryPolicyId::new("recovery.witness.v1").test_unwrap(),
-            recovery_keys: BTreeMap::new(),
-            recovery_threshold: 0,
-            max_checkpoint_future_skew: 100,
-        }, &mut genesis_body(&old, &genesis_event_id))
+        let policy = chio_keyring::test_support::enrolled_genesis_policy(
+            KeyLogPolicyConfig {
+                role: LOG_ROLE,
+                cold_root: cold_root(),
+                log_id: LogId::new(log_id).test_unwrap(),
+                authority_id: AuthorityId::new("authority.witness.test").test_unwrap(),
+                bootstrap_key: bootstrap.public_key(),
+                operator_key: operator.public_key().test_unwrap(),
+                witness_roster_id: WitnessRosterId::new("roster.witness.v1").test_unwrap(),
+                witness_keys: BTreeMap::from([
+                    (
+                        WitnessId::new("witness.a").test_unwrap(),
+                        witnesses[0].public_key().test_unwrap(),
+                    ),
+                    (
+                        WitnessId::new("witness.b").test_unwrap(),
+                        witnesses[1].public_key().test_unwrap(),
+                    ),
+                    (
+                        WitnessId::new("witness.c").test_unwrap(),
+                        witnesses[2].public_key().test_unwrap(),
+                    ),
+                ]),
+                recovery_policy_id: RecoveryPolicyId::new("recovery.witness.v1").test_unwrap(),
+                recovery_keys: BTreeMap::new(),
+                recovery_threshold: 0,
+                max_checkpoint_future_skew: 100,
+            },
+            &mut genesis_body(&old, &genesis_event_id),
+        )
         .test_unwrap();
         Self {
             bootstrap,

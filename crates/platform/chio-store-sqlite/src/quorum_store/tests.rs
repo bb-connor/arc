@@ -171,7 +171,10 @@ fn roster_activations_are_append_only_history() -> TestResult {
     assert!(activate(1).is_err());
     assert_eq!(activate(2)?, 1);
     assert!(connection
-        .execute("UPDATE quorum_active_rosters SET activated_at_unix_ms = 2", [])
+        .execute(
+            "UPDATE quorum_active_rosters SET activated_at_unix_ms = 2",
+            []
+        )
         .is_err());
     assert!(connection
         .execute("DELETE FROM quorum_active_rosters", [])

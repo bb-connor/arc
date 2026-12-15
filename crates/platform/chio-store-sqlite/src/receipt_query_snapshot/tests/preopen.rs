@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::super::reclaim_abandoned_snapshots;
-use crate::receipt_query_snapshot_backing::snapshot_parent_of;
 use super::support::open_store;
+use crate::receipt_query_snapshot_backing::snapshot_parent_of;
 
 fn private_directory(path: &Path) {
     std::fs::DirBuilder::new().mode(0o700).create(path).unwrap();

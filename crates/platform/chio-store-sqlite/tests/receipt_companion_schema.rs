@@ -59,7 +59,10 @@ fn companion_openers_accept_complete_schema_and_refuse_missing_objects() -> Test
         for object_type in ["table", "index"] {
             let directory = tempfile::tempdir()?;
             let path = directory.path().join("receipt.sqlite");
-            drop(chio_store_sqlite::SqliteReceiptStore::open(&path, receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?)?);
+            drop(chio_store_sqlite::SqliteReceiptStore::open(
+                &path,
+                receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?,
+            )?);
             let pool = r2d2::Pool::builder()
                 .max_size(1)
                 .build(r2d2_sqlite::SqliteConnectionManager::file(&path))?;
@@ -100,8 +103,14 @@ fn companion_openers_accept_complete_schema_and_refuse_missing_objects() -> Test
 fn alongside_openers_refuse_missing_companion_index() -> TestResult {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("receipt.sqlite");
-    let receipts = chio_store_sqlite::SqliteReceiptStore::open(&path, receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?)?;
-    drop(SqliteIouEnvelopeStore::open_alongside(&receipts, no_subject_keys())?);
+    let receipts = chio_store_sqlite::SqliteReceiptStore::open(
+        &path,
+        receipt_trust::receipt_trust(&chio_core::crypto::Keypair::from_seed(&[7; 32]))?,
+    )?;
+    drop(SqliteIouEnvelopeStore::open_alongside(
+        &receipts,
+        no_subject_keys(),
+    )?);
     drop(SqliteDeadLetterStore::open_alongside(&receipts)?);
     drop(SqliteSettlementOutcomeStore::open_alongside(&receipts)?);
     let connection = rusqlite::Connection::open(&path)?;

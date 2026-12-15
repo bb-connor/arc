@@ -335,15 +335,12 @@ impl RetainedSnapshot<'_> {
                     let capability: String = row.get(0)?;
                     #[cfg(test)]
                     UNRECORDED_LINEAGE_READS.with(|reads| reads.set(reads.get() + 1));
-                    let lineage =
-                        SqliteReceiptStore::get_lineage_on_connection(
-                            self.live,
-                            &capability,
-                            self.capability_keys,
-                        )
-                            .map_err(
-                                crate::receipt_store::support::capability_lineage_store_error,
-                            )?;
+                    let lineage = SqliteReceiptStore::get_lineage_on_connection(
+                        self.live,
+                        &capability,
+                        self.capability_keys,
+                    )
+                    .map_err(crate::receipt_store::support::capability_lineage_store_error)?;
                     if lineage.is_some_and(|lineage| lineage.subject_key == subject) {
                         chunk.push(capability);
                     }

@@ -321,22 +321,25 @@ impl SqliteReceiptStore {
         let expires_at = token.expires_at;
         let signed_capability = token.clone();
         let capability_keys = self.capability_issuer_keys()?;
-        validate_snapshot_for_transport(&CapabilitySnapshot {
-            capability_id: capability_id.clone(),
-            subject_key: subject_key.clone(),
-            issuer_key: issuer_key.clone(),
-            issued_at,
-            expires_at,
-            grants_json: grants_json.clone(),
-            delegation_depth: crate::integer::count(token.delegation_chain.len()),
-            parent_capability_id: token
-                .delegation_chain
-                .last()
-                .map(|link| link.capability_id.clone()),
-            federated_parent_capability_id: None,
-            provenance: CapabilitySnapshotProvenance::SignedToken,
-            signed_capability: Some(signed_capability.clone()),
-        }, &*capability_keys)?;
+        validate_snapshot_for_transport(
+            &CapabilitySnapshot {
+                capability_id: capability_id.clone(),
+                subject_key: subject_key.clone(),
+                issuer_key: issuer_key.clone(),
+                issued_at,
+                expires_at,
+                grants_json: grants_json.clone(),
+                delegation_depth: crate::integer::count(token.delegation_chain.len()),
+                parent_capability_id: token
+                    .delegation_chain
+                    .last()
+                    .map(|link| link.capability_id.clone()),
+                federated_parent_capability_id: None,
+                provenance: CapabilitySnapshotProvenance::SignedToken,
+                signed_capability: Some(signed_capability.clone()),
+            },
+            &*capability_keys,
+        )?;
         let parent_capability_id = parent_capability_id.map(ToString::to_string);
         let job = move |transaction: &rusqlite::Transaction<'_>| {
             // Resolve the parent's delegation depth on the writer connection,

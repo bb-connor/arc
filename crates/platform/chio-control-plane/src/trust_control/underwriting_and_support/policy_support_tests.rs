@@ -120,9 +120,15 @@ mod liability_verification_keys {
         let attestation = attestation_signer.public_key()?;
         let pins = [crate::test_keys::public_key(2)];
         let keys = LiabilityVerificationKeys::new(own_capability(&own)?, &attestation, &pins);
-        assert!(not_pinned(check_principal(&keys, &crate::test_keys::public_key(3))));
+        assert!(not_pinned(check_principal(
+            &keys,
+            &crate::test_keys::public_key(3)
+        )));
         let unconfigured = LiabilityVerificationKeys::new(own_capability(&own)?, &attestation, &[]);
-        assert!(not_pinned(check_principal(&unconfigured, &crate::test_keys::public_key(2))));
+        assert!(not_pinned(check_principal(
+            &unconfigured,
+            &crate::test_keys::public_key(2)
+        )));
         Ok(())
     }
 
@@ -147,7 +153,10 @@ mod liability_verification_keys {
         let principal = crate::test_keys::public_key(2);
         let pins = [principal.clone()];
         let keys = LiabilityVerificationKeys::new(own_capability(&own)?, &attestation, &pins);
-        assert!(not_pinned(check_principal(&keys, &crate::test_keys::public_key(3))));
+        assert!(not_pinned(check_principal(
+            &keys,
+            &crate::test_keys::public_key(3)
+        )));
         assert_eq!(check_principal(&keys, &principal)?, principal);
         Ok(())
     }
@@ -163,7 +172,10 @@ mod liability_verification_keys {
             Some(attestation.clone())
         );
         assert!(keys
-            .resolve(AuthorityRole::TrustServiceAttestation, &crate::test_keys::public_key(8).id())
+            .resolve(
+                AuthorityRole::TrustServiceAttestation,
+                &crate::test_keys::public_key(8).id()
+            )
             .is_none());
         assert!(keys
             .resolve(AuthorityRole::TrustServiceAttestation, &own.id())

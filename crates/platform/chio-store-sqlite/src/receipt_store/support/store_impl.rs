@@ -716,8 +716,11 @@ impl ReceiptStore for SqliteReceiptStore {
                     let checkpoint_resolver = self.checkpoint_signer_keys();
                     let checkpoints =
                         CheckpointKeys::from_slot(checkpoint_resolver.as_deref(), trusted);
-                    let Some(archive) =
-                        trusted_retention_archive_for_connection(connection, trusted, &checkpoints)?
+                    let Some(archive) = trusted_retention_archive_for_connection(
+                        connection,
+                        trusted,
+                        &checkpoints,
+                    )?
                     else {
                         return Ok(None);
                     };

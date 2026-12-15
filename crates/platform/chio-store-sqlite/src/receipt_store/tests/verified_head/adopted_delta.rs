@@ -55,9 +55,14 @@ fn stale_head_validates_adopted_delta_before_trusting() -> Result<(), Box<dyn st
         ensure_lineage: false,
         response,
     }];
-    let error = append_receipt_batch(&store.pool, &mut stale_head, writer_qualification(&store, true), &requests)
-        .err()
-        .ok_or("stale-head append over an out-of-band orphan row must be denied")?;
+    let error = append_receipt_batch(
+        &store.pool,
+        &mut stale_head,
+        writer_qualification(&store, true),
+        &requests,
+    )
+    .err()
+    .ok_or("stale-head append over an out-of-band orphan row must be denied")?;
     match &error {
         ReceiptStoreError::Conflict(message) => {
             assert!(
@@ -88,7 +93,12 @@ fn stale_head_validates_adopted_delta_before_trusting() -> Result<(), Box<dyn st
         ensure_lineage: false,
         response,
     }];
-    let results = append_receipt_batch(&store.pool, &mut fresh_head, writer_qualification(&store, true), &requests)?;
+    let results = append_receipt_batch(
+        &store.pool,
+        &mut fresh_head,
+        writer_qualification(&store, true),
+        &requests,
+    )?;
     assert!(
         results.iter().all(|result| result.is_ok()),
         "empty-delta append must add no validation and succeed: {results:?}"
@@ -147,9 +157,14 @@ fn resync_validates_adopted_delta() -> Result<(), Box<dyn std::error::Error>> {
         claim_log_max_seq: 3,
     };
     let connection = store.connection()?;
-    let error = resync_head_after_write(&connection, &mut stale_head, test_trusted(), &test_checkpoints())
-        .err()
-        .ok_or("resync over an out-of-band orphan row must be rejected")?;
+    let error = resync_head_after_write(
+        &connection,
+        &mut stale_head,
+        test_trusted(),
+        &test_checkpoints(),
+    )
+    .err()
+    .ok_or("resync over an out-of-band orphan row must be rejected")?;
     match &error {
         ReceiptStoreError::Conflict(message) => assert!(
             message.contains("chio receipt audit"),
@@ -172,7 +187,12 @@ fn resync_validates_adopted_delta() -> Result<(), Box<dyn std::error::Error>> {
         claim_log_count: 4,
         claim_log_max_seq: 4,
     };
-    resync_head_after_write(&connection, &mut fresh_head, test_trusted(), &test_checkpoints())?;
+    resync_head_after_write(
+        &connection,
+        &mut fresh_head,
+        test_trusted(),
+        &test_checkpoints(),
+    )?;
     assert_eq!(
         fresh_head.claim_log_max_seq, 4,
         "empty-delta resync must be a no-op"
@@ -342,7 +362,12 @@ fn head_trust_checks_all_checkpoint_columns() -> Result<(), Box<dyn std::error::
     let mut head = seed_verified_head(&connection, test_trusted(), &test_checkpoints())?;
 
     // Baseline: an untouched same-seq checkpoint verifies clean on the fast path.
-    verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints())?;
+    verify_head_against_latest_checkpoint(
+        &connection,
+        &mut head,
+        test_trusted(),
+        &test_checkpoints(),
+    )?;
 
     // Tamper a SIGNED-BODY integrity COLUMN (batch_end_seq) out of band while
     // leaving statement_json (and thus the body digest) intact, bypassing the
@@ -354,9 +379,14 @@ fn head_trust_checks_all_checkpoint_columns() -> Result<(), Box<dyn std::error::
     )?;
     assert_eq!(tampered, 1, "expected to tamper exactly one checkpoint row");
 
-    let error = verify_head_against_latest_checkpoint(&connection, &mut head, test_trusted(), &test_checkpoints())
-        .err()
-        .ok_or("a tampered signed-body column must be rejected on the fast path")?;
+    let error = verify_head_against_latest_checkpoint(
+        &connection,
+        &mut head,
+        test_trusted(),
+        &test_checkpoints(),
+    )
+    .err()
+    .ok_or("a tampered signed-body column must be rejected on the fast path")?;
     match &error {
         ReceiptStoreError::Conflict(message) => {
             assert!(
@@ -414,9 +444,10 @@ fn adopted_delta_rejects_interior_gap() -> Result<(), Box<dyn std::error::Error>
     // Now (0, 4] = {1,2,4} is non-contiguous. Without the contiguity check the
     // projection loop would accept the surviving rows and return Ok; the
     // contiguity scan detects the gap at entry_seq 3 and fails closed.
-    let error = validate_adopted_claim_log_delta(&connection, 0, 4, test_trusted(), &test_checkpoints())
-        .err()
-        .ok_or("a non-contiguous adopted delta must be rejected")?;
+    let error =
+        validate_adopted_claim_log_delta(&connection, 0, 4, test_trusted(), &test_checkpoints())
+            .err()
+            .ok_or("a non-contiguous adopted delta must be rejected")?;
     match &error {
         ReceiptStoreError::Conflict(message) => {
             assert!(
@@ -482,9 +513,10 @@ fn adopted_delta_ignores_untrusted_watermark() -> Result<(), Box<dyn std::error:
     // Because the covered prefix is still live, the watermark is untrusted, so
     // the floor stays at 0 and the contiguity scan detects the hole at entry_seq
     // 3, failing closed.
-    let error = validate_adopted_claim_log_delta(&connection, 0, 4, test_trusted(), &test_checkpoints())
-        .err()
-        .ok_or("an untrusted watermark must not let a non-contiguous delta pass")?;
+    let error =
+        validate_adopted_claim_log_delta(&connection, 0, 4, test_trusted(), &test_checkpoints())
+            .err()
+            .ok_or("an untrusted watermark must not let a non-contiguous delta pass")?;
     match &error {
         ReceiptStoreError::Conflict(message) => {
             assert!(

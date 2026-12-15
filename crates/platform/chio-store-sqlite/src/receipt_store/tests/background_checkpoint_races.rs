@@ -91,7 +91,10 @@ fn rejected_checkpoint_commits_restored_guards_but_not_candidate(
         4,
         &canonical_receipt_bytes(&store, 3, 4),
         checkpoint_signer(&checkpoint_role_signer()),
-        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(&checkpoint_one, &**static_role_keys())?),
+        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(
+            &checkpoint_one,
+            &**static_role_keys(),
+        )?),
         &[chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash(&checkpoint_one.body)?],
     )?;
 
@@ -185,7 +188,8 @@ fn panicked_checkpoint_commits_restored_guards_but_not_candidate(
         ))?;
     }
     store.flush_receipt_writes()?;
-    store.create_next_receipt_checkpoint(max_batch, checkpoint_signer(&checkpoint_role_signer()))?;
+    store
+        .create_next_receipt_checkpoint(max_batch, checkpoint_signer(&checkpoint_role_signer()))?;
     let checkpoint_one = store
         .load_checkpoint_by_seq(1)?
         .ok_or("checkpoint 1 missing")?;
@@ -326,7 +330,10 @@ fn panicked_savepoint_write_rolls_back_candidate_and_resumes_payload(
         4,
         &canonical_receipt_bytes(&store, 3, 4),
         checkpoint_signer(&checkpoint_role_signer()),
-        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(&checkpoint_one, &**static_role_keys())?),
+        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(
+            &checkpoint_one,
+            &**static_role_keys(),
+        )?),
         &[chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash(&checkpoint_one.body)?],
     )?;
 
@@ -340,8 +347,13 @@ fn panicked_savepoint_write_rolls_back_candidate_and_resumes_payload(
     )?;
     let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         checkpoint_guarded_immediate::<()>(&mut connection, |tx| {
-            let inserted =
-                insert_checkpoint_incremental_tx(tx, Some(&checkpoint_one), &checkpoint_two, test_trusted(), &test_checkpoints())?;
+            let inserted = insert_checkpoint_incremental_tx(
+                tx,
+                Some(&checkpoint_one),
+                &checkpoint_two,
+                test_trusted(),
+                &test_checkpoints(),
+            )?;
             if inserted != checkpoint_two {
                 return Err(ReceiptStoreError::Conflict(
                     "candidate insert did not persist the expected checkpoint".to_string(),
@@ -521,12 +533,25 @@ fn cache_miss_uses_locked_replacement_frontier_when_no_build_is_due(
     let connection = store.connection()?;
     let mut head = seed_verified_head(&connection, test_trusted(), &test_checkpoints())?;
     drop(connection);
-    let checkpoint_a = build_checkpoint(1, 1, 1, &canonical_receipt_bytes(&store, 1, 1), checkpoint_signer(&checkpoint_role_signer()))?;
+    let checkpoint_a = build_checkpoint(
+        1,
+        1,
+        1,
+        &canonical_receipt_bytes(&store, 1, 1),
+        checkpoint_signer(&checkpoint_role_signer()),
+    )?;
     insert_checkpoint_row(&store, &checkpoint_a, checkpoint_a.body.batch_end_seq);
 
     let mut connection = store.connection()?;
-    let stale_frontier = rebuild_checkpoint_frontier(&mut connection, None, test_trusted(), &test_checkpoints())?;
-    let checkpoint_b = build_checkpoint(1, 1, 2, &canonical_receipt_bytes(&store, 1, 2), checkpoint_signer(&checkpoint_role_signer()))?;
+    let stale_frontier =
+        rebuild_checkpoint_frontier(&mut connection, None, test_trusted(), &test_checkpoints())?;
+    let checkpoint_b = build_checkpoint(
+        1,
+        1,
+        2,
+        &canonical_receipt_bytes(&store, 1, 2),
+        checkpoint_signer(&checkpoint_role_signer()),
+    )?;
     assert_ne!(
         chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash(&checkpoint_a.body)?,
         chio_kernel_core::evidence_verify::checkpoint_chain_leaf_hash(&checkpoint_b.body)?,
@@ -534,7 +559,8 @@ fn cache_miss_uses_locked_replacement_frontier_when_no_build_is_due(
     );
     replace_base_checkpoint(&connection, &checkpoint_b)?;
     assert_eq!(
-        verify_checkpoint_chain_integrity(&connection, test_trusted(), &test_checkpoints())?.as_ref(),
+        verify_checkpoint_chain_integrity(&connection, test_trusted(), &test_checkpoints())?
+            .as_ref(),
         Some(&checkpoint_b)
     );
 
@@ -604,7 +630,10 @@ fn cache_hit_adopts_valid_different_batch_winner_frontier() -> Result<(), Box<dy
         4,
         &canonical_receipt_bytes(&store, 3, 4),
         checkpoint_signer(&checkpoint_role_signer()),
-        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(&checkpoint_one, &**static_role_keys())?),
+        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(
+            &checkpoint_one,
+            &**static_role_keys(),
+        )?),
         &chain_leaves,
     )?;
     let winner = build_checkpoint_with_previous(
@@ -613,7 +642,10 @@ fn cache_hit_adopts_valid_different_batch_winner_frontier() -> Result<(), Box<dy
         5,
         &canonical_receipt_bytes(&store, 3, 5),
         checkpoint_signer(&checkpoint_role_signer()),
-        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(&checkpoint_one, &**static_role_keys())?),
+        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(
+            &checkpoint_one,
+            &**static_role_keys(),
+        )?),
         &chain_leaves,
     )?;
     assert_ne!(
@@ -639,7 +671,7 @@ fn cache_hit_adopts_valid_different_batch_winner_frontier() -> Result<(), Box<dy
         parse_persisted_checkpoint_row(
             load_persisted_checkpoint_row(&connection, 2)?
                 .ok_or("persisted checkpoint 2 missing")?,
-                &test_checkpoints(),
+            &test_checkpoints(),
         )?,
         winner
     );
@@ -678,7 +710,10 @@ fn cache_miss_adopts_valid_different_batch_winner_frontier(
         4,
         &canonical_receipt_bytes(&store, 3, 4),
         checkpoint_signer(&checkpoint_role_signer()),
-        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(&checkpoint_one, &**static_role_keys())?),
+        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(
+            &checkpoint_one,
+            &**static_role_keys(),
+        )?),
         &chain_leaves,
     )?;
     let winner = build_checkpoint_with_previous(
@@ -687,7 +722,10 @@ fn cache_miss_adopts_valid_different_batch_winner_frontier(
         5,
         &canonical_receipt_bytes(&store, 3, 5),
         checkpoint_signer(&checkpoint_role_signer()),
-        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(&checkpoint_one, &**static_role_keys())?),
+        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(
+            &checkpoint_one,
+            &**static_role_keys(),
+        )?),
         &chain_leaves,
     )?;
     assert_ne!(loser.body.chain_root, winner.body.chain_root);
@@ -701,7 +739,13 @@ fn cache_miss_adopts_valid_different_batch_winner_frontier(
         &signer(&checkpoint_test_keypair(), 2),
         &crate::store_clock::StoreClock::new(chio_test_support::clock::clock()),
         |tx| {
-            let inserted = insert_checkpoint_incremental_tx(tx, Some(&checkpoint_one), &winner, test_trusted(), &test_checkpoints())?;
+            let inserted = insert_checkpoint_incremental_tx(
+                tx,
+                Some(&checkpoint_one),
+                &winner,
+                test_trusted(),
+                &test_checkpoints(),
+            )?;
             if inserted != winner {
                 return Err(ReceiptStoreError::Conflict(
                     "different-batch winner injection diverged".to_string(),
@@ -723,7 +767,7 @@ fn cache_miss_adopts_valid_different_batch_winner_frontier(
         parse_persisted_checkpoint_row(
             load_persisted_checkpoint_row(&connection, 2)?
                 .ok_or("persisted checkpoint 2 missing")?,
-                &test_checkpoints(),
+            &test_checkpoints(),
         )?,
         winner
     );
@@ -766,7 +810,10 @@ fn archived_peer_checkpoint_winner_is_authenticated_before_adoption(
         4,
         &canonical_receipt_bytes(&store, 3, 4),
         checkpoint_signer(&checkpoint_role_signer()),
-        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(&checkpoint_one, &**static_role_keys())?),
+        Some(&chio_kernel_core::evidence_verify::validate_checkpoint(
+            &checkpoint_one,
+            &**static_role_keys(),
+        )?),
         &chain_leaves,
     )?;
     let mut winner = loser.clone();
@@ -783,7 +830,10 @@ fn archived_peer_checkpoint_winner_is_authenticated_before_adoption(
     let archived = peer.archive_receipts_before(150, archive_path)?;
     assert_eq!(archived, 4, "the winner's complete prefix must rotate");
     let peer_connection = peer.connection()?;
-    assert_eq!(trusted_retention_watermark(&peer_connection, test_trusted(), &test_checkpoints())?, 4);
+    assert_eq!(
+        trusted_retention_watermark(&peer_connection, test_trusted(), &test_checkpoints())?,
+        4
+    );
     let live_range: (i64, i64) = peer_connection.query_row(
         "SELECT COUNT(*), COALESCE(MIN(entry_seq), 0)
          FROM claim_receipt_log_entries",

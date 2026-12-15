@@ -23,7 +23,7 @@ use chio_core::sha256_hex;
 use chio_core::AnchorInclusionProof;
 use chio_finding::{
     compute_admission_id, compute_allocation_id, compute_authorization_id, compute_finding_id,
-    compute_profile_id, compute_report_id, compute_terms_id, sign_finding, Finding,
+    compute_profile_id, compute_report_id, compute_terms_id, sign_finding, verify_finding, Finding,
     FindingAdmission, FindingAuthorityKeyPolicy, FindingAuthorityStatus, FindingBackingRequirement,
     FindingBondBacking, FindingBondClass, FindingChallengeBondLimit,
     FindingChallengeVerifierProfile, FindingCheckpointLogPolicy, FindingClaimedVerdict,
@@ -32,12 +32,12 @@ use chio_finding::{
     FindingMarketTerms, FindingOutcomeClass, FindingPayee, FindingPoolBinding, FindingPredicate,
     FindingReceiptRole, FindingReceiptSignerRole, FindingRecipeEnvironment, FindingRecipePhase,
     FindingRecipePhaseKind, FindingReplayRecipeInput, FindingResourceCaps,
-    FindingSellerAuthorization, SignedFindingAdmission, SignedFindingAuthorityStatus,
-    SignedFindingBondBacking, SignedFindingChallengeVerifierProfile, SignedFindingMarketTerms,
-    SignedFindingSellerAuthorization, SignedFindingVerifierReport, FindingVerifierReport,
-    verify_finding, FINDING_ADMISSION_SCHEMA_V1, FINDING_AUTHORITY_STATUS_SCHEMA_V1, FINDING_BOND_BACKING_SCHEMA_V1,
-    FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1, FINDING_MARKET_TERMS_SCHEMA_V1,
-    FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1, FINDING_SCHEMA_V1,
+    FindingSellerAuthorization, FindingVerifierReport, SignedFindingAdmission,
+    SignedFindingAuthorityStatus, SignedFindingBondBacking, SignedFindingChallengeVerifierProfile,
+    SignedFindingMarketTerms, SignedFindingSellerAuthorization, SignedFindingVerifierReport,
+    FINDING_ADMISSION_SCHEMA_V1, FINDING_AUTHORITY_STATUS_SCHEMA_V1,
+    FINDING_BOND_BACKING_SCHEMA_V1, FINDING_CHALLENGE_VERIFIER_PROFILE_SCHEMA_V1,
+    FINDING_MARKET_TERMS_SCHEMA_V1, FINDING_REPLAY_RECIPE_INPUT_SCHEMA_V1, FINDING_SCHEMA_V1,
     FINDING_SELLER_AUTHORIZATION_KEY_EPOCH_V1, FINDING_SELLER_AUTHORIZATION_SCHEMA_V1,
 };
 use chio_finding_verifier::ResolvedReceiptEvidence;
@@ -1309,7 +1309,10 @@ fn admission_body_from(
 }
 
 /// Sign an admission with the key at `signer` (seed).
-fn sign_admission(mut body: FindingAdmission, signer: u8) -> Result<SignedFindingAdmission, AnyError> {
+fn sign_admission(
+    mut body: FindingAdmission,
+    signer: u8,
+) -> Result<SignedFindingAdmission, AnyError> {
     body.admission_id = compute_admission_id(&body)?;
     Ok(SignedExportEnvelope::sign(
         body,
@@ -2201,11 +2204,10 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     wrong_server_authorization_body.provider_server_id = "other-server.example".to_string();
     wrong_server_authorization_body.authorization_id =
         compute_authorization_id(&wrong_server_authorization_body)?;
-    let wrong_server_authorization =
-        SignedExportEnvelope::sign(
-            wrong_server_authorization_body,
-            &schema_signer(ISSUER_SEED, FindingSellerAuthorization::SCHEMA_ID),
-        )?;
+    let wrong_server_authorization = SignedExportEnvelope::sign(
+        wrong_server_authorization_body,
+        &schema_signer(ISSUER_SEED, FindingSellerAuthorization::SCHEMA_ID),
+    )?;
     let mut wrong_server_admission =
         web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
     wrong_server_admission.seller_authorization_ref = wrong_server_authorization.body_ref()?;
@@ -2226,8 +2228,7 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     .await?;
 
     // Wrong pricing-hint binding.
-    let mut wrong_hint =
-        web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
+    let mut wrong_hint = web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
     wrong_hint.pricing_hint_ref = SignedBodyRef::from_hex(&hex64('f'))?;
     let wrong_hint = sign_admission(wrong_hint, web.venue)?;
     assert_activation_rejected(
@@ -2261,7 +2262,10 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     future_pricing_body.issued_at = unix_timestamp_now()
         .unwrap_or_else(|error| panic!("trusted fixture clock: {error}"))
         .saturating_add(60);
-    let future_pricing = SignedListingPricingHint::sign(future_pricing_body, &schema_signer(web.operator, ListingPricingHint::SCHEMA_ID))?;
+    let future_pricing = SignedListingPricingHint::sign(
+        future_pricing_body,
+        &schema_signer(web.operator, ListingPricingHint::SCHEMA_ID),
+    )?;
     let mut future_pricing_admission =
         web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
     future_pricing_admission.pricing_hint_ref = future_pricing.body_ref()?;
@@ -2283,8 +2287,10 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     post_status_pricing_body.issued_at = unix_timestamp_now()
         .unwrap_or_else(|error| panic!("trusted fixture clock: {error}"))
         .saturating_sub(1);
-    let post_status_pricing =
-        SignedListingPricingHint::sign(post_status_pricing_body, &schema_signer(web.operator, ListingPricingHint::SCHEMA_ID))?;
+    let post_status_pricing = SignedListingPricingHint::sign(
+        post_status_pricing_body,
+        &schema_signer(web.operator, ListingPricingHint::SCHEMA_ID),
+    )?;
     let mut post_status_admission =
         web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
     post_status_admission.pricing_hint_ref = post_status_pricing.body_ref()?;
@@ -2326,7 +2332,10 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
             body
         },
     ] {
-        let pricing = SignedListingPricingHint::sign(pricing_body, &schema_signer(web.operator, ListingPricingHint::SCHEMA_ID))?;
+        let pricing = SignedListingPricingHint::sign(
+            pricing_body,
+            &schema_signer(web.operator, ListingPricingHint::SCHEMA_ID),
+        )?;
         let mut admission =
             web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
         admission.pricing_hint_ref = pricing.body_ref()?;
@@ -2347,7 +2356,10 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
 
     let mut wrong_provider_body = web.listing.body.clone();
     wrong_provider_body.subject.actor_id = "another-provider.example".to_string();
-    let wrong_provider_listing = SignedGenericListing::sign(wrong_provider_body, &schema_signer(web.operator, GenericListingArtifact::SCHEMA_ID))?;
+    let wrong_provider_listing = SignedGenericListing::sign(
+        wrong_provider_body,
+        &schema_signer(web.operator, GenericListingArtifact::SCHEMA_ID),
+    )?;
     let mut wrong_provider_admission =
         web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
     wrong_provider_admission.listing_ref = wrong_provider_listing.body_ref()?;
@@ -2376,7 +2388,10 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     ] {
         let mut listing_body = web.listing.body.clone();
         listing_body.status = status;
-        let listing = SignedGenericListing::sign(listing_body, &schema_signer(web.operator, GenericListingArtifact::SCHEMA_ID))?;
+        let listing = SignedGenericListing::sign(
+            listing_body,
+            &schema_signer(web.operator, GenericListingArtifact::SCHEMA_ID),
+        )?;
         let mut admission_body =
             web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
         admission_body.listing_ref = listing.body_ref()?;
@@ -2414,7 +2429,10 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     let attacker = 25;
     let mut forged_body = web.listing.body.clone();
     forged_body.namespace_ownership.signer = key_id(attacker);
-    let forged_listing = SignedGenericListing::sign(forged_body, &schema_signer(attacker, GenericListingArtifact::SCHEMA_ID))?;
+    let forged_listing = SignedGenericListing::sign(
+        forged_body,
+        &schema_signer(attacker, GenericListingArtifact::SCHEMA_ID),
+    )?;
     let mut forged_admission_body =
         web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
     forged_admission_body.listing_ref = forged_listing.body_ref()?;
@@ -2434,7 +2452,10 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     let now = unix_timestamp_now().unwrap_or_else(|error| panic!("trusted fixture clock: {error}"));
     let mut future_listing_body = web.listing.body.clone();
     future_listing_body.published_at = now.saturating_add(60);
-    let future_listing = SignedGenericListing::sign(future_listing_body, &schema_signer(web.operator, GenericListingArtifact::SCHEMA_ID))?;
+    let future_listing = SignedGenericListing::sign(
+        future_listing_body,
+        &schema_signer(web.operator, GenericListingArtifact::SCHEMA_ID),
+    )?;
     let mut future_listing_admission =
         web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT)?;
     future_listing_admission.listing_ref = future_listing.body_ref()?;
@@ -2633,11 +2654,8 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
 
     // Report-before-backing order (D14): a bond-verified report evaluated
     // before the allocation was accepted rejects.
-    let stale_report_body = web.admission_body(
-        web.schedule_ref,
-        &web.stale_report,
-        ADMISSION_EXPIRES_AT,
-    )?;
+    let stale_report_body =
+        web.admission_body(web.schedule_ref, &web.stale_report, ADMISSION_EXPIRES_AT)?;
     let stale_report_admission = sign_admission(stale_report_body, web.venue)?;
     assert_activation_rejected(
         &stack,
@@ -2822,8 +2840,7 @@ pub(super) async fn run_finding_publish_discover_admission() -> TestResult {
     );
 
     // Consumed collateral cannot back a second admission.
-    let reuse_body =
-        web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT - 1)?;
+    let reuse_body = web.admission_body(web.schedule_ref, &web.report, ADMISSION_EXPIRES_AT - 1)?;
     let reuse = sign_admission(reuse_body, web.venue)?;
     let (status, body) = send(
         &stack.state,

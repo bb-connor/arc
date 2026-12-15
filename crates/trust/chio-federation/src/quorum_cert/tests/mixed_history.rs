@@ -33,19 +33,22 @@ fn key_genesis(operator: &RoleSigner, old: &Keypair) -> (KeyLogPolicy, SignedKey
     let cold_root = ok(chio_keyring::test_support::test_cold_root());
     let policy = ok(chio_keyring::test_support::enrolled_genesis_policy(
         KeyLogPolicyConfig {
-        role: AuthorityRole::Receipt,
-        cold_root: cold_root.public_key().clone(),
-        log_id: ok(LogId::new("log.mixed.test")),
-        authority_id: ok(AuthorityId::new("authority.mixed.test")),
-        bootstrap_key: bootstrap.public_key(),
-        operator_key: ok(operator.public_key()),
-        witness_roster_id: ok(WitnessRosterId::new("roster.mixed.v1")),
-        witness_keys: BTreeMap::from([(ok(WitnessId::new("witness.a")), ok(witness.public_key()))]),
-        recovery_policy_id: ok(RecoveryPolicyId::new("recovery.mixed.v1")),
-        recovery_keys: BTreeMap::new(),
-        recovery_threshold: 0,
-        max_checkpoint_future_skew: 100,
-    },
+            role: AuthorityRole::Receipt,
+            cold_root: cold_root.public_key().clone(),
+            log_id: ok(LogId::new("log.mixed.test")),
+            authority_id: ok(AuthorityId::new("authority.mixed.test")),
+            bootstrap_key: bootstrap.public_key(),
+            operator_key: ok(operator.public_key()),
+            witness_roster_id: ok(WitnessRosterId::new("roster.mixed.v1")),
+            witness_keys: BTreeMap::from([(
+                ok(WitnessId::new("witness.a")),
+                ok(witness.public_key()),
+            )]),
+            recovery_policy_id: ok(RecoveryPolicyId::new("recovery.mixed.v1")),
+            recovery_keys: BTreeMap::new(),
+            recovery_threshold: 0,
+            max_checkpoint_future_skew: 100,
+        },
         &mut body,
     ));
     let event = SignedKeyLogEvent {

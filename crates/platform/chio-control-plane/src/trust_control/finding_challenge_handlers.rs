@@ -402,19 +402,16 @@ pub(crate) async fn handle_submit_finding_challenge(
         // The seller is a market party: its key resolves only through the
         // market resolver (the listing pin or `partyKeys`), so an unenrolled
         // seller refuses here.
-        let finding_ref = match chio_finding::verify_finding(
-            &stored_finding,
-            &stored_finding.issuer,
-            &config,
-        ) {
-            Ok(finding_ref) if stored_finding.finding_id == finding_id => finding_ref,
-            _ => {
-                return plain_http_error(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "stored finding failed integrity verification",
-                );
-            }
-        };
+        let finding_ref =
+            match chio_finding::verify_finding(&stored_finding, &stored_finding.issuer, &config) {
+                Ok(finding_ref) if stored_finding.finding_id == finding_id => finding_ref,
+                _ => {
+                    return plain_http_error(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "stored finding failed integrity verification",
+                    );
+                }
+            };
         if finding_ref != request.challenge.body.finding_artifact_ref {
             return plain_http_error(
                 StatusCode::BAD_REQUEST,

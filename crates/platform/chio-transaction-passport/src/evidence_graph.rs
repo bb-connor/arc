@@ -449,8 +449,7 @@ pub(super) fn validate_minimal_governed_action_evidence(
         EvidenceEdgePredicate::Binds,
     ) {
         return Err(TransactionPassportError::InvalidEvidenceGraphArtifact(
-            "minimal governed action evidence missing: claim set binds verifier policy"
-                .to_string(),
+            "minimal governed action evidence missing: claim set binds verifier policy".to_string(),
         ));
     }
     Ok(())

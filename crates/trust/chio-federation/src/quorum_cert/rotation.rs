@@ -75,10 +75,7 @@ impl QuorumAnchoredEpoch {
     /// the chain of the roster it activates, and return that roster. The
     /// roster precedes the checkpoint in the log and is current at the
     /// checkpoint's clock.
-    pub fn verify(
-        &self,
-        ctx: &QuorumHistoryContext<'_>,
-    ) -> Result<VerifiedQuorumRoster, Error> {
+    pub fn verify(&self, ctx: &QuorumHistoryContext<'_>) -> Result<VerifiedQuorumRoster, Error> {
         let body = &self.checkpoint.body;
         body.validate()?;
         ctx.trust.verify_anchor(

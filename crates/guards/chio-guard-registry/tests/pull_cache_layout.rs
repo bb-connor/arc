@@ -5,6 +5,7 @@ mod common;
 use std::ffi::OsStr;
 use std::fs;
 
+use chio_guard_registry::wire::{Config, ImageLayer, OciImageManifest};
 use chio_guard_registry::{
     validate_cached_artifact_layout, GuardCache, GuardCacheArtifact, GuardOciRef,
     GuardRegistryError, Sha256Digest, CACHE_CONFIG_JSON_FILE, CACHE_FILE_NAMES,
@@ -13,7 +14,6 @@ use chio_guard_registry::{
     GUARD_MANIFEST_LAYER_MEDIA_TYPE, GUARD_MODULE_LAYER_MEDIA_TYPE, GUARD_OCI_MANIFEST_MEDIA_TYPE,
     GUARD_WIT_LAYER_MEDIA_TYPE,
 };
-use chio_guard_registry::wire::{Config, ImageLayer, OciImageManifest};
 use sha2::{Digest, Sha256};
 
 const DIGEST: &str = "sha256:bafebd36189ad3688b7b3915ea55d461e0bfcfbdde11e54b0a123999fb6be50f";

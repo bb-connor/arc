@@ -2,11 +2,11 @@
 //! volatile source is destroyed before any invocation is allowed to begin.
 use super::*;
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
+use chio_core::crypto::{AuthorityRole, RoleSigner};
+use chio_kernel::test_support::RetainedTestOrigins;
 use chio_kernel::{
     ChioKernel, KernelConfig, NestedFlowBridge, ToolCallRequest, ToolServerConnection, Verdict,
 };
-use chio_core::crypto::{AuthorityRole, RoleSigner};
-use chio_kernel::test_support::RetainedTestOrigins;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[path = "kernel_routes/authenticated_caller.rs"]
@@ -176,11 +176,9 @@ impl Route {
     fn request(&self, id: &str, limits: &[u32]) -> AnchoredTestResult<ToolCallRequest> {
         let scope = policy_scope(limits);
         crate::test_authority::pin_capability_scope(&self.kernel, &scope)?;
-        let capability = self.kernel.issue_capability(
-            &self.agent.public_key(),
-            scope,
-            300,
-        )?;
+        let capability = self
+            .kernel
+            .issue_capability(&self.agent.public_key(), scope, 300)?;
         let arguments = serde_json::json!({"record": id});
         let proof = sign_dpop_proof(
             DpopProofBody {

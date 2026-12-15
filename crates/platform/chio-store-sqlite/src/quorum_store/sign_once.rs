@@ -195,13 +195,8 @@ pub(super) fn verify_sign_once_invariants(connection: &Connection) -> Result<(),
         let committed: Option<String> = row.get(8).map_err(sqlite_error)?;
         MemberId::try_from(member_id.as_str())
             .map_err(|_| invalid("sign-once member id is invalid"))?;
-        let expected = sign_once_record_digest(
-            &slot_id,
-            &member_id,
-            &authorization_id,
-            recorded_at,
-            &fence,
-        )?;
+        let expected =
+            sign_once_record_digest(&slot_id, &member_id, &authorization_id, recorded_at, &fence)?;
         if stored != expected || committed.as_deref() != Some(expected.as_str()) {
             return Err(invalid("sign-once record diverges from its projection"));
         }

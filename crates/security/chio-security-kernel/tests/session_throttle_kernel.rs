@@ -3,17 +3,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
-use chio_core::session::{OperationContext, SessionOperation, ToolCallOperation};
 use chio_core::capability::attenuation::scope_hash;
+use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::crypto::{AuthorityRole, KeySet, RoleSigner};
+use chio_core::session::{OperationContext, SessionOperation, ToolCallOperation};
 use chio_core::{canonical_json_bytes, sha256, Keypair};
 use chio_kernel::{
     AuthorityProfile, ChioKernel, Guard, GuardContext, GuardDecision, GuardEvidenceDeclaration,
-    KernelAuthorities, KernelAuthoritiesSpec, KernelConfig,
-    KernelError, MemoryBudgetConfig, NestedFlowBridge, SecurityInvocationContext,
-    SecurityInvocationContextAuthority, SecurityInvocationContextV1, ToolCallRequest,
-    ToolServerConnection, Verdict, DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
+    KernelAuthorities, KernelAuthoritiesSpec, KernelConfig, KernelError, MemoryBudgetConfig,
+    NestedFlowBridge, SecurityInvocationContext, SecurityInvocationContextAuthority,
+    SecurityInvocationContextV1, ToolCallRequest, ToolServerConnection, Verdict,
+    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
     DEFAULT_MAX_STREAM_TOTAL_BYTES,
 };
 use chio_manifest::{
@@ -209,9 +209,7 @@ fn kernel_authorities() -> Arc<KernelAuthorities> {
 
 /// A kernel over `authorities` whose Capability issuer roots `scope`.
 fn kernel_config(authorities: Arc<KernelAuthorities>, scope: &ChioScope) -> KernelConfig {
-    let issuer = authorities
-        .key_id(AuthorityRole::Capability)
-        .test_unwrap();
+    let issuer = authorities.key_id(AuthorityRole::Capability).test_unwrap();
     KernelConfig {
         authorities,
         verify_only_keys: BTreeMap::new(),

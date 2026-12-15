@@ -96,8 +96,8 @@ pub mod lineage_cte;
 pub mod memory_provenance_store;
 mod pool;
 mod private_db_path;
-mod read_companion;
 pub mod quorum_store;
+mod read_companion;
 pub mod receipt_query;
 pub mod receipt_query_snapshot;
 // Linux snapshots own a private file and recheck custody on every connection borrow.
@@ -408,9 +408,9 @@ pub use admission_operation_store::{
 };
 pub use approval_replay_store::{SqliteApprovalReplayStore, SqliteApprovalReplayStoreError};
 pub use approval_store::SqliteApprovalStore;
-pub use authority::SqliteCapabilityAuthority;
 #[cfg(feature = "authority-test-support")]
 pub use authority::test_support::TestAuthorityHost;
+pub use authority::SqliteCapabilityAuthority;
 pub use budget_store::{BudgetStoreSnapshot, SqliteBudgetStore};
 pub use channel_lifecycle_store::{
     ChannelLifecycleStoreError, ChannelPreparedAdmissionRecordV1, ChannelPreparedBeginResult,
@@ -421,9 +421,7 @@ pub use channel_release_publisher_store::{
     ChannelReleasePublisherError, ChannelReleaseSubmissionOutcomeV1,
     SqliteChannelReleasePublisherStore, VerifiedChannelReleasePublicationV1,
 };
-pub use clearing_lifecycle_store::{
-    ClearingLifecycleStoreError, SqliteClearingLifecycleStore,
-};
+pub use clearing_lifecycle_store::{ClearingLifecycleStoreError, SqliteClearingLifecycleStore};
 pub use cluster_peer_replay_store::{
     ClusterPeerReplayStoreError, SqliteClusterPeerReplayStore, CLUSTER_PEER_REPLAY_MAX_PEERS,
 };
@@ -455,11 +453,10 @@ pub use finding_challenge_store::{
     FindingDisputeLockDisposition, FindingDisputeLockInput, FindingDisputeLockRecord,
     FindingDisputeLockState, FindingEffectIntentKind, FindingEffectIntentRecord,
     FindingEffectIntentState, FindingEffectRootBindingRecord, FindingEvaluatorTrust,
-    FindingFinalizingAuthorizationInput,
-    FindingFinalizingAuthorizationRecord, FindingGovernanceCaseInput, FindingGovernanceCaseKind,
-    FindingGovernanceCaseRecord, FindingLiabilityInput, FindingLiabilityRecord,
-    FindingLiabilityState, FindingSellerImpairmentReconciliationRecord,
-    SqliteFindingChallengeStore,
+    FindingFinalizingAuthorizationInput, FindingFinalizingAuthorizationRecord,
+    FindingGovernanceCaseInput, FindingGovernanceCaseKind, FindingGovernanceCaseRecord,
+    FindingLiabilityInput, FindingLiabilityRecord, FindingLiabilityState,
+    FindingSellerImpairmentReconciliationRecord, SqliteFindingChallengeStore,
 };
 pub use finding_market_store::{
     finding_fee_idempotency_key, FindingActivationAttemptSnapshot, FindingActivationAttemptState,
@@ -522,9 +519,9 @@ pub use quorum_store::{
     StoredQuorumRosterLink,
 };
 pub use receipt_store::{
-    collect_retained_session_receipts_read_only, BackgroundCheckpointSigner,
-    ReceiptStoreTrust, RetainedSessionReceipt, RetainedSessionReceipts,
-    RetainedSessionSnapshotCoverage, SessionReadTrust, SqliteReceiptStore,
+    collect_retained_session_receipts_read_only, BackgroundCheckpointSigner, ReceiptStoreTrust,
+    RetainedSessionReceipt, RetainedSessionReceipts, RetainedSessionSnapshotCoverage,
+    SessionReadTrust, SqliteReceiptStore,
 };
 pub use revocation_store::SqliteRevocationStore;
 pub use schema_version::{
