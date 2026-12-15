@@ -1582,7 +1582,7 @@ fn schema_tagged_verifiers_reject_supported_key_with_unsupported_schema() {
         &keypair,
     );
     let lineage = receipt_lineage_from_body(lineage_body, lineage_signature);
-    assert!(lineage.verify_integrity_embedded_key().is_err());
+    assert!(lineage.verify_signature(&keypair.public_key()).is_err());
 
     // Use a valid signature and the same body and pin throughout. The
     // retired identifier must fail before signature verification.

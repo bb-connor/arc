@@ -438,8 +438,82 @@ fn receipt_lineage_verification_backfills_from_governed_call_chain_metadata() {
         .test_expect("signed receipt lineage statement");
     assert_eq!(loaded_statement, statement);
     assert!(loaded_statement
-        .verify_integrity_embedded_key()
+        .verify_signature(&receipt_test_keypair().public_key())
         .test_unwrap());
+
+    // A statement self-signed by an unpinned key is refused before the
+    // INSERT, even though it verifies under the key it carries.
+    let forger = Keypair::generate();
+    let forged = ReceiptLineageStatement::sign(
+        ReceiptLineageStatementBody::new(
+            "stmt-lineage-forged",
+            ReceiptLineageEndpoints::new(
+                parent_receipt.id.clone(),
+                child_receipt.id.clone(),
+                RequestId::new("req-parent-lineage"),
+                RequestId::new("req-child-lineage"),
+                SessionAnchorReference::new("anchor-parent-lineage", "anchor-parent-lineage-hash"),
+                SessionAnchorReference::new("anchor-child-lineage", "anchor-child-lineage-hash"),
+            ),
+            ReceiptLineageRelationKind::Continued,
+            2_102,
+            forger.public_key(),
+        ),
+        &forger,
+    )
+    .test_unwrap();
+    assert!(forged.verify_signature(&forger.public_key()).test_unwrap());
+    let refused = store.record_receipt_lineage_statement_record(
+        &child_receipt.id,
+        None,
+        Some("sess-lineage"),
+        None,
+        None,
+        None,
+        Some("chain-lineage"),
+        2_102,
+        &serde_json::to_value(&forged).test_unwrap(),
+    );
+    assert!(
+        matches!(
+            &refused,
+            Err(ReceiptStoreError::ReceiptTrust(
+                chio_kernel::receipt_store::ReceiptTrustError::UnenrolledKernelKey { receipt_id }
+            )) if *receipt_id == child_receipt.id
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(
+        store
+            .receipt_lineage_statement(&child_receipt.id)
+            .test_unwrap(),
+        Some(statement.clone()),
+        "the refused write must leave the pinned statement in place"
+    );
+
+    // A forged row planted out of band is refused on read with the same error.
+    store.flush_receipt_writes().test_unwrap();
+    let connection = rusqlite::Connection::open(&path).test_unwrap();
+    connection
+        .execute(
+            "UPDATE receipt_lineage_statements SET raw_json = ?1 WHERE receipt_id = ?2",
+            rusqlite::params![
+                serde_json::to_string(&forged).test_unwrap(),
+                child_receipt.id
+            ],
+        )
+        .test_unwrap();
+    drop(connection);
+    let read = store.receipt_lineage_statement(&child_receipt.id);
+    assert!(
+        matches!(
+            &read,
+            Err(ReceiptStoreError::ReceiptTrust(
+                chio_kernel::receipt_store::ReceiptTrustError::UnenrolledKernelKey { receipt_id }
+            )) if *receipt_id == child_receipt.id
+        ),
+        "{read:?}"
+    );
 
     let verification = store
         .receipt_lineage_verification(&child_receipt.id)

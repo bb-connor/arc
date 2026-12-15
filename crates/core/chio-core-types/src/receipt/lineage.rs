@@ -391,12 +391,6 @@ impl ReceiptLineageStatement {
         ))
     }
 
-    /// Verifies integrity under the embedded key; the caller must bind that key
-    /// to a trusted source before acting on the result.
-    pub fn verify_integrity_embedded_key(&self) -> Result<bool> {
-        self.verify_signature(&self.kernel_key)
-    }
-
     #[must_use]
     pub fn is_verified(&self) -> bool {
         self.evidence_class == ProvenanceEvidenceClass::Verified
