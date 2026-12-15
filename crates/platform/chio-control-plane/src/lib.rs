@@ -278,7 +278,7 @@ pub fn load_or_create_authority_keypair(path: &Path) -> Result<Keypair, CliError
 mod pinned_key_file;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_keys;
-pub(crate) use pinned_key_file::load_pinned_key_file;
+pub use pinned_key_file::load_pinned_key_file;
 mod role_seed_source;
 pub mod server_transport;
 pub use chio_keyring::seed_file::SeedBinding;
