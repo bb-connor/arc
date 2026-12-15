@@ -98,6 +98,15 @@ pub enum Error {
     #[cfg_attr(feature = "std", error("signer key does not match the pinned key"))]
     SignerKeyMismatch,
 
+    /// A receipt's `action.parameter_hash` is not the hash of the
+    /// parameters it carries. The signature binds the hash, not the
+    /// parameters, so the receipt does not attest to what it shows.
+    #[cfg_attr(
+        feature = "std",
+        error("receipt parameter hash does not match its parameters")
+    )]
+    ReceiptParameterHashMismatch,
+
     #[cfg_attr(feature = "std", error("threshold approval refused: {0}"))]
     ThresholdApprovalRefused(crate::capability::threshold_approval::ThresholdApprovalRefusal),
 
@@ -200,6 +209,7 @@ impl core::fmt::Debug for Error {
             }
             Self::SignatureRejected => f.write_str("SignatureRejected"),
             Self::SignerKeyMismatch => f.write_str("SignerKeyMismatch"),
+            Self::ReceiptParameterHashMismatch => f.write_str("ReceiptParameterHashMismatch"),
             Self::ThresholdApprovalRefused(value) => f
                 .debug_tuple("ThresholdApprovalRefused")
                 .field(value)
@@ -278,6 +288,9 @@ impl core::fmt::Display for Error {
             Error::ExemptFormatRejected(m) => write!(f, "exempt format rejected: {m}"),
             Error::SignatureRejected => write!(f, "signature rejected"),
             Error::SignerKeyMismatch => write!(f, "signer key does not match the pinned key"),
+            Error::ReceiptParameterHashMismatch => {
+                write!(f, "receipt parameter hash does not match its parameters")
+            }
             Error::ThresholdApprovalRefused(refusal) => {
                 write!(f, "threshold approval refused: {refusal}")
             }
@@ -327,6 +340,7 @@ impl core::error::Error for Error {
             | Error::ExemptFormatRejected(_)
             | Error::SignatureRejected
             | Error::SignerKeyMismatch
+            | Error::ReceiptParameterHashMismatch
             | Error::ThresholdApprovalRefused(_)
             | Error::RoleRefusedSchema { .. }
             | Error::NotOwnCustodySchema { .. }

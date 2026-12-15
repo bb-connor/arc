@@ -158,17 +158,17 @@ impl TrustedKernelKeys {
         receipt: &ChioReceipt,
     ) -> Result<(), ReceiptTrustError> {
         let pinned = self.receipt_key(schema, &receipt.signer, &receipt.id)?;
-        if !matches!(receipt.verify_signature_under(schema, pinned), Ok(true)) {
-            return Err(ReceiptTrustError::InvalidSignature {
+        match receipt.verify_signature_under(schema, pinned) {
+            Ok(true) => Ok(()),
+            Err(chio_core::Error::ReceiptParameterHashMismatch) => {
+                Err(ReceiptTrustError::InvalidActionHash {
+                    receipt_id: receipt.id.clone(),
+                })
+            }
+            Ok(false) | Err(_) => Err(ReceiptTrustError::InvalidSignature {
                 receipt_id: receipt.id.clone(),
-            });
+            }),
         }
-        if !matches!(receipt.action.verify_hash(), Ok(true)) {
-            return Err(ReceiptTrustError::InvalidActionHash {
-                receipt_id: receipt.id.clone(),
-            });
-        }
-        Ok(())
     }
 
     /// A child receipt carries key bytes. Its signer must match the selected

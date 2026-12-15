@@ -79,7 +79,6 @@ impl VerifiedAuthorizationReceiptConsumption {
         if !source
             .verify_signature(authority.receipt_key())
             .map_err(|_| mismatch())?
-            || !source.action.verify_hash().map_err(|_| mismatch())?
             || !consumer.action.verify_hash().map_err(|_| mismatch())?
             || !source.is_allowed()
             || !consumer.is_allowed()
