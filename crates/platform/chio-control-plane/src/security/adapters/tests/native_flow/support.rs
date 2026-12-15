@@ -199,7 +199,7 @@ fn open_kernel(
     )?;
     let receipts = SqliteReceiptStore::open(
         directory.join("receipts.db"),
-        crate::test_keys::receipt_trust(&[roles.receipt_key()?]),
+        crate::test_keys::receipt_trust(&[roles.receipt_key()?]).unwrap_or_else(|error| panic!("test key fixture: {error}")),
     )?;
     receipts.wait_for_writer_ready(std::time::Duration::from_secs(30))?;
     kernel.set_receipt_store_handle(Arc::new(receipts))?;

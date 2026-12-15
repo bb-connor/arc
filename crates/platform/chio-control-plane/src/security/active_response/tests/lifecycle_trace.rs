@@ -159,7 +159,7 @@ impl Owners {
         let evidence = Arc::new(require_success(
             SqliteReceiptStore::open(
                 root.join("receipts.db"),
-                crate::test_keys::receipt_trust(&[crate::test_keys::public_key(RECEIPT_SEED)]),
+                crate::test_keys::receipt_trust(&[crate::test_keys::public_key(RECEIPT_SEED)]).unwrap_or_else(|error| panic!("test key fixture: {error}")),
             ),
             "open receipts",
         ));
@@ -167,7 +167,7 @@ impl Owners {
             backend: SessionThrottleBackend::new(store.clone()),
             lose_ack: AtomicBool::new(scenario == "effect_ack_loss"),
         });
-        let signer = crate::test_keys::security_receipt_authority(RECEIPT_SEED);
+        let signer = crate::test_keys::security_receipt_authority(RECEIPT_SEED).unwrap_or_else(|error| panic!("test key fixture: {error}"));
         let receipts = Arc::new(Receipts {
             inner: NativeSecurityReceiptSink::new(evidence.clone(), signer),
             lose_ack: AtomicBool::new(scenario == "receipt_ack_loss"),

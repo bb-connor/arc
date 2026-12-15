@@ -15,7 +15,7 @@ use support::{fixture, TestResult};
 const RECEIPT_SEED: u8 = 71;
 
 fn receipt_trust() -> chio_kernel::receipt_store::ReceiptTrustSource {
-    test_keys::receipt_trust(&[test_keys::public_key(RECEIPT_SEED)])
+    test_keys::receipt_trust(&[test_keys::public_key(RECEIPT_SEED)]).unwrap_or_else(|error| panic!("test key fixture: {error}"))
 }
 
 fn signed_report() -> TestResult<(ResponseSimulationReport, ChioReceipt, chio_core::PublicKey)> {

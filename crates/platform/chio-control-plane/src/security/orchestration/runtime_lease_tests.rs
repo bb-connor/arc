@@ -110,11 +110,11 @@ async fn published_runtime() -> PublishedRuntime {
     let receipts: Arc<dyn IndexedSecurityEvidenceStore> = Arc::new(
         SqliteReceiptStore::open(
             directory.path().join("receipts.sqlite"),
-            crate::test_keys::receipt_trust(&[crate::test_keys::public_key(RECEIPT_SEED)]),
+            crate::test_keys::receipt_trust(&[crate::test_keys::public_key(RECEIPT_SEED)]).unwrap_or_else(|error| panic!("test key fixture: {error}")),
         )
         .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
-    let signer = crate::test_keys::security_receipt_authority(RECEIPT_SEED);
+    let signer = crate::test_keys::security_receipt_authority(RECEIPT_SEED).unwrap_or_else(|error| panic!("test key fixture: {error}"));
     let lifecycle =
         ProductionDeclassificationReceiptLifecycle::new(authority, receipts, signer, clock)
             .unwrap_or_else(|error| panic!("declassification lifecycle: {error}"));

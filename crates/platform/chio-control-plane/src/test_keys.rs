@@ -85,28 +85,56 @@ pub fn write_pinned_key_file(path: &std::path::Path, seeds: &[u8]) {
         .unwrap_or_else(|error| panic!("write pinned key file: {error}"));
 }
 
+/// The error a fallible test-key fixture returns. Callers in tests decide
+/// how a broken fixture fails; this module never panics on their behalf.
+pub type TestKeysError = Box<dyn std::error::Error + Send + Sync>;
+
 /// A fixed Receipt trust source that trusts exactly `keys` as Receipt keys,
 /// for opening a receipt store whose writers sign with them.
-pub fn receipt_trust(keys: &[PublicKey]) -> chio_kernel::receipt_store::ReceiptTrustSource {
+///
+/// # Errors
+/// Refuse a repeated key or an empty set.
+pub fn receipt_trust(
+    keys: &[PublicKey],
+) -> Result<chio_kernel::receipt_store::ReceiptTrustSource, TestKeysError> {
     let pins = DisjointRoleKeys::from_pins(
         keys.iter()
             .cloned()
             .map(|key| (AuthorityRole::Receipt, key)),
-    )
-    .unwrap_or_else(|error| panic!("test Receipt pins are not disjoint: {error}"));
-    let trusted = chio_kernel::receipt_store::TrustedKernelKeys::new(keys.iter().cloned(), &pins)
-        .unwrap_or_else(|error| panic!("test Receipt trust: {error}"));
-    chio_kernel::receipt_store::ReceiptTrustSource::fixed(trusted)
+    )?;
+    let trusted = chio_kernel::receipt_store::TrustedKernelKeys::new(keys.iter().cloned(), &pins)?;
+    Ok(chio_kernel::receipt_store::ReceiptTrustSource::fixed(
+        trusted,
+    ))
 }
 
 /// A security receipt authority enrolled for `seed`'s Receipt key.
-pub fn security_receipt_authority(seed: u8) -> Arc<crate::security::SecurityReceiptAuthority> {
+///
+/// # Errors
+/// Refuse an enrollment whose signer does not hold the pinned key.
+pub fn security_receipt_authority(
+    seed: u8,
+) -> Result<Arc<crate::security::SecurityReceiptAuthority>, TestKeysError> {
     let authority = crate::security::SecurityReceiptAuthority::new(
         shared_role_signer(seed, AuthorityRole::Receipt),
         public_key(seed),
-    )
-    .unwrap_or_else(|error| panic!("test Receipt enrollment: {error}"));
-    Arc::new(authority)
+    )?;
+    Ok(Arc::new(authority))
+}
+
+/// Write the authority seed file a seed-file trust service reads, holding
+/// `seed`'s key, and return that keypair. The file is written private and
+/// atomically, as an operator provisions it; tests never generate a seed.
+///
+/// # Errors
+/// Refuse a write that does not complete.
+pub fn write_authority_seed_file(
+    path: &std::path::Path,
+    seed: u8,
+) -> Result<Keypair, TestKeysError> {
+    let keypair = keypair(seed);
+    crate::write_private_file_atomically(path, format!("{}\n", keypair.seed_hex()).as_bytes())?;
+    Ok(keypair)
 }
 
 /// Kernel installation inputs whose Receipt slot signs with `receipt`
