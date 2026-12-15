@@ -281,7 +281,8 @@ fn leading_zero_bits(hex_digest: &str) -> u32 {
 #[cfg(test)]
 mod federation_policy_error_tests {
     use super::*;
-    use chio_core::crypto::Keypair;
+    use crate::test_keys;
+    use chio_core::crypto::AuthorityRole;
     use chio_core::federation::{
         artifacts::{FederationArtifactKind, FederationArtifactReference},
         open_admission::{
@@ -319,18 +320,6 @@ mod federation_policy_error_tests {
         }
     }
 
-    fn federation_key() -> Keypair {
-        Keypair::from_seed(&[61; 32])
-    }
-
-    fn federation_keys() -> chio_core::crypto::DisjointRoleKeys {
-        chio_core::crypto::DisjointRoleKeys::from_pins([(
-            chio_core::crypto::AuthorityRole::FederationIdentity,
-            federation_key().public_key(),
-        )])
-        .test_unwrap()
-    }
-
     fn signed_record() -> FederationAdmissionPolicyRecord {
         let artifact = FederatedOpenAdmissionPolicyArtifact {
             schema: CHIO_FEDERATION_OPEN_ADMISSION_POLICY_SCHEMA.to_string(),
@@ -354,8 +343,8 @@ mod federation_policy_error_tests {
             visibility_only_without_activation: true,
             note: None,
         };
-        let policy =
-            SignedFederatedOpenAdmissionPolicy::sign(artifact, &federation_key()).test_unwrap();
+        let signer = test_keys::role_signer(61, AuthorityRole::FederationIdentity);
+        let policy = SignedFederatedOpenAdmissionPolicy::sign(artifact, &signer).test_unwrap();
         FederationAdmissionPolicyRecord {
             schema: FEDERATION_ADMISSION_POLICY_RECORD_SCHEMA.to_string(),
             published_at: 1_700_000_100,
@@ -381,19 +370,18 @@ mod federation_policy_error_tests {
         let mut record = signed_record();
         record.schema = "unsupported".to_string();
 
-        let error = verify_federation_admission_policy_record(&record, &federation_keys())
-            .test_unwrap_err();
+        let error = verify_federation_admission_policy_record(
+            &record,
+            &test_keys::pins(&[(AuthorityRole::FederationIdentity, 61)]),
+        )
+        .test_unwrap_err();
 
         assert_cli_other_error(error, "unsupported federation admission policy schema");
     }
 
     #[test]
     fn a_policy_signed_by_an_unenrolled_key_is_refused() {
-        let other = chio_core::crypto::DisjointRoleKeys::from_pins([(
-            chio_core::crypto::AuthorityRole::FederationIdentity,
-            Keypair::from_seed(&[62; 32]).public_key(),
-        )])
-        .test_unwrap();
+        let other = test_keys::pins(&[(AuthorityRole::FederationIdentity, 62)]);
 
         let error =
             verify_federation_admission_policy_record(&signed_record(), &other).test_unwrap_err();
@@ -406,8 +394,11 @@ mod federation_policy_error_tests {
         let mut record = signed_record();
         record.minimum_reputation_score = Some(1.1);
 
-        let error = verify_federation_admission_policy_record(&record, &federation_keys())
-            .test_unwrap_err();
+        let error = verify_federation_admission_policy_record(
+            &record,
+            &test_keys::pins(&[(AuthorityRole::FederationIdentity, 61)]),
+        )
+        .test_unwrap_err();
 
         assert_cli_other_error(error, "minimum_reputation_score");
     }
@@ -417,8 +408,11 @@ mod federation_policy_error_tests {
         let mut record = signed_record();
         record.anti_sybil.proof_of_work_bits = Some(25);
 
-        let error = verify_federation_admission_policy_record(&record, &federation_keys())
-            .test_unwrap_err();
+        let error = verify_federation_admission_policy_record(
+            &record,
+            &test_keys::pins(&[(AuthorityRole::FederationIdentity, 61)]),
+        )
+        .test_unwrap_err();
 
         assert_cli_other_error(error, "anti_sybil.proof_of_work_bits");
     }
@@ -432,7 +426,10 @@ mod federation_policy_error_tests {
             .insert("open-admission-alias".to_string(), signed_record());
         fs::write(&path, serde_json::to_vec_pretty(&registry).test_unwrap()).test_unwrap();
 
-        let result = FederationAdmissionPolicyRegistry::load(&path, &federation_keys());
+        let result = FederationAdmissionPolicyRegistry::load(
+            &path,
+            &test_keys::pins(&[(AuthorityRole::FederationIdentity, 61)]),
+        );
         let _ = fs::remove_file(&path);
         let error = result.test_unwrap_err();
 

@@ -9,8 +9,8 @@ use p384::ecdsa::signature::Signer as _;
 use p384::ecdsa::SigningKey as P384SigningKey;
 use p384::pkcs8::DecodePrivateKey;
 use rcgen::{
-    BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, Issuer, KeyPair as RcgenKeyPair,
-    PKCS_ECDSA_P384_SHA384,
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, IsCa, Issuer,
+    KeyPair as RcgenKeyPair, PKCS_ECDSA_P384_SHA384,
 };
 use rsa::pkcs1v15::SigningKey as RsaPkcs1v15SigningKey;
 use rsa::rand_core::OsRng;
@@ -921,10 +921,11 @@ fn attestation_jwk_resolution_and_aws_helpers_cover_remaining_error_branches() {
 #[test]
 fn enterprise_and_appraisal_negative_paths_cover_remaining_branch_states() {
     let now = current_unix_time();
-    let signer = chio_core::crypto::Keypair::generate();
+    let signer =
+        crate::test_keys::role_signer(61, chio_core::crypto::AuthorityRole::AttestationAuthority);
     let policy = EnterpriseVerifierVerificationPolicy {
         verifier: "https://attest.contoso.example".to_string(),
-        trusted_signer_keys: vec![signer.public_key().to_text()],
+        trusted_signer_keys: vec![crate::test_keys::pk1(61)],
         max_evidence_age_seconds: 120,
         tier: RuntimeAssuranceTier::Attested,
     };
@@ -1506,7 +1507,8 @@ fn aws_nitro_attestation_document_rejects_malformed_cose() {
 
 #[test]
 fn enterprise_verifier_adapter_verifies_signed_envelope_and_derives_portable_appraisal() {
-    let signer = chio_core::crypto::Keypair::generate();
+    let signer =
+        crate::test_keys::role_signer(62, chio_core::crypto::AuthorityRole::AttestationAuthority);
     let now = current_unix_time();
     let evidence = RuntimeAttestationEvidence {
         schema: ENTERPRISE_VERIFIER_ATTESTATION_SCHEMA.to_string(),
@@ -1535,7 +1537,7 @@ fn enterprise_verifier_adapter_verifies_signed_envelope_and_derives_portable_app
     let signed = SignedExportEnvelope::sign(evidence.clone(), &signer).test_unwrap();
     let adapter = EnterpriseVerifierAdapter::new(EnterpriseVerifierVerificationPolicy {
         verifier: "https://attest.contoso.example".to_string(),
-        trusted_signer_keys: vec![signer.public_key().to_text()],
+        trusted_signer_keys: vec![crate::test_keys::pk1(62)],
         max_evidence_age_seconds: 120,
         tier: RuntimeAssuranceTier::Attested,
     })
@@ -1562,7 +1564,8 @@ fn enterprise_verifier_adapter_verifies_signed_envelope_and_derives_portable_app
 #[test]
 fn enterprise_verifier_adapter_rejects_untrusted_signer() {
     let trusted_signer = chio_core::crypto::Keypair::generate();
-    let actual_signer = chio_core::crypto::Keypair::generate();
+    let actual_signer =
+        crate::test_keys::role_signer(63, chio_core::crypto::AuthorityRole::AttestationAuthority);
     let now = current_unix_time();
     let signed = SignedExportEnvelope::sign(
         RuntimeAttestationEvidence {

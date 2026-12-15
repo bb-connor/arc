@@ -1870,7 +1870,7 @@ mod config_and_public_tests {
 
         let jwks = build_oid4vp_verifier_jwks(&config, &clock).test_expect("build verifier JWKS");
         assert_eq!(jwks.keys.len(), 1);
-        assert_eq!(jwks.keys[0].alg, "EdDSA");
+        assert_eq!(jwks.keys[0].jwk.alg, "ML-DSA-87");
         assert_eq!(jwks.keys[0].use_, "sig");
 
         let attestation =

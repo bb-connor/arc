@@ -510,7 +510,7 @@ mod tests {
     fn web3_evidence_requires_local_receipt_store() {
         let mut kernel = make_kernel(true);
 
-        let error = configure_receipt_store(&mut kernel, None, None, None).unwrap_err();
+        let error = configure_receipt_store(&mut kernel, None, None, None, None).unwrap_err();
         assert!(matches!(
             error,
             CliError::Kernel(chio_kernel::KernelError::Web3EvidenceUnavailable(_))
@@ -530,8 +530,9 @@ mod tests {
             "file:receipts.db?cache=shared&mode=memory",
         ] {
             let mut kernel = make_kernel(false);
-            let error = configure_receipt_store(&mut kernel, Some(Path::new(path)), None, None)
-                .unwrap_err();
+            let error =
+                configure_receipt_store(&mut kernel, Some(Path::new(path)), None, None, None)
+                    .unwrap_err();
             assert!(
                 error.to_string().contains("in-memory receipt database"),
                 "{path} must be refused as a non-durable receipt store, got: {error}"
@@ -539,9 +540,16 @@ mod tests {
         }
 
         let durable = unique_receipt_db_path("chio-control-plane-durable-receipts");
-        let mut kernel = make_kernel(false);
-        configure_receipt_store(&mut kernel, Some(&durable), None, None)
-            .expect("durable filesystem receipt path must be accepted");
+        let mut kernel = make_kernel_with_key(false, crate::test_keys::keypair(71));
+        let receipt_trust = trust_control::TrustServiceConfig::test_receipt_trust();
+        configure_receipt_store(
+            &mut kernel,
+            Some(&durable),
+            Some(&receipt_trust),
+            None,
+            None,
+        )
+        .expect("durable filesystem receipt path must be accepted");
         let _ = std::fs::remove_file(durable);
     }
 
@@ -602,9 +610,11 @@ mod tests {
     #[test]
     fn web3_evidence_accepts_checkpoint_capable_sqlite_receipt_store() {
         let path = unique_receipt_db_path("chio-control-plane-web3-evidence");
-        let mut kernel = make_kernel(true);
+        let mut kernel = make_kernel_with_key(true, crate::test_keys::keypair(71));
+        let receipt_trust = trust_control::TrustServiceConfig::test_receipt_trust();
 
-        configure_receipt_store(&mut kernel, Some(&path), None, None).unwrap();
+        configure_receipt_store(&mut kernel, Some(&path), Some(&receipt_trust), None, None)
+            .unwrap();
         kernel.validate_web3_evidence_prerequisites().unwrap();
 
         let _ = std::fs::remove_file(path);
@@ -616,6 +626,7 @@ mod tests {
 
         let error = configure_receipt_store(
             &mut kernel,
+            None,
             None,
             Some("http://127.0.0.1:8080"),
             Some("test-token"),

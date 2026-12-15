@@ -61,13 +61,14 @@ fn evidence_receipts_verify_under_the_kernel_key_and_nonces_under_the_dispatch_k
 
 #[test]
 fn nonce_signed_over_bare_canonical_bytes_is_refused() -> Result<(), String> {
-    let seed = [7_u8; 32];
-    let (_, nonces) = sign_evidence(&Keypair::generate(), &Keypair::from_seed(&seed))?;
-    let signer = Keypair::from_seed(&seed);
+    let signer = crate::test_keys::keypair(7);
+    let (_, nonces) = sign_evidence(&Keypair::generate(), &signer)?;
     let mut bare = nonces[0].clone();
     assert!(bare.verify_signed_by(&signer.public_key()));
     let nonce_bytes = canonical_json_bytes(&bare.nonce).map_err(|e| e.to_string())?;
-    bare.signature = signer.sign_exempt(ExemptFormat::JwsSigningInput, &nonce_bytes);
+    bare.signature = signer
+        .sign_exempt(ExemptFormat::JwsSigningInput, &nonce_bytes)
+        .map_err(|e| e.to_string())?;
     assert!(!bare.verify_signed_by(&signer.public_key()));
     Ok(())
 }
