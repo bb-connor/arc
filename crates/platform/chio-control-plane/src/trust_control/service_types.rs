@@ -106,7 +106,7 @@ pub(crate) use self::paths::{
     OPERATOR_REPORT_PATH, PASSPORT_CHALLENGES_PATH, PASSPORT_CHALLENGE_VERIFY_PATH,
     PASSPORT_ISSUANCE_CREDENTIAL_PATH, PASSPORT_ISSUANCE_OFFERS_PATH, PASSPORT_ISSUANCE_TOKEN_PATH,
     PASSPORT_ISSUER_JWKS_PATH, PASSPORT_ISSUER_METADATA_PATH, PASSPORT_OID4VP_REQUESTS_PATH,
-    PASSPORT_SD_JWT_TYPE_METADATA_PATH, PASSPORT_STATUSES_PATH, PASSPORT_STATUS_PATH,
+    PASSPORT_CREATE_PATH, PASSPORT_SD_JWT_TYPE_METADATA_PATH, PASSPORT_STATUSES_PATH, PASSPORT_STATUS_PATH,
     PASSPORT_STATUS_RESOLVE_PATH, PASSPORT_STATUS_REVOKE_PATH, PASSPORT_VERIFIER_POLICIES_PATH,
     PASSPORT_VERIFIER_POLICY_PATH, PORTABLE_NEGATIVE_EVENT_ISSUE_PATH,
     PORTABLE_REPUTATION_EVALUATE_PATH, PORTABLE_REPUTATION_SUMMARY_ISSUE_PATH,
@@ -149,7 +149,8 @@ pub(crate) use self::requests::{
 pub use self::requests::{
     verify_federated_delegation_policy, AgentReceiptsHttpQuery, CapitalAllocationDecisionRequest,
     CapitalExecutionInstructionRequest, CreateIdentityAssertionRequest, CreateOid4vpRequest,
-    CreateOid4vpRequestResponse, CreatePassportChallengeRequest, CreatePassportChallengeResponse,
+    CreateAgentPassportRequest, CreateAgentPassportResponse, CreateOid4vpRequestResponse,
+    CreatePassportChallengeRequest, CreatePassportChallengeResponse,
     CreatePassportIssuanceOfferRequest, CreditBondIssueRequest, CreditFacilityIssueRequest,
     CreditLossLifecycleIssueRequest, EnterpriseAdmissionAudit, EnterpriseProviderDeleteResponse,
     EnterpriseProviderListResponse, FederatedDelegationPolicyBody,
