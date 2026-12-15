@@ -245,19 +245,36 @@ pub(crate) fn dispatch_evidence(
                 Err(error) => exit_evidence_verify_error(error, json_output),
             }
         }
-        EvidenceCommands::Import { input, trust } => {
-            let imported = chio_bundle_verify::read_trust_file(&trust)
-                .map_err(CliError::from)
-                .and_then(|trust| {
-                    evidence_export::cmd_evidence_import(
-                        &input,
-                        receipt_db.as_deref(),
-                        control_url.as_deref(),
-                        control_token.as_deref(),
-                        json_output,
-                        &trust,
+        EvidenceCommands::Import {
+            input,
+            trust,
+            trusted_receipt_keys_file,
+        } => {
+            let receipt_trust = trusted_receipt_keys_file
+                .as_deref()
+                .map(|path| {
+                    crate::pinned_keys::trusted_receipt_keys_from_file(
+                        path,
+                        "--trusted-receipt-keys-file",
                     )
-                });
+                    .map(chio_kernel::receipt_store::ReceiptTrustSource::fixed)
+                })
+                .transpose();
+            let imported = receipt_trust.and_then(|receipt_trust| {
+                chio_bundle_verify::read_trust_file(&trust)
+                    .map_err(CliError::from)
+                    .and_then(|trust| {
+                        evidence_export::cmd_evidence_import(
+                            &input,
+                            receipt_db.as_deref(),
+                            control_url.as_deref(),
+                            control_token.as_deref(),
+                            json_output,
+                            &trust,
+                            receipt_trust.as_ref(),
+                        )
+                    })
+            });
             match imported {
                 Ok(()) => Ok(()),
                 Err(error) => exit_evidence_verify_error(error, json_output),

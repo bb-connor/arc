@@ -1,7 +1,5 @@
 use crate::CliError;
-use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey};
 use chio_kernel::receipt_store::{ReceiptTrustController, ReceiptTrustSource, TrustedKernelKeys};
-use chio_reputation::TrustedKernelKeys as OperatorReceiptKeys;
 use std::path::Path;
 
 /// Local reports pin an explicit Receipt set for a single command. Remote
@@ -77,57 +75,26 @@ fn operator_receipt_keys(
     keys: &[String],
     file: Option<&Path>,
 ) -> Result<TrustedKernelKeys, CliError> {
-    let pins = match (keys.is_empty(), file) {
-        (false, Some(_)) => {
-            return Err(CliError::policy_error(
-                "choose either --trusted-kernel-key or --trusted-kernel-keys-file",
-            ))
+    match (keys.is_empty(), file) {
+        (false, Some(_)) => Err(CliError::policy_error(
+            "choose either --trusted-kernel-key or --trusted-kernel-keys-file",
+        )),
+        (true, None) => Err(CliError::policy_error(
+            "supply --trusted-kernel-key or --trusted-kernel-keys-file",
+        )),
+        (true, Some(path)) => {
+            crate::pinned_keys::trusted_receipt_keys_from_file(path, "--trusted-kernel-keys-file")
         }
-        (true, None) => {
-            return Err(CliError::policy_error(
-                "supply --trusted-kernel-key or --trusted-kernel-keys-file",
-            ))
-        }
-        (true, Some(path)) => receipt_keys_from_json(&crate::input::read(path)?)?,
         (false, None) => {
-            let keys = keys
-                .iter()
-                .map(|text| {
-                    PublicKey::from_text(text).map_err(|_| {
-                        CliError::policy_error(
-                            "invalid --trusted-kernel-key, expected a canonical pk1. public key",
-                        )
-                    })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            OperatorReceiptKeys::new(keys)
-                .map_err(|_| CliError::policy_error("duplicate --trusted-kernel-key"))?
+            crate::pinned_keys::trusted_receipt_keys_from_list(keys, "--trusted-kernel-key")
         }
-    };
-    let enrolled = DisjointRoleKeys::from_pins(
-        pins.iter()
-            .cloned()
-            .map(|key| (AuthorityRole::Receipt, key)),
-    )
-    .map_err(|_| CliError::policy_error("invalid operator Receipt enrollment"))?;
-    TrustedKernelKeys::new(pins.iter().cloned(), &enrolled)
-        .map_err(|error| CliError::policy_error(error.to_string()))
-}
-
-fn receipt_keys_from_json(bytes: &[u8]) -> Result<OperatorReceiptKeys, CliError> {
-    let pins: OperatorReceiptKeys = crate::input::json(bytes).map_err(|_| {
-        CliError::policy_error("invalid --trusted-kernel-keys-file, expected a JSON list of distinct canonical pk1. public keys")
-    })?;
-    if pins.is_empty() {
-        return Err(CliError::policy_error("empty --trusted-kernel-keys-file"));
     }
-    Ok(pins)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chio_core::crypto::PUBLIC_KEY_LEN;
+    use chio_core::crypto::{PublicKey, PUBLIC_KEY_LEN};
 
     fn report_keys(trusted_kernel_keys: Vec<String>) -> ReportReceiptKeys {
         ReportReceiptKeys {
@@ -187,13 +154,27 @@ mod tests {
         Ok(())
     }
 
+    fn pin_file(body: &[u8]) -> Result<tempfile::NamedTempFile, Box<dyn std::error::Error>> {
+        let file = tempfile::NamedTempFile::new()?;
+        std::fs::write(file.path(), body)?;
+        Ok(file)
+    }
+
     #[test]
-    fn rejects_missing_and_malformed_sources() {
+    fn rejects_missing_and_malformed_sources() -> Result<(), Box<dyn std::error::Error>> {
         assert!(operator_receipt_trust(&[], None).is_err());
         assert!(operator_receipt_trust(&["bad".to_owned()], None).is_err());
-        for doc in [b"[]".as_slice(), br#"["bad"]"#, b"{}", b"null"] {
-            assert!(receipt_keys_from_json(doc).is_err());
+        for doc in [
+            b"[]".as_slice(),
+            br#"{"signerPublicKeys":[]}"#,
+            br#"{"signerPublicKeys":["bad"]}"#,
+            b"{}",
+            b"null",
+        ] {
+            let file = pin_file(doc)?;
+            assert!(operator_receipt_trust(&[], Some(file.path())).is_err());
         }
+        Ok(())
     }
 
     #[test]
@@ -205,12 +186,15 @@ mod tests {
             operator_receipt_trust(&inputs, Some(Path::new(""))),
             Err(CliError::Chio(_))
         ));
-        let decoded = receipt_keys_from_json(&serde_json::to_vec(&inputs)?)?;
+        let file = pin_file(&serde_json::to_vec(
+            &serde_json::json!({ "signerPublicKeys": inputs }),
+        )?)?;
+        let (_file_controller, from_file) = operator_receipt_trust(&[], Some(file.path()))?;
+        let decoded = from_file.snapshot()?;
         let (controller, source) = operator_receipt_trust(&inputs, None)?;
         let selected = source.snapshot()?;
-        assert_eq!(decoded.len(), 2);
-        assert!(decoded.contains(&first.id()) && decoded.contains(&second.id()));
-        assert!(selected.keys().eq(decoded.iter()));
+        assert_eq!(decoded.keys().count(), 2);
+        assert!(selected.keys().eq(decoded.keys()));
         source.require_current(&selected)?;
         controller.withdraw()?;
         assert!(source.require_current(&selected).is_err());
@@ -223,7 +207,10 @@ mod tests {
         let key = PublicKey::from_bytes(&[3; PUBLIC_KEY_LEN])?.to_text();
         let repeated = [key.clone(), key];
         assert!(operator_receipt_trust(&repeated, None).is_err());
-        assert!(receipt_keys_from_json(&serde_json::to_vec(&repeated)?).is_err());
+        let file = pin_file(&serde_json::to_vec(
+            &serde_json::json!({ "signerPublicKeys": repeated }),
+        )?)?;
+        assert!(operator_receipt_trust(&[], Some(file.path())).is_err());
         Ok(())
     }
 }

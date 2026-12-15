@@ -277,6 +277,11 @@ pub(crate) enum EvidenceCommands {
         /// trusted kernel key and the checkpoint trust anchor.
         #[arg(long)]
         trust: PathBuf,
+        /// pk1 pin file (`{"signerPublicKeys":[...]}`) of the operator's own
+        /// Receipt keys. Required to import into --receipt-db; with
+        /// --control-url the service uses its own enrolled set.
+        #[arg(long, value_name = "PATH")]
+        trusted_receipt_keys_file: Option<PathBuf>,
     },
     /// Create a signed bilateral receipt-sharing policy document.
     FederationPolicy {

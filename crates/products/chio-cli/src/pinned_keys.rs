@@ -7,7 +7,9 @@
 
 use std::path::Path;
 
-use chio_core::crypto::{parse_pinned_key_file, AuthorityRole, DisjointRoleKeys, PublicKey};
+use chio_core::crypto::{
+    parse_pinned_key_file, parse_pk1_key_list, AuthorityRole, DisjointRoleKeys, PublicKey,
+};
 use chio_kernel::receipt_store::TrustedKernelKeys;
 
 use crate::CliError;
@@ -33,6 +35,14 @@ pub(crate) fn pinned_role_keys_from_file(
     let keys = parse_pinned_key_file(&text).map_err(|error| {
         CliError::policy_error(format!("{flag} is not a pk1 pin file: {error}"))
     })?;
+    enroll(keys, flag, role)
+}
+
+fn enroll(
+    keys: Vec<PublicKey>,
+    flag: &str,
+    role: AuthorityRole,
+) -> Result<(Vec<PublicKey>, DisjointRoleKeys), CliError> {
     let roles = DisjointRoleKeys::from_pins(keys.iter().cloned().map(|key| (role, key))).map_err(
         |error| CliError::policy_error(format!("{flag} is not a disjoint pin set: {error}")),
     )?;
@@ -45,7 +55,27 @@ pub(crate) fn trusted_receipt_keys_from_file(
     flag: &str,
 ) -> Result<TrustedKernelKeys, CliError> {
     let (keys, roles) = pinned_role_keys_from_file(path, flag, AuthorityRole::Receipt)?;
-    TrustedKernelKeys::new(keys, &roles)
+    receipt_selection(keys, &roles, flag)
+}
+
+/// The Receipt keys given as repeated pk1 `flag` values. An empty, malformed
+/// or duplicated list is refused with an error that names the flag.
+pub(crate) fn trusted_receipt_keys_from_list(
+    keys: &[String],
+    flag: &str,
+) -> Result<TrustedKernelKeys, CliError> {
+    let keys = parse_pk1_key_list(keys)
+        .map_err(|error| CliError::policy_error(format!("invalid {flag}: {error}")))?;
+    let (keys, roles) = enroll(keys, flag, AuthorityRole::Receipt)?;
+    receipt_selection(keys, &roles, flag)
+}
+
+fn receipt_selection(
+    keys: Vec<PublicKey>,
+    roles: &DisjointRoleKeys,
+    flag: &str,
+) -> Result<TrustedKernelKeys, CliError> {
+    TrustedKernelKeys::new(keys, roles)
         .map_err(|error| CliError::policy_error(format!("{flag} selection is invalid: {error}")))
 }
 

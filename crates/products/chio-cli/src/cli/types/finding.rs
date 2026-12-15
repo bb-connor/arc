@@ -274,7 +274,7 @@ pub(crate) struct FindingReceiptTrustArgs {
     )]
     pub(crate) trusted_kernel_keys: Vec<String>,
 
-    /// Read Receipt pins at startup from a nonempty JSON list of canonical pk1. public keys.
+    /// pk1 pin file (`{"signerPublicKeys":[...]}`) of the Receipt keys, read at startup.
     #[arg(long, value_name = "PATH")]
     pub(crate) trusted_kernel_keys_file: Option<PathBuf>,
 }

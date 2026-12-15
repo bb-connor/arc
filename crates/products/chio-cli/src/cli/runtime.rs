@@ -141,7 +141,7 @@ pub(crate) struct LaunchReceiptKeys {
     )]
     trusted_kernel_keys: Vec<String>,
 
-    /// JSON list of distinct canonical pk1. Receipt public keys for local storage or issuance.
+    /// pk1 pin file (`{"signerPublicKeys":[...]}`) of the Receipt keys, read at startup.
     #[arg(long = "trusted-kernel-keys-file", value_name = "FILE")]
     trusted_kernel_keys_file: Option<std::path::PathBuf>,
 }
