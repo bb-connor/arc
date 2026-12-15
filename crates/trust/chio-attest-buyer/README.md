@@ -27,7 +27,9 @@ assert!(report.failure_code.is_none());
 For a hydrated review, supply `BuyerAttestationReviewSource` bytes for every
 required artifact. Use
 `verify_buyer_attestation_review_package_with_proof_replay_json` to add core
-proof replay after the runtime review succeeds.
+proof replay after the runtime review succeeds. The trust context carries the
+buyer's configured Receipt keys as a `TrustedKernelKeys` set; packaged
+receipts verify only under those pins, and an empty set cannot be built.
 
 ## Guarantees
 
