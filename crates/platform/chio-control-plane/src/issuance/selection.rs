@@ -126,6 +126,15 @@ impl CapabilityIssuanceSource {
         Arc::clone(&self.clock)
     }
 
+    /// The Capability issuers this source's kernel publishes for
+    /// verification, read at each lookup so a rotation is seen. A reputation
+    /// gate verifies receipt lineage under them. It grants no signer.
+    pub(crate) fn capability_issuer_keys(
+        &self,
+    ) -> Arc<dyn chio_core::crypto::RoleKeyResolver + Send + Sync> {
+        super::authority::capability_issuer_keys(self.view.clone())
+    }
+
     /// Pin the published Capability verification policy without selecting a
     /// signer. The lease resolves the current head plus every Capability key
     /// the lineage retains for verification after rotation. Hold it for the

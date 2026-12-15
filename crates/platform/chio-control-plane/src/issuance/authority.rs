@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chio_core::capability::scope::ChioScope;
-use chio_core::crypto::PublicKey;
+use chio_core::crypto::{AuthorityRole, KeyId, PublicKey, RoleKeyResolver};
 use chio_kernel::receipt_store::ReceiptTrustSource;
-use chio_kernel::{ChioKernel, KernelError};
+use chio_kernel::{CapabilityIssuerView, ChioKernel, KernelError};
 use chio_store_sqlite::SqliteReceiptStore;
 
 use crate::policy::{ReputationIssuancePolicy, RuntimeAssuranceIssuancePolicy};
@@ -19,7 +19,9 @@ use super::scope::{enforce_runtime_assurance_credential, enforce_runtime_assuran
 /// Install the reputation and runtime-assurance issuance gates on `kernel`.
 /// The kernel's Capability role signer stays the only issuer. With neither
 /// policy configured nothing is installed. A configured reputation policy
-/// needs the receipt database and its independent Receipt enrollment.
+/// needs the receipt database and its independent Receipt enrollment, and
+/// verifies the database's capability lineage under the kernel's published
+/// Capability verification policy.
 pub fn configure_capability_issuance_policy(
     kernel: &mut ChioKernel,
     issuance_policy: Option<ReputationIssuancePolicy>,
@@ -30,6 +32,7 @@ pub fn configure_capability_issuance_policy(
 ) -> Result<(), CliError> {
     if let Some(policy) = capability_issuance_policy(
         kernel.authority_clock(),
+        capability_issuer_keys(kernel.capability_issuer_view()),
         issuance_policy,
         runtime_assurance_policy,
         receipt_db_path,
@@ -44,8 +47,11 @@ pub fn configure_capability_issuance_policy(
 /// The one issuance policy for every Capability issuer: the kernel's gate
 /// and the trust service's authority host both consult this, built once
 /// from configuration. `None` when no policy is configured.
+/// `capability_issuers` pins the Capability issuers the receipt database's
+/// lineage verifies under.
 pub(crate) fn capability_issuance_policy(
     clock: Arc<dyn Clock>,
+    capability_issuers: Arc<dyn RoleKeyResolver + Send + Sync>,
     issuance_policy: Option<ReputationIssuancePolicy>,
     runtime_assurance_policy: Option<RuntimeAssuranceIssuancePolicy>,
     receipt_db_path: Option<&Path>,
@@ -54,6 +60,7 @@ pub(crate) fn capability_issuance_policy(
 ) -> Result<Option<Arc<dyn chio_kernel::CapabilityIssuancePolicy>>, CliError> {
     Ok(CapabilityIssuanceGate::new(
         clock,
+        capability_issuers,
         issuance_policy,
         runtime_assurance_policy,
         receipt_db_path,
@@ -66,11 +73,33 @@ pub(crate) fn capability_issuance_policy(
     }))
 }
 
-/// The receipt history a reputation policy reads, under its own enrollment.
+/// The publishing kernel's Capability verification policy: the current head
+/// plus the Capability keys it retains after rotation. Each lookup acquires
+/// a fresh verification lease, so a rotation is seen. A lost publisher or
+/// retired snapshot resolves nothing, and lineage verification refuses.
+struct KernelCapabilityIssuers(CapabilityIssuerView);
+
+impl RoleKeyResolver for KernelCapabilityIssuers {
+    fn resolve(&self, role: AuthorityRole, id: &KeyId) -> Option<PublicKey> {
+        self.0.acquire_for_verification().ok()?.resolve(role, id)
+    }
+}
+
+/// The Capability issuer resolver a reputation gate's receipt store verifies
+/// lineage under, read from `view` at each lookup.
+pub(crate) fn capability_issuer_keys(
+    view: CapabilityIssuerView,
+) -> Arc<dyn RoleKeyResolver + Send + Sync> {
+    Arc::new(KernelCapabilityIssuers(view))
+}
+
+/// The receipt history a reputation policy reads, under its own enrollment
+/// and the pinned Capability issuers its lineage verifies under.
 struct ReputationGate {
     policy: ReputationIssuancePolicy,
     receipt_db_path: PathBuf,
     receipt_trust: ReceiptTrustSource,
+    capability_issuers: Arc<dyn RoleKeyResolver + Send + Sync>,
     budget_db_path: Option<PathBuf>,
 }
 
@@ -84,6 +113,7 @@ pub(crate) struct CapabilityIssuanceGate {
 impl CapabilityIssuanceGate {
     pub(crate) fn new(
         clock: Arc<dyn Clock>,
+        capability_issuers: Arc<dyn RoleKeyResolver + Send + Sync>,
         issuance_policy: Option<ReputationIssuancePolicy>,
         runtime_assurance_policy: Option<RuntimeAssuranceIssuancePolicy>,
         receipt_db_path: Option<&Path>,
@@ -103,6 +133,7 @@ impl CapabilityIssuanceGate {
                     policy,
                     receipt_db_path: receipt_db_path.to_path_buf(),
                     receipt_trust: receipt_trust.clone(),
+                    capability_issuers,
                     budget_db_path: budget_db_path.map(Path::to_path_buf),
                 })
             }
@@ -184,7 +215,8 @@ impl CapabilityIssuanceGate {
             self.clock.clone(),
             gate.receipt_trust.clone(),
         )
-        .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))?;
+        .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))?
+        .with_export_signer_keys(Arc::clone(&gate.capability_issuers));
         store
             .require_current_receipt_trust(&selected)
             .map_err(|error| KernelError::CapabilityIssuanceFailed(error.to_string()))?;

@@ -5,8 +5,8 @@ use chio_test_support::prelude::*;
 mod enrolled;
 
 use enrolled::{
-    historical_pin, historical_signer, make_receipt, make_subject_capability, receipt_signer,
-    receipt_trust, test_policy,
+    capability_issuers, historical_pin, historical_signer, make_receipt, make_subject_capability,
+    receipt_signer, receipt_trust, test_policy,
 };
 use std::path::Path;
 use std::sync::Arc;
@@ -84,6 +84,7 @@ fn gate(
 ) -> CapabilityIssuanceGate {
     CapabilityIssuanceGate::new(
         clock,
+        capability_issuers(),
         reputation,
         runtime_assurance,
         receipt_db_path,
@@ -121,6 +122,7 @@ fn read_scope(operations: Vec<Operation>, constraints: Vec<Constraint>) -> ChioS
 fn no_configured_policy_installs_no_gate() {
     let configured = CapabilityIssuanceGate::new(
         chio_test_support::clock::clock(),
+        capability_issuers(),
         None,
         None,
         None,
@@ -143,6 +145,7 @@ fn reputation_policy_without_receipt_history_refuses_configuration() {
     ] {
         let error = CapabilityIssuanceGate::new(
             chio_test_support::clock::clock(),
+            capability_issuers(),
             Some(test_policy()),
             None,
             path,
@@ -240,8 +243,9 @@ fn strong_local_history_admits_trusted_invoke_scope() {
     let (_controller, receipts) = receipt_trust();
     let directory = chio_test_support::private_tempdir().test_unwrap();
     let database = directory.path().join("receipts.db");
-    let receipt_store =
-        SqliteReceiptStore::open(&database, receipts.clone()).test_expect("receipt store");
+    let receipt_store = SqliteReceiptStore::open(&database, receipts.clone())
+        .test_expect("receipt store")
+        .with_export_signer_keys(capability_issuers());
     let subject_kp = Keypair::generate();
     // Historical lineage and Receipt evidence retain distinct signers.
     let now = unix_now();
@@ -387,7 +391,8 @@ fn injected_reputation_time_cannot_decay_denials_into_authority(
         now - 86_400,
         Some(10),
     );
-    let store = SqliteReceiptStore::open_with_clock(&database, clock.clone(), receipts.clone())?;
+    let store = SqliteReceiptStore::open_with_clock(&database, clock.clone(), receipts.clone())?
+        .with_export_signer_keys(capability_issuers());
     store.record_capability_snapshot(&capability, None)?;
     let receipt = make_receipt("recent-denial", &capability, now);
     let mut body = receipt.body();

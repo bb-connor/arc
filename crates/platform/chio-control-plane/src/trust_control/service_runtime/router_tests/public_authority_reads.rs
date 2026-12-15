@@ -75,7 +75,7 @@ impl PublicAuthorityFixture {
                 state.finding_challenge_clock = state.config.authority_clock();
                 Ok(Some(kernel))
             },
-            &crate::test_keys::capability_signer(AUTHORITY_SEED),
+            &oid4vp_request_signer(AUTHORITY_SEED),
         )?;
         Ok((fixture, authority_db))
     }
@@ -86,6 +86,40 @@ impl PublicAuthorityFixture {
         request_signer: &RoleSigner,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         Self::build(directory, configure, |_| Ok(None), request_signer)
+    }
+
+    /// A service enrolled as a verification-only observer of a SQLite
+    /// authority at `database`, whose storage its owner never provisioned.
+    /// Enrolling the host touches no storage.
+    fn with_unprovisioned_sqlite(
+        directory: tempfile::TempDir,
+        database: &Path,
+        request_signer: &RoleSigner,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let database = database.to_path_buf();
+        Self::build(
+            directory,
+            |_| {},
+            move |state| {
+                let at = state.finding_challenge_clock.unix_millis()?.as_secs();
+                let (enrollment, _) = crate::issuance::test_authority_head::single_key_enrollment(
+                    "test-authority",
+                    &crate::test_keys::public_key(AUTHORITY_SEED),
+                    at,
+                )?;
+                state.config.authority_db_path = Some(database.clone());
+                let host = crate::issuance::SqliteAuthorityHost::observer(
+                    database,
+                    Arc::clone(&state.finding_challenge_clock),
+                    state.config.authority_replication_clock_policy()?,
+                    Arc::new(enrollment),
+                )?;
+                state.config.sqlite_authority = Some(host);
+                state.finding_challenge_clock = state.config.authority_clock();
+                Ok(None)
+            },
+            request_signer,
+        )
     }
 
     fn build(
@@ -177,6 +211,13 @@ impl PublicAuthorityFixture {
     }
 }
 
+/// The OID4VP request object is a JWS, which only an ExemptJws signer may
+/// sign. It signs with the `seed` key so the public request route verifies
+/// it under that key.
+fn oid4vp_request_signer(seed: u8) -> RoleSigner {
+    crate::test_keys::role_signer(seed, chio_core::crypto::AuthorityRole::ExemptJws)
+}
+
 fn register_oid4vp_request(
     config: &TrustServiceConfig,
     signer: &RoleSigner,
@@ -233,45 +274,71 @@ enum AuthorityRefusal {
     UnsafeParent,
 }
 
+/// Public documents answer every authority inspection failure with this one
+/// opaque refusal. The typed cause stays with the inspection itself.
+const CUSTODY_UNAVAILABLE: &str = "Capability authority custody is unavailable";
+/// Until CR-1, SQLite custody exports no raw signing key, so code redemption
+/// on a SQLite authority refuses before it inspects authority storage.
+const SQLITE_RAW_KEY_UNAVAILABLE: &str =
+    "SQLite authority custody does not export a raw signing key";
+const ABSENT_AUTHORITY_SEED: &str =
+    "public authority inspection requires a configured authority signing seed that already exists";
+
 impl AuthorityRefusal {
-    fn error(self, call: &PublicCall) -> CliError {
+    /// The typed cause the existing-only SQLite inspection refuses with.
+    fn inspection_error(self) -> Option<CliError> {
         match self {
-            Self::UninitializedSqlite => CliError::cli_other_error(
+            Self::UninitializedSqlite => Some(CliError::cli_other_error(
                 "public authority inspection requires a configured authority whose database its owner has initialized".to_string(),
-            ),
-            Self::MissingSeed if call.surface == Surface::Document
-                && !matches!(call.path.as_str(), PASSPORT_ISSUER_METADATA_PATH
-                    | PUBLIC_PASSPORT_ISSUER_DISCOVERY_PATH
-                    | PUBLIC_PASSPORT_VERIFIER_DISCOVERY_PATH
-                    | PUBLIC_PASSPORT_DISCOVERY_TRANSPARENCY_PATH) => CliError::cli_other_error(
-                "OID4VP verifier trust material did not publish any signing keys".to_string(),
-            ),
-            Self::MissingSeed => CliError::cli_other_error(
-                "public authority inspection requires a configured authority signing seed that already exists".to_string(),
-            ),
-            Self::ClockRegression => AuthorityStoreError::Clock(ClockError::WallClockRegression).into(),
-            Self::UnsafeFile => AuthorityStoreError::Fence(
+            )),
+            Self::MissingSeed => None,
+            Self::ClockRegression => {
+                Some(AuthorityStoreError::Clock(ClockError::WallClockRegression).into())
+            }
+            Self::UnsafeFile => Some(AuthorityStoreError::Fence(
                 "authority file custody: database and sidecars require an owned single-link regular file with mode 0600".to_string(),
-            ).into(),
-            Self::UnsafeParent => AuthorityStoreError::Fence(
+            ).into()),
+            Self::UnsafeParent => Some(AuthorityStoreError::Fence(
                 "authority file custody: database parent must belong to the effective user with mode 0700".to_string(),
-            ).into(),
+            ).into()),
         }
+    }
+
+    /// The JSON refusal of a document or code redemption route.
+    fn body(self, call: &PublicCall) -> serde_json::Value {
+        let error = match (call.surface, self) {
+            (Surface::TokenRedemption, Self::MissingSeed) => {
+                CliError::cli_other_error(ABSENT_AUTHORITY_SEED.to_string()).to_string()
+            }
+            (Surface::TokenRedemption, _) => {
+                CliError::cli_other_error(SQLITE_RAW_KEY_UNAVAILABLE.to_string()).to_string()
+            }
+            (Surface::Document | Surface::Health, _) => CUSTODY_UNAVAILABLE.to_string(),
+        };
+        serde_json::json!({ "error": error })
     }
 
     fn status(self, call: &PublicCall) -> StatusCode {
         match call.surface {
-            Surface::Health => StatusCode::SERVICE_UNAVAILABLE,
+            Surface::Health | Surface::Document => StatusCode::SERVICE_UNAVAILABLE,
             Surface::TokenRedemption => StatusCode::CONFLICT,
-            Surface::Document if matches!(self, Self::MissingSeed) => match call.path.as_str() {
-                PUBLIC_PASSPORT_ISSUER_DISCOVERY_PATH
-                | PUBLIC_PASSPORT_VERIFIER_DISCOVERY_PATH
-                | PUBLIC_PASSPORT_DISCOVERY_TRANSPARENCY_PATH
-                | PASSPORT_ISSUER_JWKS_PATH => StatusCode::NOT_FOUND,
-                _ => StatusCode::CONFLICT,
-            },
-            Surface::Document => StatusCode::SERVICE_UNAVAILABLE,
         }
+    }
+}
+
+/// Require the existing-only inspection behind every public route to refuse
+/// with the scenario's typed cause, which the routes report opaquely.
+fn uninspected(fixture: &PublicAuthorityFixture, refusal: AuthorityRefusal) -> Option<String> {
+    let expected = refusal.inspection_error()?.to_string();
+    match public_authority_status(
+        &fixture.state.config,
+        &fixture.state.finding_challenge_clock,
+    ) {
+        Err(error) if error.to_string() == expected => None,
+        Err(error) => Some(format!(
+            "authority inspection refused with {error}, not {expected}"
+        )),
+        Ok(_) => Some("authority inspection served a refused authority".to_string()),
     }
 }
 
@@ -292,9 +359,8 @@ fn unrefused(
     }
     let refused = match call.surface {
         Surface::Document | Surface::TokenRedemption => {
-            serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|value| {
-                value == serde_json::json!({"error": refusal.error(call).to_string()})
-            })
+            serde_json::from_slice::<serde_json::Value>(body)
+                .is_ok_and(|value| value == refusal.body(call))
         }
         Surface::Health => {
             status == StatusCode::SERVICE_UNAVAILABLE
@@ -481,17 +547,18 @@ async fn public_authority_routes_answer_while_an_authority_writer_holds_the_writ
 
 #[tokio::test]
 async fn public_authority_routes_refuse_absent_storage_without_creating_it() -> TestResult {
-    let throwaway_signer = crate::test_keys::capability_signer(THROWAWAY_SIGNER_SEED);
+    let throwaway_signer = oid4vp_request_signer(THROWAWAY_SIGNER_SEED);
     let mut violations = Vec::new();
 
     let directory = chio_test_support::private_tempdir()?;
     let missing_parent = directory.path().join("missing");
     let nested_db = missing_parent.join("authority.sqlite3");
-    let fixture = PublicAuthorityFixture::with_authority(
+    let fixture = PublicAuthorityFixture::with_unprovisioned_sqlite(
         directory,
-        |config| config.authority_db_path = Some(nested_db.clone()),
+        &nested_db,
         &throwaway_signer,
     )?;
+    violations.extend(uninspected(&fixture, AuthorityRefusal::UninitializedSqlite));
     for call in fixture.calls() {
         let (status, body) = fixture.call(&call).await?;
         violations.extend(unrefused(
@@ -511,11 +578,12 @@ async fn public_authority_routes_refuse_absent_storage_without_creating_it() -> 
 
     let directory = chio_test_support::private_tempdir()?;
     let absent_db = directory.path().join("authority.sqlite3");
-    let fixture = PublicAuthorityFixture::with_authority(
+    let fixture = PublicAuthorityFixture::with_unprovisioned_sqlite(
         directory,
-        |config| config.authority_db_path = Some(absent_db.clone()),
+        &absent_db,
         &throwaway_signer,
     )?;
+    violations.extend(uninspected(&fixture, AuthorityRefusal::UninitializedSqlite));
     for call in fixture.calls() {
         let (status, body) = fixture.call(&call).await?;
         violations.extend(unrefused(
@@ -538,11 +606,9 @@ async fn public_authority_routes_refuse_absent_storage_without_creating_it() -> 
     let empty_db = directory.path().join("authority.sqlite3");
     std::fs::write(&empty_db, b"")?;
     std::fs::set_permissions(&empty_db, std::fs::Permissions::from_mode(0o600))?;
-    let fixture = PublicAuthorityFixture::with_authority(
-        directory,
-        |config| config.authority_db_path = Some(empty_db.clone()),
-        &throwaway_signer,
-    )?;
+    let fixture =
+        PublicAuthorityFixture::with_unprovisioned_sqlite(directory, &empty_db, &throwaway_signer)?;
+    violations.extend(uninspected(&fixture, AuthorityRefusal::UninitializedSqlite));
     for call in fixture.calls() {
         let (status, body) = fixture.call(&call).await?;
         violations.extend(unrefused(
@@ -627,7 +693,7 @@ fn issuable_passport(issued_at: u64) -> Result<AgentPassport, Box<dyn std::error
     );
     let credential = chio_credentials::issue_reputation_credential(
         // A pinned passport fixture issuer.
-        &crate::test_keys::capability_signer(94),
+        &crate::test_keys::schema_signer(94, chio_credentials::REPUTATION_CREDENTIAL_SCHEMA),
         scorecard,
         chio_credentials::ChioCredentialEvidence {
             query: chio_credentials::AttestationWindow {
@@ -671,6 +737,8 @@ async fn public_issuer_metadata_is_identical_to_the_owner_view() -> TestResult {
     crate::test_keys::write_authority_seed_file(&seed, 0x4d).map_err(|error| error.to_string())?;
     let mut config = fixture.state.config.clone();
     config.authority_db_path = None;
+    config.sqlite_authority = None;
+    config.capability_issuance = None;
     config.authority_seed_path = Some(seed);
     assert_eq!(
         canonical_json_bytes(&public_passport_credential_issuer(&config, clock)?)?,
@@ -731,22 +799,31 @@ async fn token_redemption_redeems_an_issued_code_without_authority_writes() -> T
 
 #[tokio::test]
 async fn public_routes_refuse_absent_authority_with_a_typed_message() -> TestResult {
-    let throwaway_signer = crate::test_keys::capability_signer(THROWAWAY_SIGNER_SEED);
+    let throwaway_signer = oid4vp_request_signer(THROWAWAY_SIGNER_SEED);
     let directory = chio_test_support::private_tempdir()?;
     let absent_db = directory.path().join("authority.sqlite3");
-    let fixture = PublicAuthorityFixture::with_authority(
+    let fixture = PublicAuthorityFixture::with_unprovisioned_sqlite(
         directory,
-        |config| config.authority_db_path = Some(absent_db.clone()),
+        &absent_db,
         &throwaway_signer,
     )?;
+    // The typed cause stays with the inspection; public routes report it
+    // opaquely. Until CR-1 code redemption on SQLite refuses earlier, for its
+    // raw signing key, without inspecting storage.
+    assert_eq!(
+        uninspected(&fixture, AuthorityRefusal::UninitializedSqlite),
+        None
+    );
     let token = PublicCall {
         surface: Surface::TokenRedemption,
         path: PASSPORT_ISSUANCE_TOKEN_PATH.to_string(),
     };
     let (status, body) = fixture.call(&token).await?;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(String::from_utf8_lossy(&body)
-        .contains("requires a configured authority whose database its owner has initialized"));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&body)?,
+        AuthorityRefusal::UninitializedSqlite.body(&token)
+    );
     let (status, body) = fixture.get(HEALTH_PATH).await?;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     let health: serde_json::Value = serde_json::from_slice(&body)?;
@@ -769,7 +846,10 @@ async fn public_routes_refuse_absent_authority_with_a_typed_message() -> TestRes
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&body)?,
-        serde_json::json!({"error": AuthorityRefusal::UninitializedSqlite.error(&PublicCall { surface: Surface::Document, path: PASSPORT_ISSUER_JWKS_PATH.to_string() }).to_string()})
+        AuthorityRefusal::UninitializedSqlite.body(&PublicCall {
+            surface: Surface::Document,
+            path: PASSPORT_ISSUER_JWKS_PATH.to_string(),
+        })
     );
 
     let directory = chio_test_support::private_tempdir()?;
@@ -781,8 +861,7 @@ async fn public_routes_refuse_absent_authority_with_a_typed_message() -> TestRes
     )?;
     let (status, body) = fixture.call(&token).await?;
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(String::from_utf8_lossy(&body)
-        .contains("requires a configured authority signing seed that already exists"));
+    assert!(String::from_utf8_lossy(&body).contains(ABSENT_AUTHORITY_SEED));
     assert!(!absent_seed.exists());
     Ok(())
 }
@@ -790,7 +869,11 @@ async fn public_routes_refuse_absent_authority_with_a_typed_message() -> TestRes
 #[tokio::test]
 async fn public_authority_routes_preserve_unsigned_and_unconfigured_contracts() -> TestResult {
     let (mut fixture, authority_db) = PublicAuthorityFixture::provisioned()?;
+    // An unconfigured service has no authority path, enrolled host or
+    // issuance source; a host left without its path is a misconfiguration.
     fixture.state.config.authority_db_path = None;
+    fixture.state.config.sqlite_authority = None;
+    fixture.state.config.capability_issuance = None;
     assert_eq!(fixture.state.config.authority_seed_path, None);
     assert!(fixture.state.authority_keyring.is_none());
     let witness = AuthorityDataWitness::open(&authority_db)?;
@@ -898,7 +981,7 @@ async fn public_authority_routes_publish_rotation_and_lifecycle() -> TestResult 
             installed = Some((chain, kernel));
             Ok(None)
         },
-        &crate::test_keys::capability_signer(AUTHORITY_SEED),
+        &oid4vp_request_signer(AUTHORITY_SEED),
     )?;
     let (chain, kernel) = installed.ok_or("authority chain was not installed")?;
     let writer = fixture
@@ -990,6 +1073,7 @@ async fn public_authority_routes_refuse_a_regressed_clock_and_unsafe_custody() -
     let mut violations = Vec::new();
     {
         let _regressed = chio_test_support::clock::scope_unix_secs(floor_secs - 3_600);
+        violations.extend(uninspected(&fixture, AuthorityRefusal::ClockRegression));
         for call in fixture.calls() {
             let (status, body) = fixture.call(&call).await?;
             violations.extend(unrefused(
@@ -1006,6 +1090,7 @@ async fn public_authority_routes_refuse_a_regressed_clock_and_unsafe_custody() -
     drop(witness);
 
     std::fs::set_permissions(&authority_db, std::fs::Permissions::from_mode(0o644))?;
+    violations.extend(uninspected(&fixture, AuthorityRefusal::UnsafeFile));
     for call in fixture.calls() {
         let (status, body) = fixture.call(&call).await?;
         violations.extend(unrefused(
@@ -1024,6 +1109,7 @@ async fn public_authority_routes_refuse_a_regressed_clock_and_unsafe_custody() -
         fixture.directory.path(),
         std::fs::Permissions::from_mode(0o755),
     )?;
+    violations.extend(uninspected(&fixture, AuthorityRefusal::UnsafeParent));
     for call in fixture.calls() {
         let (status, body) = fixture.call(&call).await?;
         violations.extend(unrefused(

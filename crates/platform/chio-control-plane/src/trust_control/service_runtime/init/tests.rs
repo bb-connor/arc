@@ -359,8 +359,10 @@ fn startup_refuses_a_receipt_history_that_fails_verification(
         Ok(_) => panic!("a receipt history that fails verification must refuse startup"),
         Err(error) => error.to_string(),
     };
+    // Checkpoint projections verify under the pinned Checkpoint keys, so the
+    // writer's seed refuses the history rather than the open itself.
     assert!(
-        error.contains("trust-control receipt store")
+        error.contains("trust-control receipt writer failed startup readiness")
             && error.contains("tree head projection for checkpoint 1 diverges"),
         "{error}"
     );
@@ -591,6 +593,98 @@ mod snapshot_recovery {
         }
     }
 
+    /// Write the private `capability` role seed file of `seed`'s key.
+    fn write_capability_seed(path: &Path, seed: u8) -> TestResult {
+        use std::io::Write;
+        let encoded = chio_keyring::seed_file::RoleSeed::encode(
+            chio_keyring::seed_file::SeedBinding::Role(chio_core::crypto::AuthorityRole::Capability),
+            &[seed; 32],
+        );
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)?;
+        file.write_all(&encoded)?;
+        file.sync_all()?;
+        assert_eq!(
+            crate::load_role_seed(
+                path,
+                crate::SeedBinding::Role(chio_core::crypto::AuthorityRole::Capability),
+            )?
+            .public_key()
+            .as_bytes(),
+            crate::test_keys::public_key(seed).as_bytes()
+        );
+        Ok(())
+    }
+
+    /// The enrolled head `seed` at generation 1. It never signs.
+    struct EnrolledHead(chio_core::crypto::KeyId);
+
+    impl chio_kernel::CapabilityAuthority for EnrolledHead {
+        fn authority_key_id(&self) -> Result<chio_core::crypto::KeyId, chio_kernel::KernelError> {
+            Ok(self.0)
+        }
+
+        fn issue_capability(
+            &self,
+            _subject: &chio_core::crypto::PublicKey,
+            _scope: chio_core::capability::scope::ChioScope,
+            _ttl_seconds: u64,
+        ) -> Result<chio_core::capability::token::CapabilityToken, chio_kernel::KernelError>
+        {
+            Err(chio_kernel::KernelError::UntrustedIssuer)
+        }
+    }
+
+    /// The independent publication of that head: current for its exact key.
+    struct PublishedHead(chio_core::crypto::PublicKey);
+
+    impl crate::issuance::CapabilityRotationGuard for PublishedHead {
+        fn require_current(
+            &self,
+            _slots: &chio_kernel::KernelAuthorities,
+            generation: std::num::NonZeroU64,
+            issuer: &chio_core::crypto::PublicKey,
+        ) -> Result<(), chio_kernel::KernelError> {
+            if generation.get() != 1 || issuer.as_bytes() != self.0.as_bytes() {
+                return Err(chio_kernel::KernelError::UntrustedIssuer);
+            }
+            Ok(())
+        }
+    }
+
+    /// Enroll `seed` as the Capability head of a kernel whose Capability slot
+    /// holds it, and install that custody as `config`'s issuance source. The
+    /// source keeps a weak view: hold the returned kernel for the test.
+    fn enroll_keyring_capability(
+        config: &mut TrustServiceConfig,
+        seed: u8,
+    ) -> Result<chio_kernel::ChioKernel, Box<dyn std::error::Error>> {
+        let inputs = crate::kernel_builder::tests::inputs_with_capability(
+            crate::test_keys::keypair(41),
+            crate::test_keys::keypair(seed),
+        )?;
+        let slots = std::sync::Arc::clone(&inputs.authorities);
+        let kernel = crate::build_kernel_with_clock(
+            crate::kernel_builder::tests::policy_fixture(),
+            inputs,
+            std::sync::Arc::new(chio_security_types::clock::SystemClock),
+        )?;
+        config.capability_issuance = Some(std::sync::Arc::new(
+            crate::issuance::CapabilityIssuanceSource::new(&kernel, move || {
+                crate::issuance::SelectedCapabilityAuthority::new(
+                    std::sync::Arc::clone(&slots),
+                    1,
+                    Box::new(EnrolledHead(crate::test_keys::key_id(seed))),
+                    Box::new(PublishedHead(crate::test_keys::public_key(seed))),
+                )
+            }),
+        ));
+        Ok(kernel)
+    }
+
     #[test]
     fn queued_startup_rejects_republished_receipt_keys_before_reclaim() -> TestResult {
         use chio_kernel::receipt_store::{ReceiptTrustController, ReceiptTrustError};
@@ -704,6 +798,25 @@ mod snapshot_recovery {
     async fn final12_plain_serve_reclaims_before_authority_open_can_refuse() -> TestResult {
         assert_plain_serve_reclaims_before_store_refusal(|config, database| {
             config.authority_db_path = Some(database.to_owned());
+            // An observer host enrolled for the foreign database, so startup
+            // reaches the authority open instead of refusing the bare path.
+            let enrollment = crate::issuance::test_authority_head::seeded_enrollment(
+                "final12-authority",
+                &[CAPABILITY_SEED],
+                100,
+            )
+            .unwrap_or_else(|error| panic!("observer enrollment must build: {error}"));
+            let policy = config
+                .authority_replication_clock_policy()
+                .unwrap_or_else(|error| panic!("replication clock policy must resolve: {error}"));
+            let host = crate::issuance::SqliteAuthorityHost::observer(
+                database.to_owned(),
+                std::sync::Arc::new(chio_security_types::clock::SystemClock),
+                policy,
+                std::sync::Arc::new(enrollment),
+            )
+            .unwrap_or_else(|error| panic!("observer host must build: {error}"));
+            config.sqlite_authority = Some(host);
         })
         .await
     }
@@ -724,9 +837,14 @@ mod snapshot_recovery {
         config.joint_authority_db_path = None;
         config.receipt_db_path = Some(fixture.database.clone());
         config.authority_keyring_config_path = Some(fixture.directory.path().join("keyring.json"));
-        config.authority_seed_path = Some(fixture.directory.path().join("seed"));
+        let seed = fixture.directory.path().join("seed");
+        write_capability_seed(&seed, CAPABILITY_SEED)?;
+        config.authority_seed_path = Some(seed);
         config.authority_keyring_receipt_anchor_root =
             Some(fixture.directory.path().join("anchors"));
+        // The enrolled Capability custody the keyring seed matches, so startup
+        // reaches the anchored receipt store open.
+        let _kernel = enroll_keyring_capability(&mut config, CAPABILITY_SEED)?;
         let error = tokio::time::timeout(
             Duration::from_secs(30),
             super::super::serve_async(config, None, None, None, None, None, None),

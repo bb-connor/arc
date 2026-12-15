@@ -982,7 +982,7 @@ fn oid4vp_verifier_metadata_from_status(
         response_uri: format!("{advertise_url}{PUBLIC_PASSPORT_OID4VP_DIRECT_POST_PATH}"),
         same_device_launch_prefix: format!("{OID4VP_OPENID4VP_SCHEME}?request_uri="),
         jwks_uri: format!("{advertise_url}{OID4VCI_JWKS_PATH}"),
-        request_object_signing_alg_values_supported: vec!["EdDSA".to_string()],
+        request_object_signing_alg_values_supported: vec![chio_credentials::JOSE_ALG_ML_DSA_87.to_string()],
         response_mode: OID4VP_RESPONSE_MODE_DIRECT_POST_JWT.to_string(),
         response_type: OID4VP_RESPONSE_TYPE_VP_TOKEN.to_string(),
         credential_format: CHIO_PASSPORT_SD_JWT_VC_FORMAT.to_string(),

@@ -55,7 +55,7 @@ pub(super) fn start_on_existing_authority(
 mod tests {
     use super::*;
     use crate::durable_admission::payload_maintenance_tests::{
-        configured_kernel, raw_payload_present, receipt_operation, request_with_credentials,
+        raw_payload_present, receipt_operation, request_with_credentials, EnrolledFixture,
     };
     use chio_kernel::tool_outcome::ToolOutcomeStore;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -101,14 +101,11 @@ mod tests {
         let _time = chio_test_support::clock::scope_unix_secs(initial);
         let directory = crate::durable_admission::private_tempdir()?;
         let database = directory.path().join("server-owner.db");
-        let runtime = crate::DurableAdmissionRuntime::open_with_clock(
-            &database,
-            &crate::test_keys::durable_kernel_keypair().public_key(),
-            chio_test_support::clock::clock(),
-        )?;
+        let fixture = EnrolledFixture::new()?;
+        let runtime = fixture.open(&database)?;
         let authority = runtime.local_authority_store().ok_or("missing authority")?;
         let calls = Arc::new(AtomicU64::new(0));
-        let kernel = configured_kernel(&runtime, calls.clone())?;
+        let kernel = fixture.configured_kernel(&runtime, calls.clone())?;
         let request = request_with_credentials(
             &kernel,
             &crate::test_keys::durable_kernel_keypair(),
@@ -155,12 +152,8 @@ mod tests {
         drop(kernel);
         drop(authority);
         drop(runtime);
-        let reopened = crate::DurableAdmissionRuntime::open_with_clock(
-            &database,
-            &crate::test_keys::durable_kernel_keypair().public_key(),
-            chio_test_support::clock::clock(),
-        )?;
-        let recovered = configured_kernel(&reopened, calls.clone())?;
+        let reopened = fixture.open(&database)?;
+        let recovered = fixture.configured_kernel(&reopened, calls.clone())?;
         let replay = recovered.evaluate_tool_call_blocking(&request)?;
         assert_eq!(replay.receipt.id, response.receipt.id);
         assert_eq!(calls.load(Ordering::SeqCst), 1);

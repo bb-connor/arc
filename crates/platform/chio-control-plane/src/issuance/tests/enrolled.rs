@@ -6,7 +6,7 @@ use super::{
     MonetaryAmount, Operation, TierScopeCeiling, ToolGrant,
 };
 use crate::policy;
-use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey, RoleSigner};
+use chio_core::crypto::{AuthorityRole, DisjointRoleKeys, PublicKey, RoleKeyResolver, RoleSigner};
 use chio_core::receipt::{
     body::ChioReceiptBody, decision::ToolCallAction, metadata::ReceiptAttributionMetadata,
 };
@@ -31,6 +31,15 @@ pub(super) fn historical_pin() -> PublicKey {
 
 pub(super) fn historical_signer() -> RoleSigner {
     crate::test_keys::capability_signer(HISTORICAL)
+}
+
+/// The pinned Capability issuers the receipt store verifies lineage under:
+/// the historical issuer only.
+pub(super) fn capability_issuers() -> std::sync::Arc<dyn RoleKeyResolver + Send + Sync> {
+    std::sync::Arc::new(crate::test_keys::pins(&[(
+        AuthorityRole::Capability,
+        HISTORICAL,
+    )]))
 }
 
 /// The independent Receipt enrollment, with the controller that can withdraw it.

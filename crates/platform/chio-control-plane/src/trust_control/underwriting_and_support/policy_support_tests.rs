@@ -8,7 +8,11 @@ fn capability_budget_report_reads_all_matching_rows_before_display_limit(
         directory.path().join("receipts.db"),
         crate::test_keys::receipt_trust(&[crate::test_keys::public_key(71)])
             .map_err(|error| error.to_string())?,
-    )?;
+    )?
+    .with_export_signer_keys(std::sync::Arc::new(crate::test_keys::pins(&[(
+        chio_core::crypto::AuthorityRole::Capability,
+        72,
+    )])));
     let budgets = SqliteBudgetStore::open(directory.path().join("budgets.db"))?;
     for (capability, grant) in [("cap-a", 0), ("cap-a", 1), ("cap-b", 0)] {
         assert!(budgets.try_increment(capability, grant, None)?);

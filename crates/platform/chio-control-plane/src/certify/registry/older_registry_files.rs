@@ -136,7 +136,10 @@ fn older_files_persist_a_revocation_exactly_when_the_rewrite_fits_the_read_cap()
         let path = directory.path().join("certifications.json");
         write_older_file(shape, &path)?;
         let mut registry = CertificationRegistry::load(&path)?;
-        let ids: Vec<String> = registry.artifacts.keys().take(16).cloned().collect();
+        // Every shape stops at its expected count or refusal. A PQ-signed
+        // fresh entry leaves room for more than a fixed handful of
+        // revocations, so the slack shape needs every record available.
+        let ids: Vec<String> = registry.artifacts.keys().cloned().collect();
         let mut persisted = Vec::new();
         let mut refused = None;
         let mut growth = 0;
