@@ -61,6 +61,7 @@ chio-file-custody = { workspace = true }
 workspace = true
 
 [dev-dependencies]
+chio-kernel = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 chio-tls = { workspace = true }
 chio-pki = { workspace = true, features = ["fixtures"] }

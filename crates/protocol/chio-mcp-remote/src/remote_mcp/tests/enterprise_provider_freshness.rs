@@ -157,7 +157,7 @@ impl Fixture {
         let keypair = Keypair::generate();
         let mut config = test_remote_config();
         config.auth_token = None;
-        config.auth_jwt_public_key = Some(keypair.public_key().to_hex());
+        config.auth_jwt_public_key = Some(keypair.public_key().to_text());
         config.auth_jwt_issuer = Some(ISSUER.to_string());
         config.auth_jwt_audience = Some("chio-mcp".to_string());
         config.enterprise_providers_file = Some(path.clone());

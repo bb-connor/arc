@@ -1067,10 +1067,10 @@ mod tests {
                 })),
                 trust_level: TrustLevel::Mediated,
                 tenant_id: None,
-                kernel_key: keypair.public_key(),
-                bbs_projection_version: None,
+                signer: keypair.public_key().id(),
+                subject: None,
             },
-            keypair,
+            &keypair.signer,
         )?;
         Ok(
             json!({"jsonrpc":"2.0","id":1,"result":{"_meta":{"chioEvidence":{
@@ -1084,7 +1084,8 @@ mod tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let (directory, path) = crate::tests::private_test_session_database("credential-delivery");
         let lease = crate::tests::acquire_test_session_store(&path);
-        let keypair = Keypair::generate();
+        let keys = crate::tests::test_kernel_keys()?;
+        let keypair = keys.receipt;
         let mut credential = record();
         let message = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
             "name":"write_file","arguments":{"path":"/workspace/one"},"_meta":{"chioRequestId":"logical-one"}}});
@@ -1100,7 +1101,7 @@ mod tests {
             false,
         )?;
         assert!(verified_completed_response(&keypair, &pending, &completed));
-        let delivered = finish_at(&path, &keypair, &pending, &completed).map_err(|_| "complete")?;
+        let delivered = finish_at(&path, &keypair, &keys.kernel, &pending, &completed).map_err(|_| "complete")?;
         let acknowledgement: DeliveryAcknowledgement =
             serde_json::from_value(delivered["result"]["_meta"]["chioDelivery"].clone())?;
         assert_eq!(acknowledgement.acknowledgement.len(), 43);
@@ -1153,7 +1154,8 @@ mod tests {
         let (directory, path) =
             crate::tests::private_test_session_database("credential-tool-error");
         let lease = crate::tests::acquire_test_session_store(&path);
-        let keypair = Keypair::generate();
+        let keys = crate::tests::test_kernel_keys()?;
+        let keypair = keys.receipt;
         let credential = record();
         let message = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
             "name":"write_file","arguments":{"path":"/outside-resource"},"_meta":{"chioRequestId":"tool-error"}}});
@@ -1177,7 +1179,7 @@ mod tests {
             &pending,
             &json!({"error":{"code":-32603}})
         ));
-        let delivered = finish_at(&path, &keypair, &pending, &response).map_err(|_| "finish")?;
+        let delivered = finish_at(&path, &keypair, &keys.kernel, &pending, &response).map_err(|_| "finish")?;
         assert_eq!(
             delivered["result"]["_meta"]["chioEvidence"]["output"]["isError"],
             true
@@ -1207,7 +1209,8 @@ mod tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let (directory, path) = crate::tests::private_test_session_database("credential-pending");
         let lease = crate::tests::acquire_test_session_store(&path);
-        let keypair = Keypair::generate();
+        let keys = crate::tests::test_kernel_keys()?;
+        let keypair = keys.receipt;
         let mut credential = record();
         let message = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
             "name":"write_file","arguments":{"path":"/workspace/one"},"_meta":{"chioRequestId":"logical-one"}}});
@@ -1239,7 +1242,8 @@ mod tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let (directory, path) = crate::tests::private_test_session_database("credential-replay");
         let lease = crate::tests::acquire_test_session_store(&path);
-        let keypair = Keypair::generate();
+        let keys = crate::tests::test_kernel_keys()?;
+        let keypair = keys.receipt;
         let credential = record();
         let message = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
             "name":"write_file","arguments":{"path":"/workspace/one"},"_meta":{"chioRequestId":"logical-one"}}});
@@ -1273,11 +1277,12 @@ mod tests {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let (directory, path) = crate::tests::private_test_session_database("credential-record");
         let lease = crate::tests::acquire_test_session_store(&path);
-        let keypair = Keypair::generate();
+        let keys = crate::tests::test_kernel_keys()?;
+        let keypair = keys.receipt;
         let record = record();
         persist_record(&path, &keypair, &record)?;
         assert!(load_record(&path, &keypair, &record.token_hash)?.is_some());
-        assert!(load_record(&path, &Keypair::generate(), &record.token_hash)?.is_none());
+        assert!(load_record(&path, &crate::tests::test_kernel_keys()?.receipt, &record.token_hash)?.is_none());
         assert!(load_record(&path, &keypair, "wrong-token")?.is_none());
         let mut substituted = record.clone();
         substituted.allowed_tools.push("move_file".to_owned());

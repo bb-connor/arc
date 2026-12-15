@@ -94,7 +94,8 @@ mod tests {
         let directory = chio_test_support::private_tempdir()?;
         let path = directory.path().join("sessions.sqlite3");
         let _lease = crate::tests::acquire_test_session_store(&path);
-        let keypair = Keypair::generate();
+        let keys = crate::tests::test_kernel_keys()?;
+        let keypair = keys.receipt;
         let credential = super::super::tests::record();
         let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
             "name":"write_file","arguments":{},"_meta":{"chioRequestId":"disconnected-inbox"}}});
@@ -177,7 +178,8 @@ mod tests {
         let directory = chio_test_support::private_tempdir()?;
         let path = directory.path().join("sessions.sqlite3");
         let _lease = crate::tests::acquire_test_session_store(&path);
-        let keypair = Keypair::generate();
+        let keys = crate::tests::test_kernel_keys()?;
+        let keypair = keys.receipt;
         let credential = super::super::tests::record();
         let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
             "name":"write_file","arguments":{},"_meta":{"chioRequestId":"same-logical-call"}}});
@@ -211,7 +213,8 @@ mod tests {
             let directory = chio_test_support::private_tempdir()?;
             let path = directory.path().join("sessions.sqlite3");
             let _lease = crate::tests::acquire_test_session_store(&path);
-            let keypair = Keypair::generate();
+            let keys = crate::tests::test_kernel_keys()?;
+        let keypair = keys.receipt;
             let credential = super::super::tests::record();
             let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
                 "name":"write_file","arguments":{},"_meta":{"chioRequestId":"retained-outcome"}}});

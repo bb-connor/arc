@@ -28,7 +28,7 @@ fn decimal_leaf(mut value: &Value, depth: usize) -> Option<f64> {
 }
 
 /// Mirror a nested decimal tool output into the MCP result and its signed evidence.
-fn nested_event(keypair: &Keypair, completed: &Value, depth: usize) -> (Value, Value) {
+fn nested_event(keypair: &KernelReceiptSigner, completed: &Value, depth: usize) -> (Value, Value) {
     let output =
         json!({"content": [], "structuredContent": nested_decimal(depth), "isError": false});
     let signed: ChioReceipt =
@@ -36,7 +36,7 @@ fn nested_event(keypair: &Keypair, completed: &Value, depth: usize) -> (Value, V
             .unwrap();
     let mut body = signed.body();
     body.content_hash = sha256_hex(&canonical_json_bytes(&output).unwrap());
-    let receipt = ChioReceipt::sign(body, keypair).unwrap();
+    let receipt = ChioReceipt::sign(body, &keypair.signer).unwrap();
     let mut event = completed.clone();
     event["result"]["content"] = output["content"].clone();
     event["result"]["structuredContent"] = output["structuredContent"].clone();
@@ -48,18 +48,18 @@ fn nested_event(keypair: &Keypair, completed: &Value, depth: usize) -> (Value, V
 
 /// Extend the genuinely signed output and mirror the adapter's MCP-shaped
 /// projection. Receipt identity, capability, request and admission checks remain.
-fn signed_extension(keypair: &Keypair, completed: &Value, field: &str, value: Value) -> Value {
+fn signed_extension(keypair: &KernelReceiptSigner, completed: &Value, field: &str, value: Value) -> Value {
     let signed: ChioReceipt =
         serde_json::from_value(completed["result"]["_meta"]["chioEvidence"]["receipt"].clone())
             .unwrap();
-    assert_eq!(signed.kernel_key, keypair.public_key());
-    assert!(signed.verify_integrity_embedded_key().unwrap());
+    assert_eq!(signed.signer, keypair.public_key().id());
+    assert!(signed.verify_signature(&keypair.public_key()).unwrap());
     let mut output = completed["result"]["_meta"]["chioEvidence"]["output"].clone();
     assert!(output["content"].is_array() && output["isError"].is_boolean());
     output[field] = value;
     let mut body = signed.body();
     body.content_hash = sha256_hex(&canonical_json_bytes(&output).unwrap());
-    let receipt = ChioReceipt::sign(body, keypair).unwrap();
+    let receipt = ChioReceipt::sign(body, &keypair.signer).unwrap();
     let mut event = completed.clone();
     // The existing value_to_tool_result branch clones an MCP-shaped object.
     // These fixtures already contain content and isError, so no defaults or
@@ -152,11 +152,12 @@ fn persisted_rows(path: &FsPath, session_id: &str, request_id: &str) -> (StoredR
 
 #[cfg(target_os = "linux")]
 #[test]
-fn delivery_writer_refuses_unreadable_depth_before_replacing_pending_rows() {
+fn delivery_writer_refuses_unreadable_depth_before_replacing_pending_rows() -> Result<(), Box<dyn std::error::Error>> {
     let directory = chio_test_support::private_tempdir().unwrap();
     let path = directory.path().join("sessions.sqlite3");
     let _lease = crate::tests::acquire_test_session_store(&path);
-    let keypair = Keypair::generate();
+    let keys = crate::tests::test_kernel_keys()?;
+    let keypair = keys.receipt;
     let credential = record();
     let request = request();
     let Ok(CallReservation::Pending(pending)) =
@@ -186,7 +187,7 @@ fn delivery_writer_refuses_unreadable_depth_before_replacing_pending_rows() {
 
     let rows_before = persisted_rows(&path, &credential.session_id, &pending.request_id);
     let pending_before = serde_json::to_value(&*pending).unwrap();
-    let refusal = match finish_at(&path, &keypair, &pending, &event) {
+    let refusal = match finish_at(&path, &keypair, &keys.kernel, &pending, &event) {
         Ok(_) => panic!(
             "delivery wrapper committed a row the native reader cannot reopen \
              (structuredContent depth {depth})"
@@ -238,15 +239,17 @@ fn delivery_writer_refuses_unreadable_depth_before_replacing_pending_rows() {
         persisted_rows(&path, &credential.session_id, &pending.request_id),
         rows_before
     );
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn delivery_writer_accepts_deepest_readable_row_with_decimal_output() {
+fn delivery_writer_accepts_deepest_readable_row_with_decimal_output() -> Result<(), Box<dyn std::error::Error>> {
     let directory = chio_test_support::private_tempdir().unwrap();
     let path = directory.path().join("sessions.sqlite3");
     let _lease = crate::tests::acquire_test_session_store(&path);
-    let keypair = Keypair::generate();
+    let keys = crate::tests::test_kernel_keys()?;
+    let keypair = keys.receipt;
     let credential = record();
     let request = request();
     let Ok(CallReservation::Pending(pending)) =
@@ -267,7 +270,7 @@ fn delivery_writer_accepts_deepest_readable_row_with_decimal_output() {
     });
     let (event, output) = nested_event(&keypair, &completed, depth);
     assert!(verified_completed_response(&keypair, &pending, &event));
-    let delivered = finish_at(&path, &keypair, &pending, &event)
+    let delivered = finish_at(&path, &keypair, &keys.kernel, &pending, &event)
         .unwrap_or_else(|_| panic!("persist the deepest readable completed delivery"));
 
     let connection = open_db(&path).unwrap();
@@ -323,15 +326,17 @@ fn delivery_writer_accepts_deepest_readable_row_with_decimal_output() {
         reserve_at(&path, &keypair, &credential, &next, unix_now()),
         Ok(CallReservation::Pending(_))
     ));
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn delivery_writer_refuses_event_sized_outcome_before_replacing_pending_rows() {
+fn delivery_writer_refuses_event_sized_outcome_before_replacing_pending_rows() -> Result<(), Box<dyn std::error::Error>> {
     let directory = chio_test_support::private_tempdir().unwrap();
     let path = directory.path().join("sessions.sqlite3");
     let _lease = crate::tests::acquire_test_session_store(&path);
-    let keypair = Keypair::generate();
+    let keys = crate::tests::test_kernel_keys()?;
+    let keypair = keys.receipt;
     let credential = record();
     let request = request();
     let Ok(CallReservation::Pending(pending)) =
@@ -367,7 +372,7 @@ fn delivery_writer_refuses_event_sized_outcome_before_replacing_pending_rows() {
     );
     assert!(verified_completed_response(&keypair, &pending, &response));
     assert!(
-        finish_at(&path, &keypair, &pending, &response).is_err(),
+        finish_at(&path, &keypair, &keys.kernel, &pending, &response).is_err(),
         "delivery wrapper committed a row beyond the strict reopen limit"
     );
     let connection = open_db(&path).unwrap();
@@ -385,15 +390,17 @@ fn delivery_writer_refuses_event_sized_outcome_before_replacing_pending_rows() {
         .unwrap();
     assert!(encoded.len() <= MAX_SESSION_JSON_BYTES);
     assert!(retained.response.is_none());
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
 #[test]
-fn delivery_writer_preserves_decoded_decimal_native_replay_and_acknowledgement() {
+fn delivery_writer_preserves_decoded_decimal_native_replay_and_acknowledgement() -> Result<(), Box<dyn std::error::Error>> {
     let directory = chio_test_support::private_tempdir().unwrap();
     let path = directory.path().join("sessions.sqlite3");
     let _lease = crate::tests::acquire_test_session_store(&path);
-    let keypair = Keypair::generate();
+    let keys = crate::tests::test_kernel_keys()?;
+    let keypair = keys.receipt;
     let credential = record();
     let request = request();
     let Ok(CallReservation::Pending(pending)) =
@@ -415,7 +422,7 @@ fn delivery_writer_preserves_decoded_decimal_native_replay_and_acknowledgement()
         crate::input::document::<Value>(br#"[0.50,21.0,1e-05,18446744073709551615]"#, 1024)
             .unwrap(),
     );
-    let delivered = finish_at(&path, &keypair, &pending, &response)
+    let delivered = finish_at(&path, &keypair, &keys.kernel, &pending, &response)
         .unwrap_or_else(|_| panic!("persist completed delivery"));
     let connection = open_db(&path).unwrap();
     let retained = read_latch(&connection, &keypair, &credential.session_id)
@@ -438,4 +445,5 @@ fn delivery_writer_preserves_decoded_decimal_native_replay_and_acknowledgement()
         serde_json::from_value(delivered["result"]["_meta"]["chioDelivery"].clone()).unwrap();
     acknowledge_at(&path, &keypair, &credential, &acknowledgement)
         .unwrap_or_else(|_| panic!("acknowledge persisted delivery"));
+    Ok(())
 }
