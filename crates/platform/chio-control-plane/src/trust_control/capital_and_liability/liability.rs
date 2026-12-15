@@ -1460,8 +1460,9 @@ mod roster_enforcement {
         } else {
             CAPABILITY_SEED
         };
-        SignedExportEnvelope::sign(body, &test_keys::schema_signer(seed, T::SCHEMA_ID))
-            .test_unwrap("sign export")
+        let signer =
+            test_keys::schema_signer(seed, T::SCHEMA_ID).test_unwrap("fixture schema signer");
+        SignedExportEnvelope::sign(body, &signer).test_unwrap("sign export")
     }
 
     /// The runtime authority the fixtures are signed under.
@@ -1483,7 +1484,8 @@ mod roster_enforcement {
         }
 
         fn keys(&self) -> LiabilityVerificationKeys<'_> {
-            let capability = test_keys::pins(&[(AuthorityRole::Capability, CAPABILITY_SEED)]);
+            let capability = test_keys::pins(&[(AuthorityRole::Capability, CAPABILITY_SEED)])
+                .test_unwrap("capability pins");
             LiabilityVerificationKeys::new(
                 Box::new(capability),
                 &self.attestation,
@@ -2171,6 +2173,7 @@ mod roster_enforcement {
 
     fn capability_only() -> DisjointRoleKeys {
         test_keys::pins(&[(AuthorityRole::Capability, CAPABILITY_SEED)])
+            .test_unwrap("capability pins")
     }
 
     #[test]

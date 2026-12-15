@@ -7,6 +7,7 @@ use super::{
     validate_injected_joint_authority_store, ReceiptWriterStartup, ServiceReceiptStoreKeys,
     SqliteAuthorityStore, SqliteReceiptStore, TrustServiceConfig,
 };
+use chio_test_support::prelude::TestResultOk;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -270,25 +271,26 @@ fn signed_receipt(
             signer: crate::test_keys::key_id(RECEIPT_SEED),
             subject: None,
         },
-        &crate::test_keys::role_signer(
-            RECEIPT_SEED,
-            chio_core::crypto::AuthorityRole::Receipt,
-        ),
+        &crate::test_keys::role_signer(RECEIPT_SEED, chio_core::crypto::AuthorityRole::Receipt),
     )?)
 }
 
 /// The `Checkpoint` pins of the startup history.
 fn checkpoint_pins() -> std::sync::Arc<dyn chio_core::crypto::RoleKeyResolver + Send + Sync> {
-    std::sync::Arc::new(crate::test_keys::pins(&[(
-        chio_core::crypto::AuthorityRole::Checkpoint,
-        CHECKPOINT_SEED,
-    )]))
+    std::sync::Arc::new(
+        crate::test_keys::pins(&[(
+            chio_core::crypto::AuthorityRole::Checkpoint,
+            CHECKPOINT_SEED,
+        )])
+        .test_expect("checkpoint pins"),
+    )
 }
 
 /// A service config whose checkpoint keys file pins `CHECKPOINT_SEED`.
 fn checkpoint_pinned_config(directory: &Path) -> TrustServiceConfig {
     let pins = directory.join("trusted-checkpoint-keys.json");
-    crate::test_keys::write_pinned_key_file(&pins, &[CHECKPOINT_SEED]);
+    crate::test_keys::write_pinned_key_file(&pins, &[CHECKPOINT_SEED])
+        .test_expect("write checkpoint pin file");
     let mut config = test_config(directory.join("unused-joint.sqlite3"));
     config.joint_authority_db_path = None;
     config.trusted_checkpoint_keys_file = Some(pins);
