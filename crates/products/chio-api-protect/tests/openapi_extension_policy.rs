@@ -1,4 +1,5 @@
-use chio_api_protect::{ProtectConfig, ProtectError, ProtectProxy};
+use chio_api_protect::{ProtectConfig, ProtectError, ProtectProxy, ProtectRoleCustody};
+use chio_core_types::crypto::Keypair;
 use chio_http_core::HttpMethod;
 use chio_openapi::PolicyDecision;
 use std::{
@@ -44,8 +45,46 @@ fn f069_actual_route_loader_refuses_invalid_authority_extensions() {
     }
 }
 
+/// Write one private seed per sidecar role and return the custody enrolling them.
+fn role_custody(dir: &std::path::Path) -> Result<ProtectRoleCustody, Box<dyn Error>> {
+    use std::io::Write as _;
+    std::fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    let mut keys = Vec::new();
+    for (role, seed) in [
+        ("receipt", 0x71u8),
+        ("dispatch", 0x72),
+        ("capability", 0x73),
+    ] {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let hex: String = std::iter::repeat_n(format!("{seed:02x}"), 32).collect();
+        options
+            .open(dir.join(format!("{role}.seed")))?
+            .write_all(format!("chio-seed.v1 {role} {hex}\n").as_bytes())?;
+        keys.push(Keypair::from_seed(&[seed; 32]).public_key());
+    }
+    let [receipt, dispatch, capability]: [_; 3] = keys.try_into().map_err(|_| "three role keys")?;
+    Ok(ProtectRoleCustody {
+        seed_dir: dir.to_path_buf(),
+        receipt,
+        dispatch,
+        capability,
+    })
+}
+
 #[tokio::test]
 async fn f069_invalid_extension_never_activates_issuance_or_proxy_listener() -> TestResult {
+    let directory = tempfile::tempdir()?;
     let observed = Arc::new(AtomicBool::new(false));
     let captured = Arc::clone(&observed);
     let config = ProtectConfig {
@@ -60,8 +99,7 @@ async fn f069_invalid_extension_never_activates_issuance_or_proxy_listener() -> 
         allow_ephemeral_receipts: true,
         sidecar_control_token: Some("F069-local-test-control".into()),
         receipt_retention: None,
-        signer_seed_file: None,
-        signer_seed_hex: None,
+        role_custody: Some(role_custody(&directory.path().join("seeds"))?),
         trusted_capability_issuers: Vec::new(),
         dpop_replay_authority: None,
         approval: None,

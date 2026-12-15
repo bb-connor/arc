@@ -10,16 +10,13 @@ use std::sync::Arc;
 use chio_arena::{
     load_scenario, shared_kernel_bindings, ArenaRuntime, KernelStepRequest, ScenarioVerdict,
 };
-use chio_core::{
-    capability::scope::{ChioScope, Operation, ToolGrant},
-    Keypair,
-};
+use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection,
-    DEFAULT_CHECKPOINT_BATCH_SIZE, DEFAULT_MAX_STREAM_DURATION_SECS,
-    DEFAULT_MAX_STREAM_TOTAL_BYTES,
+    ChioKernel, KernelError, NestedFlowBridge, ToolCallRequest, ToolServerConnection,
 };
 use serde_json::json;
+
+mod support;
 
 const TWO_AGENT_PATH: &str = "../../../arena/scenarios/multi/two_agent_tool_exchange.toml";
 const THREE_AGENT_PATH: &str =
@@ -51,7 +48,7 @@ async fn run_reference_scenario(
     let mut requests = Vec::with_capacity(scenario.steps.len());
     for step in &scenario.steps {
         let capability = kernel.issue_capability(
-            &Keypair::generate().public_key(),
+            &support::subject(),
             ChioScope {
                 grants: vec![ToolGrant {
                     server_id: step.server.clone(),
@@ -112,7 +109,7 @@ async fn run_reference_scenario(
 }
 
 fn build_kernel() -> Result<ChioKernel, Box<dyn std::error::Error>> {
-    let mut kernel = ChioKernel::new(kernel_config());
+    let mut kernel = support::kernel()?;
     kernel.register_tool_server(Box::new(EchoServer {
         id: "filesystem".to_string(),
     }));
@@ -143,26 +140,5 @@ impl ToolServerConnection for EchoServer {
             "tool": tool_name,
             "echo": arguments,
         }))
-    }
-}
-
-fn kernel_config() -> KernelConfig {
-    KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 5,
-        policy_hash: "arena-test-policy".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
     }
 }

@@ -69,6 +69,7 @@ impl ArenaRuntime {
                     step_id: step.id.clone(),
                     expected: step.expect_verdict,
                     actual: verdict,
+                    reason: response.reason,
                 });
             }
             receipts.push(ArenaReceipt {
@@ -157,6 +158,7 @@ impl ArenaRuntime {
                     step_id: step.step_id.clone(),
                     expected: scenario_step.expect_verdict,
                     actual: verdict,
+                    reason: response.reason,
                 });
             }
             receipts.push(ArenaReceipt {
@@ -220,11 +222,16 @@ pub enum ArenaRuntimeError {
     RequestCountMismatch { requests: usize, steps: usize },
     #[error("runtime request step {actual} does not match scenario step {expected}")]
     StepMismatch { expected: String, actual: String },
-    #[error("runtime step {step_id} produced verdict {actual:?}, expected {expected:?}")]
+    #[error(
+        "runtime step {step_id} produced verdict {actual:?}, expected {expected:?}: {}",
+        reason.as_deref().unwrap_or("no kernel reason")
+    )]
     UnexpectedVerdict {
         step_id: String,
         expected: ScenarioVerdict,
         actual: ScenarioVerdict,
+        /// The kernel's stated reason for the verdict, when it gave one.
+        reason: Option<String>,
     },
     #[error("kernel evaluation failed: {0}")]
     Kernel(#[from] chio_kernel::KernelError),
@@ -291,7 +298,7 @@ fn response_was_rewritten(response: &ToolCallResponse) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use chio_core::crypto::{sha256_hex, Keypair};
+    use chio_core::crypto::{sha256_hex, AuthorityRole, Keypair, RoleSigner, Signer};
     use chio_core::receipt::{
         body::ChioReceipt, body::ChioReceiptBody, decision::Decision, decision::ToolCallAction,
         kinds::TrustLevel,
@@ -324,7 +331,10 @@ mod tests {
     fn response_with_metadata(
         metadata: Option<serde_json::Value>,
     ) -> Result<ToolCallResponse, Box<dyn std::error::Error>> {
-        let keypair = Keypair::generate();
+        let signer = RoleSigner::new(
+            AuthorityRole::Receipt,
+            Arc::new(Keypair::from_seed(&[0xa1; 32])),
+        );
         let action = ToolCallAction::from_parameters(json!({"path": "/tmp/chio-arena.txt"}))?;
         let receipt = ChioReceipt::sign(
             ChioReceiptBody {
@@ -347,10 +357,10 @@ mod tests {
                 metadata,
                 trust_level: TrustLevel::default(),
                 tenant_id: None,
-                kernel_key: keypair.public_key(),
-                bbs_projection_version: None,
+                signer: signer.public_key()?.id(),
+                subject: None,
             },
-            &keypair,
+            &signer,
         )?;
         Ok(ToolCallResponse {
             request_id: "arena-request-1".to_string(),

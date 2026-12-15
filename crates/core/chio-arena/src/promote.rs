@@ -6,9 +6,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use chio_core::canonical_json_bytes;
-use chio_core::crypto::sha256_hex;
+use chio_core::crypto::{sha256_hex, RoleKeyResolver, RoleSigner, Signer};
 use chio_replay_corpus::{write_fixture, ByteSizes, WriterError};
-use chio_tee_frame::{Frame, FrameError, FrameInputs, Otel, Provenance, Upstream, UpstreamSystem};
+use chio_tee_frame::{
+    sign_frame_body, verify_tenant_sig, FrameError, FrameInputs, Otel, Provenance, UnsignedFrame,
+    Upstream, UpstreamSystem, VerifiedFrame,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::runtime::{ArenaReceipt, ArenaRun};
@@ -123,6 +126,9 @@ pub enum PromoteError {
     /// TEE frame build failed.
     #[error("arena frame failed validation: {0}")]
     Frame(#[from] FrameError),
+    /// The CaptureFrame signer could not name its key.
+    #[error("arena capture signer is unavailable: {0}")]
+    CaptureSigner(#[source] chio_core::Error),
     /// Fixture writer failed.
     #[error("fixture write failed: {0}")]
     Writer(#[from] WriterError),
@@ -146,11 +152,24 @@ pub enum PromoteError {
     ZeroCap,
 }
 
-/// Write a replay-compatible bundle plus `arena.json`.
+/// The CaptureFrame signer for promoted frames and the independently pinned
+/// CaptureFrame keys every frame must verify under before it is written.
+#[derive(Clone, Copy)]
+pub struct ArenaCaptureAuthority<'a> {
+    /// Signs each frame body under the CaptureFrame role.
+    pub signer: &'a RoleSigner,
+    /// Operator-pinned CaptureFrame keys, never derived from `signer`.
+    pub pins: &'a dyn RoleKeyResolver,
+}
+
+/// Write a replay-compatible bundle plus `arena.json`. Every frame is signed
+/// by `capture.signer` and verified under `capture.pins` before any file is
+/// written.
 pub fn write_arena_bundle(
     dir: impl AsRef<Path>,
     scenario: &Scenario,
     run: &ArenaRun,
+    capture: ArenaCaptureAuthority<'_>,
 ) -> Result<ArenaBundleSummary, PromoteError> {
     let dir = dir.as_ref();
     if scenario.id != run.scenario_id {
@@ -169,7 +188,7 @@ pub fn write_arena_bundle(
         .receipts
         .iter()
         .enumerate()
-        .map(|(index, receipt)| frame_from_receipt(index, scenario, receipt))
+        .map(|(index, receipt)| frame_from_receipt(index, scenario, receipt, capture))
         .collect::<Result<Vec<_>, _>>()?;
     let fixture = write_fixture(dir, frames)?;
     let manifest = ArenaManifestBundle {
@@ -206,7 +225,8 @@ fn frame_from_receipt(
     index: usize,
     scenario: &Scenario,
     receipt: &ArenaReceipt,
-) -> Result<Frame, PromoteError> {
+    capture: ArenaCaptureAuthority<'_>,
+) -> Result<VerifiedFrame, PromoteError> {
     let receipt_bytes = canonical_json_bytes(&receipt.receipt)?;
     let arena_receipt_bytes = canonical_json_bytes(receipt)?;
     let invocation = serde_json::json!({
@@ -215,7 +235,7 @@ fn frame_from_receipt(
         "request_id": receipt.request_id,
         "receipt_id": receipt.receipt.id,
     });
-    Frame::build(FrameInputs {
+    let unsigned = UnsignedFrame::build(FrameInputs {
         event_id: format!("01ARENA000{index:016}"),
         ts: scenario.virtual_clock_start.clone(),
         tee_id: "arena-p1".to_string(),
@@ -238,9 +258,16 @@ fn frame_from_receipt(
         verdict: frame_verdict(receipt.verdict),
         deny_reason: frame_deny_reason(receipt),
         would_have_blocked: receipt.verdict != ScenarioVerdict::Allow,
-        tenant_sig: format!("ed25519:{}", "A".repeat(86)),
     })
-    .map_err(PromoteError::Frame)
+    .map_err(FrameError::from)?;
+    let tenant = capture
+        .signer
+        .public_key()
+        .map_err(PromoteError::CaptureSigner)?
+        .id();
+    let signed = sign_frame_body(unsigned, capture.signer).map_err(FrameError::from)?;
+    verify_tenant_sig(signed, tenant, capture.pins)
+        .map_err(|error| PromoteError::Frame(error.into()))
 }
 
 fn frame_verdict(verdict: ScenarioVerdict) -> chio_tee_frame::Verdict {

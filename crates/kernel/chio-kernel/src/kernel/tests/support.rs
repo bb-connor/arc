@@ -364,6 +364,18 @@ pub(super) fn set_capability_trust_root_for_scope(kernel: &ChioKernel, policy_sc
         .expect("install test policy for the selected Capability issuer");
 }
 
+/// Pin `scope` as the operator policy for the local Capability issuer, then
+/// issue a plain capability for exactly that scope. A later pin replaces it.
+pub(super) fn make_pinned_capability(
+    kernel: &ChioKernel,
+    subject_kp: &Keypair,
+    scope: ChioScope,
+    ttl: u64,
+) -> CapabilityToken {
+    set_capability_trust_root_for_scope(kernel, &scope);
+    make_capability(kernel, subject_kp, scope, ttl)
+}
+
 pub(super) fn make_chain_bound_capability(
     snapshot: &KernelAuthoritySnapshot,
     id: &str,

@@ -8,11 +8,12 @@ use chio_core_types::{canonical_json_bytes, Hash};
 use rusqlite::{params, Connection, Transaction};
 
 use crate::gossip::Archive;
-use crate::sync::VerifiedKeyLog;
+use crate::seal::SealedHead;
+use crate::sync::{RetainedKeyLog, VerifiedKeyLog};
 use crate::{
     verify_retained_history, verify_sync_update, KeyLogPin, KeyLogPolicy, KeyLogSyncResponse,
-    KeyringError, LogPosition, Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint,
-    SignedKeyLogEvent, MAX_CANONICAL_RECORD_BYTES,
+    KeyringError, Result, SignedKeyActivationCommit, SignedKeyLogCheckpoint, SignedKeyLogEvent,
+    MAX_CANONICAL_RECORD_BYTES,
 };
 
 pub(crate) struct StoredHistory {
@@ -202,7 +203,7 @@ impl StoredHistory {
         &self,
         policy: &KeyLogPolicy,
         now: u64,
-        sealed_through: Option<LogPosition>,
+        sealed_through: Option<SealedHead>,
     ) -> Result<Option<VerifiedKeyLog>> {
         let Some(pin) = &self.pin else {
             return Ok(None);
@@ -229,12 +230,14 @@ impl StoredHistory {
         response: &KeyLogSyncResponse,
         policy: &KeyLogPolicy,
         now: u64,
-        sealed_through: Option<LogPosition>,
+        sealed_through: Option<SealedHead>,
     ) -> Result<VerifiedKeyLog> {
         verify_sync_update(
-            &self.events,
-            &self.checkpoints,
-            &self.commits,
+            RetainedKeyLog {
+                events: &self.events,
+                checkpoints: &self.checkpoints,
+                activation_commits: &self.commits,
+            },
             response,
             policy,
             now,
@@ -299,6 +302,75 @@ impl StoredHistory {
         {
             return Err(KeyringError::StateInvariant(
                 "retained history differs from verified page",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl StoredHistory {
+    /// Discard the retained checkpoints, events and activation commits from
+    /// checkpoint `sequence` on, and move the pin back to the checkpoint
+    /// before it. Only a verifier drops a branch, and only for a sealed head.
+    pub(crate) fn drop_from(&self, tx: &Transaction<'_>, sequence: u64) -> Result<()> {
+        if !matches!(self.archive, Archive::Verifier) {
+            return Err(KeyringError::StateInvariant(
+                "only a verifier drops an unsealed branch",
+            ));
+        }
+        let kept = usize::try_from(sequence).map_err(|_| KeyringError::NumericRange)?;
+        if kept >= self.checkpoints.len() || self.events.len() != self.checkpoints.len() {
+            return Err(KeyringError::StateInvariant(
+                "no retained checkpoint to drop",
+            ));
+        }
+        let kept_commits = self
+            .commits
+            .iter()
+            .take_while(|commit| commit.body.checkpoint_sequence < sequence)
+            .count();
+        let table = self.archive.prefix();
+        let from = sql_index(sequence)?;
+        tx.execute(
+            &format!("DELETE FROM {table}_events WHERE sequence >= ?1"),
+            [from],
+        )?;
+        tx.execute(
+            &format!("DELETE FROM {table}_checkpoints WHERE checkpoint_sequence >= ?1"),
+            [from],
+        )?;
+        let kept_epoch = u64::try_from(kept_commits).map_err(|_| KeyringError::NumericRange)?;
+        tx.execute(
+            &format!("DELETE FROM {table}_activation_commits WHERE signing_epoch > ?1"),
+            [sql_index(kept_epoch)?],
+        )?;
+        match kept.checked_sub(1).and_then(|index| self.checkpoints.get(index)) {
+            None => {
+                tx.execute(&format!("DELETE FROM {table}_pin"), [])?;
+            }
+            Some(head) => {
+                require_write(tx.execute(
+                    &format!(
+                        "UPDATE {table}_pin SET checkpoint_sequence = ?1, tree_size = ?2,
+                         checkpoint_hash = ?3, root_hash = ?4, signing_epoch = ?5 WHERE singleton = 1"
+                    ),
+                    params![
+                        sql_index(head.body.checkpoint_sequence)?,
+                        sql_index(head.body.tree_size)?,
+                        head.checkpoint_hash()?.to_string(),
+                        head.body.root_hash.to_string(),
+                        sql_index(kept_epoch)?,
+                    ],
+                )?)?;
+            }
+        }
+        let saved = self.archive.load_history(tx)?;
+        if Some(saved.checkpoints.as_slice()) != self.checkpoints.get(..kept)
+            || Some(saved.events.as_slice()) != self.events.get(..kept)
+            || Some(saved.commits.as_slice()) != self.commits.get(..kept_commits)
+        {
+            return Err(KeyringError::StateInvariant(
+                "retained history differs from the kept prefix",
             ));
         }
         Ok(())

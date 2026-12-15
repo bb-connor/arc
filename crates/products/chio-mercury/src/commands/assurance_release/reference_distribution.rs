@@ -3,11 +3,12 @@ use super::export_controlled_adoption;
 
 pub(in crate::commands) fn export_reference_distribution(
     output: &Path,
+    authorities: &MercuryAuthorities,
 ) -> Result<MercuryReferenceDistributionExportSummary, CliError> {
     ensure_empty_directory(output)?;
 
     let controlled_adoption_dir = output.join("controlled-adoption");
-    let controlled_adoption = export_controlled_adoption(&controlled_adoption_dir)?;
+    let controlled_adoption = export_controlled_adoption(&controlled_adoption_dir, authorities)?;
     let workflow_id = controlled_adoption.workflow_id.clone();
 
     let profile = build_reference_distribution_profile(&workflow_id)?;

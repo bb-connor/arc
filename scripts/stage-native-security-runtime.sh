@@ -17,11 +17,11 @@ stage_dir="$(realpath -e -- "$2")"
 native_target=x86_64-unknown-linux-gnu
 static_target=x86_64-unknown-linux-musl
 names=(
-  chio chio-secret-brokerd chio-active-response-authorityd chio-keylog-witness chio-keylog-audit
+  chio chio-secret-brokerd chio-keylog-witness chio-keylog-audit
   chio-cage-init chio-broker-mcp chio-tool-repo-reader chio-tool-artifact-writer chio-tool-digest
 )
 targets=(
-  "$native_target" "$native_target" "$native_target" "$native_target" "$native_target"
+  "$native_target" "$native_target" "$native_target" "$native_target"
   "$static_target" "$static_target" "$static_target" "$static_target" "$static_target"
 )
 
