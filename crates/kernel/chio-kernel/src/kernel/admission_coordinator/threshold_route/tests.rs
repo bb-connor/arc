@@ -14,6 +14,7 @@ use crate::admission_operation::{
     SideEffectClass,
 };
 use crate::approval::ToolApprovalContext;
+use crate::kernel::admission_coordinator::test_asserts::assert_fenced;
 use crate::kernel::authorities::{
     AuthorityProfile, KernelAuthorities, KernelAuthoritiesSpec, KernelAuthoritySnapshot,
 };
@@ -41,21 +42,6 @@ use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
 use chio_core_types::crypto::{canonical_json_bytes, AuthorityRole, KeyId, Keypair, RoleSigner};
 use chio_core_types::sha256_hex;
 use std::sync::Arc;
-
-/// A candidate proposal failed the original authority's own verification.
-#[track_caller]
-fn assert_fenced<T: std::fmt::Debug>(result: Result<T, crate::KernelError>) {
-    assert!(
-        matches!(&result, Err(crate::KernelError::AdmissionRecovery(failure))
-        if matches!(
-            failure.as_ref(),
-            crate::admission_operation::AdmissionRecoveryError::Store(
-                AdmissionOperationStoreError::Fenced
-            )
-        )),
-        "{result:?}"
-    );
-}
 
 /// The route, parked identifier or live window differs from the issuance.
 #[track_caller]
