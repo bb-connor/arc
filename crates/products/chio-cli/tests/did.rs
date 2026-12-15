@@ -13,12 +13,16 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
+fn fixed_key() -> chio_core::PublicKey {
+    Keypair::from_seed(&[7u8; 32]).public_key()
+}
+
 fn fixed_public_key() -> String {
-    Keypair::from_seed(&[7u8; 32]).public_key().to_hex()
+    fixed_key().to_text()
 }
 
 fn fixed_did() -> String {
-    format!("did:chio:{}", fixed_public_key())
+    chio_did::DidChio::for_public_key(&fixed_key()).to_string()
 }
 
 #[test]
@@ -45,10 +49,7 @@ fn did_resolve_from_public_key_emits_self_certifying_document() {
         document["verificationMethod"][0]["id"],
         format!("{did}#key-1")
     );
-    assert_eq!(
-        document["verificationMethod"][0]["type"],
-        "Ed25519VerificationKey2020"
-    );
+    assert_eq!(document["verificationMethod"][0]["type"], "JsonWebKey");
     assert_eq!(document["service"], serde_json::Value::Null);
 }
 
@@ -60,6 +61,8 @@ fn did_resolve_with_receipt_log_urls_emits_service_entries() {
         .args([
             "did",
             "resolve",
+            "--public-key",
+            &fixed_public_key(),
             "--did",
             &did,
             "--receipt-log-url",
@@ -94,6 +97,8 @@ fn did_resolve_with_passport_status_urls_emits_service_entries() {
         .args([
             "did",
             "resolve",
+            "--public-key",
+            &fixed_public_key(),
             "--did",
             &did,
             "--passport-status-url",
