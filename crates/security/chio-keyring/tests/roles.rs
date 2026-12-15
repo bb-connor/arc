@@ -68,7 +68,10 @@ fn key_log_operator_key_and_routed_key_cannot_sign_a_time_anchor() {
     for seed in [10, 2] {
         let rebound = role_signer(AuthorityRole::KeyLogTimeAnchor, seed);
         let anchor = SignedArtifactTimeAnchor::sign(body.clone(), &rebound).test_unwrap();
-        assert!(verifier.verify(&anchor).is_err());
+        assert!(matches!(
+            verifier.verify(&anchor),
+            Err(KeyringError::InvalidArtifactTimeEvidence)
+        ));
     }
     let genuine = SignedArtifactTimeAnchor::sign(body, &fixture.time_anchor).test_unwrap();
     assert!(verifier.verify(&genuine).is_ok());
@@ -346,13 +349,22 @@ fn log_provisioned_for_one_role_is_refused_by_a_verifier_for_another() {
     let store = fixture.store_with_genesis(&store_path, 3_000);
     let response = store.synchronization_response(None).test_unwrap();
     drop(store);
-    assert!(SqliteKeyLogStore::open_with_clock(
+    let refused = SqliteKeyLogStore::open_with_clock(
         &store_path,
         other.clone(),
         SigningTopology::LocalSingleWriter,
         Arc::new(FixedClock(3_000)),
     )
-    .is_err());
+    .test_unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            KeyringError::StateInvariant(
+                "durable key-log policy binding does not match configured trust roots"
+            )
+        ),
+        "{refused:?}"
+    );
 
     let verifier_path = trusted_temp_path(&directory, "verifier.sqlite");
     let verifier = SqlitePinnedKeyLogVerifier::provision(
@@ -363,9 +375,17 @@ fn log_provisioned_for_one_role_is_refused_by_a_verifier_for_another() {
     .test_unwrap();
     verifier.apply_sync(&response).test_unwrap();
     drop(verifier);
-    assert!(
+    let refused =
         SqlitePinnedKeyLogVerifier::open(&verifier_path, other, Arc::new(FixedClock(3_050)))
-            .is_err()
+            .test_unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            KeyringError::StateInvariant(
+                "durable key-log policy binding does not match configured trust roots"
+            )
+        ),
+        "{refused:?}"
     );
 }
 
@@ -467,5 +487,6 @@ fn every_key_log_signer_is_bound_to_its_role() {
     let store = fixture.store_with_genesis(&trusted_temp_path(&directory, "keylog.sqlite"), 3_000);
     let misbound = RoleSigner::new(AuthorityRole::KeyLogWitness, keypair(10));
     let suspend = fixture.suspend(&fixture.genesis(), &fixture.old.public_key(), 2_000);
-    assert!(store.append_event(&suspend, &misbound).is_err());
+    let refused = store.append_event(&suspend, &misbound).test_unwrap_err();
+    assert!(matches!(refused, KeyringError::RoleRefused), "{refused:?}");
 }

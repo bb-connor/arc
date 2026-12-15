@@ -765,7 +765,12 @@ fn stored_external_time_anchor_is_refused_by_the_production_verifier() {
     envelope["body"] = body;
     envelope["signature"] = serde_json::to_value(&outcome.signature).test_unwrap();
     let external = chio_core_types::canonical_json_bytes(&envelope).test_unwrap();
-    assert!(SignedArtifactTimeAnchor::from_canonical_bytes(&external).is_err());
+    assert!(matches!(
+        SignedArtifactTimeAnchor::from_canonical_bytes(&external),
+        Err(KeyringError::UntrustedInput(
+            chio_core_types::canonical::UntrustedJsonError::Decode(_)
+        ))
+    ));
 
     // Storage written by something other than this store: the append-only
     // trigger is dropped and the row replaced.

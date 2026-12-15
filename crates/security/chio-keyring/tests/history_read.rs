@@ -62,7 +62,12 @@ fn historical_read_selects_only_requested_sequence_and_predecessor() {
         [],
     )
     .test_unwrap();
-    assert!(store.historical_checkpoint(log, 1).is_err());
+    assert!(matches!(
+        store.historical_checkpoint(log, 1),
+        Err(KeyringError::UntrustedInput(
+            chio_core_types::canonical::UntrustedJsonError::Decode(_)
+        ))
+    ));
     assert_eq!(
         store.historical_checkpoint(log, 0).test_unwrap(),
         (genesis, None)

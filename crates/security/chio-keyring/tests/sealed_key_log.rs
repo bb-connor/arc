@@ -85,8 +85,14 @@ fn delegated_seal_over_a_witnessed_head_verifies() {
         assert_eq!(sealed.quorum_body(0), None);
         assert_eq!(sealed.quorum_body(1), Some(&br#"{"leaf":"roster"}"#[..]));
         assert_eq!(sealed.prefix_root(4).test_unwrap(), sealed.head().body.root_hash);
-        assert!(sealed.prefix_root(5).is_err());
-        assert!(sealed.prefix_root(0).is_err());
+        for size in [5, 0] {
+            assert!(matches!(
+                sealed.prefix_root(size),
+                Err(KeyringError::InvalidCheckpoint(
+                    "tree size is outside the sealed prefix"
+                ))
+            ));
+        }
         let history = log.sealed_history().test_unwrap();
         assert_eq!(
             sealed.delegation_digest(),
@@ -260,7 +266,12 @@ fn tampered_checkpoint_or_seal_is_refused() {
         if let Some(last) = checkpoints.last_mut() {
             last.body.issued_at += 1;
         }
-        assert!(verify(&log, &checkpoints, &sealed.head, &sealed.delegation, &[]).is_err());
+        let refused =
+            verify(&log, &checkpoints, &sealed.head, &sealed.delegation, &[]).test_unwrap_err();
+        assert!(
+            matches!(refused, KeyringError::InvalidSignature),
+            "{refused:?}"
+        );
         // A seal over the head by the delegated key, over different bytes.
         let earlier = seal_key_log_head(log.seal_key(), &sealed.checkpoints[0]).test_unwrap();
         let wrong_bytes = SealedKeyLogHead {

@@ -183,15 +183,27 @@ fn external_and_receipt_checkpoint_anchors_fail_to_decode() {
     for old_kind in old_kinds {
         // Neither old kind is a kind any more: it is refused, never mapped
         // to the key-log checkpoint kind.
-        assert!(serde_json::from_value::<ArtifactTimeAnchorKind>(old_kind.clone()).is_err());
+        let unknown = format!(
+            "unknown variant `{}`",
+            old_kind["type"].as_str().test_unwrap()
+        );
+        let refused =
+            serde_json::from_value::<ArtifactTimeAnchorKind>(old_kind.clone()).test_unwrap_err();
+        assert!(refused.to_string().starts_with(&unknown), "{refused}");
 
         let mut body = serde_json::to_value(&signed.body).test_unwrap();
         body["anchor"] = old_kind.clone();
-        assert!(serde_json::from_value::<ArtifactTimeAnchorBody>(body).is_err());
+        let refused = serde_json::from_value::<ArtifactTimeAnchorBody>(body).test_unwrap_err();
+        assert!(refused.to_string().starts_with(&unknown), "{refused}");
 
         let mut envelope = genuine.clone();
         envelope["body"]["anchor"] = old_kind;
         let bytes = chio_core_types::canonical_json_bytes(&envelope).test_unwrap();
-        assert!(SignedArtifactTimeAnchor::from_canonical_bytes(&bytes).is_err());
+        assert!(matches!(
+            SignedArtifactTimeAnchor::from_canonical_bytes(&bytes),
+            Err(KeyringError::UntrustedInput(
+                chio_core_types::canonical::UntrustedJsonError::Decode(_)
+            ))
+        ));
     }
 }

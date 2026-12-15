@@ -489,13 +489,15 @@ mod mixed {
 
         let mut insufficient = commits;
         insufficient[0].witness_signatures.truncate(1);
-        assert!(KeyLogState::replay_complete(
-            &leaves,
-            &fixture.checkpoints,
-            &insufficient,
-            &fixture.policy,
-        )
-        .is_err());
+        assert!(matches!(
+            KeyLogState::replay_complete(
+                &leaves,
+                &fixture.checkpoints,
+                &insufficient,
+                &fixture.policy,
+            ),
+            Err(KeyringError::InvalidWitnessActivation)
+        ));
     }
 
     #[test]
@@ -573,31 +575,42 @@ mod mixed {
             QuorumRosterLink(&roster),
             KeyEvent(&stale),
         ];
-        assert!(KeyLogState::replay_complete(&unauthorized, &heads, &[], &fixture.policy).is_err());
+        assert!(matches!(
+            KeyLogState::replay_complete(&unauthorized, &heads, &[], &fixture.policy),
+            Err(KeyringError::InvalidSignature)
+        ));
         let relabelled = [
             KeyEvent(genesis),
             QuorumEpochCheckpoint(&roster),
             KeyEvent(&next),
         ];
-        assert!(KeyLogState::replay_complete(&relabelled, &heads, &[], &fixture.policy).is_err());
+        assert!(matches!(
+            KeyLogState::replay_complete(&relabelled, &heads, &[], &fixture.policy),
+            Err(KeyringError::InvalidCheckpoint("root hash mismatch"))
+        ));
         let gap = [KeyEvent(genesis), KeyEvent(&next)];
-        assert!(KeyLogState::replay_complete(&gap, &heads, &[], &fixture.policy).is_err());
-        assert!(KeyLogState::replay_complete(
-            &gap,
-            &checkpoints(&fixture, &gap),
-            &[],
-            &fixture.policy
-        )
-        .is_err());
+        assert!(matches!(
+            KeyLogState::replay_complete(&gap, &heads, &[], &fixture.policy),
+            Err(KeyringError::InvalidWitnessActivation)
+        ));
+        assert!(matches!(
+            KeyLogState::replay_complete(&gap, &checkpoints(&fixture, &gap), &[], &fixture.policy),
+            Err(KeyringError::SequenceMismatch {
+                expected: 1,
+                actual: 2
+            })
+        ));
         let first = quorum_body(0);
         let no_genesis = [QuorumRosterLink(&first)];
-        assert!(KeyLogState::replay_complete(
-            &no_genesis,
-            &checkpoints(&fixture, &no_genesis),
-            &[],
-            &fixture.policy
-        )
-        .is_err());
+        assert!(matches!(
+            KeyLogState::replay_complete(
+                &no_genesis,
+                &checkpoints(&fixture, &no_genesis),
+                &[],
+                &fixture.policy
+            ),
+            Err(KeyringError::StateInvariant("genesis must be first"))
+        ));
     }
 
     #[test]
@@ -640,7 +653,7 @@ mod mixed {
                     LogPosition::from_tree_size(5)
                 );
             } else {
-                assert!(result.is_err());
+                assert!(matches!(result, Err(KeyringError::PredecessorMismatch)));
             }
         }
     }
@@ -669,7 +682,10 @@ mod mixed {
         );
         let other = quorum_body(4);
         leaves[3] = QuorumCompletedSlot(&other);
-        assert!(KeyLogState::replay_complete(&leaves, &heads, &commits, &fixture.policy).is_err());
+        assert!(matches!(
+            KeyLogState::replay_complete(&leaves, &heads, &commits, &fixture.policy),
+            Err(KeyringError::InvalidCheckpoint("root hash mismatch"))
+        ));
 
         // Re-sign both histories, keeping the same activation at the common prefix.
         for previous in [

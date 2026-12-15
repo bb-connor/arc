@@ -491,7 +491,14 @@ fn witness_retry_refuses_drift_below_a_previously_observed_quorum() {
             "checkpoint stage does not match witness quorum"
         ))
     ));
-    assert!(store.verified_checkpoint_stage(&hash).is_err());
+    let refused = store.verified_checkpoint_stage(&hash).test_unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            KeyringError::StateInvariant("checkpoint stage does not match witness quorum")
+        ),
+        "{refused:?}"
+    );
     let drifted = store.load_checkpoints().test_unwrap().pop().test_unwrap();
     assert_eq!(drifted.stage, CheckpointStage::Witnessed);
     assert_eq!(drifted.checkpoint.witness_signatures, vec![a]);
@@ -661,8 +668,16 @@ fn activated_operator_rows_require_committed_ids_but_accept_fresh_signatures() {
         store.latest_accepted_pin(),
         Err(KeyringError::InvalidWitnessActivation)
     ));
-    assert!(store.load_enterprise_receipts().is_err());
-    assert!(activate().is_err());
+    let refused = store.load_enterprise_receipts().test_unwrap_err();
+    assert!(
+        matches!(refused, KeyringError::InvalidWitnessActivation),
+        "{refused:?}"
+    );
+    let refused = activate().test_unwrap_err();
+    assert!(
+        matches!(refused, KeyringError::InvalidWitnessActivation),
+        "{refused:?}"
+    );
 
     let fresh = sign("witness.b", &fixture.witness_b);
     assert_ne!(fresh.signature, b.signature);

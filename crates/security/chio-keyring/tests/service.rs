@@ -113,12 +113,30 @@ fn policy_file_loader_is_strict_and_binds_all_configured_roots() {
     unlabelled_key["operator_public_key"] =
         serde_json::Value::String(operator_text.trim_start_matches("pk1.").to_string());
     write_private_file(&path, serde_json::to_vec(&unlabelled_key).test_unwrap()).test_unwrap();
-    assert!(load_key_log_policy(&path).is_err());
+    let refused = load_key_log_policy(&path).test_unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            chio_keyring::KeyringError::UntrustedInput(
+                chio_core_types::canonical::UntrustedJsonError::Decode(_)
+            )
+        ),
+        "{refused:?}"
+    );
 
     let mut unknown_field = document;
     unknown_field["unexpected"] = serde_json::Value::Bool(true);
     write_private_file(&path, serde_json::to_vec(&unknown_field).test_unwrap()).test_unwrap();
-    assert!(load_key_log_policy(&path).is_err());
+    let refused = load_key_log_policy(&path).test_unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            chio_keyring::KeyringError::UntrustedInput(
+                chio_core_types::canonical::UntrustedJsonError::Decode(_)
+            )
+        ),
+        "{refused:?}"
+    );
 }
 
 #[test]

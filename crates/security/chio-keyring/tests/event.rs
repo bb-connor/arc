@@ -305,13 +305,22 @@ fn event_with_an_algorithm_member_is_refused() {
         .test_unwrap()
         .insert("algorithm".to_string(), serde_json::json!("ml-dsa-87"));
     let canonical = chio_core_types::canonical_json_bytes(&envelope).test_unwrap();
-    assert!(SignedKeyLogEvent::from_canonical_envelope_bytes(&canonical).is_err());
+    assert!(matches!(
+        SignedKeyLogEvent::from_canonical_envelope_bytes(&canonical),
+        Err(KeyringError::UntrustedInput(
+            chio_core_types::canonical::UntrustedJsonError::Decode(_)
+        ))
+    ));
 
     let mut body = serde_json::to_value(&event.body).test_unwrap();
     body.as_object_mut()
         .test_unwrap()
         .insert("algorithm".to_string(), serde_json::json!("ml-dsa-87"));
-    assert!(serde_json::from_value::<KeyLogEventBody>(body).is_err());
+    let refused = serde_json::from_value::<KeyLogEventBody>(body).test_unwrap_err();
+    assert!(
+        refused.to_string().contains("unknown field `algorithm`"),
+        "{refused}"
+    );
 }
 
 #[test]
@@ -707,13 +716,15 @@ fn suspend_from_another_log_or_sequence_is_refused() {
             ..suspend.body.clone()
         },
     ] {
-        assert!(verify_wrapped_bytes(
-            &recovery_key,
-            KEY_LOG_EVENT_SCHEMA,
-            &altered.signing_body().test_unwrap(),
-            signature,
-        )
-        .is_err());
+        assert!(matches!(
+            verify_wrapped_bytes(
+                &recovery_key,
+                KEY_LOG_EVENT_SCHEMA,
+                &altered.signing_body().test_unwrap(),
+                signature,
+            ),
+            Err(chio_core_types::Error::SignatureRejected)
+        ));
     }
 }
 

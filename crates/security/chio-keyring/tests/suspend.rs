@@ -313,7 +313,16 @@ fn router_refuses_to_sign_while_suspended() {
     ));
     // And no rotation can be staged from it.
     let rotation = fixture.rotation(&suspend, 2_500);
-    assert!(store.append_event(&rotation, &fixture.operator).is_err());
+    let refused = store
+        .append_event(&rotation, &fixture.operator)
+        .test_unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            KeyringError::StateInvariant("a suspended log accepts only a sealed recover")
+        ),
+        "{refused:?}"
+    );
 }
 
 #[test]
@@ -468,9 +477,16 @@ fn recover_must_name_the_suspended_key_and_the_configured_policy() {
     {
         *witness_roster_id = WitnessRosterId::new(format!("{ROSTER_ID}.other")).test_unwrap();
     }
-    assert!(fixture
+    let refused = fixture
         .replay(&[&genesis, &suspend, &wrong_roster], None)
-        .is_err());
+        .test_unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            KeyringError::StateInvariant("recovery policy, roster, or prior key mismatch")
+        ),
+        "{refused:?}"
+    );
 }
 
 #[test]

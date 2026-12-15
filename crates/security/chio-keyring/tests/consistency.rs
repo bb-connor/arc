@@ -90,8 +90,14 @@ fn proof_requires_strict_growth_and_two_witnessed_local_bodies() {
     let directory = private_tempdir().test_unwrap();
     let fixture = LogFixture::new();
     let (store, older, newer) = two_heads(&fixture, &trusted_temp_path(&directory, "local.sqlite"));
-    assert!(store.verify_extends(&newer, &older).is_err());
-    assert!(store.verify_extends(&older, &older).is_err());
+    for (older, newer) in [(&newer, &older), (&older, &older)] {
+        assert!(matches!(
+            store.verify_extends(older, newer),
+            Err(KeyringError::InvalidCheckpoint(
+                "expected strict tree growth"
+            ))
+        ));
+    }
     let mut pending = newer.clone();
     pending.witness_signatures.clear();
     assert!(matches!(

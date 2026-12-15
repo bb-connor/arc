@@ -316,7 +316,11 @@ fn genesis_wire_omits_its_log_id_and_decoding_derives_it() {
     for member in ["log_id", "previous_event_hash"] {
         let mut missing = successor.clone();
         missing.as_object_mut().test_unwrap().remove(member);
-        assert!(serde_json::from_value::<KeyLogEventBody>(missing).is_err());
+        let refused = serde_json::from_value::<KeyLogEventBody>(missing).test_unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "a successor body carries log_id and previous_event_hash"
+        );
     }
 }
 
@@ -325,7 +329,10 @@ fn role_x_policy_refuses_a_role_y_genesis_with_the_same_keys() {
     let fixture = LogFixture::new();
     let other = fixture.genesis_for_role(AuthorityRole::Checkpoint);
     assert_ne!(&other.body.log_id, fixture.policy().log_id());
-    assert!(fixture.replay(&[&other], None).is_err());
+    assert!(matches!(
+        fixture.replay(&[&other], None),
+        Err(KeyringError::IdentityMismatch)
+    ));
 }
 
 /// The f1-key-log deterministic Genesis hash vector (synthetic bytes, no

@@ -13,6 +13,17 @@ fn anchor(checkpoint_sequence: u64) -> ArtifactTimeAnchorKind {
     }
 }
 
+/// A key-log anchor refuses a receipt batch `tree_size` member by name.
+fn assert_unknown_tree_size(decoded: serde_json::Result<ArtifactTimeAnchorKind>) {
+    let refusal = decoded.err().map(|error| error.to_string());
+    assert!(
+        refusal
+            .as_deref()
+            .is_some_and(|message| message.starts_with("unknown field `tree_size`")),
+        "{refusal:?}"
+    );
+}
+
 #[test]
 fn event_and_anchor_first_appear_one_leaf_after_the_zero_based_index() -> Result<()> {
     for (sequence, size) in [(0, 1), (1, 2), (u64::MAX - 1, u64::MAX)] {
@@ -162,13 +173,15 @@ fn receipt_batch_size_cannot_replace_or_override_the_key_log_sequence() -> Resul
     for count in [8, 13] {
         let mut mixed = wire.clone();
         mixed["tree_size"] = serde_json::json!(count);
-        assert!(serde_json::from_value::<ArtifactTimeAnchorKind>(mixed).is_err());
+        assert_unknown_tree_size(serde_json::from_value::<ArtifactTimeAnchorKind>(mixed));
         let replacement = serde_json::json!({
             "type": "key_log_checkpoint",
             "checkpoint_hash": sha256(b"position boundary"),
             "tree_size": count,
         });
-        assert!(serde_json::from_value::<ArtifactTimeAnchorKind>(replacement).is_err());
+        assert_unknown_tree_size(serde_json::from_value::<ArtifactTimeAnchorKind>(
+            replacement,
+        ));
     }
     Ok(())
 }
