@@ -14,22 +14,22 @@ extensions:
   reputation:
     scoring:
       weights:
-        boundary_pressure: 0.20
-        resource_stewardship: 0.10
-        least_privilege: 0.15
-        history_depth: 0.10
-        tool_diversity: 0.05
-        delegation_hygiene: 0.15
-        reliability: 0.15
-        incident_correlation: 0.10
+        boundary_pressure_ppm: 200000
+        resource_stewardship_ppm: 100000
+        least_privilege_ppm: 150000
+        history_depth_ppm: 100000
+        tool_diversity_ppm: 50000
+        delegation_hygiene_ppm: 150000
+        reliability_ppm: 150000
+        incident_correlation_ppm: 100000
       temporal_decay_half_life_days: 30
       probationary_receipt_count: 1000
       probationary_min_days: 30
-      probationary_score_ceiling: 0.60
+      probationary_score_ceiling_ppm: 600000
 
     tiers:
       probationary:
-        score_range: [0.0, 0.40]
+        score_range_ppm: [0, 400000]
         max_scope:
           operations: [read, get]
           max_invocations: 50
@@ -44,15 +44,15 @@ extensions:
           constraints_required: true
         promotion:
           target: standard
-          min_score: 0.40
+          min_score_ppm: 400000
           min_receipts: 1000
           min_days: 30
           required_metrics:
-            boundary_pressure_max: 0.10
-            reliability_min: 0.80
+            boundary_pressure_max_ppm: 100000
+            reliability_min_ppm: 800000
 
       standard:
-        score_range: [0.40, 0.65]
+        score_range_ppm: [400000, 650000]
         max_scope:
           operations: [read, get, invoke]
           max_invocations: 500
@@ -67,24 +67,24 @@ extensions:
           constraints_required: false
         promotion:
           target: trusted
-          min_score: 0.65
+          min_score_ppm: 650000
           min_receipts: 10000
           min_days: 90
           required_metrics:
-            boundary_pressure_max: 0.05
-            reliability_min: 0.90
-            least_privilege_min: 0.70
+            boundary_pressure_max_ppm: 50000
+            reliability_min_ppm: 900000
+            least_privilege_min_ppm: 700000
         demotion:
           target: probationary
           triggers:
             - type: score_below
-              threshold: 0.30
+              threshold_ppm: 300000
             - type: incident_reported
             - type: deny_streak
               count: 20
 
       trusted:
-        score_range: [0.65, 0.85]
+        score_range_ppm: [650000, 850000]
         max_scope:
           operations: [read, get, invoke, read_result]
           max_invocations: 5000
@@ -98,24 +98,24 @@ extensions:
           ttl_seconds: 1800
         promotion:
           target: elevated
-          min_score: 0.85
+          min_score_ppm: 850000
           min_receipts: 50000
           min_days: 180
           required_metrics:
-            boundary_pressure_max: 0.03
-            reliability_min: 0.95
-            delegation_hygiene_min: 0.80
-            least_privilege_min: 0.80
+            boundary_pressure_max_ppm: 30000
+            reliability_min_ppm: 950000
+            delegation_hygiene_min_ppm: 800000
+            least_privilege_min_ppm: 800000
         demotion:
           target: standard
           triggers:
             - type: score_below
-              threshold: 0.55
+              threshold_ppm: 550000
             - type: incident_reported
             - type: delegation_incident
 
       elevated:
-        score_range: [0.85, 1.0]
+        score_range_ppm: [850000, 1000000]
         max_scope:
           operations: [read, get, invoke, read_result, delegate, subscribe]
           max_invocations: null
@@ -131,6 +131,6 @@ extensions:
           target: trusted
           triggers:
             - type: score_below
-              threshold: 0.75
+              threshold_ppm: 750000
             - type: incident_reported
             - type: delegation_incident

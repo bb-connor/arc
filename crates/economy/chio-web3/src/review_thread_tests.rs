@@ -336,8 +336,6 @@ fn public_settlement_proof_rejects_anchor_tx_not_included_in_block() {
 #[test]
 fn public_settlement_proof_accepts_equivalent_mixed_case_evm_addresses() {
     let mut bundle = sample_public_settlement_proof_bundle_with_chain_snapshot(|bundle| {
-        bundle["deployment_provenance"]["root_registry_address"] =
-            json!("0x1234567890ABCDEF1234567890ABCDEF12345678");
         bundle["deployment_provenance"]["escrow_contract"] =
             json!("0x2234567890ABCDEF1234567890ABCDEF12345678");
         bundle["deployment_provenance"]["bond_vault_contract"] =
@@ -348,8 +346,6 @@ fn public_settlement_proof_accepts_equivalent_mixed_case_evm_addresses() {
             json!("0x3234567890abcdef1234567890abcdef12345678");
         bundle["settlement_receipt"]["reconciled_anchor_proof"]["chain_anchor"]
             ["contract_address"] = json!("0x1234567890abcdef1234567890abcdef12345678");
-        bundle["chain_snapshot"]["root_registry_address"] =
-            json!("0x1234567890abcdef1234567890abcdef12345678");
         bundle["chain_snapshot"]["escrow"]["escrow_contract"] =
             json!("0x2234567890ABCDEF1234567890ABCDEF12345678");
         bundle["chain_snapshot"]["bond"]["bond_vault_contract"] =
@@ -376,7 +372,6 @@ fn public_settlement_proof_accepts_equivalent_mixed_case_evm_addresses() {
         .public_witness
         .as_mut()
         .expect("sample bundle has witness");
-    witness.root_registry_address = "0x1234567890ABCDEF1234567890ABCDEF12345678".to_string();
     witness.escrow_contract = "0x2234567890abcdef1234567890abcdef12345678".to_string();
     witness.bond_vault_contract = "0x3234567890ABCDEF1234567890ABCDEF12345678".to_string();
     witness.body_hash =

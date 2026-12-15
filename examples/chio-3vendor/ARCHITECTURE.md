@@ -3,7 +3,7 @@
 ## Module Boundaries
 
 This package owns deterministic three-vendor fixture generation for buyer,
-provider, auditor, pheromone, authority, and runtime-spine flows. The package
+provider, auditor, authority, and runtime-spine flows. The package
 has a library target and two binaries: `generate-chio-proof-package` for
 interactive proof/report output and `generate-chio-three-vendor-fixtures` for
 committed fixture regeneration and script-facing fixture modes.
@@ -12,15 +12,17 @@ committed fixture regeneration and script-facing fixture modes.
 
 The package must keep deterministic fixture bytes stable unless a generator
 semantic changes intentionally. It must preserve symlink refusal for generated
-output paths, fail closed on malformed transit-policy bodies, and keep signed
-negative-case, authority-input, pheromone, verifier-report, and proof-package
-outputs using the same backing Chio fixture APIs. Binaries should keep their
-existing command names and flags.
+output paths and keep signed negative-case, authority-input,
+verifier-report, and proof-package outputs using the same backing Chio fixture APIs. Binaries should keep their
+existing command names and flags. Every command also requires a leading
+`--role-seeds PATH` naming a `chio.attest-loopback.role-seeds.v1` document;
+there is no default, and a missing, unreadable or invalid document fails
+closed.
 
 ## Affected Dependents
 
-Workspace scripts call `generate-chio-three-vendor-fixtures` for authority,
-pheromone, relay, and runtime proof gates. The README calls
+Workspace scripts call `generate-chio-three-vendor-fixtures` for authority
+and runtime proof gates. The README calls
 `generate-chio-proof-package` for proof-package and report output. There are no
 transitive crate API users beyond this package's local library target.
 

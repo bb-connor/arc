@@ -4,7 +4,6 @@
     "kind": "oauth_id_jag",
     "issuer": "https://acme.okta.com",
     "provider_record_id": "acme-okta",
-    "key_snapshot_digest": "sha256:3aeca53fb6088ca8ba89d785f12153cfc1ed21197617aa7d17886be48640467f",
     "kid": "k-okta-1",
     "alg": "RS256",
     "artifact_digest": "sha256:cd36b537365257d2d7a2789136e5c4db82ff6c849b3299fd4aa9352367a42093",

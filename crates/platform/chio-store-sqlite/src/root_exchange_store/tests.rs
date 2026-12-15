@@ -85,7 +85,6 @@ fn local_as_row(edit: impl FnOnce(&mut Value)) -> TestResult<RootRow> {
         holder: "edge_session".into(),
         root_policy_digest: digest(0x14),
         provider_identity_digest: None,
-        key_snapshot_digest: None,
         context_digest: Sha256Digest::of_domain(DELEGATION_CONTEXT_DIGEST_DOMAIN, &context_bytes),
         delegation_context: context_bytes,
         root_capability: canonical_blob(&capability)?,

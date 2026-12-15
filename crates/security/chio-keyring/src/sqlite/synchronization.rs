@@ -94,6 +94,6 @@ impl SqliteKeyLogStore {
             &self.policy,
         )?;
         self.replay_sealed(events, checkpoints, seals, &history)?;
-        crate::sync::synchronization_page(base, events, checkpoints, activation_commits)
+        crate::sync::synchronization_page(base, events, checkpoints, activation_commits, seals)
     }
 }

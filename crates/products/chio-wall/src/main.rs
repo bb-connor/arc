@@ -40,6 +40,25 @@ enum Commands {
     },
 }
 
+/// Signing custody for one export. Seeds and pins come from the operator.
+#[derive(clap::Args)]
+struct AuthorityArgs {
+    /// Directory holding the capability, receipt and checkpoint role seeds.
+    #[arg(long)]
+    role_seed_dir: PathBuf,
+
+    /// JSON registration naming the capability, subject, receipt and
+    /// checkpoint pk1. keys, provisioned independently of the seeds.
+    #[arg(long)]
+    authority_pins: PathBuf,
+}
+
+impl AuthorityArgs {
+    fn load(&self) -> Result<commands::ExportAuthorities, chio_control_plane::CliError> {
+        commands::ExportAuthorities::load(&self.role_seed_dir, &self.authority_pins)
+    }
+}
+
 #[derive(Subcommand)]
 enum ControlPathCommands {
     /// Export the bounded control-path package and Chio evidence bundle.
@@ -47,6 +66,9 @@ enum ControlPathCommands {
         /// Output directory for the generated Chio-Wall control-path package.
         #[arg(long)]
         output: PathBuf,
+
+        #[command(flatten)]
+        authorities: AuthorityArgs,
     },
 
     /// Generate the validation report and explicit expansion decision.
@@ -54,6 +76,9 @@ enum ControlPathCommands {
         /// Output directory for the generated Chio-Wall validation package.
         #[arg(long)]
         output: PathBuf,
+
+        #[command(flatten)]
+        authorities: AuthorityArgs,
     },
 }
 
@@ -61,12 +86,22 @@ fn main() -> Result<(), chio_control_plane::CliError> {
     let cli = Cli::parse();
     match cli.command {
         Commands::ControlPath { command } => match command {
-            ControlPathCommands::Export { output } => {
-                commands::cmd_chio_wall_control_path_export(&output, cli.json)
-            }
-            ControlPathCommands::Validate { output } => {
-                commands::cmd_chio_wall_control_path_validate(&output, cli.json)
-            }
+            ControlPathCommands::Export {
+                output,
+                authorities,
+            } => commands::cmd_chio_wall_control_path_export(
+                &output,
+                &authorities.load()?,
+                cli.json,
+            ),
+            ControlPathCommands::Validate {
+                output,
+                authorities,
+            } => commands::cmd_chio_wall_control_path_validate(
+                &output,
+                &authorities.load()?,
+                cli.json,
+            ),
         },
         Commands::SiemExport {
             receipt_db,

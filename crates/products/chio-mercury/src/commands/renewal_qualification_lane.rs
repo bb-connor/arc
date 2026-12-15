@@ -199,11 +199,12 @@ fn build_renewal_qualification_profile(
 
 pub(super) fn export_renewal_qualification(
     output: &Path,
+    authorities: &MercuryAuthorities,
 ) -> Result<MercuryRenewalQualificationExportSummary, CliError> {
     ensure_empty_directory(output)?;
 
     let delivery_continuity_dir = output.join("delivery-continuity");
-    let delivery_continuity = export_delivery_continuity(&delivery_continuity_dir)?;
+    let delivery_continuity = export_delivery_continuity(&delivery_continuity_dir, authorities)?;
     let workflow_id = delivery_continuity.workflow_id.clone();
 
     let profile = build_renewal_qualification_profile(&workflow_id)?;
@@ -684,8 +685,9 @@ pub(super) fn export_renewal_qualification(
 pub fn cmd_mercury_renewal_qualification_export(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
-    let summary = export_renewal_qualification(output)?;
+    let summary = export_renewal_qualification(output, authorities)?;
 
     if json_output {
         println!("{}", serde_json::to_string_pretty(&summary)?);
@@ -732,11 +734,12 @@ pub fn cmd_mercury_renewal_qualification_export(
 pub fn cmd_mercury_renewal_qualification_validate(
     output: &Path,
     json_output: bool,
+    authorities: &MercuryAuthorities,
 ) -> Result<(), CliError> {
     ensure_empty_directory(output)?;
 
     let renewal_qualification_dir = output.join("renewal-qualification");
-    let summary = export_renewal_qualification(&renewal_qualification_dir)?;
+    let summary = export_renewal_qualification(&renewal_qualification_dir, authorities)?;
     let validation_report_file = output.join("validation-report.json");
     let decision_record = MercuryRenewalQualificationDecisionRecord {
         workflow_id: summary.workflow_id.clone(),

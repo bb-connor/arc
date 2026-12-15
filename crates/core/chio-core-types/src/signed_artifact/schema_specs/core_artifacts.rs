@@ -350,13 +350,6 @@ pub(super) const SCHEMAS: &[SignedArtifactSchemaSpec] = &[
         Some(("fiscal_continuity_checkpoint", "fiscal-constitutions-v1")),
     ),
     (
-        CHIO_ECONSIM_QUALIFICATION_MATRIX_V1_SCHEMA,
-        Some((
-            "economic_simulation_qualification_matrix",
-            "economic-wind-tunnel-v1",
-        )),
-    ),
-    (
         CHIO_OBLIGATION_STATUS_PROOF_V1_SCHEMA,
         Some(("obligation_status_proof", "receivables-factoring-v1")),
     ),

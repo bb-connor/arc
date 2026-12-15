@@ -83,8 +83,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let run_id = std::env::var(ENV_RUN_ID).unwrap_or_else(|_| default_run_id());
     let signer = load_tenant_signer()?;
 
-    let tenant_id =
-        TenantId::new(std::env::var(ENV_TENANT_ID).unwrap_or_else(|_| "tenant-local".to_string()));
+    let tenant_id = load_tenant_id()?;
     let tenant_at_rest_key = load_at_rest_key()?;
     let mut config = RunnerConfig::new(tenant_id, tenant_at_rest_key)
         .with_paranoid(is_truthy(&std::env::var(ENV_PARANOID).unwrap_or_default()));
@@ -176,27 +175,27 @@ fn load_tenant_signer() -> Result<RoleSigner, Box<dyn std::error::Error>> {
     Ok(signer)
 }
 
-/// Load the tenant at-rest encryption key (64 hex chars). Defaults to a
-/// zeroed key only when the blob store is in-memory and no key is supplied;
-/// a persistent store requires an explicit key.
-fn load_at_rest_key() -> Result<TenantKey, Box<dyn std::error::Error>> {
-    match std::env::var(ENV_TENANT_AT_REST_KEY) {
-        Ok(value) if !value.trim().is_empty() => {
-            let bytes = decode_hex_32(value.trim())?;
-            Ok(TenantKey::from_bytes(bytes))
-        }
-        _ => {
-            if let Ok(path) = std::env::var(ENV_BLOB_STORE) {
-                if !path.trim().is_empty() {
-                    return Err(format!(
-                        "{ENV_TENANT_AT_REST_KEY} (64-hex) is required when {ENV_BLOB_STORE} names a persistent store"
-                    )
-                    .into());
-                }
-            }
-            Ok(TenantKey::from_bytes([0u8; 32]))
-        }
+/// Load the tenant the captured blobs are encrypted under. There is no
+/// default tenant.
+fn load_tenant_id() -> Result<TenantId, Box<dyn std::error::Error>> {
+    match std::env::var(ENV_TENANT_ID) {
+        Ok(value) if !value.trim().is_empty() => Ok(TenantId::new(value.trim().to_owned())),
+        _ => Err(format!("{ENV_TENANT_ID} must name the tenant").into()),
     }
+}
+
+/// Load the tenant at-rest encryption key (64 hex chars). The key is
+/// required for every blob store, and an all-zero key is refused.
+fn load_at_rest_key() -> Result<TenantKey, Box<dyn std::error::Error>> {
+    let value = match std::env::var(ENV_TENANT_AT_REST_KEY) {
+        Ok(value) if !value.trim().is_empty() => value,
+        _ => return Err(format!("{ENV_TENANT_AT_REST_KEY} (64-hex) is required").into()),
+    };
+    let bytes = decode_hex_32(value.trim())?;
+    if bytes == [0u8; 32] {
+        return Err(format!("{ENV_TENANT_AT_REST_KEY} must not be all zero").into());
+    }
+    Ok(TenantKey::from_bytes(bytes))
 }
 
 /// Decode exactly 32 bytes from a 64-char hex string.
@@ -292,9 +291,9 @@ fn print_help() {
          \x20 CHIO_TEE_RUNTIME_DIR      required; capture + signal files live here\n\
          \x20 CHIO_TEE_TENANT_KEY_FILE  owner-only chio-seed.v1 capture_frame seed file\n\
          \x20 CHIO_TEE_TENANT_KEY_ID    expected tenant CaptureFrame key id (64 hex)\n\
-         \x20 CHIO_TEE_TENANT_AT_REST_KEY 64-hex at-rest blob key (required for persistent store)\n\
+         \x20 CHIO_TEE_TENANT_AT_REST_KEY required 64-hex at-rest blob key, not all zero\n\
          \x20 CHIO_TEE_BLOB_STORE       persistent SQLite path (default: in-memory)\n\
-         \x20 CHIO_TEE_TENANT_ID        tenant id for blob encryption\n\
+         \x20 CHIO_TEE_TENANT_ID        required tenant id for blob encryption\n\
          \x20 CHIO_TEE_ID               deployment tee id\n\
          \x20 CHIO_TEE_RUN_ID           capture run id (default: run-<millis>)\n\
          \x20 CHIO_TEE_PARANOID         1/true to arm the zero-match redactor refusal"

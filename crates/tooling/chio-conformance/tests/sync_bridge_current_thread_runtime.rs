@@ -20,11 +20,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use chio_core::capability::scope::{ChioScope, Operation, ToolGrant};
 use chio_core::crypto::Keypair;
 use chio_kernel::runtime::{NestedFlowBridge, ToolCallRequest, ToolServerConnection};
-use chio_kernel::{
-    ChioKernel, KernelConfig, KernelError, DEFAULT_CHECKPOINT_BATCH_SIZE,
-    DEFAULT_MAX_STREAM_DURATION_SECS, DEFAULT_MAX_STREAM_TOTAL_BYTES,
-};
-use chio_store_sqlite::SqliteReceiptStore;
+use chio_kernel::{ChioKernel, KernelError};
+
+mod support;
+use support::{kernel_config, trusted_receipt_store, LocalKernelKeys};
 
 const SRV: &str = "srv-sync-bridge";
 const TOOL: &str = "echo";
@@ -70,27 +69,12 @@ fn unique_db_path(prefix: &str) -> std::path::PathBuf {
 }
 
 fn make_kernel(receipt_store_path: &std::path::Path) -> ChioKernel {
-    let config = KernelConfig {
-        keypair: Keypair::generate(),
-        ca_public_keys: vec![],
-        max_delegation_depth: 5,
-        policy_hash: "policy-p0-002".to_string(),
-        allow_sampling: false,
-        allow_sampling_tool_use: false,
-        allow_elicitation: false,
-        max_stream_duration_secs: DEFAULT_MAX_STREAM_DURATION_SECS,
-        max_stream_total_bytes: DEFAULT_MAX_STREAM_TOTAL_BYTES,
-        require_web3_evidence: false,
-        allow_ephemeral_receipt_log: true,
-        allow_ephemeral_revocation_store: true,
-        checkpoint_batch_size: DEFAULT_CHECKPOINT_BATCH_SIZE,
-        retention_config: None,
-        memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-        deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-    };
-    let mut kernel = ChioKernel::new(config);
-    let store = SqliteReceiptStore::open(receipt_store_path).unwrap();
-    kernel.set_receipt_store(Box::new(store)).unwrap();
+    let keys = LocalKernelKeys::generate();
+    let mut kernel =
+        ChioKernel::new(kernel_config(keys.authorities(), "policy-p0-002", 5)).unwrap();
+    kernel
+        .set_receipt_store(Box::new(trusted_receipt_store(receipt_store_path, &keys)))
+        .unwrap();
     kernel.register_tool_server(Box::new(EchoToolServer {
         server_id: SRV.to_string(),
         invocations: AtomicUsize::new(0),

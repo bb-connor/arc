@@ -3,10 +3,10 @@
 use std::path::{Path, PathBuf};
 
 use chio_conformance::econsim::{
-    validate_econsim_qualification_matrix, validate_econsim_scenario_result, EconsimDisposition,
-    EconsimFindingSeverity, EconsimHarnessProvenance, EconsimOutcome, EconsimQualificationMatrix,
+    validate_econsim_diagnostic_report, validate_econsim_scenario_result, EconsimDiagnosticReport,
+    EconsimDisposition, EconsimFindingSeverity, EconsimHarnessProvenance, EconsimOutcome,
     EconsimScenarioResult, EconsimTargetStatus, EconsimValidationError,
-    ECONSIM_QUALIFICATION_MATRIX_SCHEMA, ECONSIM_SCENARIO_CLASSES, ECONSIM_SCENARIO_RESULT_SCHEMA,
+    ECONSIM_DIAGNOSTIC_REPORT_KIND, ECONSIM_SCENARIO_CLASSES, ECONSIM_SCENARIO_RESULT_SCHEMA,
 };
 use serde_json::Value;
 
@@ -41,9 +41,9 @@ fn held(class: &str, seed: u64) -> EconsimScenarioResult {
     }
 }
 
-fn matrix() -> EconsimQualificationMatrix {
-    EconsimQualificationMatrix {
-        schema: ECONSIM_QUALIFICATION_MATRIX_SCHEMA.to_owned(),
+fn report() -> EconsimDiagnosticReport {
+    EconsimDiagnosticReport {
+        kind: ECONSIM_DIAGNOSTIC_REPORT_KIND.to_owned(),
         profile_id: "econsim-v1".to_owned(),
         harness_provenance: EconsimHarnessProvenance {
             git_commit: "fixture".to_owned(),
@@ -58,7 +58,6 @@ fn matrix() -> EconsimQualificationMatrix {
             command: vec!["chio-econsim-runner".to_owned()],
             scenario_manifest_digest: "e".repeat(64),
             corpus_manifest_digest: "a".repeat(64),
-            runner_key_id: "fixture-key".to_owned(),
             qualification_scope: "internal qualification only".to_owned(),
         },
         cases: ECONSIM_SCENARIO_CLASSES
@@ -70,35 +69,27 @@ fn matrix() -> EconsimQualificationMatrix {
 }
 
 #[test]
-fn committed_econsim_fixtures_validate_against_both_schemas() -> TestResult {
+fn committed_scenario_fixture_validates_and_the_signed_matrix_is_retired() -> TestResult {
     let schema_dir = root().join("spec/schemas/chio-econsim/v1");
     let scenario = load_json(&schema_dir.join("fixtures/scenario-result.positive.json"))?;
-    let matrix = load_json(&schema_dir.join("fixtures/qualification-matrix.positive.json"))?;
     let scenario_schema = load_json(&schema_dir.join("scenario-result.schema.json"))?;
     jsonschema::validator_for(&scenario_schema)?
         .validate(&scenario)
         .map_err(|error| error.to_string())?;
-    let registry = jsonschema::Registry::new()
-        .add(
-            "https://spec.chio.dev/schemas/chio-econsim/v1/scenario-result.schema.json",
-            scenario_schema,
-        )?
-        .prepare()?;
-    let matrix_schema = load_json(&schema_dir.join("qualification-matrix.schema.json"))?;
-    jsonschema::options()
-        .with_registry(&registry)
-        .build(&matrix_schema)?
-        .validate(&matrix)
-        .map_err(|error| error.to_string())?;
+    // The signed qualification matrix has no schema or fixture any more.
+    assert!(!schema_dir.join("qualification-matrix.schema.json").exists());
+    assert!(!schema_dir
+        .join("fixtures/qualification-matrix.positive.json")
+        .exists());
     Ok(())
 }
 
 #[test]
-fn six_class_results_and_matrix_are_deterministic_for_one_seed_set() -> TestResult {
-    let first = serde_json::to_vec(&matrix())?;
-    let second = serde_json::to_vec(&matrix())?;
+fn six_class_results_and_report_are_deterministic_for_one_seed_set() -> TestResult {
+    let first = serde_json::to_vec(&report())?;
+    let second = serde_json::to_vec(&report())?;
     assert_eq!(first, second);
-    validate_econsim_qualification_matrix(&matrix())?;
+    validate_econsim_diagnostic_report(&report())?;
     Ok(())
 }
 
@@ -119,18 +110,18 @@ fn each_class_fails_closed_on_invalid_result_combinations() {
 }
 
 #[test]
-fn matrix_rejects_duplicate_and_incomplete_class_coverage() {
-    let mut duplicate = matrix();
+fn report_rejects_duplicate_and_incomplete_class_coverage() {
+    let mut duplicate = report();
     duplicate.cases[1].scenario_id = duplicate.cases[0].scenario_id.clone();
     assert!(matches!(
-        validate_econsim_qualification_matrix(&duplicate),
+        validate_econsim_diagnostic_report(&duplicate),
         Err(EconsimValidationError::DuplicateScenario(_))
     ));
 
-    let mut incomplete = matrix();
+    let mut incomplete = report();
     incomplete.cases.pop();
     assert!(matches!(
-        validate_econsim_qualification_matrix(&incomplete),
+        validate_econsim_diagnostic_report(&incomplete),
         Err(EconsimValidationError::MissingClass(_))
     ));
 }

@@ -151,7 +151,7 @@ async fn adapter_http_json_get_task_follow_up() {
         "unexpected follow-up request: {}",
         requests[2].lines().next().unwrap_or_default()
     );
-    assert!(requests[2].contains("A2A-Version: 1.0"));
+    assert!(has_header(&requests[2], "A2A-Version: 1.0"));
     server.join();
 }
 

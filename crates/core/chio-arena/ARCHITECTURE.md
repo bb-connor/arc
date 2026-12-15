@@ -66,8 +66,11 @@ outside the scenario. It canonicalizes receipt and arena-receipt bytes, hashes
 them, builds frames, delegates bundle writing to `chio-replay-corpus`, then
 writes canonical `arena.json`. It removes an existing arena manifest first;
 this is filesystem output without an all-files atomic transaction.
-The frames use synthetic tenant signatures. The writer does not independently
-verify embedded kernel signatures or require one receipt per scenario step.
+Each frame is signed by the CaptureFrame signer in `ArenaCaptureAuthority` and
+verified under its pinned CaptureFrame keys before the replay writer accepts
+it; an unpinned or wrong-role signer refuses the bundle before any file is
+written. The writer does not independently verify embedded kernel signatures
+or require one receipt per scenario step.
 
 `promote_to_fixtures` requires `CHIO_BLESS=1`, a matching scenario-prefixed
 `BLESS_REASON`, a non-CI environment, and a positive cap. The adversarial

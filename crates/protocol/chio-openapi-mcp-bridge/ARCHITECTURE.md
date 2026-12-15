@@ -6,8 +6,10 @@
 It exposes inspection, registry-bound MCP projection, and direct invocation.
 `BridgeToolServer` borrows a bridge and `OwnedBridgeToolServer` consumes one;
 both implement `ToolServerConnection` for kernel registration.
-`BridgeConfig` identifies the server and upstream URL and carries an optional
-egress contract. `HttpDispatcher` is a caller-supplied synchronous function.
+`BridgeConfig` identifies the server, its Manifest-role public key and the
+upstream URL, and carries an optional egress contract. The generated manifest
+names that key by `KeyId` in `signer`. The bridge never signs the manifest and
+holds no seed: the host signs it with a Manifest-role `RoleSigner`. `HttpDispatcher` is a caller-supplied synchronous function.
 The crate supplies no HTTP client or listener.
 
 Kernel authorization and receipt signing occur when the host evaluates calls

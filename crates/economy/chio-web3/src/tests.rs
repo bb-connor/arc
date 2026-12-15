@@ -68,10 +68,6 @@ use std::collections::BTreeSet;
 mod anchor_versioning;
 mod settlement_versioning;
 
-const SAMPLE_ROOT_REGISTRY_RUNTIME_CODEHASH: &str =
-    "0xfc5d76d87b02096c6ae32ce644a2b98ca0bdf3c56700ad16731fad2062e6bd7f";
-const SAMPLE_IDENTITY_REGISTRY_RUNTIME_CODEHASH: &str =
-    "0xd4f87cc63c00d0640c8f232c8fac5e5cb99bc6cf185ef912225e07fa438614cc";
 const SAMPLE_ESCROW_RUNTIME_CODEHASH: &str =
     "0x03d8f545c330922a33db6473430c50eafd527e04474f31abee2dc1f8c6ab2d36";
 const SAMPLE_BOND_VAULT_RUNTIME_CODEHASH: &str =
@@ -573,7 +569,7 @@ fn sample_active_bond() -> crate::credit::SignedCreditBond {
                     mixed_currency_book: false,
                     confidence: crate::credit::CreditScorecardConfidence::High,
                     band: crate::credit::CreditScorecardBand::Prime,
-                    overall_score: 0.95,
+                    overall_score_ppm: chio_core_types::Ppm::from_const(950_000),
                     anomaly_count: 0,
                     probationary: false,
                 },
@@ -681,10 +677,8 @@ pub(super) fn sample_public_settlement_proof_bundle() -> PublicSettlementProofBu
     let settlement_receipt = sample_execution_receipt();
     let anchor = settlement_receipt.reconciled_anchor_proof.as_ref().unwrap();
     let witness = sample_public_settlement_witness_report(anchor.chain_anchor.as_ref().unwrap());
-    let chain_snapshot = serde_json::from_value(sample_public_settlement_chain_snapshot_json(
-        &anchor.checkpoint_statement.merkle_root,
-    ))
-    .unwrap();
+    let chain_snapshot =
+        serde_json::from_value(sample_public_settlement_chain_snapshot_json()).unwrap();
     PublicSettlementProofBundle {
         schema: CHIO_WEB3_SETTLEMENT_PROOF_BUNDLE_SCHEMA.to_string(),
         bundle_id: "public-settlement-proof-web3-1".to_string(),
@@ -719,10 +713,6 @@ fn sample_public_settlement_deployment_provenance() -> PublicSettlementDeploymen
         create2_factory: "0x1000000000000000000000000000000000000000".to_string(),
         salt_namespace: "chio-official-web3-stack-v1".to_string(),
         settlement_token_address: "0x735F1Ba389D9D350501dB8FBbB5b52477DcaddA8".to_string(),
-        root_registry_address: "0x1000000000000000000000000000000000000001".to_string(),
-        root_registry_runtime_codehash: SAMPLE_ROOT_REGISTRY_RUNTIME_CODEHASH.to_string(),
-        identity_registry_address: "0x1000000000000000000000000000000000000004".to_string(),
-        identity_registry_runtime_codehash: SAMPLE_IDENTITY_REGISTRY_RUNTIME_CODEHASH.to_string(),
         escrow_contract: "0x1000000000000000000000000000000000000002".to_string(),
         escrow_runtime_codehash: SAMPLE_ESCROW_RUNTIME_CODEHASH.to_string(),
         bond_vault_contract: "0x1000000000000000000000000000000000000003".to_string(),
@@ -739,11 +729,6 @@ fn sample_public_settlement_witness_report(
         mode: PublicSettlementWitnessMode::VerifiedCache,
         body_hash: String::new(),
         chain_id: anchor.chain_id.clone(),
-        registry_root: anchor.anchored_merkle_root.to_hex_prefixed(),
-        root_registry_address: provenance.root_registry_address,
-        root_registry_runtime_codehash: provenance.root_registry_runtime_codehash,
-        identity_registry_address: provenance.identity_registry_address,
-        identity_registry_runtime_codehash: provenance.identity_registry_runtime_codehash,
         escrow_contract: provenance.escrow_contract,
         escrow_runtime_codehash: provenance.escrow_runtime_codehash,
         settlement_token_address: provenance.settlement_token_address,
@@ -807,8 +792,6 @@ pub(super) fn sample_public_settlement_verifier_trust() -> PublicSettlementVerif
         trusted_runtime_codehashes: Some(PublicSettlementRuntimeCodehashTrust {
             contract_package_id: provenance.contract_package_id,
             reviewed_manifest_hash: provenance.reviewed_manifest_hash,
-            root_registry_runtime_codehash: provenance.root_registry_runtime_codehash,
-            identity_registry_runtime_codehash: provenance.identity_registry_runtime_codehash,
             escrow_runtime_codehash: provenance.escrow_runtime_codehash,
             bond_vault_runtime_codehash: provenance.bond_vault_runtime_codehash,
         }),
@@ -874,18 +857,12 @@ fn verify_sample_public_settlement_proof_with_dispute_event_evidence(
     verify_public_settlement_proof(bundle, &trust, &fixture_keys())
 }
 
-fn sample_public_settlement_chain_snapshot_json(root: &Hash) -> serde_json::Value {
-    let registry_root = root.to_hex_prefixed();
+fn sample_public_settlement_chain_snapshot_json() -> serde_json::Value {
     let mut snapshot = json!({
         "chain_id": "eip155:8453",
         "observed_block_number": 12_345_678,
         "latest_block_number": 12_345_701,
         "max_block_lag": 128,
-        "root_registry_address": "0x1000000000000000000000000000000000000001",
-        "root_registry_runtime_codehash": SAMPLE_ROOT_REGISTRY_RUNTIME_CODEHASH,
-        "identity_registry_address": "0x1000000000000000000000000000000000000004",
-        "identity_registry_runtime_codehash": SAMPLE_IDENTITY_REGISTRY_RUNTIME_CODEHASH,
-        "registry_root": registry_root,
         "block": {
             "block_number": 12_345_678,
             "block_hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -1268,11 +1245,11 @@ fn web3_chain_configuration_rejects_placeholder_addresses() {
         else {
             panic!("sample chain configuration has planned contract addresses");
         };
-        planned_addresses.root_registry_address = address.to_string();
+        planned_addresses.anchor_registry_address = address.to_string();
         assert!(matches!(
             validate_web3_chain_configuration(&configuration),
             Err(Web3ContractError::InvalidBinding(message))
-                if message.contains("web3_chain_configuration.deployments.planned_contract_addresses.root_registry_address")
+                if message.contains("web3_chain_configuration.deployments.planned_contract_addresses.anchor_registry_address")
         ));
     }
 }
@@ -1281,10 +1258,9 @@ fn web3_chain_configuration_rejects_placeholder_addresses() {
 fn web3_chain_configuration_rejects_deployed_addresses_for_blocked_templates() {
     let mut configuration = sample_chain_configuration();
     configuration.deployments[0].deployed_contract_addresses = Some(Web3ChainContractAddresses {
-        root_registry_address: "0x4e7ab9246fd70c81e8a8e3169b7488a72f23e305".to_string(),
+        anchor_registry_address: "0x4e7ab9246fd70c81e8a8e3169b7488a72f23e305".to_string(),
         escrow_address: "0x79c652a6c0cf8f01c995063e234d8f2a1f5e8437".to_string(),
         bond_vault_address: "0xb84ff630739b2d79e5f250826d8f74e66d08f2c4".to_string(),
-        identity_registry_address: "0x63e49e89f2d8f74ee2f97ec14b0cc915f4ec8f8d".to_string(),
         price_resolver_address: "0xc083e8a9153ff2d98219b0081c9e02074758c957".to_string(),
     });
 
@@ -1992,32 +1968,6 @@ fn public_settlement_proof_rejects_self_consistent_untrusted_runtime_codehash() 
 }
 
 #[test]
-fn public_settlement_proof_rejects_self_consistent_untrusted_identity_registry_codehash() {
-    let mut bundle = sample_public_settlement_proof_bundle();
-    let wrong_hash =
-        "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string();
-    bundle
-        .deployment_provenance
-        .as_mut()
-        .expect("sample bundle has deployment provenance")
-        .identity_registry_runtime_codehash = wrong_hash.clone();
-    bundle.chain_snapshot.identity_registry_runtime_codehash = wrong_hash.clone();
-    let witness = bundle
-        .public_witness
-        .as_mut()
-        .expect("sample bundle has witness");
-    witness.identity_registry_runtime_codehash = wrong_hash;
-    witness.body_hash =
-        public_settlement_witness_body_hash(witness).expect("sample witness body hashes");
-
-    assert!(matches!(
-        verify_sample_public_settlement_proof(&bundle),
-        Err(Web3ContractError::InvalidSettlement(message))
-            if message.contains("identity registry runtime codehash is not trusted")
-    ));
-}
-
-#[test]
 fn public_settlement_proof_rejects_untrusted_reviewed_manifest_hash() {
     let mut bundle = sample_public_settlement_proof_bundle();
     bundle
@@ -2542,20 +2492,6 @@ fn public_settlement_proof_rejects_stale_chain_snapshot() {
         verify_sample_public_settlement_proof(&bundle),
         Err(Web3ContractError::InvalidProof(message))
             if message.contains("public settlement chain snapshot is stale")
-    ));
-}
-
-#[test]
-fn public_settlement_proof_rejects_wrong_registry_root() {
-    let bundle = sample_public_settlement_proof_bundle_with_chain_snapshot(|bundle| {
-        bundle["chain_snapshot"]["registry_root"] =
-            json!("0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
-    });
-
-    assert!(matches!(
-        verify_sample_public_settlement_proof(&bundle),
-        Err(Web3ContractError::InvalidSettlement(message))
-            if message.contains("public settlement registry root mismatch")
     ));
 }
 

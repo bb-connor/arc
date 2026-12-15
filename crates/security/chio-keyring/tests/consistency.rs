@@ -28,7 +28,7 @@ fn two_heads(
     (store, older, newer)
 }
 
-/// A rotation head and a later suspend head over it. The derived log id
+/// An activated rotation head and a later suspend head over it. The derived log id
 /// fixes the genesis, so a rewritten history differs from the rotation on.
 fn rotated_heads(
     fixture: &LogFixture,
@@ -41,9 +41,20 @@ fn rotated_heads(
     let store = fixture.store_with_genesis(path, 3_000);
     let genesis = store.load_events().test_unwrap().remove(0);
     let rotation = fixture.rotation(&genesis, 2_000);
-    let retained = fixture.append_witnessed(&store, &rotation);
-    let suspend = fixture.suspend(&rotation, &fixture.old.public_key(), 3_000);
-    let newer = fixture.append_witnessed(&store, &suspend);
+    let rotated = fixture.append_witnessed(&store, &rotation);
+    store
+        .activate_rotation(
+            &rotation.body.event_id,
+            &rotated.checkpoint_hash().test_unwrap(),
+            &fixture.operator,
+        )
+        .test_unwrap();
+    let suspend = fixture.suspend(&rotation, &fixture.new.public_key(), 3_000);
+    fixture.append_witnessed(&store, &suspend);
+    // The stored rows carry the witness signatures the endpoints need.
+    let mut rows = store.load_checkpoints().test_unwrap();
+    let newer = rows.pop().test_unwrap().checkpoint;
+    let retained = rows.pop().test_unwrap().checkpoint;
     (store, retained, newer)
 }
 

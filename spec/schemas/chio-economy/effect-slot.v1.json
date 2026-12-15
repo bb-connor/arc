@@ -35,7 +35,7 @@
     "actionDigest": { "$ref": "#/$defs/digest" },
     "parametersDigest": { "$ref": "#/$defs/digest" },
     "resourceHeadDigest": { "$ref": "#/$defs/digest" },
-    "frost": { "$ref": "#/$defs/frost" },
+    "quorum": { "$ref": "#/$defs/quorum" },
     "idempotencyKey": { "$ref": "#/$defs/digest" },
     "state": {
       "enum": ["ready", "dispatch_committed", "completed", "no_effect", "unknown"]
@@ -158,20 +158,20 @@
         "qualificationDigest": { "$ref": "#/$defs/digest" }
       }
     },
-    "frost": {
+    "quorum": {
       "type": "object",
       "additionalProperties": false,
       "required": [
         "authorizationSlotId",
         "authorizationId",
         "actionDigest",
-        "signedEnvelopeDigest"
+        "signerSetDigest"
       ],
       "properties": {
         "authorizationSlotId": { "$ref": "#/$defs/digest" },
         "authorizationId": { "$ref": "#/$defs/digest" },
         "actionDigest": { "$ref": "#/$defs/digest" },
-        "signedEnvelopeDigest": { "$ref": "#/$defs/digest" }
+        "signerSetDigest": { "$ref": "#/$defs/digest" }
       }
     },
     "content": {

@@ -7,7 +7,6 @@
   "required": [
     "allowed_predicates",
     "allowed_runner_manifests",
-    "bbs_projection_issuer",
     "checkpoint_logs",
     "expires_at",
     "failed_delivery_authority",
@@ -37,42 +36,6 @@
       "type": "array",
       "items": {
         "type": "string"
-      }
-    },
-    "bbs_projection_issuer": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "issuer_fingerprint",
-        "key_epoch",
-        "key_hex",
-        "registry_ref",
-        "revocation_status_ref",
-        "valid_from",
-        "valid_until"
-      ],
-      "properties": {
-        "issuer_fingerprint": {
-          "type": "string"
-        },
-        "key_epoch": {
-          "type": "integer"
-        },
-        "key_hex": {
-          "type": "string"
-        },
-        "registry_ref": {
-          "type": "string"
-        },
-        "revocation_status_ref": {
-          "type": "string"
-        },
-        "valid_from": {
-          "type": "integer"
-        },
-        "valid_until": {
-          "type": "integer"
-        }
       }
     },
     "checkpoint_logs": {

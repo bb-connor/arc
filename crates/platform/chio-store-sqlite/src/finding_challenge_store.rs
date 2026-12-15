@@ -614,7 +614,6 @@ struct SellerImpairmentReconciliationEvidence<'a> {
 pub struct FindingEffectRootBindingRecord {
     pub intent_key: String,
     pub liability_key: String,
-    pub merkle_root: String,
     pub evidence_hash: String,
     pub bound_at: u64,
 }

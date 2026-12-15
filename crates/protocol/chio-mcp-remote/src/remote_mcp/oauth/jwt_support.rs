@@ -3,7 +3,7 @@ use super::*;
 impl JwtVerificationKeySource {
     pub(super) fn verify(
         &self,
-        alg: JwtSignatureAlgorithm,
+        alg: JwsAlgorithm,
         header: &JwtHeader,
         signed_input: &[u8],
         signature: &[u8],
@@ -11,14 +11,14 @@ impl JwtVerificationKeySource {
     ) -> Result<bool, Response> {
         match self {
             Self::Static(public_key) => {
-                if alg != JwtSignatureAlgorithm::EdDsa {
+                if alg != JwsAlgorithm::MlDsa87 {
                     return Err(unauthorized_bearer_response(
                         "JWT bearer token uses unsupported alg for configured static key",
                         protected_resource_metadata,
                     ));
                 }
-                Ok(verify_ed25519_jwt_signature(
-                    public_key,
+                Ok(JwsVerifyingKey::ml_dsa_87(public_key.clone()).verify(
+                    alg,
                     signed_input,
                     signature,
                 ))
@@ -36,7 +36,7 @@ impl JwtJwksKeySet {
     fn resolve<'a>(
         &'a self,
         kid: Option<&str>,
-        alg: JwtSignatureAlgorithm,
+        alg: JwsAlgorithm,
         protected_resource_metadata: Option<&ProtectedResourceMetadata>,
     ) -> Result<&'a JwtResolvedJwkPublicKey, Response> {
         if let Some(kid) = kid {
@@ -76,115 +76,15 @@ impl JwtJwksKeySet {
 }
 
 impl JwtResolvedJwkPublicKey {
-    fn supports_alg(&self, alg: JwtSignatureAlgorithm) -> bool {
-        if let Some(alg_hint) = self.alg_hint.as_deref() {
-            if alg_hint != alg.as_str() {
-                return false;
-            }
-        }
-        matches!(
-            (&self.key, alg),
-            (
-                JwtResolvedPublicKey::Ed25519(_),
-                JwtSignatureAlgorithm::EdDsa
-            ) | (JwtResolvedPublicKey::Rsa(_), JwtSignatureAlgorithm::Rs256)
-                | (JwtResolvedPublicKey::Rsa(_), JwtSignatureAlgorithm::Rs384)
-                | (JwtResolvedPublicKey::Rsa(_), JwtSignatureAlgorithm::Rs512)
-                | (JwtResolvedPublicKey::Rsa(_), JwtSignatureAlgorithm::Ps256)
-                | (JwtResolvedPublicKey::Rsa(_), JwtSignatureAlgorithm::Ps384)
-                | (JwtResolvedPublicKey::Rsa(_), JwtSignatureAlgorithm::Ps512)
-                | (JwtResolvedPublicKey::P256(_), JwtSignatureAlgorithm::Es256)
-                | (JwtResolvedPublicKey::P384(_), JwtSignatureAlgorithm::Es384)
-        )
-    }
-
-    pub(super) fn verify(
-        &self,
-        alg: JwtSignatureAlgorithm,
-        signed_input: &[u8],
-        signature: &[u8],
-    ) -> bool {
-        if !self.supports_alg(alg) {
+    fn supports_alg(&self, alg: JwsAlgorithm) -> bool {
+        if self.alg_hint.is_some_and(|hint| hint != alg) {
             return false;
         }
-        match (&self.key, alg) {
-            (JwtResolvedPublicKey::Ed25519(public_key), JwtSignatureAlgorithm::EdDsa) => {
-                verify_ed25519_jwt_signature(public_key, signed_input, signature)
-            }
-            (JwtResolvedPublicKey::P256(public_key), JwtSignatureAlgorithm::Es256) => {
-                P256Signature::from_slice(signature)
-                    .ok()
-                    .and_then(|signature| public_key.verify(signed_input, &signature).ok())
-                    .is_some()
-            }
-            (JwtResolvedPublicKey::P384(public_key), JwtSignatureAlgorithm::Es384) => {
-                P384Signature::from_slice(signature)
-                    .ok()
-                    .and_then(|signature| public_key.verify(signed_input, &signature).ok())
-                    .is_some()
-            }
-            (JwtResolvedPublicKey::Rsa(public_key), JwtSignatureAlgorithm::Rs256) => {
-                RsaPkcs1v15Signature::try_from(signature)
-                    .ok()
-                    .and_then(|signature| {
-                        RsaPkcs1v15VerifyingKey::<Sha256>::new(public_key.clone())
-                            .verify(signed_input, &signature)
-                            .ok()
-                    })
-                    .is_some()
-            }
-            (JwtResolvedPublicKey::Rsa(public_key), JwtSignatureAlgorithm::Rs384) => {
-                RsaPkcs1v15Signature::try_from(signature)
-                    .ok()
-                    .and_then(|signature| {
-                        RsaPkcs1v15VerifyingKey::<sha2::Sha384>::new(public_key.clone())
-                            .verify(signed_input, &signature)
-                            .ok()
-                    })
-                    .is_some()
-            }
-            (JwtResolvedPublicKey::Rsa(public_key), JwtSignatureAlgorithm::Rs512) => {
-                RsaPkcs1v15Signature::try_from(signature)
-                    .ok()
-                    .and_then(|signature| {
-                        RsaPkcs1v15VerifyingKey::<sha2::Sha512>::new(public_key.clone())
-                            .verify(signed_input, &signature)
-                            .ok()
-                    })
-                    .is_some()
-            }
-            (JwtResolvedPublicKey::Rsa(public_key), JwtSignatureAlgorithm::Ps256) => {
-                RsaPssSignature::try_from(signature)
-                    .ok()
-                    .and_then(|signature| {
-                        RsaPssVerifyingKey::<Sha256>::new(public_key.clone())
-                            .verify(signed_input, &signature)
-                            .ok()
-                    })
-                    .is_some()
-            }
-            (JwtResolvedPublicKey::Rsa(public_key), JwtSignatureAlgorithm::Ps384) => {
-                RsaPssSignature::try_from(signature)
-                    .ok()
-                    .and_then(|signature| {
-                        RsaPssVerifyingKey::<sha2::Sha384>::new(public_key.clone())
-                            .verify(signed_input, &signature)
-                            .ok()
-                    })
-                    .is_some()
-            }
-            (JwtResolvedPublicKey::Rsa(public_key), JwtSignatureAlgorithm::Ps512) => {
-                RsaPssSignature::try_from(signature)
-                    .ok()
-                    .and_then(|signature| {
-                        RsaPssVerifyingKey::<sha2::Sha512>::new(public_key.clone())
-                            .verify(signed_input, &signature)
-                            .ok()
-                    })
-                    .is_some()
-            }
-            _ => false,
-        }
+        self.key.admits(alg)
+    }
+
+    pub(super) fn verify(&self, alg: JwsAlgorithm, signed_input: &[u8], signature: &[u8]) -> bool {
+        self.supports_alg(alg) && self.key.verify(alg, signed_input, signature)
     }
 }
 

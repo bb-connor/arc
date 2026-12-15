@@ -15,13 +15,15 @@ domain control buyer motion.
 Export the bounded control-path package and Chio evidence bundle:
 
 ```bash
-cargo run -p chio-wall -- control-path export --output target/chio-wall-control-path-export
+cargo run -p chio-wall -- control-path export --output target/chio-wall-control-path-export \
+  --role-seed-dir "$seed_dir" --authority-pins "$pins_file"
 ```
 
 Generate the validation package and explicit expansion decision:
 
 ```bash
-cargo run -p chio-wall -- control-path validate --output target/chio-wall-control-path-validation
+cargo run -p chio-wall -- control-path validate --output target/chio-wall-control-path-validation \
+  --role-seed-dir "$seed_dir" --authority-pins "$pins_file"
 ```
 
 ---
