@@ -8,7 +8,8 @@ use chio_core::crypto::{AuthorityRole, DisjointRoleKeys};
 
 use crate::CliError;
 
-/// Read the file at `path` and enroll each pinned key under `role`. An
+/// Read the regular file at `path`, without following symlinks and within
+/// the parser's size bound, and enroll each pinned key under `role`. An
 /// unreadable file or any parse refusal refuses the whole file.
 pub(crate) fn load_pinned_key_file(
     path: &Path,
@@ -20,6 +21,13 @@ pub(crate) fn load_pinned_key_file(
             path.display()
         ))
     };
-    let text = std::fs::read_to_string(path).map_err(|error| refused(&error))?;
-    chio_core::crypto::parse_pinned_key_file_for_role(&text, role).map_err(|error| refused(&error))
+    // Read one byte past the parser's bound so an oversized file reaches the
+    // parser and is refused there, never truncated into a shorter list.
+    let bytes = crate::signed_input::read_bounded_with_limit(
+        path,
+        chio_core::crypto::PINNED_KEY_FILE_MAX_BYTES,
+    )
+    .map_err(|error| refused(&error))?;
+    let text = std::str::from_utf8(&bytes).map_err(|error| refused(&error))?;
+    chio_core::crypto::parse_pinned_key_file_for_role(text, role).map_err(|error| refused(&error))
 }
