@@ -116,10 +116,6 @@
         "create2_factory",
         "salt_namespace",
         "settlement_token_address",
-        "root_registry_address",
-        "root_registry_runtime_codehash",
-        "identity_registry_address",
-        "identity_registry_runtime_codehash",
         "escrow_contract",
         "escrow_runtime_codehash",
         "bond_vault_contract",
@@ -143,19 +139,6 @@
           "type": "string",
           "pattern": "^0x[0-9a-fA-F]{40}$"
         },
-        "root_registry_address": { "type": "string", "minLength": 1 },
-        "root_registry_runtime_codehash": {
-          "type": "string",
-          "pattern": "^0x[0-9a-fA-F]{64}$"
-        },
-        "identity_registry_address": {
-          "type": "string",
-          "pattern": "^0x[0-9a-fA-F]{40}$"
-        },
-        "identity_registry_runtime_codehash": {
-          "type": "string",
-          "pattern": "^0x[0-9a-fA-F]{64}$"
-        },
         "escrow_contract": { "type": "string", "minLength": 1 },
         "escrow_runtime_codehash": {
           "type": "string",
@@ -176,11 +159,6 @@
         "mode",
         "body_hash",
         "chain_id",
-        "root_registry_address",
-        "root_registry_runtime_codehash",
-        "identity_registry_address",
-        "identity_registry_runtime_codehash",
-        "registry_root",
         "escrow_contract",
         "escrow_runtime_codehash",
         "settlement_token_address",
@@ -199,23 +177,6 @@
           "pattern": "^(0x)?[0-9a-fA-F]{64}$"
         },
         "chain_id": { "$ref": "#/$defs/chainId" },
-        "root_registry_address": { "type": "string", "minLength": 1 },
-        "root_registry_runtime_codehash": {
-          "type": "string",
-          "pattern": "^0x[0-9a-fA-F]{64}$"
-        },
-        "identity_registry_address": {
-          "type": "string",
-          "pattern": "^0x[0-9a-fA-F]{40}$"
-        },
-        "identity_registry_runtime_codehash": {
-          "type": "string",
-          "pattern": "^0x[0-9a-fA-F]{64}$"
-        },
-        "registry_root": {
-          "type": "string",
-          "pattern": "^0x[0-9a-fA-F]{64}$"
-        },
         "escrow_contract": { "type": "string", "minLength": 1 },
         "escrow_runtime_codehash": {
           "type": "string",
@@ -250,11 +211,6 @@
         "observed_block_number",
         "latest_block_number",
         "max_block_lag",
-        "root_registry_address",
-        "root_registry_runtime_codehash",
-        "identity_registry_address",
-        "identity_registry_runtime_codehash",
-        "registry_root",
         "escrow",
         "bond",
         "block",
@@ -265,23 +221,6 @@
         "observed_block_number": { "type": "integer", "minimum": 0 },
         "latest_block_number": { "type": "integer", "minimum": 0 },
         "max_block_lag": { "type": "integer", "minimum": 1 },
-        "root_registry_address": { "type": "string", "minLength": 1 },
-        "root_registry_runtime_codehash": {
-          "type": "string",
-          "pattern": "^0x[0-9a-fA-F]{64}$"
-        },
-        "identity_registry_address": {
-          "type": "string",
-          "pattern": "^0x[0-9a-fA-F]{40}$"
-        },
-        "identity_registry_runtime_codehash": {
-          "type": "string",
-          "pattern": "^0x[0-9a-fA-F]{64}$"
-        },
-        "registry_root": {
-          "type": "string",
-          "pattern": "^0x[0-9a-fA-F]{64}$"
-        },
         "escrow": { "$ref": "#/$defs/escrowSnapshot" },
         "bond": { "$ref": "#/$defs/bondSnapshot" },
         "block": { "$ref": "#/$defs/blockSnapshot" },

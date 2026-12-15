@@ -1,6 +1,6 @@
 # RFC-0012: Federation transport hardening: per-peer fairness, incremental reads, refreshable trust
 
-- Status: Draft (proposed, wave-3 reliability program)
+- Status: Withdrawn. iroh is deleted under W4i (MASTER-PLAN D2); kept as history.
 - Date: 2026-07-04
 - Extends: ADR-0014 (iroh federation transport)
 - Depends on: RFC-0001 (hot-path deadlines and watchdogs); shares the durable-verdict-recovery pattern of RFC-0003 (dispatch intent journal)

@@ -223,7 +223,8 @@ fn compile_threshold_approval_requirement(
         .timeout_seconds
         .unwrap_or(DEFAULT_THRESHOLD_APPROVAL_TIMEOUT_SECONDS);
     ThresholdApprovalRequirement::new(
-        crate::receipt::compute_policy_hash(policy),
+        crate::receipt::compute_policy_hash(policy)
+            .map_err(|error| CompileError::Invalid(format!("policy hash: {error}")))?,
         approvers.n,
         resolved,
         directory_version.unwrap_or_default(),

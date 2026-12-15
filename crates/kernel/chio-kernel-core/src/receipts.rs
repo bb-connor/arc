@@ -434,3 +434,33 @@ pub fn sign_receipt_with_handle(
     let (_recomputed_hash, canonical_content) = handle.into_parts();
     sign_receipt(body, signer, &canonical_content)
 }
+
+/// Sign a receipt whose subject the host took from `verified`, the fully
+/// verified capability of the same evaluation.
+///
+/// Subject possession is enforced before evaluation (DPoP binds the request
+/// key to the capability subject). This entry point checks only that the body
+/// names that capability and its subject, then applies the content and signer
+/// checks of [`sign_receipt_with_handle`].
+///
+/// # Errors
+///
+/// - [`ReceiptSigningError::AdmissionMismatch`] when `verified` lacks full
+///   verification, or the body names another capability or subject.
+/// - The errors of [`sign_receipt_with_handle`] otherwise.
+pub fn sign_receipt_for_verified_capability(
+    body: ChioReceiptBody,
+    signer: &ReceiptSigner<'_>,
+    handle: ReceiptSigningHandle,
+    verified: &crate::capability_verify::VerifiedCapability,
+) -> Result<ChioReceipt, ReceiptSigningError> {
+    let (_recomputed_hash, canonical_content) = handle.into_parts();
+    let body = check_content(body, &canonical_content)?;
+    if !verified.has_full_verification()
+        || body.subject != Some(verified.subject())
+        || body.capability_id != verified.id()
+    {
+        return Err(ReceiptSigningError::AdmissionMismatch);
+    }
+    sign_checked_body(body, signer)
+}

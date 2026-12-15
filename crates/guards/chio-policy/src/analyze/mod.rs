@@ -177,6 +177,8 @@ impl AnalysisOptions {
 pub enum AnalysisError {
     #[error("invalid analyzer limit: {0}")]
     InvalidLimit(&'static str),
+    #[error(transparent)]
+    PolicyHash(#[from] crate::receipt::PolicyHashError),
     #[error("policy validation failed: {0}")]
     InvalidPolicy(String),
     #[error(
@@ -711,7 +713,7 @@ fn analyze_lowered(
     options: AnalysisOptions,
     budget: &mut AnalysisBudget,
 ) -> Result<AnalysisReport, AnalysisError> {
-    let mut report = AnalysisReport::new(compute_policy_hash(policy));
+    let mut report = AnalysisReport::new(compute_policy_hash(policy)?);
     report.not_analyzed = lowered.not_analyzed();
     if policy.extensions.is_some() {
         report.not_analyzed.push(NotAnalyzed {
@@ -754,7 +756,7 @@ pub fn analyze_against(
     enforce_atom_limit(&against_lowered, options)?;
     let mut budget = AnalysisBudget::new(options);
     let mut report = analyze_lowered(policy, &lowered, options, &mut budget)?;
-    report.against_sha256 = Some(compute_policy_hash(against));
+    report.against_sha256 = Some(compute_policy_hash(against)?);
     refine::analyze_refinement(policy, against, options, &mut report, &mut budget)?;
     report.finalize();
     Ok(report)

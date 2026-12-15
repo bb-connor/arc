@@ -486,6 +486,8 @@ fn proof_parity_fixture_tests(root: &Path) -> Result<(), XtaskError> {
             "--bin",
             "generate-chio-three-vendor-fixtures",
             "--",
+            "--role-seeds",
+            "crates/trust/chio-attest-loopback/fixtures/test-role-seeds.json",
             "--out-dir",
             &display(&out_dir),
         ],

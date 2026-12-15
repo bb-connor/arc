@@ -108,44 +108,6 @@ pub fn finding_checkpoint_log_id(signer: &KeyId) -> String {
     format!("local-log-{}", signer.to_hex())
 }
 
-/// Externally trusted BBS projection issuer pin. The registry reference
-/// is the trusted registry the deployment resolves; an embedded issuer
-/// key inside a proof never self-authorizes.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub struct FindingBbsIssuerPolicy {
-    pub issuer_fingerprint: String,
-    pub key_hex: String,
-    pub registry_ref: String,
-    pub key_epoch: u64,
-    pub valid_from: u64,
-    pub valid_until: u64,
-    pub revocation_status_ref: String,
-}
-
-impl FindingBbsIssuerPolicy {
-    fn validate(&self) -> Result<(), FindingError> {
-        require_bounded_id(
-            &self.issuer_fingerprint,
-            "bbs_projection_issuer.issuer_fingerprint",
-        )?;
-        require_bounded_id(&self.key_hex, "bbs_projection_issuer.key_hex")?;
-        require_bounded_id(&self.registry_ref, "bbs_projection_issuer.registry_ref")?;
-        require_nonzero(self.key_epoch, "bbs_projection_issuer.key_epoch")?;
-        require_window(
-            self.valid_from,
-            self.valid_until,
-            "bbs_projection_issuer.valid_from",
-            "bbs_projection_issuer.valid_until",
-        )?;
-        require_bounded_id(
-            &self.revocation_status_ref,
-            "bbs_projection_issuer.revocation_status_ref",
-        )?;
-        Ok(())
-    }
-}
-
 /// Resource caps replay execution must fit inside.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -183,7 +145,6 @@ pub struct FindingChallengeVerifierProfile {
     pub operator: String,
     pub receipt_signers: Vec<FindingReceiptSignerRole>,
     pub checkpoint_logs: Vec<FindingCheckpointLogPolicy>,
-    pub bbs_projection_issuer: FindingBbsIssuerPolicy,
     /// Allowed runner manifest digests (sha256 of the tool manifest).
     pub allowed_runner_manifests: Vec<String>,
     /// Required receipt semantics profile, e.g. `chio.mediated_spend.v1`.
@@ -266,7 +227,6 @@ impl FindingChallengeVerifierProfile {
                 return Err(FindingError::DuplicateEntry("checkpoint_logs[].log_id"));
             }
         }
-        self.bbs_projection_issuer.validate()?;
         if self.allowed_runner_manifests.is_empty() {
             return Err(FindingError::MissingEntry("allowed_runner_manifests"));
         }

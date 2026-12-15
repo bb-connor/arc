@@ -4,12 +4,12 @@ Inventory date: 2026-10-09. This is a repository architecture coverage map, not 
 
 ## Method and limits
 
-- Inventoried every `crates/<group>/<crate>/Cargo.toml` at the pinned #1160, #1173 and #1179 heads: **158 distinct crate names across 12 groups**.
+- Inventoried every `crates/<group>/<crate>/Cargo.toml` at the pinned #1160, #1173 and #1179 heads: **155 distinct crate names across 12 groups**.
 - Compared branch-specific manifests and sampled architecture/module roots. Deep reads focused on the owners directly affected by Computer: work, process, admission, consumption, recovery, artifacts, security, resource providers, host, and SDK boundaries.
 - Read the unified and constituent architecture contracts and acceptance requirements. The selected source hashes form a reproducible corpus; recording alone does not mean every file was read.
 - Reviewed SDK and top-level repository topology. External plugin repositories and every third-party vendored dependency were not independently audited.
 - Crate descriptions below come from pinned manifests. The proposed relationship column is architecture analysis; it does not assert the proposed Computer functionality exists.
-- The union spans divergent branches and is not a buildable merged workspace or a claim that all 158 are enabled in the default build. The older 108-crate AGENTS overview does not describe this inventory.
+- The union spans divergent branches and is not a buildable merged workspace or a claim that all 155 are enabled in the default build. The older 108-crate AGENTS overview does not describe this inventory.
 
 ## Functional groups
 
@@ -26,7 +26,7 @@ Inventory date: 2026-10-09. This is a repository architecture coverage map, not 
 | sdk | 6 | Reuse bindings, receipt evaluation or guard authoring; public Computer clients must share canonical contracts and test vectors. |
 | security | 14 | Reuse security/custody/recovery/semantic enforcement; never clone these owners through a Computer snapshot. |
 | tooling | 9 | Extend existing contract/codegen/conformance/release tooling for the new resource and program descriptors. |
-| trust | 25 | Reuse explicit identity, federation, attestation or evidence policies; signals and signatures alone do not grant authority. |
+| trust | 22 | Reuse explicit identity, federation, attestation or evidence policies; signals and signatures alone do not grant authority. |
 
 ## SDK and non-crate surfaces
 
@@ -252,9 +252,6 @@ Inventory date: 2026-10-09. This is a repository architecture coverage map, not 
 | [chio-finding-challenge](https://github.com/bb-connor/arc/blob/cafdc970e4f89bddf810647e4228a605ed9f498a/crates/trust/chio-finding-challenge/Cargo.toml) | Chio cognition-market pure finding challenge evaluator | Reuse explicit identity, federation, attestation or evidence policies; signals and signatures alone do not grant authority. |
 | [chio-finding-verifier](https://github.com/bb-connor/arc/blob/cafdc970e4f89bddf810647e4228a605ed9f498a/crates/trust/chio-finding-verifier/Cargo.toml) | Chio cognition-market offline finding evidence verifier | Reuse explicit identity, federation, attestation or evidence policies; signals and signatures alone do not grant authority. |
 | [chio-governance](https://github.com/bb-connor/arc/blob/cafdc970e4f89bddf810647e4228a605ed9f498a/crates/trust/chio-governance/Cargo.toml) | Chio generic governance charters and case evaluation | Reuse current policy/treaty activation and revocation roles; signed historical work retains its exact admitted basis. |
-| [chio-pheromone](https://github.com/bb-connor/arc/blob/cafdc970e4f89bddf810647e4228a605ed9f498a/crates/trust/chio-pheromone/Cargo.toml) | Local Chio pheromone substrate and observation-cost evidence types | Eligible selection signals can inform program choices; never establish missing authority or code trust. |
-| [chio-pheromone-relay](https://github.com/bb-connor/arc/blob/cafdc970e4f89bddf810647e4228a605ed9f498a/crates/trust/chio-pheromone-relay/Cargo.toml) | Live Chio pheromone relay service and durable relay store | Optional signal distribution under existing validation and release rules; independent from work admission transport. |
-| [chio-pheromone-runtime](https://github.com/bb-connor/arc/blob/cafdc970e4f89bddf810647e4228a605ed9f498a/crates/trust/chio-pheromone-runtime/Cargo.toml) | Local Chio pheromone receiver runtime and durable store | Reuse governed durable signal publication/consumption as an optional service; no bypass of work profiles or spending owners. |
 | [chio-replay-corpus](https://github.com/bb-connor/arc/blob/cafdc970e4f89bddf810647e4228a605ed9f498a/crates/trust/chio-replay-corpus/Cargo.toml) | Replay corpus helpers for Chio TEE captures: canonical invocation dedupe and default re-redaction. | Reuse explicit identity, federation, attestation or evidence policies; signals and signatures alone do not grant authority. |
 | [chio-reputation](https://github.com/bb-connor/arc/blob/cafdc970e4f89bddf810647e4228a605ed9f498a/crates/trust/chio-reputation/Cargo.toml) | Deterministic local reputation scoring for Chio agents | May rank already authorized counterparties. Reputation is not a receiver capability or blanket evaluator trust. |
 | [chio-revocation-oracle](https://github.com/bb-connor/arc/blob/cafdc970e4f89bddf810647e4228a605ed9f498a/crates/trust/chio-revocation-oracle/Cargo.toml) | Chio revocation oracle: signed sparse-Merkle epoch roots, freshness windows, and passport-bridge revocation lookups | Use qualified current revocation status at admission/release; unavailable freshness cannot be papered over by a cached Computer handle. |
