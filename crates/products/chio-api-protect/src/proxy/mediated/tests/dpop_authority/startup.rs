@@ -88,8 +88,11 @@ fn mediation_refuses_mismatched_dpop_descriptor_without_replacing_activation() {
     let signer = Keypair::generate();
     let build = |configured: &DpopReplayAuthority| {
         build_mediation_kernel(
-            &signer,
-            MediationBudget::Durable(DurableAdmissionStores::serving(&authority)),
+            &crate::proxy::test_custody::signers_with_capability(&signer),
+            MediationBudget::Durable(DurableAdmissionStores::serving(
+                &authority,
+                crate::proxy::test_custody::original_admission_custody(),
+            )),
             MediationPolicy {
                 dpop_replay_authority: Some(configured),
                 issuers: &[],
@@ -136,7 +139,10 @@ fn evaluator_refuses_mismatched_dpop_descriptor_without_replacing_activation() {
             Vec::new(),
             None,
             None,
-            Some(DurableAdmissionStores::serving(&authority)),
+            Some(DurableAdmissionStores::serving(
+                &authority,
+                crate::proxy::test_custody::original_admission_custody(),
+            )),
             Some(configured.clone()),
             true,
             chio_test_support::clock::clock(),

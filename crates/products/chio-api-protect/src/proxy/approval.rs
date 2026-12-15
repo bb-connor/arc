@@ -193,8 +193,8 @@ pub(crate) async fn submit_approval_handler(
         Ok(body) => body,
         Err(response) => return response,
     };
-    let subject = match PublicKey::from_hex(&body.requested_by) {
-        Ok(subject) if subject == body.capability.subject => subject,
+    let subject = match PublicKey::from_text(&body.requested_by) {
+        Ok(subject) if subject.id() == body.capability.subject => subject,
         _ => {
             return approval_error_response(ApprovalHandlerError::BadRequest(
                 "requested_by must be the capability subject public key".into(),
@@ -223,7 +223,7 @@ pub(crate) async fn submit_approval_handler(
         server_id: body.tool_server,
         tool_name: body.tool_name,
         arguments: body.parameters,
-        agent_id: subject.to_hex(),
+        agent_id: subject.id().to_hex(),
         governed_intent: body.governed_intent,
         approval_token: None,
         approval_tokens: Vec::new(),
@@ -287,7 +287,7 @@ pub(crate) async fn submit_approval_handler(
             approval_id,
             expires_at,
             created_at: now,
-            trusted_approvers: config.approvers.iter().map(PublicKey::to_hex).collect(),
+            trusted_approvers: config.approvers.iter().map(PublicKey::to_text).collect(),
         },
     )
 }
@@ -381,9 +381,19 @@ pub(super) fn redeem_approval(
         .clock
         .seconds()
         .map_err(|error| ApprovalHandlerError::Internal(error.to_string()))?;
+    // The token names its signer by key id; the full key comes only from
+    // the roster the pending approval was created under.
+    let approver = pending
+        .trusted_approvers
+        .iter()
+        .find(|key| key.id() == token.approver)
+        .cloned()
+        .ok_or_else(|| {
+            ApprovalHandlerError::Rejected("approval signer is not in the pending roster".into())
+        })?;
     chio_kernel::ApprovalToken {
         approval_id: pending.approval_id.clone(),
-        approver: token.approver.clone(),
+        approver,
         governed_token: token.clone(),
     }
     .verify_against(&pending, now)?;

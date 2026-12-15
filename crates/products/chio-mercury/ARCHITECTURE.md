@@ -34,26 +34,28 @@ invocation. There is no long-running Mercury admission service in this crate.
 `build_proof_package` verifies the export through `chio-bundle-verify` against
 the `--trust` file, validates bundle manifests, and
 calls `MercuryProofPackage::build`. The export command invokes
-`verify_with_trusted_kernel_keys` against the trust file's kernel keys before
-writing the resulting `chio.mercury.proof_package.v1` JSON. The trust file may
-pin only roles Mercury enforces: `trusted_kernel_key_set` refuses
-`kernels[].checkpoint`, `checkpoint_trust_anchor` and `required_columns`.
+`verify_with_trusted_kernel_keys` against the trust file's Receipt and
+Checkpoint keys before writing the resulting `chio.mercury.proof_package.v1`
+JSON. `MercuryPins::from_trust` requires a Checkpoint pin for every kernel and
+refuses every member Mercury does not enforce.
 
 `cmd_mercury_verify` decodes a package and dispatches on the
 `chio.mercury.proof_package.v1` or `chio.mercury.inquiry_package.v1` schema.
-It verifies with `verify_with_trusted_kernel_keys` against the kernel keys
-pinned in the required `--trust` file, as `inquiry export` does for its input
+It verifies with `verify_with_trusted_kernel_keys` against the Receipt and
+Checkpoint keys pinned in the required `--trust` file, as `inquiry export` does for its input
 proof package and the derived inquiry package.
 
-`export_mercury_run` writes input events, opens `receipts.sqlite3`, records a
-capability snapshot, signs receipts, and seals their canonical bytes into a
-checkpoint. It exports the store through the control plane, then writes proof
-and optional inquiry packages alongside verification reports. Both packages are
-verified against the run's own kernel key, which the same process generated and
-signed every receipt with; the run paths record it as `kernelPublicKey`, and the
-downstream review, governance, assurance, OEM and trust-network exports carry
-that key in memory through their summaries and pin it. It is never read from a
-package or from a file in the output tree.
+`export_mercury_run` writes input events, opens `receipts.sqlite3` under the
+registered Receipt trust, records a capability issued by the Capability signer
+to the registered Subject, signs receipts with the Receipt signer, and seals
+their canonical bytes into a checkpoint with the separate Checkpoint signer.
+`MercuryAuthorities` loads each signer from `--role-seed-dir` against the
+`--authority-pins` registration. The run exports the store through the control
+plane with the Receipt signer as commitment signer, then writes proof and
+optional inquiry packages alongside verification reports. Every package,
+including the downstream review, governance, assurance, OEM and trust-network
+exports, is verified under the registered Receipt and Checkpoint pins, never
+under a key read from a package, a summary or the output tree.
 
 `export_pilot_scenario` generates primary and rollback runs.
 `export_supervised_live_capture` validates the caller's capture and invokes
