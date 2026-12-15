@@ -9,13 +9,14 @@ use chio_kernel::response_simulation_report::{
 use chio_response_model::simulation::evaluate_response_simulation;
 use chio_security_types::{ports::*, response_simulation::*};
 use chio_store_sqlite::{security_state::SqliteSecurityStateStore, SqliteReceiptStore};
+use chio_test_support::prelude::TestResultOk;
 use support::{fixture, TestResult};
 
 /// The dry-run report's Receipt key.
 const RECEIPT_SEED: u8 = 71;
 
 fn receipt_trust() -> chio_kernel::receipt_store::ReceiptTrustSource {
-    test_keys::receipt_trust(&[test_keys::public_key(RECEIPT_SEED)]).unwrap_or_else(|error| panic!("test key fixture: {error}"))
+    test_keys::receipt_trust(&[test_keys::public_key(RECEIPT_SEED)]).test_expect("test key fixture")
 }
 
 fn signed_report() -> TestResult<(ResponseSimulationReport, ChioReceipt, chio_core::PublicKey)> {

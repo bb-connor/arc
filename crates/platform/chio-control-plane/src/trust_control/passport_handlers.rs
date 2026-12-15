@@ -2056,6 +2056,10 @@ use partner_door::{acceptance_instant, prepare_partner_door};
 #[path = "passport_handlers/issuer_authority.rs"]
 mod issuer_authority;
 
+#[path = "passport_handlers/passport_create.rs"]
+mod passport_create;
+pub(crate) use passport_create::handle_create_agent_passport;
+
 #[path = "passport_handlers/trusted_partner_issuers.rs"]
 mod trusted_partner_issuers;
 pub(crate) use trusted_partner_issuers::load_trusted_partner_issuers;

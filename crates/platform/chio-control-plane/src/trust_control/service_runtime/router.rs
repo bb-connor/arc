@@ -192,6 +192,7 @@ pub(crate) fn build_router(state: TrustServiceState) -> Router {
             PASSPORT_ISSUANCE_CREDENTIAL_PATH,
             post(handle_redeem_passport_issuance_credential),
         )
+        .route(PASSPORT_CREATE_PATH, post(handle_create_agent_passport))
         .route(
             PASSPORT_STATUSES_PATH,
             get(handle_list_passport_statuses).post(handle_publish_passport_status),

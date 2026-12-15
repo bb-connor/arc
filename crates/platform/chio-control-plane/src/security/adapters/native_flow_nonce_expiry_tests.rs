@@ -109,7 +109,12 @@ fn native_nonce_completed_receipt_replay_survives_expiry_without_new_authority()
         chio_core::canonical_json_bytes(&response.receipt)?,
         chio_core::canonical_json_bytes(&replay.receipt)?
     );
-    assert!(crate::security::adapters::tests::native_flow::support::receipt_verifies(&fixture.kernel, &replay.receipt)?);
+    assert!(
+        crate::security::adapters::tests::native_flow::support::receipt_verifies(
+            &fixture.kernel,
+            &replay.receipt
+        )?
+    );
     assert_eq!(fixture.invocations.load(Ordering::SeqCst), 1);
     assert_eq!(standalone_calls.load(Ordering::SeqCst), 0);
     Ok(())

@@ -1,3 +1,4 @@
+use chio_test_support::prelude::TestResultOk;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
@@ -110,11 +111,13 @@ async fn published_runtime() -> PublishedRuntime {
     let receipts: Arc<dyn IndexedSecurityEvidenceStore> = Arc::new(
         SqliteReceiptStore::open(
             directory.path().join("receipts.sqlite"),
-            crate::test_keys::receipt_trust(&[crate::test_keys::public_key(RECEIPT_SEED)]).unwrap_or_else(|error| panic!("test key fixture: {error}")),
+            crate::test_keys::receipt_trust(&[crate::test_keys::public_key(RECEIPT_SEED)])
+                .test_expect("test key fixture"),
         )
         .unwrap_or_else(|error| panic!("receipt store: {error}")),
     );
-    let signer = crate::test_keys::security_receipt_authority(RECEIPT_SEED).unwrap_or_else(|error| panic!("test key fixture: {error}"));
+    let signer =
+        crate::test_keys::security_receipt_authority(RECEIPT_SEED).test_expect("test key fixture");
     let lifecycle =
         ProductionDeclassificationReceiptLifecycle::new(authority, receipts, signer, clock)
             .unwrap_or_else(|error| panic!("declassification lifecycle: {error}"));

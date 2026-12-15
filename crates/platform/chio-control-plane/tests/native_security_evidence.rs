@@ -1,3 +1,4 @@
+use chio_test_support::prelude::TestResultOk;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -47,7 +48,7 @@ impl ReceiptFixture {
         Self {
             pinned: test_keys::public_key(seed),
             signer: test_keys::shared_role_signer(seed, AuthorityRole::Receipt),
-            authority: test_keys::security_receipt_authority(seed).unwrap_or_else(|error| panic!("test key fixture: {error}")),
+            authority: test_keys::security_receipt_authority(seed).test_expect("test key fixture"),
         }
     }
 }
@@ -59,7 +60,7 @@ const RECEIPT_SEEDS: std::ops::RangeInclusive<u8> = 78..=87;
 /// hold receipts from more than one fixture signer.
 fn receipt_trust() -> chio_kernel::receipt_store::ReceiptTrustSource {
     let keys: Vec<PublicKey> = RECEIPT_SEEDS.map(test_keys::public_key).collect();
-    test_keys::receipt_trust(&keys).unwrap_or_else(|error| panic!("test key fixture: {error}"))
+    test_keys::receipt_trust(&keys).test_expect("test key fixture")
 }
 
 fn digest(byte: u8) -> Digest32 {

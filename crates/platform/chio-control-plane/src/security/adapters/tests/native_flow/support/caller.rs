@@ -183,7 +183,12 @@ fn exercise_delivery(
     assert!(
         matches!(&completed.output, Some(chio_kernel::ToolCallOutput::Value(value)) if value == &report.report.output)
     );
-    assert!(crate::security::adapters::tests::native_flow::support::receipt_verifies(&fixture.kernel, &completed.receipt)?);
+    assert!(
+        crate::security::adapters::tests::native_flow::support::receipt_verifies(
+            &fixture.kernel,
+            &completed.receipt
+        )?
+    );
     assert!(completed.execution_nonce.is_none());
     assert_eq!(
         fixture

@@ -4,13 +4,14 @@
 
 use super::*;
 use crate::passport_verifier::test_fixtures::fixture_issuer_keys;
+use chio_core::crypto::RoleSigner;
 use chio_credentials::{
     build_oid4vp_request_transport, Oid4vpVerifierMetadata, PortableJwkSet,
     SignedPublicDiscoveryTransparency, SignedPublicIssuerDiscovery,
 };
 use chio_kernel::AuthorityStoreError;
 use chio_security_types::clock::ClockError;
-use chio_core::crypto::RoleSigner;
+use chio_store_sqlite::SqliteCapabilityAuthority;
 use rusqlite::{Connection, OpenFlags};
 use std::collections::BTreeSet;
 use std::os::unix::fs::PermissionsExt;
@@ -668,7 +669,7 @@ async fn public_issuer_metadata_is_identical_to_the_owner_view() -> TestResult {
 
     let directory = chio_test_support::private_tempdir()?;
     let seed = directory.path().join("authority.seed");
-    crate::test_keys::write_authority_seed_file(&seed, 0x4d).unwrap_or_else(|error| panic!("test key fixture: {error}"));
+    crate::test_keys::write_authority_seed_file(&seed, 0x4d)?;
     let mut config = fixture.state.config.clone();
     config.authority_db_path = None;
     config.authority_seed_path = Some(seed);
@@ -870,47 +871,14 @@ async fn public_authority_routes_preserve_unsigned_and_unconfigured_contracts() 
 
 #[tokio::test]
 async fn public_authority_routes_publish_rotation_and_lifecycle() -> TestResult {
-    use crate::issuance::test_authority_head::{install_chain_authority, TestAuthorityChain};
-    // The enrolled successor the custodian rotates to.
-    const SUCCESSOR_SEED: u8 = 98;
-    let directory = chio_test_support::private_tempdir()?;
-    let authority_db = directory.path().join("authority.sqlite3");
-    let database = authority_db.clone();
-    let mut installed = None;
-    let fixture = PublicAuthorityFixture::build(
-        directory,
-        |_| {},
-        |state| {
-            let at = state.finding_challenge_clock.unix_millis()?.as_secs();
-            let chain = TestAuthorityChain::new(
-                "public-authority-read",
-                &[AUTHORITY_SEED, SUCCESSOR_SEED],
-                at,
-                None,
-            )?;
-            let kernel = install_chain_authority(
-                &mut state.config,
-                &database,
-                &chain,
-                Arc::clone(&state.finding_challenge_clock),
-            )?;
-            state.finding_challenge_clock = state.config.authority_clock();
-            installed = Some((chain, kernel));
-            Ok(None)
-        },
-        &crate::test_keys::capability_signer(AUTHORITY_SEED),
+    let (fixture, authority_db) = PublicAuthorityFixture::provisioned()?;
+    let writer = SqliteCapabilityAuthority::open_with_clock(
+        &authority_db,
+        chio_test_support::clock::clock(),
     )?;
-    let (chain, kernel) = installed.ok_or("authority chain was not installed")?;
-    let writer = fixture
-        .state
-        .config
-        .sqlite_authority
-        .as_ref()
-        .ok_or("no SQLite authority host")?
-        .open_existing()?;
     let original = writer.status()?;
     writer.initialize_replication("public-authority-read")?;
-    let rotated = kernel.rotate(&chain, &writer, SUCCESSOR_SEED, None)?;
+    let rotated = writer.rotate()?;
     assert_ne!(rotated.public_key, original.public_key);
 
     let (status, body) = fixture.get(OID4VP_VERIFIER_METADATA_PATH).await?;
@@ -947,7 +915,7 @@ async fn public_authority_routes_publish_rotation_and_lifecycle() -> TestResult 
     );
     assert_eq!(discovery.body.version, rotated.generation);
 
-    chain.revoke(&writer, &original.public_key.id())?;
+    writer.revoke_issuer(&original.public_key)?;
     let (status, body) = fixture.get(PASSPORT_ISSUER_JWKS_PATH).await?;
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let published = serde_json::from_slice::<PortableJwkSet>(&body)?
