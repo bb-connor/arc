@@ -503,11 +503,6 @@ func TestProtocolPrimitivesUnknownFieldReceiptIsRefused(t *testing.T) {
 		if testCase.Valid {
 			t.Fatalf("receipt-unknown-field must be an invalid case")
 		}
-		if _, prePQ := testCase.Instance["kernel_key"]; prePQ {
-			// Same rule as WAVE8_PENDING in chio-binding-helpers: this corpus is still
-			// in the pre-PQ wire form until wave 8 regenerates it.
-			t.Skip("protocol-primitives corpus is pre-PQ until wave 8 regenerates it")
-		}
 		assertReceiptMemberRefused(t, testCase.Instance, "/unsigned_extension")
 		return
 	}
