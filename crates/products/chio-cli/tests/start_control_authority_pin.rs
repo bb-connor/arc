@@ -5,11 +5,12 @@
 
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use chio_core::capability::scope::ChioScope;
 use chio_core::capability::token::{CapabilityToken, CapabilityTokenBody};
+use chio_core::crypto::{AuthorityRole, RoleSigner};
 use chio_core::{Keypair, PublicKey};
 
 const CONTROL_TOKEN: &str = "start-pin-control-token";
@@ -81,8 +82,8 @@ fn capability_signed_by(authority: &Keypair) -> CapabilityToken {
     CapabilityToken::sign(
         CapabilityTokenBody {
             id: "cap-start-pin".to_string(),
-            issuer: authority.public_key(),
-            subject: Keypair::generate().public_key(),
+            issuer: authority.public_key().id(),
+            subject: Keypair::generate().public_key().id(),
             scope: ChioScope::default(),
             // The fixture window ends in 2100 and stays inside canonical JSON's
             // exact-integer range without depending on the test runner's clock.
@@ -91,7 +92,7 @@ fn capability_signed_by(authority: &Keypair) -> CapabilityToken {
             delegation_chain: Vec::new(),
             aggregate_invocation_budget: None,
         },
-        authority,
+        &RoleSigner::new(AuthorityRole::Capability, Arc::new(authority.clone())),
     )
     .expect("sign capability")
 }
