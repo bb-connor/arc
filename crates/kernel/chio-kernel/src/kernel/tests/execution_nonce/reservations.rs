@@ -16,11 +16,7 @@ fn mediated_allow_receipt_records_bound_execution_nonce_id() {
     );
 
     let grant = make_monetary_grant("cost-srv", "compute", 100, 1000, "USD");
-    let scope = make_scope(vec![grant]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), scope, 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
     let request = ToolCallRequest {
         request_id: "req-nonce-link".to_string(),
         capability: cap,
@@ -83,11 +79,7 @@ fn reserving_authorization_keeps_hold_open_and_blocks_oversubscription() {
     // max_cost_per_invocation == max_total_cost == 100: one authorization
     // reserves the entire grant budget.
     let grant = make_monetary_grant("cost-srv", "compute", 100, 100, "USD");
-    let scope = make_scope(vec![grant]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), scope, 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
     let first = ToolCallRequest {
         request_id: "req-reserve-1".to_string(),
         capability: cap.clone(),
@@ -193,11 +185,7 @@ fn strict_retry_mediated_spend_receipt_names_presented_nonce() {
     );
 
     let grant = make_monetary_grant("cost-srv", "compute", 100, 1000, "USD");
-    let scope = make_scope(vec![grant]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), scope, 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
     let mut request = ToolCallRequest {
         request_id: "req-strict-retry-nonce".to_string(),
         capability: cap.clone(),
@@ -450,11 +438,7 @@ fn reconcile_by_nonce_clamps_realized_above_reserved() {
     );
     // Reserve the whole grant (max_per == max_total == 100).
     let grant = make_monetary_grant("cost-srv", "compute", 100, 100, "USD");
-    let scope = make_scope(vec![grant]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), scope, 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
     let first = reserve_request("req-recon-clamp", &cap, &agent_kp);
     let snapshot = kernel.authority_snapshot();
     let authorized = kernel.reserve_local_mediated_call(&first).unwrap();
@@ -501,11 +485,7 @@ fn reserved_hold_ttl_reaper_settles_expired_authorization_at_worst_case() {
     );
     // Whole grant reserved by one authorization.
     let grant = make_monetary_grant("cost-srv", "compute", 100, 100, "USD");
-    let scope = make_scope(vec![grant]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), scope, 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let first = reserve_request("req-reap-1", &cap, &agent_kp);
     let authorized = kernel.reserve_local_mediated_call(&first).unwrap();
@@ -670,11 +650,7 @@ fn reconcile_by_nonce_normalizes_currency_for_zero_exposure_invocation() {
         Box::new(InMemoryExecutionNonceStore::from_config(&cfg)),
     );
     let grant = make_invocation_limited_grant("cost-srv", "compute", 1);
-    let scope = make_scope(vec![grant]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), scope, 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
     let request = reserve_request("req-recon-invocation-currency", &cap, &agent_kp);
     let authorized = kernel.reserve_local_mediated_call(&request).unwrap();
     assert_eq!(authorized.verdict, Verdict::Allow);
@@ -726,11 +702,7 @@ fn reserving_authorization_succeeds_for_unregistered_tool_server() {
         Box::new(InMemoryExecutionNonceStore::from_config(&cfg)),
     );
     let grant = make_monetary_grant("unreg-srv", "compute", 100, 100, "USD");
-    let scope = make_scope(vec![grant]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), scope, 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
     let request = ToolCallRequest {
         request_id: "req-unreg-reserve".to_string(),
         capability: cap.clone(),
@@ -775,11 +747,7 @@ fn dispatch_for_unregistered_tool_server_still_denies() {
     let agent_kp = Keypair::generate();
     // Non-strict kernel so the normal dispatch path (not the reserve preflight) runs.
     let grant = make_monetary_grant("unreg-srv", "compute", 100, 100, "USD");
-    let scope = make_scope(vec![grant]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), scope, 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
     let request = ToolCallRequest {
         request_id: "req-unreg-dispatch".to_string(),
         capability: cap.clone(),
@@ -826,11 +794,7 @@ fn reserving_authorization_terminal_state_matches_receipt_decision_reason() {
         Box::new(InMemoryExecutionNonceStore::from_config(&cfg)),
     );
     let grant = make_monetary_grant("cost-srv", "compute", 100, 100, "USD");
-    let scope = make_scope(vec![grant]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), scope, 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
     let request = reserve_request("req-reserve-reason", &cap, &agent_kp);
 
     let authorized = kernel.reserve_local_mediated_call(&request).unwrap();
@@ -874,8 +838,7 @@ fn preflight_retry_terminal_state_matches_receipt_decision_reason() {
     );
     let agent_kp = make_keypair();
     let scope = make_scope(vec![make_grant("srv-a", "read_file")]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let cap = make_capability(&kernel, &agent_kp, scope, 300);
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("req-preflight-reason", &cap, "read_file", "srv-a");
 
     let preflight = kernel.evaluate_tool_call_blocking(&request).unwrap();
@@ -914,11 +877,7 @@ fn reserving_authorization_rejects_presented_execution_nonce() {
         Box::new(InMemoryExecutionNonceStore::from_config(&cfg)),
     );
     let grant = make_monetary_grant("cost-srv", "compute", 100, 100, "USD");
-    let scope = make_scope(vec![grant]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), scope, 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     // No presented nonce: the mint-only reserve entry point authorizes.
     let clean = reserve_request("req-reserve-clean", &cap, &agent_kp);

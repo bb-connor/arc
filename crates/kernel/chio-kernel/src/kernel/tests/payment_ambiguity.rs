@@ -531,18 +531,16 @@ fn make_payment_ambiguity_fixture(
         counters: counters.clone(),
     }));
     let agent = make_keypair();
-    let scope = make_scope(vec![make_monetary_grant(
+    let capability = make_pinned_capability(
+        &kernel,
+        &agent,
+        make_scope(vec![make_monetary_grant(
             "payment-ambiguity-server",
             "compute",
             100,
             200,
             "USD",
-        )]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = make_capability(
-        &kernel,
-        &agent,
-        scope,
+        )]),
         300,
     );
     let mut request = make_request(
@@ -587,19 +585,17 @@ fn make_governed_payment_failure_fixture(
         counters: counters.clone(),
     }));
     let agent = make_keypair();
-    let scope = make_scope(vec![make_governed_monetary_grant(
+    let capability = make_pinned_capability(
+        &kernel,
+        &agent,
+        make_scope(vec![make_governed_monetary_grant(
             "governed-payment-failure-server",
             "compute",
             100,
             500,
             "USD",
             50,
-        )]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = make_capability(
-        &kernel,
-        &agent,
-        scope,
+        )]),
         300,
     );
     let mut intent = make_governed_intent(
@@ -651,15 +647,13 @@ fn make_governed_dispatch_commit_failure_fixture(
         invocations: std::sync::Arc::clone(&invocations),
     }));
     let agent = make_keypair();
-    let scope = make_scope(vec![make_grant(
-            "governed-dispatch-failure-server",
-            "compute",
-        )]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
-        scope,
+        make_scope(vec![make_grant(
+            "governed-dispatch-failure-server",
+            "compute",
+        )]),
         300,
     );
     let mut intent = make_governed_intent(
@@ -779,9 +773,7 @@ async fn non_strict_dpop_only_payment_requests_reach_the_external_rail(
         let agent = make_keypair();
         let mut grant = make_monetary_grant("dpop-only-payment-server", "compute", 100, 500, "USD");
         grant.dpop_required = Some(true);
-        let scope = make_scope(vec![grant]);
-        set_capability_trust_root_for_scope(&kernel, &scope);
-        let capability = make_capability(&kernel, &agent, scope, 300);
+        let capability = make_pinned_capability(&kernel, &agent, make_scope(vec![grant]), 300);
 
         let mut request = make_request(
             request_id,
@@ -846,18 +838,16 @@ async fn strict_nonce_mode_still_preflights_before_the_external_rail(
     }));
 
     let agent = make_keypair();
-    let scope = make_scope(vec![make_monetary_grant(
+    let capability = make_pinned_capability(
+        &kernel,
+        &agent,
+        make_scope(vec![make_monetary_grant(
             "strict-payment-server",
             "compute",
             100,
             500,
             "USD",
-        )]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = make_capability(
-        &kernel,
-        &agent,
-        scope,
+        )]),
         300,
     );
     let request = make_request(

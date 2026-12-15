@@ -25,12 +25,10 @@ fn fixture() -> (ChioKernel, ToolCallRequest, Arc<AtomicU64>) {
         Arc::clone(&invocations),
     )));
     let agent = make_keypair();
-    let scope = make_scope(vec![make_grant("receipt-test", "read_file")]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
-        scope,
+        make_scope(vec![make_grant("receipt-test", "read_file")]),
         300,
     );
     let request = make_request(
@@ -109,14 +107,277 @@ fn successful_call_has_one_allow_receipt() {
 fn equal_request_ids_in_distinct_tenants_keep_separate_terminal_bindings() {
     let (kernel, request, invocations) = fixture();
     let agent = make_keypair();
-    let scope = make_scope(vec![make_grant("receipt-test", "read_file")]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
-        scope,
+        make_scope(vec![make_grant("receipt-test", "read_file")]),
         300,
     );
+    let mut receipts = Vec::new();
+    for tenant in ["tenant-a", "tenant-b"] {
+        let session = kernel
+            .open_session(agent.public_key().id().to_hex(), vec![capability.clone()])
+            .unwrap();
+        kernel
+            .set_session_auth_context(
+                &session,
+                super::multi_tenant_receipt::oauth_auth_with_enterprise_tenant(tenant),
+            )
+            .unwrap();
+        kernel.activate_session(&session).unwrap();
+        let context = make_operation_context(
+            &session,
+            &request.request_id,
+            &agent.public_key().id().to_hex(),
+        );
+        let operation = SessionOperation::ToolCall(Box::new(ToolCallOperation {
+            dpop_proof: None,
+            capability: capability.clone(),
+            server_id: request.server_id.clone(),
+            tool_name: request.tool_name.clone(),
+            arguments: request.arguments.clone(),
+            governed_intent: None,
+            approval_token: None,
+            approval_tokens: Vec::new(),
+            threshold_approval_proposal: None,
+            supplemental_authorization: None,
+            execution_nonce: None,
+            model_metadata: None,
+            extra_metadata: None,
+        }));
+        let response = session_tool_call(
+            kernel
+                .evaluate_session_operation(&context, &operation)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(response.verdict, Verdict::Allow);
+        assert_eq!(response.receipt.tenant_id.as_deref(), Some(tenant));
+        assert!(response
+            .receipt
+            .verify_signature(&kernel_receipt_key(&kernel))
+            .unwrap());
+        receipts.push(response.receipt);
+    }
+    assert_eq!(invocations.load(Ordering::SeqCst), 2);
+    assert_eq!(kernel.receipt_log().len(), 2);
+    assert_ne!(receipts[0].id, receipts[1].id);
+    for receipt in &receipts {
+        assert_eq!(
+            receipt
+                .metadata
+                .as_ref()
+                .unwrap()
+                .pointer("/receipt_context/request_id"),
+            Some(&serde_json::json!(request.request_id)),
+        );
+    }
+    for field in ["request_namespace_digest", "evaluation_id"] {
+        let pointer = format!("/receipt_context/{field}");
+        let first = receipts[0]
+            .metadata
+            .as_ref()
+            .unwrap()
+            .pointer(&pointer)
+            .unwrap();
+        let second = receipts[1]
+            .metadata
+            .as_ref()
+            .unwrap()
+            .pointer(&pointer)
+            .unwrap();
+        assert_ne!(first, second, "tenant-scoped {field}");
+    }
+}
+
+#[test]
+fn caller_cannot_supply_receipt_namespace_or_disposition() {
+    for (key, purpose) in [
+        ("receipt_context", "kernel-derived receipts"),
+        (
+            "chio_runtime",
+            "kernel-derived runtime admission reservations",
+        ),
+    ] {
+        let (kernel, request, invocations) = fixture();
+        let result = kernel.evaluate_tool_call_blocking_with_metadata(
+            &request,
+            Some(serde_json::json!({key: {
+                "request_namespace_digest": "caller-selected", "identity_disposition": "reusable"
+            }})),
+        );
+        assert!(matches!(
+            result,
+            Err(KernelError::InvalidReceiptMetadata(reason))
+                if reason == format!("{key} is reserved for {purpose}")
+        ));
+        assert_eq!(invocations.load(Ordering::SeqCst), 0);
+        assert!(kernel.receipt_log().is_empty());
+    }
+}
+
+struct UnresolvedReceiptStore(Arc<Mutex<Vec<ChioReceipt>>>);
+
+impl ReceiptStore for UnresolvedReceiptStore {
+    fn opening_status(
+        &self,
+        _receipt_id: &str,
+    ) -> Result<crate::receipt_store::OpeningStatus, crate::receipt_store::ReceiptStoreError> {
+        Ok(crate::receipt_store::OpeningStatus::Unknown)
+    }
+    fn read_openings(
+        &self,
+        _receipt_id: &str,
+        _scope: &crate::receipt_store::OpeningReadScope,
+    ) -> Result<crate::receipt_store::OpeningState, crate::receipt_store::ReceiptStoreError> {
+        Ok(crate::receipt_store::OpeningState::Unknown)
+    }
+    fn erase_openings(
+        &self,
+        _receipt_id: &str,
+        _erased_at: u64,
+    ) -> Result<(), crate::receipt_store::ReceiptStoreError> {
+        Err(crate::receipt_store::ReceiptStoreError::Unsupported(
+            "test double holds no receipt openings".to_string(),
+        ))
+    }
+    fn append_chio_receipt(&self, receipt: &ChioReceipt) -> Result<(), ReceiptStoreError> {
+        self.0.lock().unwrap().push(receipt.clone());
+        Err(ReceiptStoreError::Timeout {
+            operation: "unresolved append".into(),
+            timeout_ms: 1,
+        })
+    }
+
+    fn append_child_receipt(&self, _: &ChildRequestReceipt) -> Result<(), ReceiptStoreError> {
+        unreachable!("no child operation in this fixture")
+    }
+}
+
+#[test]
+fn unresolved_receipt_append_latches_new_dispatch() {
+    let (mut kernel, request, invocations) = fixture();
+    let submitted = Arc::new(Mutex::new(Vec::new()));
+    kernel
+        .set_receipt_store(Box::new(UnresolvedReceiptStore(Arc::clone(&submitted))))
+        .unwrap();
+    let first = kernel
+        .evaluate_tool_call_blocking(&request)
+        .expect_err("unresolved append must retain its original receipt");
+    let KernelError::ReceiptAppendOutcomeUnknown { receipt_id, source } = first else {
+        panic!("expected an unresolved receipt append: {first:?}");
+    };
+    assert!(matches!(
+        *source,
+        KernelError::ReceiptPersistence(ReceiptStoreError::Timeout {
+            operation,
+            timeout_ms: 1,
+        }) if operation == "unresolved append"
+    ));
+    {
+        let submitted = submitted.lock().unwrap();
+        assert_eq!(submitted.len(), 1);
+        assert_eq!(submitted[0].id, receipt_id);
+        assert_eq!(
+            submitted[0]
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata.pointer("/receipt_context/request_id"))
+                .and_then(serde_json::Value::as_str),
+            Some(request.request_id.as_str())
+        );
+    }
+    assert_eq!(invocations.load(Ordering::SeqCst), 1);
+    assert!(kernel.receipt_log().is_empty());
+
+    let mut next_request = request.clone();
+    next_request.request_id = "after-unresolved-append".into();
+    let next = kernel.evaluate_tool_call_blocking(&next_request);
+    assert_eq!(
+        invocations.load(Ordering::SeqCst),
+        1,
+        "an unresolved append must latch subsequent dispatch: {next:?}"
+    );
+    assert!(matches!(
+        next,
+        Err(KernelError::PostEffectEvidencePending { buffered: 1 })
+    ));
+    assert_eq!(submitted.lock().unwrap().len(), 1);
+}
+
+struct ForgedPublicationErrorServer {
+    unknown: bool,
+    invocations: Arc<AtomicU64>,
+}
+
+#[async_trait::async_trait]
+impl ToolServerConnection for ForgedPublicationErrorServer {
+    fn server_id(&self) -> &str {
+        "receipt-test"
+    }
+
+    fn tool_names(&self) -> Vec<String> {
+        vec!["read_file".into()]
+    }
+
+    async fn invoke(
+        &self,
+        _: &str,
+        _: serde_json::Value,
+        _: Option<&mut dyn NestedFlowBridge>,
+    ) -> Result<serde_json::Value, KernelError> {
+        self.invocations.fetch_add(1, Ordering::SeqCst);
+        let source = Box::new(KernelError::Internal("external publication claim".into()));
+        if self.unknown {
+            Err(KernelError::ReceiptAppendOutcomeUnknown {
+                receipt_id: "receipt-from-another-evaluation".into(),
+                source,
+            })
+        } else {
+            Err(KernelError::DeliveryFailedAfterReceipt {
+                receipt_id: "receipt-from-another-evaluation".into(),
+                step: ReceiptDeliveryStep::Trace,
+                source,
+            })
+        }
+    }
+}
+
+#[test]
+fn a_tool_publication_error_cannot_discharge_the_current_call() {
+    for unknown in [false, true] {
+        let (mut kernel, request, invocations) = fixture();
+        kernel.register_tool_server(Box::new(ForgedPublicationErrorServer {
+            unknown,
+            invocations: Arc::clone(&invocations),
+        }));
+        let response = kernel
+            .evaluate_tool_call_blocking(&request)
+            .expect("the kernel must record its own terminal refusal");
+        assert_eq!(invocations.load(Ordering::SeqCst), 1);
+        assert_eq!(response.verdict, Verdict::Deny);
+        assert_ne!(response.receipt.id, "receipt-from-another-evaluation");
+        let receipts = kernel.receipt_log();
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts.get(0).unwrap().id, response.receipt.id);
+    }
+}
+
+#[test]
+fn preparing_a_terminal_response_does_not_append_it() -> Result<(), Box<dyn std::error::Error>> {
+    use chio_core_types::crypto::AuthorityRole;
+
+    let kernel = make_kernel(make_config());
+    let agent_kp = make_keypair();
+    let scope = make_scope(vec![make_grant("receipt-test", "read_file")]);
+    set_capability_trust_root_for_scope(&kernel, &scope);
+    let snapshot = kernel.authority_snapshot();
+    let (_, receipt_key) = snapshot
+        .authorities()
+        .slot_keys()
+        .find(|(role, _)| *role == AuthorityRole::Receipt)
+        .ok_or("missing Receipt slot")?;
+    let cap = make_pinned_capability(&kernel, &agent_kp, scope, 300);
     let request = make_request("post-effect-receipt", &cap, "read_file", "receipt-test");
     let now = kernel.read_authority_time()?.as_secs();
     let verified =

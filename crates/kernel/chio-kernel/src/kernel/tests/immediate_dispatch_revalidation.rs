@@ -162,12 +162,10 @@ fn immediate_revalidation_fixture(
         deny_during_revalidation: deny_during_hook_revalidation,
     }));
     let agent = make_keypair();
-    let scope = make_scope(vec![make_grant("immediate-ready-server", "mutate")]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
-        scope,
+        make_scope(vec![make_grant("immediate-ready-server", "mutate")]),
         300,
     );
     let request = make_request(request_id, &capability, "mutate", "immediate-ready-server");
@@ -270,12 +268,10 @@ async fn forced_credential_revalidation_preserves_evaluate_only_runtime_admissio
     );
 
     let agent = make_keypair();
-    let scope = make_scope(vec![make_grant("evaluate-only-admission-server", "mutate")]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
-        scope,
+        make_scope(vec![make_grant("evaluate-only-admission-server", "mutate")]),
         300,
     );
     let mut request = make_request(

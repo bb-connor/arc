@@ -187,11 +187,7 @@ fn reconcile_by_nonce_transient_settle_error_preserves_nonce_for_retry() {
         fail_reconcile: std::sync::Arc::clone(&fail_reconcile),
     }));
     let grant = make_monetary_grant("cost-srv", "compute", 100, 100, "USD");
-    let scope = make_scope(vec![grant]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let cap = kernel
-        .issue_capability(&agent_kp.public_key(), scope, 3600)
-        .unwrap();
+    let cap = make_pinned_capability(&kernel, &agent_kp, make_scope(vec![grant]), 3600);
 
     let first = reserve_request("req-recon-transient", &cap, &agent_kp);
     let authorized = kernel.reserve_local_mediated_call(&first).unwrap();

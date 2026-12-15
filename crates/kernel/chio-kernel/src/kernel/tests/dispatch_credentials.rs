@@ -1,6 +1,6 @@
 use super::*;
-use crate::kernel::evaluation::EvaluationAuthority;
 use crate::kernel::authorities::KernelAuthoritySnapshot;
+use crate::kernel::evaluation::EvaluationAuthority;
 use chio_core_types::crypto::{AuthorityRole, RoleKeyResolver};
 use chio_core_types::receipt::authoritative_spend::PresentedNonceView;
 
@@ -205,12 +205,10 @@ pub(super) fn post_dispatch_approval_commit_fixture(
         invocations: std::sync::Arc::clone(&invocations),
     }));
     let agent = make_keypair();
-    let scope = make_scope(vec![make_grant(server, tool)]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
-        scope,
+        make_scope(vec![make_grant(server, tool)]),
         300,
     );
     let intent = make_governed_intent(
@@ -460,12 +458,10 @@ fn request_with_panicking_execution_nonce_store(
     let agent = make_keypair();
     let mut kernel = make_kernel(make_config());
     kernel.register_tool_server(Box::new(EchoServer::new(server, vec![tool])));
-    let scope = make_scope(vec![make_grant(server, tool)]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
-        scope,
+        make_scope(vec![make_grant(server, tool)]),
         300,
     );
     let nonce_config = ExecutionNonceConfig {
@@ -550,12 +546,10 @@ fn recording_dispatch_inputs(
     let mut kernel = make_kernel(make_config());
     kernel.register_tool_server(Box::new(EchoServer::new(server, vec![tool])));
     let agent = make_keypair();
-    let scope = make_scope(vec![make_grant(server, tool)]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
-        scope,
+        make_scope(vec![make_grant(server, tool)]),
         300,
     );
     let nonce_config = ExecutionNonceConfig {
@@ -1008,11 +1002,14 @@ fn default_governed_approval_replay_store_accepts_once_and_denies_replay(
         ChioKernel::new_with_clock(make_monetary_config(), chio_test_support::clock::clock())?;
     kernel.register_tool_server(Box::new(MonetaryCostServer::new(server, 1, "USD")));
     let agent = make_keypair();
-    let scope = make_scope(vec![make_governed_monetary_grant(
+    let capability = make_pinned_capability(
+        &kernel,
+        &agent,
+        make_scope(vec![make_governed_monetary_grant(
             server, tool, 10, 100, "USD", 1,
-        )]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = kernel.issue_capability(&agent.public_key(), scope, 300)?;
+        )]),
+        300,
+    );
     let request_id = "default-approval-replay-request";
     let approver = install_dispatch_test_approver(&mut kernel)?;
     let intent = make_governed_intent(
@@ -1273,12 +1270,10 @@ fn terminal_allow_persistence_rechecks_revocation_at_append_boundary(
     let kernel = make_kernel(make_config());
     let receipt_snapshot = kernel.authority_snapshot();
     let agent = make_keypair();
-    let scope = make_scope(vec![make_grant(server, tool)]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
-        scope,
+        make_scope(vec![make_grant(server, tool)]),
         300,
     );
     let request = make_request("revocation-append-boundary", &capability, tool, server);
@@ -1323,12 +1318,10 @@ fn allow_receipt_append_linearizes_with_concurrent_revocation(
     let mut kernel = make_kernel(make_config());
     let receipt_snapshot = kernel.authority_snapshot();
     let agent = make_keypair();
-    let scope = make_scope(vec![make_grant("revocation-linearization-server", "write")]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
-        scope,
+        make_scope(vec![make_grant("revocation-linearization-server", "write")]),
         300,
     );
     let request = make_request(
@@ -1421,12 +1414,10 @@ fn installing_runtime_trace_observer_starts_sequence_at_one(
     let mut kernel = make_kernel(make_config());
     let receipt_snapshot = kernel.authority_snapshot();
     let agent = make_keypair();
-    let scope = make_scope(vec![make_grant("late-observer-server", "read")]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
-        scope,
+        make_scope(vec![make_grant("late-observer-server", "read")]),
         300,
     );
     let request = make_request(
@@ -1445,12 +1436,10 @@ fn installing_runtime_trace_observer_starts_sequence_at_one(
 
     let observer = std::sync::Arc::new(CapturingRuntimeTraceObserver::default());
     kernel.set_runtime_trace_observer(observer.clone());
-    let scope = make_scope(vec![make_grant("late-observer-server", "write")]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let observed_capability = make_capability(
+    let observed_capability = make_pinned_capability(
         &kernel,
         &agent,
-        scope,
+        make_scope(vec![make_grant("late-observer-server", "write")]),
         300,
     );
     kernel.revoke_capability(&observed_capability.id)?;
@@ -1609,12 +1598,10 @@ async fn hosted_revocation_during_dispatch_prevents_allow_finalization(
     let (started, released, release_notify, invocations) =
         install_revocation_window_server(&mut kernel, server, tool);
     let agent = make_keypair();
-    let scope = make_scope(vec![make_grant(server, tool)]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
-        scope,
+        make_scope(vec![make_grant(server, tool)]),
         300,
     );
     let request = make_request("hosted-revocation-window", &capability, tool, server);
@@ -1648,12 +1635,10 @@ async fn nested_revocation_during_dispatch_prevents_allow_finalization(
     let (started, released, release_notify, invocations) =
         install_revocation_window_server(&mut kernel, server, tool);
     let agent = make_keypair();
-    let scope = make_scope(vec![make_grant(server, tool)]);
-    set_capability_trust_root_for_scope(&kernel, &scope);
-    let capability = make_capability(
+    let capability = make_pinned_capability(
         &kernel,
         &agent,
-        scope,
+        make_scope(vec![make_grant(server, tool)]),
         300,
     );
     let request = make_request("nested-revocation-window", &capability, tool, server);
