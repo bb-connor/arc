@@ -98,16 +98,25 @@ impl DurableAuthorityBindings for FixedBindings {
 /// One enrolled installation and its retained originals, kept for the whole
 /// test so a restart reopens the same custody. Every kernel it builds owns
 /// the same authority slots the bindings return.
+/// The local Capability issuer's pinned operator policy is the one fixture
+/// tool scope, so a plain capability for exactly that scope chain-binds.
 pub(crate) struct EnrolledFixture {
     authorities: Arc<chio_kernel::KernelAuthorities>,
     originals: Arc<chio_kernel::test_support::RetainedTestOrigins>,
+    policy: ChioScope,
 }
 
 impl EnrolledFixture {
     pub(crate) fn new() -> Result<Self, CliError> {
+        Self::with_constraints(Vec::new())
+    }
+
+    /// As [`Self::new`], pinning the fixture tool scope with `constraints`.
+    pub(crate) fn with_constraints(constraints: Vec<Constraint>) -> Result<Self, CliError> {
         Ok(Self {
             authorities: Self::inputs()?.authorities,
             originals: chio_kernel::test_support::RetainedTestOrigins::new(),
+            policy: maintenance_scope(constraints),
         })
     }
 
@@ -124,13 +133,32 @@ impl EnrolledFixture {
     }
 
     fn kernel(&self) -> Result<ChioKernel, CliError> {
+        self.kernel_with_clock(chio_test_support::clock::clock())
+    }
+
+    /// An unattached kernel on `clock` that owns the fixture's authority
+    /// slots and pins the fixture policy for its Capability issuer.
+    pub(crate) fn kernel_with_clock(
+        &self,
+        clock: Arc<dyn chio_security_types::clock::Clock>,
+    ) -> Result<ChioKernel, CliError> {
         let inputs = Self::inputs()?;
+        let issuer = self
+            .authorities
+            .key_id(AuthorityRole::Capability)
+            .ok_or_else(|| CliError::cli_other_error("fixture Capability slot".to_string()))?;
+        let mut capability_trust_roots = inputs.capability_trust_roots;
+        capability_trust_roots.insert(
+            issuer,
+            chio_core::capability::attenuation::scope_hash(&self.policy)
+                .map_err(|error| CliError::cli_other_error(error.to_string()))?,
+        );
         ChioKernel::new_with_clock(
             KernelConfig {
                 authorities: self.authorities.clone(),
                 verify_only_keys: inputs.verify_only_keys,
                 capability_issuers: inputs.capability_issuers,
-                capability_trust_roots: inputs.capability_trust_roots,
+                capability_trust_roots,
                 max_delegation_depth: 5,
                 policy_hash: sha256_hex(b"payload-maintenance-test-policy"),
                 allow_sampling: false,
@@ -146,7 +174,7 @@ impl EnrolledFixture {
                 memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
                 deadlines: chio_kernel::HotPathDeadlineConfig::default(),
             },
-            chio_test_support::clock::clock(),
+            clock,
         )
         .map_err(|error| CliError::cli_other_error(error.to_string()))
     }
@@ -154,6 +182,19 @@ impl EnrolledFixture {
     /// Open (or reopen after a restart) the enrolled durable runtime at `path`.
     pub(crate) fn open(&self, path: &Path) -> Result<DurableAdmissionRuntime<()>, CliError> {
         DurableAdmissionRuntime::open_enrolled(path, &self.kernel()?, self.custody())
+    }
+
+    /// As [`Self::open`], with every runtime read on `clock`.
+    pub(crate) fn open_with_clock(
+        &self,
+        path: &Path,
+        clock: Arc<dyn chio_security_types::clock::Clock>,
+    ) -> Result<DurableAdmissionRuntime<()>, CliError> {
+        DurableAdmissionRuntime::open_enrolled(
+            path,
+            &self.kernel_with_clock(clock)?,
+            self.custody(),
+        )
     }
 
     /// Open an enrolled runtime against the remote authority at `control_url`,
@@ -207,6 +248,24 @@ impl EnrolledFixture {
     }
 }
 
+/// The fixture tool scope. A kernel from an [`EnrolledFixture`] built with the
+/// same `constraints` pins it as its Capability issuer's root.
+fn maintenance_scope(constraints: Vec<Constraint>) -> ChioScope {
+    ChioScope {
+        grants: vec![ToolGrant {
+            server_id: "maintenance-server".into(),
+            tool_name: "mutate".into(),
+            operations: vec![Operation::Invoke],
+            constraints,
+            max_invocations: None,
+            max_cost_per_invocation: None,
+            max_total_cost: None,
+            dpop_required: None,
+        }],
+        ..ChioScope::default()
+    }
+}
+
 pub(crate) fn request_with_credentials(
     kernel: &ChioKernel,
     approver: &Keypair,
@@ -222,23 +281,8 @@ fn request_with_constraints(
     constraints: Vec<Constraint>,
 ) -> Result<ToolCallRequest, Box<dyn Error>> {
     let agent = Keypair::generate();
-    let capability = kernel.issue_capability(
-        &agent.public_key(),
-        ChioScope {
-            grants: vec![ToolGrant {
-                server_id: "maintenance-server".into(),
-                tool_name: "mutate".into(),
-                operations: vec![Operation::Invoke],
-                constraints,
-                max_invocations: None,
-                max_cost_per_invocation: None,
-                max_total_cost: None,
-                dpop_required: None,
-            }],
-            ..ChioScope::default()
-        },
-        300,
-    )?;
+    let capability =
+        kernel.issue_capability(&agent.public_key(), maintenance_scope(constraints), 300)?;
     let now = chio_test_support::clock::unix_seconds();
     let arguments = serde_json::json!({"record": "retained-material"});
     let intent = GovernedTransactionIntent {
@@ -486,7 +530,8 @@ fn durable_payload_maintenance_holds_denied_after_delivery_and_cold_replay_keeps
     let _time = chio_test_support::clock::scope_unix_secs(initial);
     let directory = private_tempdir()?;
     let database = directory.path().join("denied-maintenance.db");
-    let fixture = EnrolledFixture::new()?;
+    let constraints = vec![Constraint::OutputDigestSha256("d".repeat(64))];
+    let fixture = EnrolledFixture::with_constraints(constraints.clone())?;
     let runtime = fixture.open(&database)?;
     let calls = Arc::new(AtomicU64::new(0));
     let kernel = fixture.configured_kernel(&runtime, calls.clone())?;
@@ -494,7 +539,7 @@ fn durable_payload_maintenance_holds_denied_after_delivery_and_cold_replay_keeps
         &kernel,
         &crate::test_keys::durable_kernel_keypair(),
         "denied-after-delivery-maintenance",
-        vec![Constraint::OutputDigestSha256("d".repeat(64))],
+        constraints,
     )?;
     let response = kernel.evaluate_tool_call_blocking(&request)?;
     assert_eq!(response.verdict, Verdict::Deny, "{:?}", response.reason);
