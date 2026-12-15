@@ -1,18 +1,19 @@
 #![cfg(unix)]
 
 use chio_core_types::capability::governance::GovernedTransactionIntent;
-use chio_core_types::capability::scope::{ChioScope, Operation, ToolGrant};
+use chio_core_types::capability::scope::ChioScope;
 use chio_core_types::capability::token::{CapabilityToken, CapabilityTokenBody};
-use chio_core_types::crypto::{sha256_hex, Keypair};
+use chio_core_types::crypto::{sha256_hex, AuthorityRole, Keypair, RoleSigner, Signer};
 use chio_kernel::admission_operation::runtime_participant::{
     RuntimeParticipantAuthorityBindingV1, RuntimeParticipantClaimHistoryV1,
     RuntimeParticipantDisposition,
 };
 use chio_kernel::admission_operation::{AdmissionIdentifier, AdmissionOperationStore};
 use chio_kernel::execution_nonce::{ExecutionNonceConfig, InMemoryExecutionNonceStore};
+use chio_kernel::test_support::{edge, RetainedTestOrigins};
 use chio_kernel::{
-    BlockingToolServerAdapter, BlockingToolServerConnection, ChioKernel, KernelConfig, KernelError,
-    RuntimeAdmissionContext, RuntimeAdmissionHook, ToolCallRequest, Verdict,
+    BlockingToolServerAdapter, BlockingToolServerConnection, ChioKernel, KernelAuthorities,
+    KernelError, RuntimeAdmissionContext, RuntimeAdmissionHook, ToolCallRequest, Verdict,
 };
 use chio_runtime::{
     ChioRuntimeAdmissionHook, RuntimeAdmissionBundle, RuntimeAdmissionProfile,
@@ -52,6 +53,9 @@ impl BlockingToolServerConnection for Tool {
 struct Fixture {
     directory: tempfile::TempDir,
     authority: SqliteAuthorityStore,
+    authorities: Arc<KernelAuthorities>,
+    scope: ChioScope,
+    origins: Arc<RetainedTestOrigins>,
     binding: RuntimeParticipantAuthorityBindingV1,
     request: ToolCallRequest,
     calls: Arc<AtomicUsize>,
@@ -70,27 +74,17 @@ fn profile() -> RuntimeAdmissionProfile {
 
 impl Fixture {
     fn new() -> TestResult<Self> {
-        let issuer = Keypair::generate();
+        let issuer_key = Keypair::generate();
+        let issuer = RoleSigner::new(AuthorityRole::Capability, Arc::new(issuer_key.clone()));
+        let authorities = edge::issuer_authorities(issuer_key)?;
         let subject = Keypair::generate();
+        let scope = edge::invoke_scope("vendor-ledger", "read_account");
         let capability = CapabilityToken::sign(
             CapabilityTokenBody {
                 id: "cap-reserved-facade".into(),
-                issuer: issuer.public_key(),
-                subject: subject.public_key(),
-                scope: ChioScope {
-                    grants: vec![ToolGrant {
-                        server_id: "vendor-ledger".into(),
-                        tool_name: "read_account".into(),
-                        operations: vec![Operation::Invoke],
-                        constraints: Vec::new(),
-                        max_invocations: None,
-                        max_cost_per_invocation: None,
-                        max_total_cost: None,
-                        dpop_required: None,
-                    }],
-                    resource_grants: Vec::new(),
-                    prompt_grants: Vec::new(),
-                },
+                issuer: issuer.public_key()?.id(),
+                subject: subject.public_key().id(),
+                scope: scope.clone(),
                 issued_at: NOW / 1000 - 1,
                 expires_at: NOW / 1000 + 3600,
                 delegation_chain: Vec::new(),
@@ -173,6 +167,9 @@ impl Fixture {
         Ok(Self {
             directory,
             authority,
+            authorities,
+            scope,
+            origins: RetainedTestOrigins::new(),
             binding,
             request,
             calls: Arc::new(AtomicUsize::new(0)),
@@ -191,31 +188,17 @@ impl Fixture {
     }
 
     fn kernel(&self) -> TestResult<ChioKernel> {
-        let mut kernel = ChioKernel::new_with_clock(
-            KernelConfig {
-                keypair: Keypair::generate(),
-                ca_public_keys: vec![self.request.capability.issuer.clone()],
-                max_delegation_depth: 5,
-                policy_hash: sha256_hex(b"reserved-facade-test"),
-                allow_sampling: false,
-                allow_sampling_tool_use: false,
-                allow_elicitation: false,
-                max_stream_duration_secs: chio_kernel::DEFAULT_MAX_STREAM_DURATION_SECS,
-                max_stream_total_bytes: chio_kernel::DEFAULT_MAX_STREAM_TOTAL_BYTES,
-                require_web3_evidence: false,
-                allow_ephemeral_receipt_log: true,
-                allow_ephemeral_revocation_store: true,
-                checkpoint_batch_size: chio_kernel::DEFAULT_CHECKPOINT_BATCH_SIZE,
-                retention_config: None,
-                memory_budget: chio_kernel::MemoryBudgetConfig::defaults(),
-                deadlines: chio_kernel::HotPathDeadlineConfig::default(),
-            },
-            chio_test_support::clock::clock(),
-        );
+        let mut config = edge::test_kernel_config(Arc::clone(&self.authorities));
+        config.max_delegation_depth = 5;
+        config.policy_hash = sha256_hex(b"reserved-facade-test");
+        let mut kernel = ChioKernel::new_with_clock(config, chio_test_support::clock::clock())?;
+        edge::pin_capability_scope(&kernel, &self.scope)?;
         kernel.set_durable_admission_store(
             Arc::new(self.authority.admission_operation_store()),
             Arc::new(self.authority.tool_outcome_store()),
             self.authority.mutation_fence(),
+            self.origins.clone(),
+            self.origins.clone(),
         )?;
         kernel.set_budget_store_handle(Arc::new(self.authority.budget_store()));
         kernel.set_federation_local_kernel_id("kernel.vendor-b");
