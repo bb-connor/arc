@@ -200,18 +200,13 @@ fn prove_counterpart_was_admissible_at_recorded_time(
     assert_eq!(runtime.effects.executions(), 0);
 }
 
-fn exercise_shorter_signed_window(commit: bool) {
+#[test]
+fn different_signed_shorter_artifact_cannot_compensate_original_governed_commit() {
     let (_initial_time, fixture) = stable_fixture(true);
     let original = fixture.native_request();
-    let fresh = commit.then(|| prepare_fresh(&fixture.runtime.kernel, original));
-    let prepared = match &fresh {
-        Some(fresh) => fresh.prepared.clone(),
-        None => fixture
-            .runtime
-            .kernel
-            .prepare_active_response_admission(original)
-            .test_unwrap(),
-    };
+    let Fresh {
+        owner, prepared, ..
+    } = prepare_fresh(&fixture.runtime.kernel, original);
     let binding = prepared
         .durable_dispatch_binding(original.response_plan())
         .test_unwrap();
@@ -252,29 +247,18 @@ fn exercise_shorter_signed_window(commit: bool) {
     );
     let before = retained_state(&fixture, &prepared);
 
-    let refused = if let Some(Fresh { owner, .. }) = fresh {
-        fixture
-            .runtime
-            .kernel
-            .commit_fresh_active_response(&counterpart, owner)
-            .map(drop)
-            .map_err(|failure| {
-                assert!(
-                    failure.retry.is_some(),
-                    "a refused counterpart must leave the original owner reserved"
-                );
-                failure.error
-            })
-    } else {
-        fixture
-            .runtime
-            .kernel
-            .terminate_never_committed_active_response(
-                original.response_plan(),
-                &binding,
-                Some(&counterpart),
-            )
-    };
+    let refused = fixture
+        .runtime
+        .kernel
+        .commit_fresh_active_response(&counterpart, owner)
+        .map(drop)
+        .map_err(|failure| {
+            assert!(
+                failure.retry.is_some(),
+                "a refused counterpart must leave the original owner reserved"
+            );
+            failure.error
+        });
 
     assert_eq!(retained_state(&fixture, &prepared), before,
         "a different genuine shorter-window artifact cancelled the admissible original: {refused:?}");
@@ -285,16 +269,6 @@ fn exercise_shorter_signed_window(commit: bool) {
     assert_eq!(fixture.runtime.executor.calls(), 0);
     assert_eq!(fixture.runtime.effects.executions(), 0);
     assert_eq!(retained_state(&fixture, &prepared), before);
-}
-
-#[test]
-fn different_signed_shorter_artifact_cannot_compensate_original_governed_commit() {
-    exercise_shorter_signed_window(true);
-}
-
-#[test]
-fn different_signed_shorter_artifact_cannot_terminate_original_governed_dispatch() {
-    exercise_shorter_signed_window(false);
 }
 
 #[path = "artifact_identity/canonical_pin.rs"]

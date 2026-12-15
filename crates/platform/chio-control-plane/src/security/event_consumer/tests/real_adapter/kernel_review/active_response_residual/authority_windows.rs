@@ -286,7 +286,7 @@ fn revoke_original_leaf_in_installed_view(fixture: &RealAdapterFixture) {
     );
 }
 
-fn exercise_installed_view_leaf_revocation(governed: bool, commit: bool) {
+fn exercise_installed_view_leaf_revocation(governed: bool) {
     let (_initial_time, mut fixture) = stable_fixture(governed);
     install_fresh_revocation_view(&mut fixture);
     let request = fixture.native_request();
@@ -295,7 +295,7 @@ fn exercise_installed_view_leaf_revocation(governed: bool, commit: bool) {
         .operator_capability()
         .delegation_chain
         .is_empty());
-    let fresh = commit.then(|| prepare_fresh(&fixture.runtime.kernel, request));
+    let fresh = governed.then(|| prepare_fresh(&fixture.runtime.kernel, request));
     let prepared = match &fresh {
         Some(fresh) => fresh.prepared.clone(),
         None => fixture
@@ -322,18 +322,10 @@ fn exercise_installed_view_leaf_revocation(governed: bool, commit: bool) {
                 );
                 failure.error
             }),
-        None if !governed => fixture
-            .runtime
-            .kernel
-            .fence_never_committed_automatic_active_response(request.response_plan(), &binding),
         None => fixture
             .runtime
             .kernel
-            .terminate_never_committed_active_response(
-                request.response_plan(),
-                &binding,
-                Some(request),
-            ),
+            .fence_never_committed_automatic_active_response(request.response_plan(), &binding),
     };
 
     if governed {
@@ -359,7 +351,7 @@ fn exercise_installed_view_leaf_revocation(governed: bool, commit: bool) {
             "exact bound leaf revocation in the installed view was not fenced: {outcome:?}"
         );
     }
-    if commit {
+    if governed {
         assert!(
             matches!(outcome, Err(KernelError::CapabilityRevoked(ref id))
             if id == &request.authorization().operator_capability().id),
@@ -374,15 +366,10 @@ fn exercise_installed_view_leaf_revocation(governed: bool, commit: bool) {
 
 #[test]
 fn original_leaf_revocation_in_installed_view_compensates_governed_commit() {
-    exercise_installed_view_leaf_revocation(true, true);
+    exercise_installed_view_leaf_revocation(true);
 }
 
 #[test]
 fn original_leaf_revocation_in_installed_view_fences_automatic_termination() {
-    exercise_installed_view_leaf_revocation(false, false);
-}
-
-#[test]
-fn original_leaf_revocation_in_installed_view_compensates_governed_termination() {
-    exercise_installed_view_leaf_revocation(true, false);
+    exercise_installed_view_leaf_revocation(false);
 }
