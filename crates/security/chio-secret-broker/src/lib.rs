@@ -227,6 +227,53 @@ pub(crate) fn body_identity<T: serde::Serialize>(domain: &[u8], body: &T) -> Res
     Ok(hex::encode(hasher.finalize()))
 }
 
+/// The pinned verify every signed broker artifact uses. In order, before
+/// any signature check: the schema's registered role (an unregistered id is
+/// `UnregisteredSchemaId`); the key `keys` pins for that role under the
+/// carried signer's id (none is `UnresolvedSigner`); the carried key must
+/// equal it (else `SignerKeyMismatch`). Then the signature verifies under
+/// the pinned key (else `SignatureRejected`). The carried key never selects
+/// itself.
+pub(crate) fn verify_pinned(
+    schema: &str,
+    carried: &chio_core_types::PublicKey,
+    canonical: &chio_core_types::CanonicalBytes,
+    signature: &chio_core_types::Signature,
+    keys: &dyn chio_core_types::crypto::RoleKeyResolver,
+) -> Result<()> {
+    let refused = |error: chio_core_types::Error| {
+        BrokerError::AuthorizationDenied(format!("{schema} is refused: {error}"))
+    };
+    let role =
+        chio_core_types::crypto::registered_wrapper_schema_role(schema).ok_or_else(|| {
+            refused(chio_core_types::Error::UnregisteredSchemaId(
+                schema.to_string(),
+            ))
+        })?;
+    let pinned = keys
+        .resolve(role, &carried.id())
+        .ok_or_else(|| refused(chio_core_types::Error::UnresolvedSigner { role }))?;
+    if &pinned != carried {
+        return Err(refused(chio_core_types::Error::SignerKeyMismatch));
+    }
+    chio_core_types::crypto::verify_wrapped_bytes(&pinned, schema, canonical, signature)
+        .map_err(|_| refused(chio_core_types::Error::SignatureRejected))
+}
+
+/// The pins for one trusted key under the role `schema` registers, for a
+/// caller configured with a single trusted signer.
+pub(crate) fn pin_for_schema(
+    schema: &str,
+    key: &chio_core_types::PublicKey,
+) -> Result<chio_core_types::crypto::DisjointRoleKeys> {
+    let role =
+        chio_core_types::crypto::registered_wrapper_schema_role(schema).ok_or_else(|| {
+            BrokerError::Invariant(format!("{schema} has no registered signing role"))
+        })?;
+    chio_core_types::crypto::DisjointRoleKeys::from_pins([(role, key.clone())])
+        .map_err(|error| BrokerError::Invariant(format!("{schema} pin is invalid: {error}")))
+}
+
 pub(crate) fn validate_digest(value: &str, label: &str) -> Result<()> {
     if value.len() != 64
         || !value

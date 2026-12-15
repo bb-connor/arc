@@ -1292,7 +1292,13 @@ fn audit_evidence_verifier_recomputes_every_external_trust_binding() {
                 wrong_receipt_trust,
             ),
         ),
-        "broker audit comparison signer is invalid",
+        &format!(
+            "{} is refused: {}",
+            crate::audit::BROKER_AUDIT_COMPARISON_SCHEMA,
+            chio_core_types::Error::UnresolvedSigner {
+                role: chio_core_types::crypto::AuthorityRole::SecretBroker
+            }
+        ),
     );
 
     let wrong_subject = Keypair::from_seed(&[76; 32]).public_key();

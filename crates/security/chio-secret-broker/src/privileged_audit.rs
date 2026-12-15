@@ -24,7 +24,6 @@ use std::sync::Arc;
 #[cfg(unix)]
 use std::time::{Duration, Instant};
 
-use chio_core_types::crypto::verify_wrapped;
 use chio_core_types::{
     canonical_json_bytes, sign_wrapped_bytes, CanonicalBytes, PublicKey, Signature, Signer,
 };
@@ -275,6 +274,24 @@ pub struct SignedBrokerPrivilegedAuditChallenge {
 }
 
 impl SignedBrokerPrivilegedAuditChallenge {
+    /// Verify under the key `keys` pins for the broker role, never the key
+    /// the challenge carries (see [`crate::verify_pinned`]).
+    pub fn verify(&self, keys: &dyn chio_core_types::crypto::RoleKeyResolver) -> Result<()> {
+        self.body.validate()?;
+        let canonical = CanonicalBytes::from_serializable(&self.body).map_err(|error| {
+            BrokerError::Invariant(format!(
+                "privileged audit challenge body encoding failed: {error}"
+            ))
+        })?;
+        crate::verify_pinned(
+            BROKER_PRIVILEGED_AUDIT_CHALLENGE_SCHEMA,
+            &self.signer,
+            &canonical,
+            &self.signature,
+            keys,
+        )
+    }
+
     pub fn canonical_bytes(&self) -> Result<Vec<u8>> {
         self.body.validate()?;
         canonical_json_bytes(self).map_err(|error| {
@@ -328,31 +345,10 @@ pub fn verify_broker_privileged_audit_challenge(
     challenge: &SignedBrokerPrivilegedAuditChallenge,
     trusted_broker: &PublicKey,
 ) -> Result<()> {
-    challenge.body.validate()?;
-    if &challenge.signer != trusted_broker {
-        return Err(BrokerError::AuthorizationDenied(
-            "privileged audit challenge signer is invalid".to_string(),
-        ));
-    }
-    match verify_wrapped(
-        trusted_broker,
+    challenge.verify(&crate::pin_for_schema(
         BROKER_PRIVILEGED_AUDIT_CHALLENGE_SCHEMA,
-        &challenge.body,
-        &challenge.signature,
-    ) {
-        Ok(()) => {}
-        Err(chio_core_types::Error::SignatureRejected) => {
-            return Err(BrokerError::AuthorizationDenied(
-                "privileged audit challenge signature is invalid".to_string(),
-            ));
-        }
-        Err(error) => {
-            return Err(BrokerError::AuthorizationDenied(format!(
-                "privileged audit challenge verification failed: {error}"
-            )));
-        }
-    }
-    Ok(())
+        trusted_broker,
+    )?)
 }
 
 /// Verify that the broker challenge retained the runner's pre-connection
@@ -1589,10 +1585,15 @@ mod tests {
             .validate_for(&challenge, &signer.public_key())
             .test_expect("exact commit");
         // A challenge self-signed by any other key is refused at commit.
+        let unresolved = format!(
+            "{BROKER_PRIVILEGED_AUDIT_CHALLENGE_SCHEMA} is refused: {}",
+            chio_core_types::Error::UnresolvedSigner {
+                role: chio_core_types::crypto::AuthorityRole::SecretBroker
+            }
+        );
         assert!(matches!(
             valid_commit.validate_for(&challenge, &runner.public_key()),
-            Err(BrokerError::AuthorizationDenied(message))
-                if message == "privileged audit challenge signer is invalid"
+            Err(BrokerError::AuthorizationDenied(message)) if message == unresolved
         ));
         let replayed_commit = BrokerPrivilegedAuditCommitRequest {
             schema: BROKER_PRIVILEGED_AUDIT_COMMIT_SCHEMA.to_string(),

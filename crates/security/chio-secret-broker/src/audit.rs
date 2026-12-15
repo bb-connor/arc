@@ -1,7 +1,6 @@
 use secrecy::{ExposeSecret, ExposeSecretMut, SecretBox, SecretString};
 use std::fmt;
 
-use chio_core_types::crypto::{verify_wrapped, verify_wrapped_bytes};
 use chio_core_types::{
     canonical_json_bytes, sign_wrapped_bytes, CanonicalBytes, PublicKey, Signature, Signer,
 };
@@ -324,32 +323,29 @@ impl SignedBrokerAuditRunnerAuthorization {
             chio_core_types::canonical::UntrustedJsonText::from_wire(bytes, MAX_WIRE_BYTES)
                 .and_then(|text| text.decode_canonical())
                 .map_err(BrokerError::UntrustedInput)?;
-        authorization.verify_under(trusted_runner)?;
+        authorization.verify_trusted(trusted_runner)?;
         Ok(authorization)
     }
 
-    /// Verify under the pinned runner key, never the key the authorization
-    /// carries: a signer other than `trusted_runner` is refused first.
-    fn verify_under(&self, trusted_runner: &PublicKey) -> Result<()> {
+    /// Verify under the key `keys` pins for the runner role, never the key
+    /// the authorization carries (see [`crate::verify_pinned`]).
+    pub fn verify(&self, keys: &dyn chio_core_types::crypto::RoleKeyResolver) -> Result<()> {
         self.body.validate()?;
-        if &self.signer != trusted_runner {
-            return Err(BrokerError::AuthorizationDenied(
-                "broker audit runner authorization is not signed by the pinned runner".to_string(),
-            ));
-        }
-        if verify_wrapped_bytes(
-            trusted_runner,
+        crate::verify_pinned(
             BROKER_AUDIT_RUNNER_AUTHORIZATION_SCHEMA,
+            &self.signer,
             &runner_authorization_signing_body(&self.body)?,
             &self.signature,
+            keys,
         )
-        .is_err()
-        {
-            return Err(BrokerError::AuthorizationDenied(
-                "broker audit runner authorization signature is invalid".to_string(),
-            ));
-        }
-        Ok(())
+    }
+
+    /// Verify under the one configured trusted runner key.
+    fn verify_trusted(&self, trusted_runner: &PublicKey) -> Result<()> {
+        self.verify(&crate::pin_for_schema(
+            BROKER_AUDIT_RUNNER_AUTHORIZATION_SCHEMA,
+            trusted_runner,
+        )?)
     }
 }
 
@@ -436,7 +432,7 @@ pub fn verify_broker_audit_runner_authorization(
     trust: BrokerAuditRunnerTrust<'_>,
     now_unix_seconds: u64,
 ) -> Result<VerifiedBrokerAuditRunnerAuthorization> {
-    authorization.verify_under(trust.trusted_runner)?;
+    authorization.verify_trusted(trust.trusted_runner)?;
     reference.validate()?;
     for (value, label) in [
         (trust.deployment_id, "trusted audit deployment identifier"),
@@ -616,7 +612,7 @@ fn runner_authorization_digest(
     authorization: &SignedBrokerAuditRunnerAuthorization,
     trusted_runner: &PublicKey,
 ) -> Result<String> {
-    authorization.verify_under(trusted_runner)?;
+    authorization.verify_trusted(trusted_runner)?;
     crate::body_identity(
         BROKER_AUDIT_RUNNER_AUTHORIZATION_DIGEST_DOMAIN,
         &authorization.body,
@@ -744,6 +740,28 @@ impl SignedBrokerAuditComparison {
         Ok(canonical)
     }
 
+    /// Verify under the key `keys` pins for the broker role, never the key
+    /// the comparison carries (see [`crate::verify_pinned`]).
+    pub fn verify(&self, keys: &dyn chio_core_types::crypto::RoleKeyResolver) -> Result<()> {
+        self.body.validate().map_err(|error| {
+            BrokerError::AuthorizationDenied(format!(
+                "broker audit comparison body is invalid: {error}"
+            ))
+        })?;
+        let canonical = CanonicalBytes::from_serializable(&self.body).map_err(|error| {
+            BrokerError::Invariant(format!(
+                "broker audit comparison body encoding failed: {error}"
+            ))
+        })?;
+        crate::verify_pinned(
+            BROKER_AUDIT_COMPARISON_SCHEMA,
+            &self.signer,
+            &canonical,
+            &self.signature,
+            keys,
+        )
+    }
+
     /// Decode a comparison and verify it under the pinned broker key. A
     /// comparison signed by any other key is refused.
     pub fn from_canonical_bytes(bytes: &[u8], trusted_signer: &PublicKey) -> Result<Self> {
@@ -787,35 +805,10 @@ pub fn verify_broker_audit_comparison(
     comparison: &SignedBrokerAuditComparison,
     trusted_signer: &PublicKey,
 ) -> Result<()> {
-    comparison.body.validate().map_err(|error| {
-        BrokerError::AuthorizationDenied(format!(
-            "broker audit comparison body is invalid: {error}"
-        ))
-    })?;
-    if &comparison.signer != trusted_signer {
-        return Err(BrokerError::AuthorizationDenied(
-            "broker audit comparison signer is invalid".to_string(),
-        ));
-    }
-    match verify_wrapped(
-        trusted_signer,
+    comparison.verify(&crate::pin_for_schema(
         BROKER_AUDIT_COMPARISON_SCHEMA,
-        &comparison.body,
-        &comparison.signature,
-    ) {
-        Ok(()) => {}
-        Err(chio_core_types::Error::SignatureRejected) => {
-            return Err(BrokerError::AuthorizationDenied(
-                "broker audit comparison signature is invalid".to_string(),
-            ));
-        }
-        Err(error) => {
-            return Err(BrokerError::AuthorizationDenied(format!(
-                "broker audit comparison verification failed: {error}"
-            )));
-        }
-    }
-    Ok(())
+        trusted_signer,
+    )?)
 }
 
 #[derive(Clone, Copy)]
@@ -1046,7 +1039,7 @@ pub fn verify_broker_audit_evidence(
     let runner_body = &bundle.runner_authorization.body;
     bundle
         .runner_authorization
-        .verify_under(expected.trust.trusted_runner)?;
+        .verify_trusted(expected.trust.trusted_runner)?;
     if runner_body.audit_id != expected.audit_id
         || runner_body.deployment_id != expected.trust.deployment_id
         || runner_body.broker_instance_id != expected.trust.broker_instance_id

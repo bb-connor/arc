@@ -251,14 +251,47 @@ fn denied(result: Result<impl Sized>) -> String {
     }
 }
 
+fn unresolved(schema: &str, role: chio_core_types::crypto::AuthorityRole) -> String {
+    format!(
+        "{schema} is refused: {}",
+        chio_core_types::Error::UnresolvedSigner { role }
+    )
+}
+
+fn pins(
+    role: chio_core_types::crypto::AuthorityRole,
+    seed: u8,
+) -> chio_core_types::crypto::DisjointRoleKeys {
+    chio_core_types::crypto::DisjointRoleKeys::from_pins([(
+        role,
+        backend(seed).public_key().test_unwrap(),
+    )])
+    .test_unwrap()
+}
+
 #[test]
-fn runner_authorization_self_signed_under_an_unpinned_key_is_refused() {
+fn runner_authorization_verifies_only_under_its_pinned_runner_role() {
+    use chio_core_types::crypto::AuthorityRole;
     let runner = runner();
+    runner
+        .verify(&pins(AuthorityRole::AuditRunner, RUNNER_SEED))
+        .test_unwrap();
+    let expected = unresolved(
+        BROKER_AUDIT_RUNNER_AUTHORIZATION_SCHEMA,
+        AuthorityRole::AuditRunner,
+    );
+    // Self-signed under an unpinned key.
+    assert_eq!(
+        denied(runner.verify(&pins(AuthorityRole::AuditRunner, COMPARISON_SEED))),
+        expected
+    );
+    // The same key pinned under another role.
+    assert_eq!(
+        denied(runner.verify(&pins(AuthorityRole::SecretBroker, RUNNER_SEED))),
+        expected
+    );
     let bytes = runner.canonical_bytes().test_unwrap();
-    let pinned = backend(RUNNER_SEED).public_key().test_unwrap();
     let other = backend(COMPARISON_SEED).public_key().test_unwrap();
-    SignedBrokerAuditRunnerAuthorization::from_canonical_bytes(&bytes, &pinned).test_unwrap();
-    let expected = "broker audit runner authorization is not signed by the pinned runner";
     assert_eq!(
         denied(SignedBrokerAuditRunnerAuthorization::from_canonical_bytes(
             &bytes, &other
@@ -271,23 +304,30 @@ fn runner_authorization_self_signed_under_an_unpinned_key_is_refused() {
         )),
         expected
     );
-    broker_audit_governed_intent_for_runner_authorization(&runner, &pinned).test_unwrap();
 }
 
 #[test]
-fn comparison_self_signed_under_an_unpinned_key_is_refused() {
+fn comparison_verifies_only_under_its_pinned_broker_role() {
+    use chio_core_types::crypto::AuthorityRole;
     let comparison = comparison(&runner());
+    comparison
+        .verify(&pins(AuthorityRole::SecretBroker, COMPARISON_SEED))
+        .test_unwrap();
+    let expected = unresolved(BROKER_AUDIT_COMPARISON_SCHEMA, AuthorityRole::SecretBroker);
+    assert_eq!(
+        denied(comparison.verify(&pins(AuthorityRole::SecretBroker, RUNNER_SEED))),
+        expected
+    );
+    assert_eq!(
+        denied(comparison.verify(&pins(AuthorityRole::AuditRunner, COMPARISON_SEED))),
+        expected
+    );
     let bytes = comparison.canonical_bytes().test_unwrap();
-    SignedBrokerAuditComparison::from_canonical_bytes(
-        &bytes,
-        &backend(COMPARISON_SEED).public_key().test_unwrap(),
-    )
-    .test_unwrap();
     assert_eq!(
         denied(SignedBrokerAuditComparison::from_canonical_bytes(
             &bytes,
             &backend(RUNNER_SEED).public_key().test_unwrap(),
         )),
-        "broker audit comparison signer is invalid"
+        expected
     );
 }
