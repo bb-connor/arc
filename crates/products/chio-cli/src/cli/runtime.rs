@@ -803,9 +803,9 @@ pub(crate) fn parse_trusted_capability_issuers_from_env(
         let single_issuer = single_issuer.trim();
         if !single_issuer.is_empty() {
             issuers.push(
-                chio_core::PublicKey::from_hex(single_issuer).map_err(|error| {
+                chio_core::PublicKey::from_text(single_issuer).map_err(|error| {
                     CliError::transport_error(format!(
-                        "failed to parse CHIO_TRUSTED_ISSUER_KEY as a public key: {error}"
+                        "failed to parse CHIO_TRUSTED_ISSUER_KEY as a pk1. public key: {error}"
                     ))
                 })?,
             );
@@ -818,9 +818,9 @@ pub(crate) fn parse_trusted_capability_issuers_from_env(
             .map(str::trim)
             .filter(|issuer| !issuer.is_empty())
         {
-            let parsed = chio_core::PublicKey::from_hex(issuer).map_err(|error| {
+            let parsed = chio_core::PublicKey::from_text(issuer).map_err(|error| {
                 CliError::transport_error(format!(
-                    "failed to parse CHIO_TRUSTED_ISSUER_KEYS entry as a public key: {error}"
+                    "failed to parse CHIO_TRUSTED_ISSUER_KEYS entry as a pk1. public key: {error}"
                 ))
             })?;
             if !issuers.contains(&parsed) {
