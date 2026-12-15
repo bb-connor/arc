@@ -1,18 +1,16 @@
 //! The identity-provider key source the exchange verifies assertions against.
 
 use async_trait::async_trait;
-use chio_core::root_authority::{EnterpriseProviderIdentity, Jwk, Sha256Digest};
+use chio_core::root_authority::{EnterpriseProviderIdentity, Jwk};
 
 use crate::jws_algorithm::JwsAlgorithm;
 
 use super::error::RootExchangeError;
 
-/// A key for one assertion and the key snapshot it was taken from.
+/// A key for one assertion.
 #[derive(Debug, Clone)]
 pub struct IdpKey {
     pub jwk: Jwk,
-    /// Digest of the `chio.idp-key-snapshot.v1` in force for `jwk`.
-    pub snapshot_digest: Sha256Digest,
 }
 
 /// Resolves `kid` for `alg` among the keys pinned for a provider record at

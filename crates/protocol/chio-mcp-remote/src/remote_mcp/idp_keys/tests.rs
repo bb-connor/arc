@@ -4,12 +4,9 @@ use std::sync::{Arc, Mutex};
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
-use chio_core::crypto::{Ed25519Backend, Keypair, PublicKey, Signature, SigningBackend};
 use chio_core::root_authority::{
-    EnterpriseProviderIdentity, EnterpriseProviderIdentityFields, HttpsUrl, Identifier,
-    IdpKeySnapshot, IdpKeySnapshotSignatureError, InlineJwks, Jwk, KeySnapshotSource,
-    ProviderRecordKind, RootAuthorityShapeError, SubjectMapping, Uri,
-    CHIO_ENTERPRISE_PROVIDER_IDENTITY_SCHEMA, CHIO_IDP_KEY_SNAPSHOT_SCHEMA,
+    EnterpriseProviderIdentity, EnterpriseProviderIdentityFields, HttpsUrl, Identifier, InlineJwks,
+    Jwk, ProviderRecordKind, SubjectMapping, Uri, CHIO_ENTERPRISE_PROVIDER_IDENTITY_SCHEMA,
 };
 use chio_egress_contract::{HttpEgressContract, HttpEgressError};
 use serde::Deserialize;
@@ -56,41 +53,9 @@ impl JwksFetcher for StubFetcher {
     }
 }
 
-#[derive(Default)]
-struct RecordingSink {
-    snapshots: Mutex<Vec<IdpKeySnapshot>>,
-    refuse: AtomicBool,
-}
-
-impl RecordingSink {
-    fn snapshots(&self) -> Vec<IdpKeySnapshot> {
-        self.snapshots.lock().unwrap().clone()
-    }
-
-    fn kids(&self, index: usize) -> Vec<String> {
-        self.snapshots()[index]
-            .keys
-            .iter()
-            .map(|key| key.kid.as_str().to_owned())
-            .collect()
-    }
-}
-
-#[async_trait::async_trait]
-impl KeySnapshotSink for RecordingSink {
-    async fn record(&self, snapshot: &IdpKeySnapshot) -> Result<(), SnapshotNotRecorded> {
-        if self.refuse.load(Ordering::SeqCst) {
-            return Err(SnapshotNotRecorded);
-        }
-        self.snapshots.lock().unwrap().push(snapshot.clone());
-        Ok(())
-    }
-}
-
 struct Harness {
     keys: PinnedIdpKeys,
     fetcher: Arc<StubFetcher>,
-    sink: Arc<RecordingSink>,
     now: AtomicU64,
 }
 
@@ -116,42 +81,12 @@ impl Harness {
     }
 }
 
-fn exchange_keypair() -> Keypair {
-    Keypair::from_seed(&[42; 32])
-}
-
-fn exchange_key() -> PublicKey {
-    exchange_keypair().public_key()
-}
-
-fn signer_as(backend: Keypair, key: PublicKey) -> ExchangeSigner {
-    ExchangeSigner {
-        backend: Arc::new(Ed25519Backend::new(backend)),
-        key,
-    }
-}
-
 fn harness_for(identity: &EnterpriseProviderIdentity) -> Result<Harness, IdpKeySourceError> {
-    harness_signed_by(identity, signer_as(exchange_keypair(), exchange_key()))
-}
-
-fn harness_signed_by(
-    identity: &EnterpriseProviderIdentity,
-    signer: ExchangeSigner,
-) -> Result<Harness, IdpKeySourceError> {
     let fetcher = Arc::new(StubFetcher::default());
-    let sink = Arc::new(RecordingSink::default());
-    let keys = PinnedIdpKeys::from_provider(
-        identity,
-        fetcher.clone(),
-        signer,
-        sink.clone(),
-        RefreshPolicy::default(),
-    )?;
+    let keys = PinnedIdpKeys::from_provider(identity, fetcher.clone(), RefreshPolicy::default())?;
     Ok(Harness {
         keys,
         fetcher,
-        sink,
         now: AtomicU64::new(T0),
     })
 }
@@ -426,28 +361,18 @@ fn refresh_policy_bounds() {
 }
 
 #[tokio::test]
-async fn first_resolution_fetches_and_records_a_snapshot() {
+async fn first_resolution_fetches_and_installs_the_key_set() {
     let harness = fetched_harness();
     harness
         .fetcher
         .push(Ok(jwks(&[rsa_key("k2", 3072), rsa_key("k1", 3072)])));
     let resolved = harness.resolve(JwsAlgorithm::Rs256, "k1").await.unwrap();
     assert_eq!(resolved.key.kid.as_str(), "k1");
-    assert_eq!(resolved.snapshot.observed_at, T0);
-    let snapshots = harness.sink.snapshots();
-    assert_eq!(snapshots.len(), 1);
-    assert_eq!(snapshots[0].issuer.as_str(), ISSUER);
-    assert_eq!(
-        snapshots[0].source,
-        KeySnapshotSource::JwksUrl(HttpsUrl::new(JWKS_URL).unwrap())
-    );
-    assert_eq!(snapshots[0].observed_at, T0);
-    assert_eq!(harness.sink.kids(0), ["k1", "k2"]);
 
     harness.set_now(T0 + 30);
-    harness.resolve(JwsAlgorithm::Rs256, "k2").await.unwrap();
+    let resolved = harness.resolve(JwsAlgorithm::Rs256, "k2").await.unwrap();
+    assert_eq!(resolved.key.kid.as_str(), "k2");
     assert_eq!(harness.fetcher.calls(), 1);
-    assert_eq!(harness.sink.snapshots().len(), 1);
 }
 
 #[tokio::test]
@@ -460,10 +385,9 @@ async fn unknown_kid_refreshes_once_and_finds_the_rotated_key() {
     harness.resolve(JwsAlgorithm::Rs256, "k1").await.unwrap();
     harness.set_now(T0 + 61);
     let resolved = harness.resolve(JwsAlgorithm::Rs256, "k2").await.unwrap();
-    assert_eq!(resolved.snapshot.observed_at, T0 + 61);
+    assert_eq!(resolved.key.kid.as_str(), "k2");
+    harness.resolve(JwsAlgorithm::Rs256, "k1").await.unwrap();
     assert_eq!(harness.fetcher.calls(), 2);
-    assert_eq!(harness.sink.snapshots().len(), 2);
-    assert_eq!(harness.sink.kids(1), ["k1", "k2"]);
 }
 
 #[tokio::test]
@@ -492,7 +416,6 @@ async fn unknown_kid_inside_the_rate_limit_denies_without_fetching() {
         Err(KeyResolutionError::UnknownKid),
     );
     assert_eq!(harness.fetcher.calls(), 2);
-    assert_eq!(harness.sink.snapshots().len(), 1);
 }
 
 #[tokio::test]
@@ -508,29 +431,25 @@ async fn scheduled_refresh_removes_a_withdrawn_key() {
     assert_eq!(harness.fetcher.calls(), 1);
 
     harness.set_now(T0 + 900);
-    let resolved = harness.resolve(JwsAlgorithm::Rs256, "k1").await.unwrap();
-    assert_eq!(resolved.snapshot.observed_at, T0 + 900);
+    harness.resolve(JwsAlgorithm::Rs256, "k1").await.unwrap();
     assert_eq!(
         harness.resolve(JwsAlgorithm::Rs256, "k2").await,
         Err(KeyResolutionError::UnknownKid),
     );
     assert_eq!(harness.fetcher.calls(), 2);
-    assert_eq!(harness.sink.kids(1), ["k1"]);
 }
 
 #[tokio::test]
-async fn unchanged_refresh_records_no_snapshot() {
+async fn unchanged_refresh_restarts_the_key_set_lifetime() {
     let harness = fetched_harness();
     harness.fetcher.push(Ok(jwks(&[rsa_key("k1", 3072)])));
     harness.fetcher.push(Ok(jwks(&[rsa_key("k1", 3072)])));
     harness.resolve(JwsAlgorithm::Rs256, "k1").await.unwrap();
     harness.set_now(T0 + 900);
-    let resolved = harness.resolve(JwsAlgorithm::Rs256, "k1").await.unwrap();
-    assert_eq!(resolved.snapshot.observed_at, T0);
+    harness.resolve(JwsAlgorithm::Rs256, "k1").await.unwrap();
     harness.set_now(T0 + 1_799);
     harness.resolve(JwsAlgorithm::Rs256, "k1").await.unwrap();
     assert_eq!(harness.fetcher.calls(), 2);
-    assert_eq!(harness.sink.snapshots().len(), 1);
 }
 
 #[tokio::test]
@@ -548,7 +467,12 @@ async fn refresh_if_due_runs_only_when_the_set_is_stale() {
     harness.set_now(T0 + 900);
     assert_eq!(harness.refresh_if_due().await, Ok(()));
     assert_eq!(harness.fetcher.calls(), 2);
-    assert_eq!(harness.sink.kids(1), ["k2"]);
+    harness.resolve(JwsAlgorithm::Rs256, "k2").await.unwrap();
+    assert_eq!(
+        harness.resolve(JwsAlgorithm::Rs256, "k1").await,
+        Err(KeyResolutionError::UnknownKid),
+    );
+    assert_eq!(harness.fetcher.calls(), 2);
 }
 
 #[tokio::test]
@@ -605,7 +529,6 @@ async fn oversized_jwks_denies_the_exchange() {
             bytes: MAX_JWKS_DOCUMENT_BYTES + 1
         })),
     );
-    assert!(harness.sink.snapshots().is_empty());
 }
 
 #[tokio::test]
@@ -626,44 +549,20 @@ async fn key_must_carry_the_token_alg() {
 }
 
 #[tokio::test]
-async fn unrecorded_snapshot_keeps_the_new_set_out_of_use() {
-    let harness = fetched_harness();
-    harness.fetcher.push(Ok(jwks(&[rsa_key("k1", 3072)])));
-    harness.sink.refuse.store(true, Ordering::SeqCst);
-    assert_eq!(
-        harness.resolve(JwsAlgorithm::Rs256, "k1").await,
-        Err(KeyResolutionError::SnapshotNotRecorded(SnapshotNotRecorded)),
-    );
-    harness.sink.refuse.store(false, Ordering::SeqCst);
-    harness.set_now(T0 + 1);
-    assert_eq!(
-        harness.resolve(JwsAlgorithm::Rs256, "k1").await,
-        Err(KeyResolutionError::KeySetUnavailable),
-    );
-}
-
-#[tokio::test]
 async fn inline_keys_never_fetch() {
     let harness = harness_for(&identity(
         None,
         Some(vec![rsa_key("k1", 3072), rsa_key("weak", 1024)]),
     ))
     .unwrap();
-    let resolved = harness.resolve(JwsAlgorithm::Rs256, "k1").await.unwrap();
-    assert_eq!(resolved.snapshot.observed_at, T0);
+    harness.resolve(JwsAlgorithm::Rs256, "k1").await.unwrap();
     harness.set_now(T0 + 100_000);
     assert_eq!(
         harness.resolve(JwsAlgorithm::Rs256, "weak").await,
         Err(KeyResolutionError::UnknownKid),
     );
+    harness.resolve(JwsAlgorithm::Rs256, "k1").await.unwrap();
     assert_eq!(harness.fetcher.calls(), 0);
-    let snapshots = harness.sink.snapshots();
-    assert_eq!(snapshots.len(), 1);
-    assert_eq!(
-        snapshots[0].source,
-        KeySnapshotSource::Registry("acme-okta".to_owned())
-    );
-    assert_eq!(harness.sink.kids(0), ["k1"]);
 }
 
 #[test]
@@ -679,63 +578,6 @@ fn provider_records_without_one_key_source_reject() {
     assert_eq!(
         harness_for(&introspection).err(),
         Some(IdpKeySourceError::NotAJwksRecord),
-    );
-}
-
-#[test]
-fn inline_provider_id_outside_the_snapshot_source_grammar_rejects() {
-    let record = identity_with(None, Some(vec![rsa_key("k1", 3072)]), |fields| {
-        fields.provider_id = Identifier::new("acme okta").unwrap();
-    });
-    assert_eq!(
-        harness_for(&record).err(),
-        Some(IdpKeySourceError::UnrepresentableProviderId(
-            RootAuthorityShapeError::Pattern {
-                field: "source",
-                expected: "registry:<1 to 128 characters without NUL or whitespace>",
-            }
-        )),
-    );
-}
-
-#[tokio::test]
-async fn recorded_snapshots_are_signed_by_the_exchange_key() {
-    let harness = fetched_harness();
-    harness.fetcher.push(Ok(jwks(&[rsa_key("k1", 3072)])));
-    let resolved = harness.resolve(JwsAlgorithm::Rs256, "k1").await.unwrap();
-    let recorded = harness.sink.snapshots();
-    assert_eq!(recorded.len(), 1);
-    assert_eq!(*resolved.snapshot, recorded[0]);
-    let snapshot = &recorded[0];
-    assert_eq!(snapshot.schema, CHIO_IDP_KEY_SNAPSHOT_SCHEMA);
-    assert_eq!(snapshot.exchange_key, exchange_key());
-    assert_eq!(snapshot.verify_signature(&exchange_key()), Ok(()));
-    assert_eq!(
-        snapshot.verify_signature(&Keypair::from_seed(&[43; 32]).public_key()),
-        Err(IdpKeySnapshotSignatureError::ExchangeKeyNotPinned),
-    );
-    let decoded: IdpKeySnapshot =
-        serde_json::from_slice(&serde_json::to_vec(snapshot).unwrap()).unwrap();
-    assert_eq!(&decoded, snapshot);
-}
-
-#[tokio::test]
-async fn unsignable_snapshot_keeps_the_new_set_out_of_use() {
-    let harness = harness_signed_by(
-        &identity(Some(JWKS_URL), None),
-        signer_as(Keypair::from_seed(&[43; 32]), exchange_key()),
-    )
-    .unwrap();
-    harness.fetcher.push(Ok(jwks(&[rsa_key("k1", 3072)])));
-    assert_eq!(
-        harness.resolve(JwsAlgorithm::Rs256, "k1").await,
-        Err(KeyResolutionError::SnapshotNotSigned(SnapshotNotSigned)),
-    );
-    assert!(harness.sink.snapshots().is_empty());
-    harness.set_now(T0 + 1);
-    assert_eq!(
-        harness.resolve(JwsAlgorithm::Rs256, "k1").await,
-        Err(KeyResolutionError::KeySetUnavailable),
     );
 }
 
@@ -779,36 +621,24 @@ async fn an_earlier_now_never_moves_the_source_backwards() {
     );
     assert_eq!(harness.fetcher.calls(), 1);
     harness.set_now(T0 + 60);
-    let resolved = harness.resolve(JwsAlgorithm::Rs256, "k2").await.unwrap();
-    assert_eq!(resolved.snapshot.observed_at, T0 + 60);
+    harness.resolve(JwsAlgorithm::Rs256, "k2").await.unwrap();
     assert_eq!(harness.fetcher.calls(), 2);
 }
 
 struct Sources {
     sources: IdpKeySources,
     fetcher: Arc<StubFetcher>,
-    sink: Arc<RecordingSink>,
 }
 
 fn sources_for(identities: &[EnterpriseProviderIdentity]) -> Result<Sources, IdpKeySourcesError> {
     let fetcher = Arc::new(StubFetcher::default());
-    let sink = Arc::new(RecordingSink::default());
-    let sources = IdpKeySources::from_providers(
-        identities,
-        fetcher.clone(),
-        &signer_as(exchange_keypair(), exchange_key()),
-        sink.clone(),
-        RefreshPolicy::default(),
-    )?;
-    Ok(Sources {
-        sources,
-        fetcher,
-        sink,
-    })
+    let sources =
+        IdpKeySources::from_providers(identities, fetcher.clone(), RefreshPolicy::default())?;
+    Ok(Sources { sources, fetcher })
 }
 
 #[tokio::test]
-async fn lookup_returns_the_key_and_the_recorded_snapshot_digest() {
+async fn lookup_returns_the_pinned_key() {
     let record = identity(Some(JWKS_URL), None);
     let sources = sources_for(std::slice::from_ref(&record)).unwrap();
     sources.fetcher.push(Ok(jwks(&[rsa_key("k1", 3072)])));
@@ -818,9 +648,7 @@ async fn lookup_returns_the_key_and_the_recorded_snapshot_digest() {
         .await
         .unwrap();
     assert_eq!(key.jwk.kid.as_str(), "k1");
-    let recorded = sources.sink.snapshots();
-    assert_eq!(recorded.len(), 1);
-    assert_eq!(key.snapshot_digest, recorded[0].digest().unwrap());
+    assert_eq!(sources.fetcher.calls(), 1);
     assert!(sources.sources.get("acme-okta").is_some());
 }
 
@@ -968,57 +796,17 @@ fn document_drops_keys_without_usable_verification_material() {
     }
 }
 
-/// Signs as the exchange key, or with another key while `fail` is set, which
-/// the identity check refuses.
-struct SwitchableBackend {
-    exchange: Ed25519Backend,
-    other: Ed25519Backend,
-    fail: AtomicBool,
-}
-
-impl SigningBackend for SwitchableBackend {
-    fn public_key(&self) -> chio_core::error::Result<PublicKey> {
-        self.exchange.public_key()
-    }
-
-    fn sign_bytes(
-        &self,
-        message: chio_core::crypto::SigningMessage<'_>,
-    ) -> chio_core::error::Result<Signature> {
-        if self.fail.load(Ordering::SeqCst) {
-            self.other.sign_bytes(message)
-        } else {
-            self.exchange.sign_bytes(message)
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy)]
 enum RefreshFailure {
     Http,
     Document,
-    Sign,
-    Sink,
 }
 
 /// k1 is installed at T0; at T0 + 60 an unknown `kid` refresh fails along
-/// `path` (the sign and sink paths fetch a set that withdraws k1). Until a
-/// refresh succeeds and is recorded, known k1 is refused; at T0 + 120 the
-/// recorded refresh installs {k2}.
+/// `path`. Until a refresh succeeds, known k1 is refused; at T0 + 120 the
+/// next refresh installs {k2}.
 async fn failed_refresh_refuses_known_keys_until_recovery(path: RefreshFailure) {
-    let backend = Arc::new(SwitchableBackend {
-        exchange: Ed25519Backend::new(exchange_keypair()),
-        other: Ed25519Backend::new(Keypair::from_seed(&[43; 32])),
-        fail: AtomicBool::new(false),
-    });
-    let harness = harness_signed_by(
-        &identity(Some(JWKS_URL), None),
-        ExchangeSigner {
-            backend: backend.clone(),
-            key: exchange_key(),
-        },
-    )
-    .unwrap();
+    let harness = fetched_harness();
     harness.fetcher.push(Ok(jwks(&[rsa_key("k1", 3072)])));
     harness.resolve(JwsAlgorithm::Rs256, "k1").await.unwrap();
 
@@ -1031,16 +819,6 @@ async fn failed_refresh_refuses_known_keys_until_recovery(path: RefreshFailure) 
         RefreshFailure::Document => {
             harness.fetcher.push(Ok(b"not json".to_vec()));
             KeyResolutionError::Document(JwksDocumentError::Malformed)
-        }
-        RefreshFailure::Sign => {
-            harness.fetcher.push(Ok(jwks(&[rsa_key("k2", 3072)])));
-            backend.fail.store(true, Ordering::SeqCst);
-            KeyResolutionError::SnapshotNotSigned(SnapshotNotSigned)
-        }
-        RefreshFailure::Sink => {
-            harness.fetcher.push(Ok(jwks(&[rsa_key("k2", 3072)])));
-            harness.sink.refuse.store(true, Ordering::SeqCst);
-            KeyResolutionError::SnapshotNotRecorded(SnapshotNotRecorded)
         }
     };
     assert_eq!(
@@ -1063,22 +841,16 @@ async fn failed_refresh_refuses_known_keys_until_recovery(path: RefreshFailure) 
         );
     }
     assert_eq!(harness.fetcher.calls(), 2, "{path:?}");
-    assert_eq!(harness.sink.snapshots().len(), 1, "{path:?}");
 
-    backend.fail.store(false, Ordering::SeqCst);
-    harness.sink.refuse.store(false, Ordering::SeqCst);
     harness.fetcher.push(Ok(jwks(&[rsa_key("k2", 3072)])));
     harness.set_now(T0 + 120);
-    let resolved = harness.resolve(JwsAlgorithm::Rs256, "k2").await.unwrap();
-    assert_eq!(resolved.snapshot.observed_at, T0 + 120, "{path:?}");
+    harness.resolve(JwsAlgorithm::Rs256, "k2").await.unwrap();
     assert_eq!(
         harness.resolve(JwsAlgorithm::Rs256, "k1").await,
         Err(KeyResolutionError::UnknownKid),
         "{path:?}"
     );
     assert_eq!(harness.fetcher.calls(), 3, "{path:?}");
-    assert_eq!(harness.sink.snapshots().len(), 2, "{path:?}");
-    assert_eq!(harness.sink.kids(1), ["k2"], "{path:?}");
 }
 
 #[tokio::test]
@@ -1089,16 +861,6 @@ async fn failed_http_refresh_refuses_known_keys_until_recovery() {
 #[tokio::test]
 async fn failed_document_refresh_refuses_known_keys_until_recovery() {
     failed_refresh_refuses_known_keys_until_recovery(RefreshFailure::Document).await;
-}
-
-#[tokio::test]
-async fn failed_signing_refresh_refuses_known_keys_until_recovery() {
-    failed_refresh_refuses_known_keys_until_recovery(RefreshFailure::Sign).await;
-}
-
-#[tokio::test]
-async fn failed_recording_refresh_refuses_known_keys_until_recovery() {
-    failed_refresh_refuses_known_keys_until_recovery(RefreshFailure::Sink).await;
 }
 
 #[tokio::test]

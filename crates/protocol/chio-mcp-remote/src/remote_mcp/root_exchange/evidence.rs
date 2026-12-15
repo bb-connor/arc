@@ -13,7 +13,6 @@ use crate::ChioSenderConstraintClaims;
 /// The JWS members of a verified assertion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JwsEvidence {
-    pub(super) key_snapshot_digest: Sha256Digest,
     pub(super) kid: Identifier,
     pub(super) alg: JwsAlgorithm,
 }

@@ -62,8 +62,7 @@ pub(super) async fn verify(
             now,
         )
         .await?;
-    let key = VerifyingKey::from_jwk(&resolved.jwk)
-        .ok_or(RootExchangeError::IdpKeyUnusable)?;
+    let key = VerifyingKey::from_jwk(&resolved.jwk).ok_or(RootExchangeError::IdpKeyUnusable)?;
     let jws: VerifiedJws = jws.verify_with(&key)?;
     let claims = jws.claims();
     let identity = record.identity();
@@ -91,7 +90,6 @@ pub(super) async fn verify(
         token_iat: iat,
         token_exp: exp,
         jws: Some(JwsEvidence {
-            key_snapshot_digest: resolved.snapshot_digest,
             kid: jws.header().kid.clone(),
             alg: jws.header().alg,
         }),

@@ -595,8 +595,7 @@ impl RootExchange {
                 now,
             )
             .await?;
-        let key = VerifyingKey::from_jwk(&resolved.jwk)
-            .ok_or(RootExchangeError::IdpKeyUnusable)?;
+        let key = VerifyingKey::from_jwk(&resolved.jwk).ok_or(RootExchangeError::IdpKeyUnusable)?;
         let jws = jws.verify_with(&key)?;
         let verified = verify_id_jag_claims(
             &jws,
@@ -625,7 +624,6 @@ impl RootExchange {
             token_iat: verified.iat,
             token_exp: verified.exp,
             jws: Some(JwsEvidence {
-                key_snapshot_digest: resolved.snapshot_digest,
                 kid: verified.kid,
                 alg: verified.alg,
             }),
@@ -751,7 +749,6 @@ impl RootExchange {
             issuer,
             provider_record_id: record.map(|record| record.identity().provider_id.clone()),
             provider_identity_digest: record.map(|record| *record.identity_digest()),
-            key_snapshot_digest: jws.map(|jws| jws.key_snapshot_digest),
             kid: jws.map(|jws| jws.kid.clone()),
             alg: jws
                 .map(|jws| JwsAlgLabel::new(jws.alg.as_str()))
