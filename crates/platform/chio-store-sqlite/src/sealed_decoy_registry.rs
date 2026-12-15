@@ -1,8 +1,6 @@
 // tenant-read-contract: sealed_decoy_operation_owners_v1; class=tenant-predicate; principal=decoy-registry
 // tenant-read-contract: sealed_decoy_records_v1; class=tenant-predicate; principal=decoy-registry
 // tenant-read-contract: sealed_decoy_transitions_v1; class=tenant-predicate; principal=decoy-registry
-// tenant-read-contract: watermark_sequence_heads_v1; class=tenant-predicate; principal=decoy-registry
-// tenant-read-contract: watermark_sequence_operations_v1; class=tenant-predicate; principal=decoy-registry
 // Contracts: docs/security/trust-boundary-inventory.json
 use std::fs;
 use std::path::Path;
@@ -12,15 +10,12 @@ use std::time::Duration;
 use chio_core::canonical::canonical_json_bytes;
 use chio_core::hashing::sha256;
 use chio_security_types::ports::{
-    BoundedVec, Digest32, PortError, PortResult, RecordId, SealedDecoyRegistryStore, TenantId,
-    WatermarkObservationStore, WatermarkSequenceStore,
+    BoundedVec, Digest32, PortError, PortResult, SealedDecoyRegistryStore, TenantId,
 };
 use chio_security_types::{
     DecoyAeadNonce, DecoyArtifactLookup, DecoyScan, DecoySurface, EncryptedDecoyEnvelope,
     SealedDecoyCasRequest, SealedDecoyPage, SealedDecoyRecord, SealedMarkerLookup,
-    SealedPublicRefLookup, WatermarkObservation, WatermarkObservationResult, WatermarkSequenceKey,
-    WatermarkSequenceReservation, WatermarkSequenceReservationResult,
-    MAX_ENCRYPTED_DECOY_ENVELOPE_BYTES,
+    SealedPublicRefLookup, MAX_ENCRYPTED_DECOY_ENVELOPE_BYTES,
 };
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Row, Rows, TransactionBehavior};
 
@@ -29,9 +24,6 @@ use crate::store_connection::{StoreConnection, StoreGuard};
 const RECORDS_TABLE: &str = "sealed_decoy_records_v1";
 const OPERATIONS_TABLE: &str = "sealed_decoy_operation_owners_v1";
 const TRANSITIONS_TABLE: &str = "sealed_decoy_transitions_v1";
-const SEQUENCE_HEADS_TABLE: &str = "watermark_sequence_heads_v1";
-const SEQUENCE_OPERATIONS_TABLE: &str = "watermark_sequence_operations_v1";
-const OBSERVATIONS_TABLE: &str = "watermark_observations_v1";
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct SqliteSealedDecoyRegistryStore {
@@ -226,88 +218,6 @@ impl SealedDecoyRegistryStore for SqliteSealedDecoyRegistryStore {
     }
 }
 
-impl WatermarkSequenceStore for SqliteSealedDecoyRegistryStore {
-    fn reserve(
-        &self,
-        request: &WatermarkSequenceReservation,
-    ) -> PortResult<WatermarkSequenceReservationResult> {
-        if request.sequence == 0 {
-            return Err(PortError::invalid_data());
-        }
-        to_i64(request.sequence)?;
-        let request_hash = canonical_request_hash(request)?;
-        let mut connection = self.connection()?;
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(sqlite_error)?;
-
-        if let Some(stored) =
-            load_sequence_operation(&transaction, &request.key.tenant_id, &request.operation_id)?
-        {
-            validate_sequence_operation_reference(&transaction, &stored)?;
-            if stored.request_hash != request_hash {
-                return Err(PortError::conflict());
-            }
-            if stored.key != request.key
-                || stored.sequence != request.sequence
-                || stored.operation_id != request.operation_id
-            {
-                return Err(PortError::integrity_failure());
-            }
-            transaction.commit().map_err(sqlite_error)?;
-            return Ok(WatermarkSequenceReservationResult::ExactRetry);
-        }
-
-        let current = load_sequence_head(&transaction, &request.key)?;
-        if current.is_some_and(|sequence| sequence >= request.sequence) {
-            return Err(PortError::conflict());
-        }
-        match current {
-            Some(sequence) => update_sequence_head(&transaction, request, sequence)?,
-            None => insert_sequence_head(&transaction, request)?,
-        }
-        insert_sequence_operation(&transaction, request, &request_hash)?;
-        transaction.commit().map_err(sqlite_error)?;
-        Ok(WatermarkSequenceReservationResult::Reserved)
-    }
-}
-
-impl WatermarkObservationStore for SqliteSealedDecoyRegistryStore {
-    fn record_first(
-        &self,
-        observation: &WatermarkObservation,
-    ) -> PortResult<WatermarkObservationResult> {
-        to_i64(observation.observed_at_unix_ms)?;
-        let mut connection = self.connection()?;
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(sqlite_error)?;
-
-        if let Some(stored) = load_watermark_observation(
-            &transaction,
-            &observation.source_tenant_id,
-            &observation.public_ref_token,
-            &observation.observation_id,
-        )? {
-            if !same_watermark_attribution(&stored, observation) {
-                return Err(PortError::conflict());
-            }
-            let result = WatermarkObservationResult::Duplicate {
-                first_payload_digest: stored.payload_digest,
-                first_token_digest: stored.token_digest,
-                first_evidence_ref: stored.evidence_ref,
-                first_observed_at_unix_ms: stored.observed_at_unix_ms,
-            };
-            transaction.commit().map_err(sqlite_error)?;
-            return Ok(result);
-        }
-
-        insert_watermark_observation(&transaction, observation)?;
-        transaction.commit().map_err(sqlite_error)?;
-        Ok(WatermarkObservationResult::Recorded)
-    }
-}
-
 fn validate_durable_path(path: &Path) -> PortResult<()> {
     let text = path.as_os_str().to_string_lossy();
     if path.as_os_str().is_empty()
@@ -345,8 +255,7 @@ pub(crate) const SEALED_DECOY_SCHEMA_SQL: &str = r#"
                         'credential_file',
                         'file_marker',
                         'browser_cookie',
-                        'internal_hostname',
-                        'signed_watermark'
+                        'internal_hostname'
                     )
                 ),
                 marker_token BLOB NOT NULL
@@ -359,10 +268,7 @@ pub(crate) const SEALED_DECOY_SCHEMA_SQL: &str = r#"
                     typeof(ciphertext) = 'blob'
                     AND length(ciphertext) BETWEEN 1 AND 1048576
                 ),
-                CHECK (
-                    (surface = 'signed_watermark' AND public_ref_token IS NOT NULL)
-                    OR (surface <> 'signed_watermark' AND public_ref_token IS NULL)
-                ),
+                CHECK (public_ref_token IS NULL),
                 PRIMARY KEY (tenant_id, artifact_token),
                 UNIQUE (tenant_id, surface, marker_token)
             ) STRICT, WITHOUT ROWID;
@@ -415,8 +321,7 @@ pub(crate) const SEALED_DECOY_SCHEMA_SQL: &str = r#"
                         'credential_file',
                         'file_marker',
                         'browser_cookie',
-                        'internal_hostname',
-                        'signed_watermark'
+                        'internal_hostname'
                     )
                 ),
                 result_marker_token BLOB NOT NULL CHECK (
@@ -435,16 +340,7 @@ pub(crate) const SEALED_DECOY_SCHEMA_SQL: &str = r#"
                     typeof(result_ciphertext) = 'blob'
                     AND length(result_ciphertext) BETWEEN 1 AND 1048576
                 ),
-                CHECK (
-                    (
-                        result_surface = 'signed_watermark'
-                        AND result_public_ref_token IS NOT NULL
-                    )
-                    OR (
-                        result_surface <> 'signed_watermark'
-                        AND result_public_ref_token IS NULL
-                    )
-                ),
+                CHECK (result_public_ref_token IS NULL),
                 PRIMARY KEY (tenant_id, transition_token),
                 FOREIGN KEY (tenant_id, result_artifact_token)
                     REFERENCES sealed_decoy_records_v1 (tenant_id, artifact_token)
@@ -456,79 +352,6 @@ pub(crate) const SEALED_DECOY_SCHEMA_SQL: &str = r#"
                         artifact_token
                     )
                     ON UPDATE RESTRICT ON DELETE RESTRICT
-            ) STRICT, WITHOUT ROWID;
-
-            CREATE TABLE IF NOT EXISTS watermark_sequence_heads_v1 (
-                tenant_id TEXT NOT NULL CHECK (length(tenant_id) BETWEEN 1 AND 256 AND instr(tenant_id, char(0)) = 0 AND octet_length(tenant_id) <= 1024),
-                application_id TEXT NOT NULL CHECK (length(application_id) BETWEEN 1 AND 256 AND instr(application_id, char(0)) = 0 AND octet_length(application_id) <= 1024),
-                session_id TEXT NOT NULL CHECK (length(session_id) BETWEEN 1 AND 256 AND instr(session_id, char(0)) = 0 AND octet_length(session_id) <= 1024),
-                tool_id TEXT NOT NULL CHECK (length(tool_id) BETWEEN 1 AND 256 AND instr(tool_id, char(0)) = 0 AND octet_length(tool_id) <= 1024),
-                public_ref_token BLOB NOT NULL CHECK (
-                    typeof(public_ref_token) = 'blob' AND length(public_ref_token) = 32
-                ),
-                last_sequence INTEGER NOT NULL CHECK (last_sequence > 0),
-                PRIMARY KEY (
-                    tenant_id,
-                    application_id,
-                    session_id,
-                    tool_id,
-                    public_ref_token
-                )
-            ) STRICT, WITHOUT ROWID;
-
-            CREATE TABLE IF NOT EXISTS watermark_sequence_operations_v1 (
-                tenant_id TEXT NOT NULL CHECK (length(tenant_id) BETWEEN 1 AND 256 AND instr(tenant_id, char(0)) = 0 AND octet_length(tenant_id) <= 1024),
-                operation_id TEXT NOT NULL CHECK (length(operation_id) BETWEEN 1 AND 256 AND instr(operation_id, char(0)) = 0 AND octet_length(operation_id) <= 1024),
-                request_hash BLOB NOT NULL CHECK (
-                    typeof(request_hash) = 'blob' AND length(request_hash) = 32
-                ),
-                application_id TEXT NOT NULL CHECK (length(application_id) BETWEEN 1 AND 256 AND instr(application_id, char(0)) = 0 AND octet_length(application_id) <= 1024),
-                session_id TEXT NOT NULL CHECK (length(session_id) BETWEEN 1 AND 256 AND instr(session_id, char(0)) = 0 AND octet_length(session_id) <= 1024),
-                tool_id TEXT NOT NULL CHECK (length(tool_id) BETWEEN 1 AND 256 AND instr(tool_id, char(0)) = 0 AND octet_length(tool_id) <= 1024),
-                public_ref_token BLOB NOT NULL CHECK (
-                    typeof(public_ref_token) = 'blob' AND length(public_ref_token) = 32
-                ),
-                reserved_sequence INTEGER NOT NULL CHECK (reserved_sequence > 0),
-                PRIMARY KEY (tenant_id, operation_id),
-                FOREIGN KEY (
-                    tenant_id,
-                    application_id,
-                    session_id,
-                    tool_id,
-                    public_ref_token
-                ) REFERENCES watermark_sequence_heads_v1 (
-                    tenant_id,
-                    application_id,
-                    session_id,
-                    tool_id,
-                    public_ref_token
-                ) ON UPDATE RESTRICT ON DELETE RESTRICT
-            ) STRICT, WITHOUT ROWID;
-
-            CREATE TABLE IF NOT EXISTS watermark_observations_v1 (
-                source_tenant_id TEXT NOT NULL CHECK (
-                    length(source_tenant_id) BETWEEN 1 AND 256
-                    AND instr(source_tenant_id, char(0)) = 0
-                    AND octet_length(source_tenant_id) <= 1024
-                ),
-                public_ref_token BLOB NOT NULL CHECK (
-                    typeof(public_ref_token) = 'blob' AND length(public_ref_token) = 32
-                ),
-                observation_id TEXT NOT NULL CHECK (length(observation_id) BETWEEN 1 AND 256 AND instr(observation_id, char(0)) = 0 AND octet_length(observation_id) <= 1024),
-                observing_tenant_id TEXT NOT NULL CHECK (
-                    length(observing_tenant_id) BETWEEN 1 AND 256
-                    AND instr(observing_tenant_id, char(0)) = 0
-                    AND octet_length(observing_tenant_id) <= 1024
-                ),
-                payload_digest BLOB NOT NULL CHECK (
-                    typeof(payload_digest) = 'blob' AND length(payload_digest) = 32
-                ),
-                token_digest BLOB NOT NULL CHECK (
-                    typeof(token_digest) = 'blob' AND length(token_digest) = 32
-                ),
-                evidence_ref TEXT NOT NULL CHECK (length(evidence_ref) BETWEEN 1 AND 256 AND instr(evidence_ref, char(0)) = 0 AND octet_length(evidence_ref) <= 1024),
-                observed_at_unix_ms INTEGER NOT NULL CHECK (observed_at_unix_ms >= 0),
-                PRIMARY KEY (source_tenant_id, public_ref_token, observation_id)
             ) STRICT, WITHOUT ROWID;
             "#;
 
@@ -563,9 +386,6 @@ fn verify_runtime_configuration(connection: &Connection) -> PortResult<()> {
         RECORDS_TABLE,
         OPERATIONS_TABLE,
         TRANSITIONS_TABLE,
-        SEQUENCE_HEADS_TABLE,
-        SEQUENCE_OPERATIONS_TABLE,
-        OBSERVATIONS_TABLE,
     ] {
         let flags: Option<(i64, i64)> = connection
             .query_row(
@@ -585,9 +405,6 @@ fn verify_runtime_configuration(connection: &Connection) -> PortResult<()> {
         ("index", "sealed_decoy_records_public_ref_v1"),
         ("table", OPERATIONS_TABLE),
         ("table", TRANSITIONS_TABLE),
-        ("table", SEQUENCE_HEADS_TABLE),
-        ("table", SEQUENCE_OPERATIONS_TABLE),
-        ("table", OBSERVATIONS_TABLE),
     ] {
         verify_schema_object(connection, object_type, name)?;
     }
@@ -825,281 +642,6 @@ fn insert_transition(
     Ok(())
 }
 
-fn insert_sequence_head(
-    connection: &Connection,
-    request: &WatermarkSequenceReservation,
-) -> PortResult<()> {
-    let key = &request.key;
-    let changed = connection
-        .execute(
-            r#"
-            INSERT INTO watermark_sequence_heads_v1 (
-                tenant_id, application_id, session_id, tool_id, public_ref_token, last_sequence
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-            "#,
-            params![
-                key.tenant_id.as_str(),
-                key.application_id.as_str(),
-                key.session_id.as_str(),
-                key.tool_id.as_str(),
-                &key.public_ref_token.as_bytes()[..],
-                to_i64(request.sequence)?,
-            ],
-        )
-        .map_err(sqlite_error)?;
-    if changed != 1 {
-        return Err(PortError::integrity_failure());
-    }
-    Ok(())
-}
-
-fn update_sequence_head(
-    connection: &Connection,
-    request: &WatermarkSequenceReservation,
-    current_sequence: u64,
-) -> PortResult<()> {
-    let key = &request.key;
-    let changed = connection
-        .execute(
-            r#"
-            UPDATE watermark_sequence_heads_v1
-            SET last_sequence = ?1
-            WHERE tenant_id = ?2
-              AND application_id = ?3
-              AND session_id = ?4
-              AND tool_id = ?5
-              AND public_ref_token = ?6
-              AND last_sequence = ?7
-            "#,
-            params![
-                to_i64(request.sequence)?,
-                key.tenant_id.as_str(),
-                key.application_id.as_str(),
-                key.session_id.as_str(),
-                key.tool_id.as_str(),
-                &key.public_ref_token.as_bytes()[..],
-                to_i64(current_sequence)?,
-            ],
-        )
-        .map_err(sqlite_error)?;
-    if changed != 1 {
-        return Err(PortError::conflict());
-    }
-    Ok(())
-}
-
-fn insert_sequence_operation(
-    connection: &Connection,
-    request: &WatermarkSequenceReservation,
-    request_hash: &[u8; 32],
-) -> PortResult<()> {
-    let key = &request.key;
-    let changed = connection
-        .execute(
-            r#"
-            INSERT INTO watermark_sequence_operations_v1 (
-                tenant_id, operation_id, request_hash, application_id, session_id, tool_id,
-                public_ref_token, reserved_sequence
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-            "#,
-            params![
-                key.tenant_id.as_str(),
-                request.operation_id.as_str(),
-                &request_hash[..],
-                key.application_id.as_str(),
-                key.session_id.as_str(),
-                key.tool_id.as_str(),
-                &key.public_ref_token.as_bytes()[..],
-                to_i64(request.sequence)?,
-            ],
-        )
-        .map_err(sqlite_error)?;
-    if changed != 1 {
-        return Err(PortError::integrity_failure());
-    }
-    Ok(())
-}
-
-fn load_sequence_head(
-    connection: &Connection,
-    key: &WatermarkSequenceKey,
-) -> PortResult<Option<u64>> {
-    let raw = connection
-        .query_row(
-            r#"
-            SELECT tenant_id, application_id, session_id, tool_id, public_ref_token, last_sequence
-            FROM watermark_sequence_heads_v1
-            WHERE tenant_id = ?1
-              AND application_id = ?2
-              AND session_id = ?3
-              AND tool_id = ?4
-              AND public_ref_token = ?5
-            "#,
-            params![
-                key.tenant_id.as_str(),
-                key.application_id.as_str(),
-                key.session_id.as_str(),
-                key.tool_id.as_str(),
-                &key.public_ref_token.as_bytes()[..],
-            ],
-            |row| {
-                Ok(RawSequenceHead {
-                    tenant_id: row.get(0)?,
-                    application_id: row.get(1)?,
-                    session_id: row.get(2)?,
-                    tool_id: row.get(3)?,
-                    public_ref_token: row.get(4)?,
-                    last_sequence: row.get(5)?,
-                })
-            },
-        )
-        .optional()
-        .map_err(sqlite_error)?;
-    let Some(raw) = raw else {
-        return Ok(None);
-    };
-    let stored = decode_sequence_head(raw)?;
-    if stored.key != *key {
-        return Err(PortError::integrity_failure());
-    }
-    Ok(Some(stored.last_sequence))
-}
-
-fn load_sequence_operation(
-    connection: &Connection,
-    tenant_id: &TenantId,
-    operation_id: &RecordId,
-) -> PortResult<Option<StoredSequenceOperation>> {
-    let raw = connection
-        .query_row(
-            r#"
-            SELECT tenant_id, operation_id, request_hash, application_id, session_id, tool_id,
-                   public_ref_token, reserved_sequence
-            FROM watermark_sequence_operations_v1
-            WHERE tenant_id = ?1 AND operation_id = ?2
-            "#,
-            params![tenant_id.as_str(), operation_id.as_str()],
-            |row| {
-                Ok(RawSequenceOperation {
-                    tenant_id: row.get(0)?,
-                    operation_id: row.get(1)?,
-                    request_hash: row.get(2)?,
-                    application_id: row.get(3)?,
-                    session_id: row.get(4)?,
-                    tool_id: row.get(5)?,
-                    public_ref_token: row.get(6)?,
-                    reserved_sequence: row.get(7)?,
-                })
-            },
-        )
-        .optional()
-        .map_err(sqlite_error)?;
-    raw.map(decode_sequence_operation).transpose()
-}
-
-fn validate_sequence_operation_reference(
-    connection: &Connection,
-    operation: &StoredSequenceOperation,
-) -> PortResult<()> {
-    let head =
-        load_sequence_head(connection, &operation.key)?.ok_or_else(PortError::integrity_failure)?;
-    if head < operation.sequence {
-        return Err(PortError::integrity_failure());
-    }
-    Ok(())
-}
-
-/// Every attribution field matches; the observation time is not attribution,
-/// so a retry keeps the first stored time.
-fn same_watermark_attribution(stored: &WatermarkObservation, retry: &WatermarkObservation) -> bool {
-    let WatermarkObservation {
-        source_tenant_id,
-        observing_tenant_id,
-        public_ref_token,
-        observation_id,
-        payload_digest,
-        token_digest,
-        evidence_ref,
-        observed_at_unix_ms: _,
-    } = retry;
-    stored.source_tenant_id == *source_tenant_id
-        && stored.observing_tenant_id == *observing_tenant_id
-        && stored.public_ref_token == *public_ref_token
-        && stored.observation_id == *observation_id
-        && stored.payload_digest == *payload_digest
-        && stored.token_digest == *token_digest
-        && stored.evidence_ref == *evidence_ref
-}
-
-fn insert_watermark_observation(
-    connection: &Connection,
-    observation: &WatermarkObservation,
-) -> PortResult<()> {
-    let changed = connection
-        .execute(
-            r#"
-            INSERT INTO watermark_observations_v1 (
-                source_tenant_id, public_ref_token, observation_id, observing_tenant_id,
-                payload_digest, token_digest, evidence_ref, observed_at_unix_ms
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-            "#,
-            params![
-                observation.source_tenant_id.as_str(),
-                &observation.public_ref_token.as_bytes()[..],
-                observation.observation_id.as_str(),
-                observation.observing_tenant_id.as_str(),
-                &observation.payload_digest.as_bytes()[..],
-                &observation.token_digest.as_bytes()[..],
-                observation.evidence_ref.as_str(),
-                to_i64(observation.observed_at_unix_ms)?,
-            ],
-        )
-        .map_err(sqlite_error)?;
-    if changed != 1 {
-        return Err(PortError::integrity_failure());
-    }
-    Ok(())
-}
-
-fn load_watermark_observation(
-    connection: &Connection,
-    source_tenant_id: &TenantId,
-    public_ref_token: &Digest32,
-    observation_id: &RecordId,
-) -> PortResult<Option<WatermarkObservation>> {
-    let raw = connection
-        .query_row(
-            r#"
-            SELECT source_tenant_id, observing_tenant_id, public_ref_token, observation_id,
-                   payload_digest, token_digest, evidence_ref, observed_at_unix_ms
-            FROM watermark_observations_v1
-            WHERE source_tenant_id = ?1
-              AND public_ref_token = ?2
-              AND observation_id = ?3
-            "#,
-            params![
-                source_tenant_id.as_str(),
-                &public_ref_token.as_bytes()[..],
-                observation_id.as_str(),
-            ],
-            |row| {
-                Ok(RawWatermarkObservation {
-                    source_tenant_id: row.get(0)?,
-                    observing_tenant_id: row.get(1)?,
-                    public_ref_token: row.get(2)?,
-                    observation_id: row.get(3)?,
-                    payload_digest: row.get(4)?,
-                    token_digest: row.get(5)?,
-                    evidence_ref: row.get(6)?,
-                    observed_at_unix_ms: row.get(7)?,
-                })
-            },
-        )
-        .optional()
-        .map_err(sqlite_error)?;
-    raw.map(decode_watermark_observation).transpose()
-}
-
 fn load_record_by_id(
     connection: &Connection,
     tenant_id: &TenantId,
@@ -1305,49 +847,6 @@ struct StoredTransition {
     result: SealedDecoyRecord,
 }
 
-struct RawSequenceHead {
-    tenant_id: String,
-    application_id: String,
-    session_id: String,
-    tool_id: String,
-    public_ref_token: Vec<u8>,
-    last_sequence: i64,
-}
-
-struct StoredSequenceHead {
-    key: WatermarkSequenceKey,
-    last_sequence: u64,
-}
-
-struct RawSequenceOperation {
-    tenant_id: String,
-    operation_id: String,
-    request_hash: Vec<u8>,
-    application_id: String,
-    session_id: String,
-    tool_id: String,
-    public_ref_token: Vec<u8>,
-    reserved_sequence: i64,
-}
-
-struct StoredSequenceOperation {
-    key: WatermarkSequenceKey,
-    operation_id: RecordId,
-    request_hash: [u8; 32],
-    sequence: u64,
-}
-
-struct RawWatermarkObservation {
-    source_tenant_id: String,
-    observing_tenant_id: String,
-    public_ref_token: Vec<u8>,
-    observation_id: String,
-    payload_digest: Vec<u8>,
-    token_digest: Vec<u8>,
-    evidence_ref: String,
-    observed_at_unix_ms: i64,
-}
-
 fn decode_record(raw: RawRecord) -> PortResult<SealedDecoyRecord> {
     if raw.ciphertext.is_empty() || raw.ciphertext.len() > MAX_ENCRYPTED_DECOY_ENVELOPE_BYTES {
         return Err(PortError::integrity_failure());
@@ -1384,64 +883,6 @@ fn decode_transition(raw: RawTransition) -> PortResult<StoredTransition> {
         operation_token: decode_digest(raw.operation_token)?,
         result: decode_record(raw.result)?,
     })
-}
-
-fn decode_sequence_head(raw: RawSequenceHead) -> PortResult<StoredSequenceHead> {
-    let last_sequence =
-        u64::try_from(raw.last_sequence).map_err(|_| PortError::integrity_failure())?;
-    if last_sequence == 0 {
-        return Err(PortError::integrity_failure());
-    }
-    Ok(StoredSequenceHead {
-        key: WatermarkSequenceKey {
-            tenant_id: TenantId::new(raw.tenant_id).map_err(|_| PortError::integrity_failure())?,
-            application_id: decode_record_id(raw.application_id)?,
-            session_id: decode_record_id(raw.session_id)?,
-            tool_id: decode_record_id(raw.tool_id)?,
-            public_ref_token: decode_digest(raw.public_ref_token)?,
-        },
-        last_sequence,
-    })
-}
-
-fn decode_sequence_operation(raw: RawSequenceOperation) -> PortResult<StoredSequenceOperation> {
-    let sequence =
-        u64::try_from(raw.reserved_sequence).map_err(|_| PortError::integrity_failure())?;
-    if sequence == 0 {
-        return Err(PortError::integrity_failure());
-    }
-    Ok(StoredSequenceOperation {
-        key: WatermarkSequenceKey {
-            tenant_id: TenantId::new(raw.tenant_id).map_err(|_| PortError::integrity_failure())?,
-            application_id: decode_record_id(raw.application_id)?,
-            session_id: decode_record_id(raw.session_id)?,
-            tool_id: decode_record_id(raw.tool_id)?,
-            public_ref_token: decode_digest(raw.public_ref_token)?,
-        },
-        operation_id: decode_record_id(raw.operation_id)?,
-        request_hash: decode_array(raw.request_hash)?,
-        sequence,
-    })
-}
-
-fn decode_watermark_observation(raw: RawWatermarkObservation) -> PortResult<WatermarkObservation> {
-    Ok(WatermarkObservation {
-        source_tenant_id: TenantId::new(raw.source_tenant_id)
-            .map_err(|_| PortError::integrity_failure())?,
-        observing_tenant_id: TenantId::new(raw.observing_tenant_id)
-            .map_err(|_| PortError::integrity_failure())?,
-        public_ref_token: decode_digest(raw.public_ref_token)?,
-        observation_id: decode_record_id(raw.observation_id)?,
-        payload_digest: decode_digest(raw.payload_digest)?,
-        token_digest: decode_digest(raw.token_digest)?,
-        evidence_ref: decode_record_id(raw.evidence_ref)?,
-        observed_at_unix_ms: u64::try_from(raw.observed_at_unix_ms)
-            .map_err(|_| PortError::integrity_failure())?,
-    })
-}
-
-fn decode_record_id(value: String) -> PortResult<RecordId> {
-    RecordId::new(value).map_err(|_| PortError::integrity_failure())
 }
 
 fn decode_digest(bytes: Vec<u8>) -> PortResult<Digest32> {
