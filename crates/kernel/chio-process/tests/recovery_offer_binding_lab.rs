@@ -11,7 +11,7 @@ use chio_core_types::{Keypair, SignedDeclassificationGrant};
 use chio_kernel::{KernelError, NestedFlowBridge, ToolServerConnection, Verdict};
 use chio_process::{ProcessError, ProcessRuntime};
 use serde_json::{json, Value};
-use support::{child, kernel, parent_key, root, scope, Result};
+use support::{child, kernel, parent_signer, root, scope, Result};
 
 struct CountingServer(Arc<AtomicUsize>);
 
@@ -62,9 +62,9 @@ async fn a_denied_operation_cannot_be_rewritten_with_a_grant_after_store_reopen(
     let parent = root(&runtime, &kernel, 4)?;
     let reader = child(
         &parent,
-        &parent_key(),
+        &parent_signer(),
         "reader",
-        &Keypair::from_seed(&[62; 32]),
+        &Keypair::from_seed(&[62; 32]).public_key(),
         scope(&["read"]),
     )?;
     runtime.spawn("root", "reader", &reader)?;

@@ -11,7 +11,7 @@ use chio_kernel::{
 };
 use chio_process::{ProcessError, ProcessRuntime, ProcessState};
 use serde_json::{json, Value};
-use support::{child, kernel, parent_key, root, scope, Result};
+use support::{child, kernel, parent_key, parent_signer, root, scope, subject_role_signer, Result};
 
 struct Server {
     calls: Arc<AtomicUsize>,
@@ -290,9 +290,9 @@ async fn invalid_process_lineage_produces_attributed_signed_denials_without_disp
         let process_id = if refusal == "revoked_parent" {
             let delegated = child(
                 &capability,
-                &parent_key(),
+                &parent_signer(),
                 "child",
-                &Keypair::generate(),
+                &Keypair::generate().public_key(),
                 scope(&["read"]),
             )?;
             runtime.spawn("root", "child", &delegated)?;
@@ -395,9 +395,9 @@ async fn children_share_a_durable_tree_ceiling_and_cannot_widen_scope() -> Resul
     for id in ["worker-a", "worker-b"] {
         let cap = child(
             &parent,
-            &parent_key(),
+            &parent_signer(),
             id,
-            &Keypair::generate(),
+            &Keypair::generate().public_key(),
             scope(&["read"]),
         )?;
         runtime.spawn("root", id, &cap)?;
@@ -429,9 +429,9 @@ async fn narrowed_child_is_denied_by_the_real_kernel() -> Result {
     let parent = root(&runtime, &kernel, 3)?;
     let cap = child(
         &parent,
-        &parent_key(),
+        &parent_signer(),
         "reader",
-        &Keypair::generate(),
+        &Keypair::generate().public_key(),
         scope(&["read"]),
     )?;
     runtime.spawn("root", "reader", &cap)?;
@@ -511,17 +511,17 @@ fn checkpoints_use_compare_and_swap_and_cancel_covers_descendants() -> Result {
     let child_key = Keypair::generate();
     let cap = child(
         &parent,
-        &parent_key(),
+        &parent_signer(),
         "child",
-        &child_key,
+        &child_key.public_key(),
         scope(&["read"]),
     )?;
     runtime.spawn("root", "child", &cap)?;
     let grandchild = child(
         &cap,
-        &child_key,
+        &subject_role_signer(&child_key),
         "grandchild",
-        &Keypair::generate(),
+        &Keypair::generate().public_key(),
         scope(&["read"]),
     )?;
     runtime.spawn("child", "grandchild", &grandchild)?;
@@ -670,13 +670,19 @@ async fn never_invoked_ancestors_are_restored_before_a_grandchild_runs() -> Resu
         let runtime = ProcessRuntime::open(dir.path().join("process.db"), kernel.clone())?;
         let parent = root(&runtime, &kernel, 3)?;
         let key = Keypair::generate();
-        let cap = child(&parent, &parent_key(), "child", &key, scope(&["read"]))?;
+        let cap = child(
+            &parent,
+            &parent_signer(),
+            "child",
+            &key.public_key(),
+            scope(&["read"]),
+        )?;
         runtime.spawn("root", "child", &cap)?;
         let grandchild = child(
             &cap,
-            &key,
+            &subject_role_signer(&key),
             "grandchild",
-            &Keypair::generate(),
+            &Keypair::generate().public_key(),
             scope(&["read"]),
         )?;
         runtime.spawn("child", "grandchild", &grandchild)?;
@@ -773,7 +779,7 @@ fn a_resigned_body_is_idempotent_and_a_different_body_conflicts() -> Result {
     assert_ne!(first.signature, again.signature);
     runtime.spawn("root", "child", &first)?;
     runtime.spawn("root", "child", &again)?;
-    let different = child(&cap, &parent_key(), "child", &key, narrow)?;
+    let different = child(&cap, &parent_signer(), "child", &key.public_key(), narrow)?;
     assert!(matches!(
         runtime.spawn("root", "child", &different),
         Err(ProcessError::Conflict)
@@ -801,13 +807,19 @@ fn process_count_depth_and_identity_reuse_are_bounded() -> Result {
         Err(ProcessError::Conflict)
     ));
     let key = Keypair::generate();
-    let narrow = child(&cap, &parent_key(), "child", &key, scope(&["read"]))?;
+    let narrow = child(
+        &cap,
+        &parent_signer(),
+        "child",
+        &key.public_key(),
+        scope(&["read"]),
+    )?;
     runtime.spawn("root", "child", &narrow)?;
     let grandchild = child(
         &narrow,
-        &key,
+        &subject_role_signer(&key),
         "grandchild",
-        &Keypair::generate(),
+        &Keypair::generate().public_key(),
         scope(&["read"]),
     )?;
     assert!(matches!(
@@ -843,9 +855,9 @@ fn dormant_parents_cannot_overallocate_sibling_shares_and_cancellation_does_not_
         let id = format!("child-{index}");
         let cap = child(
             &parent,
-            &parent_key(),
+            &parent_signer(),
             &id,
-            &Keypair::generate(),
+            &Keypair::generate().public_key(),
             scope(&["read"]),
         )?;
         runtime.spawn("root", &id, &cap)?;
@@ -855,9 +867,9 @@ fn dormant_parents_cannot_overallocate_sibling_shares_and_cancellation_does_not_
     let other = ProcessRuntime::open(dir.path().join("process.db"), kernel)?;
     let extra = child(
         &parent,
-        &parent_key(),
+        &parent_signer(),
         "extra",
-        &Keypair::generate(),
+        &Keypair::generate().public_key(),
         scope(&["read"]),
     )?;
     assert!(matches!(

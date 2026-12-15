@@ -5,7 +5,7 @@ use chio_kernel::{KernelError, NestedFlowBridge, ToolServerConnection};
 use chio_process::{ProcessError, ProcessRuntime, ProcessStateLimits, MAX_STATE_BLOB_BYTES};
 use serde_json::{json, Value};
 use std::sync::Arc;
-use support::{child, kernel, limits, parent_key, root, scope, Result};
+use support::{child, kernel, limits, parent_key, parent_signer, root, scope, Result};
 
 struct Server;
 
@@ -144,9 +144,9 @@ async fn blobs_persist_are_owned_and_detect_corruption() -> Result {
     let parent = root(&runtime, &kernel, 2)?;
     let cap = child(
         &parent,
-        &parent_key(),
+        &parent_signer(),
         "reader",
-        &Keypair::generate(),
+        &Keypair::generate().public_key(),
         scope(&["read"]),
     )?;
     runtime.spawn("root", "reader", &cap)?;
@@ -205,9 +205,9 @@ async fn tree_quota_is_atomic_across_connections_and_dedup_survives_full_quota()
     runtime.create_root("root", &parent, quota)?;
     let cap = child(
         &parent,
-        &parent_key(),
+        &parent_signer(),
         "reader",
-        &Keypair::generate(),
+        &Keypair::generate().public_key(),
         scope(&["read"]),
     )?;
     runtime.spawn("root", "reader", &cap)?;

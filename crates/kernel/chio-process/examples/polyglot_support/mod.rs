@@ -119,9 +119,9 @@ pub async fn run_phase(directory: &Path, first: bool) -> Result {
         for language in ["python", "javascript"] {
             let cap = support::child(
                 &parent,
-                &support::parent_key(),
+                &support::parent_signer(),
                 language,
-                &Keypair::generate(),
+                &Keypair::generate().public_key(),
                 support::scope(&["read", "append"]),
             )?;
             runtime.spawn("root", language, &cap)?;

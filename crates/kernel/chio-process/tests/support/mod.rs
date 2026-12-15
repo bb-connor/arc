@@ -48,6 +48,13 @@ pub fn parent_signer() -> Arc<RoleSigner> {
         Arc::new(parent_key()),
     ))
 }
+/// `key` as the Subject signer of the process it delegates from.
+pub fn subject_role_signer(key: &Keypair) -> Arc<RoleSigner> {
+    Arc::new(RoleSigner::new(
+        AuthorityRole::Subject,
+        Arc::new(key.clone()),
+    ))
+}
 /// A fresh Subject signer standing in for one operator-provisioned file.
 pub fn subject_signer(seed: u8) -> Arc<RoleSigner> {
     Arc::new(RoleSigner::new(
